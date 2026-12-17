@@ -12,7 +12,6 @@ from pathlib import Path
 import numpy as np
 import scipy.sparse as sp
 from scipy.sparse.linalg import spsolve
-from winding_field.flattening import slim_cuda
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.ci import bench_slim_direct as bench
@@ -45,7 +44,7 @@ class TimingBounds(unittest.TestCase):
     def test_paired_residuals(self):
         rows = [
             dict.fromkeys(native.TIMINGS, 0.0)
-            | dict(seconds=total, setup_s=setup, iteration_s=1)
+            | {"seconds": total, "setup_s": setup, "iteration_s": 1}
             for total, setup in ((10, 9), (11, 1), (14, 6))
         ]
         bounds = bench.bounds(rows)["ceiling_if_only_this_phase_changes"]
@@ -54,7 +53,6 @@ class TimingBounds(unittest.TestCase):
 
 class ProbeCriteria(unittest.TestCase):
     def setUp(self):
-        self.geometry = slim_cuda.prepare(probe.XYZ, probe.FACES)
         matrix, rhs = probe.dense()
         rows, cols = self.geometry[4:6]
         x = np.linalg.solve(matrix, rhs)
@@ -138,32 +136,53 @@ def solve_sparse(n, nnz, ptr, cols, values, rhs, solution, completed):
         completed[0] = 1
 
 
-class HostComparison(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        tmp = tempfile.TemporaryDirectory(prefix="slim-host-")
-        cls.addClassCleanup(tmp.cleanup)
-        binary = Path(tmp.name) / "host.so"
-        kernels = native.ROOT / "components/cli/src/winding_field/flattening"
-        subprocess.run(
-            [
-                os.environ.get("CXX", "c++"),
-                *native.FLAGS,
-                f"-I{kernels}",
-                f"-I{native.SOURCE}",
-                str(native.SOURCE / "solver.cpp"),
-                str(native.ROOT / "tests/integration/cudss_host.cpp"),
-                "-o",
-                str(binary),
-            ],
-            check=True,
-        )
-        cls.solve = native.bind(binary)
-        hook = ct.CDLL(str(binary)).wf_slim_set_test_solver
-        hook.argtypes = [type(solve_sparse)]
-        hook.restype = None
-        hook(solve_sparse)
+def setUpModule():
+    """Observe C++ geometry before the CPU oracle solves its first system."""
+    tmp = tempfile.TemporaryDirectory(prefix="slim-host-")
+    unittest.addModuleCleanup(tmp.cleanup)
+    binary = Path(tmp.name) / "host.so"
+    subprocess.run(
+        [
+            os.environ.get("CXX", "c++"),
+            *native.FLAGS,
+            f"-I{native.SOURCE}",
+            str(native.SOURCE / "solver.cpp"),
+            str(native.ROOT / "tests/integration/cudss_host.cpp"),
+            "-o",
+            str(binary),
+        ],
+        check=True,
+    )
+    solve = native.bind(binary)
+    lib = ct.CDLL(str(binary))
+    hook = lib.wf_slim_set_test_solver
+    hook.argtypes = [type(solve_sparse)]
+    hook.restype = None
+    hook(solve_sparse)
+    buffers = []
 
+    @ct.CFUNCTYPE(None, ct.c_void_p, ct.c_size_t)
+    def observe(data, count):
+        pointer = ct.cast(data, _DOUBLE if len(buffers) < 2 else _INT)
+        buffers.append(np.ctypeslib.as_array(pointer, shape=(count,)).copy())
+
+    inspect = lib.wf_slim_set_test_inspector
+    inspect.argtypes = [type(observe)]
+    inspect.restype = None
+    inspect(observe)
+    try:
+        native.direct(
+            solve, probe.XYZ, probe.FACES, probe.SEED, iterations=1, tolerance=0
+        )
+    finally:
+        inspect(type(observe)())
+    buffers[0] = buffers[0].reshape(-1, 6)
+    probe.check_geometry(buffers)
+    ProbeCriteria.geometry = HostComparison.geometry = tuple(buffers)
+    HostComparison.solve = solve
+
+
+class HostComparison(unittest.TestCase):
     def run_host(self, mesh, steps=200, tol=1e-6, **kwargs):
         return native.direct(
             self.solve, *mesh, iterations=steps, tolerance=tol, **kwargs
@@ -172,8 +191,7 @@ class HostComparison(unittest.TestCase):
     def test_first_step_and_iterative_dense_oracle(self):
         mesh = (probe.XYZ, probe.FACES, probe.SEED)
         first = self.run_host(mesh, steps=1, tol=0, trace_nnz=32)
-        geometry = slim_cuda.prepare(probe.XYZ, probe.FACES)
-        test = probe.validate(geometry, first["trace"], first)
+        test = probe.validate(self.geometry, first["trace"], first)
         self.assertLess(test["backward_error"], 1e-12)
         self.assertAlmostEqual(test["final_energy"], 8.07089892927445, places=10)
         result = self.run_host(mesh)
@@ -212,7 +230,16 @@ class HostComparison(unittest.TestCase):
                     self.assertEqual((len(xyz), len(faces)), (9409, 18432))
                 result = self.run_host(mesh, steps, tolerance)
                 metrics = probe.quality(mesh, result, steps, tolerance)
-                self.assertEqual(result["nnz"], len(slim_cuda.prepare(xyz, faces)[4]))
+                # Each incident vertex contributes three upper-diagonal entries
+                # and each distinct undirected edge contributes one 2x2 block.
+                edges = {
+                    tuple(sorted((i, j)))
+                    for f in faces
+                    for i, j in zip(f, f[[1, 2, 0]], strict=True)
+                }
+                incident = len(np.unique(faces))
+                expected = 2 * len(xyz) + incident + 4 * len(edges)
+                self.assertEqual(result["nnz"], expected)
                 self.assertEqual(result["analyses"], 1)
                 self.assertEqual(result["factorizations"], result["iterations"])
                 self.assertEqual(result["converged"], bool(tolerance))

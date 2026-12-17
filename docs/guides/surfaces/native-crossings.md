@@ -128,7 +128,7 @@ windings must fit signed 16-bit integers.
 ## Check the implementation
 
 The [native tests](../../../engine/tests/crossings.cpp) check all ten NPY files
-against the [reference cylinder fixture](../../../components/cli/tests/test_spiral_crossings.py).
+against the [reference cylinder fixture](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tests/test_spiral_crossings.py).
 They also check physical radii, shifted Zarr data, masks, fractional seeds,
 empty output, invalid settings and checkpoint recovery.
 The [API](../../../engine/include/wf/crossings.hpp) returns the same JSON summary

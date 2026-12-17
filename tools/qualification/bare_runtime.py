@@ -77,6 +77,33 @@ def _container_user() -> str:
 
 
 @contextmanager
+def _mounts(tag: str, user: str, problem: Path, output: Path) -> Iterator[list[str]]:
+    if user != "0:0":
+        yield [
+            f"--mount=type=bind,src={problem},dst=/problem.rows,readonly",
+            f"--mount=type=bind,src={output},dst=/output",
+        ]
+        return
+    # The rootless daemon owner can differ from this process. Keep the
+    # checkpoint volume private across invocations and copy it out once.
+    owner = subprocess.check_output(
+        ["docker", "create", "--network=none", "--volume", "/output", tag],
+        text=True,
+    ).strip()
+    try:
+        yield [f"--volumes-from={owner}:rw"]
+        subprocess.run(
+            ["docker", "cp", f"{owner}:/output/.", output],
+            check=True,
+            stdout=sys.stderr,
+        )
+    finally:
+        subprocess.run(
+            ["docker", "rm", "--volumes", owner], check=True, stdout=sys.stderr
+        )
+
+
+@contextmanager
 def bare_runtime(binary: Path, root: Path) -> Iterator[list[str]]:
     """Yield a docker run prefix for the fixture and a fresh output directory."""
     problem, output = root.absolute() / "problem.rows", root.absolute() / "output"
@@ -91,6 +118,16 @@ def bare_runtime(binary: Path, root: Path) -> Iterator[list[str]]:
     with tempfile.TemporaryDirectory() as staging:
         context = Path(staging)
         _stage(binary, context)
+        user = _container_user()
+        if user == "0:0":
+            # Only the tracked synthetic test problem may enter the scratch image.
+            fixture = (
+                Path(__file__).resolve().parents[2]
+                / "tests/fixtures/oracle/coupled.rows"
+            )
+            if problem.read_bytes() != fixture.read_bytes():
+                raise ValueError("expected the coupled CPU parity fixture")
+            shutil.copyfile(fixture, context / "root/problem.rows")
         subprocess.run(
             ["docker", "build", "--network=none", "--tag", tag, "."],
             cwd=context,
@@ -98,21 +135,21 @@ def bare_runtime(binary: Path, root: Path) -> Iterator[list[str]]:
             stdout=sys.stderr,
         )
         try:
-            yield [
-                "docker",
-                "run",
-                "--rm",
-                "--pull=never",
-                "--network=none",
-                "--read-only",
-                "--cap-drop=ALL",
-                "--security-opt=no-new-privileges",
-                f"--user={_container_user()}",
-                "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
-                f"--mount=type=bind,src={problem},dst=/problem.rows,readonly",
-                f"--mount=type=bind,src={output},dst=/output",
-                tag,
-            ]
+            with _mounts(tag, user, problem, output) as mounts:
+                yield [
+                    "docker",
+                    "run",
+                    "--rm",
+                    "--pull=never",
+                    "--network=none",
+                    "--read-only",
+                    "--cap-drop=ALL",
+                    "--security-opt=no-new-privileges",
+                    f"--user={user}",
+                    "--tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777",
+                    *mounts,
+                    tag,
+                ]
         finally:
             subprocess.run(
                 ["docker", "image", "rm", tag], check=True, stdout=sys.stderr

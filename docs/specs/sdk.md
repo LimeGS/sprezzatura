@@ -153,7 +153,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 ## C-SDK-007 Scientific checkpoint migration and rollback
 
-**Scope** The [migrator](../guides/field/checkpoint-migration.md) imports a stopped prepared CPU sweep into a new native trajectory. Rollback copies the original committed generation.
+**Scope** The [migrator](../guides/field/checkpoint-migration.md) describes the historical conversion contract. SDK-020 and SDK-021 remain unmet in the native candidate. Conversion refuses the request before writing. Rollback copies the original committed generation from a pinned archive.
 
 **Inputs** Supply the exact recorded recipe, source, new destination and optional trusted checkpoint SHA-256. Rollback requires the trusted pin. The target defaults to `blocks`. Standalone `prepared` requires compatible FP64 data.
 
@@ -173,8 +173,8 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | --- | --- | --- | --- | --- | --- |
 | SDK-020 | `docs/guides/field/checkpoint-migration.md` | The migrator MUST preserve the decoded field exactly. | Migrate the stopped one-sweep block fixture. Compare source and destination arrays element by element before resume. | TEST | `tests/integration/native_field_pipeline.py` |
 | SDK-021 | `docs/guides/field/checkpoint-migration.md` | The migrator MUST initialize the destination cursor at zero. | Read the new block checkpoint. Expect next_block=0 and an empty completed_sweeps list. | TEST | `tests/integration/native_field_pipeline.py` |
-| SDK-022 | `docs/guides/field/checkpoint-migration.md` | IF the checkpoint pin differs, THEN the rollback command MUST refuse restoration. | Use the all-zero pin on the migration fixture. Expect ValueError and no restored directory. | TEST | `tests/integration/native_field_pipeline.py` |
-| SDK-023 | `docs/guides/field/checkpoint-migration.md` | The rollback command MUST restore the committed generation byte for byte. | After native resume, restore with the original pin. Compare each restored file digest against the pre-migration snapshot. | TEST | `tests/integration/native_field_pipeline.py` |
+| SDK-022 | `docs/guides/field/checkpoint-migration.md` | IF the checkpoint pin differs, THEN the rollback command MUST refuse restoration. | Use the all-zero pin on the migration fixture. Expect ValueError and no restored directory. | TEST | `tests/integration/sdk_rollback.py` |
+| SDK-023 | `docs/guides/field/checkpoint-migration.md` | The rollback command MUST restore the committed generation byte for byte. | Restore the archive with the original pin. Compare each restored file byte for byte against the committed snapshot. | TEST | `tests/integration/sdk_rollback.py` |
 
 ## C-SDK-008 Scientific reconstruction, independent field and mesh
 
@@ -216,7 +216,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Effects** The notebook launches separate tile workers and writes plan, field and turn products. Optional CUDA export adds separate outputs.
 
-**Implementation** `python/sprezzatura/src/sprezzatura/scroll.py`, `python/sprezzatura/src/sprezzatura/surfaces.py`, `components/cli/notebooks/scroll_winding_surface_to_spiral.ipynb`
+**Implementation** `python/sprezzatura/src/sprezzatura/scroll.py`, `python/sprezzatura/src/sprezzatura/surfaces.py`, `tests/integration/sdk_notebook.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -387,7 +387,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Inputs** Supply a native CT recipe, absolute provider path, local checkpoint, model, device and new destination. The provider receives C-order ZYX CT and writes the listed NPY outputs.
 
-**Preconditions** Match the crop to the grid. Use uint8 for SD2 and Qual V2. Qual V2 needs a 128³ window. The generated recipe uses compatible CPU reconstruction settings.
+**Preconditions** Match the crop to the grid. Use uint8 for SD2. The generated recipe uses compatible CPU reconstruction settings.
 
 **Postconditions** Successful publication returns `PREDICTED` and a recipe path. The recipe pins predictions and `PREDICTION.json` for later offline use.
 
@@ -410,7 +410,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Scope** The [native batch coordinator](../guides/models/native-infer-tiles.md) owns CT windows, borders, tile validation and publication. The caller selects the trusted executable as for single-window inference.
 
-**Inputs** Supply local NPY or Zarr v2 CT, explicit geometry and `inference_tiles`. SD2 and Qual V2 use fixed 32³ and 48³ cores respectively with 40-node halos.
+**Inputs** Supply local NPY or Zarr v2 CT, explicit geometry and `inference_tiles`. SD2 uses fixed 32³ cores with 40-node halos.
 
 **Preconditions** Keep the executable, provider, model, checkpoint, recipe and input unchanged across retries. The batch limit is 16,384 windows.
 
@@ -432,7 +432,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 ## C-SDK-018 Optional PyTorch provider and model evidence
 
-**Scope** The [bundled provider](../../providers/pytorch/README.md) performs offline inference. The C++ workflow consumes frozen maps without a Python runtime.
+**Scope** The [native worker](../../providers/pytorch/README.md) performs offline inference. The C++ workflow consumes frozen maps without a Python runtime.
 
 **Inputs** Supply an installed pinned model adapter, local checkpoint, explicit device and staged CT. Preprocessing, channel order, crop rules and precisions depend on the model.
 
@@ -446,16 +446,16 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Effects** The worker loads model weights and allocates host or device buffers. It writes maps in the private staging directory. It supplies no training or evaluation dataset.
 
-**Implementation** `providers/pytorch/sprezzatura-ai`, `components/cli/src/winding_field/models.py`
+**Implementation** `engine/src/nn/serve.cpp`, `apps/native/catalogue.json`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-054 | `providers/pytorch/README.md` | BEFORE loading a checkpoint, the bundled provider MUST verify its pinned SHA-256. | For each supported model supply invalid bytes under the original pins. Expect a SHA-256 ValueError and an empty staging directory. | TEST | `providers/pytorch/smoke.py` |
-| SDK-055 | `providers/pytorch/README.md` | IF the local checkpoint is absent, THEN the offline provider MUST NOT download weights. | Block network calls in the CPU smoke fixture. With each checkpoint absent expect FileNotFoundError and no download attempt. | TEST | `providers/pytorch/smoke.py` |
+| SDK-054 | `providers/pytorch/README.md` | BEFORE loading a checkpoint, the bundled provider MUST verify its pinned SHA-256. | For each supported model supply invalid bytes under the original pins. Expect a SHA-256 ValueError and an empty staging directory. | TEST | `tests/integration/native_inference_chain.py` |
+| SDK-055 | `providers/pytorch/README.md` | IF the local checkpoint is absent, THEN the offline provider MUST NOT download weights. | Block network calls in the CPU smoke fixture. With each checkpoint absent expect FileNotFoundError and no download attempt. | TEST | `tests/integration/native_inference_chain.py` |
 
 ## C-SDK-019 Streamed fibre presence and tracing
 
-**Scope** The [fibre stream](../guides/field/native-fibres.md) predicts Qual V2 presence through trusted workers and traces fibres from the pooled probabilities in memory. With the source check it also reads the unpooled probabilities. `qual_lattice_curves` traces one block that already lies on the tracing lattice.
+**Scope** The [fibre stream](../guides/field/native-fibres.md) predicts fibre presence through trusted workers and traces fibres from the pooled probabilities in memory. With the source check it also reads the unpooled probabilities. `qual_lattice_curves` traces one block that already lies on the tracing lattice.
 
 **Inputs** Supply a rank-three C-order uint8 NPY or Zarr v2 source, an optional ZYX selection, the sample pitch and the stream options. Supply one device for each worker.
 
@@ -469,7 +469,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Effects** One private duplex socket connects the host and each worker. Windows and pooled maps do not reach the disk. Reader and tracer threads run while the workers predict. No GPU run and no real scan support these statements.
 
-**Implementation** `engine/src/workflow/fibre_stream.cpp`, `engine/include/wf/fibre_stream.hpp`, `engine/src/workflow/qual.cpp`, `engine/src/workflow/arrays_zarr.cpp`, `providers/pytorch/sprezzatura-ai`
+**Implementation** `engine/src/workflow/fibre_stream.cpp`, `engine/include/wf/fibre_stream.hpp`, `engine/src/workflow/qual.cpp`, `engine/src/workflow/arrays_zarr.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -481,7 +481,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-069 | `docs/guides/field/native-fibres.md` | IF a stream option is outside its domain, THEN the fibre stream MUST reject the request. | Supply an unknown key, a window of 100, a border of 15 and precision fp16. Supply a block of 400 with a halo of 128. Supply a relative provider, then an existing output directory. Expect a refusal each time. | TEST | `engine/tests/fibre_stream.cpp` |
 | SDK-070 | `docs/guides/field/native-fibres.md` | IF a worker fails to start or returns a short reply, THEN the fibre stream MUST fail. | Start the stand-in worker in its failing mode, then in its short-reply mode. Expect a failure each time. | TEST | `engine/tests/fibre_stream.cpp` |
 | SDK-071 | `docs/guides/field/native-fibres.md` | IF a stop request arrives, THEN the fibre stream MUST return STOPPED without a receipt. | Request a stop after 40 polls, then while a slow stand-in worker loads. Expect STOPPED, no `fibres.json` and no `fibres.bin` each time. | TEST | `engine/tests/fibre_stream.cpp` |
-| SDK-072 | `providers/pytorch/README.md` | The stream worker MUST return the fibre probabilities of the pinned adapter within one uint8 level. | Send three windows with different contrast in batches of two and one on CPU in FP32. Expect at most one level of difference from the adapter output and from its pooled output. | TEST | `providers/pytorch/smoke.py` |
+| SDK-072 | `providers/pytorch/README.md` | The stream worker MUST return the fibre probabilities of the pinned adapter within one uint8 level. | Send three windows with different contrast in batches of two and one on CPU in FP32. Expect at most one level of difference from the adapter output and from its pooled output. | TEST | `tests/integration/native_inference_chain.py` |
 | SDK-073 | `docs/guides/field/native-fibres.md` | WHERE the source check is on, the fibre stream MUST check the family of each segment on the unpooled probabilities. | Stream the layered fixture with and without `source_check`. Expect the curves of `qual_lattice_curves` with and without the unpooled maps. Expect the held unpooled maps below half of their plain size. | TEST | `engine/tests/fibre_stream.cpp` |
 | SDK-074 | `docs/guides/field/native-fibres.md` | The fibre stream MUST return fibres that do not depend on the run schedule. | Stream a selection of 448 by 64 by 64 samples in 56 blocks with one reader, one tracer and one device. Repeat with four readers, five tracers, batches of seven and three devices. Expect the same fibres. | TEST | `engine/tests/fibre_stream.cpp` |
 | SDK-075 | `docs/guides/field/native-fibres.md` | The fibre stream MUST pass the sample pitch of each axis to the sheet lock in XYZ order. | Stream the layered fixture with a pitch of 8, 11 and 23. Expect the curves of the direct trace with that pitch. | TEST | `engine/tests/fibre_stream.cpp` |
@@ -490,7 +490,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Scope** The [ridge-graph tracer](../guides/field/native-ridge.md) measures fibre centres in each window and links them into chains. It is the default tracer of the fibre stream.
 
-**Inputs** Supply ridge nodes with a position in samples, a unit direction, a unit sheet normal and a strength. The stream worker measures them from the two Qual V2 fibre probabilities.
+**Inputs** Supply ridge nodes with a position in samples, a unit direction, a unit sheet normal and a strength. The stream worker measures them from the two fibre probabilities.
 
 **Preconditions** Node values are finite. The sample pitch of the three axes agrees within 5 percent. The window border holds at least 8 samples.
 
@@ -502,7 +502,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Effects** The dense probabilities stay in the worker. The coordinator holds 40 bytes for each node. No GPU run and no real scan support these statements.
 
-**Implementation** `engine/src/workflow/ridge.cpp`, `engine/include/wf/ridge.hpp`, `engine/src/workflow/fibre_stream.cpp`, `providers/pytorch/sprezzatura-ai`
+**Implementation** `engine/src/workflow/ridge.cpp`, `engine/include/wf/ridge.hpp`, `engine/src/workflow/fibre_stream.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -512,7 +512,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-079 | `docs/guides/field/native-ridge.md` | The ridge graph MUST return chains that do not depend on the node order. | Shuffle the nodes of 24 fibres with gaps and reverse the sign of directions and normals. Expect the same chains. | TEST | `engine/tests/ridge.cpp` |
 | SDK-080 | `docs/guides/field/native-ridge.md` | WHERE the tracer is `ridge`, the fibre stream MUST return the chains of the nodes that the workers measure. | Stream the layered fixture in one block with the node stand-in worker, with and without the lock. Expect the chains of `ridge_chains` on all nodes. Stream an offset selection. Expect each node at most once, on those chains. | TEST | `engine/tests/fibre_stream.cpp` |
 | SDK-081 | `docs/guides/field/native-ridge.md` | IF the ridge tracer receives an unsupported recipe or an oversized node reply, THEN the fibre stream MUST fail. | Supply an unknown tracer, a border of 4 samples and a pitch of 8, 8 and 9. Use the stand-in worker that announces too many nodes. Expect a failure each time. | TEST | `engine/tests/fibre_stream.cpp` |
-| SDK-082 | `providers/pytorch/README.md` | The stream worker MUST measure ridge nodes on the centre lines of separated fibre layers. | Measure a window of crossed synthetic layers with one contact zone. Expect each node within 0.2 samples of its lane and layer, with its direction and normal. Expect no node in the contact zone. | TEST | `providers/pytorch/smoke.py` |
+| SDK-082 | `providers/pytorch/README.md` | The stream worker MUST measure ridge nodes on the centre lines of separated fibre layers. | Measure a window of crossed synthetic layers with one contact zone. Expect each node within 0.2 samples of its lane and layer, with its direction and normal. Expect no node in the contact zone. | TEST | `tests/integration/native_inference_chain.py` |
 | SDK-083 | `docs/guides/field/native-ridge.md` | The fibre stream MUST join the parts of a ridge chain across trace blocks. | Stream the layered fixture in 12 blocks of 32 cells with a halo of 16. Expect the fibres of one block, more than 20 joins and no open end. | TEST | `engine/tests/fibre_stream.cpp` |
 | SDK-084 | `docs/guides/field/native-ridge.md` | WHERE the recipe has pair lags, the fibre stream MUST write same-fibre pairs for each lag. | Stream the layered fixture with lags of 100 and 250 micrometres in one block and in 12 blocks. Expect the same records. Expect both points of each pair on one chain, at least one lag apart, with a weight from 0 to 1. Expect no pair file for an empty list. | TEST | `engine/tests/fibre_stream.cpp` |
 | SDK-085 | `docs/guides/field/native-ridge.md` | The ridge graph MUST report the least link confidence of each chain node. | Link a straight fibre. Expect a confidence of 1 at each node. Shift half of the fibre by 0.1 samples along the normal. Expect a confidence between 0.4 and 0.6 at the two nodes of the step and 1 elsewhere. | TEST | `engine/tests/ridge.cpp` |
@@ -534,7 +534,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Effects** One private duplex socket connects the host and each worker. CT windows and full-resolution maps do not reach the disk. Synchronisation holds two grid layers of tiles. Resident and disk grids skip tiles outside the grid and crop the rest. They use the stored gradients, feathers and signs without another synchronisation. No GPU run and no real scan support these statements.
 
-**Implementation** `engine/src/workflow/winding_stream.cpp`, `engine/include/wf/winding_stream.hpp`, `engine/src/workflow/stream_worker.hpp`, `engine/src/workflow/winding_import.cpp`, `engine/src/workflow/observations.cpp`, `providers/pytorch/sprezzatura-ai`
+**Implementation** `engine/src/workflow/winding_stream.cpp`, `engine/include/wf/winding_stream.hpp`, `engine/src/workflow/stream_worker.hpp`, `engine/src/workflow/winding_import.cpp`, `engine/src/workflow/observations.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -640,7 +640,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Effects** The worker writes only the timing file. One GPU ran the CUDA self-test and the published winding-surface v2 checkpoint in `fp32`. No timing supports a speed statement.
 
-**Implementation** `engine/src/nn/serve.cpp`, `engine/src/nn/engine.hpp`, `engine/src/nn/pth.cpp`, `engine/src/nn/cpu.cpp`, `engine/src/nn/cuda.cu`, `engine/src/nn/qual.cpp`, `engine/src/nn/layers.cpp`, `engine/src/nn/backbone.cpp`, `engine/src/nn/atlas.cpp`, `engine/src/nn/surface.cpp`, `engine/src/workflow/fibre_stream.cpp`, `providers/pytorch/sprezzatura-ai`
+**Implementation** `engine/src/nn/serve.cpp`, `engine/src/nn/engine.hpp`, `engine/src/nn/pth.cpp`, `engine/src/nn/cpu.cpp`, `engine/src/nn/cuda.cu`, `engine/src/nn/qual.cpp`, `engine/src/nn/layers.cpp`, `engine/src/nn/backbone.cpp`, `engine/src/nn/surface.cpp`, `engine/src/workflow/fibre_stream.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

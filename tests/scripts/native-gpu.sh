@@ -34,7 +34,7 @@ out=$(realpath -e -- "$output")
 stage=preflight
 trap 'rc=$?; if ((rc)); then echo "Failed during $stage (exit $rc)" | tee "$out/FAILED" >&2; fi' EXIT
 exec 2> >(tee "$out/stderr.log" >&2)
-unset WF_CUDA_LIBRARY WF_SLIM_LIBRARY
+unset WF_CUDA_LIBRARY WF_SLIM_LIBRARY STUDIO_ENGINE_CUDA_SHA256
 cli=$build/sprezzatura
 sdk=$build/engine/src/workflow
 [[ -x $cli ]] || fail "Missing native executable $cli"
@@ -144,12 +144,41 @@ run_case() {
         "$cli" verify-tifxyz --source "$out/$name/render/data/tifxyz" > "$out/$name-tifxyz.json"
     fi
 }
+# The standard demo is small enough to repeat through the same confined
+# worker assignment Studio publishes. Do not copy arbitrary private crops.
+worker_case() {
+    local name=$1 device=$2 workspace="$out/worker-$1" pin='' config binary
+    [[ -z $recipe ]] || return 0
+    stage=$name-worker
+    mkdir -p "$workspace/job"
+    cp "$out/demo/ct.npy" "$out/demo/recipe.json" "$workspace/job/"
+    "$out/probe" retarget "$workspace/job/recipe.json" "$device" > "$workspace/job/request.json"
+    config=$(sha256sum < "$workspace/job/request.json")
+    binary=$(sha256sum < "$cli")
+    if [[ $device != cpu ]]; then
+        STUDIO_ENGINE_CUDA_SHA256=$(sha256sum < "$WF_CUDA_LIBRARY")
+        export STUDIO_ENGINE_CUDA_SHA256=${STUDIO_ENGINE_CUDA_SHA256%% *}
+        pin='"cuda_sha256":"'"$STUDIO_ENGINE_CUDA_SHA256"'",'
+    fi
+    cat > "$workspace/assignment.json" <<EOF
+{"schema":"sprezzatura-attempt-v1","attempt_id":"probe-$name",
+ "workspace":"job","workspace_only":true,"output_path":"product",
+ "config_sha256":"${config%% *}","binary_sha256":"${binary%% *}",$pin
+ "argv":["sprezzatura","run","--output","product","--config","request.json"]}
+EOF
+    "$cli" worker --root "$workspace" --assignment assignment.json > "$workspace/completion.json"
+    "$out/probe" receipt "$workspace/job/product" "$device"
+    "$out/probe" compare "$out/$name/field/data/field.npy" "$workspace/job/product/field/data/field.npy" \
+        > "$workspace/comparison.json"
+}
 run_case cpu cpu
+worker_case cpu cpu
 status=CPU_ONLY
 if ((!cpu_only)); then
     stage=cuda-recipe
     "$out/probe" retarget "$out/cpu.json" cuda:0 > "$out/cuda.json"
     run_case cuda cuda:0
+    worker_case cuda cuda:0
     stage=compare
     for file in prepare/data/{target,weights,observed}.npy field/data/observed.npy; do
         cmp "$out/cpu/$file" "$out/cuda/$file"

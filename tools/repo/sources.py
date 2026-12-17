@@ -15,6 +15,7 @@ ROOT = Path(__file__).resolve().parents[2]
 LOCK = json.loads((ROOT / "provenance/sources.lock.json").read_text())
 ACTIVE = json.loads((ROOT / "provenance/active.lock.json").read_text())
 IMPORT = json.loads((ROOT / "provenance/import.json").read_text())
+ARCHIVE = "7f490220a1b0afb495482d8ac4fd537898c063e7"
 MAP = ROOT / "records/inventory/files.csv"
 
 
@@ -112,13 +113,34 @@ def inventory(external=None):
             # different history. Pin the entire immutable tree in both clones.
             snapshot = IMPORT["snapshot_tree"]
             ref = snapshot + ":" + prefix
-            active = "HEAD:" + prefix
+            active = ARCHIVE + ":" + prefix
             check(
                 git(base, "rev-parse", active).decode().strip()
                 == IMPORT["active_trees"][key],
                 f"active tree drift {key}",
             )
-            inspect(base, ROOT / prefix, active, IMPORT["active_file_counts"][key])
+            inspect(base, None, active, IMPORT["active_file_counts"][key])
+            if key == "cli":
+                check(
+                    not (ROOT / prefix).exists()
+                    and not git(ROOT, "ls-files", "--", prefix),
+                    "retired CLI present",
+                )
+            else:
+                live = "HEAD:" + prefix
+                tree = git(base, "rev-parse", live).decode().strip()
+                pin = (
+                    IMPORT["active_trees"][key]
+                    if key == "core"
+                    else json.loads((ROOT / "provenance/studio.json").read_text())[
+                        "tree"
+                    ]
+                )
+                check(tree == pin, f"active tree drift {key}")
+                count = int(
+                    git(base, "ls-tree", "-r", "--name-only", live).count(b"\n")
+                )
+                inspect(base, ROOT / prefix, live, count)
             actual_delta = (
                 git(
                     base,
@@ -126,7 +148,7 @@ def inventory(external=None):
                     "--name-only",
                     "-z",
                     snapshot,
-                    "HEAD",
+                    ARCHIVE,
                     "--",
                     prefix,
                 )
@@ -269,7 +291,7 @@ def current_trees():
         # insert candidate notebooks, tests or documentation into A1.
         index(
             "restore",
-            "--source=HEAD",
+            "--source=" + ARCHIVE,
             "--staged",
             "--",
             *sorted(set(paths) - hash_only),
@@ -390,7 +412,7 @@ def main():
                 "status": "PASS",
                 "scope": "origins" if args.sources else "snapshot",
                 "files": counts,
-                "active_sources": None if args.sources else current_trees(),
+                "historical_sources": None if args.sources else current_trees(),
                 "sha256": hashlib.sha256(content.encode()).hexdigest(),
             }
         )

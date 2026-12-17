@@ -2,6 +2,7 @@
 
 import hashlib
 import json
+from pathlib import Path
 
 import pytest
 from studio_api.db import SessionLocal
@@ -231,10 +232,9 @@ def test_binding_rejects_metadata_the_cli_cannot_read(client, headers, project_i
     assert job["state"] == "FAILED", job
 
 
-def test_bound_manifest_is_readable_by_installed_cli(client, headers, project_id, ct, local_manifest, tmp_path):
-    from winding_field.io import Volume
-    from winding_field.lasagna_input import LasagnaInput
-    from winding_field.util import digest
+def test_bound_manifest_channels_are_readable_by_engine(client, headers, project_id, ct, local_manifest, tmp_path):
+    from studio_contracts.digests import digest
+    from test_coverage import inspect_array
 
     manifest = json.loads(local_manifest.read_bytes())
     direct = {"description": "direct array"}
@@ -249,13 +249,8 @@ def test_bound_manifest_is_readable_by_installed_cli(client, headers, project_id
     ]["id"]
     with SessionLocal() as session:
         path = resolve_revision_path(session, project_id, revision)
-    volume = Volume(str(ct[0]), voxel_um=9, cache=tmp_path / "cache", reserve_bytes=0)
-    try:
-        reader = LasagnaInput(volume, tmp_path / "run", {"lasagna_input": str(path), "reserve_bytes": 0})
-        try:
-            assert set(reader.products) == {"cos", "grad_mag", "nx", "ny"}
-            assert reader.identity["provenance"] == {"producer": "external"}
-        finally:
-            reader.stack.close()
-    finally:
-        volume.close()
+    bound = json.loads(path.read_bytes())
+    assert set(bound["groups"]) == {"cos", "grad_mag", "nx", "ny"}
+    for group in bound["groups"].values():
+        assert inspect_array(group["zarr"]) == [n // (2 ** group["scaledown"]) for n in [100, 120, 140]]
+    assert json.loads(Path(bound["provenance"]).read_bytes()) == {"producer": "external"}

@@ -1,8 +1,5 @@
 name: winding-field-studio
-# Science runs only in containers: CLI jobs are `docker run <CLI image>` started by
-# the worker, and every Studio scientific function runs in the `preview` science
-# service (Studio image FROM the CLI image).  Data is bind-mounted at the same
-# absolute path everywhere so CLI job containers see the paths the API records.
+# The API and native queue share a private volume under one service UID.
 
 x-studio: &studio
   image: winding-field-studio-control:local
@@ -10,8 +7,8 @@ x-studio: &studio
     target: control
     context: .
     dockerfile: deploy/Dockerfile
-    args:
-      CLI_IMAGE: ${WINDING_FIELD_CLI_IMAGE:?Set WINDING_FIELD_CLI_IMAGE to the candidate CUDA CLI image}
+    additional_contexts:
+      engine_src: ..
   environment: &studio-env
     STUDIO_ENV: ${STUDIO_ENV:-dev}
     STUDIO_DATABASE_URL: postgresql+psycopg://studio:${POSTGRES_PASSWORD:-studio}@db:5432/studio
@@ -61,6 +58,7 @@ services:
     environment:
       <<: *studio-env
       STUDIO_BIND_HOST: 0.0.0.0
+      STUDIO_NATIVE_ONLY: "1"
     ports:
       - target: 8000
         published: "${STUDIO_API_PORT:-8000}"
@@ -79,7 +77,6 @@ services:
         condition: service_healthy
 
   preview:
-    # Science service: tiles and all Studio scientific functions, in the CLI image.
     <<: *studio
     image: winding-field-studio-preview:local
     build:
@@ -92,17 +89,8 @@ services:
       STUDIO_PREVIEW_TOKEN: ${STUDIO_PREVIEW_TOKEN:-dev-preview-token-change-me}
       STUDIO_PREVIEW_HOST: 0.0.0.0
       STUDIO_PREVIEW_PORT: 8010
-      STUDIO_CLI_IMAGE: ${WINDING_FIELD_CLI_IMAGE:?Set WINDING_FIELD_CLI_IMAGE to the candidate CUDA CLI image}
     volumes:
       - ${STUDIO_HOST_DATA_ROOT:-/srv/winding-field-studio/data}:${STUDIO_HOST_DATA_ROOT:-/srv/winding-field-studio/data}:ro
-    deploy:
-      # The science service runs torch/CUDA in the CLI image.
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: all
-              capabilities: [gpu, compute, utility]
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8010/healthz')"]
       interval: 5s
@@ -110,36 +98,20 @@ services:
       retries: 20
 
   worker:
-    <<: *studio
-    image: winding-field-studio-worker:local
+    image: sprezzatura-native-worker:local
     build:
       <<: *studio-build
       target: worker
-    command: ["studio-worker"]
     environment:
-      STUDIO_ENV: ${STUDIO_ENV:-dev}
       STUDIO_DATA_ROOT: ${STUDIO_HOST_DATA_ROOT:-/srv/winding-field-studio/data}
-      STUDIO_API_URL: http://api:8000
-      STUDIO_WORKER_NAME: ${STUDIO_WORKER_NAME:-compose-worker}
-      STUDIO_WORKER_BOOTSTRAP_TOKEN: ${STUDIO_WORKER_TOKEN:-dev-worker-token-change-me}
-      # Each CLI job is a sibling container of this pinned image.
-      STUDIO_WORKER_CONTAINER_IMAGE: ${WINDING_FIELD_CLI_IMAGE:?Set WINDING_FIELD_CLI_IMAGE to the candidate CUDA CLI image}
-      STUDIO_WORKER_CONTAINER_USER: "10001:10001"
-      STUDIO_WORKER_CONTAINER_NETWORK: bridge
-      STUDIO_WORKER_CONTAINER_MOUNTS: ${STUDIO_WORKER_CONTAINER_MOUNTS:-}
-      STUDIO_WORKER_CONTAINER_MEMORY: ${STUDIO_WORKER_CONTAINER_MEMORY:-}
-      STUDIO_WORKER_CONTAINER_MEMORY_SWAP: ${STUDIO_WORKER_CONTAINER_MEMORY_SWAP:-}
-      # Studio always runs CLI jobs on the CUDA image with the host GPUs.
-      STUDIO_WORKER_CONTAINER_GPUS: ${STUDIO_WORKER_CONTAINER_GPUS:-all}
+      STUDIO_ENV: ${STUDIO_ENV:-dev}
+    network_mode: none
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - ${STUDIO_HOST_DATA_ROOT:-/srv/winding-field-studio/data}:${STUDIO_HOST_DATA_ROOT:-/srv/winding-field-studio/data}
-      - /var/run/docker.sock:/var/run/docker.sock
-    group_add:
-      - "${DOCKER_GID:-999}"
-    depends_on:
-      api:
-        condition: service_healthy
-    read_only: false
+    restart: unless-stopped
 
   web:
     image: winding-field-studio-web:local

@@ -30,8 +30,11 @@ void launch(int threads, Fn kernel, int count, Args... args) {
 
 using Sparse = void (*)(int, int, const int*, const int*, const double*, const double*, double*, int*);
 thread_local Sparse solve_sparse = nullptr;
+using Inspect = void (*)(const void*, std::size_t);
+thread_local Inspect inspect_mesh = nullptr;
 }  // namespace
 
+extern "C" void wf_slim_set_test_inspector(Inspect inspect) { inspect_mesh = inspect; }
 extern "C" void wf_slim_set_test_solver(Sparse solver) { solve_sparse = solver; }
 
 namespace wf::slim_probe {
@@ -118,6 +121,13 @@ struct Host {
 
 void solve_device(const wf_slim_input_v1& in, const Mesh& mesh, wf_slim_output_v1& result,
                   Clock::time_point start) {
+    if (inspect_mesh) {
+        inspect_mesh(mesh.grad.data(), mesh.grad.size());
+        inspect_mesh(mesh.area.data(), mesh.area.size());
+        for (const auto* buffer : {&mesh.offsets, &mesh.refs, &mesh.rows, &mesh.cols, &mesh.csr,
+                                    &mesh.rhs_offsets, &mesh.rhs_refs})
+            inspect_mesh(buffer->data(), buffer->size());
+    }
     Host host(mesh, in, result);
     iterate(in, mesh, result, start, host);
 }

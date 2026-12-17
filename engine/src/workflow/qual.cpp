@@ -16,7 +16,7 @@
 
 // The kernel's dense Source descriptor has internal linkage. Keep its single
 // definition here, independent of the optional standalone wf_qual plugin.
-#include "../../../components/cli/src/winding_field/native/qual_spline.cpp"
+#include "../kernels/qual_spline.cpp"
 #include "qual_sheet.hpp"
 
 namespace wf::flow {

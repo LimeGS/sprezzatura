@@ -1,5 +1,31 @@
 # In-process workflow SDK (C, C++ and Python)
 
+## Isolated Python jobs
+
+Studio Web and authenticated MCP share the project API. Studio authorizes and stages
+revision files. `sprezzatura.worker.WorkerQueue` checks the consumer identity,
+builds the assignment, publishes it and verifies completion and product hashes.
+The C++ worker performs scientific validation and runs outside the HTTP process.
+Use `capabilities()` for the supported subset. The binding generator reads `queue`
+and `queue_excluded_options` from the native catalog. Rebuild the worker after changes.
+
+```python
+from sprezzatura.worker import Controls, WorkerQueue
+
+# root and folder are absolute private paths. Stage the CT under folder/work first.
+client = WorkerQueue(root, binary_sha256)
+client.check_runtime()
+controls = Controls(until="field")
+metadata = client.prepare(folder, "run", recipe, None, controls)
+attempt = client.submit(folder, metadata, controls)
+state = client.status(folder)
+```
+
+Serialize submissions per folder. For a completed attempt use `client.submit(folder,
+state, action="verify")` or `action="resume"` when supported. A queued attempt
+can outlive the API. A queued receipt does not establish worker liveness.
+See the [worker protocol](native-worker.md) for recovery limits.
+
 `libsprezzatura` runs every command of the native `sprezzatura` executable
 inside the calling process. It takes the same options and configuration files,
 prints the same JSON result and returns the same exit codes. The library also

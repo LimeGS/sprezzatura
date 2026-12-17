@@ -40,7 +40,7 @@ The [C++ engine](apps/native/README.md) runs on CPU and supports CUDA for select
 
 ### Flattening against CPU Flatboi
 
-In the integrated CLI benchmarks, CUDA SLIM on an NVIDIA L4 took **about one tenth
+In historical CLI benchmarks, CUDA SLIM on an NVIDIA L4 took **about one tenth
 of the CPU time** to prepare, flatten and save each crop. Both crops had 18,432 faces.
 Both paths used the same storage improvements.
 
@@ -54,11 +54,15 @@ Flat corner coordinates differed by at most 0.000025 µm.
 Both solvers hit the 200-step limit on the native PHerc 0306B starting mesh.
 
 The SLIM solver alone ran **23–42× faster** across four combinations of crop and starting mesh.
-The [measurements](components/cli/tools/flatboi-recovery/slim-cuda.md#measured-results-2026-12-10-colab-l4)
+The [measurements](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda.md#measured-results-2026-12-10-colab-l4)
 use median wall times from three warm runs per backend with one CPU solver thread. The timings exclude startup,
 CT sampling and TIFXYZ export. [Whole-scroll performance remains unmeasured](docs/migration/slim.md#recorded-l4-runs).
 
 ### Fibre detection against PyTorch
+
+These measurements used retired Qual V2 weights. For the current stream,
+use [compatible, independently pinned weights](docs/guides/field/native-networks.md).
+No replacement weights have production qualification.
 
 Both workers ran Qual V2 in FP32 on the same NVIDIA A100. Across 16 windows from
 PHerc 175A, the native worker predicted fibre probabilities in **48 ms per window**
@@ -83,14 +87,17 @@ require separate evidence from real scans.
 
 - **Try it locally.** [Install the native CLI and reconstruct a synthetic sheet](docs/tutorials/quick-start.md) on CPU without Python, weights or a GPU. Then [replay a real CT crop](docs/tutorials/native-real-crop.md).
 - **Work with your scan.** Follow the [calibrated CT workflow](docs/tutorials/native-volume.md), explore [Colab and Jupyter notebooks](notebooks/README.md) or use the [Web UI](studio/README.md) to plan jobs and inspect results.
-- **Automate a workflow.** Use the [C, C++ and Python SDK](docs/ref/workflow-sdk.md), the [winding-field CLI](docs/ref/field-pipeline.md), [queued workers](docs/ref/native-worker.md) or the [local MCP server](docs/ref/native-mcp.md).
+- **Automate a workflow.** Use the [C, C++ and Python SDK](docs/ref/workflow-sdk.md), [Studio web and MCP](studio/README.md), [queued workers](docs/ref/native-worker.md) or the [local MCP server](docs/ref/native-mcp.md).
 
 [All how-to guides](docs/README.md) · [Troubleshooting](docs/tutorials/quick-start.md#troubleshooting) · [Current research limits](docs/migration/STATUS.md)
 
 ## Project information
 
+Use the [Studio runbook](docs/guides/studio/runbook.md) for the native queue
+and the [OpenCode guide](docs/guides/development/opencode.md) for repository work.
+
 [Contributing](CONTRIBUTING.md) · [Specifications](docs/specification.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 
 Keep the repository and its artifacts private. The [MIT license](LICENSE) covers the code.
-Preserve the [Core](components/core/LICENSE) and [CLI](components/cli/LICENSE) licenses and
-[third-party notices](components/cli/THIRD_PARTY.md). [Scan data and illustrations](components/core/DATA.md) have separate terms.
+Preserve the [Core](components/core/LICENSE) and [CLI](engine/licenses/cli/LICENSE) licenses and
+[third-party notices](engine/licenses/cli/THIRD_PARTY.md). [Scan data and illustrations](components/core/DATA.md) have separate terms.

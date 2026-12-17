@@ -81,7 +81,7 @@ def _catalog(app):
                     "description": "Base64 bytes, at most 1 MiB decoded per upload chunk.",
                 }
                 required.append("body_base64")
-            if name in ("download_artifact", "run_output_file"):
+            if name in ("download_artifact", "run_output_file", "download_engine_product"):
                 properties.setdefault("headers", {"type": "object", "properties": {}, "additionalProperties": False})[
                     "properties"
                 ]["Range"] = {
@@ -225,7 +225,7 @@ class StudioMCP:
                         raise ValueError("Authentication overrides and control characters are not permitted")
                     headers[key] = str(value)
                 headers["Accept"] = "application/json"
-                if name in ("download_artifact", "run_output_file"):
+                if name in ("download_artifact", "run_output_file", "download_engine_product"):
                     headers.setdefault("Range", "bytes=0-1048575")
                 if name == "append_chunk":
                     body = base64.b64decode(arguments["body_base64"], validate=True)
@@ -263,7 +263,7 @@ class StudioMCP:
                 }
                 if not raw:
                     result["body"] = None
-                elif status < 400 and name in ("download_artifact", "run_output_file"):
+                elif status < 400 and name in ("download_artifact", "run_output_file", "download_engine_product"):
                     result["body_base64"] = base64.b64encode(raw).decode()
                 elif "json" in received_headers.get("content-type", ""):
                     result["body"] = json.loads(raw)

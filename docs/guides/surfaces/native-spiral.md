@@ -51,7 +51,7 @@ When several surfaces intersect one node, the radius estimate uses the
 midpoints of observed ranges narrower than 25 µm. A normalized separable
 Gaussian uses nearest-edge padding and never crosses the cut. The Z filter
 uses the first through last rows with accepted hits, as in the
-[reference rasterizer](../../../components/cli/src/winding_field/spiral_raster.py).
+[reference rasterizer](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/src/winding_field/spiral_raster.py).
 Empty margins stay in the output. They do not influence sheet selection.
 An internal gap remains part of the filter domain. For filtered
 support at or below `1e-3`, the current implementation uses interpolated

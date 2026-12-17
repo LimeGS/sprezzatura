@@ -4,7 +4,26 @@ Use `sprezzatura worker --root DIRECTORY --assignment FILE` to execute one
 staged scientific job. The worker calls the same C++ functions as the
 [CLI](../tutorials/native-workflow.md). It never launches a subprocess or an interpreter.
 It accepts CPU workflows and frozen model products. It exposes no shell,
-environment overrides, downloads, inference or CUDA plugin loading.
+assignment environment overrides, downloads or inference.
+
+## Optional CUDA field solver
+
+CPU is the default. On a private host the supervisor can authorize one
+field library. Set `WF_CUDA_LIBRARY` to the canonical absolute path of a
+regular file outside the queue, without symbolic links or additional
+hard links. Keep the library and its ancestors immutable to users and jobs.
+Set `STUDIO_ENGINE_CUDA_SHA256` to its reviewed lowercase SHA-256 in both
+the API and worker environments. Restrict device visibility to the reserved
+GPU before launching the worker.
+
+Only isolated `run`, `resume` and `verify` assignments with
+`workspace_only: true` can carry `cuda_sha256`. The assignment, environment,
+file digest and successful completion identify the same library. The worker
+checks that digest before and after processing. Use a resident FP64 PCG
+solver with Jacobi and `device: "cuda:0"`. The first visible device is the
+only selectable device. CPU fallback, CUDA SLIM and external execution
+providers are disabled on this queue. Run the [hardware check](../tutorials/native-gpu.md)
+before using it with real data.
 
 ## First attempt
 
@@ -142,6 +161,16 @@ Use the worker account to own the root, queue and managed directories.
 Set their mode to 0700. The worker creates the queue and managed
 directories if absent. Put workspaces below the root, outside the queue.
 
+The worker writes `runtime.json` under the queue lease. The
+`sprezzatura-queue-runtime-v1` record contains `binary_sha256` and
+`catalogue_sha256`. The SDK checks both before submission. A stopped
+consumer leaves its last identity on disk. Readiness also checks the lease.
+The SDK rejects duplicate JSON members and nonfinite numbers in receipts.
+The SDK serializes submissions with an exclusive advisory lock on the
+run directory. It rechecks the current receipt before a continuation and
+publishes with exclusive rename. After a host crash, reconcile the
+current attempt with the queue before issuing another request.
+
 Use these commands instead of the direct assignment in the first example.
 Start with an unused `product` path. The initial empty poll creates the
 directories. The second poll claims the staged assignment.
@@ -172,7 +201,7 @@ stop the consumer with a diagnostic. Inspect the inbox entry before restarting.
 Omit `--once` to poll continuously. A single process holds the queue lock
 throughout startup recovery and execution. It sorts each visible batch by ID
 without the `.json` suffix. It processes one job at a time. Queued jobs
-use the same assignment checks, digests, CPU restrictions and stop
+use the same assignment checks, digests, device restrictions and stop
 checkpoints.
 
 | Path under the queue | Meaning |
@@ -226,23 +255,9 @@ queued cancellation waits its turn behind the active job.
 
 ## Web UI compatibility
 
-The local queue has no network transport. Direct registration requires
-additional coordination. The paths below refer to the full integration
-checkout.
-
-- Registration and claim in `studio/services/api/studio_api/services/worker_service.py`
-  check the locked runtime identity and CLI image. Claiming selects the
-  oldest queued run without filtering by supported operation. A local
-  consumer could take a run it cannot execute.
-- The launcher in `studio/services/worker/studio_worker/launcher.py`
-  requires a pinned container image, isolated networking, restricted
-  privileges and read-only prepared mounts. The prepared entry point uses
-  a pinned Python verifier inside the container.
-- The observer in `studio/packages/adapters/studio_adapters/native.py`
-  checks the UI-specific `native-source.json`, runtime implementation
-  identity, checkpoint generation and publication descriptors. The C++
-  queue publishes independent scientific workflow manifests.
-
-The existing service remains responsible for authenticated registration,
-heartbeats, remote cancellation, fencing and UI publication. Local queue
-events carry no authority to update remote runs.
+The local queue has no network transport. The [Studio API](../guides/studio/architecture.md)
+and native worker share a private filesystem. Studio uses the SDK to
+validate assignments and published results. Use the [runbook](../guides/studio/runbook.md)
+to check runtime identity and consumer readiness. Local queue events alone
+cannot authorize updates to a project. The former CLI image deployment is
+preserved in the [historical comparison](../migration/studio.md).

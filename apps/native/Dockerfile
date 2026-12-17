@@ -13,7 +13,6 @@ WORKDIR /src
 COPY CMakeLists.txt ./
 COPY engine ./engine
 COPY apps/native ./apps/native
-COPY components/cli/src/winding_field/native ./components/cli/src/winding_field/native
 COPY tests/scripts ./tests/scripts
 COPY tests/fixtures/oracle/coupled.rows ./tests/fixtures/oracle/
 ARG JOBS=2
@@ -27,8 +26,8 @@ FROM runtime AS cpu
 COPY --from=build /dist/bin/sprezzatura /usr/local/bin/
 COPY docs/guides/surfaces/native-spiral.md /usr/share/doc/sprezzatura/
 COPY components/core/LICENSE /usr/share/doc/sprezzatura/core/
-COPY components/cli/LICENSE components/cli/THIRD_PARTY.md /usr/share/doc/sprezzatura/cli/
-COPY components/cli/licenses /usr/share/doc/sprezzatura/cli/licenses
+COPY engine/licenses/cli/LICENSE engine/licenses/cli/THIRD_PARTY.md /usr/share/doc/sprezzatura/cli/
+COPY engine/licenses/cli/licenses /usr/share/doc/sprezzatura/cli/licenses
 WORKDIR /data
 USER 65534:65534
 RUN ! command -v python && ! command -v python3 && sprezzatura doctor \

@@ -33,7 +33,7 @@ endif()
 # A full checkout and the C++ source archive build the workflow by default.
 # The small WFROWS1 container stages only engine/ and apps/native/.
 set(_workflow_default OFF)
-if(EXISTS "${WF_UPSTREAM_GEOMETRY}")
+if(EXISTS "${WF_GEOMETRY}")
   set(_workflow_default ON)
 endif()
 option(WF_WORKFLOW "Build the standalone C++ scientific CLI and SDK" ${_workflow_default})

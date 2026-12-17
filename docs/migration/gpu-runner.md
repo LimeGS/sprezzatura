@@ -1,5 +1,10 @@
 # Private GPU checks
 
+**Historical CLI profiles.** The following wheel and replay procedures
+require the original CLI. For the current engine, start with the
+[single-GPU smoke test](../tutorials/native-gpu.md) and review the
+[qualification scope](qualification.md).
+
 ## Prerequisites
 
 1. Obtain `REVIEWED_SHA` independently from the review. Use the full lowercase 40-digit commit hash.
@@ -15,8 +20,8 @@ Include the CLI test stack, CUDA-enabled PyTorch with device UUIDs, Triton
 and cuDSS. Match the CUDA version that PyTorch reports, independently of
 the host driver version.
 
-* For CUDA 12.8 use both [CLI](../../components/cli/docker/cli-cu128.txt) and
-  [SLIM](../../components/cli/docker/slim-cu128.txt) locks with hash checking,
+* For CUDA 12.8 use both [CLI](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docker/cli-cu128.txt) and
+  [SLIM](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docker/slim-cu128.txt) locks with hash checking,
   as in the CLI runtime installer. The launcher checks the GPU package versions
   from both files, including PyTorch, torchvision and Triton.
 * For CUDA 12.9 use the exact CLI `cuda-slim` extra. Do not overlay it on cu128.
@@ -29,7 +34,7 @@ software, provision a runner or change device visibility.
 ## Fresh cu128 host
 
 Use an Ubuntu 24.04 CUDA 12.8 development image with a compatible driver.
-Install [the Ubuntu development packages](../../components/cli/tools/ubuntu-packages.txt),
+Install [the Ubuntu development packages](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/ubuntu-packages.txt),
 `libssl-dev`, `ca-certificates` and `uv`. The runtime wheels alone do not
 provide the full CUDA compiler. Keep a writable, executable temporary
 directory available for the direct cuDSS probe. If the default mount forbids

@@ -1,4 +1,47 @@
 {
+  "opencode_workflow": {
+    "date": "2026-12-17",
+    "commands": 11,
+    "specialists": ["architect", "scientist", "native-engineer", "sdk-engineer", "qualification"],
+    "templates": ["experiment", "commit", "handoff"],
+    "reviewer": "scientific-reviewer",
+    "coverage_probe": "CLI-047",
+    "local_memory_sources": {
+      "gitIngest": "message",
+      "retainSessions": false,
+      "codebaseSurvey": false
+    },
+    "qualified": false
+  },
+  "documentation": {
+    "index": "docs/README.md",
+    "current_studio": "docs/guides/studio/runbook.md",
+    "history": "docs/migration/december-2026.md",
+    "checks": ["docs-audit", "spec-check", "docs-check", "docs-site"],
+    "qualified": false
+  },
+  "native_studio_queue": {
+    "fibre_cpu_review": {
+      "tested_candidate": "15ab3f02a03c9f38ec8ea6f5d463f13237f3c2cd",
+      "matching_engine_and_tests": "020114db9bdfeaaebbeabda103e2f92a40e09a04",
+      "manifest": "1f5d45c068a63b9c35d9c647d3f62f680c3aad5f:records/evidence/native-fibre-cpu.json",
+      "scope": "Synthetic CPU FP32 regression fixtures",
+      "SDK-072": "PASS",
+      "SDK-082": "PASS",
+      "qualified": false
+    },
+    "base": "d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2",
+    "qualified": false,
+    "scope": "Linux CPU, project API, MCP and Web against the C++ worker",
+    "checklist": "docs/migration/native-studio.md",
+    "historical_review": "records/native-operations.csv",
+    "native_start_operations": 8,
+    "host_cuda_field": "opt-in, CPU policy checks passed, hardware unverified",
+    "archived_visual_baselines": "macOS only",
+    "sdk": "native recipe handles and C++ CT crops, historical checkpoint conversion unqualified",
+    "gpu": "NOT_RUN",
+    "physical_review": "unassessed"
+  },
   "winding_input_study": {
     "base": "31f4854fe605649a6da0e364acabcb45fec2d799",
     "qualified": false,

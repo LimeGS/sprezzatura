@@ -16,7 +16,6 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 SOURCES = {
     "core": "components/core/src",
-    "cli": "components/cli/src/winding_field",
     "sdk": "python/sprezzatura/src/sprezzatura",
 }
 MAP = "records/inventory/science-map.csv"

@@ -1,583 +1,4 @@
 owner,source,profile,kind,package,requirement,license,bytes,consumer_count,example_consumer,import_sites,alternative_and_gate,decision
-cli,docker/build-constraints.txt,build-constraints,python-container,nanobind,nanobind==2.10.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/build-constraints.txt,build-constraints,python-container,packaging,packaging==26.3,unknown,unknown,2,tests/test_core_distribution.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/build-constraints.txt,build-constraints,python-container,pathspec,pathspec==1.1.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/build-constraints.txt,build-constraints,python-container,pybind11,pybind11==3.0.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/build-constraints.txt,build-constraints,python-container,scikit-build-core,scikit-build-core==0.11.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/build-constraints.txt,build-constraints,python-container,setuptools,setuptools==84.2.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/build-constraints.txt,build-constraints,python-container,wheel,wheel==0.46.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,anyio,anyio==4.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,avf-spline-generator,avf-spline-generator @ https://github.com/Qualzz/AVF_SPLINE_GENERATOR/archive/3c8b73628ca56cb28042b9b2e79439b2e1c693d2.tar.gz,unknown,unknown,10,src/winding_field/bounded_numba.py,nested,optional tracing / frozen AFV parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,click,click==8.5.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,contourpy,contourpy==1.4.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,cycler,cycler==0.12.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,dynamic-network-architectures,dynamic-network-architectures==0.4.4,unknown,unknown,1,src/winding_field/_vendor/qual_model.py,module,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,einops,einops==0.8.2,unknown,unknown,1,src/winding_field/_vendor/dinovol_2/model/dinov2_eva.py,module,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,filelock,filelock==4.2.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,fonttools,fonttools==4.68.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,fsspec,fsspec==2026.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,h11,h11==0.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,hf-xet,hf-xet==1.8.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,httpcore2,httpcore2==2.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,httpx2,httpx2==2.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,huggingface-hub,huggingface-hub==2.4.0,unknown,unknown,2,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/atlas_winding/atlas_mini_h.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,idna,idna==3.20,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,imageio,imageio==2.38.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,jinja2,jinja2==3.1.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,kiwisolver,kiwisolver==1.5.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,lazy-loader,lazy-loader==0.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,libigl,libigl==2.6.3,unknown,unknown,18,benchmarks/flatboi_prep.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,llvmlite,llvmlite==0.46.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,markupsafe,markupsafe==3.0.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,matplotlib,matplotlib==3.11.2,unknown,unknown,4,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,mpmath,mpmath==1.3.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,networkx,networkx==3.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,numba,numba==0.64.0,unknown,unknown,2,src/winding_field/bounded_numba.py,module,native loops / curve and clipping parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,numcodecs,numcodecs==0.17.1,unknown,unknown,9,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,numpy,numpy==2.4.6,unknown,unknown,336,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,packaging,packaging==24.1,unknown,unknown,2,tests/test_core_distribution.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,pillow,pillow==13.0.0,unknown,unknown,38,src/winding_field/flattening/original_pipeline.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,pyparsing,pyparsing==3.3.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,python-dateutil,python-dateutil==4.0.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,pyyaml,pyyaml==6.0.3,unknown,unknown,5,.github/tests/test_ci_workflows.py,module|nested,optional YAML / strict JSON and legacy recipes,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,safetensors,safetensors==0.8.0,unknown,unknown,1,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/atlas_winding/atlas_mini_h.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,scikit-image,scikit-image==0.26.0,unknown,unknown,5,src/winding_field/predict.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,scipy,scipy==1.18.1,unknown,unknown,45,examples/block_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,setuptools,setuptools==84.2.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,sympy,sympy==1.14.0,unknown,unknown,1,tools/validate_tifxyz_witness.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,tifffile,tifffile==2026.10.15,unknown,unknown,34,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,timm,timm==1.0.22,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,torch,torch==2.10.0+cpu,unknown,unknown,54,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,torchvision,torchvision==0.25.0+cpu,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,tqdm,tqdm==4.66.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,truststore,truststore==0.10.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,typing-extensions,typing-extensions==4.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,tzdata,tzdata==2026.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cpu.txt,cli-cpu,python-container,vc-reader,vc-reader @ https://github.com/LimeGS/villa/archive/84207424c3a988e6cafe6b50fe7d4d7e5f839929.tar.gz#subdirectory=vc_reader,unknown,unknown,9,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,anyio,anyio==4.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,avf-spline-generator,avf-spline-generator @ https://github.com/Qualzz/AVF_SPLINE_GENERATOR/archive/3c8b73628ca56cb28042b9b2e79439b2e1c693d2.tar.gz,unknown,unknown,10,src/winding_field/bounded_numba.py,nested,optional tracing / frozen AFV parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,click,click==8.5.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,contourpy,contourpy==1.4.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,cuda-bindings,cuda-bindings==12.9.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,cuda-pathfinder,cuda-pathfinder==1.8.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,cycler,cycler==0.12.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,dynamic-network-architectures,dynamic-network-architectures==0.4.4,unknown,unknown,1,src/winding_field/_vendor/qual_model.py,module,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,einops,einops==0.8.2,unknown,unknown,1,src/winding_field/_vendor/dinovol_2/model/dinov2_eva.py,module,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,filelock,filelock==4.2.9,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,fonttools,fonttools==4.68.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,fsspec,fsspec==2026.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,h11,h11==0.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,hf-xet,hf-xet==1.8.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,httpcore2,httpcore2==2.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,httpx2,httpx2==2.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,huggingface-hub,huggingface-hub==2.4.0,unknown,unknown,2,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/atlas_winding/atlas_mini_h.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,idna,idna==3.20,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,imageio,imageio==2.38.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,jinja2,jinja2==3.1.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,kiwisolver,kiwisolver==1.5.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,lazy-loader,lazy-loader==0.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,libigl,libigl==2.6.3,unknown,unknown,18,benchmarks/flatboi_prep.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,llvmlite,llvmlite==0.46.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,markupsafe,markupsafe==3.0.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,matplotlib,matplotlib==3.11.2,unknown,unknown,4,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,mpmath,mpmath==1.3.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,networkx,networkx==3.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,numba,numba==0.64.0,unknown,unknown,2,src/winding_field/bounded_numba.py,module,native loops / curve and clipping parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,numcodecs,numcodecs==0.17.1,unknown,unknown,9,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,numpy,numpy==2.4.6,unknown,unknown,336,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-cublas-cu12,nvidia-cublas-cu12==12.8.4.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-cuda-cupti-cu12,nvidia-cuda-cupti-cu12==12.8.90,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-cuda-nvrtc-cu12,nvidia-cuda-nvrtc-cu12==12.8.93,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-cuda-runtime-cu12,nvidia-cuda-runtime-cu12==12.8.90,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-cudnn-cu12,nvidia-cudnn-cu12==9.10.2.21,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-cufft-cu12,nvidia-cufft-cu12==11.3.3.83,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-cufile-cu12,nvidia-cufile-cu12==1.13.1.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-curand-cu12,nvidia-curand-cu12==10.3.9.90,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-cusolver-cu12,nvidia-cusolver-cu12==11.7.3.90,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-cusparse-cu12,nvidia-cusparse-cu12==12.5.8.93,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-cusparselt-cu12,nvidia-cusparselt-cu12==0.7.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-nccl-cu12,nvidia-nccl-cu12==2.27.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-nvjitlink-cu12,nvidia-nvjitlink-cu12==12.8.93,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-nvshmem-cu12,nvidia-nvshmem-cu12==3.4.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,nvidia-nvtx-cu12,nvidia-nvtx-cu12==12.8.90,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,packaging,packaging==26.3,unknown,unknown,2,tests/test_core_distribution.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,pillow,pillow==13.0.0,unknown,unknown,38,src/winding_field/flattening/original_pipeline.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,pyparsing,pyparsing==3.3.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,python-dateutil,python-dateutil==4.0.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,pyyaml,pyyaml==6.0.3,unknown,unknown,5,.github/tests/test_ci_workflows.py,module|nested,optional YAML / strict JSON and legacy recipes,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,safetensors,safetensors==0.8.0,unknown,unknown,1,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/atlas_winding/atlas_mini_h.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,scikit-image,scikit-image==0.26.0,unknown,unknown,5,src/winding_field/predict.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,scipy,scipy==1.18.1,unknown,unknown,45,examples/block_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,setuptools,setuptools==84.2.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,sympy,sympy==1.14.0,unknown,unknown,1,tools/validate_tifxyz_witness.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,tifffile,tifffile==2026.10.15,unknown,unknown,34,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,timm,timm==1.0.22,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,torch,torch==2.10.0+cu128,unknown,unknown,54,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,torchvision,torchvision==0.25.0+cu128,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,tqdm,tqdm==4.70.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,triton,triton==3.6.0,unknown,unknown,2,src/winding_field/_vendor/dinovol_2/ops/channel_norm.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,truststore,truststore==0.10.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,typing-extensions,typing-extensions==4.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,tzdata,tzdata==2026.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli-cu128.txt,cli-cu128,python-container,vc-reader,vc-reader @ https://github.com/LimeGS/villa/archive/84207424c3a988e6cafe6b50fe7d4d7e5f839929.tar.gz#subdirectory=vc_reader,unknown,unknown,9,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/cli.in,cli,python-container,torch,torch==2.10.0,unknown,unknown,54,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
-cli,docker/cli.in,cli,python-container,winding-field,winding-field @ git+https://github.com/LimeGS/winding-field@9e43c8aa52cfa3de7ffc286a347410e8f36366eb,unknown,unknown,230,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,absl-py,absl-py==2.5.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,accelerate,accelerate==1.15.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,acvl-utils,acvl-utils==0.2.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,aiobotocore,aiobotocore==3.10.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,aiohappyeyeballs,aiohappyeyeballs==2.7.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,aiohttp,aiohttp==3.14.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,aioitertools,aioitertools==0.13.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,aiosignal,aiosignal==1.4.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,annotated-types,annotated-types==0.8.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,anyio,anyio==4.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,attrs,attrs==26.1.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,batchgenerators,batchgenerators==0.25.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,batchgeneratorsv2,batchgeneratorsv2==0.3.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,blosc2,blosc2==4.14.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,bokeh,bokeh==3.10.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,boto3,boto3==1.43.117,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,botocore,botocore==1.43.117,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,cachetools,cachetools==7.3.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,certifi,certifi==2026.10.23,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,cffi,cffi==2.1.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,charset-normalizer,charset-normalizer==3.5.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,click,click==8.5.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,cloudpickle,cloudpickle==3.1.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,connected-components-3d,connected-components-3d==4.1.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,contourpy,contourpy==1.4.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,cwevals,cwevals==0.0.1b3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,cycler,cycler==0.12.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,dask,dask==2026.8.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,dask-image,dask-image==2026.5.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,diffusers,diffusers==0.42.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,distro,distro==1.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,docstring-parser,docstring-parser==0.18.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,donfig,donfig==0.8.1.post1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,dynamic-network-architectures,dynamic-network-architectures==0.4.4,unknown,unknown,1,src/winding_field/_vendor/qual_model.py,module,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,edt,edt==3.1.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,einops,einops==0.8.2,unknown,unknown,1,src/winding_field/_vendor/dinovol_2/model/dinov2_eva.py,module,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,fft-conv-pytorch,fft-conv-pytorch==1.2.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,filelock,filelock==4.2.9,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,fonttools,fonttools==4.68.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,frozenlist,frozenlist==1.8.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,fsspec,fsspec==2026.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,fvcore,fvcore==0.1.5.post20221221,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,google-crc32c,google-crc32c==1.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,googleapis-common-protos,googleapis-common-protos==1.76.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,graphviz,graphviz==0.21,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,grpcio,grpcio==1.85.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,h11,h11==0.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,h2,h2==4.4.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,hf-xet,hf-xet==1.8.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,hpack,hpack==4.2.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,httpcore,httpcore==1.0.9,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,httpcore2,httpcore2==2.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,httpx,httpx==0.28.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,httpx2,httpx2==2.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,huggingface-hub,huggingface-hub==2.4.0,unknown,unknown,2,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/atlas_winding/atlas_mini_h.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,hyperframe,hyperframe==6.1.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,idna,idna==3.20,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,imagecodecs,imagecodecs==2026.10.10,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,imageio,imageio==2.38.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,importlib-metadata,importlib-metadata==10.1.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,iopath,iopath==0.1.10,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,jinja2,jinja2==3.1.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,jmespath,jmespath==1.1.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,joblib,joblib==1.6.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,kiwisolver,kiwisolver==1.5.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,lazy-loader,lazy-loader==0.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,lightning-utilities,lightning-utilities==0.15.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,llvmlite,llvmlite==0.50.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,locket,locket==1.0.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,lxml,lxml==6.1.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,markdown,markdown==3.11.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,markdown-it-py,markdown-it-py==4.2.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,markupsafe,markupsafe==3.0.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,matplotlib,matplotlib==3.11.2,unknown,unknown,4,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,mdurl,mdurl==0.1.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,ml-dtypes,ml-dtypes==0.6.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,monai,monai==1.6.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,mpmath,mpmath==1.3.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,msgpack,msgpack==1.2.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,msgspec,msgspec==0.22.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,multidict,multidict==7.2.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,narwhals,narwhals==2.28.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,ndindex,ndindex==1.10.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,nest-asyncio,nest-asyncio==1.6.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,networkx,networkx==3.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,nibabel,nibabel==5.4.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,nnunetv2,nnunetv2==2.8.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,numba,numba==0.68.1,unknown,unknown,2,src/winding_field/bounded_numba.py,module,native loops / curve and clipping parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,numcodecs,numcodecs==0.16.6,unknown,unknown,9,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,numexpr,numexpr==2.14.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,numpy,numpy==2.5.4,unknown,unknown,336,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,opencv-python-headless,opencv-python-headless==5.0.0.93,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,opentelemetry-api,opentelemetry-api==1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,opentelemetry-exporter-http-transport,opentelemetry-exporter-http-transport==0.66b2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,opentelemetry-exporter-otlp-common,opentelemetry-exporter-otlp-common==0.66b2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,opentelemetry-exporter-otlp-proto-common,opentelemetry-exporter-otlp-proto-common==1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,opentelemetry-exporter-otlp-proto-http,opentelemetry-exporter-otlp-proto-http==1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,opentelemetry-proto,opentelemetry-proto==1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,opentelemetry-sdk,opentelemetry-sdk==1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,opentelemetry-semantic-conventions,opentelemetry-semantic-conventions==0.66b2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,packaging,packaging==26.3,unknown,unknown,2,tests/test_core_distribution.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,pandas,pandas==3.1.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,partd,partd==1.4.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,pillow,pillow==13.0.0,unknown,unknown,38,src/winding_field/flattening/original_pipeline.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,pims,pims==0.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,platformdirs,platformdirs==4.14.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,plotly,plotly==7.1.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,portalocker,portalocker==4.4.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,propcache,propcache==0.5.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,protobuf,protobuf==7.36.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,psutil,psutil==7.2.2,unknown,unknown,1,benchmarks/spiral_turn_pipeline.py,module,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,pycparser,pycparser==3.12,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,pydantic,pydantic==2.14.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,pydantic-core,pydantic-core==2.50.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,pygments,pygments==2.21.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,pynrrd,pynrrd==1.1.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,pyparsing,pyparsing==3.3.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,python-dateutil,python-dateutil==2.9.0.post0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,pytorch-lightning,pytorch-lightning==2.6.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,pytorch-optimizer,pytorch-optimizer==4.1.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,pyyaml,pyyaml==6.0.3,unknown,unknown,5,.github/tests/test_ci_workflows.py,module|nested,optional YAML / strict JSON and legacy recipes,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,rdkit,rdkit==2026.9.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,regex,regex==2026.9.29,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,requests,requests==2.34.2,unknown,unknown,3,tools/scroll/fetch_lasagna_ledger.py,module,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,rich,rich==15.0.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,s3fs,s3fs==2026.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,s3transfer,s3transfer==0.19.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,safetensors,safetensors==0.8.0,unknown,unknown,1,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/atlas_winding/atlas_mini_h.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,scikit-image,scikit-image==0.26.0,unknown,unknown,5,src/winding_field/predict.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,scikit-learn,scikit-learn==1.9.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,scipy,scipy==1.18.1,unknown,unknown,45,examples/block_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,seaborn,seaborn==0.13.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,setuptools,setuptools==84.2.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,simpleitk,simpleitk==2.5.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,six,six==1.17.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,slicerator,slicerator==1.1.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,sniffio,sniffio==1.3.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,soundfile,soundfile==0.14.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,sympy,sympy==1.14.0,unknown,unknown,1,tools/validate_tifxyz_witness.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,tabulate,tabulate==0.10.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,tensorboard,tensorboard==2.21.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,tensorboard-data-server,tensorboard-data-server==0.7.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,tensorstore,tensorstore==0.1.86,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,termcolor,termcolor==3.3.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,threadpoolctl,threadpoolctl==3.8.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,tifffile,tifffile==2026.10.15,unknown,unknown,34,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,timm,timm==1.0.22,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,toolz,toolz==1.2.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,torch,torch==2.10.0+cpu,unknown,unknown,54,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,torchmetrics,torchmetrics==1.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,torchvision,torchvision==0.25.0+cpu,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,tornado,tornado==6.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,tqdm,tqdm==4.70.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,truststore,truststore==0.10.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,typed-argument-parser,typed-argument-parser==1.12.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,typing-extensions,typing-extensions==4.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,typing-inspection,typing-inspection==0.4.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,urllib3,urllib3==2.8.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,vesuvius-lasagna,vesuvius-lasagna @ https://github.com/ScrollPrize/villa/archive/b29f310957c7b29e7d332f9876e0e487819cfaa3.tar.gz#subdirectory=lasagna,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,wandb,wandb==0.31.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,werkzeug,werkzeug==3.1.9,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,wrapt,wrapt==2.5.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,xxhash,xxhash==4.0.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,xyzservices,xyzservices==2026.9.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,yacs,yacs==0.1.8,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,yarl,yarl==1.25.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,zarr,zarr==3.4.2,unknown,unknown,1,src/winding_field/lasagna_worker.py,nested,Studio v2 reader only / chunk and metadata parity,NOT_RUN
-cli,docker/lasagna-cpu.txt,lasagna-cpu,python-container,zipp,zipp==4.1.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,absl-py,absl-py==2.5.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,accelerate,accelerate==1.15.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,acvl-utils,acvl-utils==0.2.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,aiobotocore,aiobotocore==3.10.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,aiohappyeyeballs,aiohappyeyeballs==2.7.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,aiohttp,aiohttp==3.14.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,aioitertools,aioitertools==0.13.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,aiosignal,aiosignal==1.4.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,annotated-types,annotated-types==0.8.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,anyio,anyio==4.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,attrs,attrs==26.1.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,batchgenerators,batchgenerators==0.25.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,batchgeneratorsv2,batchgeneratorsv2==0.3.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,blosc2,blosc2==4.14.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,bokeh,bokeh==3.10.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,boto3,boto3==1.43.117,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,botocore,botocore==1.43.117,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,cachetools,cachetools==7.3.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,certifi,certifi==2026.10.23,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,cffi,cffi==2.1.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,charset-normalizer,charset-normalizer==3.5.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,click,click==8.5.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,cloudpickle,cloudpickle==3.1.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,connected-components-3d,connected-components-3d==4.1.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,contourpy,contourpy==1.4.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,cuda-bindings,cuda-bindings==12.9.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,cuda-pathfinder,cuda-pathfinder==1.8.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,cwevals,cwevals==0.0.1b3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,cycler,cycler==0.12.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,dask,dask==2026.8.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,dask-image,dask-image==2026.5.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,diffusers,diffusers==0.42.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,distro,distro==1.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,docstring-parser,docstring-parser==0.18.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,donfig,donfig==0.8.1.post1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,dynamic-network-architectures,dynamic-network-architectures==0.4.4,unknown,unknown,1,src/winding_field/_vendor/qual_model.py,module,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,edt,edt==3.1.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,einops,einops==0.8.2,unknown,unknown,1,src/winding_field/_vendor/dinovol_2/model/dinov2_eva.py,module,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,fft-conv-pytorch,fft-conv-pytorch==1.2.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,filelock,filelock==4.2.9,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,fonttools,fonttools==4.68.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,frozenlist,frozenlist==1.8.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,fsspec,fsspec==2026.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,fvcore,fvcore==0.1.5.post20221221,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,google-crc32c,google-crc32c==1.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,googleapis-common-protos,googleapis-common-protos==1.76.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,graphviz,graphviz==0.21,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,grpcio,grpcio==1.85.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,h11,h11==0.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,h2,h2==4.4.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,hf-xet,hf-xet==1.8.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,hpack,hpack==4.2.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,httpcore,httpcore==1.0.9,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,httpcore2,httpcore2==2.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,httpx,httpx==0.28.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,httpx2,httpx2==2.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,huggingface-hub,huggingface-hub==2.4.0,unknown,unknown,2,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/atlas_winding/atlas_mini_h.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,hyperframe,hyperframe==6.1.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,idna,idna==3.20,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,imagecodecs,imagecodecs==2026.10.10,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,imageio,imageio==2.38.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,importlib-metadata,importlib-metadata==10.1.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,iopath,iopath==0.1.10,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,jinja2,jinja2==3.1.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,jmespath,jmespath==1.1.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,joblib,joblib==1.6.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,kiwisolver,kiwisolver==1.5.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,lazy-loader,lazy-loader==0.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,lightning-utilities,lightning-utilities==0.15.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,llvmlite,llvmlite==0.50.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,locket,locket==1.0.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,lxml,lxml==6.1.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,markdown,markdown==3.11.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,markdown-it-py,markdown-it-py==4.2.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,markupsafe,markupsafe==3.0.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,matplotlib,matplotlib==3.11.2,unknown,unknown,4,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,mdurl,mdurl==0.1.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,ml-dtypes,ml-dtypes==0.6.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,monai,monai==1.6.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,mpmath,mpmath==1.3.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,msgpack,msgpack==1.2.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,msgspec,msgspec==0.22.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,multidict,multidict==7.2.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,narwhals,narwhals==2.28.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,ndindex,ndindex==1.10.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nest-asyncio,nest-asyncio==1.6.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,networkx,networkx==3.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nibabel,nibabel==5.4.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nnunetv2,nnunetv2==2.8.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,numba,numba==0.68.1,unknown,unknown,2,src/winding_field/bounded_numba.py,module,native loops / curve and clipping parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,numcodecs,numcodecs==0.16.6,unknown,unknown,9,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,numexpr,numexpr==2.14.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,numpy,numpy==2.5.4,unknown,unknown,336,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-cublas-cu12,nvidia-cublas-cu12==12.8.4.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-cuda-cupti-cu12,nvidia-cuda-cupti-cu12==12.8.90,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-cuda-nvrtc-cu12,nvidia-cuda-nvrtc-cu12==12.8.93,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-cuda-runtime-cu12,nvidia-cuda-runtime-cu12==12.8.90,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-cudnn-cu12,nvidia-cudnn-cu12==9.10.2.21,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-cufft-cu12,nvidia-cufft-cu12==11.3.3.83,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-cufile-cu12,nvidia-cufile-cu12==1.13.1.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-curand-cu12,nvidia-curand-cu12==10.3.9.90,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-cusolver-cu12,nvidia-cusolver-cu12==11.7.3.90,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-cusparse-cu12,nvidia-cusparse-cu12==12.5.8.93,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-cusparselt-cu12,nvidia-cusparselt-cu12==0.7.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-nccl-cu12,nvidia-nccl-cu12==2.27.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-nvjitlink-cu12,nvidia-nvjitlink-cu12==12.8.93,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-nvshmem-cu12,nvidia-nvshmem-cu12==3.4.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,nvidia-nvtx-cu12,nvidia-nvtx-cu12==12.8.90,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,opencv-python-headless,opencv-python-headless==5.0.0.93,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,opentelemetry-api,opentelemetry-api==1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,opentelemetry-exporter-http-transport,opentelemetry-exporter-http-transport==0.66b2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,opentelemetry-exporter-otlp-common,opentelemetry-exporter-otlp-common==0.66b2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,opentelemetry-exporter-otlp-proto-common,opentelemetry-exporter-otlp-proto-common==1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,opentelemetry-exporter-otlp-proto-http,opentelemetry-exporter-otlp-proto-http==1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,opentelemetry-proto,opentelemetry-proto==1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,opentelemetry-sdk,opentelemetry-sdk==1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,opentelemetry-semantic-conventions,opentelemetry-semantic-conventions==0.66b2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,packaging,packaging==26.3,unknown,unknown,2,tests/test_core_distribution.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,pandas,pandas==3.1.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,partd,partd==1.4.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,pillow,pillow==13.0.0,unknown,unknown,38,src/winding_field/flattening/original_pipeline.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,pims,pims==0.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,platformdirs,platformdirs==4.14.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,plotly,plotly==7.1.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,portalocker,portalocker==4.4.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,propcache,propcache==0.5.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,protobuf,protobuf==7.36.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,psutil,psutil==7.2.2,unknown,unknown,1,benchmarks/spiral_turn_pipeline.py,module,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,pycparser,pycparser==3.12,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,pydantic,pydantic==2.14.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,pydantic-core,pydantic-core==2.50.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,pygments,pygments==2.21.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,pynrrd,pynrrd==1.1.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,pyparsing,pyparsing==3.3.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,python-dateutil,python-dateutil==2.9.0.post0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,pytorch-lightning,pytorch-lightning==2.6.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,pytorch-optimizer,pytorch-optimizer==4.1.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,pyyaml,pyyaml==6.0.3,unknown,unknown,5,.github/tests/test_ci_workflows.py,module|nested,optional YAML / strict JSON and legacy recipes,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,rdkit,rdkit==2026.9.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,regex,regex==2026.9.29,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,requests,requests==2.34.2,unknown,unknown,3,tools/scroll/fetch_lasagna_ledger.py,module,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,rich,rich==15.0.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,s3fs,s3fs==2026.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,s3transfer,s3transfer==0.19.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,safetensors,safetensors==0.8.0,unknown,unknown,1,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/atlas_winding/atlas_mini_h.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,scikit-image,scikit-image==0.26.0,unknown,unknown,5,src/winding_field/predict.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,scikit-learn,scikit-learn==1.9.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,scipy,scipy==1.18.1,unknown,unknown,45,examples/block_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,seaborn,seaborn==0.13.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,setuptools,setuptools==84.2.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,simpleitk,simpleitk==2.5.7,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,six,six==1.17.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,slicerator,slicerator==1.1.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,sniffio,sniffio==1.3.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,soundfile,soundfile==0.14.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,sympy,sympy==1.14.0,unknown,unknown,1,tools/validate_tifxyz_witness.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,tabulate,tabulate==0.10.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,tensorboard,tensorboard==2.21.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,tensorboard-data-server,tensorboard-data-server==0.7.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,tensorstore,tensorstore==0.1.86,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,termcolor,termcolor==3.3.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,threadpoolctl,threadpoolctl==3.8.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,tifffile,tifffile==2026.10.15,unknown,unknown,34,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,timm,timm==1.0.22,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,toolz,toolz==1.2.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,torch,torch==2.10.0+cu128,unknown,unknown,54,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,torchmetrics,torchmetrics==1.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,torchvision,torchvision==0.25.0+cu128,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,tornado,tornado==6.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,tqdm,tqdm==4.70.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,triton,triton==3.6.0,unknown,unknown,2,src/winding_field/_vendor/dinovol_2/ops/channel_norm.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,truststore,truststore==0.10.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,typed-argument-parser,typed-argument-parser==1.12.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,typing-extensions,typing-extensions==4.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,typing-inspection,typing-inspection==0.4.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,urllib3,urllib3==2.8.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,vesuvius-lasagna,vesuvius-lasagna @ https://github.com/ScrollPrize/villa/archive/b29f310957c7b29e7d332f9876e0e487819cfaa3.tar.gz#subdirectory=lasagna,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,wandb,wandb==0.31.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,werkzeug,werkzeug==3.1.9,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,wrapt,wrapt==2.5.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,xxhash,xxhash==4.0.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,xyzservices,xyzservices==2026.9.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,yacs,yacs==0.1.8,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,yarl,yarl==1.25.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,zarr,zarr==3.4.2,unknown,unknown,1,src/winding_field/lasagna_worker.py,nested,Studio v2 reader only / chunk and metadata parity,NOT_RUN
-cli,docker/lasagna-cu128.txt,lasagna-cu128,python-container,zipp,zipp==4.1.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna-overrides.txt,lasagna-overrides,python-container,moviepy,"moviepy ; python_version < ""0""",unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna.in,lasagna,python-container,cwevals,cwevals==0.0.1b3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna.in,lasagna,python-container,pillow,pillow==13.0.0,unknown,unknown,38,src/winding_field/flattening/original_pipeline.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna.in,lasagna,python-container,torch,torch==2.10.0,unknown,unknown,54,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
-cli,docker/lasagna.in,lasagna,python-container,torchvision,torchvision==0.25.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna.in,lasagna,python-container,vesuvius-lasagna,vesuvius-lasagna @ https://github.com/ScrollPrize/villa/archive/b29f310957c7b29e7d332f9876e0e487819cfaa3.tar.gz#subdirectory=lasagna,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/lasagna.in,lasagna,python-container,wandb,wandb==0.31.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/slim-cu128.in,slim-cu128,python-container,cuda-toolkit,cuda-toolkit==12.8.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/slim-cu128.in,slim-cu128,python-container,cupy-cuda12x,cupy-cuda12x==13.6.0,unknown,unknown,1,src/winding_field/flattening/slim_cuda.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/slim-cu128.in,slim-cu128,python-container,fastrlock,fastrlock==0.8.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/slim-cu128.in,slim-cu128,python-container,nvidia-cuda-nvcc-cu12,nvidia-cuda-nvcc-cu12==12.8.93,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/slim-cu128.in,slim-cu128,python-container,nvidia-cudss-cu12,nvidia-cudss-cu12==1.0.0.35,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/slim-cu128.txt,slim-cu128,python-container,cuda-toolkit,cuda-toolkit==12.8.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/slim-cu128.txt,slim-cu128,python-container,cupy-cuda12x,cupy-cuda12x==13.6.0,unknown,unknown,1,src/winding_field/flattening/slim_cuda.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,docker/slim-cu128.txt,slim-cu128,python-container,fastrlock,fastrlock==0.8.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/slim-cu128.txt,slim-cu128,python-container,nvidia-cuda-nvcc-cu12,nvidia-cuda-nvcc-cu12==12.8.93,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,docker/slim-cu128.txt,slim-cu128,python-container,nvidia-cudss-cu12,nvidia-cudss-cu12==1.0.0.35,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,provenance/core.json,provenance,upstream,core,9e43c8aa52cfa3de7ffc286a347410e8f36366eb,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,provenance/flatboi.json,provenance,upstream,flatboi,fc25b4d1f160b494eee5e5f69726df2c1008bf26,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,provenance/lasagna.json,inference,model,scrollprize/lasagna/model_current.pt,de45f01147adea9f4ad0f621b1ccd885a1f03760,unknown,558287587,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,provenance/lasagna.json,provenance,upstream,lasagna,b29f310957c7b29e7d332f9876e0e487819cfaa3,unknown,unknown,1,src/winding_field/lasagna_worker.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,provenance/qual.json,inference,model,checkpoint_final.pth,2a8a26a70754a5d90aeca91f9ef8e7130e6e4f81,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,provenance/villa.json,provenance,upstream,villa,b29f310957c7b29e7d332f9876e0e487819cfaa3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,provenance/winding-surface.json,inference,model,atlas_joint_192_v4_step9000.pt,dcd02fe36a8dcc9bdda35c8b0b70106681e73992,unknown,1945523111,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,provenance/winding-surface.json,provenance,upstream,winding-surface,514d256b8c73e4bf6f6ac8037245ec8237ae6d71,"MIT (villa/dinovol), Apache-2.0 (DINOv2/dynamic-network-architectures), and DINOv3 License Agreement",unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,build,python-direct,setuptools,setuptools>=77,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,build,python-direct,wheel,wheel,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,cuda-slim,python-direct,cupy-cuda12x,cupy-cuda12x==13.6.0,unknown,unknown,1,src/winding_field/flattening/slim_cuda.py,nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,cuda-slim,python-direct,nvidia-cublas-cu12,nvidia-cublas-cu12==12.9.2.10,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,cuda-slim,python-direct,nvidia-cuda-nvcc-cu12,nvidia-cuda-nvcc-cu12==12.9.86,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,cuda-slim,python-direct,nvidia-cuda-nvrtc-cu12,nvidia-cuda-nvrtc-cu12==12.9.86,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,cuda-slim,python-direct,nvidia-cuda-runtime-cu12,nvidia-cuda-runtime-cu12==12.9.79,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,cuda-slim,python-direct,nvidia-cudss-cu12,nvidia-cudss-cu12==1.0.0.35,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,generation,python-direct,avf-spline-generator,avf-spline-generator @ https://github.com/Qualzz/AVF_SPLINE_GENERATOR/archive/3c8b73628ca56cb28042b9b2e79439b2e1c693d2.tar.gz,unknown,unknown,10,src/winding_field/bounded_numba.py,nested,optional tracing / frozen AFV parity,NOT_RUN
-cli,pyproject.toml,models,python-direct,dynamic-network-architectures,dynamic-network-architectures==0.4.4,unknown,unknown,1,src/winding_field/_vendor/qual_model.py,module,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,plot,python-direct,matplotlib,"matplotlib>=3.8,<4",unknown,unknown,4,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,Pillow,Pillow>=10,unknown,unknown,38,src/winding_field/flattening/original_pipeline.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,libigl,libigl==2.6.3,unknown,unknown,18,benchmarks/flatboi_prep.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,numcodecs,numcodecs>=0.12,unknown,unknown,9,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,numpy,"numpy>=1.26,<3",unknown,unknown,336,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,scikit-image,scikit-image>=0.22,unknown,unknown,5,src/winding_field/predict.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,scipy,scipy>=1.11,unknown,unknown,45,examples/block_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,tifffile,tifffile>=2023.7,unknown,unknown,34,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,torch,torch>=2.6,unknown,unknown,54,benchmarks/field_cpu.py,module|nested,native solver only / decoded field parity,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,vc-reader,vc-reader @ https://github.com/LimeGS/villa/archive/84207424c3a988e6cafe6b50fe7d4d7e5f839929.tar.gz#subdirectory=vc_reader,unknown,unknown,9,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,runtime,python-direct,winding-field,winding-field @ git+https://github.com/LimeGS/winding-field@9e43c8aa52cfa3de7ffc286a347410e8f36366eb,unknown,unknown,230,benchmarks/field_cpu.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,test,python-direct,PyYAML,"PyYAML>=6,<7",unknown,unknown,5,.github/tests/test_ci_workflows.py,module|nested,optional YAML / strict JSON and legacy recipes,NOT_RUN
-cli,pyproject.toml,test,python-direct,build,build>=1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,test,python-direct,matplotlib,"matplotlib>=3.8,<4",unknown,unknown,4,docker/verify-runtime.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,test,python-direct,pytest,pytest>=8,unknown,unknown,188,.github/tests/test_ci_workflows.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-cli,pyproject.toml,tifxyz,python-direct,tifffile,tifffile>=2023.7,unknown,unknown,34,benchmarks/flatboi_public_roi.py,module|nested,lazy codec / array-only import and TIFXYZ roundtrip,NOT_RUN
-cli,pyproject.toml,yaml,python-direct,PyYAML,"PyYAML>=6,<7",unknown,unknown,5,.github/tests/test_ci_workflows.py,module|nested,optional YAML / strict JSON and legacy recipes,NOT_RUN
-cli,src/winding_field/_vendor/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/dinovol_2/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/dinovol_2/model/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/dinovol_2/model/_timm_layers.py,runtime,bundled,_timm_layers.py,3201ab3538c644b53517692a0530c9ba8aa45e61d5dee441293b4495c891a20d,see THIRD_PARTY.md,7583,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/dinovol_2/model/backbone.py,runtime,bundled,backbone.py,687a2f2a896f2197553d5d8d7a3fc02fae0bc478e1686a05671e0351f09a23cf,see THIRD_PARTY.md,10193,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/dinovol_2/model/dinov2_eva.py,runtime,bundled,dinov2_eva.py,2c7737ad6545b2e51ef94b8c10bd53145343a6d8b2d70f65c036423a916982cf,see THIRD_PARTY.md,56532,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/dinovol_2/model/patch_encode_decode.py,runtime,bundled,patch_encode_decode.py,21d772698c730584400d31f8e6476a2fe46cf35d015d21c4771f3351191d4bc7,see THIRD_PARTY.md,31184,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/dinovol_2/model/rope.py,runtime,bundled,rope.py,c76894d9c82f3a0df3f786f7e2f0bf0e68d4f609ca92bc77395ebaa0295d34f2,see THIRD_PARTY.md,21299,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/dinovol_2/ops/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/dinovol_2/ops/channel_norm.py,runtime,bundled,channel_norm.py,c051a9fb096d31ff5ff904697eb5812e55299198d5b9cb35c5666d2163f37022,see THIRD_PARTY.md,9926,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/dinovol_2/ops/point_embeddings.py,runtime,bundled,point_embeddings.py,62336a80db24304331b7262034a0649d6d08664326b8600f8fcf8201f048731a,see THIRD_PARTY.md,9875,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/dinovol_2/training/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/dinovol_2/training/checkpoint.py,runtime,bundled,checkpoint.py,9d24d9068cdce03cd8829d1a3fe46895da74388c0c59f9d63788b4a3ab80f1a8,see THIRD_PARTY.md,1758,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/qual_model.py,runtime,bundled,qual_model.py,26b9781e6eb6f20b65f272a491f1856e300b9066ef673f2cecdbb247ce6b3323,see THIRD_PARTY.md,2729,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/qual_plans.json,runtime,bundled,qual_plans.json,a81fd986d0812688de753a72360706897b0bd29e55fd1d6d0cb29f7e31063f65,see THIRD_PARTY.md,7577,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/models/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/models/utilities/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/models/utilities/utils.py,runtime,bundled,utils.py,63ba098067e263618b01f21d790f7817a8b7e23863d9ca463cd5a69070838571,see THIRD_PARTY.md,20679,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/neural_tracing/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/neural_tracing/fiber_trace/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/neural_tracing/fiber_trace/model.py,runtime,bundled,model.py,559daef2215e1e31817520f7f70bb742b5ddda4da20e35d0dc9a3eb2e22d1870,see THIRD_PARTY.md,8600,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/neural_tracing/fiber_trace_3d/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/neural_tracing/fiber_trace_3d/direction.py,runtime,bundled,direction.py,36a3ab0f541c9b40f9342cc4b94789ba7aeafc28ab0b5c1820bee35d6d12b518,see THIRD_PARTY.md,12824,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/neural_tracing/fiber_trace_3d/model.py,runtime,bundled,model.py,dcdeb17c73b142ef0a0c1611c5f41802abb3ad929999df89316772f6e2064f44,see THIRD_PARTY.md,16371,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/neural_tracing/nets/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/neural_tracing/nets/vesuvius_unet3d.py,runtime,bundled,vesuvius_unet3d.py,39a77a7d720d6be3a77b305e1bd5015ebdbd7cd0bb03834cfdcb9f631f9ad506,see THIRD_PARTY.md,30718,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/atlas_winding/__init__.py,runtime,bundled,__init__.py,e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855,see THIRD_PARTY.md,0,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/atlas_winding/atlas_mini_h.py,runtime,bundled,atlas_mini_h.py,57bbf4cc2808a29f74fcb56e5669babbd9108f450b5ab325a1578b078391e780,see THIRD_PARTY.md,9515,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/atlas_winding/model.py,runtime,bundled,model.py,a4cd04f35c0189df1b61fc457e298076b95ef968d75268179f4eb32650c105a9,see THIRD_PARTY.md,15015,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,src/winding_field/_vendor/vesuvius/neural_tracing/winding_models/triton_kernels.py,runtime,bundled,triton_kernels.py,bce8312b6f67918e8cd0c9bdcb91a0c09ff503da00a424f65364562462057371,see THIRD_PARTY.md,21136,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,build-essential,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,cmake,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,curl,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,git,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,libblosc-dev,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,libcurl4-openssl-dev,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,libjpeg-dev,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,liblz4-dev,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,libpng-dev,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,libsqlite3-dev,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,libtiff-dev,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,libzstd-dev,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,ninja-build,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,nlohmann-json3-dev,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,pkg-config,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,python3.12-dev,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,python3.12-venv,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-cli,tools/ubuntu-packages.txt,ubuntu,system,zlib1g-dev,unversioned,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 core,lean-verification/lean-toolchain,verification,toolchain,lean,leanprover/lean4:v4.19.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,all,python-direct,numcodecs,"numcodecs>=0.13,<1",unknown,unknown,1,src/field_sources.py,nested,retain / clean profile test and product parity,NOT_RUN
 core,pyproject.toml,all,python-direct,pyamg,"pyamg>=5.1,<6",unknown,unknown,1,src/field_amg.py,nested,retain / clean profile test and product parity,NOT_RUN
@@ -656,7 +77,7 @@ studio,apps/web/package-lock.json,dev,npm-lock,@jridgewell/resolve-uri,3.1.2,MIT
 studio,apps/web/package-lock.json,dev,npm-lock,@jridgewell/sourcemap-codec,1.6.0,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,dev,npm-lock,@jridgewell/trace-mapping,0.3.31,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,dev,npm-lock,@napi-rs/wasm-runtime,1.2.2,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,apps/web/package-lock.json,dev,npm-lock,@playwright/test,1.65.0,Apache-2.0,unknown,38,apps/web/e2e/asset-tabs.spec.ts,web,retain / clean profile test and product parity,NOT_RUN
+studio,apps/web/package-lock.json,dev,npm-lock,@playwright/test,1.65.0,Apache-2.0,unknown,40,apps/web/e2e-native/engine.spec.ts,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,dev,npm-lock,@rolldown/pluginutils,1.0.0-beta.27,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,dev,npm-lock,@rollup/rollup-android-arm-eabi,4.68.0,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,dev,npm-lock,@rollup/rollup-android-arm64,4.68.0,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -826,7 +247,7 @@ studio,apps/web/package-lock.json,production,npm-lock,@radix-ui/react-use-size,1
 studio,apps/web/package-lock.json,production,npm-lock,@radix-ui/react-visually-hidden,1.2.13,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,production,npm-lock,@radix-ui/rect,1.1.3,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,production,npm-lock,@tanstack/query-core,5.107.1,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,apps/web/package-lock.json,production,npm-lock,@tanstack/react-query,5.107.1,MIT,unknown,15,apps/web/src/components/RunMonitor.tsx,web,retain / clean profile test and product parity,NOT_RUN
+studio,apps/web/package-lock.json,production,npm-lock,@tanstack/react-query,5.107.1,MIT,unknown,16,apps/web/src/components/RunMonitor.tsx,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,production,npm-lock,@types/react,19.3.0,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,production,npm-lock,@types/react-dom,19.3.0,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,production,npm-lock,aria-hidden,1.2.6,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -837,7 +258,7 @@ studio,apps/web/package-lock.json,production,npm-lock,detect-node-es,1.1.0,MIT,u
 studio,apps/web/package-lock.json,production,npm-lock,get-nonce,1.0.1,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,production,npm-lock,lucide-react,1.70.0,ISC,unknown,15,apps/web/src/components/FieldProgress.tsx,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,production,npm-lock,radix-ui,1.8.1,MIT,unknown,9,apps/web/src/components/ui/badge.tsx,web,individual Radix components / keyboard and focus E2E,NOT_RUN
-studio,apps/web/package-lock.json,production,npm-lock,react,19.3.1,MIT,unknown,31,apps/web/src/components/FieldProgress.tsx,web,retain / clean profile test and product parity,NOT_RUN
+studio,apps/web/package-lock.json,production,npm-lock,react,19.3.1,MIT,unknown,32,apps/web/src/components/FieldProgress.tsx,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,production,npm-lock,react-dom,19.3.1,MIT,unknown,1,apps/web/src/main.tsx,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,production,npm-lock,react-remove-scroll,2.7.2,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,production,npm-lock,react-remove-scroll-bar,2.3.8,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -847,15 +268,15 @@ studio,apps/web/package-lock.json,production,npm-lock,tailwind-merge,3.7.0,MIT,u
 studio,apps/web/package-lock.json,production,npm-lock,tslib,2.9.1,0BSD,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,production,npm-lock,use-callback-ref,1.3.3,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package-lock.json,production,npm-lock,use-sidecar,1.1.3,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,apps/web/package.json,dependencies,npm-direct,@tanstack/react-query,^5.66.0,MIT,unknown,15,apps/web/src/components/RunMonitor.tsx,web,retain / clean profile test and product parity,NOT_RUN
+studio,apps/web/package.json,dependencies,npm-direct,@tanstack/react-query,^5.66.0,MIT,unknown,16,apps/web/src/components/RunMonitor.tsx,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,dependencies,npm-direct,class-variance-authority,^0.7.1,Apache-2.0,unknown,4,apps/web/src/components/ui/badge.tsx,web,typed variants / visual regression,NOT_RUN
 studio,apps/web/package.json,dependencies,npm-direct,clsx,^2.1.1,MIT,unknown,1,apps/web/src/lib/utils.ts,web,typed class composition / CSS conflict tests,NOT_RUN
 studio,apps/web/package.json,dependencies,npm-direct,lucide-react,^1.70.0,ISC,unknown,15,apps/web/src/components/FieldProgress.tsx,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,dependencies,npm-direct,radix-ui,^1.8.1,MIT,unknown,9,apps/web/src/components/ui/badge.tsx,web,individual Radix components / keyboard and focus E2E,NOT_RUN
-studio,apps/web/package.json,dependencies,npm-direct,react,^19.0.0,MIT,unknown,31,apps/web/src/components/FieldProgress.tsx,web,retain / clean profile test and product parity,NOT_RUN
+studio,apps/web/package.json,dependencies,npm-direct,react,^19.0.0,MIT,unknown,32,apps/web/src/components/FieldProgress.tsx,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,dependencies,npm-direct,react-dom,^19.0.0,MIT,unknown,1,apps/web/src/main.tsx,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,dependencies,npm-direct,tailwind-merge,^3.7.0,MIT,unknown,1,apps/web/src/lib/utils.ts,web,retain / clean profile test and product parity,NOT_RUN
-studio,apps/web/package.json,devDependencies,npm-direct,@playwright/test,^1.65.0,Apache-2.0,unknown,38,apps/web/e2e/asset-tabs.spec.ts,web,retain / clean profile test and product parity,NOT_RUN
+studio,apps/web/package.json,devDependencies,npm-direct,@playwright/test,^1.65.0,Apache-2.0,unknown,40,apps/web/e2e-native/engine.spec.ts,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,devDependencies,npm-direct,@tailwindcss/vite,^4.0.0,MIT,unknown,1,apps/web/vite.config.ts,web,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,devDependencies,npm-direct,@types/node,^26.6.6,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,apps/web/package.json,devDependencies,npm-direct,@types/react,^19.0.0,MIT,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -872,15 +293,16 @@ studio,pyproject.toml,runtime,python-direct,Pillow,"Pillow>=10,<13",unknown,unkn
 studio,pyproject.toml,runtime,python-direct,PyJWT,"PyJWT[crypto]>=2.9,<3",unknown,unknown,3,services/api/studio_api/auth.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,SQLAlchemy,"SQLAlchemy>=2.0.35,<2.1",unknown,unknown,43,migrations/versions/1e95682f688d_initial_schema.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,alembic,"alembic>=1.13,<2",unknown,unknown,3,migrations/env.py,module,retain / clean profile test and product parity,NOT_RUN
-studio,pyproject.toml,runtime,python-direct,fastapi,"fastapi>=0.115,<1",unknown,unknown,23,services/api/studio_api/auth.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,pyproject.toml,runtime,python-direct,fastapi,"fastapi>=0.115,<1",unknown,unknown,24,services/api/studio_api/auth.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,httpx,"httpx>=0.27,<1",unknown,unknown,8,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,mcp,"mcp>=1.30,<2",unknown,unknown,1,services/api/studio_api/mcp_server.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,numcodecs,"numcodecs>=0.13,<1",unknown,unknown,4,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-studio,pyproject.toml,runtime,python-direct,numpy,"numpy>=1.26,<3",unknown,unknown,22,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,pyproject.toml,runtime,python-direct,numpy,"numpy>=1.26,<3",unknown,unknown,23,packages/adapters/studio_adapters/native_mesh.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,psycopg,"psycopg[binary]>=3.2,<4",unknown,unknown,0,,,PostgreSQL profile / migration and restore,NOT_RUN
-studio,pyproject.toml,runtime,python-direct,pydantic,"pydantic>=2.9,<3",unknown,unknown,5,services/api/studio_api/routers/mesh.py,module,retain / clean profile test and product parity,NOT_RUN
+studio,pyproject.toml,runtime,python-direct,pydantic,"pydantic>=2.9,<3",unknown,unknown,6,services/api/studio_api/routers/engine.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,pydantic-settings,"pydantic-settings>=2.5,<3",unknown,unknown,1,services/api/studio_api/settings.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,python-multipart,python-multipart>=0.0.9,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
+studio,pyproject.toml,runtime,python-direct,sprezzatura,sprezzatura==0.0.1.dev0,unknown,unknown,5,services/api/studio_api/main.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,uvicorn,"uvicorn[standard]>=0.30,<1",unknown,unknown,2,services/api/studio_api/main.py,nested,"base server / SSE, MCP and load tests",NOT_RUN
 studio,pyproject.toml,runtime,python-direct,zarr,"zarr>=3,<4",unknown,unknown,0,,,Studio v2 reader only / chunk and metadata parity,NOT_RUN
 studio,pyproject.toml,test,python-direct,pytest,"pytest>=8,<9",unknown,unknown,57,tests/conftest.py,module|nested,retain / clean profile test and product parity,NOT_RUN
@@ -897,7 +319,7 @@ studio,uv.lock,all-markers,python-lock,colorama,0.4.6,unknown,unknown,0,,,retain
 studio,uv.lock,all-markers,python-lock,coverage,7.17.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,cryptography,50.0.2,unknown,unknown,1,tests/integration/test_oidc_mcp.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,donfig,0.8.1.post1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,fastapi,0.162.7,unknown,unknown,23,services/api/studio_api/auth.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,uv.lock,all-markers,python-lock,fastapi,0.162.7,unknown,unknown,24,services/api/studio_api/auth.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,google-crc32c,1.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,greenlet,3.5.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,h11,0.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -915,8 +337,8 @@ studio,uv.lock,all-markers,python-lock,mcp,1.30.0,unknown,unknown,1,services/api
 studio,uv.lock,all-markers,python-lock,msgspec,0.22.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,numcodecs,0.16.6,unknown,unknown,4,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,numcodecs,0.17.1,unknown,unknown,4,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,numpy,2.4.6,unknown,unknown,22,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,numpy,2.5.4,unknown,unknown,22,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,uv.lock,all-markers,python-lock,numpy,2.4.6,unknown,unknown,23,packages/adapters/studio_adapters/native_mesh.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,uv.lock,all-markers,python-lock,numpy,2.5.4,unknown,unknown,23,packages/adapters/studio_adapters/native_mesh.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,opentelemetry-api,1.45.2,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,packaging,26.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,pillow,12.3.0,unknown,unknown,6,packages/contracts/studio_contracts/zarr2.py,module|nested,retain / clean profile test and product parity,NOT_RUN
@@ -924,7 +346,7 @@ studio,uv.lock,all-markers,python-lock,pluggy,1.7.0,unknown,unknown,0,,,retain /
 studio,uv.lock,all-markers,python-lock,psycopg,3.3.9,unknown,unknown,0,,,PostgreSQL profile / migration and restore,NOT_RUN
 studio,uv.lock,all-markers,python-lock,psycopg-binary,3.3.9,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,pycparser,3.12,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,pydantic,2.14.3,unknown,unknown,5,services/api/studio_api/routers/mesh.py,module,retain / clean profile test and product parity,NOT_RUN
+studio,uv.lock,all-markers,python-lock,pydantic,2.14.3,unknown,unknown,6,services/api/studio_api/routers/engine.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,pydantic-core,2.50.4,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,pydantic-settings,2.16.3,unknown,unknown,1,services/api/studio_api/settings.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,pygments,2.21.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
@@ -938,6 +360,7 @@ studio,uv.lock,all-markers,python-lock,pyyaml,6.0.3,unknown,unknown,2,tests/unit
 studio,uv.lock,all-markers,python-lock,referencing,0.37.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,rpds-py,2026.9.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,ruff,0.17.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
+studio,uv.lock,all-markers,python-lock,sprezzatura,0.0.1.dev0,unknown,unknown,5,services/api/studio_api/main.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,sqlalchemy,2.0.57,unknown,unknown,43,migrations/versions/1e95682f688d_initial_schema.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,sse-starlette,3.7.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,starlette,1.10.0,unknown,unknown,4,services/api/studio_api/main.py,module,retain / clean profile test and product parity,NOT_RUN

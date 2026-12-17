@@ -1,13 +1,13 @@
 # Native GPU SLIM for sheet and chart export
 
-This guide covers the integrated Python CLI and its resident CUDA backend.
+**Historical interface.** This guide covers the retired Python CLI and its resident CUDA backend.
 For the standalone C++ workflow, see [native SLIM](../guides/surfaces/native-slim-cpu.md).
 
 On Linux x86-64, new native CLI sheet and chart exports default to the project's CUDA symmetric Dirichlet solver.
 An explicit solver or backend can override that selection.
 On other platforms the integrated CLI defaults to LSCM.
-See the [solver selection](../../components/cli/src/winding_field/flattening/selection.py)
-and [backend selection](../../components/cli/src/winding_field/flattening/flatboi.py).
+See the [solver selection](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/src/winding_field/flattening/selection.py)
+and [backend selection](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/src/winding_field/flattening/flatboi.py).
 The CUDA solver keeps FP64 working arrays on the device,
 assembles normal equations in CUDA and uses cuDSS for sparse factorization
 and solution. The comparison below reads
@@ -39,8 +39,8 @@ adapter and cuDSS binding now distinguish device failures from numerical
 failures so a lost device aborts the job. The observations JSON has SHA-256
 `0c0373326eae4b34705feda1c935395321ca2ea997619179f491cdcc497cfc99`.
 
-See the [source observations](../../components/cli/tools/flatboi-recovery/slim-cuda-observations.json)
-and [reproduction procedure](../../components/cli/tools/flatboi-recovery/slim-cuda.md).
+See the [source observations](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda-observations.json)
+and [reproduction procedure](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda.md).
 
 ## Check the candidate on a GPU
 

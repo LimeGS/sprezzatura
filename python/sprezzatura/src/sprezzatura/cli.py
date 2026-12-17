@@ -116,7 +116,7 @@ def main() -> int:
         "(repeatable, solver and prepared also run the CPU probe)",
     )
     migration = commands.add_parser(
-        "migrate", help="warm-start a new native run from a stopped prepared CPU sweep"
+        "migrate", help="unsupported legacy warm start (refuses without writing)"
     )
     migration.add_argument("recipe", type=Path)
     migration.add_argument("source", type=Path)

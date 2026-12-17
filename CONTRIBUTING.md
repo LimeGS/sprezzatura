@@ -13,10 +13,64 @@ The [specification audit](docs/spec-audit.md) records the original review.
 To replay the evidence, use the [snapshot that includes the results](https://github.com/LimeGS/sprezzatura/tree/a1634952c60286c4e749bb408f80328902929dae).
 
 Before you replace a scientific function, check the [Python and C++ inventory](docs/migration/science-inventory.md).
-For an interface change, [compare the operation routes](docs/migration/operation-replay.md) and [test the Web UI on localhost](docs/migration/studio-loopback.md).
+For an interface change, [compare the operation routes](docs/migration/native-studio.md) and [test Studio on localhost](docs/guides/studio/runbook.md).
 
 The repository rules cover boundaries, controlled English, verification and handoff.
 Never weaken a check to make it pass.
+
+## Use OpenCode for a change
+
+See the [OpenCode guide](docs/guides/development/opencode.md) for examples,
+agent permissions, Hindsight and `/docs-audit`.
+
+Run `/context <topic>` to check Hindsight coverage against this checkout.
+Use `/investigate <problem>` to plan without editing. Use `/implement <change>`
+for an agreed plan or `/regression <failure>` to reproduce and fix a bug.
+Use `/benchmark <comparison>` for paired measurements and `/verify-change <scope>`
+for repository checks. Use `/handoff <scope>` to update the status and state.
+
+Run `/scientific-review <paths and evidence>` for an independent assessment
+in a fresh child session. The default comparison covers current changes against
+HEAD. For another baseline, supply a scoped diff. Include new files and safe
+evidence references. A reviewer reports `BLOCKED` for defects, `INCOMPLETE`
+for missing evidence or `PASS` for the reviewed scope. Resolve findings and
+repeat the review after changes. This review does not grant release approval.
+
+### Delegate a scoped task
+
+Start OpenCode at the repository root. Give each subagent the revision,
+paths, contract and expected result. A child session needs its own context.
+
+| Agent | Scope |
+| --- | --- |
+| `architect` | Read contracts, callers and Git diffs. Draft a message from the index. |
+| `scientist` | Design experiments. Request approval for paired and stage measurements. |
+| `native-engineer` | Edit `engine/src`, `engine/tests` and `apps/native`. |
+| `sdk-engineer` | Edit `engine/include/wf/*.h` and `python/sprezzatura`. |
+| `scientific-reviewer` | Inspect a diff and report independent findings. |
+| `qualification` | Request approval for repository checks and the release plan. |
+
+The parent integrates changes and runs checks outside these scopes.
+Keep concurrent writers on separate branches with separate worktrees and data.
+Review the actual command, adapters and paths before approving execution.
+Prefer one-time approval. Shell commands run with the host user's access.
+
+### Record an experiment and close a session
+
+1. Run `/experiment <hypothesis>` to prepare the experiment record without
+   running adapters. Freeze the input and acceptance criteria before measuring.
+2. Run `/benchmark <approved protocol and paths>` for a
+   [paired CPU case](docs/migration/benchmarks.md) or a
+   [stage estimate](docs/guides/operations/benchmark.md). Keep the completed
+   record with the external campaign. Preserve negative and inconclusive results.
+3. Run `/handoff <scope>` with evidence from the reviewed revision. Keep a
+   sanitized summary, blockers and the next command in the session record.
+4. After staging the intended changes, run `/commit-message` to draft a message.
+   Check that the rationale and validation apply to the index. The command
+   leaves the index and history unchanged.
+
+The three reusable forms live in `.opencode/templates/`. A command supplies
+instructions to an agent. CI and the benchmark harness enforce their own checks.
 
 ## Run the native CPU tests
 
@@ -52,8 +106,8 @@ Read the [qualification guide](docs/migration/qualification.md) before running `
 
 In a dedicated Python 3.12 environment, install `build==1.6.1`, `setuptools==84.2.1`, `wheel==0.48.0` and their prerequisites.
 Run `make test-packages OUT=/new/build/path` with an unused path.
-The build pins the local Core distribution in the staged CLI metadata.
-It includes the spiral notebook in the CLI source distribution. The original trees stay unchanged.
+The build packages Core, SDK and Studio wheels and the native archive.
+`science.txt` pins Core and SDK. `control.txt` pins SDK and Studio.
 
 Follow the [isolated installation guide](docs/migration/isolated-products.md).
 From the output directory, run `python -m pip install --no-index --no-deps --require-hashes -r science.txt` in the science environment.

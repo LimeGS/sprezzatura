@@ -48,6 +48,96 @@ class WorkflowSdk(unittest.TestCase):
                 self.assertEqual(required, spec["required"], f"{name} {option}")
         self.assertRegex(workflow.identity(), "^[0-9a-f]{64}$")
 
+    def test_bounded_crop_abi(self):
+        import ctypes as ct
+
+        example = SCRATCH / "crop-input"
+        commands.demo(output=example)
+        name = os.fsencode(example / "ct.npy")
+        crop = workflow._library().sz_read_crop_f64_v1
+        bounds = ct.c_size_t * 3
+        crop.argtypes = [
+            ct.c_char_p,
+            ct.POINTER(ct.c_size_t),
+            ct.POINTER(ct.c_size_t),
+            ct.POINTER(ct.c_double),
+            ct.c_size_t,
+        ]
+        crop.restype = ct.c_int
+        data = (ct.c_double * 4)(-1, -1, -1, -1)
+        for lo, hi, count in [
+            (None, bounds(1, 1, 4), 4),
+            (bounds(0, 0, 0), bounds(1, 1, 4), 3),
+            (bounds(0, 0, 0), bounds(1, 1, 0), 4),
+            (bounds(0, 0, 30), bounds(1, 1, 34), 4),
+            (bounds(0, 0, 0), bounds(1, 4, -1), 4),
+        ]:
+            self.assertEqual(crop(name, lo, hi, data, count), -1)
+            self.assertEqual(list(data), [-1] * 4)
+        self.assertEqual(crop(name, bounds(0, 0, 0), bounds(1, 1, 4), data, 4), 0)
+        self.assertEqual(list(data), [255, 255, 0, 0])
+
+    def test_scientific_handles_without_a_cli_installation(self):
+        from sprezzatura import (
+            GlobalField,
+            PreparedRun,
+            Reconstruction,
+            scroll,
+            surfaces,
+        )
+
+        self.assertIs(scroll.scroll_verify, commands.scroll_verify)
+        self.assertIs(surfaces.export_sheets, commands.export_sheets)
+        example = SCRATCH / "native-input"
+        commands.demo(output=example)
+        path = example / "recipe.json"
+        job = Reconstruction(path, SCRATCH / "native-run")
+        self.assertEqual(job.plan()["shape_zyx"], [6, 8, 32])
+        self.assertEqual(job.prepare()["status"], "PAUSED")
+        loaded = Reconstruction.load(job.workspace)
+        self.assertEqual(loaded.config, job.config)
+        self.assertEqual(loaded.run(resume=True)["last_stage"], "render")
+        self.assertTrue(job.verify(chunk=4)["streamed"]["global_converged"])
+        original = job.workspace / "field/data/field.npy"
+        self.assertEqual(
+            original.read_bytes(), (example / "run/field/data/field.npy").read_bytes()
+        )
+        with self.assertRaises(ValueError):
+            Reconstruction.from_options(
+                {"source": path, "output": SCRATCH, "field_kernl": "native"}
+            )
+        config = job.config
+        del config["ct"], config["surface"]
+        config["observations"] = {
+            name: str(job.workspace / "prepare/data" / (name + ".npy"))
+            for name in ("target", "observed", "weights")
+        }
+        prepared = SCRATCH / "observations.json"
+        prepared.write_text(json.dumps(config))
+        session = PreparedRun(prepared, SCRATCH / "native-session")
+        self.assertEqual(session.execute("build", 0)["status"], "PAUSED")
+        self.assertEqual(session.execute("resume", 1000)["status"], "COMPLETE")
+        self.assertEqual(session.execute("verify")["status"], "COMPLETE")
+        self.assertEqual(
+            (session.workspace / "field/data/field.npy").read_bytes(),
+            original.read_bytes(),
+        )
+        with self.assertRaises(ValueError):
+            session.execute("verify", 1)
+        config["grid"]["origin_xyz"] = [0, 0, 0]
+        config["solver"] = {"method": "schwarz", "maxiter": 1000}
+        prepared.write_text(json.dumps(config))
+        with self.assertRaisesRegex(ValueError, "different recipe"):
+            session.execute("verify")
+        field = GlobalField(SCRATCH / "native-sweeps")
+        self.assertEqual(field.solve(prepared, max_sweeps=0)["status"], "PAUSED")
+        self.assertEqual(field.resume(max_sweeps=1)["status"], "COMPLETE")
+        self.assertTrue(field.verify()["global_converged"])
+        original.write_bytes(original.read_bytes()[:-1])
+        with self.assertRaises(EngineError):
+            job.verify()
+        self.assertNotIn("winding_field", sys.modules)
+
     def test_demo_run_status_and_mapping_config(self):
         # SDK-105: a run in process with a mapping configuration and the executable's codes.
         demo = commands.demo(output="demo")

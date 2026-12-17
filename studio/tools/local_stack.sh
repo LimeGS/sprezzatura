@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Host orchestration stack: API, scheduler and worker run here; every scientific
-# call runs in containers (CLI jobs via the worker, the science service below).
+# Run the native worker and Studio services on this host.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,14 +20,10 @@ export STUDIO_PREVIEW_TOKEN="${STUDIO_PREVIEW_TOKEN:-dev-preview-token}"
 export STUDIO_API_PORT="${STUDIO_API_PORT:-8000}"
 export STUDIO_PREVIEW_PORT="${STUDIO_PREVIEW_PORT:-8010}"
 export STUDIO_PREVIEW_URL="${STUDIO_PREVIEW_URL:-http://127.0.0.1:$STUDIO_PREVIEW_PORT}"
-# CLI jobs: the pinned CLI image. Science service: the Studio image built FROM it.
-export STUDIO_WORKER_CONTAINER_IMAGE="${STUDIO_WORKER_CONTAINER_IMAGE:-${WINDING_FIELD_CLI_IMAGE:-}}"
-export STUDIO_SCIENCE_IMAGE="${STUDIO_SCIENCE_IMAGE:-}"
-# Studio always uses CUDA: CLI jobs and the science service get the host GPUs.
-export STUDIO_WORKER_CONTAINER_GPUS="${STUDIO_WORKER_CONTAINER_GPUS:-all}"
-export STUDIO_SCIENCE_GPUS="${STUDIO_SCIENCE_GPUS:-all}"
-SCIENCE_CONTAINER="studio-science-$STUDIO_PREVIEW_PORT"
-unset WINDING_FIELD_CLI_BIN WINDING_FIELD_CLI_PYTHON STUDIO_WORKER_ALLOWED_EXECUTABLES
+export STUDIO_ENGINE_BIN="${STUDIO_ENGINE_BIN:-$ROOT/../build/studio/sprezzatura}"
+export STUDIO_CONTRACT_PATH="${STUDIO_CONTRACT_PATH:-$ROOT/cli-contract.snapshot.json}"
+export STUDIO_NATIVE_ONLY=1
+export STUDIO_MESH_ENGINE="${STUDIO_MESH_ENGINE:-$STUDIO_ENGINE_BIN-mesh}"
 export STUDIO_LOG_LEVEL="${STUDIO_LOG_LEVEL:-INFO}"
 started=()
 
@@ -108,65 +103,44 @@ STOP
       fi
 }
 
-science_command() {
-  # Read-only, same-path view of Studio data and import roots; host network so it
-  # listens on 127.0.0.1 and reaches public CT/Lasagna metadata.
-  local -a command=(docker run --rm --init --name "$SCIENCE_CONTAINER" --network host
-    --user "$(id -u):$(id -g)" --security-opt no-new-privileges
-    -e STUDIO_PREVIEW_TOKEN -e STUDIO_PREVIEW_PORT -e STUDIO_PREVIEW_HOST=127.0.0.1
-    -e STUDIO_DATA_ROOT -e STUDIO_PREVIEW_ROOTS -e STUDIO_LOG_LEVEL -e STUDIO_CLI_IMAGE="$STUDIO_WORKER_CONTAINER_IMAGE"
-    -v "$STUDIO_DATA_ROOT:$STUDIO_DATA_ROOT:ro")
-  local item
-  IFS=',' read -r -a extra <<<"${STUDIO_IMPORT_ROOTS:-},${STUDIO_SCIENCE_MOUNTS:-},${STUDIO_PREVIEW_ROOTS:-}"
-  for item in "${extra[@]}"; do
-    [[ -n "$item" && -d "$item" ]] && command+=(-v "$item:$item:ro")
-  done
-  [[ -n "$STUDIO_SCIENCE_GPUS" ]] && command+=(--gpus "$STUDIO_SCIENCE_GPUS")
-  command+=("$STUDIO_SCIENCE_IMAGE" studio-preview)
-  printf '%s\0' "${command[@]}"
-}
-
-require_images() {
-  local missing=0
-  if [[ -z "$STUDIO_WORKER_CONTAINER_IMAGE" ]]; then
-    echo 'Set WINDING_FIELD_CLI_IMAGE (or STUDIO_WORKER_CONTAINER_IMAGE) to the pinned CLI image; CLI jobs never run on the host.' >&2
-    missing=1
-  fi
-  if [[ -z "$STUDIO_SCIENCE_IMAGE" ]]; then
-    echo 'Set STUDIO_SCIENCE_IMAGE to the Studio image built FROM the CLI image (deploy/Dockerfile); science never runs on the host.' >&2
-    missing=1
-  fi
-  return "$missing"
-}
-
 cleanup_start() {
   local result=$? index
   if (( result != 0 )); then
     for ((index=${#started[@]}-1; index>=0; index--)); do
       stop_one "${started[index]}" || true
     done
-    if [[ " ${started[*]} " == *" preview "* ]]; then docker rm -f "$SCIENCE_CONTAINER" >/dev/null 2>&1 || true; fi
   fi
   return "$result"
 }
 
 case "${1:-start}" in
   start)
-    require_images
+    if [[ "$STUDIO_ENGINE_BIN" != /* || ! -x "$STUDIO_ENGINE_BIN" || ! -x "$STUDIO_MESH_ENGINE" ]]; then
+      echo "Build sprezzatura and sprezzatura-mesh and set STUDIO_ENGINE_BIN to the absolute executable path" >&2
+      exit 1
+    fi
+    digest=$(sha256sum < "$STUDIO_ENGINE_BIN")
+    export STUDIO_ENGINE_SHA256="${digest%% *}"
+    umask 077
+    mkdir -p "$STUDIO_DATA_ROOT/engine"
+
     trap cleanup_start EXIT
     "$PY" -m alembic upgrade head
-    mapfile -d '' science < <(science_command)
-    start_one preview "${science[@]}"
+    start_one preview studio-preview
     start_one api studio-api
     wait_url "http://127.0.0.1:$STUDIO_API_PORT/healthz" "api"
     wait_url "http://127.0.0.1:$STUDIO_PREVIEW_PORT/healthz" "preview"
     start_one scheduler studio-scheduler
-    STUDIO_API_URL="http://127.0.0.1:$STUDIO_API_PORT" start_one worker studio-worker
+    start_one worker "$STUDIO_ENGINE_BIN" worker --root "$STUDIO_DATA_ROOT/engine" --queue pending
+    for _ in {1..80}; do
+      if owned "$DEV/worker.pid" && [[ -d "$STUDIO_DATA_ROOT/engine/pending/inbox" ]]; then break; fi
+      sleep 0.1
+    done
+    owned "$DEV/worker.pid" && [[ -d "$STUDIO_DATA_ROOT/engine/pending/inbox" ]] || { echo 'Native worker failed to start' >&2; exit 1; }
     echo "studio: http://127.0.0.1:$STUDIO_API_PORT · logs: $DEV"
     ;;
   stop)
     for name in worker scheduler api preview; do stop_one "$name"; done
-    docker rm -f "$SCIENCE_CONTAINER" >/dev/null 2>&1 || true
     ;;
   status)
     for name in api preview scheduler worker; do

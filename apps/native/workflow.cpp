@@ -16,7 +16,6 @@
 #include "wf/surface_charts.hpp"
 #include "wf/handles.hpp"
 #include "wf/chart_checkpoint.hpp"
-#include "wf/atlas.hpp"
 #include "wf/pyramid.hpp"
 #include "wf/arrival.hpp"
 #include "wf/uvw_query.hpp"
@@ -157,7 +156,7 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura monitor --output DIR | --log FILE [--once] [--interval SECONDS]
   sprezzatura report --output DIR | --log FILE
   sprezzatura infer|infer-tiles --config RECIPE.json --provider ABS_PATH --checkpoint FILE
-                     --model winding-surface|qual-v2|sd2 [--device cpu|cuda:N] --output NEW_DIR
+                     --model winding-surface|sd2 [--device cpu|cuda:N] --output NEW_DIR
   sprezzatura fibres --config FIBRES.json [--provider ABS_PATH] --checkpoint FILE [--precision-profile FILE]
                      [--device auto|cuda:0[,cuda:1...]] --output NEW_DIR
   sprezzatura winding --config WINDING.json [--provider ABS_PATH] --checkpoint FILE [--precision-profile FILE]
@@ -178,7 +177,6 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura cut-handles --input FILE --output NEW_DIR [--collar F]
   sprezzatura recover-chart --config FILE --output NEW_DIR
   sprezzatura recover-tiles --config FILE --output NEW_DIR
-  sprezzatura build-atlas --config FILE --output NEW_DIR
   sprezzatura build-pyramid --component DIR --output NEW_DIR
   sprezzatura decimate-obj --input FILE --factor N --output NEW_DIR
   sprezzatura solve-arrival --config FILE --output NEW_DIR
@@ -507,7 +505,6 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
         {"split-charts",split_charts},
         {"recover-chart",import_checkpoint},
         {"recover-tiles",continue_export},
-        {"build-atlas",build_atlas},
         {"solve-arrival",solve_arrival},
         {"query-uvw",query_uvw},
         {"split-afv",split_afv},
@@ -653,6 +650,8 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
     if (command=="infer" || command=="infer-tiles") {
         const auto provider=args.take("--provider"), config=args.take("--config");
         const auto weights=args.take("--checkpoint"), model=args.take("--model");
+        if (model!="sd2" && model!="winding-surface")
+            throw Error("expected winding-surface or sd2");
         const auto device=args.has("--device")?args.take("--device"):"cpu";
         args.check();
         auto execute=command=="infer" ? infer : infer_tiles;
@@ -759,6 +758,28 @@ SZ_API int sz_identity_v1(char sha256[65]) {
         sha256[0]='\0';
         return -1;
     }
+}
+
+SZ_API int sz_read_crop_f64_v1(const char* path,const size_t* lo,const size_t* hi,
+                                double* destination,size_t count) try {
+    if (!path || !*path || !lo || !hi || !destination || !count) return SZ_INVALID;
+    size_t size=1;
+    wf::flow::Shape start{},stop{};
+    for (size_t i=0;i<3;++i) {
+        start[i]=lo[i];
+        stop[i]=hi[i];
+        if (stop[i]<=start[i] || stop[i]-start[i]>count/size) return SZ_INVALID;
+        size*=stop[i]-start[i];
+    }
+    if (size!=count) return SZ_INVALID;
+    const auto data=wf::flow::load_crop(path,start,stop);
+    if (data.data.size()!=count) return SZ_INVALID;
+    std::copy(data.data.begin(),data.data.end(),destination);
+    return 0;
+} catch (const std::bad_alloc&) {
+    return SZ_NO_MEMORY;
+} catch (...) {
+    return SZ_INVALID;
 }
 
 SZ_API int sz_run_v1(const char* const* args,size_t count,char** result,char** error) try {

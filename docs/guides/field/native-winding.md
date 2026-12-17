@@ -1,16 +1,17 @@
 # Native whole-scroll winding-surface inference
 
 `sprezzatura winding` infers the winding-surface model once for the whole scroll on the
-window grid that `winding-field scroll plan --winding-inference scroll` writes to
+window grid supplied in
 `<plan>/winding-surface/PLAN.json`. It replaces the per-tile inference, where every field
 tile inferred its own overlapping CT-resolution windows and stored about 550 MB per window.
 
 ```
-sprezzatura winding --config WINDING.json --provider /abs/providers/pytorch/sprezzatura-ai \
-    --checkpoint atlas_joint_192_v4_step9000.pt --device cuda:0,cuda:1 --output PLAN_DIR
+SPREZZATURA_NN_CHECKPOINT_SHA256="${SURFACE_PIN:?}" \
+    sprezzatura winding --config WINDING.json --checkpoint surface.pt --device cpu --output PLAN_DIR
 ```
 
-The example selects the PyTorch worker explicitly. Without `--provider`, the
+Use an independently pinned compatible test model. All published Atlas variants
+are retired. No production replacement has been qualified. Without `--provider`, the
 command uses `SPREZZATURA_PROVIDER` if set to a nonempty value. Otherwise
 it looks for the [native model worker](native-networks.md). If that worker
 is missing, the command fails.
@@ -24,7 +25,7 @@ is missing, the command fails.
 | `batch` | plan `batch` | windows per worker request (1 to 64) |
 | `readers` | half the CPU budget, 1 to 64 | CT read threads |
 | `writers` | a quarter of the CPU budget, 1 to 16 | archive write threads |
-| `engine` | plan `compile` | `eager` or `compile` (`torch.compile`) |
+| `engine` | plan `compile` | Stream protocol setting: `eager` or `compile` |
 
 ## Flow
 
@@ -34,11 +35,10 @@ is missing, the command fails.
 2. Read threads decode the remaining windows, sorted by shape and grouped in batches. A
    window whose samples all equal the plan's `invalid_value`, or none exceeds `air_max`,
    is marked as air.
-3. The host starts one worker per device. In the example, the PyTorch worker
-   (`sprezzatura-ai winding-surface DEVICE CHECKPOINT STAGE
-   --stream RATIO SPACING INVALID BATCH ENGINE`) runs the model with BF16 autocast
-   on supported CUDA devices and FP32 otherwise. It reduces each window on the device with
-   `winding_surface_scroll.reduce_window`: oriented normals, phase, unsmoothed phase
+3. The host starts one worker per device. The native worker
+   (`sprezzatura-nn winding-surface DEVICE CHECKPOINT STAGE
+   --stream RATIO SPACING INVALID BATCH ENGINE`) reduces each window to
+   oriented normals, phase, unsmoothed phase
    gradient, feather and embedding at every field node. Air windows get empty arrays
    without the model. The reply is one uncompressed NPZ per window, the same archive the
    Python scroll path writes. The [native model worker](native-networks.md) also serves
@@ -85,12 +85,8 @@ digest to that run. Unidentified legacy records do not qualify.
   Keep old outputs for review. Use a new plan directory for changed inputs, changed software
   or a damaged publication. Regenerate dependent field products under that new identity.
 
-The integrated `scroll surface` writes a separate `winding-python-receipt-v2` receipt
-with the CLI, interpreter, CT reader, plan and checkpoint identities. Its shard records
-include the effective device, precision and engine. The integrated `scroll tiles` command
-can also import a sealed native grid. It verifies the native receipt, pinned model, plan,
-source windows, archives and manifest and signs. It preserves the supplied global signs.
-A native product cannot satisfy a request to run the Python model.
+Archived `winding-python-receipt-v2` records belong to the retired CLI.
+Keep them with the original workspace. Use a fresh plan for native execution.
 
 The host checks the provider executable digest and the identity reply separately.
 A compiled worker declares support by retaining the schema string in its binary.
@@ -100,8 +96,8 @@ first 512 bytes. The host runs that provider with `--winding-identity ENGINE DEV
 before any inference. It reads a little-endian uint32 byte count and up to 65536 bytes
 of UTF-8 JSON on the private socket. The reply has schema `sprezzatura-winding-identity-v1`,
 a lowercase `implementation_sha256` and a `devices` map giving `precision` and `engine`
-for each device. The bundled PyTorch script hashes its interpreter, installed model package
-and observation helper. A provider without that declaration can predict once.
+for each device. The former Python provider is retired. A compatible external
+provider without that declaration can predict once.
 The result reports `reusable: false`. An interrupted run with that provider repeats all windows.
 
 When a device reports a `profile_sha256`, the host appends that digest after `ENGINE`.

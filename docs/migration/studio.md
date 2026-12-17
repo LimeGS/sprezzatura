@@ -1,5 +1,7 @@
 # Studio contract audit, 20261211-main-01
 
+This page records a historical comparison. For the current deployment see [Studio](../../studio/README.md).
+
 The frozen B and B1 inputs coincide at Studio f2dd65b675a577e1ebf332934c1a18a2d3e0fb5c.
 The CLI 2.0.3 CUDA image declaration, CLI and core commits, runtime capabilities,
 workflow inventory, parser digest and 55 coverage rows agree. All 55 rows are

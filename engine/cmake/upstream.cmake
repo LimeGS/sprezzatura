@@ -1,9 +1,9 @@
-# Pinned C++ and CUDA kernels consumed from the provenance-locked CLI tree.
-set(WF_UPSTREAM_CLI_NATIVE_DIR "${PROJECT_SOURCE_DIR}/components/cli/src/winding_field/native")
-set(WF_UPSTREAM_QUAL_SPLINE "${WF_UPSTREAM_CLI_NATIVE_DIR}/qual_spline.cpp")
-set(WF_UPSTREAM_GEOMETRY "${WF_UPSTREAM_CLI_NATIVE_DIR}/geometry.cpp")
-set(WF_UPSTREAM_PREDICATES "${WF_UPSTREAM_CLI_NATIVE_DIR}/predicates.cpp")
-set(WF_UPSTREAM_SLIM_CUDA "${PROJECT_SOURCE_DIR}/components/cli/src/winding_field/flattening/slim_cuda.cu")
+# Native C++ and CUDA kernels.
+set(WF_KERNEL_DIR "${PROJECT_SOURCE_DIR}/engine/src/kernels")
+set(WF_QUAL_SPLINE "${WF_KERNEL_DIR}/qual_spline.cpp")
+set(WF_GEOMETRY "${WF_KERNEL_DIR}/geometry.cpp")
+set(WF_PREDICATES "${WF_KERNEL_DIR}/predicates.cpp")
+set(WF_SLIM_CUDA "${PROJECT_SOURCE_DIR}/engine/backends/cuda/slim/slim_cuda.cu")
 
 function(wf_flags target)
   set_target_properties(${target} PROPERTIES CXX_EXTENSIONS OFF)

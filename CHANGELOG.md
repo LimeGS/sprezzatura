@@ -8,6 +8,17 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+### Development
+
+- Added eleven OpenCode commands, six scoped agents and templates for experiments, commit messages and session handoff.
+- Updated native worker, SDK and installation guides. Added current Studio instructions, a decision index and checks for documentation drift and generated links.
+
+### Studio and the native engine
+
+- Removed the bundled Python CLI and moved its C++ geometry, spline and CUDA sources into the engine with their notices.
+- Connected Studio web and MCP to a private C++ queue with project revision checks, retry keys, checkpoint continuation, verification and product downloads.
+- Added native mesh display, local installation and a worker image without a Docker socket.
+
 ### Native runtime profiles
 
 - Fill direct SLIM rows in parallel on large charts, reuse compiled CUDA

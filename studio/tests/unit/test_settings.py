@@ -6,6 +6,7 @@ from studio_api.settings import Settings
 
 STRONG = "s" * 32
 PRODUCTION = dict(
+    native_only=True,
     env="production",
     auth_mode="oidc",
     oidc_issuer="https://issuer.example",
@@ -14,6 +15,21 @@ PRODUCTION = dict(
     worker_token="w" * 32,
     preview_token=STRONG,
 )
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"env": "prod"},
+        {"native_only": False},
+        {"oidc_issuer": "http://issuer.example"},
+        {"oidc_jwks_url": "http://keys.example"},
+        {"oidc_jwks_url": "https://user@keys.example"},
+    ],
+)
+def test_production_rejects_unsafe_configuration(overrides):
+    with pytest.raises(ValidationError):
+        Settings(**{**PRODUCTION, **overrides})
 
 
 def test_production_accepts_strong_tokens():

@@ -1,5 +1,5 @@
 import { expect, request, test } from "@playwright/test";
-import { reuseObservations } from "./fixtures/reference-ui";
+
 import { mkdirSync, writeFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -193,8 +193,10 @@ test.beforeEach(async ({ page }) => {
 test("catalog and resources render the frozen contract and the imported revision", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("heading", { name: "The frozen contract, made operable" })).toBeVisible();
-  await expect(page.getByRole("heading", { name: "Frozen operations · 59" })).toBeVisible();
-  await expect(page.getByText("59", { exact: true }).first()).toBeVisible();
+  const { operations } = await (await api.get("/v1/operations")).json();
+  expect(operations.length).toBeGreaterThan(0);
+  await expect(page.getByRole("heading", { name: "Frozen operations · " + operations.length })).toBeVisible();
+  await expect(page.getByText(String(operations.length), { exact: true }).first()).toBeVisible();
 
   await page
     .getByRole("link", { name: /Resources/ })
@@ -388,84 +390,65 @@ test("ROI picker draws on a public CT slice and mirrors the box in the numeric f
   expect(plotted).toBeGreaterThan(0);
 });
 
-test("Simple demo ignores retained CT and custom inputs when switching tasks", async ({ page }) => {
-  await page.goto("/simple");
-  await page.getByLabel(/^CT/).selectOption("p:PHerc0175A:20250521115057");
-  await page.getByRole("radio", { name: /Offline demo/ }).click();
-  const preflight = page.getByRole("button", { name: "Run preflight", exact: true });
-  const checkDemo = async () => {
-    await expect(preflight).toBeEnabled();
-    const sent = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/plans"));
-    await preflight.click();
-    const payload = (await sent).postDataJSON();
-    expect(payload.recipe_id).toBe("ct.demo.classical");
-    expect(payload.parameters).toEqual({});
-    expect(payload.input_revisions).toEqual({});
-    await expect(page.getByText("READY", { exact: true })).toBeVisible();
-  };
-  await checkDemo();
-
-  for (const custom of [{ afv: true }, { lasagna: true }, { afv: true, lasagna: true }]) {
-    await page.getByRole("radio", { name: "Scroll CT", exact: true }).click();
-    await page.getByRole("radio", { name: /Full scroll/ }).click();
-    for (const group of ["Sheet surfaces (Lasagna)", "Fibres (AFV)"])
-      await page.getByRole("radiogroup", { name: group }).getByText("Infer from CT").click();
-    await reuseObservations(page, custom);
-    await page.getByRole("radio", { name: /Offline demo/ }).click();
-    await checkDemo();
-  }
-
-  await page.getByLabel("Run name").fill(`Simple demo switch ${Date.now()}`);
-  const sentRun = page.waitForRequest((request) => request.method() === "POST" && request.url().endsWith("/runs"));
-  await page.getByRole("button", { name: "Start run", exact: true }).click();
-  const payload = (await sentRun).postDataJSON();
-  expect(payload.parameters).toEqual({});
-  expect(payload.input_revisions).toEqual({});
-  await expect(page).toHaveURL(/\/runs\/[0-9a-f-]{36}$/);
-  await expect(page.getByText("Completed", { exact: true }).first()).toBeVisible({ timeout: 600_000 });
+test("changing native workflow clears CT, source, iteration and custom input bindings", async ({ page }) => {
+  await page.goto("/engine");
+  await page.getByLabel("Revision 1").selectOption(revisionId);
+  await page.getByLabel("Absolute iteration").fill("4");
+  await page.getByRole("button", { name: "Add input" }).click();
+  await page.getByRole("button", { name: "Load synthetic CT example" }).click();
+  await page.getByLabel("Operation", { exact: true }).selectOption("scroll run");
+  await expect(page.getByLabel("Recipe JSON")).toHaveValue("");
+  await expect(page.getByLabel("Absolute iteration")).toHaveValue("");
+  await expect(page.getByLabel("Revision 1")).toHaveValue("");
+  await expect(page.getByLabel("Revision 2")).toHaveCount(0);
+  await page.getByLabel("source.json").fill("{}");
+  await page.getByLabel("Operation", { exact: true }).selectOption("run");
+  await expect(page.getByLabel("source.json")).toHaveCount(0);
+  await page.getByLabel("Operation", { exact: true }).selectOption("scroll run");
+  await expect(page.getByLabel("source.json")).toHaveValue("");
 });
 
-test("plan preflights, starts a real demo run and shows its completed receipts", async ({ page }) => {
-  await page.goto(`/plan?recipe=${RECIPE}`);
-  await expect(page.getByLabel(/Recipe/).first()).toHaveValue(RECIPE);
-
-  await page.getByRole("button", { name: "Preflight plan" }).click();
-  const planResult = page.locator("section").filter({ has: page.getByRole("heading", { name: "Plan result" }) });
-  await expect(planResult.getByText("READY", { exact: true })).toBeVisible({ timeout: 60_000 });
-  await expect(planResult.getByText("Compiled argv")).toBeVisible();
-
-  const name = `e2e demo ${Date.now()}`;
-  await page.getByLabel("Run name").fill(name);
-  await page.getByRole("button", { name: "Start run" }).click();
-  await expect(page).toHaveURL(/\/runs\/[0-9a-f-]{36}$/, { timeout: 60_000 });
-  runId = page.url().split("/").pop() ?? "";
-  expect(runId).not.toBe("");
-
-  await expect(page.getByRole("heading", { name })).toBeVisible();
-  await expect(page.getByText("Completed", { exact: true }).first()).toBeVisible({ timeout: 600_000 });
-  await expect(page.getByText("Published", { exact: true }).first()).toBeVisible();
-  await expect(page.getByRole("heading", { name: /Artifacts · [1-9]/ })).toBeVisible();
-  await page.getByRole("tab", { name: /^Events/ }).click();
-  await expect(page.getByText("run.finished", { exact: false }).first()).toBeVisible();
+test("native run publishes CT products with checksums and a verified result", async ({ page }) => {
+  const source = path.join(DATA_ROOT, "incoming", "native-" + Date.now() + ".npy");
+  writeFileSync(
+    source,
+    npyBytes(
+      [6, 8, 32],
+      Array.from({ length: 6 * 8 * 32 }, (_, i) => (i % 4 < 2 ? 255 : 0)),
+    ),
+  );
+  const job = await api.post("/v1/projects/" + projectId + "/imports", {
+    data: { name: "Native scan", mode: "copy", kind_hint: "ct", source_path: source },
+  });
+  expect(job.status(), await job.text()).toBe(202);
+  const id = (await job.json()).id;
+  await expect
+    .poll(async () => (await (await api.get("/v1/projects/" + projectId + "/imports/" + id)).json()).state)
+    .toBe("COMPLETED");
+  await page.goto("/engine");
+  await page.getByLabel("Revision 1").selectOption({ label: "Native scan · v1" });
+  await page.getByRole("button", { name: "Load synthetic CT example" }).click();
+  await page.getByRole("button", { name: "Queue native run" }).click();
+  await expect(page.getByRole("status")).toHaveText("SUCCEEDED");
+  runId = new URL(page.url()).searchParams.get("run") ?? "";
+  expect(runId).toMatch(/^[0-9a-f]{32}$/);
+  await expect(page.getByRole("button", { name: "field.npy" })).toHaveAttribute("title", /^[0-9a-f]{64}$/);
+  await page.getByRole("button", { name: "Verify", exact: true }).click();
+  await expect(page.getByRole("heading", { name: "verify ·" }).getByRole("status")).toHaveText("SUCCEEDED");
+  await expect(page.locator("pre")).toContainText('"global_converged": true');
 });
 
-test("runs list and run detail expose the completed execution", async ({ page }) => {
-  await page.goto("/runs");
-  await expect(page.getByRole("heading", { name: "Runs", exact: true })).toBeVisible();
-  await expect(page.getByRole("link", { name: /e2e demo/ }).first()).toBeVisible();
-  await page
-    .getByRole("link", { name: /e2e demo/ })
-    .first()
-    .click();
-  await expect(page).toHaveURL(new RegExp(`/runs/${runId}$`));
-  await expect(page.getByRole("heading", { name: "Artifacts ·", exact: false })).toBeVisible();
-  await page.getByRole("tab", { name: /^Events/ }).click();
-  await expect(page.getByText("Event stream")).toBeVisible();
+test("project history opens the completed native execution", async ({ page }) => {
+  await page.goto("/engine");
+  await page.getByRole("link", { name: "verify · " + runId }).click();
+  await expect(page).toHaveURL(new RegExp("/engine[?]run=" + runId + "$"));
+  await expect(page.getByRole("heading", { name: "Products" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "mesh.obj" })).toHaveAttribute("title", /^[0-9a-f]{64}$/);
 });
 
-test("mesh viewer shows existing geometry without starting processing", async ({ page }) => {
-  await page.goto(`/viewer?run=${runId}`);
-  await expect(page.getByRole("heading", { name: "Mesh viewer", exact: true })).toBeVisible();
+test("mesh viewer shows native geometry without starting processing", async ({ page }) => {
+  await page.goto("/engine?run=" + runId);
+  await page.locator("summary").filter({ hasText: "Mesh viewer" }).click();
   const canvas = page.getByLabel("Interactive mesh");
   await expect(canvas).toBeVisible({ timeout: 60_000 });
   const painted = await canvas.evaluate((element) => {

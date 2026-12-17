@@ -89,6 +89,12 @@ to the template and pins the source SHA-256 for both runs. Hashing covers
 the whole input, even when using a crop. Prefer a locally staged subset of
 a large scan. Both solvers and the field comparison require resident memory.
 
+For the default synthetic scan the script also stages an isolated worker
+assignment for each selected backend. It checks the device in the field
+receipt and compares that field with the direct command. Inspect
+`worker-cpu/comparison.json` and, on the GPU runner, `worker-cuda/comparison.json`.
+Custom CT crops run directly to avoid another copy of the volume.
+
 ## Read the evidence
 
 Both runs must report nonzero iterations and independently verified convergence

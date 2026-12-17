@@ -1,18 +1,65 @@
 # Sprezzatura SDK
 
-The private wheel supplies a typed Python interface and the `sprezzatura`
+The private wheel supplies a typed Python interface and the `sprezzatura-sdk`
 command. The [SDK contracts](../specs/sdk.md) cover the session, scientific
 adapters and prediction inputs. The wheel and the native workflow executable
 share the name `sprezzatura`. Check the executable path before running examples.
+
+## Native scientific workflows
+
+Set `SPREZZATURA_LIBRARY` to the absolute path of the matching
+`libsprezzatura.so` on Linux or `libsprezzatura.dylib` on macOS.
+The [workflow SDK](workflow-sdk.md) runs commands in the Python process.
+The Python scientific handles use the C++ recipe and receipt formats.
+Existing scripts that pass Python CLI flags or use its result schemas
+require changes. The source passed to `Reconstruction` is a recipe file.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from sprezzatura import Reconstruction, commands
+
+with TemporaryDirectory() as directory:
+    root = Path(directory)
+    commands.demo(output=root / "demo")
+    job = Reconstruction(root / "demo/recipe.json", root / "run")
+    assert job.prepare()["status"] == "PAUSED"
+    saved = Reconstruction.load(job.workspace)
+    assert saved.run(resume=True)["status"] == "COMPLETE"
+    assert saved.verify(chunk=4)["streamed"]["global_converged"]
+```
+
+Use `PreparedRun(config, workspace).execute("build", 0)` with a native
+observations recipe. Use the same handle for `execute("resume", 1000)` and
+`execute("verify")`. Configure spill storage and solver controls in the recipe.
+For global sweeps use `field = GlobalField(workspace)`, then
+`field.solve(recipe, max_sweeps=1)`, `field.resume(max_sweeps=2)` and
+`field.verify()`. Keep the original recipe and referenced inputs immutable.
+Check the returned status and global convergence before accepting a field.
+
+The `scroll` and `surfaces` modules export typed native commands.
+Use `commands.mesh`, `commands.flatten` and `commands.export_sheets` with
+native recipes. Earlier `Spiral`, `extract` and `ScrollPlan` adapters are
+outside this interface. See the [compatibility review](../migration/native-studio.md).
+
+For `sampling.sample_zarr` use the arrays extra, the workflow library and
+the matching CT sampling library. Supply one OME-Zarr v2 image with ZYX
+axes in micrometres, a scale and an optional translation. Keep the source
+immutable. Use a private cache per dataset version. A changed cache entry
+or missing input chunk aborts sampling. The reader pins metadata and
+touched chunks and reports the C++ decoder digest. The new C function
+`sz_read_crop_f64_v1` takes a local array path, half-open ZYX bounds and a
+caller-owned buffer with exactly one double per sample.
 
 ## Choose an entry point
 
 | Task | Entry point | State |
 | --- | --- | --- |
-| Solve prepared WFROWS1 rows | `Session` or SDK command `sprezzatura` | The separate [native pilot](native.md) manages durable state. |
-| Build from scientific NPY arrays | [`PreparedRun`](#scientific-npy-recipes) | The adapter binds the scientific inputs to the native state. |
+| Solve prepared WFROWS1 rows | `Session` or SDK command `sprezzatura-sdk` | The separate [native pilot](native.md) manages durable state. |
+| Build from scientific NPY arrays | [`PreparedRun`](#native-scientific-workflows) | The adapter binds the scientific inputs to the native state. |
 | Solve resident arrays | [`solve_field`](field-sdk.md) | The caller owns the returned array and receipt. |
-| Prepare CT with the scientific stack | [`Reconstruction`](#scientific-workflow-from-ct) | The workflow publishes stage receipts. |
+| Prepare CT with the scientific stack | [`Reconstruction`](#native-scientific-workflows) | The workflow publishes stage receipts. |
 | Run native CT workflows | [C++ executable](../tutorials/native-workflow.md) | The executable reads native recipes and writes its own workspace. |
 
 `Session` starts `sprezzatura-native` as a subprocess. The native engine
@@ -26,7 +73,7 @@ For the separate in-process field solver, use
 [`sprezzatura.field.solve_field`](field-sdk.md). It accepts NumPy arrays and
 a matching [CPU](field-cpu.md) or [CUDA](field-cuda.md) library. For volumes
 that need multiple blocks use [Core dispatch](field-dispatch.md) or the
-[scientific CLI](field-pipeline.md) to manage windows and persistent state.
+[native sweep workflow](../guides/field/native-sweeps.md) to manage windows and persistent state.
 
 ## Install and check the standalone session
 
@@ -42,8 +89,8 @@ python -m venv /tmp/sprezzatura-sdk
 . /tmp/sprezzatura-sdk/bin/activate
 python -m pip install ./python/sprezzatura
 export PATH="$VIRTUAL_ENV/bin:$PWD/build/runtime/bin:$PATH"
-sprezzatura --help
-sprezzatura --backend cpu plan tests/fixtures/oracle/coupled.rows
+sprezzatura-sdk --help
+sprezzatura-sdk --backend cpu plan tests/fixtures/oracle/coupled.rows
 python -I tests/integration/sdk_integration.py tests/fixtures/oracle
 ```
 
@@ -54,8 +101,8 @@ for NumPy buffers, block adapters and checkpoint arrays. Choose
 to exchange SciPy CSR matrices. The paged verifier projects each stencil
 page with NumPy in CSR traversal order. The integrated Core package still
 requires SciPy to load and canonicalize constraints and check gauge. Both options
-require a matching native library for solver calls. Install the paired Core
-and CLI wheels separately for `Reconstruction` and `scroll`.
+require a matching native library for solver calls. Use the workflow library for
+`Reconstruction` and `scroll`.
 
 Use `sprezzatura.coarse.CoarseSpace` to restore and solve a coarse system
 with Python's standard library and the native solver. Set `WF_SOLVER_LIBRARY`
@@ -188,6 +235,9 @@ Use a device run to qualify CUDA. A CPU refusal only verifies admission control.
 
 ## Scientific NPY recipes
 
+> Historical interface. The following section documents the old NPY adapter
+> and checkpoint importer. For the candidate use the [native handles](#native-scientific-workflows).
+
 For a checkout, first install the CPU executable as in [native.md](native.md).
 Use a prepared Python 3.12 scientific environment with the locked external
 requirements. The next commands install the three project distributions
@@ -204,7 +254,7 @@ python -I tests/integration/native_prepared.py
 ```
 
 Run the following example in a new workspace using an original local
-[winding-field-run-v1 recipe](../../components/cli/docs/PREPARED.md). The
+[winding-field-run-v1 recipe](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/PREPARED.md). The
 adapter accepts eager CPU FP64 data. Use `solver.preconditioner` equal to
 `amg` only for the bounded graph case. The default is Jacobi.
 
@@ -273,7 +323,7 @@ global convergence. It uses the published mask and geometry. Keep the
 mesh directory separate from the solver workspace. Geometry previews are
 optional. CT sampling requires the original scan in the same spatial frame.
 
-For the [native sheet route](../../components/cli/docs/FLATTENING.md), use
+For the [native sheet route](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/FLATTENING.md), use
 Linux x86-64 with CUDA 12 and the matching CLI's `cuda-slim` dependencies.
 This example selects the UUID of GPU 0 and assumes an isotropic level-zero
 scan at 8.64 µm per voxel. Set `CT_ZARR` to its path and adjust both scales
@@ -353,7 +403,7 @@ cmake -S . -B build/cpu -DCMAKE_BUILD_TYPE=Release
 cmake --build build/cpu --parallel 2
 export PATH="$VIRTUAL_ENV/bin:$PWD/build/cpu:$PATH"
 export WF_SOLVER_LIBRARY="$PWD/build/cpu/libwf_solver.so"
-sprezzatura doctor --library "$WF_SOLVER_LIBRARY"
+sprezzatura-sdk doctor --library "$WF_SOLVER_LIBRARY"
 python -I tests/integration/solver_binding.py
 ```
 
@@ -382,6 +432,9 @@ prepared workflow and [profile diagnostics](diagnostics.md) for package
 discovery in the current interpreter.
 
 ## Scientific workflow from CT
+
+> Historical interface. The remaining examples describe the retired CLI
+> environment. For the candidate use the [native handles](#native-scientific-workflows).
 
 Install Core, CLI and SDK wheels built together as in the
 [field build instructions](field-pipeline.md). Point `WF_SOLVER_LIBRARY` to the
@@ -458,13 +511,20 @@ completed atlas alone gives no global convergence guarantee.
 
 ### Import a stopped block checkpoint
 
+**Blocked in the native candidate.** `migration.migrate` refuses historical
+`winding-block-solve-v1` input before writing. The manifest alone does not
+reconstruct the observation operator for an independent residual check.
+Keep the source and its inputs. `rollback` only restores an existing pinned
+`sprezzatura-block-migration-v1` backup with the Core codec. It does not
+convert a session. The following procedure is historical.
+
 The [checkpoint migration guide](../guides/field/checkpoint-migration.md) covers the supported
 CPU inputs, required receipts, independent residual comparison and rollback.
 Use a fresh destination for a warm start. Keep the original generation and
 its matching environment for any continuation of the old trajectory.
 
-The [bounded Qual kernels](../../components/cli/docs/NATIVE_QUAL.md) and
-[surface and spiral kernels](../../components/cli/docs/NATIVE_GEOMETRY.md)
+The [bounded Qual kernels](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/NATIVE_QUAL.md) and
+[surface and spiral kernels](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/NATIVE_GEOMETRY.md)
 each accept an explicit library path. Keep the same binaries across a
 restart. The reference implementations remain available.
 
@@ -536,7 +596,9 @@ Linux runner to exercise the separate CPU UV and CT stages.
 
 ## Whole-scroll reconstruction in Colab or Jupyter
 
-The [scroll notebook](../../components/cli/notebooks/scroll_winding_surface_to_spiral.ipynb)
+> Historical interface. Use the native scroll commands in the current SDK.
+
+The [scroll notebook](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/notebooks/scroll_winding_surface_to_spiral.ipynb)
 uses the installed scientific SDK by default. In a fresh kernel with the matching
 Core, CLI and SDK wheels, set `CHECKOUT` to an absolute path to a clean, trusted
 monorepo checkout. Alternatively, export `SPREZZATURA_CHECKOUT` before launching

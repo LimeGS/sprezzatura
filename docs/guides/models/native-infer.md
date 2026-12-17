@@ -3,10 +3,10 @@
 The C++ executable runs the scientific workflow using classical CT or
 stored predictions. A separate command can create predictions when a
 trusted provider and checkpoint are available. The standalone archives
-ship without model runtimes or weights. The full repository includes a
-PyTorch provider in `providers/pytorch`. These examples use the native
-`sprezzatura` executable. Check which executable the shell resolves when
-the Python SDK command shares that name.
+ship without weights. Supply an external batch provider for `infer` and
+`infer-tiles`. The [Python adapter is retired](../../../providers/pytorch/README.md).
+The native `sprezzatura-nn` worker implements streaming, not batch inference.
+Use `sprezzatura` for these examples. The Python entry point is `sprezzatura-sdk`.
 
 ## Before inference
 
@@ -17,12 +17,11 @@ the Python SDK command shares that name.
 5. For inference, choose `cpu` or an indexed device such as `cuda:0`.
 
 The inference device applies to the provider. This command accepts offline
-CPU reconstruction settings. Qual V2 requires a solver that accepts fibre
-constraints. The command rejects Schwarz for this model.
+CPU reconstruction settings. Supply a trusted external batch provider.
 
 ```sh
 sprezzatura infer --config ct.json --model winding-surface --device cpu \
-  --provider /absolute/path/to/sprezzatura-ai --checkpoint /absolute/path/to/weights.pt \
+  --provider /absolute/path/to/batch-provider --checkpoint /absolute/path/to/weights.pt \
   --output frozen
 sprezzatura run --config frozen/recipe.json --output reconstruction
 sprezzatura verify --output reconstruction --chunk 16
@@ -56,7 +55,6 @@ symbolic links and multiply linked files.
 | --- | --- | --- |
 | `winding-surface` | Numeric CT | `surface_prob.npy`, `phase.npy` and `normal_xyz.npy` with final XYZ dimension |
 | `sd2` | uint8 CT | `presence.npy` |
-| `qual-v2` | uint8 CT, 128³ | `presence.npy` and `qual.npy` with final vertical and horizontal channels |
 
 Scalar outputs use the ZYX input shape. Surface probabilities use [0, 1].
 Phase uses turns. Normal components use XYZ order. The

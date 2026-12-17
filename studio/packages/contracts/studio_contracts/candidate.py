@@ -259,19 +259,14 @@ def check_compose(config: dict, identity: dict) -> None:
     socket = "/var/run/docker.sock"
     for name, service in services.items():
         mounts = [v for v in service.get("volumes", []) if socket in (v.get("source"), v.get("target"))]
-        if name == "worker":
-            if (
-                len(mounts) != 1
-                or mounts[0].get("type") != "bind"
-                or not (mounts[0].get("source") == mounts[0].get("target") == socket)
-            ):
-                raise ValueError("Studio worker requires the Docker socket bind")
-        elif mounts:
-            raise ValueError(f"Studio {name} unexpected Docker socket policy")
+        if mounts:
+            raise ValueError("Studio services must not mount the Docker socket")
+        if name == "worker" and (service.get("network_mode") != "none" or not service.get("read_only")):
+            raise ValueError("The native worker needs a private filesystem and no network")
     for name, role in names.items():
         service = services[name]
-        if service["build"]["target"] != role or service["build"]["args"]["CLI_IMAGE"] != identity["image"]:
-            raise ValueError(f"Studio {name} build target or CLI image differs from the lock")
+        if service["build"]["target"] != role:
+            raise ValueError(f"Studio {name} build target differs")
         env = service.get("environment", {})
         if not env.get("STUDIO_ENV") or env["STUDIO_ENV"] != services["api"]["environment"]["STUDIO_ENV"]:
             raise ValueError(f"Studio {name} deployment mode differs from the API")
@@ -279,16 +274,8 @@ def check_compose(config: dict, identity: dict) -> None:
             raise ValueError(f"Studio {name} contract path is overridden")
         if env.get("WINDING_SLIM_BACKEND", "cuda") != "cuda":
             raise ValueError(f"Studio {name} CUDA SLIM backend is overridden")
-        for var in ("STUDIO_CLI_IMAGE", "STUDIO_WORKER_CONTAINER_IMAGE"):
-            if var in env and env[var] != identity["image"]:
-                raise ValueError(f"Studio {name} {var} differs from the lock")
-        if (
-            role == "worker"
-            and "STUDIO_WORKER_CONTAINER_IMAGE" not in env
-            or role == "preview"
-            and "STUDIO_CLI_IMAGE" not in env
-        ):
-            raise ValueError(f"Studio {name} CLI image is missing")
+        if "STUDIO_CLI_IMAGE" in env or "STUDIO_WORKER_CONTAINER_IMAGE" in env:
+            raise ValueError("Legacy CLI runtime is disabled")
         data = [v for v in service.get("volumes", []) if v.get("target") == root]
         if (
             env.get("STUDIO_DATA_ROOT") != root

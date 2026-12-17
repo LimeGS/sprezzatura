@@ -1,5 +1,9 @@
 # Check the installed CLI and Studio together
 
+**Historical procedure.** The current stack uses the
+[native queue](../guides/studio/runbook.md). The following steps require
+the former CLI installation.
+
 The Linux `installed-science` job runs these checks after it builds the CLI.
 Use a fresh checkout, Python 3.12, uv, Node 22 and the Chromium system libraries.
 Set `SCIENCE_PYTHON` to the absolute path of the Python executable in the

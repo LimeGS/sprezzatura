@@ -58,7 +58,7 @@ Because they share paths, downstream stage notebooks read files that upstream st
 │   └── bin/<git_sha12>-<arch>-<cuda>/    # Reused C++20/CUDA binaries and shared libraries
 └── <SCROLL_ID>/<SCAN_ID>/                 # For example: PHerc0175A/20250521115057
     ├── ct/                                # Zarr v2 CT array (scan.zarr/0) or fetch-zarr crop
-    ├── models/                            # qual-v2.pt, atlas_joint_192_v4_step9000.pt, sd2.pt
+    ├── models/                            # fibre-unet.pt, surface.pt, sd2.pt
     ├── fibres/                            # fibres.bin, pairs.bin, fibres.afv, geometry.json
     ├── winding_plan/                      # winding-surface/PLAN.json, tiles/, winding_tiles.json
     ├── field/                             # prepare/, scroll_grid/, solve/, calibration/, correction/
@@ -83,8 +83,8 @@ When you run a notebook outside Colab, it creates a local temporary workspace wi
 
 - **Colab L4 or A100 with high random-access memory (`RAM`):** Select this runtime for whole-scroll runs, BF16 model inference, and multi-sweep solves.
 - **Colab T4 or high-RAM central processing unit (`CPU`):** Select this runtime for crops, calibration, mesh extraction, flattening, and audits.
-- **Model checkpoints (`models/`):** Put `qual-v2.pt`, `atlas_joint_192_v4_step9000.pt`, and `sd2.pt` in `RUN_ROOT/models/` when `SYNTHETIC_SMOKE` is `False`.
-  The [PyTorch provider](../providers/pytorch/README.md) checks the SHA-256 digest of each checkpoint before inference starts.
+- **Model checkpoints (`models/`):** Real streams require compatible local weights and independent trusted pins in `SPREZZATURA_FIBRES_SHA256` and `SPREZZATURA_WINDING_SHA256`. The published legacy weights are retired. Replacement weights have no production qualification. Tiled inference needs an absolute path to an external provider in `SPREZZATURA_BATCH_PROVIDER`. Set `SPREZZATURA_MODEL_DEVICE` explicitly for a GPU in the fibre and tiled examples.
+  The [native worker](../docs/guides/field/native-networks.md) checks the trusted digest before inference. Batch inference needs an external provider.
 
 ## Notebook Index
 
@@ -126,7 +126,7 @@ When you run a notebook outside Colab, it creates a local temporary workspace wi
 | --- | --- | --- | --- |
 | [Flattening (LSCM, SLIM, and spiral)](04_flattening_and_export/01_flattening_lscm_slim_and_spiral.ipynb) | Run LSCM, CPU or cuDSS SLIM, and spiral flattening | `flatten`, `recover-chart`, `recover-tiles` | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/04_flattening_and_export/01_flattening_lscm_slim_and_spiral.ipynb) |
 | [Render TIFXYZ, sheets, and UVW](04_flattening_and_export/02_render_tifxyz_sheets_and_uvw.ipynb) | Sample CT offsets, export TIFXYZ, query UVW, and preview | `render`, `sheets`, `verify-tifxyz`, `export-uvw`, `query-uvw`, `tifxyz-guide` | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/04_flattening_and_export/02_render_tifxyz_sheets_and_uvw.ipynb) |
-| [Surface audits, pyramids, and atlas](04_flattening_and_export/03_surface_audit_pyramids_and_atlas.ipynb) | Check stretch and field error, build DZI and atlases | `audit-surface`, `spiral-quality`, `build-pyramid`, `build-atlas` | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/04_flattening_and_export/03_surface_audit_pyramids_and_atlas.ipynb) |
+| [Surface audits and pyramids](04_flattening_and_export/03_surface_audit_pyramids_and_atlas.ipynb) | Check stretch and field error, build DZI | `audit-surface`, `spiral-quality`, `build-pyramid` | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/04_flattening_and_export/03_surface_audit_pyramids_and_atlas.ipynb) |
 
 ### Minimal Local SDK Examples
 

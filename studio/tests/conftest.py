@@ -6,6 +6,7 @@ therefore prepared before any Studio module is imported.
 
 from __future__ import annotations
 
+import hashlib
 import os
 import shutil
 import tempfile
@@ -13,7 +14,12 @@ from pathlib import Path
 
 import pytest
 
+# Historical control-plane tests need the archived endpoints. The native
+# acceptance target runs separately with the production router set.
+os.environ.setdefault("STUDIO_NATIVE_ONLY", "0")
 os.environ.setdefault("STUDIO_CONTRACT_PATH", str(Path(__file__).resolve().parents[1] / "cli-contract.snapshot.json"))
+if executable := os.environ.get("STUDIO_TEST_ENGINE"):
+    os.environ["STUDIO_ENGINE_SHA256"] = hashlib.sha256(Path(executable).read_bytes()).hexdigest()
 TEST_ROOT = Path(tempfile.mkdtemp(prefix="studio-tests-"))
 os.environ["STUDIO_DATA_ROOT"] = str(TEST_ROOT)
 os.environ["STUDIO_DATABASE_URL"] = f"sqlite:///{TEST_ROOT / 'studio.db'}"
@@ -30,7 +36,7 @@ from studio_api.services import science  # noqa: E402
 from studio_api.settings import settings  # noqa: E402
 from studio_preview import main as science_service  # noqa: E402
 
-# The science service runs in the CLI image in deployments; tests call its app in-process.
+# Exercise the same preview service in-process.
 science.use_client(TestClient(science_service.app))
 
 

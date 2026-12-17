@@ -22,6 +22,8 @@ IDENTIFIER = set("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789
 
 
 def load_spec() -> dict:
+    # The shared TS client also type-checks the historical reference screens.
+    os.environ["STUDIO_NATIVE_ONLY"] = "0"
     if "STUDIO_DATA_ROOT" not in os.environ:
         os.environ["STUDIO_DATA_ROOT"] = tempfile.mkdtemp(prefix="studio-clientgen-")
     from studio_api.main import app

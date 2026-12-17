@@ -1,5 +1,8 @@
 #include "pth.hpp"
 
+#include <algorithm>
+#include <array>
+#include <charconv>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -17,6 +20,18 @@ void require(bool ok, const char* what) {
 }
 
 struct File {
+    using Hash = std::array<U8, 32>;
+    static constexpr std::uint64_t block = 1 << 22;
+    std::vector<Hash> hashes;
+    std::vector<U8> cache;
+    std::uint64_t cached_at = std::numeric_limits<std::uint64_t>::max();
+    static Hash hash(const std::vector<U8>& data) {
+        Hash result{};
+        unsigned length = 0;
+        require(EVP_Digest(data.data(), data.size(), result.data(), &length, EVP_sha256(), nullptr) == 1 &&
+                length == result.size(), "block digest failed");
+        return result;
+    }
     std::ifstream in;
     std::uint64_t size = 0;
     explicit File(const std::filesystem::path& path) : in(path, std::ios::binary) {
@@ -26,12 +41,31 @@ struct File {
         require(pos >= 0, "cannot size the file");
         size = static_cast<std::uint64_t>(pos);
     }
-    std::vector<U8> read(std::uint64_t at, std::uint64_t count) {
+    std::vector<U8> raw(std::uint64_t at, std::uint64_t count) {
         require(at <= size && count <= size-at, "truncated archive");
         std::vector<U8> out(count);
         in.seekg(std::streamoff(at));
         in.read(reinterpret_cast<char*>(out.data()), std::streamsize(count));
         require(bool(in), "cannot read the file");
+        return out;
+    }
+    // The open file may still be modified through another descriptor. Admit
+    // only blocks from the exact byte stream used to compute the trusted pin.
+    std::vector<U8> read(std::uint64_t at, std::uint64_t count) {
+        require(at <= size && count <= size-at, "truncated archive");
+        std::vector<U8> out(count);
+        for (std::uint64_t done = 0; done < count;) {
+            const auto offset = (at+done)%block;
+            const auto start = at+done-offset;
+            if (start != cached_at) {
+                cache = raw(start, std::min(block, size-start));
+                require(hash(cache) == hashes.at(start/block), "checkpoint changed after authentication");
+                cached_at = start;
+            }
+            const auto n = std::min(count-done, block-offset);
+            std::memcpy(out.data()+done, cache.data()+offset, n);
+            done += n;
+        }
         return out;
     }
 };
@@ -46,7 +80,8 @@ std::string digest(File& file) {
     std::unique_ptr<EVP_MD_CTX, void (*)(EVP_MD_CTX*)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     require(ctx && EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) == 1, "digest failed");
     for (std::uint64_t at = 0; at < file.size;) {
-        const auto part = file.read(at, std::min<std::uint64_t>(1 << 22, file.size-at));
+        const auto part = file.raw(at, std::min(File::block, file.size-at));
+        file.hashes.push_back(File::hash(part));
         require(EVP_DigestUpdate(ctx.get(), part.data(), part.size()) == 1, "digest failed");
         at += part.size();
     }
@@ -251,7 +286,15 @@ Ref unpickle(const std::vector<U8>& s) {
             stack.push_back(v);
             break;
         }
-        case 'F': { auto v = make(Value::Float); v->real = std::stod(line()); stack.push_back(v); break; }
+        case 'F': {
+            auto v = make(Value::Float);
+            const auto text = line();
+            std::size_t used = 0;
+            v->real = std::stod(text, &used);
+            require(used == text.size(), "invalid floating-point literal");
+            stack.push_back(v);
+            break;
+        }
         case 'X': case 'B': case 'T': text(le(take(4), 4)); break;
         case 0x8c: case 'U': case 'C': text(*take(1)); break;
         case 0x8d: case 0x8e: text(le(take(8), 8)); break;
@@ -357,10 +400,12 @@ float half_value(std::uint16_t h) {
 } // namespace
 
 Checkpoint read_checkpoint(const std::filesystem::path& path,
-                           const std::function<bool(const std::string&)>& wanted) {
+                           const std::function<bool(const std::string&)>& wanted,
+                           const std::function<void(const Checkpoint&)>& authenticate) {
     File file(path);
     Checkpoint out;
     out.sha256 = digest(file);
+    if (authenticate) authenticate(out);
     const auto entries = members(file);
     std::string root;
     for (const auto& [name, where] : entries)
@@ -380,6 +425,9 @@ Checkpoint read_checkpoint(const std::filesystem::path& path,
     std::size_t leaves = 0;
     const std::function<void(const Ref&, const std::string&, int)> walk = [&](const Ref& v, const std::string& name, int depth) {
         require(depth < 64 && ++leaves < (std::size_t(1) << 24), "checkpoint too deep");
+        if (name.starts_with("cfg/") && v->kind != Value::Text && v->kind != Value::Bool &&
+            v->kind != Value::Int && v->kind != Value::Float)
+            out.nonscalar_config.insert(name);
         const auto child = [&](const std::string& key) { return name.empty() ? key : name+"/"+key; };
         switch (v->kind) {
         case Value::Dict:
@@ -392,7 +440,13 @@ Checkpoint read_checkpoint(const std::filesystem::path& path,
             break;
         case Value::Bool: out.scalars[name] = v->whole ? "true" : "false"; break;
         case Value::Int: out.scalars[name] = std::to_string(v->whole); break;
-        case Value::Float: out.scalars[name] = std::to_string(v->real); break;
+        case Value::Float: {
+            char buffer[64];
+            const auto result = std::to_chars(buffer, buffer + sizeof buffer, v->real);
+            require(result.ec == std::errc{}, "cannot encode scalar");
+            out.scalars[name].assign(buffer, result.ptr);
+            break;
+        }
         case Value::Text: out.scalars[name] = v->text; break;
         case Value::Tensor: {
             if (!wanted(name)) break;

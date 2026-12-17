@@ -426,6 +426,7 @@ const EXPERT_NAV = [
   ["/", "Catalog", BookOpen],
   ["/resources", "Resources", Box],
   ["/plan", "Plan a run", SlidersHorizontal],
+  ["/engine", "C++ engine", Play],
   ["/runs", "Runs", Layers],
   ["/mesh-extractor", "Mesh extractor", Box],
   ["/mesh-flattener", "Mesh flattener", FoldHorizontal],
@@ -437,6 +438,7 @@ const EXPERT_NAV = [
 
 const SIMPLE_NAV = [
   ["/simple", "WF Builder", Play],
+  ["/engine", "C++ engine", Play],
   ["/runs", "Runs", Layers],
   ["/mesh-extractor", "Mesh extractor", Box],
   ["/mesh-flattener", "Mesh flattener", FoldHorizontal],
@@ -447,7 +449,13 @@ const SIMPLE_NAV = [
 export function Shell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const view = useStudioView();
-  const nav = view === "simple" ? SIMPLE_NAV : EXPERT_NAV;
+  const entries = view === "simple" ? SIMPLE_NAV : EXPERT_NAV;
+  const nav =
+    import.meta.env.VITE_NATIVE_ENGINE !== "0"
+      ? entries.filter(
+          ([url]) => !["/", "/simple", "/plan", "/experiments", "/mesh-extractor", "/mesh-flattener"].includes(url),
+        )
+      : entries.filter(([url]) => url !== "/engine");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(true);
   useEffect(() => {
@@ -463,9 +471,11 @@ export function Shell({ children }: { children: ReactNode }) {
   // Simple view: the root opens the WF Builder; run pages belong to Runs.
   const builderPath = (path: string) => path === "/";
   const activePath = (to: string) =>
-    to === "/"
-      ? pathname === "/"
-      : (to === "/simple" && builderPath(pathname)) || pathname === to || pathname.startsWith(`${to}/`);
+    to === "/engine" && import.meta.env.VITE_NATIVE_ENGINE !== "0"
+      ? ["/", "/simple", "/plan", "/experiments", "/mesh-extractor", "/mesh-flattener", "/engine"].includes(pathname)
+      : to === "/"
+        ? pathname === "/"
+        : (to === "/simple" && builderPath(pathname)) || pathname === to || pathname.startsWith(`${to}/`);
   const current = pathname.startsWith("/runs/") ? "Run detail" : (nav.find(([to]) => activePath(to))?.[1] ?? "Studio");
   const sidebar = (
     <>

@@ -1,5 +1,8 @@
 # C++ field solves in the scientific CLI
 
+**Historical interface.** This page describes the retired Python CLI.
+For the current C++ workflow use [the native tutorial](../tutorials/native-workflow.md).
+
 Use `--field-kernel native` on `winding-field run` to run the
 [C++20 block engine](field-dispatch.md) in process. The host library
 schedules overlapping solves, restricts fibre and model constraints,
@@ -16,7 +19,7 @@ Prediction, mesh generation and chart export keep their own backends.
 | `winding-field prepared build` with the block workflow | `eager` kernel | `--kernel native` | Field sweeps |
 | `winding-field prepared build --engine native` | Jacobi PCG for the default prepared configuration | `--engine native` selects the standalone workflow | Absolute PCG iterations or committed Schwarz sweeps |
 
-For [prepared observation arrays](../../components/cli/docs/PREPARED.md#build-and-resume-a-prepared-field),
+For [prepared observation arrays](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/PREPARED.md#build-and-resume-a-prepared-field),
 select `solver.kernel = "native"` in the recipe or pass `--kernel native`.
 Keep the default prepared workflow for these block checkpoints. The separate
 [`prepared --engine native` workflow](sdk.md#scientific-npy-recipes) uses the

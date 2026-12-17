@@ -69,7 +69,7 @@ int provider(char** argv) {
             check(ct.data.front()==0 && ct.data.back()==(straight?31:55),"wrong CT halo");
             for (auto& x:ct.data) x=straight ? (int(x)%4<2?.5:.2) : x/255.;
             save_array(dir/"presence.npy",ct,"<f4");
-            if (model=="qual-v2") {
+            if (model=="fibre-maps") {
                 auto qual=ct;
                 qual.shape.push_back(2);
                 qual.data.resize(2*ct.data.size());
@@ -152,7 +152,7 @@ void presence_case(const Path& root,const Path& exe) {
     "grid":{"shape_zyx":[5,6,44],"origin_xyz":[3,2,1],"spacing_xyz":[1,1,1]},
     "ct":{"path":"scan.npy","lo":[1,2,3],"hi":[6,8,47]},
     "inference_tiles":{"invalid_value":17}})";
-    for (std::string model:{"sd2","qual-v2"}) {
+    for (std::string model:{"sd2","fibre-maps"}) {
         RunOptions options;
         options.output=root/model;
         options.binary_sha256=file_hash(exe);
@@ -169,7 +169,7 @@ void presence_case(const Path& root,const Path& exe) {
         for (std::size_t i=0;i<scores.data.size();++i) {
             double x=i%44+3,expected=x==17 ? 0 : x/255;
             check(std::abs(scores.data[i]-expected)<1e-7 && validity.data[i]==double(x!=17),"wrong score");
-            if (model=="qual-v2") {
+            if (model=="fibre-maps") {
                 check(r.qual_layout=="ZYX2" && std::abs(qual.data[2*i]-expected)<1e-7 &&
                       qual.data[2*i+1]==(x==17?0:.25),"wrong Qual channels");
             }
@@ -185,7 +185,7 @@ void presence_case(const Path& root,const Path& exe) {
     RunOptions options;
     options.output=root/"narrow";
     options.binary_sha256=file_hash(exe);
-    auto tiles=[&]{return parse_json(infer_tiles(config,exe,weights,"qual-v2","cpu",options));};
+    auto tiles=[&]{return parse_json(infer_tiles(config,exe,weights,"fibre-maps","cpu",options));};
     const auto report=tiles();
     check(report.at("qual_fibres").str()=="AXIS_OUT_OF_RANGE" &&
           report.at("status").str()=="PREDICTED","unsupported fibre shape not identified");
@@ -218,7 +218,7 @@ void qual_case(const Path& root,const Path& exe,bool keep=false) {
     RunOptions options;
     options.output=root/"straight";
     options.binary_sha256=file_hash(exe);
-    auto tiles=[&]{return parse_json(infer_tiles(config,exe,weights,"qual-v2","cpu",options));};
+    auto tiles=[&]{return parse_json(infer_tiles(config,exe,weights,"fibre-maps","cpu",options));};
     const auto report=tiles();
     check(report.at("tiles").size_value()==2 && report.at("qual_fibres").str()=="INCLUDED" &&
           !report.has("prepare_presence_only"),"missing Qual preparation");

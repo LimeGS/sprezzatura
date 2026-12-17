@@ -23,7 +23,7 @@ ROLES = ("api", "scheduler", "worker", "preview")
 def _project(root: Path, name: str) -> dict:
     # Use Studio's pinned control base and database image. No Studio services or GPU are required.
     dockerfile = (ROOT / "deploy/Dockerfile").read_text()
-    (control,) = re.findall(r"^FROM (python:[^ ]+@sha256:[a-f0-9]{64}) AS base$", dockerfile, re.MULTILINE)
+    (control,) = re.findall(r"^FROM (python:[^ ]+@sha256:[a-f0-9]{64}) AS python-runtime$", dockerfile, re.MULTILINE)
     compose = (ROOT / "docker-compose.yml").read_text()
     (postgres,) = re.findall(r"^  db:\n    image: (postgres:16-[^\s]+)$", compose, re.MULTILINE)
     password = secrets.token_hex(24)

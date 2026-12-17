@@ -1,3 +1,4 @@
+import { EngineScreen } from "./screens/Engine";
 import { ProjectProvider, Shell, Empty, ErrorNotice, useStudioView, useProject } from "./ui";
 import { matchRoute, useLocation } from "./router";
 import { SimpleScreen } from "./screens/Simple";
@@ -32,6 +33,13 @@ function Screen() {
   if (!match) {
     return <Empty title="This screen does not exist">The address {pathname} is not part of the Studio.</Empty>;
   }
+  if (
+    import.meta.env.VITE_NATIVE_ENGINE !== "0" &&
+    (["catalog", "simple", "plan", "runs"].includes(match.screen) ||
+      ["/mesh-extractor", "/mesh-flattener", "/experiments"].includes(pathname))
+  ) {
+    return <EngineScreen key={project.id} />;
+  }
   if (view === "simple" && ["catalog", "simple"].includes(match.screen)) {
     return <SimpleScreen />;
   }
@@ -46,6 +54,8 @@ function Screen() {
       return <MeshExtractorScreen key={project.id} />;
     case "mesh-flattener":
       return <MeshFlattenerScreen key={project.id} />;
+    case "engine":
+      return <EngineScreen key={project.id} />;
     case "plan":
       return <PlanScreen />;
     case "runs":

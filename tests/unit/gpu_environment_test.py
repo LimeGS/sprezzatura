@@ -39,7 +39,7 @@ class GpuEnvironment(unittest.TestCase):
     def test_cu128_installer_profile(self):
         versions = {}
         for filename in ("cli-cu128.txt", "slim-cu128.txt"):
-            for line in (gpu.CLI / "docker" / filename).read_text().splitlines():
+            for line in (gpu.LOCKS / filename).read_text().splitlines():
                 if "==" in line and not line.startswith((" ", "#")):
                     name, version = line.split()[0].split("==")
                     versions[name] = version
@@ -96,21 +96,20 @@ class GpuEnvironment(unittest.TestCase):
     def test_rejects_partial_duplicate_and_unpinned_lock(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            (root / "docker").mkdir()
-            (root / "pyproject.toml").write_bytes(
-                (gpu.CLI / "pyproject.toml").read_bytes()
+            (root / "slim-cu129.toml").write_bytes(
+                (gpu.LOCKS / "slim-cu129.toml").read_bytes()
             )
-            (root / "docker/cli-cu128.txt").write_bytes(
-                (gpu.CLI / "docker/cli-cu128.txt").read_bytes()
+            (root / "cli-cu128.txt").write_bytes(
+                (gpu.LOCKS / "cli-cu128.txt").read_bytes()
             )
-            slim = (gpu.CLI / "docker/slim-cu128.txt").read_text()
-            with patch.object(gpu, "CLI", root):
+            slim = (gpu.LOCKS / "slim-cu128.txt").read_text()
+            with patch.object(gpu, "LOCKS", root):
                 for content in (
                     "",
                     slim + slim,
                     slim.replace("nvidia-cudss-cu12==", "nvidia-cudss-cu12>="),
                 ):
-                    (root / "docker/slim-cu128.txt").write_text(content)
+                    (root / "slim-cu128.txt").write_text(content)
                     with self.assertRaises(ValueError):
                         gpu.gpu_pins("12.8")
 
@@ -119,7 +118,7 @@ class GpuEnvironment(unittest.TestCase):
 
         def altered(path):
             text = original(path)
-            if path.name == "pyproject.toml":
+            if path.name == "slim-cu129.toml":
                 return text.replace(
                     "cuda-slim = [", 'cuda-slim = ["cupy-cuda12x==1.2.3",'
                 )

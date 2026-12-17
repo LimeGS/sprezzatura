@@ -57,6 +57,14 @@ SZ_NODISCARD SZ_API const char* sz_catalogue_v1(void);
 /// terminating NUL into sha256. Return 0, or -1 when the library cannot be read.
 SZ_NODISCARD SZ_API int sz_identity_v1(char sha256[65]);
 
+/// Decode a half-open ZYX crop of a local three-dimensional NPY or Zarr
+/// array. The caller owns three size_t values in each bound and exactly
+/// count doubles in destination, in C order. Keep the source immutable.
+/// Return 0 on success, SZ_INVALID on an invalid input or a decoding error,
+/// or SZ_NO_MEMORY on allocation failure. An error leaves destination intact.
+SZ_NODISCARD SZ_API int sz_read_crop_f64_v1(const char* path, const size_t* lo,
+                                             const size_t* hi, double* destination, size_t count);
+
 /// Run one command. args holds the words after the program name, exactly as
 /// on the command line, for example {"run", "--config", "r.json", "--output", "out"}.
 /// Pass separate result and error slots. The word count must be below INT_MAX.

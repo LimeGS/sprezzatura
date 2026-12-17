@@ -8,13 +8,12 @@ decoded field against the original, unexpanded stencil constraints.
 from __future__ import annotations
 
 import hashlib
-import importlib
 import json
 import math
 import os
 import re
 import tempfile
-from contextlib import ExitStack, nullcontext
+from contextlib import nullcontext
 from copy import copy
 from dataclasses import asdict, dataclass
 from io import StringIO
@@ -36,35 +35,6 @@ def _sync(directory):
         os.fsync(fd)
     finally:
         os.close(fd)
-
-
-def _implementation():
-    modules = (
-        __name__,
-        __package__,
-        __package__ + ".problem",
-        __package__ + "._constraint_spill",
-        __package__ + ".sweeps",
-        "winding_field.field_workflow",
-        "winding_field.global_residual",
-        "field_sources",
-        "block_solver",
-        "field_solver",
-        "constraint_templates",
-        "field_constraints",
-    )
-    return {name: _digest(importlib.import_module(name).__file__) for name in modules}
-
-
-def _confirm_inputs(path, config):
-    sources = [
-        *config["observations"].values(),
-        *(config[k] for k in ("constraints", "fixed") if k in config),
-    ]
-    if _digest(path) != config["config_sha256"] or any(
-        _digest(src["path"]) != src["sha256"] for src in sources
-    ):
-        raise ValueError("recipe or prepared input changed during solve")
 
 
 _MAX_STENCIL_TERMS = 65536
@@ -583,25 +553,17 @@ def _initialize(session, encoded, field, initial=None):
 
 @dataclass(frozen=True)
 class PreparedRun:
-    """An opt-in CPU run bound to a winding-field-run-v1 recipe.
+    """Build, resume and verify resident or spilled sessions with libsprezzatura.
 
-    Native budgets are absolute. Local sweep/halo settings in the recipe
-    belong to the Python reference. Its rtol is checked independently.
+    Solver controls belong to the native recipe. Budgets are absolute.
     """
 
     config: str | Path
     workspace: str | Path
-    block_size: int | None = None
-    coarse_factor: int | None = None
-    workers: int = 1
-    spill_rows: bool = False
-    executable: str | Path = "sprezzatura-native"
 
     def execute(self, action: str, iterations: int | None = None) -> dict:
-        return self._execute(action, iterations)
-
-    def _execute(self, action, iterations, *, initial=None, problem_path=None) -> dict:
-        from . import EngineError, Session
+        from . import commands
+        from .science import _confirm, _directory, _receipt
 
         if action not in ("build", "resume", "verify"):
             raise ValueError("unknown prepared action")
@@ -609,177 +571,18 @@ class PreparedRun:
             if iterations is not None:
                 raise ValueError("verification takes no budget")
         elif type(iterations) is not int or not 0 <= iterations <= 1_000_000:
-            raise ValueError("provide --native-iterations in [0,1000000]")
-        try:
-            import numpy as np
-            from winding_field.field_workflow import load_run_config
-            from winding_field.global_residual import verify
-        except ImportError as exc:
-            raise EngineError(
-                "install the matching scientific core and CLI distributions"
-            ) from exc
-        config = load_run_config(self.config)
-        raw = Path(self.config).read_bytes()
-        if (
-            hashlib.sha256(raw).hexdigest() != config["config_sha256"]
-            or json.loads(raw).get("schema") != "winding-field-run-v1"
-        ):
-            raise ValueError("provide the original prepared JSON recipe")
-        if config["solver"].get("preconditioner") == "amg" and (
-            self.spill_rows
-            or self.block_size is not None
-            or self.coarse_factor is not None
-            or self.workers != 1
-            or math.prod(config["grid"]["shape_zyx"]) > 8192
-        ):
-            raise ValueError("native AMG requires resident PCG with at most 8192 nodes")
-        root = Path(self.workspace).absolute()
-        if root.is_symlink() or (root / "state").is_symlink():
-            raise ValueError("refusing symlinked workspace")
-        inputs = _load(config, self.spill_rows)
-        shape, loader, fixed, rows = inputs
-        spacing = tuple(map(float, config["grid"]["spacing_xyz"]))
-        identity_file = root / "native-source.json"
-        with ExitStack() as resources:
-            stream = (
-                resources.enter_context(tempfile.NamedTemporaryFile())
-                if problem_path is None
-                else resources.enter_context(problem_path.open("xb"))
-            )
-            observed = _write(stream, inputs, spacing, self.spill_rows)
-            if problem_path is not None:
-                os.fsync(stream.fileno())
-            session = Session(
-                stream.name,
-                root / "state",
-                backend="cpu",
-                executable=self.executable,
-                block_size=self.block_size,
-                workers=self.workers,
-                coarse_factor=self.coarse_factor,
-                spill_rows=self.spill_rows,
-                amg=config["solver"].get("preconditioner") == "amg",
-            )
-            identity = {
-                "config_sha256": config["config_sha256"],
-                "binary_sha256": session.binary_sha256,
-                "implementation_sha256": _implementation(),
-                "plan": asdict(session.plan),
-            }
-            encoded = (
-                json.dumps(identity, sort_keys=True, allow_nan=False) + "\n"
-            ).encode()
-            field = (
-                _storage(math.prod(shape), np.float64, True)
-                if self.spill_rows
-                else None
-            )
-            if action == "build":
-                report = _initialize(session, encoded, field, initial)
-            elif (
-                identity_file.is_symlink()
-                or not identity_file.is_file()
-                or identity_file.stat().st_size != len(encoded)
-                or identity_file.read_bytes() != encoded
-            ):
-                raise ValueError(
-                    "native source, implementation, binary or plan changed"
+            raise ValueError("provide an absolute iteration budget in [0,1000000]")
+        workspace = _directory(self.workspace)
+        config = Path(self.config).expanduser().resolve(strict=True)
+        if action == "build":
+            return _receipt(
+                commands.prepared_build(
+                    config=config, output=workspace, iterations=iterations
                 )
-            if action != "build" or iterations:
-                if self.spill_rows:
-                    command = "verify" if action == "verify" else "resume-to"
-                    report = _spilled_receipt(session, command, field, iterations)
-                else:
-                    if action == "verify":
-                        receipt = session.verify()
-                    elif iterations is not None:
-                        receipt = session.extend_budget(iterations)
-                    else:
-                        raise ValueError("missing iteration budget")
-                    report = vars(receipt).copy()
-            if not self.spill_rows:
-                field = report.pop("field")
-            # Keep CURRENT stable across the independent residual and both
-            # immutable publications. Native writers require LOCK_EX on state.
-            import fcntl
-
-            fd = os.open(root / "state", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
-            resources.callback(os.close, fd)
-            try:
-                fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
-            except BlockingIOError as exc:
-                raise EngineError("native generation is being updated") from exc
-            if self.spill_rows:
-                result = _spilled_receipt(session, "snapshot", field)
-                if field is None:
-                    raise EngineError("missing spill storage")
-                values = field.reshape(shape)
-            else:
-                result = vars(session.snapshot()).copy()
-                snapshot = result.pop("field")
-                if snapshot != field:
-                    raise EngineError("native generation advanced during verification")
-                values = np.array(snapshot, dtype=np.float64).reshape(shape)
-            if result != report | {"generation_sha256": result["generation_sha256"]}:
-                raise EngineError("native generation advanced during verification")
-
-            if initial is not None:
-                if result["iterations"] != 0 or initial.shape != shape:
-                    raise EngineError("invalid seeded cursor or dimensions")
-                for _, _, lo, hi in _batches(shape, self.spill_rows):
-                    region = tuple(slice(a, b) for a, b in zip(lo, hi, strict=True))
-                    if not np.array_equal(values[region], initial[region]):
-                        raise EngineError("seeded field differs from source")
-
-            def read(lo, hi):
-                return values[tuple(slice(a, b) for a, b in zip(lo, hi, strict=True))]
-
-            from ._constraint_spill import SpillConstraints
-
-            chunk = config["execution"]["chunk"]
-            normal = None
-            if isinstance(rows, SpillConstraints):
-                normal = rows.verifier(values, _anchors(fixed, shape, True), chunk)
-            check = verify(
-                shape,
-                chunk,
-                spacing,
-                read,
-                loader,
-                fixed=fixed,
-                constraints=rows.restrict if rows and normal is None else None,
-                constraint_normal=normal,
-                rtol=config["solver"]["rtol"],
             )
-            if not math.isfinite(check["residual_l2"]) or not math.isfinite(
-                check["rhs_l2"]
-            ):
-                raise EngineError("nonfinite independent residual")
-            _confirm_inputs(self.config, config)
-            if _implementation() != identity["implementation_sha256"]:
-                raise ValueError("implementation changed during solve")
-            result.update(
-                identity,
-                verification=check,
-                geometry={
-                    **config["grid"],
-                    **{
-                        k: config[k]
-                        for k in ("frame", "voxel_um", "sheet_step", "calibration")
-                    },
-                },
+        _confirm(config, workspace)
+        if action == "resume":
+            return _receipt(
+                commands.prepared_resume(output=workspace, iterations=iterations)
             )
-            if result["converged"] and not check["global_converged"]:
-                raise EngineError("native convergence rejected by global residual")
-            if result["converged"]:
-                # Downstream readers use only an immutable, verified generation.
-                prefix = root / result["generation_sha256"]
-                read_only = action == "verify"
-                mask = _publish_array(
-                    prefix.with_suffix(".mask.npy"), observed, read_only
-                )
-                field = _publish_array(prefix.with_suffix(".npy"), values, read_only)
-                if not read_only:
-                    _sync(root)
-                result["field"] = {"kind": "npy", **field, "mask": mask}
-            return result
+        return _receipt(commands.prepared_verify(output=workspace))

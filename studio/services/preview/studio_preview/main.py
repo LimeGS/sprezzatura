@@ -1,6 +1,6 @@
 """Science service: bounded Zarr tiles and every Studio scientific function.
 
-It runs inside the pinned CLI image and is deliberately separate from the API: a
+It runs inside the preview image and is deliberately separate from the API: a
 slow or malformed CT region can only exhaust this service, and the API host
 never decodes scientific data or runs the CLI runtime.  Every request is bounded by managed-root
 containment, a pixel budget, a chunk budget, a response cache and a small

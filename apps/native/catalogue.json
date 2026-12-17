@@ -1,5 +1,19 @@
 {
  "schema": "sprezzatura-sdk-catalogue-v1",
+ "queue_excluded_options": {
+  "scroll merge": ["iterations"],
+  "prepared resume": ["until"]
+ },
+ "queue": {
+  "run": {"resume":"resume","verify":"verify"},
+  "prepared build": {"resume":"prepared resume","verify":"prepared verify"},
+  "sheets": {"resume":"sheets"},
+  "scroll prepare": {"resume":"scroll prepare"},
+  "scroll solve": {"resume":"scroll solve","verify":"scroll verify"},
+  "scroll run": {"resume":"scroll run"},
+  "scroll tiles": {"resume":"scroll tiles","verify":"scroll verify"},
+  "scroll merge": {"resume":"resume","verify":"verify"}
+ },
  "note": "Every command reads its configuration strictly: unknown keys are refused. Each guide documents the keys.",
  "excluded": [
   {
@@ -1366,7 +1380,6 @@
      "description": "Model.",
      "enum": [
       "winding-surface",
-      "qual-v2",
       "sd2"
      ]
     },
@@ -1412,7 +1425,6 @@
      "description": "Model.",
      "enum": [
       "winding-surface",
-      "qual-v2",
       "sd2"
      ]
     },
@@ -2573,26 +2585,6 @@
    },
    "config": "recover-tiles",
    "guide": "docs/guides/surfaces/native-chart-recovery.md"
-  },
-  {
-   "command": [
-    "build-atlas"
-   ],
-   "summary": "Build an atlas.",
-   "options": {
-    "config": {
-     "type": "path",
-     "required": true,
-     "description": "Configuration JSON (build-atlas)."
-    },
-    "output": {
-     "type": "path",
-     "required": true,
-     "description": "New output directory."
-    }
-   },
-   "config": "build-atlas",
-   "guide": "docs/guides/surfaces/native-atlas.md"
   },
   {
    "command": [

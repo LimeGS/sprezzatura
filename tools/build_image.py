@@ -1,4 +1,4 @@
-"""Keep the pinned wf docker-install entry point on the reviewed image builder."""
+"""Build the Studio C++ worker image."""
 
 from pathlib import Path
 from runpy import run_path

@@ -516,7 +516,7 @@ def main(argv=None):
         "--air", type=int, default=0, help="samples at or below this value are air"
     )
     p.add_argument(
-        "--provider", help="absolute path of providers/pytorch/sprezzatura-ai"
+        "--provider", help="absolute path of the trusted sprezzatura-nn worker"
     )
     p.add_argument(
         "--device", default="cuda:0", help="device list, for example cuda:0,cuda:1"

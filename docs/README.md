@@ -3,6 +3,9 @@
 The documents follow the [Diátaxis](https://diataxis.fr/) structure.
 Start with the [installation and CPU demo](tutorials/quick-start.md).
 Then choose the section that matches your task.
+Use the [current status](migration/STATUS.md) for release limits.
+Historical pages describe earlier revisions. Retired commands and weights
+are unavailable in the candidate. Experimental procedures need separate evidence.
 The same guides are published at <https://limegs.github.io/sprezzatura/>.
 
 | Section | Use it to |
@@ -41,8 +44,9 @@ Tasks around the winding field.
 - [Read same-fibre pairs](guides/field/native-fibre-pairs.md)
 - [Ridge-graph fibre tracer](guides/field/native-ridge.md)
 - [Native whole-scroll winding-surface inference](guides/field/native-winding.md)
-- [Precision calibration and profile search](guides/field/native-precision.md)
-- [BF16 agreement benchmark](guides/field/native-quant-bench.md)
+- [Historical precision calibration and profile search](guides/field/native-precision.md)
+- [Historical BF16 agreement benchmark](guides/field/native-quant-bench.md)
+- [Winding input scale study](guides/field/winding-input.md)
 - [Native model worker](guides/field/native-networks.md)
 - [Native scroll planning and execution](guides/field/native-scroll.md)
 - [Global sweeps over a prepared grid](guides/field/native-sweeps.md)
@@ -65,7 +69,7 @@ Tasks that extract, flatten, check and export sheets.
 - [Cut sheet handles before flattening](guides/surfaces/native-handles.md)
 - [Resume from a Flatboi chart](guides/surfaces/native-chart-recovery.md)
 - [Native SLIM refinement](guides/surfaces/native-slim-cpu.md)
-- [Native GPU SLIM for sheet and chart export](migration/slim.md)
+- [Historical GPU SLIM for sheet and chart export](migration/slim.md)
 - [Cylindrical projection of one indexed sheet](guides/surfaces/native-spiral.md)
 - [Extract a continuous spiral surface](guides/surfaces/native-range.md)
 - [Extracting open spiral turns](guides/surfaces/native-turn.md)
@@ -84,7 +88,6 @@ Tasks that extract, flatten, check and export sheets.
 - [Reduce a mesh and build a Deep Zoom pyramid](guides/surfaces/native-pyramid.md)
 - [Register and weld UV patches](guides/surfaces/native-patches.md)
 - [Import historical mesh levels and patch keys](guides/surfaces/native-patch-keys.md)
-- [Build and check a CT sheet atlas](guides/surfaces/native-atlas.md)
 - [Prepare product inputs with the C++ API](guides/surfaces/native-product-inputs.md)
 - [Export curves and prediction channels](guides/surfaces/native-product-export.md)
 
@@ -108,16 +111,23 @@ Install, verify, run CI and recover hosts.
 - [Independent CPU installation check](guides/operations/native-isolation.md)
 - [Verify the delivery on a private Linux host](guides/operations/remote-cpu.md)
 - [Set up the private Linux runner](migration/ci-runner.md)
-- [Private GPU checks](migration/gpu-runner.md)
+- [Historical GPU checks for the Python CLI](migration/gpu-runner.md)
 - [Running a verification campaign](migration/qualification.md)
 - [Private Linux CPU pilot](migration/private-cpu.md)
-- [Local CLI image inputs](migration/image.md)
-- [Replay the Studio operation routes on a host](migration/operation-replay.md)
-- [Check the installed CLI and Studio together](migration/studio-loopback.md)
+- [Local Studio worker image](migration/image.md)
+- [Historical Studio operation replay](migration/operation-replay.md)
+- [Historical CLI and Studio loopback](migration/studio-loopback.md)
 - [Recovery and rollback](migration/rollback.md)
 - [Record encoded Zarr chunks for a resumable run](guides/operations/native-chunk-ledger.md)
 - [Local event log and watchdog](guides/operations/native-events.md)
 - [Compare the stage throughput of two machines](guides/operations/benchmark.md)
+
+## Studio and development
+
+- [Studio architecture and documentation boundaries](guides/studio/architecture.md)
+- [Run and troubleshoot the native stack](guides/studio/runbook.md)
+- [OpenCode, Hindsight and documentation checks](guides/development/opencode.md)
+- [Architecture decisions](adr/README.md)
 
 ## Reference
 
@@ -179,6 +189,7 @@ Why the methods and boundaries are the way they are.
 Decisions, audits and the current handoff. Read them for history, not for instructions.
 
 - [Sprezzatura integration · 20261212-main-01](migration/STATUS.md)
+- [Historical integration notes](migration/december-2026.md)
 - [P00 static inventory](migration/catalog.md)
 - [P01 CLI CPU golden comparison](migration/golden-cpu.md)
 - [P02 isolated product installs](migration/isolated-products.md)

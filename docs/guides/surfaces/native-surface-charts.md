@@ -27,14 +27,13 @@ components below `min_chart_faces`. When either key is set, `CHARTS.json` adds
 `excised_faces` and `dropped_faces`. Without them, `CHARTS.json` does not change.
 
 [Fit each disk](native-disk.md) and verify the UV maps before use.
-The [patch API](native-patches.md) can align shared seams. To view separate
-charts with known anchors, [build a CT atlas](native-atlas.md). This
+The [patch API](native-patches.md) can align shared seams. This
 partition uses a face budget. It cannot guarantee a distortion limit unless
 `max_stretch` prunes high-distortion faces.
 
 ## Check face ownership at median ties
 
-The cut uses the order in the [CLI atlas](../../../components/cli/src/winding_field/surface_atlas.py).
+The cut uses the order in the [CLI atlas](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/src/winding_field/surface_atlas.py).
 For triangle centres that vary on two coordinate axes, the solver uses
 the two-dimensional covariance directly. It rounds the first projection
 product and fuses the second product with the addition. It orders exact

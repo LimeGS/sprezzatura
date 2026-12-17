@@ -5,6 +5,7 @@ COPY apps/web/package.json apps/web/package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY apps/web/ ./
 COPY services/api/studio_api/public_scans.json /studio/services/api/studio_api/public_scans.json
+ENV VITE_NATIVE_ENGINE=1
 RUN npm run build
 
 FROM nginx:1.27-alpine

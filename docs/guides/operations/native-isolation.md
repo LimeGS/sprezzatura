@@ -51,8 +51,8 @@ is disabled in both cases. Shared networking provides no network isolation.
   and CT enabled, builds, runs CTest and installs the `cpp` and `cpp-sdk`
   components into a private prefix. It scans the installation for Python
   artifacts and records the dynamic loader's library list.
-* The CLI smoke test addresses the absolute executable even when the
-  Python SDK provides a command with the same name. The only commands
+* The CLI smoke test addresses the absolute executable. The Python SDK
+  installs `sprezzatura-sdk`. The only commands
   offered to the CLI via PATH are traps for `python`, `python3`,
   `winding-field` and `sprezzatura`. The test checks its own traps,
   compares the digest reported by `doctor` with the executable,

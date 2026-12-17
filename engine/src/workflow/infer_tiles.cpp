@@ -206,7 +206,7 @@ struct Plan {
     std::optional<double> invalid;
     bool resident;
     Plan(const Json& request,const Path& dir,const std::string& model)
-        : winding(model=="winding-surface"),qual(model=="qual-v2") {
+        : winding(model=="winding-surface"),qual(model=="fibre-maps") {
         require(winding || qual || model=="sd2","unsupported tiled model");
         keys(request,{"schema","grid","ct","frame","sheet_step","calibration",
                       "inference_tiles","surface","solver"});

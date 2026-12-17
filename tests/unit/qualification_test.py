@@ -69,148 +69,62 @@ class Qualification(unittest.TestCase):
                 "packages",
                 "native",
                 "precision",
-                "cli-reference",
-                "ct-reference",
-                "tiles",
+                "core-cpu",
+                "ct-native",
+                "ridge-contact",
+                "fibre-adapter",
+                "ct-zarr",
+                "grid-reference",
                 "amg",
-                "sdk-cli",
                 "installed-identity",
                 "profiles",
-                "core-cpu",
-                "cli-cpu",
                 "bridges",
                 "lean-wheel",
                 "lean-sdist",
+                "browser",
+                "studio",
+                "isolated-products",
+                "web-build",
             }
             <= local
         )
         self.assertTrue(local < release)
-        self.assertTrue(
-            {
-                "matrix",
-                "studio",
-                "browser",
-                "cuda-slim",
-                "cuda-cudss-direct",
-                "cuda-notebook",
-                "cuda-eager",
-                "cuda-fused",
-                "multigpu",
-            }
-            <= release - local
-        )
-        self.assertNotIn("core-resume", local)
-        self.assertNotIn("cli-resume", local)
+        self.assertEqual(release - local, {"matrix", "gpu-single", "gpu-multi"})
 
-    def test_ct_sampler_requires_native_and_installed_science(self):
-        for action in ("test-ct", "test-cpu", "verify", "qualify"):
-            jobs = {job.name: job for job in q.plan(action, self.out)}
-            self.assertIn("-DWF_CT=ON", jobs["ct-configure"].argv)
-            self.assertIn("-DWF_WORKFLOW=ON", jobs["ct-configure"].argv)
-            self.assertIn("workflow_arrays_test", jobs["ct-build"].argv)
-            self.assertEqual(
-                jobs["ct-zarr"].requires, ("ct-build", "installed-identity")
-            )
-            self.assertEqual(
-                jobs["ct-zarr"].argv[-2:],
-                (
-                    "tests/integration/native_zarr.py",
-                    str(self.out / "ct/engine/tests/workflow_arrays_test"),
-                ),
-            )
-            self.assertEqual(jobs["ct-build"].requires, ("ct-configure",))
-            self.assertEqual(jobs["ct-native"].requires, ("ct-build",))
-            self.assertIn("--no-tests=error", jobs["ct-native"].argv)
-            self.assertEqual(
-                set(jobs["ct-reference"].requires), {"ct-native", "installed-identity"}
-            )
-            self.assertTrue(
-                Path(jobs["ct-reference"].argv[-1]).is_relative_to(self.out / "ct")
-            )
+    def test_native_campaign_covers_worker_and_studio(self):
+        for action in q.ACTIONS:
+            for job in q.plan(action, self.out):
+                self.assertNotIn("components/cli", job.cwd)
+                for arg in job.argv:
+                    self.assertNotIn("winding-field-cli", arg)
+                    self.assertNotIn("components/cli", arg)
+        jobs = {j.name: j for j in q.plan("qualify", self.out)}
+        self.assertIn("-DWF_WORKFLOW=ON", jobs["ct-configure"].argv)
+        self.assertNotIn("-R", jobs["ct-native"].argv)
+        self.assertIn("--no-tests=error", jobs["ct-native"].argv)
+        self.assertIn("--output-junit", jobs["ct-native"].argv)
+        self.assertIn("ct-build", jobs["browser"].requires)
+        self.assertEqual(jobs["browser"].argv[-1], str(self.out / "ct/sprezzatura"))
+        self.assertIn(
+            "STUDIO_TEST_ENGINE=" + jobs["browser"].argv[-1], jobs["studio"].argv
+        )
+        self.assertIn("chromium", jobs["browser"].requires)
+        self.assertIn("ct-sampling", jobs)
+        self.assertIn("tests/integration/native_ct.py", jobs["ct-sampling"].argv)
+        self.assertIn("tests/integration/cudss_direct.py", jobs["slim-host"].argv)
+        for name in q.FIELD_SUITES:
+            self.assertEqual(jobs[name].requires, ("ct-native", "installed-identity"))
+            self.assertEqual(jobs[name].argv[1:], ("-I", q.FIELD_SUITES[name]))
+            source = (q.ROOT / q.FIELD_SUITES[name]).read_text()
+            self.assertNotIn("from winding_field ", source)
+            self.assertNotIn("from winding_field.", source)
+        for name, multi in [("gpu-single", "false"), ("gpu-multi", "true")]:
+            self.assertIn("GPU_PROFILE=extended", jobs[name].argv)
+            self.assertEqual(jobs[name].argv[-2:], (q.git("rev-parse", "HEAD"), multi))
+            self.assertEqual(jobs[name].backend, "cuda")
+        self.assertTrue((q.ROOT / "tools/ci/native_studio.sh").is_file())
 
-    def test_cpu_qualifies_installed_binding_and_grid(self):
-        for action in ("test-cpu", "verify", "qualify"):
-            jobs = {job.name: job for job in q.plan(action, self.out)}
-            self.assertEqual(jobs["portable-cpu"].requires, ("installed-identity",))
-            self.assertIn("--portable", jobs["portable-cpu"].argv)
-            self.assertNotIn("--recorded", jobs["portable-cpu"].argv)
-            self.assertIn("grid_test", jobs["ct-build"].argv)
-            self.assertIn("wf_solver", jobs["ct-build"].argv)
-            crops = jobs["native-crops"]
-            self.assertEqual(crops.requires, ("ct-build", "installed-identity"))
-            self.assertIn("-I", crops.argv)
-            self.assertIn("pythonpath=", crops.argv)
-            for kernel in ("geometry", "qual"):
-                self.assertIn(f"-DWF_{kernel.upper()}=ON", jobs["ct-configure"].argv)
-                self.assertIn(f"wf_{kernel}", jobs["ct-build"].argv)
-                self.assertIn(f"tests/test_{kernel}_native.py", crops.argv)
-            self.assertIn("field_test", jobs["ct-build"].argv)
-            self.assertEqual(jobs["field-native"].requires, ("ct-build",))
-            self.assertIn("--no-tests=error", jobs["field-native"].argv)
-            for target, test in q.FIELD_NATIVE.items():
-                self.assertIn(target, jobs["ct-build"].argv)
-                self.assertRegex(test, jobs["field-native"].argv[-1])
-            for name, script in q.FIELD_SUITES.items():
-                self.assertEqual(
-                    jobs[name].requires,
-                    ("field-native", "installed-identity")
-                    + (("native",) if name == "field-pipeline" else ()),
-                )
-                expected = ("-I", script)
-                if name == "scientific-sdk":
-                    expected += ("--sheets",)
-                self.assertEqual(jobs[name].argv[1:], expected)
-            self.assertIn("ct-build", jobs["profiles"].requires)
-            self.assertEqual(
-                "--bare-runtime" in jobs["profiles"].argv, action == "qualify"
-            )
-            self.assertEqual(
-                set(jobs["grid-reference"].requires),
-                {"grid-native", "installed-identity"},
-            )
-        self.assertNotIn(
-            "grid_test",
-            next(
-                job for job in q.plan("test-ct", self.out) if job.name == "ct-build"
-            ).argv,
-        )
-
-    def test_field_suites_cover_sdk_scripts_only(self):
-        # Separate campaigns, a helper imported by native_prepared, and a
-        # root unittest. These can't be run as standalone field suites.
-        separate = {
-            "tests/integration/native_ct.py",
-            "tests/integration/native_zarr.py",
-            # The extracted solver and model worker run in workflow-sdk-package.
-            "tests/integration/native_inference_chain.py",
-            "tests/integration/native_grid.py",
-            "tests/integration/native_prepared.py",
-            "tests/integration/native_observation.py",
-            "tests/unit/native_certificate_test.py",
-        }
-        scripts = {
-            path.relative_to(q.ROOT).as_posix()
-            for path in (q.ROOT / "tests/integration").glob("native_*.py")
-        }
-        suites = set(q.FIELD_SUITES.values())
-        self.assertEqual(
-            q.FIELD_SUITES["field-reference"], "tests/integration/native_field.py"
-        )
-        self.assertEqual(
-            q.FIELD_SUITES["field-pipeline"],
-            "tests/integration/native_field_pipeline.py",
-        )
-        self.assertEqual(
-            q.FIELD_SUITES["sdk-notebook"], "tests/integration/sdk_notebook.py"
-        )
-        self.assertEqual(
-            q.FIELD_SUITES["scientific-sdk"], "tests/integration/scientific_sdk.py"
-        )
-        self.assertEqual(
-            q.FIELD_SUITES["cudss-reference"], "tests/integration/cudss_direct.py"
-        )
-        self.assertFalse(scripts - separate - suites)
-        self.assertFalse(suites & separate)
+    def test_workflow_sdk_includes_inference(self):
         package = (q.ROOT / "tests/scripts/check-cpp-package.sh").read_text()
         self.assertIn("tests/integration/native_inference_chain.py", package)
 
@@ -233,110 +147,6 @@ class Qualification(unittest.TestCase):
                 [[sys.executable, "-I", script] for script in q.FIELD_SUITES.values()],
             )
 
-    def test_field_gpu_uses_the_candidate_library_and_installed_sdk(self):
-        for action in ("test-cuda", "test-multigpu", "qualify"):
-            jobs = {job.name: job for job in q.plan(action, self.out)}
-            self.assertIn("-DWF_CUDA=ON", jobs["cuda-field-configure"].argv)
-            self.assertIn("wf_cuda", jobs["cuda-field-build"].argv)
-            self.assertIn("wf_solver", jobs["cuda-field-build"].argv)
-            self.assertEqual(
-                jobs["cuda-field"].requires, ("cuda-field-build", "installed-identity")
-            )
-            library = str(self.out / "field-cuda/libwf_cuda.so")
-            self.assertEqual(jobs["cuda-field"].argv[1], "-I")
-            self.assertIn(library, jobs["cuda-field"].argv)
-            self.assertEqual("cuda-field-multi" in jobs, action != "test-cuda")
-            if action != "test-cuda":
-                self.assertEqual(jobs["cuda-field-multi"].argv[1], "-I")
-                self.assertIn(library, jobs["cuda-field-multi"].argv)
-                self.assertEqual(jobs["cuda-field-multi"].requires, ("cuda-field",))
-
-    def test_field_suites_pin_the_matching_host_library(self):
-        cpu = (
-            "ct/libwf_solver.dylib"
-            if sys.platform == "darwin"
-            else "ct/libwf_solver.so"
-        )
-        gpu = "field-cuda/libwf_solver.so"
-        jobs = {job.name: job for job in q.plan("qualify", self.root)}
-        with (
-            patch.dict(os.environ, WF_SOLVER_LIBRARY="/stale.so"),
-            patch.object(
-                q.subprocess, "run", return_value=SimpleNamespace(returncode=0)
-            ) as run,
-        ):
-            for name in (
-                *q.FIELD_SUITES,
-                "cuda-field",
-                "cuda-field-multi",
-                "cuda-notebook",
-            ):
-                job = jobs[name]
-                prior = {dep: {"status": "PASS"} for dep in job.requires}
-                self.assertEqual(
-                    q.execute(job, self.root, prior, "head")["status"], "PASS"
-                )
-                expected = self.root / (cpu if name in q.FIELD_SUITES else gpu)
-                self.assertEqual(
-                    run.call_args.kwargs["env"]["WF_SOLVER_LIBRARY"], str(expected)
-                )
-
-                if name == "cuda-notebook":
-                    env = run.call_args.kwargs["env"]
-                    self.assertEqual(
-                        env["WF_CUDA_LIBRARY"],
-                        str(self.root / "field-cuda/libwf_cuda.so"),
-                    )
-                    self.assertEqual(env["WINDING_REQUIRE_CUDA"], "1")
-                    self.assertEqual(job.requires, ("cuda-field", "installed-identity"))
-                    self.assertEqual(
-                        job.argv[1:],
-                        ("-I", "tests/integration/sdk_notebook.py", "--cuda-export"),
-                    )
-
-    def test_frozen_pin_is_mandatory_on_reference_only(self):
-        target = (
-            "tests/test_core_distribution.py::test_installed_core_matches_frozen_source"
-        )
-        with patch.dict(
-            "os.environ",
-            {
-                "ACTIVE_REFERENCE_PYTHON": "/pin/python",
-                "REFERENCE_PYTHON": "/historical/python",
-                "SCIENCE_PYTHON": "/candidate/python",
-            },
-        ):
-            for action in ("test-cpu", "verify", "qualify"):
-                jobs = {job.name: job for job in q.plan(action, self.out)}
-                cli = jobs["cli-cpu"]
-                original = jobs["cli-frozen-core"]
-                self.assertEqual(original.argv[0], "/pin/python")
-                self.assertIn(target, original.argv)
-                self.assertNotIn("--deselect", original.argv)
-                self.assertIn("--junitxml", original.argv)
-                self.assertEqual(cli.argv[0], "/candidate/python")
-                if action in ("verify", "qualify"):
-                    self.assertEqual(
-                        jobs["cli-reference"].argv[0], "/historical/python"
-                    )
-                self.assertEqual(
-                    [
-                        cli.argv[i + 1]
-                        for i, arg in enumerate(cli.argv)
-                        if arg == "--deselect"
-                    ],
-                    [
-                        target,
-                        "tests/test_colab_spiral.py::test_colab_native_export_and_resume",
-                    ],
-                )
-                if action == "qualify":
-                    self.assertIn(
-                        "tests/test_colab_spiral.py::test_colab_native_export_and_resume",
-                        jobs["cuda-cli"].argv,
-                    )
-                self.assertIn("installed-identity", cli.requires)
-
     def test_dry_plan_does_not_create_directory_or_claim_success(self):
         with patch.dict(os.environ, {}, clear=True):
             result = q.campaign("qualify", self.out, True)
@@ -344,7 +154,7 @@ class Qualification(unittest.TestCase):
         self.assertFalse(self.out.exists())
         self.assertEqual(
             {option for j in result["plan"] for option in j["missing"]},
-            {"CORE", "CLI", "WINDING_FIELD_CLI_IMAGE"},
+            {"CORE"},
         )
 
     def test_missing_input_is_blocked_without_running_child(self):
@@ -563,49 +373,6 @@ class Qualification(unittest.TestCase):
             result = q.execute(command, self.root, {}, "head")
         self.assertEqual(result["status"], "PASS")
 
-    def test_saved_export_requires_real_cuda_in_hardware_campaigns(self):
-        case = "tests/test_run_sheet_export.py::test_saved_run_defaults_to_the_render_ct_sheet_route"
-        for action in ("test-cuda", "qualify"):
-            job = next(j for j in q.plan(action, self.out) if j.name == "cuda-cli")
-            self.assertEqual(job.backend, "cuda")
-            self.assertIn(case, job.argv)
-            self.assertIn(
-                "tests/test_colab_spiral.py::test_colab_native_export_and_resume",
-                job.argv,
-            )
-
-    def test_installed_clients_require_matching_candidate(self):
-        with patch.dict(
-            os.environ,
-            SCIENCE_PYTHON="/science/bin/python",
-            REFERENCE_PYTHON="/baseline/bin/python",
-        ):
-            for action in ("qualify", "test-cpu", "test-cuda", "test-resume"):
-                jobs = {j.name: j for j in q.plan(action, self.out)}
-                self.assertEqual(
-                    jobs["installed-identity"].argv,
-                    (
-                        "/science/bin/python",
-                        "-I",
-                        "tools/qualification/installed_identity.py",
-                        "--root",
-                        str(q.ROOT),
-                    ),
-                )
-                for name in jobs.keys() & {
-                    "cli-cpu",
-                    "cli-resume",
-                    "sdk-cli",
-                    "cuda-slim",
-                    "cuda-cudss-direct",
-                    "cuda-cli",
-                }:
-                    self.assertIn("installed-identity", jobs[name].requires)
-            reference = next(
-                j for j in q.plan("verify", self.out) if j.name == "cli-reference"
-            )
-            self.assertEqual(reference.argv[0], "/baseline/bin/python")
-
     def test_only_explicit_historical_gap_can_be_separated_from_candidate(self):
         data = {
             "status": "INCONCLUSIVE",
@@ -811,9 +578,7 @@ class Qualification(unittest.TestCase):
 
     def test_matrix_requires_current_unique_operations_and_hashed_receipts(self):
         head = q.git("rev-parse", "HEAD")
-        trees = json.loads((q.ROOT / "provenance/import.json").read_text())[
-            "active_trees"
-        ]
+        trees = q.candidate_trees(head)
         state = {
             "phase": "P12",
             "integrated_candidate": {"monorepo": head, "component_trees": trees},
@@ -865,8 +630,7 @@ class Qualification(unittest.TestCase):
             "variant": "cuda",
             "contract_digest": reviewed[0]["host_digest"],
             "image_id": "sha256:" + "a" * 64,
-            "core": {"source_tree": trees["core"]},
-            "cli": {"source_tree": trees["cli"]},
+            **{name: {"source_tree": tree} for name, tree in trees.items()},
         }
         lock.write_text(json.dumps(runtime))
 
@@ -1034,7 +798,9 @@ class Qualification(unittest.TestCase):
             {"revision": "0" * 40},
             {"variant": "cpu"},
             {"contract_digest": "b" * 64},
-            {"cli": {"source_tree": "1" * 40}},
+            {"engine": {"source_tree": "1" * 40}},
+            {"application": {"source_tree": "3" * 40}},
+            {"studio": {"source_tree": "4" * 40}},
             {"core": {"source_tree": "2" * 40}},
         ):
             with self.subTest(change=change):

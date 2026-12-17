@@ -131,11 +131,22 @@ def check_installed(probe, version, bootstrap):
             raise ValueError(f"unexpected SDK requirement {requirement}")
 
 
+def _runtime_path(temp, isolated_path):
+    """Expose only the selected Docker CLI to the isolated parity check."""
+    docker = shutil.which("docker")
+    if docker is None:
+        raise ValueError("Docker is required for the bare runtime comparison")
+    tools = temp / "runtime-tools"
+    tools.mkdir(mode=0o700)
+    (tools / "docker").symlink_to(Path(docker).absolute())
+    return os.pathsep.join([str(tools), isolated_path])
+
+
 def installed(temp, wheel, version, native, *, bare_runtime=False):
     venv = temp / "env"
     scripts = venv / "bin"
     python = scripts / "python"
-    cli = scripts / "sprezzatura"
+    cli = scripts / "sprezzatura-sdk"
     env = {
         k: v
         for k, v in os.environ.items()
@@ -150,15 +161,20 @@ def installed(temp, wheel, version, native, *, bare_runtime=False):
     )
 
     def run(*argv, capture=False):
-        return subprocess.run(
+        result = subprocess.run(
             argv,
-            check=True,
+            check=False,
             cwd=temp,
             env=env,
             text=True,
             stdout=subprocess.PIPE if capture else sys.stderr,
             stderr=subprocess.PIPE if capture else None,
         )
+
+        if result.returncode and capture:
+            print(result.stderr, file=sys.stderr)
+        result.check_returncode()
+        return result
 
     run(sys.executable, "-I", "-m", "venv", venv)
     pip = [python, "-I", "-m", "pip"]
@@ -174,6 +190,8 @@ def installed(temp, wheel, version, native, *, bare_runtime=False):
         f"{wheel}[solver]",
     )
     install_s = time.monotonic() - start
+    if (scripts / "sprezzatura").exists():
+        raise RuntimeError("SDK shadows the native workflow executable")
     run(*pip, "check")
     measurements = []
     for _ in range(2):
@@ -218,6 +236,7 @@ def installed(temp, wheel, version, native, *, bare_runtime=False):
         raise ValueError("SDK integration suite incomplete")
     parity = None
     if bare_runtime:
+        env["PATH"] = _runtime_path(temp, env["PATH"])
         parity = json.loads(
             run(
                 python,

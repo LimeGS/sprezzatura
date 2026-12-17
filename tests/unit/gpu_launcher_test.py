@@ -96,6 +96,8 @@ case "$1 $2" in
     "--id=1 --query-gpu=uuid,utilization.gpu") echo "$SECOND, 0" ;;
     "--id=$FIRST --query-compute-apps=pid") echo "$BUSY_ZERO"; exit "${QUERY_EXIT:-0}" ;;
     "--id=$SECOND --query-compute-apps=pid") echo "$BUSY_ONE" ;;
+    "--id=$FIRST --query-gpu=compute_cap") echo "${CAP_ZERO:-8.9}" ;;
+    "--id=$SECOND --query-gpu=compute_cap") echo "${CAP_ONE:-9.0}" ;;
     *) exit 93 ;;
 esac
 """,
@@ -107,6 +109,11 @@ esac
             "CUDA_VISIBLE_DEVICES": "",
             "PATH": f"{self.path}:{os.environ['PATH']}",
         }
+        if not (self.path / "nvcc").exists():
+            # Stop before any CUDA build, after the actual launcher selected devices.
+            self.script(
+                "nvcc", 'echo "$CUDA_VISIBLE_DEVICES" > "$OUT-visible"\nexit 17\n'
+            )
         result = subprocess.run(
             ["bash", "tools/ci/ci_gpu.sh", self.sha, multi],
             cwd=self.root,
@@ -116,6 +123,43 @@ esac
             text=True,
         )
         return result, env
+
+    def mock_toolkit(self):
+        self.script("cmake", "exit 0\n")
+        self.script(
+            "nvcc",
+            """
+case "$1" in
+    --version) exit 0 ;;
+    --list-gpu-code) printf 'sm_89\\nsm_90\\n' ;;
+    *) printf '%s\\n' "$@" > "$OUT/flags"; exit 18 ;;
+esac
+""",
+        )
+
+    def test_compiles_for_each_selected_architecture(self):
+        self.mock_toolkit()
+        result, env = self.dispatch("true", GPU_PROFILE="native", BUSY_ONE="")
+        self.assertEqual(result.returncode, 18, result.stderr)
+        flags = (self.out / "flags").read_text().splitlines()
+        self.assertEqual(
+            [f for f in flags if f.startswith("-gencode")],
+            [
+                "-gencode=arch=compute_89,code=sm_89",
+                "-gencode=arch=compute_90,code=sm_90",
+            ],
+        )
+        self.assertEqual(
+            (self.out / "receipts/architectures.csv").read_text().splitlines(),
+            [env["FIRST"] + ",8.9", env["SECOND"] + ",9.0"],
+        )
+
+    def test_unsupported_architecture_stops_before_compilation(self):
+        self.mock_toolkit()
+        result, _ = self.dispatch("false", GPU_PROFILE="native", CAP_ZERO="12.0")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("does not support sm_120", result.stderr)
+        self.assertFalse((self.out / "flags").exists())
 
     def test_native_resolves_nvcc_before_invoking_it(self):
         self.script("compiler", 'echo "$0" > "$OUT/compiler-path"\nexit 17\n')
@@ -129,9 +173,9 @@ esac
 
     def test_ci_single_allows_other_card_in_use(self):
         result, env = self.dispatch("false")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 17, result.stderr)
         self.assertEqual((self.path / "out-visible").read_text().strip(), env["FIRST"])
-        self.assertEqual((self.path / "out-campaigns").read_text(), "test-cuda\n")
+        self.assertEqual((self.out / "receipts/revision").read_text().strip(), self.sha)
 
     def test_ci_dual_requires_two_free_cards(self):
         for multi, changes in (
@@ -151,14 +195,12 @@ esac
                 self.assertNotEqual(self.dispatch(multi, **changes)[0].returncode, 0)
                 self.assertFalse(self.out.exists())
         result, env = self.dispatch("true", BUSY_ONE="")
-        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.returncode, 17, result.stderr)
         self.assertEqual(
             (self.path / "out-visible").read_text().strip(),
             f"{env['FIRST']},{env['SECOND']}",
         )
-        self.assertEqual(
-            (self.path / "out-campaigns").read_text(), "test-cuda\ntest-multigpu\n"
-        )
+        self.assertEqual((self.out / "receipts/revision").read_text().strip(), self.sha)
 
     def test_single_device_requires_explicit_opt_in(self):
         self.assertNotEqual(self.launch("--unknown").returncode, 0)

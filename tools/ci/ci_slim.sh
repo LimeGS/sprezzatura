@@ -4,7 +4,7 @@ set -euo pipefail
 build=${1:?build directory}
 prefix=${2:?CUDA 12.8 wheel root}
 src=engine/backends/cuda/slim
-kernel=components/cli/src/winding_field/flattening/slim_cuda.cu
+kernel=engine/backends/cuda/slim/slim_cuda.cu
 sha256sum --check --strict <<EOF
 5049cd17b41c22314fe96cffd3604ba06e7696ff73ae5e2a047a7c59b9ecdd86  $kernel
 1143e72ec1e22bb08f4b69d8e2ea6981928177ec3ed44eabe88f2b02acb1b484  $src/reduce.cu

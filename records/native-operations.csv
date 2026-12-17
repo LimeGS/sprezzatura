@@ -1,0 +1,61 @@
+historical_id,historical_path,native_path_to_review,path_match,review_note
+wf.assemble,assemble,scroll merge,no,explicit tiles only
+wf.calibrate_spiral,calibrate-spiral,calibrate-spiral,yes,compare parameters and products independently
+wf.constant_sheet_flatten,constant-sheet flatten,flatten,no,different input schema
+wf.constant_sheet_import_native,constant-sheet import-native,,no,no equivalent import verified
+wf.constant_sheet_prepare,constant-sheet prepare,prepare,no,different input schema
+wf.constant_sheet_render,constant-sheet render,render,no,different input schema
+wf.constant_sheet_status,constant-sheet status,status,no,different manifest format
+wf.constant_sheet_validate,constant-sheet validate,verify,no,different manifest format
+wf.correct_field,correct-field,correct-field,yes,compare parameters and products independently
+wf.ct_visuals,ct-visuals,,no,no equivalent report verified
+wf.cut_range,cut-range,cut-range,yes,compare parameters and products independently
+wf.demo,demo,demo,yes,compare parameters and products independently
+wf.doctor,doctor,doctor,yes,compare parameters and products independently
+wf.export_sheets,export-sheets,export-sheets,yes,compare parameters and products independently
+wf.export_spiral_crossings,export-spiral-crossings,export-spiral-crossings,yes,compare parameters and products independently
+wf.export_uvw,export-uvw,export-uvw,yes,compare parameters and products independently
+wf.extract_range,extract-range,extract-range,yes,compare parameters and products independently
+wf.extract_spiral,extract-spiral,,no,spiral quality checks alone do not extract a spiral
+wf.fibres,fibres,fibres,yes,compare parameters and products independently
+wf.field,field,field,yes,compare parameters and products independently
+wf.field_advice,field-advice,plan,no,advice parity missing
+wf.field_converge,field-converge,resume,no,different budgets and convergence reporting
+wf.flatten,flatten,flatten,yes,compare parameters and products independently
+wf.inspect,inspect,inspect,yes,compare parameters and products independently
+wf.join_ranges,join-ranges,join-ranges,yes,compare parameters and products independently
+wf.mesh,mesh,mesh,yes,compare parameters and products independently
+wf.models,models,,no,model inventory parity missing
+wf.patch_continue,winding_field.flattening.patch_continue,recover-chart,no,different recovery protocol
+wf.patch_visuals,patch-visuals,,no,patch report parity missing
+wf.plan,plan,plan,yes,compare parameters and products independently
+wf.prepare,prepare,prepare,yes,compare parameters and products independently
+wf.prepared_build,prepared build,prepared build,yes,compare parameters and products independently
+wf.prepared_mesh,prepared mesh,prepared mesh,yes,compare parameters and products independently
+wf.prepared_ranges,prepared ranges,extract-range,no,prepared range parity missing
+wf.prepared_render,prepared render,prepared render,yes,compare parameters and products independently
+wf.prepared_resume,prepared resume,prepared resume,yes,compare parameters and products independently
+wf.prepared_surfaces,prepared surfaces,prepared surfaces,yes,compare parameters and products independently
+wf.prepared_verify,prepared verify,prepared verify,yes,compare parameters and products independently
+wf.render,render,render,yes,compare parameters and products independently
+wf.resume,resume,resume,yes,compare parameters and products independently
+wf.run,run,run,yes,compare parameters and products independently
+wf.run_watch,run-watch,monitor,no,different event stream
+wf.scroll_counted_density,scroll counted-density,,no,density product parity missing
+wf.scroll_merge,scroll merge,scroll merge,yes,compare parameters and products independently
+wf.scroll_plan,scroll plan,scroll plan,yes,compare parameters and products independently
+wf.scroll_render_ct,scroll render-ct,scroll run,no,standalone render parity missing
+wf.scroll_site,scroll site,,no,site publication parity missing
+wf.scroll_surface,scroll surface,scroll run,no,standalone surface parity missing
+wf.scroll_tiles,scroll tiles,scroll tiles,yes,compare parameters and products independently
+wf.sheet_atlas_build,sheet-atlas build,,no,retired Atlas operation
+wf.sheet_atlas_query,sheet-atlas query,,no,retired Atlas operation
+wf.sheet_atlas_verify,sheet-atlas verify,,no,retired Atlas operation
+wf.status,status,status,yes,compare parameters and products independently
+wf.surface_atlas,surface-atlas,,no,retired Atlas operation
+wf.surface_export,surface-export,export-sheets,no,product parity missing
+wf.surface_geometry_check,surface-geometry-check,audit-surface,no,different metrics
+wf.surface_probe,surface-probe,,no,surface probing parity missing
+wf.tifxyz,tifxyz,verify-tifxyz,no,verification only
+wf.tifxyz_build,winding_field.tifxyz_build,render,no,different input schema
+wf.verify_tifxyz,verify-tifxyz,verify-tifxyz,yes,compare parameters and products independently

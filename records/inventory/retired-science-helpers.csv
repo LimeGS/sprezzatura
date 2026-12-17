@@ -1,0 +1,554 @@
+module,role,comparison,definitions
+cli.afv,storage,cli.afv:source_identity,_open
+cli.afv,encoding,cli.afv:source_identity,_header
+cli.afv,geometry,cli.afv:import_fibres,_pieces _scalar_pieces _scalar_pieces.tile _scalar_pieces.supported _scalar_pieces.<lambda> _clip
+cli.afv,validation,cli.afv:import_fibres,_checked_source _compare_retained _verify_retained
+cli.afv,storage,cli.afv:import_fibres,_source_blocks
+cli.afv,dispatch,cli.afv:import_fibres,_clip_initialize _clip_worker import_fibres.submissions import_fibres.paired import_fibres.serial
+cli.afv,encoding,cli.afv:import_fibres,_blob
+cli.afv,control,cli.afv:import_fibres,_batches import_fibres.progress
+cli.afv,checkpoint,cli.afv:import_fibres,_resume_mode import_fibres.commit_batch import_fibres.retained
+cli.afv,identity,cli.afv:import_fibres,_record_contract
+cli.afv_clip,resources,cli.afv_clip:SupportTiles.load,SupportTiles.__init__
+cli.afv_clip,sampling,cli.afv_clip:pieces,_supported
+cli.afv_native,control,cli.afv_native:build,_compiler _cache_dir
+cli.afv_native,binding,cli.afv_native:clip_blocks,_pointer
+cli.afv_support,resources,cli.afv_support:DenseSupport.load,DenseSupport.__init__
+cli.afv_support,storage,cli.afv_support:open_or_build,_fsync _read_tile
+cli.afv_support,validation,cli.afv_support:open_or_build,_expected
+cli.artifacts,storage,cli.artifacts:Tiles.load,Tiles.__init__
+cli.bounded_coarse,storage,cli.bounded_coarse:NativeMaps.load,NativeMaps.__init__
+cli.bounded_coarse,numerics,cli.bounded_coarse:produce,produce.transform
+cli.bounded_constraints,storage,cli.bounded_constraints:PairCatalog.native,PairCatalog.__init__ PairCatalog._read
+cli.bounded_constraints,resources,cli.bounded_constraints:PairCatalog.native,PairCatalog.__enter__ PairCatalog.__exit__
+cli.bounded_constraints,constraints,cli.bounded_constraints:PairCatalog.native,PairCatalog.__call__ PairCatalog._prepare
+cli.bounded_journal,storage,cli.bounded_journal:CurveJournal.commit,CurveJournal.__init__
+cli.bounded_journal,resources,cli.bounded_journal:CurveJournal.commit,CurveJournal.__enter__ CurveJournal.__exit__ CurveJournal._admit
+cli.bounded_journal,identity,cli.bounded_journal:CurveJournal.commit,CurveJournal._seed_digest
+cli.bounded_journal,validation,cli.bounded_journal:CurveJournal.commit,CurveJournal._validate_inventory
+cli.bounded_lasagna,storage,cli.bounded_lasagna:read_frame,_read
+cli.bounded_lasagna,storage,cli.bounded_lasagna:write_frame,_write
+cli.bounded_lasagna,resources,cli.bounded_lasagna:LasagnaModel.predict_raw,LasagnaModel.__init__ LasagnaModel.__enter__ LasagnaModel.__exit__
+cli.bounded_lasagna,inference,cli.bounded_lasagna:LasagnaModel.predict_raw,LasagnaModel._request
+cli.bounded_numba,storage,cli.bounded_numba:as_numba,_load_tile _reader_type _reader_type.Reader.__init__ _reader_type.Reader.__getitem__
+cli.bounded_numba,sampling,cli.bounded_numba:trace_kernel,_defer_coverage CoverageWindow.__init__ CoverageWindow.__getitem__ CoverageWindow.__setitem__
+cli.bounded_pipeline,sampling,cli.bounded_pipeline:surface_maps,surface_maps.<lambda>#1 surface_maps.<lambda>#2 surface_maps.read_axes surface_maps.read
+cli.bounded_pipeline,numerics,cli.bounded_pipeline:surface_maps,surface_maps.reduced
+cli.bounded_pipeline,storage,cli.bounded_pipeline:fibres,_curve_db _store_curves
+cli.bounded_pipeline,identity,cli.bounded_pipeline:fibres,_curve_digest
+cli.bounded_pipeline,geometry,cli.bounded_pipeline:fibres,_trace_and_fit _trace_and_fit.Domain.centrality _trace_and_fit.global_seeds _trace_and_fit.<lambda>#1 _trace_and_fit.<lambda>#2 _trace_and_fit.Native.sample
+cli.bounded_predictions,resources,cli.bounded_predictions:QualWindows.window,QualWindows.__init__
+cli.bounded_predictions,resources,cli.bounded_predictions:LasagnaWindows.window,LasagnaWindows.__init__
+cli.bounded_predictions,resources,cli.bounded_predictions:LasagnaProducts.raw,LasagnaProducts.__init__
+cli.bounded_predictions,sampling,cli.bounded_predictions:LasagnaProducts.channel,LasagnaProducts.channel.Channel.sample
+cli.bounded_qual,resources,cli.bounded_qual:PagedField.tile,PagedField.__init__
+cli.bounded_qual,sampling,cli.bounded_qual:PagedField.tile,PagedField.__getitem__
+cli.bounded_qual,sampling,cli.bounded_qual:QualFields.family,QualFields.__init__ QualFields.family.<lambda>#1 QualFields.family.<lambda>#2 QualFields.family.<lambda>#3 QualFields.family.<lambda>#4 QualFields.family.<lambda>#5
+cli.bounded_qual,sampling,cli.bounded_qual:CoverageReplay.fields,CoverageReplay.__init__ CoverageReplay.fields.<lambda>
+cli.bounded_qual,geometry,cli.bounded_qual:trace_seeds,trace_seeds.<lambda>
+cli.bounded_qual,validation,cli.bounded_qual:finish_curves,finish_curves.valid_segments
+cli.correction_workflow,validation,cli.correction_workflow:correct_field,_settings _consistency
+cli.correction_workflow,geometry,cli.correction_workflow:correct_field,_lattice_nodes
+cli.correction_workflow,sampling,cli.correction_workflow:correct_field,correct_field.sample_w
+cli.counted_density,numerics,cli.counted_density:density_normals,_gaussian _eigh
+cli.counted_density,storage,cli.counted_density:build,_Array.__init__ _Array._file _Array.read _Array.write
+cli.counted_density,numerics,cli.counted_density:build,_group _local
+cli.exports,encoding,cli.exports:export_lasagna,_lasagna_names _tile_values _encode_tile
+cli.exports,checkpoint,cli.exports:export_lasagna,_pending_tiles
+cli.exports,storage,cli.exports:export_lasagna,_initialize_export _export_tile
+cli.fibres,sampling,cli.fibres:streamlines,streamlines.sample
+cli.field,sampling,cli.field:solve,_owned_chunks _owned_chunks.supported
+cli.field,sampling,cli.field:sample_prior,sample_prior.transform
+cli.field,constraints,cli.field:solve,_constraint_rows _constraint_rows.no_exterior solve.rows_from_pool solve._fibre_block_rows solve.constraints solve.native_constraints solve.<lambda>#2 solve.<lambda>#3
+cli.field,control,cli.field:solve,solve.preparation_stopped solve.<lambda>#1 solve.start solve.observation_spec solve.<lambda>#4
+cli.field,identity,cli.field:solve,solve.source_receipt
+cli.field,storage,cli.field:solve,solve.observation_store solve.stored_box solve.load solve.read
+cli.field,resources,cli.field:solve,solve.disk_stats solve.release_observations solve.observation_pool solve.observation_pool.<lambda>
+cli.field,numerics,cli.field:solve,solve.compute_observations solve.initial_values
+cli.field,dispatch,cli.field:solve,solve.pool_workers
+cli.field_convergence,storage,cli.field_convergence:converge,_read _save _directory _publish _root _relative _lock _copy
+cli.field_convergence,validation,cli.field_convergence:converge,_checked converge.validate converge.<lambda>
+cli.field_convergence,control,cli.field_convergence:Controller.solve,Controller.__init__ Controller._reason Controller.solve.boundary
+cli.field_convergence,storage,cli.field_convergence:Controller.solve,Controller.solve.boundary.read
+cli.field_convergence,identity,cli.field_convergence:converge,_inventory _inputs
+cli.field_convergence,checkpoint,cli.field_convergence:converge,_checkpoint _request _generation
+cli.field_convergence,verification,cli.field_convergence:verify_convergence,_residual_passed
+cli.field_convergence,resources,cli.field_convergence:converge,_admit
+cli.field_convergence,control,cli.field_convergence:main,main.handle main.<lambda>
+cli.field_correction,validation,cli.field_correction:gather,_vector _umbilicus _points _positive
+cli.field_correction,validation,cli.field_correction:fit,_starts
+cli.field_correction,sampling,cli.field_correction:sample_field,_sample_field _bilinear
+cli.field_correction,sampling,cli.field_correction:fit,_cells
+cli.field_correction,numerics,cli.field_correction:Model.nodes,Model.__init__ Model._evaluate Model.__call__
+cli.field_correction,numerics,cli.field_correction:fit,_design _edges _irls _lattice_slope
+cli.field_correction,numerics,cli.field_correction:score,_weighted_median
+cli.field_correction,storage,cli.field_correction:write,_npy
+cli.field_correction,identity,cli.field_correction:load,_sha _fingerprint
+cli.field_correction,numerics,cli.field_correction:Correction.nodes,Correction.__init__ Correction.__call__
+cli.field_correction,numerics,cli.field_correction:NodeCorrection.values,NodeCorrection.__init__
+cli.field_cpu,dispatch,cli.field_cpu:CPUFieldInputs.load,_initialize
+cli.field_cpu,resources,cli.field_cpu:CPUFieldInputs.load,CPUFieldInputs.__init__ CPUFieldInputs.__init__.<lambda>
+cli.field_cpu,sampling,cli.field_cpu:CPUFieldInputs.load,CPUFieldInputs._fill
+cli.field_init,storage,cli.field_init:initial_chunks,_open
+cli.field_init,dispatch,cli.field_init:initial_chunks,_worker
+cli.field_init,sampling,cli.field_init:ObservationPool.get,_observe
+cli.field_init,dispatch,cli.field_init:ObservationPool.get,ObservationPool.__init__ ObservationPool.get.<lambda>
+cli.field_orientation,verification,cli.field_orientation:sheet_inconsistent,_sheet_margin
+cli.field_orientation,identity,cli.field_orientation:calibration,_orientation_receipt
+cli.field_pairs,constraints,cli.field_pairs:global_pair_constraints,_global_pair_catalog _pair_points
+cli.field_pairs,control,cli.field_pairs:global_pair_constraints,_report_long_pairs _report_long_pairs.say
+cli.field_pairs,identity,cli.field_pairs:global_pair_constraints,_long_pairs_pinned
+cli.field_prior,geometry,cli.field_prior:FieldPrior.sample,_physical _lattice_axes
+cli.field_prior,storage,cli.field_prior:FieldPrior.sample,FieldPrior.__init__
+cli.field_prior,validation,cli.field_prior:FieldPrior.sample,FieldPrior._same_ct
+cli.field_prior,storage,cli.field_prior:FieldPrior.gradient,FieldPrior._stored_source
+cli.field_prior,sampling,cli.field_prior:FieldPrior.sample,FieldPrior._interpolate FieldPrior._interpolate_lattice
+cli.field_prior,constraints,cli.field_prior:fixed_provider,fixed_provider.fixed
+cli.field_prior,constraints,cli.field_prior:scoped_fixed,scoped_fixed.chunk_values scoped_fixed.fixed
+cli.field_provider,constraints,cli.field:solve,_native_combined _CombinedStencilProvider.__init__ _CombinedStencilProvider.native _CombinedStencilProvider._primary_rows _CombinedStencilProvider.__call__ _CombinedStencilProvider.exterior
+cli.field_provider,identity,cli.field:solve,_CombinedStencilProvider.prepared_key
+cli.field_workflow,identity,cli.field_workflow:prepare_run,_sha _code_sources
+cli.field_workflow,storage,cli.field_workflow:prepare_run,_prepared_artifact
+cli.field_workflow,validation,cli.field_workflow:load_run_config,_object _invalid _keys _integer
+cli.field_workflow,storage,cli.field_workflow:load_run_config,_artifact
+cli.field_workflow,control,cli.field_workflow:prepare_run,_prepare_run _prepare_run.<lambda>#1 _prepare_run.<lambda>#2
+cli.field_workflow,resources,cli.field_workflow:run_field,run_field.admission
+cli.field_workflow,sampling,cli.field_workflow:verify_field,verify_field.read verify_field.fixed
+cli.field_workflow,dispatch,cli.field_workflow:main,_supervised _run_native
+cli.field_workflow,resources,cli.field_workflow:main,_auto_bytes
+cli.field_workflow,control,cli.field_workflow:main,_request_flags _effective_request
+cli.flattening._cudss,binding,cli.flattening._cudss:Factor.execute,Factor.__init__
+cli.flattening.flatboi,resources,cli.flattening.flatboi:provision,_lock
+cli.flattening.flatboi,encoding,cli.flattening.flatboi:solve_batch,_write_obj
+cli.flattening.flatboi_checkpoint,verification,cli.flattening.flatboi_checkpoint:positive_uv,positive_uv.<lambda>
+cli.flattening.flatboi_checkpoint,checkpoint,cli.flattening.flatboi_checkpoint:run,run.<lambda> _run_locked
+cli.flattening.flatboi_checkpoint,control,cli.flattening.flatboi_checkpoint:run,_run_locked.stop _run_locked.guard
+cli.flattening.flatboi_checkpoint,storage,cli.flattening.flatboi_checkpoint:observe,observe.read observe.<lambda>
+cli.flattening.handles,geometry,cli.flattening.handles:cut_handles,_on_cycle _row_starts _Surface.__init__ _Surface.block _Surface.links _Surface.sites _Surface.local_loop _Surface._tree_loop _Surface._tree_loop.local cut_handles.find cut_handles.<lambda>
+cli.flattening.matrix,numerics,cli.flattening.matrix:build_map,_global_lscm _lscm_seed
+cli.flattening.matrix,geometry,cli.flattening.matrix:build_map,build_map.<lambda>
+cli.flattening.matrix_pipeline,control,cli.flattening.matrix_pipeline:export_existing,export_existing.stop export_existing.guard export_existing.<lambda>
+cli.flattening.native_charts,dispatch,cli.flattening.native_charts:flatten_mesh,_solver _queue _flush_slim
+cli.flattening.native_charts,numerics,cli.flattening.native_charts:flatten_mesh,_lscm _slim_batch
+cli.flattening.native_charts,storage,cli.flattening.native_charts:flatten_mesh,_schema
+cli.flattening.native_charts,geometry,cli.flattening.native_charts:flatten_mesh,_pieces _project _simple_disk _simple_disk.point_segment
+cli.flattening.native_charts,checkpoint,cli.flattening.native_charts:flatten_mesh,_save_pieces _commit
+cli.flattening.native_charts,validation,cli.flattening.native_charts:flatten_mesh,_validate
+cli.flattening.native_charts,geometry,cli.flattening.native_charts:assemble,_coupled_seed _coupled_weld
+cli.flattening.native_export,control,cli.flattening.native_export:export_existing,_request _render_request _export_range _export_spiral _export_spiral.render_request
+cli.flattening.native_export,validation,cli.flattening.native_export:export_existing,_check_frame
+cli.flattening.native_export,storage,cli.flattening.native_export:export_existing,_level_bundle
+cli.flattening.native_export,geometry,cli.flattening.native_export:export_existing,_fill_holes
+cli.flattening.native_global,validation,cli.flattening.native_global:flatten_sheet,_off_scale
+cli.flattening.native_global,control,cli.flattening.native_global:flatten_sheet,_scale_retry _fallback_charts _fallback _unchecked flatten_sheet.prepare flatten_sheet.report flatten_sheet.initialization_name flatten_sheet.finish flatten_sheet.finish_all flatten_sheet.chart_route flatten_sheet.unrolled_again flatten_sheet.keep_first
+cli.flattening.native_global,geometry,cli.flattening.native_global:flatten_sheet,_manifold_pieces _manifold_pieces.following _manifold_pieces.<lambda> _minimal_cut _minimal_cut.classify _minimal_cut.<lambda> _outlines _pierce_points _point_seams _rim_seams _rim_seams.<lambda> _part _planar_seed _without_folds _turn _umbilicus_fit _axis_fit _unrolled_seed _unrolled_seed.turn _capped_seed _orient _raster_charts _sheet_seed _prepare _keep_holes _keep_holes.taken _keep_holes.last_unroll
+cli.flattening.native_global,verification,cli.flattening.native_global:flatten_sheet,_stats _stats.spread
+cli.flattening.native_global,storage,cli.flattening.native_global:flatten_sheet,_save_mapped
+cli.flattening.native_global,dispatch,cli.flattening.native_global:flatten_sheet,_prepare_task
+cli.flattening.native_global,checkpoint,cli.flattening.native_global:flatten_sheet,flatten_sheet.commit flatten_sheet.set_aside
+cli.flattening.native_sheet,validation,cli.flattening.native_sheet:cut_component,_check _input
+cli.flattening.native_sheet,geometry,cli.flattening.native_sheet:cut_component,_topology_report
+cli.flattening.native_sheet,geometry,cli.flattening.native_sheet:mean_value_map,_disk
+cli.flattening.native_sheet,storage,cli.flattening.native_sheet:mean_value_map,_save_system _save_initialization
+cli.flattening.native_sheet,numerics,cli.flattening.native_sheet:mean_value_map,_solve _dirichlet _weights _scaling_edges _mean_value_step
+cli.flattening.native_sheet,control,cli.flattening.native_sheet:mean_value_map,_solve.progress
+cli.flattening.original,geometry,cli.flattening.original:scale_uv_to_world,_scale_uv_to_world
+cli.flattening.original,geometry,cli.flattening.original:inside_triangles,inside_triangles.<lambda>
+cli.flattening.original,geometry,cli.flattening.original:raster_sheet,_points _points.<lambda> raster_sheet.<lambda> raster_sheet.merge_hits
+cli.flattening.original,geometry,cli.flattening.original:raster_candidates,raster_candidates.<lambda>
+cli.flattening.original,validation,cli.flattening.original:raster_sheet,raster_sheet.checked_ids
+cli.flattening.original_pipeline,sampling,cli.flattening.original_pipeline:sample_ct,sample_ct.chunk
+cli.flattening.original_pipeline,control,cli.flattening.original_pipeline:export_mesh,export_mesh.<lambda> export_mesh.guard
+cli.flattening.original_pipeline,sampling,cli.flattening.original_pipeline:export_mesh,export_mesh.capture export_mesh.sample
+cli.flattening.original_pipeline,control,cli.flattening.original_pipeline:run_original,run_original.<lambda>
+cli.flattening.original_pipeline,control,cli.flattening.original_pipeline:export_existing,export_existing.<lambda>
+cli.flattening.original_tifxyz,encoding,cli.flattening.original_tifxyz:export_xyz,export_xyz.<lambda>
+cli.flattening.patch_continue,checkpoint,cli.flattening.patch_continue:TileReuse.get,TileReuse.__init__ TileReuse.__init__.<lambda>
+cli.flattening.patch_continue,control,cli.flattening.patch_continue:continue_export,continue_export.<lambda>#1 continue_export.guard continue_export.<lambda>#2 continue_export.<lambda>#3
+cli.flattening.patch_continue,control,cli.flattening.patch_continue:main,main.<lambda>#1 main.<lambda>#2
+cli.flattening.patch_mapping,storage,cli.flattening.patch_mapping:SourceKeys.iter_pairs,SourceKeys.__init__ SourceKeys.__len__ SourceKeys.__iter__ SourceKeys.__getitem__
+cli.flattening.patch_mapping,encoding,cli.flattening.patch_mapping:write_key_mapping,write_key_mapping.<lambda>
+cli.flattening.patch_mapping,storage,cli.flattening.patch_mapping:PatchMapping.iter_keys,PatchMapping.__init__
+cli.flattening.patch_mapping,resources,cli.flattening.patch_mapping:PatchMapping.close,PatchMapping.__enter__ PatchMapping.__exit__
+cli.flattening.patches,numerics,cli.flattening.patches:fit_poses,fit_poses.add fit_poses.values fit_poses.residual fit_poses.residual.transform fit_poses.jacobian
+cli.flattening.patches,geometry,cli.flattening.patches:seam_targets,seam_targets.add seam_targets.find seam_targets.<lambda>
+cli.flattening.patches,dispatch,cli.flattening.patches:NativeQueue.submit,NativeQueue.__init__
+cli.flattening.patches,geometry,cli.flattening.patches:build_map,build_map.<lambda>#1 build_map.<lambda>#2 build_map.find
+cli.flattening.patches,geometry,cli.flattening.patches:PixelBounds.batches,PixelBounds.__init__ PixelBounds.batches.hits
+cli.flattening.patches,control,cli.flattening.patches:render_map,render_map.<lambda> render_map.check
+cli.flattening.patches,sampling,cli.flattening.patches:render_map,render_map.render_tile render_map.render_tile.capture
+cli.flattening.patches,storage,cli.flattening.patches:render_map,render_map.publish
+cli.flattening.patches,storage,cli.flattening.patches:read_level,read_level.array
+cli.flattening.patches,control,cli.flattening.patches:export_mesh,export_mesh.<lambda>#1 export_mesh.guard export_mesh.native_guard export_mesh.<lambda>#2
+cli.flattening.patches,geometry,cli.flattening.patches:export_mesh,export_mesh.flatten
+cli.flattening.patches,storage,cli.flattening.patches:PatchCT.sample,PatchCT.__init__ PatchCT._load_chunk PatchCT._prefetch
+cli.flattening.patches,storage,cli.flattening.patches:PatchCT.validate_used,PatchCT._chunk
+cli.flattening.patches,validation,cli.flattening.patches:PatchCT.validate_used,PatchCT.validate_used.<lambda>
+cli.flattening.patches,control,cli.flattening.patches:export_existing,export_existing.<lambda>#1 export_existing.<lambda>#2
+cli.flattening.sheet_atlas,storage,cli.flattening.sheet_atlas:build_atlas,_path _json _arrays build_atlas.copy
+cli.flattening.sheet_atlas,validation,cli.flattening.sheet_atlas:build_atlas,_verified
+cli.flattening.sheet_atlas,geometry,cli.flattening.sheet_atlas:build_atlas,_sheet _tile _edge _halo
+cli.flattening.sheet_atlas,control,cli.flattening.sheet_atlas:build_atlas,build_atlas.<lambda>#1 build_atlas.guard build_atlas.<lambda>#2
+cli.flattening.sheet_finish,control,cli.flattening.sheet_finish:validate,validate.guard
+cli.flattening.sheet_finish,control,cli.flattening.sheet_finish:render,render.stop render.guard render.<lambda>
+cli.flattening.sheet_finish,encoding,cli.flattening.sheet_finish:render,render.scalar
+cli.flattening.sheet_prepare,geometry,cli.flattening.sheet_prepare:reference_cut,reference_cut.<lambda>
+cli.flattening.sheet_prepare,control,cli.flattening.sheet_prepare:prepare,prepare.guard
+cli.flattening.slim_cuda,binding,cli.flattening.slim_cuda:solve,solve.call
+cli.flattening.slim_cuda,numerics,cli.flattening.slim_cuda:solve,solve.energy solve.assemble
+cli.flattening.turn_pipeline,control,cli.flattening.turn_pipeline:export_turns,_exit_with_coordinator
+cli.flattening.turn_pipeline,resources,cli.flattening.turn_pipeline:export_turns,_hold_locks _measure
+cli.flattening.turn_pipeline,geometry,cli.flattening.turn_pipeline:export_turns,_prepare_turn
+cli.flattening.turn_pipeline,sampling,cli.flattening.turn_pipeline:export_turns,_render_turn
+cli.flattening.turn_pipeline,dispatch,cli.flattening.turn_pipeline:export_turns,export_turns.pool export_turns.enqueue
+cli.geometry_native,validation,cli.geometry_native:Geometry.vertices,_check
+cli.geometry_native,binding,cli.geometry_native:Geometry.vertices,_array _tile _triples
+cli.geometry_native,identity,cli.geometry_native:for_recipe,_stamp
+cli.geometry_native,binding,cli.geometry_native:for_recipe,Geometry.__init__ _load
+cli.global_pairs,geometry,cli.global_pairs:build,_grid _buckets
+cli.global_pairs,identity,cli.global_pairs:build,_identity
+cli.global_pairs,storage,cli.global_pairs:build,_shards _build_shard
+cli.global_pairs,storage,cli.global_pairs:GlobalPairs.prepare,GlobalPairs.__init__ GlobalPairs.__len__
+cli.global_pairs,constraints,cli.global_pairs:GlobalPairs.prepare,GlobalPairs._build GlobalPairs.__call__
+cli.global_pairs,dispatch,cli.global_pairs:GlobalPairs.prefetch,_open_worker
+cli.global_pairs,dispatch,cli.global_pairs:GlobalPairs.prepare,_build_worker
+cli.global_residual,constraints,cli.global_residual:verify,verify.anchors
+cli.global_residual,sampling,cli.global_residual:verify,verify.read_nodes
+cli.global_residual,verification,cli.global_residual:verify,verify.<lambda>
+cli.import_tiles,dispatch,cli.import_tiles:observations,_initialize
+cli.import_tiles,numerics,cli.import_tiles:observations,_compute
+cli.import_tiles,control,cli.import_tiles:observations,observations.<lambda> observations.consume
+cli.io,storage,cli.io:Volume.read,Volume.__init__ Volume._chunk
+cli.io,resources,cli.io:Volume.decoded_chunk,Volume._lock Volume._evict Volume._new_transport
+cli.io,storage,cli.io:Volume.validate_metadata,Volume._metadata
+cli.io,geometry,cli.io:Volume.validate_metadata,Volume._geometry
+cli.io,identity,cli.io:Volume.decoded_chunk,Volume._record Volume._record_sha Volume._ledger_pin Volume._encoded_signature
+cli.io,storage,cli.io:Volume.chunk_batch,Volume._flush_chunks
+cli.io,validation,cli.io:Volume.validate_used,Volume._check_chunks Volume._check_chunks.check
+cli.io,resources,cli.io:Volume.verified_chunks,Volume._lease_transport
+cli.io,storage,cli.io:Volume.decoded_chunk,Volume._chunk_bytes Volume._native_bytes
+cli.io,encoding,cli.io:Volume.decoded_chunk,Volume._decode_chunk
+cli.lasagna,identity,cli.lasagna:validate_retained,_hashes
+cli.lasagna,validation,cli.lasagna:validate_retained,_validate_stage _validate_work
+cli.lasagna,storage,cli.lasagna:read_observations,_products
+cli.lasagna_input,encoding,cli.lasagna_input:source_identity,_json
+cli.lasagna_input,storage,cli.lasagna_input:source_identity,_local _source
+cli.lasagna_input,storage,cli.lasagna_input:prepare,_open_products
+cli.lasagna_input,identity,cli.lasagna_input:prepare,_inventory
+cli.lasagna_input,sampling,cli.lasagna_input:CalibratedLasagnaInput.read,_sample
+cli.lasagna_input,control,cli.lasagna_input:prepare,prepare.<lambda>
+cli.lasagna_input,storage,cli.lasagna_input:CalibratedLasagnaInput.read,CalibratedLasagnaInput.__init__
+cli.lasagna_input,resources,cli.lasagna_input:CalibratedLasagnaInput.close,CalibratedLasagnaInput.__enter__ CalibratedLasagnaInput.__exit__
+cli.lasagna_stream,storage,cli.lasagna_stream:LasagnaInput.read,LasagnaInput.__init__ LasagnaInput._read
+cli.lasagna_stream,resources,cli.lasagna_stream:LasagnaInput.close,LasagnaInput.__enter__ LasagnaInput.__exit__
+cli.lasagna_worker,inference,cli.lasagna_worker:run_tile_inference,<lambda>
+cli.long_pairs,geometry,cli.long_pairs:build,_grid _buckets
+cli.long_pairs,identity,cli.long_pairs:build,_identity
+cli.long_pairs,constraints,cli.long_pairs:chains,_chain
+cli.long_pairs,constraints,cli.long_pairs:chain_pairs,chain_pairs.<lambda>
+cli.long_pairs,storage,cli.long_pairs:LongPairs.read,LongPairs.__init__ LongPairs.__len__
+cli.mesh_chain,control,cli.mesh_chain:flatten_command,_frame_flags
+cli.mesh_chain,encoding,cli.mesh_chain:chain_flatten,_last_json
+cli.native_cache_index,binding,cli.native_cache_index:cache_index,_library
+cli.native_cache_index,storage,cli.native_cache_index:cache_index,_Rows.fetchone _Rows.fetchall _Connection.__init__ _Connection.execute
+cli.native_cache_index,validation,cli.native_cache_index:cache_index,_Connection._check
+cli.native_ct_sampling,binding,cli.native_ct_sampling:NativeCTSampler.sample,NativeCTSampler.__init__
+cli.native_ct_sampling,validation,cli.native_ct_sampling:NativeCTSampler.sample,NativeCTSampler.sample.check
+cli.native_mesh,geometry,cli.native_mesh:MeshDB.rebuild_topology,_topology
+cli.native_mesh,storage,cli.native_mesh:MeshDB.add,MeshDB.__init__ MeshDB._connect
+cli.native_mesh,storage,cli.native_mesh:MeshDB.rebuild_topology,MeshDB._tables
+cli.native_mesh,control,cli.native_mesh:MeshDB.finish,MeshDB.finish.<lambda>
+cli.native_patches,resources,cli.native_patches:admit_memory,ResourceGuard.__init__ ResourceGuard.__call__
+cli.native_patches,checkpoint,cli.native_patches:NativeReuse.get,NativeReuse.__init__
+cli.native_pipeline,storage,cli.native_pipeline:run_native,_read _root
+cli.native_pipeline,control,cli.native_pipeline:run_native,_settings _elapsed _main _main.handle _main.<lambda>
+cli.native_pipeline,checkpoint,cli.native_pipeline:run_native,_committed_level
+cli.native_pipeline,geometry,cli.native_pipeline:work,_geometry_and_render
+cli.native_pipeline,control,cli.native_pipeline:render_mesh,_extended
+cli.native_pipeline,control,cli.native_pipeline:work,work.stopped work.mesh_stop
+cli.native_pipeline,dispatch,cli.native_pipeline:work,_level_job _parallel_levels
+cli.native_pipeline,resources,cli.native_pipeline:run_native,_rss
+cli.native_pipeline,dispatch,cli.native_pipeline:run_native,_signal_worker _supervise
+cli.native_render,identity,cli.native_render:render,_geometry_sha
+cli.native_render,geometry,cli.native_render:render,_charts _TiffTiles._clear_unsafe_corners
+cli.native_render,encoding,cli.native_render:render,_tile_name _cell_mask_name _tile_members _write_png _write_png.chunk _tifxyz
+cli.native_render,sampling,cli.native_render:render,_blocks _tile_la _TiffTiles.read_region _TiffTiles._raw_region
+cli.native_render,storage,cli.native_render:render,_publish_png_file _publish_tiles _publish_images _publish_images.sheet_blocks _publish_record _TiffTiles.__init__
+cli.native_render,resources,cli.native_render:render,_TiffTiles.guard
+cli.native_render,verification,cli.native_render:render,_cell_support_check _cell_support_check.uv _cell_support_check.boundaries _cell_support_check.boundaries.<lambda> _cell_support_check.supported _cell_validity
+cli.native_store,resources,cli.native_store:Journal.register,_scratch
+cli.native_store,storage,cli.native_store:Journal.get,Journal.__init__
+cli.native_store,resources,cli.native_store:Journal.close,Journal.__enter__ Journal.__exit__
+cli.observation_store,storage,cli.observation_store:ObservationStore.get,_name ObservationStore.__init__
+cli.observation_store,resources,cli.observation_store:ObservationStore.get,ObservationStore._drop
+cli.overlap_audit,identity,cli.overlap_audit:audit_uv,_array_sha _identity
+cli.overlap_audit,encoding,cli.overlap_audit:audit_uv,_pack _unpack
+cli.overlap_audit,storage,cli.overlap_audit:audit_uv,_receipt audit_uv.publish
+cli.predict,inference,cli.predict:prepare,_prepare _prepare.infer
+cli.predict,encoding,cli.predict:prepare,_prepare.canonical
+cli.predict,storage,cli.predict:prepare,_prepare.publish
+cli.qual_native,validation,cli.qual_native:QualNative.pool,_shape _check
+cli.qual_native,validation,cli.qual_native:QualNative.trace,_index
+cli.qual_native,validation,cli.qual_native:QualNative.fit,_points
+cli.qual_native,binding,cli.qual_native:configured,_Views.__init__ _Views.__init__.borrow _Views.__init__.borrow.load _Views.run QualNative.__init__
+cli.qual_native,identity,cli.qual_native:configured,_stamp _identity
+cli.range_pieces,encoding,cli.range_pieces:cut_range,_record
+cli.range_pieces,geometry,cli.range_pieces:plan,_ticks _split
+cli.range_pieces,storage,cli.range_pieces:cut_range,_write_npz
+cli.range_pieces,geometry,cli.range_pieces:cut_range,_node _geometry _piece
+cli.range_pieces,validation,cli.range_pieces:cut_range,_check_piece
+cli.range_surface,encoding,cli.range_surface:extract_range,_json
+cli.range_surface,validation,cli.range_surface:extract_range,_integer _CorrectedSource.validate _CorrectedSource.validate_region
+cli.range_surface,storage,cli.range_surface:extract_range,_CorrectedSource.__init__ RangeDB.__init__ _finish
+cli.range_surface,sampling,cli.range_surface:extract_range,_CorrectedSource.read
+cli.range_surface,control,cli.range_surface:extract_range,_recipe
+cli.range_surface,geometry,cli.range_surface:extract_range,_bounds _direction _ray _node _key _cell
+cli.range_surface,resources,cli.range_surface:extract_range,_PlaneCache.__init__ _PlaneCache.get
+cli.range_surface,numerics,cli.range_surface:extract_range,_coefficients
+cli.range_surface,identity,cli.range_surface:extract_range,_audit_sha _identity
+cli.range_surface,storage,cli.range_surface:RangeDB.validate_tiles,RangeDB._ensure_schema
+cli.range_surface,validation,cli.range_surface:RangeDB.validate_tiles,_validate_audit
+cli.range_surface,storage,cli.range_surface:RangeReader.validate,RangeReader.__init__
+cli.range_surface,validation,cli.range_surface:RangeReader.validate,RangeReader._validate_geometry
+cli.range_surface,resources,cli.range_surface:RangeReader.close,RangeReader.__enter__ RangeReader.__exit__
+cli.range_surface,control,cli.range_surface:join_ranges,join_ranges.<lambda>
+cli.remote_field,validation,cli.remote_field:fetch,_url
+cli.remote_field,storage,cli.remote_field:fetch,fetch.connect
+cli.remote_field,identity,cli.remote_field:RemoteField.read,_sha _record RemoteField._receipt
+cli.remote_field,encoding,cli.remote_field:RemoteField.read,_pairs _json _json.invalid
+cli.remote_field,validation,cli.remote_field:RemoteField.identity,_triple
+cli.remote_field,storage,cli.remote_field:RemoteField.read,RemoteField.__init__ RemoteField._raw RemoteField._keys RemoteField._load
+cli.remote_field,storage,cli.remote_field:RemoteField.validate,RemoteField._metadata_json
+cli.reuse,validation,cli.reuse:validate_reuse_request,_is_winding_surface _import_directory _directories _regular validate_reuse_request._has_imported_surface
+cli.reuse,validation,cli.reuse:reuse_stages,_validate_inventory
+cli.scroll,validation,cli.scroll:plan,_integer_ratio _coarse_supported
+cli.scroll,encoding,cli.scroll:plan,<lambda>#1 <lambda>#2
+cli.scroll,control,cli.scroll:run_tiles,_run_until run_tiles.stop run_tiles.<lambda>
+cli.scroll,checkpoint,cli.scroll:run_tiles,_tile_prepared
+cli.scroll,resources,cli.scroll:run_tiles,_cleanup_tile_surface_cache
+cli.scroll,control,cli.scroll:site,site.<lambda>
+cli.scroll,control,cli.scroll:main,_parser
+cli.scroll_afv,geometry,cli.scroll_afv:split_afv,_afv_geometry_and_bounds _afv_box_supported
+cli.scroll_files,encoding,cli.scroll:plan,_json
+cli.scroll_geometry,geometry,cli.scroll_geometry:decimate_bundle,_indexed_mesh
+cli.scroll_geometry,geometry,cli.scroll_geometry:decimate_arrays,_collapsible
+cli.scroll_geometry,storage,cli.scroll_geometry:prefetch_ct,prefetch_ct.fetch
+cli.scroll_merge,checkpoint,cli.scroll_merge:merge,_tile_done
+cli.scroll_merge,verification,cli.scroll_merge:merge,_check_winding_fields
+cli.scroll_merge,numerics,cli.scroll_merge:merge,_ramp _tile_sign _correction _merge_chunk _percentile
+cli.scroll_merge,encoding,cli.scroll_merge:merge,_encode
+cli.scroll_merge,storage,cli.scroll_merge:merge,_Tile.__init__
+cli.scroll_merge,resources,cli.scroll_merge:merge,_Tile.close
+cli.scroll_merge,numerics,cli.scroll_merge:join_tiles,_join_map _observed_gradient _tile_anchor_stats _tile_radial_flux _solve_component_z2_signs _sync_join_signs _sync_join_signs._ensure_flux
+cli.scroll_merge,dispatch,cli.scroll_merge:merge,_spawn _worker_init _worker_tile
+cli.spiral_calibration,numerics,cli.spiral_calibration:umbilicus_from_field,_pct _basins _basins.enclosed _basins.<lambda> _core _spread
+cli.spiral_calibration,numerics,cli.spiral_calibration:turns_from_fibres,_weighted_median
+cli.spiral_calibration,geometry,cli.spiral_calibration:turns_from_fibres,turns_from_fibres.<lambda>
+cli.spiral_calibration,numerics,cli.spiral_calibration:sheet_step_from_ct,_pitch
+cli.spiral_calibration,sampling,cli.spiral_calibration:sheet_step_from_ct,_ct_plane_zs
+cli.spiral_calibration,sampling,cli.spiral_calibration:ct_line_from_volume,ct_line_from_volume.ct_line
+cli.spiral_calibration,sampling,cli.spiral_calibration:measure_hv_offset,measure_hv_offset.sample_w
+cli.spiral_crossings,identity,cli.spiral_crossings:manifest_fingerprint,_digest
+cli.spiral_crossings,identity,cli.spiral_crossings:export,_file_sha _file_sha.<lambda> _source_identity
+cli.spiral_crossings,storage,cli.spiral_crossings:export,_open _save
+cli.spiral_crossings,resources,cli.spiral_crossings:export,_cached_field _close_cached _cached_mask
+cli.spiral_crossings,sampling,cli.spiral_crossings:export,_in_mask _in_bands _trilinear _trilinear_torch
+cli.spiral_crossings,geometry,cli.spiral_crossings:export,_geometry _Frame.__init__ _Frame.node_to_um _Frame.um_to_node _Frame.um_to_fit _Frame.fit_to_um _rays_in_block _finish_ray _halo_nodes
+cli.spiral_crossings,numerics,cli.spiral_crossings:export,_first_true _subnode_gradient _node_gradient _median _process_block
+cli.spiral_crossings,verification,cli.spiral_crossings:export,_trusted_run
+cli.spiral_crossings,geometry,cli.spiral_crossings:plan_blocks,_seed_lattice
+cli.spiral_crossings,encoding,cli.spiral_crossings:export,_pack export.cat
+cli.spiral_cut,geometry,cli.spiral_cut:recover_cuts,_axis_candidates _recover_row _one_sheet_bracket _one_sheet _unsafe_rows _field_planes _split_seam_triangles _split_seam_triangles._Side.__init__ _split_seam_triangles._Side.add_vertex _split_seam_triangles._Side.add_tri _split_seam_triangles._Side.finish _split_seam_triangles.crossing _cell_bridge_patch
+cli.spiral_grid,control,cli.spiral_grid:extract_spiral,_splice_settings
+cli.spiral_grid,dispatch,cli.spiral_grid:extract_spiral,extract_spiral.run_all extract_spiral.run_all.each
+cli.spiral_io,encoding,cli.spiral_grid:extract_spiral,_write_deterministic_npz _write_tiled_tiff _write_tiled_tiff.tiles
+cli.spiral_join,storage,cli.spiral_grid:extract_spiral,_write_combined_sheets
+cli.spiral_patches,numerics,cli.spiral_patches:patch_samples_for_correction,_wrap
+cli.spiral_patches,storage,cli.spiral_patches:discover_patches,_is_tifxyz_dir discover_patches.<lambda>
+cli.spiral_patches,encoding,cli.spiral_patches:load_patch,_parse_unit_um _parse_origin_um
+cli.spiral_patches,geometry,cli.spiral_patches:splice_turns,_unwrap_components _interp_turn _rasterise_patch_triangles _apply_grid_layout
+cli.spiral_quality,verification,cli.spiral_quality:turn_qc,turn_qc.pct turn_qc.radius_p50 _pair_gap _pair_gap.radius
+cli.spiral_raster,geometry,cli.spiral_raster:rasterise,_filter_3d_components _reference_hits
+cli.spiral_raster,numerics,cli.spiral_raster:rasterise,_gaussian_filter1d_exact _gaussian_filter_2d_exact
+cli.spiral_recipe,encoding,cli.spiral_recipe:spiral_recipe,_canonical
+cli.spiral_recipe,validation,cli.spiral_recipe:spiral_recipe,_positive _int
+cli.spiral_sheets,storage,cli.spiral_sheets:spiral_batch,_json _spiral_source
+cli.spiral_sheets,identity,cli.spiral_sheets:spiral_batch,_receipt
+cli.spiral_sheets,storage,cli.spiral_sheets:prepare_spiral_piece,_write_npz
+cli.spiral_sheets,geometry,cli.spiral_sheets:prepare_spiral_piece,_bundle_piece _turn_piece _sheet_piece
+cli.spiral_slabs,storage,cli.spiral_slabs:SpiralSource.read,SpiralSource.__init__
+cli.spiral_slabs,control,cli.spiral_slabs:SpiralSource.read,_CorrectedView.__getattr__
+cli.spiral_slabs,numerics,cli.spiral_slabs:run_job,_corrected
+cli.spiral_slabs,identity,cli.spiral_slabs:SpiralSource.read,_correction_entry
+cli.spiral_slabs,dispatch,cli.spiral_slabs:run_job,_jobs
+cli.spiral_slabs,identity,cli.spiral_slabs:run_job,_job_id
+cli.spiral_slabs,geometry,cli.spiral_slabs:run_job,_rebase_key _border_vertex_indices _border_vertices _extract_slab_direct _extract_slab_direct.<lambda>
+cli.spiral_slabs,storage,cli.spiral_slabs:run_job,_read_store
+cli.spiral_slabs,control,cli.spiral_slabs:run_job,_level run_job.<lambda>
+cli.spiral_turns,geometry,cli.spiral_turns:stitch_turn,_fill_seam_rows _pieces _deduplicate_faces _orient_outward _weld_turn_slabs _append_bridge_patches _prepare_turn _cut_slab _grid_layout
+cli.spiral_turns,storage,cli.spiral_turns:stitch_turn,_read_turn_edges
+cli.spiral_workflow,geometry,cli.spiral_workflow:SpiralRecipe.extract,_catalog_orientation
+cli.spiral_workflow,numerics,cli.spiral_workflow:SpiralRecipe.extract,_correction
+cli.splines,sampling,cli.splines:supported_pieces,supported_pieces.tile supported_pieces.supported
+cli.surface_atlas,geometry,cli.surface_atlas:face_components,face_components.<lambda>
+cli.surface_atlas,geometry,cli.surface_atlas:split_faces,_mul_add _planar_projection _centroid_projection
+cli.surface_atlas,geometry,cli.surface_atlas:build_atlas,build_atlas.add
+cli.surface_atlas,control,cli.surface_atlas:build_atlas,build_atlas.public build_atlas.progress
+cli.surface_export,validation,cli.surface_export:extract_surface,_vector
+cli.surface_export,storage,cli.surface_export:extract_surface,_metadata
+cli.surface_export,geometry,cli.surface_export:extract_surface,_support _seed_distances _seed_distances.<lambda>
+cli.surface_export,geometry,cli.surface_export:mesh_geometry,_geometry_and_edges
+cli.surface_export,geometry,cli.surface_export:validate_uv,_cross2 _uv_overlaps
+cli.surface_export,encoding,cli.surface_export:read_flatboi_uv,read_flatboi_uv.index _simple_obj _parse_obj
+cli.surface_export,geometry,cli.surface_export:read_flatboi_uv,_bind_obj_uv _bind_obj_uv.topology
+cli.surface_export,control,cli.surface_export:flatten_native,flatten_native.<lambda>
+cli.surface_export,sampling,cli.surface_export:sample_ct_stack,sample_ct_stack.chunk
+cli.surface_export,storage,cli.surface_export:main,_preview
+cli.surface_mesh,validation,cli.surface_mesh:extract_mesh,_integer _levels
+cli.surface_mesh,identity,cli.surface_mesh:MeshReader.validate,_signature
+cli.surface_mesh,identity,cli.surface_mesh:MeshDB.row_digest,_rows_sha
+cli.surface_mesh,identity,cli.surface_mesh:MeshDB.finish,_derived_sha
+cli.surface_mesh,storage,cli.surface_mesh:extract_mesh,_manifest
+cli.surface_mesh,storage,cli.surface_mesh:MeshDB.add,MeshDB.__init__
+cli.surface_mesh,control,cli.surface_mesh:MeshDB.finish,MeshDB.finish.<lambda>
+cli.surface_mesh,resources,cli.surface_mesh:MeshDB.close,MeshDB.__enter__ MeshDB.__exit__
+cli.surface_mesh,geometry,cli.surface_mesh:extract_mesh,_prepare_tile _tile_vertices_vectorized _marching_cubes_tile _tile_mesh_once _tile_mesh_once_packed _tile_mesh_packed _tile_mesh
+cli.surface_mesh,encoding,cli.surface_mesh:extract_mesh,_format_lattice_keys
+cli.surface_mesh,encoding,cli.surface_mesh:import_mesh,_npz_geometry
+cli.surface_mesh,storage,cli.surface_mesh:MeshReader.triangles,MeshReader.__init__ MeshReader.__init__.<lambda>
+cli.surface_mesh,resources,cli.surface_mesh:MeshReader.close,MeshReader.__enter__ MeshReader.__exit__
+cli.surface_ranges,identity,cli.surface_ranges:build_ranges,_binding
+cli.surface_ranges,dispatch,cli.surface_ranges:build_ranges,_start
+cli.surface_ranges,sampling,cli.surface_ranges:build_ranges,_scan
+cli.surface_ranges,storage,cli.surface_ranges:RangedSource.tile_bounds,RangedSource.__init__
+cli.surface_ranges,control,cli.surface_ranges:RangedSource.tile_bounds,RangedSource.__getattr__
+cli.surface_sources,identity,cli.surface_sources:FieldSource.identity,_digest _signature
+cli.surface_sources,validation,cli.surface_sources:FieldSource.identity,_number
+cli.surface_sources,encoding,cli.surface_sources:FieldSource.read,_decode_chunk _decode_float64_chunk
+cli.surface_sources,validation,cli.surface_sources:FieldSource.read,_vector _File.check _Npy.check
+cli.surface_sources,storage,cli.surface_sources:FieldSource.read,_File.__init__ _File.read _file _Npy.__init__ FieldSource.__init__ FieldSource._chunk_shape FieldSource._prepare_chunks FieldSource._load
+cli.surface_sources,resources,cli.surface_sources:FieldSource.read,_Npy.close FieldSource._charge
+cli.surface_sources,validation,cli.surface_sources:FieldSource.validate,FieldSource._match_geometry FieldSource._validate FieldSource.validate.<lambda>
+cli.surface_sources,resources,cli.surface_sources:FieldSource.close,FieldSource.__enter__ FieldSource.__exit__
+cli.surface_workflow,checkpoint,cli.surface_workflow:run_surfaces,_checkpoint_lease _checkpoint_lease.check
+cli.surface_workflow,validation,cli.surface_workflow:validate_surface_config,_keys _artifact
+cli.surface_workflow,validation,cli.surface_workflow:load_surface_config,_json
+cli.surface_workflow,control,cli.surface_workflow:render_bundle,_render_settings
+cli.surface_workflow,storage,cli.surface_workflow:render_bundle,_publish_png _publish_json
+cli.surface_workflow,geometry,cli.surface_workflow:render_bundle,render_bundle.triangles
+cli.surface_workflow,control,cli.surface_workflow:run_surfaces,run_surfaces.stopped run_surfaces.leased_stop
+cli.surface_workflow,control,cli.surface_workflow:main,_surface_flags _render_overrides _surface_recipe
+cli.tifxyz,encoding,cli.tifxyz:export_field,_plain _decode_settings
+cli.tifxyz,storage,cli.tifxyz:export_field,_path _record _read _sync _withdraw_ready _write _inventory _inventory.visit _segment_files _segment _export_source
+cli.tifxyz,identity,cli.tifxyz:export_field,_code_identity _source_descriptor _identity _guide_signature _store_identity
+cli.tifxyz,resources,cli.tifxyz:export_field,_budget _space _space.charge _admit
+cli.tifxyz,validation,cli.tifxyz:export_field,_check _validate_roi_payloads _check_accelerator _check_published_segments
+cli.tifxyz,checkpoint,cli.tifxyz:export_field,_snapshot_run _snapshot _save_guide _load_guide _publication_status _publication_marker _pending
+cli.tifxyz,geometry,cli.tifxyz:export_field,_owned _tiles
+cli.tifxyz,numerics,cli.tifxyz:export_field,_build_coarse _coarse
+cli.tifxyz,verification,cli.tifxyz:export_field,_audit_status
+cli.tifxyz,control,cli.tifxyz:export_field,_attempt _attempt.progress
+cli.tifxyz,storage,cli.tifxyz:verify_export,_relative
+cli.tifxyz,validation,cli.tifxyz:verify_export,_validate_level_record
+cli.tifxyz,checkpoint,cli.tifxyz:verify_export,_reconstruct _reconstruct.store_binding
+cli.tifxyz,verification,cli.tifxyz:verify_export,_verify_rejected _verify_levels _verify_source _verify_locked_source
+cli.tifxyz,dispatch,cli.tifxyz:export_field,_worker
+cli.tifxyz_audit,numerics,cli.tifxyz_audit:triangle_contact,_q _sub _dot _cross _lerp _exact
+cli.tifxyz_audit,checkpoint,cli.tifxyz_audit:audit_level,_checkpoint
+cli.tifxyz_audit,control,cli.tifxyz_audit:audit_level,_Control.__init__ _Control.check _Control.set_phase
+cli.tifxyz_audit,storage,cli.tifxyz_audit:normalize_delivered,_reader
+cli.tifxyz_audit,geometry,cli.tifxyz_audit:normalize_delivered,_windows _participation
+cli.tifxyz_audit,validation,cli.tifxyz_audit:normalize_delivered,_validate_region
+cli.tifxyz_audit,geometry,cli.tifxyz_audit:build_spatial_index,_normalized_windows _cells _box_row _build_index _build_index.nodes _build_index.triangles
+cli.tifxyz_audit,storage,cli.tifxyz_audit:audit_level,_pages _Pairs.__init__ _Pairs.add _Pairs.flush
+cli.tifxyz_audit,storage,cli.tifxyz_audit:build_spatial_index,_write_rows
+cli.tifxyz_audit,resources,cli.tifxyz_audit:audit_level,_OutputCache.__init__ _OutputCache.region _OutputCache.node _OutputCache.cell _OutputCache.triangle _SourceCache.__init__ _SourceCache.tile _SourceCache.cell
+cli.tifxyz_audit,verification,cli.tifxyz_audit:triangle_contact,_on_allowed _rational_contact _rational_contact.<lambda>#1 _rational_contact.side _rational_contact.<lambda>#2 _rational_contact.section _rational_contact.section.<lambda>
+cli.tifxyz_audit,geometry,cli.tifxyz_audit:audit_level,_Seams.__init__ _Seams.key
+cli.tifxyz_audit,verification,cli.tifxyz_audit:audit_level,_query _intersections _sqrt_up _world _vertex_cover_bound _output_geometry _output_geometry.flush _float_bounds _witness CoverageFailure.__init__ _coverage
+cli.tifxyz_build,identity,cli.tifxyz_build:main,_sha
+cli.tifxyz_contract,validation,cli.tifxyz_contract:validate_request,Blocked.__init__
+cli.tifxyz_contract,validation,cli.tifxyz_contract:parse_json,parse_json.pairs parse_json.invalid
+cli.tifxyz_field,storage,cli.tifxyz_field:PhysicalField.read,PhysicalField.__init__
+cli.tifxyz_field,geometry,cli.tifxyz_field:PhysicalField.read_cells,PhysicalField._region
+cli.tifxyz_field,resources,cli.tifxyz_field:PhysicalField.close,PhysicalField.__enter__ PhysicalField.__exit__
+cli.tifxyz_field,validation,cli.tifxyz_field:open_physical_field,open_physical_field.check
+cli.tifxyz_guide,geometry,cli.tifxyz_guide:parameterize,_cut_flags _sphere_seam
+cli.tifxyz_predicates,binding,cli.tifxyz_predicates:identity,_native
+cli.tifxyz_predicates,identity,cli.tifxyz_predicates:Backend.classify,_signature
+cli.tifxyz_predicates,numerics,cli.tifxyz_predicates:Backend.classify,_numpy _numpy.point _numpy.add _numpy.sub _numpy.mul _numpy.div
+cli.tifxyz_predicates,binding,cli.tifxyz_predicates:Backend.classify,Backend.__init__
+cli.tifxyz_predicates,validation,cli.tifxyz_predicates:Backend.classify,Backend._check Backend._unchanged
+cli.tifxyz_predicates,resources,cli.tifxyz_predicates:Backend.classify,Backend.__enter__ Backend.__exit__
+cli.tifxyz_project,numerics,cli.tifxyz_project:ray_roots,_q _slope_interval _sign _monotone_roots _trim _eval _derivative _divide _sturm _variations _exact_polynomial _exact_roots
+cli.tifxyz_project,numerics,cli.tifxyz_project:segment_value_interval,_fraction_bounds _bounds _add _sub _mul _value_interval
+cli.tifxyz_project,geometry,cli.tifxyz_project:ray_batch,_segments _segments.<lambda>#1 _segments.<lambda>#2
+cli.tifxyz_project,encoding,cli.tifxyz_project:ray_batch,_root_record
+cli.tifxyz_project,control,cli.tifxyz_project:ray_batch,ray_batch.flush
+cli.tifxyz_project,sampling,cli.tifxyz_project:project_tile,_uv_samples _uv_samples.<lambda>
+cli.tifxyz_project,encoding,cli.tifxyz_project:project_tile,_encoded_roi_bounds
+cli.tifxyz_store,storage,cli.tifxyz_store:TileStore.commit,_path _regular _fsync_dir _write_bytes _Cursor._plan _Cursor.execute _Cursor.executemany _Cursor.executescript _Connection.cursor _Connection.execute _Connection.executemany _Connection.executescript TileStore.__init__ TileStore._connect
+cli.tifxyz_store,encoding,cli.tifxyz_store:write_segment,_json_bytes write_segment.channels
+cli.tifxyz_store,storage,cli.tifxyz_store:write_segment,_load_json
+cli.tifxyz_store,resources,cli.tifxyz_store:write_segment,_file_limit _outside_file_limit
+cli.tifxyz_store,validation,cli.tifxyz_store:TileStore.commit,_pair
+cli.tifxyz_store,validation,cli.tifxyz_store:write_segment,_grid
+cli.tifxyz_store,validation,cli.tifxyz_store:TileStore.guard,TileStore._authorize
+cli.tifxyz_store,resources,cli.tifxyz_store:TileStore.guard,TileStore.guard.charge
+cli.tifxyz_store,resources,cli.tifxyz_store:TileStore.transaction,TileStore._sql_control
+cli.tifxyz_store,geometry,cli.tifxyz_store:TileStore.read,TileStore._boxes
+cli.tifxyz_store,validation,cli.tifxyz_store:TileStore.read,TileStore._validate_tile
+cli.tifxyz_store,identity,cli.tifxyz_store:TileStore.commit,TileStore._receipt
+cli.tifxyz_store,resources,cli.tifxyz_store:TileStore.close,TileStore.__enter__ TileStore.__exit__
+cli.tifxyz_store,resources,cli.tifxyz_store:iter_tiff_tiles,_tiff_limits
+cli.tifxyz_store,encoding,cli.tifxyz_store:iter_tiff_tiles,_tiff_header _tiff_header.read_at _tiff_header.scalar _tiff_header.segment
+cli.uvw,validation,cli.uvw:transport,TransportSettings.__post_init__ _points
+cli.uvw,sampling,cli.uvw:transport,_swept_support
+cli.uvw,numerics,cli.uvw:transport,transport.velocity
+cli.uvw,geometry,cli.uvw:Reference.locate_uv,Reference.__init__
+cli.uvw,geometry,cli.uvw:uvw_to_xyz,_forward
+cli.uvw,geometry,cli.uvw:xyz_to_uvw,_triangle_distance _inverse _inverse.check_candidates
+cli.uvw_intersections,geometry,cli.uvw_intersections:trajectory_hits,_Patch.__init__ _Patch._evaluate _Patch.sample _Patch.bounds trajectory_hits.<lambda>
+cli.uvw_intersections,numerics,cli.uvw_intersections:trajectory_hits,trajectory_hits.velocity trajectory_hits.interval trajectory_hits.interval.<lambda>
+cli.uvw_pipeline,validation,cli.uvw_pipeline:export_existing,_verify_files
+cli.uvw_pipeline,checkpoint,cli.uvw_pipeline:export_existing,_checkpoint
+cli.uvw_pipeline,sampling,cli.uvw_pipeline:export_existing,_sampled_cells _render_level _render_level.<lambda>#1 _render_level.<lambda>#2
+cli.uvw_pipeline,control,cli.uvw_pipeline:export_existing,export_existing.guard export_existing.<lambda>
+cli.uvw_workers,storage,cli.uvw_workers:compute_geometry,_open_geometry
+cli.uvw_workers,dispatch,cli.uvw_workers:GeometryWorkers.map,_initialize GeometryWorkers.__init__ GeometryWorkers.__init__.<lambda>
+cli.uvw_workers,geometry,cli.uvw_workers:GeometryWorkers.map,_geometry_job
+cli.uvw_workers,resources,cli.uvw_workers:GeometryWorkers.map,GeometryWorkers.__enter__ GeometryWorkers._restore_environment GeometryWorkers.__exit__
+cli.winding_surface,resources,cli.winding_surface:WindingTileStore.open,_tile_cache_budget
+cli.winding_surface,resources,cli.winding_surface:WindingTileStore.get_tile,_tile_nbytes
+cli.winding_surface,encoding,cli.winding_surface:WindingTileStore.get_tile,_canonical_normals_last
+cli.winding_surface,storage,cli.winding_surface:WindingTileStore.get_tile,_load_tile_arrays
+cli.winding_surface,geometry,cli.winding_surface:WindingTileStore.get_tile,_orient_tile
+cli.winding_surface,storage,cli.winding_surface:WindingTileStore.open,WindingTileStore.__init__ WindingTileStore.__len__
+cli.winding_surface,storage,cli.winding_surface:SyncedTileIndex.query_points,SyncedTileIndex.__init__ SyncedTileIndex.__len__ SyncedTileIndex.__getitem__
+cli.winding_surface,geometry,cli.winding_surface:tile_plan,_axis_windows
+cli.winding_surface,storage,cli.winding_surface:prepare,_write_npz_tile _prepare_imported
+cli.winding_surface,geometry,cli.winding_surface:prepare,_connected_components
+cli.winding_surface,numerics,cli.winding_surface:prepare,_solve_large_component_z2 _solve_large_component_z2.<lambda> _solve_large_component_z2.find _solve_large_component_z2.energy _anchor_component_signs_stream _synchronize_store
+cli.winding_surface,inference,cli.winding_surface:prepare,_prepare_inferred
+cli.winding_surface,validation,cli.winding_surface:read_observations,_tile_is_grid_aligned
+cli.winding_surface,sampling,cli.winding_surface:read_observations,_assemble_aligned_tiles _ulp_tolerant_tile
+cli.workflow,checkpoint,cli.workflow:run,_check_native_resume
+cli.workflow,dispatch,cli.workflow:run,_move_device
+cli.workflow,control,cli.workflow:run,run.handle run.<lambda> run.unfinished
+cli.workflow_plan,geometry,cli.workflow_plan:plan_volume,_input_chunk_axes
+cli.workflow_products,validation,cli.workflow_products:snapshot_exports,_validate_products _tifxyz_ready
+cli.scroll,storage,cli.scroll:scroll_surface,_plan_volume
+cli.scroll,dispatch,cli.scroll:scroll_surface,scroll_surface.<lambda>
+cli.winding_surface,identity,cli.winding_surface:WindingTileStore.open,_manifest _globally_synced
+cli.winding_surface_scroll,geometry,cli.winding_surface_scroll:window_grid,_axis_starts _origin
+cli.winding_surface_scroll,numerics,cli.winding_surface_scroll:reduce_window,_feather _smooth
+cli.winding_surface_scroll,storage,cli.winding_surface_scroll:run_shard,_write _section _shard.read _shard.store
+cli.winding_surface_scroll,sampling,cli.winding_surface_scroll:run_shard,_sample
+cli.winding_surface_scroll,identity,cli.winding_surface_scroll:run_shard,_identity _profile _ct_sha _record
+cli.winding_surface_scroll,checkpoint,cli.winding_surface_scroll:run_shard,_record_ok
+cli.winding_surface_scroll,control,cli.winding_surface_scroll:run_shard,_shard.<lambda>#1 _shard.<lambda>#2
+cli.winding_surface_scroll,inference,cli.winding_surface_scroll:run_shard,_shard
+cli.winding_surface_scroll,resources,cli.winding_surface_scroll:infer,_lease
+cli.winding_surface_scroll,dispatch,cli.winding_surface_scroll:infer,_infer
+cli.winding_surface_scroll,verification,cli.winding_surface_scroll:finalize,_publish
+cli.winding_surface_scroll,numerics,cli.winding_surface_scroll:finalize,_orient_outward

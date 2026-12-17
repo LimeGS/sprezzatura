@@ -10,7 +10,7 @@ import tomllib
 from importlib import metadata
 from pathlib import Path
 
-CLI = Path(__file__).resolve().parents[2] / "components/cli"
+LOCKS = Path(__file__).resolve().parent / "locks"
 
 
 # Keep the required inventory independent of the version sources. Otherwise
@@ -48,8 +48,8 @@ CU128 = SLIM | {
 
 def gpu_pins(cuda: str | None) -> dict[str, str]:
     if cuda == "12.9":
-        project = tomllib.loads((CLI / "pyproject.toml").read_text())["project"]
-        lines = project["optional-dependencies"]["cuda-slim"]
+        project = tomllib.loads((LOCKS / "slim-cu129.toml").read_text())
+        lines = project["cuda-slim"]
         required = SLIM
     elif cuda == "12.8":
         # Match install-runtime.sh cu128. Never fill holes from the 12.9 extra.
@@ -57,7 +57,7 @@ def gpu_pins(cuda: str | None) -> dict[str, str]:
         lines = [
             line.removesuffix(" \\")
             for filename in ("cli-cu128.txt", "slim-cu128.txt")
-            for line in (CLI / "docker" / filename).read_text().splitlines()
+            for line in (LOCKS / filename).read_text().splitlines()
             if line.startswith(
                 ("torch", "triton", "cuda-", "nvidia-", "cupy-", "fastrlock")
             )

@@ -48,21 +48,20 @@ mkdir "$work/release"
 cd "$root"
 
 source_dir=$work/sprezzatura-cpp-source
-component=components/cli/src/winding_field
 
 # Read regular files from the index, never a recursive copy of the checkout.
 # This excludes local caches, credentials, build trees and unstaged edits.
 git ls-files --error-unmatch --stage -z -- CMakeLists.txt apps/native engine \
-    "$component/native/predicates.cpp" "$component/native/predicates.h" "$component/native/geometry.cpp" "$component/native/qual_spline.cpp" \
-    "$component/flattening/slim_cuda.cu" tests/scripts/native.sh \
+    tests/scripts/native.sh \
     'tests/scripts/native-*.sh' tests/fixtures/oracle/coupled.rows docs/ref/native.md docs/ref/workflow-sdk.md ':(glob)docs/**/native-*.md' \
-    components/{cli,core}/LICENSE components/cli/THIRD_PARTY.md 'components/cli/licenses/*.txt' \
+    components/core/LICENSE \
     > "$work/index"
 common=()
 headers=()
 while IFS= read -r -d '' entry; do
     path=${entry#*$'\t'}
     case $path in
+        engine/licenses/cli/*) common+=("$path") ;;
         engine/*|apps/native/*)
             case $path in
                 */CMakeLists.txt|*.cmake|*.cpp|*.cu|*.cuh|*.hpp|*.h|engine/tests/ramp.rows) ;;
@@ -105,7 +104,7 @@ if [[ -n $build ]]; then
     for feature in NN CUDA CUDSS; do
         grep -Exq "$feature=[01]" "$build/cpp-components.txt" || fail "reconfigure the workflow build"
     done
-    for part in cpp cpp-sdk cpp-solver cpp-cuda cpp-cudss; do
+    for part in cpp cpp-sdk cpp-solver cpp-cuda cpp-cudss cpp-studio; do
         cmake --install "$build" --prefix "$install_dir" --component "$part"
     done
     # A directory install can pick up local files. Admit only known outputs
@@ -145,7 +144,7 @@ if [[ -n $build ]]; then
         fi
     done
     # Preserve the combined and CLI distributions, including the configured worker.
-    cli=(bin/sprezzatura)
+    cli=(bin/sprezzatura bin/sprezzatura-mesh)
     if enabled NN; then
         [[ -x $install_dir/bin/sprezzatura-nn ]] || fail "missing model worker"
         package sprezzatura-nn bin/sprezzatura-nn

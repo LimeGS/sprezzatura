@@ -14,6 +14,7 @@ from ..errors import ApiError
 from ..models import Membership, Project
 from ..schemas import MembershipCreate, MembershipUpdate, ProjectCreate
 from ..services.capabilities import host_accelerators
+from ..settings import settings
 from .deps import AdminProject, ViewerProject
 
 router = APIRouter(tags=["projects"])
@@ -31,8 +32,40 @@ def project_dict(project: Project, role: str | None = None) -> dict:
     }
 
 
+def native_catalog():
+    from sprezzatura.worker import capabilities, digest, encode
+
+    from .engine import StartEngine
+
+    operations = [
+        {
+            "operation_id": "sprezzatura." + operation["invocation"].replace(" ", "_"),
+            **operation,
+            "classification": "native",
+            "execution": "start_engine_run",
+        }
+        for operation in capabilities()
+    ]
+    schema = StartEngine.model_json_schema()
+    return {
+        "contract_digest": digest(encode({"operations": operations, "schema": schema})),
+        "operations": operations,
+        "request_schema": schema,
+        "runtime_identity": {"binary_sha256": settings().engine_sha256, "cuda_sha256": settings().engine_cuda_sha256},
+    }
+
+
 @router.get("/capabilities")
 def capabilities(session: DbSession, principal: CurrentPrincipal) -> dict:
+    if settings().native_only:
+        catalog = native_catalog()
+        return {
+            "contract_digest": catalog["contract_digest"],
+            "runtime_identity": catalog["runtime_identity"],
+            "engine": {"operation_count": len(catalog["operations"]), "queue": "native"},
+            "operation_categories": ["native"],
+            "recipe_count": len(catalog["operations"]),
+        }
     contract = load_contract()
     snapshot = contract.data
     runtime = snapshot.get("runtime") or {}
@@ -56,9 +89,12 @@ def capabilities(session: DbSession, principal: CurrentPrincipal) -> dict:
 
 @router.get("/operations")
 def operations() -> dict:
+    if settings().native_only:
+        return native_catalog()
     contract = load_contract()
     return {
         "contract_digest": contract.digest,
+        "native_operations": native_catalog()["operations"],
         "operations": [
             {
                 "operation_id": operation["operation_id"],

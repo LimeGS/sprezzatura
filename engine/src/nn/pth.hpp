@@ -8,6 +8,7 @@
 #include <filesystem>
 #include <functional>
 #include <map>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -25,6 +26,7 @@ struct Checkpoint {
     std::map<std::string, Array> tensors;
     std::map<std::string, std::string> scalars;  ///< Numbers, booleans and strings as text.
     std::string sha256;                          ///< Digest of the whole file.
+    std::set<std::string> nonscalar_config;       ///< Present configuration keys without a scalar value.
 };
 
 /// Reads the tensors whose name `wanted` accepts. The reader interprets the
@@ -32,6 +34,7 @@ struct Checkpoint {
 /// records and treats every other object as opaque. It refuses compressed
 /// archives and big-endian archives.
 Checkpoint read_checkpoint(const std::filesystem::path& file,
-                           const std::function<bool(const std::string&)>& wanted);
+                           const std::function<bool(const std::string&)>& wanted,
+                           const std::function<void(const Checkpoint&)>& authenticate = {});
 
 } // namespace wf::nn

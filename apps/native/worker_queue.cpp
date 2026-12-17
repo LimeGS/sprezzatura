@@ -270,6 +270,19 @@ Outcome workflow_queue(const Path& root_arg,const Path& queue_arg,bool once,
     private_directory(queue,true);
     transaction::Lease owner(queue,false);
     for (const auto& name : {"inbox","claimed","events","results","rejected"}) private_directory(queue/name,true);
+    // Publish the identity under the consumer lease, before accepting work.
+    const auto identity=Json(Object{
+        {"schema",Json(std::string("sprezzatura-queue-runtime-v1"))},
+        {"binary_sha256",Json(binary)},
+        {"catalogue_sha256",Json(std::string(WF_CATALOGUE_SHA256))}
+    });
+    {
+        transaction::Staging stage(queue);
+        write_record(stage.path()/"runtime.json",identity.dump());
+        sync_path(stage.path()/"runtime.json");
+        fs::rename(stage.path()/"runtime.json",queue/"runtime.json");
+        sync_path(queue);
+    }
     auto stopping=[&]{ return (stop && stop()) || present(queue/"STOP"); };
     if (stopping()) return {R"({"status":"STOPPED"})",0};
     const auto ids_claimed=pending(queue/"claimed");

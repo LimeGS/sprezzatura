@@ -47,7 +47,15 @@ def digest(path: Path) -> str:
 
 def inputs(root: Path) -> str:
     paths = [
-        root / name for name in ("pyproject.toml", "uv.lock", "deploy/Dockerfile", "alembic.ini", "docker-compose.yml")
+        root / name
+        for name in (
+            "pyproject.toml",
+            "uv.lock",
+            "deploy/Dockerfile",
+            "deploy/engine-entrypoint.sh",
+            "alembic.ini",
+            "docker-compose.yml",
+        )
     ]
     for directory in ("services", "packages", "migrations"):
         paths.extend((root / directory).rglob("*.py"))
@@ -62,7 +70,7 @@ def export(root: Path, destination: Path) -> dict:
         raise ValueError(f"Studio service export requires uv {UV_VERSION}")
     manifest = tomllib.loads((root / "pyproject.toml").read_text())["project"]
     direct = {re.match(r"[\w.-]+", req).group().lower() for req in manifest["dependencies"]}
-    if direct != ROOTS["control"] | {"zarr"}:
+    if direct != ROOTS["control"] | {"zarr", "sprezzatura"}:
         raise ValueError("Review Studio profiles after changing direct dependencies")
     hashes = {}
     for role, keep in ROOTS.items():
@@ -126,9 +134,17 @@ def install(root: Path, role: str, packages: Path, scripts: Path) -> None:
 
 if __name__ == "__main__":
     action, profile = sys.argv[1:]
-    source = Path("/src")
-    check(source, Path("/app"), profile)
-    if action == "install":
+    source = Path(__file__).resolve().parents[3]
+    if action == "export":
+        Path("studio-build.json").write_text(json.dumps(export(source, Path("/app"))))
+        raise SystemExit(0)
+    if action == "deploy":
+        manifest = json.loads(Path("studio-build.json").read_bytes())
+        if manifest["inputs"] != inputs(source) or manifest["requirements"][profile] != digest(Path(profile + ".txt")):
+            raise ValueError("Studio build inputs changed")
+    else:
+        check(source, Path("/app"), profile)
+    if action in ("install", "deploy"):
         install(source, profile, Path(sysconfig.get_path("purelib")), Path(sysconfig.get_path("scripts")))
     elif action != "check":
         raise SystemExit("unknown service installation action")

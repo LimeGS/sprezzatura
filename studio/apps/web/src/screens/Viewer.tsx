@@ -192,7 +192,8 @@ function MeshViewer({ projectId }: { projectId: string }) {
   );
 }
 
-function ModelView({
+export function ModelView({
+  nativeUrl,
   projectId,
   runId,
   model,
@@ -202,6 +203,7 @@ function ModelView({
   runId: string;
   model: MeshModel;
   initiallyFlat: boolean;
+  nativeUrl?: string;
 }) {
   const [mode, setMode] = useState<ViewMode>(initiallyFlat && model.modes.flat.available ? "flat" : "3d");
   const [geometry, setGeometry] = useState<MeshGeometry | null>(null),
@@ -211,7 +213,7 @@ function ModelView({
   const [bitmap, setBitmap] = useState<ImageBitmap>(),
     [loadingTexture, setLoadingTexture] = useState(false);
   const path = { project_id: projectId, run_id: runId, model_id: model.id };
-  const geometryUrl = apiUrl(componentOperation, { path: { ...path, part: "geometry" } });
+  const geometryUrl = nativeUrl ?? apiUrl(componentOperation, { path: { ...path, part: "geometry" } });
   const textureUrl = apiUrl(componentOperation, { path: { ...path, part: "texture" } });
   useEffect(() => {
     setGeometry(null);
@@ -281,7 +283,9 @@ function ModelView({
   }, [ct, textureUrl, model, geometry]);
   const download = async () => {
     try {
-      const response = await studioFetch(apiUrl(componentOperation, { path: { ...path, part: "original" } }));
+      const response = await studioFetch(
+        nativeUrl ?? apiUrl(componentOperation, { path: { ...path, part: "original" } }),
+      );
       if (!response.ok || response.headers.get("X-Studio-Mesh-Binding") !== model.binding)
         throw new Error("Original mesh changed or is unavailable. Refresh models before downloading.");
       downloadBlob(await response.blob(), model.path.split("/").pop() ?? "mesh.obj");

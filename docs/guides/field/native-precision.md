@@ -1,7 +1,8 @@
 # Calibrate and validate a native precision profile
 
-Use the [three-arm benchmark](native-quant-bench.md) to check the published
-Qual V2 or Winding Surface V2 weights first. The profile workflow adds named
+Historical procedure. The published checkpoints are retired and the native
+worker rejects their digests. Preserve these examples for interpreting archived
+[benchmark](native-quant-bench.md) results. The profile workflow adds named
 layer selection, SmoothQuant, independent geometric validation and optional
 window retries. The runtime remains C++20. The offline driver uses Python
 3.12 and NumPy. SciPy speeds up nearest-neighbour checks on large crops.

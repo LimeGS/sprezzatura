@@ -11,6 +11,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sprezzatura.worker import QueueError
 from sqlalchemy import text
 from starlette.routing import Route
 
@@ -19,6 +20,7 @@ from .db import SessionLocal, engine, init_db
 from .errors import ApiError, error_response
 from .mcp_server import StudioMCP
 from .routers import admin, execution, experiments, library, mesh, projects, resources, storage, viewer, workers
+from .routers import engine as engine_routes
 from .services.storage_admin import storage_roots_seed
 from .settings import settings
 
@@ -86,6 +88,13 @@ async def request_context(request: Request, call_next):
     return response
 
 
+@app.exception_handler(QueueError)
+async def queue_error_handler(request: Request, error: QueueError):
+    status = {"ENGINE_INPUT": 422, "ENGINE_ROOT": 503, "ENGINE_NOT_FOUND": 404, "ENGINE_PRODUCT_UNKNOWN": 404}
+    code = "ENGINE_PRODUCT" if error.code == "ENGINE_PRODUCT_UNKNOWN" else error.code
+    return error_response(request, ApiError(status.get(error.code, 409), code, str(error)))
+
+
 @app.exception_handler(ApiError)
 async def api_error_handler(request: Request, error: ApiError):
     return error_response(request, error)
@@ -122,6 +131,14 @@ def readyz() -> JSONResponse:
         checks["database"] = f"error: {type(error).__name__}"
     checks["data_root"] = "ok" if config.data_root.is_dir() else "missing"
     ready = checks["database"] == "ok" and checks["data_root"] == "ok"
+    if config.native_only:
+        checks["worker"] = admin.native_worker_status(config.data_root / "engine/pending")
+        if checks["worker"] == "ONLINE" and config.engine_sha256:
+            try:
+                engine_routes.queue().check_runtime()
+            except (QueueError, ApiError, OSError):
+                checks["worker"] = "INCOMPATIBLE"
+        ready = ready and bool(config.engine_sha256) and checks["worker"] == "ONLINE"
     return JSONResponse(
         status_code=200 if ready else 503, content={"status": "ready" if ready else "degraded", "checks": checks}
     )
@@ -134,11 +151,31 @@ for router in (
     viewer.router,
     storage.router,
     execution.router,
+    engine_routes.router,
     experiments.router,
     admin.router,
     library.router,
     workers.router,
 ):
+    if settings().native_only:
+        # Keep archived run and experiment reads. Never dispatch a legacy job
+        # or advertise its tools through OpenAPI and MCP in the native stack.
+        if router is workers.router:
+            continue
+        archived = {
+            projects.recipes,
+            projects.recipe_detail,
+            execution.validate,
+            execution.create_plan,
+            execution.create_run,
+            execution.run_action,
+            experiments.create_experiment,
+            experiments.launch_experiment,
+            mesh.flatten_mesh,
+        }
+        from fastapi import APIRouter
+
+        router = APIRouter(routes=[route for route in router.routes if route.endpoint not in archived])
     app.include_router(router, prefix="/v1")
 
 app.state.mcp = StudioMCP(app)

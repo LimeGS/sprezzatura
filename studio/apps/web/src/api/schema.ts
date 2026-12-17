@@ -18,6 +18,13 @@ export interface BookmarkCreate {
   view?: Record<string, unknown>;
 }
 
+export interface ContinueEngine {
+  action: "resume" | "verify";
+  iterations?: number | null;
+  until?: "prepare" | "field" | "mesh" | "flatten" | "render" | null;
+  chunk?: number | null;
+}
+
 export interface CoverageRequest {
   parameters?: Record<string, unknown>;
   input_revisions?: Record<string, string>;
@@ -63,6 +70,8 @@ export interface ImportCreate {
 export interface ImportRootCreate {
   path: string;
 }
+
+export type JsonValue = unknown;
 
 export interface MembershipCreate {
   subject: string;
@@ -163,6 +172,15 @@ export interface RuntimeProfileCreate {
   capabilities?: Record<string, unknown>;
 }
 
+export interface StartEngine {
+  operation?: "run" | "prepared build" | "sheets" | "scroll prepare" | "scroll solve" | "scroll run" | "scroll tiles" | "scroll merge";
+  recipe: Record<string, JsonValue>;
+  inputs: Record<string, string>;
+  source?: Record<string, JsonValue> | null;
+  iterations?: number | null;
+  until?: "prepare" | "field" | "mesh" | "flatten" | "render" | null;
+}
+
 export interface UploadInit {
   filename: string;
   expected_bytes: number;
@@ -220,6 +238,11 @@ export const endpoints = {
   list_bookmarks_v1_projects__project_id__bookmarks_get: { method: "get", path: "/v1/projects/{project_id}/bookmarks", body: null, pathParams: ["project_id"], query: [] },
   create_bookmark_v1_projects__project_id__bookmarks_post: { method: "post", path: "/v1/projects/{project_id}/bookmarks", body: "BookmarkCreate", pathParams: ["project_id"], query: [] },
   delete_bookmark_v1_projects__project_id__bookmarks__bookmark_id__delete: { method: "delete", path: "/v1/projects/{project_id}/bookmarks/{bookmark_id}", body: null, pathParams: ["bookmark_id", "project_id"], query: [] },
+  list_engine_runs_v1_projects__project_id__engine_runs_get: { method: "get", path: "/v1/projects/{project_id}/engine/runs", body: null, pathParams: ["project_id"], query: ["cursor", "limit"] },
+  start_engine_run_v1_projects__project_id__engine_runs_post: { method: "post", path: "/v1/projects/{project_id}/engine/runs", body: "StartEngine", pathParams: ["project_id"], query: [] },
+  get_engine_run_v1_projects__project_id__engine_runs__run_id__get: { method: "get", path: "/v1/projects/{project_id}/engine/runs/{run_id}", body: null, pathParams: ["project_id", "run_id"], query: [] },
+  continue_engine_run_v1_projects__project_id__engine_runs__run_id__post: { method: "post", path: "/v1/projects/{project_id}/engine/runs/{run_id}", body: "ContinueEngine", pathParams: ["project_id", "run_id"], query: [] },
+  download_engine_product_v1_projects__project_id__engine_runs__run_id__products__name__get: { method: "get", path: "/v1/projects/{project_id}/engine/runs/{run_id}/products/{name}", body: null, pathParams: ["name", "project_id", "run_id"], query: [] },
   list_experiments_v1_projects__project_id__experiments_get: { method: "get", path: "/v1/projects/{project_id}/experiments", body: null, pathParams: ["project_id"], query: [] },
   create_experiment_v1_projects__project_id__experiments_post: { method: "post", path: "/v1/projects/{project_id}/experiments", body: "ExperimentCreate", pathParams: ["project_id"], query: [] },
   get_experiment_v1_projects__project_id__experiments__experiment_id__get: { method: "get", path: "/v1/projects/{project_id}/experiments/{experiment_id}", body: null, pathParams: ["experiment_id", "project_id"], query: [] },

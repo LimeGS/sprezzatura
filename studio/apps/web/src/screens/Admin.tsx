@@ -402,11 +402,17 @@ export function AdminScreen() {
                       <span className="text-sm text-stone-100">{worker.name}</span>
                       <Badge tone={stateTone(worker.status)}>{worker.status}</Badge>
                       <span className="ml-auto break-all font-mono text-xs text-muted-foreground">
-                        {worker.hostname ?? "unknown host"}
+                        {worker.id === "native" ? "Native queue" : (worker.hostname ?? "unknown host")}
                       </span>
                     </div>
                     <p className="mt-2 text-sm leading-6 text-muted-foreground">
-                      heartbeat {formatDate(worker.last_heartbeat)} · started {formatDate(worker.started_at)}
+                      {worker.id === "native" ? (
+                        "Status follows the worker’s exclusive queue lock."
+                      ) : (
+                        <>
+                          heartbeat {formatDate(worker.last_heartbeat)} · started {formatDate(worker.started_at)}
+                        </>
+                      )}
                     </p>
                   </div>
                 ))}

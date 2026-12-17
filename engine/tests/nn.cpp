@@ -2,6 +2,7 @@
 #include "npz.hpp"
 #include "pth.hpp"
 #include "tensor.hpp"
+#include "kernels_ridge.hpp"
 #include "serve.hpp"
 #include "wf/json.hpp"
 
@@ -168,6 +169,53 @@ void verify_identity() {
 } // namespace
 
 int main() try {
+    // A truncated Gaussian has the same subvoxel vertex on either flank.
+    // Exercise all three storage strides and preserve the two other coordinates.
+    for (int axis = 0; axis < 3; ++axis) {
+        constexpr std::size_t width = 9, centre = 364;
+        const long stride = axis == 0 ? 1 : axis == 1 ? 9 : 81;
+        for (const int side : {-1, 1}) {
+            std::vector<float> raw(width*width*width, 0);
+            float n[3]{}, pos[3]{4,4,4};
+            n[axis] = float(side);
+            pos[axis] += .75f*float(side);
+            for (int j = 0; j <= 3; ++j) {
+                const float d = float(j)-.25f;
+                raw[std::size_t(long(centre)+side*j*stride)] = std::exp(-d*d/5.12f);
+            }
+            op::refine_cut_peak(raw.data(), width, 3, centre, n, pos);
+            for (int k = 0; k < 3; ++k)
+                check(std::abs(pos[k] - (4.f+.25f*n[k])) < 1e-5f, "truncated ridge vertex");
+            raw[std::size_t(long(centre)+side*stride)] = 0;
+            pos[axis] = 4.125f;
+            op::refine_cut_peak(raw.data(), width, 3, centre, n, pos);
+            check(pos[axis] == 4.125f, "insufficient profile support");
+            const auto next = std::size_t(long(centre)+side*stride);
+            const auto last = std::size_t(long(centre)+side*2*stride);
+            raw[centre] = 1;
+            raw[next] = .5f;
+            raw[last] = .4f;
+            op::refine_cut_peak(raw.data(), width, 3, centre, n, pos);
+            check(pos[axis] == 4.125f, "convex log profile");
+            raw[last] = .2f;
+            op::refine_cut_peak(raw.data(), width, 3, centre, n, pos);
+            check(pos[axis] == 4.125f, "vertex outside the peak voxel");
+            raw[centre] = 0;
+            raw[next] = 1;
+            raw[last] = .75f;
+            raw[std::size_t(long(centre)+side*3*stride)] = .3f;
+            op::refine_cut_peak(raw.data(), width, 4, centre, n, pos);
+            check(pos[axis] == 4.125f, "raw peak belongs to the adjacent core");
+        }
+    }
+    for (const auto* pin : {RETIRED_FIBRE, RETIRED_WINDING, RETIRED_SURFACE}) {
+        check(::setenv("SPREZZATURA_NN_CHECKPOINT_SHA256", pin, 1) == 0, "cannot set digest");
+        bool denied = false;
+        try { authenticate_checkpoint(pin); }
+        catch (const std::runtime_error& e) { denied = std::string(e.what()) == "retired checkpoint"; }
+        check(denied, "an explicit digest must not authorize retired weights");
+    }
+    ::unsetenv("SPREZZATURA_NN_CHECKPOINT_SHA256");
     const auto dir = std::filesystem::temp_directory_path() / ("wf-nn-test-" + std::to_string(::getpid()));
     std::filesystem::create_directories(dir);
     const float values[6] = {1, 2, 3, 4, 5, 6};
@@ -189,6 +237,19 @@ int main() try {
 
     const auto some = read_checkpoint(file, [](const std::string& name) { return name == "model/b"; });
     check(some.tensors.size() == 1 && some.tensors.count("model/b"), "the filter selects tensors");
+    bool changed = false;
+    try {
+        read_checkpoint(file, [](const std::string&) { return true; }, [&](const Checkpoint& header) {
+            check(header.sha256 == all.sha256, "unexpected checkpoint before mutation");
+            auto modified = storage;
+            modified[0] ^= 1;
+            write(file, zip({{"tiny/data.pkl", pickle()}, {"tiny/data/0", modified}, {"tiny/version", "3\n"}}));
+        });
+    } catch (const std::runtime_error& error) {
+        changed = std::string(error.what()).find("changed after authentication") != std::string::npos;
+    }
+    check(changed, "a concurrent tensor mutation must fail before decoding");
+    write(file, zip({{"tiny/data.pkl", pickle()}, {"tiny/data/0", storage}, {"tiny/version", "3\n"}}));
 
     write(dir / "deflated.pth", zip({{"tiny/data.pkl", pickle()}, {"tiny/data/0", storage}}, 8));
     check(refused(dir / "deflated.pth"), "a compressed archive is refused");

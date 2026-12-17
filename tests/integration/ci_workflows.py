@@ -1,4 +1,4 @@
-"""Check runner selection with the CLI preflight's existing PyYAML dependency."""
+"""Check runner selection and require direct native integration."""
 
 import re
 import subprocess
@@ -17,13 +17,12 @@ WORKFLOWS = {
         "pilot",
         "studio-web",
         "core-cpu",
-        "cli-preflight",
         "installed-science",
         "native-arm64",
     },
     "lean-pilot": {"proofs-and-bridges"},
     "gpu-qualification": {"hardware"},
-    "ci-fast": {"fast", "core", "cli", "lean"},
+    "ci-fast": {"fast", "core", "studio", "lean"},
     "pages": {"site"},
 }
 EVENTS = {
@@ -104,7 +103,7 @@ class WorkflowTests(unittest.TestCase):
                 "github.event.pull_request.head.repo.full_name == github.repository",
                 predicate,
             )
-        if name in {"core", "cli"}:
+        if name in {"core", "studio"}:
             self.assertEqual(job["needs"], "fast")
         checkout, setup, *_ = job["steps"]
         self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
@@ -126,7 +125,7 @@ class WorkflowTests(unittest.TestCase):
         if name == "preflight":
             self.assertIn("github.event_name == 'workflow_dispatch'", predicate)
             self.assertIn("inputs.target == 'preflight'", predicate)
-        elif name in {"core", "cli"}:
+        elif name in {"core", "studio"}:
             pass
         else:
             self.assertIn("vars.SPREZZATURA_CI_READY == 'true'", predicate)
@@ -144,35 +143,26 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn("inputs.reviewed_sha == github.sha", predicate)
         if name == "installed-science":
             commands = "\n".join(s.get("run", "") for s in job["steps"])
-            for probe in ("qualification/operation_replay", "studio/studio_loopback"):
-                self.assertIn(
-                    f"studio/.venv/bin/python -I -B tools/{probe}.py", commands
-                )
-            self.assertIn(
-                '--cli-python "$SCIENCE_PYTHON" --output "$RUNNER_TEMP/operations.json"',
-                commands,
-            )
-            self.assertIn(
-                "tools/qualification/operation_science.py --profile cpu", commands
-            )
-            self.assertIn(
-                'tests/integration/correction_reference.py "$RUNNER_TEMP/grid/sprezzatura"',
-                commands,
-            )
-            self.assertIn(
-                'tests/integration/geometry_reference.py "$RUNNER_TEMP/grid/sprezzatura"',
-                commands,
-            )
-            self.assertIn(
-                'tests/integration/chart_reference.py "$RUNNER_TEMP/grid/sprezzatura"',
-                commands,
-            )
-            self.assertIn('--cli-python "$SCIENCE_PYTHON" --postgres docker', commands)
-            self.assertNotIn("STUDIO_OIDC_STORAGE_STATE", commands)
-            for mode in ("--ci", "--portable"):
-                self.assertIn(
-                    f"tools/qualification/golden_cpu.py {mode} --output", commands
-                )
+            for probe in (
+                "-DWF_WORKFLOW=ON",
+                "-DWF_CT=ON",
+                "ctest --test-dir",
+                "--no-tests=error",
+                "uv sync --frozen",
+                "npm run build",
+                "tools/ci/native_studio.sh",
+            ):
+                self.assertIn(probe, commands)
+            self.assertNotIn("components/cli", commands)
+            self.assertNotIn("WINDING_FIELD_CLI", commands)
+            script = (ROOT / "tools/ci/native_studio.sh").read_text()
+            for probe in (
+                "native_queue.py",
+                "generate_client.py --check",
+                "playwright.engine.config.ts",
+                "worker --root",
+            ):
+                self.assertIn(probe, script)
         if name == "core-cpu":
             self.assertEqual(job["strategy"]["max-parallel"], "1")
             self.assertEqual(job["strategy"]["matrix"]["python"], ["3.11", "3.12"])
@@ -197,8 +187,8 @@ class WorkflowTests(unittest.TestCase):
         directory = ROOT / ".github/workflows"
         gpu = load(directory / "gpu-qualification.yml")
         profile = gpu["on"]["workflow_dispatch"]["inputs"]["profile"]
-        self.assertEqual(profile["default"], "science")
-        self.assertEqual(profile["options"], ["science", "native", "extended"])
+        self.assertEqual(profile["default"], "extended")
+        self.assertEqual(profile["options"], ["native", "extended"])
         mode = gpu["on"]["workflow_dispatch"]["inputs"]["multi_gpu"]
         self.assertEqual((mode["type"], mode["default"]), ("boolean", "false"))
         migration = load(directory / "migration.yml")

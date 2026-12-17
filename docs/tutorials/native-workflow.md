@@ -40,7 +40,6 @@ For `recover_field`, also pass the SHA-256 digest of the calling binary.
 | Export curves or prediction maps | [export-afv and export-lasagna](../guides/surfaces/native-product-export.md) | `wf/split_afv.hpp` and `wf/lasagna_export.hpp` |
 | Evaluation | [split-fibres and split-geometry](../guides/models/native-evaluation.md) | `wf/evaluation.hpp` · `wf::flow::build_split` |
 | Mesh reduction and Deep Zoom | [decimate-obj and build-pyramid](../guides/surfaces/native-pyramid.md) | `wf/pyramid.hpp` · `wf::flow::build_pyramid` |
-| CT atlas | [build-atlas](../guides/surfaces/native-atlas.md) | `wf/atlas.hpp` · `wf::flow::build_atlas` |
 | Adjacent turns | [splice-turns](../guides/surfaces/native-splice.md) | `wf/splice.hpp` · `wf::flow::splice_turns` |
 | Radial mesh | [extract-range](../guides/surfaces/native-range.md) | `wf/range.hpp` · `wf::flow::extract_range` |
 | Combined mesh | [join-ranges](../guides/surfaces/native-range.md) | `wf/range.hpp` · `wf::flow::join_ranges` |

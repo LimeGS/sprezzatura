@@ -1,4 +1,4 @@
-"""Build a private CLI image from one verified pair of monorepo distributions."""
+"""Build and verify a network-isolated Studio C++ worker from tracked files."""
 
 from __future__ import annotations
 
@@ -58,7 +58,6 @@ def wheel_record(packages, context, index, name, tree, version, *, folder=None):
     (wheel,) = (folder if folder is not None else packages / name).glob("*.whl")
     distribution = {
         "core": "winding-field",
-        "cli": "winding-field-cli",
         "sdk": "sprezzatura",
     }[name]
     prefix = distribution.replace("-", "_") + "-" + version
@@ -72,12 +71,6 @@ def wheel_record(packages, context, index, name, tree, version, *, folder=None):
         meta = BytesParser().parsebytes(archive.read(prefix + ".dist-info/METADATA"))
         if meta["Name"] != distribution or meta["Version"] != version:
             raise ValueError(f"invalid {name} metadata")
-        if name == "cli":
-            deps = meta.get_all("Requires-Dist", [])
-            if "winding-field==" + context["core"]["version"] not in deps or any(
-                "github.com/LimeGS/winding-field@" in dep for dep in deps
-            ):
-                raise ValueError("CLI must use integrated core")
         files = {}
         for member in archive.namelist():
             if member.endswith("/") or member == prefix + ".dist-info/RECORD":
@@ -97,57 +90,9 @@ def wheel_record(packages, context, index, name, tree, version, *, folder=None):
     return payload
 
 
-def stage_native(profile, context, candidate, dest):
-    head = context["revision"]
-    receipt = json.loads((profile / "summary.json").read_bytes())
-    if (
-        receipt.get("status") != "PASS"
-        or receipt.get("profile") != "sdk-cpu"
-        or receipt.get("candidate") != head
-    ):
-        raise ValueError("SDK profile must pass on the image revision")
-    tree = git("rev-parse", head + ":python/sprezzatura").decode().strip()
-    version = tomllib.loads(git("show", tree + ":pyproject.toml").decode())["project"][
-        "version"
-    ]
-    if receipt.get("version") != version:
-        raise ValueError("SDK profile version differs from source")
-    payload = wheel_record(
-        profile,
-        context,
-        {"sdk": receipt},
-        "sdk",
-        tree,
-        version,
-        folder=profile / "dist",
-    )
-    name = context["sdk"]["wheel"]
-    (candidate / "sdk").mkdir()
-    (candidate / "sdk" / name).write_bytes(payload)
-    with (candidate / "science.txt").open("a") as pins:
-        pins.write(f"./sdk/{name} --hash=sha256:{context['sdk']['sha256']}\n")
-    parts = ("CMakeLists.txt", "engine", "apps/native", "deploy/native")
-    context["native_sources"] = {
-        item: git("rev-parse", head + ":" + item).decode().strip() for item in parts
-    }
-    native = candidate / "native"
-    with tarfile.open(fileobj=io.BytesIO(git("archive", head, *parts))) as stream:
-        stream.extractall(native, filter="data")
-    dockerfile = dest / "Dockerfile"
-    body = dockerfile.read_text()
-    anchor = "COPY candidate/ ./\n"
-    if body.count(anchor) != 1:
-        raise ValueError("unsupported native build stage")
-    fragment = (native / "deploy/native/build.Dockerfile").read_text()
-    runtime = "ENV WF_SOLVER_LIBRARY=/opt/winding-field/lib/libwf_solver.so\n"
-    if context["variant"] == "cuda":
-        runtime += "ENV WF_CUDA_LIBRARY=/opt/winding-field/lib/libwf_cuda.so\n"
-    dockerfile.write_text(body.replace(anchor, anchor + fragment) + "\n" + runtime)
-    with (dest / "tools/ubuntu-packages.txt").open("a") as apt:
-        apt.write("\nlibssl-dev\n")
-
-
-def stage(packages: Path, dest: Path, variant: str, *, native_profile=None):
+def stage(packages: Path, dest: Path, variant: str):
+    if variant != "cpu":
+        raise ValueError("the Studio worker image currently supports CPU only")
     revision = git("rev-parse", "HEAD").decode().strip()
     sources = json.loads(git("show", f"{revision}:provenance/active.lock.json"))[
         "sources"
@@ -160,7 +105,9 @@ def stage(packages: Path, dest: Path, variant: str, *, native_profile=None):
     candidate = dest / "candidate"
     candidate.mkdir()
     requirements = []
-    for name in ("core", "cli"):
+    if "cli" in index:
+        raise ValueError("retired CLI in package index")
+    for name in ("core",):
         source = sources[name]
         tree = git("rev-parse", f"{revision}:{source['prefix']}").decode().strip()
         if tree != active[name]:
@@ -182,44 +129,37 @@ def stage(packages: Path, dest: Path, variant: str, *, native_profile=None):
     if (packages / "science.txt").read_text() != pins:
         raise ValueError("unexpected science wheel pins")
     (candidate / "science.txt").write_text(pins)
-    # Never forward untracked files, credentials or data to the builder.
-    archive = git(
-        "archive",
-        context["cli"]["source_tree"],
-        "Dockerfile",
-        ".dockerignore",
-        "docker-bake.hcl",
-        "docker",
-        "tools/install-runtime.sh",
-        "tools/verify-core.py",
-        "tools/ubuntu-packages.txt",
-        "provenance",
-    )
-    with tarfile.open(fileobj=io.BytesIO(archive)) as stream:
-        stream.extractall(dest, filter="data")
-    if native_profile is not None:
-        stage_native(native_profile, context, candidate, dest)
+    # Stage a self-contained build context. Neither a working checkout nor the
+    # Core reference wheel is sent to BuildKit.
+    parts = ("CMakeLists.txt", "apps/native", "engine", "studio/deploy/Dockerfile")
+    context["native_sources"] = {
+        name: git("rev-parse", f"{revision}:{name}").decode().strip() for name in parts
+    }
+    with tarfile.open(fileobj=io.BytesIO(git("archive", revision, *parts))) as stream:
+        stream.extractall(dest / "src", filter="data")
     (candidate / "science.json").write_text(json.dumps(context, sort_keys=True) + "\n")
     return context
 
 
 def build(dest, variant, context):
-    tag = f"sprezzatura-cli:{variant}-{context['revision']}"
-    if "sdk" in context:
-        tag += "-native"
+    tag = f"sprezzatura-worker:{variant}-{context['revision']}"
     subprocess.run(
         [
             "docker",
             "buildx",
-            "bake",
+            "build",
             "--load",
-            "--set",
-            f"{variant}.tags={tag}",
-            "--set",
-            f"{variant}.args.SP_REVISION={context['revision']}",
-            variant,
+            "--tag",
+            tag,
+            "--target",
+            "worker",
+            "--build-context",
+            "engine_src=.",
+            "--file",
+            "studio/deploy/Dockerfile",
+            ".",
         ],
-        cwd=dest,
+        cwd=dest / "src",
         check=True,
         stdout=sys.stderr,
     )
@@ -228,86 +168,42 @@ def build(dest, variant, context):
     ).strip()
     if not re.fullmatch("sha256:[0-9a-f]{64}", image):
         raise ValueError("expected a local Docker image ID")
-    result = subprocess.check_output(
-        [
-            "docker",
-            "run",
-            "--rm",
-            "--network",
-            "none",
-            "--entrypoint",
-            "python",
-            image,
-            "-I",
-            "/opt/runtime-provenance/docker/verify-science.py",
-            "/opt/runtime-provenance/science.json",
-        ]
+    cmd = ["docker", "run", "--rm", "--network", "none", "--read-only", "--entrypoint"]
+    expected = subprocess.check_output(
+        [*cmd, "cat", image, "/usr/share/doc/sprezzatura/engine.sha256"], text=True
+    ).strip()
+    actual = subprocess.check_output(
+        [*cmd, "sha256sum", image, "/usr/local/bin/sprezzatura"], text=True
+    ).strip()
+    if (
+        not re.fullmatch("[0-9a-f]{64}", expected)
+        or actual != expected + "  /usr/local/bin/sprezzatura"
+    ):
+        raise ValueError("native runtime identity mismatch")
+    subprocess.run(
+        [*cmd, "/usr/local/bin/sprezzatura", image, "--help"],
+        check=True,
+        stdout=sys.stderr,
     )
-    if json.loads(result) != context:
-        raise ValueError("image and staged science receipts differ")
-    report = {"local_image_id": image, "tag": tag}
-    if "sdk" in context:
-        runtime = json.loads(
-            subprocess.check_output(
-                [
-                    "docker",
-                    "run",
-                    "--rm",
-                    "--network",
-                    "none",
-                    "--entrypoint",
-                    "python",
-                    image,
-                    "-I",
-                    "/opt/runtime-provenance/verify_native.py",
-                    "/opt/runtime-provenance",
-                ]
-            )
-        )
-        if (
-            runtime.get("status") != "PASS"
-            or runtime.get("revision") != context["revision"]
-            or runtime.get("sdk_sha256") != context["sdk"]["sha256"]
-            or runtime.get("native_sources") != context["native_sources"]
-            or not re.fullmatch(r"[0-9a-f]{64}", runtime.get("binary_sha256", ""))
-        ):
-            raise ValueError("native runtime identity mismatch")
-        report["native"] = runtime
-    return report
+    return {"local_image_id": image, "tag": tag, "binary_sha256": expected}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("packages", type=Path)
-    parser.add_argument("--variant", choices=("cpu", "cuda"), required=True)
-    parser.add_argument(
-        "--stage-only", type=Path, help="write a fresh context without invoking Docker"
-    )
-    parser.add_argument(
-        "--native-profile",
-        type=Path,
-        help="include the tested SDK wheel and compile its engine from this revision",
-    )
+    parser.add_argument("--variant", choices=("cpu",), default="cpu")
+    parser.add_argument("--stage-only", type=Path)
     args = parser.parse_args()
     if args.stage_only:
         args.stage_only.mkdir()
-        context = stage(
-            args.packages,
-            args.stage_only,
-            args.variant,
-            native_profile=args.native_profile,
-        )
+        context = stage(args.packages, args.stage_only, args.variant)
         image = {"build": "NOT_RUN"}
     else:
         with tempfile.TemporaryDirectory() as directory:
             dest = Path(directory)
-            context = stage(
-                args.packages, dest, args.variant, native_profile=args.native_profile
-            )
+            context = stage(args.packages, dest, args.variant)
             image = build(dest, args.variant, context)
-    print(
-        json.dumps({"variant": args.variant, "revision": context["revision"], **image})
-    )
+    print(json.dumps({"image": image, "context": context}, sort_keys=True))
 
 
 if __name__ == "__main__":

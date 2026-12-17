@@ -9,14 +9,14 @@ endif()
 add_library(wf_wf_solvers OBJECT
   ${WF_SOLVER_SOURCES}
   ../sampling/ct.cpp
-  "${WF_UPSTREAM_GEOMETRY}"
-  "${WF_UPSTREAM_PREDICATES}")
+  "${WF_GEOMETRY}"
+  "${WF_PREDICATES}")
 target_link_libraries(wf_wf_solvers PRIVATE wf_cpu OpenSSL::Crypto Threads::Threads)
 set_target_properties(wf_wf_solvers PROPERTIES POSITION_INDEPENDENT_CODE ON)
 wf_flags(wf_wf_solvers)
 # The imported exact predicate uses the GNU and Clang 128-bit integer extension.
 if(CMAKE_CXX_COMPILER_ID MATCHES "Clang|GNU")
-  set_source_files_properties("${WF_UPSTREAM_PREDICATES}"
+  set_source_files_properties("${WF_PREDICATES}"
     PROPERTIES COMPILE_OPTIONS "-Wno-pedantic")
 endif()
 
@@ -43,7 +43,7 @@ wf_flags(wf_wf_field)
 
 add_library(wf_wf_surfaces OBJECT
   slabs.cpp turn.cpp stitch.cpp calibration.cpp crossings.cpp uvw.cpp spiral_quality.cpp
-  surface_audit.cpp range.cpp mesh.cpp splice.cpp uvw_query.cpp arrival.cpp pyramid.cpp atlas.cpp
+  surface_audit.cpp range.cpp mesh.cpp splice.cpp uvw_query.cpp arrival.cpp pyramid.cpp
   chart_checkpoint.cpp handles.cpp coherence.cpp surface_charts.cpp topology.cpp patches.cpp
   guide.cpp lasagna_export.cpp product_inputs.cpp sheet_checks.cpp query_checks.cpp disk.cpp
   slim_cpu.cpp spiral.cpp render.cpp surface_solver.cpp)

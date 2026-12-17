@@ -48,7 +48,7 @@ VAGUE = re.compile(
     r"high performance|sufficient|adequate|seamless|production-ready|etc)\b",
     re.IGNORECASE,
 )
-LOCKED = ("components/core/", "components/cli/", "studio/")
+LOCKED = ("components/core/", "studio/")
 RECORDS = ("records/evidence/", "docs/adr/")
 ADMIN = (
     "docs/migration/STATUS.md",

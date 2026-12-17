@@ -1,8 +1,11 @@
 #include "wf/slim_cpu.hpp"
 #include "wf/mesh.hpp"
+#include "../src/workflow/chart_detail.hpp"
+#include "../src/workflow/slim_report.hpp"
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -60,13 +63,24 @@ void oracle() {
           second.uv == m.uv, "nondeterministic SLIM");
 }
 
-void search() {
+Mesh flip_seed() {
     auto m = example();
     m.uv = {{-0.105,1.529},{-1.179,2.044},{-1.680,2.142},{0.292,-2.477}};
+    return m;
+}
+
+Mesh backtrack_seed() {
+    auto m = example();
+    m.uv = {{1.315,1.972},{2.39,1.842},{-1.151,2.699},{2.344,1.422}};
+    return m;
+}
+
+void search() {
+    auto m = flip_seed();
     const auto clipped = refine_slim(m,5,0);
     check(clipped.clipped == 1 && clipped.iterations == 5 && !clipped.converged &&
           clipped.final_energy < clipped.initial_energy, "missing flip bound");
-    m.uv = {{1.315,1.972},{2.39,1.842},{-1.151,2.699},{2.344,1.422}};
+    m = backtrack_seed();
     const auto search = refine_slim(m,5,0);
     check(search.backtracks == 1 && search.iterations == 5 && !search.converged &&
           search.final_energy < search.initial_energy, "missing backtrack");
@@ -130,13 +144,150 @@ void cylinder() {
     rejects([&]{ rasterize(m,23,19); });
 }
 
+void compare_slim(const Mesh& reference, const SlimReport& cpu,
+                  const Mesh& actual, const SlimReport& device) {
+    check(cpu.iterations == device.iterations && cpu.accepted == device.accepted &&
+          cpu.clipped == device.clipped && cpu.backtracks == device.backtracks &&
+          cpu.converged == device.converged && cpu.metric_pass == device.metric_pass,
+          "SLIM decisions differ");
+    check(cpu.history.size() == device.history.size() &&
+          reference.uv.size() == actual.uv.size(), "SLIM result size differs");
+    for (std::size_t i = 0; i < cpu.history.size(); ++i)
+        near(device.history[i]/cpu.history[i],1,1e-8);
+    // Both validated charts start at zero on each axis.
+    double span = 1;
+    for (const auto& uv : reference.uv) span = std::max({span,uv[0],uv[1]});
+    for (std::size_t i = 0; i < reference.uv.size(); ++i)
+        near(std::hypot(reference.uv[i][0]-actual.uv[i][0],
+                        reference.uv[i][1]-actual.uv[i][1]),0,1e-8*span);
+}
+
+void comparison_checks() {
+    auto m = example();
+    const auto cpu = refine_slim(m,200,1e-6);
+    compare_slim(m,cpu,m,cpu);
+    auto mismatch = [&](const Mesh& mesh, const SlimReport& report) {
+        try {
+            compare_slim(m,cpu,mesh,report);
+        } catch (const std::runtime_error&) {
+            return;
+        }
+        throw std::runtime_error("SLIM comparison accepted altered output");
+    };
+    auto altered = cpu;
+    ++altered.backtracks;
+    mismatch(m,altered);
+    altered = cpu;
+    altered.history[1] *= 1.001;
+    mismatch(m,altered);
+    auto shifted = m;
+    shifted.uv[1][0] += 1e-5;
+    mismatch(shifted,cpu);
+}
+
+SlimReport compare_device(std::string_view name, Mesh seed, std::size_t steps,
+                          double rtol, const Path& library) {
+    auto reference = seed;
+    auto direct = seed;
+    const auto cpu = refine_slim(reference,steps,rtol);
+    const auto device = refine_cudss(direct,steps,rtol,library);
+    compare_slim(reference,cpu,direct,device);
+    const auto repeat = refine_cudss(seed,steps,rtol,library);
+    compare_slim(direct,device,seed,repeat);
+    check(std::memcmp(device.history.data(),repeat.history.data(),
+                      device.history.size()*sizeof(double)) == 0,
+          "nondeterministic cuDSS energy history");
+    for (std::size_t i = 0; i < direct.uv.size(); ++i)
+        check(std::memcmp(direct.uv[i].data(),seed.uv[i].data(),2*sizeof(double)) == 0,
+              "nondeterministic cuDSS coordinates");
+    std::cout << name << " faces=" << direct.faces.size() << " steps=" << device.iterations
+              << " backtracks=" << device.backtracks << " clipped=" << device.clipped
+              << " energy=" << device.final_energy << '\n';
+    return device;
+}
+
 void rolled(const Path& library) {
     auto m = sheet(97,97,true);
     check(m.vertices.size() == 9409 && m.faces.size() == 18432,"rolled sheet fixture");
-    const auto result = library.empty() ? refine_slim(m,12,0) : refine_cudss(m,12,0,library);
+    const auto result = library.empty() ? refine_slim(m,12,0) :
+                                         compare_device("rolled-sheet",m,12,0,library);
     near(result.final_energy,8.00051277984696,1e-8);
     check(result.iterations == 12 && result.accepted == 12 && !result.converged &&
           result.metric_pass && !result.clipped && !result.backtracks,"rolled sheet convergence");
+}
+
+void resident_report() {
+    // Host contract only. Four vertices, two faces and five distinct edges.
+    // Hand-counted buffers in tests/integration/cudss_direct.py, without trace.
+    double uv[]{0,0.25,1,0,1,1,0.25,1};
+    wf_slim_output_v1 out{};
+    out.uv = uv;
+    out.uv_capacity = 8;
+    out.iterations = out.analyses = out.factorizations = out.accepted = 1;
+    out.nnz = 32;
+    out.upload_bytes = 868;
+    out.array_bytes = 1476;
+    out.download_bytes = 88;
+    out.compile_s = 0.1;
+    out.setup_s = out.iteration_s = 0.25;
+    out.seconds = 0.5;
+    const auto seed = example();
+    const auto chart = detail::check_chart_details(seed,false);
+    const auto validate = [&](const auto& report) {
+        slim::check_report(report,seed.vertices.size(),seed.faces.size(),chart.edges,2);
+    };
+    validate(out);
+    auto reject = [&](auto change) {
+        auto bad = out;
+        change(bad);
+        rejects([&] { validate(bad); });
+    };
+    reject([](auto& bad) { ++bad.upload_bytes; });
+    reject([](auto& bad) { --bad.download_bytes; });
+    reject([](auto& bad) { --bad.array_bytes; });
+    reject([](auto& bad) { --bad.uv_capacity; });
+    reject([](auto& bad) { ++bad.factorizations; });
+    reject([](auto& bad) { ++bad.analyses; });
+    reject([](auto& bad) { bad.trace = bad.uv; });
+    reject([](auto& bad) { bad.trace_capacity = 1; });
+    reject([](auto& bad) { bad.assembly_s = std::numeric_limits<double>::infinity(); });
+    reject([](auto& bad) { bad.compile_s = 0; });
+    reject([](auto& bad) { bad.setup_s = bad.seconds + 1; });
+    reject([](auto& bad) { bad.iteration_s = -1; });
+    reject([](auto& bad) { bad.host_setup_s = bad.setup_s + 1; });
+    reject([](auto& bad) { bad.assembly_s = bad.iteration_s + 1; });
+    reject([](auto& bad) { bad.factor_s = bad.iteration_s + 1; });
+    reject([](auto& bad) { bad.search_s = bad.iteration_s + 1; });
+    reject([](auto& bad) { // Self-consistent byte counts for the wrong sparsity.
+        bad.nnz = 33;
+        bad.upload_bytes = 880;
+        bad.array_bytes = 1496;
+    });
+    reject([](auto& bad) { // An accepted step can reject at most 11 trials.
+        bad.backtracks = 12;
+        bad.download_bytes = 184;
+    });
+    out.backtracks = 11;
+    out.download_bytes = 176;
+    validate(out);
+    // Energy alone cannot detect a translated output.
+    for (int axis : {0,1}) {
+        for (int i=axis; i<8; i+=2) uv[i] += 1;
+        rejects([&] { validate(out); });
+        for (int i=axis; i<8; i+=2) uv[i] -= 1;
+    }
+    uv[7] = std::numeric_limits<double>::quiet_NaN();
+    rejects([&] { validate(out); });
+    uv[7] = 1;
+    out.iterations = out.factorizations = 2;
+    out.accepted = 0;
+    out.backtracks = 24;
+    out.download_bytes = 280;
+    validate(out);
+    reject([](auto& bad) { // A stationary step must exhaust all 12 trials.
+        --bad.backtracks;
+        bad.download_bytes -= 8;
+    });
 }
 
 void invalid() {
@@ -199,14 +350,23 @@ int main(int argc, char** argv) {
         }
         if (argc == 3 && std::string_view(argv[1]) == "--cudss") {
             check(Path(argv[2]).is_absolute(),"expected absolute path to cuDSS backend");
-            auto m = example();
-            auto result = refine_cudss(m,200,1e-6,argv[2]);
+            compare_device("two-triangles-one-step",example(),1,0,argv[2]);
+            const auto result = compare_device("two-triangles-converged",example(),200,1e-6,argv[2]);
             check(result.converged && result.iterations == 9 && result.metric_pass,"cuDSS convergence");
             near(result.final_energy,8.000000891100262,1e-8);
+            check(compare_device("flip-bound",flip_seed(),5,0,argv[2]).clipped == 1,
+                  "missing cuDSS flip bound");
+            check(compare_device("backtrack",backtrack_seed(),5,0,argv[2]).backtracks == 1,
+                  "missing cuDSS backtrack");
+            check(compare_device("cylinder",sheet(18,17),200,1e-6,argv[2]).converged,
+                  "cuDSS cylinder convergence");
+            compare_device("perforated",sheet(23,19,true,true),12,0,argv[2]);
             rolled(argv[2]);
             return 0;
         }
         check(argc == 1,"unexpected arguments");
+        resident_report();
+        comparison_checks();
         oracle();
         search();
         cylinder();

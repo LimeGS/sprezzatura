@@ -48,8 +48,8 @@ distances in the same unit.
 | `precision` | `bf16` | `bf16` runs the network under BF16 autocast. `fp32` does not. |
 | `engine` | `eager` | `compile` applies `torch.compile` and keeps one batch shape. |
 | `air` | 0 | A window whose samples are all at or below this value is not predicted. |
-| `readers` | a quarter of the threads, 2 to 8 | Threads that decode CT and cut windows. |
-| `tracers` | the other threads | Threads that trace blocks. |
+| `readers` | a quarter of the CPU budget, 1 to 8 | Threads that decode CT and cut windows. |
+| `tracers` | remaining CPU budget, at least one | Threads that trace blocks. |
 | `trace_block` | 256 | Nominal width of a trace block in tracing cells. |
 | `trace_halo` | 16 | Tracing cells that each block reads beyond its own cells. |
 | `tracer` | `ridge` | `ridge` links measured fibre centres. `qual` runs the pinned Qual tracer on the pooled lattice. |
@@ -183,3 +183,26 @@ The receipt records these times in seconds.
 worker. `providers/pytorch/smoke.py` compares the stream worker with the
 pinned adapter on CPU. [Contract C-SDK-019](../../specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing)
 lists the requirements.
+
+On Linux the default reader and tracer counts account for process affinity
+and visible cgroup v2 CPU quotas. Set both counts to override the defaults.
+
+## Explicit CUDA discovery
+
+Pass `--device auto` to use the visible Linux CUDA devices, including mixed
+capacities. Workers take the next available request from a shared queue.
+Use a common supported precision. Winding rejects conflicting precision or
+engine reports. Probe errors and missing devices stop automatic selection.
+
+The native CUDA worker starts with one window. It measures free VRAM,
+allocator peaks and elapsed time per input shape. It tests larger microbatches
+up to the configured `batch` limit and backs off under pressure or lower
+throughput. A failed CUDA pool allocation retries a smaller group. Failure at
+one window stops the worker. This policy preserves the requested precision.
+For fixed batches set `SPREZZATURA_NN_ADAPTIVE=0`. With a manual CUDA list,
+set it to `1` to enable tuning. A custom provider controls its own batches.
+Keep the original device list when resuming.
+
+Run `sprezzatura resources inspect --json` to read the host CPU estimate,
+available host bytes (null if unknown), probe status and visible GPU capacities.
+The command does not allocate model weights or start a solve.

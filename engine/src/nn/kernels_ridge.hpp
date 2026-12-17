@@ -178,9 +178,11 @@ struct MeasureRidge {
     float slab_ratio, contact, bump;
     float* out;
     std::uint8_t* keep;
+    float* margins;
     WF_NN_FN void operator()(Size i) const {
         const Size v = width*width*width, voxel = at[i];
         keep[i] = 0;
+        if (margins) margins[i] = 2.f;  // Outside the range of probability differences.
         double a[6]{}, values[3]{}, vector[3]{};
         for (int k = 0; k < 6; ++k) a[k] = tangent[Size(k)*v+voxel];
         eigenvalues3(a, values);
@@ -202,21 +204,37 @@ struct MeasureRidge {
         float pos[3]{float(vx), float(vy), float(vz)};
         const float b[3]{n[1]*t[2]-n[2]*t[1], n[2]*t[0]-n[0]*t[2], n[0]*t[1]-n[1]*t[0]};
         float s0 = own[voxel], offset[2]{};
+        // When measuring risk, include narrow losses as well as narrow wins.
+        // The original inequalities still decide whether a node is retained.
+        bool peak = true;
+        float rival = 0;
         const float* axes[2]{b, n};
         for (int k = 0; k < 2; ++k) {
             const float* axis = axes[k];
             const float lo = sample(own, width, pos[0]-axis[0], pos[1]-axis[1], pos[2]-axis[2]);
             const float hi = sample(own, width, pos[0]+axis[0], pos[1]+axis[1], pos[2]+axis[2]);
-            if (!(s0 >= lo && s0 > hi)) return;
+            if (!(s0 >= lo && s0 > hi)) {
+                if (!margins) return;
+                peak = false;
+            }
+            if (lo > rival) rival = lo;
+            if (hi > rival) rival = hi;
             float curve = lo-2*s0+hi;
             if (curve > -1e-6f) curve = -1e-6f;
             offset[k] = .5f*(lo-hi)/curve;
         }
         for (int sb = -1; sb <= 1; sb += 2)
-            for (int sn = -1; sn <= 1; sn += 2)
-                if (!(s0 >= sample(own, width, pos[0]+float(sb)*b[0]+float(sn)*n[0], pos[1]+float(sb)*b[1]+float(sn)*n[1],
-                                   pos[2]+float(sb)*b[2]+float(sn)*n[2])))
-                    return;
+            for (int sn = -1; sn <= 1; sn += 2) {
+                const float value = sample(own, width, pos[0]+float(sb)*b[0]+float(sn)*n[0],
+                                           pos[1]+float(sb)*b[1]+float(sn)*n[1], pos[2]+float(sb)*b[2]+float(sn)*n[2]);
+                if (!(s0 >= value)) {
+                    if (!margins) return;
+                    peak = false;
+                }
+                if (value > rival) rival = value;
+            }
+        if (margins) margins[i] = s0 - rival;
+        if (!peak) return;
         if (!(fabsf(offset[0]) <= .6f && fabsf(offset[1]) <= .6f)) return;
         for (int k = 0; k < 3; ++k) pos[k] = pos[k]+offset[0]*b[k]+offset[1]*n[k];
         s0 = sample(own, width, pos[0], pos[1], pos[2]);

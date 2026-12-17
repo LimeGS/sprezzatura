@@ -47,8 +47,21 @@ grep -q '"status":"PAUSED"' "$root/limited"
 grep -q '"reason":"iteration_limit"' "$root/limited"
 test ! -e "$out/sheet-0000"
 reject sheets "$root/config.json" "$out" --iterations 0
-sheets "$root/config.json" "$out" --iterations 1000 > "$root/first"
+SPREZZATURA_SHEET_WORKERS=1 sheets "$root/config.json" "$out" --iterations 1000 > "$root/first"
 cmp "$root/first" "$out/complete/receipt.json"
+SPREZZATURA_SHEET_WORKERS=2 sheets "$root/config.json" "$root/concurrent" --iterations 1000 > "$root/parallel"
+for sheet in sheet-0000 sheet-0001; do
+    diff -qr "$out/$sheet/render/data" "$root/concurrent/$sheet/render/data"
+done
+SPREZZATURA_SHEET_WORKERS=1 sheets "$root/config.json" "$root/concurrent" > "$root/reopened"
+cmp "$root/parallel" "$root/reopened"
+sed 's/"levels":/"flattening":"slim","levels":/' "$root/config.json" > "$root/slim.json"
+SPREZZATURA_SHEET_WORKERS=1 sheets "$root/slim.json" "$root/serial-slim" > "$root/one"
+SPREZZATURA_SHEET_WORKERS=auto sheets "$root/slim.json" "$root/parallel-slim" > "$root/many"
+for sheet in sheet-0000 sheet-0001; do
+    diff -qr "$root/serial-slim/$sheet/flatten/data" "$root/parallel-slim/$sheet/flatten/data"
+    diff -qr "$root/serial-slim/$sheet/render/data" "$root/parallel-slim/$sheet/render/data"
+done
 test -f "$out/source/prepare/receipt.json"
 for sheet in sheet-0000 sheet-0001; do
     test ! -e "$out/$sheet/prepare"

@@ -1,4 +1,306 @@
 {
+  "adaptive_workers_74": {
+    "base": "2cc4f61737d110f7cfe2785ab2ac7d997709d297",
+    "qualified": false,
+    "hardware_only": false,
+    "scope": "Partial Linux CPU build. Focused native sheet driver. No GPU throughput claim.",
+    "cpu_selftests": [
+      33,
+      33,
+      33,
+      33
+    ],
+    "cpu_streams": [
+      "fibre_stream",
+      "winding_stream"
+    ],
+    "synthetic_slim_levels_matched": 2,
+    "controller": "simulated memory pressure and OOM without precision fallback",
+    "integration": {
+      "replay": "2049 windows, two pinned pages in both runs",
+      "cuda_build": "CUDA 13.5 SM 120 neural worker and both GPU tests linked",
+      "cuda_tests": "both skipped with code 77 on CPU host"
+    },
+    "open": [
+      "Full CI",
+      "CUDA execution",
+      "Mixed device throughput and numerical comparison",
+      "Real mesh cuDSS"
+    ]
+  },
+  "slim_cudss_followup": {
+    "performance": {
+      "baseline": "b1e55e82b0ea4051abe654e6d5c24248601fd350",
+      "host_topology": "evidence/slim-topology-host.json",
+      "host_tests_passed": 14,
+      "paired_device_comparison": "NOT_RUN",
+      "direct_speedup": null
+    },
+    "parent": "db48e0b7c87eec968e4a98e91237d788e97ce324",
+    "local_checks": {
+      "cudss_host_tests_passed": 11,
+      "cpu_slim": "PASS",
+      "cpu_rolled": "PASS",
+      "cpu_two_sheet_replay": "PASS",
+      "cpu_fresh_vs_resumed_files_matched": 40
+    },
+    "device_run": "NOT_RUN",
+    "product_equivalence": "OPEN",
+    "qualified": false
+  },
+  "dependency_profiles_72": {
+    "pr": 72,
+    "base": "cf6ab21286763801c7878c4535b7c94205e17926",
+    "tested_commit": "3fecf5e9bce37418693ba70061428e2c01005610",
+    "tested_tree": "09e94833c039fbea06bd073ae137970b161156ba",
+    "local_checks": {
+      "unit": 250,
+      "rational_pilot": "PASS",
+      "installed_sdk": 37,
+      "solver_binding": 7,
+      "installed_prepared": 25,
+      "before_exterior_page_optimization": {
+        "commit": "99ecc4d365ecf5fade26ac44fc5ca147cf5d0daf",
+        "ctest_cpu": 95,
+        "field_sdk_scripts": 18
+      }
+    },
+    "qualification": "OPEN",
+    "qualified": false,
+    "hardware_only": false,
+    "native_evidence": "evidence/native-profiles-72.json",
+    "operation_evidence": "evidence/host-products-restart.json",
+    "operation_checks": {
+      "passed": 45,
+      "of_which_intermediate": 10,
+      "failed": 6,
+      "not_run": 5,
+      "blocked": 3,
+      "scroll_surface_extension": "BLOCKED",
+      "complete_delivery_verified": false
+    }
+  },
+  "qual_ridge_integration": {
+    "main": "2051fe9b36a0d96ac0a2f0412858cd01d19f9c56",
+    "precision_branch": "f38dda90cf4a3d8f2f3eda5c7ccec4aa09b23246",
+    "test": "engine/tests/nn.cpp",
+    "metric": "ridge-margin-v1",
+    "denominator": "Final retained count per family, including accepted weak normals",
+    "profiles": "Recalibrate Qual retry thresholds after tracer changes"
+  },
+  "bf16_kernel_pilot": {
+    "base": "9ebe1524601e17dda9890f6d2bc8258f1935ebf8",
+    "candidate": "c13bc9c563492e959a6595f98fa17195768f9be5",
+    "guide": "docs/guides/field/native-networks.md#paired-bf16-benchmark",
+    "backend": "CPU BF16 emulation, FP32 convolution weights and sums",
+    "host": "AMD EPYC 9V74",
+    "threads": 4,
+    "build": "GCC 14.2 -O3 -march=native -DNDEBUG",
+    "inputs": "PHercParis4 pilot center crops at indices 158, 221 and 222",
+    "rounds": [
+      "AB",
+      "BA"
+    ],
+    "warmups_per_process": 1,
+    "timed_windows_per_process": 3,
+    "baseline_sha256": "931d4db67583c124e2d879e5af11141f6426d9ee5f2cc99cc2b1b49e8de552a6",
+    "candidate_sha256": "27238e7cd7d64bae11c5ea8d0fe571de0749b484d84e9eb9a5fd8f4d4e6fec3b",
+    "qual": {
+      "checkpoint_sha256": "b8519a4ce4044c93ed98af0c278628fdcdfdd8808275b3c8becd7211f38b7967",
+      "side": 64,
+      "border": 8,
+      "different_map_values": 0,
+      "matched_ridge_nodes": 949,
+      "unmatched_ridge_nodes": 0,
+      "baseline": {
+        "median_ms": 10100.845,
+        "p95_ms": 12287.175
+      },
+      "candidate": {
+        "median_ms": 1160.225,
+        "p95_ms": 1296.7775
+      },
+      "median_speedup": 8.7059,
+      "single_first_pass": {
+        "side": 128,
+        "baseline_ms": 71917.0,
+        "candidate_ms": 9221.66,
+        "different_map_values": 0
+      },
+      "portable_first_pass": {
+        "baseline_ms": 14452.5,
+        "candidate_ms": 3097.08,
+        "different_map_values": 0
+      }
+    },
+    "winding": {
+      "checkpoint_sha256": "c10f3599a2602764fd7ac61dd05076caa25ef7d4b5e4e6987d2603e524e3e83e",
+      "side": 32,
+      "border": 8,
+      "different_map_values": 0,
+      "reference_voxels": 48725,
+      "level_changes": 0,
+      "baseline": {
+        "median_ms": 2371.835,
+        "p95_ms": 2453.45
+      },
+      "candidate": {
+        "median_ms": 336.6875,
+        "p95_ms": 368.53425
+      },
+      "median_speedup": 7.0446,
+      "single_first_pass": {
+        "side": 64,
+        "baseline_ms": 11622.3,
+        "candidate_ms": 2046.41,
+        "different_map_values": 0
+      },
+      "portable_first_pass": {
+        "baseline_ms": 2985.8,
+        "candidate_ms": 894.635,
+        "different_map_values": 0
+      },
+      "additional_first_pass": {
+        "side": 96,
+        "index": 223,
+        "border": 12,
+        "baseline_ms": 38632.2,
+        "candidate_ms": 9228.23,
+        "different_map_values": 0
+      }
+    },
+    "diagnostic_reconstruction": {
+      "isolevel_turns": 4.0,
+      "common_voxels": 18514,
+      "level_changes": 0,
+      "isolevel_side_changes": 0,
+      "raster_dice": 1.0,
+      "mesh_hausdorff_max": 0.0,
+      "uv_hausdorff_max": 0.0
+    },
+    "cuda": "CUDA 13.5 SM 120 compiled and linked, device tests skipped (77), performance and geometry unverified",
+    "production_change": false,
+    "portable_build": "GCC 14.2 -O2 -fno-fast-math -ffp-contract=off, first pass on entry 158",
+    "checks": {
+      "cpu_ctest": 98,
+      "python_quant": 68,
+      "gpu_runtime": "skipped"
+    }
+  },
+  "precision_cost_search": {
+    "base": "8385d1038f8407464f2a955784b76bacc82fece0",
+    "guide": "docs/guides/field/native-precision.md#cost-ranked-cpu-pilot-on-phercparis4",
+    "objective": "speed-quality",
+    "backend": "CPU BF16 with operand emulation",
+    "speed": "Modeled from BF16 layer costs and padded GEMM shapes",
+    "calibration_windows": 1,
+    "search_windows": 1,
+    "validation_windows": 2,
+    "winding": {
+      "source": "8531f19",
+      "side": 32,
+      "calibrated_layers": 77,
+      "tested": 18,
+      "passed_search": 0,
+      "selected_or_diagnostic_trial": 4,
+      "trial_layers": [
+        "decoder.block_192.first"
+      ],
+      "modeled_search_speedup": 1.026223,
+      "lowest_penalty_at_1_25x": 57.228052,
+      "validation_status": "rejected",
+      "validation_passes": 1,
+      "validation_violations": [
+        [
+          "max_level_change"
+        ],
+        []
+      ]
+    },
+    "qual": {
+      "source": "f0417fb",
+      "side": 64,
+      "calibrated_layers": 74,
+      "tested": 14,
+      "passed_search": 1,
+      "selected_or_diagnostic_trial": 3,
+      "trial_layers": [
+        "decoder.stages.5.convs.0.conv"
+      ],
+      "modeled_search_speedup": 1.038755,
+      "lowest_penalty_at_1_25x": 5.839416,
+      "validation_status": "rejected",
+      "validation_passes": 0,
+      "validation_violations": [
+        [
+          "min_dice[0]",
+          "max_unmatched[0]",
+          "min_dice[1]"
+        ],
+        [
+          "max_node_change[0]",
+          "max_unmatched[0]"
+        ]
+      ]
+    },
+    "winding_replay": {
+      "shared_field_samples": 18470,
+      "changed_levels": 43,
+      "raster_dice": 0.754159
+    },
+    "cpu_ctest_passed": 97,
+    "python_quant_tests_passed": 62,
+    "cuda_sm120_compiled": true,
+    "cuda_verified": false,
+    "profiles_promoted": 0
+  },
+  "precision_corrections": {
+    "base": "8fc7b700821c0d72aa70fd11e1548b3b349838fe",
+    "guide": "docs/guides/field/native-precision.md#corrective-cpu-trials-on-phercparis4",
+    "python_quant_tests_passed": 50,
+    "cpu_ctest_passed": 97,
+    "cuda_sm120_compiled": true,
+    "cuda_verified": false,
+    "winding": {
+      "side": 32,
+      "validation_windows": 2,
+      "reference_samples": 42335,
+      "original_crossings": 94,
+      "search_selection_crossings": 40,
+      "protected_channel_crossings": 24,
+      "protected_channel_verdict": "rejected_core_dice"
+    },
+    "qual": {
+      "side": 64,
+      "margin_audit_windows": 3,
+      "retries_requested": 3,
+      "verdict": "rejected_retry_budget"
+    },
+    "profiles_promoted": 0
+  },
+  "nn_precision_study": {
+    "base": "f755681912dd2793f8698b9fc5c9d1fabf69357c",
+    "guide": "docs/guides/field/native-precision.md",
+    "cpu_ctest_passed": 97,
+    "python_quant_tests_passed": 28,
+    "cohorts_verified": {
+      "128": 256,
+      "192": 256
+    },
+    "full_cohort_inference": false,
+    "qual_fp8": "rejected_node_count",
+    "winding_fp8": "rejected_replay_field_and_raster",
+    "winding_nvfp4": "rejected_dice_and_level_changes",
+    "profiles_promoted": 0,
+    "cuda_verified": false
+  },
+  "nn_quant_benchmark": {
+    "base": "77988d694a326aa98b2c4e32af5dbe604b36973e",
+    "guide": "docs/guides/field/native-quant-bench.md",
+    "scope": "CPU, three PHercParis4 cubes at side 64, native BF16 reference",
+    "isolated_nn_ctest_passed": 6,
+    "cuda_verified": false
+  },
   "engine_hardening_wave2": {
     "date": "2026-12-15",
     "base": "cf6ab21286763801c7878c4535b7c94205e17926",

@@ -1,4 +1,5 @@
 #include "projection.hpp"
+#include "sheet_pool.hpp"
 #include "system_error.hpp"
 #include "wf/sheets.hpp"
 #include "wf/prepared.hpp"
@@ -18,6 +19,8 @@
 #include <unistd.h>
 
 namespace wf::flow {
+void initialize_workspace(const Recipe&,const RunOptions&);
+std::string run_initialized(const Recipe&,const RunOptions&);
 namespace {
 namespace fs = std::filesystem;
 using Object = Json::Object;
@@ -278,21 +281,59 @@ std::string run_sheets(const Path& config, const RunOptions& options) {
         ct_grid.erase("shape_zyx");
         sheet["ct_grid"]=Json(std::move(ct_grid));
     }
-    Json::List results;
-    for (std::size_t i = 0; i < levels.size(); ++i) {
+    const char* setting = std::getenv("SPREZZATURA_SHEET_WORKERS");
+    const bool gpu = !checked.surface.cudss.empty();
+    const auto concurrency = [&]() -> std::size_t {
+        if (sealed || (setting && std::string_view(setting)=="1") || levels.size()==1) return 1;
+        // Advisory working set for the grid, geometry and raster. Keep
+        // half the free host budget for the CT, libraries and shared state.
+        std::size_t bytes = 64;
+        for (auto n : checked.shape) {
+            if (n > std::numeric_limits<std::size_t>::max()/bytes) return 1;
+            bytes *= n;
+        }
+        return host::sheet_workers(setting ? setting : "auto",host::inspect(),levels.size(),
+            std::max<std::size_t>(bytes,256u<<20),gpu ? host::discover().devices.size() : levels.size());
+    }();
+    Json::List results(levels.size());
+    std::vector<std::unique_ptr<Recipe>> recipes(levels.size());
+    std::vector<unsigned char> fresh(levels.size());
+    std::vector<std::string> pauses(levels.size());
+    std::mutex stop_mutex;
+    auto prepare = [&](std::size_t i) {
         const auto workspace = name(i);
-        child.output = root / workspace;
+        auto task = child;
+        task.output = root / workspace;
         projection["level"] = levels[i];
         sheet["surface"] = Json(projection);
         auto recipe = read_recipe(Json(sheet), base);
         require(recipe.ct.digest == checked.ct.digest && recipe.ct.path == checked.ct.path,
                 "CT changed during batch");
-        const auto result = advance(recipe, child, sealed);
-        if (result.at("status").str() != "COMPLETE") return paused(workspace, result, sealed);
+        if (concurrency>1 && !sealed && !present(task.output)) {
+            initialize_workspace(recipe,task);
+            fresh[i] = 1;
+        }
+        recipes[i] = std::make_unique<Recipe>(std::move(recipe));
+    };
+    auto execute = [&](std::size_t i) {
+        const auto workspace = name(i);
+        auto task = child;
+        task.output = root / workspace;
+        task.stop = [&] { std::lock_guard lock(stop_mutex); return child.stop(); };
+        const auto result = fresh[i] ? parse_json(run_initialized(*recipes[i],task)) :
+                                       advance(*recipes[i],task,sealed);
+        recipes[i].reset();
+        if (result.at("status").str() != "COMPLETE") {
+            pauses[i] = paused(workspace,result,sealed);
+            return false;
+        }
         require(result.at("last_stage").str() == "render", "expected a rendered sheet");
-        results.emplace_back(Object{{"level", levels[i]}, {"workspace", Json(workspace)},
-                                    {"receipt_sha256", result.at("receipt_sha256")}});
-    }
+        results[i] = Json(Object{{"level", levels[i]}, {"workspace", Json(workspace)},
+                                  {"receipt_sha256", result.at("receipt_sha256")}});
+        return true;
+    };
+    host::sheet_pool(levels.size(),concurrency,gpu && concurrency>1,prepare,execute);
+    for (const auto& pause:pauses) if (!pause.empty()) return pause;
     confirm_sources(checked);
     require(file_hash(file) == input_hash, "configuration changed during batch");
     const Json report(Object{

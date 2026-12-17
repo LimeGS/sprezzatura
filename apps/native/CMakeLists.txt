@@ -3,7 +3,7 @@ target_link_libraries(sprezzatura-native PRIVATE wf_cpu)
 set_target_properties(sprezzatura-native PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 wf_flags(sprezzatura-native)
 wf_strict_conversions(sprezzatura-native)
-install(TARGETS sprezzatura-native RUNTIME DESTINATION bin)
+install(TARGETS sprezzatura-native RUNTIME DESTINATION bin COMPONENT cpp-solver)
 
 if(WF_WORKFLOW)
   add_executable(sprezzatura workflow.cpp mcp.cpp worker.cpp worker_queue.cpp main.cpp)
@@ -14,6 +14,9 @@ if(WF_WORKFLOW)
   wf_flags(sprezzatura)
   wf_strict_conversions(sprezzatura)
   install(TARGETS sprezzatura RUNTIME DESTINATION bin COMPONENT cpp)
+  # Report configured targets, including noncanonical CMake boolean values.
+  file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/cpp-components.txt"
+       CONTENT "NN=$<TARGET_EXISTS:sprezzatura-nn>\nCUDA=$<TARGET_EXISTS:wf_cuda>\nCUDSS=$<TARGET_EXISTS:wf_cudss>\n")
 endif()
 
 # In-process SDK: the same workflow sources as the executable, as a shared

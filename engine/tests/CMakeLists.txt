@@ -53,6 +53,10 @@ wf_solver_test(field_cells field-cell-rows)
 target_link_libraries(field_cells_test PRIVATE ${CMAKE_DL_LIBS})
 
 if(WF_WORKFLOW)
+  add_executable(adaptive_test adaptive.cpp)
+  target_link_libraries(adaptive_test PRIVATE wf_workflow Threads::Threads ${CMAKE_DL_LIBS})
+  wf_flags(adaptive_test)
+  add_test(NAME workflow-adaptive COMMAND adaptive_test)
   foreach(unit IN ITEMS
       retained patch_keys chunk_ledger
       disk traces field_inputs orientation product_inputs sheet_checks query_checks

@@ -8,8 +8,32 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+### Native runtime profiles
+
+- Fill direct SLIM rows in parallel on large charts, reuse compiled CUDA
+  binaries in a loaded plugin and measure performance by phase.
+- Assemble the cuDSS matrix by vertex, record the SLIM backend and verify
+  both rendered sheets in the extended GPU check.
+- Reject incomplete operation evidence and requested backend mismatches.
+- Restore coarse CSR operators and solve with standard Python buffers.
+- Read regular local Zarr v3 arrays and reject damaged chunk paths.
+- Reject mismatched winding model weights and nonfinite embeddings.
+- Recover paged scratch space on abrupt stops and preserve local UV spacing.
+- Check SLIM transfer counts and distinguish operation observations from deliveries.
+- Install the prepared solver, reconstruction CLI, model worker and optional GPU plugins separately.
+  See the [package guide](docs/guides/operations/native-package.md).
+- Read Zarr v2 chunks with integer Delta, Shuffle and standalone LZ4.
+  Preserve CT histogram precision when computing Otsu thresholds.
+- Apply validated sweep retention before reserving restart space.
+- Select a pinned cuDSS library for SLIM in a disk volume recipe.
+  Direct GPU execution still needs qualification.
+
 ### Changed
 - Accelerated native surface extraction, cell guards, OBJ I/O, LSCM/SLIM/ARAP/Tutte/MVC flattening, and cylindrical `spiral_grid` projection on the CPU with zero new dependencies across [CMakeLists.txt](engine/src/workflow/CMakeLists.txt), [surface_pool.hpp](engine/src/workflow/surface_pool.hpp), [surface_solver.hpp](engine/src/workflow/surface_solver.hpp), [surface_solver.cpp](engine/src/workflow/surface_solver.cpp), [slabs_detail.hpp](engine/src/workflow/slabs_detail.hpp), [mesh_detail.hpp](engine/src/workflow/mesh_detail.hpp), [turn.cpp](engine/src/workflow/turn.cpp), [mesh.cpp](engine/src/workflow/mesh.cpp), [slim_cpu.cpp](engine/src/workflow/slim_cpu.cpp), [disk.cpp](engine/src/workflow/disk.cpp), [pipeline.cpp](engine/src/workflow/pipeline.cpp), and [spiral.cpp](engine/src/workflow/spiral.cpp): added a self-contained Nested-Dissection + RCM supernodal direct sparse solver (`SymbolicCholesky`, `RealCholesky`, `HermitianCholesky`, `Block2x2Cholesky`) with `RLIMIT_AS <= 512 MiB` single-thread clamping, `TwoSum`/`std::fma` compensated refinement for `1e-12` LSCM convergence on ill-conditioned meshes, parallel 2-plane seam Freudenthal extraction preserving `0-ULP` equality between `extract_mesh` and `extract_slabs`, stride-fixed parallel `guard_surface_cells` and `derive`, chunked streaming `read_obj` (retaining `< 8192`-byte line enforcement) and `std::to_chars` `write_obj`, CSR disk graph solvers, in-process `CarriedMesh` reuse, and cached ray hits with `32x32` blocked transpose smoothing in `spiral_grid`.
+- Verify paged Winding plans in both precision replays. Count packed buffers in
+  the CUDA pool and preserve inference precision when retrying smaller batches.
+- Tune native CUDA inference within the configured batch limit on automatic device selection. Process independent sheet levels concurrently and retain receipt order.
+- Optimised the native BF16 kernels for Qual and Winding. The [paired benchmark](docs/guides/field/native-networks.md#paired-bf16-benchmark) checks each output bit. The [precision study](docs/guides/field/native-precision.md) adds optional layer profiles and geometry checks. Recalibrate Qual ridge thresholds with the updated tracer.
 - Upgraded the ridge-graph fibre tracer (`engine/src/nn/`, [ridge.cpp](engine/src/workflow/ridge.cpp), [fibre_stream.cpp](engine/src/workflow/fibre_stream.cpp), `providers/pytorch/sprezzatura-ai`) and `benchmarks/fibre_quality` ([sheet.py](benchmarks/fibre_quality/sheet.py), [reference.py](benchmarks/fibre_quality/reference.py), [report.py](benchmarks/fibre_quality/report.py)): added coarse 3D orientation-tensor weak-normal regularisation, Darboux curved-sheet bridge admission (`bridge_reach` 24 + `bridge_tail` 8 <= 32-sample block halo) and `trust` propagation into `pairs.bin`, canonical clamped Cubic Hermite bridge interpolation, anisotropic non-destructive dedup, 3D lexicographical position tie-breaking (`SDK-079`), `FlatGrid` spatial hashes, single-pass cross-sectional slab consensus cutting with parallel-transported 5-tap Gaussian smoothed normals and zero-drop segment splitting, plus jump-ramp drift masking, bidirectional consensus window symmetry, AABB duplicate-tree pruning, single-pass `matched_prefix`, `consensus_floor_on_reference` and safe empty/zero-coverage ranking.
 - Completed Wave-2 mission-critical C++20 hardening across [CMakeLists.txt](CMakeLists.txt), [engine/cmake/upstream.cmake](engine/cmake/upstream.cmake), [engine/src/workflow/CMakeLists.txt](engine/src/workflow/CMakeLists.txt), [engine/src/nn/CMakeLists.txt](engine/src/nn/CMakeLists.txt), and CI workflows ([.github/workflows/ci-fast.yml](.github/workflows/ci-fast.yml), [.github/workflows/migration.yml](.github/workflows/migration.yml)): added `WF_TSAN` (`ThreadSanitizer`), `WF_COVERAGE` (`gcov`), `WF_FUZZ`, `WF_LIBFUZZER`, and `WF_STRICT_CONVERSIONS=ON`; eliminated global `std::cout.rdbuf()` capture and `SPREZZATURA_SDK` signal leakage in `apps/native/`; enforced descriptor-confined `openat`/`O_NOFOLLOW`/`O_NONBLOCK`/`fstat` checks via [engine/src/workflow/safe_io.hpp](engine/src/workflow/safe_io.hpp) across MCP/worker/queue; partitioned `wf_workflow` into 5 `OBJECT` sub-libraries preserving `libwf_workflow.a`/`Sprezzatura::workflow` ABI compatibility; resolved `-Wconversion -Wsign-conversion -Werror` with zero numerical changes; added `(void)`/rule-of-five/`clang-tidy` cleanups across `50` hardened TUs under [.clang-tidy](.clang-tidy); and hardened neural checkpoint/ZIP/CUDA/FP8 paths under `engine/src/nn/`.
 - Show reconstruction outputs and measured comparisons in the [README](README.md). Move installation and the CPU demo to the [quick start](docs/tutorials/quick-start.md).

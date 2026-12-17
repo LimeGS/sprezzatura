@@ -1,0 +1,226 @@
+{
+  "tested_commit": "63e5611e1d96529739b849b0491997b45df7e4a3",
+  "tested_tree": "6ac1ee7833e3af3e4a746c384e28355eda39ffef",
+  "base": "cf6ab21286763801c7878c4535b7c94205e17926",
+  "qualification": "OPEN",
+  "hardware_only": false,
+  "host": {
+    "system": "Linux x86_64",
+    "compiler": "GNU C++ 14.2.0",
+    "cmake": "Release, WF_WERROR=ON, WF_CT=ON, WF_WORKFLOW=ON, WF_NN=ON, WF_CUDA=OFF, WF_CUDSS=OFF"
+  },
+  "native": {
+    "loader": "glibc 2.41",
+    "machine": "x86_64",
+    "profiles": {
+      "nn": {
+        "binary_bytes": 1051992,
+        "binary_sha256": "aef66800fd5d439b696043eaad2e49bc08807b04aa169fa372d3598406fa608d",
+        "initialized": {
+          "selftest": [
+            "ld-linux-x86-64.so.2",
+            "libc.so.6",
+            "libcrypto.so.3",
+            "libgcc_s.so.1",
+            "libm.so.6",
+            "libstdc++.so.6",
+            "libz.so.1",
+            "libzstd.so.1"
+          ]
+        },
+        "payload_bytes": 1571011,
+        "unique_objects": 8
+      },
+      "reconstruction": {
+        "binary_bytes": 7459312,
+        "binary_sha256": "d4c1101695eae384cb070065fb36fe8f244241d41349b5ddb81c438535c206bd",
+        "initialized": {
+          "demo": [
+            "ld-linux-x86-64.so.2",
+            "libc.so.6",
+            "libcrypto.so.3",
+            "libgcc_s.so.1",
+            "libm.so.6",
+            "libstdc++.so.6",
+            "libz.so.1",
+            "libzstd.so.1"
+          ],
+          "verify": [
+            "ld-linux-x86-64.so.2",
+            "libc.so.6",
+            "libcrypto.so.3",
+            "libgcc_s.so.1",
+            "libm.so.6",
+            "libstdc++.so.6",
+            "libz.so.1",
+            "libzstd.so.1"
+          ],
+          "verify-tifxyz": [
+            "ld-linux-x86-64.so.2",
+            "libc.so.6",
+            "libcrypto.so.3",
+            "libgcc_s.so.1",
+            "libm.so.6",
+            "libstdc++.so.6",
+            "libz.so.1",
+            "libzstd.so.1"
+          ]
+        },
+        "payload_bytes": 7978331,
+        "unique_objects": 8
+      },
+      "solver": {
+        "binary_bytes": 400304,
+        "binary_sha256": "074146a15f527f310326a17a09f884ecb6352cb79286efc3ae02d2748e97ee86",
+        "initialized": {
+          "solve": [
+            "ld-linux-x86-64.so.2",
+            "libc.so.6",
+            "libcrypto.so.3",
+            "libgcc_s.so.1",
+            "libm.so.6",
+            "libstdc++.so.6",
+            "libz.so.1",
+            "libzstd.so.1"
+          ],
+          "verify": [
+            "ld-linux-x86-64.so.2",
+            "libc.so.6",
+            "libcrypto.so.3",
+            "libgcc_s.so.1",
+            "libm.so.6",
+            "libstdc++.so.6",
+            "libz.so.1",
+            "libzstd.so.1"
+          ]
+        },
+        "payload_bytes": 919323,
+        "unique_objects": 8
+      }
+    },
+    "scope": "Installed CPU probes only. Includes the loader and transitive objects."
+  },
+  "installed_fixture": {
+    "input": "32 cubed synthetic ramp with fibre ridge and synthetic Qual V2 and first winding-surface model weights",
+    "comparison": "Exact output equality across the combined CLI and separate reconstruction and model packages. Replay checked in each workspace.",
+    "ct_pixels": [
+      900,
+      900,
+      900
+    ],
+    "mesh": {
+      "faces": 1854,
+      "vertices": 989
+    },
+    "mesh_sha256": "621e0ab244dd8b51f230087c4cfad036fb7c76fd2d973ab48df749db5707f94d",
+    "pairs_sha256": "d433e0c826f94a134d63897d470a41732d1ccdc68c1aa743952881172183a124",
+    "qual_pairs": 10,
+    "tiff_sha256": {
+      "layers/0000-mask.tif": "cc13af021a7fc6e482e8d0bc94c07efb004543f49aa7775f7a3863616be39cda",
+      "layers/0000.tif": "74d05a7b0760bd4d9ebb348de5b2408e6a5139dbb15ef4631b7a0639b3eff587",
+      "layers/0001-mask.tif": "cc13af021a7fc6e482e8d0bc94c07efb004543f49aa7775f7a3863616be39cda",
+      "layers/0001.tif": "d9fab6a097566250721706f33a696b8271300cc26c10a5daa6d568c6f2e026b8",
+      "layers/0002-mask.tif": "cc13af021a7fc6e482e8d0bc94c07efb004543f49aa7775f7a3863616be39cda",
+      "layers/0002.tif": "312a279a40299d2c3f7f1ed70ad174cf8cc9e79ca4f6c383b856c2dfe278aab0",
+      "mask.tif": "cc13af021a7fc6e482e8d0bc94c07efb004543f49aa7775f7a3863616be39cda",
+      "normal-x.tif": "278e5c1e5ba49a3e21141c047d73d51ae7779ce8cb8e1cd9f14c2302f0568179",
+      "normal-y.tif": "aa06ffffbc6c9ed6761615459fa602d7edd87caa4c66be9aa7ddb6bec88f5b85",
+      "normal-z.tif": "1614edc5c2b2859cffb2fa9181265cc0e1c327d811962ce461812535acbd9118",
+      "x.tif": "f0f2c4e905c84e27e3f995f1b4e3111077dcfe98c151dde8d3ae7a4d7d8f1cf8",
+      "y.tif": "55d0efb2c2cae7953d6d58d8d2d8148b3d1d4aab86dad14a9457baa30360683f",
+      "z.tif": "90c76bd009351ed836ce3343c8a6e195314326b867d78fe7d144dd6ca77fcabb"
+    },
+    "volume": {
+      "field_sha256": "179a9577e2899c9c3b6ebdf9aa9b53579b8764e49a024907861241a013605db2",
+      "global_converged": true,
+      "physical_review": "unassessed",
+      "relative": 6.562624341640662e-13,
+      "status": "COMPLETE",
+      "stencil_rows": 10
+    },
+    "winding_windows": 1
+  },
+  "cpu_checks": {
+    "ctest_passed": 95,
+    "ctest_failed": 0,
+    "unit_tests_passed": 244,
+    "sdk_profile_tests_passed": 37,
+    "verify_pilot": "PASS",
+    "native_recovery_faults": [
+      "ENOSPC",
+      "SIGKILL",
+      "retention under injected ENOSPC"
+    ],
+    "geometry_reference_tests_passed": 8,
+    "fold_cases": 121,
+    "chart_reference_tests_passed": 4,
+    "correction_cases": 12,
+    "max_abs_sheets": 9.751221097947793e-13,
+    "zarr_filtered_arrays": 288,
+    "zarr_inexact_integer_rejections": 8,
+    "zarr_malformed_lz4_rejections": 4,
+    "installed_identity": [
+      {
+        "name": "winding-field",
+        "version": "2.1.1",
+        "files": 83,
+        "payload_sha256": "38877091652b8c752312f8839f6cd769e6d74685e7c0b405f56cedca2195ea4e"
+      },
+      {
+        "name": "winding-field-cli",
+        "version": "2.1.1",
+        "files": 203,
+        "payload_sha256": "f34a37d2409c3407c433537c00295370de8c9f172ccd19d610e19b5452fa5ad7"
+      },
+      {
+        "name": "sprezzatura",
+        "version": "0.0.1.dev0",
+        "files": 31,
+        "payload_sha256": "d19d46a18f0e9c0d3bfe260564703d1e030dadf4b14716bdc9d6bbce0abeb129"
+      }
+    ],
+    "field_sdk": {
+      "scripts_passed": 18,
+      "afv_pairs": 319,
+      "stacked_rows": 1090,
+      "max_field_difference": 2.22e-16,
+      "notebook_tests_passed": 3,
+      "notebook_scope": "CPU. Drift correction and CUDA SLIM export not exercised.",
+      "cuDSS_host_tests_passed": 11
+    },
+    "archives": "Source, prepared solver, reconstruction, model worker, CLI, SDK and combined C++"
+  },
+  "gpu": {
+    "field_compile": "NVCC 13.1.115, SM 75, Release, WF_WERROR=ON",
+    "installed_field_sha256": "77d03a2fed2cc650409118833ed1fee5a919ba644babbf777efc878aa6fbb21a",
+    "exported_field_functions": 6,
+    "field_device": "NOT_RUN",
+    "direct_cudss": "NOT_RUN",
+    "reason": "No device. Direct cuDSS needs CUDA 12.8 or 12.9 and cuDSS 1.0.0.35."
+  },
+  "installed_operations": {
+    "receipt": "host-products-checkpoints.json",
+    "receipt_sha256": "728b9751fd5f9b0edcd08492a5685644a1d3297f2ace822e8c034ead19fc1a84",
+    "profile_checks_passed": false,
+    "qualified": false,
+    "counts": {
+      "BLOCKED": 3,
+      "FAIL": 5,
+      "NOT_RUN": 5,
+      "PASS": 46
+    },
+    "observation_counts": {
+      "CHECKPOINT": 10,
+      "FILE_CHANGE": 29,
+      "RESPONSE": 7
+    },
+    "extension": "BLOCKED",
+    "scope": "Partial installed host campaign. Checkpoint, response and file change observations do not certify complete delivery or native equivalence."
+  },
+  "limitations": [
+    "No claim of parity for all historical paths, published model weights or production scans.",
+    "No GPU execution, container qualification, remote deployment or release verdict.",
+    "The legacy application and reference environments still use their existing dependency sets.",
+    "Doxygen was unavailable. The MkDocs build does not verify Doxygen output."
+  ]
+}

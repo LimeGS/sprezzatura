@@ -14,6 +14,101 @@ Accelerated CPU surface extraction, cell guards, OBJ I/O, LSCM/SLIM/ARAP/Tutte/M
 - Verified checks: `Release` `-DWF_WERROR=ON -DWF_CT=ON -DWF_FUZZ=ON -DWF_HARDEN=ON -DWF_STRICT_CONVERSIONS=ON` (`103/103` CTest including `[11, 129, 129]` multi-thread 2-plane seam test), `tests/scripts/native-capacity.sh`, `tools/ci/run_clang_tidy.py` (`50/50` hardened TUs + `7/7` modified surface TUs with `0` diagnostics), `make docs-check`, `/usr/bin/python3 -I tests/integration/ci_workflows.py`, clean-tree `make check-fast`, and clean-tree `make verify-pilot`; `RelWithDebInfo` ASan+UBSan+Fuzzers (`100/100` CTest) and `RelWithDebInfo` TSan (`18/18` concurrent CTest targets) passed prior to the final 5 diff-review cleanups.
 - Open checks: `tests/integration/geometry_reference.py` (`libigl`, `numpy`/`igl` unavailable in this VM), CUDA (`-DWF_CUDA=ON`), macOS `arm64`, and `make verify` release qualification.
 
+## Adaptive workers · 16 December 2026
+
+Native inference can use different CUDA devices with a common precision.
+The adaptive controller limits microbatches within the configured request.
+Independent sheets can run concurrently, with one CUDA SLIM worker per visible
+device at most. The host memory estimate is advisory.
+
+On Linux CPU, the two stream tests passed. The neural worker passed 33 checks
+in each of four precision and layout combinations. The controller test used
+simulated pressure and allocation failure under ASan and UBSan. LeakSanitizer
+could not run under ptrace. A focused driver linked the native sheet pipeline.
+The two-level synthetic CPU SLIM comparison matched flattened and rendered
+files byte for byte.
+
+Integration with the precision profiles preserves sealed grid reads and
+verifies paged Winding inputs in both replay directories. The controller
+test reproduced a simulated allocation error reaching the precision fallback.
+It now retries a smaller batch without changing the arithmetic. Packed CUDA
+buffers share the native pool counters and release the scale cache at teardown.
+
+CUDA 13.5 compiled the SM 120 neural worker and both GPU test binaries.
+The worker passed all 33 CPU BF16 checks in channels-first layout. Both
+GPU tests returned skip code 77 on the CPU host. GPU numerical parity,
+recovery and throughput on mixed devices remain open.
+
+## Direct SLIM follow-up · 15 December 2026
+
+Against `b1e55e82b0ea`, [host topology](slim-direct.md#cpu-topology-experiment)
+was 1.41–1.62 times faster on three synthetic grids. All seven arrays
+matched. The 14 host tests passed. The extended GPU check now collects a
+warm profile. The [conditional bounds](slim-direct.md#conditional-limits-from-the-recorded-l4-solves)
+use older CuPy measurements. Direct GPU speedup remains unmeasured.
+
+On top of `db48e0b7c87e`, the per-vertex assembly passed all 11 host
+checks in `tests/integration/cudss_direct.py`. The CPU fixtures, rolled
+sheet and two-sheet CLI replay passed locally. All 40 flatten and render
+files matched across resumed and fresh CPU runs. The extended GPU check
+now compares seven cases to native CPU results, repeats each device
+solve, runs the CLI with the same plugin as the direct solver test and
+records backend, plugin digest, energy and product verification.
+The host checks cannot establish device execution. The GPU run and
+affected product comparisons remain open.
+
+## Native dependency profiles · PR #72 · 15 December 2026
+
+At `3fecf5e9bce3`, the installed SDK passed 37 integration tests,
+seven solver binding tests and 25 prepared input tests. The 250 unit
+tests and rational pilot passed. The paged verifier now skips sorting
+exterior-only pages. Core still uses SciPy for constraint admission.
+Before that optimization, `99ecc4d365ec` passed 95 native CPU tests
+and 18 field SDK scripts. The local reader matched 288 Zarr v2 and
+408 regular v3 arrays. The recovery test preserved the last checkpoint
+after a forced kill and an injected disk error.
+
+The [restart replay](../../records/evidence/host-products-restart.json)
+matched 40 images and the field chunks across two paths. Of 59 host
+checks, 45 passed including ten intermediate states. Six failed, five
+did not run and three were blocked. The Atlas extension was blocked.
+Repeat with adequate disk, visible memory limits, pinned models and
+the pinned launcher. Deployed delivery and direct GPU execution remain open.
+
+### Earlier measurements
+
+The [CPU receipt](../../records/evidence/native-profiles-72.json) covers
+the tested tree at `63e5611e1d96`. The Release build passed
+95 native tests. The [separate packages](../guides/operations/native-package.md)
+and the combined CLI produced identical pairs, solved field, mesh and 13
+TIFF files from the same synthetic inputs. The harness checked 2,700
+intensities. Each CPU probe initialized eight shared objects on this host,
+including the loader. Additional codecs and GPU backends have separate requirements.
+
+The CT reader matched 288 filtered Zarr v2 arrays. It rejected eight
+inexact integer conversions and four corrupt LZ4 blocks. The CPU checks
+covered 121 fold cases, twelve correction cases and the precision of Otsu
+thresholds. A retained solve recovered after injected disk exhaustion.
+The CUDA field library compiled for SM 75. Device execution and direct
+cuDSS qualification remain open. The legacy packages retain their dependencies.
+
+The [installed campaign](operation-replay.md) passed 46 of 59 checks.
+Ten verified intermediate states. Five checks failed, five did not run
+and three were blocked. The separate Atlas extension was also blocked.
+The [operation receipt](../../records/evidence/host-products-checkpoints.json)
+keeps these results separate from route checks and earlier partial runs.
+Repeat the full campaign with visible cgroup limits, sufficient scratch
+space, the pinned Flatboi launcher and both published checkpoints.
+
+## Qual ridge integration
+
+The [margin measurement](../guides/field/native-ridge.md#measure-ambiguous-peaks-in-native-qual-profiles)
+uses the final node count after the weak-normal rule. The native test
+compares nodes with and without margin measurement and checks the score
+when weak nodes are excluded. The CPU pilots below used the earlier
+tracer. Recalibrate Qual retry thresholds with the integrated worker.
+No precision profile is enabled by default.
+
 ## Zero sheet contamination and full-scroll guards · 16 December 2026
 
 Implemented opt-in sheet-contamination protections across the native C++20 field and surface stages on `feat/zero-sheet-contamination` from local `main` (`73f47327`), keeping default configurations and receipts unchanged (`0a0dd43`, `69bcc4b`, `543d0fd`, `cf30093`, plus full-scroll slab/sheet follow-ups): confidence-weighted fibre/winding fusion and Huber sweeps (`robust_delta`); path-integral fibre winding cuts (`fibres.path_cuts`); robust tile sign synchronization (`winding_robust_sync`); quadratic-hinge sweep monotonicity (`solver.min_normal_rate`); `unobserved_weight` air decoupling; held-out dislocation audit (`dislocation_span_sheets`); cell jump and target-normal cosine guards (`guard_surface_cells`, `SlabGuardOptions`, `surface.jump_guard_turns`, `surface.min_target_cosine`, `surface.target`) across resident extraction, `slab_cells` streaming, cut recovery, and `stitch`; resident and `slab_cells` render clearance (`clear_render_offsets`, `surface.max_sheet_fraction`, including stitched `sheets`); and opt-in chart bridge-neck excision and pruning (`max_stretch`, `min_chart_faces`, `lscm_face_stretch`).
@@ -25,6 +120,55 @@ Implemented opt-in sheet-contamination protections across the native C++20 field
 ## Ridge-graph tracer and fibre-quality benchmark · 16 December 2026
 
 Audited and upgraded the ridge-graph fibre tracer (`engine/src/nn/`, `engine/src/workflow/ridge.cpp`, `engine/src/workflow/fibre_stream.cpp`, `providers/pytorch/sprezzatura-ai`) and `benchmarks/fibre_quality` (`sheet.py`, `reference.py`, `report.py`) on `claude/project-thread-gsy80o`: added coarse 3D orientation-tensor weak-normal regularisation, Darboux curved-sheet bridges with `trust` propagation into `pairs.bin`, canonical clamped Cubic Hermite bridge interpolation, halo-fit (`24 + 8 = 32`) options, anisotropic non-destructive dedup, 3D lexicographical position tie-breaking (`SDK-079`), `FlatGrid` spatial hashes, and single-pass cross-sectional consensus cutting; fixed benchmark empty/zero-coverage ranking, jump-ramp drift masking, curved inner-core normal transport, bidirectional consensus symmetry, `consensus_floor_on_reference`, and AABB/single-pass reference scoring.
+
+## BF16 kernel pilot
+
+The [paired CPU comparison](../guides/field/native-networks.md#paired-bf16-benchmark)
+measured 8.71× for Qual 64³ and 7.04× for Winding 32³ with a host-specific
+build, four threads and six timed passes per model. The portable build
+also improved in a single check. All tested maps matched byte for byte.
+The level-4 replay had no changed field levels and raster Dice 1.
+All 98 CPU CTest cases and 68 Python precision tests passed. Both SM 120
+test binaries built and skipped device execution. CUDA throughput,
+device geometry and Winding 192³ remain open. Production is unchanged.
+
+## BF16 layer timing and geometry
+
+The [cost-ranked pilot](../guides/field/native-precision.md#cost-ranked-cpu-pilot-on-phercparis4)
+used 18 Winding and 14 Qual profiles. None at a modeled 1.25× or
+higher passed search. Winding failed validation and the diagnostic
+reconstruction. Qual validation returned `rejected`.
+The CPU build passed 97 CTest cases and 62 Python quantization tests.
+The SM 120 test built and skipped device execution. No profile was
+promoted. GPU speed and memory savings remain unmeasured.
+
+## Precision corrections and matched replay
+
+The [corrective trials](../guides/field/native-precision.md#corrective-cpu-trials-on-phercparis4)
+use full-window and edge checks, native ridge margins, frozen-output
+distillation, selective channel protection and native reconstruction
+scores. The original two-block FP8 profile changed 94 rounded levels on
+two further Winding crops. An isolated projection with protected channels
+changed 24. One crop still failed core Dice. Qual flagged every evaluated
+window for a retry. No new profile qualified. The CPU build passed
+97 CTest cases and 50 quantization tests. The SM 120 smoke binary built
+and skipped execution without an accessible GPU.
+
+## Mixed precision and native replay
+
+The [profile workflow](../guides/field/native-precision.md) adds calibration,
+mixed precision search, optional BF16 retries and packed CUDA dispatch.
+The CPU build passed 97 CTest cases and 28 Python quantization tests.
+Qual FP8 failed the node-count limit. Winding FP8 passed a window check
+but failed the paired field and raster checks. The NVFP4 ablation failed
+on a separate window. No profile is promoted. Full-cohort inference and
+on-device CUDA qualification remain open.
+
+## Native precision benchmark
+
+The [CPU pilot](../guides/field/native-quant-bench.md) compares FP8 Qual V2
+and NVFP4 winding-surface V2 with native BF16 on three PHercParis4 cubes.
+The NN module passed six isolated CTest cases. CUDA and release qualification remain open.
 
 ## C++20 engine Wave-2 hardening · 15 December 2026
 

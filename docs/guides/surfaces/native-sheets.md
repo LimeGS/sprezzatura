@@ -89,3 +89,15 @@ individual turn recovery or batch stitching separately.
 [CLI tests](../../../tests/scripts/native-sheets.sh) exercise solver reuse, imported
 support, ascending and descending levels, partial restarts, changed
 inputs, swapped workspaces and damaged products.
+
+## Parallel sheets
+
+The default `SPREZZATURA_SHEET_WORKERS=auto` uses the available CPU threads,
+level count and estimated host memory. It reserves half of available RAM
+and estimates at least 256 MiB per level or 64 bytes per grid node, whichever
+is larger. This estimate cannot bound mesh fill or factorization storage.
+A positive integer caps the worker count. Use `1` for serial execution.
+CUDA SLIM uses at most one worker per visible GPU. Limit visible ordinals
+with `CUDA_VISIBLE_DEVICES`. Each worker takes another level when free.
+Keep the same devices during recovery. The parent records results in level
+order and stitches only after all levels pass. A single mesh stays on one device.

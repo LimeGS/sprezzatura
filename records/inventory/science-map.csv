@@ -671,7 +671,9 @@ sdk.checkpoint,Writer.validate,candidate,checkpoint.h,wf_checkpoint_validate_v1,
 sdk.checkpoint,Writer.write,candidate,checkpoint.h,wf_checkpoint_write_v1,tests/integration/native_checkpoint.py,Checkpoint write.
 sdk.cli,*,control,,,,Historical SDK dispatch.
 sdk.coarse,CoarseSpace.add_block,candidate,coarse.h,wf_coarse_add_v1,tests/integration/native_coarse.py,Coarse add.
+sdk.coarse,CoarseSpace.export_csr,candidate,coarse.h,wf_coarse_export_v1,tests/integration/solver_binding.py,Copy a sealed coarse operator to independent native buffers.
 sdk.coarse,CoarseSpace.guard,candidate,coarse.h,wf_coarse_guard_v1,tests/integration/native_coarse.py,Coarse guard.
+sdk.coarse,CoarseSpace.import_csr,candidate,coarse.h,wf_coarse_import_v1,tests/integration/solver_binding.py,Restore a canonical coarse operator from native buffers.
 sdk.coarse,CoarseSpace.matrix,candidate,coarse.h,wf_coarse_seal_v1,tests/integration/native_coarse.py,Coarse seal.
 sdk.coarse,CoarseSpace.pass_blocks,candidate,coarse.h,wf_coarse_pass_v1,tests/integration/native_coarse.py,Coarse pass.
 sdk.coarse,CoarseSpace.prolong_box,candidate,coarse.h,wf_coarse_window_v1,tests/integration/native_coarse.py,Coarse window.
@@ -680,6 +682,7 @@ sdk.coarse,CoarseSpace.reduce,candidate,coarse.h,wf_coarse_reduce_v1,tests/integ
 sdk.coarse,CoarseSpace.restrict,candidate,coarse.h,wf_coarse_restrict_v1,tests/integration/native_coarse.py,Coarse restrict.
 sdk.coarse,CoarseSpace.setup,candidate,coarse.h,wf_coarse_factor_v1,tests/integration/native_coarse.py,Coarse factor.
 sdk.coarse,CoarseSpace.solve,candidate,coarse.h,wf_coarse_solve_v1,tests/integration/native_coarse.py,Coarse solve.
+sdk.coarse,CoarseSpace.solve_buffer,candidate,coarse.h,wf_coarse_solve_v1,tests/integration/native_coarse.py,Compute the correction and step from native double buffers.
 sdk.consensus,ConsensusOperator.apply ConsensusOperator.adjoint ConsensusOperator.center_weight ConsensusOperator.matvec ConsensusOperator.rhs ConsensusOperator.diagonal ConsensusOperator.residual ConsensusOperator.energy,candidate,consensus.h,wf_consensus_eval_v1,tests/integration/native_grid.py,Consensus objective dispatch.
 sdk.consensus,ConsensusOperator.from_core,candidate,consensus.h,wf_consensus_create_v1,tests/integration/native_grid.py,Compare grouped constraints and repeated nodes.
 sdk.consensus,ConsensusOperator.restrict,candidate,consensus.h,wf_consensus_restrict_v1,tests/integration/native_grid.py,Compare exterior values and crop ownership.

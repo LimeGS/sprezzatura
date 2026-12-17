@@ -44,6 +44,31 @@ within 2 samples of 84 %.
 A node holds its position, direction, normal and strength as ten FP32
 values. The dense probabilities stay on the device.
 
+## Measure ambiguous peaks in native Qual profiles
+
+The optional [precision study](native-precision.md) can select
+`adaptive.metric` equal to `ridge-margin-v1`. In this mode the native
+worker copies the probability maps to the host to check their range.
+It measures the gap between each eligible centre and its strongest
+competitor on either axis or a diagonal. Narrow wins and narrow losses
+both raise the risk. The comparison and subvoxel fit stay unchanged.
+
+For each family, sum `1 / (1 + (gap / 0.0001)^2)` over candidates
+that reach the peak test. Call this sum `E` and the retained node count
+`N`. The score is the larger of the two values of `E / (E + max(1, N))`,
+rounded to six decimal places. This statistic measures ambiguity in a
+window. A BF16 window can also contain ambiguous peaks.
+
+The retained count includes weak normals when the tracer keeps them.
+Measure both builds with the same tracer and settings. Recalibrate the
+threshold if the weak-normal policy changes. The margin measurement
+leaves the node positions, directions, normals and strengths unchanged.
+
+The diagnostic `sprezzatura-nn ridge-risk DEVICE WIDTH BORDER` takes
+the same two FP32 maps as `ridge` and prints the score. A stream retries
+the entire window in BF16 at or above the calibrated threshold.
+A profile without a metric uses the earlier mean probability uncertainty.
+
 ## Link the nodes
 
 `ridge_chains` in `wf/ridge.hpp` links the nodes of one family.

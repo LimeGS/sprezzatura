@@ -13,6 +13,9 @@ permissions:
 
 env:
   CUDA_VISIBLE_DEVICES: ''
+  # CPU checks must not load the host NVIDIA driver through event telemetry.
+  # The GPU-counter test supplies its own NVML stub; GPU qualification is separate.
+  SPREZZATURA_NVML: ''
   CMAKE_BUILD_PARALLEL_LEVEL: '4'
   MAX_JOBS: '4'
   OMP_NUM_THREADS: '1'

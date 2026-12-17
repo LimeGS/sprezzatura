@@ -1,0 +1,172 @@
+{
+  "scope": "Host topology only. No CUDA or cuDSS execution.",
+  "baseline": "b1e55e82b0ea4051abe654e6d5c24248601fd350",
+  "baseline_solver_sha256": "d712986faffb7a7448bb540efa0715d1575cb763ac18491f1529bc4e58de0b99",
+  "candidate_solver_sha256": "d4b4381bb68ae12e63b1521d0c322ee17922d17900daf7fd10ffc96b3108ca9f",
+  "benchmark_sha256": "18561ab3d52f88dd03210c2e0578d48fc938886905c4c748618c15b334c00ad3",
+  "cpu": "Intel Xeon Platinum 8573C, 9 logical CPUs visible, up to 4 fill workers",
+  "compiler": "GCC 14.2.0 -std=c++20 -O2 -fno-fast-math -ffp-contract=off -pthread",
+  "protocol": "One discarded pair and 12 alternating pairs in fresh processes. Retained pairs start with the reference. Grid side in cells. Each pair contains topology seconds and process peak RSS in KiB. Hash covers all seven vectors with sizes and matched for every run.",
+  "grids": {
+    "96": {
+      "sha256": "589123234c669debac42e216efbd65825bed06afae6059990abaf4cce6989eb8",
+      "samples": [
+        {
+          "reference": [0.00411023, 13396],
+          "candidate": [0.00518973, 13396]
+        },
+        {
+          "candidate": [0.00413669, 13396],
+          "reference": [0.00392339, 13396]
+        },
+        {
+          "reference": [0.00455815, 13396],
+          "candidate": [0.00253791, 13396]
+        },
+        {
+          "candidate": [0.00316447, 13396],
+          "reference": [0.00397696, 13396]
+        },
+        {
+          "reference": [0.00367423, 13396],
+          "candidate": [0.00304291, 13396]
+        },
+        {
+          "candidate": [0.00248092, 13396],
+          "reference": [0.00449614, 13396]
+        },
+        {
+          "reference": [0.003962, 13396],
+          "candidate": [0.00342398, 13396]
+        },
+        {
+          "candidate": [0.00259446, 13396],
+          "reference": [0.00374706, 13396]
+        },
+        {
+          "reference": [0.00405032, 13396],
+          "candidate": [0.00256514, 13396]
+        },
+        {
+          "candidate": [0.00230631, 13396],
+          "reference": [0.00346831, 13396]
+        },
+        {
+          "reference": [0.0037528, 13396],
+          "candidate": [0.0031683, 13396]
+        },
+        {
+          "candidate": [0.00239086, 13396],
+          "reference": [0.00407905, 13396]
+        }
+      ]
+    },
+    "512": {
+      "sha256": "6b4a8ca6921c8cb7b842123c7ff9ea678ae2f8d16a7955ef331c1a2705931307",
+      "samples": [
+        {
+          "reference": [0.323775, 109232],
+          "candidate": [0.065625, 110208]
+        },
+        {
+          "candidate": [0.100768, 110208],
+          "reference": [0.105897, 109232]
+        },
+        {
+          "reference": [0.378388, 109228],
+          "candidate": [0.0650385, 110208]
+        },
+        {
+          "candidate": [0.0640581, 110208],
+          "reference": [0.099484, 109340]
+        },
+        {
+          "reference": [0.104555, 109228],
+          "candidate": [0.0659379, 110208]
+        },
+        {
+          "candidate": [0.104587, 110208],
+          "reference": [0.28981, 109232]
+        },
+        {
+          "reference": [0.108386, 109228],
+          "candidate": [0.0677846, 110208]
+        },
+        {
+          "candidate": [0.0683075, 110208],
+          "reference": [0.102156, 109232]
+        },
+        {
+          "reference": [0.108077, 109232],
+          "candidate": [0.0636617, 110208]
+        },
+        {
+          "candidate": [0.0829346, 110208],
+          "reference": [0.101886, 109232]
+        },
+        {
+          "reference": [0.107528, 109228],
+          "candidate": [0.0654226, 110208]
+        },
+        {
+          "candidate": [0.0650964, 110208],
+          "reference": [0.102507, 109228]
+        }
+      ]
+    },
+    "1024": {
+      "sha256": "9385d1fc98db17b67167574fffb0a317fee6e4c65a1bea8e4b96feed5f82a673",
+      "samples": [
+        {
+          "reference": [0.684257, 432172],
+          "candidate": [0.287213, 435968]
+        },
+        {
+          "candidate": [0.389494, 435968],
+          "reference": [0.561496, 432168]
+        },
+        {
+          "reference": [0.632343, 432148],
+          "candidate": [0.315424, 435968]
+        },
+        {
+          "candidate": [0.334169, 435968],
+          "reference": [0.443339, 432060]
+        },
+        {
+          "reference": [0.586236, 432172],
+          "candidate": [0.335511, 435968]
+        },
+        {
+          "candidate": [0.337173, 435968],
+          "reference": [0.50069, 432096]
+        },
+        {
+          "reference": [0.424894, 432168],
+          "candidate": [0.529137, 435968]
+        },
+        {
+          "candidate": [0.399276, 435968],
+          "reference": [0.48146, 432168]
+        },
+        {
+          "reference": [0.426791, 432168],
+          "candidate": [0.288009, 435968]
+        },
+        {
+          "candidate": [0.28911, 435968],
+          "reference": [0.442709, 432168]
+        },
+        {
+          "reference": [0.428623, 432168],
+          "candidate": [0.307372, 435968]
+        },
+        {
+          "candidate": [0.289389, 435968],
+          "reference": [0.693983, 432168]
+        }
+      ]
+    }
+  },
+  "device_measured": false
+}

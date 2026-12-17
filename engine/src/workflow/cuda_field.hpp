@@ -1,6 +1,7 @@
 #pragma once
 
 #include "wf/field.h"
+#include "stream_devices.hpp"
 #include "wf/field_cells.h"
 #include "wf/json.hpp"
 #include "../solvers/arithmetic.hpp"
@@ -43,7 +44,13 @@ inline std::vector<int> sweep_devices(const Json& s) {
                     "expected at most eight distinct CUDA devices");
             devices.push_back(id);
         };
-        if (choice.is_string()) add(choice);
+        if (choice.is_string() && choice.str()=="auto") {
+            const auto inventory=host::discover();
+            (void)host::automatic(inventory);
+            require(inventory.devices.size()<=8,"select at most eight sweep devices explicitly");
+            for (std::size_t i=0;i<inventory.devices.size();++i)
+                devices.push_back(static_cast<int>(i));
+        } else if (choice.is_string()) add(choice);
         else for (const auto& item:choice.array()) add(item);
         require(!devices.empty(),"empty device list");
     }

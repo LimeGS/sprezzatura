@@ -41,7 +41,7 @@ public:
             if (n<0 && errno==EINTR) continue;
             if (n<=0) throw std::system_error(n<0?errno:EIO,std::generic_category(),
                                               write?"write sweep scratch":"read sweep scratch");
-            bytes-=n;
+            bytes-=static_cast<std::size_t>(n);
             p+=n;
             offset+=n;
         }

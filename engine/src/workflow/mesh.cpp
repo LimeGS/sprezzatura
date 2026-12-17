@@ -1,5 +1,6 @@
 #include "wf/disk.hpp"
 #include "wf/mesh.hpp"
+#include "chart_detail.hpp"
 #include "mesh_detail.hpp"
 #include "surface_pool.hpp"
 #include "surface_solver.hpp"
@@ -1737,7 +1738,7 @@ Grid raster(const Mesh& mesh, const Bounds& box, Index w, Index h, double pitch,
     struct ActiveFace {
         Index face_id;
         Index start_x, last_x, start_y, last_y;
-        UV base, a, b;
+        UV local_base, a, b;
         double area;
     };
     constexpr Index kStripRows = 64;
@@ -1759,10 +1760,14 @@ Grid raster(const Mesh& mesh, const Bounds& box, Index w, Index h, double pitch,
         const Index sx = start(0), lx = stop(0, w), sy = start(1), ly = stop(1, h);
         if (sx > lx || sy > ly) continue;
         const auto& base = mesh.uv[f[0]];
+        // Subtract the chart origin before adding the sample displacement.
+        // Otherwise a large UV translation can round adjacent samples to the
+        // same point even when all three triangle vertices are distinct.
+        const UV local_base = diff(base, box.lo);
         const auto a = diff(mesh.uv[f[1]], base), b = diff(mesh.uv[f[2]], base);
         const double area = det(a, b);
         const Index rec_idx = active.size();
-        active.push_back({fi, sx, lx, sy, ly, base, a, b, area});
+        active.push_back({fi, sx, lx, sy, ly, local_base, a, b, area});
         const Index s0 = sy / kStripRows;
         const Index s1 = ly / kStripRows;
         for (Index s = s0; s <= s1; ++s) strips[s].push_back(rec_idx);
@@ -1782,9 +1787,9 @@ Grid raster(const Mesh& mesh, const Bounds& box, Index w, Index h, double pitch,
                 const Index ry0 = std::max(af.start_y, strip_y0);
                 const Index ry1 = std::min(af.last_y + 1, strip_y1);
                 for (Index row = ry0; row < ry1; ++row) {
-                    const double qy = box.lo[1] + pitch * static_cast<double>(row) - af.base[1];
+                    const double qy = pitch * static_cast<double>(row) - af.local_base[1];
                     for (Index col = af.start_x; col <= af.last_x; ++col) {
-                        const UV q{box.lo[0] + pitch * static_cast<double>(col) - af.base[0], qy};
+                        const UV q{pitch * static_cast<double>(col) - af.local_base[0], qy};
                         const double u = det(q, af.b) / af.area, v = det(af.a, q) / af.area;
                         Vec bary{1 - u - v, u, v};
                         require(finite(bary), "invalid barycentric weights");
@@ -2011,9 +2016,13 @@ Disk cut_component(const Mesh& source) {
     return result;
 }
 
+detail::ChartCheck detail::check_chart_details(const Mesh& mesh, bool enforce_distortion) {
+    const auto edges = topology(mesh).edges.size();
+    return {edges, detail::check_chart_bounds(mesh, enforce_distortion).metric_pass};
+}
+
 bool check_chart(const Mesh& mesh, bool enforce_distortion) {
-    topology(mesh);
-    return detail::check_chart_bounds(mesh, enforce_distortion).metric_pass;
+    return detail::check_chart_details(mesh, enforce_distortion).metric_pass;
 }
 
 Grid rasterize(const Mesh& mesh, std::size_t width, std::size_t height) {

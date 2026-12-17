@@ -1,6 +1,8 @@
 #include "wf/slim_cpu.hpp"
 #include "wf/mesh.hpp"
+#include "chart_detail.hpp"
 #include "mesh_detail.hpp"
+#include "slim_report.hpp"
 #include "surface_pool.hpp"
 #include "surface_solver.hpp"
 #include "../../backends/cuda/slim/solver.hpp"
@@ -525,7 +527,7 @@ public:
     }
 };
 
-void device(const Path& path, Mesh& mesh, wf_slim_input_v1 in, wf_slim_output_v1& out) {
+void device(const Path& path, Mesh& mesh, std::size_t edges, wf_slim_input_v1 in, wf_slim_output_v1& out) {
     std::error_code ec;
     require(path.is_absolute() &&
                 std::filesystem::is_regular_file(std::filesystem::symlink_status(path, ec)) && !ec,
@@ -540,7 +542,7 @@ void device(const Path& path, Mesh& mesh, wf_slim_input_v1 in, wf_slim_output_v1
     }
     const auto solve = reinterpret_cast<decltype(&wf_slim_solve_v1)>(dlsym(handle.get(), "wf_slim_solve_v1"));
     require(solve != nullptr, "cuDSS SLIM ABI missing");
-    std::vector<double> xyz, seed, result(2 * mesh.uv.size());
+    std::vector<double> xyz, seed, result(2 * mesh.uv.size(), std::numeric_limits<double>::quiet_NaN());
     std::vector<int32_t> faces;
     xyz.reserve(3 * mesh.vertices.size());
     seed.reserve(result.size());
@@ -563,17 +565,16 @@ void device(const Path& path, Mesh& mesh, wf_slim_input_v1 in, wf_slim_output_v1
         throw std::runtime_error(std::string("cuDSS SLIM failed: ") + error);
     }
     require(out.struct_size == sizeof(out) && out.uv == result.data() && out.history == history &&
-            out.uv_capacity == result.size() && out.history_capacity == std::size_t(in.max_iterations) + 1 &&
-            out.analyses == 1 && out.iterations > 0 && out.factorizations == std::size_t(out.iterations) &&
-            out.nnz > 0 && out.upload_bytes > 0 && out.download_bytes >= result.size() * sizeof(double),
+            out.history_capacity == std::size_t(in.max_iterations) + 1,
             "incomplete cuDSS SLIM report");
+    slim::check_report(out, mesh.vertices.size(), mesh.faces.size(), edges, in.max_iterations);
     for (std::size_t i = 0; i < mesh.uv.size(); ++i) mesh.uv[i] = {result[2 * i], result[2 * i + 1]};
 }
 
 SlimReport refine(Mesh& mesh, std::size_t iterations, double rtol, const Path* library) {
     require(iterations > 0 && iterations <= 10'000 && rtol >= 0 && rtol < 1 &&
             std::isfinite(rtol), "invalid SLIM iteration budget or relative tolerance");
-    check_chart(mesh, false);
+    const auto chart = detail::check_chart_details(mesh, false);
     GeometryTerms terms(mesh);
     Mesh output = mesh;
     SlimReport report;
@@ -588,7 +589,7 @@ SlimReport refine(Mesh& mesh, std::size_t iterations, double rtol, const Path* l
     out.history = report.history.data();
     out.history_capacity = report.history.size();
     if (library) {
-        device(*library, output, in, out);
+        device(*library, output, chart.edges, in, out);
     } else {
         wf::slim_probe::Mesh problem{};
         problem.total_area = terms.area;
@@ -628,6 +629,47 @@ SlimReport refine(Mesh& mesh, std::size_t iterations, double rtol, const Path* l
     return report;
 }
 } // namespace
+
+void slim::check_report(const wf_slim_output_v1& out, std::size_t n, std::size_t nf,
+                        std::size_t edges, int max_iterations) {
+    require(out.iterations > 0 && out.iterations <= max_iterations && out.analyses == 1 &&
+            out.trace == nullptr && out.trace_capacity == 0, "invalid resident cuDSS SLIM solve");
+    const auto steps = static_cast<std::uint64_t>(out.iterations);
+    // Accepted steps reject at most 11 trials. Every other step exhausts all 12.
+    require(out.factorizations == steps && out.accepted <= steps &&
+            out.backtracks >= 12*(steps-out.accepted) && out.backtracks <= 12*steps-out.accepted,
+            "inconsistent cuDSS SLIM trial counts");
+
+    // Upper CSR has three scalar entries per diagonal 2x2 block and four per
+    // distinct mesh edge. Derive this from the validated seed, not the plugin.
+    const std::uint64_t nnz = 3*n + 4*edges;
+    require(out.nnz > 0 && static_cast<std::uint64_t>(out.nnz) == nnz, "invalid cuDSS SLIM sparsity");
+    // Match the resident buffers in step.cpp. Read one initial objective, a
+    // bound per step, one objective per trial and the final UVs. No trace.
+    const auto upload = 4*(27*nf + 5*n + 3*nnz + 3) + 8*(2*n + 7*nf);
+    const auto arrays = upload + 8*(9*nf + nnz + 6*n + 2*((nf+255)/256));
+    const auto download = 8*(1 + steps + out.accepted + out.backtracks + 2*n);
+    require(out.upload_bytes == upload && out.array_bytes == arrays && out.download_bytes == download,
+            "inconsistent cuDSS SLIM buffers or transfers");
+    for (double t : {out.host_setup_s,out.compile_s,out.setup_s,out.assembly_s,out.factor_s,
+                     out.search_s,out.iteration_s,out.seconds})
+        require(std::isfinite(t) && t >= 0, "invalid cuDSS SLIM timing");
+    require(out.host_setup_s <= out.setup_s && out.compile_s > 0 && out.compile_s <= out.setup_s &&
+            out.setup_s <= out.seconds && out.iteration_s > 0 && out.iteration_s <= out.seconds &&
+            out.assembly_s <= out.iteration_s && out.factor_s <= out.iteration_s &&
+            out.search_s <= out.iteration_s, "inconsistent cuDSS SLIM timing");
+
+    // Translation leaves the energy unchanged, so verify both minima directly.
+    require(out.uv && out.uv_capacity == 2*n && n > 0, "invalid cuDSS SLIM output size");
+    for (std::size_t axis : {0,1}) {
+        double low = out.uv[axis];
+        for (std::size_t i = axis; i < 2*n; i += 2) {
+            require(std::isfinite(out.uv[i]), "nonfinite cuDSS SLIM coordinate");
+            low = std::min(low,out.uv[i]);
+        }
+        require(low == 0, "untranslated cuDSS SLIM output");
+    }
+}
 
 // Solve the element ARAP global step with both pinned displacements
 // eliminated. Each local matrix is the closest proper 2D rotation.

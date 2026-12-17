@@ -3,6 +3,10 @@
 #include "wf/pipeline.hpp"
 #include "wf/json.hpp"
 
+#include "../src/workflow/stream_devices.hpp"
+#include "wf/prepare_grid.hpp"
+#include "../src/workflow/read_pool.hpp"
+#include <chrono>
 #include <zlib.h>
 
 #include <cmath>
@@ -105,13 +109,13 @@ std::string npz(const std::vector<std::pair<std::string,std::string>>& members) 
 // The synthetic model reads the CT as phase. Probability is CT/255 and the
 // normal is the CT gradient. On device "flip" some windows (picked by a
 // coarse hash of their bytes) come out turned over; the host must undo it.
-std::string reduce(const std::vector<U8>& ct, const Index shape[3], Index ratio, bool air, bool flip) {
+std::string reduce(const std::vector<U8>& ct, const Index shape[3], Index ratio, bool air, bool flip,
+                   const std::string& mode) {
     Index nodes[3];
     for (int d = 0; d < 3; ++d) nodes[d] = (shape[d]+ratio-1)/ratio;
     const Index count = nodes[0]*nodes[1]*nodes[2];
     std::vector<float> prob(count), phase(count), normal(3*count), feather(count, 1.f);
     std::vector<double> grad(3*count);
-    std::vector<std::uint16_t> embedding(2*count);
     Index sum = 0;
     for (auto c : ct) sum += c;
     const float s = flip && (sum / 997) % 2 ? -1.f : 1.f;
@@ -138,19 +142,29 @@ std::string reduce(const std::vector<U8>& ct, const Index shape[3], Index ratio,
                 }
             }
     const std::vector<Index> scalar{nodes[0], nodes[1], nodes[2]};
-    const std::vector<Index> vector{nodes[0], nodes[1], nodes[2], 3}, embed{nodes[0], nodes[1], nodes[2], 2};
-    return npz({{"surface_prob", npy("<f4", scalar, prob.data(), 4*count)},
-                {"normal_xyz", npy("<f4", vector, normal.data(), 12*count)},
-                {"phase", npy("<f4", scalar, phase.data(), 4*count)},
-                {"grad_phi_xyz", npy("<f8", vector, grad.data(), 24*count)},
-                {"feather", npy("<f4", scalar, feather.data(), 4*count)},
-                {"embedding", npy("<f2", embed, embedding.data(), 4*count)}});
+    const std::vector<Index> vector{nodes[0], nodes[1], nodes[2], 3};
+    std::vector<std::pair<std::string,std::string>> fields{
+        {"surface_prob", npy("<f4", scalar, prob.data(), 4*count)},
+        {"normal_xyz", npy("<f4", vector, normal.data(), 12*count)},
+        {"phase", npy("<f4", scalar, phase.data(), 4*count)},
+        {"grad_phi_xyz", npy("<f8", vector, grad.data(), 24*count)},
+        {"feather", npy("<f4", scalar, feather.data(), 4*count)}};
+    if (mode != "surface" && !(mode == "mixed" && air)) {
+        const Index channels = mode == "scalar" ? 1 : mode == "width" && air ? 3 : 2;
+        const std::vector<Index> embed{nodes[0], nodes[1], nodes[2], channels};
+        std::vector<std::uint16_t> embedding(channels*count);
+        if (mode == "nan") embedding.back() = 0x7e00; // last FP16, valid ZIP CRC
+        fields.emplace_back("embedding", npy("<f2", embed, embedding.data(), 2*embedding.size()));
+    }
+    return npz(fields);
 }
 
 // Stand-in worker: argv = exe winding-surface DEVICE CHECKPOINT STAGE --stream
 // RATIO SPACING INVALID BATCH ENGINE.
 int provider(char** argv) {
     const std::string device = argv[2];
+    std::string mode;
+    std::ifstream(Path(argv[3]).parent_path()/"output-mode") >> mode;
     const Index ratio = std::stoul(argv[6]), batch = std::stoul(argv[9]);
     if (device == "fail" || fs::exists(Path(argv[3]).parent_path()/"deny-start")) return 1;
     if (!write_all("R", 1)) return 1;
@@ -167,7 +181,8 @@ int provider(char** argv) {
             const Index shape[3]{meta[0], meta[1], meta[2]};
             std::vector<U8> ct(shape[0]*shape[1]*shape[2]);
             if (!read_all(ct.data(), ct.size())) return 1;
-            const auto archive = reduce(ct, shape, ratio, meta[3] == 1, device == "flip");
+            const auto archive = reduce(ct, shape, ratio, meta[3] == 1, device == "flip", mode);
+            if (mode == "nan" || mode == "scalar") mode.clear(); // one faulty reply
             put(reply, archive.size(), 8);
             reply += archive;
         }
@@ -295,6 +310,57 @@ void import_cases(const Path& root) {
     std::ofstream(dir/"winding_tiles.json", std::ios::trunc) << saved << '\n';
 }
 
+void resource_cases(const Path& root) {
+    host::Lookahead ahead(5);
+    ahead.sample(1);
+    check(ahead.depth==1,"shrink immediately");
+    ahead.sample(8);
+    check(ahead.depth==1,"transient recovery");
+    ahead.sample(8);
+    check(ahead.depth==2 && ahead.peak==5 && ahead.changes==2,"bounded recovery");
+    host::Inventory inventory{"ok",{}};
+    reject([&]{host::automatic(inventory);},"missing GPU");
+    inventory.devices.resize(8,{10,3,1024});
+    check(host::automatic(inventory)=="cuda:0,cuda:1,cuda:2,cuda:3,cuda:4,cuda:5,cuda:6,cuda:7",
+          "CUDA ordinal list");
+    check(parse_json(host::describe({4,1024},inventory)).at("devices").array().size()==8,
+          "resource inventory");
+    inventory.devices[0].major=7;
+    reject([&]{host::automatic(inventory);},"mixed profiles");
+    check(host::automatic(inventory,true).ends_with("cuda:7"), "mixed inference profiles");
+    inventory.devices.resize(1);
+    check(host::automatic(inventory)=="cuda:0","single device");
+    const auto dir = root/"limits";
+    fs::create_directory(dir);
+    std::ofstream(dir/"cpu.max") << "150000 100000";
+    std::ofstream(dir/"memory.max") << "1024";
+    std::ofstream(dir/"memory.high") << "768";
+    std::ofstream(dir/"memory.current") << "256";
+    host::Budget budget{64,2048};
+    budget.limit(dir);
+    check(budget.threads==1 && budget.available==512, "nested resource ceilings");
+    check(budget.depth(16,8)==4 && budget.depth(16,1)==3, "bounded lookahead");
+    std::ofstream(dir/"memory.current") << "4096";
+    budget.limit(dir);
+    check(budget.available==0 && budget.depth(16,8)==1, "pressure underflow");
+    fs::remove_all(dir);
+
+    stream::ReadPool<int> pool(4);
+    std::promise<void> release;
+    auto gate = release.get_future().share();
+    std::vector<std::future<int>> jobs;
+    for (int i=0;i<3;++i)
+        jobs.push_back(pool.submit([gate,i]{gate.wait(); return i;}));
+    auto last = pool.submit([]{return 3;});
+    const auto state = last.wait_for(std::chrono::seconds(5));
+    release.set_value();
+    check(state==std::future_status::ready && last.get()==3,"read across batches");
+    for (Index i=0;i<jobs.size();++i) check(jobs[i].get()==int(i),"read order");
+    auto bad = pool.submit([]() -> int {throw std::runtime_error("bad CT");});
+    reject([&]{bad.get();},"read failure");
+    check(pool.submit([]{return 5;}).get()==5,"pool recovery");
+}
+
 void cases(const Path& root, const Path& self) {
     write_ct(root);
     write_plan(root);
@@ -306,15 +372,44 @@ void cases(const Path& root, const Path& self) {
     reject([&] { run(root, Path("relative"), "cpu", config); }, "relative provider");
     reject([&] { run(root, self, "fail", config); }, "worker failure");
 
+    const auto folder = root/"plan"/"winding-surface";
+    const Index total = starts(Z).size()*starts(Y).size()*starts(X).size();
+    const auto retry = [&] { return run(root, self, "retry", config); };
+    const auto mode = root/"output-mode";
+    for (const auto bad : {"nan", "scalar"}) {
+        std::ofstream(mode) << bad;
+        reject(retry, bad);
+        check(!fs::exists(folder/"winding_tiles.json"), "malformed embedding published");
+        fs::remove(mode);
+        const auto repaired = retry();
+        check(repaired.at("windows_inferred").size_value() == 1 &&
+              repaired.at("windows_kept").size_value() == total-1, "bad reply was not repaired selectively");
+        fs::remove(folder/"winding_tiles.json");
+        fs::remove(folder/"tiles"/"w0000_0000_0000.json");
+    }
+    const auto cpu = [&] { return run(root, self, "cpu", config); };
+    for (const auto mixed : {"mixed", "width"}) {
+        std::ofstream(mode) << mixed;
+        reject(cpu, mixed);
+        check(!fs::exists(folder/"winding_tiles.json"), "mixed embedding layouts published");
+    }
+    std::ofstream(mode) << "surface";
+    const auto surface = cpu();
+    check(surface.at("status").str() == "READY" &&
+          surface.at("sync").at("embedding_channels").size_value() == 0 &&
+          surface.at("windows_inferred").size_value() == total, "surface-only grid");
+    check(cpu().at("windows_inferred").size_value() == 0, "surface-only reuse");
+    fs::remove(mode);
+    fs::remove(folder/"winding_tiles.json");
+
     const auto first = run(root, self, "flip,flip", config);
     check(first.at("status").str() == "READY", "first run not ready");
-    const Index total = starts(Z).size()*starts(Y).size()*starts(X).size();
+    check(first.at("sync").at("embedding_channels").size_value() == 2, "embedding width");
     check(first.at("windows").size_value() == total, "window count");
     // Windows starting at z 64 hold only the invalid value.
     const Index air = starts(Y).size()*starts(X).size();
     check(first.at("air_windows").size_value() == air, "air windows");
 
-    const auto folder = root/"plan"/"winding-surface";
     const auto manifest = read_json(folder/"winding_tiles.json");
     check(manifest.at("schema").str() == "winding-tiles-v1", "manifest schema");
     check(manifest.at("frame").str() == "synthetic", "manifest frame");
@@ -463,6 +558,66 @@ void cases(const Path& root, const Path& self) {
     check(!scripted().at("reusable").boolean(), "unidentified script declared reusable");
     reject(scripted, "unidentified script reuse");
 
+    // Repackage the same grid without changing global sign synchronisation.
+    fs::remove(published);
+    write_plan(root);
+    auto plan=read_json(folder/"PLAN.json").object();
+    const auto windows=plan.extract("windows").mapped().dump();
+    const auto page=folder/"windows-0.json";
+    std::ofstream(page)<<windows;
+    plan["schema"]=Json(std::string("winding-surface-scroll-paged-v1"));
+    plan["pages"]=Json(Json::List{Json(file_hash(page))});
+    plan["count"]=Json(Json::Number{std::to_string(total)});
+    std::ofstream(folder/"PLAN.json")<<Json(std::move(plan)).dump();
+    const auto paged=[&]{return run(root,self,"flip",config);};
+    check(paged().at("windows_inferred").size_value()==total,"paged inference");
+    check(paged().at("windows_kept").size_value()==total,"paged resume");
+    const auto signed_page=folder/"signed-tiles-0.json";
+    const auto entries=read_json(signed_page);
+    check(entries.array().size()==total,"signed page length");
+    const auto original=observe_box(root,{0,0,0},{48,40,40},"paged");
+    check(!original.target.data.empty(),"paged import");
+    RunOptions prepare;
+    prepare.binary_sha256=std::string(64,'1');
+    prepare.output=root/"paged-prepare";
+    const auto prepare_grid=[&]{return scroll_prepare(folder/"paged.json",prepare);};
+    const auto grid_receipt=prepare_grid();
+    check(parse_json(grid_receipt).at("status").str()=="COMPLETE" && grid_receipt==prepare_grid(),
+          "paged field preparation seal");
+    const auto solve=read_json(prepare.output/"complete/solve.json");
+    const auto match=[&](const char* key,const Array& expected) {
+        const auto& product=solve.at("observations").at(key);
+        const auto path=prepare.output/"complete"/product.at("path").str();
+        const auto values=load_array(path);
+        check(file_hash(path)==product.at("sha256").str() && values.shape==expected.shape &&
+              values.data==expected.data,"paged field product mismatch");
+    };
+    match("target",original.target);
+    match("weights",original.weights);
+    match("observed",original.mask);
+    std::ofstream(signed_page,std::ios::app)<<" ";
+    reject(paged,"changed published page");
+    reject([&]{observe_box(root,{0,0,0},{48,40,40},"damaged");},"page checksum");
+    std::ofstream(page,std::ios::app)<<" ";
+    reject(paged,"changed input page");
+
+    // Legacy input with whitespace inside the array exceeds the ordinary
+    // decoder limit. It must publish and reopen using signed pages.
+    fs::remove(published);
+    write_plan(root);
+    const auto large_path=folder/"PLAN.json";
+    auto large=read_json(large_path).dump();
+    const auto start=large.find("\"windows\":[");
+    check(start!=std::string::npos,"legacy window list");
+    large.insert(start+11,16U<<20,' ');
+    std::ofstream(large_path)<<large;
+    reject([&]{read_json(large_path);},"global JSON bound");
+    check(paged().at("windows_inferred").size_value()==total &&
+          paged().at("windows_kept").size_value()==total,"large plan recovery");
+    const auto reread=observe_box(root,{0,0,0},{48,40,40},"large");
+    check(original.target.data==reread.target.data && original.mask.data==reread.mask.data &&
+          original.weights.data==reread.weights.data,"large plan product mismatch");
+
     // A window outside the CT is refused.
     fs::remove(folder/"winding_tiles.json");
     write_plan(root);
@@ -500,6 +655,7 @@ int main(int argc, char** argv) try {
         return provider(argv);
     check(argc == 1, "unknown test arguments");
     Scratch root;
+    resource_cases(root.dir);
     cases(root.dir, fs::canonical(argv[0]));
     return 0;
 } catch (const std::exception& ex) {

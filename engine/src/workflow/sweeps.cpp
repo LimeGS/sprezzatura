@@ -714,11 +714,13 @@ void reclaim_stages(const Path& root) {
             !fs::is_directory(entry.symlink_status())) continue;
         const auto known=[](const fs::directory_entry& item) {
             const auto file=item.path().filename();
-            return (file=="field.npy" || file=="receipt.json") && fs::is_regular_file(item.symlink_status());
+            return (file=="field.npy" || file=="receipt.json" || file=="PRUNED") &&
+                   fs::is_regular_file(item.symlink_status());
         };
         if (!std::all_of(fs::directory_iterator(entry.path()),fs::directory_iterator{},known)) continue;
         fs::remove(entry.path()/"field.npy");
         fs::remove(entry.path()/"receipt.json");
+        fs::remove(entry.path()/"PRUNED");
         fs::remove(entry.path());
         events::warning("stale_staging","removed unpublished sweep copy "+name);
     }
@@ -726,6 +728,43 @@ void reclaim_stages(const Path& root) {
 
 Path generation(const Path& root,Index sweep) {
     return root/("sweep-"+std::to_string(sweep));
+}
+
+constexpr std::string_view pruning_notice="field removed by --keep-sweeps; receipt.json keeps its sha256\n";
+
+bool marked_for_pruning(const Path& dir) {
+    const auto marker=dir/"PRUNED";
+    if (!fs::exists(fs::symlink_status(marker))) return false;
+    const arrays::File file(marker);
+    require(file.size()==pruning_notice.size(),"invalid sweep retention marker");
+    const auto bytes=file.read(0,file.size());
+    require(std::equal(bytes.begin(),bytes.end(),pruning_notice.begin()),"invalid sweep retention marker");
+    return true;
+}
+
+// A restart may need the space before it can allocate even one new
+// generation. The caller holds the exclusive lock and verified all fields.
+void retain_fields(const Path& root,Index stored,Index keep,Index& cursor) {
+    if (stored<=keep) return;
+    for (;cursor<stored-keep;++cursor) {
+        const auto old=generation(root,cursor);
+        if (!fs::exists(fs::symlink_status(old/"field.npy"))) continue;
+        if (!marked_for_pruning(old)) {
+            Stage stage(root);
+            const auto path=stage.dir/"PRUNED";
+            std::ofstream marker(path);
+            marker.exceptions(std::ios::failbit|std::ios::badbit);
+            marker<<pruning_notice;
+            marker.close();
+            sync_path(path);
+            fs::rename(path,old/"PRUNED");
+        }
+        // After a crash either the original field or the durable marker
+        // must remain. Replaying the case with both present is safe.
+        sync_path(old);
+        fs::remove(old/"field.npy");
+        sync_path(old);
+    }
 }
 
 Json report(const Plan& p,const wf_global_v1& state,Index n,
@@ -793,8 +832,9 @@ History check_history(const Path& root,const Plan& p,const Json& identity) {
         require(fs::is_directory(fs::symlink_status(dir)),"missing or invalid sweep generation");
         // --keep-sweeps removes old fields after writing PRUNED. The receipt
         // chain still binds their hashes. The latest field always stays.
-        const bool pruned=n+1<stored && !fs::exists(fs::symlink_status(dir/"field.npy")) &&
-                          fs::is_regular_file(fs::symlink_status(dir/"PRUNED"));
+        const bool marked=marked_for_pruning(dir);
+        require(!marked || n+1<stored,"latest sweep marked for pruning");
+        const bool pruned=marked && !fs::exists(fs::symlink_status(dir/"field.npy"));
         const auto receipt=file_hash(dir/"receipt.json");
         result=read_json(dir/"receipt.json");
         const auto hash=pruned ? result.at("field_sha256").str() : file_hash(dir/"field.npy");
@@ -848,6 +888,7 @@ std::string verify_sweeps(const Path& config,const Path& output,const std::strin
 
 std::string scroll_solve(const Path& config,const RunOptions& options) {
     require(options.until.empty(),"invalid sweep workspace");
+    require(!options.keep_sweeps || *options.keep_sweeps>0,"must keep at least one sweep");
     const auto root=workspace(options.output);
     const auto path=fs::canonical(config);
     const Plan p(path,root,options.binary_sha256);
@@ -861,6 +902,8 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
     const auto seal=root/"complete";
     const auto stop=[&]{return (options.stop && options.stop()) || fs::exists(fs::symlink_status(root/"STOP"));};
     reclaim_stages(root);
+    Index prune_cursor=0;
+    if (options.keep_sweeps) retain_fields(root,stored,*options.keep_sweeps,prune_cursor);
     for (Index n=stored; n<=target; ++n) {
         if (n && (result.at("global_converged").boolean() || stop())) break;
         {
@@ -902,18 +945,7 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
         auto dir=generation(root,n);
         stage.publish(dir,result);
         parent=file_hash(dir/"receipt.json");
-        if (options.keep_sweeps)
-            for (Index m=0; m+*options.keep_sweeps<=n; ++m) {
-                const auto old=generation(root,m);
-                if (!fs::exists(fs::symlink_status(old/"field.npy"))) continue;
-                std::ofstream marker(old/"PRUNED");
-                marker.exceptions(std::ios::failbit|std::ios::badbit);
-                marker << "field removed by --keep-sweeps; receipt.json keeps its sha256\n";
-                marker.close();
-                sync_path(old/"PRUNED");
-                fs::remove(old/"field.npy");
-                sync_path(old);
-            }
+        if (options.keep_sweeps) retain_fields(root,n+1,*options.keep_sweeps,prune_cursor);
     }
     if (result.at("global_converged").boolean() && !sealed) Stage(root).publish(seal,result);
     return result.dump();

@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <iostream>
 #include <stdexcept>
 
@@ -40,6 +41,27 @@ struct Case {
 };
 
 using Values = std::vector<float>;
+
+// Compare each shortcut with the original operations on the very same backend.
+// The usual BF16 tolerance would hide lost rounding between the affine map and skip.
+void check_shortcuts(Backend& b) {
+    Case c{b};
+    const Shape s{2, 32, 3, 5, 7};
+    const auto weight = c.floats(s.c, .5f, 1), bias = c.floats(s.c, .2f, 0);
+    const auto x = c.input(s), skip = c.input(s);
+    const auto same = [](const Values& a, const Values& other) {
+        return a.size() == other.size() && !std::memcmp(a.data(), other.data(), a.size()*sizeof(float));
+    };
+    const auto before = b.download(x);
+    auto expected = b.Backend::normalised_copy(x, weight, bias, 1e-5f);
+    auto actual = b.normalised_copy(x, weight, bias, 1e-5f);
+    if (!same(before, b.download(x)) || !same(b.download(expected), b.download(actual)))
+        throw std::runtime_error("channel normalisation copy changed the input or result");
+    b.Backend::instance_norm_add(expected, weight, bias, 1e-5f, skip, .01f);
+    b.instance_norm_add(actual, weight, bias, 1e-5f, skip, .01f);
+    if (!same(b.download(expected), b.download(actual)))
+        throw std::runtime_error("fused instance normalisation changed the residual result");
+}
 
 // Every operation in a fixed order. Both backends draw the same random numbers.
 std::vector<std::pair<std::string, Values>> run(Backend& backend) {
@@ -157,6 +179,7 @@ int selftest(const std::string& device, const std::string& precision, const std:
     if (precision == "fp32") (void)::setenv("SPREZZATURA_NN_TF32", "0", 0);
     auto candidate = make_backend(device, precision, layout);
     const auto expected = run(*reference), found = run(*candidate);
+    check_shortcuts(*candidate);
     // bfloat16 keeps 8 bits of mantissa, so its limit is relative to the largest value.
     const double limit = precision == "bf16" ? 4e-2 : 2e-4;
     bool passed = true;

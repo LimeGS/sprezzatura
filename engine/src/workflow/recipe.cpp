@@ -1,3 +1,4 @@
+#include "host_budget.hpp"
 #include "wf/pipeline.hpp"
 #include "projection.hpp"
 #include "wf/arrays.hpp"
@@ -439,7 +440,7 @@ bool serial_hashing() {
 std::vector<std::string> file_hashes(const std::vector<Path>& paths) {
     std::vector<std::string> result(paths.size());
     const std::size_t workers=std::min<std::size_t>({paths.size(),8,
-        std::max<std::size_t>(1,std::thread::hardware_concurrency())});
+        host::inspect().threads});
     if (workers<2 || serial_hashing()) {
         for (std::size_t i=0;i<paths.size();++i) result[i]=file_hash(paths[i]);
         return result;

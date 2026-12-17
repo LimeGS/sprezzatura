@@ -5,6 +5,7 @@
 #include "wf/ridge.hpp"
 #include "arrays_detail.hpp"
 #include "stream_worker.hpp"
+#include "host_budget.hpp"
 #include "system_error.hpp"
 
 #include <algorithm>
@@ -17,6 +18,7 @@
 #include <condition_variable>
 #include <csignal>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <fcntl.h>
@@ -68,6 +70,7 @@ struct Settings {
     // Arc lengths in micrometres of the same-fibre pairs that the ridge tracer writes.
     std::vector<double> pair_lags{250, 500, 1000, 2000};
     SheetLock lock;
+    std::string precision_profile_sha256;
     std::string digest; // SHA-256 of the recipe as read
 };
 
@@ -129,8 +132,8 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
     s.border = count("border", s.border, 0, 96);
     s.batch = count("batch", s.batch, 1, 64);
     // By default the decoders take a quarter of the threads and the tracers the rest.
-    const Index threads = std::max<Index>(4, std::thread::hardware_concurrency());
-    s.readers = count("readers", std::clamp<Index>(threads/4, 2, 8), 1, 64);
+    const Index threads = host::inspect().threads;
+    s.readers = count("readers", std::clamp<Index>(threads/4, 1, 8), 1, 64);
     s.tracers = count("tracers", std::clamp<Index>(threads > s.readers ? threads-s.readers : 1, 1, 256),
                       1, 256);
     s.block = count("trace_block", s.block, 16, 512);
@@ -225,16 +228,18 @@ class Worker : public stream::Worker {
     static std::vector<std::string> command(const Path& executable, const Path& checkpoint,
                                             const std::string& device, const Path& stage,
                                             const Settings& s) {
-        return {executable.string(), "qual-v2", device, checkpoint.string(), stage.string(),
+        std::vector<std::string> args{executable.string(), "qual-v2", device, checkpoint.string(), stage.string(),
                 "--stream", std::to_string(s.window), std::to_string(s.border),
                 std::to_string(s.batch), s.precision, s.engine,
                 s.ridge ? "nodes" : s.source_check ? "both" : "pooled"};
+        if (!s.precision_profile_sha256.empty()) args.push_back(s.precision_profile_sha256);
+        return args;
     }
 public:
     Worker(const Path& executable, const Path& checkpoint, const std::string& device,
-           const Path& stage, const Settings& s, std::function<bool()> interrupted)
+           const Path& stage, const Settings& s, std::function<bool()> interrupted, bool tune)
         : stream::Worker(command(executable, checkpoint, device, stage, s), std::move(interrupted),
-                         "presence worker") {}
+                         "presence worker",tune) {}
     void predict(const U8* windows, Index count, Index window_bytes, U8* cores, Index core_bytes) {
         request(count);
         transmit(windows, count*window_bytes);
@@ -1443,11 +1448,15 @@ public:
 } // namespace
 
 std::string fibre_stream(const Path& config, const Path& provider, const Path& checkpoint,
-                         const std::string& devices, const RunOptions& options) {
+                         const std::string& selection, const RunOptions& options) {
+    const bool tune = selection=="auto";
+    const auto devices = tune ? host::automatic(host::discover(),true) : selection;
     require(provider.is_absolute(), "the provider path must be absolute");
     const ArrayReader* reader = nullptr;
     std::unique_ptr<ArrayReader> owner;
-    const auto s = parse(config, reader, owner);
+    auto s = parse(config, reader, owner);
+    if (const char* profile = std::getenv("SPREZZATURA_NN_PRECISION_PROFILE"); profile && *profile)
+        s.precision_profile_sha256 = file_hash(profile);
     std::vector<std::string> names;
     for (std::size_t at = 0; at <= devices.size();) {
         const auto end = std::min(devices.find(',', at), devices.size());
@@ -1474,7 +1483,7 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     const auto stop = [&] { return bool(options.stop && options.stop()); };
     std::vector<std::unique_ptr<Worker>> workers;
     for (const auto& name : names)
-        workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, stop));
+        workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, stop,tune));
     try {
         for (auto& worker : workers) worker->ready();
     } catch (...) {
@@ -1557,6 +1566,8 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     report["border"] = whole(s.border);
     report["batch"] = whole(s.batch);
     report["precision"] = Json(s.precision);
+    if (!s.precision_profile_sha256.empty())
+        report["precision_profile_sha256"] = Json(s.precision_profile_sha256);
     report["engine"] = Json(s.engine);
     report["air"] = whole(std::uint64_t(s.air));
     report["devices"] = whole(names.size());

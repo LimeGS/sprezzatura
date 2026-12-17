@@ -1,5 +1,6 @@
 #include "wf/pipeline.hpp"
 #include "event_limits.hpp"
+#include "stream_devices.hpp"
 #include "wf/calibration.hpp"
 #include "wf/correction.hpp"
 #include "wf/crossings.hpp"
@@ -138,6 +139,7 @@ std::string error_text(const std::exception& e) {
 
 constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura doctor
+  sprezzatura resources inspect --json
   sprezzatura mcp --root DIRECTORY
   sprezzatura worker --root DIRECTORY --assignment JOB.json
   sprezzatura worker --root DIRECTORY --queue SUBDIR [--once]
@@ -156,10 +158,10 @@ constexpr auto help=R"(Sprezzatura | native scientific workflows
   sprezzatura report --output DIR | --log FILE
   sprezzatura infer|infer-tiles --config RECIPE.json --provider ABS_PATH --checkpoint FILE
                      --model winding-surface|qual-v2|sd2 [--device cpu|cuda:N] --output NEW_DIR
-  sprezzatura fibres --config FIBRES.json [--provider ABS_PATH] --checkpoint FILE
-                     [--device cuda:0[,cuda:1...]] --output NEW_DIR
-  sprezzatura winding --config WINDING.json [--provider ABS_PATH] --checkpoint FILE
-                      [--device cuda:0[,cuda:1...]] --output SCROLL_PLAN_DIR
+  sprezzatura fibres --config FIBRES.json [--provider ABS_PATH] --checkpoint FILE [--precision-profile FILE]
+                     [--device auto|cuda:0[,cuda:1...]] --output NEW_DIR
+  sprezzatura winding --config WINDING.json [--provider ABS_PATH] --checkpoint FILE [--precision-profile FILE]
+                      [--device auto|cuda:0[,cuda:1...]] --output SCROLL_PLAN_DIR
   sprezzatura scroll plan --config FILE
   sprezzatura scroll prepare --config FILE --output DIR
   sprezzatura scroll run --config VOLUME.json --output DIR [--sweeps N]
@@ -264,6 +266,17 @@ struct Args {
 // native worker sprezzatura-nn beside this program, or in the bin directory beside its
 // directory. SPREZZATURA_PROVIDER names another worker.
 std::string model_worker(Args& args) {
+#ifndef SPREZZATURA_SDK
+    // CLI only. Never change process-wide variables in an SDK host.
+    if (args.has("--precision-profile")) {
+        const auto file = args.take("--precision-profile");
+        if (file.empty() || !std::filesystem::is_regular_file(file))
+            throw Error("expected a precision profile file");
+        const auto path = std::filesystem::absolute(file);
+        if (::setenv("SPREZZATURA_NN_PRECISION_PROFILE", path.c_str(), 1) != 0)
+            throw Error("cannot configure precision profile");
+    }
+#endif
     if (args.has("--provider")) return args.take("--provider");
     if (const char* named=std::getenv("SPREZZATURA_PROVIDER"); named && *named) return named;
     Path self;
@@ -435,6 +448,9 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
 #endif
     }
     const auto emit=[&out,&reported](const std::string& json,int code=0) { return emit_to(out,reported,json,code); };
+    if (command=="resources" && argc==4 && std::string_view(argv[2])=="inspect" &&
+        std::string_view(argv[3])=="--json")
+        return emit(host::describe(host::inspect(),host::discover()));
     if (command=="mcp") {
 #ifdef SPREZZATURA_SDK
         throw Error("mcp is a stdio server, run it with the sprezzatura executable");

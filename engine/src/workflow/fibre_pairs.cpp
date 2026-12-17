@@ -1,3 +1,4 @@
+#include "host_budget.hpp"
 // SPDX-License-Identifier: Apache-2.0
 #include "fibre_pair_pages.hpp"
 
@@ -105,7 +106,7 @@ Constraints read_pairs(const Path& file, Shape shape, const Geometry& geometry, 
     // A single bounded crop backs the paged support callback and lazy NPZ
     // embedding reader. Keep their accesses ordered on one thread.
     const auto threads = (emit || lazy_embedding)
-        ? 1 : std::min<std::size_t>(8, std::max(1U, std::thread::hardware_concurrency()));
+        ? 1 : std::min<std::size_t>(8, host::inspect().threads);
     const std::size_t batch = emit ? page_rows : std::size_t(1) << 16;
     auto finish = [&] {
         const auto n = result.weights.data.size();

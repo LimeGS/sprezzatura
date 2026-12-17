@@ -111,3 +111,137 @@ in setup. CuPy reports its own setup and iteration wall times plus GPU
 events for loop phases. Both include initial assembly in setup. Preserve
 the separate timings and repeat measurement. The fixed order, different
 sampling and compilation costs preclude a speedup claim from this check.
+
+## Can direct SLIM run ten times faster?
+
+The reference for a new speedup claim is the direct FP64 backend at
+`b1e55e82b0ea4051abe654e6d5c24248601fd350` on the same GPU. No paired
+device measurement is available for this change. The CPU experiment
+below measures sparse topology construction. The earlier L4 experiment
+measures another implementation. Neither establishes a tenfold gain or
+a universal hardware limit.
+
+### Conditional limits from the recorded L4 solves
+
+Use the [original observations](../../components/cli/tools/flatboi-recovery/slim-cuda-observations.json)
+under `final.native_solve`. Each input has three warm CUDA runs on 18,432
+faces with CuPy and cuDSS 1.0.0.35. Let T be wall time, S setup time and
+I iteration time in the same run. If only phase P changes and takes
+nonnegative time, the new time is at least T − P. Therefore the maximum
+ratio of medians is median(T) / median(T − P). Compute the residual
+within each run before taking medians. A tenfold gain requires removing
+at least 90% of the original time.
+
+| Input and seed | Steps | T (ms) | S (ms) | I (ms) | 10× budget (ms) | Only setup changes | Only loop changes |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 1447 | 17 | 183.61 | 112.59 | 63.43 | 18.36 | 2.57× | 1.52× |
+| 0306B | 162 | 744.90 | 106.66 | 628.69 | 74.49 | 1.17× | 6.49× |
+| 1447-native | 31 | 230.60 | 107.55 | 114.89 | 23.06 | 1.88× | 2.00× |
+| 0306B-native | 200 | 886.08 | 104.71 | 773.12 | 88.61 | 1.13× | 7.84× |
+
+Both S and I individually exceed T/10 in all twelve observations.
+For 0306B-native even free setup leaves about 80.5 ms for 200 iterations
+after other costs, roughly 0.40 ms per step versus 3.87 ms observed.
+This seed reached its iteration limit without convergence. Dropping
+iterations changes the experiment. The recorded loop includes assembly,
+factorization, solution and line search. It cannot isolate cuDSS time.
+
+```python
+import json
+from pathlib import Path
+from statistics import median
+
+path = Path("components/cli/tools/flatboi-recovery/slim-cuda-observations.json")
+for name, case in json.loads(path.read_text())["final"]["native_solve"].items():
+    rows = [r for r in case["rows"] if r["backend"] == "cuda"]
+    assert len(rows) == 3
+    total = median(r["seconds"] for r in rows)
+    for phase in ("setup_seconds", "iteration_seconds"):
+        assert all(r["receipt"][phase] > r["seconds"] / 10 for r in rows)
+        residual = [r["seconds"] - r["receipt"][phase] for r in rows]
+        print(name, phase, total / median(residual))
+```
+
+The direct solver already performs one symbolic analysis. Its local
+weights depend on the current UVs. Each accepted update can change matrix
+values, so blindly reusing numerical factors changes the linear system.
+The next step depends on the accepted trial, including the flip bound
+and energy test. Parallel independent charts can improve throughput
+without shortening this dependency chain. For the default ordering,
+[cuDSS 1.0 phase semantics](https://docs.nvidia.com/cuda/cudss/1.0.0/types.html)
+give refactorization the same behavior as factorization. Keep numerical
+error checks after each phase.
+
+### CPU topology experiment
+
+The [raw measurements](../../records/evidence/slim-topology-host.json)
+compare identical grid inputs with the reference above on a Xeon 8573C.
+The implementation counts entries up front, sorts packed keys in the
+original accumulation order and fills disjoint row ranges with up to
+four workers. Times include host allocation and construction. Each
+process also serializes seven arrays outside the timer. Their SHA-256
+matched on all runs.
+
+| Faces | Reference median | Candidate median | Ratio | Faster pairs |
+|---|---:|---:|---:|---:|
+| 18,432 | 3.97 ms | 2.82 ms | 1.41× | 10/12 |
+| 524,288 | 106.71 ms | 65.78 ms | 1.62× | 12/12 |
+| 2,097,152 | 491.08 ms | 324.80 ms | 1.51× | 11/12 |
+
+On the largest grid median peak process RSS rose from 432,168 to
+435,968 KiB. Timing varies across processes. These grids do not
+establish performance on irregular scrolls. To repeat on Linux x86-64,
+set BASE to the reference checkout. Swap executable order on alternate
+pairs, discard the first pair and retain 12 pairs for each side length.
+
+```bash
+set -euo pipefail
+for root in "$BASE" "$PWD"; do
+    c++ -std=c++20 -O2 -fno-fast-math -ffp-contract=off -pthread \
+        -I"$root/engine/backends/cuda/slim" tests/integration/slim_topology_bench.cpp \
+        -o "$root/topology-bench"
+done
+for side in 96 512 1024; do
+    for pair in {0..12}; do
+        order=("$PWD" "$BASE")
+        if ((pair % 2)); then order=("$BASE" "$PWD"); fi
+        for root in "${order[@]}"; do
+            "$root/topology-bench" "$side" | sha256sum
+        done
+    done
+done
+```
+
+### Matched device experiment
+
+The plugin caches only the immutable NVRTC binary per SM architecture
+while loaded. A fresh module resolves all seven functions for its current
+CUDA context before the iteration loop. Unloading the library can evict
+the cache. The ABI field `compile_s` includes cache lookup, compilation
+on a miss, module load and function resolution. It overlaps `setup_s`.
+The first assembly and symbolic analysis belong to setup. Subsequent
+assembly, factor and solve, and search are subintervals of the loop.
+
+The extended job retains the candidate profile in `slim-profile.log`.
+For comparison build both plugins with the same compiler, flags and
+pinned libraries. Select one idle GPU. Use trusted absolute plugin
+paths and independently recorded SHA-256 values. Pass the same frozen
+OBJ as in the real mesh check above.
+
+```bash
+"$SCIENCE_PYTHON" -I tools/ci/bench_slim_direct.py \
+    --baseline "$OLD_PLUGIN" --baseline-sha256 "$OLD_SHA" \
+    --candidate "$NEW_PLUGIN" --candidate-sha256 "$NEW_SHA" \
+    --seed "$SEED" --seed-sha256 "$SEED_SHA"
+```
+
+The [benchmark](../../tools/ci/bench_slim_direct.py) records one initial
+call per case and library separately. It then alternates order over 12
+pairs. The elapsed field covers the native solve through final validation,
+excluding Python allocation, OBJ loading and rendering. It requires
+byte-identical FP64 UVs and energy histories, unchanged counters and
+inputs, and independently decoded endpoint energies and orientation.
+Compare paired ratios and the ratio of medians per input. The candidate
+profile alone reports conditional bounds and cannot establish improvement.
+Retain the separate dense oracle, CuPy and product checks before claiming
+equivalence. Report any regression, including the first call, separately.

@@ -128,6 +128,23 @@ make verify CORE=/path/to/winding-field CLI=/path/to/winding-field-cli OUT=/tmp/
   the native executable once. Fingerprints apply to this invocation only.
   This is local evidence. It does not authorize a release.
 
+### Release CPU checks
+
+Use the locked Linux x86-64 Python 3.12.12 environment for the
+[recorded comparison](golden-cpu.md#replaying-the-211-reference).
+Install Studio test dependencies in `studio/.venv`. Configure the reference
+interpreters and checkouts above. Run `make verify-release-cpu PLAN=1`,
+then `make verify-release-cpu OUT=/absolute/new/directory` on a clean checkout.
+
+This target extends `verify` with separate exact and recorded comparisons,
+the 242-case CLI replay, isolated product installations, three native
+geometry comparisons, the Studio host routes and the CPU science profile.
+The science profile can leave optional inputs blocked. Inspect
+`operation-science-report.json` and `host-routes-report.json` separately.
+The host reports cannot authorize deployed operations. The full
+`qualify` plan includes these checks and still requires the image,
+physical devices, external evidence and service tests.
+
 ## Hardware and services
 
 See [the private GPU runner](gpu-runner.md) for the two-device procedure.
@@ -228,6 +245,18 @@ process startup. The second launch may benefit from the OS file cache.
 These observations do not establish a performance improvement.
 
 ## Release evidence
+
+Initialize a fresh inventory from the clean candidate before collecting
+evidence. Choose a new directory with an existing private parent.
+
+```sh
+export QUALIFICATION_EVIDENCE=/absolute/private/new-campaign
+python -I tools/qualification/qualification.py init-evidence "$QUALIFICATION_EVIDENCE"
+```
+
+The command checks the active trees and writes the current revision.
+It preserves the open phase and requires an unassessed operation matrix.
+It records no approvals. Use a different path for `OUT`.
 
 For a new release, set `QUALIFICATION_EVIDENCE` to a private campaign
 directory outside the checkout. It holds `state.json`, `compatibility.csv`

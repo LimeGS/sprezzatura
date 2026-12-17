@@ -8,6 +8,12 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+### Release qualification
+
+- Prepare a private evidence directory from the current revision and reviewed trees.
+- Run the release CPU comparisons, isolated installs and host replays with
+  `make verify-release-cpu`. Require the same checks in `make qualify`.
+
 ### Native runtime profiles
 
 - Fill direct SLIM rows in parallel on large charts, reuse compiled CUDA

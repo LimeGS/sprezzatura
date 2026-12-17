@@ -12,7 +12,7 @@ SCIENCE_PYTHON ?= $(PYTHON)
 REFERENCE_PYTHON ?= $(PYTHON)
 ACTIVE_REFERENCE_PYTHON ?= $(PYTHON)
 export CORE_PYTHON SCIENCE_PYTHON REFERENCE_PYTHON ACTIVE_REFERENCE_PYTHON QUALIFICATION_EVIDENCE CORE CLI PACKAGES WINDING_FIELD_CLI_IMAGE
-CAMPAIGNS := test-cpu test-ct test-cuda test-multigpu test-resume verify-lean runtime-check contract-check test-studio e2e verify qualify
+CAMPAIGNS := test-cpu test-ct test-cuda test-multigpu test-resume verify-lean runtime-check contract-check test-studio e2e verify verify-release-cpu qualify
 .PHONY: $(CAMPAIGNS) test-profiles
 $(CAMPAIGNS):
 	@$(PYTHON) tools/qualification/qualification.py $@ $(if $(OUT),--output "$(OUT)") $(if $(filter 1,$(PLAN)),--plan)

@@ -1,4 +1,9 @@
 {
+  "release_cpu_campaign": {
+    "command": "make verify-release-cpu",
+    "inventory": "python -I tools/qualification/qualification.py init-evidence",
+    "qualified": false
+  },
   "adaptive_workers_74": {
     "base": "2cc4f61737d110f7cfe2785ab2ac7d997709d297",
     "qualified": false,

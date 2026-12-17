@@ -50,6 +50,66 @@ class Qualification(unittest.TestCase):
         self.root = Path(temp.name)
         self.out = self.root / "new"
 
+    def test_release_cpu_replays(self):
+        jobs = {j.name: j for j in q.plan("qualify", self.out)}
+        self.assertIn("--recorded", jobs["recorded-cpu"].argv)
+        self.assertIn("--ci", jobs["exact-cpu"].argv)
+        self.assertIn("@../../tests/data/cli-regressions.txt", jobs["cli-replay"].argv)
+        for name in ("recorded-cpu", "exact-cpu", "cli-replay", "host-routes"):
+            self.assertEqual(jobs[name].requires, ("installed-identity",))
+            self.assertEqual(jobs[name].backend, "cpu")
+        cpu = {j.name: j for j in q.plan("verify-release-cpu", self.out)}
+        self.assertTrue(all(j.backend == "cpu" for j in cpu.values()))
+        for name in (
+            "exact-cpu",
+            "recorded-cpu",
+            "cli-replay",
+            "host-routes",
+            "operation-science",
+            "geometry-reference",
+            "correction-reference",
+            "chart-reference",
+            "isolated-products",
+        ):
+            self.assertEqual(cpu[name], jobs[name])
+        self.assertIn("workflow_surface_app", cpu["ct-build"].argv)
+        self.assertIn("sprezzatura", cpu["ct-build"].argv)
+        report = self.root / "replay.xml"
+        for count in (241, 242, 243):
+            report.write_text(
+                f'<testsuite tests="{count}" failures="0" errors="0" skipped="0">'
+                + "<testcase/>" * count
+                + "</testsuite>"
+            )
+            self.assertEqual(
+                q.junit_status(report, expected_tests=242),
+                "PASS" if count == 242 else "FAIL",
+            )
+
+    def test_fresh_campaign(self):
+        original = q.git
+        with patch.object(q, "git") as git:
+            git.side_effect = lambda *args: (
+                "" if args[0] == "status" else original(*args)
+            )
+            q.init_evidence(self.out)
+            self.assertRaises(FileExistsError, q.init_evidence, self.out)
+            self.assertRaises(ValueError, q.init_evidence, q.ROOT / "records")
+        state = json.loads((self.out / "state.json").read_text())
+        self.assertFalse(state["qualified"])
+        self.assertEqual(state["phase"], "P01")
+        self.assertEqual(
+            state["integrated_candidate"]["monorepo"], q.git("rev-parse", "HEAD")
+        )
+        gaps = q.matrix_gaps(self.out)
+        self.assertNotIn("monorepo revision changed", gaps)
+        self.assertNotIn("component trees changed", gaps)
+        self.assertIn("multigpu", gaps)
+        self.assertIn("first open phase P01", gaps)
+        self.assertEqual(sum(":C_" in gap for gap in gaps), 240)
+        with patch.object(q, "git", return_value="dirty"):
+            self.assertRaises(ValueError, q.init_evidence, self.root / "dirty")
+
     def test_plans_are_ordered_and_unique(self):
         for action in q.ACTIONS:
             with self.subTest(action=action):

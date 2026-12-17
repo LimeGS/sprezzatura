@@ -3,6 +3,12 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Release CPU campaign
+
+The [release CPU target](qualification.md#release-cpu-checks) includes the recorded
+comparison and the installed CLI replay. Initialize each private inventory
+from the reviewed commit. Host results leave the deployed matrix open.
+
 ## Surface extraction and flattening acceleration · 16 December 2026
 
 Accelerated CPU surface extraction, cell guards, OBJ I/O, LSCM/SLIM/ARAP/Tutte/MVC flattening, and cylindrical `spiral_grid` projection with zero new dependencies on `perf/surface-extraction-flattening` from `main` (`2051fe9b`), preserving exact `0-ULP` `extract_mesh == extract_slabs` output, `1e-12` LSCM relative residual (`1e-24` squared) via `TwoSum` + `std::fma` compensated refinement, `< 8192`-byte OBJ line limits, and `RLIMIT_AS <= 512 MiB` single-thread safety.

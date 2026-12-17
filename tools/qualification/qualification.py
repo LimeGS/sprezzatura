@@ -70,6 +70,7 @@ ACTIONS = (
     "test-studio",
     "e2e",
     "verify",
+    "verify-release-cpu",
     "qualify",
 )
 
@@ -97,7 +98,8 @@ def python_for(name):
 
 def plan(action: str, out: Path) -> list[Check]:
     release = action == "qualify"
-    verify = release or action == "verify"
+    release_cpu = release or action == "verify-release-cpu"
+    verify = release_cpu or action == "verify"
     cpu = verify or action == "test-cpu"
     resume = action == "test-resume"
     lean = verify or action == "verify-lean"
@@ -211,6 +213,7 @@ def plan(action: str, out: Path) -> list[Check]:
                 if cpu
                 else []
             ),
+            *(["sprezzatura", "workflow_surface_app"] if release_cpu else []),
             requires=("ct-configure",),
         )
         add(
@@ -251,6 +254,62 @@ def plan(action: str, out: Path) -> list[Check]:
             out / "portable-cpu",
             requires=("installed-identity",),
         )
+        if release_cpu:
+            for name in ("geometry", "correction", "chart"):
+                add(
+                    f"{name}-reference",
+                    science,
+                    "-I",
+                    f"tests/integration/{name}_reference.py",
+                    build_dir / "sprezzatura",
+                    requires=("ct-build", "installed-identity"),
+                )
+            add(
+                "operation-science",
+                science,
+                "-I",
+                "-B",
+                "tools/qualification/operation_science.py",
+                "--profile",
+                "cpu",
+                "--output",
+                out / "operation-science-report.json",
+                requires=("ct-build", "installed-identity"),
+            )
+            for name, mode in (("exact-cpu", "--ci"), ("recorded-cpu", "--recorded")):
+                add(
+                    name,
+                    science,
+                    "-I",
+                    "tools/qualification/golden_cpu.py",
+                    mode,
+                    "--output",
+                    out / name,
+                    requires=("installed-identity",),
+                )
+            tests(
+                "cli-replay",
+                science,
+                CLI,
+                "--tb=short",
+                "@../../tests/data/cli-regressions.txt",
+                "tests/test_native_cli.py::test_new_cli_defaults_native_and_records_requested_controls",
+                "tests/test_native_cli.py::test_run_and_plan_resolve_flattening_only_at_new_cli_boundary",
+                "tests/test_field_cpu.py::test_pool_admission_reserves_parent_threads_and_memory",
+                installed=True,
+            )
+            add(
+                "host-routes",
+                STUDIO / ".venv/bin/python",
+                "-I",
+                "-B",
+                "tools/qualification/operation_replay.py",
+                "--cli-python",
+                science,
+                "--output",
+                out / "host-routes-report.json",
+                requires=("installed-identity",),
+            )
         add(
             "grid-native",
             "ctest",
@@ -430,6 +489,15 @@ def plan(action: str, out: Path) -> list[Check]:
         )
     if lean or (studio and not os.environ.get("PACKAGES")):
         add("packages", py, "tools/packaging/packages.py", dist)
+    if release_cpu:
+        add(
+            "isolated-products",
+            py,
+            "-I",
+            "tools/qualification/isolated_products.py",
+            dist,
+            requires=("packages",),
+        )
     if lean:
         add("proofs", "lake", "--wfail", "build", cwd=CORE / "lean-verification")
         add(
@@ -1221,6 +1289,65 @@ def _operation_evidence(folder, state, contract, rows, head, raw_matrix, raw_con
     return gaps
 
 
+RELEASE_CHECKS = (
+    "real-scroll-qualification",
+    "macos-arm64",
+    "playwright-oidc-stack",
+    "gpu-slim-hardware",
+    "multigpu",
+)
+
+
+def init_evidence(folder: Path) -> None:
+    """Start a private inventory without transferring any previous approvals."""
+    folder = folder.resolve()
+    if folder.is_relative_to(ROOT) or git("status", "--porcelain"):
+        raise ValueError("use a clean checkout and a new directory outside it")
+    head = git("rev-parse", "HEAD")
+    trees = candidate_trees(head)
+    if (
+        trees
+        != json.loads((ROOT / "provenance/import.json").read_bytes())["active_trees"]
+    ):
+        raise ValueError("component trees changed")
+    source = ROOT / "records"
+    matrix = (source / "compatibility.csv").read_bytes()
+    rows = list(csv.DictReader(io.StringIO(matrix.decode("utf-8"))))
+    ids = {r["operation_id"] for r in rows}
+    if (
+        not ids
+        or len(ids) != len(rows)
+        or ids != set(json.loads(_OPERATION_CHECKS.read_bytes()))
+        or any(row[key] != "NOT_RUN" for row in rows for key in RELEASE_COLUMNS)
+    ):
+        raise ValueError("expected a complete unassessed operation matrix")
+    state = {
+        "campaign": f"{head[:12]}-{time.time_ns()}",
+        "qualified": False,
+        "phase": json.loads((source / "state.json").read_bytes())["phase"],
+        "integrated_candidate": {"monorepo": head, "component_trees": trees},
+        "checks": {key: {"status": "NOT_RUN"} for key in RELEASE_CHECKS},
+    }
+    if git("rev-parse", "HEAD") != head or git("status", "--porcelain"):
+        raise ValueError("checkout changed during initialization")
+    folder.mkdir(mode=0o700)
+    (folder / "compatibility.csv").write_bytes(matrix)
+    (folder / "state.json").write_text(json.dumps(state, indent=2) + "\n")
+
+
+def candidate_trees(head: str) -> dict[str, str]:
+    trees = git(
+        "rev-parse",
+        f"{head}:components/core",
+        f"{head}:components/cli",
+        f"{head}:studio",
+    ).splitlines()
+    return dict(zip(("core", "cli", "studio"), trees, strict=True))
+
+
+RELEASE_COLUMNS = ("C_contract", "C_UI_API_MCP", "C_execution", "C_science")
+
+
 def matrix_gaps(folder: Path) -> list[str]:
     """The maintained release inventory must cover the current candidate."""
     folder = folder.resolve()
@@ -1230,7 +1357,7 @@ def matrix_gaps(folder: Path) -> list[str]:
         )
     except ValueError:
         return ["invalid campaign state"]
-    columns = ("C_contract", "C_UI_API_MCP", "C_execution", "C_science")
+    columns = RELEASE_COLUMNS
     raw_matrix = (folder / "compatibility.csv").read_bytes()
     with io.StringIO(raw_matrix.decode("utf-8"), newline="") as stream:
         reader = csv.DictReader(stream)
@@ -1276,13 +1403,7 @@ def matrix_gaps(folder: Path) -> list[str]:
     if candidate.get("monorepo") != head:
         gaps.append("monorepo revision changed")
     locked = json.loads((ROOT / "provenance/import.json").read_bytes())["active_trees"]
-    trees = git(
-        "rev-parse",
-        f"{head}:components/core",
-        f"{head}:components/cli",
-        f"{head}:studio",
-    ).splitlines()
-    current = dict(zip(("core", "cli", "studio"), trees, strict=True))
+    current = candidate_trees(head)
     if candidate["component_trees"] != locked or locked != current:
         gaps.append("component trees changed")
     if identity.is_file() and not current_runtime(
@@ -1294,13 +1415,7 @@ def matrix_gaps(folder: Path) -> list[str]:
             folder, state, installed, rows, head, raw_matrix, raw_contract
         )
     )
-    for name in (
-        "real-scroll-qualification",
-        "macos-arm64",
-        "playwright-oidc-stack",
-        "gpu-slim-hardware",
-        "multigpu",
-    ):
+    for name in RELEASE_CHECKS:
         item = state["checks"].get(name, {})
         if (
             item.get("status") != "PASS"
@@ -1313,7 +1428,7 @@ def matrix_gaps(folder: Path) -> list[str]:
     return gaps
 
 
-def junit_status(path, skipped=None):
+def junit_status(path, skipped=None, *, expected_tests=None):
     """Accept the flat test suites written by pytest, with complete counters."""
     root = ET.parse(path).getroot()
     if root.tag == "testsuite":
@@ -1372,6 +1487,8 @@ def junit_status(path, skipped=None):
         key in root.attrib and root.get(key) != str(value)
         for key, value in totals.items()
     ):
+        return "FAIL"
+    if expected_tests is not None and totals["tests"] != expected_tests:
         return "FAIL"
     return "INCONCLUSIVE" if totals["skipped"] else "PASS"
 
@@ -1433,6 +1550,10 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
     ):
         env.pop(variable, None)
     env["WINDING_FLATBOI_CACHE"] = str(out / "empty-historical-cache")
+    if check.name == "operation-science":
+        env["SPREZZATURA_SURFACE_APP"] = str(
+            out / "ct/engine/tests/workflow_surface_app"
+        )
     if check.name == "native-crops":
         suffix = "dylib" if sys.platform == "darwin" else "so"
         for kernel in ("geometry", "qual"):
@@ -1445,7 +1566,7 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
     elif check.name in ("cuda-field", "cuda-field-multi", "cuda-notebook"):
         env["WF_SOLVER_LIBRARY"] = str(out / "field-cuda/libwf_solver.so")
         env["WF_CUDA_LIBRARY"] = str(out / "field-cuda/libwf_cuda.so")
-    if check.name == "cli-cpu":
+    if check.name in ("cli-cpu", "cli-replay"):
         env.pop("WINDING_REQUIRE_CUDA", None)
         if Path("/opt/vc3d/AppRun").is_file():
             return record | {
@@ -1456,6 +1577,7 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
         "installed-identity",
         "sdk-cli",
         "cli-cpu",
+        "cli-replay",
         "cli-frozen-core",
         "cli-resume",
         "cli-reference",
@@ -1499,7 +1621,11 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
         elif "--junitxml" in check.argv:
             path = out / f"{check.name}.xml"
             record["skipped_tests"] = []
-            record["status"] = junit_status(path, record["skipped_tests"])
+            record["status"] = junit_status(
+                path,
+                record["skipped_tests"],
+                expected_tests=242 if check.name == "cli-replay" else None,
+            )
             record["junit_sha256"] = digest(path)
         elif check.name == "multigpu":
             report = json.loads(log.read_bytes(), object_pairs_hook=_unique_fields)
@@ -1605,6 +1731,14 @@ def main():
         return 0
     if sys.argv[1:] == ["compare-gpus"]:
         compare_gpus()
+        return 0
+    if sys.argv[1:2] == ["init-evidence"] and len(sys.argv) == 3:
+        try:
+            init_evidence(Path(sys.argv[2]))
+        except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+            print(json.dumps({"status": "FAIL", "reason": str(exc)}))
+            return 1
+        print(json.dumps({"status": "NOT_RUN", "qualified": False}))
         return 0
     if sys.argv[1:2] == ["check-matrix"] and len(sys.argv) in (2, 3):
         gaps = matrix_gaps(

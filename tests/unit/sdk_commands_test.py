@@ -15,8 +15,15 @@ from sprezzatura import commands, workflow
 class GeneratedCommands(unittest.TestCase):
     def test_single_publication_per_run(self):
         from concurrent.futures import ThreadPoolExecutor
+        from threading import Event
 
-        from sprezzatura.worker import CATALOGUE_SHA256, QueueError, WorkerQueue, encode
+        from sprezzatura.worker import (
+            CATALOGUE_SHA256,
+            QueueError,
+            WorkerQueue,
+            digest,
+            encode,
+        )
 
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
@@ -36,6 +43,30 @@ class GeneratedCommands(unittest.TestCase):
                 )
             )
             meta = {"operation": "run", "config_sha256": "d" * 64}
+            entered, release = Event(), Event()
+
+            def fail_publish(*_):
+                entered.set()
+                self.assertTrue(release.wait(5))
+                raise FileExistsError
+
+            with (
+                ThreadPoolExecutor(max_workers=2) as pool,
+                patch("sprezzatura.worker._publish", fail_publish),
+            ):
+                writer = pool.submit(client.submit, run, meta)
+                self.assertTrue(entered.wait(5))
+                reader = pool.submit(client.status, run)
+                try:
+                    with self.assertRaises(TimeoutError):
+                        reader.result(timeout=0.1)
+                finally:
+                    release.set()
+                with self.assertRaises(QueueError):
+                    writer.result()
+                with self.assertRaises(QueueError) as missing:
+                    reader.result()
+                self.assertEqual(missing.exception.code, "ENGINE_NOT_FOUND")
             with patch("sprezzatura.worker.uuid.uuid4") as new_id:
                 new_id.return_value.hex = "f" * 32
                 existing = inbox / ("f" * 32 + ".json")
@@ -66,6 +97,53 @@ class GeneratedCommands(unittest.TestCase):
                 client.submit(
                     run, {**current, "manifest_sha256": "a" * 64}, action="resume"
                 )
+            results = pending / "results" / current["attempt_id"]
+            results.mkdir(parents=True)
+            identity = {
+                key: current[key] for key in ("attempt_id", "assignment_sha256")
+            }
+            raw = encode(
+                {
+                    **identity,
+                    "schema": "sprezzatura-completion-v1",
+                    "process_identity": {
+                        key: current[key] for key in ("binary_sha256", "argv_sha256")
+                    },
+                    "manifest_sha256": "a" * 64,
+                    "exit_code": 3,
+                    "result": {},
+                }
+            )
+            (results / "result.json").write_bytes(raw)
+            (results / "event.json").write_bytes(
+                encode(
+                    {
+                        **identity,
+                        "schema": "sprezzatura-queue-event-v1",
+                        "status": "PAUSED",
+                        "exit_code": 3,
+                        "result_sha256": digest(raw),
+                    }
+                )
+            )
+            paused = client.status(run)
+            entered.clear()
+            release.clear()
+            with (
+                ThreadPoolExecutor(max_workers=2) as pool,
+                patch("sprezzatura.worker._publish", fail_publish),
+            ):
+                writer = pool.submit(client.submit, run, paused, action="resume")
+                self.assertTrue(entered.wait(5))
+                reader = pool.submit(client.status, run)
+                try:
+                    with self.assertRaises(TimeoutError):
+                        reader.result(timeout=0.1)
+                finally:
+                    release.set()
+                with self.assertRaises(QueueError):
+                    writer.result()
+                self.assertEqual(reader.result(), paused)
 
     def test_queue_failure_receipts(self):
         from sprezzatura.worker import QueueError, WorkerQueue, digest, encode, write

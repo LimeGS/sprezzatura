@@ -46,7 +46,7 @@ add_library(wf_wf_surfaces OBJECT
   surface_audit.cpp range.cpp mesh.cpp splice.cpp uvw_query.cpp arrival.cpp pyramid.cpp atlas.cpp
   chart_checkpoint.cpp handles.cpp coherence.cpp surface_charts.cpp topology.cpp patches.cpp
   guide.cpp lasagna_export.cpp product_inputs.cpp sheet_checks.cpp query_checks.cpp disk.cpp
-  slim_cpu.cpp spiral.cpp render.cpp)
+  slim_cpu.cpp spiral.cpp render.cpp surface_solver.cpp)
 target_link_libraries(wf_wf_surfaces PRIVATE wf_cpu OpenSSL::Crypto ZLIB::ZLIB ${CMAKE_DL_LIBS})
 set_target_properties(wf_wf_surfaces PROPERTIES POSITION_INDEPENDENT_CODE ON)
 wf_flags(wf_wf_surfaces)

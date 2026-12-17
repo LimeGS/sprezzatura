@@ -102,6 +102,17 @@ def combine_reconstruction(row, reconstruction):
 class Study:
     def __init__(self, args):
         self.args = a = args
+        check(
+            a.model == "winding" or a.surface_input == "scaled",
+            "raw surface input is only available for Winding",
+        )
+        # Every arm, including the BF16 teacher, uses the same explicit scale.
+        self.env = os.environ.copy()
+        self.env.pop("SPREZZATURA_NN_SURFACE_INPUT", None)
+        self.surface = {}
+        if a.model == "winding":
+            self.env["SPREZZATURA_NN_SURFACE_INPUT"] = a.surface_input
+            self.surface["surface_input"] = a.surface_input
         self.root = a.output
         self.root.mkdir(parents=True, exist_ok=True)
         if a.stage == "validate":
@@ -165,6 +176,7 @@ class Study:
             )
         self.adapters = {}
         self.info = {
+            **self.surface,
             "fp32_qdq": a.device == "cpu" and not a.legacy_qdq,
             "distill": a.distill,
             "reference_border": a.reference_border,
@@ -197,7 +209,7 @@ class Study:
             },
         }
         self.info["settings"] = {
-            k: v for k, v in os.environ.items() if k.startswith("SPREZZATURA_NN_")
+            k: v for k, v in self.env.items() if k.startswith("SPREZZATURA_NN_")
         }
         identity = self.root / "study.json"
         if identity.exists():
@@ -219,6 +231,14 @@ class Study:
         self.inputs = {}
         self.refs = {}
         self.cal = None
+
+    def check_surface_input(self, metadata, source):
+        # Before scale selection the native benchmark always ran scaled.
+        if self.args.model == "winding":
+            check(
+                metadata.get("surface_input", "scaled") == self.args.surface_input,
+                f"{source} surface input mismatch",
+            )
 
     def windows(self, split):
         return [r for r in self.manifest["windows"] if r["split"] == split]
@@ -265,6 +285,7 @@ class Study:
         ):
             proc = subprocess.run(
                 cmd,
+                env=self.env,
                 stdin=src,
                 stdout=dst,
                 stderr=subprocess.PIPE,
@@ -273,6 +294,8 @@ class Study:
             )
             if proc.returncode:
                 raise RuntimeError(proc.stderr[-4000:])
+            if self.args.model == "winding":
+                quant_bench.check_surface_input(proc.stderr, self.args.surface_input)
             if warmup:
                 dst.seek(self.maps * self.side**3 * 4)
                 with output.open("wb") as out:
@@ -291,6 +314,7 @@ class Study:
         counts = [int(t) for t in re.findall(r"accelerated_total (\d+)", proc.stderr)]
         check(len(counts) == count + warmup, "missing dispatch counters")
         timing = {
+            **self.surface,
             "accelerated_calls": counts[-1] - (counts[0] if warmup else 0),
             "extra_warmup": bool(warmup),
             "process_s": time.perf_counter() - t0,
@@ -311,6 +335,8 @@ class Study:
                 "nonfinite calibration maps",
             )
             cal = read(temp)
+            self.check_surface_input(cal, "calibration")
+            cal.update(self.surface)
             check(
                 cal["layers"] and cal["windows"] == len(maps),
                 "calibration coverage mismatch",
@@ -325,6 +351,7 @@ class Study:
             save(path, cal)
             temp.unlink()
         self.cal = read(path)
+        self.check_surface_input(self.cal, "calibration")
         check(
             self.cal["study_sha256"] == fingerprint(self.info), "unrelated calibration"
         )
@@ -340,7 +367,7 @@ class Study:
     def profile(self, layers):
         base = dict(
             self.info,
-            schema="sprezzatura-precision-v1",
+            schema=quant_replay.profile_schema(self.args.surface_input),
             status="candidate",
             layers=layers,
             backend=self.cal["backend"],
@@ -384,6 +411,7 @@ class Study:
             metadata = self.root / (split + "-baseline.json")
             if metadata.exists() and path.exists():
                 timing = read(metadata)
+                self.check_surface_input(timing, "cached BF16 reference")
                 check(digest(path) == timing["sha256"], "changed BF16 reference")
                 shape = (
                     len(self.windows(split)),
@@ -425,6 +453,7 @@ class Study:
         baseline_sha256 = digest(self.root / (split + "-baseline.json"))
         if dest.exists():
             cached = read(dest)
+            self.check_surface_input(cached, "cached score")
             check(
                 cached["profile_sha256"] == key
                 and cached.get("baseline_sha256") == baseline_sha256
@@ -476,6 +505,7 @@ class Study:
         timing["reference_pass_required"] = self.dual
         result = dict(
             aggregate(rows),
+            **self.surface,
             timing=timing,
             profile_sha256=key,
             baseline_sha256=baseline_sha256,
@@ -511,6 +541,8 @@ class Study:
 
     def optimize(self, history=None):
         a = self.args
+        for probe in history or ():
+            self.check_surface_input(probe["result"], "sensitivity history")
 
         def score_candidate(config):
             raw = self.evaluate(config)
@@ -545,7 +577,10 @@ class Study:
         )
         save(self.root / "search.json", trials)
         if a.objective == "speed-quality":
-            save(self.root / "frontier.json", search.quant_cost.frontier(trials))
+            save(
+                self.root / "frontier.json",
+                dict(search.quant_cost.frontier(trials), **self.surface),
+            )
         # Keep the best rejected trial for diagnosis. Never promote it as a passing profile.
         feasible = bool(layers)
         if not feasible:
@@ -573,7 +608,7 @@ class Study:
                 )
                 save(
                     self.root / "search-control.json",
-                    {"bitwise_equal": exact, "layers": sorted(control)},
+                    {**self.surface, "bitwise_equal": exact, "layers": sorted(control)},
                 )
                 check(exact or a.legacy_qdq, "SmoothQuant identity control failed")
                 del test
@@ -697,6 +732,12 @@ def main():
         help="sprezzatura-nn beside the quant executable by default",
     )
     p.add_argument("--model", required=True, choices=("qual", "winding"))
+    p.add_argument(
+        "--surface-input",
+        choices=("scaled", "raw"),
+        default="scaled",
+        help="Winding V2 CT scale for BF16, calibration and all candidates (default: scaled)",
+    )
     p.add_argument("--device", default="cpu")
     p.add_argument("--dataset", type=Path, required=True)
     p.add_argument("--checkpoint", type=Path, required=True)

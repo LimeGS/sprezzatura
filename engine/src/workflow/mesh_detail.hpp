@@ -17,7 +17,6 @@ ValidatedChart flatten_validated(Mesh& mesh, bool strict);
 ValidatedChart check_chart_bounds(const Mesh& mesh, bool enforce_distortion);
 Grid rasterize_validated(const Mesh& mesh, const ValidatedChart& box, std::size_t width, std::size_t height);
 Grid rasterize_validated(const Mesh& mesh, const ValidatedChart& box, double pitch);
-void validate_mesh_topology(const Mesh& mesh);
 void write_validated_obj(const Path& path, const Mesh& mesh);
 
 } // namespace wf::flow::detail

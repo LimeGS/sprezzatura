@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import ast
+import builtins
 import hashlib
 import io
 import json
 import posixpath
 import re
+import symtable
 import tokenize
 import unittest
 from pathlib import Path
@@ -437,6 +439,64 @@ class NotebooksCollectionTest(unittest.TestCase):
                     check_markdown(f"{rel}:{cell['id']}", src)
                 elif cell["cell_type"] == "code":
                     check_code_comments(f"{rel}:{cell['id']}", src)
+
+    def test_colab_notebooks_resolve_all_global_names(self) -> None:
+        builtin_names = set(dir(builtins)) | {
+            "__doc__",
+            "__file__",
+            "__name__",
+            "__package__",
+        }
+
+        def walk_table(
+            tbl: symtable.SymbolTable,
+            top_defined: set[str],
+            enclosing_defs: set[str],
+            missing: set[str],
+        ) -> None:
+            local_defs = set(enclosing_defs)
+            for sym in tbl.get_symbols():
+                if (
+                    sym.is_assigned()
+                    or sym.is_imported()
+                    or sym.is_parameter()
+                    or sym.is_namespace()
+                ):
+                    local_defs.add(sym.get_name())
+            for sym in tbl.get_symbols():
+                name = sym.get_name()
+                if (
+                    sym.is_referenced()
+                    and sym.is_global()
+                    and name not in top_defined
+                    and name not in local_defs
+                    and name not in builtin_names
+                ):
+                    missing.add(name)
+            child_enclosing = (
+                enclosing_defs if tbl.get_type() == "class" else local_defs
+            )
+            for child in tbl.get_children():
+                walk_table(child, top_defined, child_enclosing, missing)
+
+        for rel in EXPECTED_COLAB_NOTEBOOKS:
+            nb = json.loads((NOTEBOOKS_DIR / rel).read_text(encoding="utf-8"))
+            code = "\n\n".join(
+                "".join(c["source"]) for c in nb["cells"] if c["cell_type"] == "code"
+            )
+            top = symtable.symtable(code, rel, "exec")
+            top_defined = {
+                sym.get_name()
+                for sym in top.get_symbols()
+                if sym.is_assigned() or sym.is_imported() or sym.is_namespace()
+            }
+            missing: set[str] = set()
+            walk_table(top, top_defined, top_defined, missing)
+            self.assertEqual(
+                sorted(missing),
+                [],
+                f"{rel} references undefined global names: {sorted(missing)}",
+            )
 
 
 if __name__ == "__main__":

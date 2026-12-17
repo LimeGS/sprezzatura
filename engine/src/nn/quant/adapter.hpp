@@ -1,5 +1,6 @@
 #pragma once
 
+#include "surface_input.hpp"
 #include "tensor.hpp"
 #include "wf/json.hpp"
 
@@ -43,6 +44,7 @@ public:
         const auto& a = profile.at("output_adapter");
         side_ = profile.at("side").size_value();
         check(a.at("schema").str() == "winding-residual-v1" && profile.at("model").str() == "winding" &&
+              profile_input(a) == profile_input(profile) &&
               side_ && side_ <= 512 && a.at("side").size_value() == side_ &&
               a.at("checkpoint_sha256").str() == profile.at("checkpoint_sha256").str() &&
               a.at("device").str() == profile.at("device").str() &&

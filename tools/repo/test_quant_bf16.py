@@ -2,6 +2,7 @@
 
 import io
 import json
+import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -17,6 +18,9 @@ assert mode == "bf16"
 n = int(side)**3
 print(model, mode, "cpu reference bf16 channel-first", file=sys.stderr)
 option = os.getenv("SPREZZATURA_NN_FIXTURE")
+if model == "winding" and option != "legacy":
+    scale = os.environ["SPREZZATURA_NN_SURFACE_INPUT"]
+    print("surface_input", "scaled" if option == "wrong" else scale, file=sys.stderr)
 i = 0
 while cube := sys.stdin.buffer.read(n):
     assert len(cube) == n
@@ -57,7 +61,7 @@ class PairedBF16(unittest.TestCase):
             path.write_text(src)
             path.chmod(0o700)
 
-    def invoke(self, setting="fast", model="winding", rounds=1, warmup=1):
+    def invoke(self, setting="fast", model="winding", rounds=1, warmup=1, extra=()):
         side = 64 if model == "qual" else 32
         cubes = []
         for value in (1, 2):
@@ -83,6 +87,7 @@ class PairedBF16(unittest.TestCase):
             str(rounds),
             "--warmup",
             str(warmup),
+            *extra,
             *cubes,
         ]
         with redirect_stdout(io.StringIO()):
@@ -105,6 +110,36 @@ class PairedBF16(unittest.TestCase):
         self.assertEqual(
             b["windows"][1]["geometry"]["metrics"]["full"]["level_changes"], 0
         )
+
+    def test_surface_input_shared_between_builds(self):
+        result = self.invoke(extra=("--surface-input", "raw"))
+        self.assertEqual(result["surface_input"], "raw")
+        for arm in ("baseline", "candidate"):
+            self.assertEqual(
+                result[arm]["settings"]["SPREZZATURA_NN_SURFACE_INPUT"], "raw"
+            )
+
+    def test_legacy_binary_is_scaled(self):
+        with patch.dict(os.environ, SPREZZATURA_NN_SURFACE_INPUT="raw"):
+            result = self.invoke("legacy")
+        self.assertEqual(result["surface_input"], "scaled")
+
+    def test_raw_needs_matching_binary(self):
+        for option in ("legacy", "wrong"):
+            with (
+                self.subTest(option=option),
+                self.assertRaisesRegex(ValueError, "surface input"),
+            ):
+                self.invoke(option, extra=("--surface-input", "raw"))
+            self.assertFalse(self.output.exists())
+
+    def test_no_unpaired_scale_or_raw_qual(self):
+        with self.assertRaisesRegex(ValueError, "surface input"):
+            self.invoke(
+                extra=("--candidate-setting", "SPREZZATURA_NN_SURFACE_INPUT=raw")
+            )
+        with self.assertRaisesRegex(ValueError, "Winding"):
+            self.invoke(model="qual", extra=("--surface-input", "raw"))
 
     def test_qual_native_coverage(self):
         row = self.invoke(model="qual")["rounds"][0]["windows"][1]

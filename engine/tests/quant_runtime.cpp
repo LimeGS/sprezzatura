@@ -38,6 +38,19 @@ int main() {
     std::ofstream(file) << R"({"schema":"sprezzatura-precision-v1","status":"validated","side":32,)"
                            R"("border":8,"backend":"test","model":"qual","reference_border":4})";
     rejects(load);
+    const auto write_scale = [&](const char* version, const char* model, const char* input) {
+        std::ofstream(file) << R"({"schema":"sprezzatura-precision-)" << version
+                            << R"(","status":"validated","side":32,"border":8,"backend":"test","model":")"
+                            << model << R"(","surface_input":")" << input << R"("})";
+    };
+    write_scale("v1", "winding", "raw");
+    rejects(load);
+    write_scale("v2", "winding", "scaled");
+    rejects(load);
+    write_scale("v2", "qual", "raw");
+    rejects(load);
+    write_scale("v2", "winding", "raw");
+    check(bool(load()));
     std::filesystem::remove(file);
     check(profile.sha == raw && profile.adaptive);
     profile.check("bf16", "first", "test");

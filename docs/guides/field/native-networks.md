@@ -155,7 +155,8 @@ values from 0 to 1, and then the standardisation only subtracts the mean.
 On four windows of PHerc. 175A at side 96, `scaled` put more sheet voxels
 on integer phase levels (95 to 98 %) than `raw` (88 to 97 %). At side
 192 on one window the two were close (97 % and 96 %). No labelled
-surface decided between them.
+surface decided between them. See the [paired CT study](winding-input.md)
+for PHercParis4, the effect of context and the UV rejection analysis.
 
 One set of kernels serves both backends. The CPU backend runs them in
 threads. The CUDA backend runs them as device kernels, convolutions in

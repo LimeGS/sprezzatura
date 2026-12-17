@@ -145,6 +145,13 @@ void verify_identity() {
           profile.at("engine").str() == "native" && profile.at("requested_engine").str() == "compile" &&
           profile.at("layout").str() == "first" && profile.at("surface_input").str() == "scaled" &&
           probe().dump() == info.dump(), "stable native profile");
+    ::setenv("SPREZZATURA_NN_SURFACE_INPUT", "raw", 1);
+    const auto raw = probe();
+    check(raw.at("devices").at("cpu").at("surface_input").str() == "raw" &&
+          raw.at("devices").at("cpu").at("profile_sha256").str() != expected &&
+          raw.at("implementation_sha256").str() != info.at("implementation_sha256").str(),
+          "identity binds raw CT");
+    ::unsetenv("SPREZZATURA_NN_SURFACE_INPUT");
     ::setenv("SPREZZATURA_NN_PRECISION", "bf16", 1);
     check(probe().at("devices").at("cpu").at("profile_sha256").str() != expected, "profile binds precision");
     bool rejected = false;

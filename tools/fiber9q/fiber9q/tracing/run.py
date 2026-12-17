@@ -179,6 +179,22 @@ def stream(cmd, rows, consume):
 
 
 def evaluate(exe, spec, cohort, tmp, root, candidate, *, profile_side=None, trial=None):
+    return _evaluate(
+        exe, spec, cohort, tmp, root, candidate, profile_side=profile_side, trial=trial
+    )
+
+
+def _evaluate(
+    exe, spec, cohort, tmp, root, candidate, *, profile_side, trial, b3_binding=None
+):
+    """Share staging, verification and resumption with the checked B3 exporter."""
+    if b3_binding is not None and (
+        spec["schema"] != "fiber9q-b3-selection-1"
+        or candidate.label != f"B3-{candidate.step:06d}"
+        or trial is None
+        or trial.label != "A@264-h8"
+    ):
+        raise ValueError("Unexpected B3 trace request")
     role = trial.role if trial else "validation"
     if role not in ("validation", "calibration") or (
         trial and profile_side != trial.side
@@ -191,6 +207,8 @@ def evaluate(exe, spec, cohort, tmp, root, candidate, *, profile_side=None, tria
         "label": candidate.label,
         "checkpoint": candidate.sha256,
     }
+    if b3_binding is not None:
+        identity["manifest_sha256"] = b3_binding[1]
     label = candidate.label
     launch = stream
     side = 128
@@ -222,7 +240,10 @@ def evaluate(exe, spec, cohort, tmp, root, candidate, *, profile_side=None, tria
         flush=True,
     )
     if missing:
-        if candidate.label == "Qual-V2":
+        if b3_binding is not None:
+            path, pin = b3_binding
+            kind = "fiber9q"
+        elif candidate.label == "Qual-V2":
             path, pin, kind = candidate.path, QUAL_SHA, "qual"
         else:
             kind = "fiber9q"

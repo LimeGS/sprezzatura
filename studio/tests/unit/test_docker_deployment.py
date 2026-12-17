@@ -17,6 +17,8 @@ def test_backend_builds_the_local_engine_and_locks_control_dependencies():
     assert "profiles.py deploy control" in dockerfile and "profiles.py deploy preview" in dockerfile
     assert dockerfile.count("USER 10001:10001") == 3
     assert "STUDIO_CONTRACT_PATH=/app/cli-contract.snapshot.json" in dockerfile
+    assert "COPY --chmod=0555 deploy/engine-entrypoint.sh" in dockerfile
+    assert dockerfile.count("USER 10001:10001\nRUN /bin/sh /app/engine-entrypoint.sh") == 2
     assert "DOCKER_CLI" not in dockerfile
     assert "FROM python:3.12." in dockerfile
     assert "studio_api.main, studio_scheduler.main" in dockerfile

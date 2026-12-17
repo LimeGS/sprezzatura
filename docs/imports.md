@@ -99,3 +99,8 @@ Keep installer and Docker tests away from production storage. An installer mock 
   Use the [browser checks](../studio/apps/web/e2e/reference-accessibility.spec.ts) for current UI review.
   The [wiki checks](../studio/tests/contract/test_wiki.py) resolve extensionless page names in the generated wiki.
   Treat upstream changelogs, benchmark results and design plans as records for their stated revision and environment.
+
+
+## Archived settings parser
+
+SRC-012 through SRC-015 record the behavior of the retired Python command parser. Inspect the [original parser tests](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tests/test_cli_settings.py) at the import baseline. The C++ worker uses strict JSON recipes. Its queue tests do not certify Python flag precedence or YAML behavior.

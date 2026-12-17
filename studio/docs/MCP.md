@@ -1,3 +1,11 @@
+# Native Studio MCP
+
+The authenticated Streamable HTTP server at `/mcp` shares the project roles, idempotency keys and audit log of the API. See [the native tools](../README.md#direct-api-and-mcp). An operator submits a recipe with revision IDs. Viewers can read the run and its products. The service constructs the command and confines access to the project workspace. The native binary also has a separate local stdio transport for trusted workspaces.
+
+## Archived adapter reference
+
+The instructions below describe the earlier CLI adapter for interpreting archived requests.
+
 # MCP access
 
 The API also serves **MCP Streamable HTTP at `/mcp`**. Its tool catalog is generated

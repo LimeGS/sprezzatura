@@ -111,7 +111,7 @@ Install, verify, run CI and recover hosts.
 - [Private GPU checks](migration/gpu-runner.md)
 - [Running a verification campaign](migration/qualification.md)
 - [Private Linux CPU pilot](migration/private-cpu.md)
-- [Local CLI image inputs](migration/image.md)
+- [Local Studio worker image](migration/image.md)
 - [Replay the Studio operation routes on a host](migration/operation-replay.md)
 - [Check the installed CLI and Studio together](migration/studio-loopback.md)
 - [Recovery and rollback](migration/rollback.md)

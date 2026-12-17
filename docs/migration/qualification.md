@@ -42,6 +42,16 @@ After investigating a problem, repeat in a fresh output directory.
 
 ## Environments
 
+The [native release checklist](native-studio.md) describes the active campaign. Use a full checkout for the archived source audit. Install the current Core wheel and the Sprezzatura SDK into the scientific test environment, including Core test dependencies and the pinned vc-reader for the Zarr differential test. Set `CORE_PYTHON` and `SCIENCE_PYTHON` to that interpreter. Keep Studio in its own locked environment. Its C++ execution checks assert the absence of the retired Python module.
+
+Use `make qualify PLAN=1` to inspect the active matrix without allocating hardware or claiming a result. The release evidence check stays open until its independent requirements have been satisfied.
+
+## Archived qualification procedure
+
+The remaining material documents earlier evidence formats and the pre-migration deployment for historical review. Do not install the old CLI or use these historical launch commands to deploy the native stack.
+
+
+
 Use absolute paths. The four interpreter overrides default to `PYTHON`.
 For `cli-cpu`, select a host without `/opt/vc3d/AppRun`. The launcher
 blocks this job when it detects that historical executable.

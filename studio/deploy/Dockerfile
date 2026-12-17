@@ -29,20 +29,20 @@ WORKDIR /app
 ENV UV_SYSTEM_CERTS=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STUDIO_DATA_ROOT=/data \
     STUDIO_CONTRACT_PATH=/app/cli-contract.snapshot.json PATH=/opt/studio/bin:$PATH
 COPY --from=engine-build /build/engine.sha256 /app/engine.sha256
-COPY deploy/engine-entrypoint.sh /app/
+COPY --chmod=0555 deploy/engine-entrypoint.sh /app/
 RUN uv venv --python /usr/local/bin/python /opt/studio && mkdir /data && chown 10001:10001 /data
 RUN --mount=type=bind,target=/src python -I /src/packages/contracts/studio_contracts/profiles.py export control
 ENTRYPOINT ["/bin/sh","/app/engine-entrypoint.sh"]
 
 FROM base AS control
-COPY alembic.ini cli-contract.snapshot.json ./
-COPY migrations ./migrations
+COPY --chmod=0444 alembic.ini cli-contract.snapshot.json ./
+COPY --chmod=0555 migrations ./migrations
 RUN --mount=type=secret,id=ca,mode=0444,target=/etc/ssl/certs/ca-certificates.crt --mount=type=bind,target=/src \
     uv pip install --python /opt/studio/bin/python --no-cache --require-hashes --only-binary :all: -r control.txt && \
     uv pip check --python /opt/studio/bin/python && \
     python -I /src/packages/contracts/studio_contracts/profiles.py deploy control
-RUN python -I -c "import studio_api.main, studio_scheduler.main"
 USER 10001:10001
+RUN /bin/sh /app/engine-entrypoint.sh python -I -c "import studio_api.main, studio_scheduler.main"
 EXPOSE 8000
 CMD ["studio-api"]
 
@@ -51,7 +51,7 @@ RUN --mount=type=secret,id=ca,mode=0444,target=/etc/ssl/certs/ca-certificates.cr
     uv pip install --python /opt/studio/bin/python --no-cache --require-hashes --only-binary :all: -r preview.txt && \
     uv pip check --python /opt/studio/bin/python && \
     python -I /src/packages/contracts/studio_contracts/profiles.py deploy preview
-RUN python -I -c "import studio_preview.main"
 USER 10001:10001
+RUN /bin/sh /app/engine-entrypoint.sh python -I -c "import studio_preview.main"
 EXPOSE 8010
 CMD ["studio-preview"]

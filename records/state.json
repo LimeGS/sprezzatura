@@ -1,4 +1,14 @@
 {
+  "native_studio_queue": {
+    "base": "d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2",
+    "qualified": false,
+    "scope": "Linux CPU, project API, MCP and Web against the C++ worker",
+    "checklist": "docs/migration/native-studio.md",
+    "historical_review": "records/native-operations.csv",
+    "native_start_operations": 8,
+    "gpu": "NOT_RUN",
+    "physical_review": "unassessed"
+  },
   "winding_input_study": {
     "base": "31f4854fe605649a6da0e364acabcb45fec2d799",
     "qualified": false,

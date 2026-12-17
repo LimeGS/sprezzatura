@@ -3,6 +3,10 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Native Studio candidate
+
+Studio dispatches project-scoped recipes to the C++ queue from HTTP and MCP. The imported CLI is absent from this candidate. See [the remaining checks](native-studio.md) and [the historical operation comparison](../../records/native-operations.csv). The following entries describe their respective revisions.
+
 ## Dead-code and UniqueFd cleanup · 17 December 2026
 
 Removed unreferenced helpers (`wf::flow::detail::validate_mesh_topology` in `engine/src/workflow/mesh_detail.hpp` and `engine/src/workflow/mesh.cpp`; `_shift_events` in `benchmarks/fibre_quality/sheet.py`), defined the missing `next_run_dir` helper in `notebooks/02_field/04_spiral_calibration_and_field_correction.ipynb`, removed unused imports in `notebooks/01_inference/01_fibres_ridge_and_qual.ipynb` and `notebooks/03_surfaces/01_mesh_and_slab_extraction.ipynb`, added `test_colab_notebooks_resolve_all_global_names` to `tests/unit/notebooks_test.py`, and consolidated `wf::flow::UniqueFd` into `engine/src/workflow/unique_fd.hpp` with direct RAII descriptor assertions in `engine/tests/safe_io.cpp` on `chore/dead-code-and-uniquefd-cleanup` from `main` (`345e637`).

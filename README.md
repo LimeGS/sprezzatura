@@ -40,7 +40,7 @@ The [C++ engine](apps/native/README.md) runs on CPU and supports CUDA for select
 
 ### Flattening against CPU Flatboi
 
-In the integrated CLI benchmarks, CUDA SLIM on an NVIDIA L4 took **about one tenth
+In historical CLI benchmarks, CUDA SLIM on an NVIDIA L4 took **about one tenth
 of the CPU time** to prepare, flatten and save each crop. Both crops had 18,432 faces.
 Both paths used the same storage improvements.
 
@@ -83,7 +83,7 @@ require separate evidence from real scans.
 
 - **Try it locally.** [Install the native CLI and reconstruct a synthetic sheet](docs/tutorials/quick-start.md) on CPU without Python, weights or a GPU. Then [replay a real CT crop](docs/tutorials/native-real-crop.md).
 - **Work with your scan.** Follow the [calibrated CT workflow](docs/tutorials/native-volume.md), explore [Colab and Jupyter notebooks](notebooks/README.md) or use the [Web UI](studio/README.md) to plan jobs and inspect results.
-- **Automate a workflow.** Use the [C, C++ and Python SDK](docs/ref/workflow-sdk.md), the [winding-field CLI](docs/ref/field-pipeline.md), [queued workers](docs/ref/native-worker.md) or the [local MCP server](docs/ref/native-mcp.md).
+- **Automate a workflow.** Use the [C, C++ and Python SDK](docs/ref/workflow-sdk.md), [Studio web and MCP](studio/README.md), [queued workers](docs/ref/native-worker.md) or the [local MCP server](docs/ref/native-mcp.md).
 
 [All how-to guides](docs/README.md) · [Troubleshooting](docs/tutorials/quick-start.md#troubleshooting) · [Current research limits](docs/migration/STATUS.md)
 

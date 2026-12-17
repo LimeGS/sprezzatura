@@ -59,7 +59,7 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 | SRC-010 | `docs/imports.md` | IF the CLI refuses a prior run, THEN the CLI MUST preserve that run. | CLI R2. Compare regular file contents before and after refusal. Independently inspect the captured diagnostic for an explanation without a traceback. | ANALYSIS | `tests/scripts/native-worker.sh` |
 | SRC-011 | `docs/imports.md` | WHEN execution settings change, the CLI MUST preserve scientific results. | CLI R6. Compare field bytes with the covered performance options enabled and disabled. Require exact equality and check option coverage. | TEST | `tests/scripts/native-worker.sh` |
 
-## C-SRC-003 Resolve scientific CLI settings
+## C-SRC-003 Archived scientific CLI settings
 
 **Scope** The archived scientific CLI parsed command settings for callers and workflow adapters. See [flag mappings](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/docs/imports.md) and the [prepared interface](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/docs/adr/0008-prepared-cpu.md).
 
@@ -79,10 +79,10 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SRC-012 | `docs/imports.md` | The CLI MUST resolve settings in descending precedence of explicit flag, configuration and command default. | Supply conflicting values and then omit each higher priority input. Compare the resulting options, including false and zero, against the expected source. | TEST | `tests/scripts/native-worker.sh` |
-| SRC-013 | `docs/imports.md` | WHEN flags supply a list, the CLI MUST replace the configured list in flag order. | Supply a file list and repeated flags. Require the parsed list to equal the ordered flags alone. | TEST | `tests/scripts/native-worker.sh` |
-| SRC-014 | `docs/imports.md` | The CLI MUST resolve relative setting paths against the directory associated with their source. | Invoke from outside the configuration directory. Compare relative paths from the file and a flag against their respective bases. | TEST | `tests/scripts/native-worker.sh` |
-| SRC-015 | `docs/imports.md` | IF a configured value violates the argument schema, THEN the CLI MUST reject the configuration. | Supply invalid types, choices and conflicting sources. Require a parser error in each case. | TEST | `tests/scripts/native-worker.sh` |
+| SRC-012 | `docs/imports.md` | The CLI MUST resolve settings in descending precedence of explicit flag, configuration and command default. | Supply conflicting values and then omit each higher priority input. Compare the resulting options, including false and zero, against the expected source. | INSPECTION | `docs/imports.md` |
+| SRC-013 | `docs/imports.md` | WHEN flags supply a list, the CLI MUST replace the configured list in flag order. | Supply a file list and repeated flags. Require the parsed list to equal the ordered flags alone. | INSPECTION | `docs/imports.md` |
+| SRC-014 | `docs/imports.md` | The CLI MUST resolve relative setting paths against the directory associated with their source. | Invoke from outside the configuration directory. Compare relative paths from the file and a flag against their respective bases. | INSPECTION | `docs/imports.md` |
+| SRC-015 | `docs/imports.md` | IF a configured value violates the argument schema, THEN the CLI MUST reject the configuration. | Supply invalid types, choices and conflicting sources. Require a parser error in each case. | INSPECTION | `docs/imports.md` |
 | SRC-016 | `docs/adr/0008-prepared-cpu.md` | WHILE a native prepared generation lacks verified convergence, the CLI MUST withhold its field descriptor. | In the installed cross-frontend case, inspect the first unconverged receipt and the verified continuation. Require a field only in the latter. | TEST | `tests/integration/native_prepared.py` |
 
 ## C-SRC-004 Map Studio operations

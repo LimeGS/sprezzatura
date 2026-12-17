@@ -8,6 +8,12 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+### Studio and the native engine
+
+- Removed the bundled Python CLI and moved its C++ geometry, spline and CUDA sources into the engine with their notices.
+- Connected Studio web and MCP to a private C++ queue with project revision checks, retry keys, checkpoint continuation, verification and product downloads.
+- Added native mesh display, local installation and a worker image without a Docker socket.
+
 ### Native runtime profiles
 
 - Fill direct SLIM rows in parallel on large charts, reuse compiled CUDA

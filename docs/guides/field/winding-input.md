@@ -1,5 +1,8 @@
 # Compare Winding input scales on the same CT
 
+Historical study. The native worker rejects the archived checkpoint below.
+The reported comparison applies only to the recorded model and data.
+
 Keep the default `scaled` until labelled surfaces and a matching checkpoint
 establish which scale to use. Both paths consume the same unsigned CT bytes.
 For a sample x, window mean m and sample standard deviation s, they compute

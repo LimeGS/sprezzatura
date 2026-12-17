@@ -2,9 +2,9 @@
 
 For mixed precision and native deployment, see the [profile guide](native-precision.md).
 
-This offline benchmark measures changes in network outputs. It does not change the
-precision of a production run. It uses the published Qual V2 and winding-surface
-V2 checkpoints pinned in `engine/src/nn/serve.hpp`. The worker rejects other files.
+Historical procedure. The current benchmark accepts only `winding` with
+compatible EMA weights and a trusted `SPREZZATURA_NN_CHECKPOINT_SHA256`.
+The published weights in the examples below are retired and rejected.
 
 For Winding, pass `--surface-input scaled` (default) or `--surface-input raw`
 to compare each precision with BF16 on the same input scale. Use the

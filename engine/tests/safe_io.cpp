@@ -5,15 +5,20 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <cerrno>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <type_traits>
+#include <utility>
 
 namespace fs = std::filesystem;
 namespace sio = wf::flow::safe_io;
+
+static_assert(std::is_same_v<wf::flow::UniqueFd, wf::flow::safe_io::UniqueFd>);
 
 namespace {
 int failures = 0;
@@ -128,6 +133,29 @@ int main() {
         ++count;
     });
     check(count == 1, "clean walk_confined_tree visits exactly the single regular file");
+
+    {
+        int fds[2]{-1, -1};
+        check(::pipe(fds) == 0, "pipe creation for UniqueFd test");
+        const int rfd = fds[0];
+        const int wfd = fds[1];
+        {
+            sio::UniqueFd a(rfd);
+            check(static_cast<bool>(a) && a.get() == rfd, "UniqueFd owns initial descriptor");
+            sio::UniqueFd b(std::move(a));
+            check(!a && a.get() == -1 && b.get() == rfd, "UniqueFd move constructor transfers ownership");
+            sio::UniqueFd c(wfd);
+            c = std::move(b);
+            check(!b && c.get() == rfd, "UniqueFd move assignment closes previous descriptor and transfers ownership");
+            errno = 0;
+            check(::fcntl(wfd, F_GETFD) == -1 && errno == EBADF, "UniqueFd move assignment closed overwritten descriptor");
+            const int raw = c.release();
+            check(!c && raw == rfd && ::fcntl(raw, F_GETFD) != -1, "UniqueFd release leaves descriptor open");
+            sio::UniqueFd d(raw);
+        }
+        errno = 0;
+        check(::fcntl(rfd, F_GETFD) == -1 && errno == EBADF, "UniqueFd destructor closed descriptor");
+    }
 
     fs::remove_all(base);
     if (failures) return 1;

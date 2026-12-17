@@ -3534,5 +3534,32 @@
       "macOS arm64 build and tests",
       "Full real-scroll evaluation and make verify release campaign"
     ]
+  },
+  "dead_code_uniquefd_cleanup": {
+    "date": "2026-12-17",
+    "base": "345e637adc651348ce77af19249f156f61c3461f",
+    "branch": "chore/dead-code-and-uniquefd-cleanup",
+    "qualified": false,
+    "scope": "Removed unreferenced wf::flow::detail::validate_mesh_topology and benchmarks/fibre_quality/sheet.py _shift_events; fixed missing next_run_dir and unused notebook imports with symtable regression test; consolidated wf::flow::UniqueFd into engine/src/workflow/unique_fd.hpp with descriptor lifecycle assertions in engine/tests/safe_io.cpp.",
+    "checks": {
+      "release_werror_ctest": 107,
+      "clang_tidy_hardened_tus": 51,
+      "clang_tidy_mesh_and_fibre_stream_tus": 2,
+      "asan_ubsan_targeted_ctest": 7,
+      "ruff_edited_python_check": "PASS",
+      "ruff_notebooks_select_f": "PASS",
+      "notebooks_test_py": 6,
+      "fibre_quality_py": 20,
+      "ci_workflows_py": 3,
+      "docs_check": "PASS",
+      "spec_check": "PASS",
+      "check_fast_clean_tree": "PASS",
+      "verify_pilot_clean_tree": "PASS"
+    },
+    "open_checks": [
+      "CUDA runtime execution (-DWF_CUDA=ON)",
+      "macOS arm64 build and tests",
+      "make verify release qualification"
+    ]
   }
 }

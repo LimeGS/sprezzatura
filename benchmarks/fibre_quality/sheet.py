@@ -462,20 +462,3 @@ def _consensus_part(job):
         if ev:
             worst.append((len(ev), curves[nonempty[k][0]].id))
     return jumps, scored_len, no_normal_len, worst
-
-
-def _shift_events(shift, arc, p: SheetParams):
-    """Count runs where the windowed shift exceeds half a sheet for at least ``window`` voxels."""
-    flag = np.isfinite(shift) & (np.abs(shift) > p.threshold)
-    events, i, n = [], 0, len(shift)
-    while i < n:
-        if flag[i]:
-            j = i
-            while j + 1 < n and flag[j + 1]:
-                j += 1
-            if arc[j] - arc[i] >= p.window:
-                events.append(i)
-            i = j + 1
-        else:
-            i += 1
-    return events

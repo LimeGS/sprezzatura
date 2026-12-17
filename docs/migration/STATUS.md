@@ -19,6 +19,10 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Verification and limits
 
+The P0 branch starts at `c4335f5`. See the [release checklist](native-studio.md)
+for the scope of the archive, queue and hardware checks. The private
+deployment and historical product comparisons remain open.
+
 The [fibre CPU evidence](https://github.com/LimeGS/sprezzatura/blob/1f5d45c068a63b9c35d9c647d3f62f680c3aad5f/records/evidence/native-fibre-cpu.json)
 records synthetic SDK-072 and SDK-082 checks on `15ab3f0`. The engine and
 integration test sources match `020114d`. The contact check covers both

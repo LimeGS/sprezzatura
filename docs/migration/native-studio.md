@@ -14,10 +14,30 @@
 - [x] Test the public rectified PHerc0139 crop on CPU with the pinned archive. The solver converged with a relative residual of 9.22e-11. The fixture produced 42,774 triangles and zero maximum XYZ deviation. Physical review is unassessed.
 - [x] Build the control, preview and CPU worker images. With networking disabled, check their executable digests, run the worker demo, load the Studio API as UID 10001 and confirm readiness fails when the worker is absent.
 
+## P0 checks after PR 81
+
+- The SDK can [archive and restore a stopped generation](../guides/field/checkpoint-migration.md#preserve-a-stopped-generation).
+  Keep external digests for both metadata files. Native conversion remains
+  blocked by the missing independent observation operator.
+- If publication stops after `current.json` is saved, the SDK reports
+  [reconciliation required](../ref/native-worker.md#recover-an-interrupted-queue)
+  when no assignment or outcome is visible. Recovery across the Studio
+  database and filesystem still needs a durable transaction record.
+- Run `python3.12 -I tools/qualification/native_routes.py` to inspect the
+  candidate path, queue access, continuations and independent check for
+  each historical operation. Seven rows point to queue starts. The report
+  leaves all execution and science verdicts unchanged.
+- `python3.12 -I studio/tools/check_docker_backup.py` restored synthetic
+  PostgreSQL and bind data in isolated Compose services. The private
+  deployment still needs its own restore rehearsal.
+- The native GPU harness passed in `--cpu-only` mode. Local hardware
+  jobs require [explicit authorization](qualification.md) for the reviewed
+  revision and physical device indices.
+
 ## Still required before production
 
 - [ ] Resolve the [historical operation review](../../records/native-operations.csv). The 60-row comparison contains 31 matching paths and 29 renamed, changed or absent paths. A matching name only establishes route coverage. Check products for every retained operation. Old Atlas entries are historical, not requests to reintroduce Atlas.
-- [ ] Review SDK compatibility. Native scientific handles take C++ recipes. Old CT flags, surface and scroll classes, and saved formats differ. Historical checkpoint migration and rollback still require the old scientific environment. The snapshot-based control-plane tests do not prove migration of old workspaces.
+- [ ] Review SDK compatibility. Native scientific handles take C++ recipes. Old CT flags, surface and scroll classes, and saved formats differ. Resuming the historical trajectory still requires the old scientific environment. The snapshot-based control-plane tests do not prove migration of old workspaces.
 - [ ] Complete the release evidence for the actual deployment. Include OIDC and HTTPS, project isolation, a private restore rehearsal, real-scroll review and any supported platform checks. The old 60-row release matrix cannot certify the shorter native catalog.
 - [ ] Run the private Paris4 OBJ acceptance test with its original authorized input if that acceptance target remains in scope. The synthetic mesh viewer and public crop checks use different inputs.
 - [ ] Qualify GPU workflows on the reviewed clean commit. Record real device identities, numerical results, telemetry, restart and multi-GPU checks. Exercise the opt-in resident solver from Web and MCP on the reserved GPU. Only the isolated host worker supports this route. Compose remains CPU-only.

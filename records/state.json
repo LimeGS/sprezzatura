@@ -21,6 +21,19 @@
     "qualified": false
   },
   "native_studio_queue": {
+    "p0_review": {
+      "base": "c4335f5ed37f5a607d94c326993824ac23d5f07d",
+      "implementation": "362f6245f87e0555a5f27f8120d8c3fb2da96d1f",
+      "sdk_wheel_sha256": "2ee610d12a28bcc4594b36c372b92c527223fcd610d12ddf714ffb6373e44b7b",
+      "core_wheel_sha256": "a873ba5d4757820354294a254ca319782c92d9f28c7e382297daa703d4508484",
+      "installed_archive_tests": 6,
+      "route_report_sha256": "8b916773292baf40228eeffbe4dab3500590e13b6e6e6353b320c8f16841a2ca",
+      "synthetic_restore_manifest_sha256": "3b5ddff408938ec3e3fc6886dc56aa7bd4ed931c995f3c4abe3060d796f42f10",
+      "restore_scope": "Isolated local Compose with synthetic data and unchanged Studio tools from c4335f5",
+      "hardware_harness": "CPU_ONLY",
+      "matrix_outstanding": 249,
+      "qualified": false
+    },
     "fibre_cpu_review": {
       "tested_candidate": "15ab3f02a03c9f38ec8ea6f5d463f13237f3c2cd",
       "matching_engine_and_tests": "020114db9bdfeaaebbeabda103e2f92a40e09a04",

@@ -181,7 +181,13 @@ class Qualification(unittest.TestCase):
                 result = q.execute(check, self.root, {}, head)
                 self.assertEqual(result["status"], "BLOCKED")
                 self.assertIn("SPREZZATURA_GPU_AUTHORIZATION", result["unmet"])
-        for job, suffix in (("gpu-single", ":0"), ("gpu-multi", ":0,1")):
+        for job, suffix in (
+            ("gpu-single", ":0"),
+            ("gpu-single", ":0,1"),
+            ("gpu-multi", ":0,1"),
+        ):
+            output = self.root / (job + suffix)
+            output.mkdir()
             check = q.Check(job, ("unused",), backend="cuda")
             with (
                 patch.dict(
@@ -191,7 +197,7 @@ class Qualification(unittest.TestCase):
                     q.subprocess, "run", return_value=SimpleNamespace(returncode=17)
                 ) as run,
             ):
-                result = q.execute(check, self.root, {}, head)
+                result = q.execute(check, output, {}, head)
                 run.assert_called_once()
                 self.assertEqual(result["status"], "FAIL")
 

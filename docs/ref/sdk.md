@@ -5,14 +5,61 @@ command. The [SDK contracts](../specs/sdk.md) cover the session, scientific
 adapters and prediction inputs. The wheel and the native workflow executable
 share the name `sprezzatura`. Check the executable path before running examples.
 
+## Native scientific workflows
+
+Set `SPREZZATURA_LIBRARY` to the absolute path of the matching
+`libsprezzatura.so` on Linux or `libsprezzatura.dylib` on macOS.
+The [workflow SDK](workflow-sdk.md) runs commands in the Python process.
+The Python scientific handles use the C++ recipe and receipt formats.
+Existing scripts that pass Python CLI flags or use its result schemas
+require changes. The source passed to `Reconstruction` is a recipe file.
+
+```python
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from sprezzatura import Reconstruction, commands
+
+with TemporaryDirectory() as directory:
+    root = Path(directory)
+    commands.demo(output=root / "demo")
+    job = Reconstruction(root / "demo/recipe.json", root / "run")
+    assert job.prepare()["status"] == "PAUSED"
+    saved = Reconstruction.load(job.workspace)
+    assert saved.run(resume=True)["status"] == "COMPLETE"
+    assert saved.verify(chunk=4)["streamed"]["global_converged"]
+```
+
+Use `PreparedRun(config, workspace).execute("build", 0)` with a native
+observations recipe. Use the same handle for `execute("resume", 1000)` and
+`execute("verify")`. Configure spill storage and solver controls in the recipe.
+For global sweeps use `field = GlobalField(workspace)`, then
+`field.solve(recipe, max_sweeps=1)`, `field.resume(max_sweeps=2)` and
+`field.verify()`. Keep the original recipe and referenced inputs immutable.
+Check the returned status and global convergence before accepting a field.
+
+The `scroll` and `surfaces` modules export typed native commands.
+Use `commands.mesh`, `commands.flatten` and `commands.export_sheets` with
+native recipes. Earlier `Spiral`, `extract` and `ScrollPlan` adapters are
+outside this interface. See the [compatibility review](../migration/native-studio.md).
+
+For `sampling.sample_zarr` use the arrays extra, the workflow library and
+the matching CT sampling library. Supply one OME-Zarr v2 image with ZYX
+axes in micrometres, a scale and an optional translation. Keep the source
+immutable. Use a private cache per dataset version. A changed cache entry
+or missing input chunk aborts sampling. The reader pins metadata and
+touched chunks and reports the C++ decoder digest. The new C function
+`sz_read_crop_f64_v1` takes a local array path, half-open ZYX bounds and a
+caller-owned buffer with exactly one double per sample.
+
 ## Choose an entry point
 
 | Task | Entry point | State |
 | --- | --- | --- |
 | Solve prepared WFROWS1 rows | `Session` or SDK command `sprezzatura` | The separate [native pilot](native.md) manages durable state. |
-| Build from scientific NPY arrays | [`PreparedRun`](#scientific-npy-recipes) | The adapter binds the scientific inputs to the native state. |
+| Build from scientific NPY arrays | [`PreparedRun`](#native-scientific-workflows) | The adapter binds the scientific inputs to the native state. |
 | Solve resident arrays | [`solve_field`](field-sdk.md) | The caller owns the returned array and receipt. |
-| Prepare CT with the scientific stack | [`Reconstruction`](#scientific-workflow-from-ct) | The workflow publishes stage receipts. |
+| Prepare CT with the scientific stack | [`Reconstruction`](#native-scientific-workflows) | The workflow publishes stage receipts. |
 | Run native CT workflows | [C++ executable](../tutorials/native-workflow.md) | The executable reads native recipes and writes its own workspace. |
 
 `Session` starts `sprezzatura-native` as a subprocess. The native engine
@@ -54,8 +101,8 @@ for NumPy buffers, block adapters and checkpoint arrays. Choose
 to exchange SciPy CSR matrices. The paged verifier projects each stencil
 page with NumPy in CSR traversal order. The integrated Core package still
 requires SciPy to load and canonicalize constraints and check gauge. Both options
-require a matching native library for solver calls. Install the paired Core
-and CLI wheels separately for `Reconstruction` and `scroll`.
+require a matching native library for solver calls. Use the workflow library for
+`Reconstruction` and `scroll`.
 
 Use `sprezzatura.coarse.CoarseSpace` to restore and solve a coarse system
 with Python's standard library and the native solver. Set `WF_SOLVER_LIBRARY`
@@ -187,6 +234,9 @@ A page limit does not bound memory for the full process.
 Use a device run to qualify CUDA. A CPU refusal only verifies admission control.
 
 ## Scientific NPY recipes
+
+> Historical interface. The following section documents the old NPY adapter
+> and checkpoint importer. For the candidate use the [native handles](#native-scientific-workflows).
 
 For a checkout, first install the CPU executable as in [native.md](native.md).
 Use a prepared Python 3.12 scientific environment with the locked external
@@ -383,6 +433,9 @@ discovery in the current interpreter.
 
 ## Scientific workflow from CT
 
+> Historical interface. The remaining examples describe the retired CLI
+> environment. For the candidate use the [native handles](#native-scientific-workflows).
+
 Install Core, CLI and SDK wheels built together as in the
 [field build instructions](field-pipeline.md). Point `WF_SOLVER_LIBRARY` to the
 matching CPU or host library. For local CUDA solves also set `WF_CUDA_LIBRARY`.
@@ -535,6 +588,8 @@ for the offline scientific integration check. Add `--sheets` on a suitable
 Linux runner to exercise the separate CPU UV and CT stages.
 
 ## Whole-scroll reconstruction in Colab or Jupyter
+
+> Historical interface. Use the native scroll commands in the current SDK.
 
 The [scroll notebook](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/notebooks/scroll_winding_surface_to_spiral.ipynb)
 uses the installed scientific SDK by default. In a fresh kernel with the matching

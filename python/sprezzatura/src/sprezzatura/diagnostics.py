@@ -4,19 +4,18 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 
-_SCIENCE = ("winding-field", "winding-field-cli", "numpy", "scipy", "torch")
+_SCIENCE = ("numpy", "scipy")
 # These are local capabilities of the current products, not installable SDK extras.
 # Include direct markers for the selected route, never every CLI dependency.
 _PACKAGES = {
-    "prepared": _SCIENCE,
+    "prepared": (),
     "ct": (*_SCIENCE, "vc-reader", "numcodecs"),
-    "inference": (*_SCIENCE, "dynamic-network-architectures"),
+    "inference": (*_SCIENCE, "torch", "dynamic-network-architectures"),
     "fibres": (*_SCIENCE, "avf-spline-generator", "numba"),
     "geometry": (*_SCIENCE, "libigl", "scikit-image"),
     "visualization": (*_SCIENCE, "Pillow", "tifffile"),
     "cuda": (
         *_SCIENCE,
-        "cupy-cuda12x",
         "nvidia-cudss-cu12",
         "nvidia-cublas-cu12",
         "nvidia-cuda-nvrtc-cu12",
@@ -61,6 +60,16 @@ def inventory(requested: Iterable[str]) -> dict[str, dict]:
             "distributions": {p: versions[p] for p in packages},
             "missing": missing,
         }
+        if name == "prepared":
+            from . import EngineError, workflow
+
+            try:
+                entry["native_library"] = str(workflow.library_path())
+            except (EngineError, OSError):
+                entry.update(
+                    status="MISSING",
+                    install="Set SPREZZATURA_LIBRARY to the matching libsprezzatura.",
+                )
         if name == "cuda":
             import platform
 
@@ -76,11 +85,9 @@ def inventory(requested: Iterable[str]) -> dict[str, dict]:
                 entry["install"] = "Use the separate private Studio host environment."
             elif name == "cuda":
                 entry["install"] = (
-                    "Use the locked CLI CUDA runtime with the cuda-slim extra."
+                    "Use the pinned CUDA runtime for the C++ field and cuDSS libraries."
                 )
             else:
-                entry["install"] = (
-                    "Use the locked scientific runtime and matching Core and CLI wheels."
-                )
+                entry["install"] = "Use the locked scientific reference environment."
         result[name] = entry
     return result

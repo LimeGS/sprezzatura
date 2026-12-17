@@ -1,295 +1,166 @@
-"""Scientific workflows over the installed Core and CLI, without a command parser.
+"""Stateful handles over the in-process C++ workflow SDK.
 
-Imports stay local so the standalone prepared profile needs only the standard library.
-The CLI owns request resolution, admission, stage identity and file formats.
+The scientific contract is the native recipe. Paths in it are relative to
+the recipe file. The C++ library performs all validation and computation.
 """
 
 from __future__ import annotations
 
 import json
-from collections.abc import Callable, Iterator, Mapping
-from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, TypedDict, Unpack
-
-if TYPE_CHECKING:
-    from winding_field.io import Volume
+from typing import Any, Literal, TypedDict
 
 PathLike = str | Path
 Receipt = dict[str, Any]
-Stop = Callable[[], bool] | None
-Stage = Literal[
-    "prepare",
-    "fibres",
-    "field",
-    "mesh",
-    "flatten",
-    "assemble",
-    "render",
-    "surfaces",
-    "tifxyz",
-    "original",
-]
+Stage = Literal["prepare", "field", "mesh", "flatten", "render"]
 
 
-class RunOptions(TypedDict, total=False):
-    """Sparse typed options. Omitted values use the installed CLI defaults."""
-
-    local: PathLike
-    cache: PathLike
-    cache_gib: float
-    reserve_gib: float
-    offline: bool
-    ct_mode: Literal["auto", "download", "stream"]
-    voxel_um: float
-    level: int
-    roi: tuple[int, int, int, int, int, int]
-    stride: int
-    prediction: Literal["classical", "sd2", "qual-v2", "winding-surface"]
-    model_path: PathLike
-    fibres: PathLike
-    fibres_geometry: PathLike
-    surface_model: Literal["winding-surface", "lasagna"]
-    winding_tiles: PathLike
-    winding_model_path: PathLike
-    lasagna_input: PathLike
-    lasagna_geometry: PathLike
-    lasagna_model_path: PathLike
-    lasagna_python: PathLike
-    afv_clip_backend: Literal["auto", "native", "numpy", "reference"]
-    reuse_from: PathLike
-    reuse_from_sha256: str
-    bounded_preparation: bool
-    bounded_gib: float
-    import_workers: int
-    seed_stride: int
-    device: str
-    threads: int
-    field_chunk: int
-    field_halo: int
-    field_spacing_um: float
-    field_kernel: Literal["native", "eager", "fused"]
-    field_dtype: Literal["float32", "float64"]
-    preconditioner: Literal["jacobi", "amg"]
-    field_advice: bool
-    prepared_cache_bytes: int
-    field_pair_scope: Literal["block", "global"]
-    field_coarse_factor: int
-    field_colours: Literal[0, 8]
-    field_local_workers: int
-    field_local_devices: str
-    sweeps: int
-    maxiter: int
-    rtol: float
-    fibre_weight: float
-    levels: list[float]
-    surface_output: Literal["native", "atlas", "tifxyz"]
-    flattening_method: Literal["slim", "default", "original"]
-    flattening_scope: Literal["sheet", "charts"]
-    flattening_config: PathLike
-    tifxyz_config: PathLike
-    ct_texture: bool
+class RunOptions(TypedDict):
+    source: PathLike
+    output: PathLike
 
 
-def _encode(value: Mapping[str, Any]) -> str:
-    def convert(obj: object) -> str:
-        if isinstance(obj, Path):
-            return str(obj)
-        raise TypeError(f"unsupported request value {type(obj).__name__}")
+def _receipt(result) -> Receipt:
+    from . import EngineError
 
-    return json.dumps(dict(value), allow_nan=False, default=convert)
+    # Never present an interrupted or failed audit as a successful publication.
+    if result.code not in (0, 3) or not isinstance(result.data, dict):
+        raise EngineError(result.error or f"Unexpected engine outcome ({result.code})")
+    return result.data
+
+
+def _directory(path: PathLike) -> Path:
+    base = Path(path).expanduser().absolute()
+    if base.is_symlink():
+        raise ValueError("Use a workspace without symbolic links")
+    return base
+
+
+def _confirm(config: Path, workspace: Path) -> None:
+    state = json.loads((workspace / "RUN.json").read_bytes())
+    if (
+        state.get("schema") != "sprezzatura-workspace-v1"
+        or state.get("base") != str(config.parent)
+        or state.get("recipe") != json.loads(config.read_bytes())
+    ):
+        raise ValueError("Workspace belongs to a different recipe")
 
 
 class Reconstruction:
-    """A resolved CT request. Each invocation receives a separate JSON copy."""
+    """A native recipe filename and its output directory."""
 
-    def __init__(
-        self, source: PathLike, output: PathLike, **options: Unpack[RunOptions]
-    ):
-        self._request = self._resolve(dict(options, source=source, output=output))
-
-    @staticmethod
-    def _resolve(values: Mapping[str, Any]) -> str:
-        try:
-            from winding_field.run_config import resolve_run
-        except ImportError as exc:
-            from . import EngineError
-
-            raise EngineError(
-                "install the matching scientific Core and CLI wheels"
-            ) from exc
-        return _encode(resolve_run(json.loads(_encode(values))))
+    def __init__(self, source: PathLike, output: PathLike):
+        self._source: Path | None = Path(source).expanduser().resolve(strict=True)
+        self._workspace = _directory(output)
 
     @classmethod
-    def from_options(cls, values: Mapping[str, Any]) -> Reconstruction:
-        """Resolve any supported run options, including a catalog scroll and scan."""
-        obj = cls.__new__(cls)
-        obj._request = cls._resolve(values)
-        return obj
-
-    @classmethod
-    def from_config(cls, config: Mapping[str, Any]) -> Reconstruction:
-        """Open an already resolved run config without reapplying current defaults."""
-        from winding_field.config import validate_config
-
-        obj = cls.__new__(cls)
-        obj._request = _encode(config)
-        values = obj.config
-        for key in ("source", "output"):
-            if not isinstance(values.get(key), str) or not values[key]:
-                raise ValueError(f"missing {key} in run config")
-        validate_config(values)
-        return obj
+    def from_options(cls, values: RunOptions) -> Reconstruction:
+        if set(values) != {"source", "output"}:
+            raise ValueError(
+                "Specify source and output. Put solver settings in the recipe."
+            )
+        return cls(**values)
 
     @classmethod
     def load(cls, workspace: PathLike) -> Reconstruction:
-        """Read an existing request. The workflow verifies its artifacts on resume."""
-        from winding_field.cli_settings import read_settings
-
-        root = Path(workspace).expanduser().resolve()
-        state = read_settings(root / "RUN.json")
-        if state.get("schema") != "winding-field-run-v1":
-            raise ValueError("expected a CT workflow RUN.json")
-        job = cls.from_config(state["config"])
-        if job.workspace != root:
-            raise ValueError("saved request names a different workspace")
-        return job
+        """Reopen a committed native workspace without recreating a lost recipe."""
+        obj = cls.__new__(cls)
+        obj._workspace = _directory(workspace)
+        obj._source = None
+        obj.verify()
+        return obj
 
     @property
     def config(self) -> Receipt:
-        return json.loads(self._request)
+        if self._source is not None:
+            return json.loads(self._source.read_bytes())
+        return json.loads((self.workspace / "RUN.json").read_bytes())["recipe"]
 
     @property
     def workspace(self) -> Path:
-        return Path(self.config["output"])
-
-    @contextmanager
-    def open_volume(self) -> Iterator[Volume]:
-        """Open a scoped CT reader in the exact frame selected for this request."""
-        from winding_field.workflow import open_volume
-
-        volume = open_volume(self.config)
-        try:
-            yield volume
-        finally:
-            volume.close()
+        return self._workspace
 
     def plan(self) -> Receipt:
-        from winding_field.workflow import plan
+        from . import commands
 
-        return plan(self.config)
+        if self._source is None:
+            raise ValueError("Planning requires the original recipe file")
+        return _receipt(commands.plan(config=self._source))
 
     def run(
         self,
-        until: Stage | None = None,
         *,
         resume: bool = False,
-        extra_surface_seconds: float = 0,
-        field_sweeps: int | None = None,
-        offline: bool = False,
-        device: str | None = None,
-        execution: Mapping[str, Any] | None = None,
+        until: Stage | None = None,
+        iterations: int | None = None,
     ) -> Receipt:
-        """Use the ordinary CT workflow. Local solver success is not global convergence."""
-        from winding_field.workflow import run
+        from . import commands
 
-        if type(resume) is not bool:
-            raise TypeError("resume must be boolean")
-        return run(
-            self.config,
-            resume=resume,
-            until=until,
-            extra_surface_seconds=extra_surface_seconds,
-            field_sweeps=field_sweeps,
-            offline=offline,
-            device=device,
-            execution=None if execution is None else dict(execution),
+        if resume:
+            if self._source is not None:
+                _confirm(self._source, self.workspace)
+            return _receipt(
+                commands.resume(
+                    output=self.workspace, until=until, iterations=iterations
+                )
+            )
+        if self._source is None:
+            raise ValueError("Use resume=True for a loaded workspace")
+        return _receipt(
+            commands.run(
+                config=self._source,
+                output=self.workspace,
+                until=until,
+                iterations=iterations,
+            )
         )
 
     def prepare(self, *, resume: bool = False) -> Receipt:
-        """Commit both observation maps and fibres. A stage boundary reports PAUSED."""
-        return self.run("fibres", resume=resume)
+        return self.run(resume=resume, until="prepare")
+
+    def verify(self, *, chunk: int | None = None) -> Receipt:
+        from . import commands
+
+        if self._source is not None:
+            _confirm(self._source, self.workspace)
+        return _receipt(commands.verify(output=self.workspace, chunk=chunk))
 
 
 @dataclass(frozen=True)
 class GlobalField:
-    """One globally verified generation, separate from the observation workspace.
-
-    The automatic solver uses global arclength pairs, a fixed gauge and Jacobi.
-    Arithmetic follows the prepared field_dtype when supplied and defaults to
-    FP64. Its policy is distinct from the ordinary CT workflow sweep schedule.
-    """
+    """Run and independently verify global Schwarz sweeps on prepared data."""
 
     workspace: PathLike
 
-    def __post_init__(self) -> None:
-        object.__setattr__(
-            self, "workspace", Path(self.workspace).expanduser().absolute()
-        )
-
     def solve(
-        self,
-        observations: Reconstruction | PathLike,
-        *,
-        max_sweeps: int,
-        kernel: Literal["native", "eager", "fused"],
-        global_rtol: float = 1e-6,
-        device: str | None = None,
-        stop: Stop = None,
+        self, observations: PathLike, *, max_sweeps: int | None = None
     ) -> Receipt:
-        """Fork committed observations. No existing field or output may be replaced."""
-        from winding_field.field_convergence import converge
+        from . import commands
 
-        if kernel not in ("native", "eager", "fused"):
-            raise ValueError("expected native, eager or fused kernel")
-        if stop is not None and not callable(stop):
-            raise TypeError("stop must be callable")
-        source: PathLike
-        if isinstance(observations, Reconstruction):
-            source = observations.workspace
-            if Reconstruction.load(source).config != observations.config:
-                raise ValueError(
-                    "observation request differs from the prepared workspace"
-                )
-        else:
-            source = observations
-        config: dict[str, str] = {"field_kernel": kernel}
-        if device is not None:
-            if not isinstance(device, str) or not device or device == "auto":
-                raise ValueError(
-                    "supply an explicit device or inherit it from preparation"
-                )
-            config["device"] = device
-        return converge(
-            source,
-            self.workspace,
-            max_sweeps=max_sweeps,
-            global_rtol=global_rtol,
-            config=config,
-            stop=stop,
+        return _receipt(
+            commands.scroll_solve(
+                config=Path(observations).resolve(strict=True),
+                output=_directory(self.workspace),
+                sweeps=max_sweeps,
+            )
         )
 
-    def resume(self, *, stop: Stop = None) -> Receipt:
-        """Resume the current checkpoint without changing its convergence policy."""
-        from winding_field.field_convergence import converge
+    def _original(self) -> Path:
+        path = _directory(self.workspace) / "receipt.json"
+        saved = json.loads(path.read_bytes())
+        if saved.get("schema") != "sprezzatura-sweep-run-v1":
+            raise ValueError("Expected a native global sweep workspace")
+        return Path(saved["config"]).resolve(strict=True)
 
-        if stop is not None and not callable(stop):
-            raise TypeError("stop must be callable")
-        return converge(self.workspace, resume=True, stop=stop)
-
-    def extend_budget(
-        self, output: PathLike, *, max_sweeps: int, stop: Stop = None
-    ) -> Receipt:
-        """Continue an exhausted generation in a new directory, preserving its parent."""
-        from winding_field.field_convergence import converge
-
-        if stop is not None and not callable(stop):
-            raise TypeError("stop must be callable")
-        return converge(self.workspace, output, max_sweeps=max_sweeps, stop=stop)
+    def resume(self, *, max_sweeps: int | None = None) -> Receipt:
+        return self.solve(self._original(), max_sweeps=max_sweeps)
 
     def verify(self) -> Receipt:
-        """Check the committed residual receipt and all bound artifacts, read-only."""
-        from winding_field.field_convergence import verify_convergence
+        from . import commands
 
-        return verify_convergence(self.workspace)
+        return _receipt(
+            commands.scroll_verify(
+                config=self._original(), output=_directory(self.workspace)
+            )
+        )

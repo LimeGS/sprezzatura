@@ -583,6 +583,43 @@ def _initialize(session, encoded, field, initial=None):
 
 @dataclass(frozen=True)
 class PreparedRun:
+    """Build, resume and verify resident or spilled sessions with libsprezzatura.
+
+    Solver controls belong to the native recipe. Budgets are absolute.
+    """
+
+    config: str | Path
+    workspace: str | Path
+
+    def execute(self, action: str, iterations: int | None = None) -> dict:
+        from . import commands
+        from .science import _confirm, _directory, _receipt
+
+        if action not in ("build", "resume", "verify"):
+            raise ValueError("unknown prepared action")
+        if action == "verify":
+            if iterations is not None:
+                raise ValueError("verification takes no budget")
+        elif type(iterations) is not int or not 0 <= iterations <= 1_000_000:
+            raise ValueError("provide an absolute iteration budget in [0,1000000]")
+        workspace = _directory(self.workspace)
+        config = Path(self.config).expanduser().resolve(strict=True)
+        if action == "build":
+            return _receipt(
+                commands.prepared_build(
+                    config=config, output=workspace, iterations=iterations
+                )
+            )
+        _confirm(config, workspace)
+        if action == "resume":
+            return _receipt(
+                commands.prepared_resume(output=workspace, iterations=iterations)
+            )
+        return _receipt(commands.prepared_verify(output=workspace))
+
+
+@dataclass(frozen=True)
+class _HistoricalPreparedRun:
     """An opt-in CPU run bound to a winding-field-run-v1 recipe.
 
     Native budgets are absolute. Local sweep/halo settings in the recipe

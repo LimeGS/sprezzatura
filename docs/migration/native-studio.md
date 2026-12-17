@@ -9,6 +9,7 @@
 - [x] Check the authenticated MCP tools without the retired Python module. Read a partial product with a byte range. Verify a paused run and resume it before checking convergence.
 - [x] Exercise the default Web entry point and native form at four viewport sizes. Reject an unauthorized CUDA ordinal, changed library, library inside the queue and a failed load. Verify that the worker never retries those requests on CPU. The CPU worker and direct resident solver agree on all 1,536 demo values.
 - [x] Inspect C++ SLIM topology through the host test harness. Run 14 CPU checks against dense and sparse references.
+- [x] Exercise the [scientific handles](../ref/sdk.md#native-scientific-workflows) through libsprezzatura without a CLI or installed science modules. Check CT, prepared observations, global sweeps, recipe mismatch and field corruption. Compare Zarr and NPY samples against a scalar reference, including a local HTTP server, offline replay and cache tampering.
 - [x] Check the Core and Studio wheels in separate environments. Run the installed SDK field, grid, AMG and Zarr checks.
 - [x] Test the public rectified PHerc0139 crop on CPU with the pinned archive. The solver converged with a relative residual of 9.22e-11. The fixture produced 42,774 triangles and zero maximum XYZ deviation. Physical review is unassessed.
 - [x] Build the control, preview and CPU worker images. With networking disabled, check their executable digests, run the worker demo, load the Studio API as UID 10001 and confirm readiness fails when the worker is absent.
@@ -16,6 +17,7 @@
 ## Still required before production
 
 - [ ] Resolve the [historical operation review](../../records/native-operations.csv). The 60-row comparison contains 31 matching paths and 29 renamed, changed or absent paths. A matching name only establishes route coverage. Check products for every retained operation. Old Atlas entries are historical, not requests to reintroduce Atlas.
+- [ ] Review SDK compatibility. Native scientific handles take C++ recipes. Old CT flags, surface and scroll classes, and saved formats differ. Historical checkpoint migration and rollback still require the old scientific environment. The snapshot-based control-plane tests do not prove migration of old workspaces.
 - [ ] Complete the release evidence for the actual deployment. Include OIDC and HTTPS, project isolation, a private restore rehearsal, real-scroll review and any supported platform checks. The old 60-row release matrix cannot certify the shorter native catalog.
 - [ ] Run the private Paris4 OBJ acceptance test with its original authorized input if that acceptance target remains in scope. The synthetic mesh viewer and public crop checks use different inputs.
 - [ ] Qualify GPU workflows on the reviewed clean commit. Record real device identities, numerical results, telemetry, restart and multi-GPU checks. Exercise the opt-in resident solver from Web and MCP on the reserved GPU. Only the isolated host worker supports this route. Compose remains CPU-only.

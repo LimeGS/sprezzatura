@@ -6,9 +6,8 @@ import argparse
 import ctypes
 import hashlib
 import json
-import tempfile
 from collections.abc import Mapping
-from contextlib import ExitStack, closing
+from contextlib import ExitStack
 from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
@@ -413,15 +412,16 @@ def sample_zarr(
     cache: str | Path,
     level: int = 0,
     offline: bool = False,
-    native_crops: bool = False,
+    native_crops: bool = True,
 ) -> tuple[NDArray[np.float32], NDArray[np.bool_], dict[str, Any]]:
-    """Sample Zarr v2 through the installed CLI reader and capture chunk pins.
+    """Sample Zarr v2 through the C++ array reader and capture chunk pins.
 
-    Return layers, validity and receipt as in sample_ct_stack. Set native_crops
-    to plan touched boxes in C++ and offline to require cached remote inputs.
+    Return layers, validity and receipt as in sample_ct_stack. C++ plans crops by default.
+    Set offline to require cached remote inputs.
     """
     import numpy as np
-    from winding_field.io import Volume
+
+    from sprezzatura._volume import Volume
 
     url = urlsplit(str(source))
     if url.scheme and (
@@ -436,45 +436,27 @@ def sample_zarr(
         raise ValueError("external support requires the NPY path")
     library = Path(library).resolve(strict=True)
     sha = _sha(library)
-    with (
-        tempfile.TemporaryDirectory() as temp,
-        closing(
-            Volume(
-                str(source),
-                level=level,
-                cache=cache,
-                offline=offline,
-                voxel_um=voxel_um,
-                decoded_cache_bytes=64 << 20,
-            )
-        ) as volume,
-    ):
-        origin, spacing, points, normals, offsets, um = _request(
-            volume.shape, metadata, points, normals, offsets, frame, voxel_um
-        )
-        if volume.dtype.newbyteorder("=") not in _dtypes():
-            raise ValueError("unsupported CT dtype")
-        if not np.allclose(
-            origin * um, volume.origin_xyz, rtol=1e-12, atol=0
-        ) or not np.allclose(spacing * um, volume.spacing_xyz, rtol=1e-12, atol=0):
-            raise ValueError("CT physical geometry mismatch")
-        volume.bind_ledger(Path(temp) / "pins.sqlite")
-        with (
-            volume.capture_pins() as pins,
-            volume.verified_chunks(pins=pins),
-            volume.chunk_batch(),
-        ):
-            gather = _sample_native_blocks if native_crops else _sample_blocks
-            stack, mask = gather(
-                volume, points, normals, offsets, origin, spacing, library, sha
-            )
-        if volume.remote:
-            volume.validate_metadata()
-        if mask.any() and not pins:
-            raise ValueError("CT samples have no source pins")
-        _, _, receipt = _result(stack, mask, sha, frame, um, origin, spacing, offsets)
-        receipt["zarr"] = {**volume.identity, "chunks_sha256": pins}
-        return stack, mask, receipt
+    volume = Volume(str(source), level, cache, offline)
+    origin, spacing, points, normals, offsets, um = _request(
+        volume.shape, metadata, points, normals, offsets, frame, voxel_um
+    )
+    if volume.dtype.newbyteorder("=") not in _dtypes():
+        raise ValueError("unsupported CT dtype")
+    if not np.allclose(
+        origin * um, volume.origin_xyz, rtol=1e-12, atol=0
+    ) or not np.allclose(spacing * um, volume.spacing_xyz, rtol=1e-12, atol=0):
+        raise ValueError("CT physical geometry mismatch")
+    gather = _sample_native_blocks if native_crops else _sample_blocks
+    stack, mask = gather(
+        volume, points, normals, offsets, origin, spacing, library, sha
+    )
+    volume.confirm()
+    pins = volume.pins
+    if mask.any() and not pins:
+        raise ValueError("CT samples have no source pins")
+    _, _, receipt = _result(stack, mask, sha, frame, um, origin, spacing, offsets)
+    receipt["zarr"] = {**volume.identity, "chunks_sha256": pins}
+    return stack, mask, receipt
 
 
 def read_grid(path: str | Path) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
@@ -532,7 +514,7 @@ def main(argv=None):
     parser.add_argument(
         "--native-crops",
         action="store_true",
-        help="use the C++ crop planner with the verified Zarr reader",
+        help="use the C++ crop planner with the verified Zarr reader (default)",
     )
     parser.add_argument("--ct-support", type=Path)
     parser.add_argument("--frame", required=True)
@@ -540,6 +522,7 @@ def main(argv=None):
     parser.add_argument("--depth-offsets", nargs="+", type=float, required=True)
     args = parser.parse_args(argv)
     if args.zarr is not None:
+        args.native_crops = True
         if not args.zarr or args.cache is None or args.ct_support is not None:
             parser.error("--zarr requires --cache and cannot take --ct-support")
     elif (

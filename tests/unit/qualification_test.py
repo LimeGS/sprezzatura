@@ -107,6 +107,9 @@ class Qualification(unittest.TestCase):
             "STUDIO_TEST_ENGINE=" + jobs["browser"].argv[-1], jobs["studio"].argv
         )
         self.assertIn("chromium", jobs["browser"].requires)
+        self.assertIn("ct-sampling", jobs)
+        self.assertIn("tests/integration/native_ct.py", jobs["ct-sampling"].argv)
+        self.assertIn("tests/integration/cudss_direct.py", jobs["slim-host"].argv)
         for name in q.FIELD_SUITES:
             self.assertEqual(jobs[name].requires, ("ct-native", "installed-identity"))
             self.assertEqual(jobs[name].argv[1:], ("-I", q.FIELD_SUITES[name]))

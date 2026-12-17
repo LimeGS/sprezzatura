@@ -18,7 +18,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from . import EngineError
-from .prepared import PreparedRun, _confirm_inputs, _digest, _storage, _sync
+from .prepared import _confirm_inputs, _digest, _HistoricalPreparedRun, _storage, _sync
 
 _SCHEMA = "sprezzatura-block-migration-v1"
 
@@ -394,7 +394,7 @@ def _native_blocks(recipe, root, destination, values, manifest):
 
 def _native_prepared(recipe, root, values, controls):
     problem = root.parent / "problem.rows"
-    runner = PreparedRun(recipe, root, **controls)
+    runner = _HistoricalPreparedRun(recipe, root, **controls)
     report = runner._execute("build", 0, initial=values, problem_path=problem)
     replay = runner.execute("verify")
     if replay != report:

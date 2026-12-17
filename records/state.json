@@ -8,6 +8,7 @@
     "native_start_operations": 8,
     "host_cuda_field": "opt-in, CPU policy checks passed, hardware unverified",
     "archived_visual_baselines": "macOS only",
+    "sdk": "native recipe handles and C++ CT crops, historical checkpoint conversion unqualified",
     "gpu": "NOT_RUN",
     "physical_review": "unassessed"
   },

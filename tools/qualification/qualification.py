@@ -200,6 +200,17 @@ def plan(action: str, out: Path) -> list[Check]:
             "--root",
             ROOT,
         )
+        suffix = "dylib" if sys.platform == "darwin" else "so"
+        add(
+            "ct-sampling",
+            "env",
+            "SPREZZATURA_LIBRARY=" + str(build_dir / f"libsprezzatura.{suffix}"),
+            science,
+            "-I",
+            "tests/integration/native_ct.py",
+            build_dir / f"libwf_ct.{suffix}",
+            requires=("ct-native", "installed-identity"),
+        )
         for name, script, target in (
             ("ct-zarr", "native_zarr", "engine/tests/workflow_arrays_test"),
             ("grid-reference", "native_grid", "grid_test"),

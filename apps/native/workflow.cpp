@@ -761,6 +761,28 @@ SZ_API int sz_identity_v1(char sha256[65]) {
     }
 }
 
+SZ_API int sz_read_crop_f64_v1(const char* path,const size_t* lo,const size_t* hi,
+                                double* destination,size_t count) try {
+    if (!path || !*path || !lo || !hi || !destination || !count) return SZ_INVALID;
+    size_t size=1;
+    wf::flow::Shape start{},stop{};
+    for (size_t i=0;i<3;++i) {
+        start[i]=lo[i];
+        stop[i]=hi[i];
+        if (stop[i]<=start[i] || stop[i]-start[i]>count/size) return SZ_INVALID;
+        size*=stop[i]-start[i];
+    }
+    if (size!=count) return SZ_INVALID;
+    const auto data=wf::flow::load_crop(path,start,stop);
+    if (data.data.size()!=count) return SZ_INVALID;
+    std::copy(data.data.begin(),data.data.end(),destination);
+    return 0;
+} catch (const std::bad_alloc&) {
+    return SZ_NO_MEMORY;
+} catch (...) {
+    return SZ_INVALID;
+}
+
 SZ_API int sz_run_v1(const char* const* args,size_t count,char** result,char** error) try {
     if (!result || !error) return SZ_INVALID;
     *result=nullptr;

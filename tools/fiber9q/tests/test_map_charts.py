@@ -8,7 +8,7 @@ from fiber9q.tracing import map_charts as charts
 def _data():
     rows, stats, cubes = [], {}, []
     x = np.linspace(0, 36, 17)
-    for i, model in enumerate(("b3", "v2", "qual")):
+    for i, model in enumerate(("b3_6000", "b3_10000", "v2", "qual")):
         stats[model] = {"temperatures": []}
         for t in (1.0, 0.75, 0.5, 0.35, 0.25):
             width = 14 + 5 * t - i * 2
@@ -67,3 +67,25 @@ def test_reject_matrix_errors(tmp_path):
         charts.plot(tmp_path, rows[:-1], stats, cubes)
     with pytest.raises(ValueError):
         charts.plot(tmp_path, rows, stats, cubes + [cubes[-1]])
+
+
+def test_require_distinct_b3_steps():
+    rows, _, cubes = _data()
+    assert len(rows) == 20 and len(cubes) == 160
+    assert tuple(charts._MODELS) == ("b3_6000", "b3_10000", "v2", "qual")
+    assert [m[0] for m in charts._MODELS.values()] == [
+        "B3-6000",
+        "B3-10000",
+        "V2-6000",
+        "Qual V2",
+    ]
+    for model in ("b3_6000", "b3_10000"):
+        with pytest.raises(ValueError):
+            charts._matrix([r for r in rows if r["model"] != model])
+        with pytest.raises(ValueError):
+            charts._matrix(
+                [
+                    {**r, "model": "b3" if r["model"] == model else r["model"]}
+                    for r in rows
+                ]
+            )

@@ -51,18 +51,18 @@ def _panel(ax, name, rows, near, left):
                 va="center",
                 color=ink,
                 transform=ax.get_xaxis_transform(),
-                fontsize=10,
+                fontsize=9,
                 weight="medium",
             )
         if both >= 0.11:
             ax.text(
                 i,
                 both * 50,
-                _percent(both),
+                f"{both * 100:.1f}".replace(".", ","),
                 ha="center",
                 va="center",
                 color="white",
-                fontsize=10,
+                fontsize=9,
             )
     ax.set_xticks(x, [charts._number(t) for t in charts._TEMPS])
     ax.set_yticks([0, 25, 50, 75, 100])
@@ -79,7 +79,7 @@ def _panel(ax, name, rows, near, left):
                 text,
                 ha="right",
                 va="center",
-                fontsize=10,
+                fontsize=9,
                 color=ink,
                 transform=ax.transAxes,
                 weight="bold",
@@ -95,8 +95,8 @@ def plot(dest: Path, rows: list[dict]) -> None:
         "Cada porcentaje usa todos los vóxeles anotados de familia conocida. En «Ambos», mapa y trazado aciertan la familia con la misma tolerancia.\n"
         "El Top 10 % del mapa se mantiene fijo al variar la temperatura T. El trazador usa el campo completo. Las categorías muestran coincidencias.",
     )
-    fig.subplots_adjust(bottom=0.216, hspace=0.77)
-    axes = fig.subplots(2, 3)
+    fig.subplots_adjust(bottom=0.216, hspace=0.77, wspace=0.22)
+    axes = fig.subplots(2, len(charts._MODELS))
     for j, (model, (name, _, _)) in enumerate(charts._MODELS.items()):
         group = [table[model, t] for t in charts._TEMPS]
         for i in range(2):

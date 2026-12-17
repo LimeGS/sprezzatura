@@ -6,7 +6,7 @@ from fiber9q.tracing import map_transfer as transfer
 
 def _data():
     rows = []
-    for i, model in enumerate(("b3", "v2", "qual")):
+    for i, model in enumerate(("b3_6000", "b3_10000", "v2", "qual")):
         for t in (1.0, 0.75, 0.5, 0.35, 0.25):
             row = {"model": model, "temperature": t}
             for suffix, key, lift in (
@@ -38,4 +38,10 @@ def test_reject_bad_proportions(tmp_path, key):
     rows[0][key] += 0.01
     with pytest.raises(ValueError, match="proportions"):
         transfer.plot(tmp_path, rows)
+    assert not (tmp_path / "transfer.png").exists()
+
+
+def test_reject_three_models(tmp_path):
+    with pytest.raises(ValueError, match="4 models"):
+        transfer.plot(tmp_path, _data()[5:])
     assert not (tmp_path / "transfer.png").exists()

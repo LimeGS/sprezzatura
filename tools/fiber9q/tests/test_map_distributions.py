@@ -8,7 +8,7 @@ from fiber9q.tracing import map_distributions as distributions
 def _stats():
     stats = {}
     rng = np.random.default_rng(913)
-    for i, model in enumerate(("b3", "v2", "qual")):
+    for i, model in enumerate(("b3_6000", "b3_10000", "v2", "qual")):
         sites = rng.normal(1.1 + 0.25 * i, 1.3 + i, size=40000)
         volume = np.r_[sites, rng.normal(-3, 1.75 + i, size=180000)]
         items = []
@@ -45,3 +45,11 @@ def test_distributions_render(tmp_path):
     distributions.plot(tmp_path, _stats())
     image = imread(tmp_path / "distributions.png")
     assert image.shape[0] >= 1000 and image.shape[1] >= 1500 and image.std() > 0.08
+
+
+def test_histogram_models():
+    stats = _stats()
+    assert len(distributions._curves(stats)) == 4 * 5 * 2
+    stats["b3"] = stats.pop("b3_6000")
+    with pytest.raises(ValueError, match="models"):
+        distributions._curves(stats)

@@ -6,8 +6,9 @@ import numpy as np
 from fiber9.prepare import atomic
 
 _MODELS = {
-    "b3": ("Fiber9Q B3", "#007b74", "o"),
-    "v2": ("V2 · paso 6000", "#4456be", "s"),
+    "b3_6000": ("B3-6000", "#007b74", "o"),
+    "b3_10000": ("B3-10000", "#a13672", "D"),
+    "v2": ("V2-6000", "#4456be", "s"),
     "qual": ("Qual V2", "#c05112", "^"),
 }
 _TEMPS = (1.0, 0.75, 0.5, 0.35, 0.25)
@@ -111,9 +112,9 @@ def _summary(dest, table, stats):
     for i, (model, (name, color, _)) in enumerate(_MODELS.items()):
         row = table[model, 1.0]
         for j, key in enumerate(("top10_exact", "top10_near")):
-            x = j + (i - 1) * 0.244
+            x = j + (i - (len(_MODELS) - 1) / 2) * 0.21
             y = row[key] * 100
-            c.bar(x, y, width=0.218, color=color)
+            c.bar(x, y, width=0.19, color=color)
             c.annotate(
                 f"{y:.1f}".replace(".", ","),
                 (x, y),
@@ -121,7 +122,7 @@ def _summary(dest, table, stats):
                 textcoords="offset points",
                 ha="center",
                 color=color,
-                fontsize=10,
+                fontsize=9,
             )
         item = next(r for r in stats[model]["temperatures"] if r["temperature"] == 1.0)
         h = np.array(item["histogram"], dtype=float)
@@ -152,7 +153,11 @@ def _profiles(dest, table):
         "Cada cubo pesa lo mismo. El ancho y el desplazamiento del pico resumen las medianas por cubo de las detecciones válidas.\n"
         "El ancho a media altura mide la respuesta del modelo. Los perfiles y el contraste incluyen las secciones sin detección.",
     )
-    top, bottom = fig.subplots(2, 3)
+    # Model-specific radial responses above. The three measurement
+    # panels below share a model legend and a common temperature axis.
+    grid = fig.add_gridspec(2, 1, hspace=0.72)
+    top = grid[0].subgridspec(1, len(_MODELS)).subplots()
+    bottom = grid[1].subgridspec(1, 3).subplots()
     for ax, (model, (name, _, _)) in zip(top, _MODELS.items(), strict=True):
         _style(ax, name)
         for t, color in zip(_TEMPS, _COLORS, strict=True):
@@ -184,9 +189,9 @@ def _profiles(dest, table):
     fig.legend(
         handles,
         labels,
-        ncol=3,
+        ncol=len(labels),
         frameon=False,
-        bbox_to_anchor=(0.5, 0.471),
+        bbox_to_anchor=(0.5, 0.469),
         loc="center",
         labelcolor=_INK,
         fontsize=10,
@@ -203,8 +208,8 @@ def _shape(dest, table, cubes):
         "Arriba, diferencia absoluta media entre los perfiles y tubos binarios de radio hipotético centrados en la anotación.\n"
         "Abajo, mediciones por cubo en T = 1. Los radios sirven como referencias de forma. El ensayo no mide el diámetro físico de las fibras.",
     )
-    grid = GridSpec(2, 3, figure=fig, height_ratios=[1, 1.2], hspace=0.54, wspace=0.29)
-    top = [fig.add_subplot(grid[0, i]) for i in range(3)]
+    grid = GridSpec(1, len(_MODELS), figure=fig, bottom=0.56, wspace=0.29)
+    top = grid.subplots()
     for ax, (model, (name, _, _)) in zip(top, _MODELS.items(), strict=True):
         _style(ax, name)
         for t, color in zip(_TEMPS, _COLORS, strict=True):
@@ -246,9 +251,10 @@ def _shape(dest, table, cubes):
         img = ax.imshow(values, cmap=cmap, aspect="auto", interpolation="nearest")
         ax.set_title(title, fontsize=11, weight="bold", color=_INK, pad=12)
         ax.spines[:].set_visible(False)
-        ax.set_xticks(range(3), ["B3", "V2 · 6000", "Qual V2"])
+        ax.set_xticks(range(len(_MODELS)), [v[0] for v in _MODELS.values()])
         ax.set_yticks(range(len(cubes)), list(cubes) if i == 0 else [])
         ax.tick_params(length=0, labelsize=10, colors=_MUTED, pad=8)
+        ax.tick_params(axis="x", labelsize=9)
         for pos, x in np.ndenumerate(values):
             ax.text(
                 pos[1],
@@ -265,7 +271,7 @@ def _shape(dest, table, cubes):
 def _matrix(rows):
     data = {(r["model"], r["temperature"]): r for r in rows}
     if len(data) != len(rows) or set(data) != {(m, t) for m in _MODELS for t in _TEMPS}:
-        raise ValueError("Expected 3 models and 5 temperatures exactly once")
+        raise ValueError("Expected 4 models and 5 temperatures exactly once")
     return data
 
 

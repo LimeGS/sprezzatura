@@ -21,6 +21,8 @@ def _shares(counts):
 
 
 def _curves(stats):
+    if set(stats) != set(charts._MODELS):
+        raise ValueError("Expected both B3 checkpoints and both reference models")
     curves = {}
     for model in charts._MODELS:
         items = stats[model]["temperatures"]
@@ -44,7 +46,7 @@ def plot(dest: Path, stats: dict) -> None:
         "El volumen completo incluye los vóxeles anotados. La curva naranja usa solo las anotaciones humanas con familia V/H conocida.",
     )
     fig.subplots_adjust(left=0.095, bottom=0.17, top=0.78, wspace=0.2, hspace=0.28)
-    axes = fig.subplots(3, 5)
+    axes = fig.subplots(len(charts._MODELS), len(charts._TEMPS))
     x = (np.arange(100) + 0.5) / 100
     for i, (model, (name, _, _)) in enumerate(charts._MODELS.items()):
         for j, t in enumerate(charts._TEMPS):
@@ -65,12 +67,12 @@ def plot(dest: Path, stats: dict) -> None:
             ax.set_ylim(10.0 ** (low - 0.22), 150)
             ax.set_xlim(-0.025, 1.025)
             ax.set_xticks([0, 0.25, 0.5, 0.75, 1], ["0", "0,25", "0,5", "0,75", "1"])
-            ax.tick_params(labelleft=j == 0, labelbottom=i == 2)
+            ax.tick_params(labelleft=j == 0, labelbottom=i == len(charts._MODELS) - 1)
             if not j:
                 ax.set_ylabel(
                     name, fontsize=11, color=charts._INK, weight="bold", labelpad=10
                 )
-    axes[2, 2].set_xlabel(
+    axes[-1, len(charts._TEMPS) // 2].set_xlabel(
         "Presencia a temperatura T", color=charts._MUTED, labelpad=7, fontsize=10
     )
     fig.text(

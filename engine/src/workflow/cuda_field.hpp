@@ -109,6 +109,12 @@ inline Solver cuda_solver(bool fp32, int device, std::unique_ptr<void, CloseLibr
     return run;
 }
 
+inline auto cuda_preconditioned(const std::unique_ptr<void,CloseLibrary>& library) {
+    const auto symbol=dlsym(library.get(),"wf_field_solve_preconditioned_v1");
+    if (!symbol) throw std::runtime_error("CUDA library lacks geometric field solver");
+    return reinterpret_cast<decltype(&wf_field_solve_preconditioned_v1)>(symbol);
+}
+
 // The probe in cuda_solver has already accepted this library and device.
 // An explicit cell row request never falls back to the CSR entry point.
 // Without `required`, a library that lacks the entry point returns null.

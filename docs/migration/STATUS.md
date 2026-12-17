@@ -3,6 +3,12 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Field acceleration candidate
+
+The field branch adds a threaded regular-grid PCG path, shared CT preparation,
+opt-in geometric cycles and CUDA Graphs. See the [benchmark procedure](../ref/field-cpu.md#measure-field-construction).
+Hardware replay, large-volume throughput and physical review remain open.
+
 ## Native Studio candidate
 
 Studio dispatches project-scoped recipes to the C++ queue from HTTP and MCP. The imported CLI is absent from this candidate. See [the remaining checks](native-studio.md) and [the historical operation comparison](../../records/native-operations.csv). The following entries describe their respective revisions.

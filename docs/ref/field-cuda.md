@@ -210,3 +210,29 @@ record with per-device solve counts and SHA-256 hashes of the field,
 library and SDK adapter. The local convergence checks cover the block
 equations before checkpoint encoding. Reaching the two-sweep budget
 does not establish convergence of the global field.
+
+## Optional resident solvers
+
+Set `WF_CUDA_PCG_GRAPH=1` to capture one Jacobi recurrence in a CUDA Graph.
+The default is 0. FP32 and FP64 keep scalar updates and the fused operator
+and curvature reduction on the device. The host reads progress at most
+eight iterations apart. The device stops advancing the iterate at the
+first candidate for convergence. The host checks the original FP64 residual
+before accepting it or restarting. Paged host callbacks use ordinary
+launches. A private stream-ordered pool can reuse scratch across solves on
+the same thread and device when the driver supports memory pools. Its
+release threshold is 64 MiB per calling thread.
+
+Select `preconditioner="geometric"` for resident FP64 CUDA PCG with CSR
+rows. The host constructs the Galerkin hierarchy once. Restriction,
+prolongation, smoothing and the terminal solve run on the GPU. This path
+uses ordinary launches. It also supports disk sweeps with resident local
+rows and explicit device lists. Packed cell rows and row replay require
+Jacobi. Allocation errors and missing entry points fail the request.
+
+The [device test](../../tests/integration/cuda_field.py) compares graph
+and ordinary launches at budgets 0, 1, 7, 8, 9 and 500 in both precisions.
+It also checks a restart and a geometric solve with varying weights.
+Run this test on a physical GPU and run the
+[two-device replay](../../tests/integration/cuda_multi_field.py) separately.
+Compilation alone supplies no evidence of convergence or throughput.

@@ -95,7 +95,9 @@ WF_NODISCARD int wf_field_solve_fp32_v1(const wf_field_input_v1* input, double* 
 enum {
     WF_FIELD_JACOBI = 0,   ///< Diagonal (Jacobi) preconditioner.
     WF_FIELD_AMG = 1,      ///< Algebraic multigrid.
-    WF_FIELD_SPECTRAL = 2  ///< Spectral solve of the constant-weight Laplacian.
+    WF_FIELD_SPECTRAL = 2, ///< Spectral solve of the constant-weight Laplacian.
+    WF_FIELD_GEOMETRIC = 3, ///< Geometric V-cycle on the reduced CPU grid.
+    WF_FIELD_AUTO = 4 ///< Spectral for a uniform point-gauged grid, Jacobi otherwise.
 };
 /// Fixed mask kind of a spectral solve.
 enum {

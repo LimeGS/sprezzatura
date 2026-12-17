@@ -36,7 +36,7 @@ typedef struct {
     double local_rtol;           ///< Relative tolerance of each local solve.
     double field_atol;           ///< Field-error certificate tolerance. Zero disables it.
     int coarse_kind;             ///< WF_SCHWARZ_TRILINEAR or WF_SCHWARZ_AGGREGATION.
-    int preconditioner;          ///< Local preconditioner: WF_FIELD_JACOBI or WF_FIELD_AMG.
+    int preconditioner;          ///< CPU field policy except explicit spectral.
     int restricted;              ///< 1 writes only owned nodes of each tile (restricted Schwarz).
     int reuse_local;             ///< 1 keeps local tile setups between iterations.
 } wf_schwarz_options_v1;

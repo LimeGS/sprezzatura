@@ -1,4 +1,6 @@
 #include "wf/field.hpp"
+#include "../../src/solvers/field_preconditioners.hpp"
+#include <memory>
 #include "wf/field_cells.h"
 
 #include "../../src/solvers/arithmetic.hpp"
@@ -11,6 +13,8 @@
 #include <algorithm>
 #include <cfloat>
 #include <cstdio>
+#include <cstdlib>
+#include <string_view>
 #include <map>
 #include <numeric>
 #include <optional>
@@ -38,6 +42,56 @@ struct Device {
     Device(Device&&) = delete;
     Device& operator=(Device&&) = delete;
     ~Device() { cudaSetDevice(previous); }
+};
+
+// Private stream-ordered pool for graph-mode Krylov scratch. Leave the
+// application's default pool and its release threshold untouched. At most
+// one arena per calling thread, released on device change or thread exit.
+class ScratchPool {
+    cudaMemPool_t pool{};
+    int owner=-1;
+    void release() {
+        if (pool) cudaMemPoolDestroy(pool);
+        pool=nullptr;
+    }
+public:
+    ~ScratchPool() { release(); }
+    cudaMemPool_t get() {
+        int device;
+        check(cudaGetDevice(&device));
+        if (pool && owner==device) return pool;
+        release();
+        int supported=0;
+        check(cudaDeviceGetAttribute(&supported,cudaDevAttrMemoryPoolsSupported,device));
+        if (!supported) return nullptr;
+        cudaMemPoolProps props{};
+        props.allocType=cudaMemAllocationTypePinned;
+        props.location.type=cudaMemLocationTypeDevice;
+        props.location.id=device;
+        check(cudaMemPoolCreate(&pool,&props));
+        owner=device;
+        uint64_t retain=64ULL<<20;
+        check(cudaMemPoolSetAttribute(pool,cudaMemPoolAttrReleaseThreshold,&retain));
+        return pool;
+    }
+};
+
+template<class T> class Scratch {
+    T* data=nullptr;
+    bool pooled=false;
+public:
+    Scratch(size_t n,cudaMemPool_t pool) : pooled(pool!=nullptr) {
+        require(n && n<=SIZE_MAX/sizeof(T),"invalid CUDA scratch size");
+        if (pool) check(cudaMallocFromPoolAsync(reinterpret_cast<void**>(&data),n*sizeof(T),pool,nullptr));
+        else check(cudaMalloc(&data,n*sizeof(T)));
+    }
+    Scratch(const Scratch&)=delete;
+    Scratch& operator=(const Scratch&)=delete;
+    ~Scratch() {
+        if (pooled) cudaFreeAsync(data,nullptr);
+        else cudaFree(data);
+    }
+    T* get() const { return data; }
 };
 
 template<class T> class Buffer {
@@ -242,6 +296,27 @@ __global__ void center(size_t groups, const size_t* ptr, const size_t* member,
     }
 }
 
+// A fixed two-stage reduction. Each block writes a distinct partial sum.
+// No floating-point atomics or per-iteration transfers of grid-sized arrays.
+struct Sums { double dot, square; };
+
+__device__ Sums add(Sums a, Sums b) {
+    return {valid(a.dot + b.dot), valid(a.square + b.square)};
+}
+
+__device__ void reduce(Sums value, Sums* partials) {
+    __shared__ Sums shared[threads];
+    const auto t = threadIdx.x;
+    shared[t] = value;
+    __syncthreads();
+    for (unsigned width = threads / 2; width; width /= 2) {
+        if (t < width) shared[t] = add(shared[t], shared[t + width]);
+        __syncthreads();
+    }
+    if (!t) partials[blockIdx.x] = shared[0];
+}
+
+
 struct Operator {
     size_t n, shape[3];
     const double *weights, *reference;
@@ -258,7 +333,9 @@ __global__ void project_cells(size_t rows, wf::cells::View<Real> a, const Real* 
 }
 
 template<class Math, class Real>
-__global__ void apply(Operator a, wf::cells::View<Real> cells, const Real* x, double* out) {
+__global__ void apply(Operator a, wf::cells::View<Real> cells, const Real* x, double* out,
+                      Sums* curvature = nullptr) {
+    Sums value{};
     for (auto i = first(); i < a.n; i += step()) {
         Math sum = 0;
         const Math xi = x[i];
@@ -290,36 +367,18 @@ __global__ void apply(Operator a, wf::cells::View<Real> cells, const Real* x, do
             sum = valid(sum + Math(wf::cells::gather(cells, i, low[0], low[1], low[2])));
         if (a.reference) sum = valid(sum + product(operand<Math>(a.reference[i]), xi));
         out[i] = a.fixed[i] && isfinite(sum) ? 0 : sum;
+        if (curvature) value.dot=valid(value.dot+product(double(x[i]),out[i]));
     }
+    if (curvature) reduce(value,curvature);
 }
 
 template<class Real>
 __global__ void direction(size_t n, const Real* inverse, const Real* r,
                           Real beta, Real* p) {
     for (auto i = first(); i < n; i += step()) {
-        const auto z = product(inverse[i], r[i]);
+        const auto z = inverse ? product(inverse[i], r[i]) : r[i];
         p[i] = beta ? valid(z + product(beta, p[i])) : z;
     }
-}
-
-// A fixed two-stage reduction. Each block writes a distinct partial sum.
-// No floating-point atomics or per-iteration transfers of grid-sized arrays.
-struct Sums { double dot, square; };
-
-__device__ Sums add(Sums a, Sums b) {
-    return {valid(a.dot + b.dot), valid(a.square + b.square)};
-}
-
-__device__ void reduce(Sums value, Sums* partials) {
-    __shared__ Sums shared[threads];
-    const auto t = threadIdx.x;
-    shared[t] = value;
-    __syncthreads();
-    for (unsigned width = threads / 2; width; width /= 2) {
-        if (t < width) shared[t] = add(shared[t], shared[t + width]);
-        __syncthreads();
-    }
-    if (!t) partials[blockIdx.x] = shared[0];
 }
 
 __global__ void finish(unsigned count, const Sums* partials, Sums* total) {
@@ -357,12 +416,82 @@ __global__ void residual(size_t n, const double* rhs, const Real* inverse,
     reduce(value, partials);
 }
 
+// Capture only the recurrence. Fresh residuals still pass through the
+// original FP64 operator, including the host check of packed cell rows.
+struct Recurrence {
+    Sums value;
+    double beta;
+    size_t steps;
+    bool stopped;
+};
+
+template<class Real>
+__global__ void graph_direction(size_t n, const Real* inverse, const Real* r, Real* p,
+                                const Recurrence* state) {
+    if (state->stopped) return;
+    const Real beta=operand<Real>(state->beta);
+    for (auto i=first();i<n;i+=step()) {
+        const auto z=product(inverse[i],r[i]);
+        p[i]=beta ? valid(z+product(beta,p[i])) : z;
+    }
+}
+
+template<class Real>
+__global__ void graph_update(size_t n, const Real* inverse, const double* ap, const Real* p,
+                            Real* x, Real* r, Sums* partials, const Sums* curvature,
+                            const Recurrence* state) {
+    if (state->stopped) return;
+    const auto ratio=valid(state->value.dot/curvature->dot);
+    const auto alpha=ratio>0 && curvature->dot>0 ? operand<Real>(ratio) : Real(CUDART_NAN);
+    Sums value{};
+    for (auto i=first();i<n;i+=step()) {
+        x[i]=valid(x[i]+product(alpha,p[i]));
+        r[i]=valid(r[i]-product(alpha,Real(ap[i])));
+        const auto z=product(inverse[i],r[i]);
+        value=add(value,{product(double(r[i]),double(z)),product(double(r[i]),double(r[i]))});
+    }
+    reduce(value,partials);
+}
+
+__global__ void advance(Recurrence* state,const Sums* next,double tolerance) {
+    if (state->stopped) return;
+    const auto old=state->value.dot;
+    state->value=*next;
+    ++state->steps;
+    state->beta=valid(next->dot/old);
+    state->stopped=!(sqrt(next->square)>tolerance && state->beta>0 && isfinite(state->beta));
+}
+
+struct Graph {
+    cudaStream_t stream{};
+    cudaGraph_t graph{};
+    cudaGraphExec_t executable{};
+    Graph() { check(cudaStreamCreateWithFlags(&stream,cudaStreamNonBlocking)); }
+    Graph(const Graph&)=delete;
+    Graph& operator=(const Graph&)=delete;
+    ~Graph() {
+        cudaStreamSynchronize(stream);
+        if (executable) cudaGraphExecDestroy(executable);
+        if (graph) cudaGraphDestroy(graph);
+        cudaStreamDestroy(stream);
+    }
+    template<class Launch> void record(Launch launch) {
+        check(cudaStreamBeginCapture(stream,cudaStreamCaptureModeThreadLocal));
+        try { launch(); check(cudaGetLastError()); }
+        catch (...) { cudaStreamEndCapture(stream,&graph); throw; }
+        check(cudaStreamEndCapture(stream,&graph));
+        check(cudaGraphInstantiate(&executable,graph,nullptr,nullptr,0));
+    }
+};
+
+#include "geometric.cuh"
+
 // With cell rows, a holds only the rows kept in CSR form. The host system
 // keeps every original row for the right-hand side and the fresh residual.
 template<class Real>
 wf_field_report_v1 solve(const wf_field_input_v1& original, const wf_field_cells_v1* described,
                          const wf::FieldSystem& host, double* out,
-                         const wf::detail::FieldReplay* replay = nullptr) {
+                         const wf::detail::FieldReplay* replay = nullptr, DeviceCycle* cycle = nullptr) {
     using wf::arithmetic::checked;
     using wf::arithmetic::divide;
     const bool check_gauge = std::is_same_v<Real, float> && validate_fp32(original, host);
@@ -381,11 +510,18 @@ wf_field_report_v1 solve(const wf_field_input_v1& original, const wf_field_cells
     Buffer<double> mass(sparse.mass), coefficient(sparse.coefficient);
     Buffer<float> mass32(sparse.mass32);
     Buffer<double> grid(n, a.weights), reference(host.reference_weight);
-    Buffer<double> rhs(host.rhs), ap(n), replayed(replay ? n : 0);
+    const auto* mode=std::getenv("WF_CUDA_PCG_GRAPH");
+    require(!mode || std::string_view(mode)=="0" || std::string_view(mode)=="1",
+            "WF_CUDA_PCG_GRAPH must be 0 or 1");
+    const bool use_graph=mode && *mode=='1' && !replay && !cycle;
+    thread_local ScratchPool arena;
+    auto pool=use_graph ? arena.get() : nullptr;
+    Buffer<double> rhs(host.rhs), replayed(replay ? n : 0);
+    Scratch<double> ap(n,pool);
     wf::Vector replay_input(replay ? n : 0);
     auto inverse = upload<Real>(host.inverse);
     auto x = upload<Real>(host.initial);
-    Buffer<Real> r(n), p(n);
+    Scratch<Real> r(n,pool), p(n,pool);
     Buffer<Sums> partials(count), total(1);
     const size_t cell_rows = packed ? packed->rows() : 0;
     // Upload from the host layout without another host copy, then release it.
@@ -415,22 +551,23 @@ wf_field_report_v1 solve(const wf_field_input_v1& original, const wf_field_cells
                       grid.get(), reference.get(), fixed.get(), pair_ptr.get(), neighbor.get(),
                       col_ptr.get(), row.get(), coefficient.get(), values.get(), replayed.get(), a.pair_weight};
 
-    auto matvec = [&](const Real* input, auto group_mass) {
+    auto matvec = [&](const Real* input, auto group_mass, cudaStream_t stream=nullptr,
+                      Sums* curvature=nullptr) {
         using Math = std::remove_pointer_t<decltype(group_mass)>;
         if (a.rows) {
-            project<Math><<<blocks(a.rows), threads>>>(a.rows, ptr.get(), cols.get(), data.get(),
+            project<Math><<<blocks(a.rows), threads, 0, stream>>>(a.rows, ptr.get(), cols.get(), data.get(),
                                                        weights.get(), input, values.get());
             check(cudaGetLastError());
         }
         const auto groups = sparse.mass.size();
         if (groups) {
-            center<Math><<<blocks(groups), threads>>>(groups, group_ptr.get(), member.get(), group_mass,
+            center<Math><<<blocks(groups), threads, 0, stream>>>(groups, group_ptr.get(), member.get(), group_mass,
                                                       weights.get(), values.get());
             check(cudaGetLastError());
         }
         if (cell_rows) {
             // Cell rows use the iteration precision. The fresh residual never takes this path.
-            project_cells<<<blocks(cell_rows), threads>>>(cell_rows, cells, input);
+            project_cells<<<blocks(cell_rows), threads, 0, stream>>>(cell_rows, cells, input);
             check(cudaGetLastError());
         }
         // The grid, reduction and Krylov vectors stay on device. Transfer
@@ -442,7 +579,7 @@ wf_field_report_v1 solve(const wf_field_input_v1& original, const wf_field_cells
                 check(cudaMemcpy(replayed.get(), result.data(), n * sizeof(double), cudaMemcpyHostToDevice));
             }
         }
-        apply<Math><<<count, threads>>>(op, cells, input, ap.get());
+        apply<Math><<<count, threads, 0, stream>>>(op, cells, input, ap.get(), curvature);
         check(cudaGetLastError());
     };
     // Fresh product of the original binary64 rows on the host.
@@ -490,23 +627,71 @@ wf_field_report_v1 solve(const wf_field_input_v1& original, const wf_field_cells
     const double norm = checked(std::sqrt(collect().dot));
     const double scale = norm ? norm : 1;
     const double tolerance = wf::arithmetic::multiply(a.rtol, scale);
+    const Real* correction=nullptr;
+    auto precondition = [&](Sums& value) {
+        if constexpr (std::is_same_v<Real,double>) {
+            if (cycle && std::sqrt(value.square)>tolerance) {
+                correction=cycle->apply(r.get());
+                dot<<<count,threads>>>(n,r.get(),correction,partials.get());
+                value.dot=collect().dot;
+            }
+        }
+    };
     auto state = update(0);
+    if (a.maxiter) precondition(state);
     size_t iterations = 0;
     double beta = 0;
-    while (std::sqrt(state.square) > tolerance && iterations < a.maxiter) {
+    if (use_graph && std::sqrt(state.square)>tolerance && a.maxiter) {
+        Graph graph;
+        Buffer<Recurrence> control(1);
+        graph.record([&] {
+            const auto stream=graph.stream;
+            graph_direction<<<count,threads,0,stream>>>(n,inverse.get(),r.get(),p.get(),control.get());
+            if constexpr (std::is_same_v<Real,float>)
+                matvec(p.get(),mass32.get(),stream,partials.get());
+            else matvec(p.get(),mass.get(),stream,partials.get());
+            finish<<<1,threads,0,stream>>>(count,partials.get(),total.get());
+            graph_update<<<count,threads,0,stream>>>(n,inverse.get(),ap.get(),p.get(),x.get(),r.get(),
+                                                     partials.get(),total.get(),control.get());
+            finish<<<1,threads,0,stream>>>(count,partials.get(),total.get());
+            advance<<<1,1,0,stream>>>(control.get(),total.get(),tolerance);
+        });
+        while (std::sqrt(state.square)>tolerance && iterations<a.maxiter) {
+            require(checked(state.dot)>0,"nonpositive CUDA preconditioned residual");
+            Recurrence current{state,0,iterations,false};
+            check(cudaMemcpyAsync(control.get(),&current,sizeof(current),cudaMemcpyHostToDevice,graph.stream));
+            while (!current.stopped && current.steps<a.maxiter) {
+                const auto batch=std::min<size_t>(8,a.maxiter-current.steps);
+                for (size_t i=0;i<batch;++i) check(cudaGraphLaunch(graph.executable,graph.stream));
+                check(cudaMemcpyAsync(&current,control.get(),sizeof(current),cudaMemcpyDeviceToHost,graph.stream));
+                check(cudaStreamSynchronize(graph.stream));
+                checked(current.value.square);
+                if (!std::is_same_v<Real,float> ||
+                    (current.steps<a.maxiter && std::sqrt(current.value.square)>tolerance))
+                    checked(current.value.dot);
+            }
+            iterations=current.steps;
+            if (iterations<a.maxiter && std::sqrt(current.value.square)>tolerance)
+                throw std::runtime_error("invalid CUDA PCG recurrence");
+            state=update(0);
+        }
+    } else while (std::sqrt(state.square) > tolerance && iterations < a.maxiter) {
         require(checked(state.dot) > 0, "nonpositive CUDA preconditioned residual");
-        direction<<<count, threads>>>(n, inverse.get(), r.get(), scalar<Real>(beta), p.get());
+        direction<<<count, threads>>>(n, cycle ? nullptr : inverse.get(), cycle ? correction : r.get(),
+                                      scalar<Real>(beta), p.get());
         check(cudaGetLastError());
         search_product();
         dot<<<count, threads>>>(n, p.get(), ap.get(), partials.get());
         const auto curvature = collect().dot;
         require(curvature > 0, "nonpositive CUDA PCG curvature");
-        const auto next = update(divide(state.dot, curvature));
+        auto next = update(divide(state.dot, curvature));
         ++iterations;
         if (std::sqrt(next.square) <= tolerance || iterations == a.maxiter) {
             state = update(0);
+            if (iterations<a.maxiter) precondition(state);
             beta = 0;  // restart if recurrence drift gave a false positive
         } else {
+            precondition(next);
             beta = divide(checked(next.dot), state.dot);
             state = next;
         }
@@ -523,14 +708,17 @@ wf_field_report_v1 solve(const wf_field_input_v1& original, const wf_field_cells
 template<class Real>
 int dispatch(const wf_field_input_v1* input, double* output, size_t capacity,
              wf_field_report_v1* report, char error[256], const wf_field_cells_v1* cells = nullptr,
-             bool described = false) {
+             bool described = false, wf_field_preconditioner_v1* geometric=nullptr) {
     if (error) error[0] = '\0';
     try {
         require(input && output && report && capacity >= input->nodes, "invalid CUDA field buffers");
         require(input->device >= 0, "CUDA field requires an explicit device ordinal");
         require(!described || cells, "missing cell row description");
         Device selected(input->device);
-        *report = solve<Real>(*input, cells, wf::FieldSystem(*input), output);
+        const wf::FieldSystem host(*input);
+        std::optional<DeviceCycle> cycle;
+        if (geometric) cycle.emplace(*input,host,*geometric);
+        *report = solve<Real>(*input,cells,host,output,nullptr,cycle ? &*cycle : nullptr);
         return 0;
     } catch (const std::exception& e) {
         if (error) std::snprintf(error, 256, "%s", e.what());
@@ -567,6 +755,18 @@ extern "C" int wf_cuda_get_identity_v1(int ordinal, wf_cuda_identity_v1* result,
 extern "C" int wf_field_solve_v1(const wf_field_input_v1* input, double* output,
                                  size_t capacity, wf_field_report_v1* report, char error[256]) {
     return dispatch<double>(input, output, capacity, report, error);
+}
+
+extern "C" int wf_field_solve_preconditioned_v1(const wf_field_input_v1* input,int policy,
+                 double* output,size_t capacity,wf_field_report_v1* report,
+                 wf_field_preconditioner_v1* metadata,char error[256]) {
+    if (!metadata || (policy!=WF_FIELD_GEOMETRIC && policy!=WF_FIELD_JACOBI)) {
+        if (error) std::snprintf(error,256,"CUDA requires metadata and geometric or Jacobi");
+        return 1;
+    }
+    *metadata={};
+    return dispatch<double>(input,output,capacity,report,error,nullptr,false,
+                            policy==WF_FIELD_GEOMETRIC ? metadata : nullptr);
 }
 
 extern "C" int wf_field_solve_fp32_v1(const wf_field_input_v1* input, double* output,

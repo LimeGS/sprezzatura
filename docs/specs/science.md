@@ -83,7 +83,7 @@ A timing distribution describes the measured workload and host. None of these co
 
 ## C-NUM-004 CUDA field solve and worker replay
 
-**Scope** The optional CUDA library solves one resident Jacobi PCG problem per call. The host block engine can schedule independent solves on several devices.
+**Scope** The optional CUDA library solves one resident PCG problem per call with Jacobi or FP64 geometric preconditioning. The host block engine can schedule independent solves on several devices.
 
 **Inputs** Use the [field ABI](../../engine/include/wf/field.h) with an explicit visible ordinal. Select FP64 or mixed FP32. Use the [hardware procedure](../ref/field-cuda.md) for library selection and device checks.
 
@@ -97,7 +97,7 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** CUDA allocates device workspace and transfers data. The host coordinator publishes block checkpoints. A build or CPU run supplies no CUDA execution evidence.
 
-**Implementation** `engine/backends/cuda/field.cu`, `engine/src/solvers/field_cells.hpp`, `engine/include/wf/field.h`, `engine/include/wf/field_cells.h`, `python/sprezzatura/src/sprezzatura/field.py`
+**Implementation** `engine/backends/cuda/field.cu`, `engine/backends/cuda/geometric.cuh`, `engine/src/solvers/field_cells.hpp`, `engine/include/wf/field.h`, `engine/include/wf/field_cells.h`, `python/sprezzatura/src/sprezzatura/field.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

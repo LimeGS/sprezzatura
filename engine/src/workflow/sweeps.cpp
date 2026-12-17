@@ -67,6 +67,7 @@ struct Plan {
     double pair_weight=3;
     bool gauge=true,spill_rows=false;
     int policy=WF_FIELD_JACOBI;
+    decltype(&wf_field_solve_preconditioned_v1) preconditioned=wf_field_solve_preconditioned_v1;
     std::optional<ArrayReader> fixed,initial,reference,penalty;
     std::optional<double> scalar_penalty;
     Json::List hardware;
@@ -131,9 +132,12 @@ struct Plan {
                 const auto& name=s.at("preconditioner").str();
                 if (name=="amg") policy=WF_FIELD_AMG;
                 else if (name=="spectral") policy=WF_FIELD_SPECTRAL;
+                else if (name=="geometric") policy=WF_FIELD_GEOMETRIC;
+                else if (name=="auto") policy=WF_FIELD_AUTO;
                 else require(name=="jacobi","unknown local preconditioner");
             }
-            require(devices.front()<0 || policy==WF_FIELD_JACOBI,"CUDA windows require Jacobi");
+            require(devices.front()<0 || policy==WF_FIELD_JACOBI || policy==WF_FIELD_GEOMETRIC,
+                    "CUDA windows require Jacobi or geometric");
             require(!s.has("halo") || s.at("halo").size_value()==1,"expected halo one");
             if (s.has("chunk")) chunk=s.at("chunk").size_value();
             if (s.has("maxiter")) maxiter=s.at("maxiter").size_value();
@@ -283,6 +287,10 @@ struct Plan {
                 hardware.emplace_back(Object{{"uuid",Json(uuid)},{"major",number(card.major)},
                     {"minor",number(card.minor)},{"runtime",number(card.runtime_version)},
                     {"driver_api",number(card.driver_version)}});
+            }
+            if (policy==WF_FIELD_GEOMETRIC) {
+                require(!spill_rows,"CUDA geometric requires resident window rows");
+                preconditioned=device::cuda_preconditioned(cuda);
             }
             if (spill_rows) {
                 cuda_replay=reinterpret_cast<decltype(cuda_replay)>(dlsym(cuda.get(),"wf_field_solve_replay_v1"));
@@ -534,7 +542,7 @@ struct Window {
             } catch (const std::exception& e) { throw std::runtime_error(std::string(e.what())+where()); }
         } else if (p.policy!=WF_FIELD_JACOBI) {
             wf_field_preconditioner_v1 metadata{};
-            if (wf_field_solve_preconditioned_v1(&in,p.policy,result.data(),result.size(),&report,&metadata,error))
+            if (p.preconditioned(&in,p.policy,result.data(),result.size(),&report,&metadata,error))
                 throw failed();
         } else if (p.solve(&in,result.data(),result.size(),&report,error))
             throw failed();
@@ -785,7 +793,8 @@ Json report(const Plan& p,const wf_global_v1& state,Index n,
     if (p.robust_delta>0) receipt["robust_delta"]=number(p.robust_delta);
     if (p.min_normal_rate>0) receipt["min_normal_rate"]=number(p.min_normal_rate);
     if (p.policy!=WF_FIELD_JACOBI)
-        receipt["preconditioner"]=Json(std::string(p.policy==WF_FIELD_AMG ? "amg" : "spectral"));
+        receipt["preconditioner"]=Json(std::string(p.policy==WF_FIELD_AMG ? "amg" :
+            p.policy==WF_FIELD_AUTO ? "auto" : p.policy==WF_FIELD_GEOMETRIC ? "geometric" : "spectral"));
     if (p.cuda_replay) receipt["row_operator"]=Json(std::string("host-paged-fp64"));
     if (p.devices.front()>=0 || p.devices.size()>1) {
         Json::List lanes;

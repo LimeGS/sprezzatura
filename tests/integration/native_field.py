@@ -36,6 +36,33 @@ class Field(unittest.TestCase):
         )
         self.spacing = (2.5, 0.125, 4.75)
 
+    def test_grid_optimization_and_geometric_cycle(self):
+        shape = (23, 31, 53)
+        z, y, x = np.indices(shape, dtype=np.float64)
+        weights = 0.2 + (x + 2 * y + z) % 7
+        target = np.stack((1 + x / 100, y / 100, z / 100), axis=-1)
+        fixed = np.full(shape, np.nan)
+        fixed.flat[0] = 3
+        args = (target, weights)
+        with patch.dict(os.environ, WF_FIELD_THREADS="1"):
+            expected, reference = solve_field(*args, fixed=fixed, maxiter=17)
+        self.assertFalse(reference["converged"])
+        with patch.dict(os.environ, WF_FIELD_THREADS="3"):
+            actual, result = solve_field(
+                *args, fixed=fixed, maxiter=17, preconditioner="auto"
+            )
+        self.assertEqual(result["preconditioner_metadata"]["kind"], "jacobi")
+        np.testing.assert_array_equal(expected, actual)
+        self.assertEqual(result["residual_norm"], reference["residual_norm"])
+        small = target[:9, :11, :13]
+        unit = np.ones(small.shape[:-1])
+        a, auto = solve_field(small, unit, preconditioner="auto", rtol=1e-10)
+        self.assertTrue(auto["converged"])
+        self.assertEqual(auto["iterations"], 1)
+        b, geometric = solve_field(small, unit, preconditioner="geometric", rtol=1e-10)
+        self.assertTrue(geometric["converged"])
+        np.testing.assert_allclose(a, b, rtol=0, atol=1e-7)
+
     def compare(self, **settings):
         settings.setdefault("dtype", "float64")
         settings.setdefault("rtol", 1e-12)

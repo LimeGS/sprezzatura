@@ -8,6 +8,12 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+### Field construction
+
+- Reuse CT observations across small blocks and parallelize regular FP64 CPU grids.
+- Add automatic preconditioner selection and geometric V-cycles to the native solver.
+- Add optional CUDA Graphs for resident Jacobi and a field benchmark with CPU residual checks.
+
 ### Studio and the native engine
 
 - Removed the bundled Python CLI and moved its C++ geometry, spline and CUDA sources into the engine with their notices.

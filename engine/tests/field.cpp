@@ -393,10 +393,78 @@ void schwarz() {
     };
     check(solve([](void*, size_t, double) { return 1; }), "ignored cancellation");
     check(!solve(nullptr), error);
+    options.preconditioner=WF_FIELD_AUTO;
+    check(!solve(nullptr), error);
     check(report.reason == WF_SCHWARZ_CONVERGED && report.tiles == 3 &&
           report.coarse_size && report.field_error_bound <= options.field_atol, "Schwarz solve");
     for (size_t i = 0; i < b.field.size(); ++i)
         check(std::abs(b.field[i] - (2 + i)) <= report.field_error_bound, "Schwarz bound");
+}
+
+void accelerated() {
+    // Odd axis lengths, unequal weights and two nonzero anchors. The
+    // manufactured linear field solves every edge equation separately.
+    Block b(31, 17, 13);
+    b.fixed[0] = 2;
+    b.fixed.back() = 32;
+    for (size_t i = 0; i < b.field.size(); ++i) {
+        b.weights[i] = 0.125 + static_cast<double>(i % 13);
+        b.target[3*i] = 1;
+    }
+    b.input.maxiter = 2000;
+    b.input.rtol = 1.e-10;
+    const auto solve = [&](int policy) {
+        wf_field_report_v1 report{};
+        wf_field_preconditioner_v1 metadata{};
+        char error[256]{};
+        check(!wf_field_solve_preconditioned_v1(&b.input,policy,b.field.data(),b.field.size(),
+                                                 &report,&metadata,error),error);
+        return report;
+    };
+    for (const auto policy : {WF_FIELD_JACOBI, WF_FIELD_AUTO, WF_FIELD_GEOMETRIC}) {
+        const auto result = solve(policy);
+        check(result.converged && result.iterations, "grid convergence");
+        for (size_t i = 0; i < b.field.size(); ++i)
+            check(std::abs(b.field[i] - (2 + double(i%31))) < 1.e-6, "grid solution");
+        check(b.field.front()==2 && b.field.back()==32, "changed anchors");
+        const auto saved = b.field;
+        b.input.initial = saved.data();
+        b.input.maxiter = 0;
+        const auto fresh = solve(WF_FIELD_JACOBI);
+        check(fresh.converged && !fresh.iterations && fresh.residual_norm == result.residual_norm,
+              "reported residual differs from original operator");
+        b.input.initial = nullptr;
+        b.input.maxiter = 2000;
+    }
+    b.input.maxiter = 1;
+    check(!solve(WF_FIELD_JACOBI).converged,"one step cannot solve the ramp");
+    const size_t pair[]{1,b.field.size()-2};
+    b.input.pairs = pair;
+    b.input.pair_count = 1;
+    b.input.pair_weight = 3;
+    b.input.maxiter = 2000;
+    check(solve(WF_FIELD_AUTO).converged && std::abs(b.field[1]-3)>0.1,"pair fallback");
+
+    // Exact subnormal products can otherwise escape FE_UNDERFLOW.
+    Block tiny(4096);
+    tiny.fixed[0]=0;
+    tiny.weights[3]=tiny.weights[4]=2*std::numeric_limits<double>::min();
+    tiny.target[6]=1;
+    tiny.target[15]=-0.5;
+    for (size_t i=0;i<100;++i)
+        tiny.target[3*(100+i)]=20*std::sin(3.141592653589793*double(i)/99);
+    tiny.input.maxiter=1;
+    tiny.rejects(tiny.input);
+
+    Block large(53,31,23);
+    large.fixed[0]=1;
+    large.input.maxiter=5;
+    for(size_t i=0;i<large.field.size();++i) large.target[3*i]=1;
+    const auto first=large.solve();
+    const auto saved=large.field;
+    const auto again=large.solve();
+    check(!first.converged && first.iterations==5 && first.residual_norm==again.residual_norm &&
+          saved==large.field,"threaded grid replay");
 }
 
 void invalid_arguments() {
@@ -472,5 +540,6 @@ int main() {
     certified();
     nonlinear();
     schwarz();
+    accelerated();
     invalid_arguments();
 }

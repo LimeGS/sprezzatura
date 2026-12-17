@@ -1,3 +1,4 @@
+#include "../solvers/field_team.hpp"
 #include "wf/observations.hpp"
 #include "wf/prediction.hpp"
 #include "prepare_detail.hpp"
@@ -138,7 +139,7 @@ Director principal(std::array<double, 6> packed) {
 // explicitly padded crops with 40 nodes of halo, beyond their joint radius.
 template<class T>
 void gaussian_axis(std::vector<T>& values, Shape s, std::size_t axis, int sigma,
-                   bool derivative, std::vector<T>& scratch) {
+                   bool derivative, std::vector<T>& scratch, wf::detail::FieldTeam& team) {
     require(sigma >= 0, "negative Gaussian sigma");
     const int radius = 4 * sigma;
     const auto count = 2 * static_cast<std::size_t>(radius) + 1;
@@ -158,7 +159,8 @@ void gaussian_axis(std::vector<T>& values, Shape s, std::size_t axis, int sigma,
     const auto width = static_cast<std::ptrdiff_t>(s[axis]);
     const std::size_t inner = stride(s, 2 - axis);
     const std::size_t line = inner * s[axis];
-    for (std::size_t outer = 0; outer < values.size(); outer += line) {
+    team.run(values.size()/line, [&](std::size_t first, std::size_t last) {
+      for (std::size_t outer = first*line; outer < last*line; outer += line) {
         auto* dest = scratch.data() + outer;
         const auto* src = values.data() + outer;
         for (std::size_t idx = 0; idx < count; ++idx) {
@@ -167,21 +169,24 @@ void gaussian_axis(std::vector<T>& values, Shape s, std::size_t axis, int sigma,
             const auto begin = std::min(line, std::size_t(std::max(0, -k)) * inner);
             const auto end = static_cast<std::size_t>(std::max<std::ptrdiff_t>(0, width - std::max(0, k))) * inner;
             const auto delta = k * static_cast<std::ptrdiff_t>(inner);
-            for (std::size_t j = 0; j < begin; ++j) dest[j] += coefficient * src[j % inner];
+            for (std::size_t b = 0; b < begin; b += inner)
+                for (std::size_t j = 0; j < inner; ++j) dest[b+j] += coefficient * src[j];
             for (std::size_t j = begin; j < end; ++j)
                 dest[j] += coefficient * src[static_cast<std::ptrdiff_t>(j) + delta];
-            for (std::size_t j = end; j < line; ++j)
-                dest[j] += coefficient * src[line - inner + j % inner];
+            for (std::size_t b = end; b < line; b += inner)
+                for (std::size_t j = 0; j < inner; ++j)
+                    dest[b+j] += coefficient * src[line-inner+j];
         }
-    }
+      }
+    });
     values.swap(scratch);
 }
 
 template<class T>
-void gaussian(std::vector<T>& values, Shape shape, int sigma, int derivative = -1) {
+void gaussian(std::vector<T>& values, Shape shape, int sigma, wf::detail::FieldTeam& team, int derivative = -1) {
     std::vector<T> scratch;
     for (std::size_t axis = 0; axis < 3; ++axis)
-        gaussian_axis(values, shape, axis, sigma, derivative == static_cast<int>(axis), scratch);
+        gaussian_axis(values, shape, axis, sigma, derivative == static_cast<int>(axis), scratch, team);
 }
 
 // Round each binary16 operation without a compiler-specific half type.
@@ -321,11 +326,11 @@ float sample(const Floats& material, Shape s, Shape pos, const FVec& n, float si
     return value;
 }
 
-std::vector<FVec> directors(const Floats& material, Shape s, Floats& coherent) {
+std::vector<FVec> directors(const Floats& material, Shape s, Floats& coherent, wf::detail::FieldTeam& team) {
     std::array<Floats, 6> tensors;
     {
         std::array<Floats, 3> gradients{material, material, material};
-        for (std::size_t a = 0; a < 3; ++a) gaussian(gradients[a], s, 1, static_cast<int>(a));
+        for (std::size_t a = 0; a < 3; ++a) gaussian(gradients[a], s, 1, team, static_cast<int>(a));
         std::size_t k = 0;
         for (std::size_t a = 0; a < 3; ++a)
             for (std::size_t b = a; b < 3; ++b) {
@@ -333,29 +338,39 @@ std::vector<FVec> directors(const Floats& material, Shape s, Floats& coherent) {
                 product.resize(material.size());
                 for (std::size_t i = 0; i < product.size(); ++i)
                     product[i] = gradients[a][i] * gradients[b][i];
-                gaussian(product, s, 2);
+                gaussian(product, s, 2, team);
             }
     }
     coherent = material;
-    gaussian(coherent, s, 2);
+    gaussian(coherent, s, 2, team);
     std::vector<FVec> normals(material.size());
-    for (std::size_t i = 0; i < material.size(); ++i) {
+    team.run(material.size(), [&](std::size_t first, std::size_t last) {
+      for (std::size_t i = first; i < last; ++i) {
+        if (coherent[i] <= 0.02f) { coherent[i]=0; continue; }
         const auto p = principal({tensors[0][i], tensors[1][i], tensors[2][i],
                                   tensors[3][i], tensors[4][i], tensors[5][i]});
         coherent[i] = coherent[i] > 0.02f && p.anisotropy > 0.3;
         if (coherent[i])
             for (std::size_t d = 0; d < 3; ++d) normals[i][d] = static_cast<float>(p.axis[d]);
-    }
+      }
+    });
     return normals;
 }
 
 void classical_tile(const Array& ct, Shape shape, const Geometry& geo, double threshold,
                     Shape start, Shape extent, Observations& out, bool compact=false) {
-    constexpr std::size_t halo = 40;
-    Shape s = extent;
-    for (auto& n : s) n += 2 * halo;
+    // Internal seams need the full support. On the exterior of the CT,
+    // the repeated material, gradient and tensor are constant along the
+    // outward axis past 4+8 samples. Keep the final filter radius (24) plus one sample for crossings.
+    Shape s = extent, pad{};
+    for (std::size_t d=0; d<3; ++d) {
+        pad[d]=std::min<std::size_t>(40,start[d]+25);
+        s[d]+=pad[d]+std::min<std::size_t>(40,shape[d]-start[d]-extent[d]+25);
+    }
+    wf::detail::FieldTeam team(size(s));
     Floats material(size(s));
     auto source = [&](std::size_t coord, std::size_t axis) {
+        const auto halo=pad[axis];
         return std::clamp(start[axis] + coord, halo, shape[axis] - 1 + halo) - halo;
     };
     for (std::size_t z = 0; z < s[0]; ++z)
@@ -365,9 +380,10 @@ void classical_tile(const Array& ct, Shape shape, const Geometry& geo, double th
                 material[offset(s, z, y, x)] = ct.data[idx] > threshold;
             }
     Floats coherent;
-    const auto normal = directors(material, s, coherent);
+    const auto normal = directors(material, s, coherent, team);
     Floats density(material.size());
-    for (std::size_t z = 0; z < s[0]; ++z)
+    team.run(s[0], [&](std::size_t first, std::size_t last) {
+      for (std::size_t z = first; z < last; ++z)
         for (std::size_t y = 0; y < s[1]; ++y)
             for (std::size_t x = 0; x < s[2]; ++x) {
                 const auto i = offset(s, z, y, x);
@@ -377,12 +393,13 @@ void classical_tile(const Array& ct, Shape shape, const Geometry& geo, double th
                     density[i] += 0.25f * std::abs(material[i] - v);
                 }
             }
-    gaussian(density, s, 6);
-    gaussian(coherent, s, 6);
+    });
+    gaussian(density, s, 6, team);
+    gaussian(coherent, s, 6, team);
     for (std::size_t z = 0; z < extent[0]; ++z)
         for (std::size_t y = 0; y < extent[1]; ++y)
             for (std::size_t x = 0; x < extent[2]; ++x) {
-                const auto idx = offset(s, z+halo, y+halo, x+halo);
+                const auto idx = offset(s, z+pad[0], y+pad[1], x+pad[2]);
                 if (coherent[idx] <= 0.2f) continue;
                 Vec world{};
                 for (std::size_t axis = 0; axis < 3; ++axis)
@@ -560,7 +577,8 @@ Tile align(const WindingTile& tile, Shape output, const Geometry& geo, Doubles* 
                     "winding gradient overflow");
             out.gradients[i][d] = smooth[i];
         }
-        gaussian(smooth, shape, 1);
+        wf::detail::FieldTeam team(smooth.size());
+        gaussian(smooth, shape, 1, team);
         for (std::size_t i = 0; i < count; ++i)
             score[i] += normal.data[3*i+d] * smooth[i];
     }

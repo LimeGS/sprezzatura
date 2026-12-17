@@ -321,19 +321,22 @@ struct Profile {
     Profile(const SolveOptions& o, const Constraints& c)
         : fp32(o.dtype == "float32"), schwarz(o.method == "schwarz"),
           relations(o.method == "relations"), device(device_ordinal(o.device)),
-          policy(o.preconditioner == "amg" ? WF_FIELD_AMG :
+          policy(o.preconditioner == "auto" ? WF_FIELD_AUTO :
+                 o.preconditioner == "geometric" ? WF_FIELD_GEOMETRIC :
+                 o.preconditioner == "amg" ? WF_FIELD_AMG :
                  o.preconditioner == "spectral" ? WF_FIELD_SPECTRAL : WF_FIELD_JACOBI) {
         require(schwarz || relations || o.method == "pcg", "unknown solve method");
         require(fp32 || o.dtype == "float64", "expected float32 or float64");
         require(policy != WF_FIELD_JACOBI || o.preconditioner == "jacobi", "unknown preconditioner");
-        require((device < 0 && !fp32) || policy == WF_FIELD_JACOBI, "CUDA or float32 requires Jacobi");
+        require((!fp32 && (device<0 || policy==WF_FIELD_GEOMETRIC)) || policy==WF_FIELD_JACOBI,
+                "CUDA supports Jacobi or FP64 geometric");
         require(checked(o.rtol) > 0, "rtol must be positive");
         require(checked(o.field_atol) >= 0, "field_atol must be nonnegative");
         require(checked(o.robust_delta) >= 0, "robust_delta must be nonnegative");
         if (schwarz || relations || o.field_atol)
             require(!fp32 && device < 0, "Schwarz, relations and field_atol require CPU float64");
         if (schwarz) {
-            require(policy != WF_FIELD_SPECTRAL, "Schwarz local solves require Jacobi or AMG");
+            require(policy != WF_FIELD_SPECTRAL, "Schwarz local solves do not support spectral");
             require(absent(c.nodes) && absent(c.reference), "Schwarz requires a grid with discrete pairs");
             require(o.chunk && o.coarse_factor != 1 && checked(o.local_rtol) > 0 &&
                     (o.coarse_kind == "trilinear" || o.coarse_kind == "aggregation"),
@@ -719,7 +722,9 @@ Solution solve(const Observations& observations, const Geometry& geometry,
     require(!choice || !std::strcmp(choice, "0") || !std::strcmp(choice, "1"),
             "WF_CUDA_CELL_ROWS expects 0 or 1");
     const bool requested = choice && *choice == '1';
-    const bool describe = requested || (resident && !choice && !profile.fp32);
+    const bool geometric = resident && profile.policy==WF_FIELD_GEOMETRIC;
+    require(!requested || !geometric,"geometric CUDA requires CSR rows");
+    const bool describe = requested || (resident && !choice && !profile.fp32 && !geometric);
     Input in(observations, geometry, constraints, profile.fp32, !profile.relations, describe);
     in.request.device = profile.device;
     in.request.rtol = options.rtol;
@@ -771,7 +776,11 @@ Solution solve(const Observations& observations, const Geometry& geometry,
             const auto described = in.cell_rows ? in.cell_rows->description() : wf_field_cells_v1{};
             // Without a request, a library that lacks the entry points solves the CSR rows.
             const auto cells = described.rows ? device::cuda_cells_solver(profile.fp32, library, requested) : nullptr;
-            if (cells) {
+            if (geometric) {
+                const auto solve_geometric=device::cuda_preconditioned(library);
+                if (solve_geometric(&in.request,profile.policy,x,n,&report,&metadata,error))
+                    throw std::runtime_error(wf::error_text(error));
+            } else if (cells) {
                 if (cells(&in.request, &described, x, n, &report, error))
                     throw std::runtime_error(wf::error_text(error));
             } else if (run(&in.request, x, n, &report, error)) {

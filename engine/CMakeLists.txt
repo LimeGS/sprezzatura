@@ -1,6 +1,7 @@
 add_library(wf_cpu STATIC
   src/solvers/prepared.cpp
   src/solvers/amg.cpp
+  src/solvers/field_preconditioners.cpp
   src/storage/session.cpp
   src/solvers/grid.cpp
   src/solvers/consensus.cpp
@@ -49,7 +50,6 @@ set(WF_SOLVER_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/src/solvers/schwarz.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/solvers/relations.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/solvers/global.cpp"
-  "${CMAKE_CURRENT_SOURCE_DIR}/src/solvers/field_preconditioners.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/solvers/coarse.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/solvers/energy.cpp"
   "${CMAKE_CURRENT_SOURCE_DIR}/src/solvers/exact.cpp"

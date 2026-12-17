@@ -142,12 +142,14 @@ already includes the sheet calibration. Weights are finite, strictly positive an
 The binary ZYX support mask contributes to observed counts. Encode
 uncertainty in the weights. All grid nodes participate in the equations.
 The solver uses FP64 and a one-node halo. The default local
-`solver.preconditioner` is `jacobi`. CPU windows also accept `amg`
+`solver.preconditioner` is `jacobi`. CPU windows also accept `auto`, `geometric`, `amg`
 and `spectral` with the [field preconditioner limits](../../explanation/field-preconditioners.md).
 Each spectral window needs one fixed node, exactly six fixed faces or
 all nodes fixed. Interior and boundary windows can have different masks.
 An unsupported mask stops that sweep and leaves the last checkpoint intact.
-CUDA requires Jacobi. The receipt names a nondefault preconditioner.
+CUDA accepts Jacobi and FP64 geometric with resident window rows.
+Set `WF_FIELD_THREADS=1` when parallel CPU windows already occupy the available cores.
+The receipt names a nondefault preconditioner.
 
 The recipe supports the following optional entries alongside `observations`.
 

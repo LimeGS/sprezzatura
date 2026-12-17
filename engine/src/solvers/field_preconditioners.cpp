@@ -319,12 +319,13 @@ Matrix field_matrix(const wf_field_input_v1& input, const FieldSystem& system,
 }
 
 namespace {
-Cycle multigrid(const wf_field_input_v1& input, const FieldSystem& system,
+Cycle multigrid(bool geometric, const wf_field_input_v1& input, const FieldSystem& system,
                 wf_field_preconditioner_v1& metadata, const ScanRows& replay) {
     Indices free;
     auto a = field_matrix(input, system, free, metadata, replay);
     if (free.empty()) return [](const Vector& r) { return Vector(r.size()); };
-    auto cycle = make_cycle(std::move(a));
+    const ShapeZYX shape{input.shape_zyx[0],input.shape_zyx[1],input.shape_zyx[2]};
+    auto cycle = geometric ? geometric_cycle(std::move(a),shape,free) : make_cycle(std::move(a));
     return [free = std::move(free), cycle = std::move(cycle)](const Vector& r) {
         Vector b;
         b.reserve(free.size());
@@ -339,8 +340,19 @@ Cycle multigrid(const wf_field_input_v1& input, const FieldSystem& system,
 
 Cycle field_preconditioner(const wf_field_input_v1& input, const FieldSystem& system,
                            int policy, wf_field_preconditioner_v1& metadata, const ScanRows& replay) {
+    if (policy == WF_FIELD_AUTO) {
+        const auto weights = system.grid.edge_weights();
+        const bool uniform = !weights.empty() && std::all_of(weights.begin(),weights.end(),
+            [&](double w) { return w == weights.front(); });
+        policy = uniform && !input.pair_count && !input.reference && !system.constraints && !replay &&
+                 std::count(system.fixed.begin(),system.fixed.end(),1)==1 &&
+                 std::all_of(input.weights,input.weights+input.nodes,
+                             [&](double w) { return w==input.weights[0]; })
+                     ? WF_FIELD_SPECTRAL : WF_FIELD_JACOBI;
+    }
     if (policy == WF_FIELD_JACOBI) return {};
-    if (policy == WF_FIELD_AMG) return multigrid(input, system, metadata, replay);
+    if (policy == WF_FIELD_AMG || policy == WF_FIELD_GEOMETRIC)
+        return multigrid(policy == WF_FIELD_GEOMETRIC,input,system,metadata,replay);
     require(policy == WF_FIELD_SPECTRAL, "unknown CPU field preconditioner");
     auto spectral = std::make_shared<Spectral>(input, system, metadata);
     return [spectral](const Vector& r) { return spectral->apply(r); };

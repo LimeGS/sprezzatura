@@ -240,6 +240,9 @@ struct Tile {
         }
         local.pairs = pairs.data();
         local.pair_count = pairs.size() / 2;
+        // problem has no borrowed pointers after setup. Retain this count
+        // so a cached tile with internal pairs uses the complete operator.
+        problem.pair_count = local.pair_count;
         Vector penalty, zero;
         if (!cut.empty()) {
             penalty.resize(local.nodes);
@@ -329,7 +332,8 @@ Report solve(Field p, const Settings options, double* output, wf_schwarz_callbac
             p.pair_weight >= 0 && std::isfinite(p.pair_weight), "invalid Schwarz pairs");
     require(options.chunk && options.coarse_factor != 1 &&
             (options.coarse_kind == WF_SCHWARZ_TRILINEAR || options.coarse_kind == WF_SCHWARZ_AGGREGATION) &&
-            (options.preconditioner == WF_FIELD_AMG || options.preconditioner == WF_FIELD_JACOBI) &&
+            (options.preconditioner == WF_FIELD_AMG || options.preconditioner == WF_FIELD_JACOBI ||
+             options.preconditioner == WF_FIELD_GEOMETRIC || options.preconditioner == WF_FIELD_AUTO) &&
             (options.reuse_local == 0 || options.reuse_local == 1) &&
             (options.restricted == 0 || options.restricted == 1) &&
             options.local_rtol > 0 && std::isfinite(options.local_rtol) &&

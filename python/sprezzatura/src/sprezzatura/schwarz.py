@@ -13,7 +13,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from . import EngineError
 from ._engine import library
-from .field import _Doubles, _host, _Indices, _indices, _Input, _real
+from .field import _POLICIES, _Doubles, _host, _Indices, _indices, _Input, _real
 
 _Size = ct.c_size_t
 _Callback = ct.CFUNCTYPE(ct.c_int, ct.c_void_p, _Size, ct.c_double)
@@ -162,7 +162,7 @@ def solve_schwarz(
     field_atol: float | None = None,
     local_rtol: float | None = None,
     local_maxiter: int = 4000,
-    local_preconditioner: Literal["jacobi", "amg"] = "amg",
+    local_preconditioner: Literal["jacobi", "amg", "geometric", "auto"] = "amg",
     device: str = "cpu",
     initial: ArrayLike | None = None,
     direct_coarse_limit: int = 200_000,
@@ -172,7 +172,7 @@ def solve_schwarz(
 ) -> tuple[NDArray[np.float64], dict[str, Any]]:
     """Solve a resident field using one eight-colour sweep per flexible CG step.
 
-    The host engine builds the local Jacobi or AMG operators and the optional
+    The host engine builds the local preconditioners and the optional
     Galerkin coarse space. A callback receives completed outer iterations.
     """
     start = time.perf_counter()
@@ -195,6 +195,8 @@ def solve_schwarz(
     if coarse_kind not in ("trilinear", "aggregation") or local_preconditioner not in (
         "jacobi",
         "amg",
+        "geometric",
+        "auto",
     ):
         raise ValueError("invalid Schwarz coarse space or local preconditioner")
     rtol = float(_real(rtol, "rtol", ()))
@@ -278,7 +280,7 @@ def solve_schwarz(
         local_rtol,
         field_atol or 0,
         coarse_kind == "aggregation",
-        local_preconditioner == "amg",
+        _POLICIES[local_preconditioner],
         restricted,
         reuse_local,
     )

@@ -369,7 +369,7 @@ class Qualification(unittest.TestCase):
         cpu = jobs["cli-cpu"].argv
         excluded = [cpu[i + 1] for i, a in enumerate(cpu) if a == "--deselect"]
         self.assertEqual(len(excluded), len(set(excluded)))
-        self.assertEqual(q.CLI_TOTAL - len(excluded), 4065)
+        self.assertEqual(q.CLI_TOTAL - len(excluded), 4064)
         self.assertEqual(len(q.CLI_CASES["cli-historical"]), 47)
         self.assertEqual(len(q.CLI_CASES["cuda-cli"]), 6)
         self.assertIn(
@@ -394,6 +394,24 @@ class Qualification(unittest.TestCase):
             for case in cases:
                 self.assertIn(case, excluded)
                 self.assertIn(case, job.argv)
+
+    def test_all_source_archive_builds_use_the_packaging_environment(self):
+        # These tests run "python -m build" without build isolation.
+        paths = {
+            path.relative_to(q.CLI).as_posix()
+            for path in (q.CLI / "tests").glob("test_*.py")
+            if "--sdist" in path.read_text()
+        }
+        selected = q.CLI_CASES["cli-sdist"]
+        self.assertEqual({case.split("::")[0] for case in selected}, paths)
+        self.assertEqual(len(selected), 2)
+        with patch.dict(os.environ, SCIENCE_PYTHON="/locked/science/python"):
+            job = next(
+                j
+                for j in q.plan("verify-release-cpu", self.out)
+                if j.name == "cli-sdist"
+            )
+            self.assertEqual(job.argv[0], sys.executable)
 
     def test_cli_rejects_missing_cpu_and_cuda_coverage(self):
         xml = self.root / "selected.xml"

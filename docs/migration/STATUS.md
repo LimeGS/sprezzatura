@@ -6,7 +6,7 @@ P01 is the first incomplete qualification gate. The full release remains open.
 ## Test inventory
 
 The [test checklist](test-audit.md) maps every CLI case to a runtime.
-The CPU collection has 4,065 cases. Other selections retain 82 cases.
+The CPU collection has 4,064 cases. Other selections retain 83 cases.
 The Studio clock regression and external release checks remain open.
 
 ## Release CPU campaign

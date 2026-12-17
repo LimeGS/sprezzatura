@@ -34,16 +34,16 @@ selected Linux and macOS cases together. One ownership fixture requires root.
 A separate installer fixture requires an unprivileged user. These constraints
 prevented a conclusive run on any single Linux CPU host.
 
-The [case manifest](../../tests/data/cli-profiles.json) assigns 82 individual
+The [case manifest](../../tests/data/cli-profiles.json) assigns 83 individual
 node IDs outside the ordinary CPU run. Collection with installed wheels
-verified 4,065 CPU cases, an empty intersection and a union of all 4,147 IDs.
+verified 4,064 CPU cases, an empty intersection and a union of all 4,147 IDs.
 Review these numbers on every CLI pin change. The launcher checks JUnit
 counts and requires the selected profile identities. A skip cannot pass.
 
 | Job | Cases | Runtime or input |
 | --- | ---: | --- |
-| `cli-cpu` | 4,065 | Unprivileged Linux x86-64, installed science wheels, CUDA hidden |
-| `cli-sdist` | 1 | Root build tools with pytest 8.4.2 and packaging 24.2 or later. The CPU runtime pins packaging 24.1. |
+| `cli-cpu` | 4,064 | Unprivileged Linux x86-64, installed science wheels, CUDA hidden |
+| `cli-sdist` | 2 | Root build tools with pytest 8.4.2 and packaging 24.2 or later. The CPU runtime pins packaging 24.1. |
 | `cli-frozen-core` | 1 | Standalone A1 metadata and source bytes |
 | `cuda-cli` | 6 | CUDA-only notebook, four resident solver checks and bounded resume. The job repeats six dual-backend cases on CUDA. |
 | `cli-historical` | 47 | 41 historical launcher fixtures, four matrix combinations and two checkpoint cases. Set `MATRIX_NATIVE_APP` to the verified historical launcher. Enforce Linux memory and swap limits. |

@@ -82,7 +82,8 @@
     "tests/test_remote_field.py::test_published_paris4_complete_mesh_and_completed_resume"
   ],
   "cli-sdist": [
-    "tests/test_benchmark_distribution.py::test_sdist_contains_flattening_tools_with_their_tests"
+    "tests/test_benchmark_distribution.py::test_sdist_contains_flattening_tools_with_their_tests",
+    "tests/test_field_cpu_benchmark.py::test_sdist_contains_the_benchmark_used_by_shipped_tests"
   ],
   "cli-systemd": [
     "tests/test_flattening_benchmark.py::test_failed_worker_cgroup_kills_detached_solver",

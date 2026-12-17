@@ -206,7 +206,7 @@ sdk.grid,GridOperator.gradient GridOperator.adjoint GridOperator.matvec GridOper
 sdk.grid,PhysicalGrid.interpolate,candidate,grid.h,wf_grid_sample_v1,tests/integration/native_grid.py,Single-point wrapper around the native batch sampler.
 sdk.grid,PhysicalGrid.point_stencil PhysicalGrid.constraint_stencil,candidate,grid.h,wf_grid_stencil_v1,tests/integration/native_grid.py,Physical stencil dispatch.
 sdk.grid,PhysicalGrid.sample,candidate,grid.h,wf_grid_sample_v1,tests/integration/native_grid.py,Physical sampling.
-sdk.migration,migrate,alternative,recovery.hpp,recover_field,engine/tests/recovery.cpp,Compare complete legacy sweeps with fresh field restarts. Check accepted metadata and provenance separately.
+sdk.migration,migrate,gap,,,,Refuse historical block conversion before writing. A fresh native recovery does not reconstruct the observation operator.
 sdk.migration,rollback,control,,,,Restore a pinned legacy filesystem generation into a fresh directory. Native field recovery does not perform this rollback.
 sdk.plan,Plan.bounds,candidate,plan.h,wf_plan_bounds_v1,tests/integration/native_plan.py,Plan bounds.
 sdk.plan,Plan.coupled,candidate,plan.h,wf_plan_coupling_v1,tests/integration/native_plan.py,Plan coupling.
@@ -240,6 +240,7 @@ sdk.sweeps,run,alternative,sweeps.hpp,scroll_solve,engine/tests/sweeps.cpp,Nativ
 core.winding_surface_observations,reduced_tile_fields,alternative,winding_import.hpp,read_winding_member,engine/tests/winding_import.cpp,Reduced whole-scroll tiles store oriented normals and the phase gradient. Native import of those members is pending.
 sdk.commands,*,control,,,,Generated typed wrappers that run catalogue commands through libsprezzatura.
 sdk.workflow,*,control,,,,In-process dispatch of executable commands through the libsprezzatura C ABI.
+sdk.worker,*,control,,,,Validate isolated queue requests and verify worker identities receipts and products.
 sdk.field,cuda_identity,candidate,field.h,wf_cuda_get_identity_v1,tests/integration/cuda_field.py,CUDA device identity.
 sdk.field,error_text,control,,,,Expand a bounded error buffer with wf_last_error_v1.
 sdk.relations,robust_weights,candidate,relations.h,wf_robust_weights_v1,tests/integration/native_relations.py,Profiled Huber weights without a solve.

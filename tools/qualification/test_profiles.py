@@ -161,15 +161,20 @@ def installed(temp, wheel, version, native, *, bare_runtime=False):
     )
 
     def run(*argv, capture=False):
-        return subprocess.run(
+        result = subprocess.run(
             argv,
-            check=True,
+            check=False,
             cwd=temp,
             env=env,
             text=True,
             stdout=subprocess.PIPE if capture else sys.stderr,
             stderr=subprocess.PIPE if capture else None,
         )
+
+        if result.returncode and capture:
+            print(result.stderr, file=sys.stderr)
+        result.check_returncode()
+        return result
 
     run(sys.executable, "-I", "-m", "venv", venv)
     pip = [python, "-I", "-m", "pip"]

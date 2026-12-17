@@ -27,7 +27,7 @@ class SDK(unittest.TestCase):
         self.session = sp.Session(self.problem, self.workspace, backend="cpu")
 
     def test_diagnose_cpu_without_scientific_runtime(self):
-        check = subprocess.check_output(["sprezzatura", "doctor"], cwd=self.root)
+        check = subprocess.check_output(["sprezzatura-sdk", "doctor"], cwd=self.root)
         report = json.loads(check)
         self.assertEqual(report["binary_sha256"], self.session.binary_sha256)
         self.assertEqual(report["executable"], "PASS")
@@ -38,7 +38,7 @@ class SDK(unittest.TestCase):
             ["--block-size", "1", "doctor"],
         ]:
             failure = subprocess.run(
-                ["sprezzatura", *args], check=False, cwd=self.root, capture_output=True
+                ["sprezzatura-sdk", *args], check=False, cwd=self.root, capture_output=True
             )
             self.assertEqual(failure.returncode, 1)
             self.assertTrue(json.loads(failure.stdout)["error"])
@@ -84,7 +84,7 @@ class SDK(unittest.TestCase):
             sp.Session(chain, self.workspace, backend="cpu").resume(1)
         result = json.loads(
             subprocess.check_output(
-                ["sprezzatura", "--amg", "resume-to", chain, self.workspace, "150"]
+                ["sprezzatura-sdk", "--amg", "resume-to", chain, self.workspace, "150"]
             )
         )
         self.assertEqual(result["method"], "amg-pcg")
@@ -100,7 +100,7 @@ class SDK(unittest.TestCase):
     def test_unsupported_amg_never_falls_back(self):
         for flags in (["--amg", "--amg"], ["--amg", "--workers", "1"]):
             proc = subprocess.run(
-                ["sprezzatura", *flags, "plan", self.problem],
+                ["sprezzatura-sdk", *flags, "plan", self.problem],
                 check=False,
                 capture_output=True,
             )
@@ -134,7 +134,7 @@ class SDK(unittest.TestCase):
         self.assertFalse(partial.converged)
         self.assertEqual(self.session.verify(), partial)
         proc = subprocess.run(
-            ["sprezzatura", "verify", self.problem, self.workspace],
+            ["sprezzatura-sdk", "verify", self.problem, self.workspace],
             capture_output=True,
             check=False,
         )
@@ -142,7 +142,7 @@ class SDK(unittest.TestCase):
         self.assertFalse(json.loads(proc.stdout)["converged"])
         resumed = json.loads(
             subprocess.check_output(
-                ["sprezzatura", "resume", self.problem, self.workspace, "99"]
+                ["sprezzatura-sdk", "resume", self.problem, self.workspace, "99"]
             )
         )
         self.assertTrue(resumed["converged"])
@@ -295,7 +295,7 @@ class SDK(unittest.TestCase):
         resumed = json.loads(
             subprocess.check_output(
                 [
-                    "sprezzatura",
+                    "sprezzatura-sdk",
                     "--workers",
                     "3",
                     "--spill-rows",
@@ -353,7 +353,7 @@ class SDK(unittest.TestCase):
             self.assertEqual(session.extend_budget(2), advanced)
 
     def test_coarse_cli(self):
-        prefix = ["sprezzatura", "--block-size", "4"]
+        prefix = ["sprezzatura-sdk", "--block-size", "4"]
         command = ["inspect", self.problem]
         factor = ["--coarse-factor", "2"]
         legacy = json.loads(subprocess.check_output(prefix + command))

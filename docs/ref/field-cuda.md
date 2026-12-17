@@ -171,7 +171,7 @@ the budget if no FP32 iterate meets it. Both entry points return FP64
 arrays to keep hard anchors exact, even during FP32 iteration.
 
 Allow device memory for the entire grid and all sparse work arrays.
-This backend implements Jacobi PCG only. It refuses nonfinite,
+The backend rejects nonfinite,
 subnormal or underflowed arithmetic, including unrepresentable dot
 products, and nonpositive curvature. Extreme inputs may require
 rescaling. The solver does not distribute one grid across devices or

@@ -88,7 +88,7 @@ WF_NODISCARD int wf_field_solve_fp32_v1(const wf_field_input_v1* input, double* 
                                         size_t capacity, wf_field_report_v1* report,
                                         char error[256]);
 
-/// Optional CPU-only choices. The Jacobi ABI above stays unchanged on both
+/// CUDA accepts Jacobi and FP64 geometric. The Jacobi ABI stays unchanged on both
 /// backends. A spectral solve needs one fixed point, all six faces or all
 /// nodes fixed. AMG accepts the same fixed masks as Jacobi.
 /// Preconditioner policy.
@@ -96,7 +96,7 @@ enum {
     WF_FIELD_JACOBI = 0,   ///< Diagonal (Jacobi) preconditioner.
     WF_FIELD_AMG = 1,      ///< Algebraic multigrid.
     WF_FIELD_SPECTRAL = 2, ///< Spectral solve of the constant-weight Laplacian.
-    WF_FIELD_GEOMETRIC = 3, ///< Geometric V-cycle on the reduced CPU grid.
+    WF_FIELD_GEOMETRIC = 3, ///< Geometric V-cycle on the reduced grid.
     WF_FIELD_AUTO = 4 ///< Spectral for a uniform point-gauged grid, Jacobi otherwise.
 };
 /// Fixed mask kind of a spectral solve.

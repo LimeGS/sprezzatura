@@ -28,7 +28,7 @@ mkdir -p "$STUDIO_DATA_ROOT/engine"
 "$python" -m alembic upgrade head
 "$engine" worker --root "$STUDIO_DATA_ROOT/engine" --queue pending &
 pids+=($!)
-"$python" -m studio_scheduler.main &
+".venv/bin/studio-scheduler" &
 pids+=($!)
 "$python" -m uvicorn studio_api.main:app --host 127.0.0.1 --port 8000 &
 pids+=($!)

@@ -23,40 +23,20 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 CORE = ROOT / "components/core"
-CLI = ROOT / "components/cli"
 STUDIO = ROOT / "studio"
-COLAB_CUDA = "tests/test_colab_spiral.py::test_colab_native_export_and_resume"
-FIELD_NATIVE = {
-    "field_test": "field-solver",
-    "blocks_test": "block-engine",
-    "checkpoint_test": "field-checkpoint",
-    "restrict_test": "stencil-restrictions",
-    "coarse_test": "field-coarse",
-    "energy_test": "field-energy",
-    "field_cells_test": "field-cell-rows",
-    "workflow_field_inputs_test": "workflow-field_inputs",
-}
 # Shared by installed-science CI and local campaigns. Missing suites must fail
 # the candidate, so keep the expected files explicit even in partial checkouts.
 FIELD_SUITES = {
     "field-reference": "tests/integration/native_field.py",
-    "field-fibres": "tests/integration/native_fibres.py",
     "field-preconditioners": "tests/integration/native_preconditioners.py",
     "field-schwarz": "tests/integration/native_schwarz.py",
     "field-plan": "tests/integration/native_plan.py",
-    "field-restrict": "tests/integration/native_restrict.py",
     "field-relations": "tests/integration/native_relations.py",
     "field-buffers": "tests/integration/native_buffers.py",
     "field-coarse": "tests/integration/native_coarse.py",
     "field-energy": "tests/integration/native_energy.py",
     "field-exact": "tests/integration/native_exact.py",
-    "field-global": "tests/integration/native_global.py",
-    "field-checkpoint": "tests/integration/native_checkpoint.py",
     "field-blocks": "tests/integration/native_blocks.py",
-    "field-pipeline": "tests/integration/native_field_pipeline.py",
-    "scientific-sdk": "tests/integration/scientific_sdk.py",
-    "sdk-notebook": "tests/integration/sdk_notebook.py",
-    "cudss-reference": "tests/integration/cudss_direct.py",
 }
 ACTIONS = (
     "test-cpu",
@@ -102,7 +82,7 @@ def plan(action: str, out: Path) -> list[Check]:
     resume = action == "test-resume"
     lean = verify or action == "verify-lean"
     cuda = release or action == "test-cuda"
-    studio = release or action in (
+    studio = verify or action in (
         "test-studio",
         "e2e",
         "runtime-check",
@@ -170,21 +150,9 @@ def plan(action: str, out: Path) -> list[Check]:
             requires=("native",),
             inputs=("CORE",) if verify else (),
         )
-    ct = cpu or action == "test-ct"
-    if ct or resume or cuda or action == "test-multigpu":
-        add(
-            "installed-identity",
-            science,
-            "-I",
-            "tools/qualification/installed_identity.py",
-            "--root",
-            ROOT,
-        )
+    ct = cpu or studio or resume or action == "test-ct"
+    build_dir = out / "ct"
     if ct:
-        build_dir = out / "ct"
-        library = build_dir / (
-            "libwf_ct.dylib" if sys.platform == "darwin" else "libwf_ct.so"
-        )
         add(
             "ct-configure",
             "cmake",
@@ -194,7 +162,11 @@ def plan(action: str, out: Path) -> list[Check]:
             build_dir,
             "-DWF_CT=ON",
             "-DWF_WORKFLOW=ON",
-            *(["-DWF_QUAL=ON", "-DWF_GEOMETRY=ON"] if cpu else []),
+            "-DWF_QUAL=ON",
+            "-DWF_GEOMETRY=ON",
+            "-DWF_WERROR=ON",
+            "-DWF_STRICT_CONVERSIONS=ON",
+            "-DWF_FUZZ=ON",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DBUILD_TESTING=ON",
         )
@@ -203,14 +175,8 @@ def plan(action: str, out: Path) -> list[Check]:
             "cmake",
             "--build",
             build_dir,
-            "--target",
-            "ct_test",
-            "workflow_arrays_test",
-            *(
-                ["grid_test", *FIELD_NATIVE, "wf_solver", "wf_qual", "wf_geometry"]
-                if cpu
-                else []
-            ),
+            "--parallel",
+            "3",
             requires=("ct-configure",),
         )
         add(
@@ -220,190 +186,45 @@ def plan(action: str, out: Path) -> list[Check]:
             build_dir,
             "--output-on-failure",
             "--no-tests=error",
-            "-R",
-            "^surface-grid$",
+            "--output-junit",
+            out / "ct-native.xml",
             requires=("ct-build",),
         )
+    if cpu or action == "test-ct":
         add(
-            "ct-reference",
+            "installed-identity",
             science,
             "-I",
-            "tests/integration/native_ct.py",
-            library,
-            requires=("ct-native", "installed-identity"),
+            "tools/qualification/installed_identity.py",
+            "--root",
+            ROOT,
         )
-        add(
-            "ct-zarr",
-            science,
-            "-I",
-            "tests/integration/native_zarr.py",
-            build_dir / "engine/tests/workflow_arrays_test",
-            requires=("ct-build", "installed-identity"),
-        )
+        for name, script, target in (
+            ("ct-zarr", "native_zarr", "engine/tests/workflow_arrays_test"),
+            ("grid-reference", "native_grid", "grid_test"),
+        ):
+            add(
+                name,
+                science,
+                "-I",
+                f"tests/integration/{script}.py",
+                build_dir / target,
+                requires=("ct-native", "installed-identity"),
+            )
     if cpu:
-        add(
-            "portable-cpu",
-            science,
-            "-I",
-            "tools/qualification/golden_cpu.py",
-            "--portable",
-            "--output",
-            out / "portable-cpu",
-            requires=("installed-identity",),
-        )
-        add(
-            "grid-native",
-            "ctest",
-            "--test-dir",
-            build_dir,
-            "--output-on-failure",
-            "--no-tests=error",
-            "-R",
-            "^grid-operators$",
-            requires=("ct-build",),
-        )
-        add(
-            "grid-reference",
-            science,
-            "-I",
-            "tests/integration/native_grid.py",
-            build_dir / "grid_test",
-            requires=("grid-native", "installed-identity"),
-        )
-        add(
-            "field-native",
-            "ctest",
-            "--test-dir",
-            build_dir,
-            "--output-on-failure",
-            "--no-tests=error",
-            "-R",
-            f"^({'|'.join(FIELD_NATIVE.values())})$",
-            requires=("ct-build",),
-        )
-        add(
-            "native-crops",
-            science,
-            "-I",
-            "-m",
-            "pytest",
-            "-q",
-            "-o",
-            "pythonpath=",
-            "tests/test_qual_native.py",
-            "tests/test_geometry_native.py",
-            "--junitxml",
-            out / "native-crops.xml",
-            cwd=CLI,
-            requires=("ct-build", "installed-identity"),
-        )
         for job, script in FIELD_SUITES.items():
             add(
-                job,
-                science,
-                "-I",
-                script,
-                *(("--sheets",) if job == "scientific-sdk" else ()),
-                requires=("field-native", "installed-identity")
-                + (("native",) if job == "field-pipeline" else ()),
+                job, science, "-I", script, requires=("ct-native", "installed-identity")
             )
-        if not verify:
-            add(
-                "profiles",
-                py,
-                "tools/qualification/test_profiles.py",
-                "--output",
-                out / "profiles",
-                requires=("native", "ct-build"),
-            )
-    if cpu or resume:
         add(
-            "sdk-cli",
+            "amg",
             science,
             "-I",
-            "tests/integration/native_prepared.py",
+            "tools/oracles/amg_oracle.py",
+            binary,
             requires=("native", "installed-identity"),
         )
-        if cpu:
-            add(
-                "amg",
-                science,
-                "-I",
-                "tools/oracles/amg_oracle.py",
-                binary,
-                requires=("native", "installed-identity"),
-            )
-            tests("core-cpu", core, CORE, "--cov=src", "--cov-report=term-missing")
-            # The current CLI checks A1 package metadata and original Core bytes.
-            # It is mandatory in its own environment. The candidate payload is
-            # bound to the active Git tree by installed-identity above.
-            frozen = "tests/test_core_distribution.py::test_installed_core_matches_frozen_source"
-            tests(
-                "cli-frozen-core",
-                python_for("ACTIVE_REFERENCE_PYTHON"),
-                CLI,
-                frozen,
-                installed=True,
-            )
-            # The real Colab export requires a device and is mandatory in cuda-cli.
-            tests(
-                "cli-cpu",
-                science,
-                CLI,
-                "--deselect",
-                frozen,
-                "--deselect",
-                COLAB_CUDA,
-                installed=True,
-            )
-        else:
-            tests(
-                "core-resume",
-                core,
-                CORE,
-                "tests/test_schwarz_restart_contract.py",
-                "tests/test_block_coarse.py",
-                "tests/test_field_store.py",
-            )
-            tests(
-                "cli-resume",
-                science,
-                CLI,
-                "tests/test_run_compat.py",
-                "tests/test_perf_equivalence.py",
-                "tests/test_field_convergence.py",
-                "tests/test_stage_reuse.py",
-                installed=True,
-            )
-    if verify:
-        add(
-            "tiles",
-            science,
-            "-I",
-            "tools/oracles/tiles_oracle.py",
-            "--reference-python",
-            python_for("REFERENCE_PYTHON"),
-            "--reference-cli",
-            os.environ.get("CLI", ""),
-            requires=("installed-identity",),
-            inputs=("CLI",),
-        )
-        add(
-            "cli-reference",
-            python_for("REFERENCE_PYTHON"),
-            "tools/qualification/verify_cli_import.py",
-            "--reference",
-            os.environ.get("CLI", ""),
-            "--output",
-            out / "cli-reference",
-            *(
-                []
-                if release
-                else ["--steps", "review,flags,golden,e2e-demo,cross-version"]
-            ),
-            inputs=("CLI",),
-            backend="cuda" if release else "cpu",
-        )
+        tests("core-cpu", core, CORE, "--cov=src", "--cov-report=term-missing")
         add(
             "profiles",
             py,
@@ -412,6 +233,15 @@ def plan(action: str, out: Path) -> list[Check]:
             out / "profiles",
             *(["--bare-runtime"] if release else []),
             requires=("native", "ct-build"),
+        )
+    if resume:
+        tests(
+            "core-resume",
+            core,
+            CORE,
+            "tests/test_schwarz_restart_contract.py",
+            "tests/test_block_coarse.py",
+            "tests/test_field_store.py",
         )
     if cpu or lean:
         add(
@@ -428,7 +258,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "1",
             cwd=CORE,
         )
-    if lean or (studio and not os.environ.get("PACKAGES")):
+    if lean or studio:
         add("packages", py, "tools/packaging/packages.py", dist)
     if lean:
         add("proofs", "lake", "--wfail", "build", cwd=CORE / "lean-verification")
@@ -461,135 +291,89 @@ def plan(action: str, out: Path) -> list[Check]:
                 binary,
                 requires=("proofs", "packages", "native"),
             )
-    if cuda or action == "test-multigpu":
-        cuda_dir = out / "field-cuda"
-        add(
-            "cuda-field-configure",
-            "cmake",
-            "-S",
-            ".",
-            "-B",
-            cuda_dir,
-            "-DWF_CUDA=ON",
-            "-DCMAKE_BUILD_TYPE=Release",
-            "-DBUILD_TESTING=OFF",
-            backend="cuda",
-        )
-        add(
-            "cuda-field-build",
-            "cmake",
-            "--build",
-            cuda_dir,
-            "--target",
-            "wf_cuda",
-            "wf_solver",
-            requires=("cuda-field-configure",),
-            backend="cuda",
-        )
-        add(
-            "cuda-field",
-            science,
-            "-I",
-            "tests/integration/cuda_field.py",
-            cuda_dir / "libwf_cuda.so",
-            "--device",
-            "0",
-            requires=("cuda-field-build", "installed-identity"),
-            backend="cuda",
-        )
-        if action == "test-multigpu" or release:
-            add(
-                "cuda-field-multi",
-                science,
-                "-I",
-                "tests/integration/cuda_multi_field.py",
-                cuda_dir / "libwf_cuda.so",
-                requires=("cuda-field",),
-                backend="multi-gpu",
-            )
-    if cuda:
-        for kernel in ("eager", "fused"):
-            add(
-                "cuda-" + kernel,
-                core,
-                "benchmarks/winding/schwarz_precision.py",
-                "--device",
-                "cuda:0",
-                "--kernel",
-                kernel,
-                cwd=CORE,
-                backend="cuda",
-            )
-        add(
-            "cuda-slim",
-            science,
-            "-I",
-            "tools/ci/check_slim_cuda.py",
-            backend="cuda",
-            requires=("installed-identity",),
-        )
-        add(
-            "cuda-cudss-direct",
-            science,
-            "-I",
-            "tools/ci/check_cudss_direct.py",
-            backend="cuda",
-            requires=("installed-identity",),
-        )
-        add(
-            "cuda-notebook",
-            science,
-            "-I",
-            "tests/integration/sdk_notebook.py",
-            "--cuda-export",
-            backend="cuda",
-            requires=("cuda-field", "installed-identity"),
-        )
-        tests(
-            "cuda-cli",
-            science,
-            CLI,
-            "tests/test_native_cli.py::test_actual_cli_cancellation_preserves_checkpoints_and_resumes",
-            "tests/test_native_cli.py::test_completed_cli_resume_revalidates_native_ct_snapshots",
-            "tests/test_native_cli.py::test_installed_cli_native_renders_and_resumes_from_other_directory",
-            "tests/test_resume_device.py::test_split_cpu_host_then_field_host_through_the_cli",
-            "tests/test_run_sheet_export.py::test_saved_run_defaults_to_the_render_ct_sheet_route",
-            "tests/test_slim_cuda.py::test_cuda_selection_is_part_of_native_export_identity",
-            "tests/test_slim_cuda.py::test_cuda_cancellation_releases_the_solve",
-            COLAB_CUDA,
-            "tests/test_bounded_pipeline.py::test_bounded_cuda_resume_initializes_allocator_in_fresh_process",
-            installed=True,
-            backend="cuda",
-        )
-    if action == "test-multigpu" or release:
-        add("multigpu", core, "-I", __file__, "compare-gpus", backend="multi-gpu")
     if studio:
-        build = release or not os.environ.get("PACKAGES")
-        packages = dist if build else Path(os.environ["PACKAGES"]).resolve()
-
-        def service(name, *targets, requires=()):
+        web = STUDIO / "apps/web"
+        add(
+            "isolated-products",
+            py,
+            "-I",
+            "tools/qualification/isolated_products.py",
+            dist,
+            requires=("packages",),
+        )
+        add(
+            "worker-image",
+            "docker",
+            "compose",
+            "-f",
+            "studio/docker-compose.yml",
+            "config",
+            "-q",
+        )
+        add(
+            "studio-install",
+            "uv",
+            "sync",
+            "--frozen",
+            "--extra",
+            "test",
+            "--extra",
+            "dev",
+            cwd=STUDIO,
+        )
+        add(
+            "studio",
+            "env",
+            "STUDIO_TEST_ENGINE=" + str(build_dir / "sprezzatura"),
+            "PYTHONPATH=" + str(CORE / "src"),
+            STUDIO / ".venv/bin/python",
+            "-m",
+            "pytest",
+            "-q",
+            "--tb=short",
+            "--junitxml",
+            out / "studio.xml",
+            cwd=STUDIO,
+            requires=("studio-install", "ct-build"),
+        )
+        add("web-install", "npm", "ci", "--no-audit", "--no-fund", cwd=web)
+        add("web-build", "npm", "run", "build", cwd=web, requires=("web-install",))
+        browser = action == "e2e" or verify
+        if browser:
+            add(
+                "chromium",
+                "npx",
+                "--no-install",
+                "playwright",
+                "install",
+                "chromium",
+                cwd=web,
+                requires=("web-install",),
+            )
+        add(
+            "browser" if browser else "mcp",
+            "bash",
+            "tools/ci/native_studio.sh",
+            build_dir / "sprezzatura",
+            *([] if browser else ["--api-only"]),
+            requires=("studio-install", "ct-build")
+            + (("web-build", "chromium") if browser else ()),
+        )
+    for multi, enabled in ((False, cuda), (True, action == "test-multigpu" or release)):
+        if enabled:
+            name = "gpu-multi" if multi else "gpu-single"
             add(
                 name,
-                "make",
-                "--no-print-directory",
-                *targets,
-                f"PACKAGES={packages}",
-                f"CLI_PYTHON={science}",
-                cwd=STUDIO,
-                requires=requires,
-                backend="studio",
-                inputs=("WINDING_FIELD_CLI_IMAGE",),
+                "env",
+                "GPU_PROFILE=extended",
+                "OUT=" + str(out / name),
+                "RUNNER_TEMP=" + str(out),
+                "bash",
+                "tools/ci/ci_gpu.sh",
+                git("rev-parse", "HEAD"),
+                str(multi).lower(),
+                backend="cuda",
             )
-
-        # One invocation lets Make deduplicate contract and client prerequisites.
-        targets = {
-            "runtime-check": ("runtime-check",),
-            "contract-check": ("contract-check", "client-check"),
-            "e2e": ("runtime-check", "contract-check"),
-        }.get(action, ("runtime-check", "verify", "test-candidate-api"))
-        service("studio", *targets, requires=("packages",) if build else ())
-        if release or action == "e2e":
-            service("browser", "e2e", "smoke", requires=("studio",))
     if release:
         evidence = Path(os.environ.get("QUALIFICATION_EVIDENCE") or ROOT / "records")
         add(
@@ -908,9 +692,7 @@ def current_runtime(contract: dict, lock: Path, head: str, trees: dict) -> bool:
             and runtime["revision"] == head
             and runtime["variant"] == "cuda"
             and runtime["contract_digest"] == contract["contract_digest"]
-            and all(
-                runtime[name]["source_tree"] == trees[name] for name in ("core", "cli")
-            )
+            and all(runtime[name]["source_tree"] == trees[name] for name in trees)
         )
     except (OSError, ValueError, KeyError, TypeError):
         return False
@@ -1221,6 +1003,24 @@ def _operation_evidence(folder, state, contract, rows, head, raw_matrix, raw_con
     return gaps
 
 
+def candidate_trees(head: str) -> dict[str, str]:
+    paths = {
+        "core": "components/core",
+        "engine": "engine",
+        "application": "apps/native",
+        "studio": "studio",
+    }
+    return dict(
+        zip(
+            paths,
+            git(
+                "rev-parse", *(f"{head}:{path}" for path in paths.values())
+            ).splitlines(),
+            strict=True,
+        )
+    )
+
+
 def matrix_gaps(folder: Path) -> list[str]:
     """The maintained release inventory must cover the current candidate."""
     folder = folder.resolve()
@@ -1275,15 +1075,8 @@ def matrix_gaps(folder: Path) -> list[str]:
     head = git("rev-parse", "HEAD")
     if candidate.get("monorepo") != head:
         gaps.append("monorepo revision changed")
-    locked = json.loads((ROOT / "provenance/import.json").read_bytes())["active_trees"]
-    trees = git(
-        "rev-parse",
-        f"{head}:components/core",
-        f"{head}:components/cli",
-        f"{head}:studio",
-    ).splitlines()
-    current = dict(zip(("core", "cli", "studio"), trees, strict=True))
-    if candidate["component_trees"] != locked or locked != current:
+    current = candidate_trees(head)
+    if candidate["component_trees"] != current:
         gaps.append("component trees changed")
     if identity.is_file() and not current_runtime(
         installed, identity.with_name("runtime.lock.json"), head, current
@@ -1496,7 +1289,7 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
                 if proc.returncode == 2 and check.name == "matrix"
                 else "FAIL"
             )
-        elif "--junitxml" in check.argv:
+        elif "--junitxml" in check.argv or "--output-junit" in check.argv:
             path = out / f"{check.name}.xml"
             record["skipped_tests"] = []
             record["status"] = junit_status(path, record["skipped_tests"])

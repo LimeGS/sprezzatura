@@ -134,7 +134,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-022 | `docs/migration/image.md` | The image builder MUST reject stale CLI source trees. | Substitute a different CLI tree in the package index. Verify staging fails with a stale tree diagnostic. | TEST | `tests/unit/image_test.py` |
+| OPS-022 | `docs/migration/image.md` | The image builder MUST reject stale Core source trees and retired CLI artifacts. | Substitute a different Core tree or insert a retired CLI wheel in the package index. Verify staging fails with a stale tree diagnostic. | TEST | `tests/unit/image_test.py` |
 | OPS-023 | `docs/migration/image.md` | The image builder MUST reject changed dependency pins. | Replace the local wheel list with a nested requirement. Confirm rejection before the image build. | TEST | `tests/unit/image_test.py` |
 | OPS-024 | `docs/migration/image.md` | WHERE staging alone is selected, the image builder MUST report `NOT_RUN`. | Inspect the stage-only branch for a `NOT_RUN` build result without Docker invocation. | INSPECTION | `tools/packaging/build_image.py` |
 | OPS-025 | `docs/migration/image.md` | The image builder MUST verify the installed payload by local image ID. | Inspect the simulated Docker invocation and confirm verification selects the inspected ID. | TEST | `tests/unit/image_test.py` |

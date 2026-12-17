@@ -16,6 +16,7 @@ RUN cmake -S . -B /build -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DWF_WOR
 FROM debian AS worker
 RUN --mount=type=secret,id=ca,mode=0444,target=/etc/ssl/certs/ca-certificates.crt apt-get update && apt-get install -y --no-install-recommends libssl3 zlib1g liblapack3 libsqlite3-0 libblosc1 libzstd1 && rm -rf /var/lib/apt/lists/*
 COPY --from=engine-build /build/sprezzatura /build/sprezzatura-mesh /usr/local/bin/
+COPY --from=engine-build /build/engine.sha256 /usr/share/doc/sprezzatura/engine.sha256
 COPY --from=engine-build /src/engine/licenses /usr/share/doc/sprezzatura/licenses
 USER 10001:10001
 ENTRYPOINT ["/bin/sh","-ec"]

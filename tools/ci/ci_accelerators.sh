@@ -40,6 +40,10 @@ run_check real-crop bash tests/scripts/native-real-crop.sh "$build" "$OUT/crop" 
 # Install test-only reference oracles in the fresh runner-guard environment.
 py="$RUNNER_TEMP/ci-python/bin/python"
 uv="$RUNNER_TEMP/bootstrap/bin/uv"
+if [[ ! -x $uv ]]; then uv=$(command -v uv); fi
+if [[ ! -x $py ]]; then
+    "$uv" venv --python 3.12 "$RUNNER_TEMP/ci-python"
+fi
 wheel_list > "$OUT/accelerators.txt"
 "$uv" pip install --python "$py" --no-deps --only-binary :all: --require-hashes \
     --torch-backend cu128 -r "$OUT/accelerators.txt"

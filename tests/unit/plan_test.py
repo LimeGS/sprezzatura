@@ -1,8 +1,5 @@
-import tempfile
 import unittest
-from pathlib import Path
 
-from tools.packaging.packages import prepare_cli
 from tools.repo.check import plan, suites
 
 
@@ -22,11 +19,7 @@ class PilotChecks(unittest.TestCase):
         self.assertEqual(suites(["engine/src/solvers/amg.cpp"]), ["lean"])
         self.assertNotIn("native", plan(["docs/guides/operations/native-events.md"]))
 
-    def test_build_rejects_drifted_requirement(self):
-        with tempfile.TemporaryDirectory() as td:
-            p = Path(td)
-            (p / "pyproject.toml").write_text(
-                ' [project]\ndependencies=["winding-field"]\n'
-            )
-            with self.assertRaises(ValueError):
-                prepare_cli(p)
+    def test_deleted_cli_is_not_packaged(self):
+        from tools.packaging.packages import ROOT
+
+        self.assertFalse((ROOT / "components/cli").exists())

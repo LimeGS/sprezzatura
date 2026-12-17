@@ -10,7 +10,6 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-import tomllib
 import zipfile
 from email.parser import BytesParser
 from pathlib import Path
@@ -19,54 +18,6 @@ ROOT = Path(__file__).resolve().parents[2]
 SOURCES = json.loads((ROOT / "provenance/active.lock.json").read_text())["sources"]
 ACTIVE = json.loads((ROOT / "provenance/import.json").read_text())["active_trees"]
 ACTIVE["studio"] = json.loads((ROOT / "provenance/studio.json").read_text())["tree"]
-CLI_NOTEBOOK = "notebooks/scroll_winding_surface_to_spiral.ipynb"
-CLI_CUDA = "winding_field/flattening/slim_cuda.cu"
-
-
-def prepare_cli(project):
-    path = project / "pyproject.toml"
-    text = path.read_text()
-    old = f"winding-field @ git+https://github.com/LimeGS/winding-field@{SOURCES['cli_core']['commit']}"
-    pin = f"winding-field=={SOURCES['core']['version']}"
-    if (
-        text.count(old) != 1
-        or old not in tomllib.loads(text)["project"]["dependencies"]
-    ):
-        raise ValueError("unrecognized CLI dependency")
-    path.write_text(text.replace(old, pin))
-    manifest = project / "MANIFEST.in"
-    for line in manifest.read_text().splitlines():
-        tokens = line.partition("#")[0].split()
-        if tokens[:1] == ["include"] and CLI_NOTEBOOK in tokens[1:]:
-            return
-    with manifest.open("a") as f:
-        f.write(f"\ninclude {CLI_NOTEBOOK}\n")
-
-
-def check_cli_payload(
-    wheel: zipfile.ZipFile, sdist: tarfile.TarFile, cuda: bytes
-) -> None:
-    """Keep historical provenance and Python adapters, but no native Flatboi runtime."""
-    source_path = f"{Path(sdist.name).name.removesuffix('.tar.gz')}/src/{CLI_CUDA}"
-    for kind, names, resource in (
-        ("wheel", wheel.namelist(), CLI_CUDA),
-        ("sdist", sdist.getnames(), source_path),
-    ):
-        for name in names:
-            filename = Path(name).name.casefold()
-            if filename.removesuffix(".exe") in {
-                "flatboi",
-                "apprun",
-                "appimage",
-            } or filename.endswith(".appimage"):
-                raise ValueError(f"forbidden CLI {kind} executable: {name}")
-        if names.count(resource) != 1:
-            raise ValueError(f"expected one CUDA SLIM source in CLI {kind}")
-    if not cuda or wheel.read(CLI_CUDA) != cuda:
-        raise ValueError("CUDA SLIM source mismatch in CLI wheel")
-    member = sdist.getmember(source_path)
-    if not member.isfile() or sdist.extractfile(member).read() != cuda:
-        raise ValueError("CUDA SLIM source mismatch in CLI sdist")
 
 
 def build(name, dest):

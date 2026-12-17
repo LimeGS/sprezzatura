@@ -6,6 +6,7 @@ import mimetypes
 from pathlib import Path
 
 from fastapi import APIRouter, Header, Query, Request, status
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
 from sqlalchemy import func, or_, select
 
@@ -139,7 +140,7 @@ async def append_chunk(
     body = await request.body()
     if len(body) > settings().max_upload_bytes:
         raise ApiError(413, "CHUNK_TOO_LARGE", "chunk exceeds the upload budget")
-    resources_service.append_upload(session, upload, x_upload_offset, body)
+    await run_in_threadpool(resources_service.append_upload, session, upload, x_upload_offset, body)
     return resources_service.upload_dict(upload)
 
 

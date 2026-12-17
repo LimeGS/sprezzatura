@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import logging
+import shutil
 import signal
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from sqlalchemy import select
 from studio_api.db import SessionLocal, ensure_utc, init_db, session_scope
-from studio_api.models import ImportJob, RestoreJob, Run, StorageReservation, Worker
+from studio_api.models import ImportJob, RestoreJob, Run, StorageReservation, UploadSession, Worker
 from studio_api.services import admin as admin_service
 from studio_api.services import engine as native_engine
 from studio_api.services import resources as resources_service
@@ -69,6 +71,14 @@ def _process_imports(config: Settings, limit: int) -> int:
                 if job.state not in {"QUEUED", "PREPARING", "PREPARATION_BLOCKED"}:
                     job.state = "QUEUED"
                 resources_service.process_import_job(session, job, config, correlation_id=f"import-{job.id}")
+                uploaded = None
+                if job.source_kind == "upload" and job.state == "COMPLETED":
+                    uploaded = Path(session.get(UploadSession, job.request["upload_id"]).partial_path)
+            if uploaded is not None:
+                try:
+                    uploaded.unlink(missing_ok=True)
+                except OSError:
+                    log.exception("cannot remove committed upload for import %s", job_id)
             processed += 1
         except Exception as error:  # pragma: no cover - exercised through failure tests
             log.warning("import %s failed: %s", job_id, error)
@@ -81,6 +91,18 @@ def _process_imports(config: Settings, limit: int) -> int:
 
 
 def process_restores(limit: int = 4) -> int:
+    import fcntl
+
+    # The scratch directory is shared by all schedulers, including SQLite deployments.
+    with (settings().data_root / ".restores.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        return _process_restores(limit)
+
+
+def _process_restores(limit: int) -> int:
     with session_scope() as session:
         ids = list(
             session.scalars(
@@ -89,11 +111,31 @@ def process_restores(limit: int = 4) -> int:
         )
     processed = 0
     for job_id in ids:
-        with session_scope() as session:
-            job = session.get(RestoreJob, job_id)
-            if job is None or job.state != "QUEUED":
-                continue
-            admin_service.process_restore_job(session, job, settings())
+        try:
+            with session_scope() as session:
+                job = session.get(RestoreJob, job_id)
+                if job is None or job.state != "QUEUED":
+                    continue
+                admin_service.process_restore_job(session, job, settings())
+        except Exception as error:
+            log.exception("restore %s failed", job_id)
+            with session_scope() as session:
+                job = session.get(RestoreJob, job_id)
+                if job is not None and job.state == "QUEUED":
+                    job.state = "FAILED"
+                    job.result = {"error": f"{type(error).__name__}: archive restore failed"}
+            # Only remove the rehearsal after a fresh transaction confirms failure.
+            if job is not None and job.state == "FAILED":
+                from studio_api.services.job_progress import finish, observe
+
+                with observe(job.project_id, "restores", job_id, "Restore transaction failed"):
+                    finish("failed")
+                try:
+                    shutil.rmtree(settings().data_root / "scratch" / "restore" / job_id)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    log.exception("cannot remove failed restore %s", job_id)
         processed += 1
     return processed
 

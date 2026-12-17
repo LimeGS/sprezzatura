@@ -2,21 +2,22 @@
 
 from __future__ import annotations
 
-import json
+import hashlib
 import shutil
 import tarfile
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
+from studio_contracts.backup import verify_backup
 from studio_contracts.digests import file_sha256
 
 from ..audit import audit
 from ..errors import ApiError
 from ..models import Archive, AuditEvent, ModelTool, RestoreJob, RuntimeProfile, Worker, uid
 from ..settings import Settings
-from ..storage import secure_join
 from .paths import managed_root, published_root
 
 
@@ -153,16 +154,21 @@ def audit_events(session: Session, *, project_id: str | None, after_id: int = 0,
     ]
 
 
+def _archive_path(project_id: str, raw: str) -> Path:
+    root = published_root(project_id).absolute()
+    path = Path(raw).expanduser().resolve()
+    if root.resolve() != root or not path.is_relative_to(root) or not path.is_file() or path.stat().st_nlink != 1:
+        raise ApiError(422, "ARCHIVE_PATH", "archive must be a private file in this project's published directory")
+    return path
+
+
 def create_archive(
     session: Session, *, project_id: str, actor: str, payload, config: Settings, correlation_id: str
 ) -> Archive:
     from ..storage import file_sha256 as payload_sha
     from .job_progress import begin, observe, report
 
-    path = Path(payload.path).expanduser().resolve()
-    allowed = [config.data_root.resolve(), published_root(project_id).resolve()]
-    if not path.is_file() or not any(path.is_relative_to(root) for root in allowed):
-        raise ApiError(422, "ARCHIVE_PATH", "archive must be a regular file inside a managed root")
+    path = _archive_path(project_id, payload.path)
     identity = uid()
     with observe(project_id, "archives", identity, "Verifying archive"):
         begin("Verifying archive bytes", unit="bytes", total=path.stat().st_size)
@@ -221,76 +227,40 @@ def process_restore_job(session: Session, job: RestoreJob, config: Settings) -> 
     from .job_progress import finish, observe
 
     with observe(job.project_id, "restores", job.id, "Validating archive"):
-        _process_restore_job(session, job, config)
-        if job.state == "FAILED":
+        try:
+            _process_restore_job(session, job, config)
+        except (ApiError, tarfile.TarError, OSError, EOFError, ValueError, KeyError, TypeError) as error:
+            job.state = "FAILED"
+            job.result = {"error": f"{type(error).__name__}: invalid or unreadable archive"}
             finish("failed")
 
 
 def _process_restore_job(session: Session, job: RestoreJob, config: Settings) -> None:
-    from ..storage import file_sha256 as payload_sha
     from .job_progress import begin, report
 
     archive = session.get(Archive, job.archive_id)
-    if archive is None:
-        job.state = "FAILED"
-        job.result = {"error": "archive row disappeared"}
-        return
-    source = Path(archive.path)
-    if not source.is_file():
-        job.state = "FAILED"
-        job.result = {"error": "archive file is missing"}
-        return
-    if payload_sha(source)[0] != archive.sha256:
-        job.state = "FAILED"
-        job.result = {"error": "archive digest changed"}
-        return
+    if archive is None or archive.project_id != job.project_id:
+        raise ValueError("missing project archive")
+    source = _archive_path(job.project_id, archive.path)
     target = managed_root("scratch") / "restore" / job.id
-    if target.exists():
-        shutil.rmtree(target)
-    target.mkdir(parents=True, exist_ok=True)
-    try:
-        with tarfile.open(source, "r:*") as archive_file:
-            members = archive_file.getmembers()
-            if len(members) > 200_000:
-                raise ApiError(413, "ARCHIVE_TOO_LARGE", "archive has too many members")
-            begin("Extracting archive", unit="members", total=len(members))
-
-            def measured_members():
-                for index, member in enumerate(members):
-                    yield member
-                    report(index + 1)
-
-            archive_file.extractall(target, members=measured_members(), filter="data")
-        files = [path for path in target.rglob("*") if path.is_file()]
-        manifest_path = target / "MANIFEST.json"
-        manifest_ok = True
-        begin("Checking restored manifest", unit="files")
-        if manifest_path.is_file():
-            manifest = json.loads(manifest_path.read_text())
-            entries = (manifest.get("files") or [])[:500]
-            begin("Checking restored manifest", unit="files", total=len(entries))
-            for index, entry in enumerate(entries):
-                candidate = secure_join(target, entry["path"], must_exist=True)
-                if entry.get("sha256") and payload_sha(candidate)[0] != entry["sha256"]:
-                    manifest_ok = False
-                    break
-                report(index + 1)
-        job.state = "COMPLETED" if manifest_ok else "FAILED"
-        job.result = {
-            "files": len(files),
-            "bytes": sum(path.stat().st_size for path in files),
-            "target": str(target),
-            "manifest_verified": manifest_ok,
-            "sample_restored": True,
-        }
-    except (tarfile.TarError, OSError) as error:
-        job.state = "FAILED"
-        job.result = {"error": f"{type(error).__name__}: {error}"}
-    except ApiError as error:
-        job.state = "FAILED"
-        job.result = {"error": error.message}
-    finally:
-        session.flush()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with source.open("rb") as stream, tempfile.TemporaryDirectory(dir=target.parent) as temporary:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != archive.sha256:
+            raise ValueError("archive digest changed")
+        stream.seek(0)
+        begin("Checking restored manifest", unit="members")
+        manifest, size = verify_backup(stream, Path(temporary), max_bytes=config.max_import_bytes, progress=report)
+        if target.exists():
+            shutil.rmtree(target)
+        Path(temporary).rename(target)
+    job.state = "COMPLETED"
+    job.result = {
+        "files": len(manifest["files"]) + 2,
+        "bytes": size,
+        "target": str(target),
+        "manifest_verified": True,
+        "sample_restored": True,
+    }
 
 
 def restore_dict(job: RestoreJob) -> dict:

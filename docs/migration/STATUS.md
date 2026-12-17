@@ -19,6 +19,11 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Verification and limits
 
+Studio storage recovery: see the [upload and backup rules](../../studio/README.md#upload-and-backup-recovery)
+and [failure cases](../../studio/tests/integration/test_storage_recovery.py).
+The project restore checks archive contents in scratch storage. It does not
+restore a running installation.
+
 Candidate `9336d10` passed all 13 local steps. The
 [pilot result](../../records/evidence/private-cpu-9336d10.json) identifies
 the tested binaries, images and logs. All eight starts matched across

@@ -166,6 +166,10 @@ The worker writes `runtime.json` under the queue lease. The
 `catalogue_sha256`. The SDK checks both before submission. A stopped
 consumer leaves its last identity on disk. Readiness also checks the lease.
 The SDK rejects duplicate JSON members and nonfinite numbers in receipts.
+The SDK serializes submissions with an exclusive advisory lock on the
+run directory. It rechecks the current receipt before a continuation and
+publishes with exclusive rename. After a host crash, reconcile the
+current attempt with the queue before issuing another request.
 
 Use these commands instead of the direct assignment in the first example.
 Start with an unused `product` path. The initial empty poll creates the

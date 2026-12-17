@@ -13,6 +13,60 @@ from sprezzatura import commands, workflow
 
 
 class GeneratedCommands(unittest.TestCase):
+    def test_single_publication_per_run(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from sprezzatura.worker import CATALOGUE_SHA256, QueueError, WorkerQueue, encode
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            client = WorkerQueue(root, "b" * 64)
+            run = root / "run"
+            pending = root / "pending"
+            inbox = pending / "inbox"
+            for folder in (run, pending, inbox):
+                folder.mkdir(mode=0o700)
+            (pending / "runtime.json").write_bytes(
+                encode(
+                    {
+                        "schema": "sprezzatura-queue-runtime-v1",
+                        "binary_sha256": client.binary_sha256,
+                        "catalogue_sha256": CATALOGUE_SHA256,
+                    }
+                )
+            )
+            meta = {"operation": "run", "config_sha256": "d" * 64}
+            with patch("sprezzatura.worker.uuid.uuid4") as new_id:
+                new_id.return_value.hex = "f" * 32
+                existing = inbox / ("f" * 32 + ".json")
+                existing.write_bytes(b"existing")
+                with self.assertRaises(QueueError) as caught:
+                    client.submit(run, meta)
+                self.assertEqual(caught.exception.code, "ENGINE_CONFLICT")
+                self.assertEqual(existing.read_bytes(), b"existing")
+                self.assertFalse((run / "current.json").exists())
+                existing.unlink()
+
+            def publish(_):
+                try:
+                    return client.submit(run, meta.copy())["attempt_id"]
+                except QueueError as exc:
+                    self.assertEqual(exc.code, "ENGINE_BUSY")
+                    return None
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                attempts = list(pool.map(publish, range(2)))
+            self.assertEqual(attempts.count(None), 1)
+            current = client.status(run)
+            self.assertIn(current["attempt_id"], attempts)
+            self.assertEqual(
+                list(inbox.iterdir()), [inbox / (current["attempt_id"] + ".json")]
+            )
+            with self.assertRaises(QueueError):
+                client.submit(
+                    run, {**current, "manifest_sha256": "a" * 64}, action="resume"
+                )
+
     def test_queue_failure_receipts(self):
         from sprezzatura.worker import QueueError, WorkerQueue, digest, encode, write
 

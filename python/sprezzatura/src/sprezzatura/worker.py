@@ -8,6 +8,7 @@ import math
 import os
 import re
 import stat
+import sys
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -191,6 +192,23 @@ def write(path: Path, data: bytes):
         os.fsync(stream.fileno())
 
 
+def _publish(source: Path, target: Path) -> None:
+    """Publish one single-link file with the same exclusion as the consumer."""
+    import ctypes
+
+    libc = ctypes.CDLL(None, use_errno=True)
+    src, dst = os.fsencode(source), os.fsencode(target)
+    if sys.platform.startswith("linux") and hasattr(libc, "renameat2"):
+        rc = libc.renameat2(-100, src, -100, dst, 1)  # AT_FDCWD, RENAME_NOREPLACE
+    elif sys.platform == "darwin" and hasattr(libc, "renamex_np"):
+        rc = libc.renamex_np(src, dst, 4)  # RENAME_EXCL
+    else:
+        raise QueueError("ENGINE_ROOT", "Exclusive rename unavailable")
+    if rc:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), target)
+
+
 def read_bytes(path: Path) -> bytes:
     if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
         raise QueueError("ENGINE_RECEIPT", "Expected a private regular file")
@@ -278,7 +296,24 @@ class WorkerQueue:
         action: Literal["resume", "verify"] | None = None,
         before_publish=None,
     ) -> dict:
+        import fcntl
+
         self._check(folder)
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_EX)
+            if action is None:
+                if os.path.lexists(folder / "current.json"):
+                    raise QueueError("ENGINE_BUSY", "Run already submitted")
+            elif metadata != self.status(folder):
+                raise QueueError("ENGINE_BUSY", "Run changed before submission")
+            return self._submit(
+                folder, metadata.copy(), controls, action, before_publish
+            )
+        finally:
+            os.close(fd)
+
+    def _submit(self, folder, metadata, controls, action, before_publish) -> dict:
         original = metadata["operation"]
         if original not in get_args(Operation):
             raise invalid("Unknown operation")
@@ -352,19 +387,32 @@ class WorkerQueue:
             argv_sha256=digest("\0".join(argv).encode()),
         )
         response = {"run_id": folder.name, "attempt_id": attempt, "status": "QUEUED"}
-        if before_publish:
-            before_publish(metadata.copy(), response.copy())
         tmp = inbox / ("." + attempt)
-        write(tmp, raw)
         record = folder / ("." + attempt)
-        write(record, encode(metadata))
-        os.replace(record, folder / "current.json")
-        sync_dir(folder)
-        # UUIDs are generated here. Never replace a published attempt.
+        current = folder / "current.json"
+        previous = read_bytes(current) if action else None
         final = inbox / (attempt + ".json")
-        if final.exists() or final.is_symlink():
-            raise QueueError("ENGINE_CONFLICT", "Attempt already published")
-        tmp.rename(final)
+        write(tmp, raw)
+        try:
+            if before_publish:
+                before_publish(metadata.copy(), response.copy())
+            write(record, encode(metadata))
+            os.replace(record, current)
+            try:
+                sync_dir(folder)
+                _publish(tmp, final)
+            except Exception:
+                if previous is None:
+                    current.unlink()
+                else:
+                    write(record, previous)
+                    os.replace(record, current)
+                sync_dir(folder)
+                raise
+        except FileExistsError as exc:
+            raise QueueError("ENGINE_CONFLICT", "Attempt already published") from exc
+        finally:
+            tmp.unlink(missing_ok=True)
         sync_dir(inbox)
         return response
 

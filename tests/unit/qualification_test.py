@@ -71,6 +71,7 @@ class Qualification(unittest.TestCase):
                 "precision",
                 "core-cpu",
                 "ct-native",
+                "ridge-contact",
                 "ct-zarr",
                 "grid-reference",
                 "amg",

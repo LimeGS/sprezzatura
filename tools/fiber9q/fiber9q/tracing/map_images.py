@@ -6,16 +6,12 @@ import numpy as np
 from fiber9.prepare import atomic
 from scipy.special import expit, logit
 
+from .map_models import LABELS, MODELS
+from .map_stats import TEMPERATURES as _TEMPS
 from .refine_maps import annotated_cells
 
-_MODELS = (
-    ("b3_6000", "B3-6000"),
-    ("b3_10000", "B3-10000"),
-    ("v2", "V2-6000"),
-    ("qual", "Qual V2"),
-)
+_MODELS = tuple((key, LABELS[key]) for key in MODELS)
 _ROW_STRIDE = 3.04
-_TEMPS = (1.0, 0.75, 0.5, 0.35, 0.25)
 _BG, _TEXT, _DIM = "#101924", "#F4F8FC", "#BCCADC"
 _V, _H = "#36C7FF", "#FF914D"
 _MARKS = (

@@ -5,13 +5,15 @@ from pathlib import Path
 import numpy as np
 from fiber9.prepare import atomic
 
+from .map_models import LABELS
+from .map_stats import TEMPERATURES as _TEMPS
+
 _MODELS = {
-    "b3_6000": ("B3-6000", "#007b74", "o"),
-    "b3_10000": ("B3-10000", "#a13672", "D"),
-    "v2": ("V2-6000", "#4456be", "s"),
-    "qual": ("Qual V2", "#c05112", "^"),
+    "b3_6000": (LABELS["b3_6000"], "#007b74", "o"),
+    "b3_10000": (LABELS["b3_10000"], "#a13672", "D"),
+    "v2": (LABELS["v2"], "#4456be", "s"),
+    "qual": (LABELS["qual"], "#c05112", "^"),
 }
-_TEMPS = (1.0, 0.75, 0.5, 0.35, 0.25)
 _COLORS = ("#152a42", "#3071bb", "#00a696", "#da8f00", "#b4315c")
 _TUBE = ("tube_mae_r0_5", "tube_mae_r1", "tube_mae_r2", "tube_mae_r3")
 _INK = "#142f42"

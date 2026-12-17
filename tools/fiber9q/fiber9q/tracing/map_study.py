@@ -1,4 +1,4 @@
-"""Compare three networks and five tracing temperatures on eight matched S1A cubes."""
+"""Compare four checkpoints and five tracing temperatures on eight matched S1A cubes."""
 
 import argparse
 import json
@@ -23,8 +23,8 @@ from . import (
     map_stats,
     run,
 )
+from .map_models import LABELS, MODELS, validate
 
-MODELS = ("b3", "v2", "qual")
 MILLI = tuple(round(1000 * t) for t in map_stats.TEMPERATURES)
 IMAGES = ("maps.png", "temperatures.png")
 SIDE, HALO = 256, 12
@@ -45,12 +45,17 @@ def protocol(cohort, device, bindings):
         )
     ):
         raise ValueError("Expected the eight 9 µm S1A validation cubes")
+    validate(bindings)
+    windows = sum(map(_windows, rows))
     return {
         **run.protocol(cohort, device),
-        "schema": "fiber9q-map-study-1",
+        "schema": "fiber9q-map-study-2",
         "window": SIDE,
         "border": HALO,
-        "windows_per_model": sum(map(_windows, rows)),
+        "models": list(MODELS),
+        "windows_per_model": windows,
+        "network_windows": windows * len(MODELS),
+        "traces": len(rows) * len(MODELS) * len(MILLI),
         "weights": {
             k: {f: v for f, v in b.items() if f != "path"} for k, b in bindings.items()
         },
@@ -111,10 +116,11 @@ def groups(rows, tmp):
     batch = []
     used = 0
     for r in rows:
-        size = 32 * math.prod(r["shape"])
+        # Each model has two FP32 maps. Reserve extra room for the CT and traces.
+        size = (8 * len(MODELS) + 8) * math.prod(r["shape"])
         if size > limit:
             raise OSError(
-                "Falta espacio local para los mapas de un cubo. Liberá al menos 4 GiB."
+                "Falta espacio local para los mapas de un cubo. Liberá al menos 5 GiB."
             )
         if used + size > limit or len(batch) == 4:
             yield batch
@@ -210,7 +216,7 @@ def _batch(rows, cohort, exe, bindings, device, work, folder, pin, accept):
 
     for key in MODELS:
         b = bindings[key]
-        print(f"{key.upper()} · {len(rows)} cubos · BF16", flush=True)
+        print(f"{LABELS[key]} · {len(rows)} cubos · BF16", flush=True)
         context_worker.profile_stream(
             [
                 exe,
@@ -255,8 +261,10 @@ def compare(args):
         pin = run.digest(spec)
         folder = args.out / pin[:16]
         print(
-            f"B3 paso {bindings['b3']['step']} · V2 paso {bindings['v2']['step']} · Qual V2"
+            f"{spec['network_windows']} ventanas + calentamiento · {spec['traces']} trazados previstos"
         )
+        for key in MODELS:
+            print(f"{LABELS[key]} · SHA-256 {bindings[key]['checkpoint']}")
         print(run.NOTICE)
         print("Destino", folder, flush=True)
         save_json(folder / "protocol.json", spec)
@@ -282,7 +290,9 @@ def compare(args):
         progress()
         if missing:
             (folder / "results.json").unlink(missing_ok=True)
-            exe = run.build(cache / "map-bin", args.device == "cuda", hw.get("sm", 120))
+            exe = run.build(
+                cache / "map-bin-four", args.device == "cuda", hw.get("sm", 120)
+            )
             subprocess.run([exe, "selftest"], check=True)
             for batch in groups(missing, tmp):
                 with tempfile.TemporaryDirectory(dir=tmp) as stage:

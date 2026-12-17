@@ -4,12 +4,12 @@ import statistics
 
 from fiber9.prepare import save_json
 
-from . import map_charts, map_distributions, map_stats, map_transfer
+from . import map_charts, map_delta, map_distributions, map_stats, map_transfer
 from .context_report import _write
+from .map_models import LABELS, MODELS
 from .trace_report import summarize
 
 SUPPORT = 715646
-_MODELS = ("b3", "v2", "qual")
 _PROFILE = (
     "fwhm_um",
     "peak_abs_um",
@@ -161,7 +161,7 @@ def _contrasts(rows, cubes, ids):
 
     for (model, t), r in table.items():
         refs = [(model, 1.0)] if t != 1.0 else []
-        refs.extend((key, t) for key in _MODELS[_MODELS.index(model) + 1 :])
+        refs.extend((key, t) for key in MODELS[MODELS.index(model) + 1 :])
         for ref, rt in refs:
             for key in (
                 "balanced_continuity",
@@ -190,16 +190,16 @@ def _contrasts(rows, cubes, ids):
 
 def _log(rows):
     print(
-        "Modelo   T   Top10 V/H ≤9µm  Continuidad   Cobertura   FWHM µm   Perfiles válidos / total"
+        "Modelo        T    Top10 V/H ≤9µm  Continuidad   Cobertura   FWHM µm   Perfiles válidos / total"
     )
     for r in rows:
         width = r["fwhm_um"]
         label = "—" if width is None else f"{width:.2f}"
         print(
-            f"{r['model']:5} {r['temperature']:5.2f} {r['top10_near']:12.2%} {r['balanced_continuity']:13.2%} {r['skeleton_recall']:12.2%} {label:>10}    {r['fwhm_valid']:>7} / {r['profile_support']}"
+            f"{LABELS[r['model']]:10} {r['temperature']:5.2f} {r['top10_near']:12.2%} {r['balanced_continuity']:13.2%} {r['skeleton_recall']:12.2%} {label:>10}    {r['fwhm_valid']:>7} / {r['profile_support']}"
         )
     print("T = 1 es la referencia. Barrido exploratorio sobre S1A.")
-    for m in _MODELS:
+    for m in MODELS:
         group = [r for r in rows if r["model"] == m]
         top = max(group, key=lambda r: r["balanced_continuity"])
         base = group[0]
@@ -207,7 +207,7 @@ def _log(rows):
         source = "NVML" if base["process_peak_bytes"] else "pool"
         mem = f"{peak / 2**30:.2f} GiB ({source})" if peak else "sin medición"
         print(
-            f"{m.upper()} · mayor continuidad en T={top['temperature']:g} · red y mapas compartidos {base['network_map_s']:.2f} s · pico {mem}"
+            f"{LABELS[m]} · mayor continuidad en T={top['temperature']:g} · red y mapas compartidos {base['network_map_s']:.2f} s · pico {mem}"
         )
 
 
@@ -215,8 +215,10 @@ def publish(folder, spec, records):
     ids = spec["validation"]
     if len(set(ids)) != 8 or [r["id"] for r in records] != ids:
         raise ValueError("Incomplete S1A comparison")
+    if any(set(r["models"]) != set(MODELS) for r in records):
+        raise ValueError("Expected all four checkpoints for every cube")
     rows, cubes, stats, all_scores = [], [], {}, []
-    for key in _MODELS:
+    for key in MODELS:
         items = [r["models"][key] for r in records]
         if [r["maps"]["id"] for r in items] != ids:
             raise ValueError("Mismatched cubes")
@@ -237,6 +239,7 @@ def publish(folder, spec, records):
     _write(folder / "cubes.csv", list(map(_scalar, cubes)))
     _write(folder / "scores.csv", all_scores)
     _write(folder / "paired.csv", paired)
+    map_delta.plot(folder, rows, cubes, ids)
     map_charts.plot(folder, rows, stats, cubes)
     map_transfer.plot(folder, rows)
     map_distributions.plot(folder, stats)

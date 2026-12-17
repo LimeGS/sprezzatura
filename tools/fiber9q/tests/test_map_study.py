@@ -11,15 +11,51 @@ from fiber9q.tracing import map_study as study
 from test_refinement import _cohort
 from test_trace_run import missing
 
+STEPS = {"b3_6000": 6000, "b3_10000": 10000, "v2": 6000, "qual": None}
 
-def test_geometry_and_pairs():
+
+def _bindings(root):
+    return {
+        k: {
+            "kind": "qual" if k == "qual" else "fiber9q",
+            "path": root / k,
+            "checkpoint": study.run.digest(k),
+            "pin": study.run.digest(k + "manifest"),
+            "step": step,
+        }
+        for k, step in STEPS.items()
+    }
+
+
+def test_geometry_and_pairs(tmp_path):
     co = _cohort()
-    spec = study.protocol(co, "cpu", {})
+    spec = study.protocol(co, "cpu", _bindings(tmp_path))
     assert spec["windows_per_model"] == 22
     assert len(spec["validation"]) == 8
+    assert tuple(study.MODELS) == tuple(STEPS)
+    assert spec["schema"] == "fiber9q-map-study-2"
+    assert spec["network_windows"] == 88
+    assert spec["traces"] == 160
+    assert spec["temperatures"] == [1.0, 0.75, 0.50, 0.35, 0.25]
+    assert {k: w["step"] for k, w in spec["weights"].items()} == STEPS
+    for issue in ("missing", "reversed", "same", "swapped_arch"):
+        bindings = _bindings(tmp_path)
+        if issue == "missing":
+            del bindings["b3_6000"]
+        elif issue == "reversed":
+            bindings["b3_10000"], bindings["b3_6000"] = (
+                bindings["b3_6000"],
+                bindings["b3_10000"],
+            )
+        elif issue == "same":
+            bindings["b3_10000"]["checkpoint"] = bindings["b3_6000"]["checkpoint"]
+        else:
+            bindings["qual"]["kind"] = "fiber9q"
+        with pytest.raises(ValueError, match="checkpoint"):
+            study.protocol(co, "cpu", bindings)
     co.splits["validation"][1]["split"] = "test"
     with pytest.raises(ValueError, match="S1A"):
-        study.protocol(co, "cpu", {})
+        study.protocol(co, "cpu", _bindings(tmp_path))
 
 
 def _record(row, size, halo):
@@ -91,16 +127,7 @@ def test_offline_resume(tmp_path, monkeypatch):
         b3=tmp_path / "B3",
         colab=False,
     )
-    bindings = {
-        k: {
-            "kind": "qual" if k == "qual" else "fiber9q",
-            "path": tmp_path / k,
-            "checkpoint": study.run.digest(k),
-            "pin": study.run.digest(k),
-            "step": None if k == "qual" else 6000,
-        }
-        for k in study.MODELS
-    }
+    bindings = _bindings(tmp_path)
     monkeypatch.setattr(study.run, "data", lambda base: co)
     monkeypatch.setattr(study.map_inputs, "inputs", lambda *a: bindings)
     monkeypatch.setattr(study.run, "build", lambda *a: "true")
@@ -116,7 +143,8 @@ def test_offline_resume(tmp_path, monkeypatch):
 
     def worker(cmd, items, consume):
         assert cmd[7:] == ["256", "sweep", "12"]
-        calls.append(len(items))
+        calls.append((cmd[3].name, len(items)))
+        assert cmd[5] == study.run.digest(cmd[3].name)
         for row, task in zip(items, json.loads(Path(cmd[6]).read_text()), strict=True):
             folder = Path(task["folder"])
             # Sparse files allow mmap shape checks without filling a 450³ volume.
@@ -152,7 +180,7 @@ def test_offline_resume(tmp_path, monkeypatch):
         return maps, prof
 
     def chart(dest, rows, stats, cube_rows):
-        assert len(rows) == 15 and len(cube_rows) == 120
+        assert len(rows) == 20 and len(cube_rows) == 160
         for f in ("summary.png", "profiles.png", "shape.png"):
             (dest / f).write_bytes(b"chart")
 
@@ -163,18 +191,33 @@ def test_offline_resume(tmp_path, monkeypatch):
     monkeypatch.setattr(map_report, "SUPPORT", 16)
 
     folder = study.compare(args)
-    assert calls == [2] * 3 + [6] * 3
+    assert calls == [(model, n) for n in [2, 6] for model in STEPS]
     d = json.loads((folder / "results.json").read_text())
-    assert len(d["rows"]) == 15 and len(d["cube_rows"]) == 120
+    assert len(d["rows"]) == 20 and len(d["cube_rows"]) == 160
     assert all(
         r["top10_exact"] == 1 and r["balanced_continuity"] == 0 for r in d["rows"]
     )
+    assert len(d["paired"]) == (6 * 5 + 4 * 4) * 6
+    assert all(
+        {
+            r["temperature"]
+            for r in d["paired"]
+            if r["model"] == "b3_6000" and r["reference"] == model
+        }
+        == set(d["protocol"]["temperatures"])
+        for model in ("b3_10000", "v2", "qual")
+    )
+    assert (folder / "b3_delta.png").is_file()
+    assert len(list(folder.glob("cubes/*/*.bin"))) == 160
+    assert (
+        len({(r["cube"], r["model"], r["temperature"]) for r in d["cube_rows"]}) == 160
+    )
     assert d["rows"][0]["nodes"] == 8 * 17
     assert d["rows"][0]["network_map_s"] == pytest.approx(0.7 * 8)
-    assert study.compare(args) == folder and len(calls) == 6
+    assert study.compare(args) == folder and len(calls) == 8
     (folder / "cubes" / rows[0]["id"] / "maps.png").write_bytes(b"corrupt")
     study.compare(args)
-    assert calls[6:] == [1, 1, 1]
+    assert calls[8:] == [(model, 1) for model in STEPS]
     assert not args.v2.exists() and not args.b3.exists()
 
 
@@ -206,3 +249,19 @@ def test_missing_process_peak():
         ]
         == 440
     )
+
+
+def test_scratch_budget(monkeypatch, tmp_path):
+    # One CT and four uncompressed two-channel FP32 volumes exceed 32 B/voxel.
+    large = _cohort().splits["validation"][-1]
+    monkeypatch.setattr(
+        study.shutil,
+        "disk_usage",
+        lambda _: SimpleNamespace(free=(1 << 30) + 32 * 450**3),
+    )
+    with pytest.raises(OSError):
+        list(study.groups([large], tmp_path))
+    monkeypatch.setattr(
+        study.shutil, "disk_usage", lambda _: SimpleNamespace(free=5 << 30)
+    )
+    assert list(study.groups([large, large], tmp_path)) == [[large], [large]]

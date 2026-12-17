@@ -3,13 +3,22 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## B3 training and selection
+
+The [B3 experiment](../guides/field/fiber9-precision.md#b3-training-and-native-selection)
+uses paired 96³ patches, a second full-resolution block and four
+additional training losses. A CPU update on real S5 data passed the
+64³ and 96³ native parity checks. A separate two-step probe tested
+restart and export. Whole-cube selection uses the native tracer with
+264³ windows and halo 8. B3 Blackwell results and S3 remain open.
+
 ## V2 tracing and map controls
 
 The [264³ experiment](../guides/field/fiber9-precision.md#refining-v2-traces-and-comparing-presence-maps)
 compares 24 S1A configurations and two pairs of untraced maps. The
 native CPU controls include baseline byte equality and an assignment
-oracle. The CUDA worker compiled for SM120. The trained 264³ results
-and physical batch measurements on Blackwell remain open.
+oracle. The CUDA worker compiled for SM120. The supplied Blackwell log
+completed all 24 configurations and four physical batches.
 
 ## Auxiliary tracing
 

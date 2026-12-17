@@ -915,3 +915,77 @@ The tests in `test_refinement.py`, `test_refine_batch.py`,
 the native ridge suite cover the schedule, signed inputs, resume checks,
 sparse assignment, coordinates, rotations, map denominators and reports.
 A real CUDA execution with the trained checkpoint remains necessary.
+
+## B3 training and native selection
+
+The supplied Blackwell run completed the 24 refinement trials. On S1A,
+V2 step 6000 at 264³ with halo 8 achieved 18.319% balanced continuity
+and 48.959% coverage. On matching 256³ inputs, the densest 10% of each
+presence map covered 66.8% of known human sites with the correct family
+for V2 and 75.2% for Qual V2. This motivates a localization experiment.
+The benchmark cannot estimate specificity on unreviewed voxels.
+
+Use the Colab environment from the refinement experiment. Set B3 to a
+new durable directory for the first invocation. Run both commands in
+separate processes to release the training allocator before tracing.
+
+```bash
+export PYTHONPATH="$PWD:$PWD/tools/fiber9q:$PWD/tools/repo"
+export SPREZZATURA_NN_THREADS=2 OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
+python -u -m fiber9q.b3.colab train --base /content --out "$B3" --until 10000
+python -u -m fiber9q.b3.colab select --base /content --out "$B3"
+```
+
+Training starts with fresh FP32 master weights and AdamW state. A
+temporary two-step CPU run on 24³ crops checks the full architecture,
+restart, export and native parity. B3 adds a second residual block
+before the first downsample and retains the V2 channel layout. It uses
+6,952,368 parameters, BF16 convolutions and a physical batch of two
+96³ patches. Seed 301018, the 10,000-step learning rate schedule and
+the five spatial roles are unchanged. No earlier checkpoints or model
+predictions supply targets. Only nine S5 cubes supply training data.
+
+One in eight crop requests seeks parallel traces of the same family
+within four samples. Distinct parent trees and valid tangents are
+required. Missing support falls back to the difficult V2 draw.
+The proposal changes only the crop origin. Four extra loss terms use
+the following evidence.
+
+| Term | Evidence | Weight |
+| --- | --- | ---: |
+| Density ranking | Compare observed presence log odds with a detached 90th percentile on eligible sites | 0.25 |
+| Reviewed ranking | Compare confirmed centres with up to 16 high-scoring reviewed background sites per crop | 0.25 |
+| Crest contrast | Compare family log probabilities near a projected human centreline, weighting transverse axes | 0.35 |
+| Weak endpoint | Penalize the larger family loss along each positive same-run edge with matching known families | 0.25 |
+
+The verified background term is zero without reviewed sites. An absent
+link never supplies a negative presence label. Unknown sites can affect
+the marginal positive-unlabelled risk, the density cutoff and the local
+profile. The initial PU weight is 1.25. The three offset weights are
+0.25, 0.10 and 0.05. The native tracer uses only the two family maps.
+The experiment changes several factors together. It cannot isolate an
+individual gain without ablations.
+
+Repeat the training command to recover verified checkpoints every
+250 updates. A lower limit pauses the run without shortening the
+schedule. Every 500 steps, 40 fixed validation views of 64³ supply
+an exact family recall at 10% density. Overlapping views count separately.
+The provisional window winner is in `best.json`.
+
+After training, selection runs the ten multiples of 1000 plus the
+window winner if distinct. The native worker runs both full-cube
+traces and presence maps on eight S1A cubes at 264³, halo 8. The ridge
+threshold stays at 0.25. Trace coverage uses an 18 µm tolerance.
+The separate map score uses 715,646 known-family sites and the top
+10% per cube, with flat ZYX ties. Map tolerance is zero or 9 µm.
+Rank by balanced continuity, exact family recall, family recall at
+9 µm, length coverage and earliest step, in that order.
+
+`selected.json` identifies the final winner. The entry's `score`
+remains the provisional window metric. See `results.json` under
+`selection.ranking` for native scores and `export_264` for the
+verified graph. Selection can resume individual traces and complete
+map passes. S3 remains reserved. The B3 tests check sparse supervision,
+deterministic continuation, candidate identity, native command lines,
+receipt recovery and selection of a different winner from the window
+probe. The 264³ CUDA run and generalization remain open.

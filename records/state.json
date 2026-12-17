@@ -1,4 +1,19 @@
 {
+  "fiber9q_b3": {
+    "base": "a578f649c108e403c3d9a7d1caa16c3c7e4a6d64",
+    "entry": "tools/fiber9q/fiber9q/b3/colab.py",
+    "guide": "docs/guides/field/fiber9-precision.md",
+    "steps": 10000,
+    "training_side": 96,
+    "batch": 2,
+    "trace_side": 264,
+    "halo": 8,
+    "validation_cubes": 8,
+    "test_cubes": 0,
+    "cpu": "Paired real S5 update, 64 and 96 native parity, two-step restart and simulated selection recovery.",
+    "gpu": "B3 Blackwell training and whole-cube results pending.",
+    "production": "unchanged"
+  },
   "fiber9q_trace_refinement": {
     "base": "bbdca1e8d92ce65a4f7bd555985f0ae871c395a7",
     "entry": "tools/fiber9q/fiber9q/tracing/refinement.py",
@@ -12,7 +27,7 @@
     "presence_windows": 66,
     "torch_batches": [1, 2, 4, 8],
     "cpu": "Native sparse matching tests, reference crop, map and resume controls.",
-    "gpu": "SM120 build only. Trained results and batch scaling pending.",
+    "gpu": "Supplied Blackwell log completed 24 S1A configurations and four batch sizes.",
     "production": "unchanged"
   },
   "fiber9q_trace_ablation": {

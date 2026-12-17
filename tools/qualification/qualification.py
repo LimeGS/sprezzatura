@@ -222,6 +222,7 @@ def plan(action: str, out: Path) -> list[Check]:
             requires=("ct-native", "installed-identity"),
         )
         for name, script, target in (
+            ("fibre-adapter", "pinned_fibre_oracle", "sprezzatura-nn"),
             ("ct-zarr", "native_zarr", "engine/tests/workflow_arrays_test"),
             ("grid-reference", "native_grid", "grid_test"),
         ):

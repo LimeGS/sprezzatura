@@ -3,6 +3,15 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Ensemble diagnostic before B4
+
+The [diagnostic](../guides/field/fiber9-precision.md#ensemble-diagnostic-before-b4)
+uses three S5 calibration cubes to choose tracer settings for three
+checkpoints and 18 ensembles. It compares them with Qual V2 on
+eight S1A cubes. The CPU worker self-test and fusion tests passed.
+The SM120 worker compiled. A trained Blackwell run remains open.
+S3 remains reserved.
+
 ## Matched maps and traces
 
 The [map comparison](../guides/field/fiber9-precision.md#matched-maps-and-traces-for-b3-v2-and-qual-v2)

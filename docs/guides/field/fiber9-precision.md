@@ -1092,3 +1092,69 @@ T = 1 maps and curve files matched the single-pass outputs byte for
 byte for three networks. That check used test weights for B3 and V2
 and the published Qual V2 checkpoint. The CUDA worker compiled for
 SM120. A full run with trained checkpoints on Blackwell remains open.
+
+## Ensemble diagnostic before B4
+
+Use the completed `B3` and `V2` directories from the matched comparison.
+Set `DIAG` to a separate directory on Drive. Run from the same Colab
+environment with the prepared Dataset004 cubes at 9 µm.
+
+```bash
+python -m fiber9q.tracing.diagnostic --colab --device cuda \
+  --b3 "$B3" --v2 "$V2" --out "$DIAG" --base /content
+```
+
+The worker caches FP32 vertical and horizontal probabilities for each
+256³ window, including a 12-voxel halo. Each full run uses nine S5
+and 88 S1A inference windows, excluding warm-ups. Each tracer trial reuses
+the predictions, applies temperature to total presence and recomputes
+ridges and paths.
+
+| Ensemble | V2-6000 | B3-6000 | B3-10000 |
+| --- | ---: | ---: | ---: |
+| E1 | 0.50 | 0 | 0.50 |
+| E2 | 0.70 | 0 | 0.30 |
+| E3 | 0.30 | 0 | 0.70 |
+| E4 | 0.50 | 0.50 | 0 |
+| E5 | 1/3 | 1/3 | 1/3 |
+| E6 | 0.50 | 0.25 | 0.25 |
+
+Each row defines three ensembles. `prob` takes the weighted arithmetic
+mean of each probability channel.
+`logit` takes the normalized weighted geometric mean of background,
+vertical and horizontal probabilities, with a floor of 1e-7.
+`rank` takes the weighted mean of presence midranks, then combines the
+member quantiles at that rank with the same weights. It uses the family ratio
+from `prob`. Presence and rank each use 65,536 levels. Each cube voxel
+counts once in the empirical distributions, including in overlaps.
+
+### Calibrate the tracer on S5
+
+For each of the 21 candidates, compare T = 1, 1.25, 1.5 and 2 at
+seven ridge thresholds from 0.10 through 0.40 in steps of 0.05.
+This gives 1,764 traces over three cubes. Maximize balanced continuity,
+then skeleton recall. Break ties by proximity to T = 1 and then to
+threshold 0.25. Resolve remaining ties in design order. Freeze each
+choice before validation. Qual V2 serves only as a validation reference.
+
+### Compare paired results on S1A
+
+Compare all 22 models at T = 1 and threshold 0.25. Also evaluate
+each internal candidate with its S5 settings. The eight cubes give
+344 comparisons before reuse of identical traces. Check the paired
+changes by cube. The trace timer covers ridge extraction and linking.
+Network inference, fusion and scoring have separate costs.
+
+At T = 1, check the top 5%, 10% and 20% of each volume. Examine
+complementary hits and gaps along human paths at the top 10%.
+Compare transverse profiles and parallel fibre separation for the four
+checkpoints and the S5 winner from each fusion method. Unmarked voxels
+have unknown status. Earlier checkpoint selection used S1A. Keep S3
+reserved for independent evaluation.
+
+Inspect `protocol.json`, `calibration.csv` and `selection.json` for the
+grid and choices. Read `validation.csv`, `cubes.csv`, `paired.csv`
+and `results.json` alongside the summary figures. Each `cubes/<id>/`
+directory contains trace files and figures. Repeat the same command
+to resume. The command reuses each completed candidate per S5 cube
+and each completed S1A cube.

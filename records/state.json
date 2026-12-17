@@ -1,4 +1,26 @@
 {
+  "fiber9q_diagnostic": {
+    "base": "b45d57794b8ea0824c6adc96f475220bce57c7eb",
+    "entry": "tools/fiber9q/fiber9q/tracing/diagnostic.py",
+    "guide": "docs/guides/field/fiber9-precision.md",
+    "members": ["V2 step 6000", "B3 step 6000", "B3 step 10000"],
+    "validation_reference": "Qual V2",
+    "ensemble_methods": ["prob", "logit", "rank"],
+    "ensembles": 18,
+    "side": 256,
+    "halo": 12,
+    "temperatures": [1.0, 1.25, 1.5, 2.0],
+    "ridge_thresholds": [0.1, 0.15, 0.2, 0.25, 0.3, 0.35, 0.4],
+    "calibration_cubes": 3,
+    "validation_cubes": 8,
+    "test_cubes": 0,
+    "presence_windows": 97,
+    "calibration_traces": 1764,
+    "validation_traces_before_deduplication": 344,
+    "cpu": "Native worker self-test and cached tile fusion tests passed.",
+    "gpu": "SM120 worker built. Blackwell run with trained checkpoints pending.",
+    "production": "unchanged"
+  },
   "fiber9q_map_study": {
     "base": "ff5bd6248b308fefd5c42016353f45e9350f6eb6",
     "entry": "tools/fiber9q/fiber9q/tracing/map_study.py",

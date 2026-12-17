@@ -16,6 +16,7 @@ python -m fiber9q.study ../data9/manifest.json ../f9-smoke
 
 | Module | Purpose |
 | --- | --- |
+| `fiber9q.tracing.refinement` | [Compare V2-6000 traces, presence maps and physical batches](../../docs/guides/field/fiber9-precision.md#refining-v2-traces-and-comparing-presence-maps) |
 | `fiber9q.tracing.ablation` | [Evaluate auxiliary predictions and wide inference windows](../../docs/guides/field/fiber9-precision.md#auxiliary-predictions-and-wide-windows) |
 | `fiber9q.tracing.contexts` | [Compare V2 at four inference sizes and Qual V2 at two sizes](../../docs/guides/field/fiber9-precision.md#comparing-inference-context-sizes) |
 | `fiber9q.tracing.run`, `native/trace_main.cpp` | [Trace full S1A cubes with V1, V2 and Qual V2](../../docs/guides/field/fiber9-precision.md#paired-whole-cube-tracing-at-9-µm) |

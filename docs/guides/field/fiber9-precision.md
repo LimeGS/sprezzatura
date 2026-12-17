@@ -805,3 +805,113 @@ Verify with `test_ablation.py`, `test_ablation_export.py`,
 `test_ablation_report.py`, the native ridge suite and the worker self-test.
 The CPU control uses an early Fiber9Q export. Compiling for SM120 and
 loading the graphs do not establish device feasibility or quality.
+
+## Refining V2 traces and comparing presence maps
+
+The supplied Blackwell ablation finished 27 validation trials in 9.27
+minutes including calibration and setup. At 264³, A measured 18.197%
+balanced continuity over S1A in 8.396 trace seconds. F measured 16.848%.
+The following protocol tests the changes separately. The step is still
+6000 and the threshold is 0.25, selected on S5. These are validation
+experiments. S3 is reserved. Qual V2 training includes PHercParis4 and
+its exact overlap with the evaluation boxes is unknown.
+
+Use the context benchmark dependencies and the completed V2 run.
+
+```bash
+export PYTHONPATH="$PWD:$PWD/tools/fiber9q:$PWD/tools/repo"
+python -m fiber9q.tracing.refinement --device cuda --base "$LOCAL" \
+    --v2 "$V2_RUN" --out "$REFINEMENT" --plot
+```
+
+The command verifies the training lineage and both source weights.
+It writes `protocol.json` and `state.json` in a separate directory under
+the output root. Repeating the command reuses verified cubes and map
+receipts with the same protocol and retries missing work. Completed
+trace trials publish `traces.json`, `leaderboard.csv`, `cubes.csv` and an
+optional `comparacion.png`. The combined output is `results.json`.
+
+### Trace design
+
+The native C++ worker evaluates eight complete S1A cubes per trial with
+BF16 and batch one. The 22 V2 trials at 264³ include A, C, D, E, F and
+H from the previous study. The default halo is 16. Only A varies the
+halo, with additional runs at 8, 24 and 32. The slab filter keeps a
+12-sample radius with zero extension outside a tile. Changes of halo
+can alter the number and positions of seams. The two controls at 256³
+use a halo of 12. This gives the same 232³ core and ownership boundaries
+as A at 264³. Qual requires a compatible stride. The 256³ pair uses
+identical CT tiles and each network's own normalization.
+
+| Code | Comparison |
+| --- | --- |
+| I | Apply D, E and H together. Compare with F to isolate C within the combination. |
+| J, K, L | Apply 5%, 10% or 25% of the transverse displacement before linking. C uses 50%. |
+| M | Compute the same positions as C. Use them after linking, duplicate removal and bridges. Kink cutting and the 150 µm length filter use the new positions. |
+| N | Apply C only at centre probability of at least 0.5. |
+| O | Align the projected tangent as in D. Its weight is half the centre probability times the clipped value of twice the absolute cosine minus one. Normalize the blend. |
+| P, U | Match admissible node sides globally. P uses affinities as in E. U assigns neutral cost 0.75 to all candidates. |
+| Q, T | Set the duplicate chain radius to 2.4 voxels or disable chain deduplication. A uses 1.8. Parallel thinning remains enabled. |
+| R | Rotate the CT by 0, 90, 180 and 270 degrees around Z. Invert each XY permutation and average V/H probabilities before tracing. Family labels depend on inclination to Z. Timing includes the transfers and rotations. |
+| S | Use C with predicted offset zero. This tests the attraction to the nearest voxel centre. |
+
+P and U optimize the sparse assignment of admissible node sides, with
+reward twice the reach minus the cost of a link and zero for an unused
+side. A cost-ordered two-colouring resolves odd cycles. An auction with
+epsilon 0.01 then approximates maximum total reward on the remaining
+graph. This gives no guarantee of optimal full curves. Compare P with
+U for affinity effects and P with E for assignment effects. The native
+ridge tests include small exhaustive references. The protocol covers
+24 configurations, 192 cube evaluations, 688 spatial windows and 754
+network views before warmup, excluding map and batch measurements.
+
+### Presence before tracing
+
+The worker exports the two float32 planes of V and H probability from
+each network without ridge extraction. It preserves Qual's four-class
+softmax and V2's three-class presence softmax. It assigns each integer
+CT sample to exactly one tile by the same half-open partition used
+for trace nodes. The three map passes take 66 windows. Temporary dense
+maps stay on local disk, with up to about 6 GiB for all cubes. The
+comparison removes them after writing the paired statistics. The
+optional `maps_by_cube/<id>/slice.png` compares the axial section with
+the most labelled cells and displays the three probability sums on
+the same scale. Selection uses only the annotations.
+
+The `maps_264_vs_256` and `maps_256_vs_256` directories contain
+`presence.csv`, `presence.json`, the input geometry and an optional
+`presence.png`. Evaluate p(V) + p(H) at 0.25, 0.5 and 0.75 and at the
+top 5%, 10% and 20% per cube. Report ties at each density cutoff.
+Family assignment uses the larger channel, with ties left unassigned.
+The denominator is the set of distinct human cells with known family.
+Report exact and one-voxel recall using the six axial neighbours.
+Map overlap and mean absolute differences describe agreement between
+models. Unlabelled sites cannot establish precision or specificity.
+
+For the same cells, compare the fixed A and G baseline traces with the
+maps. Sample each trace segment at most half a voxel apart and include
+cell crossings. Report the fractions covered by both representations,
+by the map alone and by the trace alone with the family constraint.
+A threshold changes the map mask only. The primary trace score still
+uses continuous geometry with an 18 µm tolerance and physical lengths.
+
+### Batch scaling
+
+A separate PyTorch CUDA experiment uses the first real 264³ tile of
+each S1A cube. It requests full batches 1, 2, 4 and 8 without padding
+or gradient accumulation. cuDNN can internally split large operations.
+It uses BF16 convolutions, FP32 normalization, resize and projection,
+and the channels-last 3D memory layout. Independent channel groups in
+normalization and resize can be processed separately to keep indices
+representable. The code times the network and softmax on resident inputs
+using CUDA events over three sweeps after warmup. It reports allocated
+and reserved peaks and checks V/H probability changes and argmax
+disagreement against the same PyTorch path at batch one. These times
+exclude tracing and use a different backend from the native experiment.
+Inspect `batch.json` for measurements and allocation or backend refusals.
+
+The tests in `test_refinement.py`, `test_refine_batch.py`,
+`test_refine_maps.py`, `test_refine_report.py`, the worker self-test and
+the native ridge suite cover the schedule, signed inputs, resume checks,
+sparse assignment, coordinates, rotations, map denominators and reports.
+A real CUDA execution with the trained checkpoint remains necessary.

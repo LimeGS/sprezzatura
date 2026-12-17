@@ -17,7 +17,9 @@ def _number(x):
     return type(x) in (int, float) and math.isfinite(x) and x >= 0
 
 
-def performance(records: list[dict], shapes: list[list[int]], side: int) -> dict:
+def performance(
+    records: list[dict], shapes: list[list[int]], side: int, *, halo: int = 16
+) -> dict:
     """Pool latency samples by window and throughput by unique physical input volume.
 
     Native and process peaks and sample counts accumulate per worker. The
@@ -25,6 +27,8 @@ def performance(records: list[dict], shapes: list[list[int]], side: int) -> dict
     """
     if not records or side not in (96, 128, 160, 192, 224, 256, 264, 288, 320, 384):
         raise ValueError("Expected records from a supported context")
+    if type(halo) is not int or halo not in (8, 12, 16, 24, 32) or side <= 2 * halo:
+        raise ValueError("Unsupported halo")
     sessions = {}
     process_peaks = {}
     pools = []
@@ -33,9 +37,10 @@ def performance(records: list[dict], shapes: list[list[int]], side: int) -> dict
     for row, shape in zip(records, shapes, strict=True):
         if len(shape) != 3 or any(type(n) is not int or n <= 0 for n in shape):
             raise ValueError("Invalid cube dimensions")
-        expected = math.prod(math.ceil(n / (side - 32)) for n in shape)
+        expected = math.prod(math.ceil(n / (side - 2 * halo)) for n in shape)
         if (
             row["side"] != side
+            or row.get("halo", 16) != halo
             or row["windows"] != expected
             or len(row["window_ms"]) != expected
             or any(not _number(row[field]) for field in _SECONDS)

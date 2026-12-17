@@ -3,13 +3,21 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## V2 tracing and map controls
+
+The [264³ experiment](../guides/field/fiber9-precision.md#refining-v2-traces-and-comparing-presence-maps)
+compares 24 S1A configurations and two pairs of untraced maps. The
+native CPU controls include baseline byte equality and an assignment
+oracle. The CUDA worker compiled for SM120. The trained 264³ results
+and physical batch measurements on Blackwell remain open.
+
 ## Auxiliary tracing
 
 The [tracing ablation](../guides/field/fiber9-precision.md#auxiliary-predictions-and-wide-windows)
 repeats the 192³ controls with V2 step 6000 and Qual V2. S5 calibrates
 the ridge threshold before S1A comparison. The CPU control reproduced
 the original 96³ trace with one-update weights. CUDA built for SM120.
-The expanded matrix on Blackwell and independent evaluation remain open.
+The supplied Blackwell run completed 27 configurations. Independent evaluation remains open.
 
 ## Trace context sizes
 

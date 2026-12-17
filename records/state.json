@@ -1,4 +1,20 @@
 {
+  "fiber9q_trace_refinement": {
+    "base": "bbdca1e8d92ce65a4f7bd555985f0ae871c395a7",
+    "entry": "tools/fiber9q/fiber9q/tracing/refinement.py",
+    "guide": "docs/guides/field/fiber9-precision.md",
+    "step": 6000,
+    "validation_cubes": 8,
+    "test_cubes": 0,
+    "validation_configurations": 24,
+    "trace_windows": 688,
+    "trace_views": 754,
+    "presence_windows": 66,
+    "torch_batches": [1, 2, 4, 8],
+    "cpu": "Native sparse matching tests, reference crop, map and resume controls.",
+    "gpu": "SM120 build only. Trained results and batch scaling pending.",
+    "production": "unchanged"
+  },
   "fiber9q_trace_ablation": {
     "base": "65f42e538845dad61ddc4fa8f997e4700e1fa6cc",
     "entry": "tools/fiber9q/fiber9q/tracing/ablation.py",
@@ -10,7 +26,7 @@
     "validation_configurations": 27,
     "validation_windows": 1634,
     "cpu": "Single-crop auxiliary decoding with one-update weights. Baseline byte comparison at 96 cubed.",
-    "gpu": "SM120 compilation. Ablation quality and feasibility of the largest shapes pending.",
+    "gpu": "User-supplied Blackwell results for all 27 trials. S3 remains reserved.",
     "production": "unchanged"
   },
   "fiber9q_trace_contexts": {

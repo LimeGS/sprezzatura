@@ -84,7 +84,12 @@ def _check(row, record, identity=None):
         from .context_worker import check_profile
 
         check_profile(row, record, identity)
-        core = identity["side"] - 32
+        core = identity["side"] - 2 * identity.get("halo", 16)
+        if "halo" in identity and (
+            record["halo"] != identity["halo"]
+            or record["views"] != (4 if identity["variant"] == "R" else 1)
+        ):
+            raise ValueError("Unexpected tiling or number of views")
         if "variant" in identity:
             if (
                 row["split"] != identity["role"]
@@ -93,10 +98,10 @@ def _check(row, record, identity=None):
             ):
                 raise ValueError("Ablation receipt does not match this trial")
             for key, variants in (
-                ("shifted", "CF"),
-                ("rotated", "DF"),
-                ("centre_nodes", "HF"),
-                ("affinity_edges", "EF"),
+                ("shifted", "CFJKLMNS"),
+                ("rotated", "DFIO"),
+                ("centre_nodes", "HFI"),
+                ("affinity_edges", "EFIP"),
             ):
                 count = record[key]
                 if (
@@ -196,9 +201,13 @@ def evaluate(exe, spec, cohort, tmp, root, candidate, *, profile_side=None, tria
         identity.update(side=side, device=spec["hardware"]["device"])
         label += f"@{side}"
         launch = profile_stream
+    halo = getattr(trial, "halo", None)
     if trial:
         identity.update(role=role, variant=trial.variant, threshold_milli=trial.milli)
         label += f"-{role}-{trial.variant}-{trial.milli}"
+    if halo is not None:
+        identity["halo"] = halo
+        label += f"-h{halo}"
     folder = root / f"{label}-{candidate.sha256[:16]}"
     records, missing = {}, []
     for row in rows:
@@ -250,6 +259,11 @@ def evaluate(exe, spec, cohort, tmp, root, candidate, *, profile_side=None, tria
                 flush=True,
             )
 
+        args = ["profile"] if profile_side is not None else []
+        if halo is not None:
+            args = ["refine", trial.variant, str(halo)]
+        elif trial:
+            args.extend([trial.variant, str(trial.milli)])
         launch(
             [
                 exe,
@@ -260,8 +274,7 @@ def evaluate(exe, spec, cohort, tmp, root, candidate, *, profile_side=None, tria
                 candidate.sha256,
                 task,
                 str(side),
-                *(["profile"] if profile_side is not None else []),
-                *([trial.variant, str(trial.milli)] if trial else []),
+                *args,
             ],
             missing,
             consume,
@@ -291,10 +304,17 @@ def evaluate(exe, spec, cohort, tmp, root, candidate, *, profile_side=None, tria
 
         result.update(
             side=side,
-            performance=performance(ordered, [row["shape"] for row in rows], side),
+            performance=performance(
+                ordered,
+                [row["shape"] for row in rows],
+                side,
+                halo=halo if halo is not None else 16,
+            ),
         )
     if trial:
         result.update(variant=trial.variant, min_strength=trial.milli / 1000, role=role)
+    if halo is not None:
+        result.update(halo=halo, description=trial.description)
     save_json(folder / "summary.json", result)
     return result
 

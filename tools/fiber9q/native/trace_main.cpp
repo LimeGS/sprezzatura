@@ -13,6 +13,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 #include <string_view>
 
@@ -23,7 +24,7 @@ using Clock = std::chrono::steady_clock;
 using Dims = std::array<int, 3>;
 using Nodes = std::array<std::vector<RidgeNode>, 2>;
 using File = std::filesystem::path;
-constexpr int border = 16;
+constexpr int default_halo = 16;
 constexpr double pitch = 9., min_um = 150., tolerance = 2.;
 static_assert(std::endian::native == std::endian::little && sizeof(float) == 4);
 
@@ -52,7 +53,7 @@ struct Tile {
 
 // Distribute the overlap uniformly. The same half-open partition owns all
 // subvoxel positions, even when the data length is odd or shorter than a core.
-std::vector<Tile> partition(int n, int core, std::vector<double>& seams) {
+std::vector<Tile> partition(int n, int core, std::vector<double>& seams, int border) {
     const int count = (n+core-1)/core;
     auto start = [=](int i) { return count==1 ? (n-core)/2 : i*(n-core)/(count-1); };
     std::vector<Tile> output;
@@ -159,17 +160,28 @@ RidgeOptions profile() {
     return o;
 }
 
-std::vector<Curve> trace(const Nodes& nodes, std::size_t& kinks, Evidence* links = nullptr) {
+std::vector<Curve> trace(const Nodes& nodes, std::size_t& kinks, const Experiment& mode, Evidence& evidence) {
+    auto options = profile();
+    if (mode.variant=='Q') options.dedup = 2.4;
+    if (mode.variant=='T') options.dedup = 0;
     std::vector<QualCurve> curves;
     for (int f : {0,1}) {
-        auto chains = links ? ridge_chains_cost(nodes[f],profile(),
-            [&](std::uint32_t i, std::uint32_t j) { return links->penalty(f,i,j); })
-            : ridge_chains(nodes[f],profile());
+        auto cost = [&](std::uint32_t i, std::uint32_t j) {
+            return mode.link() ? evidence.penalty(f,i,j) : .75;
+        };
+        // U uses exactly the neutral affinity cost on every admissible edge.
+        const auto chains = (mode.variant=='P' || mode.variant=='U')
+            ? ridge_chains_global(nodes[f],options,cost)
+            : mode.link() ? ridge_chains_cost(nodes[f],options,cost)
+                          : ridge_chains(nodes[f],options);
         for (const auto& chain : chains) {
             auto& curve = curves.emplace_back(QualCurve{f,{}});
             curve.points.reserve(chain.size());
             for (auto id : chain) {
-                const auto& p = nodes[f][id].position;
+                // M preserves all linking, deduplication and gap decisions.
+                // Cut kinks and evaluate the length on the refined geometry.
+                const auto* p = mode.variant=='M' ? evidence.post[f].at(id).data()
+                                                : nodes[f][id].position;
                 curve.points.push_back({p[0],p[1],p[2]});
             }
         }
@@ -199,14 +211,14 @@ struct Timing {
     Json::List window_ms;
 };
 
-Nodes measure(Predictor& model, const File& path, Dims n, Seams& seams, int side,
-              bool timed, bool warm, Timing& timing, const Experiment& mode, Evidence& evidence) {
+template<class Consumer>
+void visit_tiles(const File& path, Dims n, Seams& seams, int side, int border, Consumer consume) {
     const auto ct = read_ct(path,n);
     const int core = side-2*border;
-    const auto tx = partition(n[0],core,seams[0]);
-    const auto ty = partition(n[1],core,seams[1]);
-    const auto tz = partition(n[2],core,seams[2]);
-    Nodes output;
+    const auto tx = partition(n[0],core,seams[0],border);
+    const auto ty = partition(n[1],core,seams[1],border);
+    const auto tz = partition(n[2],core,seams[2],border);
+
     std::vector<std::uint8_t> data(std::size_t(side*side*side));
     std::vector<int> ix(static_cast<std::size_t>(side));
     for (auto z : tz) for (auto y : ty) for (auto x : tx) {
@@ -219,6 +231,33 @@ Nodes measure(Predictor& model, const File& path, Dims n, Seams& seams, int side
                 for (int u : ix) data[k++] = ct[base+u];
             }
         }
+        consume(data,x,y,z,tx.size()*ty.size()*tz.size());
+    }
+}
+
+// Half-open subvoxel boundaries are half-integers. At integer centres,
+// ownership is a disjoint block, even for an odd extent or overlapping cores.
+void stitch(std::vector<float>& out, Dims n, std::span<const float> tile, int side, int halo,
+            const Tile& x, const Tile& y, const Tile& z) {
+    const std::size_t vol = std::size_t(n[0])*n[1]*n[2], strip = std::size_t(side)*side*side;
+    check(out.size()==vol*2 && tile.size()==strip*2,"unexpected presence dimensions");
+    for (const Tile* axis : {&x,&y,&z})
+        check(int(std::ceil(axis->lo))-axis->origin>=halo &&
+              int(std::ceil(axis->hi))-axis->origin<=side-halo,"map halo violation");
+    const int left = int(std::ceil(x.lo)), right = int(std::ceil(x.hi));
+    for (int f : {0,1}) for (int k=int(std::ceil(z.lo)); k<z.hi; ++k)
+        for (int j=int(std::ceil(y.lo)); j<y.hi; ++j) {
+            const auto dest = f*vol+(std::size_t(k)*n[1]+j)*n[0]+left;
+            const auto src = f*strip+(std::size_t(k-z.origin)*side+(j-y.origin))*side+(left-x.origin);
+            std::copy_n(tile.data()+src,right-left,out.data()+dest);
+        }
+}
+
+Nodes measure(Predictor& model, const File& path, Dims n, Seams& seams, int side, int border,
+              bool timed, bool warm, Timing& timing, const Experiment& mode, Evidence& evidence) {
+    Nodes output;
+    const bool tta = mode.variant=='R';
+    visit_tiles(path,n,seams,side,border,[&](const auto& data, Tile x, Tile y, Tile z, std::size_t total) {
         AuxRows auxiliary;
         auto* heads = mode.auxiliary() ? &auxiliary : nullptr;
         if (warm && timing.windows==0) {
@@ -226,12 +265,12 @@ Nodes measure(Predictor& model, const File& path, Dims n, Seams& seams, int side
             // as timed calls. Never add its nodes to the acquisition graph.
             double ignored = 0;
             const auto start = Clock::now();
-            model.predict(data,border,&ignored,mode.threshold(),heads);
+            model.predict(data,border,&ignored,mode.threshold(),heads,tta);
             auxiliary = {};
             timing.warmup = Clock::now()-start;
         }
         const auto start = timed ? Clock::now() : Clock::time_point{};
-        auto nodes = model.predict(data,border,timed ? &timing.network_s : nullptr,mode.threshold(),heads);
+        auto nodes = model.predict(data,border,timed ? &timing.network_s : nullptr,mode.threshold(),heads,tta);
         if (timed) {
             const auto elapsed = std::chrono::duration<double,std::milli>(Clock::now()-start);
             timing.window_ms.push_back(num(elapsed.count()));
@@ -255,8 +294,8 @@ Nodes measure(Predictor& model, const File& path, Dims n, Seams& seams, int side
             }
         }
         if (++timing.windows%25==0)
-            std::cerr << "  " << timing.windows << "/" << tx.size()*ty.size()*tz.size() << " ventanas" << std::endl;
-    }
+            std::cerr << "  " << timing.windows << "/" << total << " ventanas" << std::endl;
+    });
     return output;
 }
 
@@ -264,8 +303,7 @@ Json seconds(Clock::time_point start, Clock::time_point end) {
     return num(std::chrono::duration<double>(end-start).count());
 }
 
-Json run(Predictor& model, const Json& job, int side, bool timed, bool warm, const Experiment& mode) {
-    const File folder = job.at("folder").str();
+Dims dimensions(const Json& job) {
     const auto& shape = job.at("zyx").array();
     check(shape.size()==3, "expected three dimensions");
     Dims n{};
@@ -274,14 +312,46 @@ Json run(Predictor& model, const Json& job, int side, bool timed, bool warm, con
         check(size>=2 && size<=512, "invalid input dimension");
         n[i] = int(size);
     }
+    return n;
+}
+
+// The map-only pass reads no annotations and never constructs ridges.
+// Use a separate worker so map downloads cannot affect trace timings.
+Json presence(Predictor& model, const Json& job, int side, int halo) {
+    const File folder = job.at("folder").str();
+    const auto n = dimensions(job);
+    std::vector<float> out(2ull*n[0]*n[1]*n[2],std::numeric_limits<float>::quiet_NaN());
+    Seams seams;
+    int windows = 0;
+    visit_tiles(folder/"ct.u8",n,seams,side,halo,[&](const auto& data, Tile x, Tile y, Tile z, std::size_t) {
+        const auto tile = model.probabilities(data);
+        stitch(out,n,tile,side,halo,x,y,z);
+        ++windows;
+    });
+    const auto volume = out.size()/2;
+    for (std::size_t i=0; i<volume; ++i) {
+        const float v = out[i], h = out[i+volume];
+        check(v>=0 && h>=0 && v+h<=1.00001f,"invalid or uncovered V/H voxel");
+    }
+    std::ofstream stream(folder/"presence.f32",std::ios::binary);
+    stream.exceptions(std::ios::badbit | std::ios::failbit);
+    stream.write(reinterpret_cast<const char*>(out.data()),std::streamsize(out.size()*sizeof(float)));
+    stream.close();
+    return Json(Json::Object{{"id",job.at("id")},{"windows",num(windows)},{"side",num(side)},
+                             {"halo",num(halo)},{"values",num(out.size())}});
+}
+
+Json run(Predictor& model, const Json& job, int side, bool timed, bool warm, const Experiment& mode, int halo) {
+    const File folder = job.at("folder").str();
+    const auto n = dimensions(job);
     const auto t0 = Clock::now();
     Seams seams;
     Timing timing;
     Evidence evidence;
-    auto nodes = measure(model,folder/"ct.u8",n,seams,side,timed,warm,timing,mode,evidence);
+    auto nodes = measure(model,folder/"ct.u8",n,seams,side,halo,timed,warm,timing,mode,evidence);
     const auto t1 = Clock::now();
     std::size_t kinks = 0;
-    auto paths = trace(nodes,kinks,mode.link() ? &evidence : nullptr);
+    auto paths = trace(nodes,kinks,mode,evidence);
     const auto t2 = Clock::now();
     save(folder/"fibres.bin",paths);
     // The first read of any human geometry is after the trace is written.
@@ -294,6 +364,8 @@ Json run(Predictor& model, const Json& job, int side, bool timed, bool warm, con
         {"save_score_s",seconds(t2,t3)}, {"metrics",std::move(result)}
     };
     if (mode.variant) {
+        record.emplace("halo",num(halo));
+        record.emplace("views",num(mode.variant=='R' ? 4 : 1));
         record.emplace("variant",Json(std::string(1,mode.variant)));
         record.emplace("threshold_milli",num(mode.milli));
         record.emplace("shifted",num(evidence.shifted));
@@ -312,11 +384,11 @@ Json run(Predictor& model, const Json& job, int side, bool timed, bool warm, con
     return Json(std::move(record));
 }
 
-void check_partition(int side, std::size_t small, std::size_t large) {
+void check_partition(int side, std::size_t small, std::size_t large, int border = default_halo) {
     const int core = side-2*border;
     for (int n : {2,40,core-1,core,core+1,2*core,225,450}) {
         std::vector<double> seams;
-        auto tiles = partition(n,core,seams);
+        auto tiles = partition(n,core,seams,border);
         check(seams.size()+1==tiles.size(),"invalid seam count");
         if (n==225) check(tiles.size()==small,"incorrect small cube tiling");
         if (n==450) check(tiles.size()==large,"incorrect large cube tiling");
@@ -333,7 +405,31 @@ void check_partition(int side, std::size_t small, std::size_t large) {
     }
 }
 
+void check_maps() {
+    constexpr int n = 17, halo = 8, side = 24, core = side-2*halo;
+    std::vector<double> seams;
+    auto axis = partition(n,core,seams,halo);
+    std::vector<float> out(2*n*n*n,-1), tile(2*side*side*side);
+    for (auto z : axis) for (auto y : axis) for (auto x : axis) {
+        int i = 0;
+        for (int f : {0,1}) for (int k=0;k<side;++k) for (int j=0;j<side;++j) for (int u=0;u<side;++u)
+            tile[i++] = float(((f*n+k+z.origin)*n+j+y.origin)*n+u+x.origin);
+        stitch(out,{n,n,n},tile,side,halo,x,y,z);
+    }
+    for (std::size_t i=0; i<out.size(); ++i) check(out[i]==float(i),"misaligned map tile");
+}
+
+int parse_halo(int side, std::string_view arg) {
+    for (int halo : {8,12,16,24,32}) if (arg==std::to_string(halo) && 2*halo<side) return halo;
+    throw std::invalid_argument("unsupported halo");
+}
+
 void selftest() {
+    check_maps();
+    check_partition(256,1,2,12);
+    check_partition(264,1,2,8);
+    check_partition(264,2,3,24);
+    check_partition(264,2,3,32);
     check_partition(96,4,8);
     check_partition(128,3,5);
     check_partition(160,2,4);
@@ -349,7 +445,8 @@ void selftest() {
     Seams seams;
     seams[0] = {31.5};
     std::size_t kinks = 0;
-    auto prediction = trace(nodes,kinks);
+    Evidence evidence;
+    auto prediction = trace(nodes,kinks,{},evidence);
     auto result = score(human,prediction,tolerance,seams);
     auto& m = result.at("all");
     check(prediction.size()==1 && m.at("longest_fraction").number()>.999 &&
@@ -366,18 +463,24 @@ int main(int argc, char** argv) {
             selftest();
             return 0;
         }
-        check(argc==8 || ((argc==9 || argc==11) && std::string_view(argv[8])=="profile"),
-              "usage: trace DEVICE KIND WEIGHTS SHA256 CHECKPOINT_SHA256 JOBS_JSON SIDE [profile [VARIANT THRESHOLD_MILLI]]");
+        const bool refine = argc==11 && std::string_view(argv[8])=="refine";
+        const bool maps = argc==10 && std::string_view(argv[8])=="presence";
+        check(refine || maps || argc==8 || ((argc==9 || argc==11) && std::string_view(argv[8])=="profile"),
+              "usage: trace DEVICE KIND WEIGHTS SHA256 CHECKPOINT_SHA256 JOBS_JSON SIDE "
+              "[profile [VARIANT THRESHOLD_MILLI] | refine VARIANT HALO | presence HALO]");
         const int side = tile_side(argv[2],argv[7]);
+        const int halo = refine || maps ? parse_halo(side,argv[argc-1]) : default_halo;
         const bool timed = argc>=9;
-        const Experiment mode = argc==11 ? experiment(argv[2],argv[9],argv[10]) : Experiment{};
-        check(side<=192 || mode.variant,"wide contexts require explicit ablation mode");
+        const Experiment mode = refine ? refine_experiment(argv[2],argv[9]) :
+                                argc==11 ? experiment(argv[2],argv[9],argv[10]) : Experiment{};
+        check(side<=192 || mode.variant || maps,"wide contexts require explicit ablation mode");
         const auto jobs = wf::flow::read_json(argv[6]);
         Predictor model(argv[1],argv[2],argv[3],argv[4],argv[5],side);
         bool warm = timed;
         for (const auto& job : jobs.array()) {
             std::cerr << "  " << job.at("id").str() << std::endl;
-            std::cout << run(model,job,side,timed,warm,mode).dump() << std::endl;
+            const auto record = maps ? presence(model,job,side,halo) : run(model,job,side,timed,warm,mode,halo);
+            std::cout << record.dump() << std::endl;
             warm = false;
         }
         return 0;

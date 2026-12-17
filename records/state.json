@@ -1,5 +1,15 @@
 {
   "native_studio_queue": {
+    "fibre_cpu_review": {
+      "candidate": "15ab3f02a03c9f38ec8ea6f5d463f13237f3c2cd",
+      "manifest": "evidence/native-fibre-cpu.json",
+      "scope": "Synthetic CPU FP32 regression fixtures",
+      "SDK-072": "PASS",
+      "SDK-082": "PASS",
+      "plan_steps": 47,
+      "matrix_outstanding": 249,
+      "qualified": false
+    },
     "cpu_review": {
       "candidate": "44ad4a5b27d9521f054dd8b6890641e6d4060625",
       "branch": "codex/native-studio-cpu",

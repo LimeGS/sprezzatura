@@ -2,7 +2,35 @@
 
 **Decision: hold production.** This candidate removes the bundled Python CLI. The scientific workflow is executed by the C++ worker. Python remains in the Studio control plane, scheduler, preview and data adapters, and in Core and SDK reference checks.
 
-## CPU review · 17 December 2026
+## Fibre checks · 17 December 2026
+
+`15ab3f0` adds two CPU regression checks. See the
+[fixture results](../../records/evidence/native-fibre-cpu.json).
+The original contact fixture had 100 displaced horizontal nodes. Smoothing
+across a zero flank shifted the estimated centre. The worker now checks
+the supported side of the original profile. The test checks all nodes,
+including the 100 boundary positions, and repeats with Z reversed.
+The 0.2-sample limit is unchanged.
+
+For the adapter comparison use a full checkout and a separate Python 3.12
+science environment with CPU PyTorch, NumPy and the pinned
+`dynamic-network-architectures==0.4.4` from `tools/ci/locks/cli-cpu.txt`.
+The oracle reads four files from the immutable Git tree at
+`d8d9c6e:components/cli/src/winding_field` into a temporary directory.
+It uses the historical smoke test's reduced network with seeded synthetic
+weights. The production worker accepts only the explicit `fibre_unet`
+group. The retired CLI and published weights remain excluded.
+
+```sh
+python3.12 -IS tests/integration/native_inference_chain.py build/studio/sprezzatura-nn --qualify-ridge
+"$SCIENCE_PYTHON" -I tests/integration/pinned_fibre_oracle.py build/studio/sprezzatura-nn
+```
+
+The 47-step plan includes both checks. Oblique and noisy real profiles,
+production weights, physical review and CUDA remain unqualified.
+The historical matrix still reports 249 outstanding checks.
+
+## Earlier CPU review · 17 December 2026
 
 The implementation under review is `44ad4a5` on `codex/native-studio-cpu`.
 See the [artifact and log digests](../../records/evidence/native-studio-cpu.json).
@@ -84,7 +112,7 @@ python3.12 tools/qualification/qualification.py check-matrix
 python3.12 -IS tests/integration/native_inference_chain.py build/studio/sprezzatura-nn --qualify-ridge
 ```
 
-Install the locked [Studio test dependencies](../../studio/README.md) first. Use a fresh crop directory. Run the last two commands separately to inspect each failure. The plan does not execute hardware tests.
+Install the locked [Studio test dependencies](../../studio/README.md) first. Use a fresh crop directory. Run the last two commands separately because the historical matrix exits 2. The plan does not execute hardware tests.
 
 For the joint hardware session use the manual GPU workflow on the reviewed revision and select `extended`. On a separately provisioned Linux runner, with an existing private scratch directory in `RUNNER_TEMP`, the same entry point is available as follows. The last argument selects two physical devices. Replace it with `false` for a single-device run and leave multi-GPU qualification open.
 

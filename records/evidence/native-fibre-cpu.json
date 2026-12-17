@@ -1,0 +1,36 @@
+{
+  "candidate": "15ab3f02a03c9f38ec8ea6f5d463f13237f3c2cd",
+  "tree": "fb887e672624b134f3c011d519f01697bf0a0509",
+  "baseline": "f960c2212e87ffd47418621a65903a5913f67ab3",
+  "scope": "Linux CPU FP32 synthetic regression checks. No production weights, physical acceptance or GPU qualification.",
+  "qualified": false,
+  "SDK-072": {
+    "exit": 0,
+    "script": "tests/integration/pinned_fibre_oracle.py",
+    "source": "d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2:components/cli/src/winding_field",
+    "log_sha256": "44eb14f2459b6a0943df907432dcfa2a70a7a6f931a0e9faf0afe5897d1fc0f0",
+    "dynamic-network-architectures": "0.4.4",
+    "seed": 23,
+    "batches": [2, 1],
+    "tolerance_uint8": 1,
+    "result": {
+      "adapter_tree": "687bfcb71b727a7bbeebcb068a753fac7977725f",
+      "worker_sha256": "9861878c907875b52c86c8cad58c966ef7e64d0cc06d7e095b1bebeacaccff83",
+      "checkpoint_sha256": "09acb538e5988341dd81b1042a9f283e92a7fd1b946d407852e0b40617e8b47a",
+      "torch": "2.16.0+cpu",
+      "numpy": "2.5.5",
+      "max_delta_by_window_scale_family": [[[1, 1], [0, 0]], [[1, 1], [0, 1]], [[0, 1], [0, 0]]]
+    }
+  },
+  "SDK-082": {
+    "exit": 0,
+    "script": "tests/integration/native_inference_chain.py",
+    "flag": "--qualify-ridge",
+    "orientations": ["original", "reflected_z"],
+    "original_node_counts_vertical_horizontal": [1216, 1280],
+    "original_layer_violations_before": 100,
+    "original_layer_violations_after": 0,
+    "required_boundary_locations_per_orientation": 100,
+    "tolerance_samples": 0.2
+  }
+}

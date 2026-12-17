@@ -454,6 +454,9 @@ class WorkerQueue:
         results = queue / "results" / attempt
         response = {"run_id": folder.name, **meta}
         if not results.exists():
+            # Inspect the source before the destinations of the worker's
+            # atomic moves. The run lock excludes an active publisher.
+            queued = (queue / "inbox" / (attempt + ".json")).exists()
             rejection = queue / "rejected" / attempt / "event.json"
             if rejection.exists():
                 event = _record(read_bytes(rejection))
@@ -467,8 +470,11 @@ class WorkerQueue:
                 ):
                     raise QueueError("ENGINE_RECEIPT", "Invalid queue rejection")
                 return {**response, "status": "REJECTED"}
-            running = (queue / "claimed" / (attempt + ".json")).exists()
-            return {**response, "status": "RUNNING" if running else "QUEUED"}
+            if (queue / "claimed" / (attempt + ".json")).exists():
+                return {**response, "status": "RUNNING"}
+            if queued:
+                return {**response, "status": "QUEUED"}
+            return {**response, "status": "RECONCILIATION_REQUIRED"}
         event = _record(read_bytes(results / "event.json"))
         raw = read_bytes(results / "result.json")
         mismatch = QueueError(

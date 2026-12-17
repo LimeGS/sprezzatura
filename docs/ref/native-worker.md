@@ -234,6 +234,12 @@ job failure from a queue error. Check stderr and the terminal directory.
 
 ### Recover an interrupted queue
 
+The SDK also reports `RECONCILIATION_REQUIRED` when the producer saved
+`current.json` but the attempt has no visible assignment, claim, rejection
+or result. This status has no worker exit code. Stop producers and inspect
+the project audit and idempotency records before issuing another attempt.
+Preserve hidden files for diagnosis. Never move them into the live queue.
+
 At startup the worker checks retained claim and result digests. A claim
 without a terminal directory may have changed scientific output before an
 interruption. Recovery publishes `RECONCILIATION_REQUIRED` for that ID and

@@ -165,13 +165,75 @@ def migrate(
     )
 
 
+def archive(
+    source: str | Path,
+    destination: str | Path,
+    *,
+    checkpoint_sha256: str,
+    run_sha256: str,
+) -> dict:
+    """Preserve one stopped generation without claiming a native warm start."""
+    from .sweeps import _publish
+
+    try:
+        import field_store as store
+    except ImportError as exc:
+        raise EngineError(
+            "archive requires the matching Core field_store codec"
+        ) from exc
+    if not _sha(checkpoint_sha256) or not _sha(run_sha256):
+        raise ValueError("expected independent checkpoint and run digests")
+    root, target = _paths(source, destination)
+    with _lease(root) as locked:
+        snapshot = store.checkpoint_snapshot(root)
+        run = store.read_file(root / "RUN.json")
+        if snapshot.checkpoint_sha256 != checkpoint_sha256 or _hash(run) != run_sha256:
+            raise ValueError("archive digest differs")
+        report = {
+            "schema": _SCHEMA,
+            "mode": "archive-only",
+            "source": {
+                "checkpoint_sha256": checkpoint_sha256,
+                "run_sha256": run_sha256,
+            },
+        }
+        with tempfile.TemporaryDirectory(dir=target.parent, prefix=".archive-") as tmp:
+            stage = Path(tmp) / "archive"
+            stage.mkdir(mode=0o700)
+            try:
+                if store.json_bytes(
+                    store.json_load(run)["identity"]
+                ) != store.json_bytes(snapshot.manifest["identity"]["source_identity"]):
+                    raise ValueError("archive run identity differs")
+                _copy_generation(root, stage / "rollback", snapshot, run)
+            except (TypeError, KeyError, AttributeError, OverflowError) as exc:
+                raise ValueError("malformed archive metadata") from exc
+            _save(stage / "MIGRATION.json", store.json_bytes(report))
+            _sync(stage)
+            if (
+                store.checkpoint_snapshot(root) != snapshot
+                or store.read_file(root / "RUN.json") != run
+            ):
+                raise ValueError("source generation changed")
+            locked()
+            _publish(stage, target)
+    return report
+
+
 def rollback(
     migration: str | Path,
     destination: str | Path,
     *,
     checkpoint_sha256: str,
+    run_sha256: str | None = None,
+    trust_legacy_report: bool = False,
 ) -> dict:
     """Restore the pinned legacy generation to a fresh directory, never in place."""
+    if trust_legacy_report is True:
+        if run_sha256 is not None:
+            raise ValueError("legacy trust conflicts with an independent run digest")
+    elif not _sha(run_sha256):
+        raise ValueError("an independent run digest is required")
     try:
         import field_store as store
     except ImportError as exc:
@@ -197,6 +259,11 @@ def rollback(
                 or snapshot.checkpoint_sha256 != checkpoint_sha256
                 or report["source"]["checkpoint_sha256"] != checkpoint_sha256
                 or report["source"]["run_sha256"] != _hash(run)
+                or (run_sha256 is not None and run_sha256 != _hash(run))
+                or (
+                    "mode" in report
+                    and (report["mode"] != "archive-only" or trust_legacy_report)
+                )
                 or store.json_bytes(store.json_load(run)["identity"])
                 != store.json_bytes(snapshot.manifest["identity"]["source_identity"])
             ):

@@ -13,6 +13,34 @@ from sprezzatura import commands, workflow
 
 
 class GeneratedCommands(unittest.TestCase):
+    def test_interrupted_publication_is_not_queued(self):
+        from sprezzatura.worker import WorkerQueue, digest, encode
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            run = root / "run"
+            inbox = root / "pending/inbox"
+            claimed = root / "pending/claimed"
+            for folder in (run, root / "pending", inbox, claimed):
+                folder.mkdir(mode=0o700)
+            client = WorkerQueue(root, "b" * 64)
+            attempt = "a" * 32
+            raw = encode({"attempt_id": attempt})
+            (run / "current.json").write_bytes(
+                encode({"attempt_id": attempt, "assignment_sha256": digest(raw)})
+            )
+            staged = inbox / ("." + attempt)
+            staged.write_bytes(raw)
+            self.assertEqual(client.status(run)["status"], "RECONCILIATION_REQUIRED")
+            self.assertEqual(list(inbox.iterdir()), [staged])
+            published = inbox / (attempt + ".json")
+            staged.rename(published)
+            self.assertEqual(client.status(run)["status"], "QUEUED")
+            published.rename(claimed / published.name)
+            self.assertEqual(client.status(run)["status"], "RUNNING")
+            (claimed / published.name).unlink()
+            self.assertEqual(client.status(run)["status"], "RECONCILIATION_REQUIRED")
+
     def test_single_publication_per_run(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event

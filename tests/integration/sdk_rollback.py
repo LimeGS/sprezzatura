@@ -8,7 +8,7 @@ from pathlib import Path
 
 import field_store
 import numpy as np
-from sprezzatura.migration import rollback
+from sprezzatura.migration import archive, rollback
 
 
 class ArchivedGeneration(unittest.TestCase):
@@ -55,13 +55,74 @@ class ArchivedGeneration(unittest.TestCase):
 
         before = snapshot(self.backup)
         with self.assertRaises(ValueError):
-            rollback(self.root, self.target, checkpoint_sha256="0" * 64)
+            rollback(
+                self.root,
+                self.target,
+                checkpoint_sha256="0" * 64,
+                trust_legacy_report=True,
+            )
         self.assertFalse(self.target.exists())
-        rollback(self.root, self.target, checkpoint_sha256=self.pin)
+        rollback(
+            self.root, self.target, checkpoint_sha256=self.pin, trust_legacy_report=True
+        )
         self.assertEqual(snapshot(self.target), before)
         with self.assertRaises(FileExistsError):
-            rollback(self.root, self.target, checkpoint_sha256=self.pin)
+            rollback(
+                self.root,
+                self.target,
+                checkpoint_sha256=self.pin,
+                trust_legacy_report=True,
+            )
         self.assertEqual(snapshot(self.backup), before)
+
+    def test_archive_round_trip(self):
+        target = self.target.with_name("archive")
+        run_pin = hashlib.sha256(self.run.read_bytes()).hexdigest()
+        before = {p.name: p.read_bytes() for p in self.backup.iterdir()}
+        for checkpoint, run in [(self.pin, "0" * 64), ("0" * 64, run_pin)]:
+            with self.assertRaises(ValueError):
+                archive(
+                    self.backup, target, checkpoint_sha256=checkpoint, run_sha256=run
+                )
+            self.assertFalse(target.exists())
+        report = archive(
+            self.backup, target, checkpoint_sha256=self.pin, run_sha256=run_pin
+        )
+        self.assertEqual(report, json.loads((target / "MIGRATION.json").read_bytes()))
+        self.assertEqual(report["mode"], "archive-only")
+        with self.assertRaises(ValueError):
+            rollback(target, self.target, checkpoint_sha256=self.pin)
+        self.assertFalse(self.target.exists())
+        rollback(target, self.target, checkpoint_sha256=self.pin, run_sha256=run_pin)
+        for folder in (self.backup, self.target):
+            self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, before)
+        with self.assertRaises(FileExistsError):
+            archive(self.backup, target, checkpoint_sha256=self.pin, run_sha256=run_pin)
+
+    def test_rewritten_run_and_report(self):
+        pin = hashlib.sha256(self.run.read_bytes()).hexdigest()
+        self.run.write_bytes(self.run.read_bytes() + b"\n")
+        self.bind_run()
+        with self.assertRaisesRegex(ValueError, "digest"):
+            rollback(self.root, self.target, checkpoint_sha256=self.pin, run_sha256=pin)
+        self.assertFalse(self.target.exists())
+
+    def test_archive_cannot_select_legacy_trust(self):
+        target = self.target.with_name("archive")
+        report = archive(
+            self.backup,
+            target,
+            checkpoint_sha256=self.pin,
+            run_sha256=hashlib.sha256(self.run.read_bytes()).hexdigest(),
+        )
+        run = target / "rollback/RUN.json"
+        run.write_bytes(run.read_bytes() + b"\n")
+        del report["mode"]
+        report["source"]["run_sha256"] = hashlib.sha256(run.read_bytes()).hexdigest()
+        (target / "MIGRATION.json").write_text(json.dumps(report))
+        with self.assertRaisesRegex(ValueError, "run digest"):
+            rollback(target, self.target, checkpoint_sha256=self.pin)
+        self.assertFalse(self.target.exists())
 
     def test_conflicting_geometry(self):
         run = json.loads(self.run.read_bytes())
@@ -69,7 +130,12 @@ class ArchivedGeneration(unittest.TestCase):
         self.run.write_text(json.dumps(run))
         self.bind_run()
         with self.assertRaisesRegex(ValueError, "geometry"):
-            rollback(self.root, self.target, checkpoint_sha256=self.pin)
+            rollback(
+                self.root,
+                self.target,
+                checkpoint_sha256=self.pin,
+                trust_legacy_report=True,
+            )
         self.assertFalse(self.target.exists())
 
     def test_damaged_chunk(self):
@@ -77,7 +143,20 @@ class ArchivedGeneration(unittest.TestCase):
         raw = chunk.read_bytes()
         chunk.write_bytes(raw[:-1] + bytes([raw[-1] ^ 1]))
         with self.assertRaisesRegex(ValueError, "digest"):
-            rollback(self.root, self.target, checkpoint_sha256=self.pin)
+            archive(
+                self.backup,
+                self.target,
+                checkpoint_sha256=self.pin,
+                run_sha256=hashlib.sha256(self.run.read_bytes()).hexdigest(),
+            )
+        self.assertFalse(self.target.exists())
+        with self.assertRaisesRegex(ValueError, "digest"):
+            rollback(
+                self.root,
+                self.target,
+                checkpoint_sha256=self.pin,
+                trust_legacy_report=True,
+            )
         self.assertFalse(self.target.exists())
 
 

@@ -10,6 +10,17 @@ Removed unreferenced helpers (`wf::flow::detail::validate_mesh_topology` in `eng
 - Verified checks: `Release` `-DWF_WERROR=ON -DWF_CT=ON -DWF_FUZZ=ON -DWF_HARDEN=ON -DWF_STRICT_CONVERSIONS=ON` (`107/107` CTest), `tools/ci/run_clang_tidy.py` (`51/51` hardened TUs plus `mesh.cpp` and `fibre_stream.cpp` with `0` diagnostics; untouched `winding_stream.cpp` retains `4` pre-existing diagnostics), `RelWithDebInfo` ASan+UBSan (`7/7` targeted workflow CTest cases), `ruff format --check` and `ruff check` on `tests/unit/notebooks_test.py` and `benchmarks/fibre_quality/sheet.py`, `ruff check --select F401,F811,F841,F821 notebooks/`, `tests/unit/notebooks_test.py` (`6/6`), `/usr/bin/python3 -I tests/integration/ci_workflows.py` (`3/3`), `/usr/bin/python3 tests/integration/fibre_quality.py` (`20/20`), `make docs-check`, `make spec-check`, and clean-tree `make check-fast` + `make verify-pilot`.
 - Open checks: CUDA (`-DWF_CUDA=ON`), macOS `arm64`, and `make verify` release qualification.
 
+## Winding input scale · 16 December 2026
+
+The [paired CPU study](../guides/field/winding-input.md) compares scaled
+and raw CT at fixed BF16 with the pinned Winding Surface V2 weights. The
+default remains scaled. The level 4 smoke test rejects the raw mesh at
+11.47% UV p95. Swapping only the explicit phase gradient reproduces rejection
+with both bands. SLIM still exceeds 2%. The same central CT with more context
+has no supported level 4 crossing in either arm. None of the four precision
+searches yielded a validated profile. Labelled multi-tile surfaces, a
+corrected upstream checkpoint and CUDA measurements remain open.
+
 ## Surface extraction and flattening acceleration · 16 December 2026
 
 Accelerated CPU surface extraction, cell guards, OBJ I/O, LSCM/SLIM/ARAP/Tutte/MVC flattening, and cylindrical `spiral_grid` projection with zero new dependencies on `perf/surface-extraction-flattening` from `main` (`2051fe9b`), preserving exact `0-ULP` `extract_mesh == extract_slabs` output, `1e-12` LSCM relative residual (`1e-24` squared) via `TwoSum` + `std::fma` compensated refinement, `< 8192`-byte OBJ line limits, and `RLIMIT_AS <= 512 MiB` single-thread safety.

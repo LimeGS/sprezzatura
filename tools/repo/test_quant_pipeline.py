@@ -1,5 +1,6 @@
 """Check the full driver with deterministic native-protocol fixtures."""
 
+import os
 import sys
 import tempfile
 import unittest
@@ -10,20 +11,24 @@ import numpy as np
 import quant_pipeline as qp
 
 FAKE = """#!/usr/bin/env python3
-import hashlib, json, struct, sys
+import hashlib, json, os, struct, sys
 from pathlib import Path
 _, device, model, file, side, mode, *extra = sys.argv
 n = int(side)**3
 payload = sys.stdin.buffer.read()
+scale = os.environ["SPREZZATURA_NN_SURFACE_INPUT"]
+print("surface_input", scale, file=sys.stderr)
 if mode == "calibrate":
     assert set(payload)=={1}
     layers = {"backbone.blocks.0.mlp.fc2": {
         "params":256,"macs":256,"input_max":[1]*16,"weight_max":[1]*16,"shape":[16,16]}}
     Path(extra[0]).write_text(json.dumps(dict(model=model, device=device, side=int(side),
-         backend="fake", windows=1, layers=layers,
+         backend="fake", windows=1, layers=layers, surface_input=scale,
          checkpoint_sha256=hashlib.sha256(Path(file).read_bytes()).hexdigest())))
 elif mode == "profile":
-    assert json.loads(Path(extra[0]).read_bytes())["status"] == "candidate"
+    profile = json.loads(Path(extra[0]).read_bytes())
+    assert profile["status"] == "candidate"
+    assert profile["surface_input"] == scale
 assert payload and len(payload)==n
 shift = float(mode=="profile" and payload[0]==4)
 for value in (1., shift, 1., 0., 0.):
@@ -101,6 +106,97 @@ class Pipeline(unittest.TestCase):
         self.checkpoint.write_bytes(b"changed")
         with self.assertRaisesRegex(ValueError, "inputs changed"):
             self.invoke("validate")
+
+    def test_scale_is_explicit_and_pinned_across_resume(self):
+        self.prepare()
+        key = "SPREZZATURA_NN_SURFACE_INPUT"
+        with patch.dict(os.environ, {key: "raw"}):
+            self.invoke("calibrate")
+        self.assertEqual(qp.read(self.output / "study.json")["settings"][key], "scaled")
+        self.assertEqual(
+            qp.read(self.output / "calibration.json")["surface_input"], "scaled"
+        )
+        args = ("--surface-input", "raw", "--distill")
+        with self.assertRaisesRegex(ValueError, "inputs changed"):
+            self.invoke("run", *args)
+        self.output = self.root / "raw"
+        with patch.dict(os.environ, {key: "scaled"}):
+            self.invoke("run", *args)
+        self.invoke("validate", *args)
+        for name in (
+            "study",
+            "calibration",
+            "search-baseline",
+            "candidate",
+            "validation-baseline",
+            "validation",
+            "profile",
+        ):
+            self.assertEqual(
+                qp.read(self.output / f"{name}.json")["surface_input"], "raw", name
+            )
+        profile = qp.read(self.output / "profile.json")
+        self.assertEqual(profile["settings"][key], "raw")
+        self.assertEqual(profile["schema"], "sprezzatura-precision-v2")
+        self.assertEqual(profile["output_adapter"]["surface_input"], "raw")
+        with self.assertRaisesRegex(ValueError, "inputs changed"):
+            self.invoke("validate", "--distill")
+
+    def test_legacy_binary_is_scaled_only(self):
+        self.prepare()
+        self.binary.write_text(
+            FAKE.replace('print("surface_input", scale, file=sys.stderr)', "").replace(
+                " surface_input=scale,", ""
+            )
+        )
+        self.invoke("run")
+        self.assertEqual(
+            qp.read(self.output / "profile.json")["surface_input"], "scaled"
+        )
+        self.output = self.root / "raw"
+        with self.assertRaisesRegex(ValueError, "surface input"):
+            self.invoke("calibrate", "--surface-input", "raw")
+        self.assertFalse((self.output / "calibration.json").exists())
+
+    def test_reject_unrelated_scale_metadata(self):
+        self.prepare()
+        args = ("--surface-input", "raw")
+        self.invoke("run", *args)
+        for name in ("calibration", "search-baseline", "validation-baseline"):
+            path = self.output / f"{name}.json"
+            data = qp.read(path)
+            qp.save(path, dict(data, surface_input="scaled"))
+            with self.assertRaisesRegex(ValueError, "surface input"):
+                self.invoke("validate", *args)
+            qp.save(path, data)
+        score = next((self.output / "validation-scores").glob("*.json"))
+        data = qp.read(score)
+        qp.save(score, dict(data, surface_input="scaled"))
+        with self.assertRaisesRegex(ValueError, "cached score surface input"):
+            self.invoke("validate", *args)
+        qp.save(score, data)
+        path = self.output / "sensitivity.json"
+        data = qp.read(path)
+        del data[0]["result"]["surface_input"]
+        qp.save(path, data)
+        with self.assertRaisesRegex(ValueError, "surface input"):
+            self.invoke("optimize", *args)
+
+    def test_missing_scale_during_bf16_forward(self):
+        self.prepare()
+        self.binary.write_text(
+            FAKE.replace(
+                'print("surface_input",', 'if mode != "bf16": print("surface_input",'
+            )
+        )
+        with self.assertRaisesRegex(ValueError, "native benchmark surface input"):
+            self.invoke("optimize", "--surface-input", "raw")
+        self.assertFalse((self.output / "search-baseline.json").exists())
+
+    def test_raw_is_only_for_winding(self):
+        self.prepare()
+        with self.assertRaisesRegex(ValueError, "Winding"):
+            self.invoke("calibrate", "--model", "qual", "--surface-input", "raw")
 
     def test_unseen_failure_and_lock(self):
         self.prepare(4)
@@ -228,6 +324,7 @@ for i in range(len(payload)//n):
         args = ("--objective", "speed-quality", "--formats", "fp8")
         self.invoke("run", *args)
         frontier = qp.read(self.output / "frontier.json")
+        self.assertEqual(frontier["surface_input"], "scaled")
         self.assertEqual(frontier["speed_source"], "modeled")
         self.assertEqual(frontier["frontier"][0]["layers"], 2)
         self.assertIsNone(frontier["lowest_error_at_speed"]["1.8"])

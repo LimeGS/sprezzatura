@@ -331,12 +331,14 @@ std::string setting(const char* name, const char* fallback = "") {
 }
 
 struct WindingBackend {
+    const quant::SurfaceInput input = quant::configured_surface_input();
     std::string precision;
     std::unique_ptr<Backend> backend;
 
     quant::RuntimeProfile quantization;
     explicit WindingBackend(const std::string& device, bool reference = false) {
         if (!reference) quantization = quant::RuntimeProfile::load(digest);
+        if (quantization) quant::check_surface_input(quantization.json, input);
         // The default precision of the PyTorch worker: bf16 on CUDA, fp32 on the CPU.
         const char* asked = std::getenv("SPREZZATURA_NN_PRECISION");
         precision = asked && *asked ? asked : device == "cpu" ? "fp32" : "bf16";
@@ -358,7 +360,7 @@ struct WindingBackend {
             {"device", Json(device)}, {"backend", Json(backend->describe())},
             {"precision", Json(precision)}, {"layout", Json(layout())},
             {"engine", Json(std::string("native"))}, {"requested_engine", Json(engine)},
-            {"surface_input", Json(setting("SPREZZATURA_NN_SURFACE_INPUT", "scaled"))},
+            {"surface_input", Json(quant::input_name(input))},
             {"checkpoint_override", Json(trust_override)},
             {"attention_mib", Json(setting("SPREZZATURA_NN_ATTENTION_MIB"))},
             {"threads", Json(setting("SPREZZATURA_NN_THREADS"))}};
@@ -371,8 +373,7 @@ struct WindingBackend {
         if (quantization) {
             quantization.check(precision, layout(), backend->describe());
             require(quantization.json.at("device").str() == device &&
-                    quantization.json.at("model").str() == "winding" &&
-                    setting("SPREZZATURA_NN_SURFACE_INPUT", "scaled") == "scaled",
+                    quantization.json.at("model").str() == "winding",
                     "incompatible Winding precision profile");
             fields.emplace("precision_profile_sha256", Json(quantization.sha));
         }
@@ -469,13 +470,11 @@ struct Winding {
             const std::string text = record("pooled_phasor_max_turns", "0.55");
             const float turns = std::strtof(text.c_str(), &end);
             require(end != text.c_str() && !*end && turns > 0 && turns <= 8, "invalid phasor record");
-            const auto scale = setting("SPREZZATURA_NN_SURFACE_INPUT", "scaled");
-            require(scale == "scaled" || scale == "raw", "SPREZZATURA_NN_SURFACE_INPUT is scaled or raw");
-            floor = scale == "raw" ? 1.f : 255.f;
+            const auto scale = quant::input_name(selected.input);
+            floor = quant::input_floor(selected.input);
             if (quantization) {
                 quantization.check(precision, layout(), backend->describe());
                 adapter = quant::OutputAdapter(quantization.json);
-                require(scale == "scaled", "precision profile requires scaled surface input");
                 quant::install(*backend, weights, quantization.json, "winding", device, quantization.side,
                                checkpoint.sha256, quantization.accelerate);
                 std::cerr << "Winding precision profile " << quantization.sha << '\n';

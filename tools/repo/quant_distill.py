@@ -32,9 +32,11 @@ def _quantize(x):
 def fit(model, teacher, student, *, profile, rank=1, steps=16):
     """Fit from paired NCZYX maps. Return a JSON value for output_adapter."""
     side = profile["side"]
+    surface_input = profile.get("surface_input", "scaled")
     if (
         model != "winding"
         or profile["model"] != model
+        or surface_input not in ("raw", "scaled")
         or not profile["layers"]
         or "output_adapter" in profile
         or rank not in (1, 2)
@@ -99,6 +101,7 @@ def fit(model, teacher, student, *, profile, rank=1, steps=16):
     return {
         "schema": "winding-residual-v1",
         "side": side,
+        "surface_input": surface_input,
         "device": profile["device"],
         "checkpoint_sha256": profile["checkpoint_sha256"],
         "accelerate": profile.get("accelerate", False),

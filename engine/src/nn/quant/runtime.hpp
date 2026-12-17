@@ -1,6 +1,6 @@
 #pragma once
 
-#include "wf/json.hpp"
+#include "surface_input.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -58,7 +58,11 @@ struct RuntimeProfile {
         p.sha = hash(text);
         p.json = flow::parse_json(text);
         const auto& j = p.json;
-        if (j.at("schema").str() != "sprezzatura-precision-v1" || j.at("status").str() != "validated")
+        // Legacy workers reject v2 instead of using raw calibration on scaled CT.
+        const bool raw = profile_input(j) == SurfaceInput::raw;
+        const auto schema = raw ? "sprezzatura-precision-v2" : "sprezzatura-precision-v1";
+        if (j.at("schema").str() != schema || (raw && j.at("model").str() != "winding") ||
+            j.at("status").str() != "validated")
             throw std::runtime_error("expected a validated precision profile");
         p.side = j.at("side").size_value();
         if (p.side < 32 || p.side > 512) throw std::runtime_error("invalid profile side");

@@ -1,0 +1,38 @@
+{
+  "recipe": {
+    "calibration": "Local Scroll1A smoke test",
+    "frame": "PHercParis4/local",
+    "grid": {
+      "origin_xyz": [
+        0,
+        0,
+        0
+      ],
+      "shape_zyx": [
+        32,
+        32,
+        32
+      ],
+      "spacing_xyz": [
+        7.91,
+        7.91,
+        7.91
+      ]
+    },
+    "schema": "sprezzatura-native-v1",
+    "sheet_step": 1,
+    "solver": {
+      "maxiter": 1000,
+      "mode": "session"
+    },
+    "surface": {
+      "height": 64,
+      "level": 4.0,
+      "offsets_um": [
+        0
+      ],
+      "width": 64
+    }
+  },
+  "tile_sign": -1
+}

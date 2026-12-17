@@ -31,10 +31,12 @@ ENV UV_SYSTEM_CERTS=1 PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 STUDIO_DATA_R
 COPY --from=engine-build /build/engine.sha256 /app/engine.sha256
 COPY --chmod=0555 deploy/engine-entrypoint.sh /app/
 RUN uv venv --python /usr/local/bin/python /opt/studio && mkdir /data && chown 10001:10001 /data
-RUN --mount=type=bind,target=/src python -I /src/packages/contracts/studio_contracts/profiles.py export control
+RUN --mount=type=bind,target=/repo/studio --mount=type=bind,from=engine_src,source=python/sprezzatura,target=/repo/python/sprezzatura \
+    python -I /repo/studio/packages/contracts/studio_contracts/profiles.py export control
 ENTRYPOINT ["/bin/sh","/app/engine-entrypoint.sh"]
 
 FROM base AS control
+COPY --from=engine_src python/sprezzatura/src/sprezzatura /opt/studio/lib/python3.12/site-packages/sprezzatura
 COPY --chmod=0444 alembic.ini cli-contract.snapshot.json ./
 COPY --chmod=0555 migrations ./migrations
 RUN --mount=type=secret,id=ca,mode=0444,target=/etc/ssl/certs/ca-certificates.crt --mount=type=bind,target=/src \

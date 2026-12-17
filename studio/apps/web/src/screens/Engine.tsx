@@ -10,16 +10,7 @@ import { ModelView } from "./Viewer";
 import type { MeshModel } from "../mesh/geometry";
 const productEndpoint = "download_engine_product_v1_projects__project_id__engine_runs__run_id__products__name__get";
 
-const operations = [
-  "run",
-  "prepared build",
-  "sheets",
-  "scroll prepare",
-  "scroll solve",
-  "scroll run",
-  "scroll tiles",
-  "scroll merge",
-];
+type Operation = { invocation: string; summary: string; budget: string | null; stages: boolean; verify: boolean };
 const sample = {
   schema: "sprezzatura-native-v1",
   frame: "synthetic/planar",
@@ -163,8 +154,10 @@ export function EngineScreen() {
   const [inputs, setInputs] = useState([{ name: "ct.npy", id: "" }]);
   const runtime = useQuery({
     queryKey: ["engine-runtime"],
-    queryFn: () => api<{ runtime_identity?: { cuda_sha256?: string } }>("operations_v1_operations_get"),
-    enabled: !runId,
+    queryFn: () =>
+      api<{ operations: Operation[]; native_operations?: Operation[]; runtime_identity?: { cuda_sha256?: string } }>(
+        "operations_v1_operations_get",
+      ),
     retry: false,
   });
   const resources = useQuery({
@@ -217,6 +210,8 @@ export function EngineScreen() {
     },
   });
   const data = run.data;
+  const operations = runtime.data?.native_operations ?? runtime.data?.operations ?? [];
+  const selected = operations.find((op) => op.invocation === (data?.operation ?? operation));
   const iterations = (
     <label className="block max-w-xs text-sm">
       Absolute iteration or sweep budget (optional)
@@ -232,6 +227,7 @@ export function EngineScreen() {
         description="The C++ worker reads a private copy of each selected project revision. Use local filenames in the recipe."
       />
       {resources.error && <ErrorNotice error={resources.error} />}
+      {runtime.error && <ErrorNotice error={runtime.error} />}
       {submit.error && <ErrorNotice error={submit.error} />}
       {run.error && <ErrorNotice error={run.error} />}
       {runId ? (
@@ -257,12 +253,12 @@ export function EngineScreen() {
               )}
               {data.manifest_sha256 && (
                 <>
-                  {!["scroll merge", "scroll prepare"].includes(data.operation) && iterations}
+                  {selected?.budget && iterations}
                   <div className="flex gap-3">
                     <Button disabled={submit.isPending} onClick={() => submit.mutate("resume")}>
                       Resume
                     </Button>
-                    {!["sheets", "scroll prepare", "scroll run"].includes(data.operation) && (
+                    {selected?.verify && (
                       <Button disabled={submit.isPending} onClick={() => submit.mutate("verify")}>
                         Verify
                       </Button>
@@ -297,10 +293,11 @@ export function EngineScreen() {
               }}
             >
               {operations.map((op) => (
-                <option key={op}>{op}</option>
+                <option key={op.invocation}>{op.invocation}</option>
               ))}
             </select>
           </label>
+          <p role="status">{runtime.isLoading ? "Loading operations…" : selected?.summary}</p>
           <div className="flex items-center justify-between">
             <h2>Project inputs</h2>
             <Link className="underline" to="/resources">
@@ -371,7 +368,7 @@ export function EngineScreen() {
               />
             </label>
           )}
-          {operation === "run" && (
+          {selected?.stages && (
             <label className="block text-sm">
               Stop after stage
               <select className={style} value={until} onChange={(e) => setUntil(e.target.value)}>
@@ -382,8 +379,8 @@ export function EngineScreen() {
               </select>
             </label>
           )}
-          {!["scroll merge", "scroll prepare"].includes(operation) && iterations}
-          <Button type="submit" disabled={submit.isPending}>
+          {selected?.budget && iterations}
+          <Button type="submit" disabled={submit.isPending || !selected}>
             Queue native run
           </Button>
         </form>

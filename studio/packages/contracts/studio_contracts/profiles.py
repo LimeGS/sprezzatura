@@ -70,7 +70,7 @@ def export(root: Path, destination: Path) -> dict:
         raise ValueError(f"Studio service export requires uv {UV_VERSION}")
     manifest = tomllib.loads((root / "pyproject.toml").read_text())["project"]
     direct = {re.match(r"[\w.-]+", req).group().lower() for req in manifest["dependencies"]}
-    if direct != ROOTS["control"] | {"zarr"}:
+    if direct != ROOTS["control"] | {"zarr", "sprezzatura"}:
         raise ValueError("Review Studio profiles after changing direct dependencies")
     hashes = {}
     for role, keep in ROOTS.items():
@@ -134,7 +134,7 @@ def install(root: Path, role: str, packages: Path, scripts: Path) -> None:
 
 if __name__ == "__main__":
     action, profile = sys.argv[1:]
-    source = Path("/src")
+    source = Path(__file__).resolve().parents[3]
     if action == "export":
         Path("studio-build.json").write_text(json.dumps(export(source, Path("/app"))))
         raise SystemExit(0)

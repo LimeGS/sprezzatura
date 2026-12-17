@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from functools import lru_cache
 from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
 
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -12,7 +14,7 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="STUDIO_", env_file=".env", extra="ignore")
 
-    env: str = "dev"
+    env: Literal["dev", "test", "local-check", "production"] = "dev"
     bind_host: str = "127.0.0.1"
     web_root: Path | None = None
     mcp_allowed_hosts: str = "localhost:*,127.0.0.1:*,[::1]:*"
@@ -73,10 +75,29 @@ class Settings(BaseSettings):
     @model_validator(mode="after")
     def _production_checks(self) -> "Settings":
         if self.env == "production":
+            if not self.native_only:
+                raise ValueError("production requires the native worker")
             if self.auth_mode != "oidc":
                 raise ValueError("production requires STUDIO_AUTH_MODE=oidc")
             if not (self.oidc_issuer and self.oidc_audience):
                 raise ValueError("production requires OIDC issuer and audience")
+            for endpoint in (self.oidc_issuer, self.oidc_jwks_url):
+                if endpoint:
+                    url = urlsplit(endpoint)
+                    if (
+                        not url.hostname
+                        or url.username is not None
+                        or url.fragment
+                        or (
+                            url.scheme != "https"
+                            and not (
+                                url.scheme == "http"
+                                and url.hostname in ("127.0.0.1", "::1")
+                                and endpoint != self.oidc_issuer
+                            )
+                        )
+                    ):
+                        raise ValueError("production requires secure OIDC endpoints")
             if not self.require_https:
                 raise ValueError("production requires STUDIO_REQUIRE_HTTPS=1")
             for name in ("worker_token", "preview_token"):

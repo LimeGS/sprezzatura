@@ -8,6 +8,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from sprezzatura.worker import WorkerQueue
 from studio_api.settings import settings
 from studio_scheduler.main import process_imports
 from test_mcp import call
@@ -15,6 +16,15 @@ from test_resources_flow import upload_bytes
 
 
 def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
+    submissions = []
+    real_submit = WorkerQueue.submit
+
+    def observed(self, *args, **kwargs):
+        response = real_submit(self, *args, **kwargs)
+        submissions.append(response["attempt_id"])
+        return response
+
+    monkeypatch.setattr(WorkerQueue, "submit", observed)
     assert importlib.util.find_spec("winding_field") is None
     binary = Path(os.environ["STUDIO_TEST_ENGINE"]).resolve(strict=True)
     monkeypatch.setattr(settings(), "engine_sha256", hashlib.sha256(binary.read_bytes()).hexdigest())
@@ -34,6 +44,17 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
         return execute("worker", "--root", root, "--queue", "pending", "--once", expected=expected)
 
     assert tick()["status"] == "IDLE"
+    queue = WorkerQueue(root, settings().engine_sha256)
+    queue.check_runtime()
+    runtime = root / "pending/runtime.json"
+    original = runtime.read_bytes()
+    runtime.write_text(json.dumps({**json.loads(original), "catalogue_sha256": "0" * 64}))
+    import pytest
+    from sprezzatura.worker import QueueError
+
+    with pytest.raises(QueueError, match="incompatible"):
+        queue.check_runtime()
+    runtime.write_bytes(original)
     if settings().native_only:
         catalog = client.get("/v1/operations", headers=headers).json()
         assert {op["invocation"] for op in catalog["operations"]} == {
@@ -70,8 +91,10 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
     assert not posted["isError"], posted
     run = posted["structuredContent"]["body"]["run_id"]
     route = url + "/engine/runs/" + run
+    assert submissions == [client.get(route, headers=headers).json()["attempt_id"]]
     path["run_id"] = run
     retry = client.post(url + "/engine/runs", headers={**headers, **key}, json=body)
+    assert len(submissions) == 1
     assert retry.status_code == 202 and retry.json()["run_id"] == run
     assert (
         client.post(url + "/engine/runs", headers={**headers, **key}, json={**body, "iterations": 1}).status_code == 409
@@ -130,6 +153,7 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
         )
         assert start.status_code == 202, start.text
         endpoint = url + "/engine/runs/" + start.json()["run_id"]
+        assert submissions[-1] == start.json()["attempt_id"]
         tick(expected)
         state = client.get(endpoint, headers=headers).json()
         assert state["status"] == ("PAUSED" if expected == 3 else "SUCCEEDED"), (operation, state)

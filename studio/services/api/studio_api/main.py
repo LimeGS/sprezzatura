@@ -11,6 +11,7 @@ from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
+from sprezzatura.worker import QueueError
 from sqlalchemy import text
 from starlette.routing import Route
 
@@ -87,6 +88,13 @@ async def request_context(request: Request, call_next):
     return response
 
 
+@app.exception_handler(QueueError)
+async def queue_error_handler(request: Request, error: QueueError):
+    status = {"ENGINE_INPUT": 422, "ENGINE_ROOT": 503, "ENGINE_NOT_FOUND": 404, "ENGINE_PRODUCT_UNKNOWN": 404}
+    code = "ENGINE_PRODUCT" if error.code == "ENGINE_PRODUCT_UNKNOWN" else error.code
+    return error_response(request, ApiError(status.get(error.code, 409), code, str(error)))
+
+
 @app.exception_handler(ApiError)
 async def api_error_handler(request: Request, error: ApiError):
     return error_response(request, error)
@@ -125,6 +133,11 @@ def readyz() -> JSONResponse:
     ready = checks["database"] == "ok" and checks["data_root"] == "ok"
     if config.native_only:
         checks["worker"] = admin.native_worker_status(config.data_root / "engine/pending")
+        if checks["worker"] == "ONLINE" and config.engine_sha256:
+            try:
+                engine_routes.queue().check_runtime()
+            except (QueueError, ApiError, OSError):
+                checks["worker"] = "INCOMPATIBLE"
         ready = ready and bool(config.engine_sha256) and checks["worker"] == "ONLINE"
     return JSONResponse(
         status_code=200 if ready else 503, content={"status": "ready" if ready else "degraded", "checks": checks}

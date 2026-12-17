@@ -43,6 +43,7 @@ def oidc(tmp_path, monkeypatch):
         issuer = f"https://127.0.0.1:{server.server_port}"
         monkeypatch.setenv("no_proxy", "127.0.0.1")
         monkeypatch.setenv("STUDIO_ENV", "production")
+        monkeypatch.setenv("STUDIO_NATIVE_ONLY", "1")
         monkeypatch.setenv("STUDIO_REQUIRE_HTTPS", "1")
         monkeypatch.setenv("STUDIO_AUTH_MODE", "oidc")
         monkeypatch.setenv("STUDIO_OIDC_ISSUER", issuer)

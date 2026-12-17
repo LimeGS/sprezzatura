@@ -33,18 +33,18 @@ def project_dict(project: Project, role: str | None = None) -> dict:
 
 
 def native_catalog():
-    from typing import get_args
+    from sprezzatura.worker import capabilities, digest, encode
 
-    from .engine import Operations, StartEngine, digest, encode
+    from .engine import StartEngine
 
     operations = [
         {
-            "operation_id": "sprezzatura." + name.replace(" ", "_"),
-            "invocation": name,
+            "operation_id": "sprezzatura." + operation["invocation"].replace(" ", "_"),
+            **operation,
             "classification": "native",
             "execution": "start_engine_run",
         }
-        for name in get_args(Operations)
+        for operation in capabilities()
     ]
     schema = StartEngine.model_json_schema()
     return {
@@ -94,6 +94,7 @@ def operations() -> dict:
     contract = load_contract()
     return {
         "contract_digest": contract.digest,
+        "native_operations": native_catalog()["operations"],
         "operations": [
             {
                 "operation_id": operation["operation_id"],

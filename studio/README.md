@@ -14,7 +14,7 @@ docker compose -f studio/docker-compose.yml up --build -d
 
 Open [Studio](http://127.0.0.1:8080/). Use the C++ engine screen to bind a local filename to each registered revision, paste a recipe and queue it. For the synthetic example, first run `sprezzatura demo --output /tmp/sprezzatura-example` with the CMake-built executable. Import its `ct.npy` and select that revision before loading the example.
 
-The API checks the assignment, executable, arguments, event, result and product hashes. Expand the mesh viewer to open the completed OBJ, or download an individual product. Keep the worker and API on the same build. A different executable cannot resume an existing workspace. Use one worker per queue on a filesystem with working advisory locks and atomic renames.
+The API uses the [Python SDK](../docs/ref/workflow-sdk.md) to check the assignment, executable, arguments, event, result and product hashes. Run the worker once to initialize its queue. The SDK checks the executable and catalog digests in `pending/runtime.json` before publication. Readiness additionally requires a live consumer lease. Expand the mesh viewer to open the completed OBJ, or download an individual product. Keep the worker and API on the same build. A different executable cannot resume an existing workspace. Use one worker per queue on a filesystem with working advisory locks and atomic renames.
 
 ## Native installation and development
 

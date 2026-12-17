@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <charconv>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -285,7 +286,15 @@ Ref unpickle(const std::vector<U8>& s) {
             stack.push_back(v);
             break;
         }
-        case 'F': { auto v = make(Value::Float); v->real = std::stod(line()); stack.push_back(v); break; }
+        case 'F': {
+            auto v = make(Value::Float);
+            const auto text = line();
+            std::size_t used = 0;
+            v->real = std::stod(text, &used);
+            require(used == text.size(), "invalid floating-point literal");
+            stack.push_back(v);
+            break;
+        }
         case 'X': case 'B': case 'T': text(le(take(4), 4)); break;
         case 0x8c: case 'U': case 'C': text(*take(1)); break;
         case 0x8d: case 0x8e: text(le(take(8), 8)); break;
@@ -428,7 +437,13 @@ Checkpoint read_checkpoint(const std::filesystem::path& path,
             break;
         case Value::Bool: out.scalars[name] = v->whole ? "true" : "false"; break;
         case Value::Int: out.scalars[name] = std::to_string(v->whole); break;
-        case Value::Float: out.scalars[name] = std::to_string(v->real); break;
+        case Value::Float: {
+            char buffer[64];
+            const auto result = std::to_chars(buffer, buffer + sizeof buffer, v->real);
+            require(result.ec == std::errc{}, "cannot encode scalar");
+            out.scalars[name].assign(buffer, result.ptr);
+            break;
+        }
         case Value::Text: out.scalars[name] = v->text; break;
         case Value::Tensor: {
             if (!wanted(name)) break;

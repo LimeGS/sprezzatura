@@ -3,6 +3,13 @@
 **Private candidate. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
+## Dead-code and UniqueFd cleanup · 17 December 2026
+
+Removed unreferenced helpers (`wf::flow::detail::validate_mesh_topology` in `engine/src/workflow/mesh_detail.hpp` and `engine/src/workflow/mesh.cpp`; `_shift_events` in `benchmarks/fibre_quality/sheet.py`), defined the missing `next_run_dir` helper in `notebooks/02_field/04_spiral_calibration_and_field_correction.ipynb`, removed unused imports in `notebooks/01_inference/01_fibres_ridge_and_qual.ipynb` and `notebooks/03_surfaces/01_mesh_and_slab_extraction.ipynb`, added `test_colab_notebooks_resolve_all_global_names` to `tests/unit/notebooks_test.py`, and consolidated `wf::flow::UniqueFd` into `engine/src/workflow/unique_fd.hpp` with direct RAII descriptor assertions in `engine/tests/safe_io.cpp` on `chore/dead-code-and-uniquefd-cleanup` from `main` (`345e637`).
+
+- Verified checks: `Release` `-DWF_WERROR=ON -DWF_CT=ON -DWF_FUZZ=ON -DWF_HARDEN=ON -DWF_STRICT_CONVERSIONS=ON` (`107/107` CTest), `tools/ci/run_clang_tidy.py` (`51/51` hardened TUs plus `mesh.cpp` and `fibre_stream.cpp` with `0` diagnostics; untouched `winding_stream.cpp` retains `4` pre-existing diagnostics), `RelWithDebInfo` ASan+UBSan (`7/7` targeted workflow CTest cases), `ruff format --check` and `ruff check` on `tests/unit/notebooks_test.py` and `benchmarks/fibre_quality/sheet.py`, `ruff check --select F401,F811,F841,F821 notebooks/`, `tests/unit/notebooks_test.py` (`6/6`), `/usr/bin/python3 -I tests/integration/ci_workflows.py` (`3/3`), `/usr/bin/python3 tests/integration/fibre_quality.py` (`20/20`), `make docs-check`, `make spec-check`, and clean-tree `make check-fast` + `make verify-pilot`.
+- Open checks: CUDA (`-DWF_CUDA=ON`), macOS `arm64`, and `make verify` release qualification.
+
 ## Winding input scale · 16 December 2026
 
 The [paired CPU study](../guides/field/winding-input.md) compares scaled
@@ -13,6 +20,17 @@ with both bands. SLIM still exceeds 2%. The same central CT with more context
 has no supported level 4 crossing in either arm. None of the four precision
 searches yielded a validated profile. Labelled multi-tile surfaces, a
 corrected upstream checkpoint and CUDA measurements remain open.
+
+## Surface extraction and flattening acceleration · 16 December 2026
+
+Accelerated CPU surface extraction, cell guards, OBJ I/O, LSCM/SLIM/ARAP/Tutte/MVC flattening, and cylindrical `spiral_grid` projection with zero new dependencies on `perf/surface-extraction-flattening` from `main` (`2051fe9b`), preserving exact `0-ULP` `extract_mesh == extract_slabs` output, `1e-12` LSCM relative residual (`1e-24` squared) via `TwoSum` + `std::fma` compensated refinement, `< 8192`-byte OBJ line limits, and `RLIMIT_AS <= 512 MiB` single-thread safety.
+
+- Measured uncontended before/after medians (`4` x86-64 vCPUs, `Release` `-O3 -fno-fast-math -ffp-contract=off`):
+  - Direct sparse solvers (`SymbolicCholesky`, `RealCholesky`, `HermitianCholesky`, `Block2x2Cholesky`): `flatten(Small LSCM, V=20116)` `11018.39 -> 252.69 ms` (`43.6x`), `flatten(Med LSCM, V=74020)` `78257.51 ms FAIL -> 1558.93 ms PASS` (`>50.2x` speedup + convergence recovery), `refine_slim(rolled, V=9409, 12 iters)` `4793.35 -> 607.12 ms` (`7.9x`), `prepare_disk(120x120, tutte)` `498.93 -> 142.93 ms` (`3.5x`), `prepare_disk(120x120, mvc)` `977.91 -> 244.47 ms` (`4.0x`). (`prepare_disk(120x120, arap)` rejects overlapping UV triangles identically before and after.)
+  - Bandwidth/parallel CPU stages (`Med 96x144x144` / `XL 320x320x320`): `guard_surface_cells(span)` `56.31 -> 13.10 ms` (`4.3x`) / `1109.60 -> 378.06 ms` (`2.9x`), `guard_surface_cells(span+cos)` `132.24 -> 36.12 ms` (`3.7x`) / `2403.94 -> 730.39 ms` (`3.3x`), `derive_turn_field` `82.50 -> 37.16 ms` (`2.2x`) / `1327.36 -> 682.02 ms` (`1.9x`), `extract_mesh` `207.17 -> 66.09 ms` (`3.1x`) / `2070.48 -> 759.53 ms` (`2.7x`), `write_obj` `398.87 -> 72.88 ms` (`5.5x`) / `3259.14 -> 919.49 ms` (`3.5x`), `read_obj` `300.98 -> 89.55 ms` (`3.4x`) / `2445.44 -> 757.46 ms` (`3.2x`), `spiral_grid` `505.12 -> 220.09 ms` (`2.3x`) / `2004.31 -> 753.44 ms` (`2.7x`), `check_chart(Small, strict)` `179.18 -> 57.73 ms` (`3.1x`), `rasterize(Small, 10um)` `181.78 -> 60.85 ms` (`3.0x`).
+  - Technical roof: sparse linear algebra scales down superlinearly (`43.6x`–`>50x`) by replacing $O(V^2)$ Jacobi-CG iterations with $O(V^{1.5})$ Nested-Dissection supernodal factorization, while streaming extraction, guards, OBJ I/O, and `spiral_grid` hit the 4-vCPU Amdahl and DRAM/POSIX I/O bandwidth ceiling (`2.2x`–`5.5x`).
+- Verified checks: `Release` `-DWF_WERROR=ON -DWF_CT=ON -DWF_FUZZ=ON -DWF_HARDEN=ON -DWF_STRICT_CONVERSIONS=ON` (`103/103` CTest including `[11, 129, 129]` multi-thread 2-plane seam test), `tests/scripts/native-capacity.sh`, `tools/ci/run_clang_tidy.py` (`50/50` hardened TUs + `7/7` modified surface TUs with `0` diagnostics), `make docs-check`, `/usr/bin/python3 -I tests/integration/ci_workflows.py`, clean-tree `make check-fast`, and clean-tree `make verify-pilot`; `RelWithDebInfo` ASan+UBSan+Fuzzers (`100/100` CTest) and `RelWithDebInfo` TSan (`18/18` concurrent CTest targets) passed prior to the final 5 diff-review cleanups.
+- Open checks: `tests/integration/geometry_reference.py` (`libigl`, `numpy`/`igl` unavailable in this VM), CUDA (`-DWF_CUDA=ON`), macOS `arm64`, and `make verify` release qualification.
 
 ## Adaptive workers · 16 December 2026
 

@@ -1,5 +1,6 @@
 #include "wf/slabs.hpp"
 #include "slabs_detail.hpp"
+#include "surface_pool.hpp"
 #include "wf/mesh.hpp"
 #include "wf/spiral.hpp"
 
@@ -153,8 +154,11 @@ double turn_level(double k, const TurnOptions& o) {
     validate(o);
     check(std::abs(k) < 0x1p52 && k == std::trunc(k), "expected an integer turn index");
     const double level = k + o.phase;
-    const double offset = o.surface_side == "mid" ? 0 :
-                          (o.surface_side == "recto" ? -0.5 : 0.5) * *o.hv_offset_sheets;
+    double offset = 0;
+    if (o.surface_side != "mid") {
+        if (!o.hv_offset_sheets) throw std::invalid_argument("missing hv_offset_sheets");
+        offset = (o.surface_side == "recto" ? -0.5 : 0.5) * *o.hv_offset_sheets;
+    }
     check((o.phase == 0 || level > k) && level < k+1 && (offset == 0 || level+offset != level),
           "turn index loses phase or side offset");
     return level + offset;
@@ -169,46 +173,82 @@ TurnField slabs::derive(Array field, Array mask, const Geometry& g, double step,
                         const TurnOptions& o, std::size_t first_z) {
     validate(o);
     check(step > 0 && std::isfinite(step), "sheet_step must be finite and positive");
-    validate_field(field,mask,g,first_z);
-    if (mask.data.empty()) mask = {field.shape,std::vector<double>(field.data.size(),1)};
+    const Shape shape = validate_field(field,mask,g,first_z);
+    const std::size_t nz = shape[0], ny = shape[1], nx = shape[2];
+    const std::size_t plane = ny * nx;
+    const bool was_empty = mask.data.empty();
+    if (was_empty) mask = {field.shape, std::vector<double>(field.data.size(), 1.0)};
     field.dtype = "<f8";
     mask.dtype = "|b1";
     const auto [dx,dy,dz] = g.spacing;
     const double core = 1.5 * std::max(dx,dy);
+    check(std::isfinite(core), "invalid cut extent");
     constexpr double tau = 2 * std::numbers::pi;
-    std::size_t i = 0;
-    for (std::size_t iz = 0; iz < field.shape[0]; ++iz) {
-        const double z = g.origin[2] + (first_z+iz)*dz;
-        const Vec a = centre(o.umbilicus,z - dz/2);
-        const Vec b = centre(o.umbilicus,z);
-        const Vec c = centre(o.umbilicus,z + dz/2);
+
+    struct SliceCut {
+        double b0 = 0, b1 = 0, x_min = 0, y_min = 0, y_max = 0;
+    };
+    std::vector<SliceCut> cuts(nz);
+    for (std::size_t iz = 0; iz < nz; ++iz) {
+        const double z = g.origin[2] + static_cast<double>(first_z + iz) * dz;
+        const Vec a = centre(o.umbilicus, z - dz / 2);
+        const Vec b = centre(o.umbilicus, z);
+        const Vec c = centre(o.umbilicus, z + dz / 2);
         const double x_min = std::min({a[0], b[0], c[0]});
-        const double y_min = std::min({a[1], b[1], c[1]}) - 1.5*dy;
-        const double y_max = std::max({a[1], b[1], c[1]}) + 1.5*dy;
-        check(std::isfinite(y_min) && std::isfinite(y_max) && std::isfinite(core),
-              "invalid cut extent");
-        for (std::size_t iy = 0; iy < field.shape[1]; ++iy) {
-            const double y = g.origin[1] + iy*dy;
-            const bool in_band = y > y_min && y < y_max;
-            for (std::size_t ix = 0; ix < field.shape[2]; ++ix, ++i) {
-                auto& valid = mask.data[i];
-                auto& w = field.data[i];
-                if (!valid) continue;
-                check(valid == 1 && std::isfinite(w), "invalid support or observed value");
-                const double x = g.origin[0] + ix*dx;
-                const double u = x - b[0], v = y - b[1];
-                check(std::isfinite(u) && std::isfinite(v), "overflow in radial coordinates");
-                if ((in_band && x > x_min) || std::hypot(u,v) < core) {
-                    valid = 0;
-                    continue;
+        const double y_min = std::min({a[1], b[1], c[1]}) - 1.5 * dy;
+        const double y_max = std::max({a[1], b[1], c[1]}) + 1.5 * dy;
+        check(std::isfinite(y_min) && std::isfinite(y_max), "invalid cut extent");
+        cuts[iz] = {b[0], b[1], x_min, y_min, y_max};
+    }
+
+    const bool fast_core = core < 1e150;
+    const double core_lo = core * (1.0 - 1e-12);
+    const double core_hi = core * (1.0 + 1e-12);
+    const double core2_lo = core_lo * core_lo;
+    const double core2_hi = core_hi * core_hi;
+
+    const std::size_t grain_z = std::max<std::size_t>(1, 32768 / std::max<std::size_t>(1, plane));
+    detail::parallel_chunks(nz, grain_z, [&](std::size_t, std::size_t, std::size_t z_beg, std::size_t z_end) {
+        for (std::size_t iz = z_beg; iz < z_end; ++iz) {
+            const SliceCut sc = cuts[iz];
+            std::size_t idx = iz * plane;
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                const double y = g.origin[1] + static_cast<double>(iy) * dy;
+                const bool in_band = y > sc.y_min && y < sc.y_max;
+                const double v = y - sc.b1;
+                const bool v_fin = std::isfinite(v);
+                for (std::size_t ix = 0; ix < nx; ++ix, ++idx) {
+                    auto& valid = mask.data[idx];
+                    auto& w = field.data[idx];
+                    if (!was_empty && !valid) continue;
+                    check((was_empty || valid == 1.0) && std::isfinite(w), "invalid support or observed value");
+                    const double x = g.origin[0] + static_cast<double>(ix) * dx;
+                    const double u = x - sc.b0;
+                    check(std::isfinite(u) && v_fin, "overflow in radial coordinates");
+                    bool cut = in_band && x > sc.x_min;
+                    if (!cut) {
+                        if (fast_core && std::abs(u) < 1e150 && std::abs(v) < 1e150) {
+                            if (std::abs(u) < core && std::abs(v) < core) {
+                                const double r2 = u * u + v * v;
+                                if (r2 < core2_lo) cut = true;
+                                else if (r2 <= core2_hi) cut = std::hypot(u, v) < core;
+                            }
+                        } else {
+                            cut = std::hypot(u, v) < core;
+                        }
+                    }
+                    if (cut) {
+                        valid = 0;
+                        continue;
+                    }
+                    double angle = std::atan2(v, u);
+                    if (angle < 0) angle += tau;
+                    w = w / step - o.h * angle / tau;
+                    check(std::isfinite(w), "overflow in unwrapped field");
                 }
-                double angle = std::atan2(v,u);
-                if (angle < 0) angle += tau;
-                w = w/step - o.h*angle/tau;
-                check(std::isfinite(w), "overflow in unwrapped field");
             }
         }
-    }
+    });
     return {std::move(field),std::move(mask)};
 }
 
@@ -218,6 +258,16 @@ Mesh extract_turn(const Array& field, const Array& mask, const Geometry& g,
     auto source = derive_turn_field(field,mask,g,step,o);
     auto mesh = extract_mesh(source.field,source.mask,g,level);
     slabs::guard_cut(mesh,g,field.shape[0],o);
+    return mesh;
+}
+
+Mesh slabs::extract_turn_move(Array field, Array mask, const Geometry& g,
+                              double step, double k, const TurnOptions& o) {
+    const auto level = turn_level(k, o);
+    const std::size_t nz = field.shape.empty() ? 0 : field.shape[0];
+    auto source = slabs::derive(std::move(field), std::move(mask), g, step, o, 0);
+    auto mesh = extract_mesh(source.field, source.mask, g, level);
+    slabs::guard_cut(mesh, g, nz, o);
     return mesh;
 }
 namespace {

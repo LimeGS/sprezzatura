@@ -1,4 +1,6 @@
+#include "wf/arrays.hpp"
 #include "wf/mesh.hpp"
+#include "wf/slabs.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -354,6 +356,102 @@ void objects(const Path& root) {
         save_face(bad);
         rejects([&]{ read_obj(fixture); });
     }
+    {
+        std::ofstream out(fixture, std::ios::binary);
+        out << "v +1.25 +0.5 -0.25\n"
+            << "v 0 +1.5 0\n"
+            << "v +1 +1 +0.5\n"
+            << "# " << std::string(7000, 'c') << "\n"
+            << "f 1 2 3\n";
+    }
+    {
+        const auto parsed = wf::flow::read_obj(fixture);
+        check(parsed.vertices.size() == 3 && parsed.faces.size() == 1, "signed and long comment OBJ");
+        check(parsed.vertices[0][0] == 1.25 && parsed.vertices[0][1] == 0.5 &&
+                  parsed.vertices[0][2] == -0.25,
+              "signed OBJ coordinates");
+    }
+    {
+        std::ofstream out(fixture, std::ios::binary);
+        out << "v 0 0 0\nv 1 0 0\nv 0 1 0\n# " << std::string(8192, 'c') << "\nf 1 2 3\n";
+    }
+    rejects([&]{ read_obj(fixture); });
+}
+
+void parallel_seam_and_large_lscm(const wf::flow::Path& root) {
+    constexpr std::size_t nz = 11;
+    constexpr std::size_t ny = 129;
+    constexpr std::size_t nx = 129;
+    wf::flow::Array field;
+    field.shape = {nz, ny, nx};
+    field.data.resize(nz * ny * nx, 0.0);
+    wf::flow::Array mask;
+    mask.shape = {nz, ny, nx};
+    mask.dtype = "|b1";
+    mask.data.resize(nz * ny * nx, 0.0);
+
+    for (std::size_t iz = 0; iz < nz; ++iz) {
+        for (std::size_t iy = 0; iy < ny; ++iy) {
+            for (std::size_t ix = 0; ix < nx; ++ix) {
+                const std::size_t idx = (iz * ny + iy) * nx + ix;
+                field.data[idx] = 0.35 * (static_cast<double>(iz) - 5.0) +
+                                  0.08 * (static_cast<double>(iy) - 64.0) +
+                                  1.8 * std::sin(0.08 * static_cast<double>(ix)) +
+                                  1.4 * std::cos(0.31 * static_cast<double>(iz)) - 0.5;
+                const double rx = static_cast<double>(ix) - 64.0;
+                const double ry = static_cast<double>(iy) - 64.0;
+                const bool supported = !(iz == 0 || iy == 0 || ix == nx - 1 || (rx * rx + ry * ry < 100.0));
+                mask.data[idx] = supported ? 1.0 : 0.0;
+            }
+        }
+    }
+
+    const wf::flow::Path field_path = root / "slab_field.npy";
+    const wf::flow::Path mask_path = root / "slab_mask.npy";
+    wf::flow::save_array(field_path, field, "<f8");
+    wf::flow::save_array(mask_path, mask, "|b1");
+
+    const wf::flow::Geometry geom{{10.0, -5.0, 2.0}, {1.5, 2.0, 2.5}};
+    const auto ref = wf::flow::extract_mesh(field, mask, geom, 0.0);
+    check(!ref.vertices.empty() && !ref.faces.empty(), "reference curved slab mesh non-empty");
+    for (const std::size_t slab_cells : {std::size_t{1}, std::size_t{2}, std::size_t{6}, std::size_t{7}}) {
+        const auto slab = wf::flow::extract_slabs(field_path, mask_path, geom, 0.0, slab_cells);
+        check(slab.vertices == ref.vertices, "slab vertices bit-identical to extract_mesh");
+        check(slab.faces == ref.faces, "slab faces bit-identical to extract_mesh");
+    }
+
+    wf::flow::Mesh two_sheet;
+    constexpr std::size_t sx = 36;
+    constexpr std::size_t sy = 32;
+    for (std::size_t comp = 0; comp < 2; ++comp) {
+        const std::size_t base = two_sheet.vertices.size();
+        const double comp_d = static_cast<double>(comp);
+        for (std::size_t iy = 0; iy < sy; ++iy) {
+            for (std::size_t ix = 0; ix < sx; ++ix) {
+                const double u = static_cast<double>(ix);
+                const double v = static_cast<double>(iy);
+                const double z = 0.6 * std::sin(0.12 * u) * std::cos(0.14 * v) + 5.0 * comp_d;
+                two_sheet.vertices.push_back({u + 60.0 * comp_d, v, z});
+                if (ix > 0 && iy > 0) {
+                    const std::size_t k = base + iy * sx + ix;
+                    two_sheet.faces.push_back({k - sx - 1, k - sx, k});
+                    two_sheet.faces.push_back({k - sx - 1, k, k - 1});
+                }
+            }
+        }
+    }
+    check(two_sheet.vertices.size() > 2000, "two-component LSCM vertex count > 2000");
+    wf::flow::flatten(two_sheet);
+    check(two_sheet.uv.size() == two_sheet.vertices.size(), "two-component flatten UV size");
+    check(wf::flow::check_chart(two_sheet, true), "two-component check_chart strict");
+    const auto grid = wf::flow::rasterize(two_sheet, 0.5);
+    check(grid.xyz.shape.size() == 3 && grid.mask.shape[0] > 0 && grid.mask.shape[1] > 0, "two-component raster");
+    const wf::flow::Path obj_path = root / "two_sheet.obj";
+    wf::flow::write_obj(obj_path, two_sheet);
+    const auto roundtrip = wf::flow::read_obj(obj_path);
+    check(roundtrip.vertices.size() == two_sheet.vertices.size(), "OBJ roundtrip vertex count");
+    check(roundtrip.faces == two_sheet.faces, "OBJ roundtrip faces");
+    check(roundtrip.uv.size() == two_sheet.uv.size(), "OBJ roundtrip UV count");
 }
 } // namespace
 
@@ -371,6 +469,7 @@ int main() {
         translated_uv();
         bad_topology();
         objects(temporary);
+        parallel_seam_and_large_lscm(temporary);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         result = 1;

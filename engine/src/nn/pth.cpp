@@ -425,6 +425,9 @@ Checkpoint read_checkpoint(const std::filesystem::path& path,
     std::size_t leaves = 0;
     const std::function<void(const Ref&, const std::string&, int)> walk = [&](const Ref& v, const std::string& name, int depth) {
         require(depth < 64 && ++leaves < (std::size_t(1) << 24), "checkpoint too deep");
+        if (name.starts_with("cfg/") && v->kind != Value::Text && v->kind != Value::Bool &&
+            v->kind != Value::Int && v->kind != Value::Float)
+            out.nonscalar_config.insert(name);
         const auto child = [&](const std::string& key) { return name.empty() ? key : name+"/"+key; };
         switch (v->kind) {
         case Value::Dict:

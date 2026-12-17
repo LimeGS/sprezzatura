@@ -21,6 +21,15 @@
     "qualified": false
   },
   "native_studio_queue": {
+    "fibre_cpu_review": {
+      "tested_candidate": "15ab3f02a03c9f38ec8ea6f5d463f13237f3c2cd",
+      "matching_engine_and_tests": "020114db9bdfeaaebbeabda103e2f92a40e09a04",
+      "manifest": "1f5d45c068a63b9c35d9c647d3f62f680c3aad5f:records/evidence/native-fibre-cpu.json",
+      "scope": "Synthetic CPU FP32 regression fixtures",
+      "SDK-072": "PASS",
+      "SDK-082": "PASS",
+      "qualified": false
+    },
     "base": "d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2",
     "qualified": false,
     "scope": "Linux CPU, project API, MCP and Web against the C++ worker",

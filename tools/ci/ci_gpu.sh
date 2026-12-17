@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Limit visibility to the selected, idle physical devices for this process tree.
 set -euo pipefail
+umask 077
 cd "$(dirname "$0")/../.."
 case "${2:-}" in
     false) indices=(0) ;;
@@ -49,7 +50,17 @@ case "$GPU_PROFILE" in
             targets+=(sprezzatura workflow_slim_cpu_test)
         fi
         cmake --build "$OUT/build" --target "${targets[@]}" --parallel 3
-        "$compiler" -std=c++20 -arch=sm_75 -O3 -DNDEBUG --fmad=false \
+        arch_flags=()
+        for uuid in ${visible//,/ }; do
+            cap=$(nvidia-smi --id="$uuid" --query-gpu=compute_cap --format=csv,noheader,nounits)
+            [[ $cap =~ ^[0-9]+\.[0-9]$ ]] || { echo "Unknown compute capability for $uuid" >&2; exit 1; }
+            sm=${cap/./}
+            "$compiler" --list-gpu-code | grep -Fx "sm_$sm" >/dev/null ||
+                { echo "Toolkit does not support sm_$sm" >&2; exit 1; }
+            printf '%s,%s\n' "$uuid" "$cap" >> "$OUT/receipts/architectures.csv"
+            arch_flags+=("-gencode=arch=compute_$sm,code=sm_$sm")
+        done
+        "$compiler" -std=c++20 "${arch_flags[@]}" -O3 -DNDEBUG --fmad=false \
           -Xcompiler=-ffp-contract=off,-fno-fast-math,-fPIC --cudart=static -shared \
           -Iengine/include engine/backends/cuda/field.cu "$OUT/build/libwf_cpu.a" \
           -lcrypto -o "$OUT/build/libwf_cuda.so"

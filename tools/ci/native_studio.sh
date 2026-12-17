@@ -5,11 +5,13 @@ engine=$(realpath -e "${1:?built sprezzatura executable}")
 cd "$(dirname "$0")/../../studio"
 python="$PWD/.venv/bin/python"
 unset PYTHONPATH PYTHONHOME WINDING_FIELD_CLI_BIN WINDING_FIELD_CLI_IMAGE STUDIO_WORKER_CONTAINER_IMAGE STUDIO_ENGINE_SHA256
+unset STUDIO_NATIVE_ONLY STUDIO_DATA_ROOT STUDIO_DATABASE_URL
 export STUDIO_CONTRACT_PATH="$PWD/cli-contract.snapshot.json" STUDIO_TEST_ENGINE="$engine"
 "$python" -I -c 'import importlib.util as i; assert not i.find_spec("winding_field")'
 "$python" tools/generate_client.py --check
-"$python" -m pytest -q --tb=short tests/integration/native_queue.py
+STUDIO_NATIVE_ONLY=1 "$python" -m pytest -q --tb=short tests/integration/native_queue.py
 if [[ ${2-} == --api-only ]]; then exit 0; fi
+if [[ ${2-} != --full ]]; then export STUDIO_NATIVE_ONLY=1; fi
 umask 077
 base=$(mktemp -d)
 pids=()
@@ -30,6 +32,8 @@ mkdir -p "$STUDIO_DATA_ROOT/engine"
 pids+=($!)
 ".venv/bin/studio-scheduler" &
 pids+=($!)
+"$python" -m uvicorn studio_preview.main:app --host 127.0.0.1 --port 8010 &
+pids+=($!)
 "$python" -m uvicorn studio_api.main:app --host 127.0.0.1 --port 8000 &
 pids+=($!)
 for _ in {1..60}; do
@@ -38,4 +42,7 @@ for _ in {1..60}; do
 done
 for pid in "${pids[@]}"; do kill -0 "$pid"; done
 cd apps/web
-./node_modules/.bin/playwright test --config=playwright.engine.config.ts --reporter=list
+if [[ ${2-} == --full ]]; then
+    ./node_modules/.bin/playwright test --reporter=list
+fi
+VITE_NATIVE_ENGINE=1 ./node_modules/.bin/playwright test --config=playwright.engine.config.ts --reporter=list

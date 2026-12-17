@@ -1,6 +1,5 @@
 """Exercise installer ordering and filesystem safety without apt/network installs."""
 
-import json
 import os
 import shlex
 import shutil
@@ -17,38 +16,20 @@ ROOT = Path(__file__).resolve().parents[2]
 @pytest.fixture
 def installation(tmp_path):
     parent = tmp_path / "install with spaces"
-    root = parent / "winding-field-studio"
+    root = parent / "studio"
+    (parent / "engine").mkdir(parents=True)
+    (parent / "apps/native").mkdir(parents=True)
+    (parent / "CMakeLists.txt").touch()
     (root / "tools").mkdir(parents=True)
     (root / "apps/web").mkdir(parents=True)
     script = ROOT / "tools/install.sh"
     if script.exists():
         shutil.copy2(script, root / "tools/install.sh")
-    (root / "deploy/candidate").mkdir(parents=True)
-    from studio_contracts.freeze import contract_digest, normalized_contract
-
-    capture = {"parsers": {}, "entrypoint_errors": {}, "cli_module_version": "fixture", "image": "fixture-id"}
-    digest = contract_digest(normalized_contract([], capture))
-    identity = {
-        "contract_digest": digest,
-        "variant": "cuda",
-        "cli": {"version": "fixture"},
-        "image": "fixture",
-        "image_id": "fixture-id",
-    }
-    snapshot = {
-        "schema": "winding-field-studio/cli-contract/v1",
-        "contract_digest": digest,
-        "operations": [],
-        "capture": capture,
-        "runtime_identity": identity,
-        "cli": {"image": "fixture"},
-    }
-    (root / "deploy/candidate/cli-contract.snapshot.json").write_text(json.dumps(snapshot))
-    (root / "deploy/candidate/runtime.lock.json").write_text(json.dumps(identity))
+    shutil.copy(ROOT / "cli-contract.snapshot.json", root / "cli-contract.snapshot.json")
     (root / "pyproject.toml").write_text('[project]\nname="winding-field-studio"\n')
     subprocess.run(["git", "init", "-q", str(root)], check=True)
     subprocess.run(
-        ["git", "-C", str(root), "remote", "add", "origin", "https://github.com/LimeGS/winding-field-studio.git"],
+        ["git", "-C", str(root), "remote", "add", "origin", "https://github.com/LimeGS/sprezzatura.git"],
         check=True,
     )
     binaries = tmp_path / "bin"
@@ -70,50 +51,32 @@ def installation(tmp_path):
         binaries / "npm",
         'echo "npm $*" >> "$TEST_LOG"\nif [[ "${TEST_NPM_EXIT:-0}" != 0 ]]; then exit "$TEST_NPM_EXIT"; fi\nif [[ "$*" == "run build" ]]; then mkdir -p dist; echo "<html>Studio</html>" > dist/index.html; fi\n',
     )
-    # The external upstream bootstrap provisions executable CLI/uv artifacts;
-    # only its network/system installation boundary is replaced.
-    upstream = tmp_path / "upstream.sh"
-    upstream.write_text("""set -e
-echo "cli-installer $PWD" >> "$TEST_LOG"
-exit_code=${TEST_CLI_EXIT:-0}
-if (( exit_code )); then exit "$exit_code"; fi
-mkdir -p winding-field-cli/.venv/bin
-if [[ ! -d winding-field-cli/.git ]]; then
- git init -q winding-field-cli
- git -C winding-field-cli remote add origin https://github.com/LimeGS/winding-field-cli.git
-fi
-cp "$TEST_UV" winding-field-cli/.venv/bin/uv
-cp "$TEST_PYTHON" winding-field-cli/.venv/bin/python
-printf '#!/bin/bash\\necho "cli-doctor" >> "$TEST_LOG"\\necho '\''{"version":"1.5.2"}'\''\\n' > winding-field-cli/.venv/bin/winding-field
-chmod +x winding-field-cli/.venv/bin/*
-""")
-    uv = tmp_path / "uv"
     executable(
-        uv,
-        f"""echo "uv $*" >> "$TEST_LOG"
-if [[ "$1" == venv ]]; then exec {shlex.quote(sys.executable)} -m venv --without-pip "${{@: -1}}"; fi
+        binaries / "cmake",
+        """echo "cmake $*" >> "$TEST_LOG"
+if [[ $1 == --build ]]; then
+  if [[ -n ${TEST_BUILD_EXIT:-} ]]; then exit "$TEST_BUILD_EXIT"; fi
+  mkdir -p "$2"
+  for name in sprezzatura sprezzatura-mesh; do
+    printf '#!/bin/bash\\nexit 0\\n' > "$2/$name"
+    chmod +x "$2/$name"
+  done
+else
+  exit "${TEST_CONFIGURE_EXIT:-0}"
+fi
 """,
     )
-    python = tmp_path / "cli-python"
-    executable(python, f'exec {shlex.quote(sys.executable)} "$@"\n')
     executable(
-        binaries / "curl",
-        """echo "download $*" >> "$TEST_LOG"
-while [[ $# -gt 0 ]]; do
- if [[ "$1" == -o || "$1" == --output ]]; then dest=$2;shift 2;else shift;fi
-done
-if [[ "${TEST_DOWNLOAD_EXIT:-0}" != 0 ]]; then echo 'touch "$TEST_BAD_SCRIPT"' > "$dest";exit "$TEST_DOWNLOAD_EXIT";fi
-cp "$TEST_UPSTREAM" "$dest"
+        binaries / "uv",
+        f"""echo "uv $*" >> "$TEST_LOG"
+[[ "$1" == sync && "$2" == --frozen ]]
+exec {shlex.quote(sys.executable)} -m venv --without-pip .venv
 """,
     )
     environment = dict(
         {key: value for key, value in os.environ.items() if not key.startswith(("STUDIO_", "WINDING_FIELD_"))},
         PATH=f"{binaries}:/usr/bin:/bin:/usr/sbin:/sbin",
         TEST_LOG=str(log),
-        TEST_UV=str(uv),
-        TEST_PYTHON=str(python),
-        TEST_UPSTREAM=str(upstream),
-        TEST_BAD_SCRIPT=str(tmp_path / "partial-executed"),
         PYTHONPATH=os.pathsep.join([str(ROOT / "packages/contracts"), sysconfig.get_paths()["purelib"]]),
     )
 
@@ -131,28 +94,28 @@ cp "$TEST_UPSTREAM" "$dest"
     return root, tmp_path, run
 
 
-def test_cli_installer_precedes_studio_setup(installation):
+def test_native_build_precedes_studio_setup(installation):
     root, _, run = installation
     result, log = run()
     assert result.returncode == 0, result.stdout + result.stderr
-    assert log.index("cli-installer") < log.index("uv venv") < log.index("npm ci")
-    assert "pip install --python " + str(root / ".venv/bin/python") in log
+    assert log.index("cmake --build") < log.index("uv sync --frozen") < log.index("npm ci")
+    assert "sprezzatura-mesh" in log
     assert "Installed Studio" in result.stdout
     assert "tools/local_stack.sh" in result.stdout
 
 
-def test_download_failure_never_executes_partial_script(installation):
+def test_configure_failure_never_starts_build(installation):
     root, tmp, run = installation
-    result, log = run(TEST_DOWNLOAD_EXIT="22")
+    result, log = run(TEST_CONFIGURE_EXIT="22")
     assert result.returncode == 22
-    assert "cli-installer" not in log
+    assert "cmake --build" not in log
     assert not (tmp / "partial-executed").exists()
     assert not (root / ".venv").exists()
 
 
-def test_cli_failure_preserves_exit_status(installation):
+def test_engine_build_failure_preserves_exit_status(installation):
     root, _, run = installation
-    result, log = run(TEST_CLI_EXIT="43")
+    result, log = run(TEST_BUILD_EXIT="43")
     assert result.returncode == 43
     assert "uv " not in log and "npm " not in log
     assert not (root / ".venv").exists()
@@ -172,12 +135,12 @@ def test_install_resolves_parent_independent_of_cwd_and_spaces(installation):
     root, _, run = installation
     result, log = run()
     assert result.returncode == 0, result.stderr
-    assert f"cli-installer {root.parent}\n" in log
+    assert f"cmake -S {root.parent} -B" in log
     config = subprocess.run(
         [
             "bash",
             "-c",
-            'source "$1"; printf "%s\\n%s\\n%s" "$WINDING_FIELD_CLI_PYTHON" "$STUDIO_CONTRACT_PATH" "$STUDIO_WEB_ROOT"',
+            'source "$1"; printf "%s\\n%s\\n%s" "$STUDIO_ENGINE_BIN" "$STUDIO_CONTRACT_PATH" "$STUDIO_WEB_ROOT"',
             "bash",
             str(root / ".studio-runtime.sh"),
         ],
@@ -186,8 +149,8 @@ def test_install_resolves_parent_independent_of_cwd_and_spaces(installation):
         check=True,
     )
     assert config.stdout.splitlines() == [
-        str(root.parent / "winding-field-cli/.venv/bin/python"),
-        str(root / "deploy/candidate/cli-contract.snapshot.json"),
+        str(root.parent / "build/studio/sprezzatura"),
+        str(root / "cli-contract.snapshot.json"),
         str(root / "apps/web/dist"),
     ]
 
@@ -208,7 +171,7 @@ def test_rerun_preserves_config_data_and_dirty_source(installation):
     assert "pull" not in log and "reset" not in log
 
 
-@pytest.mark.parametrize("kind", ["incomplete", "symlink", "unrelated-cli"])
+@pytest.mark.parametrize("kind", ["incomplete", "symlink", "incomplete-engine"])
 def test_unrelated_checkout_and_incomplete_venv_are_rejected(installation, kind):
     root, _, run = installation
     if kind == "incomplete":
@@ -216,11 +179,11 @@ def test_unrelated_checkout_and_incomplete_venv_are_rejected(installation, kind)
     elif kind == "symlink":
         (root / ".venv").symlink_to(root.parent, target_is_directory=True)
     else:
-        (root.parent / "winding-field-cli").mkdir()
+        (root.parent / "CMakeLists.txt").unlink()
     result, log = run()
     assert result.returncode != 0
     assert "Refusing" in result.stderr
-    assert "cli-installer" not in log
+    assert "cmake --build" not in log
 
 
 def test_runtime_config_private_and_preserves_existing_secrets(installation):

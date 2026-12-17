@@ -33,7 +33,7 @@ from studio_api.services import science  # noqa: E402
 from studio_api.settings import settings  # noqa: E402
 from studio_preview import main as science_service  # noqa: E402
 
-# The science service runs in the CLI image in deployments; tests call its app in-process.
+# Exercise the same preview service in-process.
 science.use_client(TestClient(science_service.app))
 
 

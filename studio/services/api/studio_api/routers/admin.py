@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import fcntl
+import os
+
 from fastapi import APIRouter, Header, Query, status
 from sqlalchemy import select
 
@@ -39,12 +42,41 @@ def create_runtime(
     return admin_service.runtime_dict(profile)
 
 
+def native_worker_status(queue):
+    """The C++ process holds an exclusive lease on the queue for its lifetime."""
+    try:
+        fd = os.open(queue, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return "OFFLINE"
+    try:
+        fcntl.flock(fd, fcntl.LOCK_SH | fcntl.LOCK_NB)
+        return "OFFLINE"
+    except BlockingIOError:
+        return "DRAINING" if (queue / "STOP").exists() else "ONLINE"
+    finally:
+        os.close(fd)
+
+
 @router.get("/admin/workers")
 def list_workers(session: DbSession, principal: CurrentPrincipal) -> dict:
     if not principal.is_admin:
         raise ApiError(403, "FORBIDDEN", "studio admin role required")
     rows = list(session.scalars(select(Worker).order_by(Worker.name)))
-    return {"workers": [admin_service.worker_dict(row) for row in rows]}
+    workers = [admin_service.worker_dict(row) for row in rows]
+    config = settings()
+    if config.engine_sha256:
+        workers.append(
+            dict(
+                id="native",
+                name="Sprezzatura C++",
+                status=native_worker_status(config.data_root / "engine/pending"),
+                hostname=None,
+                capabilities={"engine_sha256": config.engine_sha256},
+                last_heartbeat=None,
+                started_at=None,
+            )
+        )
+    return {"workers": workers}
 
 
 @router.get("/admin/model-tools")

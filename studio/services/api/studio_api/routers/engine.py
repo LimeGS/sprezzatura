@@ -13,7 +13,8 @@ import uuid
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Query
+from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from ..audit import audit
@@ -49,6 +50,17 @@ class ContinueEngine(BaseModel):
     iterations: Iterations | None = None
     until: Stage | None = None
     chunk: Annotated[int, Field(strict=True, ge=1, le=65536)] | None = None
+
+
+PRODUCTS = {
+    "mesh.obj": "mesh/data/mesh.obj",
+    "field.npy": "field/data/field.npy",
+    "observed.npy": "prepare/data/observed.npy",
+    "uv.obj": "flatten/data/uv.obj",
+    "xyz.npy": "flatten/data/xyz.npy",
+    "mask.npy": "flatten/data/mask.npy",
+    "normals.npy": "flatten/data/normals.npy",
+}
 
 
 def invalid(message: str):
@@ -241,7 +253,19 @@ def read_run(folder):
         or not re.fullmatch("[0-9a-f]{64}", result.get("manifest_sha256", ""))
     ):
         raise mismatch
-    return {**response, "status": status, "manifest_sha256": result["manifest_sha256"], "result": result["result"]}
+    products = result.get("products", {})
+    if not isinstance(products, dict) or any(
+        path not in PRODUCTS.values() or not isinstance(value, str) or not re.fullmatch("[0-9a-f]{64}", value)
+        for path, value in products.items()
+    ):
+        raise mismatch
+    return {
+        **response,
+        "status": status,
+        "manifest_sha256": result["manifest_sha256"],
+        "result": result["result"],
+        "products": {Path(path).name: value for path, value in products.items()},
+    }
 
 
 @router.post("/runs", status_code=202)
@@ -272,6 +296,52 @@ def start_engine_run(payload: StartEngine, context: OperatorProject, session: Db
         if not (folder / "current.json").exists():
             shutil.rmtree(folder)
         raise
+
+
+@router.get("/runs")
+def list_engine_runs(context: ViewerProject, limit: int = Query(25, ge=1, le=100), cursor: RunId | None = None) -> dict:
+    """List project jobs by run ID. Supply next_cursor to read another page."""
+    folder = project_dir(context.project.id)
+    ids = sorted(
+        entry.name
+        for entry in folder.iterdir()
+        if re.fullmatch("[0-9a-f]{32}", entry.name)
+        and (cursor is None or entry.name > cursor)
+        and (entry / "current.json").is_file()
+    )
+    items = []
+    for run_id in ids[:limit]:
+        try:
+            run = read_run(folder / run_id)
+            items.append({key: run[key] for key in ("run_id", "operation", "command", "status", "attempt_id")})
+        except ApiError as error:
+            if error.code != "ENGINE_RECEIPT":
+                raise
+            items.append({"run_id": run_id, "status": "INVALID_RECEIPT"})
+    return {"runs": items, "next_cursor": ids[limit - 1] if len(ids) > limit else None}
+
+
+@router.get("/runs/{run_id}/products/{name}")
+def download_engine_product(run_id: RunId, name: str, context: ViewerProject) -> FileResponse:
+    """Download a published native product. Range requests support bounded MCP reads."""
+    folder = project_dir(context.project.id) / run_id
+    state = read_run(folder)
+    if state["status"] != "SUCCEEDED" or name not in PRODUCTS or name not in state.get("products", {}):
+        raise ApiError(404, "ENGINE_PRODUCT", "Unknown product")
+    path = folder / "work" / "product" / PRODUCTS[name]
+    expected = state["products"][name]
+    mismatch = ApiError(409, "ENGINE_PRODUCT", "Product no longer matches the worker receipt")
+    if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
+        raise mismatch
+    with path.open("rb") as stream:
+        if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
+            raise mismatch
+    return FileResponse(
+        path,
+        filename=name,
+        media_type="application/octet-stream",
+        headers={"Cache-Control": "private, no-store", "ETag": f'"{expected}"', "X-Studio-Mesh-Binding": expected},
+    )
 
 
 @router.get("/runs/{run_id}")
@@ -307,6 +377,6 @@ def continue_engine_run(run_id: RunId, payload: ContinueEngine, context: Operato
         if not op:
             raise invalid("No separate verifier for this workflow")
         manifest = state.pop("manifest_sha256")
-        for key in ("run_id", "result", "status"):
+        for key in ("run_id", "result", "status", "products"):
             state.pop(key)
         return publish(session, context, folder, state, op, payload, manifest)

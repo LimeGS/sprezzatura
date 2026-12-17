@@ -144,6 +144,7 @@ def test_npz_object_arrays_and_zip_budget_fail_before_loading(tmp_path):
 def test_native_surface_reuses_saved_uv_and_ct_without_resampling(tmp_path):
     import os
     import subprocess
+
     from studio_science.mesh import load_surface, pack
 
     demo = tmp_path / "demo"

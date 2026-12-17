@@ -385,6 +385,21 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
                       {"exit_code",Json(Json::Number{std::to_string(code)})},
                       {"killed",Json(false)},{"stop_requested",Json(op=="cancel" || o.stop() || present(o.output/"STOP"))},
                       {"result",result}};
+    // Publish a fixed set of regular files, never paths supplied in the recipe.
+    // Each hash travels in the result bound to the queue event.
+    if (code==0 && job.has("workspace_only") && job.at("workspace_only").boolean() &&
+        (op=="run" || op=="resume" || op=="verify")) {
+        Object products;
+        for (const auto* name : {"field/data/field.npy","prepare/data/observed.npy",
+                                 "mesh/data/mesh.obj","flatten/data/uv.obj",
+                                 "flatten/data/xyz.npy","flatten/data/mask.npy",
+                                 "flatten/data/normals.npy"}) {
+            const auto file=o.output/name;
+            if (present(file))
+                products.emplace(name,Json(safe_io::hash_confined_file(scope.root,file,true)));
+        }
+        completion.emplace("products",Json(std::move(products)));
+    }
     return {Json(std::move(completion)).dump(),code};
 }
 } // namespace wf::flow

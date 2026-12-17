@@ -1,9 +1,13 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { api } from "../api/client";
+import { api, apiUrl, downloadBlob, studioFetch } from "../api/client";
 import { listResources } from "../api/resources";
 import { navigate, useSearchParam, Link } from "../router";
 import { Button, ErrorNotice, Input, PageHeader, useProject } from "../ui";
+
+import { ModelView } from "./Viewer";
+import type { MeshModel } from "../mesh/geometry";
+const productEndpoint = "download_engine_product_v1_projects__project_id__engine_runs__run_id__products__name__get";
 
 const operations = [
   "run",
@@ -33,7 +37,102 @@ interface EngineRun {
   status: string;
   result?: Record<string, unknown>;
   manifest_sha256?: string;
+  products?: Record<string, string>;
   binary_sha256: string;
+}
+
+function EngineProducts({ project, run }: { project: string; run: EngineRun }) {
+  const [error, setError] = useState<unknown>(null);
+  const [expanded, setExpanded] = useState(false);
+  const binding = run.products?.["mesh.obj"];
+  const model = useMemo<MeshModel | undefined>(() => {
+    if (!binding) return;
+    const disabled = { available: false, reason: null };
+    return {
+      id: "native",
+      binding,
+      name: "Native mesh",
+      path: "mesh.obj",
+      format: "obj",
+      bytes: 0,
+      modes: { "3d": { available: true, reason: null }, flat: disabled, "3d-ct": disabled, "flat-ct": disabled },
+    };
+  }, [binding]);
+  const url = (name: string) => apiUrl(productEndpoint, { path: { project_id: project, run_id: run.run_id, name } });
+  const download = async (name: string) => {
+    try {
+      const response = await studioFetch(url(name));
+      if (!response.ok || response.headers.get("etag") !== '"' + run.products?.[name] + '"')
+        throw new Error("Product no longer matches the completion receipt.");
+      downloadBlob(await response.blob(), name);
+    } catch (reason) {
+      setError(reason);
+    }
+  };
+  if (!run.products || !Object.keys(run.products).length) return null;
+  return (
+    <section className="space-y-3">
+      <h2 className="text-xl">Products</h2>
+      {error ? <ErrorNotice error={error} /> : null}
+      <div className="flex flex-wrap gap-2">
+        {Object.entries(run.products).map(([name, sha]) => (
+          <Button key={name} title={sha} variant="subtle" onClick={() => void download(name)}>
+            {name}
+          </Button>
+        ))}
+      </div>
+      {model && (
+        <details
+          onToggle={(e) => {
+            setExpanded(e.currentTarget.open);
+          }}
+        >
+          <summary className="cursor-pointer py-3">Mesh viewer</summary>
+          {expanded && (
+            <ModelView
+              key={binding}
+              projectId={project}
+              runId={run.run_id}
+              model={model}
+              initiallyFlat={false}
+              nativeUrl={url("mesh.obj")}
+            />
+          )}
+        </details>
+      )}
+    </section>
+  );
+}
+
+function EngineHistory({ project }: { project: string }) {
+  const [cursor, setCursor] = useState<string | null>(null);
+  const history = useQuery({
+    queryKey: ["engine-history", project, cursor],
+    queryFn: () =>
+      api<{ runs: EngineRun[]; next_cursor: string | null }>(
+        "list_engine_runs_v1_projects__project_id__engine_runs_get",
+        { path: { project_id: project }, query: { cursor } },
+      ),
+    refetchInterval: (q) => (q.state.data?.runs.some((r) => ["QUEUED", "RUNNING"].includes(r.status)) ? 2500 : false),
+    retry: false,
+  });
+  if (history.error) return <ErrorNotice error={history.error} />;
+  if (!history.data?.runs.length) return null;
+  return (
+    <section className="space-y-3">
+      <h2 className="text-xl">Project runs</h2>
+      {history.data.runs.map((r) => (
+        <div key={r.run_id} className="flex flex-wrap gap-3">
+          <Link className="underline" to={"/engine?run=" + r.run_id}>
+            {r.command} · {r.run_id}
+          </Link>
+          <span>{r.status}</span>
+        </div>
+      ))}
+      {cursor && <Button onClick={() => setCursor(null)}>First page</Button>}
+      {history.data.next_cursor && <Button onClick={() => setCursor(history.data.next_cursor)}>Next page</Button>}
+    </section>
+  );
 }
 
 export function EngineScreen() {
@@ -66,7 +165,7 @@ export function EngineScreen() {
       if (action !== "start")
         return api<EngineRun>("continue_engine_run_v1_projects__project_id__engine_runs__run_id__post", {
           path: { ...path, run_id: runId! },
-          body: { action, ...options },
+          body: { action, ...options, ...(action === "verify" && run.data?.operation === "run" ? { chunk: 32 } : {}) },
         });
       const bindings = Object.fromEntries(inputs.map(({ name, id }) => [name, id]));
       if (Object.keys(bindings).length !== inputs.length) throw new Error("Use a distinct filename for every input.");
@@ -119,6 +218,7 @@ export function EngineScreen() {
               {data.result && (
                 <pre className="overflow-auto rounded border p-4">{JSON.stringify(data.result, null, 2)}</pre>
               )}
+              <EngineProducts project={project.id} run={data} />
               {data.status === "FAILED" && (
                 <p>Check the input revisions and recipe. The worker log contains the diagnostic.</p>
               )}
@@ -152,9 +252,13 @@ export function EngineScreen() {
             Operation
             <select
               className={style}
+              aria-label="Operation"
               value={operation}
               onChange={(e) => {
                 setOperation(e.target.value);
+                setRecipe("");
+                setSource("");
+                setInputs([{ name: "ct.npy", id: "" }]);
                 setBudget("");
               }}
             >
@@ -234,6 +338,7 @@ export function EngineScreen() {
           </Button>
         </form>
       )}
+      {!runId && <EngineHistory key={project.id} project={project.id} />}
     </div>
   );
 }

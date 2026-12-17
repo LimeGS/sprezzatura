@@ -123,6 +123,9 @@ def readyz() -> JSONResponse:
         checks["database"] = f"error: {type(error).__name__}"
     checks["data_root"] = "ok" if config.data_root.is_dir() else "missing"
     ready = checks["database"] == "ok" and checks["data_root"] == "ok"
+    if config.native_only:
+        checks["worker"] = admin.native_worker_status(config.data_root / "engine/pending")
+        ready = ready and bool(config.engine_sha256) and checks["worker"] == "ONLINE"
     return JSONResponse(
         status_code=200 if ready else 503, content={"status": "ready" if ready else "degraded", "checks": checks}
     )
@@ -141,6 +144,25 @@ for router in (
     library.router,
     workers.router,
 ):
+    if settings().native_only:
+        # Keep archived run and experiment reads. Never dispatch a legacy job
+        # or advertise its tools through OpenAPI and MCP in the native stack.
+        if router is workers.router:
+            continue
+        archived = {
+            projects.recipes,
+            projects.recipe_detail,
+            execution.validate,
+            execution.create_plan,
+            execution.create_run,
+            execution.run_action,
+            experiments.create_experiment,
+            experiments.launch_experiment,
+            mesh.flatten_mesh,
+        }
+        from fastapi import APIRouter
+
+        router = APIRouter(routes=[route for route in router.routes if route.endpoint not in archived])
     app.include_router(router, prefix="/v1")
 
 app.state.mcp = StudioMCP(app)

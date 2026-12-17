@@ -33,7 +33,11 @@ function Screen() {
   if (!match) {
     return <Empty title="This screen does not exist">The address {pathname} is not part of the Studio.</Empty>;
   }
-  if (import.meta.env.VITE_NATIVE_ENGINE === "1" && ["catalog", "simple", "plan"].includes(match.screen)) {
+  if (
+    import.meta.env.VITE_NATIVE_ENGINE === "1" &&
+    (["catalog", "simple", "plan", "runs"].includes(match.screen) ||
+      ["/mesh-extractor", "/mesh-flattener", "/experiments"].includes(pathname))
+  ) {
     return <EngineScreen key={project.id} />;
   }
   if (view === "simple" && ["catalog", "simple"].includes(match.screen)) {

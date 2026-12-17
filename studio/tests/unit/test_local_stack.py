@@ -1,8 +1,4 @@
-"""Run the real host orchestration launcher against bounded test processes.
-
-The science service is started through ``docker run`` of the Studio image; a fake
-docker client records the call and serves the fake service.
-"""
+"""Run the real host orchestration launcher against bounded test processes."""
 
 import os
 import shlex
@@ -10,7 +6,6 @@ import shutil
 import socket
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -49,6 +44,15 @@ def stack(tmp_path):
             )
         )
         service.chmod(0o755)
+    (binaries / "studio-worker").rename(binaries / "sprezzatura")
+    worker = binaries / "sprezzatura"
+    worker.write_text(
+        f"#!{sys.executable}\nimport sys,time,os\nfrom pathlib import Path\n"
+        'assert sys.argv[1:3]==["worker","--root"] and sys.argv[4:]==["--queue","pending"]\n'
+        'assert os.environ["STUDIO_NATIVE_ONLY"]=="1" and len(os.environ["STUDIO_ENGINE_SHA256"])==64\n'
+        '(Path(sys.argv[3])/"pending/inbox").mkdir(parents=True,exist_ok=True)\ntime.sleep(120)\n'
+    )
+    (binaries / "sprezzatura-mesh").symlink_to(worker)
     data = tmp_path / "managed data"
     config = {
         "STUDIO_DATA_ROOT": str(data),
@@ -56,8 +60,7 @@ def stack(tmp_path):
         "STUDIO_API_PORT": str(api_port),
         "STUDIO_PREVIEW_PORT": str(preview_port),
         "STUDIO_WEB_ROOT": str(root / "apps/web/dist"),
-        "WINDING_FIELD_CLI_IMAGE": "wf-cli@sha256:" + "a" * 64,
-        "STUDIO_SCIENCE_IMAGE": "winding-field-studio-backend:test",
+        "STUDIO_ENGINE_BIN": str(worker),
     }
     (root / ".studio-runtime.sh").write_text(
         "".join(f"export {key}={shlex.quote(value)}\n" for key, value in config.items())
@@ -91,35 +94,22 @@ def test_generated_config_selects_data_root_and_status_never_calls_docker(stack)
     assert not (root.parent / "docker-calls").exists()
 
 
-def test_science_service_runs_in_the_studio_image_with_read_only_data(stack):
+def test_native_worker_gets_private_queue_without_docker(stack):
     root, data, invoke = stack
-    try:
-        result = invoke("start")
-        assert result.returncode == 0, result.stdout + result.stderr
-        for _ in range(50):  # ownership is established once each service has called setsid
-            if invoke("status").stdout.count(" running ") == 4:
-                break
-            time.sleep(0.1)
-        calls = (root.parent / "docker-calls").read_text().splitlines()
-        run = next(line for line in calls if line.startswith("run "))
-        assert "winding-field-studio-backend:test studio-preview" in run
-        assert "STUDIO_CLI_IMAGE=wf-cli@sha256:" + "a" * 64 in run
-        assert f"{data}:{data}:ro" in run and "--network host" in run
-    finally:
-        stopped = invoke("stop")
-    assert stopped.returncode == 0, stopped.stdout + stopped.stderr
-    assert any(
-        line.startswith("rm -f studio-science-") for line in (root.parent / "docker-calls").read_text().splitlines()
-    )
+    result = invoke("start")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (data / "engine/pending/inbox").is_dir()
+    assert (data / "engine").stat().st_mode & 0o777 == 0o700
+    assert invoke("stop").returncode == 0
+    assert not (root.parent / "docker-calls").exists()
 
 
-def test_start_refuses_without_the_pinned_images(stack):
+def test_start_refuses_missing_native_worker(stack):
     root, data, invoke = stack
-    with (root / ".studio-runtime.sh").open("a") as stream:
-        stream.write("export WINDING_FIELD_CLI_IMAGE=''\nexport STUDIO_SCIENCE_IMAGE=''\n")
+    (root / ".venv/bin/sprezzatura").unlink()
     result = invoke("start")
     assert result.returncode != 0
-    assert "CLI image" in result.stderr and "STUDIO_SCIENCE_IMAGE" in result.stderr
+    assert "STUDIO_ENGINE_BIN" in result.stderr
     assert not list((data / "dev").glob("*.pid"))
 
 

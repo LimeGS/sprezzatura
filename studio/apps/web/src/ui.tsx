@@ -449,7 +449,13 @@ const SIMPLE_NAV = [
 export function Shell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const view = useStudioView();
-  const nav = view === "simple" ? SIMPLE_NAV : EXPERT_NAV;
+  const entries = view === "simple" ? SIMPLE_NAV : EXPERT_NAV;
+  const nav =
+    import.meta.env.VITE_NATIVE_ENGINE === "1"
+      ? entries.filter(
+          ([url]) => !["/", "/simple", "/plan", "/experiments", "/mesh-extractor", "/mesh-flattener"].includes(url),
+        )
+      : entries;
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(true);
   useEffect(() => {

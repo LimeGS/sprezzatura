@@ -1,5 +1,7 @@
 #include "pth.hpp"
 
+#include <algorithm>
+#include <array>
 #include <cstring>
 #include <fstream>
 #include <limits>
@@ -17,6 +19,18 @@ void require(bool ok, const char* what) {
 }
 
 struct File {
+    using Hash = std::array<U8, 32>;
+    static constexpr std::uint64_t block = 1 << 22;
+    std::vector<Hash> hashes;
+    std::vector<U8> cache;
+    std::uint64_t cached_at = std::numeric_limits<std::uint64_t>::max();
+    static Hash hash(const std::vector<U8>& data) {
+        Hash result{};
+        unsigned length = 0;
+        require(EVP_Digest(data.data(), data.size(), result.data(), &length, EVP_sha256(), nullptr) == 1 &&
+                length == result.size(), "block digest failed");
+        return result;
+    }
     std::ifstream in;
     std::uint64_t size = 0;
     explicit File(const std::filesystem::path& path) : in(path, std::ios::binary) {
@@ -26,12 +40,31 @@ struct File {
         require(pos >= 0, "cannot size the file");
         size = static_cast<std::uint64_t>(pos);
     }
-    std::vector<U8> read(std::uint64_t at, std::uint64_t count) {
+    std::vector<U8> raw(std::uint64_t at, std::uint64_t count) {
         require(at <= size && count <= size-at, "truncated archive");
         std::vector<U8> out(count);
         in.seekg(std::streamoff(at));
         in.read(reinterpret_cast<char*>(out.data()), std::streamsize(count));
         require(bool(in), "cannot read the file");
+        return out;
+    }
+    // The open file may still be modified through another descriptor. Admit
+    // only blocks from the exact byte stream used to compute the trusted pin.
+    std::vector<U8> read(std::uint64_t at, std::uint64_t count) {
+        require(at <= size && count <= size-at, "truncated archive");
+        std::vector<U8> out(count);
+        for (std::uint64_t done = 0; done < count;) {
+            const auto offset = (at+done)%block;
+            const auto start = at+done-offset;
+            if (start != cached_at) {
+                cache = raw(start, std::min(block, size-start));
+                require(hash(cache) == hashes.at(start/block), "checkpoint changed after authentication");
+                cached_at = start;
+            }
+            const auto n = std::min(count-done, block-offset);
+            std::memcpy(out.data()+done, cache.data()+offset, n);
+            done += n;
+        }
         return out;
     }
 };
@@ -46,7 +79,8 @@ std::string digest(File& file) {
     std::unique_ptr<EVP_MD_CTX, void (*)(EVP_MD_CTX*)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     require(ctx && EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr) == 1, "digest failed");
     for (std::uint64_t at = 0; at < file.size;) {
-        const auto part = file.read(at, std::min<std::uint64_t>(1 << 22, file.size-at));
+        const auto part = file.raw(at, std::min(File::block, file.size-at));
+        file.hashes.push_back(File::hash(part));
         require(EVP_DigestUpdate(ctx.get(), part.data(), part.size()) == 1, "digest failed");
         at += part.size();
     }

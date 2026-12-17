@@ -356,7 +356,7 @@ def check_stream(worker: Path, root: Path, weights: Path) -> None:
             proc = subprocess.run(
                 [worker, *command],
                 check=False,
-                env=env,
+                env=env if command[0] == "fibre-unet" else {"PATH": "/nonexistent"},
                 cwd=stage,
                 input=b"",
                 capture_output=True,
@@ -369,8 +369,8 @@ def check_stream(worker: Path, root: Path, weights: Path) -> None:
 
     # Independent scalar reference for the two-level skip fixture. The bright
     # voxel repeats every eight columns. The residual branch contributes zero.
-    def reference(contrast: int) -> bytes:
-        row = [float(contrast)] + [0.0] * 7
+    def reference(pattern: bytes) -> bytes:
+        row = list(map(float, pattern))
         for i in range(3):
             mean = sum(row) / 8
             var = sum((v - mean) ** 2 for v in row) / 8
@@ -407,18 +407,33 @@ def check_stream(worker: Path, root: Path, weights: Path) -> None:
         try:
             with host.makefile("rb") as stream:
                 require(stream.read(1) == b"R", "stream startup")
-                for batch in ((2, 40), (210,)):
+                patterns = [
+                    bytes([0] * i + [v] + [0] * (7 - i))
+                    for i, v in ((0, 2), (3, 40), (6, 210))
+                ]
+                expected_maps = {pattern: reference(pattern) for pattern in patterns}
+                for a, b in itertools.combinations(expected_maps.values(), 2):
+                    for region in (slice(None, 65536), slice(65536, None)):
+                        require(
+                            max(
+                                abs(x - y)
+                                for x, y in zip(a[region], b[region], strict=True)
+                            )
+                            > 2,
+                            "indistinguishable windows",
+                        )
+                for batch in (patterns[:2], patterns[2:]):
                     host.sendall(b"B" + struct.pack("<I", len(batch)))
-                    for contrast in batch:
-                        host.sendall(bytes([contrast] + [0] * 7) * (64**3 // 8))
+                    for pattern in batch:
+                        host.sendall(pattern * (64**3 // 8))
                     require(stream.read(1) == b"Y", "batch reply")
-                    for contrast in batch:
-                        expected = reference(contrast)
+                    for pattern in batch:
+                        expected = expected_maps[pattern]
                         actual = stream.read(len(expected))
                         delta = max(
                             abs(a - b) for a, b in zip(actual, expected, strict=True)
                         )
-                        require(delta <= 1, (contrast, delta))
+                        require(delta <= 1, (pattern, delta))
             host.shutdown(socket.SHUT_WR)
             require(worker_process.wait(timeout=15) == 0, "stream failed")
         finally:
@@ -426,7 +441,7 @@ def check_stream(worker: Path, root: Path, weights: Path) -> None:
                 worker_process.kill()
 
 
-def check_crossed_layers(worker: Path) -> None:
+def check_crossed_layers(worker: Path, *, contact: bool) -> None:
     # Independent analytic ground truth from the historical SDK-082 fixture.
     raw = bytearray()
     for family in (0, 1):
@@ -436,7 +451,7 @@ def check_crossed_layers(worker: Path) -> None:
                 for x in range(96):
                     lane = abs(((y if family else x) - 2) % 12 - 6)
                     dz = depth
-                    if x > 60 and abs(z - 49.5) < 6:
+                    if contact and x > 60 and abs(z - 49.5) < 6:
                         dz = math.inf if family else min(abs(z - 48), abs(z - 51))
                     raw.extend(
                         struct.pack("<f", 0.9 * math.exp(-(lane**2) / 8 - dz**2 / 5.12))
@@ -458,10 +473,14 @@ def check_crossed_layers(worker: Path) -> None:
             offset += 40
             x, _, z = node[:3]
             require(all(map(math.isfinite, node)), node)
-            require(family or x <= 64 or abs(z - 49.5) >= 4, node)
-            if x >= 52 and abs(z - 49.5) <= 12:
-                continue
             require(all(15 < p < 80 for p in node[:3]), node)
+            if contact:
+                require(x <= 60 or abs(z - 49.5) >= 6, node)
+                # At the artificial cut the horizontal tube terminates abruptly.
+                # Its measured tangent and centre are no longer those of an
+                # infinite tube. The uncut fixture checks every node here too.
+                if x >= 52 and abs(z - 49.5) <= 12:
+                    continue
             require(abs((node[family] - 2) % 12 - 6) < 0.2, node)
             require(abs((z - 8 * family + 8) % 16 - 8) < 0.2, node)
             require(abs(node[4 - family]) > 0.98 and abs(node[8]) > 0.95, node)
@@ -511,7 +530,8 @@ def exercise(binary: Path, root: Path, provider: Path | None = None) -> None:
     fibre_checkpoint(root / "qual.pt")
     worker = provider or binary.with_name("sprezzatura-nn")
     check_stream(worker, root, root / "qual.pt")
-    check_crossed_layers(worker)
+    check_crossed_layers(worker, contact=False)
+    check_crossed_layers(worker, contact=True)
     winding_checkpoint(root / "atlas.pt")
     pitch = [8] * 3
     origin = [0] * 3

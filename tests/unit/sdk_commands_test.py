@@ -13,6 +13,44 @@ from sprezzatura import commands, workflow
 
 
 class GeneratedCommands(unittest.TestCase):
+    def test_queue_failure_receipts(self):
+        from sprezzatura.worker import QueueError, WorkerQueue, digest, encode, write
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            client = WorkerQueue(root, "b" * 64)
+            run = root / "run"
+            run.mkdir(mode=0o700)
+            attempt = "a" * 32
+            identity = {"attempt_id": attempt, "assignment_sha256": "c" * 64}
+            write(run / "current.json", encode(identity))
+            results = root / "pending/results" / attempt
+            results.mkdir(parents=True)
+            event = results / "event.json"
+            result = results / "result.json"
+            for code, status in ((1, "FAILED"), (5, "RECONCILIATION_REQUIRED")):
+                fields = {
+                    **identity,
+                    "status": status,
+                    "schema": "sprezzatura-queue-event-v1",
+                }
+                raw = encode({**fields, "error": "worker interrupted"})
+                result.write_bytes(raw)
+                record = {**fields, "exit_code": code, "result_sha256": digest(raw)}
+                event.write_bytes(encode(record))
+                self.assertEqual(client.status(run)["status"], status)
+                for bad in (
+                    encode({**record, "exit_code": True}),
+                    encode({**record, "attempt_id": "e" * 32}),
+                    encode({**record, "result_sha256": "d" * 64}),
+                    b'{"status":"SUCCEEDED",' + encode(record)[1:],
+                    b'{"untrusted":NaN,' + encode(record)[1:],
+                ):
+                    event.write_bytes(bad)
+                    with self.assertRaises(QueueError) as caught:
+                        client.status(run)
+                    self.assertEqual(caught.exception.code, "ENGINE_RECEIPT")
+
     def test_worker_boundary(self):
         from sprezzatura.worker import Controls, QueueError, capabilities
 

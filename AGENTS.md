@@ -30,6 +30,9 @@ Target at most 1 s per blocking wait and 2 s total before final checks.
 Give each parallel writer a separate branch, worktree and test data.
 Validate the stable batch once. After diagnosis, repeat only affected or mandatory checks.
 Never weaken checks. Obtain independent diff review.
+For scientific changes, request a fresh read-only review with the baseline,
+scoped diff, contracts and evidence. In OpenCode, use `scientific-reviewer`.
+Report missing review or evidence as pending. Recheck fixes before handoff.
 
 ## Verify and hand off
 

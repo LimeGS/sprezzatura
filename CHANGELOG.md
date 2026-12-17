@@ -8,6 +8,10 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+### Development
+
+- Added ten OpenCode commands, six scoped agents and templates for experiments, commit messages and session handoff.
+
 ### Studio and the native engine
 
 - Removed the bundled Python CLI and moved its C++ geometry, spline and CUDA sources into the engine with their notices.

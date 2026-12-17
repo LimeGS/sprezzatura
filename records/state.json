@@ -1,4 +1,18 @@
 {
+  "opencode_workflow": {
+    "date": "2026-12-17",
+    "commands": 10,
+    "specialists": ["architect", "scientist", "native-engineer", "sdk-engineer", "qualification"],
+    "templates": ["experiment", "commit", "handoff"],
+    "reviewer": "scientific-reviewer",
+    "coverage_probe": "CLI-047",
+    "local_memory_sources": {
+      "gitIngest": "message",
+      "retainSessions": false,
+      "codebaseSurvey": false
+    },
+    "qualified": false
+  },
   "native_studio_queue": {
     "base": "d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2",
     "qualified": false,

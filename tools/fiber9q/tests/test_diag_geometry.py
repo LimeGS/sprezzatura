@@ -116,11 +116,20 @@ def test_same_family_pairs_and_missing_replies(tmp_path):
         (255, 2, 14, 10, 1),
         (1, 2, 14, 15, 0),
         (1, 2, 9, 10, 1),
+        (1, 2, 20, 10, 1),
+        # An oblique sample along the same neighbour exceeds three voxels.
+        # Its nearest transverse sample is still below the 27 µm limit.
+        (1, 2, 10.96, 10, 1),
     ],
 )
 def test_no_same_parent_mixed_crossing_or_duplicate_pairs(tmp_path, other):
     row, truth, _ = _fixture(tmp_path, [(1, 1, 8, 10, 1), other])
     assert not len(g._pairs(row, truth)[1])
+
+
+def test_nearest_pair_at_lower_limit_is_included(tmp_path):
+    row, truth, _ = _fixture(tmp_path, [(1, 1, 8, 10, 1), (1, 2, 11, 10, 1)])
+    np.testing.assert_array_equal(g._pairs(row, truth)[2], [3.0])
 
 
 def test_empty_paired_support_plot_and_validation(tmp_path):

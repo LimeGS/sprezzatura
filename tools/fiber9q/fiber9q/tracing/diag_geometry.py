@@ -61,15 +61,18 @@ def _pairs(row, truth):
         delta = p[i[b]] - p[i[a]]
         d = np.linalg.norm(delta, axis=1)
         ok = (
-            (d >= 3)
-            & (d < 12)
+            (d < 12)
             & (abs(tangent[b] @ tangent[a]) >= np.cos(np.deg2rad(20)))
             & (abs(delta @ tangent[a]) <= 0.25 * d)
             & (abs((delta * tangent[b]).sum(1)) <= 0.25 * d)
         )
         if not ok.any():
             continue
+        # Apply the lower limit to the nearest transverse neighbour. An
+        # oblique sample farther along that same fibre can exceed 27 µm.
         k = np.argmin(np.where(ok, d, np.inf))
+        if d[k] < 3:
+            continue
         left, right = sorted((i[a], i[b[k]]), key=parent.__getitem__)
         pairs.setdefault((parent[left], parent[right]), set()).add((d[k], left, right))
     # Use a median-distance observation. Reject connectors where the nearest

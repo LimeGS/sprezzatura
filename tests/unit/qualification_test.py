@@ -162,6 +162,45 @@ class Qualification(unittest.TestCase):
         with patch.object(q.subprocess, "run", side_effect=AssertionError):
             self.assertEqual(q.execute(job, self.root, {}, "head")["status"], "BLOCKED")
 
+    def test_gpu_authorization_is_bound_to_revision_and_width(self):
+        head = "a" * 40
+        for job, authorization in (
+            ("gpu-single", ""),
+            ("gpu-single", "b" * 40 + ":0"),
+            ("gpu-multi", head + ":0"),
+            ("gpu-multi", head + ":1,0"),
+        ):
+            check = q.Check(job, ("unused",), backend="cuda")
+            with (
+                self.subTest(job=job, authorization=authorization),
+                patch.dict(
+                    os.environ, {"SPREZZATURA_GPU_AUTHORIZATION": authorization}
+                ),
+                patch.object(q.subprocess, "run", side_effect=AssertionError),
+            ):
+                result = q.execute(check, self.root, {}, head)
+                self.assertEqual(result["status"], "BLOCKED")
+                self.assertIn("SPREZZATURA_GPU_AUTHORIZATION", result["unmet"])
+        for job, suffix in (
+            ("gpu-single", ":0"),
+            ("gpu-single", ":0,1"),
+            ("gpu-multi", ":0,1"),
+        ):
+            output = self.root / (job + suffix)
+            output.mkdir()
+            check = q.Check(job, ("unused",), backend="cuda")
+            with (
+                patch.dict(
+                    os.environ, {"SPREZZATURA_GPU_AUTHORIZATION": head + suffix}
+                ),
+                patch.object(
+                    q.subprocess, "run", return_value=SimpleNamespace(returncode=17)
+                ) as run,
+            ):
+                result = q.execute(check, output, {}, head)
+                run.assert_called_once()
+                self.assertEqual(result["status"], "FAIL")
+
     def test_campaign_preserves_failed_and_unrelated_checks(self):
         commands = [
             q.Check("fail", (sys.executable, "-c", "raise SystemExit(2)")),

@@ -151,6 +151,7 @@ def create(directory: Path) -> None:
         raise ValueError("deployment changed while taking backup")
     manifest = {
         "data_root": str(root),
+        "containers": {name: item["Id"] for name, item in services.items()},
         "images": {name: item["Image"] for name, item in services.items()},
         "files": files,
         "sha256": {path.name: _digest(path) for path in (database, payload)},

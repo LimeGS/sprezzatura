@@ -162,7 +162,7 @@ jobs:
       - run: |
           python -m pip install uv==0.13.13
           cmake -S . -B "$RUNNER_TEMP/studio" -DWF_WORKFLOW=ON -DCMAKE_BUILD_TYPE=Release
-          cmake --build "$RUNNER_TEMP/studio" --target sprezzatura sprezzatura-mesh --parallel 3
+          cmake --build "$RUNNER_TEMP/studio" --target sprezzatura sprezzatura-mesh sprezzatura_sdk --parallel 3
           (cd studio && uv sync --frozen --extra test --extra dev)
           bash tools/ci/native_studio.sh "$RUNNER_TEMP/studio/sprezzatura" --api-only
           cd studio

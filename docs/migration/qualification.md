@@ -103,6 +103,14 @@ They build the optional Qual and geometry targets. The `native-crops` job
 pins the two CMake libraries for the installed tests. Ordinary CLI jobs
 clear the opt-in selectors before launching reference cases.
 The CUDA and multi-GPU campaigns require a C++20-capable CUDA toolkit.
+For local `make test-cuda`, `make test-multigpu` and `make qualify`,
+the launcher checks `SPREZZATURA_GPU_AUTHORIZATION` before starting
+each hardware job. After reserving physical device 0, set the value to
+the full reviewed commit SHA followed by `:0`. Use `:0,1` only when
+both physical devices are reserved. This permits both job widths.
+Missing or mismatched authorization blocks the job. The launcher selects
+physical indices on the host and sets visibility for the child processes.
+Dry plans and CPU jobs need no reservation.
 Set `CUDAARCHS` to the actual device architectures for the fresh CMake build.
 Both run [the one-device comparison](../../tests/integration/cuda_field.py). The multi-GPU
 campaign also checks [worker activity and restart](../../tests/integration/cuda_multi_field.py)

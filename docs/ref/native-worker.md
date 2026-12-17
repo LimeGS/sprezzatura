@@ -234,6 +234,24 @@ job failure from a queue error. Check stderr and the terminal directory.
 
 ### Recover an interrupted queue
 
+Studio stores the assignment digest and workspace in a `native-publication-v1`
+record before the SDK publishes the assignment. Startup, scheduler ticks
+and request retries reconcile committed records. After a submission error,
+retry the same request with its original idempotency key. Without a key,
+inspect the project audit first. A lost commit acknowledgement can leave
+hidden staging even when the transaction did not commit.
+
+The SDK locks the run directory and checks the previous attempt before
+publishing. It verifies an existing assignment or claim without recreating
+it. Studio retains conflicting records for inspection and logs their IDs.
+An operator can investigate one conflict while other projects continue.
+
+The SDK also reports `RECONCILIATION_REQUIRED` when the producer saved
+`current.json` but the attempt has no visible assignment, claim, rejection
+or result. This status has no worker exit code. Stop producers and inspect
+the project audit and idempotency records before issuing another attempt.
+Preserve hidden files for diagnosis. Never move them into the live queue.
+
 At startup the worker checks retained claim and result digests. A claim
 without a terminal directory may have changed scientific output before an
 interruption. Recovery publishes `RECONCILIATION_REQUIRED` for that ID and

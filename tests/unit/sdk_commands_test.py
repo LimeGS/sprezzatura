@@ -13,6 +13,109 @@ from sprezzatura import commands, workflow
 
 
 class GeneratedCommands(unittest.TestCase):
+    def test_recover_committed_submission_once(self):
+        from sprezzatura.worker import CATALOGUE_SHA256, QueueError, WorkerQueue, encode
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            client = WorkerQueue(root, "b" * 64)
+            run = root / "run"
+            pending = root / "pending"
+            inbox = pending / "inbox"
+            for folder in (run, pending, inbox, pending / "claimed"):
+                folder.mkdir(mode=0o700)
+            (pending / "runtime.json").write_bytes(
+                encode(
+                    {
+                        "schema": "sprezzatura-queue-runtime-v1",
+                        "binary_sha256": client.binary_sha256,
+                        "catalogue_sha256": CATALOGUE_SHA256,
+                    }
+                )
+            )
+            committed = []
+
+            def persist(intent, response):
+                committed.append((intent, response))
+                raise ConnectionError("lost commit acknowledgement")
+
+            with (
+                patch("sprezzatura.worker.sync_dir", side_effect=OSError),
+                self.assertRaises(OSError),
+            ):
+                client.submit(
+                    run,
+                    {"operation": "run", "config_sha256": "d" * 64},
+                    commit_intent=persist,
+                )
+            self.assertEqual(committed, [])
+            self.assertFalse(list(inbox.iterdir()))
+            with self.assertRaises(ConnectionError):
+                client.submit(
+                    run,
+                    {"operation": "run", "config_sha256": "d" * 64},
+                    commit_intent=persist,
+                )
+            intent, response = committed[0]
+            self.assertFalse(list(inbox.glob("*.json")))
+            staged = next(inbox.iterdir())
+            raw = staged.read_bytes()
+            staged.write_bytes(raw + b" ")
+            with self.assertRaises(QueueError):
+                client.recover(run, intent)
+            self.assertFalse((run / "current.json").exists())
+            staged.write_bytes(raw)
+            with (
+                patch("sprezzatura.worker._publish", side_effect=OSError),
+                self.assertRaises(OSError),
+            ):
+                client.recover(run, intent)
+            client.recover(run, intent)
+            client.recover(run, intent)
+            published = inbox / (response["attempt_id"] + ".json")
+            self.assertEqual(list(inbox.iterdir()), [published])
+            published.write_bytes(raw + b" ")
+            with self.assertRaises(QueueError):
+                client.recover(run, intent)
+            published.write_bytes(raw)
+            published.rename(pending / "claimed" / published.name)
+            claimed = pending / "claimed" / published.name
+            claimed.write_bytes(raw + b" ")
+            with self.assertRaises(QueueError):
+                client.recover(run, intent)
+            claimed.write_bytes(raw)
+            client.recover(run, intent)
+            self.assertFalse(list(inbox.iterdir()))
+            self.assertEqual(client.status(run)["status"], "RUNNING")
+
+    def test_interrupted_publication_is_not_queued(self):
+        from sprezzatura.worker import WorkerQueue, digest, encode
+
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            run = root / "run"
+            inbox = root / "pending/inbox"
+            claimed = root / "pending/claimed"
+            for folder in (run, root / "pending", inbox, claimed):
+                folder.mkdir(mode=0o700)
+            client = WorkerQueue(root, "b" * 64)
+            attempt = "a" * 32
+            raw = encode({"attempt_id": attempt})
+            (run / "current.json").write_bytes(
+                encode({"attempt_id": attempt, "assignment_sha256": digest(raw)})
+            )
+            staged = inbox / ("." + attempt)
+            staged.write_bytes(raw)
+            self.assertEqual(client.status(run)["status"], "RECONCILIATION_REQUIRED")
+            self.assertEqual(list(inbox.iterdir()), [staged])
+            published = inbox / (attempt + ".json")
+            staged.rename(published)
+            self.assertEqual(client.status(run)["status"], "QUEUED")
+            published.rename(claimed / published.name)
+            self.assertEqual(client.status(run)["status"], "RUNNING")
+            (claimed / published.name).unlink()
+            self.assertEqual(client.status(run)["status"], "RECONCILIATION_REQUIRED")
+
     def test_single_publication_per_run(self):
         from concurrent.futures import ThreadPoolExecutor
         from threading import Event

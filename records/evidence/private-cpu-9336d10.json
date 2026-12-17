@@ -1,0 +1,70 @@
+{
+  "candidate": "9336d1086256534b4bb541f3e385eead9a454a54",
+  "scope": "private Linux CPU",
+  "checks": {
+    "build": {
+      "exit": 0,
+      "sha256": "8c35b1682f73592d30612d7b0fabdb384fcfff35cb5a076cb48b85b1368aa794"
+    },
+    "queue": {
+      "exit": 0,
+      "sha256": "1e1d5adb471d8e740c007ec3d14d767570eba46e11cacd7cd148bca57fc6bf80"
+    },
+    "oidc": {
+      "exit": 0,
+      "sha256": "993e5deb01bf9329e1ab5d1e1e3a893c2a3540d0ef6c8663999f0e5c25dfa912"
+    },
+    "web": {
+      "exit": 0,
+      "sha256": "c749b94a4194929374169654ca1a301c4e3b3bc5cee4ac7b2250a49c4c5ab105"
+    },
+    "crop": {
+      "exit": 0,
+      "sha256": "56cf915e1ed23f880371b2e3662cf75337ed2e0501118093ec23b31c69689fc4"
+    },
+    "restore": {
+      "exit": 0,
+      "sha256": "af289377a838770ce491f158780940241cd0da35530a6c7d1d55a74cdec68df1"
+    },
+    "worker": {
+      "exit": 0,
+      "sha256": "5678c5992fa57243183e8770983777a12791643be0a30333a57c76282fb3721d"
+    },
+    "worker-identity": {
+      "exit": 0,
+      "sha256": "d641482dabea4f99d1db09839030d5d7cb89a474b1754d5632f11f99229214b1"
+    },
+    "control": {
+      "exit": 0,
+      "sha256": "30ab6c9ebbff681721dfc64ad834b4a8ef5a8ff2356225bb6f2fbad715be4b61"
+    },
+    "control-identity": {
+      "exit": 0,
+      "sha256": "60c3f447b475abce9e4f98b91f2c36db862a9266eeaf70c9ab6955774a82fe5f"
+    },
+    "preview": {
+      "exit": 0,
+      "sha256": "a641871d6207aeed6801a47102c3eab272e4a5e4a04f5006751582eba88f3fd8"
+    },
+    "preview-identity": {
+      "exit": 0,
+      "sha256": "60c3f447b475abce9e4f98b91f2c36db862a9266eeaf70c9ab6955774a82fe5f"
+    },
+    "contract": {
+      "exit": 0,
+      "sha256": "5d496aca26298e291a70a3646c3a6eb0036d076f949526cc448207f882812e53"
+    }
+  },
+  "status": "BLOCKED",
+  "engine": "44379e2edc03d811abca3c0c77f6f2818c499c47752662de9908ec5984ccf74c",
+  "sdk": "cd5067993d6638b049e01f13c0bc983d6eb5eb812468efc7c524e0cc56386052",
+  "images": {
+    "worker": "sha256:3c2da8fff0ace2ad4c0936e445821d1593ac25f125fc7b2a5bcfa06aff1427c1",
+    "control": "sha256:d340c4ff48afe289874cad4b23616151cc1c64a1d26ae1c0a62259bebacf2000",
+    "preview": "sha256:d29fc5ef7188df88b380e2d38c0cd3567c07f1e52747aca14b5321f60d1581b5"
+  },
+  "container_engine": "7b2eaaf89304904c1e38bfbd2feea29140771395f7318d85f298697f46511e2f",
+  "contract": "c64ecf29565535188b24bc5cd54d072eb5bfbec242db899cbfd9fc9863053e69",
+  "local": "PASS",
+  "reason": "private HTTPS, OIDC or backup unavailable"
+}

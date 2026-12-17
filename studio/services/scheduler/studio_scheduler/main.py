@@ -13,6 +13,7 @@ from sqlalchemy import select
 from studio_api.db import SessionLocal, ensure_utc, init_db, session_scope
 from studio_api.models import ImportJob, RestoreJob, Run, StorageReservation, UploadSession, Worker
 from studio_api.services import admin as admin_service
+from studio_api.services import engine as native_engine
 from studio_api.services import resources as resources_service
 from studio_api.services import worker_service
 from studio_api.services.storage_admin import storage_roots_seed
@@ -181,6 +182,9 @@ def tick(config: Settings | None = None) -> dict:
         "reservations_released": expire_reservations(),
         "workers_offline": mark_workers_offline(config),
     }
+    if config.engine_sha256:
+        with SessionLocal() as session:
+            native_engine.reconcile(session)
     return result
 
 

@@ -9,6 +9,27 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class NativeInventory(unittest.TestCase):
+    def test_dispatch_and_historical_checks(self):
+        from tools.qualification.native_routes import audit
+
+        report = audit()
+        self.assertEqual(
+            report["counts"],
+            {
+                "retired": 4,
+                "unmapped": 8,
+                "alternative": 17,
+                "same_path": 31,
+            },
+        )
+        rows = report["operations"]
+        self.assertEqual(sum(row["queue_start"] for row in rows.values()), 7)
+        self.assertEqual(len({row["historical_check"] for row in rows.values()}), 60)
+        self.assertFalse(rows["wf.prepared_verify"]["queue_start"])
+        self.assertIn(
+            ["prepared build", "verify"], rows["wf.prepared_verify"]["continuations"]
+        )
+
     def test_historical_operations_and_current_paths(self):
         with (ROOT / "records/compatibility.csv").open() as stream:
             original = {

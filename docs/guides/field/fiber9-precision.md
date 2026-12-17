@@ -989,3 +989,92 @@ map passes. S3 remains reserved. The B3 tests check sparse supervision,
 deterministic continuation, candidate identity, native command lines,
 receipt recovery and selection of a different winner from the window
 probe. The 264³ CUDA run and generalization remain open.
+
+## Matched maps and traces for B3, V2 and Qual V2
+
+Use this comparison to separate localization, response width and path
+continuity. Wait for B3 selection to finish. Use the same Colab setup
+as above. Point `B3` and `V2` at the complete training directories and
+`MAPS` at a separate directory on Drive.
+
+```bash
+python -u -m fiber9q.tracing.map_study --colab \
+  --b3 "$B3" --v2 "$V2" --out "$MAPS"
+```
+
+The command uses `/content` by default. It checks the B3 winner in
+`selected.json` against the final training history, the native ranking
+in `results.json` and the 264³ export digest. It loads V2 step 6000
+and checks the SHA-256 of the published Qual V2 checkpoint. It keeps
+the training directories unchanged. A provisional B3 `best.json`
+alone cannot identify the native winner.
+
+All three models use 256³ windows with a 12-voxel halo on the same
+eight Dataset004 S1A validation cubes at 9 µm. Each model runs 22
+windows for a total of 66 plus warm-ups. Reuse each BF16 forward pass
+for five temperatures. Set `p = P(V) + P(H)` and apply
+`q = sigmoid(logit(p) / T)` before ridge extraction. Keep the V:H
+ratio and preserve the endpoints. T = 1 leaves both channels unchanged.
+The other values are 0.75, 0.50, 0.35 and 0.25. The native worker
+uses a ridge threshold of 0.25 and links each cube independently.
+This gives 120 complete traces. Count the shared network and map
+transfer time once per model and cube when estimating the total cost.
+The ridge timer includes the transform. Worker memory peaks include warm-up.
+
+### Read the measurements
+
+- **Localization.** Measure recall on 715,646 distinct human sites
+  with a known family. The geometric rule assigns 1,079 human runs to
+  V and 1,186 to H. It excludes 47 ambiguous runs from family scoring.
+  Compare hits at the annotated voxel and within 9 µm. Family recall
+  requires the correct V or H vote. Equal votes abstain. Pool counts
+  across cubes. Compare
+  thresholds of 0.25, 0.50 and 0.75 and equal volume budgets of 5%,
+  10% and 20% per cube. Use the original rank with flat ZYX tie order.
+  Temperature preserves rank and the family vote, so the budget scores
+  stay fixed. A threshold of 0.50 also selects the same sites.
+- **Response distribution.** Inspect histograms, mean binary entropy
+  and the fraction with `0.1 < q < 0.9`. The report separates human
+  sites from the whole volume. Low entropy alone cannot establish
+  accuracy or calibration. Unmarked voxels can contain fibres.
+- **Transverse profiles.** Use human geometry to choose up to 4,096
+  candidate centres per cube and retain isolated sections with a
+  usable tangent. Sample four lines normal to each tangent from −36
+  to +36 µm in 2.25 µm steps. Apply temperature on the voxel grid
+  before trilinear interpolation. Report peak displacement and full
+  width at half maximum for eligible detections. Read the detection
+  and censored counts with the widths. Profiles and contrast at 27 µm
+  include missed detections. Each valid cube summary has equal weight.
+- **Shape controls.** Compare the responses with hypothetical binary
+  tubes of radius 4.5, 9, 18 and 27 µm and a Gaussian with a standard
+  deviation of 13.5 µm within 18 µm. The
+  [public Qual training code](https://github.com/Qualzz/afv-fiber-9um-training-v2/blob/70b1f7bafe87872ba8c55d269a28adf229389bce/afv_training/augmentations.py#L134-L150)
+  separates sparse semantic targets on curves from an auxiliary
+  Gaussian target. These comparisons describe model responses.
+  Human centre lines provide no physical diameter measurements.
+- **Paired hits.** Compare the top 10% map with each rasterized trace
+  on the same human sites. Count same-family hits at zero and 9 µm.
+  A map hit can lack a corresponding path. The tracer uses the full
+  field, so a path can also cross sites outside the top 10%.
+- **Traces.** Compare balanced continuity and same-family length
+  coverage at 18 µm using the [trace definitions](#geometry-and-evidence).
+  Sharpening can change ridge detection and path linking even when
+  the top 10% stays fixed. Compare models first at T = 1. Treat
+  temperature choices on S1A as exploratory. B3 selection used S1A.
+  Qual training overlap is uncertain. S3 stays reserved.
+
+### Inspect and resume a comparison
+
+Open `summary.png`, `profiles.png` and `shape.png` under
+`$MAPS/<first 16 characters of the protocol digest>/`. Use `summary.csv`, `cubes.csv`, `scores.csv`
+and `paired.csv` with `results.json` for the numeric comparisons.
+Each `cubes/<id>/` directory contains `receipt.json`, 15 trace files
+such as `b3-1000.bin` for T = 1 and two figures. `maps.png` shows CT, total presence, family detail and the
+top 10% mask. `temperatures.png` compares all five temperatures.
+Human support determines the slice and detail region. The scores use
+the full cubes. Repeat the command to reuse verified cube outputs.
+
+The `test_map_*.py` tests cover input identity, score invariants,
+profile geometry, image alignment, reporting and recovery. The native
+self-test checks the temperature transform. A full run with the
+trained checkpoints on Blackwell remains open.

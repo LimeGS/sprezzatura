@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: Apache-2.0
-// Whole-cube tracing. The host sees only sparse ridge nodes and builds one
-// graph per family over the full acquisition, including all tile boundaries.
+// Whole-cube tracing. One graph per family spans all tile boundaries.
+// Map and temperature passes also retain the dense native probabilities.
 #include "trace_metrics.hpp"
 #include "trace_ablation.hpp"
 #include "ridge_cost.hpp"
@@ -253,6 +253,16 @@ void stitch(std::vector<float>& out, Dims n, std::span<const float> tile, int si
         }
 }
 
+// Apply ownership to subvoxel positions in global coordinates, before
+// optional auxiliary displacement. Keep the same rule across all passes.
+bool owned(RidgeNode& node, Tile x, Tile y, Tile z) {
+    auto& p = node.position;
+    p[0] += float(x.origin);
+    p[1] += float(y.origin);
+    p[2] += float(z.origin);
+    return x.owns(p[0]) && y.owns(p[1]) && z.owns(p[2]);
+}
+
 Nodes measure(Predictor& model, const File& path, Dims n, Seams& seams, int side, int border,
               bool timed, bool warm, Timing& timing, const Experiment& mode, Evidence& evidence) {
     Nodes output;
@@ -279,11 +289,7 @@ Nodes measure(Predictor& model, const File& path, Dims n, Seams& seams, int side
             if (heads) check(auxiliary[f].size()==nodes[f].size(),"missing auxiliary output");
             for (std::size_t i=0; i<nodes[f].size(); ++i) {
                 auto node = nodes[f][i];
-                auto& p = node.position;
-                p[0] += float(x.origin);
-                p[1] += float(y.origin);
-                p[2] += float(z.origin);
-                if (!x.owns(p[0]) || !y.owns(p[1]) || !z.owns(p[2])) continue;
+                if (!owned(node,x,y,z)) continue;
                 if (heads) {
                     const auto& raw = nodes[f][i].position;
                     Dims voxel{int(std::round(raw[0]))+x.origin, int(std::round(raw[1]))+y.origin,
@@ -315,6 +321,18 @@ Dims dimensions(const Json& job) {
     return n;
 }
 
+void save_presence(const File& folder, const std::vector<float>& out) {
+    const auto volume = out.size()/2;
+    for (std::size_t i=0; i<volume; ++i) {
+        const float v = out[i], h = out[i+volume];
+        check(v>=0 && h>=0 && v+h<=1.00001f,"invalid or uncovered V/H voxel");
+    }
+    std::ofstream stream(folder/"presence.f32",std::ios::binary);
+    stream.exceptions(std::ios::badbit | std::ios::failbit);
+    stream.write(reinterpret_cast<const char*>(out.data()),std::streamsize(out.size()*sizeof(float)));
+    stream.close();
+}
+
 // The map-only pass reads no annotations and never constructs ridges.
 // Use a separate worker so map downloads cannot affect trace timings.
 Json presence(Predictor& model, const Json& job, int side, int halo) {
@@ -328,17 +346,73 @@ Json presence(Predictor& model, const Json& job, int side, int halo) {
         stitch(out,n,tile,side,halo,x,y,z);
         ++windows;
     });
-    const auto volume = out.size()/2;
-    for (std::size_t i=0; i<volume; ++i) {
-        const float v = out[i], h = out[i+volume];
-        check(v>=0 && h>=0 && v+h<=1.00001f,"invalid or uncovered V/H voxel");
-    }
-    std::ofstream stream(folder/"presence.f32",std::ios::binary);
-    stream.exceptions(std::ios::badbit | std::ios::failbit);
-    stream.write(reinterpret_cast<const char*>(out.data()),std::streamsize(out.size()*sizeof(float)));
-    stream.close();
+    save_presence(folder,out);
     return Json(Json::Object{{"id",job.at("id")},{"windows",num(windows)},{"side",num(side)},
                              {"halo",num(halo)},{"values",num(out.size())}});
+}
+
+// One softmax per tile, retaining the halo for every ridge extraction.
+// A temperature only changes the joint foreground probability. Each set
+// of nodes forms an independent whole-cube graph, with fixed settings.
+Json sweep(Predictor& model, const Json& job, int side, bool warm, int halo) {
+    const File folder = job.at("folder").str();
+    const auto n = dimensions(job);
+    constexpr auto count = temperatures_milli.size();
+    std::array<Nodes,count> nodes;
+    std::array<double,count> ridge{};
+    std::vector<float> out(2ull*n[0]*n[1]*n[2],std::numeric_limits<float>::quiet_NaN());
+    Seams seams;
+    Timing timing;
+    visit_tiles(folder/"ct.u8",n,seams,side,halo,[&](const auto& data, Tile x, Tile y, Tile z, std::size_t) {
+        if (warm && timing.windows==0) {
+            const auto start = Clock::now();
+            model.sweep(data,halo);
+            timing.warmup = Clock::now()-start;
+        }
+        const auto tile = model.sweep(data,halo);
+        ++timing.windows;
+        timing.network_s += tile.network_s;
+        stitch(out,n,tile.presence,side,halo,x,y,z);
+        for (std::size_t k=0; k<count; ++k) {
+            ridge[k] += tile.ridge_s[k];
+            for (int f : {0,1}) for (auto node : tile.nodes[k][f])
+                if (owned(node,x,y,z)) nodes[k][f].push_back(node);
+        }
+    });
+    save_presence(folder,out);
+    std::array<std::vector<Curve>,count> predictions;
+    std::array<double,count> save_s{}, link_s{};
+    std::array<std::size_t,count> kinks{};
+    for (std::size_t k=0; k<count; ++k) {
+        Evidence evidence;
+        const auto start = Clock::now();
+        predictions[k] = trace(nodes[k],kinks[k],{},evidence);
+        const auto linked = Clock::now();
+        save(folder/("fibres-"+std::to_string(temperatures_milli[k])+".bin"),predictions[k]);
+        link_s[k] = std::chrono::duration<double>(linked-start).count();
+        save_s[k] = std::chrono::duration<double>(Clock::now()-linked).count();
+    }
+    // No annotation data enters the map, node or curve computations.
+    const auto annotations = truth(folder/"truth.bin",n);
+    Json::List traces;
+    for (std::size_t k=0; k<count; ++k) {
+        const auto start = Clock::now();
+        auto metrics = score(annotations,predictions[k],tolerance,seams);
+        save_s[k] += std::chrono::duration<double>(Clock::now()-start).count();
+        traces.emplace_back(Json::Object{
+            {"temperature_milli",num(temperatures_milli[k])},
+            {"nodes_v",num(nodes[k][0].size())}, {"nodes_h",num(nodes[k][1].size())},
+            {"kinks",num(kinks[k])}, {"ridge_s",num(ridge[k])}, {"link_s",num(link_s[k])},
+            {"save_score_s",num(save_s[k])}, {"metrics",std::move(metrics)}
+        });
+    }
+    const auto peak = model.pool_peak_bytes();
+    return Json(Json::Object{
+        {"id",job.at("id")}, {"backend",Json(model.describe())}, {"windows",num(timing.windows)},
+        {"side",num(side)}, {"halo",num(halo)}, {"values",num(out.size())},
+        {"network_s",num(timing.network_s)}, {"warmup_s",num(std::chrono::duration<double>(timing.warmup).count())},
+        {"pool_peak_bytes",peak ? num(peak) : Json()}, {"traces",Json(std::move(traces))}
+    });
 }
 
 Json run(Predictor& model, const Json& job, int side, bool timed, bool warm, const Experiment& mode, int halo) {
@@ -424,7 +498,26 @@ int parse_halo(int side, std::string_view arg) {
     throw std::invalid_argument("unsupported halo");
 }
 
+void check_temperature() {
+    for (int milli : temperatures_milli) {
+        float last = -1;
+        for (int i=0; i<=256; ++i) {
+            const float p = i/256.f;
+            float v = p*.25f, h = p*.75f;
+            temper_presence(v,h,milli);
+            const double expected = i==0 || i==256 ? p :
+                1./(1+std::exp(-std::log(double(p)/(1-p))*1000./milli));
+            check(std::abs((v+h)-expected)<1.e-7 && std::abs(h-v*3)<1.e-7f,
+                  "temperature probability or family ratio mismatch");
+            check(v+h>=last,"temperature broke monotonicity");
+            last = v+h;
+            if (milli==1000) check(v==p*.25f && h==p*.75f,"temperature control changed a probability");
+        }
+    }
+}
+
 void selftest() {
+    check_temperature();
     check_maps();
     check_partition(256,1,2,12);
     check_partition(264,1,2,8);
@@ -465,21 +558,23 @@ int main(int argc, char** argv) {
         }
         const bool refine = argc==11 && std::string_view(argv[8])=="refine";
         const bool maps = argc==10 && std::string_view(argv[8])=="presence";
-        check(refine || maps || argc==8 || ((argc==9 || argc==11) && std::string_view(argv[8])=="profile"),
+        const bool temperatures = argc==10 && std::string_view(argv[8])=="sweep";
+        check(refine || maps || temperatures || argc==8 || ((argc==9 || argc==11) && std::string_view(argv[8])=="profile"),
               "usage: trace DEVICE KIND WEIGHTS SHA256 CHECKPOINT_SHA256 JOBS_JSON SIDE "
-              "[profile [VARIANT THRESHOLD_MILLI] | refine VARIANT HALO | presence HALO]");
+              "[profile [VARIANT THRESHOLD_MILLI] | refine VARIANT HALO | presence HALO | sweep HALO]");
         const int side = tile_side(argv[2],argv[7]);
-        const int halo = refine || maps ? parse_halo(side,argv[argc-1]) : default_halo;
+        const int halo = refine || maps || temperatures ? parse_halo(side,argv[argc-1]) : default_halo;
         const bool timed = argc>=9;
         const Experiment mode = refine ? refine_experiment(argv[2],argv[9]) :
                                 argc==11 ? experiment(argv[2],argv[9],argv[10]) : Experiment{};
-        check(side<=192 || mode.variant || maps,"wide contexts require explicit ablation mode");
+        check(side<=192 || mode.variant || maps || temperatures,"wide contexts require explicit ablation mode");
         const auto jobs = wf::flow::read_json(argv[6]);
         Predictor model(argv[1],argv[2],argv[3],argv[4],argv[5],side);
         bool warm = timed;
         for (const auto& job : jobs.array()) {
             std::cerr << "  " << job.at("id").str() << std::endl;
-            const auto record = maps ? presence(model,job,side,halo) : run(model,job,side,timed,warm,mode,halo);
+            const auto record = temperatures ? sweep(model,job,side,warm,halo) :
+                                maps ? presence(model,job,side,halo) : run(model,job,side,timed,warm,mode,halo);
             std::cout << record.dump() << std::endl;
             warm = false;
         }

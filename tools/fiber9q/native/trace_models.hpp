@@ -2,6 +2,7 @@
 
 #include "wf/ridge.hpp"
 #include "trace_aux.hpp"
+#include "trace_temperature.hpp"
 
 #include <array>
 #include <cstddef>
@@ -12,6 +13,14 @@
 #include <vector>
 
 namespace f9trace {
+
+/// Shared inference at native resolution followed by one ridge pass per temperature.
+struct SweepTile {
+    std::vector<float> presence;
+    double network_s = 0;
+    std::array<double,temperatures_milli.size()> ridge_s{};
+    std::array<std::array<std::vector<wf::flow::RidgeNode>,2>,temperatures_milli.size()> nodes;
+};
 
 /// Resident, batch-one presence network and the common native ridge detector.
 /// For fiber9q, path and digest refer to the export manifest. For qual, they
@@ -28,6 +37,9 @@ public:
 
     /// Native softmax maps before tracing or trimming, float32 [V,H] × Z × Y × X.
     std::vector<float> probabilities(std::span<const std::uint8_t> ct);
+
+    /// Keep full halos during each transformation and ridge measurement.
+    SweepTile sweep(std::span<const std::uint8_t> ct, int border);
 
     /// CT is contiguous uint8 ZYX. Returned families correspond to classes
     /// 1 and 2. Coordinates are XYZ in the full input tile, including halo.

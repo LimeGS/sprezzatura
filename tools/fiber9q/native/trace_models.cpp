@@ -64,6 +64,25 @@ std::vector<float> normalize(std::span<const std::uint8_t> ct) {
     for (std::size_t i = 0; i < ct.size(); ++i) x[i] = (float(ct[i])-float(mean))/scale;
     return x;
 }
+auto detect(nn::Backend& backend, const nn::Tensor& p, std::size_t border, float min_strength) {
+    // Use the backend's finite check so invalid probabilities cannot silently
+    // become an empty trace. The pooled bytes are discarded, never traced.
+    std::vector<std::uint8_t> pooled;
+    require(backend.fibre_bytes(p, border, false, pooled), "nonfinite probabilities");
+    nn::RidgeMeasure options;
+    options.min_strength = min_strength;
+    // Hold the 16-voxel baseline's radius (12) fixed across the halo sweep.
+    options.full_slab = border < 16;
+    auto nodes = backend.ridge_nodes(p, 0, border, options);
+    for (const auto& family : nodes) {
+        for (const auto& node : family) {
+            const auto finite = [](float v) { return std::isfinite(v); };
+            require(std::ranges::all_of(node.position, finite) && std::ranges::all_of(node.direction, finite) &&
+                    std::ranges::all_of(node.normal, finite) && finite(node.strength), "nonfinite ridge node");
+        }
+    }
+    return nodes;
+}
 } // namespace
 
 struct Predictor::Impl {
@@ -177,25 +196,47 @@ std::array<std::vector<wf::flow::RidgeNode>, 2> Predictor::predict(std::span<con
         impl_->backend->wait();
         *network_s += std::chrono::duration<double>(Clock::now()-start).count();
     }
-    // Use the backend's finite check so invalid probabilities cannot silently
-    // become an empty trace. The pooled bytes are discarded, never traced.
-    std::vector<std::uint8_t> pooled;
-    require(impl_->backend->fibre_bytes(p, std::size_t(border), false, pooled), "nonfinite probabilities");
-    nn::RidgeMeasure options;
-    options.min_strength = min_strength;
-    // Hold the 16-voxel baseline's radius (12) fixed across the halo sweep.
-    options.full_slab = border < 16;
-    auto nodes = impl_->backend->ridge_nodes(p, 0, std::size_t(border), options);
-    for (const auto& family : nodes) {
-        for (const auto& node : family) {
-            const auto finite = [](float v) { return std::isfinite(v); };
-            require(std::ranges::all_of(node.position, finite) && std::ranges::all_of(node.direction, finite) &&
-                    std::ranges::all_of(node.normal, finite) && finite(node.strength), "nonfinite ridge node");
-        }
-    }
+    auto nodes = detect(*impl_->backend,p,std::size_t(border),min_strength);
     if (aux) *aux = gather_aux(impl_->gpu ? impl_->backend.get() : nullptr,full,std::move(p),nodes);
     if (network_s) impl_->backend->wait();
     return nodes;
+}
+
+SweepTile Predictor::sweep(std::span<const std::uint8_t> ct, int border) {
+    using Clock = std::chrono::steady_clock;
+    const auto side = impl_->side;
+    require(border>=8 && std::size_t(border)<side/2, "invalid ridge border");
+    auto& backend = *impl_->backend;
+    SweepTile out;
+    backend.wait();
+    const auto start = Clock::now();
+    const auto raw = impl_->infer(ct,nullptr);
+    require(raw.shape == nn::Shape{1,2,side,side,side} && !raw.half && !raw.last, "invalid presence layout");
+    out.presence = backend.download(raw);
+    check_presence(out.presence,ct.size());
+    out.network_s = std::chrono::duration<double>(Clock::now()-start).count();
+    for (std::size_t k=0; k<temperatures_milli.size(); ++k) {
+        const auto t0 = Clock::now();
+        const int milli = temperatures_milli[k];
+        auto calibrated = raw;
+        if (milli!=1000) {
+            calibrated = backend.cast_copy(raw,false);
+            auto* p = static_cast<float*>(calibrated.data.get());
+            if (impl_->gpu) {
+#ifdef WF_NN_CUDA
+                temper_gpu(p,ct.size(),milli);
+#else
+                throw std::runtime_error("CUDA unavailable for presence transform");
+#endif
+            } else {
+                for (std::size_t i=0; i<ct.size(); ++i) temper_presence(p[i],p[i+ct.size()],milli);
+            }
+        }
+        out.nodes[k] = detect(backend,calibrated,std::size_t(border),.25f);
+        backend.wait();
+        out.ridge_s[k] = std::chrono::duration<double>(Clock::now()-t0).count();
+    }
+    return out;
 }
 
 } // namespace f9trace

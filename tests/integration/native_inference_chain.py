@@ -53,7 +53,7 @@ class Weights:
         path: Path,
         group: str,
         *,
-        cfg: dict[str, str] | None = None,
+        cfg: dict[str, str | float] | None = None,
         ema: "Weights | None" = None,
     ) -> None:
         # Write the same stored zip and protocol-2 tensor records as the
@@ -72,7 +72,11 @@ class Weights:
             if cfg:
                 data += text("cfg") + b"}("
                 for key, value in cfg.items():
-                    data += text(key) + text(value)
+                    data += text(key) + (
+                        text(value)
+                        if isinstance(value, str)
+                        else b"G" + struct.pack(">d", value)
+                    )
                 data += b"u"
             data += text(group) + b"}("
             items = list(self.tensors.items())
@@ -118,7 +122,12 @@ def fibre_checkpoint(path: Path) -> None:
 
 
 def winding_checkpoint(
-    path: Path, *, surface: bool = False, fault: str = "", ramp: bool = False
+    path: Path,
+    *,
+    surface: bool = False,
+    fault: str = "",
+    ramp: bool = False,
+    turns: float | str = "0.25",
 ) -> None:
     # Keep the retired architecture only as a negative fixture.
     # One attention block and the remaining residual branches have zero weights.
@@ -191,7 +200,7 @@ def winding_checkpoint(
             w.conv("heads.phasor." + name, outputs=1)
         w.add("heads.phasor.ev_proj.bias", 1)
         w.add("heads.phasor.out_proj.bias", 1)[0] = 10  # tanhf(10) rounds to 1
-        cfg = {"pooled_phasor_grid": "4", "pooled_phasor_max_turns": "0.25"}
+        cfg = {"pooled_phasor_grid": "4", "pooled_phasor_max_turns": turns}
         # Leave a complete raw model with a different band prediction. The
         # averaged parameters must win, or fail if the EMA group is damaged.
         ema = Weights()
@@ -342,7 +351,35 @@ def check_render(directory: Path, meta: dict) -> dict[int, tuple[float, float]]:
     return center
 
 
+def check_surface_config(worker: Path, root: Path) -> None:
+    quant = worker.with_name("sprezzatura-nn-quant")
+    for i, turns in enumerate((8.0000004, math.inf, math.nan, "1bad", 0.0000004, 8.0)):
+        path = root / f"turns-{i}.pt"
+        winding_checkpoint(path, surface=True, turns=turns)
+        valid = turns in (0.0000004, 8.0)
+        commands = [[worker, "surface-maps", "cpu", path, "32"]]
+        if quant.exists() and not valid:
+            commands.append([quant, "cpu", "winding", path, "32", "bf16"])
+        for cmd in commands:
+            result = subprocess.run(
+                cmd,
+                check=False,
+                input=bytes(32**3),
+                capture_output=True,
+                env={"SPREZZATURA_NN_CHECKPOINT_SHA256": digest(path)},
+                timeout=30,
+            )
+            if valid:
+                require(result.returncode == 0, result.stderr)
+            else:
+                require(
+                    result.returncode and b"invalid phasor record" in result.stderr,
+                    (turns, result.stderr),
+                )
+
+
 def check_stream(worker: Path, root: Path, weights: Path) -> None:
+    check_surface_config(worker, root)
     stage = root / "stream-check"
     stage.mkdir()
     env = {"PATH": "/nonexistent", "SPREZZATURA_NN_CHECKPOINT_SHA256": digest(weights)}
@@ -373,7 +410,16 @@ def check_stream(worker: Path, root: Path, weights: Path) -> None:
         invalid.write_bytes(b"invalid zip")
 
     # Independent scalar reference for the two-level skip fixture. The bright
-    # voxel repeats every eight columns. The residual branch contributes zero.
+    # voxel repeats every eight columns. Shift pairs of rows and planes by
+    # different even offsets to preserve pooling and expose Y/Z transposes.
+    def volume(line: bytes, step: int, side: int) -> bytes:
+        data = bytearray()
+        for z in range(0, side, step):
+            for y in range(0, side, step):
+                offset = (2 * (y // 2) + 6 * (z // 2)) % 8 // step
+                data.extend((line[offset:] + line[:offset]) * (side // 8))
+        return bytes(data)
+
     def reference(pattern: bytes) -> bytes:
         row = list(map(float, pattern))
         for i in range(3):
@@ -393,7 +439,7 @@ def check_stream(worker: Path, root: Path, weights: Path) -> None:
                 line = bytes(
                     round(255 * sum(p[j : j + step]) / step) for j in range(0, 8, step)
                 )
-                result.extend(line * 4 * (32 // step) ** 2)
+                result.extend(volume(line, step, 32))
         return bytes(result)
 
     host, child = socket.socketpair()
@@ -430,7 +476,7 @@ def check_stream(worker: Path, root: Path, weights: Path) -> None:
                 for batch in (patterns[:2], patterns[2:]):
                     host.sendall(b"B" + struct.pack("<I", len(batch)))
                     for pattern in batch:
-                        host.sendall(pattern * (64**3 // 8))
+                        host.sendall(volume(pattern, 1, 64))
                     require(stream.read(1) == b"Y", "batch reply")
                     for pattern in batch:
                         expected = expected_maps[pattern]
@@ -675,6 +721,20 @@ def exercise(binary: Path, root: Path, provider: Path | None = None) -> None:
     ):
         model = f"bad-{fault}.pt"
         winding_checkpoint(root / model, surface=True, fault=fault)
+        quant = worker.with_name("sprezzatura-nn-quant")
+        if quant.exists():
+            rejected = subprocess.run(
+                [quant, "cpu", "winding", root / model, "32", "bf16"],
+                check=False,
+                env={"SPREZZATURA_NN_CHECKPOINT_SHA256": digest(root / model)},
+                input=b"",
+                capture_output=True,
+                timeout=30,
+            )
+            require(
+                rejected.returncode and b"model/EMA mismatch" in rejected.stderr,
+                rejected.stderr,
+            )
         try:
             run(*infer[:-1], "bad", model=model)
         except RuntimeError as exc:

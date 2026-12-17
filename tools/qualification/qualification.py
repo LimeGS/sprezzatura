@@ -163,6 +163,7 @@ def plan(action: str, out: Path) -> list[Check]:
             build_dir,
             "-DWF_CT=ON",
             "-DWF_WORKFLOW=ON",
+            "-DWF_NN=ON",
             "-DWF_QUAL=ON",
             "-DWF_GEOMETRY=ON",
             "-DWF_WERROR=ON",
@@ -192,6 +193,15 @@ def plan(action: str, out: Path) -> list[Check]:
             requires=("ct-build",),
         )
     if cpu or action == "test-ct":
+        add(
+            "ridge-contact",
+            py,
+            "-IS",
+            "tests/integration/native_inference_chain.py",
+            build_dir / "sprezzatura-nn",
+            "--qualify-ridge",
+            requires=("ct-build",),
+        )
         add(
             "installed-identity",
             science,

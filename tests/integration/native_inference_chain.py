@@ -492,7 +492,7 @@ def check_stream(worker: Path, root: Path, weights: Path) -> None:
                 worker_process.kill()
 
 
-def check_crossed_layers(worker: Path, *, contact: bool) -> None:
+def check_crossed_layers(worker: Path, *, contact: bool, strict: bool = False) -> None:
     # Independent analytic ground truth from the historical SDK-082 fixture.
     raw = bytearray()
     for family in (0, 1):
@@ -530,7 +530,7 @@ def check_crossed_layers(worker: Path, *, contact: bool) -> None:
                 # At the artificial cut the horizontal tube terminates abruptly.
                 # Its measured tangent and centre are no longer those of an
                 # infinite tube. The uncut fixture checks every node here too.
-                if x >= 52 and abs(z - 49.5) <= 12:
+                if not strict and x >= 52 and abs(z - 49.5) <= 12:
                     continue
             require(abs((node[family] - 2) % 12 - 6) < 0.2, node)
             require(abs((z - 8 * family + 8) % 16 - 8) < 0.2, node)
@@ -865,7 +865,17 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("binary", type=Path)
     parser.add_argument("--provider", type=Path)
+    parser.add_argument(
+        "--qualify-ridge",
+        action="store_true",
+        help="Check SDK-082 including all contact transitions",
+    )
     options = parser.parse_args()
+    if options.qualify_ridge:
+        check_crossed_layers(
+            options.binary.resolve(strict=True), contact=True, strict=True
+        )
+        raise SystemExit(0)
     with tempfile.TemporaryDirectory(prefix="native-inference-") as tmp:
         exercise(
             options.binary.resolve(strict=True),

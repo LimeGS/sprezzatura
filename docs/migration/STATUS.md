@@ -19,6 +19,20 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Verification and limits
 
+Candidate `9336d10` passed all 13 local steps. The
+[pilot result](../../records/evidence/private-cpu-9336d10.json) identifies
+the tested binaries, images and logs. All eight starts matched across
+CLI, SDK, HTTP, MCP and Chromium for the selected products. Two starts
+paused. The PHerc0139 replay had zero maximum XYZ deviation. Physical
+review remains unassessed. The isolated PostgreSQL upgrade and rollback
+rehearsal passed with synthetic data.
+
+The P0 branch starts at `c4335f5`. The [private CPU pilot](native-studio.md#private-linux-cpu-pilot)
+requires a trusted HTTPS origin, two OIDC identities, a private project and
+a verified backup from the running deployment. These inputs were unavailable.
+Keep private access closed. The historical matrix still has 240 operation
+checks and nine global checks open.
+
 The [fibre CPU evidence](https://github.com/LimeGS/sprezzatura/blob/1f5d45c068a63b9c35d9c647d3f62f680c3aad5f/records/evidence/native-fibre-cpu.json)
 records synthetic SDK-072 and SDK-082 checks on `15ab3f0`. The engine and
 integration test sources match `020114d`. The contact check covers both

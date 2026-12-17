@@ -514,9 +514,9 @@ completed atlas alone gives no global convergence guarantee.
 **Blocked in the native candidate.** `migration.migrate` refuses historical
 `winding-block-solve-v1` input before writing. The manifest alone does not
 reconstruct the observation operator for an independent residual check.
-Keep the source and its inputs. `rollback` only restores an existing pinned
-`sprezzatura-block-migration-v1` backup with the Core codec. It does not
-convert a session. The following procedure is historical.
+Keep the source and its inputs. Use [archive and rollback](../guides/field/checkpoint-migration.md#preserve-a-stopped-generation)
+with independent checkpoint and run digests to preserve a committed
+generation with the Core codec. The following conversion procedure is historical.
 
 The [checkpoint migration guide](../guides/field/checkpoint-migration.md) covers the supported
 CPU inputs, required receipts, independent residual comparison and rollback.

@@ -1232,6 +1232,12 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
         json.dumps([candidate, record], sort_keys=True).encode()
     ).hexdigest()
     unmet = [name for name in check.requires if prior[name]["status"] != "PASS"]
+    if check.name in ("gpu-single", "gpu-multi"):
+        allowed = {f"{candidate}:0,1"}
+        if check.name == "gpu-single":
+            allowed.add(f"{candidate}:0")
+        if os.environ.get("SPREZZATURA_GPU_AUTHORIZATION") not in allowed:
+            unmet.append("SPREZZATURA_GPU_AUTHORIZATION")
     if check.missing or unmet:
         return record | {"status": "BLOCKED", "unmet": unmet}
     log = out / f"{check.name}.log"

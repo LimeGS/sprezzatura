@@ -132,6 +132,20 @@ def main() -> int:
     restore.add_argument("source", type=Path)
     restore.add_argument("destination", type=Path)
     restore.add_argument("--checkpoint-sha256", required=True)
+    pins = restore.add_mutually_exclusive_group(required=True)
+    pins.add_argument("--run-sha256", help="independent digest of RUN.json")
+    pins.add_argument(
+        "--trust-legacy-report",
+        action="store_true",
+        help="only for an independently authenticated old report",
+    )
+    backup = commands.add_parser(
+        "archive", help="preserve a stopped scientific generation"
+    )
+    backup.add_argument("source", type=Path)
+    backup.add_argument("destination", type=Path)
+    backup.add_argument("--checkpoint-sha256", required=True)
+    backup.add_argument("--run-sha256", required=True)
     for name in (
         "inspect",
         "plan",
@@ -165,12 +179,12 @@ def main() -> int:
         parser.error("duplicate --coarse-factor")
     factor = args.coarse_factor[0] if args.coarse_factor else None
     try:
-        if args.command in ("migrate", "rollback"):
-            from .migration import migrate, rollback
+        if args.command in ("migrate", "rollback", "archive"):
+            from .migration import archive, migrate, rollback
 
             if args.amg:
                 raise ValueError("checkpoint migration uses the recipe preconditioner")
-            if args.command == "rollback":
+            if args.command in ("archive", "rollback"):
                 if (
                     args.executable != "sprezzatura-native"
                     or args.block_size is not None
@@ -178,12 +192,22 @@ def main() -> int:
                     or factor is not None
                     or args.spill_rows
                 ):
-                    raise ValueError("rollback takes no solver controls")
-                receipt = rollback(
-                    args.source,
-                    args.destination,
-                    checkpoint_sha256=args.checkpoint_sha256,
-                )
+                    raise ValueError(f"{args.command} takes no solver controls")
+                if args.command == "archive":
+                    receipt = archive(
+                        args.source,
+                        args.destination,
+                        checkpoint_sha256=args.checkpoint_sha256,
+                        run_sha256=args.run_sha256,
+                    )
+                else:
+                    receipt = rollback(
+                        args.source,
+                        args.destination,
+                        checkpoint_sha256=args.checkpoint_sha256,
+                        run_sha256=args.run_sha256,
+                        trust_legacy_report=args.trust_legacy_report,
+                    )
             else:
                 receipt = migrate(
                     args.recipe,

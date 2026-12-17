@@ -206,6 +206,7 @@ sdk.grid,GridOperator.gradient GridOperator.adjoint GridOperator.matvec GridOper
 sdk.grid,PhysicalGrid.interpolate,candidate,grid.h,wf_grid_sample_v1,tests/integration/native_grid.py,Single-point wrapper around the native batch sampler.
 sdk.grid,PhysicalGrid.point_stencil PhysicalGrid.constraint_stencil,candidate,grid.h,wf_grid_stencil_v1,tests/integration/native_grid.py,Physical stencil dispatch.
 sdk.grid,PhysicalGrid.sample,candidate,grid.h,wf_grid_sample_v1,tests/integration/native_grid.py,Physical sampling.
+sdk.migration,archive,control,,,,Preserve a stopped generation with external checkpoint and run digests. Core verifies the stored chunks.
 sdk.migration,migrate,gap,,,,Refuse historical block conversion before writing. A fresh native recovery does not reconstruct the observation operator.
 sdk.migration,rollback,control,,,,Restore a pinned legacy filesystem generation into a fresh directory. Native field recovery does not perform this rollback.
 sdk.plan,Plan.bounds,candidate,plan.h,wf_plan_bounds_v1,tests/integration/native_plan.py,Plan bounds.

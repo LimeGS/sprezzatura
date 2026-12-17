@@ -5,13 +5,39 @@ refuses `winding-block-solve-v1` before writing. Keep the original generation,
 recipe, inputs and historical environment. The archive does not establish
 the observation operator needed for independent numerical verification.
 
+### Preserve a stopped generation
+
+Install the SDK and matching Core codec. Stop the writers and obtain the
+SHA-256 values for `CHECKPOINT.json` and `RUN.json` from trusted records.
+Use separate, new paths for the archive and restored generation.
+
+```sh
+sprezzatura-sdk archive "$OLD" "$ARCHIVE" --checkpoint-sha256 "$PIN" --run-sha256 "$RUN_PIN"
+sprezzatura-sdk rollback "$ARCHIVE" "$RESTORED" --checkpoint-sha256 "$PIN" --run-sha256 "$RUN_PIN"
+```
+
+`archive` holds shared leases, verifies the referenced chunks with the
+Core decoder and publishes a copy marked `archive-only`. The copy covers
+the committed generation. Preserve the recipe, original inputs and
+historical software separately. Keep both pins outside the archive and
+always supply them on restore. The checkpoint digest alone cannot detect
+a coordinated change to the run record and the archive report.
+
+### Restore an older archive
+
 For an existing `sprezzatura-block-migration-v1` archive, install the matching
 Core codec and SDK. Stop all writers. Obtain the original checkpoint digest
 from a trusted record outside the archive. Use a fresh destination:
 
 ```sh
-sprezzatura-sdk rollback "$ARCHIVE" "$NEW_DIRECTORY" --checkpoint-sha256 "$PIN"
+sprezzatura-sdk rollback "$ARCHIVE" "$NEW_DIRECTORY" --checkpoint-sha256 "$PIN" --run-sha256 "$RUN_PIN"
 ```
+
+Older callers must now supply the run digest. Only for a legacy report
+authenticated independently, `--trust-legacy-report` (Python:
+`trust_legacy_report=True`) explicitly accepts the run digest from that
+report in place of `--run-sha256`. Never use this option for an untrusted
+archive or a new backup.
 
 This restores committed bytes. It does not certify a residual or resume a
 native session. Keep the source until independent verification is complete.

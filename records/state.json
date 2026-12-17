@@ -21,6 +21,62 @@
     "qualified": false
   },
   "native_studio_queue": {
+    "private_cpu_pilot": {
+      "candidate": "9336d1086256534b4bb541f3e385eead9a454a54",
+      "acceptance": "make qualify-private-pilot",
+      "result": "records/evidence/private-cpu-9336d10.json",
+      "result_sha256": "83161576ff2cc9ccf4b4ccc865a0ca74956502e650cb3b339f4ade56ce294db5",
+      "local_checks_passed": 13,
+      "sdk_queue_tests": 11,
+      "oidc_and_settings_tests": 23,
+      "chromium_tests": 7,
+      "starts_compared": 8,
+      "paused_starts": ["prepared build", "scroll run"],
+      "routes": ["CLI", "SDK", "HTTP", "MCP", "Web"],
+      "PHerc0139": {
+        "relative_residual": 9.2228312758996809e-11,
+        "faces": 42774,
+        "vertices": 21845,
+        "max_xyz_delta_um": 0,
+        "physical_review": "unassessed"
+      },
+      "check_fast_tests": 269,
+      "check_fast_log_sha256": "1c433b4ac214d9ed4cc662d32eb816f0af7efcfb98b7cfe6a596ffded8ee61f7",
+      "verify_pilot": "PASS",
+      "verify_pilot_log_sha256": "ccabe82e260cd7f911dbb44392cf382d1ac4167d6f3dde18ace8aeb0dd0677e4",
+      "installed_archive_tests": 6,
+      "installed_worker_tests": 4,
+      "packages_manifest_sha256": "b638de4d47fa22f3f89d192b69e771379d685afd00dd5dd1a0bd8d1888b234c9",
+      "planned_release_jobs": 47,
+      "synthetic_postgresql_upgrade_and_rollback": "PASS",
+      "upgrade_log_sha256": "1bb4dba96478002202166127c2927da1e17e42cad65331f5f2675aa5ac9093af",
+      "isolated_readiness": {
+        "image_build_candidate": "b97fd4b771c450f5e92bbe2ca782087ea5f14f32",
+        "worker_offline_http": 503,
+        "worker_online_http": 200,
+        "database": "SQLite in memory",
+        "network": "none",
+        "read_only_root": true
+      },
+      "deployment": "BLOCKED",
+      "missing": ["trusted HTTPS origin", "two OIDC test identities", "private project", "deployment backup and trusted manifest digest"],
+      "production": "NO-GO",
+      "matrix_outstanding": 249,
+      "qualified": false
+    },
+    "p0_review": {
+      "base": "c4335f5ed37f5a607d94c326993824ac23d5f07d",
+      "implementation": "362f6245f87e0555a5f27f8120d8c3fb2da96d1f",
+      "sdk_wheel_sha256": "2ee610d12a28bcc4594b36c372b92c527223fcd610d12ddf714ffb6373e44b7b",
+      "core_wheel_sha256": "a873ba5d4757820354294a254ca319782c92d9f28c7e382297daa703d4508484",
+      "installed_archive_tests": 6,
+      "route_report_sha256": "8b916773292baf40228eeffbe4dab3500590e13b6e6e6353b320c8f16841a2ca",
+      "synthetic_restore_manifest_sha256": "3b5ddff408938ec3e3fc6886dc56aa7bd4ed931c995f3c4abe3060d796f42f10",
+      "restore_scope": "Isolated local Compose with synthetic data and unchanged Studio tools from c4335f5",
+      "hardware_harness": "CPU_ONLY",
+      "matrix_outstanding": 249,
+      "qualified": false
+    },
     "fibre_cpu_review": {
       "tested_candidate": "15ab3f02a03c9f38ec8ea6f5d463f13237f3c2cd",
       "matching_engine_and_tests": "020114db9bdfeaaebbeabda103e2f92a40e09a04",

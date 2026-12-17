@@ -21,6 +21,7 @@ from .errors import ApiError, error_response
 from .mcp_server import StudioMCP
 from .routers import admin, execution, experiments, library, mesh, projects, resources, storage, viewer, workers
 from .routers import engine as engine_routes
+from .services.engine import reconcile
 from .services.storage_admin import storage_roots_seed
 from .settings import settings
 
@@ -37,6 +38,8 @@ async def lifespan(app: FastAPI):
         storage_roots_seed(session, config)
         project = seed_default_project(session, config)
         session.commit()
+        if config.engine_sha256:
+            reconcile(session)
     log.info(
         "studio api ready", extra={"data_root": str(config.data_root), "project": project.slug if project else None}
     )

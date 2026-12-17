@@ -13,6 +13,49 @@ from sprezzatura import commands, workflow
 
 
 class GeneratedCommands(unittest.TestCase):
+    def test_worker_boundary(self):
+        from sprezzatura.worker import Controls, QueueError, capabilities
+
+        catalogue = json.loads((ROOT / "apps/native/catalogue.json").read_bytes())
+        self.assertEqual(
+            list(catalogue["queue"]), [item["invocation"] for item in capabilities()]
+        )
+        with self.assertRaises(QueueError):
+            Controls(iterations=0).arguments("scroll merge")
+        with self.assertRaises(QueueError):
+            Controls(until="mesh").arguments("prepared resume")
+        for name in ("routers/engine.py", "services/engine.py"):
+            code = (ROOT / "studio/services/api/studio_api" / name).read_text()
+            self.assertIn("from sprezzatura.worker import", code)
+            for forbidden in ("sprezzatura-attempt-v1", "argv", "subprocess", "inbox"):
+                self.assertNotIn(forbidden, code)
+
+    def test_retired_runtime(self):
+        self.assertFalse((ROOT / "components/cli").exists())
+        for folder in ("apps/native", "engine/src", "python/sprezzatura/src"):
+            for path in (ROOT / folder).rglob("*"):
+                if path.suffix in {".cpp", ".hpp", ".py", ".json", ".cu"}:
+                    self.assertNotRegex(
+                        path.read_text(),
+                        r"(?i)build-atlas|qual-v2|flatboi|helana|winding_field\b|winding-field-cli",
+                        str(path),
+                    )
+
+    def test_historical_conversion_never_starts_a_new_run(self):
+        from sprezzatura import EngineError
+        from sprezzatura.migration import migrate
+
+        with tempfile.TemporaryDirectory() as directory:
+            source = Path(directory) / "old"
+            source.mkdir()
+            checkpoint = source / "CHECKPOINT.json"
+            checkpoint.write_bytes(b"corrupt")
+            target = source.with_name("new")
+            with self.assertRaisesRegex(EngineError, "Unsupported"):
+                migrate(source / "recipe", source, target)
+            self.assertEqual(checkpoint.read_bytes(), b"corrupt")
+            self.assertFalse(target.exists())
+
     def test_module_matches_the_catalogue(self):
         # SDK-104: the typed wrappers are generated from apps/native/catalogue.json.
         result = subprocess.run(

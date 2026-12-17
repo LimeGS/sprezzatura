@@ -146,7 +146,7 @@ def installed(temp, wheel, version, native, *, bare_runtime=False):
     venv = temp / "env"
     scripts = venv / "bin"
     python = scripts / "python"
-    cli = scripts / "sprezzatura"
+    cli = scripts / "sprezzatura-sdk"
     env = {
         k: v
         for k, v in os.environ.items()
@@ -185,6 +185,8 @@ def installed(temp, wheel, version, native, *, bare_runtime=False):
         f"{wheel}[solver]",
     )
     install_s = time.monotonic() - start
+    if (scripts / "sprezzatura").exists():
+        raise RuntimeError("SDK shadows the native workflow executable")
     run(*pip, "check")
     measurements = []
     for _ in range(2):

@@ -18,7 +18,7 @@ arrays = ["numpy>=1.26,<3"]
 sparse = ["numpy>=1.26,<3", "scipy>=1.11,<2"]
 
 [project.scripts]
-sprezzatura = "sprezzatura.cli:main"
+sprezzatura-sdk = "sprezzatura.cli:main"
 
 [tool.setuptools.package-data]
 sprezzatura = ["py.typed"]

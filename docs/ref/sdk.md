@@ -1,6 +1,6 @@
 # Sprezzatura SDK
 
-The private wheel supplies a typed Python interface and the `sprezzatura`
+The private wheel supplies a typed Python interface and the `sprezzatura-sdk`
 command. The [SDK contracts](../specs/sdk.md) cover the session, scientific
 adapters and prediction inputs. The wheel and the native workflow executable
 share the name `sprezzatura`. Check the executable path before running examples.
@@ -89,8 +89,8 @@ python -m venv /tmp/sprezzatura-sdk
 . /tmp/sprezzatura-sdk/bin/activate
 python -m pip install ./python/sprezzatura
 export PATH="$VIRTUAL_ENV/bin:$PWD/build/runtime/bin:$PATH"
-sprezzatura --help
-sprezzatura --backend cpu plan tests/fixtures/oracle/coupled.rows
+sprezzatura-sdk --help
+sprezzatura-sdk --backend cpu plan tests/fixtures/oracle/coupled.rows
 python -I tests/integration/sdk_integration.py tests/fixtures/oracle
 ```
 
@@ -403,7 +403,7 @@ cmake -S . -B build/cpu -DCMAKE_BUILD_TYPE=Release
 cmake --build build/cpu --parallel 2
 export PATH="$VIRTUAL_ENV/bin:$PWD/build/cpu:$PATH"
 export WF_SOLVER_LIBRARY="$PWD/build/cpu/libwf_solver.so"
-sprezzatura doctor --library "$WF_SOLVER_LIBRARY"
+sprezzatura-sdk doctor --library "$WF_SOLVER_LIBRARY"
 python -I tests/integration/solver_binding.py
 ```
 
@@ -510,6 +510,13 @@ and local devices. Check the published numerical status separately. A
 completed atlas alone gives no global convergence guarantee.
 
 ### Import a stopped block checkpoint
+
+**Blocked in the native candidate.** `migration.migrate` refuses historical
+`winding-block-solve-v1` input before writing. The manifest alone does not
+reconstruct the observation operator for an independent residual check.
+Keep the source and its inputs. `rollback` only restores an existing pinned
+`sprezzatura-block-migration-v1` backup with the Core codec. It does not
+convert a session. The following procedure is historical.
 
 The [checkpoint migration guide](../guides/field/checkpoint-migration.md) covers the supported
 CPU inputs, required receipts, independent residual comparison and rollback.

@@ -1,6 +1,6 @@
 # Fibre presence and tracing in one stream
 
-`sprezzatura fibres` predicts Qual V2 fibre presence and traces the fibres
+`sprezzatura fibres` predicts fibre presence and traces the fibres
 in one run. The default tracer is the [ridge graph](native-ridge.md). The
 worker measures fibre centres on its device and the coordinator links
 them. Windows, nodes and curves stay in memory. The
@@ -9,12 +9,14 @@ a selection. For frozen probability maps on disk, use
 [tiled inference](../models/native-infer-tiles.md) and the [Qual tracer](native-qual-workflow.md).
 
 ```sh
-sprezzatura fibres --config fibres.json --device cuda:0,cuda:1 \
-    --provider /absolute/path/to/providers/pytorch/sprezzatura-ai \
-    --checkpoint /absolute/path/to/qual-v2.pt --output fibres
+SPREZZATURA_NN_CHECKPOINT_SHA256="${FIBRE_PIN:?supply the trusted digest}" \
+    sprezzatura fibres --config fibres.json --device cpu \
+    --checkpoint /absolute/path/to/fibre-unet.pt --output fibres
 ```
 
-The example selects the PyTorch worker explicitly. Without `--provider`, the
+The checkpoint must contain a `fibre_unet` tensor group. The published
+legacy weights are retired. No replacement has production qualification.
+Without `--provider`, the
 command uses `SPREZZATURA_PROVIDER` if set to a nonempty value. Otherwise
 it looks for the [native model worker](native-networks.md). If that worker
 is missing, the command fails.

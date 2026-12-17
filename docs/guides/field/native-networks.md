@@ -1,14 +1,14 @@
 # Native model worker
 
-`sprezzatura-nn` runs the Qual V2 fibre network and both winding-surface
-networks without Python. It speaks the stream protocol of the
+`sprezzatura-nn` runs explicitly pinned fibre U-Net and surface fixtures
+without Python. It speaks the stream protocol of the
 [fibre stream](native-fibres.md) and the
 [winding stream](native-winding.md). It is the default worker of
 `sprezzatura fibres` and `sprezzatura winding`: without `--provider`
 they start the `sprezzatura-nn` beside the program, or the worker that
-`SPREZZATURA_PROVIDER` names. The PyTorch worker
-`providers/pytorch/sprezzatura-ai` stays the reference; pass its
-absolute path as `--provider` to use it.
+`SPREZZATURA_PROVIDER` names. The bundled Python provider, Qual V2 and
+Atlas weights including Surface v14 are retired. The measurements below
+describe historical implementations. No replacement weights are qualified.
 
 One A100 ran the published Qual V2 and winding-surface v2 checkpoints
 through the CUDA backend and compared them with PyTorch. No GPU has run
@@ -44,9 +44,9 @@ python3.12 -IS tests/integration/native_inference_chain.py /abs/sprezzatura-cli/
 ```
 
 The driver uses the Python standard library to create a small CT ramp and
-two synthetic checkpoints. It runs both native workers with an empty search
-path. The solver consumes the Qual V2 pairs and the first winding-surface
-network's tile. The test pauses and resumes the solve, checks the mesh,
+synthetic checkpoints. It runs both native workers with an empty search
+path. The solver consumes the traced pairs and a synthetic surface
+tile. The test pauses and resumes the solve, checks the mesh,
 and compares the three exported layers with the CT ramp at the TIFXYZ
 coordinates. A second solve omits the pairs to check their effect on the
 field and the exported pixels.
@@ -62,18 +62,16 @@ weights and hardware measurements have separate evidence below.
 ## Run
 
 ```sh
-sprezzatura fibres --config fibres.json --provider /abs/sprezzatura-nn \
-  --checkpoint checkpoint_final.pth --device cuda:0 --output run
-sprezzatura winding --config winding.json --provider /abs/sprezzatura-nn \
-  --checkpoint winding-surface.pt --device cuda:0 --output plan
-sprezzatura winding --config winding.json --provider /abs/sprezzatura-nn \
-  --checkpoint wsm_v2_ckpt_025000.pt --device cuda:0 --output plan
+SPREZZATURA_NN_CHECKPOINT_SHA256="${FIBRE_PIN:?}" sprezzatura fibres \
+  --config fibres.json --checkpoint fibre-unet.pt --device cpu --output run
+SPREZZATURA_NN_CHECKPOINT_SHA256="${SURFACE_PIN:?}" sprezzatura winding \
+  --config winding.json --checkpoint surface.pt --device cpu --output plan
 ```
 
-The worker reads the PyTorch checkpoint itself. It finds the generation
-of a winding-surface model from its tensors. It accepts the pinned
-SHA-256 of each published model. `SPREZZATURA_NN_CHECKPOINT_SHA256` names
-one more accepted digest, for a test model.
+The worker checks the SHA-256 before parsing the archive. It checks each
+block against the original digest pass before use. Supply the pin from
+an independent trusted record. The worker rejects retired digests even
+when explicitly pinned.
 
 | Variable | Values | Meaning |
 | --- | --- | --- |

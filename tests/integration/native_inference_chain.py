@@ -356,7 +356,12 @@ def check_stream(worker: Path, root: Path, weights: Path) -> None:
             proc = subprocess.run(
                 [worker, *command],
                 check=False,
-                env=env if command[0] == "fibre-unet" else {"PATH": "/nonexistent"},
+                env=env
+                if command[0] == "fibre-unet"
+                else {
+                    "PATH": "/nonexistent",
+                    "SPREZZATURA_NN_CHECKPOINT_SHA256": digest(root / "surface.pt"),
+                },
                 cwd=stage,
                 input=b"",
                 capture_output=True,
@@ -528,6 +533,7 @@ def exercise(binary: Path, root: Path, provider: Path | None = None) -> None:
         b"\x93NUMPY\x01\x00" + struct.pack("<H", len(header)) + header + ct
     )
     fibre_checkpoint(root / "qual.pt")
+    winding_checkpoint(root / "surface.pt", surface=True)
     worker = provider or binary.with_name("sprezzatura-nn")
     check_stream(worker, root, root / "qual.pt")
     check_crossed_layers(worker, contact=False)
@@ -645,7 +651,6 @@ def exercise(binary: Path, root: Path, provider: Path | None = None) -> None:
     (root / "v2/winding-surface").mkdir(parents=True)
     write("v2/winding-surface/PLAN.json", read("plan/winding-surface/PLAN.json"))
     surface_args = (*infer[:-1], "v2")
-    winding_checkpoint(root / "surface.pt", surface=True)
     surface = run(*surface_args, model="surface.pt")
     require(
         surface["status"] == "READY" and surface["sync"]["embedding_channels"] == 0,

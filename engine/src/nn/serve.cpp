@@ -117,12 +117,8 @@ std::string layout() {
     return text && *text ? text : "first";
 }
 
-// A checkpoint is trusted by its digest: the published one, or the one the operator names.
-void trust(const Checkpoint& checkpoint, const char* published) {
-    require(checkpoint.sha256 != RETIRED_FIBRE && checkpoint.sha256 != RETIRED_WINDING,
-            "retired checkpoint");
-    const char* named = std::getenv("SPREZZATURA_NN_CHECKPOINT_SHA256");
-    require(checkpoint.sha256 == (named && *named ? named : published), "checkpoint SHA-256 mismatch; refusing to load");
+void trust(const Checkpoint& checkpoint) {
+    authenticate_checkpoint(checkpoint.sha256);
 }
 
 std::map<std::string, Array> below(const Checkpoint& checkpoint, const std::string& prefix) {
@@ -147,7 +143,7 @@ int fibres(const std::vector<std::string>& a) {
     require(output != "nodes" || border >= 8, "ridge nodes need a border of at least 8 samples");
     const auto checkpoint = read_checkpoint(a[2], [](const std::string& name) {
         return name.rfind("fibre_unet/", 0) == 0 && name.find(".all_modules.") == std::string::npos;
-    }, [](const Checkpoint& header) { trust(header, ""); });
+    }, trust);
     require(!checkpoint.tensors.empty(), "expected explicit fibre_unet tensors");
     auto backend = make_backend(a[1], precision, layout());
     const auto profile = quant::RuntimeProfile::load(digest);
@@ -452,7 +448,7 @@ struct Winding {
         const auto checkpoint = read_checkpoint(path, [](const std::string& name) {
             return (name.rfind("model/", 0) == 0 || name.rfind("ema/", 0) == 0 || name.rfind("ema_model/", 0) == 0) &&
                    name.find(".all_modules.") == std::string::npos;
-        }, [](const Checkpoint& header) { trust(header, SURFACE_SHA256); });
+        }, trust);
         const bool surface = checkpoint.tensors.contains("ema_model/heads.Q.0.weight") ||
                              checkpoint.tensors.contains("model/heads.Q.0.weight");
         require(surface, "expected winding-surface v2 orientation head");
@@ -732,6 +728,13 @@ int inspect(const std::vector<std::string>& a) {
 }
 
 } // namespace
+
+void authenticate_checkpoint(const std::string& sha256) {
+    require(sha256 != RETIRED_FIBRE && sha256 != RETIRED_WINDING && sha256 != RETIRED_SURFACE,
+            "retired checkpoint");
+    const char* named = std::getenv("SPREZZATURA_NN_CHECKPOINT_SHA256");
+    require(named && *named && sha256 == named, "checkpoint SHA-256 mismatch; refusing to load");
+}
 
 int command(const std::vector<std::string>& args) {
     require(!args.empty(), "usage: sprezzatura-nn fibre-unet|winding-surface|inspect|surface-maps|selftest ...");

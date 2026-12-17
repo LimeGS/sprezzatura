@@ -168,6 +168,14 @@ void verify_identity() {
 } // namespace
 
 int main() try {
+    for (const auto* pin : {RETIRED_FIBRE, RETIRED_WINDING, RETIRED_SURFACE}) {
+        check(::setenv("SPREZZATURA_NN_CHECKPOINT_SHA256", pin, 1) == 0, "cannot set digest");
+        bool denied = false;
+        try { authenticate_checkpoint(pin); }
+        catch (const std::runtime_error& e) { denied = std::string(e.what()) == "retired checkpoint"; }
+        check(denied, "an explicit digest must not authorize retired weights");
+    }
+    ::unsetenv("SPREZZATURA_NN_CHECKPOINT_SHA256");
     const auto dir = std::filesystem::temp_directory_path() / ("wf-nn-test-" + std::to_string(::getpid()));
     std::filesystem::create_directories(dir);
     const float values[6] = {1, 2, 3, 4, 5, 6};

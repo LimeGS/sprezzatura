@@ -131,6 +131,17 @@ def check_installed(probe, version, bootstrap):
             raise ValueError(f"unexpected SDK requirement {requirement}")
 
 
+def _runtime_path(temp, isolated_path):
+    """Expose only the selected Docker CLI to the isolated parity check."""
+    docker = shutil.which("docker")
+    if docker is None:
+        raise ValueError("Docker is required for the bare runtime comparison")
+    tools = temp / "runtime-tools"
+    tools.mkdir(mode=0o700)
+    (tools / "docker").symlink_to(Path(docker).absolute())
+    return os.pathsep.join([str(tools), isolated_path])
+
+
 def installed(temp, wheel, version, native, *, bare_runtime=False):
     venv = temp / "env"
     scripts = venv / "bin"
@@ -218,6 +229,7 @@ def installed(temp, wheel, version, native, *, bare_runtime=False):
         raise ValueError("SDK integration suite incomplete")
     parity = None
     if bare_runtime:
+        env["PATH"] = _runtime_path(temp, env["PATH"])
         parity = json.loads(
             run(
                 python,

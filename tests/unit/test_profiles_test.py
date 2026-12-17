@@ -1,15 +1,31 @@
 import io
+import os
+import shutil
 import tarfile
 import tempfile
 import tomllib
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from tools.qualification import test_profiles as profiles
 from tools.qualification.bare_runtime import _libraries
 
 
 class Profiles(unittest.TestCase):
+    def test_parity_can_find_docker_without_inheriting_host_tools(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for name in ("docker", "unrelated"):
+                path = root / name
+                path.touch(mode=0o700)
+            with patch.dict(os.environ, PATH=directory):
+                isolated = profiles._runtime_path(root, str(root / "empty"))
+            self.assertEqual(
+                Path(shutil.which("docker", path=isolated)).resolve(), root / "docker"
+            )
+            self.assertIsNone(shutil.which("unrelated", path=isolated))
+
     def test_array_adapters_keep_core_bounds_and_empty_solver(self):
         def project(folder):
             path = profiles.ROOT / folder / "pyproject.toml"

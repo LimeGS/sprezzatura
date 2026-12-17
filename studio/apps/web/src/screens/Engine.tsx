@@ -1,6 +1,7 @@
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api, apiUrl, downloadBlob, studioFetch } from "../api/client";
+import { newIdempotencyKey } from "../api/idempotency";
 import { listResources } from "../api/resources";
 import { navigate, useSearchParam, Link } from "../router";
 import { Button, ErrorNotice, Input, PageHeader, useProject } from "../ui";
@@ -140,6 +141,8 @@ export function EngineScreen() {
   const path = { project_id: project.id };
   const runId = useSearchParam("run");
   const [operation, setOperation] = useState("run");
+  const retry = useRef<{ fingerprint: string; key: string } | null>(null);
+  const [until, setUntil] = useState("");
   const [recipe, setRecipe] = useState("");
   const [source, setSource] = useState("");
   const [budget, setBudget] = useState("");
@@ -162,17 +165,23 @@ export function EngineScreen() {
   const submit = useMutation({
     mutationFn: async (action: "start" | "verify" | "resume") => {
       const options = budget !== "" && action !== "verify" ? { iterations: Number(budget) } : {};
+      const fingerprint = JSON.stringify([project.id, runId, action, operation, recipe, inputs, source, budget, until]);
+      if (retry.current?.fingerprint !== fingerprint) retry.current = { fingerprint, key: newIdempotencyKey() };
+      const headers = { "Idempotency-Key": retry.current.key };
       if (action !== "start")
         return api<EngineRun>("continue_engine_run_v1_projects__project_id__engine_runs__run_id__post", {
           path: { ...path, run_id: runId! },
+          headers,
           body: { action, ...options, ...(action === "verify" && run.data?.operation === "run" ? { chunk: 32 } : {}) },
         });
       const bindings = Object.fromEntries(inputs.map(({ name, id }) => [name, id]));
       if (Object.keys(bindings).length !== inputs.length) throw new Error("Use a distinct filename for every input.");
       return api<EngineRun>("start_engine_run_v1_projects__project_id__engine_runs_post", {
         path,
+        headers,
         body: {
           operation,
+          ...(operation === "run" && until ? { until } : {}),
           recipe: JSON.parse(recipe),
           inputs: bindings,
           ...options,
@@ -181,6 +190,7 @@ export function EngineScreen() {
       });
     },
     onSuccess: async (result) => {
+      retry.current = null;
       setBudget("");
       if (!runId) navigate("/engine?run=" + result.run_id);
       else await run.refetch();
@@ -219,7 +229,7 @@ export function EngineScreen() {
                 <pre className="overflow-auto rounded border p-4">{JSON.stringify(data.result, null, 2)}</pre>
               )}
               <EngineProducts project={project.id} run={data} />
-              {data.status === "FAILED" && (
+              {["FAILED", "REJECTED", "RECONCILIATION_REQUIRED"].includes(data.status) && (
                 <p>Check the input revisions and recipe. The worker log contains the diagnostic.</p>
               )}
               {data.manifest_sha256 && (
@@ -255,6 +265,7 @@ export function EngineScreen() {
               aria-label="Operation"
               value={operation}
               onChange={(e) => {
+                setUntil("");
                 setOperation(e.target.value);
                 setRecipe("");
                 setSource("");
@@ -330,6 +341,17 @@ export function EngineScreen() {
                 value={source}
                 onChange={(e) => setSource(e.target.value)}
               />
+            </label>
+          )}
+          {operation === "run" && (
+            <label className="block text-sm">
+              Stop after stage
+              <select className={style} value={until} onChange={(e) => setUntil(e.target.value)}>
+                <option value="">Full workflow</option>
+                {["prepare", "field", "mesh", "flatten", "render"].map((stage) => (
+                  <option key={stage}>{stage}</option>
+                ))}
+              </select>
             </label>
           )}
           {!["scroll merge", "scroll prepare"].includes(operation) && iterations}

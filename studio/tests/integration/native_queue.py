@@ -65,11 +65,18 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
     recipe = json.loads((demo / "recipe.json").read_bytes())
     body = {"inputs": {"ct.npy": revision}, "recipe": recipe, "iterations": 0}
     path = {"project_id": project_id}
-    posted = call(client, "start_engine_run", {"path": path, "body": body})
+    key = {"Idempotency-Key": "native-retry"}
+    posted = call(client, "start_engine_run", {"path": path, "body": body, "headers": key})
     assert not posted["isError"], posted
     run = posted["structuredContent"]["body"]["run_id"]
     route = url + "/engine/runs/" + run
     path["run_id"] = run
+    retry = client.post(url + "/engine/runs", headers={**headers, **key}, json=body)
+    assert retry.status_code == 202 and retry.json()["run_id"] == run
+    assert (
+        client.post(url + "/engine/runs", headers={**headers, **key}, json={**body, "iterations": 1}).status_code == 409
+    )
+    assert len(list((root / "pending/inbox").glob("*.json"))) == 1
 
     def status():
         return client.get(route, headers=headers).json()
@@ -114,5 +121,97 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
     second = client.get(listing + "&cursor=" + first["next_cursor"], headers=headers).json()
     assert {first["runs"][0]["run_id"], second["runs"][0]["run_id"]} == {run, bad.json()["run_id"]}
     assert second["next_cursor"] is None
+
+    def submit(operation, config, inputs=None, expected=0, **extra):
+        start = client.post(
+            url + "/engine/runs",
+            headers=headers,
+            json={"operation": operation, "recipe": config, "inputs": inputs or {"ct.npy": revision}, **extra},
+        )
+        assert start.status_code == 202, start.text
+        endpoint = url + "/engine/runs/" + start.json()["run_id"]
+        tick(expected)
+        state = client.get(endpoint, headers=headers).json()
+        assert state["status"] == ("PAUSED" if expected == 3 else "SUCCEEDED"), (operation, state)
+        return endpoint
+
+    recipe["ct"] = "ct.npy"
+    recipe["grid"]["origin_xyz"] = [0, 0, 0]
+    sheet = {**recipe, "surface": dict(recipe["surface"])}
+    sheet["surface"]["levels"] = [sheet["surface"].pop("level"), 3.15]
+    submit("sheets", sheet)
+    source = {key: value for key, value in recipe.items() if key != "surface"}
+    source["solver"] = {"method": "schwarz", "chunk": 32, "rtol": 1e-8}
+    submit("scroll prepare", source)
+    volume = {
+        "schema": "sprezzatura-volume-v1",
+        "source": "source.json",
+        "surface": {"level": 2.15, "slab_cells": 2, "pitch_um": 1.0, "offsets_um": [0]},
+    }
+    submit("scroll run", volume, iterations=0, source=source, expected=3)
+
+    bindings = {}
+    observations = {}
+
+    def bind(stem, stage="prepare"):
+        name = stem + ".npy"
+        registration = upload_bytes(
+            client, headers, project_id, name, (demo / "run" / stage / "data" / name).read_bytes()
+        )
+        imported = client.post(
+            url + "/imports",
+            headers=headers,
+            json={"name": name, "kind_hint": "ct", "mode": "upload", "upload_id": registration["id"]},
+        )
+        assert imported.status_code == 202, imported.text
+        assert process_imports(settings()) >= 1
+        item = client.get(url + "/imports/" + imported.json()["id"], headers=headers).json()
+        return item["resource"]["latest_revision_id"]
+
+    for stem in ("target", "weights", "observed"):
+        name = stem + ".npy"
+        bindings[name] = bind(stem)
+        observations[stem] = name
+    prepared = {key: value for key, value in recipe.items() if key not in ("ct", "surface")}
+    prepared["observations"] = observations
+    session = submit("prepared build", prepared, bindings, iterations=0, expected=3)
+    for action in ("resume", "verify"):
+        assert client.post(session, headers=headers, json={"action": action}).status_code == 202
+        assert tick()["status"] == "SUCCEEDED"
+    sweep = submit("scroll solve", {**prepared, "solver": {"method": "schwarz", "maxiter": 1000}}, bindings)
+    assert client.post(sweep, headers=headers, json={"action": "verify", "chunk": 4}).status_code == 422
+    assert client.post(sweep, headers=headers, json={"action": "verify"}).status_code == 202
+    assert tick()["status"] == "SUCCEEDED"
+    tiles = submit(
+        "scroll tiles",
+        {
+            "schema": "sprezzatura-scroll-v1",
+            "shape_zyx": [6, 8, 32],
+            "origin_xyz": [0, 0, 0],
+            "level_spacing_um": 1,
+            "field_spacing_um": 1,
+            "tile_nodes": 64,
+            "overlap_nodes": 16,
+            "frame": recipe["frame"],
+            "calibration": recipe["calibration"],
+            "sheet_step": 1,
+            "observations": observations,
+            "solver": {"rtol": 1e-6},
+        },
+        bindings,
+    )
+    assert client.post(tiles, headers=headers, json={"action": "verify", "chunk": 3}).status_code == 202
+    assert tick()["status"] == "SUCCEEDED"
+    assert client.get(tiles, headers=headers).json()["result"]["global_converged"] is True
+
+    merge = {key: value for key, value in prepared.items() if key not in ("observations", "solver")}
+    merge["merge"] = {"overlap": 1, "join": "none", "tiles": [{"lo": [0, 0, 0], "field": "field.npy"}]}
+    endpoint = submit("scroll merge", merge, {"field.npy": bind("field", "field")})
+    merged = client.get(endpoint, headers=headers).json()
+    assert merged["result"]["last_stage"] == "field"
+
     receipt.write_bytes(receipt.read_bytes() + b" ")
     assert client.get(route, headers=headers).status_code == 409
+    assert any(
+        r["status"] == "INVALID_RECEIPT" for r in client.get(url + "/engine/runs", headers=headers).json()["runs"]
+    )

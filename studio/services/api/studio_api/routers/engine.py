@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 from typing import Annotated, Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Header, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
@@ -21,11 +21,13 @@ from ..audit import audit
 from ..auth import DbSession
 from ..errors import ApiError
 from ..models import ResourceRevision
+from ..services import idempotency
 from ..services.resources import resolve_revision_path
 from ..settings import settings
 from .deps import OperatorProject, ViewerProject
 
 router = APIRouter(prefix="/projects/{project_id}/engine", tags=["engine"])
+RequestKey = Annotated[str | None, Header(alias="Idempotency-Key", min_length=1, max_length=200)]
 RunId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 Iterations = Annotated[int, Field(strict=True, ge=0, le=1_000_000)]
 Stage = Literal["prepare", "field", "mesh", "flatten", "render"]
@@ -160,7 +162,12 @@ def options(op, payload):
     return args
 
 
-def publish(session, context, folder, metadata, op, payload, manifest=None):
+def begin_request(session, context, payload, key, run_id="start"):
+    scope = f"engine:{context.project.id}:{run_id}"
+    return idempotency.begin(session, scope, key, digest(encode(payload.model_dump())))
+
+
+def publish(session, context, folder, metadata, op, payload, request_record, manifest=None):
     root = root_dir()
     queue = private(root / "pending")
     inbox = private(queue / "inbox")
@@ -202,6 +209,15 @@ def publish(session, context, folder, metadata, op, payload, manifest=None):
         object_id=folder.name,
         detail=metadata.copy(),
     )
+    response = {"run_id": folder.name, "attempt_id": attempt, "status": "QUEUED"}
+    idempotency.store(
+        session,
+        request_record,
+        response_code=202,
+        response=response,
+        resource_type="engine_run",
+        resource_id=folder.name,
+    )
     session.flush()
     tmp = inbox / ("." + attempt)
     write(tmp, raw)
@@ -215,7 +231,7 @@ def publish(session, context, folder, metadata, op, payload, manifest=None):
         raise ApiError(409, "ENGINE_CONFLICT", "Attempt already published")
     tmp.rename(final)
     sync_dir(inbox)
-    return {"run_id": folder.name, "attempt_id": attempt, "status": "QUEUED"}
+    return response
 
 
 def read_run(folder):
@@ -227,6 +243,12 @@ def read_run(folder):
     results = queue / "results" / attempt
     response = {"run_id": folder.name, **meta}
     if not results.exists():
+        rejection = queue / "rejected" / attempt / "event.json"
+        if rejection.exists():
+            event = json.loads(rejection.read_bytes())
+            if event.get("status") != "REJECTED" or event.get("entry") != attempt + ".json":
+                raise ApiError(409, "ENGINE_RECEIPT", "Invalid queue rejection")
+            return {**response, "status": "REJECTED"}
         running = (queue / "claimed" / (attempt + ".json")).exists()
         return {**response, "status": "RUNNING" if running else "QUEUED"}
     event = json.loads((results / "event.json").read_bytes())
@@ -269,13 +291,18 @@ def read_run(folder):
 
 
 @router.post("/runs", status_code=202)
-def start_engine_run(payload: StartEngine, context: OperatorProject, session: DbSession) -> dict:
+def start_engine_run(
+    payload: StartEngine, context: OperatorProject, session: DbSession, idempotency_key: RequestKey = None
+) -> dict:
     """Queue a native recipe. Bind local data filenames to registered project revision IDs."""
     if (payload.operation == "scroll run") != (payload.source is not None):
         raise invalid("Supply a source recipe only for scroll run")
     if payload.source is not None and payload.recipe.get("source") != "source.json":
         raise invalid("The volume source must be source.json")
     options(payload.operation, payload)
+    record = begin_request(session, context, payload, idempotency_key)
+    if record and record.response:
+        return record.response
     folder = project_dir(context.project.id) / uuid.uuid4().hex
     folder.mkdir(mode=0o700)
     work = folder / "work"
@@ -291,7 +318,7 @@ def start_engine_run(payload: StartEngine, context: OperatorProject, session: Db
             meta["source_sha256"] = digest(data)
         sync_dir(work)
         sync_dir(folder.parent)
-        return publish(session, context, folder, meta, payload.operation, payload)
+        return publish(session, context, folder, meta, payload.operation, payload, record)
     except Exception:
         if not (folder / "current.json").exists():
             shutil.rmtree(folder)
@@ -351,8 +378,17 @@ def get_engine_run(run_id: RunId, context: ViewerProject) -> dict:
 
 
 @router.post("/runs/{run_id}", status_code=202)
-def continue_engine_run(run_id: RunId, payload: ContinueEngine, context: OperatorProject, session: DbSession) -> dict:
+def continue_engine_run(
+    run_id: RunId,
+    payload: ContinueEngine,
+    context: OperatorProject,
+    session: DbSession,
+    idempotency_key: RequestKey = None,
+) -> dict:
     """Resume or verify using the last signed-off workspace digest."""
+    record = begin_request(session, context, payload, idempotency_key, run_id)
+    if record and record.response:
+        return record.response
     folder = project_dir(context.project.id) / run_id
     if not folder.exists():
         raise ApiError(404, "ENGINE_NOT_FOUND", "Unknown native run")
@@ -374,9 +410,11 @@ def continue_engine_run(run_id: RunId, payload: ContinueEngine, context: Operato
             op = {"run": "resume", "prepared build": "prepared resume", "scroll merge": "resume"}.get(
                 original, original
             )
+        if original == "scroll solve" and payload.chunk is not None:
+            raise invalid("A sweep audit uses its saved chunk size")
         if not op:
             raise invalid("No separate verifier for this workflow")
         manifest = state.pop("manifest_sha256")
         for key in ("run_id", "result", "status", "products"):
             state.pop(key)
-        return publish(session, context, folder, state, op, payload, manifest)
+        return publish(session, context, folder, state, op, payload, record, manifest)

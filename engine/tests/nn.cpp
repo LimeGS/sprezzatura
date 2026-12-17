@@ -183,13 +183,29 @@ int main() try {
                 const float d = float(j)-.25f;
                 raw[std::size_t(long(centre)+side*j*stride)] = std::exp(-d*d/5.12f);
             }
-            op::refine_cut_peak(raw.data(), width, centre, n, pos);
+            op::refine_cut_peak(raw.data(), width, 3, centre, n, pos);
             for (int k = 0; k < 3; ++k)
                 check(std::abs(pos[k] - (4.f+.25f*n[k])) < 1e-5f, "truncated ridge vertex");
             raw[std::size_t(long(centre)+side*stride)] = 0;
             pos[axis] = 4.125f;
-            op::refine_cut_peak(raw.data(), width, centre, n, pos);
+            op::refine_cut_peak(raw.data(), width, 3, centre, n, pos);
             check(pos[axis] == 4.125f, "insufficient profile support");
+            const auto next = std::size_t(long(centre)+side*stride);
+            const auto last = std::size_t(long(centre)+side*2*stride);
+            raw[centre] = 1;
+            raw[next] = .5f;
+            raw[last] = .4f;
+            op::refine_cut_peak(raw.data(), width, 3, centre, n, pos);
+            check(pos[axis] == 4.125f, "convex log profile");
+            raw[last] = .2f;
+            op::refine_cut_peak(raw.data(), width, 3, centre, n, pos);
+            check(pos[axis] == 4.125f, "vertex outside the peak voxel");
+            raw[centre] = 0;
+            raw[next] = 1;
+            raw[last] = .75f;
+            raw[std::size_t(long(centre)+side*3*stride)] = .3f;
+            op::refine_cut_peak(raw.data(), width, 4, centre, n, pos);
+            check(pos[axis] == 4.125f, "raw peak belongs to the adjacent core");
         }
     }
     for (const auto* pin : {RETIRED_FIBRE, RETIRED_WINDING, RETIRED_SURFACE}) {

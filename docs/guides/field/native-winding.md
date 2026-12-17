@@ -96,8 +96,8 @@ first 512 bytes. The host runs that provider with `--winding-identity ENGINE DEV
 before any inference. It reads a little-endian uint32 byte count and up to 65536 bytes
 of UTF-8 JSON on the private socket. The reply has schema `sprezzatura-winding-identity-v1`,
 a lowercase `implementation_sha256` and a `devices` map giving `precision` and `engine`
-for each device. The bundled PyTorch script hashes its interpreter, installed model package
-and observation helper. A provider without that declaration can predict once.
+for each device. The former Python provider is retired. A compatible external
+provider without that declaration can predict once.
 The result reports `reusable: false`. An interrupted run with that provider repeats all windows.
 
 When a device reports a `profile_sha256`, the host appends that digest after `ENGINE`.

@@ -3,10 +3,10 @@
 The C++ executable runs the scientific workflow using classical CT or
 stored predictions. A separate command can create predictions when a
 trusted provider and checkpoint are available. The standalone archives
-ship without model runtimes or weights. The full repository includes a
-PyTorch provider in `providers/pytorch`. These examples use the native
-`sprezzatura` executable. Check which executable the shell resolves when
-the Python SDK command shares that name.
+ship without weights. Supply an external batch provider for `infer` and
+`infer-tiles`. The [Python adapter is retired](../../../providers/pytorch/README.md).
+The native `sprezzatura-nn` worker implements streaming, not batch inference.
+Use `sprezzatura` for these examples. The Python entry point is `sprezzatura-sdk`.
 
 ## Before inference
 

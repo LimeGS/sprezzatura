@@ -110,6 +110,10 @@ See the [field input tests](../../../engine/tests/field_inputs.cpp).
 
 ## Compare against installed Core
 
+**Historical comparison.** This fixture imports the retired `winding_field`
+package. Use the original isolated environment. The current SDK wheel does
+not supply those modules.
+
 Run the [fibre comparison](../../../tests/integration/native_fibres.py) in the isolated
 scientific environment with the matching Core and CLI wheels. Use the
 workflow build directory for the native test binary.

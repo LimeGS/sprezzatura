@@ -13,12 +13,15 @@ The [specification audit](docs/spec-audit.md) records the original review.
 To replay the evidence, use the [snapshot that includes the results](https://github.com/LimeGS/sprezzatura/tree/a1634952c60286c4e749bb408f80328902929dae).
 
 Before you replace a scientific function, check the [Python and C++ inventory](docs/migration/science-inventory.md).
-For an interface change, [compare the operation routes](docs/migration/operation-replay.md) and [test the Web UI on localhost](docs/migration/studio-loopback.md).
+For an interface change, [compare the operation routes](docs/migration/native-studio.md) and [test Studio on localhost](docs/guides/studio/runbook.md).
 
 The repository rules cover boundaries, controlled English, verification and handoff.
 Never weaken a check to make it pass.
 
 ## Use OpenCode for a change
+
+See the [OpenCode guide](docs/guides/development/opencode.md) for examples,
+agent permissions, Hindsight and `/docs-audit`.
 
 Run `/context <topic>` to check Hindsight coverage against this checkout.
 Use `/investigate <problem>` to plan without editing. Use `/implement <change>`
@@ -103,8 +106,8 @@ Read the [qualification guide](docs/migration/qualification.md) before running `
 
 In a dedicated Python 3.12 environment, install `build==1.6.1`, `setuptools==84.2.1`, `wheel==0.48.0` and their prerequisites.
 Run `make test-packages OUT=/new/build/path` with an unused path.
-The build pins the local Core distribution in the staged CLI metadata.
-It includes the spiral notebook in the CLI source distribution. The original trees stay unchanged.
+The build packages Core, SDK and Studio wheels and the native archive.
+`science.txt` pins Core and SDK. `control.txt` pins SDK and Studio.
 
 Follow the [isolated installation guide](docs/migration/isolated-products.md).
 From the output directory, run `python -m pip install --no-index --no-deps --require-hashes -r science.txt` in the science environment.

@@ -32,6 +32,11 @@ the original files.
 
 ## Run it
 
+Use a dedicated Python 3.12 environment with NumPy for synthetic inputs
+and NPY files. The [CPU lock](../../../tools/ci/locks/cli-cpu.txt) specifies
+`numpy==2.4.6`. The synthetic `coarse` stage needs no model or scan.
+Run from the repository root and substitute the path of your built executable.
+
 Build the C++ command and, for CUDA, the field libraries
 ([CUDA field solver](../../ref/field-cuda.md)). Use separate processes
 for each inference stage so each worker receives its own trusted pin.
@@ -51,7 +56,8 @@ python3.12 tools/repo/bench.py --mode real --exe build/cuda/sprezzatura --output
     --winding-checkpoint /weights/surface.pt
 ```
 
-Select stages with `--stages fibres,winding,coarse`. List several devices,
+Select one of `--stages fibres`, `--stages winding` or `--stages coarse`.
+List several devices,
 for example `--device cuda:0,cuda:1`, to measure two GPUs. Set
 `WF_CUDA_CELL_ROWS=0` or `1` and `--coarse-dtype` to compare solver variants.
 Use `--at Z,Y,X` to move the real crop from the scan centre to another

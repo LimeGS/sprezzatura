@@ -60,6 +60,10 @@ CT sampling and TIFXYZ export. [Whole-scroll performance remains unmeasured](doc
 
 ### Fibre detection against PyTorch
 
+These measurements used retired Qual V2 weights. For the current stream,
+use [compatible, independently pinned weights](docs/guides/field/native-networks.md).
+No replacement weights have production qualification.
+
 Both workers ran Qual V2 in FP32 on the same NVIDIA A100. Across 16 windows from
 PHerc 175A, the native worker predicted fibre probabilities in **48 ms per window**
 versus **63 ms** for PyTorch. The outputs matched exactly for 99.63% of probability
@@ -88,6 +92,9 @@ require separate evidence from real scans.
 [All how-to guides](docs/README.md) · [Troubleshooting](docs/tutorials/quick-start.md#troubleshooting) · [Current research limits](docs/migration/STATUS.md)
 
 ## Project information
+
+Use the [Studio runbook](docs/guides/studio/runbook.md) for the native queue
+and the [OpenCode guide](docs/guides/development/opencode.md) for repository work.
 
 [Contributing](CONTRIBUTING.md) · [Specifications](docs/specification.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
 

@@ -10,7 +10,8 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ### Development
 
-- Added ten OpenCode commands, six scoped agents and templates for experiments, commit messages and session handoff.
+- Added eleven OpenCode commands, six scoped agents and templates for experiments, commit messages and session handoff.
+- Updated native worker, SDK and installation guides. Added current Studio instructions, a decision index and checks for documentation drift and generated links.
 
 ### Studio and the native engine
 

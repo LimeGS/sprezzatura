@@ -88,6 +88,10 @@ jobs:
           if grep -i libpython "$root/libraries"; then exit 1; fi
           env -i PATH=/nonexistent "$exe" demo --output "$root/demo"
           env -i PATH=/nonexistent "$exe" verify --output "$root/demo/run"
+          env -i PATH=/nonexistent "$exe" verify-tifxyz --source "$root/demo/run/render/data/tifxyz"
+          env -i PATH=/nonexistent "$exe" plan --config "$root/demo/recipe.json"
+          env -i PATH=/nonexistent "$exe" run --config "$root/demo/recipe.json" --output "$root/replay"
+          env -i PATH=/nonexistent "$exe" verify --output "$root/replay"
 
   pilot:
     if: >-

@@ -65,6 +65,7 @@ jobs:
       - name: Check specifications, sources and unit tests
         run: |
           python -m pip install PyYAML==6.0.3
+          make docs-audit PYTHON=python
           make check-fast PYTHON=python
           python -I tests/integration/ci_workflows.py
       - name: Check the C API reference

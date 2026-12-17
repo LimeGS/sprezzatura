@@ -1,5 +1,8 @@
 # C++ field solves in the scientific CLI
 
+**Historical interface.** This page describes the retired Python CLI.
+For the current C++ workflow use [the native tutorial](../tutorials/native-workflow.md).
+
 Use `--field-kernel native` on `winding-field run` to run the
 [C++20 block engine](field-dispatch.md) in process. The host library
 schedules overlapping solves, restricts fibre and model constraints,

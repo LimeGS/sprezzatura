@@ -255,23 +255,9 @@ queued cancellation waits its turn behind the active job.
 
 ## Web UI compatibility
 
-The local queue has no network transport. Direct registration requires
-additional coordination. The paths below refer to the full integration
-checkout.
-
-- Registration and claim in `studio/services/api/studio_api/services/worker_service.py`
-  check the locked runtime identity and CLI image. Claiming selects the
-  oldest queued run without filtering by supported operation. A local
-  consumer could take a run it cannot execute.
-- The launcher in `studio/services/worker/studio_worker/launcher.py`
-  requires a pinned container image, isolated networking, restricted
-  privileges and read-only prepared mounts. The prepared entry point uses
-  a pinned Python verifier inside the container.
-- The observer in `studio/packages/adapters/studio_adapters/native.py`
-  checks the UI-specific `native-source.json`, runtime implementation
-  identity, checkpoint generation and publication descriptors. The C++
-  queue publishes independent scientific workflow manifests.
-
-The existing service remains responsible for authenticated registration,
-heartbeats, remote cancellation, fencing and UI publication. Local queue
-events carry no authority to update remote runs.
+The local queue has no network transport. The [Studio API](../guides/studio/architecture.md)
+and native worker share a private filesystem. Studio uses the SDK to
+validate assignments and published results. Use the [runbook](../guides/studio/runbook.md)
+to check runtime identity and consumer readiness. Local queue events alone
+cannot authorize updates to a project. The former CLI image deployment is
+preserved in the [historical comparison](../migration/studio.md).

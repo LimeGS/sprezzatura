@@ -12,7 +12,7 @@ pooled lattice.
 
 ## Measure the nodes
 
-The PyTorch worker measures each window on its device, directly after the
+The native worker measures each window on its device, directly after the
 network. It reads the vertical and the horizontal fibre probability of
 the whole window at the source pitch. All lengths are samples.
 
@@ -29,9 +29,9 @@ the whole window at the source pitch. All lengths are samples.
 5. The worker reads the profile along the normal up to 5.2 samples. A
    second rise marks a contact with another fibre of the family. A profile
    1.5 times wider than the median of the window marks fused fibres.
-6. Both the native and PyTorch workers drop a node that has a contact,
+6. The native worker drops a node that has a contact,
    a fused profile or a stronger probability of the other family.
-   Both workers keep a node with a weak normal by default
+   The native worker keeps a node with a weak normal by default
    (`weak_normal` enabled) and regularise its normal from reliable
    neighbours of both families on a coarse 8-sample 3D orientation
    tensor grid.
@@ -223,6 +223,7 @@ The next byte is the index of the lag in `pairs.lags_um` of the receipt.
 `engine/tests/ridge.cpp` covers the links, anisotropic dedup, Darboux
 bridges, permutation invariance and curved consensus cuts.
 `engine/tests/fibre_stream.cpp` streams a fixture with a stand-in worker.
-`providers/pytorch/smoke.py` measures crossed synthetic layers.
+The retired Python adapter measured crossed synthetic layers. The native
+fixture alone cannot establish equivalence with those historical measurements.
 [Contract C-SDK-020](../../specs/sdk.md#c-sdk-020-ridge-graph-fibre-tracer)
 lists the requirements.

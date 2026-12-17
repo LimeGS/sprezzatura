@@ -12,8 +12,8 @@ python -I tools/qualification/isolated_products.py "$out"
 ```
 
 The build exports each tracked product tree separately from HEAD.
-The complete build writes `packages.json`, the Core and CLI wheel list
-`science.txt`, the Studio wheel list `control.txt` and the frozen
+The complete build writes `packages.json`, the native package under `native/`,
+the Core and SDK wheel list `science.txt`, the SDK and Studio wheel list `control.txt` and the frozen
 `studio-reference-B/` files. The two lists contain relative wheel paths with
 SHA-256 pins. Resolve them from the distribution directory. They omit external
 dependencies. A `tools/packaging/packages.py --component` build omits the lists and
@@ -21,14 +21,13 @@ reference directory.
 
 The verifier checks each
 wheel against its recorded tree, SHA-256, size and tracked file inventory. It
-installs Core, CLI and Studio one at a time in separate temporary environments
+installs Core, SDK and Studio one at a time in separate temporary environments
 outside the checkout. The installs use the build interpreter's pip with no
 package index, dependencies or cache. The temporary environments are removed
 even on failure.
 
 Each isolated interpreter verifies the installed distribution and version,
-module origins and bytes, packaged resources and console launchers. The parent
-also checks the CLI's installed provenance files and credits. A successful run
+module origins and bytes, packaged resources and console launchers. A successful run
 prints one JSON receipt with all three results. Any missing product, stale
 tree, installation failure or mismatch stops the command with a nonzero exit.
 

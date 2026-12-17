@@ -3,7 +3,10 @@
 Use the [repository rules](../AGENTS.md) for this checkout.
 Use the [component contracts](specs/imports.md) for the obligations that cross an import boundary.
 See [components/README.md](../components/README.md) for how the provenance-locked upstream copies are isolated from root CI.
-Keep the three imported trees intact. Apply editorial corrections here while their contents remain pinned.
+Keep the Core and Studio trees intact. The Python CLI is archived.
+Use the [current Studio architecture](guides/studio/architecture.md) and
+[native runbook](guides/studio/runbook.md). References below to CLI images,
+the parser and its installation apply only to historical comparisons.
 
 ## Select the correct source
 
@@ -15,7 +18,7 @@ Keep the three imported trees intact. Apply editorial corrections here while the
 | How does the numerical library work? | [Core index](../components/core/docs/README.md), [method](../components/core/docs/METHOD.md), [certificate coverage](../components/core/lean-verification/COVERAGE.md) | Check model assumptions, gauge, observation support and proof premises. Separate solver convergence from evidence of layer separation. |
 | How does the scientific CLI use Core? | [Public imports](migration/core-boundary.md), [CLI setup](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/README.md), [settings](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/CLI-FLAGS.md), [product formats](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/FORMATS.md) | Use the paired wheels. Check hashes even when versions match. Distinguish physical XYZ from array ZYX. |
 | Which native path applies? | [Field dispatch](ref/field-dispatch.md), [prepared builds](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/PREPARED.md), [flattening](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/FLATTENING.md) | Distinguish the block kernel, explicit prepared CPU engine and GPU surface solver. Each selects different dependencies and receipts. |
-| What can Studio dispatch? | [Run options](../studio/docs/RUNS.md), [server assets](../studio/docs/SERVER-ASSETS.md), [contract workflow](../studio/docs/RUNBOOK.md#contract-drift), [MCP](../studio/docs/MCP.md) | Match installed services to the selected image and its contract. Treat [wiki recipes](../studio/docs/wiki/Home.md) as examples. |
+| What can Studio dispatch? | [Native queue](guides/studio/architecture.md), [worker](ref/native-worker.md), [MCP](../studio/README.md) | Check authenticated operations and capabilities on the selected deployment. |
 
 Preserve the [Core license](../components/core/LICENSE), [CLI license](../engine/licenses/cli/LICENSE) and [third-party terms](../engine/licenses/cli/THIRD_PARTY.md).
 Studio remains private. Access alone gives no redistribution permission.
@@ -92,7 +95,7 @@ Keep installer and Docker tests away from production storage. An installer mock 
   Run `make contract-check` and `make client-check` in Studio. Never edit generated digests by hand.
   Keep contract capture separate from routine installation.
 - **Prepared launch.** [Decision 8](adr/0008-prepared-cpu.md) records an earlier refusal before dispatch.
-  The [current runbook](../studio/docs/RUNBOOK.md#native-image-capture) describes opt-in `prepared.build.npy` admission for a locked native profile.
+  The [historical runbook](../studio/docs/RUNBOOK.md#native-image-capture) describes opt-in `prepared.build.npy` admission for a locked native profile.
   [Simulated assignments](../studio/tests/integration/test_native_prepared.py) exercise that path. Real image execution and recovery require separate evidence.
   Keep the [deployment restrictions](migration/image.md) in force.
 - **Historical examples.** The [dated Studio redesign plan](../studio/docs/superpowers/plans/2026-11-09-shadcn-reference-redesign.md) references a local mockup absent from the import.

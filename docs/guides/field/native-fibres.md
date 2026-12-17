@@ -182,8 +182,9 @@ The receipt records these times in seconds.
 ## Checks
 
 `engine/tests/fibre_stream.cpp` runs the coordinator with a stand-in
-worker. `providers/pytorch/smoke.py` compares the stream worker with the
-pinned adapter on CPU. [Contract C-SDK-019](../../specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing)
+worker. The [synthetic integration fixture](../../../tests/integration/native_inference_chain.py)
+checks the native stream. Published model comparisons remain historical.
+[Contract C-SDK-019](../../specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing)
 lists the requirements.
 
 On Linux the default reader and tracer counts account for process affinity

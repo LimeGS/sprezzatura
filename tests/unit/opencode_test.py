@@ -38,6 +38,7 @@ class OpenCodeTest(unittest.TestCase):
             "regression": "build",
             "benchmark": "scientist",
             "verify-change": "qualification",
+            "docs-audit": "qualification",
             "handoff": "build",
         }.items():
             with self.subTest(command=name):
@@ -107,6 +108,7 @@ class OpenCodeTest(unittest.TestCase):
                         "make test-packages PYTHON=*/bin/python OUT=/*",
                         "make qualify PLAN=1 PYTHON=python3.12",
                         "make docs-check",
+                        "make docs-audit PYTHON=python3.12",
                     ],
                 }
                 if name in approvals:

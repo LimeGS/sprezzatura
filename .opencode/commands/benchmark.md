@@ -21,7 +21,9 @@ no timing verdict. Never infer speedup from a fixture.
 
 For a stage estimate follow docs/guides/operations/benchmark.md and use
 python3.12 tools/repo/bench.py with approved inputs and a new --output path.
-Check model availability even in synthetic mode. Separate measured rates in
+Check model availability for inference even in synthetic mode. Run each stream
+with its own trusted digest. Synthetic coarse-only runs need NumPy and no model.
+Separate measured rates in
 bench.json from extrapolated durations. Do not apply CPU timing gates to GPU runs.
 
 Use isolated, unused output directories. Match hardware, threads, precision,

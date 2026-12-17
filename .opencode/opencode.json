@@ -102,7 +102,8 @@
         {"action":"shell", "resource":"make verify-pilot PYTHON=python3.12", "effect":"ask"},
         {"action":"shell", "resource":"make test-packages PYTHON=*/bin/python OUT=/*", "effect":"ask"},
         {"action":"shell", "resource":"make qualify PLAN=1 PYTHON=python3.12", "effect":"ask"},
-        {"action":"shell", "resource":"make docs-check", "effect":"ask"}
+        {"action":"shell", "resource":"make docs-check", "effect":"ask"},
+        {"action":"shell", "resource":"make docs-audit PYTHON=python3.12", "effect":"ask"}
       ]
     }
   }

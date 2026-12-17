@@ -1,7 +1,7 @@
 {
   "opencode_workflow": {
     "date": "2026-12-17",
-    "commands": 10,
+    "commands": 11,
     "specialists": ["architect", "scientist", "native-engineer", "sdk-engineer", "qualification"],
     "templates": ["experiment", "commit", "handoff"],
     "reviewer": "scientific-reviewer",
@@ -11,6 +11,13 @@
       "retainSessions": false,
       "codebaseSurvey": false
     },
+    "qualified": false
+  },
+  "documentation": {
+    "index": "docs/README.md",
+    "current_studio": "docs/guides/studio/runbook.md",
+    "history": "docs/migration/december-2026.md",
+    "checks": ["docs-audit", "spec-check", "docs-check", "docs-site"],
     "qualified": false
   },
   "native_studio_queue": {

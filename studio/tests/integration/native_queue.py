@@ -30,6 +30,8 @@ def pilot_database(monkeypatch, tmp_path):
     password = secrets.token_hex(32)
     socket = tmp_path / "pg"
     socket.mkdir()
+    # The private pytest parent restricts access. Keep ownership on the host.
+    socket.chmod(0o777)
     container = subprocess.check_output(
         [
             "docker",
@@ -38,10 +40,12 @@ def pilot_database(monkeypatch, tmp_path):
             "-d",
             "--network=none",
             "-v",
-            f"{socket}:/var/run/postgresql",
+            f"{socket}:/pg",
             "-e",
             "POSTGRES_PASSWORD",
             "postgres:16-alpine",
+            "-c",
+            "unix_socket_directories=/var/run/postgresql,/pg",
         ],
         env={**os.environ, "POSTGRES_PASSWORD": password},
         text=True,
@@ -55,6 +59,8 @@ def pilot_database(monkeypatch, tmp_path):
         monkeypatch.setattr(
             settings(), "database_url", f"postgresql+psycopg://postgres:{password}@/postgres?host={socket}"
         )
+        db.reset_engine()
+        assert db.engine().dialect.name == "postgresql"
         yield
     finally:
         db.reset_engine()

@@ -21,8 +21,8 @@
   blocked by the missing independent observation operator.
 - If publication stops after `current.json` is saved, the SDK reports
   [reconciliation required](../ref/native-worker.md#recover-an-interrupted-queue)
-  when no assignment or outcome is visible. Recovery across the Studio
-  database and filesystem still needs a durable transaction record.
+  when no assignment or outcome is visible. Studio commits a publication
+  record with the audit and request response before the SDK exposes the job.
 - Run `python3.12 -I tools/qualification/native_routes.py` to inspect the
   candidate path, queue access, continuations and independent check for
   each historical operation. Seven rows point to queue starts. The report
@@ -33,6 +33,41 @@
 - The native GPU harness passed in `--cpu-only` mode. Local hardware
   jobs require [explicit authorization](qualification.md) for the reviewed
   revision and physical device indices.
+
+## Private Linux CPU pilot
+
+Use a clean x86-64 checkout, a Release build with CT and workflow enabled
+and CUDA disabled, the locked Studio environment, Chromium and Docker Compose.
+Reserve loopback ports 8000 and 8010. Run on a dedicated acceptance host.
+Keep real deployment configuration outside the checkout and test directories.
+
+```sh
+make qualify-private-pilot OUT=/absolute/new/private-directory BUILD=build/release
+```
+
+`result.json` identifies the candidate, binaries, images and check logs.
+Keep the directory private. It includes CT data. The local checks compare
+the selected `.npy`, `.obj`, `.bin`, `.tif` and `.rows` inventories and
+hashes across CLI, SDK, HTTP, MCP and Chromium for eight starts. The
+`prepared build` and `scroll run` comparisons cover paused products.
+The separate CPU crop check uses the pinned PHerc0139 archive. Set
+`WF_CT_FIXTURE` to its local path to avoid a download.
+
+For deployment checks, use the trusted Docker context for the target
+Compose project. Stop the writers, create a backup with
+`studio/tools/docker_backup.py create`, then restart the same containers.
+Recreating a container requires a fresh backup. Supply `PILOT_BACKUP` and
+the independently retained `PILOT_MANIFEST_SHA256`. Set `PILOT_ORIGIN` to
+the trusted HTTPS origin without a trailing slash and `PILOT_PROJECT` to
+a private test project ID. Inject `STUDIO_SMOKE_BEARER_TOKEN` for a member
+and `PILOT_OTHER_TOKEN` for an authenticated nonmember using a secret store.
+
+`BLOCKED` (2 from the Python command) means local checks passed and private
+inputs are missing. `NO-GO` (1) indicates a failed check. `GO` (0) covers
+only this private CPU scope: authorized users, new projects and approved
+inputs. The remote checks read the project, worker readiness, catalog and
+MCP capabilities. They do not submit a job or establish physical sheet
+identity. Production approval remains separate.
 
 ## Still required before production
 

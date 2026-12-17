@@ -32,6 +32,8 @@ def main(destination, build):
             raise ValueError("choose a fresh OUT outside the checkout")
         out.mkdir()
     else:
+        if Path(tempfile.gettempdir()).resolve().is_relative_to(ROOT):
+            raise ValueError("choose a fresh OUT outside the checkout")
         out = Path(tempfile.mkdtemp(prefix="private-pilot-"))
     head = git("rev-parse", "HEAD")
     report = {
@@ -232,10 +234,10 @@ def main(destination, build):
             report["manifest"] = sha(manifest)
             if sha(manifest) != env["PILOT_MANIFEST_SHA256"]:
                 raise ValueError("backup manifest changed")
-            instance = live_instance(snapshot, env)
+            instance = live_instance(snapshot, env, report["container_engine"])
             expected["instance_sha256"] = instance
             check_origin(origin, report["container_engine"], project, second, expected)
-            if instance != live_instance(snapshot, env):
+            if instance != live_instance(snapshot, env, report["container_engine"]):
                 raise ValueError("deployment changed")
             report.update(instance=instance, origin=origin)
             if git("rev-parse", "HEAD") != head or git("status", "--porcelain"):
@@ -255,7 +257,7 @@ def main(destination, build):
     return {"GO": 0, "NO-GO": 1, "BLOCKED": 2}[report["status"]]
 
 
-def live_instance(snapshot, env):
+def live_instance(snapshot, env, engine):
     services = ("api", "worker", "scheduler", "preview", "db")
     ids = subprocess.check_output(
         ["docker", "compose", "ps", "-q", *services],
@@ -274,6 +276,8 @@ def live_instance(snapshot, env):
     }
     for name in services:
         item = by_name[name]
+        if item["Id"] != snapshot["containers"][name]:
+            raise ValueError("deployment replaced since backup")
         if not item["State"]["Running"] or item["Image"] != snapshot["images"][name]:
             raise ValueError("live image mismatch")
         if name != "db" and not any(
@@ -282,6 +286,19 @@ def live_instance(snapshot, env):
             for m in item["Mounts"]
         ):
             raise ValueError("live storage mismatch")
+    worker = by_name["worker"]
+    if (
+        len(worker["Mounts"]) != 1
+        or not worker["HostConfig"]["ReadonlyRootfs"]
+        or worker["HostConfig"]["NetworkMode"] != "none"
+    ):
+        raise ValueError("worker isolation mismatch")
+    paths = ["/proc/1/exe", "/usr/local/bin/sprezzatura"]
+    actual = subprocess.check_output(
+        ["docker", "exec", worker["Id"], "sha256sum", *paths], env=env, text=True
+    )
+    if actual.splitlines() != [engine + "  " + path for path in paths]:
+        raise ValueError("live executable mismatch")
     api = by_name["api"]
     if (
         "STUDIO_ENV=production" not in api["Config"]["Env"]

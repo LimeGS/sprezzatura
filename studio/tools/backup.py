@@ -131,7 +131,7 @@ def main(argv: list[str] | None = None) -> int:
         files: list[dict] = []
         for path in sorted(data_root.rglob("*")):
             relative = path.relative_to(data_root)
-            if any(part in SKIP_DIRS for part in relative.parts):
+            if relative.parts[0] in SKIP_DIRS and len(relative.parts) > 1:
                 continue
             if path.resolve() in database_files:
                 continue

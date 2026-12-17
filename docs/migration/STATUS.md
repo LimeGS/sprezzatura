@@ -24,6 +24,13 @@ and [failure cases](../../studio/tests/integration/test_storage_recovery.py).
 The project restore checks archive contents in scratch storage. It does not
 restore a running installation.
 
+Local restart measurement with `build/release/sprezzatura worker --once`:
+an empty queue took 0.049 s. Three restarts with 10,000 synthetic completed
+attempts took 2.05, 2.16 and 2.16 s on warm local storage. These measurements
+exclude history generation. Keep all [queue records](../ref/native-worker.md)
+together for digest checks. Measure cold storage on the target host before
+setting a recovery deadline.
+
 Candidate `9336d10` passed all 13 local steps. The
 [pilot result](../../records/evidence/private-cpu-9336d10.json) identifies
 the tested binaries, images and logs. All eight starts matched across

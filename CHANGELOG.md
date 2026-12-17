@@ -15,6 +15,10 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ### Studio and the native engine
 
+- Resume interrupted uploads in the same browser tab. Studio limits each chunk to 8 MiB and verifies managed copies before consuming uploads.
+- Preserve nested `cache` and `dev` directories in backups and show the actual scratch destination of restore rehearsals.
+- Check available storage before staging native inputs, recover failed SQLite submissions, and reuse verified product checksums for range downloads.
+- Page resource and native run listings and limit reservation cleanup to held reservations.
 - Removed the bundled Python CLI and moved its C++ geometry, spline and CUDA sources into the engine with their notices.
 - Connected Studio web and MCP to a private C++ queue with project revision checks, retry keys, checkpoint continuation, verification and product downloads.
 - Added native mesh display, local installation and a worker image without a Docker socket.

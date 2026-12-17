@@ -17,7 +17,7 @@ from sqlalchemy import delete, select
 
 from ..audit import audit
 from ..errors import ApiError
-from ..models import IdempotencyRecord, ResourceRevision
+from ..models import IdempotencyRecord, ResourceRevision, StorageReservation
 from ..services import idempotency
 from ..services.resources import resolve_revision_path
 from ..settings import settings
@@ -41,6 +41,12 @@ def project_dir(project_id: str) -> Path:
 
 
 def stage_inputs(session, project_id, work, bindings):
+    from .runs import lock_storage_admission
+
+    lock_storage_admission(session)
+    held = sum(session.scalars(select(StorageReservation.bytes).where(StorageReservation.state == "HELD")))
+    available = shutil.disk_usage(work).free - held
+    inputs = []
     total = 0
     for name, revision_id in bindings.items():
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,126}\.(npy|npz|bin|tif|tiff|obj|ply)", name):
@@ -50,6 +56,10 @@ def stage_inputs(session, project_id, work, bindings):
         total += revision.bytes
         if total > settings().max_import_bytes or path.is_symlink() or not path.is_file():
             raise invalid("Expected bounded regular files")
+        if total > available:
+            raise ApiError(409, "INSUFFICIENT_STORAGE", "Insufficient unreserved space for native inputs")
+        inputs.append((name, path, revision))
+    for name, path, revision in inputs:
         sha = hashlib.sha256()
         with path.open("rb") as source, (work / name).open("xb") as target:
             size = 0
@@ -67,7 +77,16 @@ def stage_inputs(session, project_id, work, bindings):
 
 def begin_request(session, context, payload, key, run_id="start"):
     scope = f"engine:{context.project.id}:{run_id}"
-    return idempotency.begin(session, scope, key, digest(encode(payload.model_dump())))
+    data = payload.model_dump()
+    original = digest(encode(data))
+    canonical = intent_digest(data)
+    if key and original != canonical:
+        previous = session.scalar(
+            select(IdempotencyRecord).where(IdempotencyRecord.scope == scope, IdempotencyRecord.key == key)
+        )
+        if previous and previous.request_digest == original:
+            previous.request_digest = canonical
+    return idempotency.begin(session, scope, key, canonical)
 
 
 def queue():
@@ -175,6 +194,8 @@ def reopen(run_id, payload, context, session, idempotency_key):
     reconcile(session, context.project.id, run_id)
     record = begin_request(session, context, payload, idempotency_key, run_id)
     if record and record.response:
+        # The first lookup can precede a concurrent producer's commit.
+        reconcile(session, context.project.id, run_id)
         return record.response
     folder = project_dir(context.project.id) / run_id
     if not folder.exists():

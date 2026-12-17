@@ -1,4 +1,5 @@
 import { expect, test } from "@playwright/test";
+import { createHash } from "node:crypto";
 import { installReferenceApi, reuseObservations } from "./fixtures/reference-ui";
 
 test.use({ viewport: { width: 1586, height: 992 } });
@@ -98,6 +99,46 @@ test("assets: category tabs and collapsed import panels", async ({ page }) => {
   await page.getByRole("tab", { name: "Lasagna", exact: true }).click();
   await expect(page.getByRole("table", { name: "Assets" }).getByRole("row")).toHaveCount(2);
   await expect(page.getByRole("button", { name: "Lasagna · PHerc0483B", exact: true })).toBeVisible();
+});
+
+test("assets: resume a verified multi-chunk upload at the committed offset", async ({ page }) => {
+  await installReferenceApi(page, "assets");
+  const buffer = Buffer.alloc((8 << 20) + 1, 7);
+  const expected_sha256 = createHash("sha256").update(buffer).digest("hex");
+  const offsets: string[] = [];
+  let starts = 0;
+  await page.route("**/uploads", async (route) => {
+    starts++;
+    expect(route.request().postDataJSON().expected_sha256).toBe(expected_sha256);
+    await route.fulfill({ json: { id: "retry", offset: 0, state: "OPEN" } });
+  });
+  await page.route("**/uploads/retry", (route) =>
+    route.fulfill({ json: { id: "retry", offset: 8 << 20, state: "OPEN", expected_sha256 } }),
+  );
+  await page.route("**/uploads/retry/chunks", async (route) => {
+    offsets.push(route.request().headers()["x-upload-offset"]);
+    await route.fulfill({ status: offsets.length === 2 ? 503 : 200, json: {} });
+  });
+  await page.route("**/uploads/retry/complete", (route) => route.fulfill({ json: {} }));
+  await page.route("**/imports", (route) => route.abort());
+  await page.goto("/resources");
+  await page.getByRole("button", { name: "Import assets", exact: true }).click();
+  await page.getByLabel(/^File/).setInputFiles({ name: "scan.npy", mimeType: "application/octet-stream", buffer });
+  const button = page.getByRole("button", { name: "Upload and import" });
+  await button.click();
+  await expect.poll(() => offsets.length).toBe(2);
+  const completed = page.waitForRequest("**/uploads/retry/complete");
+  await button.click();
+  await completed;
+  expect(starts).toBe(1);
+  expect(offsets).toEqual(["0", "8388608", "8388608"]);
+  await page.route("**/uploads/retry", (route) =>
+    route.fulfill({ json: { id: "retry", state: "CONSUMED", expected_sha256 } }),
+  );
+  page.once("dialog", (dialog) => dialog.dismiss());
+  await button.click();
+  await expect(page.getByText(/Already imported\. Check Import jobs/)).toBeVisible();
+  expect(starts).toBe(1);
 });
 
 test("assets: collapsing imports preserves the visible file actually submitted", async ({ page }) => {

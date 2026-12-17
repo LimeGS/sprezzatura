@@ -11,7 +11,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 from studio_api.db import SessionLocal, ensure_utc, init_db, session_scope
-from studio_api.models import ImportJob, RestoreJob, Run, StorageReservation, UploadSession, Worker
+from studio_api.models import ImportJob, Resource, RestoreJob, Run, StorageReservation, UploadSession, Worker
 from studio_api.services import admin as admin_service
 from studio_api.services import engine as native_engine
 from studio_api.services import resources as resources_service
@@ -53,8 +53,10 @@ def _process_imports(config: Settings, limit: int) -> int:
         )
     processed = 0
     for job_id in ids:
+        attempt = None
         try:
             with session_scope() as session:
+                attempt = session
                 from studio_api.services.runs import lock_storage_admission
 
                 job = session.scalar(select(ImportJob).where(ImportJob.id == job_id).with_for_update())
@@ -83,8 +85,18 @@ def _process_imports(config: Settings, limit: int) -> int:
         except Exception as error:  # pragma: no cover - exercised through failure tests
             log.warning("import %s failed: %s", job_id, error)
             with session_scope() as session:
-                job = session.get(ImportJob, job_id)
+                job = session.get(ImportJob, job_id, with_for_update=True)
+                directory = attempt.info.get("managed_import") if attempt else None
+                if directory and session.get(Resource, directory.name) is None:
+                    try:
+                        shutil.rmtree(directory)
+                    except OSError:
+                        log.exception("cannot remove failed import %s", job_id)
                 if job is not None and job.state not in {"COMPLETED"}:
+                    if job.source_kind == "upload":
+                        upload = session.get(UploadSession, job.request["upload_id"])
+                        if upload and upload.project_id == job.project_id and upload.state == "IMPORTING":
+                            upload.state = "COMPLETE"
                     job.state = "FAILED"
                     job.error = f"{type(error).__name__}: {error}"
     return processed
@@ -153,7 +165,16 @@ def expire_reservations() -> int:
 
         lock_storage_admission(session)
         rows = list(session.scalars(select(StorageReservation).where(StorageReservation.state == "HELD")))
-        terminal = {run.id for run in session.scalars(select(Run).where(Run.state.not_in(tuple(ACTIVE))))}
+        if not rows:
+            return 0
+        terminal = set(
+            session.scalars(
+                select(Run.id).where(
+                    Run.id.in_(select(StorageReservation.run_id).where(StorageReservation.state == "HELD")),
+                    Run.state.not_in(tuple(ACTIVE)),
+                )
+            )
+        )
         for row in rows:
             if (row.expires_at and ensure_utc(row.expires_at) <= now) or (row.run_id and row.run_id in terminal):
                 row.state = "RELEASED"

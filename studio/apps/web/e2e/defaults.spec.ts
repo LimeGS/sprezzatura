@@ -57,7 +57,8 @@ test("asset filters and search include the 51st asset from a later page", async 
   const project = await response.json();
   await page.addInitScript((id) => localStorage.setItem("studio.project", id), project.id);
   await page.route(`**/v1/projects/${project.id}/resources*`, async (route) => {
-    const later = new URL(route.request().url()).searchParams.get("cursor") === "page-2";
+    const params = new URL(route.request().url()).searchParams;
+    const later = params.get("cursor") === "page-2" || params.get("q") === "Older field";
     await route.fulfill({
       json: later
         ? { resources: [asset(project.id, "Older field", "field_array")], next_cursor: null }
@@ -68,7 +69,10 @@ test("asset filters and search include the 51st asset from a later page", async 
     });
   });
   await page.goto("/resources");
+  await page.getByRole("button", { name: "Next page", exact: true }).click();
   await page.getByRole("tab", { name: "Fields", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Older field", exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "First page", exact: true }).click();
   await page.getByLabel("Search assets").fill("Older field");
   await expect(page.getByRole("button", { name: "Older field", exact: true })).toBeVisible();
   await expect(page.getByRole("button", { name: "CT 0", exact: true })).toHaveCount(0);

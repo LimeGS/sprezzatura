@@ -16,6 +16,61 @@ from studio_scheduler.main import process_imports, process_restores
 from test_resources_flow import npy_bytes, upload_bytes
 
 
+def test_retry_rolled_back_key(project_id):
+    from studio_api.services.idempotency import begin
+
+    with SessionLocal() as session:
+        begin(session, project_id, "retry", "a" * 64)
+        session.rollback()
+        assert begin(session, project_id, "retry", "a" * 64)
+
+
+def test_upload_limits(client, headers, project_id, monkeypatch):
+    url = f"/v1/projects/{project_id}/uploads"
+    body = {"filename": "ct.npy", "expected_bytes": 9 << 20}
+    monkeypatch.setattr(settings(), "max_upload_bytes", 8 << 20)
+    assert client.post(url, headers=headers, json=body).status_code == 413
+    monkeypatch.setattr(settings(), "max_upload_bytes", 10 << 20)
+    uid = client.post(url, headers=headers, json=body).json()["id"]
+    response = client.put(f"{url}/{uid}/chunks", headers={**headers, "X-Upload-Offset": "0"}, content=b"x" * (9 << 20))
+    assert response.status_code == 413
+
+
+def test_changed_upload(client, headers, project_id):
+    data = npy_bytes(np.ones((2, 2, 2), dtype="u1"))
+    upload = upload_bytes(client, headers, project_id, "ct.npy", data)
+    with SessionLocal() as session:
+        path = Path(session.get(UploadSession, upload["id"]).partial_path)
+    path.write_bytes(data[:-1] + b"\0")
+    body = {"name": "ct", "mode": "upload", "upload_id": upload["id"]}
+    assert client.post(f"/v1/projects/{project_id}/imports", json=body, headers=headers).status_code == 202
+    assert process_imports(settings()) == 0
+    assert path.exists()
+
+
+def test_upload_hash_allows_unrelated_sqlite_writer(client, headers, project_id, monkeypatch):
+    import sqlite3
+
+    from sqlalchemy.engine import make_url
+
+    url = make_url(settings().database_url)
+    if url.get_backend_name() != "sqlite":
+        pytest.skip("SQLite writer lock")
+    original = resources.payload_sha
+    checks = []
+
+    def hash_with_writer(*args, **kwargs):
+        with sqlite3.connect(url.database, timeout=0.1) as connection:
+            connection.execute("BEGIN IMMEDIATE")
+            connection.rollback()
+        checks.append(True)
+        return original(*args, **kwargs)
+
+    monkeypatch.setattr(resources, "payload_sha", hash_with_writer)
+    upload_bytes(client, headers, project_id, "ct.npy", b"sample")
+    assert checks
+
+
 def test_retry_after_uncommitted_chunk(client, headers, project_id):
     base = f"/v1/projects/{project_id}/uploads"
     upload = client.post(base, headers=headers, json={"filename": "ct.npy", "expected_bytes": 3}).json()
@@ -33,7 +88,8 @@ def test_retry_after_uncommitted_chunk(client, headers, project_id):
     assert client.post(url + "/complete", headers=headers).status_code == 200
 
 
-def test_import_rollback_preserves_upload(client, headers, project_id, monkeypatch):
+@pytest.mark.parametrize("failure", ["_record_revision", "_sync_managed_parents"])
+def test_import_rollback_preserves_upload(client, headers, project_id, monkeypatch, failure):
     data = npy_bytes(np.ones((2, 2, 2), dtype="u1"))
     upload = upload_bytes(client, headers, project_id, "ct.npy", data)
     with SessionLocal() as session:
@@ -41,17 +97,20 @@ def test_import_rollback_preserves_upload(client, headers, project_id, monkeypat
     url = f"/v1/projects/{project_id}/imports"
     body = {"name": "ct", "mode": "upload", "upload_id": upload["id"]}
     assert client.post(url, json=body, headers=headers).status_code == 202
+    assert client.post(url, json=body, headers=headers).status_code == 409
 
     def fail(*args, **kwargs):
         raise RuntimeError("interrupted revision")
 
     with monkeypatch.context() as patch:
-        patch.setattr(resources, "_record_revision", fail)
+        patch.setattr(resources, failure, fail)
         assert process_imports(settings()) == 0
     assert path.read_bytes() == data
+    assert not list(resources.managed_data_root(project_id).rglob("ct.npy"))
     assert client.post(url, json=body, headers=headers).status_code == 202
     assert process_imports(settings()) == 1
     assert not path.exists()
+    assert client.post(url, json=body, headers=headers).status_code == 409
 
 
 def test_archive_project_boundary(client, headers, project_id):

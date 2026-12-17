@@ -10,9 +10,10 @@ import re
 import stat
 import sys
 import uuid
+from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Literal, get_args
+from typing import Any, BinaryIO, Literal, get_args
 
 from ._queue_catalogue import CATALOGUE_SHA256, ROUTES, Operation
 
@@ -222,6 +223,14 @@ def read_bytes(path: Path) -> bytes:
     if len(data) > 16 << 20:
         raise QueueError("ENGINE_RECEIPT", "Receipt too large")
     return data
+
+
+_verified_products: deque[tuple] = deque(maxlen=128)
+
+
+def _identity(stream: BinaryIO) -> tuple:
+    info = os.fstat(stream.fileno())
+    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
 
 
 @dataclass(frozen=True)
@@ -643,6 +652,11 @@ class WorkerQueue:
         }
 
     def product(self, folder: Path, name: str) -> tuple[Path, str]:
+        stream, expected = self.open_product(folder, name)
+        with stream:
+            return Path(stream.name), expected
+
+    def open_product(self, folder: Path, name: str) -> tuple[BinaryIO, str]:
         state = self.status(folder)
         if (
             state["status"] != "SUCCEEDED"
@@ -657,7 +671,18 @@ class WorkerQueue:
         )
         if path.resolve() != path or not path.is_file() or path.stat().st_nlink != 1:
             raise mismatch
-        with path.open("rb") as stream:
-            if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
-                raise mismatch
-        return path, expected
+        stream = path.open("rb")
+        try:
+            key = (expected, _identity(stream))
+            if key not in tuple(_verified_products):
+                if (
+                    hashlib.file_digest(stream, "sha256").hexdigest() != expected
+                    or _identity(stream) != key[1]
+                ):
+                    raise mismatch
+                stream.seek(0)
+                _verified_products.append(key)
+            return stream, expected
+        except BaseException:
+            stream.close()
+            raise

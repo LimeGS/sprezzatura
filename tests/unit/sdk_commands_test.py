@@ -13,6 +13,30 @@ from sprezzatura import commands, workflow
 
 
 class GeneratedCommands(unittest.TestCase):
+    def test_product_ranges_reuse_only_unchanged_bytes(self):
+        import hashlib
+
+        from sprezzatura.worker import PRODUCTS, QueueError, WorkerQueue, digest
+
+        with tempfile.TemporaryDirectory() as directory:
+            folder = Path(directory).resolve()
+            queue = WorkerQueue(folder, "b" * 64)
+            name = "mesh.obj"
+            path = folder / "work/product" / PRODUCTS[name]
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"first")
+            state = {"status": "SUCCEEDED", "products": {name: digest(b"first")}}
+            with patch.object(WorkerQueue, "status", return_value=state), patch(
+                "hashlib.file_digest", wraps=hashlib.file_digest
+            ) as hashed:
+                for _ in range(3):
+                    self.assertEqual(queue.product(folder, name)[0], path)
+                self.assertEqual(hashed.call_count, 1)
+                path.with_suffix(".tmp").write_bytes(b"other")
+                path.with_suffix(".tmp").replace(path)
+                with self.assertRaises(QueueError):
+                    queue.product(folder, name)
+
     def test_recover_committed_submission_once(self):
         from sprezzatura.worker import CATALOGUE_SHA256, QueueError, WorkerQueue, encode
 

@@ -72,6 +72,7 @@ class Qualification(unittest.TestCase):
                 "core-cpu",
                 "ct-native",
                 "ridge-contact",
+                "fibre-adapter",
                 "ct-zarr",
                 "grid-reference",
                 "amg",

@@ -170,7 +170,7 @@ WF_NN_FN void eigenvector3(const double* s, double value, double* out) {
 // Recover the vertex from positive samples on the dominant normal axis.
 // Keep the blurred estimate unless the raw profile has a local maximum
 // and the log-quadratic fit has a vertex in that maximum's voxel.
-WF_NN_FN void refine_cut_peak(const float* raw, Size width, Size voxel, const float* n, float* pos) {
+WF_NN_FN void refine_cut_peak(const float* raw, Size width, Size border, Size voxel, const float* n, float* pos) {
     int axis = 0;
     for (int k = 1; k < 3; ++k)
         if (fabsf(n[k]) > fabsf(n[axis])) axis = k;
@@ -180,6 +180,8 @@ WF_NN_FN void refine_cut_peak(const float* raw, Size width, Size voxel, const fl
     int shift = 0;
     if (p[step] > *p) shift = 1;
     if (*(p-step) > p[shift*long(step)]) shift = -1;
+    const long peak = long((voxel/step)%width) + shift;
+    if (peak < long(border) || peak >= long(width-border)) return;
     p += shift*long(step);
     if (!(*p > 0 && *p >= p[step] && *p >= *(p-step))) return;
     const float left = *(p-step), right = p[step];
@@ -203,7 +205,7 @@ WF_NN_FN void refine_cut_peak(const float* raw, Size width, Size voxel, const fl
     if (!(curvature < -1e-6f)) return;
     const float offset = float(start+1) + .5f*(a-c)/curvature;
     if (fabsf(offset) <= .5f)
-        pos[axis] = float((voxel/step)%width) + float(shift) + offset;
+        pos[axis] = float(peak) + offset;
 }
 
 // Measures one candidate voxel of one family. Writes thirteen values: the centre
@@ -212,6 +214,7 @@ WF_NN_FN void refine_cut_peak(const float* raw, Size width, Size voxel, const fl
 // eigenvalue ratio. `keep` is 0 for a voxel that is no ridge centre.
 struct MeasureRidge {
     const float* original;
+    Size border;
     const float *own, *other;      // blurred probability of this and of the other family
     const float *tangent, *slab;   // blurred gradient products [6, v]
     const std::uint32_t* at;       // candidate voxel index
@@ -278,7 +281,7 @@ struct MeasureRidge {
         if (!peak) return;
         if (!(fabsf(offset[0]) <= .6f && fabsf(offset[1]) <= .6f)) return;
         for (int k = 0; k < 3; ++k) pos[k] = pos[k]+offset[0]*b[k]+offset[1]*n[k];
-        refine_cut_peak(original, width, voxel, n, pos);
+        refine_cut_peak(original, width, border, voxel, n, pos);
         s0 = sample(own, width, pos[0], pos[1], pos[2]);
         const float step = .5f;
         const int count = int(ceilf(contact/step));

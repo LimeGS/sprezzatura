@@ -63,7 +63,7 @@ std::array<std::vector<flow::RidgeNode>, 2> Engine<Exec>::ridge_nodes(const Tens
         auto keep = buffer<std::uint8_t>(at.size());
         Buffer margins;
         if (o.margin_risk) margins = buffer<float>(at.size());
-        exec.run(at.size(), op::MeasureRidge{probability+Size(f)*v, family[f], family[1-f], raw<float>(tangent.data), raw<float>(slab.data),
+        exec.run(at.size(), op::MeasureRidge{probability+Size(f)*v, border, family[f], family[1-f], raw<float>(tangent.data), raw<float>(slab.data),
                                              raw<std::uint32_t>(candidates.data), width, o.slab_ratio, o.contact,
                                              o.bump, raw<float>(records.data), raw<std::uint8_t>(keep.data),
                                              raw<float>(margins.data)});

@@ -16,7 +16,7 @@ python -m fiber9q.study ../data9/manifest.json ../f9-smoke
 
 | Module | Purpose |
 | --- | --- |
-| `fiber9q.tracing.map_study` | [Compare B3, V2 and Qual V2 maps and traces at five temperatures on eight S1A cubes](../../docs/guides/field/fiber9-precision.md#matched-maps-and-traces-for-b3-v2-and-qual-v2) |
+| `fiber9q.tracing.map_study` | [Compare B3-6000, B3-10000, V2-6000 and Qual V2 maps and traces at five temperatures on eight S1A cubes](../../docs/guides/field/fiber9-precision.md#matched-maps-and-traces-for-b3-v2-and-qual-v2) |
 | `fiber9q.b3.colab` | [Train B3 from scratch and select on S1A by native tracing at 264³](../../docs/guides/field/fiber9-precision.md#b3-training-and-native-selection) |
 | `fiber9q.tracing.refinement` | [Compare V2-6000 traces, presence maps and physical batches](../../docs/guides/field/fiber9-precision.md#refining-v2-traces-and-comparing-presence-maps) |
 | `fiber9q.tracing.ablation` | [Evaluate auxiliary predictions and wide inference windows](../../docs/guides/field/fiber9-precision.md#auxiliary-predictions-and-wide-windows) |

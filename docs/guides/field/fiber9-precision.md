@@ -1002,22 +1002,24 @@ python -u -m fiber9q.tracing.map_study --colab \
   --b3 "$B3" --v2 "$V2" --out "$MAPS"
 ```
 
-The command uses `/content` by default. It checks the B3 winner in
+The command uses `/content` by default. It loads both B3 steps 6000
+and 10000, checks each 264³ export against the native ranking and
+keeps the original selection intact. It checks the B3 winner in
 `selected.json` against the final training history, the native ranking
 in `results.json` and the 264³ export digest. It loads V2 step 6000
 and checks the SHA-256 of the published Qual V2 checkpoint. It keeps
 the training directories unchanged. A provisional B3 `best.json`
 alone cannot identify the native winner.
 
-All three models use 256³ windows with a 12-voxel halo on the same
+All four checkpoints use 256³ windows with a 12-voxel halo on the same
 eight Dataset004 S1A validation cubes at 9 µm. Each model runs 22
-windows for a total of 66 plus warm-ups. Reuse each BF16 forward pass
+windows for a total of 88 plus warm-ups. Reuse each BF16 forward pass
 for five temperatures. Set `p = P(V) + P(H)` and apply
 `q = sigmoid(logit(p) / T)` before ridge extraction. Keep the V:H
 ratio and preserve the endpoints. T = 1 leaves both channels unchanged.
 The other values are 0.75, 0.50, 0.35 and 0.25. The native worker
 uses a ridge threshold of 0.25 and links each cube independently.
-This gives 120 complete traces. Count the shared network and map
+This gives 160 complete traces. Count the shared network and map
 transfer time once per model and cube when estimating the total cost.
 The ridge timer includes the transform. Worker memory peaks include warm-up.
 
@@ -1066,15 +1068,19 @@ The ridge timer includes the transform. Worker memory peaks include warm-up.
 ### Inspect and resume a comparison
 
 Open `summary.png`, `profiles.png`, `shape.png`, `distributions.png`
-and `transfer.png` under
+`transfer.png` and `b3_delta.png` under
 `$MAPS/<first 16 characters of the protocol digest>/`. Use `summary.csv`, `cubes.csv`, `scores.csv`
 and `paired.csv` with `results.json` for the numeric comparisons.
-Each `cubes/<id>/` directory contains `receipt.json`, 15 trace files
-such as `b3-1000.bin` for T = 1 and two figures. `maps.png` shows CT, total presence, family detail and the
+Each `cubes/<id>/` directory contains `receipt.json`, 20 trace files
+such as `b3_6000-1000.bin` for T = 1 and two figures. `maps.png` shows CT, total presence, family detail and the
 top 10% mask. `temperatures.png` compares all five temperatures.
 Human support determines the slice and detail region. The scores use
 the full cubes. Repeat the command to reuse verified cube outputs.
-Each receipt covers all three models. If interrupted, rerun the same
+Each receipt covers all four checkpoints. Version 2 uses a separate
+protocol digest. It recomputes the four maps because the previous study
+retained only rendered slices and summary statistics for the maps.
+The B3 difference figure subtracts step 10000 from step 6000 for each
+cube and temperature. The final row compares the pooled measurements. If interrupted, rerun the same
 configuration to recompute cubes with incomplete or damaged results.
 The report uses the peak of NVML samples when all workers have at
 least one sample. Otherwise it labels the peak of the native pool.

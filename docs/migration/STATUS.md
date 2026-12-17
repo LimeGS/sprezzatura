@@ -6,10 +6,10 @@ P01 is the first incomplete qualification gate. The full release remains open.
 ## Matched maps and traces
 
 The [map comparison](../guides/field/fiber9-precision.md#matched-maps-and-traces-for-b3-v2-and-qual-v2)
-uses the selected B3 checkpoint, V2 step 6000 and Qual V2. It applies
+uses B3 steps 6000 and 10000, V2 step 6000 and Qual V2. It applies
 five temperatures to each model's predictions on eight S1A cubes.
-All three use 256³ windows and a 12-voxel halo. CPU tests cover
-checkpoint identity and selection consistency. The 120 full traces
+All four use 256³ windows and a 12-voxel halo. CPU tests cover
+checkpoint identity and selection consistency. The 160 full traces
 with trained models on Blackwell and independent evaluation remain open.
 
 ## B3 training and selection

@@ -22,6 +22,21 @@ struct SweepTile {
     std::array<std::array<std::vector<wf::flow::RidgeNode>,2>,temperatures_milli.size()> nodes;
 };
 
+/// Reuse full-precision, untrimmed tiles for consecutive trials. The file
+/// must remain immutable throughout a replay worker's lifetime.
+class Replay {
+public:
+    Replay(const std::string& device, int side);
+    ~Replay();
+    std::size_t pool_peak_bytes() const;
+    std::array<std::vector<wf::flow::RidgeNode>, 2> predict(
+        const std::string& path, std::size_t windows, std::size_t index,
+        int border, int milli, float min_strength, double& ridge_s);
+private:
+    struct Impl;
+    std::unique_ptr<Impl> impl_;
+};
+
 /// Resident, batch-one presence network and the common native ridge detector.
 /// For fiber9q, path and digest refer to the export manifest. For qual, they
 /// refer to the published checkpoint. checkpoint_pin always pins the source.

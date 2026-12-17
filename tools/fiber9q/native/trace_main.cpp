@@ -14,6 +14,7 @@
 #include <fstream>
 #include <iostream>
 #include <limits>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 
@@ -212,16 +213,22 @@ struct Timing {
 };
 
 template<class Consumer>
-void visit_tiles(const File& path, Dims n, Seams& seams, int side, int border, Consumer consume) {
-    const auto ct = read_ct(path,n);
+void visit_grid(Dims n, Seams& seams, int side, int border, Consumer consume) {
     const int core = side-2*border;
     const auto tx = partition(n[0],core,seams[0],border);
     const auto ty = partition(n[1],core,seams[1],border);
     const auto tz = partition(n[2],core,seams[2],border);
 
+    for (auto z : tz) for (auto y : ty) for (auto x : tx)
+        consume(x,y,z,tx.size()*ty.size()*tz.size());
+}
+
+template<class Consumer>
+void visit_tiles(const File& path, Dims n, Seams& seams, int side, int border, Consumer consume) {
+    const auto ct = read_ct(path,n);
     std::vector<std::uint8_t> data(std::size_t(side*side*side));
     std::vector<int> ix(static_cast<std::size_t>(side));
-    for (auto z : tz) for (auto y : ty) for (auto x : tx) {
+    visit_grid(n,seams,side,border,[&](Tile x, Tile y, Tile z, std::size_t total) {
         for (int i=0; i<side; ++i) ix[std::size_t(i)] = reflect(x.origin+i,n[0]);
         std::size_t k = 0;
         for (int w=0; w<side; ++w) {
@@ -231,8 +238,8 @@ void visit_tiles(const File& path, Dims n, Seams& seams, int side, int border, C
                 for (int u : ix) data[k++] = ct[base+u];
             }
         }
-        consume(data,x,y,z,tx.size()*ty.size()*tz.size());
-    }
+        consume(data,x,y,z,total);
+    });
 }
 
 // Half-open subvoxel boundaries are half-integers. At integer centres,
@@ -335,20 +342,79 @@ void save_presence(const File& folder, const std::vector<float>& out) {
 
 // The map-only pass reads no annotations and never constructs ridges.
 // Use a separate worker so map downloads cannot affect trace timings.
-Json presence(Predictor& model, const Json& job, int side, int halo) {
+Json presence(Predictor& model, const Json& job, int side, int halo, bool cache) {
     const File folder = job.at("folder").str();
     const auto n = dimensions(job);
     std::vector<float> out(2ull*n[0]*n[1]*n[2],std::numeric_limits<float>::quiet_NaN());
+    std::ofstream stream;
+    if (cache) {
+        stream.exceptions(std::ios::badbit | std::ios::failbit);
+        stream.open(folder/"tiles.f32",std::ios::binary);
+    }
     Seams seams;
     int windows = 0;
+    double network_s = 0;
     visit_tiles(folder/"ct.u8",n,seams,side,halo,[&](const auto& data, Tile x, Tile y, Tile z, std::size_t) {
+        const auto start = Clock::now();
         const auto tile = model.probabilities(data);
+        if (cache) {
+            network_s += std::chrono::duration<double>(Clock::now()-start).count();
+            stream.write(reinterpret_cast<const char*>(tile.data()),std::streamsize(tile.size()*sizeof(float)));
+        }
         stitch(out,n,tile,side,halo,x,y,z);
         ++windows;
     });
+    if (cache) stream.close();
     save_presence(folder,out);
-    return Json(Json::Object{{"id",job.at("id")},{"windows",num(windows)},{"side",num(side)},
-                             {"halo",num(halo)},{"values",num(out.size())}});
+    Json::Object record{{"id",job.at("id")},{"windows",num(windows)},{"side",num(side)},
+                        {"halo",num(halo)},{"values",num(out.size())}};
+    if (cache) {
+        const auto peak = model.pool_peak_bytes();
+        record.emplace("network_s",num(network_s));
+        record.emplace("pool_peak_bytes",peak ? num(peak) : Json());
+    }
+    return Json(std::move(record));
+}
+
+// Recompute ridge geometry for each threshold. The original full halo
+// participates in measurement before subvoxel ownership is applied.
+Json replay(Replay& model, const Json& job, int side, int halo) {
+    const File folder = job.at("folder").str();
+    const auto& tiles = job.at("tiles").str();
+    const File output = job.at("output").str();
+    const auto n = dimensions(job);
+    const auto milli = job.at("temperature_milli").integer();
+    const auto threshold = job.at("threshold_milli").integer();
+    check(milli==1000 || milli==1250 || milli==1500 || milli==2000,"unsupported replay temperature");
+    check(threshold>=100 && threshold<=400 && threshold%50==0,"unsupported replay threshold");
+    check(File(tiles).is_absolute() && output.is_absolute(),"expected absolute replay paths");
+    check(!std::filesystem::exists(std::filesystem::symlink_status(output)),"replay output already exists");
+    check(std::filesystem::file_size(folder/"ct.u8")==std::size_t(n[0])*n[1]*n[2],"incorrect CT size");
+    Nodes nodes;
+    Seams seams;
+    std::size_t windows = 0;
+    double ridge_s = 0;
+    visit_grid(n,seams,side,halo,[&](Tile x, Tile y, Tile z, std::size_t total) {
+        const auto local = model.predict(tiles,total,windows++,halo,int(milli),float(threshold)/1000.f,ridge_s);
+        for (int f : {0,1}) for (auto node : local[f])
+            if (owned(node,x,y,z)) nodes[f].push_back(node);
+    });
+    std::size_t kinks = 0;
+    Evidence evidence;
+    const auto start = Clock::now();
+    const auto paths = trace(nodes,kinks,{},evidence);
+    const auto linked = Clock::now();
+    save(output,paths);
+    auto metrics = score(truth(folder/"truth.bin",n),paths,tolerance,seams);
+    const auto scored = Clock::now();
+    const auto peak = model.pool_peak_bytes();
+    return Json(Json::Object{
+        {"id",job.at("id")},{"windows",num(windows)},{"side",num(side)},{"halo",num(halo)},
+        {"temperature_milli",num(milli)},{"threshold_milli",num(threshold)},
+        {"nodes_v",num(nodes[0].size())},{"nodes_h",num(nodes[1].size())},{"kinks",num(kinks)},
+        {"ridge_s",num(ridge_s)},{"link_s",seconds(start,linked)},{"save_score_s",seconds(linked,scored)},
+        {"metrics",std::move(metrics)},{"pool_peak_bytes",peak ? num(peak) : Json()}
+    });
 }
 
 // One softmax per tile, retaining the halo for every ridge extraction.
@@ -499,7 +565,7 @@ int parse_halo(int side, std::string_view arg) {
 }
 
 void check_temperature() {
-    for (int milli : temperatures_milli) {
+    for (int milli : {1000,750,500,350,250,1250,1500,2000}) {
         float last = -1;
         for (int i=0; i<=256; ++i) {
             const float p = i/256.f;
@@ -556,12 +622,27 @@ int main(int argc, char** argv) {
             selftest();
             return 0;
         }
+        if (argc==6 && std::string_view(argv[2])=="replay") {
+            const int side = tile_side("fiber9q",argv[4]);
+            const int halo = parse_halo(side,argv[5]);
+            const auto jobs = wf::flow::read_json(argv[3]);
+            Replay model(argv[1],side);
+            std::set<std::string> ids;
+            for (const auto& job : jobs.array()) {
+                const auto& id = job.at("id").str();
+                check(!id.empty() && ids.insert(id).second,"invalid or repeated trial id");
+                std::cout << replay(model,job,side,halo).dump() << std::endl;
+            }
+            return 0;
+        }
+        const bool cache = argc==10 && std::string_view(argv[8])=="cache";
         const bool refine = argc==11 && std::string_view(argv[8])=="refine";
-        const bool maps = argc==10 && std::string_view(argv[8])=="presence";
+        const bool maps = cache || (argc==10 && std::string_view(argv[8])=="presence");
         const bool temperatures = argc==10 && std::string_view(argv[8])=="sweep";
         check(refine || maps || temperatures || argc==8 || ((argc==9 || argc==11) && std::string_view(argv[8])=="profile"),
               "usage: trace DEVICE KIND WEIGHTS SHA256 CHECKPOINT_SHA256 JOBS_JSON SIDE "
-              "[profile [VARIANT THRESHOLD_MILLI] | refine VARIANT HALO | presence HALO | sweep HALO]");
+              "[profile [VARIANT THRESHOLD_MILLI] | refine VARIANT HALO | presence HALO | cache HALO | sweep HALO] "
+              "or trace DEVICE replay JOBS_JSON SIDE HALO");
         const int side = tile_side(argv[2],argv[7]);
         const int halo = refine || maps || temperatures ? parse_halo(side,argv[argc-1]) : default_halo;
         const bool timed = argc>=9;
@@ -574,7 +655,7 @@ int main(int argc, char** argv) {
         for (const auto& job : jobs.array()) {
             std::cerr << "  " << job.at("id").str() << std::endl;
             const auto record = temperatures ? sweep(model,job,side,warm,halo) :
-                                maps ? presence(model,job,side,halo) : run(model,job,side,timed,warm,mode,halo);
+                                maps ? presence(model,job,side,halo,cache) : run(model,job,side,timed,warm,mode,halo);
             std::cout << record.dump() << std::endl;
             warm = false;
         }

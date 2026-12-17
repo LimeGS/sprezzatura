@@ -83,7 +83,93 @@ auto detect(nn::Backend& backend, const nn::Tensor& p, std::size_t border, float
     }
     return nodes;
 }
+
+auto measure_tile(nn::Backend& backend, bool gpu, const nn::Tensor& raw, int border,
+                  int milli, float min_strength) {
+    auto calibrated = raw;
+    if (milli!=1000) {
+        calibrated = backend.cast_copy(raw,false);
+        auto* p = static_cast<float*>(calibrated.data.get());
+        const auto volume = raw.shape.count()/2;
+        if (gpu) {
+#ifdef WF_NN_CUDA
+            temper_gpu(p,volume,milli);
+#else
+            throw std::runtime_error("CUDA unavailable for presence transform");
+#endif
+        } else {
+            for (std::size_t i=0; i<volume; ++i) temper_presence(p[i],p[i+volume],milli);
+        }
+    }
+    return detect(backend,calibrated,std::size_t(border),min_strength);
+}
 } // namespace
+
+struct Replay::Impl {
+    struct Slot {
+        std::size_t index = 0;
+        nn::Tensor raw;
+    };
+    std::unique_ptr<nn::Backend> backend;
+    bool gpu;
+    std::size_t side;
+    std::string path;
+    std::size_t windows = 0;
+    std::vector<Slot> slots;
+
+    Impl(const std::string& device, int width) : gpu(device!="cpu"), side(std::size_t(width)) {
+        require(std::fegetround()==FE_TONEAREST,"round-to-nearest required");
+        require(width>16 && width<=384 && width%2==0,"invalid replay side");
+        backend = nn::make_backend(device=="cuda" ? "cuda:0" : device,"bf16","last");
+    }
+
+    // Retain the current input on the backend, capped at 2 GiB. Larger
+    // inputs stream through the same slots without changing visit order.
+    const nn::Tensor& load(const std::string& file, std::size_t total, std::size_t index) {
+        const auto volume = side*side*side, bytes = volume*2*sizeof(float);
+        require(index<total,"invalid replay tile index");
+        if (path!=file || windows!=total) {
+            require(std::filesystem::is_regular_file(file) && std::filesystem::file_size(file)==total*bytes,
+                    "incorrect raw tile cache size");
+            path = file;
+            windows = total;
+            slots.clear();
+            slots.resize(std::min(total,(std::size_t(2)<<30)/bytes));
+        }
+        auto& slot = slots[index%slots.size()];
+        if (!slot.raw.data || slot.index!=index) {
+            std::vector<float> data(2*volume);
+            std::ifstream input(path,std::ios::binary);
+            input.seekg(std::streamoff(index*bytes));
+            input.read(reinterpret_cast<char*>(data.data()),std::streamsize(bytes));
+            require(bool(input),"truncated raw tile cache");
+            check_presence(data,volume);
+            slot.raw = backend->exact({1,2,side,side,side},data.data());
+            slot.index = index;
+        }
+        return slot.raw;
+    }
+};
+
+Replay::Replay(const std::string& device, int side) : impl_(std::make_unique<Impl>(device,side)) {}
+Replay::~Replay() = default;
+std::size_t Replay::pool_peak_bytes() const { return impl_->backend->pool_peak_bytes(); }
+
+std::array<std::vector<wf::flow::RidgeNode>, 2> Replay::predict(
+    const std::string& path, std::size_t windows, std::size_t index,
+    int border, int milli, float min_strength, double& ridge_s) {
+    using Clock = std::chrono::steady_clock;
+    require(border>=8 && std::size_t(border)<impl_->side/2,"invalid replay border");
+    require(milli>0 && min_strength>=0 && min_strength<=1,"invalid replay settings");
+    const auto& raw = impl_->load(path,windows,index);
+    auto& backend = *impl_->backend;
+    backend.wait();
+    const auto start = Clock::now();
+    auto nodes = measure_tile(backend,impl_->gpu,raw,border,milli,min_strength);
+    backend.wait();
+    ridge_s += std::chrono::duration<double>(Clock::now()-start).count();
+    return nodes;
+}
 
 struct Predictor::Impl {
     std::size_t side;
@@ -218,21 +304,7 @@ SweepTile Predictor::sweep(std::span<const std::uint8_t> ct, int border) {
     for (std::size_t k=0; k<temperatures_milli.size(); ++k) {
         const auto t0 = Clock::now();
         const int milli = temperatures_milli[k];
-        auto calibrated = raw;
-        if (milli!=1000) {
-            calibrated = backend.cast_copy(raw,false);
-            auto* p = static_cast<float*>(calibrated.data.get());
-            if (impl_->gpu) {
-#ifdef WF_NN_CUDA
-                temper_gpu(p,ct.size(),milli);
-#else
-                throw std::runtime_error("CUDA unavailable for presence transform");
-#endif
-            } else {
-                for (std::size_t i=0; i<ct.size(); ++i) temper_presence(p[i],p[i+ct.size()],milli);
-            }
-        }
-        out.nodes[k] = detect(backend,calibrated,std::size_t(border),.25f);
+        out.nodes[k] = measure_tile(backend,impl_->gpu,raw,border,milli,.25f);
         backend.wait();
         out.ridge_s[k] = std::chrono::duration<double>(Clock::now()-t0).count();
     }

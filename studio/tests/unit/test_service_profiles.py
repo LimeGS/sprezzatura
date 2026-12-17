@@ -38,6 +38,7 @@ def test_frozen_requirements_and_selected_modules(tmp_path):
         profiles.install(ROOT, role, packages, scripts)
         assert {f.name for f in scripts.iterdir()} == commands
         assert (packages / "studio_contracts/snapshot.py").is_file()
+        assert (packages / "studio_contracts/backup.py").is_file() == (role == "control")
         assert (packages / "studio_api").exists() == (role == "control")
         assert (packages / "studio_science").exists() == (role == "preview")
         assert (packages / "studio_worker").exists() == (role == "worker")

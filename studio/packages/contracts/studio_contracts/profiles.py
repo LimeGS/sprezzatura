@@ -110,6 +110,8 @@ def install(root: Path, role: str, packages: Path, scripts: Path) -> None:
     files = [contracts / f"{name}.py" for name in ("__init__", "digests", "freeze", "snapshot")]
     if role != "worker":
         files.append(contracts / "zarr2.py")
+    if role == "control":
+        files.append(contracts / "backup.py")
     if role == "preview":
         files.extend(Path(mapping["studio_adapters"]) / name for name in ("__init__.py", "zarr_field.py"))
     for rel in files:

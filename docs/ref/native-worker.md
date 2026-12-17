@@ -4,7 +4,26 @@ Use `sprezzatura worker --root DIRECTORY --assignment FILE` to execute one
 staged scientific job. The worker calls the same C++ functions as the
 [CLI](../tutorials/native-workflow.md). It never launches a subprocess or an interpreter.
 It accepts CPU workflows and frozen model products. It exposes no shell,
-environment overrides, downloads, inference or CUDA plugin loading.
+assignment environment overrides, downloads or inference.
+
+## Optional CUDA field solver
+
+CPU is the default. On a private host the supervisor can authorize one
+field library. Set `WF_CUDA_LIBRARY` to the canonical absolute path of a
+regular file outside the queue, without symbolic links or additional
+hard links. Keep the library and its ancestors immutable to users and jobs.
+Set `STUDIO_ENGINE_CUDA_SHA256` to its reviewed lowercase SHA-256 in both
+the API and worker environments. Restrict device visibility to the reserved
+GPU before launching the worker.
+
+Only isolated `run`, `resume` and `verify` assignments with
+`workspace_only: true` can carry `cuda_sha256`. The assignment, environment,
+file digest and successful completion identify the same library. The worker
+checks that digest before and after processing. Use a resident FP64 PCG
+solver with Jacobi and `device: "cuda:0"`. The first visible device is the
+only selectable device. CPU fallback, CUDA SLIM and external execution
+providers are disabled on this queue. Run the [hardware check](../tutorials/native-gpu.md)
+before using it with real data.
 
 ## First attempt
 
@@ -172,7 +191,7 @@ stop the consumer with a diagnostic. Inspect the inbox entry before restarting.
 Omit `--once` to poll continuously. A single process holds the queue lock
 throughout startup recovery and execution. It sorts each visible batch by ID
 without the `.json` suffix. It processes one job at a time. Queued jobs
-use the same assignment checks, digests, CPU restrictions and stop
+use the same assignment checks, digests, device restrictions and stop
 checkpoints.
 
 | Path under the queue | Meaning |

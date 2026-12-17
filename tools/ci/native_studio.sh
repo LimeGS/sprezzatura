@@ -5,13 +5,13 @@ engine=$(realpath -e "${1:?built sprezzatura executable}")
 cd "$(dirname "$0")/../../studio"
 python="$PWD/.venv/bin/python"
 unset PYTHONPATH PYTHONHOME WINDING_FIELD_CLI_BIN WINDING_FIELD_CLI_IMAGE STUDIO_WORKER_CONTAINER_IMAGE STUDIO_ENGINE_SHA256
-unset STUDIO_NATIVE_ONLY STUDIO_DATA_ROOT STUDIO_DATABASE_URL
+unset STUDIO_NATIVE_ONLY STUDIO_DATA_ROOT STUDIO_DATABASE_URL STUDIO_ENGINE_CUDA_SHA256 WF_CUDA_LIBRARY
 export STUDIO_CONTRACT_PATH="$PWD/cli-contract.snapshot.json" STUDIO_TEST_ENGINE="$engine"
 "$python" -I -c 'import importlib.util as i; assert not i.find_spec("winding_field")'
 "$python" tools/generate_client.py --check
 STUDIO_NATIVE_ONLY=1 "$python" -m pytest -q --tb=short tests/integration/native_queue.py
 if [[ ${2-} == --api-only ]]; then exit 0; fi
-if [[ ${2-} != --full ]]; then export STUDIO_NATIVE_ONLY=1; fi
+if [[ ${2-} == --full ]]; then export STUDIO_NATIVE_ONLY=0; fi
 umask 077
 base=$(mktemp -d)
 pids=()
@@ -45,4 +45,5 @@ cd apps/web
 if [[ ${2-} == --full ]]; then
     ./node_modules/.bin/playwright test --reporter=list
 fi
-VITE_NATIVE_ENGINE=1 ./node_modules/.bin/playwright test --config=playwright.engine.config.ts --reporter=list
+unset VITE_NATIVE_ENGINE
+./node_modules/.bin/playwright test --config=playwright.engine.config.ts --reporter=list

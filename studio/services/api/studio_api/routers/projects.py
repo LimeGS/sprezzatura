@@ -51,7 +51,7 @@ def native_catalog():
         "contract_digest": digest(encode({"operations": operations, "schema": schema})),
         "operations": operations,
         "request_schema": schema,
-        "runtime_identity": {"binary_sha256": settings().engine_sha256},
+        "runtime_identity": {"binary_sha256": settings().engine_sha256, "cuda_sha256": settings().engine_cuda_sha256},
     }
 
 

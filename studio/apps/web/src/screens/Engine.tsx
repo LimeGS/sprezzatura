@@ -31,6 +31,19 @@ const sample = {
   surface: { level: 2.15, pitch_um: 1, offsets_um: [-1.5, 0, 1.5] },
 };
 
+const gpuSample = {
+  ...sample,
+  solver: {
+    device: "cuda:0",
+    mode: "resident",
+    dtype: "float64",
+    method: "pcg",
+    preconditioner: "jacobi",
+    rtol: 1e-10,
+    maxiter: 4000,
+  },
+};
+
 interface EngineRun {
   run_id: string;
   operation: string;
@@ -40,6 +53,7 @@ interface EngineRun {
   manifest_sha256?: string;
   products?: Record<string, string>;
   binary_sha256: string;
+  cuda_sha256?: string;
 }
 
 function EngineProducts({ project, run }: { project: string; run: EngineRun }) {
@@ -147,6 +161,12 @@ export function EngineScreen() {
   const [source, setSource] = useState("");
   const [budget, setBudget] = useState("");
   const [inputs, setInputs] = useState([{ name: "ct.npy", id: "" }]);
+  const runtime = useQuery({
+    queryKey: ["engine-runtime"],
+    queryFn: () => api<{ runtime_identity?: { cuda_sha256?: string } }>("operations_v1_operations_get"),
+    enabled: !runId,
+    retry: false,
+  });
   const resources = useQuery({
     queryKey: ["engine-inputs", project.id],
     queryFn: () => listResources(project.id),
@@ -203,11 +223,11 @@ export function EngineScreen() {
       <Input type="number" min={0} max={1000000} value={budget} onChange={(e) => setBudget(e.target.value)} />
     </label>
   );
-  const style = "w-full rounded border bg-background p-3 font-mono text-sm";
+  const style = "min-w-0 w-full rounded border bg-background p-3 font-mono text-sm";
   return (
     <div className="space-y-6">
       <PageHeader
-        eyebrow="Sprezzatura · CPU"
+        eyebrow="Sprezzatura · C++"
         title={runId ? "Native run" : "Run a C++ workflow"}
         description="The C++ worker reads a private copy of each selected project revision. Use local filenames in the recipe."
       />
@@ -225,6 +245,9 @@ export function EngineScreen() {
                 {data.command} · <span role="status">{data.status}</span>
               </h2>
               <p className="break-all font-mono text-xs">Engine SHA-256 · {data.binary_sha256}</p>
+              {data.cuda_sha256 && (
+                <p className="break-all font-mono text-xs">CUDA field plugin SHA-256 · {data.cuda_sha256}</p>
+              )}
               {data.result && (
                 <pre className="overflow-auto rounded border p-4">{JSON.stringify(data.result, null, 2)}</pre>
               )}
@@ -285,7 +308,7 @@ export function EngineScreen() {
             </Link>
           </div>
           {inputs.map((input, index) => (
-            <div key={index} className="flex items-center gap-2">
+            <div key={index} className="flex flex-col items-stretch gap-2 sm:flex-row sm:items-center">
               <Input
                 required
                 aria-label={"Filename " + (index + 1)}
@@ -329,6 +352,11 @@ export function EngineScreen() {
           {operation === "run" && (
             <Button type="button" variant="subtle" onClick={() => setRecipe(JSON.stringify(sample, null, 2))}>
               Load synthetic CT example
+            </Button>
+          )}
+          {operation === "run" && runtime.data?.runtime_identity?.cuda_sha256 && (
+            <Button type="button" variant="subtle" onClick={() => setRecipe(JSON.stringify(gpuSample, null, 2))}>
+              Load CUDA field example
             </Button>
           )}
           {operation === "scroll run" && (

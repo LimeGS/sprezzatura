@@ -183,6 +183,10 @@ def publish(session, context, folder, metadata, op, payload, request_record, man
         binary_sha256=settings().engine_sha256,
         argv=argv,
     )
+    if "cuda_sha256" in metadata:
+        if metadata["cuda_sha256"] != settings().engine_cuda_sha256:
+            raise ApiError(409, "ENGINE_CHANGED", "The original CUDA plugin is required")
+        assignment["cuda_sha256"] = metadata["cuda_sha256"]
     if op.startswith("prepared "):
         argv.extend(["--engine", "native"])
     if op == metadata["operation"] or (op == "scroll verify" and metadata["operation"] == "scroll solve"):
@@ -269,6 +273,7 @@ def read_run(folder):
     if (
         result.get("schema") != "sprezzatura-completion-v1"
         or identity.get("binary_sha256") != meta["binary_sha256"]
+        or result.get("cuda_sha256") != meta.get("cuda_sha256")
         or identity.get("argv_sha256") != meta["argv_sha256"]
         or result.get("exit_code") != event.get("exit_code")
         or {0: "SUCCEEDED", 3: "PAUSED", 4: "AUDIT_FAILED"}.get(event["exit_code"]) != status
@@ -303,6 +308,20 @@ def start_engine_run(
     record = begin_request(session, context, payload, idempotency_key)
     if record and record.response:
         return record.response
+    solver = payload.recipe.get("solver")
+    cuda = isinstance(solver, dict) and solver.get("device", "cpu") != "cpu"
+    if cuda:
+        if (
+            payload.operation != "run"
+            or solver.get("device") != "cuda:0"
+            or solver.get("mode") != "resident"
+            or solver.get("method", "pcg") != "pcg"
+            or solver.get("dtype", "float64") != "float64"
+            or solver.get("preconditioner", "jacobi") != "jacobi"
+        ):
+            raise invalid("CUDA requires run with resident FP64 Jacobi PCG on cuda:0")
+        if not settings().engine_cuda_sha256:
+            raise invalid("This queue has no authorized CUDA field plugin")
     folder = project_dir(context.project.id) / uuid.uuid4().hex
     folder.mkdir(mode=0o700)
     work = folder / "work"
@@ -312,6 +331,8 @@ def start_engine_run(
         recipe = encode(payload.recipe)
         write(work / "recipe.json", recipe)
         meta = dict(operation=payload.operation, inputs=payload.inputs, config_sha256=digest(recipe))
+        if cuda:
+            meta["cuda_sha256"] = settings().engine_cuda_sha256
         if payload.source is not None:
             data = encode(payload.source)
             write(work / "source.json", data)

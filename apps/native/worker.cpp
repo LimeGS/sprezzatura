@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <cstdlib>
 #include <fcntl.h>
 #include <set>
 #include <stdexcept>
@@ -51,6 +52,7 @@ Path clean(const Path& path) {
 
 struct Scope {
     Path root;
+    bool cuda=false;
 
     explicit Scope(const Path& path) : root(clean(path)) {
         require(root!=root.root_path() && fs::is_directory(root) && fs::canonical(root)==root,
@@ -65,9 +67,34 @@ struct Scope {
         return result;
     }
 
+    // A queue administrator selects a single library outside the writable
+    // root. Assignments can confirm its digest but never supply a path.
+    void authorize_cuda(const Json& job,const Path& queue) {
+        const auto* pinned=std::getenv("STUDIO_ENGINE_CUDA_SHA256");
+        const auto* lib=std::getenv("WF_CUDA_LIBRARY");
+        require(pinned && lib && *lib && job.at("cuda_sha256").str()==pinned,
+                "CUDA field plugin is not authorized");
+        const auto path=clean(lib);
+        const auto rel=path.lexically_relative(queue);
+        require(path==Path(lib) && !rel.empty() && *rel.begin()==".." &&
+                fs::is_regular_file(path) && fs::hard_link_count(path)==1 && file_hash(path)==pinned,
+                "invalid CUDA field plugin");
+        cuda=true;
+    }
+
+    void check_solver(const Json& recipe) const {
+        if (!cuda) return;
+        const auto& solver=recipe.at("solver");
+        require(solver.at("device").str()=="cuda:0" && solver.at("mode").str()=="resident" &&
+                (!solver.has("method") || solver.at("method").str()=="pcg") &&
+                (!solver.has("dtype") || solver.at("dtype").str()=="float64") &&
+                (!solver.has("preconditioner") || solver.at("preconditioner").str()=="jacobi"),
+                "expected resident FP64 Jacobi PCG on cuda:0");
+    }
+
     // Validate every named source before the workflow reads, hashes or
     // resolves it. Nested NPZ paths in winding manifests have their own
-    // strict manifest-relative parser. Only CPU operations are authorized.
+    // strict manifest-relative parser.
     void sources(const Json& value,const Path& base) const {
         static const Names keys{
             "ct","mesh","tifxyz","field","mask","target","weights","observed",
@@ -80,7 +107,8 @@ struct Scope {
         } else if (value.is_object()) {
             for (const auto& [key,item] : value.object()) {
                 if ((key=="phase" || key=="cos" || key=="grad_mag") && item.is_number()) continue;
-                if (key=="device") require(item.str()=="cpu","only CPU requests are supported");
+                if (key=="device") require(item.str()=="cpu" || (cuda && item.str()=="cuda:0"),
+                                           "unauthorized worker device");
                 if (key=="cudss" || (key=="flattening" && item.str()=="cuda-slim"))
                     throw std::invalid_argument("worker: external backends are disabled");
                 if (keys.contains(key) || (key=="presence" && (item.is_string() ||
@@ -200,7 +228,7 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
     const auto digest=wf::sha256(assignment_bytes);
     const auto job=parse_json(assignment_bytes);
     static const Names keys{"schema","attempt_id","workspace","output_path","argv",
-                            "binary_sha256","config_sha256","source_sha256","manifest_sha256","env","workspace_only"};
+                            "binary_sha256","config_sha256","source_sha256","manifest_sha256","env","workspace_only","cuda_sha256"};
     for (const auto& [key,value] : job.object()) require(keys.contains(key),"unexpected assignment field");
     require(job.at("schema").str()=="sprezzatura-attempt-v1" && job.at("binary_sha256").str()==binary,
             "wrong assignment schema or executable");
@@ -214,7 +242,12 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
     const auto work=queue.inside(queue.root/job.at("workspace").str());
     require(!job.at("workspace").str().empty() && fs::is_directory(work),"missing workspace");
     (void)safe_io::open_dir_confined(queue.root,work);
-    const Scope scope(job.has("workspace_only") && job.at("workspace_only").boolean() ? work : queue.root);
+    const bool isolated=job.has("workspace_only") && job.at("workspace_only").boolean();
+    Scope scope(isolated ? work : queue.root);
+    if (job.has("cuda_sha256")) {
+        require(isolated && (op=="run" || op=="verify" || op=="resume"),"invalid CUDA operation");
+        scope.authorize_cuda(job,queue.root);
+    }
     RunOptions o;
     o.binary_sha256=binary;
     o.output=scope.inside(work/job.at("output_path").str());
@@ -237,6 +270,7 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
         require(safe_io::hash_confined_file(scope.root,config,true)==job.at("config_sha256").str(),
                 "config digest mismatch");
         request=scope.config(config);
+        scope.check_solver(request);
     } else require(!job.has("config_sha256"),"unexpected config digest");
     if (op=="scroll run") {
         source=scope.inside(config.parent_path()/request.at("source").str());
@@ -282,6 +316,7 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
                 (op=="scroll solve" || sweep_audit) ? "receipt.json" : op=="scroll run" ? "VOLUME.json" :
                 op.starts_with("scroll ") ? "SCROLL.json" : "RUN.json";
             require(key==expected,"wrong workspace type");
+            if (scope.cuda) scope.check_solver(saved.at("recipe"));
             scope.tree(o.output,true);
             if (sweep_audit) {
                 require(config==saved.at("config").str() &&
@@ -299,6 +334,7 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
         }
     } else require(!job.has("manifest_sha256"),"unexpected workspace digest");
     auto check=[&] {
+        if (scope.cuda) scope.authorize_cuda(job,queue.root);
         require(safe_io::hash_confined_file(queue.root,file,true,1048576)==digest,"assignment changed");
         if (config_required)
             require(safe_io::hash_confined_file(scope.root,config,true)==job.at("config_sha256").str(),
@@ -385,6 +421,7 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
                       {"exit_code",Json(Json::Number{std::to_string(code)})},
                       {"killed",Json(false)},{"stop_requested",Json(op=="cancel" || o.stop() || present(o.output/"STOP"))},
                       {"result",result}};
+    if (scope.cuda) completion.emplace("cuda_sha256",job.at("cuda_sha256"));
     // Publish a fixed set of regular files, never paths supplied in the recipe.
     // Each hash travels in the result bound to the queue event.
     if (code==0 && job.has("workspace_only") && job.at("workspace_only").boolean() &&

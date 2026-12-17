@@ -451,11 +451,11 @@ export function Shell({ children }: { children: ReactNode }) {
   const view = useStudioView();
   const entries = view === "simple" ? SIMPLE_NAV : EXPERT_NAV;
   const nav =
-    import.meta.env.VITE_NATIVE_ENGINE === "1"
+    import.meta.env.VITE_NATIVE_ENGINE !== "0"
       ? entries.filter(
           ([url]) => !["/", "/simple", "/plan", "/experiments", "/mesh-extractor", "/mesh-flattener"].includes(url),
         )
-      : entries;
+      : entries.filter(([url]) => url !== "/engine");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(true);
   useEffect(() => {
@@ -471,9 +471,11 @@ export function Shell({ children }: { children: ReactNode }) {
   // Simple view: the root opens the WF Builder; run pages belong to Runs.
   const builderPath = (path: string) => path === "/";
   const activePath = (to: string) =>
-    to === "/"
-      ? pathname === "/"
-      : (to === "/simple" && builderPath(pathname)) || pathname === to || pathname.startsWith(`${to}/`);
+    to === "/engine" && import.meta.env.VITE_NATIVE_ENGINE !== "0"
+      ? ["/", "/simple", "/plan", "/experiments", "/mesh-extractor", "/mesh-flattener", "/engine"].includes(pathname)
+      : to === "/"
+        ? pathname === "/"
+        : (to === "/simple" && builderPath(pathname)) || pathname === to || pathname.startsWith(`${to}/`);
   const current = pathname.startsWith("/runs/") ? "Run detail" : (nav.find(([to]) => activePath(to))?.[1] ?? "Studio");
   const sidebar = (
     <>

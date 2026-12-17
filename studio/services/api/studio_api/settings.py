@@ -19,16 +19,18 @@ class Settings(BaseSettings):
     mcp_allowed_origins: str = ""
     database_url: str = "sqlite:///./studio-data/studio.db"
     data_root: Path = Path("./studio-data")
-    native_only: bool = False
+    native_only: bool = True
     engine_sha256: str | None = None
 
-    @field_validator("engine_sha256")
+    engine_cuda_sha256: str | None = None
+
+    @field_validator("engine_sha256", "engine_cuda_sha256")
     @classmethod
     def _engine_digest(cls, value):
         import re
 
         if value is not None and not re.fullmatch("[a-f0-9]{64}", value):
-            raise ValueError("STUDIO_ENGINE_SHA256 must identify the native executable")
+            raise ValueError("Expected a lowercase SHA-256 digest for the native executable or CUDA plugin")
         return value
 
     managed_roots: str = ""

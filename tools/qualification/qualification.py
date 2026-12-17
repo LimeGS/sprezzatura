@@ -37,6 +37,7 @@ FIELD_SUITES = {
     "field-energy": "tests/integration/native_energy.py",
     "field-exact": "tests/integration/native_exact.py",
     "field-blocks": "tests/integration/native_blocks.py",
+    "slim-host": "tests/integration/cudss_direct.py",
 }
 ACTIONS = (
     "test-cpu",

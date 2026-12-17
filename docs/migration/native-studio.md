@@ -7,6 +7,8 @@
 - [x] Build the native workflow with CT and strict compiler checks. Run the 107 CTest cases, including queue recovery, workflow packaging and mesh processing.
 - [x] Compare synthetic CT observations and field bytes from Studio with direct C++ output. Exercise all eight entry operations through the project API. Check mesh display, streamed convergence, idempotent submission, cross-workspace rejection and corrupt product rejection.
 - [x] Check the authenticated MCP tools without the retired Python module. Read a partial product with a byte range. Verify a paused run and resume it before checking convergence.
+- [x] Exercise the default Web entry point and native form at four viewport sizes. Reject an unauthorized CUDA ordinal, changed library, library inside the queue and a failed load. Verify that the worker never retries those requests on CPU. The CPU worker and direct resident solver agree on all 1,536 demo values.
+- [x] Inspect C++ SLIM topology through the host test harness. Run 14 CPU checks against dense and sparse references.
 - [x] Check the Core and Studio wheels in separate environments. Run the installed SDK field, grid, AMG and Zarr checks.
 - [x] Test the public rectified PHerc0139 crop on CPU with the pinned archive. The solver converged with a relative residual of 9.22e-11. The fixture produced 42,774 triangles and zero maximum XYZ deviation. Physical review is unassessed.
 - [x] Build the control, preview and CPU worker images. With networking disabled, check their executable digests, run the worker demo, load the Studio API as UID 10001 and confirm readiness fails when the worker is absent.
@@ -16,7 +18,8 @@
 - [ ] Resolve the [historical operation review](../../records/native-operations.csv). The 60-row comparison contains 31 matching paths and 29 renamed, changed or absent paths. A matching name only establishes route coverage. Check products for every retained operation. Old Atlas entries are historical, not requests to reintroduce Atlas.
 - [ ] Complete the release evidence for the actual deployment. Include OIDC and HTTPS, project isolation, a private restore rehearsal, real-scroll review and any supported platform checks. The old 60-row release matrix cannot certify the shorter native catalog.
 - [ ] Run the private Paris4 OBJ acceptance test with its original authorized input if that acceptance target remains in scope. The synthetic mesh viewer and public crop checks use different inputs.
-- [ ] Qualify GPU workflows on the reviewed clean commit. Record real device identities, numerical results, telemetry, restart and multi-GPU checks. The Studio queue currently admits CPU recipes. Hardware validation of the native accelerator libraries alone does not add GPU dispatch to Studio.
+- [ ] Qualify GPU workflows on the reviewed clean commit. Record real device identities, numerical results, telemetry, restart and multi-GPU checks. Exercise the opt-in resident solver from Web and MCP on the reserved GPU. Only the isolated host worker supports this route. Compose remains CPU-only.
+- [ ] Confirm visual references on macOS. The 20 archived screenshots have Darwin baselines only. A Linux run reported missing baselines. No candidate snapshots were accepted. The historical Chromium suite passed 179 cases across runs including a retry after disk exhaustion. The private OBJ case was skipped.
 
 ## Reproduction
 

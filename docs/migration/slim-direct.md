@@ -1,5 +1,15 @@
 # Iterative C++ cuDSS comparison
 
+The current CPU test runs directly against the C++ geometry and scalar
+kernels in this tree. It needs NumPy, SciPy and a C++20 compiler. From the
+repository root, run `"$SCIENCE_PYTHON" -I tests/integration/cudss_direct.py`.
+Use the [native Studio checklist](native-studio.md) for current GPU checks.
+
+## Historical comparison with the retired Python solver
+
+The following instructions describe the archived experiment and require its
+original revision. They do not apply to a native release.
+
 The hardware experiment runs a complete FP64 symmetric Dirichlet SLIM loop
 on the current CUDA device. It compares the experimental C++ loop with the
 installed resident CuPy solver.

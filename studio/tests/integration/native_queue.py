@@ -23,10 +23,10 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
     settings().ensure_directories()
     root.mkdir(mode=0o700)
 
+    worker_env = {"PATH": "/nonexistent", "HOME": str(tmp_path)}
+
     def execute(*args, expected=0):
-        proc = subprocess.run(
-            [binary, *args], capture_output=True, timeout=45, env={"PATH": "/nonexistent", "HOME": str(tmp_path)}
-        )
+        proc = subprocess.run([binary, *args], capture_output=True, timeout=45, env=worker_env)
         assert proc.returncode == expected, (proc.stdout, proc.stderr)
         return json.loads(proc.stdout)
 
@@ -209,6 +209,40 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
     endpoint = submit("scroll merge", merge, {"field.npy": bind("field", "field")})
     merged = client.get(endpoint, headers=headers).json()
     assert merged["result"]["last_stage"] == "field"
+
+    # A CPU-only run cannot silently stand in for an explicit CUDA request.
+    solver = {"device": "cuda:0", "mode": "resident"}
+    request = {"recipe": {**recipe, "solver": solver}, "inputs": {"ct.npy": revision}, "until": "prepare"}
+    start = url + "/engine/runs"
+    monkeypatch.setattr(settings(), "engine_cuda_sha256", None)
+    assert client.post(start, headers=headers, json=request).status_code == 422
+    assert tick()["status"] == "IDLE"
+    plugin = tmp_path / "unloadable.so"
+    plugin.write_bytes(b"not a shared library")
+    pin = hashlib.sha256(plugin.read_bytes()).hexdigest()
+    monkeypatch.setattr(settings(), "engine_cuda_sha256", pin)
+    for key, value in (("device", "cuda:1"), ("mode", "session"), ("dtype", "float32"), ("method", "schwarz")):
+        altered = {**request, "recipe": {**recipe, "solver": {**solver, key: value}}}
+        assert client.post(start, headers=headers, json=altered).status_code == 422
+    for path, sha in ((plugin, "0" * 64), (binary, pin), (root / "plugin.so", pin)):
+        if path.parent == root:
+            path.write_bytes(plugin.read_bytes())
+        worker_env.update(WF_CUDA_LIBRARY=str(path), STUDIO_ENGINE_CUDA_SHA256=sha)
+        assert client.post(start, headers=headers, json=request).status_code == 202
+        assert tick(1)["status"] == "FAILED"
+    worker_env.update(WF_CUDA_LIBRARY=str(plugin), STUDIO_ENGINE_CUDA_SHA256=pin)
+    scheduled = call(client, "start_engine_run", {"path": {"project_id": project_id}, "body": request})
+    assert not scheduled["isError"], scheduled
+    gpu_run = start + "/" + scheduled["structuredContent"]["body"]["run_id"]
+    assert tick(3)["status"] == "PAUSED"
+    staged = client.get(gpu_run, headers=headers).json()
+    assert staged["cuda_sha256"] == pin and staged["result"]["last_stage"] == "prepare"
+    monkeypatch.setattr(settings(), "engine_cuda_sha256", "a" * 64)
+    assert client.post(gpu_run, headers=headers, json={"action": "resume"}).status_code == 409
+    monkeypatch.setattr(settings(), "engine_cuda_sha256", pin)
+    assert client.post(gpu_run, headers=headers, json={"action": "resume"}).status_code == 202
+    assert tick(1)["status"] == "FAILED"
+    assert client.get(gpu_run, headers=headers).json()["status"] == "FAILED"
 
     receipt.write_bytes(receipt.read_bytes() + b" ")
     assert client.get(route, headers=headers).status_code == 409

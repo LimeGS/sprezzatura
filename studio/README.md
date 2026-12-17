@@ -29,7 +29,7 @@ make smoke
 
 `make smoke` runs MCP and Chromium against a temporary database, private queue and local worker. Ports 8000, 8010 and 5173 must be free. Override `STUDIO_ENGINE_BIN` with the absolute path of an existing CMake build if needed. The full compatibility browser suite runs with `make e2e`. Its saved UI examples exercise historical behavior separately from native execution.
 
-The optional Ubuntu installer at `tools/install.sh` builds the worker from the parent checkout. Start the host services with `tools/local_stack.sh start` and stop them with `tools/local_stack.sh stop`. The Compose and installed host launchers enable native mode.
+The optional Ubuntu installer at `tools/install.sh` builds the worker from the parent checkout. Start the host services with `tools/local_stack.sh start` and stop them with `tools/local_stack.sh stop`. The Web and API default to native mode. The historical test server explicitly selects the old reference screens and control-plane routes. Keep those settings out of deployments.
 
 ## Direct API and MCP
 
@@ -43,7 +43,7 @@ Discover supported operations at `GET /v1/operations`. In native mode the servic
 | `continue_engine_run` | Resume a checkpoint or verify a workflow. Set `chunk` for a streamed convergence audit when supported. |
 | `download_engine_product` | Read a named product. MCP defaults to a 1 MiB range and returns base64 bytes. |
 
-The current queue supports CPU recipes with local inputs. It rejects external backends. Deployment with real OIDC, data recovery, full scientific compatibility and hardware qualification are tracked on the [release checklist](../docs/migration/native-studio.md). Older CLI contract captures are retained as comparison data.
+Compose uses the CPU worker. A dedicated host can enable the [pinned CUDA field solver](../docs/ref/native-worker.md#optional-cuda-field-solver) for the `run` operation. In that case the Web form offers a CUDA example and MCP can submit the same resident solver settings. This configuration indicates authorization only. Check the GPU receipt before accepting hardware results. Deployment with real OIDC, data recovery, full scientific compatibility and hardware qualification are tracked on the [release checklist](../docs/migration/native-studio.md). Older CLI contract captures are retained as comparison data.
 
 ## Security and support
 

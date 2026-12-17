@@ -3,6 +3,34 @@ import { createHash, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 
+for (const width of [1586, 1424, 1024, 390]) {
+  test("native workspace fits " + width + "px", async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto("/simple");
+    await expect(page.getByRole("heading", { name: "Run a C++ workflow" })).toBeVisible();
+    await page.getByRole("button", { name: "Add input", exact: true }).click();
+    await expect(page.getByLabel("Revision 2")).toBeVisible();
+    await page.evaluate(() => document.fonts.ready);
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+  });
+}
+
+test("only a configured queue offers the CUDA field example", async ({ page }) => {
+  await page.route("**/v1/operations", (route) =>
+    route.fulfill({ json: { runtime_identity: { cuda_sha256: "a".repeat(64) } } }),
+  );
+  await page.goto("/engine");
+  await page.getByRole("button", { name: "Load CUDA field example" }).click();
+  const recipe = JSON.parse(await page.getByLabel("Recipe JSON").inputValue());
+  expect(recipe.solver).toMatchObject({
+    device: "cuda:0",
+    mode: "resident",
+    method: "pcg",
+    preconditioner: "jacobi",
+    dtype: "float64",
+  });
+});
+
 test("submit registered CT, resume and verify through the C++ worker", async ({ page, request }) => {
   const fixture = process.env.STUDIO_ENGINE_FIXTURE;
   if (!fixture) throw new Error("STUDIO_ENGINE_FIXTURE must point to a fresh sprezzatura demo");
@@ -37,7 +65,12 @@ test("submit registered CT, resume and verify through the C++ worker", async ({ 
   await expect
     .poll(async () => (await (await request.get(url + "/imports/" + job, { headers })).json()).state)
     .toBe("COMPLETED");
-  await page.goto("/engine");
+  await page.goto("/");
+  await expect(page.getByRole("heading", { name: "Run a C++ workflow" })).toBeVisible();
+  await expect(
+    page.getByRole("navigation", { name: "Workspace" }).getByRole("link", { name: "C++ engine" }),
+  ).toBeVisible();
+  await expect(page.getByRole("button", { name: "Load CUDA field example" })).toHaveCount(0);
   await page.getByLabel("Revision 1").selectOption({ label: name + " · v1" });
   await page.getByRole("button", { name: "Load synthetic CT example" }).click();
   await page.getByLabel("Absolute iteration").fill("0");

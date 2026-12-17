@@ -14,6 +14,9 @@ from pathlib import Path
 
 import pytest
 
+# Historical control-plane tests need the archived endpoints. The native
+# acceptance target runs separately with the production router set.
+os.environ.setdefault("STUDIO_NATIVE_ONLY", "0")
 os.environ.setdefault("STUDIO_CONTRACT_PATH", str(Path(__file__).resolve().parents[1] / "cli-contract.snapshot.json"))
 if executable := os.environ.get("STUDIO_TEST_ENGINE"):
     os.environ["STUDIO_ENGINE_SHA256"] = hashlib.sha256(Path(executable).read_bytes()).hexdigest()

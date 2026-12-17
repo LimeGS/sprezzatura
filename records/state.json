@@ -6,6 +6,8 @@
     "checklist": "docs/migration/native-studio.md",
     "historical_review": "records/native-operations.csv",
     "native_start_operations": 8,
+    "host_cuda_field": "opt-in, CPU policy checks passed, hardware unverified",
+    "archived_visual_baselines": "macOS only",
     "gpu": "NOT_RUN",
     "physical_review": "unassessed"
   },

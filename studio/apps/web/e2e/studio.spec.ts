@@ -216,7 +216,6 @@ test("simple toggle hides the catalog and expert mode restores it", async ({ pag
   await expect(page.getByRole("link", { name: /Catalog/ })).toHaveCount(0);
   await expect(page.locator("aside nav a")).toHaveText([
     "WF Builder",
-    "C++ engine",
     "Runs",
     "Mesh extractor",
     "Mesh flattener",

@@ -1,4 +1,4 @@
-"""Aligned views of 9 µm S1A human centre lines and three presence maps."""
+"""Aligned views of 9 µm S1A human centre lines and four presence maps."""
 
 from pathlib import Path
 
@@ -8,7 +8,13 @@ from scipy.special import expit, logit
 
 from .refine_maps import annotated_cells
 
-_MODELS = (("b3", "Fiber9Q B3"), ("v2", "V2-6000"), ("qual", "Qual V2"))
+_MODELS = (
+    ("b3_6000", "B3-6000"),
+    ("b3_10000", "B3-10000"),
+    ("v2", "V2-6000"),
+    ("qual", "Qual V2"),
+)
+_ROW_STRIDE = 3.04
 _TEMPS = (1.0, 0.75, 0.5, 0.35, 0.25)
 _BG, _TEXT, _DIM = "#101924", "#F4F8FC", "#BCCADC"
 _V, _H = "#36C7FF", "#FF914D"
@@ -65,12 +71,13 @@ def _plane(file: Path, shape: tuple, z: int):
     return v, h, mask, float(cutoff)
 
 
-def _frame(row, z, support, title, subtitle, height):
+def _frame(row, z, support, title, subtitle, rows):
     from matplotlib.cm import ScalarMappable
     from matplotlib.colors import Normalize
     from matplotlib.figure import Figure
 
-    fig = Figure(figsize=(14.5, height), dpi=165, facecolor=_BG)
+    height = 1.23 + rows * _ROW_STRIDE
+    fig = Figure(figsize=(14.5, height), dpi=180, facecolor=_BG)
     fig.text(0.04, 1 - 0.37 / height, title, fontsize=19, color=_TEXT, weight="bold")
     fig.text(
         0.04,
@@ -93,9 +100,13 @@ def _frame(row, z, support, title, subtitle, height):
     return fig
 
 
-def _panel(fig, x, top, width, label):
-    h = fig.get_figheight()
-    ax = fig.add_axes([x, 1 - (top + width * 14.5) / h, width, width * 14.5 / h])
+def _panel(fig, i, j, label):
+    """Use five aligned square panels per row for both figures."""
+    x = 0.04 + j * 0.186
+    top = 1.41 + i * _ROW_STRIDE
+    w, h = fig.get_size_inches()
+    width = 0.176
+    ax = fig.add_axes([x, 1 - (top + width * w) / h, width, width * w / h])
     ax.set_axis_off()
     ax.set_title(label, color=_TEXT, fontsize=11, weight="medium", pad=7)
     return ax
@@ -116,21 +127,18 @@ def _overview(row, z, ct, y, x, family, zoom, planes, out):
         z,
         len(x),
         "Localización de fibras",
-        "Arriba se muestra el corte completo. El recuadro delimita el detalle central.",
-        12.15,
+        "El recuadro en la TC delimita la ampliación de la segunda fila. La última fila usa el corte completo.",
+        rows=3,
     )
     top, left, side = zoom
     region = np.s_[top : top + side, left : left + side]
-
-    def panel(i, j, label):
-        return _panel(fig, 0.04 + j * 0.232, 1.41 + i * 3.57, 0.223, label)
 
     limits = np.percentile(ct, [0.5, 99.5])
     for i, box, label in [
         (0, np.s_[:, :], "TC · anotaciones humanas"),
         (1, region, f"Detalle · {side * 9} × {side * 9} µm"),
     ]:
-        ax = panel(i, 0, label)
+        ax = _panel(fig, i, 0, label)
         ax.imshow(
             ct[box],
             cmap="gray",
@@ -159,7 +167,7 @@ def _overview(row, z, ct, y, x, family, zoom, planes, out):
             linewidths=0.25,
             edgecolors=_BG,
         )
-    ax = panel(2, 0, "Top 10 % del volumen")
+    ax = _panel(fig, 2, 0, "Top 10 % del volumen")
 
     def note(u, v, label, color=_DIM):
         ax.text(
@@ -175,18 +183,20 @@ def _overview(row, z, ct, y, x, family, zoom, planes, out):
             0.03, 0.52 - 0.105 * i, c=color, marker=mark, s=24, transform=ax.transAxes
         )
         note(0.10, 0.52 - 0.105 * i, label)
-    note(0.01, 0.13, "En gris, el Top 10 % de cada cubo.")
-    note(0.01, 0.035, "Las zonas sin anotar son desconocidas.")
+    note(0.01, 0.13, "Gris · Top 10 % de cada cubo")
+    note(0.01, 0.035, "Sin anotar · estado desconocido")
     summary = {}
     for j, (key, name) in enumerate(_MODELS, 1):
         v, h, mask, cutoff = planes[key]
-        panel(0, j, name).imshow(
+        _panel(fig, 0, j, name).imshow(
             v + h, cmap="magma", vmin=0, vmax=1, interpolation="nearest"
         )
         rgb = v[region][..., None] * np.array(to_rgb(_V)) + h[region][
             ..., None
         ] * np.array(to_rgb(_H))
-        panel(1, j, "Familias V y H").imshow(rgb.clip(0, 1), interpolation="nearest")
+        _panel(fig, 1, j, "Familias V y H").imshow(
+            rgb.clip(0, 1), interpolation="nearest"
+        )
         correct = np.where(family == 1, v[y, x] > h[y, x], h[y, x] > v[y, x])
         classes = np.where(mask[y, x], np.where(correct, 0, 2), 1)
         exact, missed, wrong = np.bincount(classes, minlength=3).tolist()
@@ -196,10 +206,11 @@ def _overview(row, z, ct, y, x, family, zoom, planes, out):
             "missed": missed,
             "wrong_family": wrong,
         }
-        ax = panel(
+        ax = _panel(
+            fig,
             2,
             j,
-            f"Corte · {exact}/{len(x)} aciertos  ({100 * exact / len(x):.1f} %)".replace(
+            f"{exact}/{len(x)} aciertos  ({100 * exact / len(x):.1f} %)".replace(
                 ".", ","
             ),
         )
@@ -226,16 +237,15 @@ def _temperature(row, z, support, planes, out):
         support,
         "Efecto de la temperatura",
         "Cada fila usa el mismo mapa. La temperatura modifica el contraste y conserva el orden de presencia.",
-        10.35,
+        rows=len(_MODELS),
     )
     for i, (key, label) in enumerate(_MODELS):
         p = np.clip(planes[key][0] + planes[key][1], 0.0, 1.0).astype(float)
         for j, t in enumerate(_TEMPS):
             ax = _panel(
                 fig,
-                0.04 + j * 0.186,
-                1.41 + i * 3.04,
-                0.176,
+                i,
+                j,
                 f"{label}   ·   T = {t:g}".replace(".", ","),
             )
             ax.imshow(

@@ -156,6 +156,39 @@ void invalid() {
     m.uv.clear();
     rejects([&]{ refine_slim(m,1,0); });
 }
+
+void multi_component_determinism() {
+    wf::flow::Mesh base;
+    constexpr std::size_t nx = 24;
+    constexpr std::size_t ny = 24;
+    for (std::size_t comp = 0; comp < 2; ++comp) {
+        const std::size_t offset = base.vertices.size();
+        const double x_shift = 40.0 * static_cast<double>(comp);
+        for (std::size_t y = 0; y < ny; ++y) {
+            for (std::size_t x = 0; x < nx; ++x) {
+                const double px = static_cast<double>(x) - 11.5;
+                const double py = static_cast<double>(y) - 11.5;
+                const double z = 0.28 * (px * px - py * py) / (25.0 + px * px + py * py);
+                base.vertices.push_back({static_cast<double>(x) + x_shift, static_cast<double>(y), z});
+                base.uv.push_back({1.25 * static_cast<double>(x) + 0.12 * static_cast<double>(y) + x_shift,
+                                   0.82 * static_cast<double>(y) + 0.08 * static_cast<double>(x)});
+                if (x == 0 || y == 0) continue;
+                const std::size_t k = offset + y * nx + x;
+                base.faces.push_back({k - nx - 1, k - nx, k - 1});
+                base.faces.push_back({k - nx, k, k - 1});
+            }
+        }
+    }
+    check(base.vertices.size() > 1000, "multi-component SLIM vertex count");
+    auto first = base;
+    auto second = base;
+    const auto rep1 = wf::flow::refine_slim(first, 8, 0.0);
+    const auto rep2 = wf::flow::refine_slim(second, 8, 0.0);
+    check(rep1.accepted == 8 && rep2.accepted == 8, "multi-component SLIM accepted all 8 steps");
+    check(rep1.history.size() == 9 && rep1.history == rep2.history, "multi-component SLIM deterministic history");
+    check(first.uv == second.uv, "multi-component SLIM deterministic UVs");
+    check(rep1.final_energy < rep1.initial_energy, "multi-component SLIM reduced energy");
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -178,6 +211,7 @@ int main(int argc, char** argv) {
         search();
         cylinder();
         invalid();
+        multi_component_determinism();
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

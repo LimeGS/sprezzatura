@@ -201,10 +201,82 @@ void run() {
     mesh.vertices[0] = {0,0,0};
     reject([&] { spiral_grid(mesh,o); });
 }
+
+void wide_smoothed_fold() {
+    wf::flow::Mesh mesh;
+    constexpr std::size_t nx = 48;
+    constexpr std::size_t nz = 16;
+    const auto add_strip = [&](double radius, double t_min, double t_max) {
+        const std::size_t base = mesh.vertices.size();
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            const double z = -5.0 + 14.0 * static_cast<double>(iz);
+            for (std::size_t ix = 0; ix < nx; ++ix) {
+                const double alpha = static_cast<double>(ix) / static_cast<double>(nx - 1);
+                const double t = t_min + alpha * (t_max - t_min);
+                const double denom = 1.0 + t * t;
+                const double cx = (1.0 - t * t) / denom;
+                const double sy = (2.0 * t) / denom;
+                mesh.vertices.push_back({radius * cx, radius * sy, z});
+                if (ix > 0 && iz > 0) {
+                    const std::size_t k = base + iz * nx + ix;
+                    mesh.faces.push_back({k - nx - 1, k - nx, k});
+                    mesh.faces.push_back({k - nx - 1, k, k - 1});
+                }
+            }
+        }
+    };
+    add_strip(300.0, 0.12, 1.15);
+    add_strip(500.0, 0.75, 2.40);
+
+    wf::flow::SpiralOptions opts;
+    opts.umbilicus = {{0.0, 0.0, -5.0}, {0.0, 0.0, 205.0}};
+    opts.columns = 512;
+    opts.rows = 40;
+    opts.z_start = 0.0;
+    opts.z_step = 5.0;
+    opts.seam_radians = 0.0;
+    opts.smoothing_um = 60.0;
+
+    const auto first = spiral_grid(mesh, opts);
+    const auto second = spiral_grid(mesh, opts);
+    check(first.mask.shape == std::vector<std::size_t>{40, 512}, "wide fold mask shape");
+    check(first.mask.data == second.mask.data, "wide fold deterministic mask");
+    for (std::size_t i = 0; i < first.mask.data.size(); ++i) {
+        if (first.mask.data[i] > 0.0) {
+            for (std::size_t d = 0; d < 3; ++d) {
+                check(first.xyz.data[3 * i + d] == second.xyz.data[3 * i + d], "wide fold deterministic xyz");
+                check(first.normals.data[3 * i + d] == second.normals.data[3 * i + d], "wide fold deterministic normal");
+            }
+        } else {
+            for (std::size_t d = 0; d < 3; ++d) {
+                const double a = first.xyz.data[3 * i + d];
+                const double b = second.xyz.data[3 * i + d];
+                check(a != a && b != b, "wide fold NaN on masked out pixel");
+            }
+        }
+    }
+    double min_r2 = 1e18;
+    double max_r2 = 0.0;
+    const std::size_t mid_row = 20 * opts.columns;
+    for (std::size_t col = 0; col < opts.columns; ++col) {
+        const std::size_t idx = mid_row + col;
+        if (first.mask.data[idx] > 0.0) {
+            const double x = first.xyz.data[3 * idx + 0];
+            const double y = first.xyz.data[3 * idx + 1];
+            const double r2 = x * x + y * y;
+            min_r2 = std::min(min_r2, r2);
+            max_r2 = std::max(max_r2, r2);
+        }
+    }
+    check(min_r2 < 320.0 * 320.0 && max_r2 > 480.0 * 480.0, "wide fold spans inner and outer radii");
+}
 } // namespace
 
 int main() {
-    try { run(); }
+    try {
+        run();
+        wide_smoothed_fold();
+    }
     catch (const std::exception& ex) { std::cerr << ex.what() << '\n'; return 1; }
     return 0;
 }

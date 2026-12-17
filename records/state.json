@@ -3172,5 +3172,65 @@
       "macOS arm64 build and tests",
       "Real-scroll CT evaluation and make verify release qualification"
     ]
+  },
+  "surface_extraction_flattening_perf": {
+    "date": "2026-12-16",
+    "base": "2051fe9b36a0d96ac0a2f0412858cd01d19f9c56",
+    "branch": "perf/surface-extraction-flattening",
+    "qualified": false,
+    "scope": "Zero-new-dependency C++20 acceleration across engine/src/workflow/surface_solver.{hpp,cpp}, surface_pool.hpp, slabs_detail.hpp, mesh_detail.hpp, turn.cpp, mesh.cpp, slim_cpu.cpp, disk.cpp, pipeline.cpp, and spiral.cpp: Nested-Dissection/RCM supernodal sparse LDL^T/LDL*/block-2x2 solvers with RLIMIT_AS <= 512 MiB thread clamping, TwoSum/std::fma compensated LSCM iterative refinement (target 1e-24 * initial preserved), parallel 2-plane seam Freudenthal extraction (0-ULP identical to extract_slabs), stride-fixed parallel guards and derive, bounded streaming read_obj (< 8192-byte line limit) and chunk-parallel to_chars write_obj, CSR disk solvers, CarriedMesh reuse, and cached spiral_grid projection with 32x32 blocked transpose.",
+    "benchmarks_median_ms": {
+      "small_48x80x80_V20116_F39618": {
+        "flatten_lscm": {"before_ms": 11018.39, "after_ms": 252.69, "speedup": 43.60},
+        "check_chart_strict": {"before_ms": 179.18, "after_ms": 57.73, "speedup": 3.10},
+        "rasterize_10um": {"before_ms": 181.78, "after_ms": 60.85, "speedup": 2.99}
+      },
+      "rolled_slim_97x97_V9409_F18432_12_iters": {
+        "refine_slim": {"before_ms": 4793.35, "after_ms": 607.12, "speedup": 7.90}
+      },
+      "disk_120x120_V14400_F28322": {
+        "prepare_disk_tutte": {"before_ms": 498.93, "after_ms": 142.93, "speedup": 3.49},
+        "prepare_disk_mvc": {"before_ms": 977.91, "after_ms": 244.47, "speedup": 4.00},
+        "prepare_disk_arap": {"before": "FAIL (overlapping/touching UV)", "after": "FAIL (overlapping/touching UV)"}
+      },
+      "medium_96x144x144_V74020_F146876": {
+        "guard_surface_cells_span": {"before_ms": 56.31, "after_ms": 13.10, "speedup": 4.30},
+        "guard_surface_cells_span_cos": {"before_ms": 132.24, "after_ms": 36.12, "speedup": 3.66},
+        "derive_turn_field": {"before_ms": 82.50, "after_ms": 37.16, "speedup": 2.22},
+        "extract_mesh": {"before_ms": 207.17, "after_ms": 66.09, "speedup": 3.13},
+        "write_obj": {"before_ms": 398.87, "after_ms": 72.88, "speedup": 5.47},
+        "read_obj": {"before_ms": 300.98, "after_ms": 89.55, "speedup": 3.36},
+        "spiral_grid_6400x96": {"before_ms": 505.12, "after_ms": 220.09, "speedup": 2.30},
+        "flatten_lscm": {"before_ms": 78257.51, "before_status": "FAIL", "after_ms": 1558.93, "after_status": "PASS", "speedup": 50.20}
+      },
+      "xlarge_320x320x320_V552420_F1101824": {
+        "guard_surface_cells_span": {"before_ms": 1109.60, "after_ms": 378.06, "speedup": 2.94},
+        "guard_surface_cells_span_cos": {"before_ms": 2403.94, "after_ms": 730.39, "speedup": 3.29},
+        "derive_turn_field": {"before_ms": 1327.36, "after_ms": 682.02, "speedup": 1.95},
+        "extract_mesh": {"before_ms": 2070.48, "after_ms": 759.53, "speedup": 2.73},
+        "write_obj": {"before_ms": 3259.14, "after_ms": 919.49, "speedup": 3.54},
+        "read_obj": {"before_ms": 2445.44, "after_ms": 757.46, "speedup": 3.23},
+        "spiral_grid_6400x320": {"before_ms": 2004.31, "after_ms": 753.44, "speedup": 2.66}
+      }
+    },
+    "technical_roof": "Algorithmic O(V^1.5) Nested-Dissection supernodal sparse factorization replaces O(V^2) Jacobi-CG (43.6x on Small LSCM and >50.2x with convergence recovery on Medium LSCM), whereas streaming array guards, Freudenthal extraction, POSIX OBJ I/O, and spiral_grid hit the 4-vCPU Amdahl and DRAM/syscall bandwidth roof (1.95x-5.47x).",
+    "checks": {
+      "release_werror_ctest": 103,
+      "native_capacity_sh": "PASS",
+      "clang_tidy_hardened_tus": 50,
+      "clang_tidy_modified_surface_tus": 7,
+      "asan_ubsan_fuzz_ctest_pre_review_cleanup": 100,
+      "tsan_concurrent_ctest_pre_review_cleanup": 18,
+      "docs_check": "PASS",
+      "ci_workflows_sys_python": "PASS",
+      "check_fast_clean_tree": "PASS",
+      "verify_pilot_clean_tree": "PASS"
+    },
+    "open_checks": [
+      "tests/integration/geometry_reference.py (libigl, numpy/igl absent in VM)",
+      "CUDA runtime execution (-DWF_CUDA=ON)",
+      "macOS arm64 build and tests",
+      "Full real-scroll evaluation and make verify release campaign"
+    ]
   }
 }

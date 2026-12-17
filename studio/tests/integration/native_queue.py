@@ -136,6 +136,12 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
     revision = client.get(url + "/resources", headers=headers).json()["resources"][0]["latest_revision_id"]
     recipe = json.loads((demo / "recipe.json").read_bytes())
     body = {"inputs": {"ct.npy": revision}, "recipe": recipe, "iterations": 0}
+    with monkeypatch.context() as patch:
+        from types import SimpleNamespace
+
+        patch.setattr("studio_api.services.engine.shutil.disk_usage", lambda _: SimpleNamespace(free=0))
+        refused = client.post(url + "/engine/runs", headers=headers, json=body)
+        assert refused.status_code == 409 and refused.json()["error"]["code"] == "INSUFFICIENT_STORAGE"
     before = set(root.rglob("*"))
     runtime.write_text("{}")
     for _ in range(2):
@@ -150,7 +156,8 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
     route = url + "/engine/runs/" + run
     assert submissions == [client.get(route, headers=headers).json()["attempt_id"]]
     path["run_id"] = run
-    retry = client.post(url + "/engine/runs", headers={**headers, **key}, json=body)
+    reordered = {**body, "recipe": dict(reversed(recipe.items()))}
+    retry = client.post(url + "/engine/runs", headers={**headers, **key}, json=reordered)
     assert len(submissions) == 1
     assert retry.status_code == 202 and retry.json()["run_id"] == run
     assert (
@@ -240,6 +247,24 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
     recovered = client.get(url + "/engine/runs/" + retry.json()["run_id"], headers=headers).json()
     assert recovered["attempt_id"] == retry.json()["attempt_id"]
     assert recovered["status"] == "PAUSED"
+
+    continuation = url + "/engine/runs/" + retry.json()["run_id"]
+    with monkeypatch.context() as fault:
+        fault.setattr("sprezzatura.worker._publish", interrupt)
+        assert client.post(continuation, headers=recovery_headers, json={"action": "resume"}).status_code == 503
+    with monkeypatch.context() as race:
+        # Simulate the first read racing the commit that made the key visible.
+        reads = []
+
+        def miss_first(*args):
+            reads.append(True)
+            if len(reads) > 1:
+                reconcile(*args)
+
+        race.setattr("studio_api.services.engine.reconcile", miss_first)
+        assert client.post(continuation, headers=recovery_headers, json={"action": "resume"}).status_code == 202
+    assert tick()["status"] == "SUCCEEDED"
+    assert tick()["status"] == "IDLE"
 
     cases = []
 

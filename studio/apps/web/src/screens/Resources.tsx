@@ -1,7 +1,9 @@
 import { useState } from "react";
 import { Tabs } from "radix-ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, uploadChunk } from "../api/client";
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
+import { api, ApiError, uploadChunk } from "../api/client";
 import { listResources } from "../api/resources";
 import { Link } from "../router";
 import { PUBLIC_SCANS, publicScanKey } from "../publicScans";
@@ -114,9 +116,59 @@ function componentKind(resource: Resource): string {
 }
 
 async function digest(file: File): Promise<string> {
-  const buffer = await file.arrayBuffer();
-  const hash = await crypto.subtle.digest("SHA-256", buffer);
-  return [...new Uint8Array(hash)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  const hash = sha256.create();
+  for (let offset = 0; offset < file.size; offset += CHUNK) {
+    hash.update(new Uint8Array(await file.slice(offset, offset + CHUNK).arrayBuffer()));
+  }
+  return bytesToHex(hash.digest());
+}
+
+type Upload = { id: string; state: string; offset: number; expected_sha256: string };
+
+async function resumeUpload(project: string, file: File, progress: (message: string) => void) {
+  const expectedSha = await digest(file);
+  const key = `studio.upload:${project}:${expectedSha}:${file.name}`;
+  const id = sessionStorage.getItem(key);
+  let session: Upload | undefined;
+  if (id) {
+    try {
+      const previous = await api<Upload>("get_upload_v1_projects__project_id__uploads__upload_id__get", {
+        path: { project_id: project, upload_id: id },
+      });
+      if (previous.expected_sha256 === expectedSha && ["OPEN", "COMPLETE"].includes(previous.state)) session = previous;
+      if (previous.state === "IMPORTING") throw new Error("This upload is already being imported.");
+      if (previous.state === "CONSUMED" && !window.confirm("This file was already imported. Import a second copy?")) {
+        throw new Error("Already imported. Check Import jobs for the result.");
+      }
+    } catch (error) {
+      if (!(error instanceof ApiError && error.status === 404)) throw error;
+    }
+  }
+  if (!session) {
+    session = await api<Upload>("begin_upload_v1_projects__project_id__uploads_post", {
+      path: { project_id: project },
+      body: { filename: file.name, expected_bytes: file.size, expected_sha256: expectedSha },
+    });
+    sessionStorage.setItem(key, session.id);
+  }
+  let offset = session.offset;
+  while (offset < file.size) {
+    const chunk = file.slice(offset, offset + CHUNK);
+    await uploadChunk(project, session.id, offset, chunk);
+    offset += chunk.size;
+    progress(`Uploading ${formatBytes(offset)} / ${formatBytes(file.size)}`);
+  }
+  if (session.state !== "COMPLETE") {
+    try {
+      await api("complete_upload_v1_projects__project_id__uploads__upload_id__complete_post", {
+        path: { project_id: project, upload_id: session.id },
+      });
+    } catch (error) {
+      if (error instanceof ApiError && error.code === "UPLOAD_HASH_MISMATCH") sessionStorage.removeItem(key);
+      throw error;
+    }
+  }
+  return { id: session.id, key };
 }
 
 export function ResourcesScreen() {
@@ -149,6 +201,7 @@ export function ResourcesScreen() {
   const [message, setMessage] = useState<string | null>(null);
   const [kindFilter, setKindFilter] = useState("");
   const [search, setSearch] = useState("");
+  const [cursor, setCursor] = useState<string | null>(null);
   const needsCtBinding =
     mode === "lasagna_stream" || mode === "prepared_assets" || (mode === "register" && bindLocalCt);
   const folderToAuthorize = folderPath ?? sourcePath.trim().slice(0, sourcePath.trim().lastIndexOf("/"));
@@ -175,9 +228,18 @@ export function ResourcesScreen() {
   });
 
   const resources = useQuery({
-    queryKey: ["resources", project.id],
-    queryFn: () => listResources(project.id),
+    queryKey: ["resources", project.id, cursor, search.trim()],
+    queryFn: () =>
+      api<{ resources: Resource[]; next_cursor: string | null }>(
+        "list_resources_v1_projects__project_id__resources_get",
+        { path: { project_id: project.id }, query: { limit: 200, cursor, q: search.trim() } },
+      ),
     refetchInterval: 8_000,
+  });
+  const bindings = useQuery({
+    queryKey: ["resources", project.id, "bindings"],
+    queryFn: () => listResources(project.id),
+    enabled: needsCtBinding,
   });
   const imports = useQuery({
     queryKey: ["imports", project.id],
@@ -259,32 +321,14 @@ export function ResourcesScreen() {
           },
         });
       }
-      let uploadId: string | null = null;
+      let upload;
       if (mode === "upload") {
         if (!file) throw new Error("choose a file to upload");
         setProgress("Hashing file…");
-        const expectedSha = await digest(file);
-        const session = await api<{ id: string; offset: number }>(
-          "begin_upload_v1_projects__project_id__uploads_post",
-          {
-            path: { project_id: project.id },
-            body: { filename: file.name, expected_bytes: file.size, expected_sha256: expectedSha },
-          },
-        );
-        let offset = 0;
-        while (offset < file.size) {
-          const chunk = file.slice(offset, Math.min(offset + CHUNK, file.size));
-          await uploadChunk(project.id, session.id, offset, chunk);
-          offset += chunk.size;
-          setProgress(`Uploading ${formatBytes(offset)} / ${formatBytes(file.size)}`);
-        }
-        await api("complete_upload_v1_projects__project_id__uploads__upload_id__complete_post", {
-          path: { project_id: project.id, upload_id: session.id },
-        });
-        uploadId = session.id;
+        upload = await resumeUpload(project.id, file, setProgress);
         setProgress("Registering import…");
       }
-      return api<ImportJob>("create_import_v1_projects__project_id__imports_post", {
+      const job = await api<ImportJob>("create_import_v1_projects__project_id__imports_post", {
         path: { project_id: project.id },
         body: {
           name:
@@ -304,9 +348,11 @@ export function ResourcesScreen() {
           stream_scroll: needsCtBinding && streamCt.startsWith("p:") ? streamCt.split(":")[1] : null,
           stream_scan: needsCtBinding && streamCt.startsWith("p:") ? streamCt.split(":")[2] : null,
           confirm_ct_binding: needsCtBinding && confirmBinding,
-          upload_id: uploadId,
+          upload_id: upload?.id ?? null,
         },
       });
+      if (upload) sessionStorage.removeItem(upload.key);
+      return job;
     },
     onSuccess: (job) => {
       setMessage(`Import ${job.id.slice(0, 8)} accepted (${job.state}).`);
@@ -400,7 +446,7 @@ export function ResourcesScreen() {
                   onChange={(event) => setPreparedFibres(event.target.value)}
                 >
                   <option value="">Select AFV</option>
-                  {registered
+                  {(bindings.data?.resources ?? registered)
                     .filter((item) => item.kind === "fibres_afv" && item.status === "AVAILABLE")
                     .map((item) => (
                       <option key={item.id} value={item.latest_revision_id ?? ""}>
@@ -416,7 +462,7 @@ export function ResourcesScreen() {
                   onChange={(event) => setPreparedLasagna(event.target.value)}
                 >
                   <option value="">Select Lasagna</option>
-                  {registered
+                  {(bindings.data?.resources ?? registered)
                     .filter((item) => componentKind(item) === "lasagna" && item.status === "AVAILABLE")
                     .map((item) => (
                       <option key={item.id} value={item.latest_revision_id ?? ""}>
@@ -553,7 +599,7 @@ export function ResourcesScreen() {
                   }}
                 >
                   <option value="">select the CT used by this Lasagna…</option>
-                  {registered
+                  {(bindings.data?.resources ?? registered)
                     .filter((resource) => resource.kind === "ct" && resource.status === "AVAILABLE")
                     .map((resource) => (
                       <option key={resource.id} value={`r:${resource.latest_revision_id}`}>
@@ -671,7 +717,10 @@ export function ResourcesScreen() {
                     aria-label="Search assets"
                     type="search"
                     value={search}
-                    onChange={(event) => setSearch(event.target.value)}
+                    onChange={(event) => {
+                      setCursor(null);
+                      setSearch(event.target.value);
+                    }}
                     placeholder="Name, kind or tag"
                   />
                 </span>
@@ -764,11 +813,15 @@ export function ResourcesScreen() {
                 </TableBody>
               </Table>
             </div>
-          ) : registered.length ? (
+          ) : registered.length || query ? (
             <Empty title="No matching assets">Try another kind or search.</Empty>
           ) : !resources.isPending && !resources.error ? (
             <Empty title="No resources yet">Upload a payload or register one inside an authorized root.</Empty>
           ) : null}
+          {cursor && <Button onClick={() => setCursor(null)}>First page</Button>}
+          {resources.data?.next_cursor && (
+            <Button onClick={() => setCursor(resources.data!.next_cursor)}>Next page</Button>
+          )}
         </Tabs.Content>
       </Panel>
     </Tabs.Root>

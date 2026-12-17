@@ -8,7 +8,7 @@ from pathlib import Path
 from fastapi import APIRouter, Header, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, Response
-from sqlalchemy import func, or_, select
+from sqlalchemy import String, cast, func, or_, select
 
 from ..audit import audit
 from ..auth import CurrentPrincipal, DbSession
@@ -112,6 +112,8 @@ def get_import(import_id: str, context: ViewerProject, session: DbSession) -> di
 def begin_upload(
     payload: UploadInit, context: OperatorProject, session: DbSession, principal: CurrentPrincipal
 ) -> dict:
+    if payload.expected_bytes > settings().max_upload_bytes:
+        raise ApiError(413, "UPLOAD_TOO_LARGE", "upload exceeds the upload budget")
     upload = resources_service.begin_upload(
         session, project_id=context.project.id, actor=principal.subject, payload=payload
     )
@@ -137,9 +139,12 @@ async def append_chunk(
     upload = session.get(UploadSession, upload_id)
     if upload is None or upload.project_id != context.project.id:
         raise ApiError(404, "UPLOAD_NOT_FOUND", "upload not found")
-    body = await request.body()
-    if len(body) > settings().max_upload_bytes:
-        raise ApiError(413, "CHUNK_TOO_LARGE", "chunk exceeds the upload budget")
+    limit = min(8 << 20, settings().max_upload_bytes, upload.expected_bytes)
+    body = bytearray()
+    async for chunk in request.stream():
+        if len(body) + len(chunk) > limit:
+            raise ApiError(413, "CHUNK_TOO_LARGE", "chunk exceeds the upload budget")
+        body.extend(chunk)
     await run_in_threadpool(resources_service.append_upload, session, upload, x_upload_offset, body)
     return resources_service.upload_dict(upload)
 
@@ -173,17 +178,22 @@ def list_resources(
     if q:
         pattern = f"%{q.lower()}%"
         statement = statement.where(
-            or_(func.lower(Resource.name).like(pattern), func.lower(Resource.kind).like(pattern))
+            or_(
+                func.lower(Resource.name).like(pattern),
+                func.lower(Resource.kind).like(pattern),
+                func.lower(Resource.id).like(pattern),
+                func.lower(cast(Resource.tags, String)).like(pattern),
+            )
         )
     if tag:
         statement = statement.where(Resource.tags.contains([tag]))
-    rows = list(session.scalars(statement.order_by(Resource.created_at.desc()).offset(offset).limit(limit + 1)))
+    rows = list(
+        session.scalars(statement.order_by(Resource.created_at.desc(), Resource.id).offset(offset).limit(limit + 1))
+    )
     has_more = len(rows) > limit
     rows = rows[:limit]
     return {
-        "resources": [
-            resources_service.resource_dict(session, row, include_paths=_include_paths(context.role)) for row in rows
-        ],
+        "resources": resources_service.resource_page(session, rows, include_paths=_include_paths(context.role)),
         "next_cursor": next_cursor(offset + limit) if has_more else None,
     }
 

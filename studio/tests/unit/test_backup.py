@@ -35,6 +35,10 @@ def test_backup_snapshots_sqlite_and_excludes_wal_sidecars(tmp_path):
     (data / "studio.db-wal").write_bytes(b"live wal")
     (data / "studio.db-shm").write_bytes(b"live shm")
     (data / "receipt.json").write_text("{}")
+    for name in ("dev", "cache"):
+        for root in (data, data / "managed-data"):
+            (root / name).mkdir(parents=True)
+            (root / name / "ct.npy").write_bytes(b"scan")
 
     archive = tmp_path / "backup.tar.gz"
     backup = _load("backup")
@@ -55,7 +59,11 @@ def test_backup_snapshots_sqlite_and_excludes_wal_sidecars(tmp_path):
     with tarfile.open(archive) as tar:
         manifest = json.load(tar.extractfile("manifest.json"))
         names = set(tar.getnames())
-    assert {item["path"] for item in manifest["files"]} == {"receipt.json"}
+    assert {item["path"] for item in manifest["files"]} == {
+        "receipt.json",
+        "managed-data/dev/ct.npy",
+        "managed-data/cache/ct.npy",
+    }
     assert "database/studio.sqlite" in names
     assert "payload/studio.db-wal" not in names
     assert "payload/studio.db-shm" not in names

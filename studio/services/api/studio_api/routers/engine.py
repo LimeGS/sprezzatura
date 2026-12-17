@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from typing import Annotated, Literal
 
@@ -9,8 +10,10 @@ from fastapi import APIRouter, Header, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 from sprezzatura.worker import Operation, QueueError
+from sqlalchemy import select
 
 from ..auth import DbSession
+from ..models import AuditEvent
 from ..services.engine import project_dir, queue, reopen, start
 from .deps import OperatorProject, ViewerProject
 
@@ -48,16 +51,31 @@ def start_engine_run(
 
 
 @router.get("/runs")
-def list_engine_runs(context: ViewerProject, limit: int = Query(25, ge=1, le=100), cursor: RunId | None = None) -> dict:
+def list_engine_runs(
+    context: ViewerProject, session: DbSession, limit: int = Query(25, ge=1, le=100), cursor: RunId | None = None
+) -> dict:
     """List project jobs by run ID. Supply next_cursor to read another page."""
     folder = project_dir(context.project.id)
-    ids = sorted(
-        entry.name
-        for entry in folder.iterdir()
-        if re.fullmatch("[0-9a-f]{32}", entry.name)
-        and (cursor is None or entry.name > cursor)
-        and (entry / "current.json").is_file()
+    query = (
+        select(AuditEvent.object_id)
+        .where(
+            AuditEvent.project_id == context.project.id,
+            AuditEvent.action == "engine.submit",
+            AuditEvent.object_type == "engine_run",
+        )
+        .distinct()
+        .order_by(AuditEvent.object_id)
     )
+    ids = []
+    while len(ids) <= limit:
+        page = query.where(AuditEvent.object_id > cursor) if cursor else query
+        batch = session.scalars(page.limit(limit + 1)).all()
+        ids.extend(
+            key for key in batch if re.fullmatch("[0-9a-f]{32}", key) and (folder / key / "current.json").is_file()
+        )
+        if len(batch) <= limit:
+            break
+        cursor = batch[-1]
     items = []
     for run_id in ids[:limit]:
         try:
@@ -70,13 +88,25 @@ def list_engine_runs(context: ViewerProject, limit: int = Query(25, ge=1, le=100
     return {"runs": items, "next_cursor": ids[limit - 1] if len(ids) > limit else None}
 
 
+class ProductResponse(FileResponse):
+    """Keep the verified file open across range handling and disconnects."""
+
+    def __init__(self, stream, **kwargs):
+        self.stream = stream
+        super().__init__(f"/dev/fd/{stream.fileno()}", stat_result=os.fstat(stream.fileno()), **kwargs)
+
+    async def __call__(self, scope, receive, send):
+        with self.stream:
+            await super().__call__(scope, receive, send)
+
+
 @router.get("/runs/{run_id}/products/{name}")
 def download_engine_product(run_id: RunId, name: str, context: ViewerProject) -> FileResponse:
     """Download a published native product. Range requests support bounded MCP reads."""
     folder = project_dir(context.project.id) / run_id
-    path, expected = queue().product(folder, name)
-    return FileResponse(
-        path,
+    stream, expected = queue().open_product(folder, name)
+    return ProductResponse(
+        stream,
         filename=name,
         media_type="application/octet-stream",
         headers={"Cache-Control": "private, no-store", "ETag": f'"{expected}"', "X-Studio-Mesh-Binding": expected},

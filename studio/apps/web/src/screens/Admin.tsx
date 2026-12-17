@@ -121,8 +121,6 @@ export function AdminScreen() {
 
   const [archivePath, setArchivePath] = useState("");
   const [archiveSha, setArchiveSha] = useState("");
-  const [restoreTarget, setRestoreTarget] = useState("");
-  const [restoreFor, setRestoreFor] = useState<string | null>(null);
 
   const [bookmarkName, setBookmarkName] = useState("");
   const [bookmarkType, setBookmarkType] = useState("run");
@@ -215,11 +213,9 @@ export function AdminScreen() {
     mutationFn: (archiveId: string) =>
       api<RestoreJob>("create_restore_v1_projects__project_id__archives__archive_id__restore_post", {
         path: { project_id: project.id, archive_id: archiveId },
-        body: { target_root: restoreTarget.trim() || null },
+        body: {},
       }),
     onSuccess: () => {
-      setRestoreFor(null);
-      setRestoreTarget("");
       invalidate(["restores", "archives"]);
     },
   });
@@ -628,23 +624,13 @@ export function AdminScreen() {
                     <TableCell>
                       {isAdmin ? (
                         <div className="flex flex-wrap items-center gap-1">
-                          <Input
-                            aria-label={`Restore target for ${archive.path}`}
-                            value={restoreFor === archive.id ? restoreTarget : ""}
-                            onChange={(event) => {
-                              setRestoreFor(archive.id);
-                              setRestoreTarget(event.target.value);
-                            }}
-                            placeholder="target root (optional)"
-                            className="w-44"
-                          />
                           <Button
                             size="sm"
                             variant="subtle"
                             disabled={createRestore.isPending}
                             onClick={() => createRestore.mutate(archive.id)}
                           >
-                            Restore
+                            Rehearse restore
                           </Button>
                         </div>
                       ) : (
@@ -693,7 +679,7 @@ export function AdminScreen() {
                   <Badge tone={stateTone(job.state)}>{job.state}</Badge>
                   <span className="font-mono text-stone-500">{job.archive_id.slice(0, 8)}…</span>
                   <span className="break-all text-muted-foreground">
-                    {String(job.request.target_root ?? "default target")}
+                    {String(job.result?.target ?? "Managed scratch storage")}
                   </span>
                   <span className="ml-auto text-muted-foreground">{formatDate(job.updated_at)}</span>
                 </li>

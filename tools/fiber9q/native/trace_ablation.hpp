@@ -12,12 +12,18 @@ namespace f9trace {
 struct Experiment {
     char variant = 0;
     int milli = 250;
-    bool move() const { return variant=='C' || variant=='F'; }
-    bool turn() const { return variant=='D' || variant=='F'; }
-    bool link() const { return variant=='E' || variant=='F'; }
-    bool centre() const { return variant=='H' || variant=='F'; }
+    bool move() const { return variant=='C' || variant=='F' || (variant>='J' && variant<='N') || variant=='S'; }
+    bool turn() const { return variant=='D' || variant=='F' || variant=='I' || variant=='O'; }
+    bool link() const { return variant=='E' || variant=='F' || variant=='I' || variant=='P'; }
+    bool centre() const { return variant=='H' || variant=='F' || variant=='I'; }
     bool auxiliary() const { return move() || turn() || link() || centre(); }
     float threshold() const { return float(milli)/1000.f; }
+    double step() const {
+        if (variant=='J') return .05;
+        if (variant=='K') return .10;
+        if (variant=='L') return .25;
+        return .50;
+    }
 };
 
 inline Experiment experiment(std::string_view kind, std::string_view code, std::string_view threshold) {
@@ -31,6 +37,13 @@ inline Experiment experiment(std::string_view kind, std::string_view code, std::
     return {code[0],m};
 }
 
+inline Experiment refine_experiment(std::string_view kind, std::string_view code) {
+    if (code.size()!=1 || code[0]<'A' || code[0]>'U' || code[0]=='B' ||
+        kind!=(code[0]=='G' ? "qual" : "fiber9q"))
+        throw std::invalid_argument("invalid network or refinement variant");
+    return {code[0],250};
+}
+
 struct AffinitySite {
     std::array<int,3> voxel{};
     std::array<float,6> prob{};
@@ -38,6 +51,9 @@ struct AffinitySite {
 
 struct Evidence {
     std::array<std::vector<AffinitySite>,2> sites;
+    // M defers the coordinates until after linking. Preserve the exact
+    // per-family node order even for samples with no transverse movement.
+    std::array<std::vector<std::array<float,3>>,2> post;
     std::size_t shifted = 0, rotated = 0, centre_nodes = 0, affinity_edges = 0;
 
     // Input ownership is fixed by the raw ridge. Use the same voxel index
@@ -70,9 +86,15 @@ struct Evidence {
                     agree += v[d]*n.direction[d];
                 }
                 if (std::abs(agree)>=.5) {
+                    // O tapers the predicted tangent's weight to zero at
+                    // centre probability zero or the 60-degree gate.
+                    const bool adaptive = mode.variant=='O';
+                    const double w = adaptive ? .5*a.centre*std::clamp(2*std::abs(agree)-1.,0.,1.) : 1.;
+                    if (w==0) return;
                     double norm2 = 0;
                     for (int d=0; d<3; ++d) {
-                        v[d] = n.direction[d]+(agree<0 ? -v[d] : v[d]);
+                        const double aligned = agree<0 ? -v[d] : v[d];
+                        v[d] = adaptive ? (1-w)*n.direction[d]+w*aligned : n.direction[d]+aligned;
                         norm2 += v[d]*v[d];
                     }
                     for (int d=0; d<3; ++d) n.direction[d] = float(v[d]/std::sqrt(norm2));
@@ -81,20 +103,25 @@ struct Evidence {
             }
         }
         // The target is relative to the voxel, not to the subvoxel ridge.
-        // Keep the sample's axial coordinate and move halfway laterally.
-        if (mode.move()) {
+        // Keep the sample's axial coordinate. N gates the lateral correction
+        // by centre confidence. S isolates the attraction to the voxel grid.
+        if (mode.move() && (mode.variant!='N' || a.centre>=.5f)) {
             double delta[3]{}, along = 0;
             for (int d=0; d<3; ++d) {
-                delta[d] = double(voxel[d])+a.offset[d]-n.position[d];
+                const double offset = mode.variant=='S' ? 0. : a.offset[d];
+                delta[d] = double(voxel[d])+offset-n.position[d];
                 along += delta[d]*n.direction[d];
             }
             double moved = 0;
+            std::array<float,3> target{};
             for (int d=0; d<3; ++d) {
                 const auto before = n.position[d];
-                n.position[d] = std::clamp(float(before+.5*(delta[d]-along*n.direction[d])),
-                                           -.5f,std::nextafter(float(shape[d])-.5f,-1.f));
-                moved += std::abs(n.position[d]-before);
+                target[d] = std::clamp(float(before+mode.step()*(delta[d]-along*n.direction[d])),
+                                       -.5f,std::nextafter(float(shape[d])-.5f,-1.f));
+                moved += std::abs(target[d]-before);
             }
+            if (mode.variant=='M') post[family].push_back(target);
+            else std::copy_n(target.begin(),3,n.position);
             if (moved>0) ++shifted;
         }
     }

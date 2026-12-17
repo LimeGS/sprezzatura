@@ -726,6 +726,7 @@ SurfaceCheckpoint read_surface_checkpoint(const std::string& path) {
     require(record("decoder_96_only", "false") == "false" && record("vit_attention_mode", "full") == "full",
             "this variant of winding-surface v2 is not supported");
     const auto grid = whole(record("pooled_phasor_grid", "0"), 4, 64, "the checkpoint has no pooled phasor head");
+    require(!checkpoint.nonscalar_config.contains("cfg/pooled_phasor_max_turns"), "invalid phasor record");
     const auto text = record("pooled_phasor_max_turns", "0.55");
     double turns = 0;
     const auto end = text.data() + text.size();

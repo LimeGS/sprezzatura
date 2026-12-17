@@ -53,7 +53,7 @@ class Weights:
         path: Path,
         group: str,
         *,
-        cfg: dict[str, str | float] | None = None,
+        cfg: dict[str, str | float | bytes] | None = None,
         ema: "Weights | None" = None,
     ) -> None:
         # Write the same stored zip and protocol-2 tensor records as the
@@ -72,6 +72,9 @@ class Weights:
             if cfg:
                 data += text("cfg") + b"}("
                 for key, value in cfg.items():
+                    if isinstance(value, bytes):
+                        data += text(key) + value
+                        continue
                     data += text(key) + (
                         text(value)
                         if isinstance(value, str)
@@ -102,7 +105,7 @@ class Weights:
             archive.writestr(zipfile.ZipInfo("tiny/version"), b"3\n")
 
 
-def fibre_checkpoint(path: Path) -> None:
+def fibre_checkpoint(path: Path, *, both: bool = False) -> None:
     # The bright ridge passes through the encoder skip into class one.
     w = Weights()
 
@@ -116,8 +119,13 @@ def fibre_checkpoint(path: Path) -> None:
             unit(f"encoder.stages.{stage}.blocks.0.conv{layer}")
     w.conv("decoder.transpconvs.0", 1, 1, 2)
     unit("decoder.stages.0.convs.0", 2)[1] = 1
-    w.conv("decoder.seg_layers.0", 1, 4)[1] = 2
-    w.add("decoder.seg_layers.0.bias", 4)[0] = 5
+    head = w.conv("decoder.seg_layers.0", 1, 4)
+    bias = w.add("decoder.seg_layers.0.bias", 4)
+    head[1] = 2
+    bias[0] = 5
+    if both:
+        head[2] = -1
+        bias[2] = 4
     w.save(path, "fibre_unet")
 
 
@@ -127,7 +135,7 @@ def winding_checkpoint(
     surface: bool = False,
     fault: str = "",
     ramp: bool = False,
-    turns: float | str = "0.25",
+    turns: float | str | bytes | None = "0.25",
 ) -> None:
     # Keep the retired architecture only as a negative fixture.
     # One attention block and the remaining residual branches have zero weights.
@@ -200,7 +208,9 @@ def winding_checkpoint(
             w.conv("heads.phasor." + name, outputs=1)
         w.add("heads.phasor.ev_proj.bias", 1)
         w.add("heads.phasor.out_proj.bias", 1)[0] = 10  # tanhf(10) rounds to 1
-        cfg = {"pooled_phasor_grid": "4", "pooled_phasor_max_turns": turns}
+        cfg: dict[str, str | float | bytes] = {"pooled_phasor_grid": "4"}
+        if turns is not None:
+            cfg["pooled_phasor_max_turns"] = turns
         # Leave a complete raw model with a different band prediction. The
         # averaged parameters must win, or fail if the EMA group is damaged.
         ema = Weights()
@@ -353,10 +363,12 @@ def check_render(directory: Path, meta: dict) -> dict[int, tuple[float, float]]:
 
 def check_surface_config(worker: Path, root: Path) -> None:
     quant = worker.with_name("sprezzatura-nn-quant")
-    for i, turns in enumerate((8.0000004, math.inf, math.nan, "1bad", 0.0000004, 8.0)):
+    for i, turns in enumerate(
+        (b"N", b"}", b"]", None, 8.0000004, math.inf, math.nan, "1bad", 0.0000004, 8.0)
+    ):
         path = root / f"turns-{i}.pt"
         winding_checkpoint(path, surface=True, turns=turns)
-        valid = turns in (0.0000004, 8.0)
+        valid = turns in (None, 0.0000004, 8.0)
         commands = [[worker, "surface-maps", "cpu", path, "32"]]
         if quant.exists() and not valid:
             commands.append([quant, "cpu", "winding", path, "32", "bf16"])
@@ -434,7 +446,7 @@ def check_stream(worker: Path, root: Path, weights: Path) -> None:
             for family in (1, 2):
                 p = []
                 for v in row:
-                    logits = [5, 2 * v, 0, 0]
+                    logits = [5, 2 * v, 4 - v, 0]
                     p.append(math.exp(logits[family]) / sum(map(math.exp, logits)))
                 line = bytes(
                     round(255 * sum(p[j : j + step]) / step) for j in range(0, 8, step)
@@ -463,8 +475,40 @@ def check_stream(worker: Path, root: Path, weights: Path) -> None:
                     for i, v in ((0, 2), (3, 40), (6, 210))
                 ]
                 expected_maps = {pattern: reference(pattern) for pattern in patterns}
+                for expected in expected_maps.values():
+                    offset = 0
+                    for side in (32, 16):
+                        size = side**3
+                        first = expected[offset : offset + size]
+                        second = expected[offset + size : offset + 2 * size]
+                        offset += 2 * size
+                        require(
+                            max(abs(x - y) for x, y in zip(first, second, strict=True))
+                            > 2,
+                            "family swap",
+                        )
+                        for channel in (first, second):
+                            require(max(channel) - min(channel) > 2, "constant family")
+                            require(
+                                any(
+                                    abs(
+                                        channel[(z * side + y) * side + x]
+                                        - channel[(y * side + z) * side + x]
+                                    )
+                                    > 2
+                                    for z, y, x in itertools.product(
+                                        range(side), repeat=3
+                                    )
+                                ),
+                                "Y/Z transpose",
+                            )
                 for a, b in itertools.combinations(expected_maps.values(), 2):
-                    for region in (slice(None, 65536), slice(65536, None)):
+                    for region in (
+                        slice(0, 32768),
+                        slice(32768, 65536),
+                        slice(65536, 69632),
+                        slice(69632, None),
+                    ):
                         require(
                             max(
                                 abs(x - y)
@@ -581,7 +625,8 @@ def exercise(binary: Path, root: Path, provider: Path | None = None) -> None:
     fibre_checkpoint(root / "qual.pt")
     winding_checkpoint(root / "surface.pt", surface=True)
     worker = provider or binary.with_name("sprezzatura-nn")
-    check_stream(worker, root, root / "qual.pt")
+    fibre_checkpoint(root / "both.pt", both=True)
+    check_stream(worker, root, root / "both.pt")
     check_crossed_layers(worker, contact=False)
     check_crossed_layers(worker, contact=True)
     winding_checkpoint(root / "atlas.pt")

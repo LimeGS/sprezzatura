@@ -1,5 +1,16 @@
 {
   "native_studio_queue": {
+    "cpu_review": {
+      "candidate": "44ad4a5b27d9521f054dd8b6890641e6d4060625",
+      "branch": "codex/native-studio-cpu",
+      "tree": "40be99753e9b0292d4b529ee82143ad11e855197",
+      "manifest": "evidence/native-studio-cpu.json",
+      "plan_steps": 46,
+      "matrix_outstanding": 249,
+      "SDK-082": "FAIL",
+      "SDK-072": "UNVERIFIED",
+      "qualified": false
+    },
     "base": "d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2",
     "qualified": false,
     "scope": "Linux CPU, project API, MCP and Web against the C++ worker",

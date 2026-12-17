@@ -1,0 +1,41 @@
+{
+  "candidate": "44ad4a5b27d9521f054dd8b6890641e6d4060625",
+  "qualified": false,
+  "scope": "Linux x86_64 CPU pilot. Raw logs and products remain outside Git.",
+  "trees": {
+    "python/sprezzatura": "27f8136b0643cfd5ad3cda0c57affde86c6d6140",
+    "studio": "c30ba2c877c614148b3450df1a8cd3f5a3dcdff3"
+  },
+  "sha256": {
+    "sprezzatura": "44379e2edc03d811abca3c0c77f6f2818c499c47752662de9908ec5984ccf74c",
+    "sprezzatura-nn": "8504029a6c38e62a6667e4726628436240e1e061b17472138ea81c3ce21e57c2",
+    "sprezzatura-nn-quant": "2c42b209da02410a00cb1e8498301a201a793c6967192def4ef32a63bc64caa3",
+    "sdk_wheel": "0acc66e4b9fcd4b713614a9d5ef673160c63c1eb7f2ff651c4959a2a58051fc2",
+    "studio_wheel": "040d0fe16f14a16284d1e10d5aa97564d95b66d9b74c8c56573420002640dd90",
+    "matrix11.log": "c12b315eb19750f44e018a5d0e73b9247bd1769f3bfa71eb2d44a7a09947278c",
+    "plan11.log": "aaf97a732d9023a37b2bc8a48578cdfefd046f417ad1fa61a7c77fd396bf3c7a",
+    "web11.log": "4766f74c8f18f3c3d2bf8dc3fd33dfa0ce2ffc78ab8670105c84bdc8aadb240b",
+    "off11.log": "7ea6e4058b353ad5d1f78a61fe4bbbf088ba8c05497fb6115df50dae8801bcdd",
+    "ridge11.log": "3b0221fbb128f7109dbbb092886139f278fccd1363031d170da3a437fb8e4f01"
+  },
+  "offline_inference": {
+    "fixture": "synthetic",
+    "field_sha256": "d6ba81c109f0adb659422537377cd48217d9f347897247060adaef72aec15f78",
+    "relative": 8.345277832138007e-13,
+    "stencil_rows": 4,
+    "physical_review": "unassessed"
+  },
+  "ridge_contact": {
+    "status": "FAIL",
+    "expected_z": 56,
+    "observed_z": 56.288692474365234,
+    "tolerance_samples": 0.2
+  },
+  "earlier_crop": {
+    "candidate": "7cabc57e77598f861be1c5bf7af8c6bd764f5afa",
+    "fixture": "PHerc0139-w035-rectified",
+    "log_sha256": "56cf915e1ed23f880371b2e3662cf75337ed2e0501118093ec23b31c69689fc4",
+    "field_sha256": "f8d3bb8952685d8c0ecd61890a027f216979d8079ca4ed62bbdc1816639e8bcc",
+    "physical_review": "unassessed"
+  }
+}

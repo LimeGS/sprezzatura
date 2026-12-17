@@ -5,6 +5,10 @@ P01 is the first incomplete qualification gate. The full release remains open.
 
 ## Native Studio candidate
 
+The [17 December CPU review](native-studio.md) records the tests for
+`44ad4a5` separately from earlier evidence. Production remains on hold.
+The strict SDK-082 contact test fails. The historical matrix has 249 open checks.
+
 Studio dispatches project-scoped recipes to the C++ queue from HTTP and MCP. The imported CLI is absent from this candidate. See [the remaining checks](native-studio.md) and [the historical operation comparison](../../records/native-operations.csv). The following entries describe their respective revisions.
 
 ## Dead-code and UniqueFd cleanup · 17 December 2026

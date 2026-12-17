@@ -9,6 +9,7 @@ import os
 import shutil
 import sqlite3
 import subprocess
+import sys
 import tarfile
 import tempfile
 from datetime import datetime, timezone
@@ -16,6 +17,9 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "packages/contracts"))
+from studio_contracts.backup import verify_backup  # noqa: E402
+
 SKIP_DIRS = {"cache", "dev"}
 
 
@@ -109,6 +113,8 @@ def main(argv: list[str] | None = None) -> int:
         raise SystemExit(f"data root not found: {data_root}")
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     output = Path(args.output) if args.output else ROOT / "backups" / f"studio-{stamp}.tar.gz"
+    if output.resolve().is_relative_to(data_root) or os.path.lexists(output):
+        raise SystemExit("choose a new backup path outside the data root")
     output.parent.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix="studio-backup-") as temporary:
@@ -150,12 +156,23 @@ def main(argv: list[str] | None = None) -> int:
         }
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2, sort_keys=True))
 
-        with tarfile.open(output, "w:gz") as archive:
-            archive.add(stage / "manifest.json", arcname="manifest.json")
-            archive.add(stage / database["file"], arcname=f"database/{database['file']}")
-            for item in files:
-                source = data_root / item["path"]
-                archive.add(source, arcname=f"payload/{item['path']}")
+        with tempfile.NamedTemporaryFile(dir=output.parent) as pending:
+            with tarfile.open(fileobj=pending, mode="w:gz", dereference=True) as archive:
+                archive.add(stage / "manifest.json", arcname="manifest.json")
+                archive.add(stage / database["file"], arcname=f"database/{database['file']}")
+                for item in files:
+                    source = data_root / item["path"]
+                    archive.add(source, arcname=f"payload/{item['path']}", recursive=False)
+            pending.flush()
+            os.fsync(pending.fileno())
+            pending.seek(0)
+            verify_backup(pending)
+            os.link(pending.name, output)
+            directory = os.open(output.parent, os.O_DIRECTORY)
+            try:
+                os.fsync(directory)
+            finally:
+                os.close(directory)
 
     print(f"backup: {output}")
     print(f"sha256: {_sha256(output)}")

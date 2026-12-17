@@ -8,6 +8,8 @@ import tarfile
 from importlib.util import module_from_spec, spec_from_file_location
 from pathlib import Path
 
+import pytest
+
 TOOLS = Path(__file__).resolve().parents[2] / "tools"
 
 
@@ -60,3 +62,27 @@ def test_backup_snapshots_sqlite_and_excludes_wal_sidecars(tmp_path):
 
     restore = _load("restore_test")
     assert restore.main([str(archive)]) == 0
+
+    original = archive.read_bytes()
+    for output in (archive, data / "nested.tar.gz"):
+        with pytest.raises((SystemExit, FileExistsError)):
+            backup.main(["--output", str(output), "--data-root", str(data), "--database-url", f"sqlite:///{database}"])
+    assert archive.read_bytes() == original
+    assert not (data / "nested.tar.gz").exists()
+
+
+def test_failed_backup_never_publishes(tmp_path, monkeypatch):
+    data = tmp_path / "data"
+    data.mkdir()
+    database = data / "studio.db"
+    sqlite3.connect(database).close()
+    output = tmp_path / "copy.tar.gz"
+    backup = _load("backup")
+
+    def fail(stream):
+        raise OSError("interrupted verification")
+
+    monkeypatch.setattr(backup, "verify_backup", fail)
+    with pytest.raises(OSError, match="interrupted verification"):
+        backup.main(["--output", str(output), "--data-root", str(data), "--database-url", f"sqlite:///{database}"])
+    assert list(tmp_path.iterdir()) == [data]

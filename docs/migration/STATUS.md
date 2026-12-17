@@ -19,6 +19,11 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Verification and limits
 
+Studio storage recovery: see the [upload and backup rules](../../studio/README.md#upload-and-backup-recovery)
+and [failure cases](../../studio/tests/integration/test_storage_recovery.py).
+The project restore checks archive contents in scratch storage. It does not
+restore a running installation.
+
 The [fibre CPU evidence](https://github.com/LimeGS/sprezzatura/blob/1f5d45c068a63b9c35d9c647d3f62f680c3aad5f/records/evidence/native-fibre-cpu.json)
 records synthetic SDK-072 and SDK-082 checks on `15ab3f0`. The engine and
 integration test sources match `020114d`. The contact check covers both

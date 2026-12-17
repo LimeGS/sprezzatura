@@ -17,7 +17,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 from studio_contracts.digests import digest, file_sha256
 
@@ -82,9 +82,17 @@ def begin_upload(session: Session, *, project_id: str, actor: str, payload) -> U
     return upload
 
 
-def append_upload(session: Session, upload: UploadSession, offset: int, data: bytes) -> UploadSession:
+def _lock_upload(session: Session, upload: UploadSession) -> None:
+    # SQLite ignores FOR UPDATE. Acquire its writer lock before reading the durable offset.
+    if session.get_bind().dialect.name == "sqlite":
+        session.execute(update(UploadSession).where(UploadSession.id == upload.id).values(offset=UploadSession.offset))
+    session.refresh(upload, with_for_update=True)
     if upload.state != "OPEN":
         raise ApiError(409, "UPLOAD_CLOSED", "upload is not open")
+
+
+def append_upload(session: Session, upload: UploadSession, offset: int, data: bytes) -> UploadSession:
+    _lock_upload(session, upload)
     if offset != upload.offset:
         raise ApiError(
             409,
@@ -95,12 +103,18 @@ def append_upload(session: Session, upload: UploadSession, offset: int, data: by
     if upload.offset + len(data) > upload.expected_bytes:
         raise ApiError(413, "UPLOAD_TOO_LARGE", "chunk exceeds the declared upload size")
     path = Path(upload.partial_path)
-    with path.open("ab") as stream:
+    with path.open("r+b") as stream:
+        if stream.seek(0, os.SEEK_END) < offset:
+            raise ApiError(409, "UPLOAD_INCOMPLETE", "committed upload bytes are missing")
+        # A crash after fsync but before commit can leave an uncommitted tail.
+        stream.seek(offset)
+        stream.truncate()
         stream.write(data)
         stream.flush()
         os.fsync(stream.fileno())
     upload.offset += len(data)
     upload.updated_at = _utcnow()
+    session.commit()
     return upload
 
 
@@ -112,8 +126,7 @@ def finish_upload(session: Session, upload: UploadSession) -> UploadSession:
 
 
 def _finish_upload(session: Session, upload: UploadSession) -> UploadSession:
-    if upload.state != "OPEN":
-        raise ApiError(409, "UPLOAD_CLOSED", "upload is not open")
+    _lock_upload(session, upload)
     path = Path(upload.partial_path)
     if upload.offset != upload.expected_bytes or path.stat().st_size != upload.expected_bytes:
         raise ApiError(
@@ -130,6 +143,7 @@ def _finish_upload(session: Session, upload: UploadSession) -> UploadSession:
             )
     upload.state = "COMPLETE"
     upload.updated_at = _utcnow()
+    session.commit()
     return upload
 
 
@@ -713,8 +727,6 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
                 )
                 inspection["bundle_verification"] = {"ok": ok, "members": results}
                 quarantined = not ok
-            if mode == "upload":
-                source.unlink(missing_ok=True)
 
         if resource.kind in {"unknown"}:
             resource.status = "UNSUPPORTED"

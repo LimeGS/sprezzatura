@@ -125,6 +125,9 @@ def test_offline_resume(tmp_path, monkeypatch):
             for t in study.MILLI:
                 (folder / f"fibres-{t}.bin").write_bytes(b"SPZFIBR1")
             consume(row, _record(row, 256, 12))
+            if cmd[2] == "qual":
+                dest = next(args.out.glob("*/cubes/" + row["id"]))
+                assert (dest / "receipt.json").is_file()
 
     def fake_render(row, stage, dest):
         assert all((stage / f"{m}.f32").is_file() for m in study.MODELS)
@@ -141,9 +144,7 @@ def test_offline_resume(tmp_path, monkeypatch):
         p[0, 1, 1, 4] = 0.75
         p[1, 3, 4, 2] = 0.9
         maps = study.map_stats.measure(r, truth, p)
-        from fiber9q.tracing.map_lattice import lattice
-
-        maps["lattice"] = lattice(
+        maps["lattice"] = study.map_lattice.lattice(
             r, truth, p, [stage / f"fibres-{t}.bin" for t in study.MILLI]
         )
         maps["id"] = row["id"]
@@ -188,3 +189,20 @@ def test_block_training_paths(tmp_path):
     )
     with pytest.raises(ValueError, match="training"):
         study.compare(args)
+
+
+def test_missing_process_peak():
+    a = {"worker_session": "a", "pool_peak_bytes": 200, "process_peak_bytes": 310}
+    b = {"worker_session": "b", "pool_peak_bytes": 250, "process_peak_bytes": None}
+    assert map_report._memory([a, b]) == {
+        "worker_sessions": 2,
+        "sampled_sessions": 1,
+        "pool_peak_bytes": 250,
+        "process_peak_bytes": None,
+    }
+    assert (
+        map_report._memory([a, b, {**b, "process_peak_bytes": 440}])[
+            "process_peak_bytes"
+        ]
+        == 440
+    )

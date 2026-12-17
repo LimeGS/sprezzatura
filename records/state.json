@@ -12,8 +12,8 @@
     "presence_windows": 66,
     "traces": 120,
     "known_family_sites": 715646,
-    "cpu": "Selection identity and export checks with test checkpoints.",
-    "gpu": "Matched Blackwell run with trained checkpoints pending.",
+    "cpu": "Selection and export checks. Byte-identical T=1 maps and curves on a small crop with B3 and V2 test weights and published Qual V2.",
+    "gpu": "SM120 worker built. Matched Blackwell run with trained checkpoints pending.",
     "production": "unchanged"
   },
   "fiber9q_b3": {

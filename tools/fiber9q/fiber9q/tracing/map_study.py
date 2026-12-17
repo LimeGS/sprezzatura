@@ -17,6 +17,7 @@ from . import (
     context_worker,
     map_images,
     map_inputs,
+    map_lattice,
     map_profiles,
     map_report,
     map_stats,
@@ -126,14 +127,12 @@ def groups(rows, tmp):
 
 
 def analyze(row, stage, key):
-    from .map_lattice import lattice
-
     truth = stage / "truth.bin"
     maps = np.memmap(
         stage / f"{key}.f32", mode="r", dtype="<f4", shape=(2, *row["shape"])
     )
     stats = map_stats.measure(row, truth, maps)
-    stats["lattice"] = lattice(
+    stats["lattice"] = map_lattice.lattice(
         row, truth, maps, [stage / f"fibres-{t}.bin" for t in MILLI]
     )
     return stats, map_profiles.profiles(row, truth, maps)
@@ -162,7 +161,7 @@ def _cached(dest, row, pin, device):
         return None
 
 
-def _batch(rows, cohort, exe, bindings, device, work, folder, pin):
+def _batch(rows, cohort, exe, bindings, device, work, folder, pin, accept):
     stages = {r["id"]: work / r["id"] for r in rows}
     records = {r["id"]: {} for r in rows}
     jobs = []
@@ -194,6 +193,21 @@ def _batch(rows, cohort, exe, bindings, device, work, folder, pin):
         stats, profiles = analyze(row, stage, key)
         records[name][key] = {"native": rec, "maps": stats, "profiles": profiles}
 
+        # Publish as soon as the final model finishes this cube. A later
+        # interrupted worker need not invalidate already verified outputs.
+        if key != MODELS[-1]:
+            return
+        meta = map_images.render(row, stage, dest)
+        doc = {
+            "protocol_sha": pin,
+            "id": name,
+            "models": records[name],
+            "images": meta,
+            "sha256": {f: sha256(dest / f) for f in _files()},
+        }
+        save_json(dest / "receipt.json", {**doc, "digest": run.digest(doc)})
+        accept(doc)
+
     for key in MODELS:
         b = bindings[key]
         print(f"{key.upper()} · {len(rows)} cubos · BF16", flush=True)
@@ -213,20 +227,6 @@ def _batch(rows, cohort, exe, bindings, device, work, folder, pin):
             rows,
             consume,
         )
-
-    for r in rows:
-        name = r["id"]
-        dest = folder / "cubes" / name
-        meta = map_images.render(r, stages[name], dest)
-        doc = {
-            "protocol_sha": pin,
-            "id": name,
-            "models": records[name],
-            "images": meta,
-            "sha256": {f: sha256(dest / f) for f in _files()},
-        }
-        save_json(dest / "receipt.json", {**doc, "digest": run.digest(doc)})
-        yield doc
 
 
 def compare(args):
@@ -275,6 +275,10 @@ def compare(args):
             )
             print(f"Cubos verificados {len(done)}/{len(rows)}", flush=True)
 
+        def accept(doc):
+            done[doc["id"]] = doc
+            progress()
+
         progress()
         if missing:
             (folder / "results.json").unlink(missing_ok=True)
@@ -282,7 +286,7 @@ def compare(args):
             subprocess.run([exe, "selftest"], check=True)
             for batch in groups(missing, tmp):
                 with tempfile.TemporaryDirectory(dir=tmp) as stage:
-                    for doc in _batch(
+                    _batch(
                         batch,
                         cohort,
                         exe,
@@ -291,9 +295,8 @@ def compare(args):
                         Path(stage),
                         folder,
                         pin,
-                    ):
-                        done[doc["id"]] = doc
-                        progress()
+                        accept,
+                    )
         map_report.publish(folder, spec, [done[r["id"]] for r in rows])
         return folder
 

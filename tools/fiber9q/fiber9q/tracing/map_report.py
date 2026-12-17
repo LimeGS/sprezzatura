@@ -4,7 +4,7 @@ import statistics
 
 from fiber9.prepare import save_json
 
-from . import map_charts, map_stats, map_transfer
+from . import map_charts, map_distributions, map_stats, map_transfer
 from .context_report import _write
 from .trace_report import summarize
 
@@ -88,14 +88,26 @@ def _scalar(row):
     return {k: v for k, v in row.items() if not isinstance(v, (list, dict))}
 
 
+def _memory(native):
+    sessions = {r.get("worker_session") for r in native}
+    samples = [r for r in native if r["process_peak_bytes"] is not None]
+    observed = {r.get("worker_session") for r in samples}
+    pools = [r["pool_peak_bytes"] for r in native]
+    return {
+        "worker_sessions": len(sessions),
+        "sampled_sessions": len(observed),
+        "pool_peak_bytes": max(pools) if all(pools) else None,
+        "process_peak_bytes": max(r["process_peak_bytes"] for r in samples)
+        if observed == sessions and samples
+        else None,
+    }
+
+
 def _combine(key, items, stats):
     native = [i["native"] for i in items]
     perf = {k: sum(n[k] for n in native) for k in ("warmup_s", "windows")}
     perf["network_map_s"] = sum(n["network_s"] for n in native)
-    for label in ("pool_peak_bytes", "process_peak_bytes"):
-        perf[label] = max(
-            (r[label] for r in native if r[label] is not None), default=None
-        )
+    perf.update(_memory(native))
     for idx, t in enumerate(map_stats.TEMPERATURES):
         tr = [n["traces"][idx] for n in native]
         scores = summarize([r["metrics"] for r in tr])
@@ -227,6 +239,7 @@ def publish(folder, spec, records):
     _write(folder / "paired.csv", paired)
     map_charts.plot(folder, rows, stats, cubes)
     map_transfer.plot(folder, rows)
+    map_distributions.plot(folder, stats)
     save_json(
         folder / "results.json",
         {

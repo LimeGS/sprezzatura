@@ -1028,8 +1028,7 @@ The ridge timer includes the transform. Worker memory peaks include warm-up.
   V and 1,186 to H. It excludes 47 ambiguous runs from family scoring.
   Compare hits at the annotated voxel and within 9 µm. Family recall
   requires the correct V or H vote. Equal votes abstain. Pool counts
-  across cubes. Compare
-  thresholds of 0.25, 0.50 and 0.75 and equal volume budgets of 5%,
+  across cubes. Compare thresholds of 0.25, 0.50 and 0.75 and equal volume budgets of 5%,
   10% and 20% per cube. Use the original rank with flat ZYX tie order.
   Temperature preserves rank and the family vote, so the budget scores
   stay fixed. A threshold of 0.50 also selects the same sites.
@@ -1039,8 +1038,9 @@ The ridge timer includes the transform. Worker memory peaks include warm-up.
   accuracy or calibration. Unmarked voxels can contain fibres.
 - **Transverse profiles.** Use human geometry to choose up to 4,096
   candidate centres per cube and retain isolated sections with a
-  usable tangent. Sample four lines normal to each tangent from −36
-  to +36 µm in 2.25 µm steps. Apply temperature on the voxel grid
+  usable tangent. This yields 29,792 centres and 119,168 profiles
+  across the eight cubes. Sample four lines per centre from −36
+  to +36 µm in 2.25 µm steps in the normal plane. Apply temperature on the voxel grid
   before trilinear interpolation. Report peak displacement and full
   width at half maximum for eligible detections. Read the detection
   and censored counts with the widths. Profiles and contrast at 27 µm
@@ -1065,7 +1065,8 @@ The ridge timer includes the transform. Worker memory peaks include warm-up.
 
 ### Inspect and resume a comparison
 
-Open `summary.png`, `profiles.png` and `shape.png` under
+Open `summary.png`, `profiles.png`, `shape.png`, `distributions.png`
+and `transfer.png` under
 `$MAPS/<first 16 characters of the protocol digest>/`. Use `summary.csv`, `cubes.csv`, `scores.csv`
 and `paired.csv` with `results.json` for the numeric comparisons.
 Each `cubes/<id>/` directory contains `receipt.json`, 15 trace files
@@ -1073,8 +1074,15 @@ such as `b3-1000.bin` for T = 1 and two figures. `maps.png` shows CT, total pres
 top 10% mask. `temperatures.png` compares all five temperatures.
 Human support determines the slice and detail region. The scores use
 the full cubes. Repeat the command to reuse verified cube outputs.
+Each receipt covers all three models. If interrupted, rerun the same
+configuration to recompute cubes with incomplete or damaged results.
+The report uses the peak of NVML samples when all workers have at
+least one sample. Otherwise it labels the peak of the native pool.
 
 The `test_map_*.py` tests cover input identity, score invariants,
 profile geometry, image alignment, reporting and recovery. The native
-self-test checks the temperature transform. A full run with the
-trained checkpoints on Blackwell remains open.
+self-test checks the temperature transform. On a 64³ CPU crop, the
+T = 1 maps and curve files matched the single-pass outputs byte for
+byte for three networks. That check used test weights for B3 and V2
+and the published Qual V2 checkpoint. The CUDA worker compiled for
+SM120. A full run with trained checkpoints on Blackwell remains open.

@@ -357,10 +357,12 @@ float half_value(std::uint16_t h) {
 } // namespace
 
 Checkpoint read_checkpoint(const std::filesystem::path& path,
-                           const std::function<bool(const std::string&)>& wanted) {
+                           const std::function<bool(const std::string&)>& wanted,
+                           const std::function<void(const Checkpoint&)>& authenticate) {
     File file(path);
     Checkpoint out;
     out.sha256 = digest(file);
+    if (authenticate) authenticate(out);
     const auto entries = members(file);
     std::string root;
     for (const auto& [name, where] : entries)

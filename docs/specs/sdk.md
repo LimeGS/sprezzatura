@@ -153,7 +153,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 ## C-SDK-007 Scientific checkpoint migration and rollback
 
-**Scope** The [migrator](../guides/field/checkpoint-migration.md) imports a stopped prepared CPU sweep into a new native trajectory. Rollback copies the original committed generation.
+**Scope** The [migrator](../guides/field/checkpoint-migration.md) describes the historical conversion contract. SDK-020 and SDK-021 remain unmet in the native candidate. Conversion refuses the request before writing. Rollback copies the original committed generation from a pinned archive.
 
 **Inputs** Supply the exact recorded recipe, source, new destination and optional trusted checkpoint SHA-256. Rollback requires the trusted pin. The target defaults to `blocks`. Standalone `prepared` requires compatible FP64 data.
 
@@ -173,8 +173,8 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | --- | --- | --- | --- | --- | --- |
 | SDK-020 | `docs/guides/field/checkpoint-migration.md` | The migrator MUST preserve the decoded field exactly. | Migrate the stopped one-sweep block fixture. Compare source and destination arrays element by element before resume. | TEST | `tests/integration/native_field_pipeline.py` |
 | SDK-021 | `docs/guides/field/checkpoint-migration.md` | The migrator MUST initialize the destination cursor at zero. | Read the new block checkpoint. Expect next_block=0 and an empty completed_sweeps list. | TEST | `tests/integration/native_field_pipeline.py` |
-| SDK-022 | `docs/guides/field/checkpoint-migration.md` | IF the checkpoint pin differs, THEN the rollback command MUST refuse restoration. | Use the all-zero pin on the migration fixture. Expect ValueError and no restored directory. | TEST | `tests/integration/native_field_pipeline.py` |
-| SDK-023 | `docs/guides/field/checkpoint-migration.md` | The rollback command MUST restore the committed generation byte for byte. | After native resume, restore with the original pin. Compare each restored file digest against the pre-migration snapshot. | TEST | `tests/integration/native_field_pipeline.py` |
+| SDK-022 | `docs/guides/field/checkpoint-migration.md` | IF the checkpoint pin differs, THEN the rollback command MUST refuse restoration. | Use the all-zero pin on the migration fixture. Expect ValueError and no restored directory. | TEST | `tests/integration/sdk_rollback.py` |
+| SDK-023 | `docs/guides/field/checkpoint-migration.md` | The rollback command MUST restore the committed generation byte for byte. | Restore the archive with the original pin. Compare each restored file byte for byte against the committed snapshot. | TEST | `tests/integration/sdk_rollback.py` |
 
 ## C-SDK-008 Scientific reconstruction, independent field and mesh
 
@@ -640,7 +640,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Effects** The worker writes only the timing file. One GPU ran the CUDA self-test and the published winding-surface v2 checkpoint in `fp32`. No timing supports a speed statement.
 
-**Implementation** `engine/src/nn/serve.cpp`, `engine/src/nn/engine.hpp`, `engine/src/nn/pth.cpp`, `engine/src/nn/cpu.cpp`, `engine/src/nn/cuda.cu`, `engine/src/nn/qual.cpp`, `engine/src/nn/layers.cpp`, `engine/src/nn/backbone.cpp`, `engine/src/nn/atlas.cpp`, `engine/src/nn/surface.cpp`, `engine/src/workflow/fibre_stream.cpp`
+**Implementation** `engine/src/nn/serve.cpp`, `engine/src/nn/engine.hpp`, `engine/src/nn/pth.cpp`, `engine/src/nn/cpu.cpp`, `engine/src/nn/cuda.cu`, `engine/src/nn/qual.cpp`, `engine/src/nn/layers.cpp`, `engine/src/nn/backbone.cpp`, `engine/src/nn/surface.cpp`, `engine/src/workflow/fibre_stream.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

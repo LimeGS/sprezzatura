@@ -2,7 +2,6 @@
 #include "adaptive.hpp"
 #include <map>
 
-#include "atlas.hpp"
 #include "npz.hpp"
 #include "qual.hpp"
 #include "quant/runtime.hpp"
@@ -148,8 +147,7 @@ int fibres(const std::vector<std::string>& a) {
     require(output != "nodes" || border >= 8, "ridge nodes need a border of at least 8 samples");
     const auto checkpoint = read_checkpoint(a[2], [](const std::string& name) {
         return name.rfind("fibre_unet/", 0) == 0 && name.find(".all_modules.") == std::string::npos;
-    });
-    trust(checkpoint, "");
+    }, [](const Checkpoint& header) { trust(header, ""); });
     require(!checkpoint.tensors.empty(), "expected explicit fibre_unet tensors");
     auto backend = make_backend(a[1], precision, layout());
     const auto profile = quant::RuntimeProfile::load(digest);
@@ -429,10 +427,12 @@ bool surface_uses_ema(const Checkpoint& checkpoint) {
     return true;
 }
 
-// A winding-surface model of either generation on its backend.
+struct WindingMaps {
+    Tensor band, normal, phase, embedding;
+};
+
 struct Winding {
     std::unique_ptr<Backend> backend, fine;  // `fine` is the float32 backend of the v2 phase refinement
-    std::unique_ptr<AtlasNet> first;         // winding-surface: band, normal, phase and embedding heads
     std::unique_ptr<SurfaceNet> second;      // winding-surface v2: band, orientation tensor and integer phase
     float floor = 255;                       // least deviation of the v2 standardisation
     std::size_t channels = 0;                // embedding channels
@@ -452,13 +452,13 @@ struct Winding {
         const auto checkpoint = read_checkpoint(path, [](const std::string& name) {
             return (name.rfind("model/", 0) == 0 || name.rfind("ema/", 0) == 0 || name.rfind("ema_model/", 0) == 0) &&
                    name.find(".all_modules.") == std::string::npos;
-        });
+        }, [](const Checkpoint& header) { trust(header, SURFACE_SHA256); });
         const bool surface = checkpoint.tensors.contains("ema_model/heads.Q.0.weight") ||
                              checkpoint.tensors.contains("model/heads.Q.0.weight");
-        trust(checkpoint, surface ? SURFACE_SHA256 : "");
-        const bool averaged = surface && surface_uses_ema(checkpoint);
+        require(surface, "expected winding-surface v2 orientation head");
+        const bool averaged = surface_uses_ema(checkpoint);
         require(!quantization || averaged, "precision profile requires winding-surface V2 EMA");
-        if (surface) {
+        {
             // The published inference code loads the averaged weights.
             auto weights = below(checkpoint, averaged ? "ema_model/" : "model/");
             const auto record = [&](const char* name, const char* otherwise) {
@@ -487,69 +487,28 @@ struct Winding {
                                                   fine ? *fine : *backend, weights, grid, turns);
             std::cerr << "sprezzatura-nn: winding-surface v2, phasor lattice " << grid << ", " << scale << " input, "
                       << backend->describe() << '\n';
-            return;
         }
-        // Weights: the model state, then the averaged parameters of the same name and shape.
-        std::map<std::string, Array> weights;
-        const auto clean = [](std::string name) {
-            for (std::size_t at = 0; (at = name.find("_orig_mod.")) != std::string::npos;) name.erase(at, 10);
-            return name;
-        };
-        bool prefixed = false;
-        for (const auto& [name, array] : checkpoint.tensors)
-            if (name.rfind("model/", 0) == 0 && clean(name.substr(6)).rfind("winding.", 0) == 0) prefixed = true;
-        for (const char* group : {"model/", "ema/"})
-            for (const auto& [name, array] : checkpoint.tensors) {
-                if (name.rfind(group, 0) != 0) continue;
-                std::string key = clean(name.substr(std::strlen(group)));
-                if (prefixed) {
-                    if (key.rfind("winding.", 0) != 0) continue;
-                    key = key.substr(8);
-                }
-                const auto known = weights.find(key);
-                if (group[0] == 'm') weights[key] = array;
-                else if (known != weights.end() && known->second.shape == array.shape) known->second = array;
-            }
-        std::vector<int> dilations;
-        for (const char* group : {"cfg/", "args/"}) {
-            if (!dilations.empty()) break;
-            for (std::size_t i = 0;; ++i) {
-                const auto it = checkpoint.scalars.find(std::string(group) + "token_refine_dilations/" + std::to_string(i));
-                if (it == checkpoint.scalars.end()) break;
-                dilations.push_back(int(whole(it->second, 1, 64, "invalid token refinement dilation")));
-            }
-        }
-        first = std::make_unique<AtlasNet>(Loader(*backend, weights, "winding-surface"), dilations);
-        channels = first->embedding_channels();
-        std::cerr << "sprezzatura-nn: winding-surface, embedding " << channels
-                  << (first->half_resolution_heads() ? ", half resolution heads, " : ", full resolution heads, ")
-                  << backend->describe() << '\n';
     }
 
-    // The sides of the network input of a window. The first model pads to multiples of 8;
-    // the surface model takes cubes.
+    // The surface model takes cubes.
     std::array<std::size_t, 3> padded(std::array<std::size_t, 3> shape) const {
-        if (first) return {(shape[0]+7)/8*8, (shape[1]+7)/8*8, (shape[2]+7)/8*8};
         const std::size_t step = second->multiple();
         const std::size_t side = std::max(second->least(), (std::max({shape[0], shape[1], shape[2]})+step-1)/step*step);
         return {side, side, side};
     }
-    // The network input of one window: the first model repeats the last voxel of each axis
-    // (numpy.pad(mode="edge")), the surface model fills with zeros as the published inference code.
+    // Zero-pad each window as in the published surface model.
     void pad(const std::uint8_t* ct, std::array<std::size_t, 3> shape, std::array<std::size_t, 3> size,
              std::uint8_t* out) const {
-        if (second) std::fill(out, out+size[0]*size[1]*size[2], std::uint8_t(0));
-        for (std::size_t z = 0; z < (first ? size[0] : shape[0]); ++z)
-            for (std::size_t y = 0; y < (first ? size[1] : shape[1]); ++y) {
-                const auto* row = ct + (std::min(z, shape[0]-1)*shape[1] + std::min(y, shape[1]-1))*shape[2];
+        std::fill(out, out+size[0]*size[1]*size[2], std::uint8_t(0));
+        for (std::size_t z = 0; z < shape[0]; ++z)
+            for (std::size_t y = 0; y < shape[1]; ++y) {
+                const auto* row = ct + (z*shape[1] + y)*shape[2];
                 auto* target = out + (z*size[1]+y)*size[2];
                 std::copy(row, row+shape[2], target);
-                if (first) std::fill(target+shape[2], target+size[2], row[shape[2]-1]);
             }
     }
     // Band logits, normal, phase and embedding of a batch of padded windows.
     WindingMaps maps(const Tensor& ct) const {
-        if (first) return first->forward(ct);
         auto found = second->forward(ct, floor);
         WindingMaps out;
         out.normal = backend->orientation_normal(found.orientation);

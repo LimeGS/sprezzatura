@@ -18,6 +18,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 from collections import Counter
+from contextlib import nullcontext
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
@@ -1596,7 +1597,15 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
         env["WINDING_REQUIRE_CUDA"] = "1"
     start = time.monotonic()
     try:
-        with log.open("xb") as output:
+        # Volume defaults to ~/.cache/winding-field/ct even for local input.
+        # Keep installed CPU fixtures independent of the operator's cache.
+        isolate = check.backend == "cpu" and "installed-identity" in check.requires
+        with (
+            log.open("xb") as output,
+            tempfile.TemporaryDirectory(dir=out) if isolate else nullcontext() as home,
+        ):
+            if home is not None:
+                env.update(HOME=home, XDG_CACHE_HOME=str(Path(home) / ".cache"))
             proc = subprocess.run(
                 check.argv,
                 cwd=ROOT / check.cwd,

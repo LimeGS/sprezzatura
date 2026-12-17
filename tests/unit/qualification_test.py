@@ -589,6 +589,26 @@ class Qualification(unittest.TestCase):
         report.write_text(f'<testsuites tests="2">{suite}{suite}</testsuites>')
         self.assertEqual(q.junit_status(report), "PASS")
 
+    def test_science_cache_is_private_and_disposable(self):
+        code = (
+            "from pathlib import Path; import os; p = Path.home(); "
+            "assert p != Path('caller'); "
+            "assert Path(os.environ['XDG_CACHE_HOME']) == p / '.cache'; "
+            "print(p); (p / '.cache/winding-field/ct').mkdir(parents=True)"
+        )
+        prior = {"installed-identity": {"status": "PASS"}}
+        check = q.Check(
+            "operation-science",
+            (sys.executable, "-I", "-c", code),
+            requires=("installed-identity",),
+        )
+        with patch.dict(os.environ, HOME="caller", XDG_CACHE_HOME="caller-cache"):
+            result = q.execute(check, self.root, prior, "head")
+        self.assertEqual(result["status"], "PASS")
+        home = Path((self.root / result["log"]).read_text().strip())
+        self.assertTrue(home.is_absolute())
+        self.assertFalse(home.exists())
+
     def test_skipped_cases_are_visible_in_receipt(self):
         report = self.root / "suite.xml"
         report.write_text(

@@ -32,6 +32,10 @@ Check each log and JUnit digest against its job record before using the data.
 | `INCONCLUSIVE` | Check `skipped_tests` and `unverified_tree`. Restore the required device, OS or privileges, or repeat from a clean checkout. |
 | `PASS` | Review the exact scope and commit. A result covers only the selected campaign. |
 
+Each CPU job that directly depends on `installed-identity` receives a private
+temporary home and cache under `OUT`. The launcher removes both after the job.
+This keeps local CT reads independent of the caller's home permissions and prior data.
+
 The launcher checks JUnit counters and records skipped test names and reasons.
 Invalid or incomplete JUnit data cannot yield a passing check. The launcher
 clears inherited pytest selection and historical launcher settings.

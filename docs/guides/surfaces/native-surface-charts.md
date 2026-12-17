@@ -27,8 +27,7 @@ components below `min_chart_faces`. When either key is set, `CHARTS.json` adds
 `excised_faces` and `dropped_faces`. Without them, `CHARTS.json` does not change.
 
 [Fit each disk](native-disk.md) and verify the UV maps before use.
-The [patch API](native-patches.md) can align shared seams. To view separate
-charts with known anchors, [build a CT atlas](native-atlas.md). This
+The [patch API](native-patches.md) can align shared seams. This
 partition uses a face budget. It cannot guarantee a distortion limit unless
 `max_stretch` prunes high-distortion faces.
 

@@ -60,8 +60,8 @@ Json prepare_predictions(const Path& config,const Path& provider,const Path& che
                          const RunOptions& options,const Path& dir) {
     if (!provider.is_absolute() || !fs::is_regular_file(provider) || access(provider.c_str(),X_OK))
         throw Error("supply a trusted, executable absolute --provider path");
-    if (model!="winding-surface" && model!="sd2" && model!="qual-v2")
-        throw Error("expected winding-surface, sd2 or qual-v2");
+    if (model!="winding-surface" && model!="sd2")
+        throw Error("expected winding-surface or sd2");
     if (device!="cpu") {
         if (!device.starts_with("cuda:") || device.size()<6) throw Error("expected cpu or cuda:N");
         int index;
@@ -83,15 +83,11 @@ Json prepare_predictions(const Path& config,const Path& provider,const Path& che
         throw Error("inference requires a calibrated CT recipe and offline CPU reconstruction");
     const auto rel=dir.lexically_relative(r.ct.path);
     if (rel.empty() || *rel.begin()!="..") throw Error("output inside CT source");
-    if (model=="qual-v2" && r.solver.method=="schwarz")
-        throw Error("Qual fibre constraints require a compatible solver");
     const auto ct=r.ct.read();
     if (ct.shape!=std::vector<std::size_t>(r.shape.begin(),r.shape.end()))
         throw Error("inference crop and grid differ");
     if (model!="winding-surface" && !ct.dtype.ends_with("u1"))
-        throw Error("SD2 and Qual require calibrated uint8 CT");
-    if (model=="qual-v2" && r.shape!=Shape{128,128,128})
-        throw Error("Qual requires a 128 cubed window");
+        throw Error("SD2 requires calibrated uint8 CT");
     save_array(dir/"ct.npy",ct,ct.dtype.ends_with("u1")?"|u1":"<f8");
     const auto crop_hash=file_hash(dir/"ct.npy");
     if (options.stop && options.stop()) throw Error("inference interrupted");
@@ -114,8 +110,6 @@ Json prepare_predictions(const Path& config,const Path& provider,const Path& che
                                     {"normal",member("normal_xyz.npy")},{"phase",member("phase.npy")}});
     } else {
         out["presence"]=Json(Object{{"probability",member("presence.npy")}});
-        if (model=="qual-v2")
-            out["fibres"]=Json(Object{{"qual",member("qual.npy")},{"layout",Json(std::string("ZYX2"))}});
     }
     for (const auto& entry:fs::directory_iterator(dir)) {
         const auto name=entry.path().filename().string();

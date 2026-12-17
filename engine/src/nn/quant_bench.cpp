@@ -241,7 +241,7 @@ int main(int argc, char** argv) try {
     auto ck = read_checkpoint(argv[3], [&](const std::string& n) {
         return n.starts_with(prefix) && n.find(".all_modules.") == std::string::npos;
     });
-    check(ck.sha256 == (qual ? QUAL_SHA256 : SURFACE_SHA256), "wrong checkpoint digest");
+    check(!qual && ck.sha256 == SURFACE_SHA256, "requires the current winding checkpoint");
     std::map<std::string, Array> weights;
     for (auto& [key, w] : ck.tensors) weights.emplace(key.substr(prefix.size()), std::move(w));
     auto b = make_backend(argv[1], "bf16", "first");

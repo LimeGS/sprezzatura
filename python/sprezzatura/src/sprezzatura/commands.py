@@ -964,7 +964,7 @@ def infer(
     config: str | os.PathLike[str] | Mapping[str, Any],
     provider: str | os.PathLike[str],
     checkpoint: str | os.PathLike[str],
-    model: Literal["winding-surface", "qual-v2", "sd2"],
+    model: Literal["winding-surface", "sd2"],
     output: str | os.PathLike[str],
     device: str | list[str] | None = None,
     check: bool = True,
@@ -999,7 +999,7 @@ def infer_tiles(
     config: str | os.PathLike[str] | Mapping[str, Any],
     provider: str | os.PathLike[str],
     checkpoint: str | os.PathLike[str],
-    model: Literal["winding-surface", "qual-v2", "sd2"],
+    model: Literal["winding-surface", "sd2"],
     output: str | os.PathLike[str],
     device: str | list[str] | None = None,
     check: bool = True,
@@ -1937,29 +1937,6 @@ def recover_tiles(
     )
 
 
-def build_atlas(
-    *,
-    config: str | os.PathLike[str] | Mapping[str, Any],
-    output: str | os.PathLike[str],
-    check: bool = True,
-    config_dir: str | os.PathLike[str] | None = None,
-) -> Result:
-    """`sprezzatura build-atlas`: Build an atlas.
-    Configuration: build-atlas.
-    Guide: docs/guides/surfaces/native-atlas.md.
-
-    config: --config. Configuration JSON (build-atlas). Required.
-    output: --output. New output directory. Required.
-    """
-    return _run(
-        "build-atlas",
-        config=config,
-        output=output,
-        check=check,
-        config_dir=config_dir,
-    )
-
-
 def solve_arrival(
     *,
     config: str | os.PathLike[str] | Mapping[str, Any],
@@ -2530,7 +2507,6 @@ def wfrows(*words: str, check: bool = True) -> Result:
 
 __all__ = [
     "audit_surface",
-    "build_atlas",
     "build_pyramid",
     "calibrate_spiral",
     "correct_field",

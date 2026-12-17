@@ -84,7 +84,6 @@ Tasks that extract, flatten, check and export sheets.
 - [Reduce a mesh and build a Deep Zoom pyramid](guides/surfaces/native-pyramid.md)
 - [Register and weld UV patches](guides/surfaces/native-patches.md)
 - [Import historical mesh levels and patch keys](guides/surfaces/native-patch-keys.md)
-- [Build and check a CT sheet atlas](guides/surfaces/native-atlas.md)
 - [Prepare product inputs with the C++ API](guides/surfaces/native-product-inputs.md)
 - [Export curves and prediction channels](guides/surfaces/native-product-export.md)
 

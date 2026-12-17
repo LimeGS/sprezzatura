@@ -61,7 +61,7 @@ if(WF_WORKFLOW)
       retained patch_keys chunk_ledger
       disk traces field_inputs orientation product_inputs sheet_checks query_checks
       lasagna_export guide patches predicates topology surface_charts coherence
-      handles chart_checkpoint atlas pyramid arrival uvw_query split_afv evaluation safe_io
+      handles chart_checkpoint pyramid arrival uvw_query split_afv evaluation safe_io
       splice spiral_quality surface_audit recovery range arrays events error_text
       fetch observations solve tile_merge afv fibre_pairs qual mesh slim_cpu spiral render workflow
       prediction winding_import scroll sweeps stream_verify turn stitch

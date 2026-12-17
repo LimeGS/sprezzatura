@@ -228,7 +228,7 @@ class Worker : public stream::Worker {
     static std::vector<std::string> command(const Path& executable, const Path& checkpoint,
                                             const std::string& device, const Path& stage,
                                             const Settings& s) {
-        std::vector<std::string> args{executable.string(), "qual-v2", device, checkpoint.string(), stage.string(),
+        std::vector<std::string> args{executable.string(), "fibre-unet", device, checkpoint.string(), stage.string(),
                 "--stream", std::to_string(s.window), std::to_string(s.border),
                 std::to_string(s.batch), s.precision, s.engine,
                 s.ridge ? "nodes" : s.source_check ? "both" : "pooled"};

@@ -24,8 +24,8 @@ wf::flow::SheetAnchor inspect(const wf::flow::Mesh& solved,
 }
 ```
 
-Use the calibrated mesh and the returned UV pair together in the
-[atlas recipe](native-atlas.md). An anchor is valid only in its own UV
+Keep the calibrated mesh and the returned UV pair together.
+An anchor is valid only in its own UV
 frame. Save the calibrated mesh with `write_obj`.
 
 * `scale_uv_to_world` removes the minimum U and V and multiplies both

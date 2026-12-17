@@ -43,7 +43,7 @@ wf_flags(wf_wf_field)
 
 add_library(wf_wf_surfaces OBJECT
   slabs.cpp turn.cpp stitch.cpp calibration.cpp crossings.cpp uvw.cpp spiral_quality.cpp
-  surface_audit.cpp range.cpp mesh.cpp splice.cpp uvw_query.cpp arrival.cpp pyramid.cpp atlas.cpp
+  surface_audit.cpp range.cpp mesh.cpp splice.cpp uvw_query.cpp arrival.cpp pyramid.cpp
   chart_checkpoint.cpp handles.cpp coherence.cpp surface_charts.cpp topology.cpp patches.cpp
   guide.cpp lasagna_export.cpp product_inputs.cpp sheet_checks.cpp query_checks.cpp disk.cpp
   slim_cpu.cpp spiral.cpp render.cpp surface_solver.cpp)

@@ -120,6 +120,8 @@ std::string layout() {
 
 // A checkpoint is trusted by its digest: the published one, or the one the operator names.
 void trust(const Checkpoint& checkpoint, const char* published) {
+    require(checkpoint.sha256 != RETIRED_FIBRE && checkpoint.sha256 != RETIRED_WINDING,
+            "retired checkpoint");
     const char* named = std::getenv("SPREZZATURA_NN_CHECKPOINT_SHA256");
     require(checkpoint.sha256 == (named && *named ? named : published), "checkpoint SHA-256 mismatch; refusing to load");
 }
@@ -134,7 +136,7 @@ std::map<std::string, Array> below(const Checkpoint& checkpoint, const std::stri
 std::string digest(const std::string& data);
 
 int fibres(const std::vector<std::string>& a) {
-    require((a.size() == 11 || a.size() == 12) && a[4] == "--stream", "usage: qual-v2 DEVICE CHECKPOINT STAGE --stream WINDOW BORDER BATCH PRECISION ENGINE OUTPUT");
+    require((a.size() == 11 || a.size() == 12) && a[4] == "--stream", "usage: fibre-unet DEVICE CHECKPOINT STAGE --stream WINDOW BORDER BATCH PRECISION ENGINE OUTPUT");
     const std::size_t window = whole(a[5], 1, 1024, "invalid stream geometry");
     const std::size_t border = whole(a[6], 0, 512, "invalid stream geometry");
     const std::size_t batch = whole(a[7], 1, 64, "invalid stream geometry");
@@ -145,9 +147,10 @@ int fibres(const std::vector<std::string>& a) {
     require(output == "pooled" || output == "both" || output == "nodes", "invalid stream output");
     require(output != "nodes" || border >= 8, "ridge nodes need a border of at least 8 samples");
     const auto checkpoint = read_checkpoint(a[2], [](const std::string& name) {
-        return name.rfind("network_weights/", 0) == 0 && name.find(".all_modules.") == std::string::npos;
+        return name.rfind("fibre_unet/", 0) == 0 && name.find(".all_modules.") == std::string::npos;
     });
-    trust(checkpoint, QUAL_SHA256);
+    trust(checkpoint, "");
+    require(!checkpoint.tensors.empty(), "expected explicit fibre_unet tensors");
     auto backend = make_backend(a[1], precision, layout());
     const auto profile = quant::RuntimeProfile::load(digest);
     if (a.size() == 12) require(profile && profile.sha == a[11], "Qual precision profile changed");
@@ -156,7 +159,7 @@ int fibres(const std::vector<std::string>& a) {
         require(profile.json.at("adaptive").at("metric").str() == "ridge-margin-v1" && border >= 8,
                 "unsupported Qual risk metric or border");
     const QualNet net = [&] {
-        auto weights = below(checkpoint, "network_weights/");
+        auto weights = below(checkpoint, "fibre_unet/");
         if (profile) {
             require(!profile.json.has("output_adapter"), "Qual does not support Winding adapters");
             profile.check(precision, layout(), backend->describe());
@@ -172,7 +175,7 @@ int fibres(const std::vector<std::string>& a) {
     const auto multiple = net.multiple();
     require(window%multiple[0] == 0 && window%multiple[1] == 0 && window%multiple[2] == 0,
             "the window does not fit the network strides");
-    std::cerr << "sprezzatura-nn: Qual V2, " << net.stages() << " stages, " << backend->describe() << '\n';
+    std::cerr << "sprezzatura-nn: fibre U-Net, " << net.stages() << " stages, " << backend->describe() << '\n';
     const std::size_t size = window*window*window;
     std::vector<std::uint8_t> raw(batch*size), reply;
     BatchControl control;
@@ -212,7 +215,7 @@ int fibres(const std::vector<std::string>& a) {
             if (retry) {
                 if (!reference) {
                     reference = make_backend(a[1], precision, layout());
-                    reference_net = std::make_unique<QualNet>(*reference, below(checkpoint, "network_weights/"));
+                    reference_net = std::make_unique<QualNet>(*reference, below(checkpoint, "fibre_unet/"));
                 }
                 auto input = reference->bytes({1, 1, window, window, window}, raw.data()+offset*size);
                 reference->standardise(input, 10);
@@ -229,10 +232,10 @@ int fibres(const std::vector<std::string>& a) {
                     if (!measure_margin || retry) measured = backend->ridge_nodes(probabilities, i, border, {});
                     for (const auto& nodes : measured) {
                         for (const auto& node : nodes) {
-                            for (float v : node.position) require(std::isfinite(v), "Qual V2 returned nonfinite predictions");
-                            for (float v : node.direction) require(std::isfinite(v), "Qual V2 returned nonfinite predictions");
-                            for (float v : node.normal) require(std::isfinite(v), "Qual V2 returned nonfinite predictions");
-                            require(std::isfinite(node.strength), "Qual V2 returned nonfinite predictions");
+                            for (float v : node.position) require(std::isfinite(v), "nonfinite ridge position");
+                            for (float v : node.direction) require(std::isfinite(v), "nonfinite ridge direction");
+                            for (float v : node.normal) require(std::isfinite(v), "nonfinite ridge normal");
+                            require(std::isfinite(node.strength), "nonfinite ridge strength");
                         }
                         require(nodes.size() <= std::numeric_limits<std::uint32_t>::max(), "too many ridge nodes");
                         const auto n = std::uint32_t(nodes.size());
@@ -247,7 +250,7 @@ int fibres(const std::vector<std::string>& a) {
                 }
             } else {
                 require(backend->fibre_bytes(probabilities, border, output == "both", reply),
-                        "Qual V2 returned nonfinite predictions");
+                        "nonfinite fibre predictions");
             }
             stages.mark("measure");
             if (tune) combined.insert(combined.end(),reply.begin(),reply.end());
@@ -452,7 +455,7 @@ struct Winding {
         });
         const bool surface = checkpoint.tensors.contains("ema_model/heads.Q.0.weight") ||
                              checkpoint.tensors.contains("model/heads.Q.0.weight");
-        trust(checkpoint, surface ? SURFACE_SHA256 : WINDING_SHA256);
+        trust(checkpoint, surface ? SURFACE_SHA256 : "");
         const bool averaged = surface && surface_uses_ema(checkpoint);
         require(!quantization || averaged, "precision profile requires winding-surface V2 EMA");
         if (surface) {
@@ -772,9 +775,9 @@ int inspect(const std::vector<std::string>& a) {
 } // namespace
 
 int command(const std::vector<std::string>& args) {
-    require(!args.empty(), "usage: sprezzatura-nn qual-v2|winding-surface|inspect|surface-maps|selftest ...");
+    require(!args.empty(), "usage: sprezzatura-nn fibre-unet|winding-surface|inspect|surface-maps|selftest ...");
     static_assert(sizeof(flow::RidgeNode) == 40);
-    if (args[0] == "qual-v2") return fibres(args);
+    if (args[0] == "fibre-unet") return fibres(args);
     if (args[0] == "--winding-identity") return winding_identity(args);
     if (args[0] == "winding-surface") return winding(args);
     if (args[0] == "inspect") return inspect(args);

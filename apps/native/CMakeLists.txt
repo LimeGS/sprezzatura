@@ -31,6 +31,9 @@ endif()
 if(WF_WORKFLOW)
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS catalogue.json)
   file(READ catalogue.json WF_SDK_CATALOGUE)
+  file(SHA256 "${CMAKE_CURRENT_SOURCE_DIR}/catalogue.json" WF_CATALOGUE_SHA256)
+  set_property(SOURCE worker_queue.cpp APPEND PROPERTY COMPILE_DEFINITIONS
+               "WF_CATALOGUE_SHA256=\"${WF_CATALOGUE_SHA256}\"")
   file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/sdk/sz_catalogue.inc"
        CONTENT "R\"SZCAT(@WF_SDK_CATALOGUE@)SZCAT\"\n" @ONLY)
   add_library(sprezzatura_sdk SHARED workflow.cpp mcp.cpp worker.cpp worker_queue.cpp main.cpp)

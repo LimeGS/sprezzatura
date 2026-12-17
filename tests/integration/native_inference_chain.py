@@ -97,7 +97,7 @@ class Weights:
             archive.writestr(zipfile.ZipInfo("tiny/version"), b"3\n")
 
 
-def qual_checkpoint(path: Path) -> None:
+def fibre_checkpoint(path: Path) -> None:
     # The bright ridge passes through the encoder skip into class one.
     w = Weights()
 
@@ -113,7 +113,7 @@ def qual_checkpoint(path: Path) -> None:
     unit("decoder.stages.0.convs.0", 2)[1] = 1
     w.conv("decoder.seg_layers.0", 1, 4)[1] = 2
     w.add("decoder.seg_layers.0.bias", 4)[0] = 5
-    w.save(path, "network_weights")
+    w.save(path, "fibre_unet")
 
 
 def winding_checkpoint(path: Path, *, surface: bool = False, fault: str = "") -> None:
@@ -363,7 +363,7 @@ def exercise(binary: Path, root: Path, provider: Path | None = None) -> None:
     (root / "ct.npy").write_bytes(
         b"\x93NUMPY\x01\x00" + struct.pack("<H", len(header)) + header + ct
     )
-    qual_checkpoint(root / "qual.pt")
+    fibre_checkpoint(root / "qual.pt")
     winding_checkpoint(root / "atlas.pt")
     pitch = [8] * 3
     origin = [0] * 3

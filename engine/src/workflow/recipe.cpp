@@ -758,13 +758,8 @@ Recipe read_recipe(const Json& input, const Path& base) {
             check("surface_prob.npy",p.at("probability"));
             check("normal_xyz.npy",p.at("normal"));
             check("phase.npy",p.at("phase"));
-        } else if (model=="sd2" || model=="qual-v2") {
+        } else if (model=="sd2") {
             check("presence.npy",input.at("presence").at("probability"));
-            if (model=="qual-v2") {
-                const auto& fibres=input.at("fibres");
-                if (fibres.at("layout").str()!="ZYX2") throw Error("prediction layout mismatch");
-                check("qual.npy",fibres.at("qual"));
-            }
         } else throw Error("unknown model in receipt");
         if (receipt.at("predictions").dump()!=Json(std::move(expected)).dump())
             throw Error("prediction sources disagree with receipt");

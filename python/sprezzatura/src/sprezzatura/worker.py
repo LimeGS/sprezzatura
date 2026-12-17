@@ -305,7 +305,7 @@ class WorkerQueue:
             if action is None:
                 if os.path.lexists(folder / "current.json"):
                     raise QueueError("ENGINE_BUSY", "Run already submitted")
-            elif metadata != self.status(folder):
+            elif metadata != self._read_status(folder):
                 raise QueueError("ENGINE_BUSY", "Run changed before submission")
             return self._submit(
                 folder, metadata.copy(), controls, action, before_publish
@@ -417,6 +417,19 @@ class WorkerQueue:
         return response
 
     def status(self, folder: Path) -> dict[str, Any]:
+        import fcntl
+
+        if not folder.exists():
+            raise QueueError("ENGINE_NOT_FOUND", "Unknown native run")
+        self._check(folder)
+        fd = os.open(folder, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            fcntl.flock(fd, fcntl.LOCK_SH)
+            return self._read_status(folder)
+        finally:
+            os.close(fd)
+
+    def _read_status(self, folder: Path) -> dict[str, Any]:
         try:
             return self._status(folder)
         except (

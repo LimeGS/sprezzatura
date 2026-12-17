@@ -4,6 +4,8 @@ Use an isolated, disposable runner with a clean checkout. Never point a campaign
 at a production deployment. Run commands from the repository root.
 See the [operational contracts](../specs/operations.md) for acceptance criteria.
 
+Review the [suite inventory and CLI profiles](test-audit.md) before preparing the runners.
+
 ## Plan a run
 
 1. Select the interpreters in [Environments](#environments).
@@ -68,6 +70,9 @@ The upstream `test_installed_core_matches_frozen_source` requires the
 original standalone Core commit, so `cli-frozen-core` runs that exact test
 with `ACTIVE_REFERENCE_PYTHON`. The full CPU suite requires this test.
 The narrower restart and CT suites omit it.
+Run the source archive check in the root build environment with pytest 8.4.2
+and packaging 24.2 or later. The installed CPU collection excludes the exact
+[profile selections](test-audit.md#cli-runtime-split).
 The candidate CLI suite uses `SCIENCE_PYTHON`. Both jobs retain their own
 JUnit reports and require candidate installation identity.
 The published Colab export and restart run in `cuda-cli`.
@@ -154,7 +159,7 @@ geometry comparisons, the Studio host routes and the CPU science profile.
 The science profile can leave optional inputs blocked. Inspect
 `operation-science-report.json` and `host-routes-report.json` separately.
 The host reports cannot authorize deployed operations. The full
-`qualify` plan includes these checks and still requires the image,
+`qualify` plan includes these checks and requires `CLI_PROFILE_RESULTS`, the image,
 physical devices, external evidence and service tests.
 
 ## Hardware and services

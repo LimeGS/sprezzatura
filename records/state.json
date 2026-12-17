@@ -1,5 +1,7 @@
 {
   "release_cpu_campaign": {
+    "test_inventory": "docs/migration/test-audit.md",
+    "cli_collection": {"total": 4147, "cpu": 4065, "other": 82},
     "command": "make verify-release-cpu",
     "inventory": "python -I tools/qualification/qualification.py init-evidence",
     "qualified": false

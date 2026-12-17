@@ -1,0 +1,108 @@
+{
+  "cli-frozen-core": [
+    "tests/test_core_distribution.py::test_installed_core_matches_frozen_source"
+  ],
+  "cli-historical": [
+    "tests/test_export_default_flatboi.py::test_patch_export_resolves_pinned_flatboi_without_app_run",
+    "tests/test_export_sheets_native.py::test_export_sheets_default_is_the_render_ct_sheet_route",
+    "tests/test_export_sheets_native.py::test_multi_level_bundle_renders_every_level",
+    "tests/test_export_sheets_native.py::test_then_flatten_chains_the_default_route",
+    "tests/test_export_sheets_native.py::test_a_mesh_in_ct_voxels_renders_in_micrometres",
+    "tests/test_flatboi_preview64.py::test_preview64_keeps_rendered_geometry_and_changes_resume_identity[sheet]",
+    "tests/test_flatboi_preview64.py::test_preview64_keeps_rendered_geometry_and_changes_resume_identity[charts]",
+    "tests/test_flattening_matrix.py::test_cli_matrix_ct_xyz_keys_and_completed_resume[patches-slim]",
+    "tests/test_flattening_matrix.py::test_cli_matrix_ct_xyz_keys_and_completed_resume[patches-lscm-slim]",
+    "tests/test_flattening_matrix.py::test_cli_matrix_ct_xyz_keys_and_completed_resume[sheet-slim]",
+    "tests/test_flattening_matrix.py::test_cli_matrix_ct_xyz_keys_and_completed_resume[sheet-lscm-slim]",
+    "tests/test_native_sheet_scope.py::test_curved_sheet_is_one_map_without_cuts_or_ambiguous_pixels",
+    "tests/test_native_sheet_scope.py::test_closed_winding_is_cut_once_and_unrolled_as_a_strip",
+    "tests/test_native_sheet_scope.py::test_holes_are_kept_instead_of_cut_to_the_boundary",
+    "tests/test_native_sheet_scope.py::test_a_distorted_holed_map_is_solved_unrolled_and_then_as_a_disk[1]",
+    "tests/test_native_sheet_scope.py::test_a_distorted_holed_map_is_solved_unrolled_and_then_as_a_disk[2]",
+    "tests/test_native_sheet_scope.py::test_an_unconverged_lscm_map_off_scale_is_solved_again_unrolled[median-better]",
+    "tests/test_native_sheet_scope.py::test_an_unconverged_lscm_map_off_scale_is_solved_again_unrolled[median-raises]",
+    "tests/test_native_sheet_scope.py::test_an_unconverged_lscm_map_off_scale_is_solved_again_unrolled[median-no nearer]",
+    "tests/test_native_sheet_scope.py::test_an_unconverged_lscm_map_off_scale_is_solved_again_unrolled[median-does not unroll]",
+    "tests/test_native_sheet_scope.py::test_an_unconverged_lscm_map_off_scale_is_solved_again_unrolled[tails-better]",
+    "tests/test_native_sheet_scope.py::test_an_unconverged_lscm_map_off_scale_is_solved_again_unrolled[tails-no nearer]",
+    "tests/test_native_sheet_scope.py::test_a_converged_or_in_scale_lscm_map_is_not_solved_again",
+    "tests/test_native_sheet_scope.py::test_a_disk_map_made_because_the_holes_failed_is_gated_and_names_the_error[False]",
+    "tests/test_native_sheet_scope.py::test_a_disk_map_made_because_the_holes_failed_is_gated_and_names_the_error[True]",
+    "tests/test_native_sheet_scope.py::test_a_piece_whose_handles_were_not_cut_goes_to_charts_not_to_a_disk",
+    "tests/test_native_sheet_scope.py::test_closed_winding_with_a_hole_is_cut_once_and_keeps_the_hole",
+    "tests/test_native_sheet_scope.py::test_irregular_contacts_are_split_and_the_sheet_stays_whole",
+    "tests/test_native_sheet_scope.py::test_pieces_that_cannot_be_flattened_whole_use_the_chart_route",
+    "tests/test_native_sheet_scope.py::test_sheet_settings_record_the_global_recipe",
+    "tests/test_native_sheet_scope.py::test_render_ct_sheet_scope_renders_and_resumes",
+    "tests/test_native_sheet_scope.py::test_main_sheet_only_is_recorded_in_the_sheet_settings_only_when_enabled",
+    "tests/test_native_sheet_scope.py::test_render_ct_main_sheet_only_renders_the_largest_piece_and_reports_the_rest",
+    "tests/test_native_slim.py::test_flatboi_reduces_real_symmetric_dirichlet_energy_without_changing_source",
+    "tests/test_native_slim.py::test_batched_charts_match_individual_solves",
+    "tests/test_native_slim.py::test_large_batches_are_bitwise_reproducible",
+    "tests/test_native_slim.py::test_slim_native_pipeline_records_flatboi_and_reuses_completed_charts",
+    "tests/test_native_slim.py::test_slim_stop_kills_the_native_process",
+    "tests/test_native_slim.py::test_slim_keeps_source_ids_after_lscm_or_recursive_chart_splitting[curved-strip]",
+    "tests/test_native_slim.py::test_slim_keeps_source_ids_after_lscm_or_recursive_chart_splitting[closed-octahedron]",
+    "tests/test_official_flatboi.py::test_official_constant_sheet_checkpoint_resume_import_and_validate",
+    "tests/test_official_flatboi.py::test_official_historical_patch_cli_retains_source_faces_and_rejects_resume",
+    "tests/test_range_pieces.py::test_a_range_piece_flattens_on_the_default_route_with_flatboi",
+    "tests/test_spiral_sheets.py::test_a_spiral_turn_flattens_on_the_default_route_with_flatboi",
+    "tests/test_spiral_sheets.py::test_s_folded_spiral_turn_flattens_whole_from_3d_surface",
+    "tests/test_turn_pipeline.py::test_concurrent_turns_match_sequential_and_resume",
+    "tests/test_turn_pipeline.py::test_resume_from_uv_with_sequential_worker"
+  ],
+  "cli-image": [
+    "tests/test_container_runtime.py::test_development_profiler_is_not_shipped",
+    "tests/test_container_runtime.py::test_default_runtime_paths_allow_arbitrary_container_uids",
+    "tests/test_container_runtime.py::test_cuda_toolkit_keeps_original_nvidia_license_notice",
+    "tests/test_container_runtime.py::test_native_supervisor_can_measure_real_process_rss",
+    "tests/test_container_runtime.py::test_cuda_environments_share_identical_nvidia_libraries",
+    "tests/test_container_runtime.py::test_both_dependency_environments_remain_consistent[winding-field]",
+    "tests/test_container_runtime.py::test_both_dependency_environments_remain_consistent[lasagna]",
+    "tests/test_container_runtime.py::test_explicit_native_accelerator_rebuilding_is_preserved[cpu]",
+    "tests/test_container_runtime.py::test_explicit_native_accelerator_rebuilding_is_preserved[cuda]",
+    "tests/test_container_runtime.py::test_lasagna_environment_cuda_jit_executes_from_fresh_writable_cache",
+    "tests/test_container_runtime.py::test_profiler_works_without_a_container_passwd_entry"
+  ],
+  "cli-lasagna": [
+    "tests/test_lasagna.py::test_official_worker_persists_zero_chunks_for_strict_reader",
+    "tests/test_lasagna_grids.py::test_official_worker_odd_mixed_output_grids[factors0]",
+    "tests/test_lasagna_grids.py::test_official_worker_odd_mixed_output_grids[factors1]",
+    "tests/test_lasagna_grids.py::test_official_worker_odd_mixed_output_grids[factors2]",
+    "tests/test_lasagna_grids.py::test_official_worker_odd_mixed_output_grids[factors3]"
+  ],
+  "cli-macos": [
+    "tests/test_tifxyz_cli.py::test_mac_cli_reports_unsupported_runtime_without_creating_output"
+  ],
+  "cli-ownership": [
+    "tests/test_container_layout.py::test_different_ownership_is_not_shared"
+  ],
+  "cli-paris4": [
+    "tests/test_remote_field.py::test_published_paris4_crop_matches_original_npy",
+    "tests/test_remote_field.py::test_published_paris4_complete_mesh_and_completed_resume"
+  ],
+  "cli-sdist": [
+    "tests/test_benchmark_distribution.py::test_sdist_contains_flattening_tools_with_their_tests"
+  ],
+  "cli-systemd": [
+    "tests/test_flattening_benchmark.py::test_failed_worker_cgroup_kills_detached_solver",
+    "tests/test_flattening_benchmark.py::test_systemd_deadline_reaps_detached_blocking_solver"
+  ],
+  "cli-vc3d": [
+    "tests/test_tifxyz_vc3d.py::test_real_vc3d_control"
+  ],
+  "cli-w50": [
+    "tests/test_native_geometry.py::test_real_disconnected_failed_chart_retains_every_source_face",
+    "tests/test_native_geometry.py::test_frozen_child_recovers_with_immutable_parent_and_stop_resume",
+    "tests/test_native_global.py::test_saved_real_control_qualification_parity",
+    "tests/test_native_global.py::test_real_control_new_seed_validation_not_bit_identity"
+  ],
+  "cuda-cli": [
+    "tests/test_bounded_pipeline.py::test_bounded_cuda_resume_initializes_allocator_in_fresh_process",
+    "tests/test_colab_spiral.py::test_colab_native_export_and_resume",
+    "tests/test_slim_cuda.py::test_resident_solve_matches_reference_and_preserves_inputs",
+    "tests/test_slim_cuda.py::test_cuda_selection_is_part_of_native_export_identity",
+    "tests/test_slim_cuda.py::test_cuda_cancellation_releases_the_solve",
+    "tests/test_slim_cuda.py::test_disconnected_chart_batch_matches_reference"
+  ]
+}

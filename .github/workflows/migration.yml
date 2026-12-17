@@ -503,7 +503,7 @@ jobs:
       - name: Verify Colab inputs, AFV selection and spiral restart on CPU
         if: ${{ !cancelled() && env.SCIENCE_PYTHON != '' }}
         working-directory: components/cli
-        # The real export is assigned to cuda-cli in tools/qualification.py.
+        # The real export is assigned to cuda-cli in tools/qualification/qualification.py.
         run: >-
           "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath= --tb=short
           tests/test_winding_surface_cli.py::test_colab_notebook_structure_and_syntax

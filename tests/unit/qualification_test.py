@@ -70,6 +70,16 @@ class Qualification(unittest.TestCase):
             "correction-reference",
             "chart-reference",
             "isolated-products",
+            "engine-build",
+            "engine-ctest",
+            "native-capacity",
+            "native-qual-capacity",
+            "native-recovery-faults",
+            "session-capacity",
+            "notebook-workflow",
+            "tile-readers",
+            "tile-product",
+            "quant-tools",
         ):
             self.assertEqual(cpu[name], jobs[name])
         self.assertIn("workflow_surface_app", cpu["ct-build"].argv)
@@ -354,6 +364,124 @@ class Qualification(unittest.TestCase):
                         ("-I", "tests/integration/sdk_notebook.py", "--cuda-export"),
                     )
 
+    def test_cli_profiles_cover_all_exclusions(self):
+        jobs = {j.name: j for j in q.plan("qualify", self.out)}
+        cpu = jobs["cli-cpu"].argv
+        excluded = [cpu[i + 1] for i, a in enumerate(cpu) if a == "--deselect"]
+        self.assertEqual(len(excluded), len(set(excluded)))
+        self.assertEqual(q.CLI_TOTAL - len(excluded), 4065)
+        self.assertEqual(len(q.CLI_CASES["cli-historical"]), 47)
+        self.assertEqual(len(q.CLI_CASES["cuda-cli"]), 6)
+        self.assertIn(
+            "tests/test_slim_cuda.py::test_disconnected_chart_batch_matches_reference",
+            jobs["cuda-cli"].argv,
+        )
+        self.assertNotIn(
+            "tests/test_flattening_matrix.py::test_cli_matrix_ct_xyz_keys_and_completed_resume[sheet-lscm]",
+            excluded,
+        )
+        for name, cases in q.CLI_CASES.items():
+            if name in q.CLI_PROFILES:
+                self.assertIn("check-" + name, jobs)
+                profile = q.plan(name, self.out)
+                self.assertEqual(
+                    [j.name for j in profile], ["installed-identity", name]
+                )
+                self.assertEqual(profile[1].requires, ("installed-identity",))
+                job = profile[1]
+            else:
+                job = jobs[name]
+            for case in cases:
+                self.assertIn(case, excluded)
+                self.assertIn(case, job.argv)
+
+    def test_cli_rejects_missing_cpu_and_cuda_coverage(self):
+        xml = self.root / "selected.xml"
+
+        def submit(name, cases):
+            entries = ""
+            for case in cases:
+                path, test = case.split("::")
+                module = path.removesuffix(".py").replace("/", ".")
+                entries += f'<testcase classname="{module}" name="{test}"/>'
+            xml.write_text(
+                f'<testsuite tests="{len(cases)}" errors="0" failures="0" skipped="0">{entries}</testsuite>'
+            )
+            return q.cli_junit_status(name, xml, [])
+
+        cuda = next(j for j in q.plan("test-cuda", self.out) if j.name == "cuda-cli")
+        selections = [arg for arg in cuda.argv if arg.startswith("tests/")]
+        self.assertEqual(len(selections), 11)
+        self.assertEqual(submit("cuda-cli", selections), "PASS")
+        self.assertEqual(submit("cuda-cli", q.CLI_CASES["cuda-cli"]), "FAIL")
+        with patch.object(q, "CLI_TOTAL", sum(map(len, q.CLI_CASES.values())) + 2):
+            normal = ["tests/a.py::test_first", "tests/a.py::test_second"]
+            self.assertEqual(submit("cli-cpu", normal), "PASS")
+            self.assertEqual(submit("cli-cpu", normal[:1]), "FAIL")
+            self.assertEqual(submit("cli-cpu", normal[:1] * 2), "FAIL")
+            self.assertEqual(
+                submit("cli-cpu", normal[:1] + q.CLI_CASES["cli-macos"]), "FAIL"
+            )
+
+    def test_profile_receipt_is_bound_to_revision_and_exact_cases(self):
+        profile = "cli-ownership"
+        folder = self.root / profile
+        folder.mkdir()
+        xml = folder / f"{profile}.xml"
+        case = '<testcase classname="tests.test_container_layout" name="test_different_ownership_is_not_shared"/>'
+        xml.write_text(
+            f'<testsuite tests="1" errors="0" failures="0" skipped="0">{case}</testsuite>'
+        )
+        results = {}
+        for job in q.plan(profile, folder):
+            log = folder / (job.name + ".log")
+            log.write_text("test log")
+            results[job.name] = {
+                "status": "PASS",
+                "exit": 0,
+                "sha256": q.digest(log),
+                "argv": list(job.argv),
+            }
+        data = {
+            "dirty": False,
+            "candidate": "candidate",
+            "status": "PASS",
+            "action": profile,
+            "results": results,
+            "verifier_sha256": q.digest(Path(q.__file__)),
+        }
+
+        def publish():
+            results[profile]["junit_sha256"] = q.digest(xml)
+            report = folder / "result.json"
+            report.write_text(json.dumps(data))
+            (folder / "SHA256").write_text(q.digest(report) + "  result.json\n")
+
+        publish()
+        self.assertTrue(q.valid_cli_profile(folder, profile, "candidate"))
+        self.assertFalse(q.valid_cli_profile(folder, profile, "other"))
+        data["dirty"] = True
+        publish()
+        self.assertFalse(q.valid_cli_profile(folder, profile, "candidate"))
+        data["dirty"] = False
+        publish()
+        original = xml.read_text()
+        xml.write_text(original.replace("ownership", "different"))
+        publish()
+        self.assertFalse(q.valid_cli_profile(folder, profile, "candidate"))
+        xml.write_text(
+            original.replace('skipped="0"', 'skipped="1"').replace(
+                "/>", "><skipped/></testcase>"
+            )
+        )
+        publish()
+        self.assertFalse(q.valid_cli_profile(folder, profile, "candidate"))
+        xml.write_text(original)
+        self.assertFalse(q.valid_cli_profile(folder, profile, "candidate"))
+        publish()
+        (folder / "installed-identity.log").write_text("changed")
+        self.assertFalse(q.valid_cli_profile(folder, profile, "candidate"))
+
     def test_frozen_pin_is_mandatory_on_reference_only(self):
         target = (
             "tests/test_core_distribution.py::test_installed_core_matches_frozen_source"
@@ -385,10 +513,7 @@ class Qualification(unittest.TestCase):
                         for i, arg in enumerate(cli.argv)
                         if arg == "--deselect"
                     ],
-                    [
-                        target,
-                        "tests/test_colab_spiral.py::test_colab_native_export_and_resume",
-                    ],
+                    [case for cases in q.CLI_CASES.values() for case in cases],
                 )
                 if action == "qualify":
                     self.assertIn(
@@ -404,7 +529,7 @@ class Qualification(unittest.TestCase):
         self.assertFalse(self.out.exists())
         self.assertEqual(
             {option for j in result["plan"] for option in j["missing"]},
-            {"CORE", "CLI", "WINDING_FIELD_CLI_IMAGE"},
+            {"CORE", "CLI", "WINDING_FIELD_CLI_IMAGE", "CLI_PROFILE_RESULTS"},
         )
 
     def test_missing_input_is_blocked_without_running_child(self):

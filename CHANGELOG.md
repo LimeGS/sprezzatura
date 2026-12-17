@@ -10,6 +10,9 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ### Release qualification
 
+- Separate CLI tests by runtime and verify the external results on the candidate commit.
+- Run engine, notebook, resource, tile and quantization checks in the release CPU plan.
+
 - Prepare a private evidence directory from the current revision and reviewed trees.
 - Run the release CPU comparisons, isolated installs and host replays with
   `make verify-release-cpu`. Require the same checks in `make qualify`.

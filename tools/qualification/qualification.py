@@ -26,7 +26,36 @@ ROOT = Path(__file__).resolve().parents[2]
 CORE = ROOT / "components/core"
 CLI = ROOT / "components/cli"
 STUDIO = ROOT / "studio"
-COLAB_CUDA = "tests/test_colab_spiral.py::test_colab_native_export_and_resume"
+# Full collection of the pinned CLI, including parameterized fixtures.
+CLI_TOTAL = 4147
+CLI_CASES = json.loads((ROOT / "tests/data/cli-profiles.json").read_bytes())
+CUDA_CLI_CASES = (
+    "tests/test_native_cli.py::test_actual_cli_cancellation_preserves_checkpoints_and_resumes",
+    "tests/test_native_cli.py::test_completed_cli_resume_revalidates_native_ct_snapshots",
+    "tests/test_native_cli.py::test_installed_cli_native_renders_and_resumes_from_other_directory",
+    "tests/test_resume_device.py::test_split_cpu_host_then_field_host_through_the_cli",
+    "tests/test_run_sheet_export.py::test_saved_run_defaults_to_the_render_ct_sheet_route",
+    *CLI_CASES["cuda-cli"],
+)
+CLI_PROFILES = {
+    "cli-historical": ("MATRIX_NATIVE_APP",),
+    "cli-image": (),
+    "cli-lasagna": ("WINDING_LASAGNA_PYTHON",),
+    "cli-macos": (),
+    "cli-ownership": (),
+    "cli-paris4": (
+        "WF_REMOTE_ZARR_LIVE",
+        "WF_REMOTE_ZARR_MESH",
+        "WF_PARIS4_ORIGINAL_NPY",
+    ),
+    "cli-systemd": ("FLATTENING_SYSTEMD_TESTS",),
+    "cli-vc3d": ("VC3D_APPRUN", "TIFXYZ_VC3D_CONTROL"),
+    "cli-w50": (
+        "WF_GLOBAL_CONTROL",
+        "WINDING_NATIVE_PIECES_PROOF",
+        "WINDING_NATIVE_COUPLED_PROOF",
+    ),
+}
 FIELD_NATIVE = {
     "field_test": "field-solver",
     "blocks_test": "block-engine",
@@ -60,6 +89,7 @@ FIELD_SUITES = {
     "cudss-reference": "tests/integration/cudss_direct.py",
 }
 ACTIONS = (
+    *CLI_PROFILES,
     "test-cpu",
     "test-ct",
     "test-cuda",
@@ -130,7 +160,9 @@ def plan(action: str, out: Path) -> list[Check]:
             )
         )
 
-    def tests(name, interpreter, folder, *args, installed=False, backend="cpu"):
+    def tests(
+        name, interpreter, folder, *args, installed=False, backend="cpu", inputs=()
+    ):
         add(
             name,
             interpreter,
@@ -143,6 +175,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "--junitxml",
             out / f"{name}.xml",
             cwd=folder,
+            inputs=inputs,
             requires=("installed-identity",) if installed else (),
             backend=backend,
         )
@@ -174,7 +207,7 @@ def plan(action: str, out: Path) -> list[Check]:
             inputs=("CORE",) if verify else (),
         )
     ct = cpu or action == "test-ct"
-    if ct or resume or cuda or action == "test-multigpu":
+    if ct or resume or cuda or action == "test-multigpu" or action in CLI_PROFILES:
         add(
             "installed-identity",
             science,
@@ -182,6 +215,16 @@ def plan(action: str, out: Path) -> list[Check]:
             "tools/qualification/installed_identity.py",
             "--root",
             ROOT,
+        )
+    if action in CLI_PROFILES:
+        tests(
+            action,
+            science,
+            CLI,
+            *CLI_CASES[action],
+            installed=True,
+            backend="cuda" if action == "cli-image" else "cpu",
+            inputs=CLI_PROFILES[action],
         )
     if ct:
         build_dir = out / "ct"
@@ -199,6 +242,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "-DWF_WORKFLOW=ON",
             *(["-DWF_QUAL=ON", "-DWF_GEOMETRY=ON"] if cpu else []),
             "-DCMAKE_BUILD_TYPE=Release",
+            *(["-DWF_FUZZ=ON"] if release_cpu else []),
             "-DBUILD_TESTING=ON",
         )
         add(
@@ -244,6 +288,74 @@ def plan(action: str, out: Path) -> list[Check]:
             build_dir / "engine/tests/workflow_arrays_test",
             requires=("ct-build", "installed-identity"),
         )
+        if release_cpu:
+            # Build every enabled test binary, including the fault and capacity fixtures.
+            add("engine-build", "cmake", "--build", build_dir, requires=("ct-build",))
+            add(
+                "engine-ctest",
+                "ctest",
+                "--test-dir",
+                build_dir,
+                "--output-on-failure",
+                "--no-tests=error",
+                requires=("engine-build",),
+            )
+            for script in (
+                "native-capacity",
+                "native-qual-capacity",
+                "native-recovery-faults",
+            ):
+                add(
+                    script,
+                    "bash",
+                    f"tests/scripts/{script}.sh",
+                    build_dir,
+                    requires=("engine-build",),
+                )
+            for job, script in (
+                ("notebook-workflow", "colab_workflow"),
+                ("session-capacity", "session_capacity"),
+            ):
+                add(
+                    job,
+                    science,
+                    "-I",
+                    f"tests/integration/{script}.py",
+                    build_dir / "sprezzatura",
+                    requires=("ct-build", "installed-identity"),
+                )
+            add(
+                "tile-product",
+                science,
+                "-I",
+                "tests/integration/scroll_tile_product.py",
+                requires=("installed-identity",),
+            )
+            add(
+                "tile-readers",
+                science,
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                "tests/integration",
+                "-p",
+                "tiles_readers.py",
+                requires=("installed-identity",),
+            )
+            add(
+                "quant-tools",
+                science,
+                "-I",
+                "-m",
+                "unittest",
+                "discover",
+                "-s",
+                "tools/repo",
+                "-p",
+                "test_quant*.py",
+                requires=("installed-identity",),
+            )
     if cpu:
         add(
             "portable-cpu",
@@ -397,23 +509,25 @@ def plan(action: str, out: Path) -> list[Check]:
             # The current CLI checks A1 package metadata and original Core bytes.
             # It is mandatory in its own environment. The candidate payload is
             # bound to the active Git tree by installed-identity above.
-            frozen = "tests/test_core_distribution.py::test_installed_core_matches_frozen_source"
             tests(
                 "cli-frozen-core",
                 python_for("ACTIVE_REFERENCE_PYTHON"),
                 CLI,
-                frozen,
+                *CLI_CASES["cli-frozen-core"],
                 installed=True,
             )
-            # The real Colab export requires a device and is mandatory in cuda-cli.
+            # The CPU runtime pins packaging 24.1. Build tools need packaging >=24.2.
+            tests("cli-sdist", py, CLI, *CLI_CASES["cli-sdist"])
             tests(
                 "cli-cpu",
                 science,
                 CLI,
-                "--deselect",
-                frozen,
-                "--deselect",
-                COLAB_CUDA,
+                *(
+                    arg
+                    for cases in CLI_CASES.values()
+                    for case in cases
+                    for arg in ("--deselect", case)
+                ),
                 installed=True,
             )
         else:
@@ -618,15 +732,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "cuda-cli",
             science,
             CLI,
-            "tests/test_native_cli.py::test_actual_cli_cancellation_preserves_checkpoints_and_resumes",
-            "tests/test_native_cli.py::test_completed_cli_resume_revalidates_native_ct_snapshots",
-            "tests/test_native_cli.py::test_installed_cli_native_renders_and_resumes_from_other_directory",
-            "tests/test_resume_device.py::test_split_cpu_host_then_field_host_through_the_cli",
-            "tests/test_run_sheet_export.py::test_saved_run_defaults_to_the_render_ct_sheet_route",
-            "tests/test_slim_cuda.py::test_cuda_selection_is_part_of_native_export_identity",
-            "tests/test_slim_cuda.py::test_cuda_cancellation_releases_the_solve",
-            COLAB_CUDA,
-            "tests/test_bounded_pipeline.py::test_bounded_cuda_resume_initializes_allocator_in_fresh_process",
+            *CUDA_CLI_CASES,
             installed=True,
             backend="cuda",
         )
@@ -660,6 +766,17 @@ def plan(action: str, out: Path) -> list[Check]:
         if release or action == "e2e":
             service("browser", "e2e", "smoke", requires=("studio",))
     if release:
+        for name in CLI_PROFILES:
+            add(
+                "check-" + name,
+                py,
+                "-I",
+                __file__,
+                "check-cli-profile",
+                name,
+                backend="release",
+                inputs=("CLI_PROFILE_RESULTS",),
+            )
         evidence = Path(os.environ.get("QUALIFICATION_EVIDENCE") or ROOT / "records")
         add(
             "matrix",
@@ -1494,6 +1611,74 @@ def junit_status(path, skipped=None, *, expected_tests=None):
     return "INCONCLUSIVE" if totals["skipped"] else "PASS"
 
 
+def cli_junit_status(name, path, skipped):
+    """Guard against missing selections, extra prefix matches and renamed fixtures."""
+    if name == "cli-cpu":
+        count = CLI_TOTAL - sum(map(len, CLI_CASES.values()))
+    elif name == "cuda-cli":
+        count = len(CUDA_CLI_CASES)
+    elif name in CLI_CASES:
+        count = len(CLI_CASES[name])
+    else:
+        count = 242 if name == "cli-replay" else None
+    status = junit_status(path, skipped, expected_tests=count)
+    if status != "PASS" or (name != "cli-cpu" and name not in CLI_CASES):
+        return status
+    actual = Counter(
+        (case.get("classname"), case.get("name"))
+        for case in ET.parse(path).iter("testcase")
+    )
+    expected = Counter()
+    for group, cases in CLI_CASES.items():
+        if name in ("cli-cpu", group):
+            for node in CUDA_CLI_CASES if name == "cuda-cli" else cases:
+                source, function = node.split("::", 1)
+                expected[(source.removesuffix(".py").replace("/", "."), function)] += 1
+    if name == "cli-cpu":
+        valid = (
+            len(actual) == count
+            and not (actual & expected)
+            and all(module and test for module, test in actual)
+        )
+    else:
+        valid = expected == actual
+    return "PASS" if valid else "FAIL"
+
+
+def valid_cli_profile(folder: Path, name: str, head: str) -> bool:
+    """Replay integrity checks on a trusted runner's private, portable directory."""
+    report = folder / "result.json"
+    if (folder / "SHA256").read_text() != digest(report) + "  result.json\n":
+        return False
+    data = json.loads(report.read_bytes(), object_pairs_hook=_unique_fields)
+    if (
+        name not in CLI_PROFILES
+        or data["action"] != name
+        or data["candidate"] != head
+        or data["dirty"] is not False
+        or "unverified_tree" in data
+        or data["verifier_sha256"] != digest(Path(__file__))
+        or data["status"] != "PASS"
+        or set(data["results"]) != {"installed-identity", name}
+    ):
+        return False
+    for job in plan(name, folder):
+        record = data["results"][job.name]
+        # The Python executable and the final absolute output/root path vary by host.
+        if (
+            record["status"] != "PASS"
+            or record["exit"] != 0
+            or tuple(record["argv"][1:-1]) != job.argv[1:-1]
+            or record["sha256"] != digest(folder / (job.name + ".log"))
+        ):
+            return False
+    xml = folder / (name + ".xml")
+    return (
+        data["results"][name]["junit_sha256"] == digest(xml)
+        and cli_junit_status(name, xml, []) == "PASS"
+    )
+
+
 def reference_status(assessment, backend, exit_code):
     if backend == "cpu":
         passed = exit_code == 0 and assessment["status"] == assessment["cpu"] == "PASS"
@@ -1551,6 +1736,16 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
     ):
         env.pop(variable, None)
     env["WINDING_FLATBOI_CACHE"] = str(out / "empty-historical-cache")
+    if check.name == "cli-macos" and sys.platform != "darwin":
+        return record | {"status": "BLOCKED", "reason": "requires macOS"}
+    if check.name == "cli-historical":
+        app = os.environ["MATRIX_NATIVE_APP"]
+        env.update(
+            MATRIX_NATIVE_APP=app,
+            MATRIX_NATIVE_RECIPE="historical",
+            WINDING_FLATBOI_APP_RUN=app,
+            WINDING_REQUIRE_FLATBOI="1",
+        )
     if check.name == "operation-science":
         env["SPREZZATURA_SURFACE_APP"] = str(
             out / "ct/engine/tests/workflow_surface_app"
@@ -1575,6 +1770,7 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
                 "reason": "use a CPU runner without an embedded historical launcher",
             }
     if "/" in check.argv[0] and check.name in (
+        *CLI_PROFILES,
         "installed-identity",
         "sdk-cli",
         "cli-cpu",
@@ -1630,10 +1826,8 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
         elif "--junitxml" in check.argv:
             path = out / f"{check.name}.xml"
             record["skipped_tests"] = []
-            record["status"] = junit_status(
-                path,
-                record["skipped_tests"],
-                expected_tests=242 if check.name == "cli-replay" else None,
+            record["status"] = cli_junit_status(
+                check.name, path, record["skipped_tests"]
             )
             record["junit_sha256"] = digest(path)
         elif check.name == "multigpu":
@@ -1724,6 +1918,26 @@ def campaign(action, out, dry=False):
 
 
 def main():
+    if sys.argv[1:2] == ["check-cli-profile"] and len(sys.argv) == 3:
+        name = sys.argv[2]
+        if name not in CLI_PROFILES:
+            return 1
+        try:
+            folder = Path(os.environ["CLI_PROFILE_RESULTS"]) / name
+            valid = valid_cli_profile(folder, name, git("rev-parse", "HEAD"))
+            print(
+                json.dumps(
+                    {
+                        "profile": name,
+                        "sha256": digest(folder / "result.json"),
+                        "valid": valid,
+                    }
+                )
+            )
+            return int(not valid)
+        except (OSError, ValueError, KeyError, TypeError, ET.ParseError) as exc:
+            print(json.dumps({"profile": name, "error": str(exc)}))
+            return 1
     if sys.argv[1:] == ["field-sdk"]:
         # Preserve the results of independent suites after a failure in CI.
         failed = False

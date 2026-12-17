@@ -25,7 +25,12 @@ the whole window at the source pitch. All lengths are samples.
    not dominate the next axis by a factor of 2 gives a weak normal.
 4. A node is a sample of the core whose blurred probability is at least
    0.25 and is a maximum along the normal and along the lateral axis. A
-   quadratic fit moves the node to the ridge.
+   quadratic fit moves the node to the ridge. A zero flank can shift
+   the blurred maximum away from the centre. At a cut in the raw profile
+   or a neighbouring profile, the worker fits a quadratic to the logarithms
+   of three positive samples along the dominant normal axis. It accepts
+   the vertex only for a concave fit inside the raw peak voxel. Otherwise
+   it keeps the blurred estimate.
 5. The worker reads the profile along the normal up to 5.2 samples. A
    second rise marks a contact with another fibre of the family. A profile
    1.5 times wider than the median of the window marks fused fibres.

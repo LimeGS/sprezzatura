@@ -536,11 +536,12 @@ def check_stream(worker: Path, root: Path, weights: Path) -> None:
                 worker_process.kill()
 
 
-def check_crossed_layers(worker: Path, *, contact: bool, strict: bool = False) -> None:
+def check_crossed_layers(worker: Path, *, contact: bool, mirror: bool = False) -> None:
     # Independent analytic ground truth from the historical SDK-082 fixture.
     raw = bytearray()
     for family in (0, 1):
-        for z in range(96):
+        for plane in range(96):
+            z = 95 - plane if mirror else plane
             depth = abs((z - 8 * family + 8) % 16 - 8)
             for y in range(96):
                 for x in range(96):
@@ -563,22 +564,27 @@ def check_crossed_layers(worker: Path, *, contact: bool, strict: bool = False) -
         (count,) = struct.unpack_from("<I", data, offset)
         offset += 4
         require(count > 1000, (family, count))
+        boundary = set()
         for _ in range(count):
             node = struct.unpack_from("<10f", data, offset)
             offset += 40
             x, _, z = node[:3]
+            if mirror:
+                z = 95 - z
             require(all(map(math.isfinite, node)), node)
             require(all(15 < p < 80 for p in node[:3]), node)
             if contact:
                 require(x <= 60 or abs(z - 49.5) >= 6, node)
-                # At the artificial cut the horizontal tube terminates abruptly.
-                # Its measured tangent and centre are no longer those of an
-                # infinite tube. The uncut fixture checks every node here too.
-                if not strict and x >= 52 and abs(z - 49.5) <= 12:
-                    continue
+                if family == 1 and round(x) >= 60 and abs(z - 56) < 0.2:
+                    boundary.add((round(x), round(node[1])))
             require(abs((node[family] - 2) % 12 - 6) < 0.2, node)
             require(abs((z - 8 * family + 8) % 16 - 8) < 0.2, node)
             require(abs(node[4 - family]) > 0.98 and abs(node[8]) > 0.95, node)
+        if contact and family == 1:
+            require(
+                boundary == {(x, y) for x in range(60, 80) for y in range(20, 80, 12)},
+                boundary,
+            )
     require(offset == len(data), "trailing ridge data")
 
 
@@ -917,9 +923,10 @@ if __name__ == "__main__":
     )
     options = parser.parse_args()
     if options.qualify_ridge:
-        check_crossed_layers(
-            options.binary.resolve(strict=True), contact=True, strict=True
-        )
+        for reflected in (False, True):
+            check_crossed_layers(
+                options.binary.resolve(strict=True), contact=True, mirror=reflected
+            )
         raise SystemExit(0)
     with tempfile.TemporaryDirectory(prefix="native-inference-") as tmp:
         exercise(

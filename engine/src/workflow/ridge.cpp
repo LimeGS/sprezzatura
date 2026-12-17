@@ -512,9 +512,117 @@ std::vector<std::vector<Index>> dedup(std::span<const RidgeNode> nodes, std::vec
     return out;
 }
 
+struct RidgeEdge {
+    double cost = 0.0;
+    Index i = 0;
+    Index j = 0;
+    int si = 0;
+    int sj = 0;
+    float share = 0.0f;
+
+    Index port_i() const { return 2 * i + Index(si); }
+    Index port_j() const { return 2 * j + Index(sj); }
+};
+
+// A port is one side of one node. Signs of local tangents are arbitrary, so
+// the two sides do not determine a consistent bipartition across a component.
+// Union by rank bounds the recursion depth. flip stores parity to the parent.
+struct PortSet {
+    Index parent = none;
+    unsigned char rank = 0;
+    bool flip = false;
+};
+
+Index root(std::vector<PortSet>& sets, Index x) {
+    auto& s = sets[x];
+    if (s.parent == none) return x;
+    const auto p = s.parent;
+    s.parent = root(sets, p);
+    s.flip ^= sets[p].flip;
+    return s.parent;
+}
+
+std::vector<bool> auction(std::span<const RidgeNode> nodes, const std::vector<RidgeEdge>& edges, double reach) {
+    if (nodes.size() > none / 2 || edges.size() >= none || !(reach <= 1e9))
+        throw std::invalid_argument("ridge assignment exceeds supported size");
+    constexpr double epsilon = .01; // samples
+    const double reward = 2 * reach;
+    const auto ports = nodes.size() * 2;
+    struct Offer {
+        Index bidder = none, item = none, next = none;
+    };
+    struct Market {
+        Index first = none, winning_edge = none;
+        double price = 0.;
+    };
+    std::vector<Offer> offers(edges.size());
+    std::vector<Market> market(ports);
+    {
+        std::vector<PortSet> sets(ports);
+        // Process cheapest edges first. A cycle with odd parity has no valid
+        // colouring. Its last edge joins ports of the same colour and drops out.
+        for (const auto& e : edges) {
+            if (e.cost >= reward) break;
+            const Index a = e.port_i(), b = e.port_j();
+            Index x = root(sets, a), y = root(sets, b);
+            if (x == y) continue;
+            if (sets[x].rank < sets[y].rank ||
+                (sets[x].rank == sets[y].rank && cmp_pos(nodes[e.i].position, nodes[e.j].position) > 0))
+                std::swap(x, y);
+            if (sets[x].rank == sets[y].rank) ++sets[x].rank;
+            sets[y].parent = x;
+            sets[y].flip = sets[a].flip == sets[b].flip;
+        }
+        // Prepend to each sparse adjacency list in reverse cost order. The
+        // same stable geometric tie break applies to both bidding and linking.
+        for (Index k = Index(edges.size()); k > 0;) {
+            --k;
+            const auto& e = edges[k];
+            if (e.cost >= reward) continue;
+            Index a = e.port_i(), b = e.port_j();
+            root(sets, a);
+            root(sets, b);
+            if (sets[a].flip == sets[b].flip) continue;
+            if (sets[a].flip) std::swap(a, b);
+            offers[k] = {a, b, market[a].first};
+            market[a].first = k;
+        }
+    }
+    // Sparse auction with a private unmatched alternative of value zero.
+    // Each bid raises the price by at least epsilon. A displaced bidder tries
+    // all its alternatives again, allowing changes across an entire component.
+    for (Index first = 0; first < edges.size(); ++first) {
+        Index bidder = offers[first].bidder;
+        if (bidder == none || market[bidder].first != first) continue;
+        while (bidder != none) {
+            Index best = none;
+            double gain = 0., second = 0.;
+            for (Index k = market[bidder].first; k != none; k = offers[k].next) {
+                const double value = reward - edges[k].cost - market[offers[k].item].price;
+                if (value > gain) {
+                    second = gain;
+                    gain = value;
+                    best = k;
+                } else {
+                    second = std::max(second, value);
+                }
+            }
+            if (best == none) break;
+            auto& item = market[offers[best].item];
+            item.price += gain - second + epsilon;
+            bidder = item.winning_edge == none ? none : offers[item.winning_edge].bidder;
+            item.winning_edge = best;
+        }
+    }
+    std::vector<bool> selected(edges.size());
+    for (const auto& port : market)
+        if (port.winning_edge != none) selected[port.winning_edge] = true;
+    return selected;
+}
+
 std::vector<std::vector<Index>> ridge_chains_impl(std::span<const RidgeNode> nodes, const RidgeOptions& o,
                                                   std::vector<std::vector<float>>* trust,
-                                                  const RidgePenalty* penalty) {
+                                                  const RidgePenalty* penalty, bool global = false) {
     if (nodes.size() >= none) throw std::invalid_argument("too many ridge nodes");
     if (!(o.thin >= 0 && o.reach > 0 && o.thin < o.reach && o.lateral >= 0 && o.off_plane >= 0 &&
           o.slack >= 0 && o.turn_degrees > 0 && o.turn_degrees < 90 && o.normal_degrees > 0 &&
@@ -599,16 +707,8 @@ std::vector<std::vector<Index>> ridge_chains_impl(std::span<const RidgeNode> nod
     std::vector<Index> partner(2 * std::size_t(count), none);
     std::vector<float> node_trust(count, 1.0f);
     if (o.greedy) {
-        // Every link that both nodes admit, cheapest first. A side takes its first link.
-        struct Edge {
-            double cost = 0.0;
-            Index i = 0;
-            Index j = 0;
-            int si = 0;
-            int sj = 0;
-            float share = 0.0f;
-        };
-        std::vector<Edge> edges;
+        // Every link that both nodes admit, cheapest first.
+        std::vector<RidgeEdge> edges;
         for (Index i = 0; i < count; ++i) {
             if (!kept[i]) continue;
             grid.near(nodes[i].position, [&](Index j) {
@@ -631,7 +731,7 @@ std::vector<std::vector<Index>> ridge_chains_impl(std::span<const RidgeNode> nod
                 edges.push_back({cost, i, j, si, sj, share});
             });
         }
-        std::sort(edges.begin(), edges.end(), [&](const Edge& x, const Edge& y) {
+        std::sort(edges.begin(), edges.end(), [&](const RidgeEdge& x, const RidgeEdge& y) {
             if (x.cost != y.cost) return x.cost < y.cost;
             const auto ordered_pair = [&](Index i, Index j) {
                 const int c = cmp_pos(nodes[i].position, nodes[j].position);
@@ -644,7 +744,10 @@ std::vector<std::vector<Index>> ridge_chains_impl(std::span<const RidgeNode> nod
             if (const int c1 = cmp_pos(px.second, py.second); c1 != 0) return c1 < 0;
             return x.i != y.i ? x.i < y.i : x.j < y.j;
         });
-        for (const auto& e : edges) {
+        const auto selected = global ? auction(nodes, edges, o.reach) : std::vector<bool>{};
+        for (std::size_t k = 0; k < edges.size(); ++k) {
+            if (global && !selected[k]) continue;
+            const auto& e = edges[k];
             auto& a = partner[2 * std::size_t(e.i) + std::size_t(e.si)];
             auto& b = partner[2 * std::size_t(e.j) + std::size_t(e.sj)];
             if (a != none || b != none) continue;
@@ -783,6 +886,13 @@ std::vector<std::vector<std::uint32_t>> ridge_chains_cost(std::span<const RidgeN
                                                          const RidgePenalty& penalty) {
     if (!o.greedy || !penalty) throw std::invalid_argument("expected greedy linking with a ridge penalty");
     return ridge_chains_impl(nodes, o, nullptr, &penalty);
+}
+
+std::vector<std::vector<std::uint32_t>> ridge_chains_global(std::span<const RidgeNode> nodes,
+                                                           const RidgeOptions& o,
+                                                           const RidgePenalty& penalty) {
+    if (!o.greedy || !penalty) throw std::invalid_argument("expected both-sided linking with a ridge penalty");
+    return ridge_chains_impl(nodes, o, nullptr, &penalty, true);
 }
 
 std::size_t ridge_kink_cut(std::vector<QualCurve>& curves, double flank, double degrees, double min_length) {

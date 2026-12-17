@@ -2,6 +2,7 @@
 #include "../src/workflow/ridge_cost.hpp"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -193,6 +194,89 @@ void run() {
         o.greedy = false;
         reject([&] { penalize_first(0); });
     }
+    // The shortest link blocks two disjoint alternatives on the same two sides.
+    // At reward 2*reach=5.2 the pair of alternatives has greater total benefit.
+    {
+        RidgeOptions o;
+        o.greedy = true;
+        o.thin = .2;
+        const std::vector<RidgeNode> nodes{node(0, 0, 0), node(0, -.5, 0), node(2, 0, 0), node(2, .5, 0)};
+        using Chains = std::vector<std::vector<std::uint32_t>>;
+        const auto zero = [](auto, auto) { return 0.; };
+        check(ridge_chains_cost(nodes, o, zero) == Chains{{0, 2}}, "expected one greedy link");
+        const auto best = ridge_chains_global(nodes, o, zero);
+        check(best == Chains{{0, 3}, {1, 2}}, "auction failed to reassign the cheapest link");
+        int calls = 0;
+        const auto penalized = ridge_chains_global(nodes, o, [&](auto i, auto j) {
+            check(i < 2 && j >= 2 && !(i == 1 && j == 3), "auction considered an inadmissible link");
+            ++calls;
+            return i == 0 && j == 2 ? 0. : .75;
+        });
+        check(calls == 3 && penalized == Chains{{0, 2}}, "auction ignored link penalties");
+        check(ridge_chains_global(nodes, o, [](auto, auto) { return 6.; }).empty(), "negative benefit link");
+        auto shuffled = nodes;
+        std::reverse(shuffled.begin(), shuffled.end());
+        shuffled[0].direction[0] = shuffled[2].direction[0] = -1;
+        check(shape(shuffled, ridge_chains_global(shuffled, o, zero)) == shape(nodes, best), "auction signs or order");
+        reject([&] { ridge_chains_global(nodes, o, {}); });
+        reject([&] { ridge_chains_global(nodes, o, [](auto, auto) { return -1.; }); });
+        o.greedy = false;
+        reject([&] { ridge_chains_global(nodes, o, zero); });
+    }
+    // Inward-facing ports form a triangle. A single edge is possible.
+    {
+        RidgeOptions o;
+        o.greedy = true;
+        o.turn_degrees = 70;
+        o.lateral = 1.;
+        const float h = std::sqrt(.75f);
+        const std::vector<RidgeNode> nodes{
+            {{0, 0, 0}, {h, .5f, 0}, {0, 0, 1}, 1},
+            {{1, 0, 0}, {-h, .5f, 0}, {0, 0, 1}, 1},
+            {{.5f, h, 0}, {0, -1, 0}, {0, 0, 1}, 1}};
+        int calls = 0;
+        const auto result = ridge_chains_global(nodes, o, [&](auto, auto j) {
+            ++calls;
+            return j == 2 ? .5 : 0.;
+        });
+        check(calls == 3 && result == std::vector<std::vector<std::uint32_t>>{{0, 1}}, "auction odd cycle");
+    }
+    // Compare a four-by-four assignment with all 24 bijections. The graph
+    // is complete with positive benefits, so a perfect assignment is optimal.
+    {
+        RidgeOptions o;
+        o.greedy = true;
+        o.thin = .01;
+        std::vector<RidgeNode> nodes;
+        for (int side : {0, 2})
+            for (int k = 0; k < 4; ++k) nodes.push_back(node(side, .0625 * k, 0));
+        std::mt19937 random(137);
+        for (int trial = 0; trial < 64; ++trial) {
+            double extra[4][4];
+            for (auto& row : extra)
+                for (auto& x : row) x = (random() % 1501) / 1000.;
+            const auto penalty = [&](unsigned i, unsigned j) { return extra[i][j-4]; };
+            const auto cost = [&](unsigned i, unsigned j) {
+                const double lateral = std::abs(nodes[i].position[1]-nodes[j].position[1]);
+                return std::hypot(2., lateral) * (1. + lateral / (.1 + 2 * o.lateral)) + penalty(i, j);
+            };
+            std::array<unsigned, 4> p{4,5,6,7};
+            double optimum = std::numeric_limits<double>::infinity();
+            do {
+                double total = 0;
+                for (unsigned i = 0; i < 4; ++i) total += cost(i, p[i]);
+                optimum = std::min(optimum, total);
+            } while (std::next_permutation(p.begin(), p.end()));
+            const auto result = ridge_chains_global(nodes, o, penalty);
+            check(result.size() == 4, "auction lost a positive-benefit match");
+            double total = 0;
+            for (const auto& chain : result) {
+                check(chain.size() == 2 && chain[0] < 4 && chain[1] >= 4, "auction port capacity");
+                total += cost(chain[0], chain[1]);
+            }
+            check(total <= optimum + 4 * .01 + 1e-5, "auction exceeded epsilon error bound");
+        }
+    }
     // A parallel track 0.6 samples beside a fibre is thinned away laterally: one chain.
     {
         auto nodes = line(0, 0, 0, 40);
@@ -212,6 +296,7 @@ void run() {
         auto chains = ridge_chains(nodes, tuned);
         check(chains.size() == 1 && chains[0].size() == 42, "bridge across a gap");
         check(ridge_chains_cost(nodes, tuned, [](auto, auto) { return 0.; }) == chains, "zero penalty bridge");
+        check(ridge_chains_global(nodes, tuned, [](auto, auto) { return 0.; }) == chains, "auction bridge");
         for (std::size_t k = 1; k < chains[0].size(); ++k)
             check(std::abs(nodes[chains[0][k]].position[0]-nodes[chains[0][k-1]].position[0]) <= 9.01f, "bridge order");
         auto sheets = line(0, 0, 0, 20);
@@ -234,6 +319,7 @@ void run() {
         std::size_t covered = 0;
         for (const auto& chain : chains) covered += chain.size();
         check(chains.size() == 2 && covered < 110, "dedup");
+        check(ridge_chains_global(nodes, o, [](auto, auto) { return 0.; }) == chains, "auction dedup");
     }
     // The tuned chains do not depend on the order of the nodes or the signs of the axes.
     {

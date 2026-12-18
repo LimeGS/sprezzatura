@@ -68,6 +68,14 @@ failed() {
 replay legacy
 check report ".passed and .sha256.offline==\"$(sha "$q")\" and .surface_input==\"scaled\" and .metrics.field.isolevel_turns==0.25 and .metrics.uv.reference_relative_area_error_p95==0"
 cmp profile legacy/deployment-profile.json
+check legacy/comparison.json '.passed'
+edit plan '.recipe.fixture="block-profile"'
+reject 'deployment-profile.json' replay blocked-profile
+[[ $(<blocked-profile/deployment-profile.json) == existing && ! -e blocked-profile/comparison.json ]]
+edit plan '.recipe.fixture="block-report"'
+reject 'comparison.json' replay blocked-report
+[[ $(<blocked-report/comparison.json) == existing && ! -e blocked-report/deployment-profile.json ]]
+edit plan 'del(.recipe.fixture)'
 for arm in bf16 profile; do
     dir=legacy/$arm/stream/winding-surface
     cmp windows-1.json "$dir/windows-1.json"

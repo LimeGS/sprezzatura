@@ -439,12 +439,24 @@ Json replay(const Names& args,const Path& executable) {
     report["violations"] = failed;
     report["passed"] = failed.empty();
     verify();
-    save(output/"comparison.json",report);
+    const auto comparison = output/"comparison.json";
     if (failed.empty() && solve) {
         std::string payload(Mapping(sources.at("profile")).view());
+        Temp pending(output);
+        const auto staged_profile = pending.path/"profile", deployment = output/"deployment-profile.json";
+        write_bytes(staged_profile,payload);
+        save(pending.path/"report",report);
         require(pins.at("profile") == digest(payload) && pins.at("offline") == hash_file(executable),"profile or comparator changed");
-        write_bytes(output/"deployment-profile.json",payload);
-    }
+        fs::create_hard_link(staged_profile,deployment);
+        try {
+            require(pins.at("profile") == hash_file(deployment),"deployed profile changed");
+            fs::create_hard_link(pending.path/"report",comparison);
+        } catch (...) {
+            std::error_code ec;
+            if (fs::equivalent(staged_profile,deployment,ec)) fs::remove(deployment);
+            throw;
+        }
+    } else save(comparison,report);
     return report;
 }
 } // namespace quant

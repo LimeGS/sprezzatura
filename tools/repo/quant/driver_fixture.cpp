@@ -86,6 +86,9 @@ int solve(const Path& output,const Json& recipe) {
     for (auto& path : {field,mesh,flat}) fresh(path);
     bool candidate = fs::current_path().filename() == "candidate" || !setting(profile_key).empty();
     auto mode = candidate ? recipe.value("fixture","") : "";
+    if (mode == "block-profile" || mode == "block-report")
+        write_bytes(fs::current_path().parent_path()/
+                    (mode == "block-profile" ? "deployment-profile.json" : "comparison.json"),"existing");
     if (mode == "fail" || recipe.value("fail_reference",false)) return 3;
     if (mode == "replace") {
         auto file = recipe.at("replace").get<std::string>();

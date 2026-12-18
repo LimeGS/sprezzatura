@@ -509,8 +509,10 @@ distance and the UV diagnostics as well.
 
 The output includes argument arrays, logs, digests and `comparison.json`.
 Only a passing replay with a reconstruction emits `deployment-profile.json`.
-It preserves the exact tested bytes. Use this file for deployment. The worker
-also accepts window-validated study profiles so that replay itself can run.
+Use this file for deployment. It preserves the exact tested bytes.
+For these runs, replay verifies the deployed profile before publishing
+`comparison.json`. If publication fails, replay preserves existing files.
+The worker also accepts window-validated study profiles so that replay itself can run.
 A failed replay does not revoke the study file.
 Replay returns 1 for an operational error, such as a checksum mismatch,
 and 2 for a completed comparison that fails the acceptance criteria.

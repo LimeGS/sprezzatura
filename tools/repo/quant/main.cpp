@@ -1,4 +1,4 @@
-#include "study.hpp"
+#include "drivers.hpp"
 #include <charconv>
 #include <iostream>
 
@@ -31,9 +31,10 @@ Json evaluate(const Json& request) {
 
 int main(int argc,char** argv) try {
     using namespace quant;
-    require(argc >= 2,"usage: quant-offline bench|bf16|distill|search|model|defaults|evaluate|geometry|fit-policy|audit");
+    require(argc >= 2,"usage: quant-offline dataset|bench|bf16|distill|search|model|defaults|evaluate|geometry|fit-policy|audit");
     const std::string command = argv[1];
     Json output;
+    if (command == "dataset") { dataset(Names(argv+2,argv+argc)); return 0; }
     if (command == "bf16") {
         auto report = bf16(Names(argv+2,argv+argc));
         for (auto key : {"baseline","candidate","passed","speedup"}) output[key] = report.at(key);

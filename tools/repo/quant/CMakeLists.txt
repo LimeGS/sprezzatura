@@ -7,10 +7,13 @@ endif()
 # Offline only. Keep these dependencies out of the model worker and its package.
 find_package(OpenSSL REQUIRED)
 find_package(ZLIB REQUIRED)
+find_package(CURL 7.85 REQUIRED)
+find_package(Threads REQUIRED)
+find_library(QUANT_BLOSC blosc REQUIRED)
 find_package(nlohmann_json 3.10 REQUIRED)
 find_library(QUANT_LAPACKE lapacke REQUIRED)
 set(engine ${CMAKE_CURRENT_SOURCE_DIR}/../../../engine)
-add_library(quant_study STATIC distill.cpp search.cpp cost.cpp geometry.cpp bf16.cpp
+add_library(quant_study STATIC distill.cpp search.cpp cost.cpp geometry.cpp bf16.cpp dataset.cpp
   ${engine}/src/workflow/json.cpp ${engine}/src/workflow/arrays.cpp ${engine}/src/workflow/arrays_zarr.cpp)
 if(TARGET wf_cpu)
   target_link_libraries(quant_study PRIVATE wf_cpu)
@@ -26,7 +29,7 @@ endif()
 target_compile_features(quant_study PUBLIC cxx_std_20)
 target_include_directories(quant_study PRIVATE ${engine}/include ${engine}/src/nn)
 target_link_libraries(quant_study PUBLIC nlohmann_json::nlohmann_json PRIVATE
-  OpenSSL::Crypto ${QUANT_LAPACKE} ZLIB::ZLIB ${CMAKE_DL_LIBS})
+  OpenSSL::Crypto ${QUANT_LAPACKE} ZLIB::ZLIB ${CMAKE_DL_LIBS} Threads::Threads CURL::libcurl ${QUANT_BLOSC})
 add_executable(quant-offline main.cpp)
 target_link_libraries(quant-offline PRIVATE quant_study)
 set_target_properties(quant-offline PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")

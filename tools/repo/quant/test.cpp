@@ -1,4 +1,5 @@
-#include "study.hpp"
+#include "drivers.hpp"
+#include <blosc.h>
 #include "npz.hpp"
 #include "wf/arrays.hpp"
 #include <bit>
@@ -18,6 +19,61 @@ template<class F> void rejects(F f) {
 }
 void near(double actual, double expected) {
     CHECK(std::abs(actual-expected) <= 1e-12);
+}
+void test_dataset(const Path& root) {
+    // SHA256 of sorted compact JSON from the original plan generator.
+    for (auto [side,hash] : std::map<int,std::string>{
+        {32,"1af814caa636d7ea7a11b63adf136599fe0c3517475bd7515b8e3df2a8e3fcac"},
+        {64,"0d1b6aa9fa658b6def636c4bbc30cc86ddf78ee5b41b91fc0c2e1314c9dcac5f"},
+        {96,"665af5f4f26b9f7c84dd23337a28361f902ae0674fab57530985691bdc3bf41b"},
+        {128,"0680d301cf067f2f42e55c6b1eaa5c11f5dc1855ed3b51659d1086e739edcf06"},
+        {192,"0d1b6aa9fa658b6def636c4bbc30cc86ddf78ee5b41b91fc0c2e1314c9dcac5f"}}) {
+        CHECK(fingerprint(cohort(side,false)) == hash);
+        CHECK(cohort(side,true).size() == 3);
+    }
+    auto rows = cohort(32,true);
+    CHECK(fingerprint(rows) == "a47c44cec09ebbb2af85a55774f339c2824baab5d70d46c2ff519b325771a608");
+    const auto fetch = [](const std::string& key) {
+        if (key == ".zarray") return R"({"shape":[15000,15000,15000],"chunks":[128,128,128],"dtype":"|u1",
+            "compressor":{"id":"blosc"},"filters":null,"order":"C","dimension_separator":"/"})"s;
+        int z,y,x;
+        CHECK(std::sscanf(key.c_str(),"%d/%d/%d",&z,&y,&x) == 3);
+        std::string plain(128*128*128,char(4*z+2*y+x)), compressed(plain.size()+16,0);
+        int n = blosc_compress_ctx(1,0,1,plain.size(),plain.data(),compressed.data(),compressed.size(),"blosclz",0,1);
+        CHECK(n > 0);
+        compressed.resize(n);
+        return compressed;
+    };
+    auto dir = root/"cohort";
+    rows[0]["origin_zyx"] = {112,118,123};
+    rows[1]["label"] = "crack";
+    auto build = [&]{ return build_cohort(dir,32,rows,2,fetch); };
+    auto original = rows;
+    rows.erase(2);
+    rejects(build);
+    rows = original;
+    rows[1]["origin_zyx"] = {143,149,154};
+    rejects(build);
+    rows[1]["origin_zyx"][0] = 144;
+    auto path = build();
+    rejects(build);
+    auto windows = manifest(path).at("windows");
+    CHECK(windows[1]["label"] == "crack");
+    Path raw = windows[0]["path"].get<std::string>();
+    CHECK(raw.is_absolute());
+    {
+        Mapping cube(raw);
+        for (int i = 0; i < 32768; ++i)
+            CHECK(cube.view()[i] == 4*(i/1024 >= 16)+2*(i/32%32 >= 10)+(i%32 >= 5));
+    }
+    fs::copy_file(dir/"0001.raw",raw,fs::copy_options::overwrite_existing);
+    rejects([&]{manifest(path);});
+    auto copy = read(path);
+    copy["windows"][0]["sha256"] = windows[1]["sha256"];
+    save(path,copy,true);
+    rejects([&]{manifest(path);});
+    fs::resize_file(raw,1);
+    rejects([&]{manifest(path);});
 }
 Json success(const Json&) { return {{"passed",true},{"penalty",0.}}; }
 Json reject(const Json&) { return {{"passed",false},{"penalty",2.}}; }
@@ -501,6 +557,7 @@ int main(int argc,char** argv) try {
     CHECK(argc == 2);
     Temp dir(std::filesystem::current_path());
     setenv("TMPDIR",dir.path.c_str(),1);
+    test_dataset(dir.path);
     test_distill(dir.path);
     test_search();
     test_cost();

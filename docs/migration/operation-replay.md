@@ -45,7 +45,7 @@ The launcher extracts the scripts, both matrices, the check inventory and the
 source audit from `b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd` into a fresh
 temporary directory. It checks their SHA-256 digests before execution.
 The active `records/operation-checks.json` must match the archived bytes.
-The science and tile checks restore the integrated CLI and its fixtures from
+The science, tile and native differential checks restore the integrated CLI and its fixtures from
 `7f490220a1b0afb495482d8ac4fd537898c063e7` and the Core Python files from
 `2a158bd47a8ef9ac188b89c1467e47cd8d433306` there. The scripts compare the
 installed modules with those sources. Use a separate environment outside the
@@ -57,6 +57,35 @@ Run the 23 historical unit tests and the launcher checks without science package
 ```sh
 bash tests/unit/operation_science_test.sh python3.12
 ```
+
+Append `"$SCIENCE_PYTHON"` as the second argument to check both installed
+wheels and the `science` help output without starting the campaign.
+
+### Compare candidate binaries with the historical wheels
+
+Export `SCIENCE_PYTHON` as above and set `BUILD` to the absolute path of a
+workflow build. Set `TMPDIR` to a private writable directory. Each command
+runs the original test against the specified executable. The launcher
+prints its SHA-256 digest and verifies it again after a successful run.
+The fibres test locates the exchange executable relative to `libwf_solver`
+in the same build. Geometry requires libigl, scikit-image and tifffile.
+
+```sh
+cmake --build "$BUILD" --target sprezzatura workflow_field_inputs_test wf_solver
+unset WF_GEOMETRY_LIBRARY
+bash tools/qualification/operation_history.sh chart "$BUILD/sprezzatura"
+bash tools/qualification/operation_history.sh correction "$BUILD/sprezzatura"
+bash tools/qualification/operation_history.sh geometry "$BUILD/sprezzatura"
+bash tools/qualification/operation_history.sh fibres "$BUILD/engine/tests/workflow_field_inputs_test"
+```
+
+To inspect the verified originals under `tests/integration` at `b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd`,
+run `bash tools/qualification/operation_history.sh source MODULE` with
+`chart_reference`, `correction_reference`, `geometry_reference` or `native_fibres`.
+The [parallel fibre comparison](../guides/field/native-correction.md#historical-cli-comparison)
+retains the original tolerances and reports any disagreement as a failure.
+
+### Run the historical product checks
 
 For product checks, use the separate Linux CLI environment with pytest and the
 locked reader, plotting, AFV and geometry dependencies. Set `RUNNER_TEMP`

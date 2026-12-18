@@ -114,16 +114,16 @@ See the [field input tests](../../../engine/tests/field_inputs.cpp).
 package. Use the original isolated environment. The current SDK wheel does
 not supply those modules.
 
-Run the [fibre comparison](../../../tests/integration/native_fibres.py) in the isolated
+Run the [fibre comparison](../../migration/operation-replay.md#compare-candidate-binaries-with-the-historical-wheels) in the isolated
 scientific environment with the matching Core and CLI wheels. Use the
 workflow build directory for the native test binary.
 
 ```sh
 cmake --build build --target workflow_field_inputs_test wf_solver
-WF_SOLVER_LIBRARY="$PWD/build/libwf_solver.so" "$SCIENCE_PYTHON" -I tests/integration/native_fibres.py
+bash tools/qualification/operation_history.sh fibres "$PWD/build/engine/tests/workflow_field_inputs_test"
 ```
 
-Use `libwf_solver.dylib` on macOS. The comparison reads and writes both
+The launcher sets `WF_SOLVER_LIBRARY` from the build path. The comparison reads and writes both
 archive formats, checks the original and folded slots, and compares the
 stacked CSR digest. It compares padded original slots and replacement
 targets before the solve. It uses a translated anisotropic grid, an AFV chain

@@ -242,7 +242,7 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 | VOL-034 | `docs/guides/surfaces/native-slabs.md` | The slab extractor MUST preserve the resident order of vertices and faces. | Run the plane and tilted spiral fixtures at the tested depths. Require exact vertex coordinates and ordered face indices against resident extraction. | TEST | `engine/tests/slabs.cpp` |
 | VOL-035 | `engine/include/wf/mesh.hpp` | IF chart construction fails, THEN the conformal mapper MUST preserve the original UVs. | Call `flatten` with the invalid fixture. Require an exception and exact equality with the saved UV vector. | TEST | `engine/tests/mesh.cpp` |
 | VOL-036 | `docs/guides/surfaces/native-mesh.md` | The rasterizer MUST reject charts that fail the distortion gate. | Rasterize after the first SLIM step on the distorted fixture. Require `metric_pass=false` and a rasterization exception. | TEST | `engine/tests/slim_cpu.cpp` |
-| VOL-080 | `docs/guides/surfaces/native-mesh.md` | The rasterizer MUST preserve local sample spacing under a representable translation of the input chart. | Translate the fixture by powers of two. Compare the grid, mask and three CT layers to the reference interpolation. | TEST | `tests/integration/geometry_reference.py` |
+| VOL-080 | `docs/guides/surfaces/native-mesh.md` | The rasterizer MUST preserve local sample spacing under a representable translation of the input chart. | Translate the fixture by powers of two. Compare the grid, mask and three CT layers to the reference interpolation. | TEST | `engine/tests/render.cpp` |
 
 ## C-VOL-010 SLIM refinement on CPU and CUDA
 

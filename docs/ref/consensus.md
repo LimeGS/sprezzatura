@@ -47,7 +47,7 @@ The C++ overload `residual(x, center_weights)` replaces the weights
 in the mean for one evaluation. Pass one finite nonnegative value
 per row. A zero sum leaves the group residuals uncentered. The call
 leaves the stored weights and subsequent energy evaluations unchanged.
-The [installed fibre comparison](../../tests/integration/native_fibres.py) checks both
+The [installed fibre comparison](../guides/field/native-field-inputs.md#compare-against-installed-core) checks both
 residual forms against Core at the same field.
 
 Restriction uses the supplied local node order. Exterior contributions from

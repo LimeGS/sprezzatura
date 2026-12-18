@@ -151,18 +151,22 @@ after the [native build](../../tutorials/native-workflow.md). The test checks kn
 drift, an oblique family of parallel fibres with an analytic ridge
 solution, a lattice with an outlier, chain bootstrap intervals, patch-only
 training, replay, invalid inputs, diagnostic handling and publication.
+An independent scalar Huber fit checks the affine correction at every grid
+node for 58, 60 and 80 parallel chains. It allows `1e-12` sheets of absolute
+error and checks the rank and held-out gain decision.
 The pinned scientific reference supplied the expected robust fit and
 interval values in `engine/tests/correction.cpp`. Floating-point results
 can differ between the iterative and direct solvers.
 
 ## Compare the installed reference
 
-Use the installed science environment with NumPy, SciPy and the CLI.
+Use the [historical wheels](../../migration/operation-replay.md#compare-candidate-binaries-with-the-historical-wheels)
+with NumPy and SciPy.
 The comparison invokes the native executable with an empty search path.
 
 ```sh
-"$SCIENCE_PYTHON" -I tests/integration/correction_reference.py build/sprezzatura
-"$SCIENCE_PYTHON" -I tests/integration/correction_reference.py build/sprezzatura --axial
+bash tools/qualification/operation_history.sh correction "$PWD/build/sprezzatura"
+bash tools/qualification/operation_history.sh correction "$PWD/build/sprezzatura" --axial
 ```
 
 The first command tests affine and lattice correction on both helical and
@@ -241,8 +245,8 @@ a zero slope for that column. The integrated fit removes just these coordinates
 from the sparse solve after computing the original ridge on all columns.
 It uses exact equality. It does not discard small nonzero variations.
 
-Install the integrated wheel in a separate science environment and repeat
-both comparisons above. Keep the pinned environment unchanged.
+The launcher above checks the integrated wheel against `7f49022`.
+Use a separate environment and keep the original pinned environment unchanged.
 An isolated copy passed all six axial and six helical comparisons. The
 58-chain affine discrepancy fell to 1.67e-16 sheets. This experiment
 does not close the comparison with the pinned CLI.

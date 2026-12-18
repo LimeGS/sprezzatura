@@ -32,9 +32,15 @@ Array volume(Shape shape, double initial = 0.) {
 }
 
 void planar_ct() {
+    auto ramp = volume({2,4,5});
+    ramp.dtype = "<u2";
+    for (std::size_t i = 0; i < ramp.data.size(); ++i) ramp.data[i] = i%5;
+    check(classical_threshold(ramp) == 1., "integer Otsu tie changed");
+    ramp.dtype = "<f8";
+    for (std::size_t i = 0; i < ramp.data.size(); ++i) ramp.data[i] = 0.015 + (i%5)*0.01;
+    check(classical_threshold(ramp) == 0.025078125, "float64 Otsu bin changed");
     // A float32 bin edge rounds onto the second intensity. Rebinning as
     // float64 changes the classification of eight samples in this volume.
-    auto ramp = volume({2,4,5});
     ramp.dtype = "<f4";
     for (std::size_t i = 0; i < ramp.data.size(); ++i)
         ramp.data[i] = 0.015f + static_cast<float>(i%5) * 0.01f;

@@ -4,6 +4,7 @@
 #include "wf/pipeline.hpp"
 #include "wf/render.hpp"
 
+#include <algorithm>
 #include <cmath>
 #include <fstream>
 #include <iostream>
@@ -80,7 +81,100 @@ void oblique_parallel(const Path& root) {
               "parallel lines produced a spurious transverse affine slope");
 }
 
+// For vertical chains, piece offsets eliminate theta and both transverse
+// columns. The unprojected ridge still includes all three coordinates.
+void axial_oracle(const Path& root,int count,unsigned long long seed) {
+    const auto dir=root/("axial-"+std::to_string(count));
+    fs::create_directory(dir);
+    Array field{{17,12,10},{}},mask{field.shape,{}},chains{{2u*count,4},{}};
+    for(int z=0;z<17;++z) for(int y=0;y<12;++y) for(int x=0;x<10;++x) {
+        double value=2*(1.5*x+(.03+.002*x-.001*y)*z);
+        if(x==3 && y==3) value+=1.8*((z>8)-(z<8));
+        field.data.push_back(value);
+        mask.data.push_back(!(z>=7 && z<9 && y>=5 && y<8 && x>=4 && x<7));
+    }
+    struct Sample {Vec p; double s,weight=1,dz=0,ds=0;};
+    std::vector<std::vector<Sample>> pieces;
+    Vec center{};
+    std::size_t samples=0;
+    for(int i=0;i<count;++i) {
+        const int x=1+i/10,y=1+i%10;
+        const double px=1.5*x-4,py=y+2;
+        for(double z:{-8.,0.}) chains.data.insert(chains.data.end(),{double(i),px,py,z});
+        if(i%2) continue;
+        // The eight-corner mask cuts cells 6..8 in each affected column.
+        bool start=true;
+        for(int z=0;z<17;++z) {
+            if(x>=3 && x<=6 && y>=4 && y<=7 && z>=6 && z<=8) {start=true;continue;}
+            if(start) pieces.emplace_back();
+            start=false;
+            const Vec point{px,py,.5*z-8};
+            pieces.back().push_back({point,field.data[(z*12+y)*10+x]/2});
+            for(int d=0;d<3;++d) center[d]+=point[d];
+            ++samples;
+        }
+    }
+    for(auto& v:center) v/=samples;
+    double slope=0;
+    for(int iter=0;;++iter) {
+        check(iter<300,"axial scalar Huber fit did not converge");
+        double numerator=0,denominator=0,trace=0;
+        for(auto& piece:pieces) {
+            double mass=0,z=0,s=0;
+            for(const auto& a:piece) {
+                mass+=a.weight;
+                z+=a.weight*a.p[2];
+                s+=a.weight*a.s;
+            }
+            for(auto& a:piece) {
+                a.dz=a.p[2]-z/mass;
+                a.ds=a.s-s/mass;
+                numerator+=a.weight*a.dz*a.ds;
+                denominator+=a.weight*a.dz*a.dz;
+                for(int d=0;d<3;++d) trace+=a.weight*std::pow(a.p[d]-center[d],2);
+            }
+        }
+        const double previous=slope;
+        slope=-numerator/(denominator+1e-9*trace/3);
+        if(iter && std::abs(slope-previous)*std::max(-center[2],8+center[2])<=1e-5) break;
+        for(auto& piece:pieces) for(auto& a:piece)
+            a.weight=.3/std::max(.3,std::abs(a.ds+slope*a.dz));
+    }
+    save_array(dir/"field.npy",field);
+    save_array(dir/"mask.npy",mask,"|b1");
+    save_array(dir/"chains.npy",chains);
+    std::ofstream(dir/"input.json")<<R"({"field":"field.npy","mask":"mask.npy","chains":"chains.npy",
+        "origin_xyz_um":[-4,2,-8],"spacing_xyz_um":[1.5,1,0.5],"sheet_step":2,"h":-1,
+        "umbilicus":[[-4,2,-8],[-4,2,0]],"model":"affine","fibre_step_um":0.5,"fibre_r_min_um":0.1,
+        "lags_um":[1.25,0.5,12,2],"decision_lag_um":1,"bootstrap":100,"seed":)"<<seed
+        <<R"(,"apply":)"<<(count>=60?"true":"false")<<"}";
+    correct_field(dir/"input.json",dir/"out");
+    const auto report=read_json(dir/"out/SATISFACTION.json");
+    check(report.at("fit").at("affine_rank").size_value()==1,"wrong axial rank");
+    check(report.at("fit").at("samples").size_value()==samples,"wrong axial sample count");
+    check(report.at("status").str()==(count<60?"NO_GAIN":"GAIN"),"wrong axial gain decision");
+    const auto applied=dir/"out/corrected.npy";
+    check(fs::exists(applied)==(count>=60),"wrong axial publication");
+    const auto corrected=count>=60?load_array(applied):Array{};
+    const auto model=read_json(dir/"out/CORRECTION.json").at("model");
+    const auto& g=model.at("gradient").array();
+    const auto& ref=model.at("reference").array();
+    for(int z=0;z<17;++z) for(int y=0;y<12;++y) for(int x=0;x<10;++x) {
+        const Vec p{1.5*x-4,2.+y,.5*z-8};
+        double predicted=0;
+        for(int d=0;d<3;++d) predicted+=g[d].number()*(p[d]-ref[d].number());
+        const double expected=slope*(p[2]-center[2]);
+        check(std::abs(predicted-expected)<=1e-12,"axial scalar disagreement");
+        const auto i=(z*12+y)*10+x;
+        if(count>=60) check(std::abs(corrected.data.at(i)-field.data[i]-2*expected)<=2e-12,
+                            "wrong applied axial correction");
+    }
+}
+
 void exercise(const Path& root) {
+    axial_oracle(root,58,0);
+    axial_oracle(root,60,42);
+    axial_oracle(root,80,4294967297ULL);
     Array field{{9,9,9},{}},chains{{128,5},{}};
     for(int z=0;z<=8;++z) for(int y=0;y<=8;++y) for(int x=0;x<=8;++x)
         field.data.push_back(x+.05*z);

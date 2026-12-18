@@ -10,9 +10,12 @@ from pathlib import Path
 
 import numpy as np
 
+from sprezzatura import EngineError
+
 fixture = runpy.run_path(str(Path(__file__).with_name("ct_fixture.py")))
 candidate = fixture["installed_module"]("sampling")
 fixture["installed_module"]("_volume")
+commands = fixture["installed_module"]("commands")
 
 
 def synthetic(folder):
@@ -90,6 +93,62 @@ def sample_reference(ct, metadata, points, normals, offsets, *, frame, voxel_um)
 
 
 class Sampling(unittest.TestCase):
+    def test_otsu_calibration(self):
+        for dtype in (np.float16, np.float32, np.float64, np.uint16):
+            with self.subTest(dtype=dtype), tempfile.TemporaryDirectory() as tmp:
+                root = Path(tmp)
+                row = np.arange(5, dtype=dtype)
+                if dtype == np.uint16:
+                    expected = 1.0  # First of two equal maxima.
+                else:
+                    row = row * dtype(0.01) + dtype(0.015)
+                    # SDK-123: evaluate between-class variance on NumPy's bins.
+                    counts, edges = np.histogram(row, bins=256)
+                    centers = (edges[:-1] + edges[1:]) / 2
+                    counts = counts.astype(np.float32)
+                    mass = counts.cumsum()[:-1]
+                    rest = counts[::-1].cumsum()[-2::-1]
+                    sums = counts * centers
+                    left = sums.cumsum()[:-1] / mass
+                    right = sums[::-1].cumsum()[-2::-1] / rest
+                    expected = float(centers[(mass * rest * (left - right) ** 2).argmax()])
+                ct = np.tile(row, (2, 4, 1))
+                np.save(root / "ct.npy", ct)
+                config = {
+                    "schema": "sprezzatura-native-v1",
+                    "frame": "ramp",
+                    "calibration": "synthetic",
+                    "sheet_step": 1,
+                    "grid": {
+                        "shape_zyx": ct.shape,
+                        "origin_xyz": [0] * 3,
+                        "spacing_xyz": [1] * 3,
+                    },
+                    "ct": "ct.npy",
+                }
+
+                def prepare(name, **options):
+                    commands.scroll_prepare(
+                        config=config | options, config_dir=root, output=root / name
+                    )
+
+                prepare("auto")
+                receipt = json.loads((root / "auto/PREPARE.json").read_bytes())
+                self.assertEqual(receipt["threshold"], expected)
+                prepare("fixed", threshold=expected)
+                for key in ("target.npy", "weights.npy", "observed.npy"):
+                    np.testing.assert_array_equal(
+                        np.load(root / "auto/complete" / key),
+                        np.load(root / "fixed/complete" / key),
+                    )
+                if dtype != np.uint16:
+                    ct.fill(1)
+                    ct[..., -1] = np.nextafter(dtype(1), dtype(2))
+                    np.save(root / "ct.npy", ct)
+                    with self.assertRaisesRegex(EngineError, "repeated CT histogram edge"):
+                        prepare("narrow")
+                    self.assertFalse((root / "narrow/PREPARE.json").exists())
+
     def setUp(self):
         self.shape = (34, 35, 36)
         self.metadata = {

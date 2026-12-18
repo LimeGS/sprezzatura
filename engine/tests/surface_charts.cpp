@@ -2,6 +2,7 @@
 #include "wf/json.hpp"
 #include "wf/arrays.hpp"
 #include "wf/mesh.hpp"
+#include "wf/pipeline.hpp"
 #include <algorithm>
 #include <fstream>
 #include <unistd.h>
@@ -14,7 +15,7 @@ struct Temp {
 };
 // Reproduce the planar median ties from the installed surface_atlas tests.
 // Both source-face order and seam ownership are observable in the product.
-void check_cut(const Path& dir, std::size_t n, const FaceList& lengths, const FaceList& singles) {
+void check_cut(const Path& dir, std::size_t n, const FaceList& lengths, const FaceList& singles, bool island=false) {
     Mesh m;
     const double offset=n==8 ? 0 : 4;
     for (std::size_t j=0;j<n;++j) for (std::size_t i=0;i<n;++i) {
@@ -29,6 +30,11 @@ void check_cut(const Path& dir, std::size_t n, const FaceList& lengths, const Fa
         m.vertices.erase(m.vertices.begin()+40);
         for (auto& face:m.faces) for (auto& v:face) if (v>40) --v;
     }
+    if (island) {
+        const auto first=m.vertices.size();
+        m.vertices.insert(m.vertices.end(),{{20,3,4},{24,3,4},{20,3,8}});
+        m.faces.push_back({first,first+1,first+2});
+    }
     fs::create_directory(dir);
     write_obj(dir/"source.obj",m);
     std::ofstream(dir/"split.json")<<R"({"schema":"sprezzatura-surface-charts-v1","mesh":"source.obj","max_depth":2,"max_faces":)"
@@ -36,6 +42,10 @@ void check_cut(const Path& dir, std::size_t n, const FaceList& lengths, const Fa
     const auto out=dir/"parts";
     split_charts(dir/"split.json",out);
     const auto receipt=read_json(out/"CHARTS.json");
+    if (receipt.at("source_sha256").str()!=file_hash(dir/"source.obj") ||
+        receipt.at("config_sha256").str()!=file_hash(dir/"split.json") ||
+        receipt.at("source_faces").size_value()!=m.faces.size() || receipt.at("physical_acceptance").boolean())
+        throw std::runtime_error("incorrect chart input receipt");
     if (receipt.has("excised_faces") || receipt.has("dropped_faces"))
         throw std::runtime_error("unexpected chart filter receipt fields");
     FaceList sizes,isolated;
@@ -45,8 +55,13 @@ void check_cut(const Path& dir, std::size_t n, const FaceList& lengths, const Fa
         const auto faces=load_array(path/"faces.npy");
         const auto vertices=load_array(path/"vertices.npy");
         const auto part=read_obj(path/"mesh.obj");
+        if (chart.at("index").size_value()!=sizes.size() || faces.dtype!="<i8" || vertices.dtype!="<i8" ||
+            chart.at("mesh_sha256").str()!=file_hash(path/"mesh.obj") ||
+            chart.at("faces_sha256").str()!=file_hash(path/"faces.npy") ||
+            chart.at("vertices_sha256").str()!=file_hash(path/"vertices.npy"))
+            throw std::runtime_error("incorrect chart payload receipt");
         sizes.push_back(part.faces.size());
-        if (faces.data.size()!=part.faces.size() || vertices.data.size()!=part.vertices.size()
+        if (faces.shape!=FaceList{part.faces.size()} || vertices.shape!=FaceList{part.vertices.size()}
             || chart.at("faces").size_value()!=part.faces.size()) throw std::runtime_error("chart size");
         for (std::size_t i=0;i<part.faces.size();++i) {
             const auto id=static_cast<std::size_t>(faces.data[i]);
@@ -132,6 +147,7 @@ int main() {
     auto dir=temp.root;
     check_cut(dir/"square",8,{24,24,1,24,25},{85});
     check_cut(dir/"hole",9,{29,1,30,29,1,30},{14,105});
+    check_cut(dir/"island",9,{29,1,30,29,1,30,1},{14,105,120},true);
     check_stretch_prune(dir/"stretch");
     // A large common coordinate cancels from the cut. Summing it directly
     // can overflow even when all distances and face areas are finite.

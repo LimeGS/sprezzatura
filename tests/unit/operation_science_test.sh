@@ -11,6 +11,14 @@ for module in operation_science operation_research; do
     git --no-replace-objects cat-file blob "$revision:tools/qualification/$module.py" > "$tmp/expected"
     bash "$runner" source "$module" | cmp "$tmp/expected" -
 done
+for module in chart_reference correction_reference geometry_reference native_fibres; do
+    git --no-replace-objects cat-file blob "$revision:tests/integration/$module.py" > "$tmp/expected"
+    bash "$runner" source "$module" | cmp "$tmp/expected" -
+done
+if bash "$runner" chart ./candidate 2>"$tmp/error"; then exit 1; fi
+grep -q 'absolute candidate executable' "$tmp/error"
+if bash "$runner" fibres /bin/true; then exit 1; fi
+if bash "$runner" chart /bin/true --help; then exit 1; fi
 if bash "$runner" source ../repo/sources; then exit 1; fi
 if bash "$runner" science relative.json 2>"$tmp/error"; then exit 1; fi
 grep -q 'absolute output' "$tmp/error"
@@ -27,6 +35,9 @@ git rev-parse --path-format=absolute --git-path objects > "$tmp/empty/.git/objec
 sed 's/^382cbaaa/00000000/' "$runner" > "$tmp/empty/$runner"
 if bash "$tmp/empty/$runner" source operation_science >"$tmp/error" 2>&1; then exit 1; fi
 grep -q 'operation_science.py' "$tmp/error"
+sed 's/^90be8690/00000000/' "$runner" > "$tmp/empty/$runner"
+if bash "$tmp/empty/$runner" source native_fibres >"$tmp/error" 2>&1; then exit 1; fi
+grep -q 'native_fibres.py' "$tmp/error"
 
 # A permutation still has 60 unique comparators with valid function names.
 cp "$runner" "$tmp/empty/$runner"
@@ -37,6 +48,14 @@ jq '.["wf.calibrate_spiral"] as $a | .["wf.calibrate_spiral"] = .["wf.cut_range"
 if bash "$tmp/empty/$runner" source operation_science >"$tmp/error" 2>&1; then exit 1; fi
 grep -q 'Active records/operation-checks.json differs' "$tmp/error"
 cp "$checks" "$tmp/empty/$checks"
+
+# An optional second interpreter supplies the real reference wheels.
+if [[ $# == 2 ]]; then
+    SCIENCE_PYTHON=$2 bash "$runner" science "$tmp/report.json" --help >"$tmp/help" 2>"$tmp/audit"
+    grep -q -- '--isolate-groups' "$tmp/help"
+    jq -es 'map(.name) == ["winding-field-cli", "winding-field"]' "$tmp/audit" >/dev/null
+    [[ ! -e $tmp/report.json ]]
+fi
 
 # A .pth editable install selects exact CLI bytes in the candidate checkout.
 git archive 7f490220a1b0afb495482d8ac4fd537898c063e7 components/cli/src | tar -xf - -C "$tmp/empty"

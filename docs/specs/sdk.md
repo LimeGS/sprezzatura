@@ -245,7 +245,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | SDK-029 | `docs/ref/native-observations.md` | The classical predictor MUST classify intensities strictly above the cutoff as foreground. | For the planar binary CT fixture, expect Otsu threshold 0 and observed weight 1 throughout the lattice. | TEST | `engine/tests/observations.cpp` |
-| SDK-123 | `docs/ref/native-observations.md` | The classical predictor MUST preserve the input precision of floating histogram edges. | Compare the thresholds of the binary16, binary32 and binary64 CT fixtures with scikit-image. Expect exact agreement. | TEST | `tests/integration/geometry_reference.py` |
+| SDK-123 | `docs/ref/native-observations.md` | The classical predictor MUST preserve the input precision of floating histogram edges. | Compare the thresholds of the binary16, binary32 and binary64 CT fixtures with scikit-image using the geometry comparison. Expect exact agreement. | TEST | `tools/qualification/operation_history.sh` |
 | SDK-030 | `docs/ref/native-observations.md` | WHEN the effective binary32 winding probability falls below 0.2, the adapter MUST exclude the node from support. | With a resolved phase gradient compare fixture indices 3 and 4. Expect mask 0 at probability 0.199 and mask 1 at 0.2. | TEST | `engine/tests/observations.cpp` |
 | SDK-031 | `docs/ref/native-observations.md` | IF tiles leave output nodes uncovered, THEN the adapter MUST reject assembly. | Extend the three-tile fixture from X extent 12 to 13. Expect invalid_argument and the prior signs [1,−1,1]. | TEST | `engine/tests/observations.cpp` |
 

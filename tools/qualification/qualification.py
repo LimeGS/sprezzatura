@@ -539,6 +539,8 @@ def valid_multigpu(report, head):
 
 def compare_gpus():
     """Compare the same Core colour batches on one, two and resumed CUDA devices."""
+    from itertools import count
+    from threading import Barrier
     from unittest.mock import patch
 
     sources = runpy.run_path(str(ROOT / "tools/repo/sources.py"))
@@ -564,8 +566,14 @@ def compare_gpus():
             selected = list(devices)[:width]
             seen = []
             events = []
+            starts = count()
+            ready = Barrier(width, timeout=30) if width == 2 else None
 
-            def recorded(*args, seen=seen, **kwargs):
+            def recorded(*args, seen=seen, starts=starts, ready=ready, **kwargs):
+                # The first two-block colour includes a serial warm-up. Start
+                # the next colour together so one thread cannot drain the pool.
+                if ready is not None and next(starts) in (2, 3):
+                    ready.wait()
                 field, report = solve_field(*args, **kwargs)
                 if (
                     str(field.device) != kwargs["device"]

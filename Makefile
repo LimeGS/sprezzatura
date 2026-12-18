@@ -58,7 +58,7 @@ docs-site: docs-check docs-audit build/repo/docs-site
 include tools/repo/specs.mk
 
 check-fast verify-pilot: spec-check spec-selftest
-# Share the CI job limit across independent builds. check.sh still runs every test in order.
+# Share the CI job limit across independent builds before running the pilot.
 .PHONY: pilot-tools pilot-oracles pilot-certificate pilot-matrix pilot-qualification pilot-evidence pilot-inventory
 pilot-tools: pilot-oracles pilot-certificate pilot-matrix pilot-qualification pilot-evidence pilot-inventory \
 	build/sheet_exports_test build/compare_sheet_exports build/repo/docs-audit-test build/repo/docs-site

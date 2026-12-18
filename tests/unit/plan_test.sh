@@ -75,6 +75,38 @@ reject parity --campaign "$tmp/campaign"
 [[ ! -s $tmp/out ]]
 (cd "$tmp/campaign" && sha256sum -c SHA256)
 
+# A failed parallel check must survive successful siblings and keep its own output.
+mkdir "$tmp/bin"
+cat >"$tmp/bin/bash" <<'EOF'
+#!/bin/bash
+if [[ $1 == tests/scripts/native.sh ]]; then touch build/native-ran; fi
+if [[ $1 == tests/unit/image_test.sh && ! -f build/allow-image ]]; then
+    echo 'image error' >&2
+    exit 9
+fi
+echo "$1"
+EOF
+chmod +x "$tmp/bin/bash"
+ln -s bash "$tmp/bin/make"
+(
+    export PATH="$tmp/bin:$PATH" PYTHON="$tmp/bin/bash" SPREZZATURA_PARALLEL_CHECKS=1
+    check=(/bin/bash tools/repo/check.sh)
+    reject verify-pilot --binary "a solver"
+    jq -e '
+        .status == "FAIL" and .results[0].output == "tools/repo/sources.sh\n" and
+        .results[-1].check == "image" and .results[-1].exit == 9 and
+        .results[-1].errors == "image error\n"
+    ' "$tmp/out" >/dev/null
+    [[ -f build/native-ran ]]
+    touch build/allow-image
+    "${check[@]}" verify-pilot --binary "a solver" >"$tmp/out"
+    "${check[@]}" verify-pilot --binary "a solver" --commands >"$tmp/commands"
+    jq -e --slurpfile commands "$tmp/commands" '
+        .status == "PASS" and [.results[].check] == ($commands[0] | keys_unsorted) and
+        all(.results[]; .command == $commands[0][.check] and .status == "PASS")
+    ' "$tmp/out" >/dev/null
+)
+
 # Record a successful historical dispatch without a dependency on Core.
 cat >"$tmp/python" <<'EOF'
 #!/usr/bin/env bash

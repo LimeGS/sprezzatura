@@ -174,6 +174,9 @@ Keep read access restricted to trusted collaborators. Check repository policy be
 The automatic Linux workflows share one queue. Manual GPU jobs have a separate
 queue. The single service runs one job at a time across both queues.
 Builds use up to four workers. CPU jobs hide CUDA devices.
+Fast CI sets `SPREZZATURA_PARALLEL_CHECKS=1` to run four groups of independent
+checks after compilation. The pilot records results in plan order through the
+first failure. Local checks run serially by default.
 The [manual GPU procedure](gpu-runner.md) selects idle GPU 0 by default.
 Reserve a maintenance window before requesting both GPUs. The CI checks do not stop RAG.
 Device visibility controls cooperative software. It does not isolate workloads from a hostile process.

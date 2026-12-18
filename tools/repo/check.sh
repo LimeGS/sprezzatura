@@ -213,20 +213,56 @@ mkdir -p build
 work=$(mktemp -d "$root/build/check.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 TIMEFORMAT=%R
-for job in "${jobs[@]}"; do
+run_check() {
+    local job=$1 file=$work/$1
     command_for "$job"
     code=0
-    { time PYTHONDONTWRITEBYTECODE=1 "${cmd[@]}" >"$work/out" 2>"$work/err"; } \
-        2>"$work/time" || code=$?
-    elapsed=$(<"$work/time")
+    { time PYTHONDONTWRITEBYTECODE=1 "${cmd[@]}" >"$file.out" 2>"$file.err"; } \
+        2>"$file.time" || code=$?
+    elapsed=$(<"$file.time")
     # Bash prints a signal diagnostic before the timing and encodes the signal as 128+N.
     if [[ $elapsed == *$'\n'* && $code -gt 128 ]]; then code=$((128 - code)); fi
     elapsed=${elapsed##*$'\n'}
     jq -nc --arg check "$job" --argjson duration "${elapsed/,/.}" --argjson exit "$code" \
-        --rawfile output "$work/out" --rawfile errors "$work/err" --args '
+        --rawfile output "$file.out" --rawfile errors "$file.err" --args '
         {$check, command: $ARGS.positional, $duration, $exit,
          status: (if $exit == 0 then "PASS" else "FAIL" end), $output, $errors}
-    ' -- "${cmd[@]}" >>"$work/rows"
+    ' -- "${cmd[@]}" >"$file.json"
+}
+
+run_group() {
+    local job group
+    for job in "${jobs[@]}"; do
+        # Keep source recovery together and serialize all users of build/oracles.
+        case $job in
+            sources|source-tests|source-counts|science-inventory|paths|core-boundary|catalog) group=1 ;;
+            package-unit|cpu-package|image|notebooks|ci-runner|gpu-environment|gpu-launcher) group=2 ;;
+            matrix|qualification|catalog-test|docs-audit-test|evidence) group=3 ;;
+            *) group=4 ;;
+        esac
+        if [[ $1 != all && $1 != "$group" ]]; then continue; fi
+        if [[ $1 != all ]]; then echo "Checking $job" >&2; fi
+        run_check "$job"
+        if ((code)); then break; fi
+    done
+}
+
+if [[ ${SPREZZATURA_PARALLEL_CHECKS:-} == 1 && ($action == check-fast || $action == verify-pilot) ]]; then
+    pids=()
+    for group in 1 2 3 4; do
+        run_group "$group" &
+        pids+=("$!")
+    done
+    failed=0
+    for pid in "${pids[@]}"; do wait "$pid" || failed=1; done
+    ((failed == 0)) || exit 1
+else
+    run_group all
+fi
+# Preserve the serial receipt order and stop at the first failed check.
+for job in "${jobs[@]}"; do
+    cat "$work/$job.json" >>"$work/rows"
+    code=$(jq -er '.exit' "$work/$job.json")
     if ((code)); then break; fi
 done
 status=$(git status --porcelain)

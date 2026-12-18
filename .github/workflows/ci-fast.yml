@@ -15,6 +15,7 @@ env:
   CUDA_VISIBLE_DEVICES: ''
   # Keep CPU checks independent of the host NVIDIA driver.
   SPREZZATURA_NVML: ''
+  SPREZZATURA_PARALLEL_CHECKS: '1'
   CMAKE_BUILD_PARALLEL_LEVEL: '4'
   MAX_JOBS: '4'
   OMP_NUM_THREADS: '1'

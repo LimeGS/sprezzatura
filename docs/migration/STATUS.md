@@ -18,7 +18,8 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   The `vc_reader` source archive matched the SHA-256 in the [CPU lock](../../tools/ci/locks/cli-cpu.txt).
   All 40 files under `src/vc_reader` matched the installed sources.
 - [Fast CI](ci-runner.md#operation) tests the solver, CT and CPU inference
-  with a 15-minute job limit. The full Release CTest suite runs in the
+  with a 15-minute job limit. After two pilot timeouts, fast CI builds the
+  tools first and runs four groups of checks. The full Release CTest suite runs in the
   Linux workflow. Linux and Lean run nightly and on manual dispatch.
 - [Reconstruct a synthetic sheet](../tutorials/quick-start.md) with the C++ CLI.
   The Python SDK installs `sprezzatura-sdk`. The former Python CLI is archived.

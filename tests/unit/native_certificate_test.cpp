@@ -174,14 +174,27 @@ void receipt_cases(const Fixture& edges) {
         rejects("nonfinite", [&] { load("{\"energy\":" + token + "}"); });
 }
 
-void lean_cases(const Fixture& edges) {
-    const string raw = R"(def nodeCount : Nat := 3
+const string edge_model = R"(import WindingPilot.Owned
+import WindingPilot.FieldValues
+open WindingPilot.Optimality WindingPilot.Owned
+namespace CertifiedField
+set_option maxRecDepth 100000
+set_option maxHeartbeats 0
+def nodeCount : Nat := 3
 def rows : List SparseRow := [⟨1, [(0, -1), (1, 1)], 0⟩, ⟨1, [(0, -1), (1, 1)], 2⟩, ⟨2, [(1, -1), (2, 1)], -2⟩]
 def values : FieldValues := (.leaf [(1, some (1)), (2, none), (0, none)])
+theorem valueCount : values.checkedSize = some nodeCount := by decide
+theorem lookup_flat : values.flatten.length = nodeCount ∧ ∀ i, values.entry i = values.flatten[i]?.getD (0, none) :=
+  fieldValues_lookup values nodeCount valueCount
 def free (i : Nat) := (values.entry i).2.isNone
 def anchors : QField := ⟨fun i => (values.entry i).2.getD 0, 1, by decide⟩
 def x : QField := ⟨fun i => (values.entry i).1, 1, by decide⟩
+theorem closed : (rows.all fun r => r.terms.all fun t => decide (t.1 < nodeCount)) = true := by decide
+end CertifiedField
 )";
+
+void lean_cases(const Fixture& edges) {
+    const auto& raw = edge_model;
     check_model(raw, edges.model, {1,2,0});
     const std::map<string, string> edits{{"⟨2, [","⟨3, ["}, {"(1, some (1))","(1, none)"},
                                          {"(2, none)","(3, none)"}, {".1, 1,", ".1, 2,"}};
@@ -257,7 +270,7 @@ string bundle_zip(const std::map<string, string>& files, bool duplicate, bool co
            word(directory.size(),4) + word(body.size(),4) + word(0);
 }
 
-void bundle_cases() {
+void bundle_cases(const Fixture& edges) {
     Workspace temp;
     auto path = temp.root / "bundle.zip";
     std::map<string, string> files{{"field.npy","values"}, {"request.json","request"},
@@ -272,14 +285,15 @@ void bundle_cases() {
         files[name] = std::to_string(i);
         owners.push_back({{"lo",i}, {"hi",i+1}, {"proof",name}, {"sha256",digest(files.at(name))}});
     }
-    auto validate = [&](const Json& entries, bool duplicate = false, bool compressed = true) {
+    auto validate = [&](const Json& entries, bool duplicate = false, bool compressed = true,
+                        const Model* model = nullptr) {
         string inventory;
         for (const auto& entry : entries) inventory += entry.dump() + '\n';
         files["owners.jsonl"] = inventory;
         receipt["proof_sha256"] = digest(inventory);
         files["receipt.json"] = receipt.dump();
         write(path, bundle_zip(files, duplicate, compressed));
-        check_bundle(path, receipt, 4, 1);
+        check_bundle(path, receipt, model ? model->count() : 4, 1, model, edges.fields.back());
     };
     validate(owners);
     validate(owners, false, false);
@@ -307,6 +321,20 @@ void bundle_cases() {
     }
     files["field.npy"] += ' ';
     rejects("published field.npy mismatch", [&] { validate(owners); });
+    files["field.npy"] = "values";
+    files.erase(owners.back().at("proof").get<string>());
+    owners.erase(3);
+    receipt["owner_count"] = 3;
+    auto check_rehashed = [&](const string& model) {
+        files["FieldModel.lean"] = model;
+        receipt["model_sha256"] = digest(model);
+        validate(owners, false, true, &edges.model);
+    };
+    check_rehashed(edge_model);
+    auto continued = edge_model;
+    continued.insert(continued.find("def values"), "  ++ [⟨1, [(0, 1)], 0⟩]\n");
+    rejects("Lean model", [&] { check_rehashed(continued); });
+    std::cout << "Rejected rehashed Lean row continuation\n";
 }
 
 void replay(const fs::path& binary, const vector<Fixture>& tests) {
@@ -326,6 +354,12 @@ void replay(const fs::path& binary, const vector<Fixture>& tests) {
         require(hash == expected.at(test.name), test.name + " request changed: " + hash);
         for (const auto& solver : test.solvers) {
             require(decode(root / solver.tag, solver.tag, test).second == test.fields.back(), "decoded witness");
+            if (test.name == "coupled") {
+                const auto states = expected_states(test, solver.tag);
+                for (string suffix : {"-solve", "-lost-1", "-lost-2"})
+                    check_journal(root / (solver.tag + suffix), states);
+                std::cout << "Coupled cursors 1 and 2: complete journals match; no duplicate events\n";
+            }
             ++sessions;
             generations += result.at("recovery").at(solver.tag).size();
         }
@@ -348,7 +382,7 @@ int main(int argc, char** argv) {
         lean_cases(tests[2]);
         seed_cases(tests[3], tests[4]);
         source_cases();
-        bundle_cases();
+        bundle_cases(tests[2]);
         std::cout << "Native certificate unit checks passed\n";
         if (argc == 2) replay(fs::canonical(argv[1]), tests);
     } catch (const std::exception& error) {

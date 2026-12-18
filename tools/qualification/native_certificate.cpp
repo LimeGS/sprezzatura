@@ -432,22 +432,26 @@ static Json recover(const fs::path& binary, const fs::path& root, const Fixture&
     rejected(alternate, states.size(), "incompatible checkpoint");
     rejected(problem, states.size() - 2, "target precedes committed cursor");
 
-    // A read-only event sink loses the acknowledgement after the first durable commit.
-    auto lost = root / (solver.tag + "-lost");
     const string start = test.seeded ? "resume-to" : "solve";
-    if (test.seeded) check_result(initialize(lost), states[0].report, empty);
-    auto failure = invoke({"--events", start, problem, lost, last}, true);
-    require(failure.status == 1 && failure.out.empty(), "event sink failure ignored");
-    check_journal(lost, states.first(2));
-    snapshot(lost, states[1]);
-    check_journal(lost, states.first(2));
-    auto finish = [&](const string& mode, const fs::path& dir, size_t first) {
+    auto advance = [&](const string& mode, const fs::path& dir, size_t first, size_t target) {
         auto events = Json::array();
-        for (const auto& s : states.subspan(first)) events.push_back(s.event());
-        check_result(invoke({"--events", mode, problem, dir, last}), states.back().report, events);
-        check_journal(dir, states);
+        for (size_t i = first; i <= target; ++i) events.push_back(states[i].event());
+        check_result(invoke({"--events", mode, problem, dir, to_string(target)}), states[target].report, events);
+        check_journal(dir, states.first(target + 1));
     };
-    finish("resume-to", lost, 2);
+    // Fail the event write after each durable commit in a separate journal.
+    for (size_t cursor = 1; cursor < states.size(); ++cursor) {
+        auto lost = root / (solver.tag + "-lost-" + to_string(cursor));
+        if (test.seeded) check_result(initialize(lost), states[0].report, empty);
+        if (cursor > 1) advance(start, lost, 1, cursor - 1);
+        const auto mode = cursor == 1 ? start : "resume-to";
+        auto failure = invoke({"--events", mode, problem, lost, last}, true);
+        require(failure.status == 1 && failure.out.empty(), "event sink failure ignored");
+        check_journal(lost, states.first(cursor + 1));
+        snapshot(lost, states[cursor]);
+        check_journal(lost, states.first(cursor + 1));
+        advance("resume-to", lost, cursor + 1, states.size() - 1);
+    }
     for (const auto& mode : {start, string("resume")}) {
         auto other = root / (solver.tag + "-" + mode);
         if (mode != "solve") {
@@ -455,7 +459,7 @@ static Json recover(const fs::path& binary, const fs::path& root, const Fixture&
             check_journal(other, states.first(1));
         }
         if (mode == "resume") write(other / ".stage", "incomplete transaction");
-        finish(mode, other, 1);
+        advance(mode, other, 1, states.size() - 1);
     }
     require(read(problem) == test.rows, "prepared input changed");
     return history;
@@ -597,8 +601,13 @@ void check_model(const string& raw, const Model& model, const Field& field) {
         include(row.target);
         for (auto [i, c] : row.terms) include(c);
     }
+    // A continuation on any subsequent line can change a Lean declaration.
+    // Match the entire FieldModel.lean emitted by the pinned historical generator.
     std::ostringstream expected;
-    expected << "def nodeCount : Nat := " << field.size() << "\ndef rows : List SparseRow := [";
+    expected << "import WindingPilot.Owned\nimport WindingPilot.FieldValues\n"
+                "open WindingPilot.Optimality WindingPilot.Owned\nnamespace CertifiedField\n"
+                "set_option maxRecDepth 100000\nset_option maxHeartbeats 0\n"
+                "def nodeCount : Nat := " << field.size() << "\ndef rows : List SparseRow := [";
     for (const auto& row : model.rows) {
         if (&row != &model.rows.front()) expected << ", ";
         expected << "⟨" << row.weight << ", [";
@@ -618,14 +627,16 @@ void check_model(const string& raw, const Model& model, const Field& field) {
         else expected << "none";
         expected << ")";
     }
-    expected << "])\ndef free (i : Nat) := (values.entry i).2.isNone\n"
+    expected << "])\ntheorem valueCount : values.checkedSize = some nodeCount := by decide\n"
+                "theorem lookup_flat : values.flatten.length = nodeCount ∧ "
+                "∀ i, values.entry i = values.flatten[i]?.getD (0, none) :=\n"
+                "  fieldValues_lookup values nodeCount valueCount\n"
+                "def free (i : Nat) := (values.entry i).2.isNone\n"
                 "def anchors : QField := ⟨fun i => (values.entry i).2.getD 0, 1, by decide⟩\n"
-                "def x : QField := ⟨fun i => (values.entry i).1, 1, by decide⟩\n";
-    std::istringstream input(raw);
-    string actual;
-    for (string line; std::getline(input, line);)
-        if (line.starts_with("def ")) actual += line + '\n';
-    require(actual == expected.str(), "Lean model differs from prepared observations or decoded witness");
+                "def x : QField := ⟨fun i => (values.entry i).1, 1, by decide⟩\n"
+                "theorem closed : (rows.all fun r => r.terms.all fun t => decide (t.1 < nodeCount)) = true"
+                " := by decide\nend CertifiedField\n";
+    require(raw == expected.str(), "Lean model differs from prepared observations or decoded witness");
 }
 
 // These tiny historical bundles use single-disk ZIP32, stored or raw DEFLATE.

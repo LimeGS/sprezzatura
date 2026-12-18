@@ -100,6 +100,8 @@ caches complete scores and binds the holdout to the chosen candidate.
 On resume, the driver checks the SHA-256 of each reused score and verifies
 that the window verdicts agree with the recorded violations. Repeating
 `validate` must reproduce the saved validation report.
+Keep `sensitivity-digest.json` with `sensitivity.json`. Before ranking layers,
+`optimize` checks the recorded SHA-256 hashes of the sweep and calibration.
 Do not start a fresh study on a previously inspected validation region to tune
 its score. If no plan passes search, the least-penalized tested plan is reported
 for diagnosis and remains rejected. A successful command means the study ran.

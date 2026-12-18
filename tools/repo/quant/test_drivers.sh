@@ -234,6 +234,19 @@ cp backup "$file"
 edit "$file" '.windows[0].sha256="bad"'
 reject 'corrupt score cache' study base validate
 mv backup "$file"
+study sweep sensitivity
+cp sweep/sensitivity.json probes
+for change in 'passed=false' 'penalty=12'; do
+    jq ".[0].result.$change" probes >sweep/sensitivity.json
+    reject 'sensitivity digest' study sweep optimize
+    [[ ! -e sweep/candidate.json && ! -e sweep/selection.json && ! -e sweep/search.json ]]
+done
+mv probes sweep/sensitivity.json
+mv sweep/sensitivity-digest.json pin-backup
+reject 'sensitivity digest' study sweep optimize
+mv pin-backup sweep/sensitivity-digest.json
+study sweep optimize
+check sweep/candidate.json '.status=="candidate"'
 study selection optimize
 edit selection/candidate.json '.output_adapter={}'
 reject 'changed candidate' study selection validate

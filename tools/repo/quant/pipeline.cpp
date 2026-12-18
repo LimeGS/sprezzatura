@@ -339,16 +339,24 @@ struct Study {
         Json request{{"calibration",cal},{"objective",objective},{"native_only",packed},
                      {"formats",a.get("formats","fp8,nvfp4")},{"sensitivity",sweep}};
         auto history = root/"sensitivity.json";
+        auto receipt = root/"sensitivity-digest.json";
+        auto probe_digests = [&](const Json& probes) {
+            return Json{{"history_sha256",fingerprint(probes)},{"calibration_sha256",fingerprint(cal)}};
+        };
         if (sweep) {
             if (a.has("sensitivity-budget")) request["budget"] = a.number("sensitivity-budget",0);
             auto result = search(request,[&](const Json& layers){return evaluate(layers);});
             save(history,result.at("history"),true);
+            save(receipt,probe_digests(result.at("history")),true);
             return;
         }
         request["budget"] = budget;
-        if (fs::exists(history)) {
-            request["sensitivity_history"] = read(history);
-            for (const auto& probe : request.at("sensitivity_history")) check_scale(probe.at("result"),"sensitivity history");
+        if (fs::exists(history) || fs::exists(receipt)) {
+            require(fs::is_regular_file(history) && fs::is_regular_file(receipt),"missing sensitivity digest or history");
+            auto probes = read(history);
+            for (const auto& probe : probes) check_scale(probe.at("result"),"sensitivity history");
+            require(read(receipt) == probe_digests(probes),"sensitivity digest mismatch");
+            request["sensitivity_history"] = std::move(probes);
         }
         if (packed || objective == "speed-quality") request["reference_ms"] = reference_ms("search");
         if (packed) request["baseline_ms"] = request.at("reference_ms");

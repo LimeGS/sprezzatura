@@ -14,9 +14,9 @@
     "restore": "make core-reference PYTHON=python3.12",
     "runtime": "The default distribution contains native artifacts and SDK and Studio wheels. Studio reads stored mesh chunks via the SDK and host library.",
     "comparison": "make reference-packages OUT=<new-path> adds the historical Core and pins both wheels in reference.txt.",
-    "isolation_check": "tests/integration/sdk_without_core.py",
+    "isolation_check": "python/sprezzatura/tests/sdk_without_core.py",
     "checkpoint_validation": "Archive and rollback use the writer's bound library across chunks. Studio reads partial support under a shared lease.",
-    "recovery_check": "tests/integration/native_blocks.py checks traversal membership and coarse resume against the reference solver.",
+    "recovery_check": "python/sprezzatura/tests/native_blocks.py checks traversal membership and coarse resume against the reference solver.",
     "scope": "Reference distribution preserved. Full numerical parity remains unqualified."
   },
   "core_verification": {
@@ -702,8 +702,8 @@
     },
     "open_checks": [
       "make docs-check (Doxygen unavailable on this VM)",
-      "tests/integration/cuda_field.py cell and identity checks on a GPU",
-      "tests/integration/native_relations.py with Core and PyTorch",
+      "python/sprezzatura/tests/cuda_field.py cell and identity checks on a GPU",
+      "python/sprezzatura/tests/native_relations.py with Core and PyTorch",
       "macOS export list"
     ],
     "qualified": false,

@@ -83,7 +83,7 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 | SRC-013 | `docs/imports.md` | WHEN flags supply a list, the CLI MUST replace the configured list in flag order. | Supply a file list and repeated flags. Require the parsed list to equal the ordered flags alone. | INSPECTION | `docs/imports.md` |
 | SRC-014 | `docs/imports.md` | The CLI MUST resolve relative setting paths against the directory associated with their source. | Invoke from outside the configuration directory. Compare relative paths from the file and a flag against their respective bases. | INSPECTION | `docs/imports.md` |
 | SRC-015 | `docs/imports.md` | IF a configured value violates the argument schema, THEN the CLI MUST reject the configuration. | Supply invalid types, choices and conflicting sources. Require a parser error in each case. | INSPECTION | `docs/imports.md` |
-| SRC-016 | `docs/adr/0008-prepared-cpu.md` | WHILE a native prepared generation lacks verified convergence, the CLI MUST withhold its field descriptor. | In the installed cross-frontend case, inspect the first unconverged receipt and the verified continuation. Require a field only in the latter. | TEST | `tests/integration/native_prepared.py` |
+| SRC-016 | `docs/adr/0008-prepared-cpu.md` | WHILE a native prepared generation lacks verified convergence, the CLI MUST withhold its field descriptor. | In the installed cross-frontend case, inspect the first unconverged receipt and the verified continuation. Require a field only in the latter. | TEST | `python/sprezzatura/tests/native_prepared.py` |
 
 ## C-SRC-004 Map Studio operations
 

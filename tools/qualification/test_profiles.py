@@ -221,14 +221,14 @@ def installed(temp, wheel, version, native, *, bare_runtime=False):
     result = run(
         python,
         "-I",
-        ROOT / "tests/integration/sdk_integration.py",
+        ROOT / "python/sprezzatura/tests/sdk_integration.py",
         FIXTURES,
         capture=True,
     )
     binding = os.environ.get("WF_SOLVER_LIBRARY")
     if binding:
         env["WF_SOLVER_LIBRARY"] = str(Path(binding).resolve(strict=True))
-        run(python, "-I", ROOT / "tests/integration/solver_binding.py")
+        run(python, "-I", ROOT / "python/sprezzatura/tests/solver_binding.py")
     integration_s = time.monotonic() - start
     print(result.stderr, file=sys.stderr)
     count = re.search(r"Ran ([1-9]\d*) tests? in ", result.stderr)

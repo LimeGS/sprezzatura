@@ -111,6 +111,9 @@ class Qualification(unittest.TestCase):
         self.assertIn("chromium", jobs["browser"].requires)
         self.assertIn("ct-sampling", jobs)
         self.assertIn("tests/integration/native_ct.py", jobs["ct-sampling"].argv)
+        self.assertIn(
+            "python/sprezzatura/tests/native_grid.py", jobs["grid-reference"].argv
+        )
         self.assertIn("tests/integration/cudss_direct.py", jobs["slim-host"].argv)
         for name in q.FIELD_SUITES:
             self.assertEqual(jobs[name].requires, ("ct-native", "installed-identity"))
@@ -129,7 +132,7 @@ class Qualification(unittest.TestCase):
         self.assertIn("tests/integration/native_inference_chain.py", package)
 
     def test_field_sdk_ci_collects_all_results_without_masking_failures(self):
-        for failure in (None, "tests/integration/native_field.py"):
+        for failure in (None, "python/sprezzatura/tests/native_field.py"):
             results = [
                 SimpleNamespace(returncode=int(script == failure))
                 for script in q.FIELD_SUITES.values()

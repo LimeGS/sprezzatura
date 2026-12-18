@@ -129,7 +129,7 @@ stacked CSR digest. It compares padded original slots and replacement
 targets before the solve. It uses a translated anisotropic grid, an AFV chain
 across two blocks, two lags, two independently numbered consensus blocks
 and two fixed field values. It checks residuals exactly at the same field.
-It uses the [CPU comparison](../../../tests/integration/native_field.py) tolerances of
+It uses the [CPU comparison](../../../python/sprezzatura/tests/native_field.py) tolerances of
 1e−10 absolute and relative for the solved field at 1e−12 relative residual.
 This fixture covers supported synthetic chains. It does not assess
 historical database clipping, unrestricted archive sizes or physical

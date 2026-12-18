@@ -11,6 +11,8 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   Linux workflow. Linux and Lean run nightly and on manual dispatch.
 - [Reconstruct a synthetic sheet](../tutorials/quick-start.md) with the C++ CLI.
   The Python SDK installs `sprezzatura-sdk`. The former Python CLI is archived.
+  The [Python binding tests](../../python/sprezzatura/tests) run from the
+  checkout. The SDK wheel contains only the package under `src/` and its metadata.
 - The [Core reference](../../components/README.md) uses the pinned Git tree.
   `make core-reference` restores all 145 historical Python files, including
   tests, benchmarks and Lean bridges. The proofs remain in the checkout.

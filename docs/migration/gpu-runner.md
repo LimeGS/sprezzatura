@@ -125,7 +125,7 @@ report = Path(sys.argv[1])
 if junit_status(report) != "PASS" or len(ET.parse(report).findall(".//testcase")) != 242:
     raise SystemExit("incomplete installed CLI replay")
 PY
-  "$SCIENCE_PYTHON" -I tests/integration/scientific_sdk.py --sheets
+  "$SCIENCE_PYTHON" -I python/sprezzatura/tests/scientific_sdk.py --sheets
   "$SCIENCE_PYTHON" -I tools/qualification/golden_cpu.py --portable --output "$WORK/portable"
 )
 ```

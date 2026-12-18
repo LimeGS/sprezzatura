@@ -102,7 +102,7 @@ python -m pip install ./python/sprezzatura
 export PATH="$VIRTUAL_ENV/bin:$PWD/build/runtime/bin:$PATH"
 sprezzatura-sdk --help
 sprezzatura-sdk --backend cpu plan tests/fixtures/oracle/coupled.rows
-python -I tests/integration/sdk_integration.py tests/fixtures/oracle
+python -I python/sprezzatura/tests/sdk_integration.py tests/fixtures/oracle
 ```
 
 Install only the adapters you use. The base package and `[solver]` keep
@@ -260,7 +260,7 @@ its pinned historical checkout.
 make reference-packages OUT="$BUNDLE/packages"
 (cd "$BUNDLE/packages" && python -m pip install --no-index --no-deps --require-hashes -r reference.txt)
 python -I tools/qualification/installed_identity.py --root "$PWD"
-python -I tests/integration/sdk_rollback.py
+python -I python/sprezzatura/tests/sdk_rollback.py
 ```
 
 Run the following example in a new workspace using an original local
@@ -414,7 +414,7 @@ cmake --build build/cpu --parallel 2
 export PATH="$VIRTUAL_ENV/bin:$PWD/build/cpu:$PATH"
 export WF_SOLVER_LIBRARY="$PWD/build/cpu/libwf_solver.so"
 sprezzatura-sdk doctor --library "$WF_SOLVER_LIBRARY"
-python -I tests/integration/solver_binding.py
+python -I python/sprezzatura/tests/solver_binding.py
 ```
 
 ```python
@@ -542,7 +542,7 @@ restart. The reference implementations remain available.
 
 Supply the original CT, an AFV file with its coordinate frame, and a complete
 Lasagna v2 manifest. The latter needs scalar grad_mag, nx, ny and cos channels.
-Classical demo exports lack cos. The [integration case](../../tests/integration/scientific_sdk.py)
+Classical demo exports lack cos. The [integration case](../../python/sprezzatura/tests/scientific_sdk.py)
 uses a synthetic cosine of known period to exercise the full import.
 Replace the two input paths below with compatible products. For external
 winding-surface predictions use `winding_tiles` in place of `lasagna_input`.
@@ -600,7 +600,7 @@ For an explicit CPU comparison use `solver="lscm"` and
 `stages="ct"` later with the same mesh, settings and output directory
 to avoid a second UV solve. The CPU export checks the memory limit and disk reserve.
 Expose the memory limit to the process. Leave the configured disk reserve
-available for each stage. Run `python -I tests/integration/scientific_sdk.py`
+available for each stage. Run `python -I python/sprezzatura/tests/scientific_sdk.py`
 for the offline scientific integration check. Add `--sheets` on a suitable
 Linux runner to exercise the separate CPU UV and CT stages.
 

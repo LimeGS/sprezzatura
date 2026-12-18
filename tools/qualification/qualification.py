@@ -28,17 +28,17 @@ STUDIO = ROOT / "studio"
 # Shared by installed-science CI and local campaigns. Missing suites must fail
 # the candidate, so keep the expected files explicit even in partial checkouts.
 FIELD_SUITES = {
-    "sdk-rollback": "tests/integration/sdk_rollback.py",
-    "field-reference": "tests/integration/native_field.py",
-    "field-preconditioners": "tests/integration/native_preconditioners.py",
-    "field-schwarz": "tests/integration/native_schwarz.py",
-    "field-plan": "tests/integration/native_plan.py",
-    "field-relations": "tests/integration/native_relations.py",
+    "sdk-rollback": "python/sprezzatura/tests/sdk_rollback.py",
+    "field-reference": "python/sprezzatura/tests/native_field.py",
+    "field-preconditioners": "python/sprezzatura/tests/native_preconditioners.py",
+    "field-schwarz": "python/sprezzatura/tests/native_schwarz.py",
+    "field-plan": "python/sprezzatura/tests/native_plan.py",
+    "field-relations": "python/sprezzatura/tests/native_relations.py",
     "field-buffers": "tests/integration/native_buffers.py",
-    "field-coarse": "tests/integration/native_coarse.py",
-    "field-energy": "tests/integration/native_energy.py",
-    "field-exact": "tests/integration/native_exact.py",
-    "field-blocks": "tests/integration/native_blocks.py",
+    "field-coarse": "python/sprezzatura/tests/native_coarse.py",
+    "field-energy": "python/sprezzatura/tests/native_energy.py",
+    "field-exact": "python/sprezzatura/tests/native_exact.py",
+    "field-blocks": "python/sprezzatura/tests/native_blocks.py",
     "slim-host": "tests/integration/cudss_direct.py",
 }
 ACTIONS = (
@@ -224,15 +224,23 @@ def plan(action: str, out: Path) -> list[Check]:
             requires=("ct-native", "installed-identity"),
         )
         for name, script, target in (
-            ("fibre-adapter", "pinned_fibre_oracle", "sprezzatura-nn"),
-            ("ct-zarr", "native_zarr", "engine/tests/workflow_arrays_test"),
-            ("grid-reference", "native_grid", "grid_test"),
+            (
+                "fibre-adapter",
+                "tests/integration/pinned_fibre_oracle.py",
+                "sprezzatura-nn",
+            ),
+            (
+                "ct-zarr",
+                "tests/integration/native_zarr.py",
+                "engine/tests/workflow_arrays_test",
+            ),
+            ("grid-reference", "python/sprezzatura/tests/native_grid.py", "grid_test"),
         ):
             add(
                 name,
                 science,
                 "-I",
-                f"tests/integration/{script}.py",
+                script,
                 build_dir / target,
                 requires=("ct-native", "installed-identity"),
             )

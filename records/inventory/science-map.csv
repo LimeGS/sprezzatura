@@ -19,14 +19,14 @@ core.common,decode_lasagna_normals,candidate,prediction.hpp,decode_lasagna,engin
 core.common,iter_fibre_records,alternative,afv.hpp,read_fibre_chains,tests/integration/native_fibres.py,Compare sorted 64-bit IDs and calibrated AFV v1 chains. The native result contains family and physical coordinates only.
 core.common,report,reference,,,,Historical evaluation table of sheet differences by fibre span.
 core.common,trilinear,candidate,grid.hpp,interpolate,engine/tests/grid.cpp,Compare physical interpolation boundaries.
-core.constraint_templates,StencilConstraints.anchors_constant,candidate,restrict.h,wf_constraint_gauge_v1,tests/integration/native_restrict.py,Check binary64 anchoring on repeated nodes and consensus groups.
+core.constraint_templates,StencilConstraints.anchors_constant,candidate,restrict.h,wf_constraint_gauge_v1,python/sprezzatura/tests/native_restrict.py,Check binary64 anchoring on repeated nodes and consensus groups.
 core.constraint_templates,StencilConstraints.canonical_rows,candidate,field_inputs.hpp,canonical_rows,tests/integration/native_fibres.py,Compare repeated-node folding at the first nonzero slot and original group IDs.
-core.constraint_templates,StencilConstraints.constant_gauge StencilConstraints.canonical_gauge,candidate,restrict.h,wf_constraint_gauge_v1,tests/integration/native_restrict.py,Compare the canonicalized gauge.
+core.constraint_templates,StencilConstraints.constant_gauge StencilConstraints.canonical_gauge,candidate,restrict.h,wf_constraint_gauge_v1,python/sprezzatura/tests/native_restrict.py,Compare the canonicalized gauge.
 core.constraint_templates,StencilConstraints.load,alternative,field_inputs.hpp,load_stencils,engine/tests/field_inputs.cpp,Read the six numeric row members from an immutable local file. Template caches and binary streams are outside this API.
 core.constraint_templates,StencilConstraints.pairs,candidate,field_inputs.hpp,pair_stencils,tests/integration/native_fibres.py,Compare all sixteen original corner slots and per-row targets on a physical grid.
 core.constraint_templates,StencilConstraints.consensus,candidate,field_inputs.hpp,consensus_stencils,tests/integration/native_fibres.py,Compare eight slots and weighted lengths. Supply nonnegative factors and group IDs representable by the native array format.
-core.constraint_templates,StencilConstraints.prepare,candidate,restrict.h,wf_stencil_plan_create_v1,tests/integration/native_restrict.py,Compare source rows and exterior slots in a prepared crop.
-core.constraint_templates,StencilConstraints.restrict,candidate,restrict.h,wf_stencil_plan_create_v1,tests/integration/native_restrict.py,Compare stencil restriction on exterior nodes.
+core.constraint_templates,StencilConstraints.prepare,candidate,restrict.h,wf_stencil_plan_create_v1,python/sprezzatura/tests/native_restrict.py,Compare source rows and exterior slots in a prepared crop.
+core.constraint_templates,StencilConstraints.restrict,candidate,restrict.h,wf_stencil_plan_create_v1,python/sprezzatura/tests/native_restrict.py,Compare stencil restriction on exterior nodes.
 core.constraint_templates,StencilConstraints.save,alternative,field_inputs.hpp,save_stencils,engine/tests/field_inputs.cpp,"Store the six original fixed-width row members. The native API requires explicit per-row weights, targets and groups."
 core.dataset_config,*,control,,,,Historical dataset and frame configuration.
 core.evaluation_split,build_fibre_split,candidate,evaluation.hpp,build_fibre_split,engine/tests/evaluation.cpp,Check deterministic fibre holdout membership and leakage.
@@ -35,65 +35,65 @@ core.evaluation_split,read_fibre_fit,alternative,field_inputs.hpp,read_fibre_fit
 core.evaluation_split,validate_fibre_split,candidate,evaluation.hpp,validate_fibre_split,engine/tests/evaluation.cpp,Check deterministic fibre holdout membership and leakage.
 core.evaluation_split,write_fibre_fit,alternative,field_inputs.hpp,write_fibre_fit,engine/tests/field_inputs.cpp,Union verified parent contributors and pin sidecars. Invalid bindings raise instead of returning an absent audit.
 core.field_accuracy,declared_float64,alternative,field_inputs.hpp,declared_float64,engine/tests/field_inputs.cpp,Check typed scalar round trips before conversion. Tensor transfer and mixed sequence construction remain outside the scalar interface.
-core.field_accuracy,decoded_energy_change_upper,alternative,energy.h,wf_energy_finish_v1,tests/integration/native_energy.py,Compare decoded correction bounds.
-core.field_accuracy,field_error_upper flux_norm_bounds,alternative,field.h,wf_field_solve_certified_v1,tests/integration/native_exact.py,Certification scope depends on gauge and supported inputs.
-core.field_accuracy,outward_field_factor,alternative,field.h,wf_field_solve_certified_v1,tests/integration/native_exact.py,The native certificate rounds arithmetic outwards within its own field factor calculation.
-core.field_amg,AMGPreconditioner.metadata AMGPreconditioner.apply,alternative,field.h,wf_field_solve_preconditioned_v1,tests/integration/native_preconditioners.py,Native AMG constructs and reports its own hierarchy during the solve. Compare cycle action and metadata.
-core.field_amg,assemble_free_operator,alternative,field.h,wf_field_solve_preconditioned_v1,tests/integration/native_preconditioners.py,Native FP64 preconditioning uses a separate hierarchy.
+core.field_accuracy,decoded_energy_change_upper,alternative,energy.h,wf_energy_finish_v1,python/sprezzatura/tests/native_energy.py,Compare decoded correction bounds.
+core.field_accuracy,field_error_upper flux_norm_bounds,alternative,field.h,wf_field_solve_certified_v1,python/sprezzatura/tests/native_exact.py,Certification scope depends on gauge and supported inputs.
+core.field_accuracy,outward_field_factor,alternative,field.h,wf_field_solve_certified_v1,python/sprezzatura/tests/native_exact.py,The native certificate rounds arithmetic outwards within its own field factor calculation.
+core.field_amg,AMGPreconditioner.metadata AMGPreconditioner.apply,alternative,field.h,wf_field_solve_preconditioned_v1,python/sprezzatura/tests/native_preconditioners.py,Native AMG constructs and reports its own hierarchy during the solve. Compare cycle action and metadata.
+core.field_amg,assemble_free_operator,alternative,field.h,wf_field_solve_preconditioned_v1,python/sprezzatura/tests/native_preconditioners.py,Native FP64 preconditioning uses a separate hierarchy.
 core.field_block_batches,_BatchExecution.colour_batch,alternative,sweeps.hpp,scroll_solve,engine/tests/sweeps.cpp,A wavefront scheduler differs from the legacy eight-colour batches.
-core.field_block_batches,_BatchExecution.guarded_batch,alternative,energy.h,wf_energy_finish_v1,tests/integration/native_energy.py,Check the guard and the chosen update separately.
-core.field_block_coarse,CoarseSpace.add_block,candidate,coarse.h,wf_coarse_add_v1,tests/integration/native_coarse.py,Check coarse update contributions.
-core.field_block_coarse,CoarseSpace.matrix,alternative,coarse.h,wf_coarse_export_v1,tests/integration/native_coarse.py,Exchange sealed CSR data. The companion import call replaces the historical matrix setter.
-core.field_block_coarse,CoarseSpace.prolong_box,candidate,coarse.h,wf_coarse_window_v1,tests/integration/native_coarse.py,Compare prolongation for the selected crop.
-core.field_block_coarse,CoarseSpace.restrict_box,candidate,coarse.h,wf_coarse_restrict_v1,tests/integration/native_coarse.py,Test the transpose and fixed nodes.
-core.field_block_coarse,CoarseSpace.restrict_box_part,candidate,coarse.h,wf_coarse_restrict_v1,tests/integration/native_coarse.py,Compare local coarse windows and the restricted residual.
-core.field_block_coarse,CoarseSpace.rows,alternative,coarse.h,wf_coarse_prolong_v1,tests/integration/native_coarse.py,Apply interpolation on a box instead of returning sparse rows for arbitrary nodes.
-core.field_block_coarse,CoarseSpace.solver,alternative,coarse.h,wf_coarse_factor_v1,tests/integration/native_coarse.py,Compare supported columns and factorization. Iterative preconditioning differs.
-core.field_block_coarse,block_residual,alternative,energy.h,wf_energy_residual_v1,tests/integration/native_energy.py,Check physical residuals.
-core.field_block_coarse,coarse_axes,alternative,coarse.h,wf_coarse_create_v1,tests/integration/native_coarse.py,Construct the endpoint lattice. Only coarse dimensions are returned directly.
-core.field_block_coarse,local_stencil_energy_rows,alternative,energy.h,wf_energy_finish_v1,tests/integration/native_energy.py,The energy guard consumes original row data. Snapshot construction remains a separate caller task.
-core.field_block_layout,plan_layout,candidate,plan.h,wf_plan_create_v1,tests/integration/native_plan.py,Compare bounds and ownership.
-core.field_block_level,reduce_level,candidate,coarse.h,wf_coarse_pass_v1,tests/integration/native_coarse.py,Check traversal order and cancellation of the native block reduction.
-core.field_block_level,solve_level,alternative,coarse.h,wf_coarse_solve_v1,tests/integration/native_coarse.py,Low-level coarse solver only.
-core.field_block_local,_LocalSolver.solve,candidate,field.h,wf_field_solve_v1,tests/integration/native_field.py,Check the local Jacobi path with identical inputs.
-core.field_block_prepare,fixed_crop,alternative,blocks.h,wf_gather_fixed_v1,tests/integration/native_blocks.py,Compare fixed node extraction.
-core.field_block_progress,pending_progress,alternative,blocks.h,wf_record_block_v1,tests/integration/native_blocks.py,The native progress record covers the block cursor and counters. Check publication separately.
-core.field_block_progress,record_update,alternative,blocks.h,wf_record_block_v1,tests/integration/native_blocks.py,Compare update metadata.
+core.field_block_batches,_BatchExecution.guarded_batch,alternative,energy.h,wf_energy_finish_v1,python/sprezzatura/tests/native_energy.py,Check the guard and the chosen update separately.
+core.field_block_coarse,CoarseSpace.add_block,candidate,coarse.h,wf_coarse_add_v1,python/sprezzatura/tests/native_coarse.py,Check coarse update contributions.
+core.field_block_coarse,CoarseSpace.matrix,alternative,coarse.h,wf_coarse_export_v1,python/sprezzatura/tests/native_coarse.py,Exchange sealed CSR data. The companion import call replaces the historical matrix setter.
+core.field_block_coarse,CoarseSpace.prolong_box,candidate,coarse.h,wf_coarse_window_v1,python/sprezzatura/tests/native_coarse.py,Compare prolongation for the selected crop.
+core.field_block_coarse,CoarseSpace.restrict_box,candidate,coarse.h,wf_coarse_restrict_v1,python/sprezzatura/tests/native_coarse.py,Test the transpose and fixed nodes.
+core.field_block_coarse,CoarseSpace.restrict_box_part,candidate,coarse.h,wf_coarse_restrict_v1,python/sprezzatura/tests/native_coarse.py,Compare local coarse windows and the restricted residual.
+core.field_block_coarse,CoarseSpace.rows,alternative,coarse.h,wf_coarse_prolong_v1,python/sprezzatura/tests/native_coarse.py,Apply interpolation on a box instead of returning sparse rows for arbitrary nodes.
+core.field_block_coarse,CoarseSpace.solver,alternative,coarse.h,wf_coarse_factor_v1,python/sprezzatura/tests/native_coarse.py,Compare supported columns and factorization. Iterative preconditioning differs.
+core.field_block_coarse,block_residual,alternative,energy.h,wf_energy_residual_v1,python/sprezzatura/tests/native_energy.py,Check physical residuals.
+core.field_block_coarse,coarse_axes,alternative,coarse.h,wf_coarse_create_v1,python/sprezzatura/tests/native_coarse.py,Construct the endpoint lattice. Only coarse dimensions are returned directly.
+core.field_block_coarse,local_stencil_energy_rows,alternative,energy.h,wf_energy_finish_v1,python/sprezzatura/tests/native_energy.py,The energy guard consumes original row data. Snapshot construction remains a separate caller task.
+core.field_block_layout,plan_layout,candidate,plan.h,wf_plan_create_v1,python/sprezzatura/tests/native_plan.py,Compare bounds and ownership.
+core.field_block_level,reduce_level,candidate,coarse.h,wf_coarse_pass_v1,python/sprezzatura/tests/native_coarse.py,Check traversal order and cancellation of the native block reduction.
+core.field_block_level,solve_level,alternative,coarse.h,wf_coarse_solve_v1,python/sprezzatura/tests/native_coarse.py,Low-level coarse solver only.
+core.field_block_local,_LocalSolver.solve,candidate,field.h,wf_field_solve_v1,python/sprezzatura/tests/native_field.py,Check the local Jacobi path with identical inputs.
+core.field_block_prepare,fixed_crop,alternative,blocks.h,wf_gather_fixed_v1,python/sprezzatura/tests/native_blocks.py,Compare fixed node extraction.
+core.field_block_progress,pending_progress,alternative,blocks.h,wf_record_block_v1,python/sprezzatura/tests/native_blocks.py,The native progress record covers the block cursor and counters. Check publication separately.
+core.field_block_progress,record_update,alternative,blocks.h,wf_record_block_v1,python/sprezzatura/tests/native_blocks.py,Compare update metadata.
 core.field_block_progress,restore_cursor,alternative,recovery.hpp,recover_field,engine/tests/recovery.cpp,Only completed historical sweeps can seed a fresh run.
-core.field_block_verification,_Enclosure.add,alternative,energy.h,wf_energy_check_crop_v1,tests/integration/native_energy.py,Check enclosure bounds on an owned region.
+core.field_block_verification,_Enclosure.add,alternative,energy.h,wf_energy_check_crop_v1,python/sprezzatura/tests/native_energy.py,Check enclosure bounds on an owned region.
 core.field_certification,*,reference,,,,Historical certificate generator and verifier.
-core.field_constraints,QuadraticConstraints.anchors_constant,candidate,restrict.h,wf_constraint_gauge_v1,tests/integration/native_restrict.py,Test gauge anchoring.
-core.field_constraints,QuadraticConstraints.constant_anchor_resistance,alternative,field.h,wf_field_solve_certified_v1,tests/integration/native_exact.py,The certificate computes a resistance bound inside the field factor for supported soft anchors.
-core.field_constraints,QuadraticConstraints.constant_gauge,candidate,restrict.h,wf_constraint_gauge_v1,tests/integration/native_restrict.py,Verify constant mode detection.
+core.field_constraints,QuadraticConstraints.anchors_constant,candidate,restrict.h,wf_constraint_gauge_v1,python/sprezzatura/tests/native_restrict.py,Test gauge anchoring.
+core.field_constraints,QuadraticConstraints.constant_anchor_resistance,alternative,field.h,wf_field_solve_certified_v1,python/sprezzatura/tests/native_exact.py,The certificate computes a resistance bound inside the field factor for supported soft anchors.
+core.field_constraints,QuadraticConstraints.constant_gauge,candidate,restrict.h,wf_constraint_gauge_v1,python/sprezzatura/tests/native_restrict.py,Verify constant mode detection.
 core.field_constraints,QuadraticConstraints.digest,candidate,field_inputs.hpp,quadratic_digest,engine/tests/field_inputs.cpp,Compare the historical digest for canonical little-endian CSR arrays and compact groups.
 core.field_constraints,QuadraticConstraints.load,alternative,field_inputs.hpp,load_quadratic,engine/tests/field_inputs.cpp,"Read canonical producer archives. Reject duplicates, explicit zeros and unnormalized groups."
-core.field_constraints,QuadraticConstraints.operator,alternative,consensus.h,wf_consensus_create_v1,tests/integration/native_grid.py,Construct the CPU operator from CSR terms. Torch layout and device controls do not transfer.
+core.field_constraints,QuadraticConstraints.operator,alternative,consensus.h,wf_consensus_create_v1,python/sprezzatura/tests/native_grid.py,Construct the CPU operator from CSR terms. Torch layout and device controls do not transfer.
 core.field_constraints,QuadraticConstraints.residual,candidate,consensus.hpp,residual,tests/integration/native_fibres.py,Compare default and explicit center weights including zero group mass on CPU.
-core.field_constraints,QuadraticConstraints.restrict,candidate,restrict.h,wf_stencil_plan_create_v1,tests/integration/native_restrict.py,Compare restricted row membership and terms.
+core.field_constraints,QuadraticConstraints.restrict,candidate,restrict.h,wf_stencil_plan_create_v1,python/sprezzatura/tests/native_restrict.py,Compare restricted row membership and terms.
 core.field_constraints,QuadraticConstraints.robust_weights,candidate,relations.h,wf_robust_weights_v1,engine/tests/robust_weights.cpp,Check profiled centers and explicit centering weights separately.
 core.field_constraints,QuadraticConstraints.save,alternative,field_inputs.hpp,save_quadratic,engine/tests/field_inputs.cpp,Emit a new compressed CSR archive. Require sorted unique terms and a compact group namespace.
 core.field_constraints,QuadraticConstraints.trace,candidate,coherence.hpp,trace,engine/tests/coherence.cpp,Compare sums of the reduced constraint diagonal including grouped rows.
 core.field_constraints,QuadraticConstraints.with_targets,candidate,field_inputs.hpp,with_targets,tests/integration/native_fibres.py,Compare CSR identity after scalar and per-row target changes. Native storage is copied or moved.
-core.field_constraints,checked_integers,alternative,pipeline.hpp,constraints_for,tests/integration/native_field_pipeline.py,Check integer source dtypes for recipe constraint archives. Arbitrary Python integer sequences are outside this path.
+core.field_constraints,checked_integers,alternative,pipeline.hpp,constraints_for,python/sprezzatura/tests/native_field_pipeline.py,Check integer source dtypes for recipe constraint archives. Arbitrary Python integer sequences are outside this path.
 core.field_constraints,combine_constraints,candidate,field_inputs.hpp,combine_constraints,tests/integration/native_fibres.py,Stack canonical CSR blocks with disjoint group IDs. Omit absent blocks.
 core.field_constraints,consensus_constraints,candidate,field_inputs.hpp,consensus_stencils,tests/integration/native_fibres.py,Pass the fixed slots to quadratic_rows to compare sorted CSR and compact groups.
 core.field_constraints,pair_constraints,candidate,field_inputs.hpp,pair_stencils,tests/integration/native_fibres.py,Pass the selected endpoints to pair_stencils and compare the quadratic_rows digest with Core.
 core.field_constraints,sample_matrix,candidate,field_inputs.hpp,sample_matrix,tests/integration/native_fibres.py,Compare sparse interpolation columns and binary64 values in canonical order.
-core.field_constraints,solve_with_relations,candidate,relations.h,wf_relations_solve_v1,tests/integration/native_relations.py,Verify relation feasibility and residuals.
-core.field_kernels,pcg FusedOperator.apply,alternative,field.h,wf_field_solve_v1,tests/integration/cuda_field.py,CUDA comparison covers native Jacobi separately from Triton.
+core.field_constraints,solve_with_relations,candidate,relations.h,wf_relations_solve_v1,python/sprezzatura/tests/native_relations.py,Verify relation feasibility and residuals.
+core.field_kernels,pcg FusedOperator.apply,alternative,field.h,wf_field_solve_v1,python/sprezzatura/tests/cuda_field.py,CUDA comparison covers native Jacobi separately from Triton.
 core.field_kernels,unavailable_reason,control,,,,Availability diagnostics for the historical fused backend.
 core.field_memory,*,control,,,,Historical memory budgeting.
 core.field_observations,density_normals,candidate,observations.hpp,classical,engine/tests/observations.cpp,Compare calibrated CT gradients and support.
 core.field_prefetch,*,control,,,,GPU prefetch orchestration.
 core.field_runtime,*,control,,,,Supervised runtime.
-core.field_schwarz,solve_schwarz,candidate,schwarz.h,wf_schwarz_solve_v1,tests/integration/native_schwarz.py,Compare corrections and residual history.
-core.field_schwarz,trilinear_prolongation,candidate,coarse.h,wf_coarse_prolong_v1,tests/integration/native_coarse.py,Compare coarse interpolation and boundary handling.
+core.field_schwarz,solve_schwarz,candidate,schwarz.h,wf_schwarz_solve_v1,python/sprezzatura/tests/native_schwarz.py,Compare corrections and residual history.
+core.field_schwarz,trilinear_prolongation,candidate,coarse.h,wf_coarse_prolong_v1,python/sprezzatura/tests/native_coarse.py,Compare coarse interpolation and boundary handling.
 core.field_solver,PreparedField.bind PreparedField.bind_preconditioner,control,,,,Identity and reuse checks on the historical prepared operator and preconditioner cache.
 core.field_solver,PreparedField.retained_bytes,control,,,,Accounting for retained Torch buffers in the prepared workspace.
-core.field_solver,_FieldOperator.matvec,candidate,field.hpp,matvec,tests/integration/native_field.py,Compare the field operator on the free nodes.
-core.field_solver,_FieldOperator.rhs,alternative,grid.hpp,rhs,tests/integration/native_grid.py,Compare the unconstrained operator contribution.
-core.field_solver,_SpectralPreconditioner.apply,alternative,field.h,wf_field_solve_preconditioned_v1,tests/integration/native_preconditioners.py,Compare spectral preconditioning.
-core.field_solver,solve_field,candidate,field.h,wf_field_solve_v1,tests/integration/native_field.py,FP64 Jacobi entry only. Check other precisions and preconditioners separately.
+core.field_solver,_FieldOperator.matvec,candidate,field.hpp,matvec,python/sprezzatura/tests/native_field.py,Compare the field operator on the free nodes.
+core.field_solver,_FieldOperator.rhs,alternative,grid.hpp,rhs,python/sprezzatura/tests/native_grid.py,Compare the unconstrained operator contribution.
+core.field_solver,_SpectralPreconditioner.apply,alternative,field.h,wf_field_solve_preconditioned_v1,python/sprezzatura/tests/native_preconditioners.py,Compare spectral preconditioning.
+core.field_solver,solve_field,candidate,field.h,wf_field_solve_v1,python/sprezzatura/tests/native_field.py,FP64 Jacobi entry only. Check other precisions and preconditioners separately.
 core.field_sources,CertifiedPresence.read,alternative,field_inputs.hpp,read_presence,engine/tests/field_inputs.cpp,Check complete chunk coverage and per-chunk receipts including implicit zeros. Use only the native Zarr codec set.
 core.field_sources,NpyObservations.identity NpyFixedValues.identity,alternative,sweeps.hpp,scroll_solve,engine/tests/sweeps.cpp,Native sweep receipts bind observation and fixed input hashes under a different identity format.
 core.field_store,BlockStore._encode_chunk,candidate,checkpoint.h,wf_checkpoint_encode_v1,tests/integration/native_checkpoint.py,Compare quantization and hard values.
@@ -105,7 +105,7 @@ core.field_store,BlockStore.flush BlockStore.save_progress,alternative,checkpoin
 core.field_store,BlockStore.manifest,alternative,checkpoint.h,wf_checkpoint_read_v1,tests/integration/native_checkpoint.py,The writer reads durable manifest bytes on resume. The Python accessor copies its in-memory dictionary.
 core.field_store,BlockStore.nodes BlockStore.read_nodes_plan,alternative,checkpoint.h,wf_checkpoint_gather_v1,tests/integration/native_checkpoint.py,Compare gathered values.
 core.field_store,BlockStore.pending_chunks,control,,,,Historical write-back queue length.
-core.field_store,BlockStore.prepare_nodes,candidate,restrict.h,wf_node_plan_v1,tests/integration/native_restrict.py,Compare node grouping and flat offsets by chunk.
+core.field_store,BlockStore.prepare_nodes,candidate,restrict.h,wf_node_plan_v1,python/sprezzatura/tests/native_restrict.py,Compare node grouping and flat offsets by chunk.
 core.field_store,BlockStore.preview_core,candidate,checkpoint.h,wf_checkpoint_preview_v1,tests/integration/native_checkpoint.py,Compare packed field previews.
 core.field_store,BlockStore.read,candidate,checkpoint.h,wf_checkpoint_read_v1,tests/integration/native_checkpoint.py,Check crop decoding separately from the storage backend.
 core.field_store,BlockStore.read_observed,candidate,checkpoint.h,wf_checkpoint_box_v1,tests/integration/native_checkpoint.py,Check the observed output mode of the chunk overlap operation.
@@ -130,8 +130,8 @@ core.paris_solve,*,reference,,,,Historical Paris solver.
 core.patch_check,*,reference,,,,Historical patch evaluation.
 core.physical_grid,check_pair_resolution,candidate,field_inputs.hpp,check_pair_resolution,tests/integration/native_fibres.py,Check supplied empty-row masks on coincident and distinct finite endpoints.
 core.physical_grid,grid_shape,candidate,field_inputs.hpp,grid_shape,engine/tests/field_inputs.cpp,Check four-ULP admission for declared and inferred shapes under half-open XYZ bounds.
-core.physical_grid,point_stencils constraint_stencils,candidate,grid.h,wf_grid_stencil_v1,tests/integration/native_grid.py,Compare physical coordinates and stencil support.
-core.physical_grid,sample_volume,candidate,grid.h,wf_grid_sample_v1,tests/integration/native_grid.py,Compare interpolation and boundary admission.
+core.physical_grid,point_stencils constraint_stencils,candidate,grid.h,wf_grid_stencil_v1,python/sprezzatura/tests/native_grid.py,Compare physical coordinates and stencil support.
+core.physical_grid,sample_volume,candidate,grid.h,wf_grid_sample_v1,python/sprezzatura/tests/native_grid.py,Compare interpolation and boundary admission.
 core.sealed_predict,*,reference,,,,Historical evaluation harness.
 core.whole_reference,*,reference,,,,Historical global baseline.
 core.winding_surface_observations,WindingTile.high_xyz,candidate,field_inputs.hpp,high_xyz,engine/tests/field_inputs.cpp,Compute the final XYZ node on the calibrated ZYX lattice.
@@ -147,20 +147,20 @@ core.winding_surface_observations,sample_surface_probability,alternative,field_i
 core.winding_surface_observations,sha256_bytes_hex,candidate,session.hpp,sha256,engine/tests/recovery.cpp,Compare lowercase SHA-256 over the original payload bytes.
 core.winding_surface_observations,tile_feather_weights,candidate,observations.hpp,winding_tiles,engine/tests/observations.cpp,Check feathering at boundaries.
 core.winding_surface_observations,tiles_from_volume_sources,alternative,field_inputs.hpp,tiles_from_volume_sources,engine/tests/field_inputs.cpp,Assemble phase-aligned volumes and normalized embedding channels from resident arrays. Source opening and receipts stay with the caller.
-sdk.__init__,Session.snapshot,alternative,session.hpp,load,tests/integration/sdk_integration.py,Check generation and field identity before the SDK packages the snapshot.
-sdk.__init__,Session.solve Session.resume Session.extend_budget,alternative,prepared.hpp,advance_until,tests/integration/sdk_integration.py,Check prepared recurrence advancement and cursor interpretation. The SDK also selects a locked action and handles managed state.
-sdk.__init__,Session.verify,candidate,prepared.hpp,verify,tests/integration/sdk_integration.py,Verify the prepared state through the selected session backend.
+sdk.__init__,Session.snapshot,alternative,session.hpp,load,python/sprezzatura/tests/sdk_integration.py,Check generation and field identity before the SDK packages the snapshot.
+sdk.__init__,Session.solve Session.resume Session.extend_budget,alternative,prepared.hpp,advance_until,python/sprezzatura/tests/sdk_integration.py,Check prepared recurrence advancement and cursor interpretation. The SDK also selects a locked action and handles managed state.
+sdk.__init__,Session.verify,candidate,prepared.hpp,verify,python/sprezzatura/tests/sdk_integration.py,Verify the prepared state through the selected session backend.
 sdk.__init__,inspect Session.plan Session.binary_sha256 Session.run_policy,control,,,,Executable inspection and policy orchestration for managed sessions.
 sdk._constraint_spill,BoundedArchive.seek BoundedArchive.seekable BoundedArchive.tell BoundedArchive.read map_payload,control,,,,Bound archive reads and map validated array payloads to temporary storage.
-sdk._constraint_spill,SpillConstraints.constant_gauge,alternative,restrict.h,wf_constraint_gauge_v1,tests/integration/native_restrict.py,Compare windowed gauge decisions across spill pages. Check FP32 separately.
+sdk._constraint_spill,SpillConstraints.constant_gauge,alternative,restrict.h,wf_constraint_gauge_v1,python/sprezzatura/tests/native_restrict.py,Compare windowed gauge decisions across spill pages. Check FP32 separately.
 sdk._constraint_spill,SpillConstraints.terms,alternative,sweeps.hpp,scroll_solve,engine/tests/sweeps.cpp,Compare coalescing and row order during native paged solves. No standalone Python iterator interface.
 sdk._constraint_spill,SpillConstraints.verifier,alternative,stream_verify.hpp,verify_streamed,engine/tests/stream_verify.cpp,Compare ownership of nonlocal rows and residuals across verification windows.
 sdk._engine,*,control,,,,Native binary discovery.
 sdk._native,*,control,,,,ABI adapter utilities.
-sdk.blocks,Blocks.exterior,candidate,blocks.h,wf_exterior_v1,tests/integration/native_blocks.py,Exterior lookup.
-sdk.blocks,Blocks.prepare,candidate,blocks.h,wf_prepare_crop_v1,tests/integration/native_blocks.py,Prepared crop.
-sdk.blocks,advance,candidate,blocks.h,wf_record_block_v1,tests/integration/native_blocks.py,Block update.
-sdk.blocks,gather_fixed,candidate,blocks.h,wf_gather_fixed_v1,tests/integration/native_blocks.py,Native fixed values.
+sdk.blocks,Blocks.exterior,candidate,blocks.h,wf_exterior_v1,python/sprezzatura/tests/native_blocks.py,Exterior lookup.
+sdk.blocks,Blocks.prepare,candidate,blocks.h,wf_prepare_crop_v1,python/sprezzatura/tests/native_blocks.py,Prepared crop.
+sdk.blocks,advance,candidate,blocks.h,wf_record_block_v1,python/sprezzatura/tests/native_blocks.py,Block update.
+sdk.blocks,gather_fixed,candidate,blocks.h,wf_gather_fixed_v1,python/sprezzatura/tests/native_blocks.py,Native fixed values.
 sdk.checkpoint,Writer.admit,candidate,checkpoint.h,wf_checkpoint_admit_v1,tests/integration/native_checkpoint.py,Checkpoint admit.
 sdk.checkpoint,Writer.box,candidate,checkpoint.h,wf_checkpoint_box_v1,tests/integration/native_checkpoint.py,Checkpoint box.
 sdk.checkpoint,Writer.check,candidate,checkpoint.h,wf_checkpoint_check_v1,tests/integration/native_checkpoint.py,Checkpoint check.
@@ -177,76 +177,76 @@ sdk.checkpoint,Writer.validate,candidate,checkpoint.h,wf_checkpoint_validate_v1,
 sdk.checkpoint,decode_chunk,candidate,checkpoint.h,wf_checkpoint_validate_v1,studio/tests/integration/test_mesh_extract_runner.py,Validate a leased mesh chunk without opening a writer.
 sdk.checkpoint,Writer.write,candidate,checkpoint.h,wf_checkpoint_write_v1,tests/integration/native_checkpoint.py,Checkpoint write.
 sdk.cli,*,control,,,,Historical SDK dispatch.
-sdk.coarse,CoarseSpace.add_block,candidate,coarse.h,wf_coarse_add_v1,tests/integration/native_coarse.py,Coarse add.
-sdk.coarse,CoarseSpace.export_csr,candidate,coarse.h,wf_coarse_export_v1,tests/integration/solver_binding.py,Copy a sealed coarse operator to independent native buffers.
-sdk.coarse,CoarseSpace.guard,candidate,coarse.h,wf_coarse_guard_v1,tests/integration/native_coarse.py,Coarse guard.
-sdk.coarse,CoarseSpace.import_csr,candidate,coarse.h,wf_coarse_import_v1,tests/integration/solver_binding.py,Restore a canonical coarse operator from native buffers.
-sdk.coarse,CoarseSpace.matrix,candidate,coarse.h,wf_coarse_seal_v1,tests/integration/native_coarse.py,Coarse seal.
-sdk.coarse,CoarseSpace.pass_blocks,candidate,coarse.h,wf_coarse_pass_v1,tests/integration/native_coarse.py,Coarse pass.
-sdk.coarse,CoarseSpace.prolong_box,candidate,coarse.h,wf_coarse_window_v1,tests/integration/native_coarse.py,Coarse window.
-sdk.coarse,CoarseSpace.prolong_nodes,candidate,coarse.h,wf_coarse_prolong_v1,tests/integration/native_coarse.py,Coarse prolong.
-sdk.coarse,CoarseSpace.reduce,candidate,coarse.h,wf_coarse_reduce_v1,tests/integration/native_coarse.py,Coarse reduce.
-sdk.coarse,CoarseSpace.restrict,candidate,coarse.h,wf_coarse_restrict_v1,tests/integration/native_coarse.py,Coarse restrict.
-sdk.coarse,CoarseSpace.setup,candidate,coarse.h,wf_coarse_factor_v1,tests/integration/native_coarse.py,Coarse factor.
-sdk.coarse,CoarseSpace.solve,candidate,coarse.h,wf_coarse_solve_v1,tests/integration/native_coarse.py,Coarse solve.
-sdk.coarse,CoarseSpace.solve_buffer,candidate,coarse.h,wf_coarse_solve_v1,tests/integration/native_coarse.py,Compute the correction and step from native double buffers.
-sdk.consensus,ConsensusOperator.apply ConsensusOperator.adjoint ConsensusOperator.center_weight ConsensusOperator.matvec ConsensusOperator.rhs ConsensusOperator.diagonal ConsensusOperator.residual ConsensusOperator.energy,candidate,consensus.h,wf_consensus_eval_v1,tests/integration/native_grid.py,Consensus objective dispatch.
-sdk.consensus,ConsensusOperator.from_core,candidate,consensus.h,wf_consensus_create_v1,tests/integration/native_grid.py,Compare grouped constraints and repeated nodes.
-sdk.consensus,ConsensusOperator.restrict,candidate,consensus.h,wf_consensus_restrict_v1,tests/integration/native_grid.py,Compare exterior values and crop ownership.
+sdk.coarse,CoarseSpace.add_block,candidate,coarse.h,wf_coarse_add_v1,python/sprezzatura/tests/native_coarse.py,Coarse add.
+sdk.coarse,CoarseSpace.export_csr,candidate,coarse.h,wf_coarse_export_v1,python/sprezzatura/tests/solver_binding.py,Copy a sealed coarse operator to independent native buffers.
+sdk.coarse,CoarseSpace.guard,candidate,coarse.h,wf_coarse_guard_v1,python/sprezzatura/tests/native_coarse.py,Coarse guard.
+sdk.coarse,CoarseSpace.import_csr,candidate,coarse.h,wf_coarse_import_v1,python/sprezzatura/tests/solver_binding.py,Restore a canonical coarse operator from native buffers.
+sdk.coarse,CoarseSpace.matrix,candidate,coarse.h,wf_coarse_seal_v1,python/sprezzatura/tests/native_coarse.py,Coarse seal.
+sdk.coarse,CoarseSpace.pass_blocks,candidate,coarse.h,wf_coarse_pass_v1,python/sprezzatura/tests/native_coarse.py,Coarse pass.
+sdk.coarse,CoarseSpace.prolong_box,candidate,coarse.h,wf_coarse_window_v1,python/sprezzatura/tests/native_coarse.py,Coarse window.
+sdk.coarse,CoarseSpace.prolong_nodes,candidate,coarse.h,wf_coarse_prolong_v1,python/sprezzatura/tests/native_coarse.py,Coarse prolong.
+sdk.coarse,CoarseSpace.reduce,candidate,coarse.h,wf_coarse_reduce_v1,python/sprezzatura/tests/native_coarse.py,Coarse reduce.
+sdk.coarse,CoarseSpace.restrict,candidate,coarse.h,wf_coarse_restrict_v1,python/sprezzatura/tests/native_coarse.py,Coarse restrict.
+sdk.coarse,CoarseSpace.setup,candidate,coarse.h,wf_coarse_factor_v1,python/sprezzatura/tests/native_coarse.py,Coarse factor.
+sdk.coarse,CoarseSpace.solve,candidate,coarse.h,wf_coarse_solve_v1,python/sprezzatura/tests/native_coarse.py,Coarse solve.
+sdk.coarse,CoarseSpace.solve_buffer,candidate,coarse.h,wf_coarse_solve_v1,python/sprezzatura/tests/native_coarse.py,Compute the correction and step from native double buffers.
+sdk.consensus,ConsensusOperator.apply ConsensusOperator.adjoint ConsensusOperator.center_weight ConsensusOperator.matvec ConsensusOperator.rhs ConsensusOperator.diagonal ConsensusOperator.residual ConsensusOperator.energy,candidate,consensus.h,wf_consensus_eval_v1,python/sprezzatura/tests/native_grid.py,Consensus objective dispatch.
+sdk.consensus,ConsensusOperator.from_core,candidate,consensus.h,wf_consensus_create_v1,python/sprezzatura/tests/native_grid.py,Compare grouped constraints and repeated nodes.
+sdk.consensus,ConsensusOperator.restrict,candidate,consensus.h,wf_consensus_restrict_v1,python/sprezzatura/tests/native_grid.py,Compare exterior values and crop ownership.
 sdk.consensus,ConsensusOperator.shape,control,,,,Return stored operator dimensions.
 sdk.diagnostics,*,control,,,,Runtime inspection.
-sdk.energy,Verification.check,candidate,energy.h,wf_energy_check_crop_v1,tests/integration/native_energy.py,Crop verification.
-sdk.energy,current_residual,candidate,energy.h,wf_energy_residual_v1,tests/integration/native_energy.py,Crop residual.
-sdk.energy,finish_core,candidate,energy.h,wf_energy_finish_v1,tests/integration/native_energy.py,Guarded correction.
-sdk.exact,verify,candidate,exact.h,wf_exact_verify_v1,tests/integration/native_exact.py,Exact verification.
+sdk.energy,Verification.check,candidate,energy.h,wf_energy_check_crop_v1,python/sprezzatura/tests/native_energy.py,Crop verification.
+sdk.energy,current_residual,candidate,energy.h,wf_energy_residual_v1,python/sprezzatura/tests/native_energy.py,Crop residual.
+sdk.energy,finish_core,candidate,energy.h,wf_energy_finish_v1,python/sprezzatura/tests/native_energy.py,Guarded correction.
+sdk.exact,verify,candidate,exact.h,wf_exact_verify_v1,python/sprezzatura/tests/native_exact.py,Exact verification.
 sdk.field,library_digest,control,,,,Hash the selected solver library and optionally probe it.
-sdk.field,solve_field,candidate,field.h,wf_field_solve_v1,tests/integration/native_field.py,Jacobi FP64 path only.
+sdk.field,solve_field,candidate,field.h,wf_field_solve_v1,python/sprezzatura/tests/native_field.py,Jacobi FP64 path only.
 sdk.global_residual,verify,candidate,global.h,wf_global_add_v1,tests/integration/native_global.py,Residual accumulation.
-sdk.grid,GridOperator.edge_weights,candidate,grid.h,wf_grid_apply_v1,tests/integration/native_grid.py,Check the edge weights operation on the shared grid operator.
-sdk.grid,GridOperator.gradient GridOperator.adjoint GridOperator.matvec GridOperator.diagonal GridOperator.rhs,candidate,grid.h,wf_grid_apply_v1,tests/integration/native_grid.py,Grid operator dispatch.
-sdk.grid,PhysicalGrid.interpolate,candidate,grid.h,wf_grid_sample_v1,tests/integration/native_grid.py,Single-point wrapper around the native batch sampler.
-sdk.grid,PhysicalGrid.point_stencil PhysicalGrid.constraint_stencil,candidate,grid.h,wf_grid_stencil_v1,tests/integration/native_grid.py,Physical stencil dispatch.
-sdk.grid,PhysicalGrid.sample,candidate,grid.h,wf_grid_sample_v1,tests/integration/native_grid.py,Physical sampling.
+sdk.grid,GridOperator.edge_weights,candidate,grid.h,wf_grid_apply_v1,python/sprezzatura/tests/native_grid.py,Check the edge weights operation on the shared grid operator.
+sdk.grid,GridOperator.gradient GridOperator.adjoint GridOperator.matvec GridOperator.diagonal GridOperator.rhs,candidate,grid.h,wf_grid_apply_v1,python/sprezzatura/tests/native_grid.py,Grid operator dispatch.
+sdk.grid,PhysicalGrid.interpolate,candidate,grid.h,wf_grid_sample_v1,python/sprezzatura/tests/native_grid.py,Single-point wrapper around the native batch sampler.
+sdk.grid,PhysicalGrid.point_stencil PhysicalGrid.constraint_stencil,candidate,grid.h,wf_grid_stencil_v1,python/sprezzatura/tests/native_grid.py,Physical stencil dispatch.
+sdk.grid,PhysicalGrid.sample,candidate,grid.h,wf_grid_sample_v1,python/sprezzatura/tests/native_grid.py,Physical sampling.
 sdk.migration,archive,control,,,,Preserve a stopped generation with external checkpoint and run digests. The native checkpoint codec verifies the stored chunks.
 sdk.migration,migrate,gap,,,,Refuse historical block conversion before writing. A fresh native recovery does not reconstruct the observation operator.
 sdk.migration,rollback,control,,,,Restore a pinned legacy filesystem generation into a fresh directory. Native field recovery does not perform this rollback.
-sdk.plan,Plan.bounds,candidate,plan.h,wf_plan_bounds_v1,tests/integration/native_plan.py,Plan bounds.
-sdk.plan,Plan.coupled,candidate,plan.h,wf_plan_coupling_v1,tests/integration/native_plan.py,Plan coupling.
-sdk.plan,Plan.run,candidate,plan.h,wf_plan_run_v1,tests/integration/native_plan.py,Plan run.
-sdk.plan,Plan.validate_cursor,candidate,plan.h,wf_plan_cursor_v1,tests/integration/native_plan.py,Plan cursor.
+sdk.plan,Plan.bounds,candidate,plan.h,wf_plan_bounds_v1,python/sprezzatura/tests/native_plan.py,Plan bounds.
+sdk.plan,Plan.coupled,candidate,plan.h,wf_plan_coupling_v1,python/sprezzatura/tests/native_plan.py,Plan coupling.
+sdk.plan,Plan.run,candidate,plan.h,wf_plan_run_v1,python/sprezzatura/tests/native_plan.py,Plan run.
+sdk.plan,Plan.validate_cursor,candidate,plan.h,wf_plan_cursor_v1,python/sprezzatura/tests/native_plan.py,Plan cursor.
 sdk._volume,Volume.confirm,control,,,,Check the pinned source bytes and library after sampling.
 sdk._volume,Volume.read,candidate,arrays.hpp,load_crop,tests/integration/native_ct.py,Read only requested ZYX boxes through the C++ array reader.
-sdk.prepared,PreparedRun.execute,candidate,pipeline.hpp,run,tests/integration/workflow_sdk.py,Build and resume from native observation recipes. Compare the field and verify the receipt.
-sdk.problem,FieldProblem.from_observations FieldProblem.prepared edge_rows,alternative,solve.hpp,prepare_rows,tests/integration/native_prepared.py,Compare observation validation and forward edge rows including positive halos and duplicate pairs.
-sdk.problem,FieldProblem.write,alternative,solve.hpp,prepare_rows,tests/integration/native_prepared.py,Compare prepared row files and fresh publication semantics.
-sdk.relations,solve_with_relations,candidate,relations.h,wf_relations_solve_v1,tests/integration/native_relations.py,Relational objective.
+sdk.prepared,PreparedRun.execute,candidate,pipeline.hpp,run,python/sprezzatura/tests/workflow_sdk.py,Build and resume from native observation recipes. Compare the field and verify the receipt.
+sdk.problem,FieldProblem.from_observations FieldProblem.prepared edge_rows,alternative,solve.hpp,prepare_rows,python/sprezzatura/tests/native_prepared.py,Compare observation validation and forward edge rows including positive halos and duplicate pairs.
+sdk.problem,FieldProblem.write,alternative,solve.hpp,prepare_rows,python/sprezzatura/tests/native_prepared.py,Compare prepared row files and fresh publication semantics.
+sdk.relations,solve_with_relations,candidate,relations.h,wf_relations_solve_v1,python/sprezzatura/tests/native_relations.py,Relational objective.
 sdk.restrict,NodeReadPlan.nbytes,control,,,,Account for immutable gather buffers and key metadata in the provider cache.
 sdk.restrict,StencilConstraints.__init__,candidate,restrict.h,wf_stencil_fold_v1,engine/tests/restrict.cpp,Coalesce repeated nodes exactly in the first occupied slot.
-sdk.restrict,StencilConstraints.restrict,candidate,restrict.h,wf_stencil_plan_create_v1,tests/integration/sdk_without_core.py,Verify local CSR and exterior values without the historical provider.
-sdk.restrict,StencilConstraints.constant_gauge,candidate,restrict.h,wf_constraint_gauge_v1,tests/integration/sdk_without_core.py,Reject unresolved absolute offsets.
-sdk.restrict,Rows.constant_gauge,candidate,restrict.h,wf_constraint_gauge_v1,tests/integration/native_restrict.py,Compare FP64 constant-mode decisions. The FP32 branch selects a distinct symbol.
+sdk.restrict,StencilConstraints.restrict,candidate,restrict.h,wf_stencil_plan_create_v1,python/sprezzatura/tests/sdk_without_core.py,Verify local CSR and exterior values without the historical provider.
+sdk.restrict,StencilConstraints.constant_gauge,candidate,restrict.h,wf_constraint_gauge_v1,python/sprezzatura/tests/sdk_without_core.py,Reject unresolved absolute offsets.
+sdk.restrict,Rows.constant_gauge,candidate,restrict.h,wf_constraint_gauge_v1,python/sprezzatura/tests/native_restrict.py,Compare FP64 constant-mode decisions. The FP32 branch selects a distinct symbol.
 sdk.restrict,Rows.validate_local_pairs Rows.with_targets,control,,,,Validate worker payloads and replace target arrays on immutable row descriptors.
-sdk.restrict,combine,candidate,restrict.h,wf_stencil_stack_v1,tests/integration/native_restrict.py,Stack restricted archives.
-sdk.restrict,constant_gauge,candidate,restrict.h,wf_constraint_gauge_v1,tests/integration/native_restrict.py,Gauge predicate.
-sdk.restrict,prepare restrict,candidate,restrict.h,wf_stencil_plan_create_v1,tests/integration/native_restrict.py,Stencil restriction.
-sdk.restrict,prepare_nodes,candidate,restrict.h,wf_node_plan_v1,tests/integration/native_restrict.py,Node ownership.
+sdk.restrict,combine,candidate,restrict.h,wf_stencil_stack_v1,python/sprezzatura/tests/native_restrict.py,Stack restricted archives.
+sdk.restrict,constant_gauge,candidate,restrict.h,wf_constraint_gauge_v1,python/sprezzatura/tests/native_restrict.py,Gauge predicate.
+sdk.restrict,prepare restrict,candidate,restrict.h,wf_stencil_plan_create_v1,python/sprezzatura/tests/native_restrict.py,Stencil restriction.
+sdk.restrict,prepare_nodes,candidate,restrict.h,wf_node_plan_v1,python/sprezzatura/tests/native_restrict.py,Node ownership.
 sdk.sampling,main,control,,,,Command entry for native CT sampling through the SDK.
 sdk.sampling,read_grid,control,,,,Validate the SDK surface NPZ and extract the point and normal arrays.
 sdk.sampling,sample_npy sample_ct_stack,candidate,ct.h,wf_ct_stack_v1,tests/integration/native_ct.py,CT sampling without Zarr staging.
 sdk.sampling,sample_zarr,candidate,ct.h,wf_ct_crop_stack_v1,tests/integration/native_ct.py,Sample staged Zarr crops.
-sdk.schwarz,solve_schwarz,candidate,schwarz.h,wf_schwarz_solve_history_v1,tests/integration/native_schwarz.py,Ordered solve with history.
-sdk.science,GlobalField.solve GlobalField.resume,candidate,sweeps.hpp,scroll_solve,tests/integration/workflow_sdk.py,Solve global native sweeps with an absolute budget.
-sdk.science,GlobalField.verify,candidate,sweeps.hpp,verify_sweeps,tests/integration/workflow_sdk.py,Reopen a pinned native configuration and verify global convergence.
+sdk.schwarz,solve_schwarz,candidate,schwarz.h,wf_schwarz_solve_history_v1,python/sprezzatura/tests/native_schwarz.py,Ordered solve with history.
+sdk.science,GlobalField.solve GlobalField.resume,candidate,sweeps.hpp,scroll_solve,python/sprezzatura/tests/workflow_sdk.py,Solve global native sweeps with an absolute budget.
+sdk.science,GlobalField.verify,candidate,sweeps.hpp,verify_sweeps,python/sprezzatura/tests/workflow_sdk.py,Reopen a pinned native configuration and verify global convergence.
 sdk.science,Reconstruction.from_options Reconstruction.load Reconstruction.config Reconstruction.workspace,control,,,,Bind a native recipe and directory. Check saved inputs on resume.
-sdk.science,Reconstruction.plan,candidate,pipeline.hpp,plan,tests/integration/workflow_sdk.py,Plan the native recipe.
-sdk.science,Reconstruction.prepare Reconstruction.run,candidate,pipeline.hpp,run,tests/integration/workflow_sdk.py,Use the native workflow for CT preparation and execution.
-sdk.science,Reconstruction.verify,candidate,pipeline.hpp,verify,tests/integration/workflow_sdk.py,Check streamed convergence and field integrity.
-sdk.solver,solve_rows,candidate,solver.h,wf_solve_rows_v1,tests/integration/solver_binding.py,Check fixed boundaries and residuals.
+sdk.science,Reconstruction.plan,candidate,pipeline.hpp,plan,python/sprezzatura/tests/workflow_sdk.py,Plan the native recipe.
+sdk.science,Reconstruction.prepare Reconstruction.run,candidate,pipeline.hpp,run,python/sprezzatura/tests/workflow_sdk.py,Use the native workflow for CT preparation and execution.
+sdk.science,Reconstruction.verify,candidate,pipeline.hpp,verify,python/sprezzatura/tests/workflow_sdk.py,Check streamed convergence and field integrity.
+sdk.solver,solve_rows,candidate,solver.h,wf_solve_rows_v1,python/sprezzatura/tests/solver_binding.py,Check fixed boundaries and residuals.
 sdk.sweeps,run,alternative,sweeps.hpp,scroll_solve,engine/tests/sweeps.cpp,Native session format and crash recovery differ.
 core.winding_surface_observations,reduced_tile_fields,alternative,winding_import.hpp,read_winding_member,engine/tests/winding_import.cpp,Reduced whole-scroll tiles store oriented normals and the phase gradient. Native import of those members is pending.
 sdk.commands,*,control,,,,Generated typed wrappers that run catalogue commands through libsprezzatura.
 sdk.workflow,*,control,,,,In-process dispatch of executable commands through the libsprezzatura C ABI.
 sdk.worker,*,control,,,,Validate isolated queue requests and verify worker identities receipts and products.
-sdk.field,cuda_identity,candidate,field.h,wf_cuda_get_identity_v1,tests/integration/cuda_field.py,CUDA device identity.
+sdk.field,cuda_identity,candidate,field.h,wf_cuda_get_identity_v1,python/sprezzatura/tests/cuda_field.py,CUDA device identity.
 sdk.field,error_text,control,,,,Expand a bounded error buffer with wf_last_error_v1.
-sdk.relations,robust_weights,candidate,relations.h,wf_robust_weights_v1,tests/integration/native_relations.py,Profiled Huber weights without a solve.
+sdk.relations,robust_weights,candidate,relations.h,wf_robust_weights_v1,python/sprezzatura/tests/native_relations.py,Profiled Huber weights without a solve.

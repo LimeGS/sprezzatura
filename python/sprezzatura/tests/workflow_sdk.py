@@ -1,6 +1,6 @@
 """In-process workflow from Python through libsprezzatura (SPREZZATURA_LIBRARY).
 
-Usage: python3 tests/integration/workflow_sdk.py SCRATCH_DIR
+Usage: python3 python/sprezzatura/tests/workflow_sdk.py SCRATCH_DIR
 Needs only the standard library and the sprezzatura package on the path.
 """
 

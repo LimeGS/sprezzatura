@@ -52,8 +52,8 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-005 | `docs/ref/consensus.md` | The consensus operator MUST eliminate one weighted mean per positive-mass group. | On the dyadic fixture, compare every matrix column, right-hand side and energy exactly with the independent pair expansion. | TEST | `tests/integration/native_grid.py` |
-| NUM-006 | `engine/include/wf/consensus.hpp` | WHEN a caller restricts the operator, the restriction MUST retain exterior-only observations in group means. | For both exterior fields, compare the restricted equations exactly with the dense calculation that includes every group member. | TEST | `tests/integration/native_grid.py` |
+| NUM-005 | `docs/ref/consensus.md` | The consensus operator MUST eliminate one weighted mean per positive-mass group. | On the dyadic fixture, compare every matrix column, right-hand side and energy exactly with the independent pair expansion. | TEST | `python/sprezzatura/tests/native_grid.py` |
+| NUM-006 | `engine/include/wf/consensus.hpp` | WHEN a caller restricts the operator, the restriction MUST retain exterior-only observations in group means. | For both exterior fields, compare the restricted equations exactly with the dense calculation that includes every group member. | TEST | `python/sprezzatura/tests/native_grid.py` |
 
 ## C-NUM-003 Resident CPU field solve
 
@@ -101,9 +101,9 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-012 | `docs/ref/field-cuda.md` | IF the requested CUDA device is unavailable, THEN the SDK MUST fail the solve without CPU fallback. | On a CUDA host, request the invalid ordinal in the hardware check. Expect an SDK error. | TEST | `tests/integration/cuda_field.py` |
-| NUM-013 | `docs/ref/field-cuda.md` | The CUDA solver MUST decide convergence from the original binary64 free residual. | On one GPU, match the dense decision at budgets 0, 1 and 500 in each precision. Compare norms with relative and absolute tolerances 2e-13. | TEST | `tests/integration/cuda_field.py` |
-| NUM-014 | `docs/ref/field-cuda.md` | The two-device replay check MUST exercise every selected worker device in each precision. | On two matching GPUs, retain both JSON records. Require positive iteration counts on every selected device and matching replay metadata. | TEST | `tests/integration/cuda_multi_field.py` |
+| NUM-012 | `docs/ref/field-cuda.md` | IF the requested CUDA device is unavailable, THEN the SDK MUST fail the solve without CPU fallback. | On a CUDA host, request the invalid ordinal in the hardware check. Expect an SDK error. | TEST | `python/sprezzatura/tests/cuda_field.py` |
+| NUM-013 | `docs/ref/field-cuda.md` | The CUDA solver MUST decide convergence from the original binary64 free residual. | On one GPU, match the dense decision at budgets 0, 1 and 500 in each precision. Compare norms with relative and absolute tolerances 2e-13. | TEST | `python/sprezzatura/tests/cuda_field.py` |
+| NUM-014 | `docs/ref/field-cuda.md` | The two-device replay check MUST exercise every selected worker device in each precision. | On two matching GPUs, retain both JSON records. Require positive iteration counts on every selected device and matching replay metadata. | TEST | `python/sprezzatura/tests/cuda_multi_field.py` |
 | NUM-037 | `engine/include/wf/field_cells.h` | The CUDA solver MUST reject a cell row description that differs from the CSR rows of its input. | Pack the chained fixture without a device. Change one weight by one unit in the last place. Then move one cell, share one point, remove one first point and add one unused point. Then add one group and place one cell outside the grid. Require a failure for each change. | TEST | `engine/tests/field_cells.cpp` |
 | NUM-038 | `docs/ref/field-cuda.md` | The cell row kernels MUST reproduce the normal product of the described CSR rows. | Run the kernel arithmetic on the host for 64 described rows. Compare with the CSR product. Require a maximum difference of at most 1e-13 of the largest entry in FP64 and 2e-5 in FP32. | TEST | `engine/tests/field_cells.cpp` |
 | NUM-039 | `docs/ref/field-cuda.md` | WHEN the caller supplies cell rows, the CUDA solver MUST decide convergence from the binary64 CSR rows on the host. | On one GPU, solve the chained fixture through the cell row entry points at budgets 0, 1 and 5000 in each precision. Recompute the free residual of the CSR rows on the host. Compare the reported norm with relative and absolute tolerances 2e-13. Require equal repeated results. | TEST | `engine/tests/field_cells.cpp` |
@@ -153,9 +153,9 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-019 | `engine/include/wf/plan.h` | The coordinator MUST NOT publish a block outside its commit event. | Raise a provider exception before the first submission. Check the propagated exception, empty checkpoint chunks and next block 0. | TEST | `tests/integration/native_plan.py` |
-| NUM-020 | `engine/include/wf/energy.h` | IF the energy bound is infinite, THEN the guard MUST NOT authorize the proposed move. | Use the maximum binary64 target in the two-node fixture. Expect an unavailable upper bound and retention of the feasible core. | TEST | `tests/integration/native_energy.py` |
-| NUM-021 | `engine/include/wf/coarse.h` | The coarse coordinator MUST reduce worker contributions in original block order. | Compare the ordered reduction fixture across worker counts and restart. Require identical resumed and uninterrupted snapshots. | TEST | `tests/integration/native_coarse.py` |
+| NUM-019 | `engine/include/wf/plan.h` | The coordinator MUST NOT publish a block outside its commit event. | Raise a provider exception before the first submission. Check the propagated exception, empty checkpoint chunks and next block 0. | TEST | `python/sprezzatura/tests/native_plan.py` |
+| NUM-020 | `engine/include/wf/energy.h` | IF the energy bound is infinite, THEN the guard MUST NOT authorize the proposed move. | Use the maximum binary64 target in the two-node fixture. Expect an unavailable upper bound and retention of the feasible core. | TEST | `python/sprezzatura/tests/native_energy.py` |
+| NUM-021 | `engine/include/wf/coarse.h` | The coarse coordinator MUST reduce worker contributions in original block order. | Compare the ordered reduction fixture across worker counts and restart. Require identical resumed and uninterrupted snapshots. | TEST | `python/sprezzatura/tests/native_coarse.py` |
 
 ## C-NUM-007 Saved-field residual verification
 
@@ -177,7 +177,7 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-022 | `docs/ref/field-dispatch.md` | The small-grid verifier MUST compare the free residual using exact arithmetic on binary inputs. | With unit target and tolerance 0.5, accept the value 0.5 and reject the next representable value toward zero. | TEST | `tests/integration/native_exact.py` |
+| NUM-022 | `docs/ref/field-dispatch.md` | The small-grid verifier MUST compare the free residual using exact arithmetic on binary inputs. | With unit target and tolerance 0.5, accept the value 0.5 and reject the next representable value toward zero. | TEST | `python/sprezzatura/tests/native_exact.py` |
 | NUM-023 | `engine/include/wf/exact.h` | WHEN the exact reference norm is zero, the verifier MUST report NaN for the relative residual. | Inspect the zero-reference branch. Require a quiet NaN in the C report before any Python display conversion. | INSPECTION | `engine/src/solvers/exact.cpp` |
 
 ## C-NUM-008 File-backed stencil conversion
@@ -200,9 +200,9 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-024 | `docs/explanation/prepared-spill.md` | IF a group exceeds the row budget, THEN the converter MUST reject it before enumerating pairs. | With 2,049 positive members and 2,097,152 available rows, expect a 2,098,176-row budget error without calling pair enumeration. | TEST | `tests/integration/native_prepared.py` |
-| NUM-025 | `docs/explanation/prepared-spill.md` | The converter MUST apply the output width limit after coefficient cancellation. | In the repeated-slot fixture, accept the five-term contrast at limit five. Reject the same row at limit four. | TEST | `tests/integration/native_prepared.py` |
-| NUM-026 | `docs/explanation/prepared-spill.md` | The spill verifier MUST evaluate the original coalesced observations independently of the expanded contrasts. | Compare windowed normals against the full original equations. Exercise a spilled solve with full restriction disabled. | TEST | `tests/integration/native_prepared.py` |
+| NUM-024 | `docs/explanation/prepared-spill.md` | IF a group exceeds the row budget, THEN the converter MUST reject it before enumerating pairs. | With 2,049 positive members and 2,097,152 available rows, expect a 2,098,176-row budget error without calling pair enumeration. | TEST | `python/sprezzatura/tests/native_prepared.py` |
+| NUM-025 | `docs/explanation/prepared-spill.md` | The converter MUST apply the output width limit after coefficient cancellation. | In the repeated-slot fixture, accept the five-term contrast at limit five. Reject the same row at limit four. | TEST | `python/sprezzatura/tests/native_prepared.py` |
+| NUM-026 | `docs/explanation/prepared-spill.md` | The spill verifier MUST evaluate the original coalesced observations independently of the expanded contrasts. | Compare windowed normals against the full original equations. Exercise a spilled solve with full restriction disabled. | TEST | `python/sprezzatura/tests/native_prepared.py` |
 
 ## C-NUM-009 Rational CPU oracle
 

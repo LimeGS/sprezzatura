@@ -15,7 +15,7 @@ from sprezzatura import EngineError, FieldProblem, Session
 from sprezzatura.solver import solve_rows
 
 LIBRARY = Path(os.environ["WF_SOLVER_LIBRARY"]).resolve(strict=True)
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 
 
 class Binding(unittest.TestCase):

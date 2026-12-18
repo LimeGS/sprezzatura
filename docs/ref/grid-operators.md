@@ -72,7 +72,7 @@ last command needs the scientific environment with the installed Core and SDK.
 cmake -S . -B build/grid -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build/grid --target grid_test wf_solver --parallel 2
 ctest --test-dir build/grid --output-on-failure --no-tests=error -R '^grid-operators$'
-"$SCIENCE_PYTHON" -I tests/integration/native_grid.py build/grid/grid_test
+"$SCIENCE_PYTHON" -I python/sprezzatura/tests/native_grid.py build/grid/grid_test
 ```
 
 The C++ tests cover the adjoint identity, hand-calculated pair and edge

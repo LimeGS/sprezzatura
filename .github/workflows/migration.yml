@@ -169,7 +169,7 @@ jobs:
           "$py" -m pip install numpy==2.4.6
           (cd "$RUNNER_TEMP/distributions" && "$py" -m pip install --no-index --no-deps --require-hashes -r science.txt)
           export WF_SOLVER_LIBRARY="$RUNNER_TEMP/cpu/libwf_solver.so"
-          "$py" -I tests/integration/sdk_without_core.py
+          "$py" -I python/sprezzatura/tests/sdk_without_core.py
       - name: Compare a Python-free runtime with the installed SDK
         run: |
           export PATH="$RUNNER_TEMP/cpu:$PATH"

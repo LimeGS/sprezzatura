@@ -93,6 +93,7 @@ Neither the role nor the comparison target establishes a native implementation o
 Edit [science-map.csv](../../records/inventory/science-map.csv) when you review a function.
 Use a dotted module with prefix `core`, `cli` or `sdk`, then space-separated qualified names.
 Only AI, control and reference rows can use a module default of `*`.
-For each native route, name a header under `engine/include/wf`, a symbol, a related file under `tests` and the scope.
+For each native route, name a header under `engine/include/wf`, a symbol, a comparison test and the scope.
+Find Python binding tests in `python/sprezzatura/tests`.
 The tool rejects duplicate mappings, stale names, missing files and symbols without a matching header token followed by an opening parenthesis.
 This text check cannot resolve overloads or verify test assertions. Run the linked tests separately.

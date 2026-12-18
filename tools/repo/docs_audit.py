@@ -62,7 +62,12 @@ def examples(text: str, cwd: Path = ROOT) -> list[str]:
                 for token in tokens[1:]:
                     if (
                         token.removeprefix("./").startswith(
-                            ("tools/", "tests/", "benchmarks/")
+                            (
+                                "tools/",
+                                "tests/",
+                                "benchmarks/",
+                                "python/sprezzatura/tests/",
+                            )
                         )
                         and token.endswith((".py", ".sh"))
                         and not (cwd / token).is_file()

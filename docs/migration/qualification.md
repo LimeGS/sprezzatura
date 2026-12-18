@@ -145,8 +145,8 @@ Missing or mismatched authorization blocks the job. The launcher selects
 physical indices on the host and sets visibility for the child processes.
 Dry plans and CPU jobs need no reservation.
 Set `CUDAARCHS` to the actual device architectures for the fresh CMake build.
-Both run [the one-device comparison](../../tests/integration/cuda_field.py). The multi-GPU
-campaign also checks [worker activity and restart](../../tests/integration/cuda_multi_field.py)
+Both run [the one-device comparison](../../python/sprezzatura/tests/cuda_field.py). The multi-GPU
+campaign also checks [worker activity and restart](../../python/sprezzatura/tests/cuda_multi_field.py)
 on ordinals 0 and 1. Keep the GPU SLIM and real-volume evidence separate.
 
 ## Local targets
@@ -254,7 +254,7 @@ can differ. Keep the first pair under `dist/` with `summary.json`.
 The wheel is installed with `--no-index --no-deps` into a fresh virtual
 environment. The check compares installed distributions to the bootstrap
 inventory, runs `pip check`, checks the type marker and CLI help, plans the
-coupled CPU fixture, and runs `tests/integration/sdk_integration.py` against that install.
+coupled CPU fixture, and runs `python/sprezzatura/tests/sdk_integration.py` against that install.
 A successful receipt covers only the minimal SDK and its native process.
 Science, CUDA and Studio have separate checks.
 

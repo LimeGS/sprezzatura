@@ -26,9 +26,9 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-001 | `docs/ref/sdk.md` | The converter MUST scale each edge target by its physical axis spacing. | Solve the two-node X edge with gradients 1 and 3, spacing 3 and anchor 2. Expect exactly (2, 8). | TEST | `tests/integration/sdk_integration.py` |
-| SDK-002 | `docs/ref/sdk.md` | IF an edge target underflows, THEN the converter MUST reject publication. | With gradient and spacing both 1e-200, expect ValueError and no output file. | TEST | `tests/integration/sdk_integration.py` |
-| SDK-003 | `docs/ref/sdk.md` | The writer MUST NOT replace a published row file. | Write the converted fixture twice at the same path. Expect FileExistsError on the second call. | TEST | `tests/integration/sdk_integration.py` |
+| SDK-001 | `docs/ref/sdk.md` | The converter MUST scale each edge target by its physical axis spacing. | Solve the two-node X edge with gradients 1 and 3, spacing 3 and anchor 2. Expect exactly (2, 8). | TEST | `python/sprezzatura/tests/sdk_integration.py` |
+| SDK-002 | `docs/ref/sdk.md` | IF an edge target underflows, THEN the converter MUST reject publication. | With gradient and spacing both 1e-200, expect ValueError and no output file. | TEST | `python/sprezzatura/tests/sdk_integration.py` |
+| SDK-003 | `docs/ref/sdk.md` | The writer MUST NOT replace a published row file. | Write the converted fixture twice at the same path. Expect FileExistsError on the second call. | TEST | `python/sprezzatura/tests/sdk_integration.py` |
 
 ## C-SDK-002 Durable CPU sessions and SDK command
 
@@ -50,10 +50,10 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-004 | `docs/ref/sdk.md` | WHEN verification finds an incomplete session, the SDK command MUST return exit status 2. | Verify the coupled fixture after one step. Expect exit 2 and a JSON receipt with converged=false. | TEST | `tests/integration/sdk_integration.py` |
-| SDK-005 | `docs/ref/native.md` | WHEN the absolute target equals the committed cursor, the session MUST NOT advance the solver. | Call extend_budget(2) twice on the snapshot fixture. Expect equal reports with cursor 2. | TEST | `tests/integration/sdk_integration.py` |
-| SDK-006 | `docs/ref/sdk.md` | IF a requested AMG strategy conflicts with spill mode, THEN the SDK MUST reject the request. | Inspect the coupled fixture with amg=True and spill_rows=True. Expect EngineError. | TEST | `tests/integration/sdk_integration.py` |
-| SDK-007 | `docs/ref/sdk.md` | IF the Schwarz partition differs, THEN the session MUST reject resume. | Resume the saved Schwarz fixture with another width. Expect EngineError. | TEST | `tests/integration/sdk_integration.py` |
+| SDK-004 | `docs/ref/sdk.md` | WHEN verification finds an incomplete session, the SDK command MUST return exit status 2. | Verify the coupled fixture after one step. Expect exit 2 and a JSON receipt with converged=false. | TEST | `python/sprezzatura/tests/sdk_integration.py` |
+| SDK-005 | `docs/ref/native.md` | WHEN the absolute target equals the committed cursor, the session MUST NOT advance the solver. | Call extend_budget(2) twice on the snapshot fixture. Expect equal reports with cursor 2. | TEST | `python/sprezzatura/tests/sdk_integration.py` |
+| SDK-006 | `docs/ref/sdk.md` | IF a requested AMG strategy conflicts with spill mode, THEN the SDK MUST reject the request. | Inspect the coupled fixture with amg=True and spill_rows=True. Expect EngineError. | TEST | `python/sprezzatura/tests/sdk_integration.py` |
+| SDK-007 | `docs/ref/sdk.md` | IF the Schwarz partition differs, THEN the session MUST reject resume. | Resume the saved Schwarz fixture with another width. Expect EngineError. | TEST | `python/sprezzatura/tests/sdk_integration.py` |
 
 ## C-SDK-003 In-process prepared solver
 
@@ -75,7 +75,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-008 | `docs/adr/0009-solver-binding.md` | The binding MUST return the same verified report as the corresponding executable solve. | Compare fresh ramp reports exactly for Jacobi, AMG and both tested Schwarz configurations at budgets 0, 3 and 100. | TEST | `tests/integration/solver_binding.py` |
+| SDK-008 | `docs/adr/0009-solver-binding.md` | The binding MUST return the same verified report as the corresponding executable solve. | Compare fresh ramp reports exactly for Jacobi, AMG and both tested Schwarz configurations at budgets 0, 3 and 100. | TEST | `python/sprezzatura/tests/solver_binding.py` |
 
 ## C-SDK-004 Scientific prepared conversion and verification
 
@@ -97,12 +97,12 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-009 | `docs/adr/0008-prepared-cpu.md` | IF grid edges exceed the selected row budget, THEN the adapter MUST reject the grid before loading observations. | Present a resident 32 × 32 × 64 grid. Expect rejection of 191,488 edges before the observation reader runs. | TEST | `tests/integration/native_prepared.py` |
-| SDK-010 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST preserve the observation mask independently of positive gradient weights. | Read the cross-frontend publication through FieldSource. Expect the original mask exactly and 71 observed nodes. | TEST | `tests/integration/native_prepared.py` |
-| SDK-011 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST preserve finite fixed values exactly. | Verify the resumed cross-frontend fixture. Expect fixed_storage_max_error equal to zero. | TEST | `tests/integration/native_prepared.py` |
-| SDK-012 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST verify the decoded field against the original constraints. | Resume the cross-frontend fixture to 128. Expect global_converged=true and an equal independent verification report. | TEST | `tests/integration/native_prepared.py` |
-| SDK-013 | `docs/ref/sdk.md` | WHILE the verifier measures the global residual, the adapter MUST retain the shared generation lock. | During global residual verification, try a nonblocking exclusive lock on state. Expect BlockingIOError for build, resume and verify. | TEST | `tests/integration/native_prepared.py` |
-| SDK-132 | `docs/ref/sdk.md` | The arrays SDK MUST run without the historical Python Core. | Install NumPy and the SDK with the matching host library. Check stencil restriction, resident and spilled rows, global residuals and byte-exact archive restoration. | TEST | `tests/integration/sdk_without_core.py` |
+| SDK-009 | `docs/adr/0008-prepared-cpu.md` | IF grid edges exceed the selected row budget, THEN the adapter MUST reject the grid before loading observations. | Present a resident 32 × 32 × 64 grid. Expect rejection of 191,488 edges before the observation reader runs. | TEST | `python/sprezzatura/tests/native_prepared.py` |
+| SDK-010 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST preserve the observation mask independently of positive gradient weights. | Read the cross-frontend publication through FieldSource. Expect the original mask exactly and 71 observed nodes. | TEST | `python/sprezzatura/tests/native_prepared.py` |
+| SDK-011 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST preserve finite fixed values exactly. | Verify the resumed cross-frontend fixture. Expect fixed_storage_max_error equal to zero. | TEST | `python/sprezzatura/tests/native_prepared.py` |
+| SDK-012 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST verify the decoded field against the original constraints. | Resume the cross-frontend fixture to 128. Expect global_converged=true and an equal independent verification report. | TEST | `python/sprezzatura/tests/native_prepared.py` |
+| SDK-013 | `docs/ref/sdk.md` | WHILE the verifier measures the global residual, the adapter MUST retain the shared generation lock. | During global residual verification, try a nonblocking exclusive lock on state. Expect BlockingIOError for build, resume and verify. | TEST | `python/sprezzatura/tests/native_prepared.py` |
+| SDK-132 | `docs/ref/sdk.md` | The arrays SDK MUST run without the historical Python Core. | Install NumPy and the SDK with the matching host library. Check stencil restriction, resident and spilled rows, global residuals and byte-exact archive restoration. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
 
 ## C-SDK-005 Resident field solve
 
@@ -124,9 +124,9 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-014 | `docs/ref/field-sdk.md` | WHEN the budget is zero, the solver MUST check the initial field. | For the free-node CPU fixture expect reason maxiter with zero iterations. With every node fixed expect convergence and scale 1. | TEST | `tests/integration/native_field.py` |
-| SDK-015 | `docs/ref/field-sdk.md` | The SDK MUST return independent field storage. | Solve from the read-only initial array at zero budget. Expect no shared memory with the returned field. | TEST | `tests/integration/native_field.py` |
-| SDK-016 | `docs/ref/field-sdk.md` | The CUDA adapter MUST preserve the original hard values in both iteration precisions. | On CUDA solve the grouped fixture in FP32 and FP64. Compare the returned anchor values with the original values exactly. | TEST | `tests/integration/cuda_field.py` |
+| SDK-014 | `docs/ref/field-sdk.md` | WHEN the budget is zero, the solver MUST check the initial field. | For the free-node CPU fixture expect reason maxiter with zero iterations. With every node fixed expect convergence and scale 1. | TEST | `python/sprezzatura/tests/native_field.py` |
+| SDK-015 | `docs/ref/field-sdk.md` | The SDK MUST return independent field storage. | Solve from the read-only initial array at zero budget. Expect no shared memory with the returned field. | TEST | `python/sprezzatura/tests/native_field.py` |
+| SDK-016 | `docs/ref/field-sdk.md` | The CUDA adapter MUST preserve the original hard values in both iteration precisions. | On CUDA solve the grouped fixture in FP32 and FP64. Compare the returned anchor values with the original values exactly. | TEST | `python/sprezzatura/tests/cuda_field.py` |
 
 ## C-SDK-006 Block dispatch and scientific CLI
 
@@ -148,9 +148,9 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-017 | `docs/ref/field-dispatch.md` | WHERE the preparation cache is enabled, the solver MUST refresh exterior values on every visit. | Compare the three-sweep mutable-provider fixture with capacities 0 and 65,536 bytes. Expect identical decoded fields and two cache hits with reuse. | TEST | `tests/integration/native_blocks.py` |
-| SDK-018 | `docs/ref/field-dispatch.md` | WHEN a block checkpoint resumes, the scheduler MUST continue at the next unfinished block. | Resume the CPU interruption fixture. Compare all committed chunk hashes exactly with the uninterrupted run. Check the count of remaining local solves. | TEST | `tests/integration/native_field_pipeline.py` |
-| SDK-019 | `docs/ref/field-pipeline.md` | IF a selected native library is unavailable, THEN the scientific CLI MUST reject the native solve. | Use the missing-library prepared fixture. Expect exit 1 or 2 and a native or library diagnostic on stderr. | TEST | `tests/integration/native_field_pipeline.py` |
+| SDK-017 | `docs/ref/field-dispatch.md` | WHERE the preparation cache is enabled, the solver MUST refresh exterior values on every visit. | Compare the three-sweep mutable-provider fixture with capacities 0 and 65,536 bytes. Expect identical decoded fields and two cache hits with reuse. | TEST | `python/sprezzatura/tests/native_blocks.py` |
+| SDK-018 | `docs/ref/field-dispatch.md` | WHEN a block checkpoint resumes, the scheduler MUST continue at the next unfinished block. | Resume the CPU interruption fixture. Compare all committed chunk hashes exactly with the uninterrupted run. Check the count of remaining local solves. | TEST | `python/sprezzatura/tests/native_field_pipeline.py` |
+| SDK-019 | `docs/ref/field-pipeline.md` | IF a selected native library is unavailable, THEN the scientific CLI MUST reject the native solve. | Use the missing-library prepared fixture. Expect exit 1 or 2 and a native or library diagnostic on stderr. | TEST | `python/sprezzatura/tests/native_field_pipeline.py` |
 
 ## C-SDK-007 Scientific checkpoint migration and rollback
 
@@ -172,10 +172,10 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-020 | `docs/guides/field/checkpoint-migration.md` | The migrator MUST preserve the decoded field exactly. | Migrate the stopped one-sweep block fixture. Compare source and destination arrays element by element before resume. | TEST | `tests/integration/native_field_pipeline.py` |
-| SDK-021 | `docs/guides/field/checkpoint-migration.md` | The migrator MUST initialize the destination cursor at zero. | Read the new block checkpoint. Expect next_block=0 and an empty completed_sweeps list. | TEST | `tests/integration/native_field_pipeline.py` |
-| SDK-022 | `docs/guides/field/checkpoint-migration.md` | IF the checkpoint pin differs, THEN the rollback command MUST refuse restoration. | Use the all-zero pin on the migration fixture. Expect ValueError and no restored directory. | TEST | `tests/integration/sdk_rollback.py` |
-| SDK-023 | `docs/guides/field/checkpoint-migration.md` | The rollback command MUST restore the committed generation byte for byte. | Restore the archive with the original pin. Compare each restored file byte for byte against the committed snapshot. | TEST | `tests/integration/sdk_rollback.py` |
+| SDK-020 | `docs/guides/field/checkpoint-migration.md` | The migrator MUST preserve the decoded field exactly. | Migrate the stopped one-sweep block fixture. Compare source and destination arrays element by element before resume. | TEST | `python/sprezzatura/tests/native_field_pipeline.py` |
+| SDK-021 | `docs/guides/field/checkpoint-migration.md` | The migrator MUST initialize the destination cursor at zero. | Read the new block checkpoint. Expect next_block=0 and an empty completed_sweeps list. | TEST | `python/sprezzatura/tests/native_field_pipeline.py` |
+| SDK-022 | `docs/guides/field/checkpoint-migration.md` | IF the checkpoint pin differs, THEN the rollback command MUST refuse restoration. | Use the all-zero pin on the migration fixture. Expect ValueError and no restored directory. | TEST | `python/sprezzatura/tests/sdk_rollback.py` |
+| SDK-023 | `docs/guides/field/checkpoint-migration.md` | The rollback command MUST restore the committed generation byte for byte. | Restore the archive with the original pin. Compare each restored file byte for byte against the committed snapshot. | TEST | `python/sprezzatura/tests/sdk_rollback.py` |
 
 ## C-SDK-008 Scientific reconstruction, independent field and mesh
 
@@ -197,9 +197,9 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-024 | `docs/ref/sdk.md` | The global verifier MUST leave the published generation unchanged. | Resume the paused CPU demo and verify it. Expect the same receipt and an unchanged workspace snapshot. | TEST | `tests/integration/scientific_sdk.py` |
-| SDK-025 | `docs/ref/sdk.md` | WHEN the caller extends a sweep budget, the SDK MUST preserve the original generation. | Extend the one-sweep synthetic run to two in a separate directory. Expect two completed sweeps and an unchanged source snapshot. | TEST | `tests/integration/scientific_sdk.py` |
-| SDK-026 | `docs/ref/sdk.md` | IF a prepared field lacks global convergence, THEN the extractor MUST reject the request. | Request extraction after the first incomplete cross-frontend step. Expect a ValueError identifying the convergence requirement. | TEST | `tests/integration/native_prepared.py` |
+| SDK-024 | `docs/ref/sdk.md` | The global verifier MUST leave the published generation unchanged. | Resume the paused CPU demo and verify it. Expect the same receipt and an unchanged workspace snapshot. | TEST | `python/sprezzatura/tests/scientific_sdk.py` |
+| SDK-025 | `docs/ref/sdk.md` | WHEN the caller extends a sweep budget, the SDK MUST preserve the original generation. | Extend the one-sweep synthetic run to two in a separate directory. Expect two completed sweeps and an unchanged source snapshot. | TEST | `python/sprezzatura/tests/scientific_sdk.py` |
+| SDK-026 | `docs/ref/sdk.md` | IF a prepared field lacks global convergence, THEN the extractor MUST reject the request. | Request extraction after the first incomplete cross-frontend step. Expect a ValueError identifying the convergence requirement. | TEST | `python/sprezzatura/tests/native_prepared.py` |
 
 ## C-SDK-009 Integrated scroll notebook
 
@@ -599,7 +599,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | SDK-104 | `docs/ref/workflow-sdk.md` | The Python package MUST provide one function for each catalogue command with every option of that command. | Regenerate the module in check mode. Expect no change, a function per command and each option as a parameter that is required exactly when the catalogue requires it. | TEST | `tests/unit/sdk_commands_test.py` |
-| SDK-105 | `docs/ref/workflow-sdk.md` | The Python package MUST run a mapping configuration as a file in the configuration directory. | Run the demo recipe as a mapping to the field stage, then resume and verify. Expect one configuration file equal to the mapping and a complete verified run. | TEST | `tests/integration/workflow_sdk.py` |
+| SDK-105 | `docs/ref/workflow-sdk.md` | The Python package MUST run a mapping configuration as a file in the configuration directory. | Run the demo recipe as a mapping to the field stage, then resume and verify. Expect one configuration file equal to the mapping and a complete verified run. | TEST | `python/sprezzatura/tests/workflow_sdk.py` |
 
 ## C-SDK-024 Python bindings of the remaining host and CUDA functions
 
@@ -621,8 +621,8 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-106 | `docs/ref/workflow-sdk.md` | The cell solve MUST return the field of the equivalent CSR solve. | Solve two rows as CSR and as cells in FP64 and FP32 on CUDA. Expect equal fields within 1e-5 and a refusal for wrong cell weights. Expect the identity of the device. | TEST | `tests/integration/cuda_field.py` |
-| SDK-107 | `docs/ref/workflow-sdk.md` | The robust weights at a field MUST equal the final factors of the relation solve at that field. | Evaluate the weights at the solved grouped Huber field. Expect the solver's factors. Expect 0.1 for an absolute row ten deltas away. | TEST | `tests/integration/native_relations.py` |
+| SDK-106 | `docs/ref/workflow-sdk.md` | The cell solve MUST return the field of the equivalent CSR solve. | Solve two rows as CSR and as cells in FP64 and FP32 on CUDA. Expect equal fields within 1e-5 and a refusal for wrong cell weights. Expect the identity of the device. | TEST | `python/sprezzatura/tests/cuda_field.py` |
+| SDK-107 | `docs/ref/workflow-sdk.md` | The robust weights at a field MUST equal the final factors of the relation solve at that field. | Evaluate the weights at the solved grouped Huber field. Expect the solver's factors. Expect 0.1 for an absolute row ten deltas away. | TEST | `python/sprezzatura/tests/native_relations.py` |
 
 
 ## C-SDK-025 Native model worker
@@ -681,5 +681,5 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-126 | `docs/ref/sdk.md` | The buffer adapter MUST solve a restored coarse system without Python scientific packages. | With site packages disabled, restore a two-row operator. Expect the solution (1, 2) at unit step. | TEST | `tests/integration/solver_binding.py` |
-| SDK-127 | `docs/ref/sdk.md` | The buffer adapter MUST reproduce the existing array correction. | Compare correction bytes and step for direct and AMG solves. | TEST | `tests/integration/native_coarse.py` |
+| SDK-126 | `docs/ref/sdk.md` | The buffer adapter MUST solve a restored coarse system without Python scientific packages. | With site packages disabled, restore a two-row operator. Expect the solution (1, 2) at unit step. | TEST | `python/sprezzatura/tests/solver_binding.py` |
+| SDK-127 | `docs/ref/sdk.md` | The buffer adapter MUST reproduce the existing array correction. | Compare correction bytes and step for direct and AMG solves. | TEST | `python/sprezzatura/tests/native_coarse.py` |

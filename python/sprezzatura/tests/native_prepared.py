@@ -17,6 +17,8 @@ import numpy as np
 import sprezzatura as sp
 from constraint_templates import StencilConstraints
 
+ROOT = Path(__file__).resolve().parents[3]
+
 
 def artifact(path):
     return {"path": path.name, "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
@@ -24,7 +26,7 @@ def artifact(path):
 
 class PreparedStorage(unittest.TestCase):
     def test_installed_mesh_notebook(self):
-        notebook = Path(__file__).resolve().parents[2] / "notebooks/prepared_mesh.ipynb"
+        notebook = ROOT / "notebooks/prepared_mesh.ipynb"
         cells = json.loads(notebook.read_bytes())["cells"]
         code = "\n\n".join(
             "".join(cell["source"]) for cell in cells if cell["cell_type"] == "code"
@@ -644,7 +646,7 @@ class NativePrepared(unittest.TestCase):
                 sys.executable,
                 "-I",
                 "-S",
-                Path(__file__).with_name("native_observation.py"),
+                ROOT / "tests/integration/native_observation.py",
                 self.run,
                 log,
                 self.path,

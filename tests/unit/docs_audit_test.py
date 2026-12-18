@@ -15,6 +15,7 @@ class DocumentationTest(unittest.TestCase):
             '"$exe" scroll missing',
             "build/cpp/sprezzatura demo \\\n  --removed value",
             "python3.12 tools/missing.py",
+            "python -I python/sprezzatura/tests/missing.py",
             "sprezzatura-ai run",
             "bin/sprezzatura-obsolete run",
             "providers/pytorch/smoke.py",

@@ -20,8 +20,8 @@ cli.bounded_coarse,NativeMaps.close,control,,,,Empty close hook for the historic
 cli.bounded_coarse,NativeMaps.load,alternative,prepare_grid.hpp,scroll_prepare,engine/tests/prepare_grid.cpp,Read validated observation windows in native preparation. The historical callback layout differs.
 cli.bounded_coarse,endpoint_grid,candidate,field_inputs.hpp,endpoint_grid,engine/tests/field_inputs.cpp,Compare the final node position and physical coarse spacing at a requested maximum pitch.
 cli.bounded_coarse,produce,alternative,resample.hpp,resample_observations,engine/tests/resample.cpp,Resample previously oriented observations. Native calibration and durable preparation use separate operations.
-cli.bounded_constraints,PairCatalog.exterior,alternative,restrict.h,wf_stencil_plan_create_v1,tests/integration/native_restrict.py,Expose exterior slots for selected stencil rows. The original pair catalogue format differs.
-cli.bounded_constraints,PairCatalog.native,alternative,restrict.h,wf_stencil_plan_create_v1,tests/integration/native_restrict.py,Select local stencil rows from a prepared inventory. Historical SQLite catalogue queries require separate decoding.
+cli.bounded_constraints,PairCatalog.exterior,alternative,restrict.h,wf_stencil_plan_create_v1,python/sprezzatura/tests/native_restrict.py,Expose exterior slots for selected stencil rows. The original pair catalogue format differs.
+cli.bounded_constraints,PairCatalog.native,alternative,restrict.h,wf_stencil_plan_create_v1,python/sprezzatura/tests/native_restrict.py,Select local stencil rows from a prepared inventory. Historical SQLite catalogue queries require separate decoding.
 cli.bounded_constraints,PairCatalog.prepared_key,control,,,,Template cache key for a verified pair catalogue.
 cli.bounded_constraints,build,alternative,qual.hpp,qual_constraints,engine/tests/qual.cpp,Generate trilinear constraints from Qual curves. The native path does not publish the historical SQLite pair catalogue.
 cli.bounded_journal,CurveJournal.curves,alternative,retained.hpp,journal_curves,engine/tests/retained.cpp,Check the complete historical seed inventory and return ordered box candidates within the native point budget.
@@ -91,7 +91,7 @@ cli.field_correction,resample theta_radius wrapped_steps unwrap pieces sample_fi
 cli.field_correction,statistic status,candidate,correction.hpp,correct_field,engine/tests/correction.cpp,Compare the unwrapped statistic and held-out gain decision.
 cli.field_cpu,CPUFieldInputs.close,control,,,,Release the CPU pool and its cached inputs.
 cli.field_cpu,headroom_bytes admit_workers retained_bytes,control,,,,Estimate memory headroom and limit the historical CPU pool.
-cli.field_cpu,prepare_static_block,alternative,blocks.h,wf_prepare_crop_v1,tests/integration/native_blocks.py,Check target and halo ownership.
+cli.field_cpu,prepare_static_block,alternative,blocks.h,wf_prepare_crop_v1,python/sprezzatura/tests/native_blocks.py,Check target and halo ownership.
 cli.field_cpu,validate_block CPUFieldInputs.load CPUFieldInputs.constraints,alternative,sweeps.hpp,scroll_solve,engine/tests/sweeps.cpp,The native solver validates and restricts a window with its own readers.
 cli.field_init,ObservationPool.get ObservationPool.close,control,,,,Manage prefetch requests and release observation workers.
 cli.field_init,initial_chunk initial_chunks,alternative,prepare_grid.hpp,scroll_prepare,engine/tests/prepare_grid.cpp,Compare supported field initialization paths.
@@ -444,7 +444,7 @@ cli.tifxyz_contract,Settings.scale,control,,,,Accessor for the historical output
 cli.tifxyz_contract,parse_json positive triple validate_frame validate_request load_settings,control,,,,Historical request parsing and physical frame validation. Check frame keys before translating requests.
 cli.tifxyz_contract,to_output_xyz,alternative,render.hpp,export_tifxyz,engine/tests/render.cpp,Check frame bounds and float32 XYZ conversion for the selected CT grid.
 cli.tifxyz_field,PhysicalField.read PhysicalField.read_cells,alternative,arrays.hpp,load_crop,engine/tests/arrays.cpp,Native local NPY and Zarr crops. Compare sparse eight-corner gathers and support separately.
-cli.tifxyz_field,PhysicalField.sample,alternative,grid.h,wf_grid_sample_v1,tests/integration/native_grid.py,Compare interpolation at field boundaries and invalid support with the historical bounded reader.
+cli.tifxyz_field,PhysicalField.sample,alternative,grid.h,wf_grid_sample_v1,python/sprezzatura/tests/native_grid.py,Compare interpolation at field boundaries and invalid support with the historical bounded reader.
 cli.tifxyz_field,build_coarse,alternative,guide.hpp,build_guide,engine/tests/guide.cpp,Compare stride endpoints and holes inside coarse cells. Native guide constructs the coarse grid in memory.
 cli.tifxyz_field,load_coarse iter_coarse_ranges,control,,,,Reload the persisted coarse receipt and stream its tile range records for historical runs.
 cli.tifxyz_field,open_physical_field,control,,,,Construct a scoped reader from a bound historical run.

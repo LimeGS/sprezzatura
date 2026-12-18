@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-FAST = ("sources", "unit", "history")
+FAST = ("sources", "unit", "history", "sheet-replay")
 GROUPS = {
     "check-fast": FAST,
     "parity": ("native", "oracle", "schwarz"),
@@ -101,6 +101,7 @@ def commands(binary, core, case):
     py = sys.executable
     return {
         "sources": [py, "tools/repo/sources.py"],
+        "sheet-replay": ["make", "--no-print-directory", "test-sheet-replay"],
         "unit": [
             py,
             "-m",

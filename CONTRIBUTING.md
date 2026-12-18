@@ -86,7 +86,8 @@ ctest --test-dir build/cpp --output-on-failure --no-tests=error
 ## Reproduction
 
 For source verification, use a full Git checkout with the [pinned P02 tree](provenance/import.json).
-Use Python 3.12, Bash, Git, Make, a C++20 compiler and OpenSSL 3 development files for repository checks.
+Use Python 3.12, Bash, Git, Make, a C++20 compiler, nlohmann JSON headers,
+SQLite 3 and OpenSSL 3 development files for repository checks.
 On Linux, install `flock` and `unzip` for the native and local SSH tests.
 
 | Command | Scope |

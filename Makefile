@@ -45,6 +45,18 @@ spec-selftest:
 	@$(PYTHON) tools/repo/specs.py selftest
 
 check-fast verify-pilot: spec-check
+.PHONY: test-sheet-replay
+build/compare_sheet_exports: tools/qualification/compare_sheet_exports.cpp tools/qualification/sheet_replay.hpp
+	@mkdir -p build
+	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -Wall -Wextra -Werror $< -lsqlite3 -lcrypto -o $@
+build/sheet_exports_test: tests/unit/sheet_exports_test.cpp tools/qualification/sheet_replay.hpp
+	@mkdir -p build
+	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -Wall -Wextra -Werror $< -lsqlite3 -lcrypto -o $@
+test-sheet-replay: build/sheet_exports_test build/compare_sheet_exports
+	@set -eu; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
+	  build/sheet_exports_test "$$dir"; \
+	  build/compare_sheet_exports --reference "$$dir/continuous" --candidate "$$dir/resumed" \
+	    --reference-sha256 1d5a3cffcc3bd5ca93f988a71e8206fc52f1fcc0d30d3fdf183ae66f3bc214f5
 doctor check-fast:
 	@$(PYTHON) tools/repo/check.py $@
 affected:

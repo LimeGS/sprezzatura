@@ -121,7 +121,8 @@ Follow the [SDK handoff](../ref/sdk.md) for native
 `export-sheets`. Finish one uninterrupted run, then freeze its product digest.
 
 ```bash
-python -I tools/qualification/compare_sheet_exports.py --reference "$CONTINUOUS"
+make build/compare_sheet_exports
+build/compare_sheet_exports --reference "$CONTINUOUS"
 ```
 
 Record `reference_sha256` as `REFERENCE_SHA` and keep the reference read-only.
@@ -131,7 +132,7 @@ command logs and the checkpoint receipt as evidence of interruption. Once
 both writers have exited, compare their products.
 
 ```bash
-python -I tools/qualification/compare_sheet_exports.py --reference "$CONTINUOUS" \
+build/compare_sheet_exports --reference "$CONTINUOUS" \
   --reference-sha256 "$REFERENCE_SHA" --candidate "$RESUMED"
 ```
 

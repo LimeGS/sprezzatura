@@ -77,3 +77,21 @@ grep -q 'checksum mismatch' "$tmp/error"
 echo >> "$dir/CURRENT"
 if (generation "$dir") 2>"$tmp/error"; then exit 1; fi
 grep -q 'pointer' "$tmp/error"
+cd "$output"
+archive=sprezzatura-cpu-pilot-$head.tar
+jq '{binary_sha256:.native_sha256,shared_solver:"PASS"}' summary.json > doctor.json
+jq '.bare_runtime | {problem_sha256}' summary.json > plan.json
+cp plan.json sdk.json
+check_plans
+cat sdk.json >> doctor.json
+: > sdk.json
+if check_plans; then exit 1; fi
+jq '.bare_runtime | {iterations,problem_sha256,converged:true,relative_residual:1e-14,
+    physical_review:"unassessed"}' summary.json > good.json
+cp good.json resumed.json
+recovery_receipt "$digest" "$wheel" | jq -e '.status=="PASS"' >/dev/null
+for key in relative_residual physical_review; do
+    jq --arg key "$key" 'del(.[$key])' good.json > resumed.json
+    if recovery_receipt "$digest" "$wheel" 2>"$tmp/error"; then exit 1; fi
+    grep -Fq 'CPU recovery differs' "$tmp/error"
+done

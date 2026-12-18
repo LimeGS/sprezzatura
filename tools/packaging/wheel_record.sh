@@ -46,7 +46,7 @@ while IFS= read -r path; do
     sha=$(unzip -p "$work/$wheel" "$path" </dev/null | sha256sum)
     printf '%s %s\n' "$path" "${sha%% *}"
     case $path in
-        "$prefix.dist-info/"*|"$prefix.data/"*) continue ;;
+        "$prefix.dist-info/"*) continue ;;
     esac
     tracked=$work/src/$path
     [[ -f $tracked ]] && [[ $(sha256sum < "$tracked") == "$sha" ]] ||
@@ -57,18 +57,8 @@ cut -d' ' -f1 "$work/files" | sort > "$work/included"
 comm -23 "$work/tracked" "$work/included" | sed '/^winding_field_verification\//d' > "$work/missing"
 [[ ! -s $work/missing ]] || fail "missing $name source: $(head -1 "$work/missing")"
 unzip -p "$work/$wheel" "$prefix.dist-info/METADATA" </dev/null |
-    awk -v dist="$distribution" -v version="$version" '
-        {sub(/\r$/, "")}
-        !NF {body=1}
-        body {next}
-        /^[ \t]/ {if (identity || !header) exit 1; next}
-        !/^[[:alnum:]-]+:/ {exit 1}
-        {header=1}
-        {identity = 0}
-        tolower($0) ~ /^name:/ {if ($0 != "Name: " dist) exit 1; names++; identity=1}
-        tolower($0) ~ /^version:/ {if ($0 != "Version: " version) exit 1; versions++; identity=1}
-        END {if (names != 1 || versions != 1) exit 1}
-    ' || fail "invalid $name metadata"
+    awk -v dist="$distribution" -v version="$version" -f tools/packaging/metadata.awk ||
+    fail "invalid $name metadata"
 mkdir -- "$output"
 mv -- "$work/$wheel" "$output/"
 jq -Rn --arg distribution "$distribution" --arg version "$version" --arg source_tree "$tree" \

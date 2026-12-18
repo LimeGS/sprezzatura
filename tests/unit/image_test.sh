@@ -78,6 +78,7 @@ make_wheel() {
     local prefix=${dist//-/_}-$version
     local wheel=$prefix-py3-none-any.whl
     printf 'Name: %s\nVersion: %s\n' "$dist" "${metadata_version:-$version}" > "$work/METADATA"
+    if [[ -n ${requires:-} ]]; then printf 'Requires-Dist:%s\n' "$requires" >> "$work/METADATA"; fi
     git archive --format=zip --prefix="$prefix.dist-info/" --add-file="$work/METADATA" \
         --prefix= "$@" > "$packages/$name/$wheel"
     local digest
@@ -170,14 +171,29 @@ core_wheel "$core:src" ':!field_runtime.py'
 refuse_wheel core "$core_version" "$core" 'missing core source'
 rm "$packages"/core/*.whl
 rmdir "$packages/core"
-cp "$packages/sdk/"*.whl "$work/original"
 sdk_wheel --prefix=../ --add-file="$work/prepared.py" --prefix= "$sdk:src"
 refuse_wheel sdk "$sdk_version" "$sdk" 'invalid wheel member'
 sdk_wheel --prefix=sprezzatura/ --add-file="$work/prepared.py" --prefix= "$sdk:src"
 refuse_wheel sdk "$sdk_version" "$sdk" 'duplicate wheel member'
 metadata_version=wrong sdk_wheel "$sdk:src"
 refuse_wheel sdk "$sdk_version" "$sdk" 'invalid sdk metadata'
-cp "$work/original" "$packages/sdk/"*.whl
+reject_indexed() {
+    cp "$work/sdk.json" "$index"
+    cp "$work/sdk.pin" "$packages/science.txt"
+    refuse_wheel sdk "$sdk_version" "$sdk" "$1"
+    refuse_stage "$1"
+}
+printf 'import sprezzatura\n' > "$work/early.pth"
+sdk_wheel --prefix="sprezzatura-$sdk_version.data/purelib/" --add-file="$work/early.pth" --prefix= "$sdk:src"
+reject_indexed 'wheel differs from tracked file'
+for requirement in ' winding-field' $'\n winding-field>=2' $'\r\n\tWinding_Field.CLI[extra]'; do
+    requires=$requirement sdk_wheel "$sdk:src"
+    reject_indexed 'invalid sdk metadata'
+done
+requires=$'\r\n numpy; extra == "test"' sdk_wheel "$sdk:src"
+cp "$work/sdk.json" "$index"
+cp "$work/sdk.pin" "$packages/science.txt"
+"${stage[@]}" "$work/extra" > "$work/extra.json"
 
 invoke=(bash -c 'source "$1"; shift; build "$@"' _ "$image" "$dest" "$head" "$(sha "$work/verifier")")
 echo 'exit 0' > "$candidate/verify_native.sh"

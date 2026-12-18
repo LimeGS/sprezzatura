@@ -92,8 +92,8 @@ cmp session/CURRENT continuous/CURRENT
 sha256sum resumed.json
 python3.12 -m venv env
 env/bin/python -I -m pip install --no-index --no-deps ./*.whl
-env/bin/sprezzatura doctor --library "$WF_SOLVER_LIBRARY"
-env/bin/sprezzatura --block-size 4 plan coupled.rows
+env/bin/sprezzatura-sdk doctor --library "$WF_SOLVER_LIBRARY"
+env/bin/sprezzatura-sdk --block-size 4 plan coupled.rows
 ```
 
 For a replay in the same floating-point environment, compare the report

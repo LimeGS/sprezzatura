@@ -70,6 +70,29 @@ assemble() {
     tar --format=ustar --mtime=@0 --owner=0 --group=0 -cf "$archive" "${files[@]}" SHA256SUMS
 }
 
+check_plans() {
+    jq -en --slurpfile doctor doctor.json --slurpfile sdk sdk.json \
+        --slurpfile native plan.json --slurpfile profile summary.json '
+        all([$doctor,$sdk,$native,$profile][]; length==1 and (.[0]|type=="object"))
+        and $doctor[0].binary_sha256==$profile[0].native_sha256 and $doctor[0].shared_solver=="PASS"
+        and $sdk==$native and $sdk[0].problem_sha256==$profile[0].bare_runtime.problem_sha256' >/dev/null
+}
+
+recovery_receipt() {
+    jq -en --slurpfile result resumed.json --slurpfile profile summary.json \
+        --arg stopped "$1" --arg wheel "$(sha "$2")" \
+        --arg report "$(sha resumed.json)" --arg archive "$(sha "$archive")" '
+        $profile[0] as $p | $result[0] |
+        if ($profile|length)==1 and ($result|length)==1 and .converged==true
+           and .iterations==$p.bare_runtime.iterations and .problem_sha256==$p.bare_runtime.problem_sha256
+           and .physical_review=="unassessed" and (.relative_residual|type=="number" and isfinite and .>=0)
+        then {status:"PASS",candidate:$p.candidate,binary_sha256:$p.native_sha256,
+              wheel_sha256:$wheel,problem_sha256,paused_at:2,paused_generation_sha256:$stopped,
+              iterations,generation_sha256:$p.bare_runtime.generation_sha256,report_sha256:$report,
+              relative_residual,physical_review,archive_sha256:$archive}
+        else error("CPU recovery differs from tested profile") end'
+}
+
 recover() {
     local stopped final
     local -a wheel
@@ -87,9 +110,7 @@ recover() {
     "${sdk[@]}" --block-size 4 plan coupled.rows > sdk.json
     native() { "${clean[@]}" ./sprezzatura-native --block-size 4 "$1" coupled.rows "${@:2}"; }
     native plan > plan.json
-    jq -es 'length==4 and .[0].binary_sha256==.[3].native_sha256 and .[0].shared_solver=="PASS"
-        and .[1]==.[2] and .[1].problem_sha256==.[3].bare_runtime.problem_sha256' \
-        doctor.json sdk.json plan.json summary.json >/dev/null
+    check_plans
     native solve stopped 2 > paused.json
     stopped=$(generation stopped)
     cp -R stopped restored
@@ -108,17 +129,7 @@ recover() {
     final=$(jq -er '.bare_runtime.generation_sha256' summary.json)
     [[ $(generation restored) == "$final" && $(generation continuous) == "$final" ]]
     check_paused stopped
-    jq -es --arg stopped "$stopped" --arg wheel "$(sha "${wheel[0]}")" \
-        --arg report "$(sha resumed.json)" --arg archive "$(sha "$archive")" '
-        if length==2 and .[0].converged==true and .[0].iterations==.[1].bare_runtime.iterations
-           and .[0].problem_sha256==.[1].bare_runtime.problem_sha256 then
-          .[1] as $profile | .[0] | {status:"PASS",candidate:$profile.candidate,
-            binary_sha256:$profile.native_sha256,wheel_sha256:$wheel,problem_sha256,
-            paused_at:2,paused_generation_sha256:$stopped,iterations,
-            generation_sha256:$profile.bare_runtime.generation_sha256,report_sha256:$report,
-            relative_residual,physical_review,archive_sha256:$archive}
-        else error("CPU recovery differs from tested profile") end' \
-        resumed.json summary.json > "$work/recovery.json"
+    recovery_receipt "$stopped" "${wheel[0]}" > "$work/recovery.json"
     (set -C; cat "$work/recovery.json" > "$output/recovery.json")
     cat "$output/recovery.json"
     sha256sum "$archive"

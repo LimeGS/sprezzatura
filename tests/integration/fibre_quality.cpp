@@ -1,0 +1,256 @@
+#include "quality.hpp"
+#include "npz.hpp"
+#include "wf/arrays.hpp"
+
+#include <fstream>
+#include <iostream>
+#include <numbers>
+#include <numeric>
+#include <sqlite3.h>
+#include <unistd.h>
+
+namespace {
+using namespace fq;
+#define CHECK(test) require((test), "failed: " #test)
+
+struct Fixture {
+    const Scene scene{120,4,3};
+    const Synthetic planted = synth(scene,0.25);
+    const Curves refs = scene.reference();
+    const Curves& perfect = planted.tracers.at(0).second;
+    const Curves& fragmented = planted.tracers.at(1).second;
+    const Curves& jumper = planted.tracers.at(2).second;
+    const Curves& switcher = planted.tracers.at(3).second;
+    const Curves& drifter = planted.tracers.at(4).second;
+};
+
+void sheet_checks(const Fixture& f) {
+    CHECK(f.planted.jumps == 20 && f.planted.switches == 25 && f.fragmented.size() == 503);
+    auto label = f.scene.winding();
+    auto still = score_labelled(f.perfect,label);
+    auto jump = score_labelled(f.jumper,label);
+    auto drift = score_labelled(f.drifter,label);
+    CHECK(still.at("sheet_jumps").integer() == 0);
+    CHECK(jump.at("sheet_jumps").size_value() == f.planted.jumps);
+    CHECK(drift.at("sheet_jumps").integer() == 0);
+    const auto base = still.at("drift_wraps_per_1000_vox").number();
+    CHECK(drift.at("drift_wraps_per_1000_vox").number() > 5*base);
+    CHECK(jump.at("drift_wraps_per_1000_vox").number() <= 1.5*base);
+
+    Values arc(200), w(200);
+    std::iota(arc.begin(),arc.end(),0.);
+    std::fill(w.begin()+100,w.begin()+106,1);
+    CHECK(step_events(w,arc).empty());
+    std::fill(w.begin()+100,w.end(),1);
+    CHECK(step_events(w,arc).size() == 1);
+    std::fill(w.begin()+100,w.end(),0.5);
+    CHECK(step_events(w,arc).empty());
+
+    ConsensusParams cp{f.scene.spacing};
+    auto jumps = [&](const Curves& curves) { return consensus_shift(curves,cp).at("consensus_jumps").size_value(); };
+    CHECK(jumps(f.perfect) == 0);
+    CHECK(jumps(f.switcher) == 0);
+    auto one = consensus_shift(f.jumper,cp), three = consensus_shift(f.jumper,cp,3);
+    const auto found = one.at("consensus_jumps").size_value();
+    CHECK(found >= 0.85*f.planted.jumps && found <= f.planted.jumps);
+    CHECK(found == 18); // Python baseline c48d8c1, size 120 and seed 3.
+    for (auto key : {"consensus_jumps","curves_with_most_consensus_jumps"})
+        CHECK(one.at(key).dump() == three.at(key).dump());
+    CHECK(std::abs(one.at("consensus_scored_length_vox").number() -
+                   three.at("consensus_scored_length_vox").number()) < 0.5e-6);
+
+    // default_rng(5).permutation(80), with every second curve reversed.
+    constexpr size_t order[]{30,72,47,29,4,70,38,66,32,79,55,44,24,11,60,57,49,12,27,17,39,21,35,46,
+        22,26,9,65,31,58,42,41,6,0,34,18,20,71,59,13,28,51,2,62,73,36,77,54,7,23,74,75,69,43,45,19,
+        67,14,56,25,33,3,48,76,8,61,1,16,78,52,53,50,68,5,15,10,63,64,37,40};
+    CHECK(std::size(order) == f.jumper.size());
+    Curves flipped;
+    for (auto k : order) {
+        flipped.push_back(f.jumper.at(k));
+        auto& xyz = flipped.back().xyz;
+        if (!(flipped.size()%2)) std::reverse(xyz.begin(),xyz.end());
+    }
+    CHECK(jumps(flipped) == found);
+    for (bool near_end : {false,true}) {
+        auto curves = f.refs;
+        auto it = std::find_if(curves.begin(),curves.end(),[](auto& c){ return c.id == "H1-4"; });
+        CHECK(it != curves.end());
+        auto& xyz = it->xyz;
+        const auto n = f.refs[it-curves.begin()].xyz.size();
+        double center = near_end ? (n-1)*0.5-12 : 12;
+        for (size_t i = 0; i < n; ++i)
+            xyz[i][2] += f.scene.spacing*std::clamp((i*0.5-center+6)/12,0.,1.);
+        CHECK(jumps(curves) == 1);
+        std::reverse(xyz.begin(),xyz.end());
+        CHECK(jumps(curves) == 1);
+        CHECK(xyz.size() == n);
+    }
+}
+
+void curved_sheets() {
+    Curves curved;
+    for (int si = 0; si < 4; ++si) {
+        double r = 13+11*si, rh = r+2;
+        const int n = int(std::ceil(3.1*rh));
+        for (int zi = 0; zi < 9; ++zi) for (int pi = 0; pi <= zi%2; ++pi) {
+            std::string id = "H-"+std::to_string(si)+"-"+std::to_string(zi)+"-"+std::to_string(pi);
+            Curve c{id,{},"H"};
+            int a = pi ? n/2+4 : 0, b = zi%2 && !pi ? n/2-4 : n;
+            for (int i = a; i < b; ++i) {
+                double t = (3.1/(n-1))*i;
+                c.xyz.push_back({rh*std::cos(t),rh*std::sin(t),10+zi*12.5});
+            }
+            curved.push_back(std::move(c));
+        }
+        for (int ti = 0; ti < 16; ++ti) {
+            double t = 0.1+(2.9/15)*ti;
+            Curve c{"V-"+std::to_string(si)+"-"+std::to_string(ti),{},"V"};
+            for (double z = 4; z <= 116; ++z) c.xyz.push_back({r*std::cos(t),r*std::sin(t),z});
+            curved.push_back(std::move(c));
+        }
+    }
+    auto clean = consensus_shift(curved,{11});
+    CHECK(clean.at("consensus_jumps").integer() == 0);
+    CHECK(clean.at("consensus_scored_length_vox").number() > 0);
+    Curve jump{"JUMPER",{},"H"};
+    for (int i = 0; i < 80; ++i) {
+        double t = (3.1/79)*i;
+        double r = 26+11*std::clamp((t-1.35)/0.35,0.,1.);
+        jump.xyz.push_back({r*std::cos(t),r*std::sin(t),60});
+    }
+    curved.push_back(jump);
+    auto result = consensus_shift(curved,{11});
+    CHECK(result.at("consensus_jumps").integer() == 1);
+    CHECK(result.at("curves_with_most_consensus_jumps").array().at(0).str() == "JUMPER");
+}
+
+void reference_checks(const Fixture& f) {
+    auto r = score(f.refs,f.perfect);
+    CHECK(r.at("coverage").number() > 0.99);
+    CHECK(r.at("same_chain_continuity").number() > 0.99);
+    CHECK(r.at("reference_switches").integer() == 0 && r.at("restarts").integer() == 0);
+    r = score(f.refs,f.switcher);
+    CHECK(r.at("reference_switches").integer() > 0);
+    CHECK(r.at("reference_switches").size_value() <= f.planted.switches);
+    CHECK(r.at("reference_switches").size_value() == 21);
+    r = score(f.refs,f.fragmented);
+    CHECK(r.at("coverage").number() > 0.99);
+    CHECK(r.at("same_chain_continuity").number() < 0.6);
+    CHECK(r.at("restarts").size_value() > f.refs.size());
+    CHECK(r.at("restarts").size_value() == 302);
+    auto prefix = matched_prefix(f.refs,f.perfect,0.5);
+    CHECK(coverage(f.refs,prefix) >= 0.5 && prefix.size() < f.perfect.size());
+    prefix.pop_back();
+    CHECK(coverage(f.refs,prefix) < 0.5);
+
+    Curve bow{"bow",{},"H"}, inside{"t",{},"H"};
+    for (double t = 0; t <= 60; t += 0.25) {
+        double y = 10+25*std::sin(std::numbers::pi*t/60);
+        bow.xyz.push_back({t,y,5});
+        inside.xyz.push_back({t,std::min(y,29.5),5});
+    }
+    auto refs = clip({bow},{},{60,30,10}), trace = clip({inside},{},{60,30,10});
+    CHECK(refs.size() == 2 && trace.size() == 1);
+    CHECK(score(refs,trace).at("reference_switches").integer() == 0);
+    Curve a{"a",{},"H"}, b{"b",{},"H"}, follow{"t",{},"H"};
+    for (double t = 0; t <= 80; t += 0.25) {
+        double y = 10+2.5*std::sin(t/6);
+        a.xyz.push_back({t,10,5});
+        b.xyz.push_back({t,y,5});
+        follow.xyz.push_back({t,t < 40 ? y : 10,5});
+    }
+    CHECK(score({a,b},{follow}).at("reference_switches").integer() == 0);
+}
+
+void report_checks(const Fixture& f) {
+    Tracers selected{{"sheet_jumper",f.jumper},{"fragmented",f.fragmented},{"perfect",f.perfect}};
+    auto result = evaluate(selected,8.64,&f.refs,f.scene.winding(),"truth");
+    CHECK(result.at("ranking").dump() == R"(["perfect","fragmented","sheet_jumper"])");
+    CHECK(summary(result).find("| 1 | perfect |") != std::string::npos);
+    Curve c{"a",{{0,0,0},{5,0,0},{20,0,0},{25,0,0},{30,0,0}}};
+    auto got = clip({c,c},{-1,-1,-1},{10,1,1});
+    CHECK(got.size() == 2 && got.front().xyz.size() == 2);
+    selected.insert(selected.begin(),{{"empty",{}},{"miss",{{"miss",{{0,0,0},{1,0,0}},"H"}}}});
+    result = evaluate(selected,8.64,&f.refs,f.scene.winding(),"truth",f.scene.spacing);
+    CHECK(result.at("ranking").dump() == R"(["perfect","fragmented","sheet_jumper","miss","empty"])");
+    CHECK(!result.at("consensus_floor_on_reference").is_null());
+    CHECK(result.at("consensus_floor_on_reference").at("consensus_jumps").integer() == 0);
+    auto turn = geometry({{"bend",{{0,0,0},{20,0,0},{20,20,0}}}},8.64);
+    CHECK(turn.at("sharp_turns").integer() == 1);
+}
+
+void readers(const Path& dir) {
+    wf::flow::Array z{{40,8,8},Values(40*8*8)};
+    for (size_t i = 0; i < z.data.size(); ++i) z.data[i] = i/64;
+    wf::flow::save_array(dir/"z.npy",z);
+    auto label = field_label(dir/"z.npy",10);
+    auto w = label({{3,3,25},{3,3,80},{3,3,25.5}});
+    CHECK(std::abs(w[0]-2.5) < 0.5e-7 && std::isnan(w[1]) && std::abs(w[2]-2.55) < 0.5e-7);
+
+    const Points pts{{0,0,0},{1,0,0},{2,0,0}};
+    sqlite3* db = nullptr;
+    CHECK(sqlite3_open((dir/"a.afv").c_str(),&db) == SQLITE_OK);
+    CHECK(sqlite3_exec(db,"CREATE TABLE fibers(id INTEGER, family TEXT, point_count INT, annotation TEXT);"
+        "CREATE TABLE blocks(id INTEGER, fiber_id INT, first_segment INT, points BLOB);"
+        "INSERT INTO fibers VALUES (7,'H',3,'{}');",nullptr,nullptr,nullptr) == SQLITE_OK);
+    sqlite3_stmt* stmt = nullptr;
+    CHECK(sqlite3_prepare_v2(db,"INSERT INTO blocks VALUES (?1+1,7,?1,?2)",-1,&stmt,nullptr) == SQLITE_OK);
+    for (int i = 0; i < 2; ++i) {
+        CHECK(sqlite3_bind_int(stmt,1,i) == SQLITE_OK);
+        CHECK(sqlite3_bind_blob(stmt,2,pts.data()+i,48,SQLITE_STATIC) == SQLITE_OK);
+        CHECK(sqlite3_step(stmt) == SQLITE_DONE);
+        CHECK(sqlite3_reset(stmt) == SQLITE_OK);
+    }
+    CHECK(sqlite3_finalize(stmt) == SQLITE_OK && sqlite3_close(db) == SQLITE_OK);
+    auto got = load_any(dir/"a.afv",{2});
+    CHECK(got.at(0).family == "H" && got.at(0).xyz == Points({{0,0,0},{2,0,0},{4,0,0}}));
+    std::ofstream(dir/"t.json") << R"({"curves":[{"id":"x","family":"V","points_xyz":[[0,0,0],[1,0,0],[2,0,0]]}]})";
+    CHECK(load_any(dir/"t.json").at(0).length() == 2);
+    std::ofstream bin(dir/"fibres.bin",std::ios::binary);
+    bin << "SPZFIBR1";
+    const float data[]{0,0,0,1,0,0,2,0,0};
+    for (int i = 0; i < 2; ++i) {
+        bin.write("\1\3\0\0\0",5);
+        bin.write(reinterpret_cast<const char*>(data),sizeof data);
+    }
+    bin.close();
+    got = load_any(dir/"fibres.bin");
+    CHECK(got.size() == 2 && got[0].family == "H" && got[1].family == "H" && got[1].xyz == pts);
+    wf::nn::Npz npz;
+    const int64_t offsets[]{0,3};
+    const char32_t chain[]{U'α',U'1'}, family[]{U'V'};
+    npz.add("points_xyz","<f4",{3,3},data,sizeof data);
+    npz.add("offsets","<i8",{2},offsets,sizeof offsets);
+    npz.add("chain_ids","<U2",{1},chain,sizeof chain);
+    npz.add("family","<U1",{1},family,sizeof family);
+    const auto archive = npz.finish();
+    std::ofstream(dir/"traces.npz",std::ios::binary).write(reinterpret_cast<const char*>(archive.data()),archive.size());
+    got = load_any(dir/"traces.npz");
+    CHECK(got.size() == 1 && got[0].id == "α1" && got[0].family == "V" && got[0].xyz == pts);
+    std::filesystem::create_directory(dir/"eval");
+    std::ofstream eval(dir/"eval/f.json");
+    eval << R"({"control_points":[],"line_points":[)";
+    for (int i = 0; i < 40; ++i) eval << (i ? "," : "") << "[" << i << ",0,0]";
+    eval << "]}";
+    eval.close();
+    CHECK(load_any(dir/"eval").at(0).xyz.at(0)[0] == -0.375);
+}
+} // namespace
+
+int main() {
+    try {
+        Fixture f;
+        sheet_checks(f);
+        curved_sheets();
+        reference_checks(f);
+        report_checks(f);
+        auto dir = Path("fibre-quality-"+std::to_string(getpid()));
+        CHECK(std::filesystem::create_directory(dir));
+        readers(dir);
+        std::filesystem::remove_all(dir);
+        std::cout << "Fibre quality: sheet, reference, report and reader checks passed\n";
+    } catch (const std::exception& e) {
+        std::cerr << e.what() << '\n';
+        return 1;
+    }
+}

@@ -6,16 +6,7 @@ namespace slim {
 Json bounds(const std::vector<Json>& samples) {
     require(!samples.empty(), "empty timing series");
     const auto fields = timings({});
-    for (const auto& row : samples) {
-        for (auto& [key, value] : fields.items()) {
-            require(oracle::number(row.at(key)) >= 0, "invalid timing");
-        }
-        const double setup = row.at("setup_s"), loop = row.at("iteration_s");
-        require(setup > 0 && loop > 0 && setup + loop <= row.at("seconds").get<double>() &&
-                row.at("host_setup_s").get<double>() + row.at("compile_s").get<double>() <= setup &&
-                row.at("assembly_s").get<double>() + row.at("factor_s").get<double>() +
-                    row.at("search_s").get<double>() <= loop, "overlapping or inconsistent SLIM timers");
-    }
+    for (const auto& row : samples) check_timing(row);
     auto median = [&](const string& phase) {
         Values residuals;
         for (const auto& row : samples) {

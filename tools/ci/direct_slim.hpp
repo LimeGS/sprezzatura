@@ -39,6 +39,8 @@ std::array<double, 2> translate(Values& uv);
 std::vector<Case> fixtures();
 Result solve(Solve fn, const Case& mesh, int trace_nnz = 0);
 void same_result(const Result& first, const Result& repeat);
+void check_trials(const wf_slim_output_v1& report);
+void check_timing(const Json& row);
 void counters(const Case& mesh, const Result& result);
 Json timings(const wf_slim_output_v1& out);
 Json quality(const Case& mesh, const Result& result);

@@ -19,6 +19,7 @@ static void dense_iterations(const Case& mesh, const Result& result) {
             result.report.accepted == 9 && !result.report.backtracks && !result.report.clipped,
             "unexpected dense reference decisions");
     Values uv = mesh.seed;
+    require(std::abs(result.history.front()/energy(mesh, uv) - 1) < 1e-10, "dense initial energy mismatch");
     for (int i = 1; i <= 9; ++i) {
         double normal[8][8]{}, rhs[8]{}, area = 0;
         bool present[8][8]{};
@@ -29,12 +30,11 @@ static void dense_iterations(const Case& mesh, const Result& result) {
         dgesv_(&n, &one, normal[0], &n, pivots, rhs, &n, &info);
         require(!info, "dense linear solve failed");
         uv.assign(rhs, rhs+8);
-        require(std::abs(result.history[i]/energy(mesh, uv) - 1) <= 1e-8, "dense history mismatch");
+        require(std::abs(result.history[i]/energy(mesh, uv) - 1) < 1e-10, "dense history mismatch");
     }
     translate(uv);
-    const auto span = std::max(1., *std::max_element(uv.begin(), uv.end()));
     for (int i = 0; i < 8; i += 2)
-        require(std::hypot(uv[i]-result.uv[i], uv[i+1]-result.uv[i+1]) <= 1e-8*span,
+        require(std::hypot(uv[i]-result.uv[i], uv[i+1]-result.uv[i+1]) < 1e-9,
                 "dense UV mismatch");
 }
 
@@ -43,8 +43,9 @@ Json quality(const Case& mesh, const Result& result) {
     const auto& uv = result.uv;
     const auto& h = result.history;
     const int steps = r.iterations;
-    require(steps > 0 && steps <= mesh.limit && h.size() == size_t(steps) + 1 &&
-            uv.size() == 2*mesh.n() && r.backtracks <= 12ULL*steps, "invalid SLIM history or support");
+    check_trials(r);
+    require(steps <= mesh.limit && h.size() == size_t(steps) + 1 &&
+            uv.size() == 2*mesh.n(), "invalid SLIM history or support");
     bool zero[2]{};
     for (size_t i = 0; i < uv.size(); ++i) {
         require(uv[i] >= 0 && std::isfinite(uv[i]), "invalid UV");
@@ -198,6 +199,7 @@ Json direct(const Case& mesh, Solve candidate) {
                 {"limit", mesh.limit}, {"tolerance", mesh.tolerance}, {"direct", quality(mesh, first)}};
     if (trace) report["dense_oracle"] = dense_check(mesh, first);
     auto repeat = run();
+    if (trace) report["repeat_dense_oracle"] = dense_check(mesh, repeat);
     same_result(first, repeat);
     const auto& r = first.report;
     report["direct"].update(timings(r));

@@ -47,7 +47,44 @@ int sample(const wf_slim_input_v1* in, wf_slim_output_v1* out, char* error, size
     out->setup_s = out->iteration_s = 2;
     out->assembly_s = out->factor_s = out->search_s = .5;
     out->seconds = Label == 'c' ? 5 : 10;
+    if (order == "xx") out->trace[0] += 0.1;
+    if (order == "tt") out->seconds = 3; // Each phase fits, but their sum does not.
     return 0;
+}
+
+void review_regressions() {
+    const auto charts = fixtures();
+    string accepted;
+    const auto expect_failure = [&](const string& name, auto fn) {
+        try { fn(); }
+        catch (const std::exception&) { return; }
+        accepted += " " + name;
+    };
+    const auto& one = charts[0];
+    auto step = solve(sample<'c'>, one);
+    for (uint64_t count : {0,1}) {
+        step.report.accepted = count;
+        step.report.backtracks = count ? 11 : 12;
+        step.report.download_bytes = 176; // Twelve trials, with no diagnostic trace.
+        counters(one, step);
+        step.report.backtracks = count ? 12 : 11;
+        step.report.download_bytes = count ? 184 : 168;
+        expect_failure(count ? "accepted-12" : "rejected-11", [&] { counters(one, step); });
+    }
+    auto converged = solve(wf_slim_solve_v1, charts[1]);
+    auto changed = converged;
+    changed.history[1] += 1e-9;
+    expect_failure("energy-1e-9", [&] { quality(charts[1], changed); });
+    changed = converged;
+    changed.uv[2] += 2e-9;
+    expect_failure("UV-2e-9", [&] { quality(charts[1], changed); });
+    order.clear();
+    expect_failure("repeat-trace", [&] { direct(one, sample<'x'>); });
+    require(order == "xx", "missing trace repetition");
+    order.clear();
+    expect_failure("repeat-timers", [&] { direct(one, sample<'t'>); });
+    require(order == "tt", "missing timing repetition");
+    require(accepted.empty(), "accepted invalid evidence:" + accepted);
 }
 
 void crop_checks() {
@@ -203,6 +240,7 @@ int main() try {
     wf_slim_set_test_solver(band_solve);
     crop_checks();
     perf_checks();
+    review_regressions();
     oracle_checks();
     std::cout << "SLIM CPU checks passed; CUDA NOT_RUN\n";
 } catch (const std::exception& e) {

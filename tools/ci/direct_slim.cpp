@@ -157,20 +157,36 @@ Json timings(const wf_slim_output_v1& r) {
             {"iteration_s", r.iteration_s}, {"seconds", r.seconds}};
 }
 
+void check_trials(const wf_slim_output_v1& r) {
+    const uint64_t steps = r.iterations;
+    require(r.iterations > 0 && r.accepted <= steps && r.backtracks >= 12*(steps-r.accepted) &&
+            r.backtracks <= 12*steps-r.accepted, "inconsistent SLIM trial counts");
+}
+
+void check_timing(const Json& row) {
+    static const auto fields = timings({});
+    for (const auto& [key, value] : fields.items())
+        require(oracle::number(row.at(key)) >= 0, "invalid timing");
+    const double setup = row.at("setup_s"), loop = row.at("iteration_s");
+    require(setup > 0 && loop > 0 && setup + loop <= row.at("seconds").get<double>() &&
+            row.at("host_setup_s").get<double>() + row.at("compile_s").get<double>() <= setup &&
+            row.at("assembly_s").get<double>() + row.at("factor_s").get<double>() +
+                row.at("search_s").get<double>() <= loop, "overlapping or inconsistent SLIM timers");
+}
+
 void counters(const Case& mesh, const Result& result) {
     const auto& r = result.report;
     const uint64_t n = mesh.n(), f = mesh.nf(), k = r.nnz, steps = r.iterations;
-    require(r.nnz > 0 && r.iterations > 0 && r.iterations <= mesh.limit &&
-            r.analyses == 1 && r.factorizations == steps && r.accepted <= steps &&
-            r.clipped <= steps && r.backtracks <= 12 * steps, "invalid SLIM counters");
+    check_trials(r);
+    require(r.nnz > 0 && r.iterations <= mesh.limit && r.analyses == 1 &&
+            r.factorizations == steps && r.clipped <= steps, "invalid SLIM counters");
     const auto upload = 4*(27*f + 5*n + 3*k + 3) + 8*(2*n + 7*f);
     const auto arrays = upload + 8*(9*f + k + 6*n + 2*((f + 255)/256));
     const auto trials = r.accepted + r.backtracks;
     const auto diagnostic = result.trace.empty() ? 0 : k + 4*n + (2*n + f)*trials;
     const auto download = 8*(1 + steps + trials + 2*n + diagnostic);
-    for (const auto& t : timings(r)) require(oracle::number(t) >= 0, "invalid SLIM timing");
+    check_timing(timings(r));
     require(r.upload_bytes == upload && r.download_bytes == download && r.array_bytes == arrays &&
-            r.compile_s > 0 && r.compile_s <= r.setup_s && r.setup_s <= r.seconds &&
-            r.iteration_s > 0 && r.iteration_s <= r.seconds, "invalid direct timings or transfers");
+            r.compile_s > 0, "invalid direct timings or transfers");
 }
 } // namespace slim

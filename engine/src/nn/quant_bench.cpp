@@ -273,7 +273,7 @@ int main(int argc, char** argv) try {
     std::cerr << model << ' ' << mode << ' ' << b->describe() << '\n';
     std::cerr << "surface_input " << input_name(input) << '\n';
     auto fine = make_backend(argv[1], "fp32", "first");
-    SurfaceNet network(Loader(*b, weights, "surface v2"), *fine, weights, grid, turns);
+    SurfaceNet network(Loader(*b, weights, "surface v2"), *fine, weights, grid, turns, input);
     weights.clear();
     std::vector<std::uint8_t> raw(side*side*side);
     std::size_t windows = 0;
@@ -281,7 +281,7 @@ int main(int argc, char** argv) try {
         b->wait();
         const auto start = std::chrono::steady_clock::now();
         auto x = b->bytes({1,1,side,side,side}, raw.data());
-        const auto maps = network.forward(x, input);
+        const auto maps = network.forward(x);
         std::vector<Tensor> outputs{maps.band, maps.phase, b->orientation_normal(maps.orientation)};
         adapter.apply(*b, outputs[0], outputs[1]);
         b->wait();

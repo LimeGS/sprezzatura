@@ -2,6 +2,7 @@
 #include "npz.hpp"
 #include "pth.hpp"
 #include "tensor.hpp"
+#include "backbone.hpp"
 #include "kernels_ridge.hpp"
 #include "kernels_surface.hpp"
 #include "serve.hpp"
@@ -344,6 +345,10 @@ int main() try {
         op::NonzeroStats{partial, 1, stats}(0);
         check(std::abs((254-stats[0])*stats[1]+std::sqrt(n-1)) < 1e-6, "almost constant CT");
     }
+    // DINOvol's FP32 Compass table for 24 rotary pairs, compared with the legacy FP64 transform.
+    check(std::abs(Backbone::hartley(24, 5, 7, true)+0.1443374752998352) < 1e-7 &&
+          std::abs(Backbone::hartley(24, 7, 5, true)+0.1443377137184143) < 1e-7, "v3 Hartley rounding order");
+    check(std::abs(Backbone::hartley(24, 22, 21, false)-1/std::sqrt(24.)) < 1e-13, "legacy Hartley precision");
     // Operations of the surface model against values worked out by hand, in both storage types.
     for (const char* precision : {"fp32", "bf16"}) {
         const auto backend = make_cpu_backend(precision, "last");

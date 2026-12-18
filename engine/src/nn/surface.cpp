@@ -6,8 +6,9 @@
 namespace wf::nn {
 
 SurfaceNet::SurfaceNet(const Loader& load, Backend& exact, const std::map<std::string, Array>& weights,
-                       std::size_t cells, float max_turns)
-    : b(load.b), fine(exact), backbone(load, "backbone."), grid(cells), turns(max_turns) {
+                       std::size_t cells, float max_turns, quant::SurfaceInput input)
+    : b(load.b), fine(exact), scale(input), backbone(load, "backbone.", input == quant::SurfaceInput::zscore_nonzero),
+      grid(cells), turns(max_turns) {
     const auto check = [&](bool ok, const std::string& what) { load.check(ok, what); };
     const auto normed = [&](const std::string& name) { return load.normed(name + ".0", name + ".1"); };
     const auto projection = [&](const std::string& name, std::size_t in, std::size_t out) {
@@ -110,7 +111,7 @@ std::vector<float> SurfaceNet::refinement_input(const std::vector<float>& pooled
     return x;
 }
 
-SurfaceMaps SurfaceNet::forward(const Tensor& ct, quant::SurfaceInput scale) const {
+SurfaceMaps SurfaceNet::forward(const Tensor& ct) const {
     const auto s = ct.shape;
     if (s.c != 1 || s.d != s.h || s.h != s.w || s.d%multiple() || s.d < least())
         throw std::runtime_error("winding-surface input must be a cube with a side that is a multiple of " +

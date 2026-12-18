@@ -25,10 +25,10 @@ public:
     /// `exact` is a float32 backend on the same device for the phase refinement;
     /// it may be the backend of `load`. `grid` and `turns` come from the checkpoint record.
     SurfaceNet(const Loader& load, Backend& exact, const std::map<std::string, Array>& weights, std::size_t grid,
-               float turns);
+               float turns, quant::SurfaceInput input);
     /// `ct` holds raw CT values [n, 1, s, s, s] of cubes with a side that is a multiple of
     /// `multiple()` and at least `least()`. Keep the original CT for the foreground mask.
-    SurfaceMaps forward(const Tensor& ct, quant::SurfaceInput input) const;
+    SurfaceMaps forward(const Tensor& ct) const;
     std::size_t multiple() const { return std::lcm(grid, std::size_t(8)); }
     std::size_t least() const { return 2*grid; }
 
@@ -37,6 +37,7 @@ private:
         Buffer weight, bias;
     };
     Backend &b, &fine;
+    quant::SurfaceInput scale;
     Backbone backbone;
     Normed tokens, proj24, skip2, proj48, skip1, proj96, skip0, orientation_first;
     ResBlock bottom1, bottom2, block48, block96, block192, e0, e1, u0;

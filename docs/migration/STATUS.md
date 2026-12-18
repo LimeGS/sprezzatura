@@ -27,17 +27,20 @@ WSM v3 specifies `zscore_nonzero`. The previous worker applied the v2
 orientation, refined phase and half-resolution phase matched the PyTorch
 reference on two synthetic 32³ cubes, including one with zero padding.
 The largest absolute difference divided by the peak absolute reference
-value of each map was below `1.5e-5` on CPU and `2.8e-5` on a GTX 1660.
-The CPU stream reused the completed window on replay. The backend
+value of each map was below `1.4e-5` on CPU and `1.3e-5` on a GTX 1660.
+Both streams reused the completed window on replay. The backend
 self-tests passed on CPU and on the GTX 1660 in FP32 in both layouts.
 
-In a separate comparison on a padded PHerc0139 crop, the refined phase
-exceeded the exploratory `2e-4` peak-relative limit on both backends.
-The largest absolute differences were `0.000161` turns or less on CPU
-and `0.000209` turns or less on CUDA. Rounding to the nearest integer
-gave the same result on all 17,408 nonzero voxels in the final runs.
-Full phase agreement, physical accuracy and production qualification
-remain open.
+At `9bf1c3f`, refined phase on a padded PHerc0139 crop exceeded the
+exploratory `2e-4` peak-relative limit on both backends. Constructing
+the Compass mixing matrix in FP64 in PyTorch reproduced the discrepancy.
+WSM v3 now uses the published FP32 matrix. Legacy fixtures retain FP64.
+All four maps passed on the same crop. The largest peak-relative errors
+were `7.60e-5` or less on CPU and `4.63e-5` or less on the GTX 1660.
+The largest phase differences were below `0.000043` and `0.000027`
+turns, respectively. Rounding gave the same nearest integer on all
+17,408 nonzero samples. Full-scroll accuracy, physical sheet identity
+and production qualification remain open.
 
 Field construction now shares CT observations and supports threaded PCG on
 regular CPU grids. Geometric cycles and CUDA Graphs are optional. See the

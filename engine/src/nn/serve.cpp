@@ -432,7 +432,6 @@ struct WindingMaps {
 struct Winding {
     std::unique_ptr<Backend> backend, fine;  // `fine` is the float32 backend of the phase refinement
     std::unique_ptr<SurfaceNet> second;
-    quant::SurfaceInput input;
     std::size_t channels = 0;                // embedding channels
 
     quant::RuntimeProfile quantization;
@@ -448,7 +447,7 @@ struct Winding {
         backend = std::move(selected.backend);
         const auto& precision = selected.precision;
         const auto [checkpoint, averaged, grid, turns] = read_surface_checkpoint(path);
-        input = selected.input;
+        const auto input = selected.input;
         const bool v3 = checkpoint.sha256 == SURFACE_V3;
         require(v3 == (input == quant::SurfaceInput::zscore_nonzero), "winding checkpoint profile changed");
         const auto* name = v3 ? "winding-surface v3" : "winding-surface v2";
@@ -466,7 +465,7 @@ struct Winding {
             }
             if (precision == "bf16") fine = make_backend(device, "fp32", layout());
             second = std::make_unique<SurfaceNet>(Loader(*backend, weights, name),
-                                                  fine ? *fine : *backend, weights, grid, turns);
+                                                  fine ? *fine : *backend, weights, grid, turns, input);
             std::cerr << "sprezzatura-nn: " << name << ", phasor lattice " << grid << ", " << scale << " input, "
                       << backend->describe() << '\n';
         }
@@ -491,7 +490,7 @@ struct Winding {
     }
     // Band logits, normal, phase and embedding of a batch of padded windows.
     WindingMaps maps(const Tensor& ct) const {
-        auto found = second->forward(ct, input);
+        auto found = second->forward(ct);
         WindingMaps out;
         out.normal = backend->orientation_normal(found.orientation);
         out.band = std::move(found.band);
@@ -661,7 +660,7 @@ int surface_maps(const std::vector<std::string>& a) {
     require(bool(model.second), "surface-maps needs a winding-surface checkpoint");
     std::vector<std::uint8_t> ct(side*side*side);
     while (std::cin.read(reinterpret_cast<char*>(ct.data()), std::streamsize(ct.size()))) {
-        auto maps = model.second->forward(model.backend->bytes({1, 1, side, side, side}, ct.data()), model.input);
+        auto maps = model.second->forward(model.backend->bytes({1, 1, side, side, side}, ct.data()));
         model.adapter.apply(*model.backend, maps.band, maps.phase);
         for (const Tensor* map : {&maps.band, &maps.orientation, &maps.phase, &maps.coarse}) {
             const auto values = model.backend->download(*map);

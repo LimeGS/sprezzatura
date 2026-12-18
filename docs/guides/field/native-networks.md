@@ -140,7 +140,12 @@ For each padded uint8 cube, compute the mean and population standard
 deviation over nonzero samples. For each such sample, subtract the mean
 and divide by the larger of the deviation and `1e-6`. Zeros stay zero.
 Empty and constant cubes give zero normalized input. The phasor head uses
-the original CT for the foreground mask. WSM v3 retains the v2 decoder,
+the original CT for the foreground mask.
+
+WSM v3 constructs the [Compass rotary mixing matrix](https://github.com/ScrollPrize/villa/blob/4aedfb25892acd8f2b662b6e6d50cc845df5335c/dinovol/dinovol_2/model/rope.py#L403-L408)
+in FP32. It rounds each angle product in FP32 and divides the sine and
+cosine by the square root of the pair count before adding them. Legacy
+fixtures keep the FP64 matrix. WSM v3 retains the v2 decoder,
 orientation channels, phase refinement and archive layout described below.
 
 ### Winding-surface v2

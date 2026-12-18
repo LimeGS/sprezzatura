@@ -8,7 +8,19 @@ namespace {
 constexpr float EMBED_EPS = 1e-5f, TOKEN_EPS = 1e-5f, QK_EPS = 1e-6f;
 } // namespace
 
-Backbone::Backbone(const Loader& load, const std::string& name) : b(load.b) {
+double Backbone::hartley(std::size_t pairs, std::size_t row, std::size_t column, bool v3) {
+    constexpr double pi = 3.14159265358979323846;
+    if (v3) {
+        // DINOvol builds the two FP32 tables separately. Rounding the angle after both products changes phase.
+        const float angle = float(2*pi/double(pairs))*float(row)*float(column);
+        const float norm = std::sqrt(float(pairs));
+        return std::cos(angle)/norm + std::sin(angle)/norm;
+    }
+    const double angle = 2*pi/double(pairs)*double(row)*double(column);
+    return (std::cos(angle)+std::sin(angle))/std::sqrt(double(pairs));
+}
+
+Backbone::Backbone(const Loader& load, const std::string& name, bool v3) : b(load.b) {
     const auto has = [&](const std::string& key) { return load.has(key); };
     const auto check = [&](bool ok, const std::string& what) { load.check(ok, what); };
 
@@ -85,7 +97,6 @@ Backbone::Backbone(const Loader& load, const std::string& name) : b(load.b) {
         t.q_weight = load.vector(unit + ".attn.q_norm.weight", 2*pairs);
         t.k_weight = load.vector(unit + ".attn.k_norm.weight", 2*pairs);
         std::vector<float> frequencies(h*pairs*3);
-        const double pi = 3.14159265358979323846;
         for (std::size_t head = 0; head < h; ++head) {
             std::vector<double> base(pairs*3);
             for (std::size_t p = 0; p < pairs; ++p) {
@@ -98,10 +109,8 @@ Backbone::Backbone(const Loader& load, const std::string& name) : b(load.b) {
             for (std::size_t p = 0; p < pairs; ++p)
                 for (int a = 0; a < 3; ++a) {
                     double sum = 0;
-                    for (std::size_t q = 0; q < pairs; ++q) {
-                        const double angle = 2*pi/double(pairs)*double(p)*double(q);
-                        sum += (std::cos(angle)+std::sin(angle))/std::sqrt(double(pairs))*base[q*3+std::size_t(a)];
-                    }
+                    for (std::size_t q = 0; q < pairs; ++q)
+                        sum += hartley(pairs, p, q, v3)*base[q*3+std::size_t(a)];
                     frequencies[(head*pairs+p)*3+std::size_t(a)] = float(sum);
                 }
         }

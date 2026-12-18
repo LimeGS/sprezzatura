@@ -173,14 +173,18 @@
     "checkpoint_sha256": "f4a8747c12cf499ead3cb25ece58ee812b20f88eb102768046b8b601c720e0d9",
     "bytes": 1180923329,
     "surface_input": "zscore_nonzero",
-    "reference": "ScrollPrize/villa 4aedfb25892acd8f2b662b6e6d50cc845df5335c, AtlasV9Model EMA in PyTorch on CPU with an independent nonzero population z-score, deviation floor 1e-6",
+    "reference": "ScrollPrize/villa 4aedfb25892acd8f2b662b6e6d50cc845df5335c, AtlasV9Model EMA in PyTorch 2.10.0+cu128 on CPU with an independent nonzero population z-score, deviation floor 1e-6",
+    "comparison_script_sha256": "5fd3fb80df900fbae67b71018f3436ec99f3d7603675fc9b1f2184dc6341db9c",
+    "cpu_worker_sha256": "9c5de939329df131ea8bde4462577a68b9b99a193f34ee3ea38dc83d6983cdf5",
+    "cuda_worker_sha256": "88e69980edc94cd7702bc13435b66545e32318a7962c2c6181862addd297e5c7",
     "comparison": "FP32 surface-maps on two synthetic 32-cubes, one padded. Maximum absolute difference divided by the peak absolute reference value per map: band, Q, phi_192 and base_96.",
     "limit": 0.0002,
     "baseline_d2626f8_cpu_max": 0.89744604,
-    "cpu_max": 0.000014986947,
-    "gtx_1660_max": 0.00001891969,
-    "padded_crop": {
-      "scope": "PHerc0139, 17x32x32 padded to 32 cubed. The exploratory full-network comparison uses the same per-map limit as the synthetic comparison.",
+    "cpu_max": 0.000013260308,
+    "gtx_1660_max": 0.000012058178,
+    "before_fp32_hartley": {
+      "candidate": "9bf1c3f3e978c587d7c2e0e8bcd37c8d38eb50b6",
+      "scope": "Same padded PHerc0139 crop with legacy FP64 Compass matrix construction. Using FP64 to build the tables in PyTorch alone changed the refined phase by 0.00028099574 relative to the published model's peak.",
       "status": "FAIL",
       "map": "phi_192",
       "cpu_peak_relative": 0.00028396663,
@@ -190,7 +194,22 @@
       "nonzero_samples": 17408,
       "nearest_integer_changes_on_nonzero": 0
     },
-    "stream": "CPU: one padded window, no embedding, v3 digest and normalization in receipt, one window reused on replay.",
+    "padded_crop": {
+      "scope": "PHerc0139, 17x32x32 padded to 32 cubed. The same four FP32 maps and per-map limit as the synthetic comparison. FP32 Compass mixing matrix.",
+      "input_uint8_zyx_sha256": "c15694f3556ff55edd21940df5e10af7f06b06f6dc79f3d81f2c6d527fcbea9b",
+      "reference_npz_sha256": "d34847309cd3dcce0ace6c244ca4ad196d982824ebce7d734a5a60cd5a5f7ef1",
+      "cpu_maps_sha256": "613b9d23eb1a82f7cbfdb9f96df530c863d92cda99782c88be677d3fe5fcb5b5",
+      "gtx_1660_maps_sha256": "e797cd14d43e651c0abb3bd7669f69d13a99ed99bd834ac212c4f9026420521c",
+      "status": "PASS",
+      "worst_map": "phi_192",
+      "cpu_peak_relative": 0.00007593658,
+      "cpu_max_abs_turns": 0.00004284829,
+      "gtx_1660_peak_relative": 0.00004621423,
+      "gtx_1660_max_abs_turns": 0.000026077032,
+      "nonzero_samples": 17408,
+      "nearest_integer_changes_on_nonzero": 0
+    },
+    "stream": "CPU and GTX 1660: one padded window, no embedding, v3 digest and normalization in receipt, one window reused on replay.",
     "qualified": false
   },
   "winding_input_study": {

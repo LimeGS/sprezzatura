@@ -71,6 +71,7 @@ struct Plan {
     std::optional<ArrayReader> fixed,initial,reference,penalty;
     std::optional<double> scalar_penalty;
     Json::List hardware;
+    bool cuda_graph=false;
     std::vector<int> devices{-1};
     std::unique_ptr<void,device::CloseLibrary> cuda;
     device::Solver solve=wf_field_solve_v1;
@@ -296,7 +297,10 @@ struct Plan {
                 cuda_replay=reinterpret_cast<decltype(cuda_replay)>(dlsym(cuda.get(),"wf_field_solve_replay_v1"));
                 require(cuda_replay,"CUDA plugin lacks FP64 row replay");
             }
+            const auto* mode=std::getenv("WF_CUDA_PCG_GRAPH");
+            cuda_graph=mode && std::string_view(mode)=="1" && !spill_rows && policy==WF_FIELD_JACOBI;
             identity+=Json(hardware).dump();
+            identity+=cuda_graph ? ":graph=1" : ":graph=0";
             require(inputs.at(lib)==file_hash(lib),"CUDA library changed during probe");
         }
         for (const auto& [path,hash] : inputs) identity+=quote_json(path.string())+hash;
@@ -800,7 +804,10 @@ Json report(const Plan& p,const wf_global_v1& state,Index n,
         Json::List lanes;
         for (int id:p.devices) lanes.emplace_back(id<0?std::string("cpu"):"cuda:"+std::to_string(id));
         receipt["lanes"]=Json(std::move(lanes));
-        if (!p.hardware.empty()) receipt["cuda_identity"]=Json(p.hardware);
+        if (!p.hardware.empty()) {
+            receipt["cuda_identity"]=Json(p.hardware);
+            receipt["cuda_graph"]=Json(p.cuda_graph);
+        }
         receipt["schedule"]=Json(std::string(p.devices.size()>1 && !p.pair_count && !p.archive.size()
             ? "wavefront":"zyx"));
     }

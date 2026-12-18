@@ -120,6 +120,11 @@ ordinals. The engine probes each device. It binds the library hash, ordered devi
 UUIDs, compute capabilities, CUDA runtime and driver API versions to the
 run. The driver API version identifies compatibility, not a driver patch.
 Use a matching build of the CUDA library with `wf_cuda_get_identity_v1`.
+On Linux the solver checks the loaded library against its device and inode
+using `/proc/self/maps`. Restart the process after replacing the library.
+The receipt records `cuda_graph`. Keep `WF_CUDA_PCG_GRAPH` unchanged
+when resuming resident Jacobi sweeps. Start a new workspace for CUDA
+checkpoints created before this profile was recorded.
 A changed device assignment requires a new workspace. A failed probe or solve stops the run. Global verification uses CPU FP64.
 
 With several lanes and local observations, the coordinator groups cores

@@ -31,7 +31,9 @@ def isolate():
 
 if __name__ == "__main__":
     binary = Path(sys.argv[1]).resolve(strict=True)
-    script = Path(__file__).resolve().parents[1] / "integration/native_inference_chain.py"
+    script = (
+        Path(__file__).resolve().parents[1] / "integration/native_inference_chain.py"
+    )
     resource.setrlimit(resource.RLIMIT_CORE, (0, 0))
     isolate()
     probe = subprocess.run(

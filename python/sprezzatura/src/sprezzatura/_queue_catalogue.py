@@ -2,7 +2,16 @@
 from typing import Literal
 
 CATALOGUE_SHA256 = "277803c2dd9f0abc5d079aa10f4fd60b855a8c8c0ffae161d32f89b4cfc2222d"
-Operation = Literal["run", "prepared build", "sheets", "scroll prepare", "scroll solve", "scroll run", "scroll tiles", "scroll merge"]
+Operation = Literal[
+    "run",
+    "prepared build",
+    "sheets",
+    "scroll prepare",
+    "scroll solve",
+    "scroll run",
+    "scroll tiles",
+    "scroll merge",
+]
 ROUTES = {
     "prepared build": {
         "resume": "prepared resume",
@@ -35,30 +44,30 @@ ROUTES = {
             "source",
             "threshold",
             "voxel-um",
-            "workers"
-        ]
+            "workers",
+        ],
     },
     "prepared resume": {
         "summary": "Resume a prepared session.",
         "options": [
             "iterations",
-            "output"
-        ]
+            "output",
+        ],
     },
     "prepared verify": {
         "summary": "Verify a prepared session.",
         "options": [
             "chunk",
-            "output"
-        ]
+            "output",
+        ],
     },
     "resume": {
         "summary": "Resume a workflow.",
         "options": [
             "iterations",
             "output",
-            "until"
-        ]
+            "until",
+        ],
     },
     "run": {
         "resume": "resume",
@@ -92,8 +101,8 @@ ROUTES = {
             "threshold",
             "until",
             "voxel-um",
-            "workers"
-        ]
+            "workers",
+        ],
     },
     "scroll merge": {
         "resume": "resume",
@@ -125,16 +134,16 @@ ROUTES = {
             "source",
             "threshold",
             "voxel-um",
-            "workers"
-        ]
+            "workers",
+        ],
     },
     "scroll prepare": {
         "resume": "scroll prepare",
         "summary": "Prepare a scroll grid.",
         "options": [
             "config",
-            "output"
-        ]
+            "output",
+        ],
     },
     "scroll run": {
         "resume": "scroll run",
@@ -142,8 +151,8 @@ ROUTES = {
         "options": [
             "config",
             "output",
-            "sweeps"
-        ]
+            "sweeps",
+        ],
     },
     "scroll solve": {
         "resume": "scroll solve",
@@ -153,8 +162,8 @@ ROUTES = {
             "config",
             "keep-sweeps",
             "output",
-            "sweeps"
-        ]
+            "sweeps",
+        ],
     },
     "scroll tiles": {
         "resume": "scroll tiles",
@@ -163,16 +172,16 @@ ROUTES = {
         "options": [
             "config",
             "iterations",
-            "output"
-        ]
+            "output",
+        ],
     },
     "scroll verify": {
         "summary": "Verify a merge (exit 4 outside tolerance) or global sweeps (exit 3 when paused).",
         "options": [
             "chunk",
             "config",
-            "output"
-        ]
+            "output",
+        ],
     },
     "sheets": {
         "resume": "sheets",
@@ -180,14 +189,14 @@ ROUTES = {
         "options": [
             "config",
             "iterations",
-            "output"
-        ]
+            "output",
+        ],
     },
     "verify": {
         "summary": "Verify a workflow (exit 3 when paused).",
         "options": [
             "chunk",
-            "output"
-        ]
-    }
+            "output",
+        ],
+    },
 }

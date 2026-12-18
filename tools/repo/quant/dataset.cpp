@@ -13,6 +13,21 @@ constexpr auto volume = "PHercParis4-Scroll1A-7.91um";
 constexpr auto schema = "sprezzatura-ct-v1";
 const std::set<std::string> splits{"calibration","search","validation"};
 
+// Match str.strip() on UTF-8 manifest fields without changing their contents.
+bool nonblank(std::string_view text) {
+    constexpr std::string_view spaces[]{"\u0085","\u00a0","\u1680","\u2000","\u2001","\u2002","\u2003",
+        "\u2004","\u2005","\u2006","\u2007","\u2008","\u2009","\u200a","\u2028","\u2029","\u202f","\u205f","\u3000"};
+    while (!text.empty()) {
+        const auto i = text.find_first_not_of(" \t\n\r\f\v\x1c\x1d\x1e\x1f");
+        if (i == text.npos) return false;
+        text.remove_prefix(i);
+        auto it = std::find_if(std::begin(spaces),std::end(spaces),[&](auto s){return text.starts_with(s);});
+        if (it == std::end(spaces)) return true;
+        text.remove_prefix(it->size());
+    }
+    return false;
+}
+
 void check_geometry(size_t side,const Json& rows) {
     require(side >= 32 && side <= 512 && side%16 == 0,"expected a multiple of 16 from 32 to 512");
     require(rows.is_array() && !rows.empty(),"empty or invalid dataset");
@@ -24,8 +39,7 @@ void check_geometry(size_t side,const Json& rows) {
         present.insert(split);
         for (auto field : {"source","volume","label"}) {
             if (field == "label"s && !row.contains(field)) continue;
-            require(row.at(field).get<std::string>().find_first_not_of(" \t\n\r\f\v") != std::string::npos,
-                    "invalid "s+field);
+            require(nonblank(row.at(field).get_ref<const std::string&>()),"invalid "s+field);
         }
         auto origin = shape3(row.at("origin_zyx"));
         auto& previous = seen[row.at("volume")];

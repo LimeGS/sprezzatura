@@ -12,9 +12,12 @@ namespace {
 using namespace quant;
 using namespace std::string_literals;
 #define CHECK(expr) require(bool(expr), "line " + std::to_string(__LINE__) + ": " #expr)
-template<class F> void rejects(F f) {
+template<class F> void rejects(F f,std::string_view reason = {}) {
     try { f(); }
-    catch (const std::invalid_argument&) { return; }
+    catch (const std::invalid_argument& e) {
+        if (!reason.empty() && reason != e.what()) throw;
+        return;
+    }
     throw std::runtime_error("invalid input was accepted");
 }
 void near(double actual, double expected) {
@@ -49,6 +52,26 @@ void test_dataset(const Path& root) {
     rows[1]["label"] = "crack";
     auto build = [&]{ return build_cohort(dir,32,rows,2,fetch); };
     auto original = rows;
+    for (auto field : {"source","volume","label"}) {
+        for (auto blank : {"\u00a0"," \t\u0085\u1680\u2009\u2028\u2029\u202f\u205f\u3000\x1f"}) {
+            rows[0][field] = blank;
+            rejects(build,"invalid "s+field);
+        }
+        rows = original;
+    }
+    for (int axis=0; axis<3; ++axis) {
+        rows[0]["origin_zyx"][axis] = 15000-32+1;
+        rejects(build,"outside scan");
+        CHECK(!fs::exists(dir));
+        rows = original;
+    }
+    auto truncated = [&](const std::string& key) {
+        auto data = fetch(key);
+        if (key != ".zarray") data.pop_back();
+        return data;
+    };
+    rejects([&]{build_cohort(root/"truncated",32,rows,1,truncated);},"invalid Blosc chunk");
+    CHECK(!fs::exists(root/"truncated/manifest.json"));
     rows.erase(2);
     rejects(build);
     rows = original;
@@ -74,6 +97,18 @@ void test_dataset(const Path& root) {
     rejects([&]{manifest(path);});
     fs::resize_file(raw,1);
     rejects([&]{manifest(path);});
+
+    rows = cohort(192,true);
+    rows[0]["origin_zyx"] = {16,32,48};
+    rows[1]["origin_zyx"] = {15000-192,0,0};
+    rows[1]["label"] = "\u00a0crack\u00a0";
+    auto large = manifest(build_cohort(root/"large",192,rows,1,fetch));
+    CHECK(large["windows"][1]["label"] == rows[1]["label"]);
+    Mapping cube(large["windows"][0]["path"].get<std::string>());
+    for (int i=0; i<192*192*192; ++i) {
+        int expected = 4*(i/(192*192) >= 112)+2*(i/192%192 >= 96)+(i%192 >= 80);
+        if (cube.view()[i] != expected) throw std::runtime_error("wrong 192-cube voxel at "+std::to_string(i));
+    }
 }
 Json success(const Json&) { return {{"passed",true},{"penalty",0.}}; }
 Json reject(const Json&) { return {{"passed",false},{"penalty",2.}}; }

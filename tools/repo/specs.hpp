@@ -1,6 +1,7 @@
 #pragma once
 
 #include <filesystem>
+#include <iosfwd>
 #include <map>
 #include <set>
 #include <string>
@@ -47,5 +48,6 @@ Json previous_lock(const std::string& base);
 Json pins(const Matrix& matrix);
 Json evidence(const std::string& raw, const fs::path& directory, const Matrix& matrix,
               const Json& current, const Json& expected);
+int run(const Strings& argv, std::ostream& errors);
 void selftest();
 } // namespace specs

@@ -6,14 +6,24 @@
 namespace specs {
 using std::string;
 
-int run(int argc, char** argv) {
+int run(const Strings& argv, std::ostream& errors) {
+    auto syntax = [&](const string& message) {
+        errors << "specs: " << message << " (see --help)\n";
+        return 2;
+    };
     string op;
     const Paths operations = {"check", "lint", "contracts", "compare", "trace", "pins", "freeze", "selftest"};
     const Paths options = {"--base", "--evidence", "--source-sha256", "--specification-sha256",
                            "--baseline-sha256", "--environment"};
     std::map<string, string> args;
-    for (int i = 1; i < argc; ++i) {
-        string arg = argv[i];
+    bool positional = false;
+    for (size_t i = 0; i < argv.size(); ++i) {
+        const auto& arg = argv[i];
+        if (!positional && arg == "--") {
+            positional = true;
+            continue;
+        }
+        if (positional && !operations.contains(arg)) return syntax("unexpected argument " + arg);
         if (arg == "-h" || arg == "--help") {
             std::cout << "From the repository root: specs check|lint|contracts|pins|freeze|selftest\n"
                          "  specs compare --base FULL_COMMIT_ID\n"
@@ -27,13 +37,17 @@ int run(int argc, char** argv) {
         }
         const auto eq = arg.find('=');
         const auto key = arg.substr(0, eq);
-        require(options.contains(key) && !args.contains(key), "unknown or repeated argument " + key);
-        require(eq != string::npos || (i + 1 < argc && !string(argv[i + 1]).starts_with("--")),
-                "missing value for " + key);
+        if (!options.contains(key) || args.contains(key)) return syntax("unknown or repeated argument " + key);
+        if (eq == string::npos) {
+            if (i + 1 == argv.size()) return syntax("missing value for " + key);
+            const auto& next = argv[i + 1];
+            if (next.size() > 1 && next.starts_with('-') && next.find_first_not_of("0123456789.", 1) != string::npos)
+                return syntax("missing value for " + key);
+        }
         args[key] = eq == string::npos ? argv[++i] : arg.substr(eq + 1);
         require(!args[key].empty(), "empty " + key);
     }
-    require(!op.empty(), "missing operation (see --help)");
+    if (op.empty()) return syntax("missing operation");
     require((op == "compare") == args.contains("--base"),
             "compare requires --base, other operations do not accept it");
     if (args.size() > args.count("--base"))
@@ -44,7 +58,7 @@ int run(int argc, char** argv) {
     }
     const auto matrix = collect(op == "freeze");
     if (op == "check" || op == "lint")
-        for (const auto& warning : matrix.warnings) std::cerr << "warning: " << warning << '\n';
+        for (const auto& warning : matrix.warnings) errors << "warning: " << warning << '\n';
     if (op == "freeze") {
         std::cout << matrix.lock().dump(2) << '\n';
         return 0;
@@ -96,7 +110,7 @@ int run(int argc, char** argv) {
 int main(int argc, char** argv) {
     try {
         std::cout.exceptions(std::ios::badbit | std::ios::failbit);
-        const auto status = specs::run(argc, argv);
+        const auto status = specs::run(specs::Strings(argv + 1, argv + argc), std::cerr);
         std::cout.flush();
         return status;
     } catch (const std::exception& e) {

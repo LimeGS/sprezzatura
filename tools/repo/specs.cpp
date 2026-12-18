@@ -70,9 +70,7 @@ const Strings fields = {"Scope", "Inputs", "Preconditions", "Postconditions", "I
 const Paths methods = {"INSPECTION", "ANALYSIS", "DEMONSTRATION", "TEST"};
 
 bool excluded(const string& path) {
-    static const Paths admin = {"docs/migration/STATUS.md", "records/state.json",
-                                "records/status-history.md", "records/path-moves.csv",
-                                "docs/spec-audit.md"};
+    static const Paths admin = {"docs/migration/STATUS.md", "records/state.json", "docs/spec-audit.md"};
     return admin.contains(path) || path.starts_with("records/spec-reports/");
 }
 
@@ -288,7 +286,8 @@ string grammar(const string& statement) {
 string Matrix::reference(const string& cell) const {
     auto name = cell.size() > 2 ? cell.substr(1, cell.size() - 2) : "";
     require(full(cell, "`[^`]+`") && paths.contains(name), "missing tracked reference " + cell);
-    require(!excluded(name), "volatile reference " + cell);
+    require(!excluded(name) && name != "records/status-history.md" && name != "records/path-moves.csv",
+            "volatile reference " + cell);
     return name;
 }
 
@@ -640,12 +639,40 @@ Json pins(const Matrix& matrix) {
 }
 
 namespace {
+// Keep exact decimal counts outside the JSON library's fixed-width number types.
+// Only the three count fields may be numbers. Leave JSON strings and their escapes intact.
+Json decode_result(string raw, Strings& counts) {
+    bool quoted = false;
+    for (size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] == '"') quoted = !quoted;
+        else if (quoted) {
+            if (raw[i] == '\\') ++i;
+        } else if (raw[i] == '-' || (raw[i] >= '0' && raw[i] <= '9')) {
+            const size_t start = i;
+            while (i + 1 < raw.size() && raw[i + 1] >= '0' && raw[i + 1] <= '9') ++i;
+            require(i + 1 < raw.size() && raw.find_first_of(",} \t\r\n", i + 1) == i + 1,
+                    "invalid count");
+            auto token = raw.substr(start, i + 1 - start);
+            if (token == "-0") token = "0";
+            // Python 3.12 limits decimal integers to 4300 digits by default.
+            require(counts.size() < 3 && token.size() <= 4300 && token.front() != '-' &&
+                        (token.size() == 1 || token.front() != '0'),
+                    "invalid count");
+            raw[start] = char('0' + counts.size());
+            std::fill(raw.begin() + start + 1, raw.begin() + i + 1, ' ');
+            counts.push_back(std::move(token));
+        }
+    }
+    return decode(raw);
+}
+
 void artifact(const fs::path& directory, const Json& record, const Json& row, const Json& expected) {
     const auto name = record.at("evidence").get<string>();
     require(name.ends_with(".json"), "expected JSON result");
     const auto raw = regular(directory, name, true);
     require(record.at("sha256") == digest(raw), "wrong evidence digest");
-    const auto data = decode(raw);
+    Strings counts;
+    const auto data = decode_result(raw, counts);
     exact(data, "requirement verification check verification_state executed skipped failed observation "
                 "source_sha256 specification_sha256 baseline_sha256 environment");
     for (const string key : {"requirement", "verification", "verification_state"})
@@ -654,15 +681,17 @@ void artifact(const fs::path& directory, const Json& record, const Json& row, co
         require(data.at(key) == val, "result mismatch: " + key);
     require(data.at("check") == row.at("check"), "wrong verification reference");
     value(data.at("observation").get<string>(), "observation");
-    auto count = [&](const string& key) {
+    auto count = [&](const string& key) -> const string& {
         const auto& c = data.at(key);
-        require(c.is_number_unsigned() || (c.is_number_integer() && c.get<int64_t>() >= 0),
-                "invalid " + key + " count");
-        return c.get<uint64_t>();
+        require(c.is_number_unsigned(), "invalid " + key + " count");
+        return counts.at(c.get<size_t>());
     };
-    const auto executed = count("executed"), failed = count("failed"), skipped = count("skipped");
-    require(executed > 0 && skipped == 0 && failed <= executed, "incomplete result");
-    require((failed == 0) == (record.at("verification_state") == "PASS"), "result disagrees with outcome");
+    const auto& executed = count("executed");
+    const auto& failed = count("failed");
+    require(executed != "0" && count("skipped") == "0" &&
+                (failed.size() < executed.size() || (failed.size() == executed.size() && failed <= executed)),
+            "incomplete result");
+    require((failed == "0") == (record.at("verification_state") == "PASS"), "result disagrees with outcome");
 }
 } // namespace
 

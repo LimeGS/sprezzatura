@@ -5,6 +5,7 @@
 #include <iostream>
 #include <pthread.h>
 #include <source_location>
+#include <sstream>
 #include <stdexcept>
 
 namespace specs {
@@ -208,6 +209,34 @@ void json() {
         rejects([&] { decode(broken); });
 }
 
+void cli_syntax() {
+    for (const auto& args : std::vector<Strings>{{}, {"unknown"}, {"trace", "--unknown"},
+             {"trace", "check"}, {"compare", "--base"}, {"compare", "--base", "--environment"},
+             {"trace", "--evidence", "-x"}}) {
+        std::ostringstream errors;
+        require(run(args, errors) == 2 && errors.str().starts_with("specs: "), "expected CLI syntax error");
+    }
+    std::ostringstream errors;
+    rejects([&] { run({"compare"}, errors); }, "compare requires --base");
+    rejects([&] { run({"trace", "--environment", "CPU"}, errors); }, "all four independent pins");
+}
+
+void snapshot_scope() {
+    Workspace dir;
+    fs::create_directories(dir.root / "records");
+    Paths tracked = {"records/path-moves.csv", "records/status-history.md"};
+    for (const auto& name : tracked) write(dir.root / name, "original");
+    const auto stamp = snapshot(dir.root, tracked);
+    for (const auto& name : tracked) {
+        write(dir.root / name, "modified");
+        require(snapshot(dir.root, tracked) != stamp, "missing source identity: " + name);
+        write(dir.root / name, "original");
+    }
+    tracked.insert({"docs/migration/STATUS.md", "records/state.json", "docs/spec-audit.md",
+                    "records/spec-reports/any/result.json"});
+    require(snapshot(dir.root, tracked) == stamp, "unexpected source identity scope");
+}
+
 void links_and_snapshot() {
     Workspace dir;
     Paths docs = {"one.md", "two.md"};
@@ -242,7 +271,9 @@ struct Evidence : Workspace {
                      {"observation", "Repeated key triggered a duplicate error."}, {"check", "case.py"}};
         data.update(identity);
         data.update(changes);
-        auto raw = data.dump();
+        raw_result(data.dump());
+    }
+    void raw_result(const string& raw) {
         write(path, raw);
         record["sha256"] = digest(raw);
     }
@@ -271,6 +302,33 @@ void verified_and_failed() {
     f.bad({{"implementation", "NOT_STARTED"}});
     f.result({{"failed", 2}, {"verification_state", "FAIL"}});
     f.bad();
+}
+
+void decimal_counts() {
+    Evidence f;
+    f.result({{"observation", R"(Literal \"executed\":0 and 2.5 are text.)"}});
+    const string large = "18446744073709551616";
+    const string original = regular(f.root, "result.json");
+    auto executed = [&](const string& token) { return change(original, "\"executed\":1", "\"executed\":" + token); };
+    f.raw_result(executed(large));
+    require(f.validate().at("DOC-001").at("verification_state") == "PASS", "2^64 executed checks");
+    f.raw_result(executed(string(4300, '9')));
+    f.validate();
+    for (const auto& bad : Strings{string(4301, '9'), "-" + large, "0" + large, large + ".0",
+                                    large + "e0", "\"" + large + "\"", "true", "1e0", "1.0"}) {
+        f.raw_result(executed(bad));
+        f.bad();
+    }
+    f.raw_result(change(executed(large), "\"skipped\":0", "\"skipped\":" + large));
+    rejects([&] { f.validate(); }, "incomplete result");
+    f.record["verification_state"] = "FAIL";
+    const string failed = change(executed(large), "\"PASS\"", "\"FAIL\"");
+    f.raw_result(change(failed, "\"failed\":0", "\"failed\":" + large));
+    f.validate();
+    for (const string excess : {"18446744073709551617", "100000000000000000000"}) {
+        f.raw_result(change(failed, "\"failed\":0", "\"failed\":" + excess));
+        rejects([&] { f.validate(); }, "incomplete result");
+    }
 }
 
 void malformed() {
@@ -361,16 +419,25 @@ void dispositions() {
                 {"implementation", "UNKNOWN"}, {"verification_state", "NOT_RUN"},
                 {"disposition", how}, {"reason", why}};
     };
-    const string reason = "Test host unavailable. Impact: Check remains open.";
+    const string rationale = "Test host unavailable.";
+    const string reason = rationale + " Impact: Check remains open.";
     const auto dev = skipped("002", "DEVIATE", reason);
     const auto omit = skipped("003", "OMIT", "Feature disabled for this run.");
     auto check = [&](const std::vector<Json>& records) { return f.validate({{"records", records}}); };
+    const auto accepted = check({f.record, dev});
+    require(accepted.at("DOC-001").at("disposition") == "APPLY" &&
+                accepted.at("DOC-002").at("reason") == reason, "GOV-020: valid impact rejected");
+    auto missing_impact = dev;
+    missing_impact["reason"] = rationale;
+    rejects([&] { check({f.record, missing_impact}); }, "missing rationale or impact");
     require(check({f.record, dev, omit}).size() == 3, "valid deviation and omission");
-    for (const auto& rec : {skipped("002", "DEVIATE", ""), skipped("002", "DEVIATE", "Unavailable"),
-                            skipped("002", "DEVIATE", "Rationale Impact: TBD"),
-                            skipped("003", "DEVIATE", "Feature disabled for this run."),
+    for (const string why : {"", "Unavailable"})
+        rejects([&] { check({f.record, skipped("002", "DEVIATE", why)}); }, "missing rationale or impact");
+    rejects([&] { check({f.record, skipped("002", "DEVIATE", "Rationale Impact: TBD")}); },
+            "justification: empty or placeholder value");
+    for (const auto& rec : {skipped("003", "DEVIATE", "Feature disabled for this run."),
                             skipped("002", "OMIT", reason)})
-        rejects([&] { check({f.record, rec}); });
+        rejects([&] { check({f.record, rec}); }, "invalid omission or deviation");
     rejects([&] { check({omit, dev}); }, "no applicable");
     rejects([&] { check({skipped("001", "OMIT", "Hardware absent.")}); }, "invalid omission");
     rejects([&] { check({skipped("001", "DEVIATE", reason)}); }, "invalid omission");
@@ -384,8 +451,9 @@ void selftest() {
         {"disguised_obligations", disguised_obligations}, {"quoted_keywords_and_case", quoted_keywords_and_case},
         {"cross_document_and_contradiction", cross_document_and_contradiction},
         {"style_only_warns", style_only_warns}, {"trace_and_unexecuted_state", trace_and_unexecuted_state},
-        {"compare", compare}, {"json", json}, {"links_and_snapshot", links_and_snapshot},
-        {"verified_and_failed", verified_and_failed}, {"malformed", malformed},
+        {"compare", compare}, {"json", json}, {"cli_syntax", cli_syntax},
+        {"links_and_snapshot", links_and_snapshot}, {"snapshot_scope", snapshot_scope},
+        {"verified_and_failed", verified_and_failed}, {"decimal_counts", decimal_counts}, {"malformed", malformed},
         {"independent_identity", independent_identity}, {"data_stays_inert", data_stays_inert},
         {"observations", observations}, {"paths", unsafe_paths}, {"dispositions", dispositions}};
     for (auto [name, test] : cases) {

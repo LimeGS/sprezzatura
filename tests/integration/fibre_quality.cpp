@@ -285,12 +285,17 @@ void deflated_ids(const Path& path, std::string zip) {
         return load_any(path);
     };
     CHECK(read().at(0).id == "18446744073709551615");
+    auto rejected = [&] {
+        try { read(); } catch (const std::invalid_argument&) { return true; }
+        return false;
+    };
+    zip[body] = 0; // Clear BFINAL without changing the payload, lengths or CRCs.
+    CHECK(rejected());
+    zip[body] = 1;
     zip[local+22] = zip[central+24] = char(size+1);
     zip[local+14] ^= 1;
     zip[central+16] ^= 1;
-    bool rejected = false;
-    try { read(); } catch (const std::invalid_argument&) { rejected = true; }
-    CHECK(rejected);
+    CHECK(rejected());
 }
 
 void tied_npz_ids(const Path& dir) {

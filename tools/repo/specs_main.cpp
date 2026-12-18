@@ -41,7 +41,9 @@ int run(const Strings& argv, std::ostream& errors) {
         if (eq == string::npos) {
             if (i + 1 == argv.size()) return syntax("missing value for " + key);
             const auto& next = argv[i + 1];
-            if (next.size() > 1 && next.starts_with('-') && next.find_first_not_of("0123456789.", 1) != string::npos)
+            if (next.size() > 1 && next.starts_with('-') &&
+                (next.find_first_not_of("0123456789.", 1) != string::npos ||
+                 next.ends_with('.') || std::count(next.begin(), next.end(), '.') > 1))
                 return syntax("missing value for " + key);
         }
         args[key] = eq == string::npos ? argv[++i] : arg.substr(eq + 1);

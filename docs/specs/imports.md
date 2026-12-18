@@ -52,7 +52,7 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SRC-006 | `docs/migration/core-boundary.md` | The integrated CLI MUST use the public Core names for the migrated imports. | Scan CLI source, examples, tests and tools. Require zero private accesses to the mapped interfaces. Include the alias and nesting controls. | TEST | `tests/unit/core_boundary_test.py` |
+| SRC-006 | `docs/migration/core-boundary.md` | The integrated CLI MUST use the public Core names for the migrated imports. | Scan CLI source, examples, tests and tools. Require zero private accesses to the mapped interfaces. Include the alias and nesting controls. | TEST | `tests/unit/core_boundary_test.sh` |
 | SRC-007 | `components/core/REVIEW.md` | WHEN Core resumes a compatible checkpoint, the solver MUST reproduce the uninterrupted result. | Core R3. Select a successful resume. Compare synthetic chunk hashes and completed sweep history with the uninterrupted control. Require exact equality in the cross-version evidence. | TEST | `tools/ci/verify-core.sh` |
 | SRC-008 | `components/core/REVIEW.md` | IF Core refuses a checkpoint, THEN the solver MUST leave that checkpoint unchanged. | Core R3. The automated refusal probe compares only CHECKPOINT.json. Independently compare all remaining checkpoint files before and after refusal. | ANALYSIS | `tools/ci/verify-core.sh` |
 | SRC-009 | `components/core/REVIEW.md` | WHEN cache, reader or prefetch settings change, the solver MUST preserve numerical output. | Core R4. Compare `block.case` with `block.case.perf` in the golden probe. Require identical hashes. | TEST | `tools/ci/verify-core.sh` |

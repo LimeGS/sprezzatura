@@ -52,7 +52,7 @@ jobs:
             (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) ||
             'HEAD~1' }}
         run: |
-          plan=$(python tools/repo/check.py affected --base "$BASE")
+          plan=$(PYTHON=python bash tools/repo/check.sh affected --base "$BASE")
           echo "$plan"
           native=$(jq -r '.pilot_checks | index("native") != null' <<<"$plan")
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then native=true; fi

@@ -7,6 +7,7 @@ function check_header(line) {
 { sub(/\r$/, "") }
 !length { body=1 }
 body { next }
+/\r/ { exit 1 }
 /^[ \t]/ { if (!header) exit 1; header = header $0; next }
 !/^[[:alnum:]-]+:/ { exit 1 }
 { check_header(header); header = $0 }

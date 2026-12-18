@@ -456,7 +456,7 @@ Each change passes through four tiers on `gpu-1` after activation:
 | Lean | 06:30 UTC on `main`; manual | Proofs, bridges, installed certificate | 25 minutes |
 | Nightly | 06:00 UTC on `main`; manual Linux run | Full Release CTest including CLI, SDK and fuzzers, Core, Studio, sanitizers, clang-tidy when installed, coverage and installed science | Overnight |
 
-`tools/repo/check.py affected` selects the fast checks from the changed paths.
+`bash tools/repo/check.sh affected` selects the fast checks from the changed paths.
 A pull request that changes only guides skips the engine build. The 15 minutes
 start when the runner starts the job. Queue time is separate.
 The nightly run tests the tip of `main`. A failure there blocks the next release.

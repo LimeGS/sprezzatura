@@ -79,13 +79,19 @@ check_plans() {
 }
 
 recovery_receipt() {
+    local wheel_digest report_digest archive_digest
+    wheel_digest=$(sha "$2") || return 1
+    report_digest=$(sha resumed.json) || return 1
+    archive_digest=$(sha "$archive") || return 1
+    # Match the SDK's one-ULP allowance for the rounded binary64 ratio.
     jq -en --slurpfile result resumed.json --slurpfile profile summary.json \
-        --arg stopped "$1" --arg wheel "$(sha "$2")" \
-        --arg report "$(sha resumed.json)" --arg archive "$(sha "$archive")" '
+        --arg stopped "$1" --arg wheel "$wheel_digest" \
+        --arg report "$report_digest" --arg archive "$archive_digest" '
         $profile[0] as $p | $result[0] |
         if ($profile|length)==1 and ($result|length)==1 and .converged==true
            and .iterations==$p.bare_runtime.iterations and .problem_sha256==$p.bare_runtime.problem_sha256
-           and .physical_review=="unassessed" and (.relative_residual|type=="number" and isfinite and .>=0)
+           and .physical_review=="unassessed" and .rtol==1e-12
+           and (.relative_residual|type=="number" and isfinite and .>=0 and .<=1.0000000000000002e-12)
         then {status:"PASS",candidate:$p.candidate,binary_sha256:$p.native_sha256,
               wheel_sha256:$wheel,problem_sha256,paused_at:2,paused_generation_sha256:$stopped,
               iterations,generation_sha256:$p.bare_runtime.generation_sha256,report_sha256:$report,

@@ -86,12 +86,15 @@ check_plans
 cat sdk.json >> doctor.json
 : > sdk.json
 if check_plans; then exit 1; fi
-jq '.bare_runtime | {iterations,problem_sha256,converged:true,relative_residual:1e-14,
+jq '.bare_runtime | {iterations,problem_sha256,converged:true,rtol:1e-12,relative_residual:1.0000000000000002e-12,
     physical_review:"unassessed"}' summary.json > good.json
 cp good.json resumed.json
 recovery_receipt "$digest" "$wheel" | jq -e '.status=="PASS"' >/dev/null
-for key in relative_residual physical_review; do
-    jq --arg key "$key" 'del(.[$key])' good.json > resumed.json
+if recovery_receipt "$digest" missing.whl > "$tmp/missing" 2>"$tmp/error"; then exit 1; fi
+[[ ! -s $tmp/missing ]]
+for change in 'del(.relative_residual)' 'del(.physical_review)' '.rtol=1' \
+    '.relative_residual=1' '.relative_residual=1.0000000000000004e-12'; do
+    jq "$change" good.json > resumed.json
     if recovery_receipt "$digest" "$wheel" 2>"$tmp/error"; then exit 1; fi
     grep -Fq 'CPU recovery differs' "$tmp/error"
 done

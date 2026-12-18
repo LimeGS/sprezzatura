@@ -52,14 +52,9 @@ docs-site: docs-check docs-audit
 	@rm -rf build/site/reference
 	@cp -R build/docs/api build/site/reference
 	@build/repo/docs-audit --site build/site
-spec-check:
-	@$(PYTHON) tools/repo/specs.py check
-spec-trace:
-	@$(PYTHON) tools/repo/specs.py trace
-spec-selftest:
-	@$(PYTHON) tools/repo/specs.py selftest
+include tools/repo/specs.mk
 
-check-fast verify-pilot: spec-check
+check-fast verify-pilot: spec-check spec-selftest
 .PHONY: test-sheet-replay
 build/compare_sheet_exports: tools/qualification/compare_sheet_exports.cpp tools/qualification/sheet_replay.hpp
 	@mkdir -p build
@@ -73,9 +68,9 @@ test-sheet-replay: build/sheet_exports_test build/compare_sheet_exports
 	  build/compare_sheet_exports --reference "$$dir/continuous" --candidate "$$dir/resumed" \
 	    --reference-sha256 1d5a3cffcc3bd5ca93f988a71e8206fc52f1fcc0d30d3fdf183ae66f3bc214f5
 doctor check-fast:
-	@$(PYTHON) tools/repo/check.py $@
+	@PYTHON="$(PYTHON)" bash tools/repo/check.sh $@
 affected:
-	@$(PYTHON) tools/repo/check.py affected --base "$(or $(BASE),HEAD)"
+	@PYTHON="$(PYTHON)" bash tools/repo/check.sh affected --base "$(or $(BASE),HEAD)"
 sources-check:
 	@$(PYTHON) tools/repo/sources.py $(if $(SOURCES),--sources "$(SOURCES)")
 core-reference:
@@ -85,7 +80,7 @@ deps-audit:
 history-check:
 	@$(PYTHON) studio/tools/studio_matrix.py $(if $(HOST),--host $(if $(CLI),--cli "$(CLI)") $(if $(CORE),--core "$(CORE)"))
 baseline parity verify-pilot:
-	@$(PYTHON) tools/repo/check.py $@ $(if $(CORE),--core "$(CORE)") $(if $(CASE),--case "$(CASE)") $(if $(BINARY),--binary "$(BINARY)") $(if $(CAMPAIGN),--campaign "$(CAMPAIGN)")
+	@PYTHON="$(PYTHON)" bash tools/repo/check.sh $@ $(if $(CORE),--core "$(CORE)") $(if $(CASE),--case "$(CASE)") $(if $(BINARY),--binary "$(BINARY)") $(if $(CAMPAIGN),--campaign "$(CAMPAIGN)")
 test-native:
 	@bash tests/scripts/native.sh build/pilot $(if $(BINARY),"$(BINARY)")
 .PHONY: reference-packages

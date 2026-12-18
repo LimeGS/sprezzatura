@@ -313,9 +313,9 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-053 | `docs/guides/operations/remote-cpu.md` | The remote CPU client MUST require strict SSH host key checking. | Run the transport fixture and check the exact strict host key option before dispatch. | TEST | `tests/unit/remote_cpu_test.py` |
-| OPS-054 | `docs/guides/operations/remote-cpu.md` | The remote CPU client MUST disable SSH agent forwarding. | Check the transport fixture for the `-a` argument during the pilot transfer. | TEST | `tests/unit/remote_cpu_test.py` |
-| OPS-055 | `docs/guides/operations/remote-cpu.md` | AFTER normal pilot completion, the remote runner MUST remove its temporary directory. | Simulate pilot exits zero and seven. Verify the temporary parent is empty in both cases. | TEST | `tests/unit/remote_cpu_test.py` |
+| OPS-053 | `docs/guides/operations/remote-cpu.md` | The remote CPU client MUST require strict SSH host key checking. | Run the transport fixture and check the exact strict host key option before dispatch. | TEST | `tests/unit/remote_cpu_test.sh` |
+| OPS-054 | `docs/guides/operations/remote-cpu.md` | The remote CPU client MUST disable SSH agent forwarding. | Check the transport fixture for the `-a` argument during the pilot transfer. | TEST | `tests/unit/remote_cpu_test.sh` |
+| OPS-055 | `docs/guides/operations/remote-cpu.md` | AFTER normal pilot completion, the remote runner MUST remove its temporary directory. | Simulate pilot exits zero and seven. Verify the temporary parent is empty in both cases. | TEST | `tests/unit/remote_cpu_test.sh` |
 
 ## C-OPS-013 Coordinated database recovery
 

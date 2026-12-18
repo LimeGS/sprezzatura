@@ -212,7 +212,8 @@ void json() {
 void cli_syntax() {
     for (const auto& args : std::vector<Strings>{{}, {"unknown"}, {"trace", "--unknown"},
              {"trace", "check"}, {"compare", "--base"}, {"compare", "--base", "--environment"},
-             {"trace", "--evidence", "-x"}}) {
+             {"trace", "--evidence", "-x"}, {"trace", "--environment", "-.."},
+             {"trace", "--environment", "-1.2.3"}, {"trace", "--environment", "-1."}}) {
         std::ostringstream errors;
         require(run(args, errors) == 2 && errors.str().starts_with("specs: "), "expected CLI syntax error");
     }

@@ -128,7 +128,7 @@ def plan(action: str, out: Path) -> list[Check]:
         )
 
     if verify:
-        add("fast", py, "tools/repo/check.py", "check-fast")
+        add("fast", "make", "check-fast", f"PYTHON={py}")
         add("catalog", py, "tools/repo/catalog.py", "--check")
     if cpu or resume or lean:
         add("native", "bash", "tests/scripts/native.sh", out / "native")

@@ -34,8 +34,9 @@ The diagnostic benchmark instruments `field_constraints.QuadraticOperator`,
 `block_solver.solver_profile_sites()`. The phase labels are for a synchronized,
 single-process profile. Preserve the independent uninstrumented timing run.
 
-Run `python -m unittest discover -s tests -p 'core_boundary_test.py'`
+Run `bash tests/unit/core_boundary_test.sh` in a full Git checkout
 at the repository root to check direct imports and module attribute accesses
 in the CLI source, tests, tools and examples, including nested imports. The check uses syntax trees.
+The check exports the integrated CLI and its test from `d8d9c6e` into a fresh directory.
 It cannot establish runtime import resolution or the numerical equivalence of two builds.
 See the [installed checks](qualification.md#environments) for candidate identity.

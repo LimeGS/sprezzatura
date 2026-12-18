@@ -191,17 +191,18 @@ Separate peak and average memory. Limit each performance claim to the measured c
 
 ## Validate a change
 
-Use Python 3.12 from the root of the integration Git checkout. Stage new paths before validation.
+Run the checker from the root of the integration Git checkout. Stage new paths before validation.
 The root Make targets run the checker during `check-fast` and `verify-pilot`.
-The checker uses the standard library and Git. It adds no standalone runtime dependency.
+The repository checker uses C++20, Git, ICU, nlohmann/json and OpenSSL.
 
 ```sh
-python tools/repo/specs.py lint
-python tools/repo/specs.py contracts
+make build/repo/specs
+build/repo/specs lint
+build/repo/specs contracts
 make spec-selftest
 make spec-check
 make spec-trace > /tmp/sprezzatura-trace.json
-python tools/repo/specs.py pins
+build/repo/specs pins
 ```
 
 Lint and contracts share the structural parser. Lint also reports advisory findings.
@@ -220,12 +221,12 @@ Choose a trusted earlier commit with a register. Set `BASE` to its full 40-chara
   set -e
   candidate=$(mktemp docs/specification.lock.XXXXXXXX)
   trap 'rm -f "$candidate"' EXIT
-  python tools/repo/specs.py freeze > "$candidate"
+  build/repo/specs freeze > "$candidate"
   chmod 644 "$candidate"
   mv "$candidate" docs/specification.lock.json
 )
 git diff -- docs/specification.lock.json
-python tools/repo/specs.py compare --base "$BASE"
+build/repo/specs compare --base "$BASE"
 ```
 
 Compare allows additions against the older register. It reports removals, changed modalities and edited records as differences.
@@ -273,7 +274,7 @@ It excludes `records/spec-reports/`, the audit and the two handoff files to avoi
 Those excluded files cannot serve as row authorities, implementations or checks.
 
 ```sh
-python tools/repo/specs.py trace --evidence "$INDEX" --environment "$ENVIRONMENT" \
+build/repo/specs trace --evidence "$INDEX" --environment "$ENVIRONMENT" \
   --source-sha256 "$SOURCE" --specification-sha256 "$SPEC" --baseline-sha256 "$LOCK"
 ```
 

@@ -8,21 +8,10 @@ shopt -s globstar nullglob dotglob
 
 fail() { echo "$*" >&2; exit 1; }
 
-if [[ -f tools/repo/check.sh ]]; then
-    bash tools/repo/check.sh commands | jq -er '
-        to_entries[] | .key as $key | .value[] |
-        select(test("^(tools|tests|engine)/")) | [$key, .] | @tsv
-    ' > "$work/commands"
-else
-    # The previous checker has no command-list CLI. Read its literal script arguments.
-    awk -F'"' '
-        /^def commands\(/ { active=1; next }
-        active && /^    }/ { exit }
-        active && /^        "[^"]+":/ { job=$2 }
-        active { for (i=2; i<=NF; i+=2)
-            if ($i ~ /^(tools|tests|engine)\//) print job "\t" $i }
-    ' tools/repo/check.py > "$work/commands"
-fi
+bash tools/repo/check.sh commands | jq -er '
+    to_entries[] | .key as $key | .value[] |
+    select(test("^(tools|tests|engine|python|studio)/")) | [$key, .] | @tsv
+' > "$work/commands"
 [[ -s $work/commands ]] || fail 'empty checker command list'
 while IFS=$'\t' read -r key arg; do
     [[ -e $arg ]] || fail "check.commands()[$key]: missing $arg"

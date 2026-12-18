@@ -186,7 +186,8 @@ reject_indexed() {
 printf 'import sprezzatura\n' > "$work/early.pth"
 sdk_wheel --prefix="sprezzatura-$sdk_version.data/purelib/" --add-file="$work/early.pth" --prefix= "$sdk:src"
 reject_indexed 'wheel differs from tracked file'
-for requirement in ' winding-field' $'\n winding-field>=2' $'\r\n\tWinding_Field.CLI[extra]'; do
+for requirement in ' winding-field' $'\n winding-field>=2' $'\r\n\tWinding_Field.CLI[extra]' \
+    $' numpy\nSummary: x\rRequires-Dist: winding-field'; do
     requires=$requirement sdk_wheel "$sdk:src"
     reject_indexed 'invalid sdk metadata'
 done

@@ -33,13 +33,15 @@ $(DOCS_OBJECTS):
 	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(DOCS_FLAGS) $$(pkg-config --cflags libxml-2.0) -MMD -c $< -o $@
 -include $(DOCS_OBJECTS:.o=.d)
 build/repo/docs-audit: tools/repo/docs_audit_main.cpp $(DOCS_OBJECTS)
+build/repo/docs-site: tools/repo/docs_site.cpp $(DOCS_OBJECTS)
 build/repo/docs-audit-test: tests/unit/docs_audit_test.cpp $(DOCS_OBJECTS)
-build/repo/docs-audit build/repo/docs-audit-test:
+build/repo/docs-audit build/repo/docs-site build/repo/docs-audit-test:
 	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(DOCS_FLAGS) $(LDFLAGS) $^ $$(pkg-config --libs libxml-2.0) -o $@
 docs-audit: build/repo/docs-audit
 	@$<
-docs-audit-test: build/repo/docs-audit-test
+docs-audit-test: build/repo/docs-audit-test build/repo/docs-site
 	@$<
+	@bash tests/unit/docs_site_test.sh
 # Build the engine API reference into build/docs/api. Any undocumented public symbol fails.
 docs-check:
 	@command -v doxygen >/dev/null || { echo "docs-check needs Doxygen 1.9 or later"; exit 1; }
@@ -47,8 +49,8 @@ docs-check:
 	@doxygen docs/Doxyfile
 # Build the Pages site into build/site: docs/ with MkDocs, the API reference under reference/.
 # Install the tools first: pip install --require-hashes -r docs/requirements.txt
-docs-site: docs-check docs-audit
-	@$(PYTHON) -m mkdocs build --clean --config-file mkdocs.yml
+docs-site: docs-check docs-audit build/repo/docs-site
+	@PYTHON="$(PYTHON)" bash tools/repo/docs_site.sh
 	@rm -rf build/site/reference
 	@cp -R build/docs/api build/site/reference
 	@build/repo/docs-audit --site build/site

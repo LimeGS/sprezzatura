@@ -2,6 +2,7 @@ import ast
 import csv
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -494,10 +495,13 @@ class Qualification(unittest.TestCase):
         self.assertEqual(len(checks), 60)
         self.assertEqual(len(set(checks.values())), 60)
         for module in ("operation_science", "operation_research"):
-            script = q.ROOT / f"tools/qualification/{module}.py"
+            source = subprocess.check_output(
+                ["bash", "tools/qualification/operation_history.sh", "source", module],
+                cwd=q.ROOT,
+            )
             functions = {
                 item.name
-                for item in ast.parse(script.read_text()).body
+                for item in ast.parse(source).body
                 if isinstance(item, ast.FunctionDef)
             }
             for check in checks.values():

@@ -295,8 +295,8 @@ studio,pyproject.toml,runtime,python-direct,Pillow,"Pillow>=10,<13",unknown,unkn
 studio,pyproject.toml,runtime,python-direct,PyJWT,"PyJWT[crypto]>=2.9,<3",unknown,unknown,4,services/api/studio_api/auth.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,SQLAlchemy,"SQLAlchemy>=2.0.35,<2.1",unknown,unknown,46,migrations/versions/1e95682f688d_initial_schema.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,alembic,"alembic>=1.13,<2",unknown,unknown,3,migrations/env.py,module,retain / clean profile test and product parity,NOT_RUN
-studio,pyproject.toml,runtime,python-direct,fastapi,"fastapi>=0.115,<1",unknown,unknown,24,services/api/studio_api/auth.py,module|nested,retain / clean profile test and product parity,NOT_RUN
-studio,pyproject.toml,runtime,python-direct,httpx,"httpx>=0.27,<1",unknown,unknown,11,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,pyproject.toml,runtime,python-direct,fastapi,"fastapi>=0.115,<1",unknown,unknown,25,services/api/studio_api/auth.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,pyproject.toml,runtime,python-direct,httpx,"httpx>=0.27,<1",unknown,unknown,12,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,mcp,"mcp>=1.30,<2",unknown,unknown,1,services/api/studio_api/mcp_server.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,numcodecs,"numcodecs>=0.13,<1",unknown,unknown,4,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,numpy,"numpy>=1.26,<3",unknown,unknown,24,packages/adapters/studio_adapters/native_mesh.py,module|nested,retain / clean profile test and product parity,NOT_RUN
@@ -321,13 +321,13 @@ studio,uv.lock,all-markers,python-lock,colorama,0.4.6,unknown,unknown,0,,,retain
 studio,uv.lock,all-markers,python-lock,coverage,7.17.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,cryptography,50.0.2,unknown,unknown,2,tests/integration/test_oidc_mcp.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,donfig,0.8.1.post1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,fastapi,0.162.7,unknown,unknown,24,services/api/studio_api/auth.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,uv.lock,all-markers,python-lock,fastapi,0.162.7,unknown,unknown,25,services/api/studio_api/auth.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,google-crc32c,1.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,greenlet,3.5.6,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,h11,0.16.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,httpcore,1.0.9,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,httptools,0.9.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,httpx,0.28.1,unknown,unknown,11,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,uv.lock,all-markers,python-lock,httpx,0.28.1,unknown,unknown,12,packages/adapters/studio_adapters/zarr_field.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,httpx-sse,0.4.3,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,idna,3.20,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,iniconfig,2.3.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN

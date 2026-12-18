@@ -6,7 +6,7 @@ root=${script%/tools/repo/check.sh}
 FAST=(
     sources unit plan-test certificate sdk-unit package-unit cpu-package image
     notebooks native-profiles native-routes ci-runner gpu-environment gpu-launcher
-    studio-unit history sheet-replay docs-audit-test evidence remote-cpu opencode paths core-boundary
+    studio-unit history sheet-replay docs-audit-test evidence remote-cpu opencode paths core-boundary operation-science
 )
 PARITY=(native oracle schwarz)
 
@@ -90,6 +90,7 @@ command_for() {
         opencode) cmd=(bash tests/unit/opencode_test.sh) ;;
         paths) cmd=(bash tests/unit/paths_test.sh "$py") ;;
         core-boundary) cmd=(bash tests/unit/core_boundary_test.sh "$py") ;;
+        operation-science) cmd=(bash tests/unit/operation_science_test.sh "$py") ;;
         certificate) cmd=(make -f tools/qualification/native_certificate.mk test) ;;
         sdk-unit) cmd=("$py" -m unittest discover -s python/sprezzatura/tests -p '*_test.py') ;;
         package-unit) cmd=(bash tests/unit/package_test.sh) ;;

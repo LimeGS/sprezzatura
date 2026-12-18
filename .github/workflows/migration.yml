@@ -355,6 +355,7 @@ jobs:
         run: |
           cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_GEOMETRY=ON -DWF_QUAL=ON -DWF_WERROR=ON -DWF_FUZZ=ON -DWF_FIBRE_QUALITY=ON -DWF_QUANT_OFFLINE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           cmake --build "$RUNNER_TEMP/grid" --parallel 3
+          bash tools/ci/build_slim_checks.sh "$RUNNER_TEMP/slim-checks"
           ctest --test-dir "$RUNNER_TEMP/grid" --output-on-failure --no-tests=error --output-junit "$RUNNER_TEMP/native.xml"
           bash tests/integration/colab_workflow.sh "$RUNNER_TEMP/grid/sprezzatura"
       - name: Run clang-tidy static analysis

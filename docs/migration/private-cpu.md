@@ -39,7 +39,7 @@ ctest --test-dir "$RUN/cpu" --output-on-failure --no-tests=error -R 'grid'
 export PATH="$RUN/cpu:$PATH"
 export WF_SOLVER_LIBRARY="$RUN/cpu/libwf_solver.so"
 make test-profiles PYTHON=python OUT="$RUN/profiles" BARE_RUNTIME=1
-python tools/packaging/package_cpu.py --build "$RUN/cpu" --profile "$RUN/profiles" \
+PYTHON=python bash tools/packaging/package_cpu.sh --build "$RUN/cpu" --profile "$RUN/profiles" \
   --ct-sha256 "${ct_digest%% *}" --output "$RUN/cpu-pilot"
 ```
 

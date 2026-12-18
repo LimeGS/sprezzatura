@@ -284,14 +284,14 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The packager creates a tar, unpacks it in temporary storage and installs the bundled wheel offline. Successful recovery produces `recovery.json`.
 
-**Implementation** `tools/packaging/package_cpu.py`, `tools/qualification/test_profiles.py`, `tools/qualification/runtime_parity.py`
+**Implementation** `tools/packaging/package_cpu.sh`, `tools/qualification/test_profiles.py`, `tools/qualification/runtime_parity.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-049 | `docs/migration/private-cpu.md` | The pilot packager MUST reject a profile from another revision. | Use a stale candidate in the fixture profile and check that assembly fails before output creation. | TEST | `tests/unit/cpu_package_test.py` |
-| OPS-050 | `docs/migration/private-cpu.md` | The recovery checker MUST reject damaged generation data. | Alter a generation while retaining its original `CURRENT` pointer. Verify a checksum mismatch. | TEST | `tests/unit/cpu_package_test.py` |
-| OPS-051 | `docs/migration/private-cpu.md` | The recovery rehearsal MUST preserve the original paused generation. | Inspect the copy, resume and final checks. Confirm the stopped session retains its original generation after resuming the copy. | INSPECTION | `tools/packaging/package_cpu.py` |
-| OPS-052 | `docs/migration/private-cpu.md` | The recovery rehearsal MUST require identical resumed and uninterrupted reports. | Trace the final report byte comparison for width four at budget 128. Confirm that a mismatch prevents acceptance. | INSPECTION | `tools/packaging/package_cpu.py` |
+| OPS-049 | `docs/migration/private-cpu.md` | The pilot packager MUST reject a profile from another revision. | Use a stale candidate in the fixture profile and check that assembly fails before output creation. | TEST | `tests/unit/cpu_package_test.sh` |
+| OPS-050 | `docs/migration/private-cpu.md` | The recovery checker MUST reject damaged generation data. | Alter a generation while retaining its original `CURRENT` pointer. Verify a checksum mismatch. | TEST | `tests/unit/cpu_package_test.sh` |
+| OPS-051 | `docs/migration/private-cpu.md` | The recovery rehearsal MUST preserve the original paused generation. | Inspect the copy, resume and final checks. Confirm the stopped session retains its original generation after resuming the copy. | INSPECTION | `tools/packaging/package_cpu.sh` |
+| OPS-052 | `docs/migration/private-cpu.md` | The recovery rehearsal MUST require identical resumed and uninterrupted reports. | Trace the final report byte comparison for width four at budget 128. Confirm that a mismatch prevents acceptance. | INSPECTION | `tools/packaging/package_cpu.sh` |
 
 ## C-OPS-012 Private remote CPU checks
 

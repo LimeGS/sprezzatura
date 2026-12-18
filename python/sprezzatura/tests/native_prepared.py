@@ -38,7 +38,8 @@ class PreparedStorage(unittest.TestCase):
                     sys.executable,
                     "-I",
                     "-c",
-                    code + "\nassert surface['last_stage'] == 'mesh' and surface['result']['faces'] > 0",
+                    code
+                    + "\nassert surface['last_stage'] == 'mesh' and surface['result']['faces'] > 0",
                 ],
                 cwd=directory,
                 check=True,

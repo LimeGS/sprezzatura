@@ -181,7 +181,7 @@ jobs:
       - name: Assemble the private Linux CPU pilot from the tested binaries
         if: github.event.repository.private
         run: |
-          python tools/packaging/package_cpu.py --build "$RUNNER_TEMP/cpu" --profile "$RUNNER_TEMP/profiles" \
+          PYTHON=python bash tools/packaging/package_cpu.sh --build "$RUNNER_TEMP/cpu" --profile "$RUNNER_TEMP/profiles" \
             --ct-sha256 "$CT_SHA256" --output "$RUNNER_TEMP/cpu-pilot"
           test -s "$RUNNER_TEMP/cpu-pilot/recovery.json"
       - name: Rehearse the Studio bind and PostgreSQL restore in an isolated Compose project

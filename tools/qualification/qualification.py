@@ -11,6 +11,7 @@ import math
 import os
 import platform
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -540,6 +541,7 @@ def compare_gpus():
     """Compare the same Core colour batches on one, two and resumed CUDA devices."""
     from unittest.mock import patch
 
+    runpy.run_path(str(ROOT / "tools/repo/sources.py"))["export_core_src"](CORE / "src")
     sys.path[:0] = [str(CORE / "src"), str(CORE / "tests")]
     import block_solver
     import numpy as np
@@ -1035,12 +1037,12 @@ def _operation_evidence(folder, state, contract, rows, head, raw_matrix, raw_con
 
 def candidate_trees(head: str) -> dict[str, str]:
     paths = {
-        "core": "components/core",
         "engine": "engine",
         "application": "apps/native",
         "studio": "studio",
     }
-    return dict(
+    core = runpy.run_path(str(ROOT / "tools/repo/sources.py"))["core_tree"](ROOT, head)
+    return {"core": core} | dict(
         zip(
             paths,
             git(
@@ -1391,6 +1393,10 @@ def campaign(action, out, dry=False):
         return summary | {"status": "NOT_RUN", "plan": [asdict(c) for c in checks]}
     if out.is_relative_to(ROOT):
         raise ValueError("choose a new OUT directory outside the checkout")
+    if any(c.cwd.startswith("components/core") or c.name == "studio" for c in checks):
+        runpy.run_path(str(ROOT / "tools/repo/sources.py"))["export_core_src"](
+            CORE / "src"
+        )
     out.mkdir(exist_ok=False)
     results = {}
     for check in checks:

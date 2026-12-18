@@ -5,6 +5,7 @@ import hashlib
 import json
 import os
 import re
+import runpy
 import subprocess
 import sys
 import tempfile
@@ -172,7 +173,9 @@ def verify(reference, output, steps, historical_slim=False):
         raise ValueError("CLI reference tree mismatch")
     head = git(ROOT, "rev-parse", "HEAD")
     tree = git(ROOT, "rev-parse", f"{head}:components/cli")
-    core_tree = git(ROOT, "rev-parse", f"{head}:components/core")
+    core_tree = runpy.run_path(str(ROOT / "tools/repo/sources.py"))["core_tree"](
+        ROOT, head
+    )
     locked = json.loads((ROOT / "provenance/import.json").read_bytes())["active_trees"]
     if tree != locked["cli"] or core_tree != locked["core"]:
         raise ValueError("candidate CLI or core tree drift")

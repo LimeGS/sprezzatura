@@ -24,6 +24,7 @@ from tools.repo.sources import (
     ACTIVE,
     IMPORT,
     LOCK,
+    core_tree,
     cpu_cli_tree,
     current_trees,
     inspect,
@@ -112,7 +113,11 @@ def identities() -> dict:
         if tree != sources[source]["tree"]:
             raise ValueError(f"frozen {name} tree does not match {source}")
         baseline[name] = tree
-        tree = git(ROOT, "rev-parse", "--verify", f"{head}:{path}")
+        tree = (
+            core_tree(ROOT, head)
+            if name == "core"
+            else git(ROOT, "rev-parse", "--verify", f"{head}:{path}")
+        )
         if tree != IMPORT["active_trees"][name]:
             raise ValueError(f"candidate {name} tree drift")
         candidate[name] = tree

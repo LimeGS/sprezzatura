@@ -1,7 +1,7 @@
 # Weighted sparse constraints on CPU
 
 [ConsensusOperator](../../engine/include/wf/consensus.hpp) implements the quadratic
-group elimination used by [Core](../../components/core/src/field_constraints.py).
+group elimination used by [Core](https://github.com/LimeGS/sprezzatura/blob/2a158bd47a8ef9ac188b89c1467e47cd8d433306/components/core/src/field_constraints.py).
 It owns the input rows. A row describes a sparse linear observation, its
 nonnegative weight and a target. Supply a signed 64-bit group per row.
 A nonnegative identifier shares a fitted offset with all rows of that group.

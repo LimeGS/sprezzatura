@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import re
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -109,7 +110,9 @@ def stage(packages: Path, dest: Path, variant: str):
         raise ValueError("retired CLI in package index")
     for name in ("core",):
         source = sources[name]
-        tree = git("rev-parse", f"{revision}:{source['prefix']}").decode().strip()
+        tree = runpy.run_path(str(ROOT / "tools/repo/sources.py"))["core_tree"](
+            ROOT, revision
+        )
         if tree != active[name]:
             raise ValueError(f"unreviewed {name} tree")
         project = tomllib.loads(git("show", tree + ":pyproject.toml").decode())[

@@ -16,6 +16,7 @@ LOCK = json.loads((ROOT / "provenance/sources.lock.json").read_text())
 ACTIVE = json.loads((ROOT / "provenance/active.lock.json").read_text())
 IMPORT = json.loads((ROOT / "provenance/import.json").read_text())
 ARCHIVE = "7f490220a1b0afb495482d8ac4fd537898c063e7"
+CORE_ARCHIVE = "2a158bd47a8ef9ac188b89c1467e47cd8d433306"
 MAP = ROOT / "records/inventory/files.csv"
 
 
@@ -66,6 +67,58 @@ def inspect(base, materialized, ref, count):
             blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
             check(len(data) == size and blob == oid, f"content {path}")
     return entries
+
+
+def core_tree(root=ROOT, revision="HEAD"):
+    """Require the exact integrated Core tree, with only src archived."""
+    pin = json.loads((root / "provenance/import.json").read_bytes())["active_trees"][
+        "core"
+    ]
+    archived = git(root, "rev-parse", CORE_ARCHIVE + ":components/core").decode().strip()
+    check(archived == pin, "archived Core tree drift")
+    original = git(root, "ls-tree", "-z", pin).split(b"\0")
+    retained = [entry for entry in original if not entry.endswith(b"\tsrc")]
+    live = git(root, "ls-tree", "-z", revision + ":components/core").split(b"\0")
+    check(live == retained, "retained Core tree drift")
+    return pin
+
+
+def core_modules(root=ROOT):
+    """Read the flat modules directly from the pinned Git objects."""
+    tree = core_tree(root) + ":src"
+    files = {}
+    for name, mode, _, oid, _ in rows(git(root, "ls-tree", "-r", "-l", "-z", tree)):
+        check(mode == "100644" and "/" not in name and name.endswith(".py"), name)
+        files[name] = git(root, "cat-file", "blob", oid)
+    return files
+
+
+def verify_core_src(destination, root=ROOT):
+    check(not destination.parent.is_symlink(), "symlinked Core parent")
+    if destination == root / "components/core/src":
+        check(not (root / "components").is_symlink(), "symlinked components")
+    check(not destination.is_symlink(), "symlinked Core source directory")
+    if not destination.exists():
+        return False
+    check(not (destination / "__pycache__").is_symlink(), "symlinked Core cache")
+    existing = {p.name for p in destination.iterdir()} - {"__pycache__"}
+    if not existing:
+        return False
+    tree = core_tree(root) + ":src"
+    inspect(root, destination, tree, len(existing))
+    return True
+
+
+def export_core_src(destination, root=ROOT):
+    """Prepare an optional reference for upstream tests. Never replace user files."""
+    if verify_core_src(destination, root):
+        return
+    modules = core_modules(root)
+    destination.mkdir(exist_ok=True)
+    for name, data in modules.items():
+        with (destination / name).open("xb") as stream:
+            stream.write(data)
+    check(verify_core_src(destination, root), "missing Core sources")
 
 
 def inventory(external=None):
@@ -126,16 +179,16 @@ def inventory(external=None):
                     and not git(ROOT, "ls-files", "--", prefix),
                     "retired CLI present",
                 )
+            elif key == "core":
+                core_tree()
+                retained = "HEAD:" + prefix
+                count = git(ROOT, "ls-tree", "-r", "-z", retained).count(b"\0")
+                inspect(ROOT, ROOT / prefix, retained, count)
+                verify_core_src(ROOT / prefix / "src")
             else:
                 live = "HEAD:" + prefix
                 tree = git(base, "rev-parse", live).decode().strip()
-                pin = (
-                    IMPORT["active_trees"][key]
-                    if key == "core"
-                    else json.loads((ROOT / "provenance/studio.json").read_text())[
-                        "tree"
-                    ]
-                )
+                pin = json.loads((ROOT / "provenance/studio.json").read_text())["tree"]
                 check(tree == pin, f"active tree drift {key}")
                 count = int(
                     git(base, "ls-tree", "-r", "--name-only", live).count(b"\n")
@@ -390,6 +443,7 @@ def current_trees():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prepare-core", action="store_true")
     parser.add_argument(
         "--sources", type=Path, help="parent of the three clean original checkouts"
     )
@@ -399,6 +453,12 @@ def main():
         help="one-time creation from original Git objects",
     )
     args = parser.parse_args()
+    if args.prepare_core:
+        check(
+            not args.sources and not args.create_map, "choose a single source operation"
+        )
+        export_core_src(ROOT / "components/core/src")
+        return
     if args.create_map and not args.sources:
         parser.error("--create-map requires --sources")
     content, counts = inventory(args.sources)

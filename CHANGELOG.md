@@ -8,6 +8,9 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+- Archive the Python Core source in Git. Use `make core-reference` before
+  direct Core tests or editable installs. The reference wheel remains available.
+
 ### Field construction
 
 - Reuse CT observations across small blocks and parallelize regular FP64 CPU grids.

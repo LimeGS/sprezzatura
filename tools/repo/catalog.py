@@ -10,6 +10,7 @@ import hashlib
 import io
 import json
 import re
+import runpy
 import subprocess
 import tomllib
 from collections import defaultdict
@@ -126,6 +127,11 @@ def scan(root: Path):
     )
     if "pyproject.toml" not in paths:
         raise ValueError(f"Missing tracked project manifest under {root}")
+    archived = {}
+    if root == ROOT / "components/core":
+        modules = runpy.run_path(str(ROOT / "tools/repo/sources.py"))["core_modules"]()
+        archived = {"src/" + name: data for name, data in modules.items()}
+        paths.extend(archived)
     inv = {
         k: {}
         for k in (
@@ -143,7 +149,7 @@ def scan(root: Path):
         path = root / name
         if path.is_symlink():
             raise ValueError(f"Unexpected symlink {path}")
-        data = path.read_bytes()
+        data = archived[name] if name in archived else path.read_bytes()
         if path.suffix == ".py":
             entry = inv["python"][name] = python_index(data)
             for _, module, _, kind in entry["imports"]:

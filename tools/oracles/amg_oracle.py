@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import re
+import runpy
 import subprocess
 import tempfile
 import tomllib
@@ -113,7 +114,10 @@ def main():
     project = tomllib.loads((core / "pyproject.toml").read_text())["project"]
     installed = version(project["name"])
     require(installed == project["version"], "wrong Core version")
-    source_hash = digest(core / "src/field_amg.py")
+    modules = runpy.run_path(str(core.parents[1] / "tools/repo/sources.py"))[
+        "core_modules"
+    ]()
+    source_hash = hashlib.sha256(modules["field_amg.py"]).hexdigest()
     require(digest(Path(field_amg.__file__)) == source_hash, "wrong Core AMG source")
     torch.set_num_threads(1)
     cases = []

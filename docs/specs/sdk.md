@@ -143,7 +143,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Effects** The host schedules workers, refreshes exterior values and controls checkpoint publication. A preparation cache bounds retained entries only. Callbacks can run more than once per block.
 
-**Implementation** `components/core/src/block_solver.py`, `python/sprezzatura/src/sprezzatura/blocks.py`, `python/sprezzatura/src/sprezzatura/field.py`
+**Implementation** `tools/repo/sources.py`, `python/sprezzatura/src/sprezzatura/blocks.py`, `python/sprezzatura/src/sprezzatura/field.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

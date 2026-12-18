@@ -49,6 +49,7 @@ wheel_list > "$OUT/accelerators.txt"
     --torch-backend cu128 -r "$OUT/accelerators.txt"
 "$uv" pip install --python "$py" --only-binary :all: pytest==8.4.2
 "$uv" pip freeze --python "$py" > "$logs/versions.txt"
+"$py" -I tools/repo/sources.py --prepare-core
 export PYTHONPATH="$PWD/components/core/src:$PWD/python/sprezzatura/src"
 for ((i=0;i<count;i++)); do
     run_check "oracle-$i" "$py" tests/integration/cuda_field.py "$WF_CUDA_LIBRARY" --device "$i"

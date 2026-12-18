@@ -16,8 +16,9 @@ python -I tools/repo/science_inventory.py --csv --role constraints
 python -m unittest discover -s tests -p science_inventory_test.py
 ```
 
-The [tool](../../tools/repo/science_inventory.py) scans all Python source files under
-`components/core/src`, `components/cli/src/winding_field` and `python/sprezzatura/src/sprezzatura`.
+The [tool](../../tools/repo/science_inventory.py) reads the pinned Core source
+from Git and the SDK from `python/sprezzatura/src/sprezzatura`. Use a full clone.
+Core rows retain their historical `components/core/src` paths.
 The initial inventory found 3,429 definition sites in 261 files, including five overload signatures.
 The summary includes a digest of all source files and a separate digest of the selected rows.
 Keep the Git revision with both digests. Neither digest covers native code.

@@ -1,7 +1,9 @@
+import tempfile
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
-from tools.repo.sources import IMPORT, MAP, inventory, rows
+from tools.repo.sources import IMPORT, MAP, core_tree, export_core_src, inventory, rows
 
 
 class Records(unittest.TestCase):
@@ -22,6 +24,35 @@ class Records(unittest.TestCase):
 
 
 class ImportedHistory(unittest.TestCase):
+    def test_archived_core_is_complete_and_never_overwrites_changes(self):
+        self.assertEqual(core_tree(), IMPORT["active_trees"]["core"])
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            export_core_src(src)
+            self.assertEqual(len(list(src.glob("*.py"))), 39)
+            module = src / "field_solver.py"
+            original = module.read_bytes()
+            export_core_src(src)
+            self.assertEqual(module.read_bytes(), original)
+            module.write_bytes(b"local edits")
+            with self.assertRaisesRegex(ValueError, "content"):
+                export_core_src(src)
+            self.assertEqual(module.read_bytes(), b"local edits")
+
+    def test_core_reference_rejects_extra_modules_and_symlinks(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            export_core_src(src)
+            extra = src / "extra.py"
+            extra.touch()
+            with self.assertRaises(ValueError):
+                export_core_src(src)
+            extra.unlink()
+            link = Path(tmp) / "link"
+            link.symlink_to(src)
+            with self.assertRaises(ValueError):
+                export_core_src(link)
+
     def test_import_survives_commit_rewrite(self):
         with patch.dict(IMPORT, snapshot="0" * 40):
             content, counts = inventory()

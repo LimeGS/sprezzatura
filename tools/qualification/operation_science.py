@@ -11,6 +11,7 @@ import io
 import json
 import multiprocessing
 import os
+import runpy
 import sqlite3
 import subprocess
 import sys
@@ -384,6 +385,10 @@ def installed():
         if package.is_relative_to(ROOT):
             raise RuntimeError("Use installed Core and CLI wheels")
         hashes = {}
+        if name == "core":
+            runpy.run_path(str(ROOT / "tools/repo/sources.py"))["export_core_src"](
+                source
+            )
         for f in sorted(source.rglob("*.py")):
             key = f.relative_to(source)
             hashes[str(key)] = sha(f)

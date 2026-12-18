@@ -8,6 +8,7 @@ import csv
 import hashlib
 import json
 import re
+import runpy
 import sys
 from collections import Counter
 from dataclasses import asdict, dataclass, fields, replace
@@ -228,11 +229,17 @@ def inventory(root):
     paths = {}
     for owner, prefix in SOURCES.items():
         base = root / prefix
-        if not base.is_dir():
+        if owner == "core" and root == ROOT:
+            modules = runpy.run_path(str(ROOT / "tools/repo/sources.py"))[
+                "core_modules"
+            ]()
+            sources = ((base / name, data) for name, data in modules.items())
+        elif base.is_dir():
+            sources = ((p, p.read_bytes()) for p in sorted(base.rglob("*.py")))
+        else:
             raise ValueError(f"missing source directory {prefix}")
-        for path in sorted(base.rglob("*.py")):
+        for path, source in sources:
             name = path.relative_to(root).as_posix()
-            source = path.read_bytes()
             paths[name] = hashlib.sha256(source).hexdigest()
             mod = owner + "." + ".".join(path.relative_to(base).with_suffix("").parts)
             default = (

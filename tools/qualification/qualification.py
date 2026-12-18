@@ -28,6 +28,7 @@ STUDIO = ROOT / "studio"
 # Shared by installed-science CI and local campaigns. Missing suites must fail
 # the candidate, so keep the expected files explicit even in partial checkouts.
 FIELD_SUITES = {
+    "sdk-rollback": "tests/integration/sdk_rollback.py",
     "field-reference": "tests/integration/native_field.py",
     "field-preconditioners": "tests/integration/native_preconditioners.py",
     "field-schwarz": "tests/integration/native_schwarz.py",
@@ -236,13 +237,6 @@ def plan(action: str, out: Path) -> list[Check]:
                 requires=("ct-native", "installed-identity"),
             )
     if cpu:
-        add(
-            "sdk-rollback",
-            science,
-            "-I",
-            "tests/integration/sdk_rollback.py",
-            requires=("installed-identity",),
-        )
         for job, script in FIELD_SUITES.items():
             add(
                 job, science, "-I", script, requires=("ct-native", "installed-identity")

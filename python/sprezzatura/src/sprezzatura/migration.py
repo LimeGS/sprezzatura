@@ -3,16 +3,20 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import re
 import stat
+import sys
 import tempfile
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, closing, contextmanager
+from io import BytesIO
 from pathlib import Path
+from zipfile import BadZipFile, ZipFile
 
-from . import EngineError
-from .prepared import _sync
+from . import EngineError, _number, _unique
+from .prepared import _array_header, _sync
 
 _SCHEMA = "sprezzatura-block-migration-v1"
 
@@ -116,31 +120,133 @@ def _geometry(manifest, run):
     check(run)
 
 
+def _read(path, size=None):
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode):
+            raise ValueError("checkpoint member must be a regular file")
+        if size is None:
+            return stream.read()
+        if info.st_size != size or len(raw := stream.read(size + 1)) != size:
+            raise ValueError("checkpoint chunk size differs")
+        return raw
+
+
+def _record(raw):
+    def finite(text):
+        value = float(text)
+        if not math.isfinite(value):
+            raise ValueError("nonfinite checkpoint number")
+        return value
+
+    result = json.loads(
+        raw, object_pairs_hook=_unique, parse_float=finite, parse_constant=finite
+    )
+    if not isinstance(result, dict) or not result:
+        raise ValueError("expected checkpoint object")
+    return result
+
+
+def _canonical(value):
+    return json.dumps(
+        value, allow_nan=False, sort_keys=True, separators=(",", ":")
+    ).encode()
+
+
+def _validate_chunk(writer, raw, shape):
+    import numpy as np
+
+    count = math.prod(shape)
+    mask = (count + 7) // 8
+    specs = {
+        "delta.npy": ((shape,), (np.float32, np.float64), count * 8),
+        "offset.npy": (((),), (np.float64,), 8),
+        "observed.npy": (((0,), (mask,)), (np.uint8,), mask),
+    }
+    arrays = {}
+    try:
+        with ZipFile(BytesIO(raw)) as archive:
+            if len(archive.infolist()) != 3 or set(archive.namelist()) != specs.keys():
+                raise ValueError("checkpoint NPZ members differ")
+            for info in archive.infolist():
+                shapes, types, limit = specs[info.filename]
+                if info.file_size > limit + 10016 or info.flag_bits & 1:
+                    raise ValueError("oversized or encrypted checkpoint member")
+                with archive.open(info) as stream:
+                    dims, fortran, dtype = _array_header(
+                        stream, info.file_size, "checkpoint"
+                    )
+                    if dims not in shapes or dtype not in types:
+                        raise ValueError("checkpoint array shape/dtype differs")
+                    arrays[info.filename] = np.frombuffer(stream.read(), dtype).reshape(
+                        dims, order="F" if fortran else "C"
+                    )
+    except (BadZipFile, EOFError, OSError, RuntimeError) as exc:
+        raise ValueError("invalid checkpoint NPZ") from exc
+    writer.validate(
+        (arrays["delta.npy"], float(arrays["offset.npy"]), arrays["observed.npy"])
+    )
+
+
 def _copy_generation(root, dest, snapshot, run):
-    """Verify each digest and decode the staged generation through the Core codec."""
-    import field_store as store
+    """Lease only the private copy for native readback and codec validation."""
+    from .checkpoint import Writer
+
+    manifest = _record(snapshot)
+    record = _record(run)
+    if _canonical(record["identity"]) != _canonical(
+        manifest["identity"]["source_identity"]
+    ):
+        raise ValueError("run identity differs")
+    _geometry(manifest, record)
+    shape, chunk = manifest["shape"], manifest["chunk"]
+    if (
+        len(shape) != 3
+        or any(type(x) is not int or x < 1 for x in (*shape, chunk))
+        or max(math.prod(shape), chunk) > sys.maxsize
+        or not isinstance(manifest["progress"], dict)
+        or not isinstance(manifest["chunks"], dict)
+    ):
+        raise ValueError("malformed checkpoint manifest")
 
     dest.mkdir(mode=0o700)
-    manifest = snapshot.manifest
-    _geometry(manifest, store.json_load(run))
-    for label, entry in manifest["chunks"].items():
-        name = entry["path"]
-        if not re.fullmatch(r"[0-9]+-[0-9]+-[0-9]+", label) or not re.fullmatch(
-            re.escape(label) + r"\.g[0-9a-f]+\.npz", name
-        ):
-            raise ValueError("invalid generation path")
-        raw = store.read_file(root / name, entry["bytes"])
-        if _hash(raw) != entry["sha256"]:
-            raise ValueError("source chunk digest differs")
-        _save(dest / name, raw)
     _save(dest / "RUN.json", run)
-    _save(dest / "CHECKPOINT.json", snapshot.raw)
-    _save(dest / ".writer.lock", b"")
-    with store.BlockStore(
-        dest, manifest["shape"], manifest["chunk"], manifest["identity"], resume=True
-    ) as copied:
-        if copied.verify() != snapshot or store.read_file(dest / "RUN.json") != run:
+    _save(dest / "CHECKPOINT.json", snapshot)
+    with closing(Writer(dest, True, RuntimeError)) as copied:
+        for label, entry in manifest["chunks"].items():
+            name = entry["path"]
+            if not re.fullmatch(
+                r"(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*)){2}", label
+            ) or not re.fullmatch(re.escape(label) + r"\.g[0-9a-f]+\.npz", name):
+                raise ValueError("invalid generation path")
+            dims = tuple(
+                min(chunk, n - int(k) * chunk)
+                for k, n in zip(label.split("-"), shape, strict=True)
+            )
+            size, error = entry["bytes"], entry["quantization_max"]
+            if (
+                min(dims) < 1
+                or type(size) is not int
+                or not 1 <= size <= 9 * math.prod(dims) + 65536
+                or not _number(error)
+                or error < 0
+                or not _sha(entry["sha256"])
+            ):
+                raise ValueError("invalid checkpoint chunk record")
+            raw = _read(root / name, size)
+            if _hash(raw) != entry["sha256"]:
+                raise ValueError("source chunk digest differs")
+            _save(dest / name, raw)
+            del raw
+            _validate_chunk(copied, copied.read(name, entry["sha256"], size), dims)
+        if (
+            copied.read("CHECKPOINT.json") != snapshot
+            or _read(dest / "RUN.json") != run
+        ):
             raise ValueError("copied generation metadata differs")
+    if _read(root / "CHECKPOINT.json") != snapshot or _read(root / "RUN.json") != run:
+        raise ValueError("source generation changed")
     _sync(dest)
 
 
@@ -175,19 +281,13 @@ def archive(
     """Preserve one stopped generation without claiming a native warm start."""
     from .sweeps import _publish
 
-    try:
-        import field_store as store
-    except ImportError as exc:
-        raise EngineError(
-            "archive requires the matching Core field_store codec"
-        ) from exc
     if not _sha(checkpoint_sha256) or not _sha(run_sha256):
         raise ValueError("expected independent checkpoint and run digests")
     root, target = _paths(source, destination)
     with _lease(root) as locked:
-        snapshot = store.checkpoint_snapshot(root)
-        run = store.read_file(root / "RUN.json")
-        if snapshot.checkpoint_sha256 != checkpoint_sha256 or _hash(run) != run_sha256:
+        snapshot = _read(root / "CHECKPOINT.json")
+        run = _read(root / "RUN.json")
+        if _hash(snapshot) != checkpoint_sha256 or _hash(run) != run_sha256:
             raise ValueError("archive digest differs")
         report = {
             "schema": _SCHEMA,
@@ -201,20 +301,11 @@ def archive(
             stage = Path(tmp) / "archive"
             stage.mkdir(mode=0o700)
             try:
-                if store.json_bytes(
-                    store.json_load(run)["identity"]
-                ) != store.json_bytes(snapshot.manifest["identity"]["source_identity"]):
-                    raise ValueError("archive run identity differs")
                 _copy_generation(root, stage / "rollback", snapshot, run)
             except (TypeError, KeyError, AttributeError, OverflowError) as exc:
                 raise ValueError("malformed archive metadata") from exc
-            _save(stage / "MIGRATION.json", store.json_bytes(report))
+            _save(stage / "MIGRATION.json", _canonical(report))
             _sync(stage)
-            if (
-                store.checkpoint_snapshot(root) != snapshot
-                or store.read_file(root / "RUN.json") != run
-            ):
-                raise ValueError("source generation changed")
             locked()
             _publish(stage, target)
     return report
@@ -234,16 +325,10 @@ def rollback(
             raise ValueError("legacy trust conflicts with an independent run digest")
     elif not _sha(run_sha256):
         raise ValueError("an independent run digest is required")
-    try:
-        import field_store as store
-    except ImportError as exc:
-        raise EngineError(
-            "rollback requires the matching Core field_store codec"
-        ) from exc
     from .sweeps import _publish
 
     root, destination = _paths(migration, destination)
-    report = store.json_load(store.read_file(root / "MIGRATION.json"))
+    report = _record(_read(root / "MIGRATION.json"))
     backup = root / "rollback"
     if backup.is_symlink() or not backup.is_dir():
         raise ValueError("expected a private rollback directory")
@@ -251,12 +336,12 @@ def rollback(
         _lease(backup) as locked,
         tempfile.TemporaryDirectory(dir=destination.parent, prefix=".rollback-") as tmp,
     ):
-        snapshot = store.checkpoint_snapshot(backup)
-        run = store.read_file(backup / "RUN.json")
+        snapshot = _read(backup / "CHECKPOINT.json")
+        run = _read(backup / "RUN.json")
         try:
             if (
                 report["schema"] != _SCHEMA
-                or snapshot.checkpoint_sha256 != checkpoint_sha256
+                or _hash(snapshot) != checkpoint_sha256
                 or report["source"]["checkpoint_sha256"] != checkpoint_sha256
                 or report["source"]["run_sha256"] != _hash(run)
                 or (run_sha256 is not None and run_sha256 != _hash(run))
@@ -264,8 +349,6 @@ def rollback(
                     "mode" in report
                     and (report["mode"] != "archive-only" or trust_legacy_report)
                 )
-                or store.json_bytes(store.json_load(run)["identity"])
-                != store.json_bytes(snapshot.manifest["identity"]["source_identity"])
             ):
                 raise ValueError("rollback digest or run identity differs")
             stage = Path(tmp) / "run"

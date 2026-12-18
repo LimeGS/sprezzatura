@@ -19,7 +19,11 @@ def assemble(out):
         (wheel,) = (out / name).glob("*.whl")
         if index[name]["artifacts"][wheel.name]["sha256"] != sha(wheel):
             raise ValueError(f"{name} wheel hash mismatch")
-    for group, keys in (("science", ["core", "sdk"]), ("control", ["sdk", "studio"])):
+    for group, keys in (
+        ("science", ["sdk"]),
+        ("reference", ["core", "sdk"]),
+        ("control", ["sdk", "studio"]),
+    ):
         with (out / (group + ".txt")).open("x") as f:
             for k in keys:
                 (w,) = (out / k).glob("*.whl")

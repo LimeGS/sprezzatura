@@ -99,8 +99,9 @@ the standard-library path. Use `python -m pip install './python/sprezzatura[arra
 for NumPy buffers, block adapters and checkpoint arrays. Choose
 `python -m pip install './python/sprezzatura[sparse]'` for NumPy and SciPy
 to exchange SciPy CSR matrices. The paged verifier projects each stencil
-page with NumPy in CSR traversal order. The integrated Core package still
-requires SciPy to load and canonicalize constraints and check gauge. Both options
+page with NumPy in CSR traversal order. The host library folds repeated
+stencil nodes, checks the gauge and validates decoded checkpoints. The
+arrays SDK runs without the Python Core, SciPy or Torch. Both options
 require a matching native library for solver calls. Use the workflow library for
 `Reconstruction` and `scroll`.
 
@@ -516,7 +517,7 @@ completed atlas alone gives no global convergence guarantee.
 reconstruct the observation operator for an independent residual check.
 Keep the source and its inputs. Use [archive and rollback](../guides/field/checkpoint-migration.md#preserve-a-stopped-generation)
 with independent checkpoint and run digests to preserve a committed
-generation with the Core codec. The following conversion procedure is historical.
+generation with the native checkpoint codec. The following conversion procedure is historical.
 
 The [checkpoint migration guide](../guides/field/checkpoint-migration.md) covers the supported
 CPU inputs, required receipts, independent residual comparison and rollback.

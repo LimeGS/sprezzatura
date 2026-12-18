@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ctypes as ct
 import math
+import re
 from collections.abc import Callable
 from functools import cache
 from typing import Any
@@ -14,7 +15,7 @@ from . import EngineError
 from ._engine import library
 from .blocks import gather_fixed
 from .energy import _request
-from .field import _bind_rows, _host, _Input
+from .field import _bind_rows, _Input
 from .restrict import prepare_nodes, restrict
 
 _Size = ct.c_size_t
@@ -71,6 +72,46 @@ def _bind(lib: ct.CDLL) -> ct.CDLL:
     return lib
 
 
+def _observations(value, shape):
+    if not isinstance(value, (list, tuple)) or len(value) != 4:
+        raise ValueError(
+            "observation loader must return target, weights, observed, receipts"
+        )
+    arrays = []
+    for data, expected, dtype in zip(
+        value[:3],
+        ((*shape, 3), shape, shape),
+        (np.float32, np.float32, np.bool_),
+        strict=True,
+    ):
+        if hasattr(data, "detach"):
+            if str(data.dtype) != (
+                "torch.bool" if dtype == np.bool_ else "torch.float32"
+            ):
+                raise ValueError("observation shape/dtype/finite values differ")
+            data = data.detach().cpu().numpy()
+        if (
+            not isinstance(data, np.ndarray)
+            or data.shape != expected
+            or data.dtype != dtype
+            or not np.isfinite(data).all()
+        ):
+            raise ValueError("observation shape/dtype/finite values differ")
+        arrays.append(data)
+    if not (arrays[1] > 0).all():
+        raise ValueError("observation weights must be strictly positive")
+    receipts = value[3]
+    if not isinstance(receipts, dict) or any(
+        not isinstance(k, str)
+        or not k
+        or not isinstance(v, str)
+        or not re.fullmatch("[0-9a-f]{64}", v)
+        for k, v in receipts.items()
+    ):
+        raise ValueError("observation receipts must contain named SHA256 digests")
+    return arrays
+
+
 def verify(
     shape: tuple[int, int, int],
     chunk: int,
@@ -85,9 +126,6 @@ def verify(
     regions: list | None,
 ) -> dict[str, Any]:
     """Run the CLI's streamed free-equation check with C++ residuals and norms."""
-    from block_solver import validate_observations
-    from constraint_templates import StencilConstraints
-
     if (
         not 0 < chunk < 2**63
         or len(shape) != 3
@@ -122,8 +160,11 @@ def verify(
         def reader(nodes):
             return exterior(nodes, reference)
 
-        if getattr(constraints, "__func__", None) is StencilConstraints.restrict:
-            return restrict(constraints.__self__, lo, hi, reader)
+        source = getattr(constraints, "__self__", None)
+        if hasattr(source, "_coeff") and constraints == getattr(
+            source, "restrict", None
+        ):
+            return restrict(source, lo, hi, reader)
         provider = getattr(constraints, "native", constraints)
         value = provider(lo, hi, reader)
         # A caller may reuse the target buffer when we request the reference.
@@ -153,8 +194,8 @@ def verify(
         values = np.array(read(lo, hi), dtype=np.float64, copy=True, order="C")
         if values.shape != crop or not np.isfinite(values).all():
             raise ValueError("finite field required")
-        target, weights, observed, _ = validate_observations(observations(lo, hi), crop)
-        support = np.require(_host(observed), dtype=np.bool_, requirements=["C", "A"])
+        target, weights, observed = _observations(observations(lo, hi), crop)
+        support = observed.copy(order="C")
         pins = anchors(lo, hi)
         if constraints is not None:
             pins = np.array(pins, copy=True, order="C")

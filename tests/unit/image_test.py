@@ -52,7 +52,8 @@ class Image(unittest.TestCase):
                 "source_tree": self.active[name],
                 "artifacts": {wheel.name: {"sha256": digest}},
             }
-        (self.root / "science.txt").write_text("".join(self.pins))
+        (self.root / "reference.txt").write_text("".join(self.pins))
+        (self.root / "science.txt").write_text(self.pins[1])
         self.dest = self.root / "context"
         self.dest.mkdir()
 
@@ -73,7 +74,8 @@ class Image(unittest.TestCase):
         self.assertEqual(
             json.loads((candidate / "science.json").read_bytes()), manifest
         )
-        self.assertEqual((candidate / "science.txt").read_text(), "".join(self.pins))
+        self.assertEqual((candidate / "science.txt").read_text(), self.pins[1])
+        self.assertFalse((candidate / "core").exists())
         self.assertEqual(
             manifest["core"]["files"]["payload.py"],
             hashlib.sha256(b"x = 0").hexdigest(),
@@ -123,6 +125,16 @@ class Image(unittest.TestCase):
     def test_tampered_requirements(self):
         (self.root / "science.txt").write_text("-r malicious.txt\n")
         with self.assertRaisesRegex(ValueError, "wheel pins"):
+            self.stage()
+
+    def test_reference_cannot_enter_runtime(self):
+        (self.root / "science.txt").write_text("".join(self.pins))
+        with self.assertRaisesRegex(ValueError, "science wheel pins"):
+            self.stage()
+
+    def test_missing_reference_pin(self):
+        (self.root / "reference.txt").write_text(self.pins[1])
+        with self.assertRaisesRegex(ValueError, "reference wheel pins"):
             self.stage()
 
     def test_missing_sdk_record_and_pin(self):

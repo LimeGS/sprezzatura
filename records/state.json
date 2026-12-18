@@ -9,6 +9,8 @@
     "path": "components/core/src",
     "modules": 39,
     "restore": "make core-reference PYTHON=python3.12",
+    "runtime": "science.txt installs only the SDK. reference.txt retains the paired Core and SDK wheels for comparisons.",
+    "isolation_check": "tests/integration/sdk_without_core.py",
     "scope": "Reference distribution preserved. Full numerical parity remains unqualified."
   },
   "core_verification": {

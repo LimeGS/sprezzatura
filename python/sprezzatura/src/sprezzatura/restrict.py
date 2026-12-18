@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import ctypes as ct
 import math
+import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
-from typing import TYPE_CHECKING, Any, cast
+from typing import TYPE_CHECKING, Any, Protocol, cast
 
 import numpy as np
 
@@ -15,9 +16,6 @@ from . import EngineError
 from ._engine import library
 
 if TYPE_CHECKING:
-    from constraint_templates import StencilConstraints
-    from field_constraints import QuadraticConstraints
-    from field_store import NodeReadPlan
     from numpy.typing import NDArray
 
 _Int = ct.c_int64
@@ -25,6 +23,38 @@ _Size = ct.c_size_t
 _Index = ct.POINTER(_Int)
 _Error = ct.POINTER(ct.c_char)
 _Double = ct.POINTER(ct.c_double)
+
+
+@dataclass(frozen=True)
+class NodeReadPlan:
+    shape: tuple[int, int, int]
+    chunk: int
+    result_shape: tuple[int, ...]
+    keys: tuple[tuple[int, int, int], ...]
+    starts: NDArray[np.int64]
+    order: NDArray[np.int64]
+    local: NDArray[np.int64]
+
+    @property
+    def nbytes(self) -> int:
+        return (
+            self.starts.nbytes
+            + self.order.nbytes
+            + self.local.nbytes
+            + 1024
+            + 256 * len(self.keys)
+        )
+
+
+class QuadraticConstraints(Protocol):
+    matrix: Any
+    weights: NDArray[np.float64]
+    targets: NDArray[np.float64]
+    groups: NDArray[np.int64]
+
+
+class UnreliableGauge(ValueError):
+    """An absolute response cannot be resolved at the requested precision."""
 
 
 class _Source(ct.Structure):
@@ -76,6 +106,16 @@ class _Layout(ct.Structure):
 
 @cache
 def _bind(lib: ct.CDLL) -> ct.CDLL:
+    lib.wf_stencil_fold_v1.argtypes = [
+        _Int,
+        _Size,
+        _Size,
+        _Index,
+        _Double,
+        _Double,
+        _Error,
+    ]
+    lib.wf_stencil_fold_v1.restype = ct.c_int
     lib.wf_node_plan_v1.argtypes = [
         _Index,
         _Int,
@@ -154,8 +194,6 @@ def prepare_nodes(
     shape: tuple[int, int, int], chunk: int, indices: NDArray[np.integer]
 ) -> NodeReadPlan:
     """Compile the chunk-local gather once, without retaining field values."""
-    from field_store import NodeReadPlan
-
     if indices.dtype.kind not in "iu" or not 0 < chunk < 2**63:
         raise ValueError("invalid field indices or chunk")
     flat = np.require(indices, dtype=np.int64, requirements=["C", "A"])
@@ -184,7 +222,9 @@ def prepare_nodes(
         np.frombuffer(v.tobytes(), dtype=np.int64)
         for v in (starts[: chunks.value + 1], order, local)
     )
-    return NodeReadPlan(shape, chunk, indices.shape, groups, *arrays)
+    # A loaded historical store checks the concrete plan type on readback.
+    plan = getattr(sys.modules.get("field_store"), "NodeReadPlan", NodeReadPlan)
+    return plan(shape, chunk, indices.shape, groups, *arrays)
 
 
 def _doubles(array: NDArray[np.float64]):
@@ -201,6 +241,78 @@ def _buffer(data: Any, shape: tuple[int, ...], dtype: type) -> NDArray[Any]:
     ):
         raise ValueError("incompatible stencil archive buffer")
     return data
+
+
+def _integers(values):
+    raw = np.asarray(values)
+    if raw.dtype.kind not in "iu" or (
+        raw.dtype.kind == "u" and raw.size and int(raw.max()) >= 2**63
+    ):
+        raise ValueError("integer coordinates/groups in int64 range required")
+    if not isinstance(values, np.ndarray) and any(
+        isinstance(x, (bool, np.bool_)) for x in np.asarray(values, dtype=object).flat
+    ):
+        raise ValueError("integer coordinates/groups required")
+    return np.require(raw, np.int64, ["C", "A"])
+
+
+class StencilConstraints:
+    """Immutable source slots and their exact native reduction."""
+
+    _postings = None
+
+    def __init__(
+        self, nodes, coefficients, shape_zyx, *, weights=1, targets=0, groups=None
+    ):
+        from .field import _real
+
+        shape = _integers(shape_zyx)
+        if (
+            shape.shape != (3,)
+            or np.any(shape < 1)
+            or math.prod(map(int, shape)) >= 2**63
+        ):
+            raise ValueError("invalid stencil grid")
+        self.shape = tuple(map(int, shape))
+        nodes = _integers(nodes)
+        if nodes.ndim != 2 or not nodes.shape[1]:
+            raise ValueError("invalid stencil node inventory")
+        n, width = nodes.shape
+        original = _real(coefficients, "stencil coefficients", nodes.shape)
+        weights = np.broadcast_to(_real(weights, "stencil weights"), (n,))
+        targets = np.broadcast_to(_real(targets, "stencil targets"), (n,))
+        groups = np.full(n, -1, np.int64) if groups is None else _integers(groups)
+        if groups.shape != (n,) or np.any(groups < -1) or np.any(weights < 0):
+            raise ValueError("invalid stencil weights/groups")
+        folded = np.empty_like(original, order="C")
+        error = ct.create_string_buffer(256)
+        if _bind(library()).wf_stencil_fold_v1(
+            math.prod(self.shape),
+            n,
+            width,
+            _indices(nodes),
+            _doubles(original),
+            _doubles(folded),
+            error,
+        ):
+            raise ValueError(error.value.decode())
+        (
+            self._nodes,
+            self._original_coeff,
+            self._coeff,
+            self._weights,
+            self._targets,
+            self._groups,
+        ) = (
+            np.frombuffer(a.tobytes(), a.dtype).reshape(a.shape)
+            for a in (nodes, original, folded, weights, targets, groups)
+        )
+
+    def restrict(self, lo, hi, reader):
+        return restrict(self, lo, hi, reader)
+
+    def constant_gauge(self, precision):
+        return constant_gauge(self, precision)
 
 
 def _archive(source: StencilConstraints) -> _Source:
@@ -307,24 +419,29 @@ def constant_gauge(
     A nonzero response lost to rounding cannot be replaced by an origin pin.
     Check before restricting rows to blocks with artificial boundary anchors.
     """
-    dtype = np.dtype(precision)
-    if dtype not in (np.dtype(np.float32), np.dtype(np.float64)):
-        raise ValueError("native gauge precision must be float32 or float64")
     if hasattr(constraints, "matrix"):
         csr = cast("QuadraticConstraints | Rows", constraints)
         matrix = csr.matrix
         n = matrix.shape[0]
-        width = 0
         offsets = np.require(matrix.indptr, dtype=np.int64, requirements=["C", "A"])
         data = np.require(matrix.data, dtype=np.float64, requirements=["C", "A"])
         weights = np.require(csr.weights, dtype=np.float64, requirements=["C", "A"])
         groups = np.require(csr.groups, dtype=np.int64, requirements=["C", "A"])
         offset_ptr = _indices(_buffer(offsets, (n + 1,), np.int64))
     else:
-        n, width = constraints._coeff.shape
-        data = _buffer(constraints._coeff, (n, width), np.float64)
+        data = constraints._coeff
+        n = data.shape[0]
         weights, groups = constraints._weights, constraints._groups
         offset_ptr = None
+    return _gauge(precision, data, weights, groups, n, offset_ptr)
+
+
+def _gauge(precision, data, weights, groups, n, offset_ptr=None):
+    dtype = np.dtype(precision)
+    if dtype not in (np.dtype(np.float32), np.dtype(np.float64)):
+        raise ValueError("native gauge precision must be float32 or float64")
+    width = data.shape[1] if offset_ptr is None else 0
+    _buffer(data, (n, width) if offset_ptr is None else (data.size,), np.float64)
     anchored = ct.c_int()
     error = ct.create_string_buffer(256)
     lib = _bind(library())
@@ -347,7 +464,10 @@ def constant_gauge(
         ct.byref(anchored),
         error,
     ):
-        raise ValueError(error.value.decode())
+        message = error.value.decode()
+        if "gauge is not representable reliably" in message:
+            raise UnreliableGauge(message)
+        raise ValueError(message)
     return bool(anchored.value)
 
 
@@ -392,13 +512,23 @@ class _Template:
         )
 
     def restrict(self, reader: Callable) -> Rows:
-        from constraint_templates import _read_exterior
+        from .field import _real
 
         values = np.empty(0)
         if self.nodes.size:
             # Snapshot even when a callback reuses a mutable buffer. The
             # energy guard must see exactly this call's physical exterior.
-            values = _read_exterior(reader, self.nodes, self.gather_plan).copy(
+            plan = self.gather_plan
+            store = getattr(reader, "_plan_store", None)
+            if (
+                plan is not None
+                and store is not None
+                and (store.shape, store.chunk) == (plan.shape, plan.chunk)
+            ):
+                raw = reader(self.nodes, plan=plan)
+            else:
+                raw = reader(self.nodes)
+            values = _real(raw, "exterior node values", self.nodes.shape).copy(
                 order="C"
             )
         # A prefetched template crossed a process boundary. Validate the
@@ -458,7 +588,7 @@ def _build(
 def restrict(
     source: StencilConstraints, lo: Sequence[int], hi: Sequence[int], reader: Callable
 ) -> Rows | None:
-    """Share Core's byte budget, never its Python templates or cached field values."""
+    """Use the provider's geometry cache without retaining live field values."""
     plan = prepare(source, lo, hi, reader)
     return None if plan is None else plan.restrict(reader)
 
@@ -470,7 +600,13 @@ def prepare(
     reader: Callable | None = None,
 ) -> _Template | None:
     """Compile static geometry for reuse by a disk-backed pair catalog."""
-    return source._prepare(lo, hi, reader, _build)
+    cached = getattr(source, "_prepare", None)
+    if cached is not None:
+        return cached(lo, hi, reader, _build)
+    low, high = _integers(lo), _integers(hi)
+    if low.shape != (3,) or high.shape != (3,):
+        raise ValueError("restriction bounds outside grid")
+    return _build(source, low, high)
 
 
 def _layout(rows: Rows) -> _Layout:

@@ -16,10 +16,6 @@ from unittest.mock import patch
 import numpy as np
 import sprezzatura as sp
 from constraint_templates import StencilConstraints
-from sprezzatura.surfaces import extract
-from winding_field.cli import main
-from winding_field.surface_sources import FieldSource
-from winding_field.surface_workflow import run_surfaces
 
 
 def artifact(path):
@@ -243,9 +239,9 @@ class PreparedStorage(unittest.TestCase):
             self.assertEqual(residual.tobytes(), expected.tobytes())
 
     def test_spill_gauge_and_malformed_inputs(self):
-        from field_constraints import UnreliableGauge
         from sprezzatura import _constraint_spill as spill
         from sprezzatura import prepared
+        from sprezzatura.restrict import UnreliableGauge
 
         shape = (2, 2, 2)
 
@@ -659,6 +655,10 @@ class NativePrepared(unittest.TestCase):
         self.assertEqual(json.loads(observation)["state"], expected, observation)
 
     def test_cross_frontend(self):
+        from sprezzatura.surfaces import extract
+        from winding_field.surface_sources import FieldSource
+        from winding_field.surface_workflow import run_surfaces
+
         command = [
             sys.executable,
             "-I",
@@ -791,6 +791,8 @@ class NativePrepared(unittest.TestCase):
         self.assertEqual(before, pointer.read_bytes())
 
     def test_gauge_and_options(self):
+        from winding_field.cli import main
+
         for k in ("constraints", "fixed"):
             del self.cfg[k]
         self.path.write_text(json.dumps(self.cfg))

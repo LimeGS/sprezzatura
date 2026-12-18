@@ -6,7 +6,7 @@
 #include "wf/pipeline.hpp"
 #include "../solvers/restrict_page.hpp"
 #include "row_replay.hpp"
-#include "stencil_fold.hpp"
+#include "../solvers/stencil_fold.hpp"
 
 #include <algorithm>
 #include <cmath>

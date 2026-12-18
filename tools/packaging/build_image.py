@@ -125,14 +125,17 @@ def stage(packages: Path, dest: Path, variant: str):
         if name == "core" and project["version"] != sources[name]["version"]:
             raise ValueError(f"{name} version differs from active lock")
         payload = wheel_record(packages, context, index, name, tree, project["version"])
-        folder = candidate / name
-        folder.mkdir()
         wheel = context[name]["wheel"]
-        (folder / wheel).write_bytes(payload)
+        if name == "sdk":
+            folder = candidate / name
+            folder.mkdir()
+            (folder / wheel).write_bytes(payload)
         requirements.append(
             f"./{name}/{wheel} --hash=sha256:{context[name]['sha256']}\n"
         )
-    pins = "".join(requirements)
+    if (packages / "reference.txt").read_text() != "".join(requirements):
+        raise ValueError("unexpected reference wheel pins")
+    pins = requirements[-1]
     if (packages / "science.txt").read_text() != pins:
         raise ValueError("unexpected science wheel pins")
     (candidate / "science.txt").write_text(pins)

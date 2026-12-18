@@ -160,6 +160,14 @@ jobs:
           make test-packages PYTHON=python OUT="$RUNNER_TEMP/distributions"
       - name: Verify Core and Studio in separate empty environments
         run: python -I tools/qualification/isolated_products.py "$RUNNER_TEMP/distributions"
+      - name: Exercise the installed scientific SDK without Python Core
+        run: |
+          python -m venv "$RUNNER_TEMP/sdk-arrays"
+          py="$RUNNER_TEMP/sdk-arrays/bin/python"
+          "$py" -m pip install numpy==2.4.6
+          (cd "$RUNNER_TEMP/distributions" && "$py" -m pip install --no-index --no-deps --require-hashes -r science.txt)
+          export WF_SOLVER_LIBRARY="$RUNNER_TEMP/cpu/libwf_solver.so"
+          "$py" -I tests/integration/sdk_without_core.py
       - name: Compare a Python-free runtime with the installed SDK
         run: |
           export PATH="$RUNNER_TEMP/cpu:$PATH"

@@ -71,7 +71,11 @@ Core's reference defaults remain `eager` and `float32`.
 - Optional `pairs` is an integer array of shape `(M, 2)` in flat C-order
   ZYX indices. Each pair penalizes a difference with nonnegative weight
   `lam`, default 3. Repeats count repeatedly. Self-pairs contribute zero.
-- `constraints` accepts Core's `QuadraticConstraints` and `StencilConstraints`.
+- `constraints` accepts `sprezzatura.restrict.StencilConstraints(nodes, coefficients, shape_zyx, weights=1, targets=0, groups=None)`.
+  Supply integer node indices and real coefficients in matching row-by-slot arrays.
+  The host library folds repeated nodes into the first occupied slot. It rejects
+  a sum that cannot be represented exactly in binary64. Historical
+  `QuadraticConstraints` and `StencilConstraints` objects remain accepted.
   Stencils must match the whole input grid. The host engine restricts them
   to that grid and produces a sparse CSR matrix. A group
   label of -1 keeps the absolute row target. Every other group eliminates

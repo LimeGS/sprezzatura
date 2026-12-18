@@ -11,8 +11,10 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 - [Reconstruct a synthetic sheet](../tutorials/quick-start.md) with the C++ CLI.
   The Python SDK installs `sprezzatura-sdk`. The former Python CLI is archived.
 - The [Core reference](../../components/README.md) uses the pinned Git tree.
-  Some SDK adapters and historical checkpoint tests still require the Core
-  wheel. Native alternatives can differ in scheduling and checkpoint formats.
+  `science.txt` installs the SDK alone. Use `reference.txt` for tests that
+  compare the SDK against the historical Core. The arrays SDK uses NumPy
+  and `WF_SOLVER_LIBRARY` for stencil preparation and checkpoint validation.
+  Historical warm-start conversion remains unavailable.
 - [Studio](../guides/studio/architecture.md) dispatches through the SDK and a
   private native worker queue. Use the [runbook](../guides/studio/runbook.md)
   for local checks.

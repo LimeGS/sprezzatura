@@ -16,11 +16,11 @@ from ._native import number
 
 if TYPE_CHECKING:
     import numpy as np
-    from constraint_templates import StencilConstraints
-    from field_constraints import QuadraticConstraints
     from numpy.typing import ArrayLike, NDArray
     from torch import Tensor
     from torch import device as TorchDevice
+
+    from .restrict import QuadraticConstraints, StencilConstraints
 
     Operand = ArrayLike | Tensor
 

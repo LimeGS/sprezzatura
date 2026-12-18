@@ -206,7 +206,7 @@ sdk.grid,GridOperator.gradient GridOperator.adjoint GridOperator.matvec GridOper
 sdk.grid,PhysicalGrid.interpolate,candidate,grid.h,wf_grid_sample_v1,tests/integration/native_grid.py,Single-point wrapper around the native batch sampler.
 sdk.grid,PhysicalGrid.point_stencil PhysicalGrid.constraint_stencil,candidate,grid.h,wf_grid_stencil_v1,tests/integration/native_grid.py,Physical stencil dispatch.
 sdk.grid,PhysicalGrid.sample,candidate,grid.h,wf_grid_sample_v1,tests/integration/native_grid.py,Physical sampling.
-sdk.migration,archive,control,,,,Preserve a stopped generation with external checkpoint and run digests. Core verifies the stored chunks.
+sdk.migration,archive,control,,,,Preserve a stopped generation with external checkpoint and run digests. The native checkpoint codec verifies the stored chunks.
 sdk.migration,migrate,gap,,,,Refuse historical block conversion before writing. A fresh native recovery does not reconstruct the observation operator.
 sdk.migration,rollback,control,,,,Restore a pinned legacy filesystem generation into a fresh directory. Native field recovery does not perform this rollback.
 sdk.plan,Plan.bounds,candidate,plan.h,wf_plan_bounds_v1,tests/integration/native_plan.py,Plan bounds.
@@ -219,6 +219,10 @@ sdk.prepared,PreparedRun.execute,candidate,pipeline.hpp,run,tests/integration/wo
 sdk.problem,FieldProblem.from_observations FieldProblem.prepared edge_rows,alternative,solve.hpp,prepare_rows,tests/integration/native_prepared.py,Compare observation validation and forward edge rows including positive halos and duplicate pairs.
 sdk.problem,FieldProblem.write,alternative,solve.hpp,prepare_rows,tests/integration/native_prepared.py,Compare prepared row files and fresh publication semantics.
 sdk.relations,solve_with_relations,candidate,relations.h,wf_relations_solve_v1,tests/integration/native_relations.py,Relational objective.
+sdk.restrict,NodeReadPlan.nbytes,control,,,,Account for immutable gather buffers and key metadata in the provider cache.
+sdk.restrict,StencilConstraints.__init__,candidate,restrict.h,wf_stencil_fold_v1,engine/tests/restrict.cpp,Coalesce repeated nodes exactly in the first occupied slot.
+sdk.restrict,StencilConstraints.restrict,candidate,restrict.h,wf_stencil_plan_create_v1,tests/integration/sdk_without_core.py,Verify local CSR and exterior values without the historical provider.
+sdk.restrict,StencilConstraints.constant_gauge,candidate,restrict.h,wf_constraint_gauge_v1,tests/integration/sdk_without_core.py,Reject unresolved absolute offsets.
 sdk.restrict,Rows.constant_gauge,candidate,restrict.h,wf_constraint_gauge_v1,tests/integration/native_restrict.py,Compare FP64 constant-mode decisions. The FP32 branch selects a distinct symbol.
 sdk.restrict,Rows.validate_local_pairs Rows.with_targets,control,,,,Validate worker payloads and replace target arrays on immutable row descriptors.
 sdk.restrict,combine,candidate,restrict.h,wf_stencil_stack_v1,tests/integration/native_restrict.py,Stack restricted archives.

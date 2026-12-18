@@ -12,8 +12,9 @@ from ._native import number
 from .field import _Doubles, _Groups, _Indices, _indices, _real
 
 if TYPE_CHECKING:
-    from constraint_templates import StencilConstraints
     from numpy.typing import ArrayLike
+
+    from .restrict import StencilConstraints
 
 
 class _Input(ct.Structure):

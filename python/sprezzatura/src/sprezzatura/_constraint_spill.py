@@ -141,7 +141,7 @@ class SpillConstraints:
     """File-backed immutable operands shared by conversion and the reference."""
 
     def __init__(self, arrays: dict, shape: tuple[int, ...], max_rows: int):
-        from constraint_templates import StencilConstraints
+        from .restrict import StencilConstraints
 
         self.nodes = arrays["nodes"]
         n, width = self.nodes.shape
@@ -167,13 +167,10 @@ class SpillConstraints:
             )
             if source.shape != shape:
                 raise ValueError("constraint/grid shape differs")
-            (
-                _,
-                self.coefficients[sl],
-                self.weights[sl],
-                self.targets[sl],
-                self.groups[sl],
-            ) = source.canonical_rows()
+            self.coefficients[sl] = source._coeff
+            self.weights[sl] = source._weights
+            self.targets[sl] = source._targets
+            self.groups[sl] = source._groups
             touched[sl] = np.any(coeff != 0, axis=1)
         self.members = _index(self.groups, self.weights, touched)
         self._check_counts(max_rows)
@@ -288,14 +285,21 @@ class SpillConstraints:
                 raise ValueError("invalid quadratic diagonal")
 
     def constant_gauge(self, precision):
-        from constraint_templates import StencilConstraints
-        from field_constraints import UnreliableGauge
+        from .restrict import UnreliableGauge, _gauge
 
         uncertain = None
+        width = self.coefficients.shape[1]
         for ids in self._gauge_windows():
+            # A consensus group can span several pages. Keep it intact on disk.
+            if len(ids) > self.step:
+                data = _disk(len(ids) * width, np.float64).reshape(len(ids), width)
+                for sl in _windows(len(ids), self.step):
+                    data[sl] = self.coefficients[ids[sl]]
+            else:
+                data = self.coefficients[ids]
             try:
-                if StencilConstraints.canonical_gauge(
-                    self.coefficients, self.weights, self.groups, ids, precision
+                if _gauge(
+                    precision, data, self.weights[ids], self.groups[ids], len(ids)
                 ):
                     return True
             except UnreliableGauge as exc:

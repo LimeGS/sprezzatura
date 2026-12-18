@@ -34,6 +34,14 @@ void gather() {
 
 void stencil() {
     char error[256]{};
+    const Index repeated[] = {1, 1, 1, 2, 2, 2};
+    const double original[] = {1e20, 1, -1e20, 0, 2, -1};
+    double folded[6];
+    check(!wf_stencil_fold_v1(3, 2, 3, repeated, original, folded, error), error);
+    check(folded[0] == 1 && folded[1] == 0 && folded[2] == 0 &&
+              folded[3] == 0 && folded[4] == 1 && folded[5] == 0, "wrong repeated slot");
+    check(wf_stencil_fold_v1(3, 1, 2, repeated, original, folded, error), "inexact fold");
+    check(wf_stencil_fold_v1(2, 2, 3, repeated, original, folded, error), "invalid node");
     const Index lo[] = {0, 0, 1}, hi[] = {1, 1, 4};
     const Index nodes[] = {3, 1, 9, 8, 0, 0}, groups[] = {9, 9, -1};
     const double coeff[] = {0.25, 0.75, 2, 1, 1, 0}, weight[] = {1, 1, 2}, target[] = {5, 3, 0};

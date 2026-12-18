@@ -165,6 +165,7 @@ sdk.field,binding,sdk.field:solve_field,_load _library _host _bind_rows _bind_ce
 sdk.field,validation,sdk.field:solve_field,_ordinal _real _real.scalar _indices
 sdk.field,constraints,sdk.field:solve_field,_no_exterior
 sdk.global_residual,binding,sdk.global_residual:verify,_bind
+sdk.global_residual,validation,sdk.global_residual:verify,_observations
 sdk.global_residual,constraints,sdk.global_residual:verify,verify.exterior verify.rows
 sdk.global_residual,sampling,sdk.global_residual:verify,verify.rows.reader
 sdk.grid,binding,sdk.grid:GridOperator.matvec,_load _buffer _call GridOperator.__init__ GridOperator._apply
@@ -173,7 +174,9 @@ sdk.grid,validation,sdk.grid:GridOperator.rhs,_triple
 sdk.grid,binding,sdk.grid:GridOperator.rhs,_triples
 sdk.grid,binding,sdk.grid:PhysicalGrid.point_stencil,PhysicalGrid.__init__ PhysicalGrid._stencil
 sdk.migration,identity,sdk.migration:rollback,_hash _sha
-sdk.migration,storage,sdk.migration:rollback,_save _paths
+sdk.migration,storage,sdk.migration:rollback,_save _paths _read
+sdk.migration,encoding,sdk.migration:rollback,_canonical _record _record.finite
+sdk.migration,validation,sdk.checkpoint:Writer.validate,_validate_chunk
 sdk.migration,resources,sdk.migration:rollback,_lease _lease.check
 sdk.migration,checkpoint,sdk.migration:rollback,_copy_generation
 sdk.migration,validation,sdk.migration:rollback,_geometry _geometry.check
@@ -185,10 +188,10 @@ sdk._volume,storage,sdk._volume:Volume.read,Volume._get Volume._metadata
 sdk._volume,validation,sdk._volume:Volume.read,_shape Volume.__init__
 sdk.prepared,constraints,sdk.prepared:PreparedRun.execute,_stencils _stencils.terms _stencils.contrast _stencils.encode _batches _anchors
 sdk.prepared,control,sdk.prepared:PreparedRun.execute,_initialize
-sdk.prepared,encoding,sdk.prepared:PreparedRun.execute,_decode_report
+sdk.prepared,encoding,sdk.prepared:PreparedRun.execute,_decode_report _array_header
 sdk.prepared,identity,sdk.prepared:PreparedRun.execute,_digest
 sdk.prepared,resources,sdk.prepared:PreparedRun.execute,_byte_cap _admit_constraints
-sdk.prepared,sampling,sdk.prepared:PreparedRun.execute,_observations
+sdk.prepared,sampling,sdk.prepared:PreparedRun.execute,_observations _crop_reader _crop_reader.read _load.loader
 sdk.prepared,storage,sdk.prepared:PreparedRun.execute,_sync _storage _load _load.unpinned _write _write.exterior _publish_array
 sdk.prepared,verification,sdk.prepared:PreparedRun.execute,_spilled_receipt _spilled_receipt.read
 sdk.problem,validation,sdk.problem:FieldProblem.prepared,_scalar _index FieldProblem.__post_init__
@@ -199,7 +202,8 @@ sdk.relations,validation,sdk.relations:solve_with_relations,_finite _positive
 sdk.relations,constraints,sdk.relations:solve_with_relations,_grid_terms
 sdk.relations,binding,sdk.relations:robust_weights,_bind_robust
 sdk.restrict,binding,sdk.restrict:restrict,_bind _buffer
-sdk.restrict,validation,sdk.restrict:restrict,_indices _triple _doubles
+sdk.restrict,validation,sdk.restrict:restrict,_indices _triple _doubles _integers
+sdk.restrict,constraints,sdk.restrict:constant_gauge,_gauge
 sdk.restrict,encoding,sdk.restrict:restrict,_archive
 sdk.restrict,constraints,sdk.restrict:restrict,_CSR.nnz _Template.__init__ _Template.restrict
 sdk.restrict,constraints,sdk.restrict:Rows.validate_local_pairs,Rows._structural_arrays

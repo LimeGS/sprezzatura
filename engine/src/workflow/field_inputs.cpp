@@ -3,7 +3,7 @@
 #include "wf/session.hpp"
 #include "arrays_detail.hpp"
 #include "prepare_detail.hpp"
-#include "stencil_fold.hpp"
+#include "../solvers/stencil_fold.hpp"
 #include "../solvers/gauge.hpp"
 #include "transactions.hpp"
 

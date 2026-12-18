@@ -7,7 +7,8 @@ the observation operator needed for independent numerical verification.
 
 ### Preserve a stopped generation
 
-Install the SDK and matching Core codec. Stop the writers and obtain the
+Install the [arrays SDK](../../ref/sdk.md) with NumPy. Set `WF_SOLVER_LIBRARY`
+to the matching native host library. Stop the writers and obtain the
 SHA-256 values for `CHECKPOINT.json` and `RUN.json` from trusted records.
 Use separate, new paths for the archive and restored generation.
 
@@ -17,7 +18,7 @@ sprezzatura-sdk rollback "$ARCHIVE" "$RESTORED" --checkpoint-sha256 "$PIN" --run
 ```
 
 `archive` holds shared leases, verifies the referenced chunks with the
-Core decoder and publishes a copy marked `archive-only`. The copy covers
+native checkpoint decoder and publishes a copy marked `archive-only`. The copy covers
 the committed generation. Preserve the recipe, original inputs and
 historical software separately. Keep both pins outside the archive and
 always supply them on restore. The checkpoint digest alone cannot detect
@@ -25,8 +26,8 @@ a coordinated change to the run record and the archive report.
 
 ### Restore an older archive
 
-For an existing `sprezzatura-block-migration-v1` archive, install the matching
-Core codec and SDK. Stop all writers. Obtain the original checkpoint digest
+For an existing `sprezzatura-block-migration-v1` archive, use the same SDK
+and host library. Stop all writers. Obtain the original checkpoint digest
 from a trusted record outside the archive. Use a fresh destination:
 
 ```sh

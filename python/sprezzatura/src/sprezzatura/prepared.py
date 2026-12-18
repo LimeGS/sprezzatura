@@ -49,7 +49,7 @@ def _stencils(rows, max_rows, *, spill=False):
     from ._constraint_spill import SpillConstraints
 
     matrix = None if isinstance(rows, SpillConstraints) else rows.matrix
-    # Core already maps dense group IDs to weighted source rows in CSR order.
+    # Dense group IDs map to weighted source rows in CSR order.
     # Count the pairs before allocating even a single group's index tuple.
     members = rows.members
     pending = _storage(members.shape[0], bool, spill)
@@ -223,10 +223,34 @@ def _byte_cap(spill):
     return (SPILL_MIB if spill else 24) << 20
 
 
-def _admit_constraints(stream, spill):
-    """Bound both the archive payload and Core's expanded 64-bit row inputs."""
+def _array_header(src, size, label):
     import numpy as np
 
+    version = np.lib.format.read_magic(src)
+    if version not in ((1, 0), (2, 0)):
+        raise ValueError(f"unsupported {label} header")
+    # NumPy checks its header limit only after requesting the declared bytes.
+    offset = src.tell()
+    if int.from_bytes(src.read(2 * version[0]), "little") > 10000:
+        raise ValueError(f"oversized {label} header")
+    src.seek(offset)
+    read = (
+        np.lib.format.read_array_header_1_0
+        if version == (1, 0)
+        else np.lib.format.read_array_header_2_0
+    )
+    shape, fortran, dtype = read(src)
+    if (
+        dtype.kind not in "iuf"
+        or any(type(n) is not int or n < 0 for n in shape)
+        or src.tell() + math.prod(shape) * dtype.itemsize != size
+    ):
+        raise ValueError(f"invalid {label} array")
+    return shape, fortran, dtype
+
+
+def _admit_constraints(stream, spill):
+    """Bound both the archive payload and expanded 64-bit row inputs."""
     from ._constraint_spill import BoundedArchive, map_payload
 
     expected = {"nodes", "coefficients", "shape_zyx", "weights", "targets", "groups"}
@@ -247,26 +271,9 @@ def _admit_constraints(stream, spill):
                 if info.compress_type not in (ZIP_STORED, ZIP_DEFLATED):
                     raise ValueError("unsupported constraint NPZ compression")
                 with archive.open(info) as src:
-                    version = np.lib.format.read_magic(src)
-                    if version not in ((1, 0), (2, 0)):
-                        raise ValueError("unsupported constraint NPZ header")
-                    # NumPy checks its header limit only after requesting the
-                    # declared byte count from the decompressor.
-                    offset = src.tell()
-                    if int.from_bytes(src.read(2 * version[0]), "little") > 10000:
-                        raise ValueError("oversized constraint NPZ header")
-                    src.seek(offset)
-                    if version == (1, 0):
-                        shape, fortran, dtype = np.lib.format.read_array_header_1_0(src)
-                    else:
-                        shape, fortran, dtype = np.lib.format.read_array_header_2_0(src)
-                    if (
-                        dtype.kind not in "iuf"
-                        or any(type(n) is not int or n < 0 for n in shape)
-                        or src.tell() + math.prod(shape) * dtype.itemsize
-                        != info.file_size
-                    ):
-                        raise ValueError("invalid constraint NPZ array")
+                    shape, fortran, dtype = _array_header(
+                        src, info.file_size, "constraint NPZ"
+                    )
                     name = info.filename.removesuffix(".npy")
                     shapes[name] = shape
                     headers[name] = (info, src.tell(), shape, fortran, dtype)
@@ -287,7 +294,7 @@ def _admit_constraints(stream, spill):
             # the 65,536-term output limit without unbounded per-row validation.
             if spill and nodes[1] > 131072:
                 raise ValueError("constraint NPZ exceeds raw slot limit")
-            # Core broadcasts weights and targets and normalizes all six inputs.
+            # Broadcast weights and targets and normalize all six inputs.
             if 8 * (2 * math.prod(nodes) + 3 * nodes[0] + 3) > cap:
                 raise ValueError("constraint NPZ exceeds normalized byte budget")
             if spill:
@@ -301,9 +308,68 @@ def _admit_constraints(stream, spill):
     return arrays
 
 
+def _crop_reader(entry, shape, name):
+    import numpy as np
+
+    path = Path(entry["path"]).absolute()
+    digest = entry["sha256"]
+    with path.open("rb") as stream:
+        original = os.fstat(stream.fileno())
+        if hashlib.file_digest(stream, "sha256").hexdigest() != digest:
+            raise ValueError(f"{name} hash differs")
+        stream.seek(0)
+        if stream.read(6) != b"\x93NUMPY":
+            raise ValueError(f"{name} requires a memory-mappable NPY array")
+        array = np.load(path, mmap_mode="r", allow_pickle=False)
+        stream.seek(0)
+        header = stream.read(array.offset)
+    if array.shape != shape or (
+        array.dtype != np.bool_
+        if name == "observed"
+        else array.dtype.kind != "f" or array.itemsize not in (4, 8)
+    ):
+        raise ValueError(f"invalid {name} shape or dtype")
+
+    def read(lo, hi, receipts=None):
+        with path.open("rb") as stream:
+            current = os.fstat(stream.fileno())
+            if (
+                not os.path.samestat(original, current)
+                or current.st_size != original.st_size
+                or current.st_mtime_ns != original.st_mtime_ns
+                or stream.read(array.offset) != header
+            ):
+                raise ValueError(f"{name} source changed")
+        if (
+            len(lo) != 3
+            or len(hi) != 3
+            or any(
+                not 0 <= a < b <= n for a, b, n in zip(lo, hi, shape[:3], strict=True)
+            )
+        ):
+            raise ValueError("invalid observation crop")
+        crop = array[tuple(map(slice, lo, hi))].copy(order="C")
+        if receipts is not None:
+            bounds = ",".join(map(str, lo)) + ":" + ",".join(map(str, hi))
+            receipts[str(path)] = digest
+            receipts[f"{path}#crop:{bounds}"] = hashlib.sha256(
+                crop.tobytes()
+            ).hexdigest()
+        if name == "fixed":
+            if np.isinf(crop).any():
+                raise ValueError("invalid fixed values")
+        elif name != "observed":
+            with np.errstate(over="ignore", under="ignore"):
+                crop = crop.astype(np.float32, copy=False)
+        return crop
+
+    return read
+
+
 def _load(config, spill):
     import numpy as np
-    from field_sources import NpyFixedValues, NpyObservations
+
+    from .global_residual import _observations as validate
 
     solver = config["solver"]
     execution = config["execution"]
@@ -326,37 +392,38 @@ def _load(config, spill):
     shape = tuple(config["grid"]["shape_zyx"])
     _grid_budget(shape, spill)
     inputs = config["observations"]
-    loader = NpyObservations(
-        *(inputs[k]["path"] for k in ("target", "weights", "observed")),
-        {k: v["sha256"] for k, v in inputs.items()},
+    if set(inputs) != {"target", "weights", "observed"}:
+        raise ValueError("expected target, weights and observed")
+    readers = (
+        _crop_reader(inputs["target"], (*shape, 3), "target"),
+        _crop_reader(inputs["weights"], shape, "weights"),
+        _crop_reader(inputs["observed"], shape, "observed"),
     )
-    if loader.shape != shape:
-        raise ValueError("prepared observations/grid shape differs")
+
+    def loader(lo, hi):
+        receipts = {}
+        result = (*(read(lo, hi, receipts) for read in readers), receipts)
+        validate(result, tuple(np.subtract(hi, lo)))
+        return result
+
     fixed = None
     if "fixed" in config:
-        entry = config["fixed"]
-        fixed = NpyFixedValues(entry["path"], entry["sha256"], shape)
+        fixed = _crop_reader(config["fixed"], shape, "fixed")
         if next(_anchors(fixed, shape, spill), None) is None:
             fixed = None
     constraints = None
     if "constraints" in config:
-        from constraint_templates import StencilConstraints
+        from ._constraint_spill import SpillConstraints
 
         entry = config["constraints"]
         with Path(entry["path"]).open("rb") as src:
             if hashlib.file_digest(src, "sha256").hexdigest() != entry["sha256"]:
                 raise ValueError("constraint source hash differs")
             arrays = _admit_constraints(src, spill)
-            if spill:
-                from ._constraint_spill import SpillConstraints
-
-                constraints = SpillConstraints(
-                    arrays, shape, _grid_budget(shape, spill)[1]
-                )
-            else:
-                constraints = StencilConstraints.load(src)
-        if constraints.shape != shape:
-            raise ValueError("constraint/grid shape differs")
+            if not spill:
+                with np.load(src, allow_pickle=False) as archive:
+                    arrays = dict(archive)
+            constraints = SpillConstraints(arrays, shape, _grid_budget(shape, spill)[1])
     if (
         fixed is None
         and constraints is not None

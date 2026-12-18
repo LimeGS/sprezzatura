@@ -73,16 +73,15 @@ env -i PATH=/nonexistent "$work/consumer/consumer" "${digest%% *}" "$sdk/share/s
 
 # Keep the binding test in the checkout. Neither native package supplies Python.
 env -i PATH=/nonexistent SPREZZATURA_LIBRARY="$library" PYTHONPATH="$root/python/sprezzatura/src" \
-    "$python" -B -P -S "$root/tests/integration/workflow_sdk.py" "$work/binding"
+    "$python" -B -P -S "$root/python/sprezzatura/tests/workflow_sdk.py" "$work/binding"
 env -i PATH=/nonexistent WF_SOLVER_LIBRARY="$library" PYTHONPATH="$root/python/sprezzatura/src" \
-    "$python" -B -P -S "$root/tests/integration/solver_binding.py" -k coarse
+    "$python" -B -P -S "$root/python/sprezzatura/tests/solver_binding.py" -k coarse
 
 if [[ -d sprezzatura-nn ]]; then
-    driver="$root/tests/integration/native_inference_chain.py"
-    if [[ $(uname -s) == Linux ]]; then driver="$root/tests/scripts/offline-inference.py"; fi
-    env -i PATH=/nonexistent "$python" -IS "$driver" \
+    driver="$build/native_inference_chain"
+    env -i PATH=/nonexistent TMPDIR="$work" "$driver" \
         "$work/sprezzatura-cli/bin/sprezzatura" > combined.json
-    env -i PATH=/nonexistent "$python" -IS "$root/tests/integration/native_inference_chain.py" \
+    env -i PATH=/nonexistent TMPDIR="$work" "$driver" \
         "$work/sprezzatura-reconstruction/bin/sprezzatura" \
         --provider "$work/sprezzatura-nn/bin/sprezzatura-nn" > separate.json
     cmp combined.json separate.json
@@ -90,7 +89,7 @@ if [[ -d sprezzatura-nn ]]; then
 fi
 
 if getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
-    "$python" -IS "$root/tools/qualification/native_profiles.py" "$work"
+    bash "$root/tools/qualification/native_profiles.sh" "$work"
 else
     echo "Loader trace unavailable outside glibc" >&2
 fi

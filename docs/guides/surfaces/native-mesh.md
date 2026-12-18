@@ -107,7 +107,7 @@ anisotropic voxels, missing support, disconnected sheets, a developable
 half cylinder, malformed objects, ambiguous mesh connectivity, inverted
 UVs and overlaps that fall between sampled pixels.
 
-The [reference comparison](../../../tests/integration/geometry_reference.py)
+The [reference comparison](native-spiral.md#compare-synthetic-cpu-geometry)
 reopens the exported UV mesh of an anisotropic plane with two components
 and a hole. It compares oriented area, boundary extents and topology with
 the scikit-image surface using libigl. It covers levels on and between
@@ -116,3 +116,5 @@ These fixtures do not establish equivalence on ambiguous cells or real scans.
 For an imported square shifted by `(2^53, -2^53)`, the test compares
 the decoded XYZ planes with libigl barycentric interpolation in local UV
 coordinates. It checks the three layer images against the original CT.
+The [native render test](../../../engine/tests/render.cpp) checks the same
+translation against the exact local map `(column, row, 2)` and three CT planes.

@@ -39,7 +39,7 @@ if limit != "max" and int(limit) <= used:
     raise SystemExit("No cgroup memory headroom")
 PY
     uv pip install --python "$builder" setuptools==84.2.1 wheel==0.48.0 build==1.6.1
-    "$builder" -I tools/packaging/packages.py --component core "$work/core"
+    PYTHON="$builder" bash tools/packaging/packages.sh --component core "$work/core"
     mkdir "$work/sdk-src"
     git archive HEAD:python/sprezzatura | tar -xf - -C "$work/sdk-src"
     "$builder" -I -m build --wheel --no-isolation -o "$work/sdk" "$work/sdk-src"
@@ -55,8 +55,8 @@ PY
         "$work/core/core/"*.whl "$work/sdk/"*.whl
     uv pip install --python "$py" pytest==8.4.2 build==1.6.1
     uv pip check --python "$py"
-    "$py" -I tools/qualification/installed_identity.py --root "$PWD" > "$work/installed.json"
-    "$py" -I tools/ci/gpu_environment.py "$work/results"
+    PYTHON="$py" bash tools/qualification/installed_identity.sh --root "$PWD" > "$work/installed.json"
+    bash tools/ci/gpu_environment.sh "$py" "$work/results"
     if [[ $1 != "$(git rev-parse HEAD)" || -n "$(git status --porcelain)" ]]; then
         echo "Checkout changed during preparation" >&2
         exit 1

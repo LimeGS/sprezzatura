@@ -1,4 +1,5 @@
 #include "wf/field.h"
+#include "wf/global.h"
 #include "wf/relations.h"
 #include "wf/schwarz.h"
 
@@ -467,6 +468,65 @@ void accelerated() {
           saved==large.field,"threaded grid replay");
 }
 
+void global_residual() {
+    auto verify = [](double slope, double target, double seam, double offset, double gauge_error) {
+        wf_global_v1 state{};
+        state.shape[0] = 4;
+        state.shape[1] = 5;
+        state.shape[2] = 9;
+        state.chunk = 3;
+        state.rtol = 1e-6;
+        state.gauge_offset = offset;
+        state.use_offset = offset != 0;
+        char error[256]{};
+        size_t key[3], lo[3], hi[3];
+        for (size_t k = 0; k < 12; ++k) {
+            check(!state.converged, "partial global traversal accepted");
+            check(!wf_global_next_v1(&state, key, lo, hi, error), error);
+            check(key[0] == k / 6 && key[1] == k / 3 % 2 && key[2] == k % 3, "global order");
+            Block b(hi[2] - lo[2], hi[1] - lo[1], hi[0] - lo[0]);
+            auto& p = b.input;
+            p.initial = b.field.data();
+            p.spacing_xyz[1] = 2;
+            p.spacing_xyz[2] = 3;
+            std::vector<uint8_t> observed(p.nodes);
+            for (size_t i = 0; i < p.nodes; ++i) {
+                const auto x = lo[2] + i % p.shape_zyx[2];
+                const auto y = lo[1] + i / p.shape_zyx[2] % p.shape_zyx[1];
+                const auto z = lo[0] + i / p.shape_zyx[2] / p.shape_zyx[1];
+                observed[i] = !(z % 2 && y % 3 == 0);
+                b.target[3 * i] = target;
+                const auto value = slope * static_cast<double>(x) + (x == 3 ? seam : 0);
+                b.field[i] = offset ? static_cast<float>(value - offset) + offset : value;
+                if (!x && !y && !z) {
+                    b.fixed[i] = 0;
+                    b.field[i] += gauge_error;
+                }
+            }
+            wf_global_norm_v1 region{};
+            check(wf_global_add_v1(&state, &p, &p, observed.data(), p.nodes - 1, &region, error) == 1 &&
+                  state.completed == k, "short support advanced global cursor");
+            check(!wf_global_add_v1(&state, &p, &p, observed.data(), p.nodes, &region, error), error);
+        }
+        check(wf_global_next_v1(&state, key, lo, hi, error) == 2, "unfinished global traversal");
+        check(state.total.free_nodes == 179 && state.total.observed_nodes == 144, "halo counted twice");
+        return state;
+    };
+    const auto ramp = verify(1, 1, 0, 0, 0);
+    check(ramp.converged && ramp.total.norm == 0, "global ramp");
+    // Two boundary planes supply the RHS, except for the fixed origin.
+    check(std::abs(ramp.total.rhs_norm - std::sqrt(39.0)) < 1e-13, "global RHS");
+    const auto seam = verify(1, 1, 0.05, 0, 0);
+    // Each of 20 X lines contributes three defects: -0.05, 0.10 and -0.05.
+    check(!seam.converged && std::abs(seam.total.norm - 0.05 * std::sqrt(120.0)) < 1e-13, "missed seam");
+    check(verify(1, 0, 0, 0, 0).relative == -1, "nonzero residual with zero RHS");
+    const auto zero = verify(0, 0, 0, 0, 0);
+    check(zero.converged && zero.relative == 0, "zero residual with zero RHS");
+    const auto encoded = verify(1, 1, 0, 0.35, 0);
+    check(encoded.converged && encoded.fixed_error > 0 && encoded.storage_error == 0, "encoded gauge");
+    check(!verify(1, 1, 0, 0.35, 1e-12).converged, "altered encoded gauge");
+}
+
 void invalid_arguments() {
     Block b(1);
     b.fixed[0] = 0;
@@ -541,5 +601,6 @@ int main() {
     nonlinear();
     schwarz();
     accelerated();
+    global_residual();
     invalid_arguments();
 }

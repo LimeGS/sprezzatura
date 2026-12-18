@@ -300,6 +300,13 @@ static int run_cli(int argc, char** argv) try {
 
 #ifdef WF_EMBED_PREPARED
 int prepared_main(int argc, char** argv) { return run_cli(argc, argv); }
+#elif defined(WF_SDK_CONSOLE)
+int sdk_console(int argc, char** argv);
+int main(int argc, char** argv) {
+    if (argc > 1 && std::string_view(argv[1]) == "sdk")
+        return sdk_console(argc, argv);
+    return run_cli(argc, argv);
+}
 #else
 int main(int argc, char** argv) { return run_cli(argc, argv); }
 #endif

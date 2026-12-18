@@ -1,12 +1,19 @@
 # Native exact-minimum witnesses
 
-Install the Core verifier. Put its pinned Lean toolchain on `PATH`.
-Use a native executable that supports `seed`. Run the witness campaign
-from the repository root.
+Install the historical Core distribution in a separate virtual environment.
+Put its pinned Lean toolchain on `PATH`. Use a native executable that supports `seed`.
+Build the independent C++20 checker with Boost.Multiprecision headers for exact
+rationals, nlohmann/json, OpenSSL 3 and zlib. Run from the repository root.
 
 ```sh
-python -I tools/qualification/native_certificate.py /path/to/sprezzatura-native
+make -f tools/qualification/native_certificate.mk all test BINARY=/path/to/sprezzatura-native
+build/certificate/native_certificate /path/to/sprezzatura-native --historical-core /path/to/venv
 ```
+
+The `test` target checks witness integrity. With `BINARY`, it also replays
+the native solver. Only the explicit `--historical-core` comparison runs the
+installed Python proof generator and Lean. The checker builds a temporary
+copy of the installed Lean project for each distribution.
 
 The root `make verify-lean` campaign checks the wheel and source distribution
 independently. Each invocation requires ten accepted fields and ten rejected
@@ -88,8 +95,9 @@ of x and `E(x) ≤ E(y)` for every rational field y satisfying the same
 anchors. The fields can have different positive denominators. This
 proposition does not assert uniqueness.
 
-The Python harness checks the concrete translations, receipts and recovery
+The C++ harness checks the concrete translations, receipts and recovery
 histories. These examples do not prove C++ execution, general floating
 point recurrence, arbitrary checkpoint integrity, data provenance outside
 the fixtures or physical accuracy. AMG uses one coarse level here. See
-`tools/oracles/amg_oracle.py` for larger multilevel numerical comparisons.
+the [native and historical AMG checks](../ref/native.md#resident-smoothed-aggregation-pcg)
+for larger multilevel numerical comparisons.

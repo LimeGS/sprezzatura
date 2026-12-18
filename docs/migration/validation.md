@@ -13,7 +13,7 @@ row problem. It does not replace this pipeline.
 
 The ramp, coupled and constant fixtures compare the decoded field with an
 independent rational solve. The cases enforce exact support and hard anchors.
-The [oracle](../../tools/oracles/oracle.py) includes a fresh matrix residual, voxel
+The [oracle](../../tools/oracles/exact.cpp) includes a fresh matrix residual, voxel
 statistics, coordinate and per-case criteria. The coupled case tests long
 edges in memory. No tile boundary or multi-block claim follows.
 
@@ -34,13 +34,15 @@ same trusted binary on resume. See [native limits](../ref/native.md).
 
 ## Two-level Schwarz measurements
 
-[The harness](../../benchmarks/coarse.py) ran on one Linux CPU with two
+The historical Python harness ran on one Linux CPU with two
 warmup pairs then ten balanced pairs per prepared 12-node problem.
 Timing includes process startup, all durable sweep publications, reload and
 in-process comparison against a precomputed exact rational solution.
 The ratio is paired two-level over one-level time. Intervals use the
 paired bootstrap. The executable and block widths are fixed within each
-pair. Factor 2 is experimental. These runs say little about larger grids,
+pair. Use the [C++ harness](../../benchmarks/coarse.cpp) and
+[rational oracle](../../tools/oracles/exact.cpp) for new measurements.
+Factor 2 is experimental. These runs say little about larger grids,
 physical disk latency or GPU throughput.
 
 | Case | One level median ms | Two levels median ms | Median ratio | 95% interval | Timing gate |
@@ -100,18 +102,19 @@ Check SQLite and PostgreSQL independently.
 
 ## Integrated CLI comparison
 
-Use the Python environment containing the candidate CLI wheel and its science
-dependencies. Run from a clean repository root. Provide the local CLI
+Export `REFERENCE_PYTHON` with the absolute path of the interpreter containing
+the historical candidate CLI wheel and its science dependencies.
+Run from a clean full checkout. Provide the local CLI
 reference clone and a new output directory outside both checkouts.
 The default comparison includes real CUDA execution. For the CPU subset,
 append `--steps review,flags,golden,e2e-demo,cross-version`.
 
 ```sh
-python tools/qualification/verify_cli_import.py --reference ../winding-field-cli --output /tmp/sprezzatura-cli-verification
+bash tools/qualification/verify_cli_import.sh --reference ../winding-field-cli --output /tmp/sprezzatura-cli-verification
 ```
 
 The adapter checks the baseline commit and tree and constructs a disposable
-local Git checkout of the exact candidate CLI subtree. The synthetic commit
+local Git checkout of the [archived candidate CLI subtree](https://github.com/LimeGS/sprezzatura/tree/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli). The synthetic commit
 allows the existing verifier to compare its normal root layout to the source
 commit. `source.json` records the relation to the monorepo and the verifier
 digest. Inspect each step in `receipt.json`, including `WARN` and the

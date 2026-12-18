@@ -4,8 +4,58 @@ Historical procedure. The published checkpoints are retired and the native
 worker rejects their digests. Preserve these examples for interpreting archived
 [benchmark](native-quant-bench.md) results. The profile workflow adds named
 layer selection, SmoothQuant, independent geometric validation and optional
-window retries. The runtime remains C++20. The offline driver uses Python
-3.12 and NumPy. SciPy speeds up nearest-neighbour checks on large crops.
+window retries. The offline C++20 program `quant-offline` fits adapters,
+searches layer profiles, evaluates geometry and audits retries. Its `dataset`,
+`pipeline`, `surface` and `replay` commands run the studies described below.
+
+## Build the offline tools
+
+Use a POSIX system with `posix_spawn_file_actions_addchdir_np`, OpenSSL,
+zlib, LAPACKE, libcurl 7.85 or later, Blosc and nlohmann-json 3.10 or later.
+Tests require Bash and jq. LAPACKE supplies the linear solve and SVD.
+The offline tools use nlohmann-json for the mutable study records.
+The worker keeps its own profile reader. These tools have a separate build
+and do not enter the worker package.
+
+```sh
+cmake -S tools/repo/quant -B build/quant -DCMAKE_BUILD_TYPE=Release
+cmake --build build/quant --parallel 1
+ctest --test-dir build/quant --output-on-failure
+export SPREZZATURA_QUANT_OFFLINE="$PWD/build/quant/quant-offline"
+```
+
+The examples use `SPREZZATURA_QUANT_OFFLINE` for the executable path.
+A study binds its SHA-256 under `code.quant-offline`. Replay records
+`sha256.offline`, matches the study pin when present and checks the executable
+again before publishing the profile.
+Provide the trusted `SPREZZATURA_NN_CHECKPOINT_SHA256` independently for
+workers that require it. Keep the same pin across both arms and resume.
+Choose a new study directory when switching from the historical Python tools.
+
+Use `quant-offline geometry KIND REFERENCE CANDIDATE` for two native exports
+in the same spatial frame. Select `fibres`, `field`, `mesh`, `uv` or `grid`.
+The [native array reader](../../ref/native-arrays.md) controls NPY and NPZ
+input limits. Use `quant-offline distill PROFILE TEACHER STUDENT [RANK [STEPS]]`
+with a base profile in worker JSON format and paired native float32 NCZYX
+calibration maps. The output is the `output_adapter` object. The layer digest
+uses the number tokens in the profile. Preserve them when attaching the adapter.
+
+`quant-offline search` reads one JSON line with `calibration` and the study
+options (`formats`, `objective`, `budget`, `native_only`, `sensitivity`,
+`sensitivity_history`, `reference_ms`, `baseline_ms`, `alphas`, `clips`).
+For each `{"evaluate": layers}` line, supply one JSON line with the measured
+`passed` and `penalty` and any timing or retry fields. The final line includes
+`layers` and `history`. Only a measured passing trial can populate `layers`.
+The driver keeps the best supported rejection separately for diagnosis.
+
+`quant-offline evaluate` reads one JSON line with `model`, `side`, `border`,
+`reference` and `candidate`. Supply the two file paths in native float32
+NCZYX order. Each window has two channels for Qual or five for Winding.
+Qual also needs a `worker` path. The optional `device` defaults to `cpu`.
+Use `limits` to override named thresholds. The output contains one row per
+window. Pass these rows as `{"rows": [...]}` to `quant-offline fit-policy`.
+Use `quant-offline audit` with `policy` and held-out `rows` to count missed
+failures and retries before substitution.
 
 ## Run a study
 
@@ -15,14 +65,13 @@ the repository root. Keep the checkpoints, staged maps and output outside Git.
 
 ```sh
 cmake --build build/cpp --target sprezzatura sprezzatura-nn sprezzatura-nn-quant
-python -m unittest discover -s tools/repo -p 'test_quant*.py'
-python tools/repo/quant_dataset.py /tmp/qual-ct --side 64 --pilot
-python tools/repo/quant_pipeline.py run --model qual \
+"$SPREZZATURA_QUANT_OFFLINE" dataset /tmp/qual-ct --side 64 --pilot
+"$SPREZZATURA_QUANT_OFFLINE" pipeline run --model qual \
   --binary build/cpp/sprezzatura-nn-quant --checkpoint checkpoint_final.pth \
   --dataset /tmp/qual-ct/manifest.json --output /tmp/qual-study \
   --sensitivity-budget 1 --budget 3 --adaptive
-python tools/repo/quant_dataset.py /tmp/winding-ct --side 32 --pilot
-python tools/repo/quant_pipeline.py run --model winding \
+"$SPREZZATURA_QUANT_OFFLINE" dataset /tmp/winding-ct --side 32 --pilot
+"$SPREZZATURA_QUANT_OFFLINE" pipeline run --model winding \
   --binary build/cpp/sprezzatura-nn-quant --checkpoint wsm_v2_ckpt_025000.pt \
   --dataset /tmp/winding-ct/manifest.json --output /tmp/winding-study \
   --sensitivity-budget 1 --budget 3
@@ -48,6 +97,11 @@ Replace `run` with a single stage to work in steps using the same arguments.
 
 The driver checks file digests, locks the output directory while running,
 caches complete scores and binds the holdout to the chosen candidate.
+On resume, the driver checks the SHA-256 of each reused score and verifies
+that the window verdicts agree with the recorded violations. Repeating
+`validate` must reproduce the saved validation report.
+Keep `sensitivity-digest.json` with `sensitivity.json`. Before ranking layers,
+`optimize` checks the recorded SHA-256 hashes of the sweep and calibration.
 Do not start a fresh study on a previously inspected validation region to tune
 its score. If no plan passes search, the least-penalized tested plan is reported
 for diagnosis and remains rejected. A successful command means the study ran.
@@ -85,7 +139,7 @@ is a pre-solver approximation. Real support depends on the blended probability,
 invalid samples and a nonzero gradient.
 
 Set limits before search, for example `--limit max_level_change=0.001`.
-The file `tools/repo/quant_geometry.py` lists every key. The raw penalty
+Run `quant-offline defaults qual` or `quant-offline defaults winding` to list every key. The raw penalty
 is the maximum ratio of observed error to allowed error. Empty masks
 leave some metrics undefined. Include foreground-rich regions and inspect
 per-window counts. A phase rounding change alone cannot establish a jump
@@ -103,14 +157,13 @@ Verify end-to-end latency and the actual retry path before deployment.
 
 These commands use the public [PHercParis4 Scroll1A scan](https://dl.ash2txt.org/full-scrolls/Scroll1/PHercParis4.volpkg/volumes_zarr_standardized/54keV_7.91um_Scroll1A.zarr/0/) at 7.91 µm.
 Follow the [data terms](https://dl.ash2txt.org/LICENSE.txt). Keep raw data and manifests outside Git.
-The downloader uses NumPy and the optional Python package `numcodecs` to decode Blosc chunks.
-The manifest verifier uses Python 3.12 with the standard library alone.
+The downloader uses HTTPS and the Blosc C library. Verification runs locally.
 
 ```sh
-python tools/repo/quant_dataset.py /tmp/quant-pilot --pilot --side 64
-python tools/repo/quant_dataset.py /tmp/quant-qual --side 128
-python tools/repo/quant_dataset.py /tmp/quant-winding --side 192
-python tools/repo/quant_dataset.py /tmp/quant-qual/manifest.json --verify
+"$SPREZZATURA_QUANT_OFFLINE" dataset /tmp/quant-pilot --pilot --side 64
+"$SPREZZATURA_QUANT_OFFLINE" dataset /tmp/quant-qual --side 128
+"$SPREZZATURA_QUANT_OFFLINE" dataset /tmp/quant-winding --side 192
+"$SPREZZATURA_QUANT_OFFLINE" dataset /tmp/quant-qual/manifest.json --verify
 ```
 
 Choose fresh directories. A complete build needs 512 MiB for 128³ crops and 1,728 MiB for 192³ crops, plus manifests.
@@ -140,11 +193,11 @@ Leave BF16 enabled when the study selects no feasible profile. For example,
 run the following commands with disjoint CT manifests and new output paths.
 
 ```sh
-python tools/repo/quant_pipeline.py run --model winding \
+"$SPREZZATURA_QUANT_OFFLINE" pipeline run --model winding \
   --binary build/cpp/sprezzatura-nn-quant --checkpoint wsm_v2_ckpt_025000.pt \
   --dataset /tmp/winding-ct/manifest.json --output /tmp/winding-cost \
   --objective speed-quality --formats fp8,nvfp4 --sensitivity-budget 0 --budget 18
-python tools/repo/quant_pipeline.py run --model qual \
+"$SPREZZATURA_QUANT_OFFLINE" pipeline run --model qual \
   --binary build/cpp/sprezzatura-nn-quant --checkpoint checkpoint_final.pth \
   --dataset /tmp/qual-ct/manifest.json --output /tmp/qual-cost \
   --objective speed-quality --formats fp8 --sensitivity-budget 0 --budget 14
@@ -288,23 +341,18 @@ Key the JSON object by the raw cube SHA-256 from the dataset. Supply a
 of 1 or −1 from the BF16 reference. Omit CT and tile paths. For example,
 generate a plan from a preselected search row and its reference recipe.
 
-```python
-import json
-from pathlib import Path
-
-recipe = json.loads(Path("reference/recipe.json").read_text())
-for field in ("ct", "winding_manifest"):
-    recipe.pop(field, None)
-manifest = json.loads(Path("study-ct/manifest.json").read_text())
-row = next(r for r in manifest["windows"] if r["split"] == "search")
-plan = {row["sha256"]: {"recipe": recipe, "tile_sign": -1}}
-Path("plan.json").write_text(json.dumps(plan))
+```sh
+jq --slurpfile recipe reference/recipe.json '
+  first(.windows[] | select(.split=="search")) as $row |
+  {($row.sha256): {recipe: ($recipe[0] | del(.ct,.winding_manifest)), tile_sign: -1}}
+' study-ct/manifest.json >plan.json
 ```
 
+The driver hashes the same CT bytes it exports for reconstruction.
 Use isotropic spacing, unit reduction and fixed geometry. The driver refuses
 calibration rows. Only listed search or validation rows receive this extra
 check. A failed BF16 reference stops the study. A candidate failure rejects
-that trial. The driver approximates single-tile export with NumPy and uses a
+that trial. The driver approximates single-tile export in C++ and uses a
 fixed gauge. Review actual stream synchronization, tile reduction, adaptive
 counts and coupled overlaps with native replay before deployment. An
 unchanged isolevel classification can coexist with a changed UV raster.
@@ -406,7 +454,7 @@ new output directory and a small immutable CT crop saved as a uint8 NPY.
 The plan resolves the CT, checkpoint and winding plan from its own parent.
 
 ```sh
-python tools/repo/quant_replay.py --binary build/cpp/sprezzatura \
+"$SPREZZATURA_QUANT_OFFLINE" replay --binary build/cpp/sprezzatura \
   --worker build/cpp/sprezzatura-nn --profile study/profile.json \
   --plan replay.json --output comparison
 ```
@@ -463,12 +511,15 @@ distance and the UV diagnostics as well.
 
 The output includes argument arrays, logs, digests and `comparison.json`.
 Only a passing replay with a reconstruction emits `deployment-profile.json`.
-It preserves the exact tested bytes. Use this file for deployment. The worker
-also accepts window-validated study profiles so that replay itself can run.
+Use this file for deployment. It preserves the exact tested bytes.
+For these runs, replay verifies the deployed profile before publishing
+`comparison.json`. If publication fails, replay preserves existing files.
+The worker also accepts window-validated study profiles so that replay itself can run.
 A failed replay does not revoke the study file.
-Exit status 2 indicates a geometry rejection. A failed or incomplete
-workflow keeps its logs and produces no passing report. The default Qual
-limits allow 0.5% lost trace length, 1% excess trace count and one sample
+Replay returns 1 for an operational error, such as a checksum mismatch,
+and 2 for a completed comparison that fails the acceptance criteria.
+A failed or incomplete workflow keeps its logs and produces no passing report.
+The default Qual limits allow 0.5% lost trace length, 1% excess trace count and one sample
 at the symmetric nearest-point 95th percentile in each family. Excess
 count is a proxy for fragmentation. The reconstruction gates use 0.995
 support and raster Dice, 0.1% level changes on shared observed voxels,
@@ -476,7 +527,7 @@ support and raster Dice, 0.1% level changes on shared observed voxels,
 area change. Changes in Euler characteristic or increases in nonmanifold
 edges, degenerate triangles or negative UV orientations also fail.
 Override numeric thresholds in the plan's `limits` object using keys
-from `quant_replay.LIMITS`. These checks cannot certify individual sheet
+from `tools/repo/quant/replay.cpp`. These checks cannot certify individual sheet
 correspondence. Review suspected sheet jumps against the CT.
 
 Replay checks actual worker retry counts. All-retry runs, retry budget

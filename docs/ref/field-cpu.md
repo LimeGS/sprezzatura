@@ -136,12 +136,13 @@ One case checks a restart after rounding hides the true residual.
 
 ## Measure field construction
 
-Use a matching Python SDK with NumPy and a private CT source recipe for
+Use the matching native C SDK libraries and a private CT source recipe for
 `scroll prepare`. Compare separate processes for the two builds. Use the
 same input files, host, precision, solver settings and thread budget.
 
 ```sh
-WF_FIELD_THREADS=4 python benchmarks/fields.py --build build/cpp \
+make bench-build BUILD=build/cpp
+WF_FIELD_THREADS=4 build/benchmarks/fields --build build/cpp \
   --source /private/cpu-source.json --chunk 40 --local auto --repeats 3
 ```
 
@@ -155,7 +156,10 @@ one implicit zero anchor and no extra rows. The coarse sample takes every
 second node on each axis and doubles the spacing. It measures a smaller
 problem and does not replace the production coarse recipe. The optional
 CPU Schwarz run uses the full grid with halo two and trilinear factor four.
-The SDK recomputes the free residual at zero iteration budget on the CPU.
+After each grid solve, including warmup, the harness checks every output
+and the anchor. The SDK recomputes the free residual at zero iteration
+budget on the CPU. These checks run outside the grid timer.
+`cpu_relative_residual` reports the final repetition.
 Use `--policy geometric` to measure a V-cycle or `--device cuda:0` for
 resident GPU timing with a matching CUDA build.
 

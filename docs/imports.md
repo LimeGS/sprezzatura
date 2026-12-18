@@ -3,8 +3,8 @@
 Use the [repository rules](../AGENTS.md) for this checkout.
 Use the [component contracts](specs/imports.md) for the obligations that cross an import boundary.
 See [components/README.md](../components/README.md) for how the provenance-locked upstream copies are isolated from root CI.
-Keep the retained Core and Studio files intact. The Python CLI and Core
-implementation are archived in Git. See [reference setup](../components/README.md)
+Keep the retained Core and Studio files intact. Git preserves the Python CLI
+and all historical Core Python files. See [reference setup](../components/README.md)
 before running Core tests or installing Core from the checkout.
 Use the [current Studio architecture](guides/studio/architecture.md) and
 [native runbook](guides/studio/runbook.md). References below to CLI images,
@@ -15,7 +15,7 @@ the parser and its installation apply only to historical comparisons.
 | Question | Authority | How to use it |
 | --- | --- | --- |
 | What came from the original repositories? | [Import decision](adr/0001-private-snapshots.md), [source lock](../provenance/sources.lock.json), [file map](../records/inventory/files.csv) | Reproduce the original cut with its own revisions. Nested CI workflows have no authority over root builds. |
-| What is in this checkout? | [Active revisions](../provenance/active.lock.json), [integrated blobs](../provenance/import.json), [source audit](../tools/repo/sources.py) | Compare the integrated files and modes against the import manifest. Upstream counts omit integration changes. |
+| What is in this checkout? | [Active revisions](../provenance/active.lock.json), [integrated blobs](../provenance/import.json), [source audit](../tools/repo/sources.cpp) | Compare the integrated files and modes against the import manifest. Upstream counts omit integration changes. |
 | Which distribution am I reviewing? | [Product boundaries](migration/isolated-products.md), [standalone C++ package](guides/operations/native-package.md), [qualification](migration/qualification.md) | Select the distribution before interpreting dependencies, installation instructions or test results. |
 | How does the numerical library work? | [Core index](../components/core/docs/README.md), [method](../components/core/docs/METHOD.md), [certificate coverage](../components/core/lean-verification/COVERAGE.md) | Check model assumptions, gauge, observation support and proof premises. Separate solver convergence from evidence of layer separation. |
 | How does the scientific CLI use Core? | [Public imports](migration/core-boundary.md), [CLI setup](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/README.md), [settings](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/CLI-FLAGS.md), [product formats](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/FORMATS.md) | Use the paired wheels. Check hashes even when versions match. Distinguish physical XYZ from array ZYX. |

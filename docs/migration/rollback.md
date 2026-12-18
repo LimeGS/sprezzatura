@@ -24,6 +24,26 @@ git -C ../sp-import rev-parse HEAD:studio
 
 If the trees match, this checkout supplies the original software and its historical pins.
 
+## Replay the repository layout migration
+
+The [layout decision](../adr/0010-repository-layout.md) records a one-time migration.
+Git preserves the [rename tool](https://github.com/LimeGS/sprezzatura/blob/c5ec3d119280508e00774d982c7fabbbadad0b45/tools/repo/moves.py)
+and its [path map](../../records/path-moves.csv). The documentation build reads the map directly.
+
+To inspect the proposed renames, use a full clone and an unused worktree path.
+Run these commands from the repository root:
+
+```sh
+git worktree add --detach ../sp-layout 70c80b7fbfec4f7c17013b41d7ba3f608154e5b1
+pin=c5ec3d119280508e00774d982c7fabbbadad0b45
+git show "$pin:tools/repo/moves.py" > ../sp-layout/replay.py
+git show "$pin:records/path-moves.csv" > ../sp-layout/replay.csv
+python3.12 ../sp-layout/replay.py --map ../sp-layout/replay.csv --git-mv
+```
+
+This dry run leaves the tracked files unchanged. Use `--help` to inspect the rewrite options.
+Review each phase before applying any changes in the disposable worktree.
+
 ## Select the recovery path
 
 For a complete prepared CPU block sweep, use the

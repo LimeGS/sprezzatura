@@ -23,10 +23,11 @@
   [reconciliation required](../ref/native-worker.md#recover-an-interrupted-queue)
   when no assignment or outcome is visible. Studio commits a publication
   record with the audit and request response before the SDK exposes the job.
-- Run `python3.12 -I tools/qualification/native_routes.py` to inspect the
-  candidate path, queue access, continuations and independent check for
-  each historical operation. Seven rows point to queue starts. The report
-  leaves all execution and science verdicts unchanged.
+- From the repository root, run `make -f tools/qualification/native_routes.mk test`
+  with a C++20 compiler and nlohmann/json. Run `build/routes/native_routes`
+  to inspect the candidate path, queue access, continuations and independent
+  check for each historical operation. Seven rows point to queue starts.
+  The report leaves all execution and science verdicts unchanged.
 - `python3.12 -I studio/tools/check_docker_backup.py` restored synthetic
   PostgreSQL and bind data in isolated Compose services. The private
   deployment still needs its own restore rehearsal.
@@ -36,13 +37,13 @@
 
 ## Private Linux CPU pilot
 
-Use a clean x86-64 checkout, a Release build with CT and workflow enabled
+Use a clean x86-64 checkout, Bash, jq, a Release build with CT and workflow enabled
 and CUDA disabled, the locked Studio environment, Chromium and Docker Compose.
 Reserve loopback ports 8000 and 8010. Run on a dedicated acceptance host.
 Keep real deployment configuration outside the checkout and test directories.
 
 ```sh
-make qualify-private-pilot OUT=/absolute/new/private-directory BUILD=build/release
+bash tools/qualification/private_pilot.sh /absolute/new/private-directory build/release
 ```
 
 `result.json` identifies the candidate, binaries, images and check logs.
@@ -62,7 +63,12 @@ the trusted HTTPS origin without a trailing slash and `PILOT_PROJECT` to
 a private test project ID. Inject `STUDIO_SMOKE_BEARER_TOKEN` for a member
 and `PILOT_OTHER_TOKEN` for an authenticated nonmember using a secret store.
 
-`BLOCKED` (2 from the Python command) means local checks passed and private
+The [driver](../../tools/qualification/private_pilot.sh) runs the local checks
+and passes the two tokens only to the [Studio deployment check](../../studio/tools/private_pilot.py).
+To test the driver and Studio checks offline, run
+`python3.12 -m unittest discover -s studio/tests/standalone -p test_private_pilot.py`.
+
+`BLOCKED` (2 from the Bash command) means local checks passed and private
 inputs are missing. `NO-GO` (1) indicates a failed check. `GO` (0) covers
 only this private CPU scope: authorized users, new projects and approved
 inputs. The remote checks read the project, worker readiness, catalog and
@@ -92,7 +98,7 @@ make -C studio smoke
 make -C studio e2e
 bash tests/scripts/native-real-crop.sh "$PWD/build/studio" /tmp/sprezzatura-crop 0
 make qualify PLAN=1
-python tools/qualification/qualification.py check-matrix
+bash tools/qualification/qualification.sh check-matrix
 ```
 
 Install the locked [Studio test dependencies](../../studio/README.md) first. Use a fresh crop directory. The final command returns a nonzero status while release evidence is missing. The plan does not execute hardware tests.

@@ -20,8 +20,8 @@ cli.bounded_coarse,NativeMaps.close,control,,,,Empty close hook for the historic
 cli.bounded_coarse,NativeMaps.load,alternative,prepare_grid.hpp,scroll_prepare,engine/tests/prepare_grid.cpp,Read validated observation windows in native preparation. The historical callback layout differs.
 cli.bounded_coarse,endpoint_grid,candidate,field_inputs.hpp,endpoint_grid,engine/tests/field_inputs.cpp,Compare the final node position and physical coarse spacing at a requested maximum pitch.
 cli.bounded_coarse,produce,alternative,resample.hpp,resample_observations,engine/tests/resample.cpp,Resample previously oriented observations. Native calibration and durable preparation use separate operations.
-cli.bounded_constraints,PairCatalog.exterior,alternative,restrict.h,wf_stencil_plan_create_v1,tests/integration/native_restrict.py,Expose exterior slots for selected stencil rows. The original pair catalogue format differs.
-cli.bounded_constraints,PairCatalog.native,alternative,restrict.h,wf_stencil_plan_create_v1,tests/integration/native_restrict.py,Select local stencil rows from a prepared inventory. Historical SQLite catalogue queries require separate decoding.
+cli.bounded_constraints,PairCatalog.exterior,alternative,restrict.h,wf_stencil_plan_create_v1,python/sprezzatura/tests/native_restrict.py,Expose exterior slots for selected stencil rows. The original pair catalogue format differs.
+cli.bounded_constraints,PairCatalog.native,alternative,restrict.h,wf_stencil_plan_create_v1,python/sprezzatura/tests/native_restrict.py,Select local stencil rows from a prepared inventory. Historical SQLite catalogue queries require separate decoding.
 cli.bounded_constraints,PairCatalog.prepared_key,control,,,,Template cache key for a verified pair catalogue.
 cli.bounded_constraints,build,alternative,qual.hpp,qual_constraints,engine/tests/qual.cpp,Generate trilinear constraints from Qual curves. The native path does not publish the historical SQLite pair catalogue.
 cli.bounded_journal,CurveJournal.curves,alternative,retained.hpp,journal_curves,engine/tests/retained.cpp,Check the complete historical seed inventory and return ordered box candidates within the native point budget.
@@ -91,7 +91,7 @@ cli.field_correction,resample theta_radius wrapped_steps unwrap pieces sample_fi
 cli.field_correction,statistic status,candidate,correction.hpp,correct_field,engine/tests/correction.cpp,Compare the unwrapped statistic and held-out gain decision.
 cli.field_cpu,CPUFieldInputs.close,control,,,,Release the CPU pool and its cached inputs.
 cli.field_cpu,headroom_bytes admit_workers retained_bytes,control,,,,Estimate memory headroom and limit the historical CPU pool.
-cli.field_cpu,prepare_static_block,alternative,blocks.h,wf_prepare_crop_v1,tests/integration/native_blocks.py,Check target and halo ownership.
+cli.field_cpu,prepare_static_block,alternative,blocks.h,wf_prepare_crop_v1,python/sprezzatura/tests/native_blocks.py,Check target and halo ownership.
 cli.field_cpu,validate_block CPUFieldInputs.load CPUFieldInputs.constraints,alternative,sweeps.hpp,scroll_solve,engine/tests/sweeps.cpp,The native solver validates and restricts a window with its own readers.
 cli.field_init,ObservationPool.get ObservationPool.close,control,,,,Manage prefetch requests and release observation workers.
 cli.field_init,initial_chunk initial_chunks,alternative,prepare_grid.hpp,scroll_prepare,engine/tests/prepare_grid.cpp,Compare supported field initialization paths.
@@ -165,7 +165,7 @@ cli.flattening.original,scale_uv_to_world,candidate,sheet_checks.hpp,scale_uv_to
 cli.flattening.original_pipeline,component,alternative,surface_charts.hpp,face_components,engine/tests/surface_charts.cpp,Component discovery uses in-memory face indices. The historical reader selects the largest SQLite level component.
 cli.flattening.original_pipeline,export_mesh run_original export_existing,alternative,sheets.hpp,run_sheets,tests/scripts/native-sheets.sh,Compare native field surface exports. Historical level databases and raster receipts differ.
 cli.flattening.original_pipeline,frame_coordinates,alternative,render.hpp,export_tifxyz,engine/tests/render.cpp,The native writer converts physical coordinates to its own isotropic voxel frame.
-cli.flattening.original_pipeline,sample_ct,candidate,ct.h,wf_ct_stack_v1,tests/integration/native_ct.py,Compare layer maps and missing CT.
+cli.flattening.original_pipeline,sample_ct,candidate,ct.h,wf_ct_stack_v1,python/sprezzatura/tests/native_ct.py,Compare layer maps and missing CT.
 cli.flattening.original_pipeline,settings admit available_memory,control,,,,Parse historical export settings and check the memory estimate against headroom.
 cli.flattening.original_pipeline,verify_level,alternative,render.hpp,verify_tifxyz,engine/tests/render.cpp,Validate the native inventory. The old map and LEVEL.json have a different schema.
 cli.flattening.original_pipeline,verify_missing_ct,candidate,chunk_ledger.hpp,verify_missing_ct,engine/tests/chunk_ledger.cpp,Use an authoritative callback for previously unavailable keys. Reappearing chunks invalidate the prior result.
@@ -270,7 +270,7 @@ cli.meshes,select_levels,candidate,product_inputs.hpp,select_levels,engine/tests
 cli.models,*,ai,,,,Imported network definitions and weight loading.
 cli.native_cache_index,cache_index,control,,,,Open the SQLite cache index with the reader library.
 cli.native_ct_sampling,NativeCTSampler.close,control,,,,Release the underlying CT reader.
-cli.native_ct_sampling,NativeCTSampler.sample,candidate,ct.h,wf_ct_crop_stack_v1,tests/integration/native_ct.py,Compare layer samples on the same crop.
+cli.native_ct_sampling,NativeCTSampler.sample,candidate,ct.h,wf_ct_crop_stack_v1,python/sprezzatura/tests/native_ct.py,Compare layer samples on the same crop.
 cli.native_mesh,MeshDB.add MeshDB.rebuild_topology,alternative,mesh.hpp,extract_mesh,engine/tests/mesh.cpp,Check connectivity of native meshes. C++ builds topology in memory and does not rebuild historical database tables.
 cli.native_mesh,MeshDB.finish,alternative,product_inputs.hpp,summarize_mesh,engine/tests/product_inputs.cpp,Compare per-level counts and area on native geometry. This API does not commit SQLite tables or publish historical exports.
 cli.native_mesh,extract_mesh,alternative,mesh.hpp,extract_mesh,engine/tests/mesh.cpp,Compare tessellation and supported boundaries.
@@ -285,7 +285,7 @@ cli.native_pipeline,work,alternative,sheets.hpp,run_sheets,tests/scripts/native-
 cli.native_render,layer_offsets,candidate,product_inputs.hpp,layer_offsets,engine/tests/product_inputs.cpp,Compare ties-to-even rounding of centered slabs within the native layer limit.
 cli.native_render,rasterize,candidate,mesh.hpp,rasterize,engine/tests/mesh.cpp,Check coverage and interpolation.
 cli.native_render,render,candidate,render.hpp,export_tifxyz,engine/tests/render.cpp,Compare geometry and CT samples.
-cli.native_render,sample_layers,candidate,ct.h,wf_ct_stack_v1,tests/integration/native_ct.py,Compare normals and offsets.
+cli.native_render,sample_layers,candidate,ct.h,wf_ct_stack_v1,python/sprezzatura/tests/native_ct.py,Compare normals and offsets.
 cli.native_store,Journal.path Journal.get Journal.set Journal.elapsed Journal.phase Journal.timings Journal.check Journal.scratch_bytes Journal.checkpoint,control,,,,Manage journal state and enforce stop signals and run budgets.
 cli.native_store,Journal.validate_file Journal.register Journal.register_many Journal.save_arrays Journal.stage_arrays Journal.load_arrays Journal.close,control,,,,Stage arrays and verify durable file identities under the historical journal.
 cli.observation_store,key_document ObservationStore.has ObservationStore.get ObservationStore.put,control,,,,Key and persist cached observation boxes across process restarts.
@@ -402,7 +402,7 @@ cli.surface_export,mesh_geometry,alternative,mesh.hpp,read_obj,engine/tests/mesh
 cli.surface_export,project_pca,alternative,disk.hpp,prepare_disk,engine/tests/disk.cpp,Compare the PCA seed including handedness and scale.
 cli.surface_export,rasterize_surface,candidate,mesh.hpp,rasterize,engine/tests/mesh.cpp,Check rasterized coordinates.
 cli.surface_export,read_flatboi_uv,alternative,chart_checkpoint.hpp,load_checkpoint,engine/tests/chart_checkpoint.cpp,Compare UV binding to original mesh geometry under the checkpoint identity rules.
-cli.surface_export,sample_ct_stack,candidate,ct.h,wf_ct_stack_v1,tests/integration/native_ct.py,Compare CT layers and support.
+cli.surface_export,sample_ct_stack,candidate,ct.h,wf_ct_stack_v1,python/sprezzatura/tests/native_ct.py,Compare CT layers and support.
 cli.surface_export,scale_uv_to_world,alternative,mesh.hpp,flatten,engine/tests/mesh.cpp,Native LSCM rescales charts independently. Compare with one global physical scale.
 cli.surface_export,validate_uv,alternative,mesh.hpp,check_chart,engine/tests/mesh.cpp,Compare admission and distortion.
 cli.surface_geometry_check,*,reference,,,,Geometry acceptance harness.
@@ -444,7 +444,7 @@ cli.tifxyz_contract,Settings.scale,control,,,,Accessor for the historical output
 cli.tifxyz_contract,parse_json positive triple validate_frame validate_request load_settings,control,,,,Historical request parsing and physical frame validation. Check frame keys before translating requests.
 cli.tifxyz_contract,to_output_xyz,alternative,render.hpp,export_tifxyz,engine/tests/render.cpp,Check frame bounds and float32 XYZ conversion for the selected CT grid.
 cli.tifxyz_field,PhysicalField.read PhysicalField.read_cells,alternative,arrays.hpp,load_crop,engine/tests/arrays.cpp,Native local NPY and Zarr crops. Compare sparse eight-corner gathers and support separately.
-cli.tifxyz_field,PhysicalField.sample,alternative,grid.h,wf_grid_sample_v1,tests/integration/native_grid.py,Compare interpolation at field boundaries and invalid support with the historical bounded reader.
+cli.tifxyz_field,PhysicalField.sample,alternative,grid.h,wf_grid_sample_v1,python/sprezzatura/tests/native_grid.py,Compare interpolation at field boundaries and invalid support with the historical bounded reader.
 cli.tifxyz_field,build_coarse,alternative,guide.hpp,build_guide,engine/tests/guide.cpp,Compare stride endpoints and holes inside coarse cells. Native guide constructs the coarse grid in memory.
 cli.tifxyz_field,load_coarse iter_coarse_ranges,control,,,,Reload the persisted coarse receipt and stream its tile range records for historical runs.
 cli.tifxyz_field,open_physical_field,control,,,,Construct a scoped reader from a bound historical run.

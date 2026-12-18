@@ -44,13 +44,14 @@ Run `ctest --test-dir build -R '^workflow-surface_charts$' --output-on-failure`.
 The native test reads the published OBJ and NPY files. It checks the
 five charts on the square grid and the six on the grid with a hole.
 The isolated source faces are 85 on the square and 14 and 105 on the
-grid with a hole. The check covers the source index at each corner.
+grid with a hole. A disconnected triangle adds a seventh chart with face
+120. The check covers the source index at each corner and the receipt digests.
 
-For an independent comparison, run the installed scientific CLI environment
+For an independent comparison, run the [historical wheels](../../migration/operation-replay.md#compare-candidate-binaries-with-the-historical-wheels)
 against the compiled executable.
 
 ```sh
-"$SCIENCE_PYTHON" -I tests/integration/chart_reference.py build/sprezzatura
+bash tools/qualification/operation_history.sh chart "$PWD/build/sprezzatura"
 ```
 
 The comparison adds a disconnected island to the perforated grid. It also

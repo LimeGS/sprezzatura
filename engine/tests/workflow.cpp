@@ -150,6 +150,8 @@ void calibrated_tiles(const Path& base) {
     opt.output=base/"tiles";
     opt.binary_sha256=std::string(64,'c');
     const auto data=parse_json(run(recipe,opt)).at("result");
+    check(data.at("anchors").array().size()==1 && data.at("anchors").array()[0].str()=="provided",
+          "missing tile orientation anchor");
     check(std::abs(data.at("phase_offset").number()-.25)<1e-12,"tile phase is not in turns");
     check(std::abs(data.at("levels").array().at(0).number()-2.5)<1e-12,"wrong raw level");
     check(load_array(opt.output/"field/data/field.npy").data==raw.data,"tile unit conversion");

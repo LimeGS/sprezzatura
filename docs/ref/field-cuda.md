@@ -29,11 +29,11 @@ arrays, `wf_cuda` suffices. The SDK also uses `wf_solver` when it restricts
 stencils or determines a gauge from constraints.
 
 With the matching Python SDK, Core, NumPy, SciPy and both native
-libraries installed, run the [hardware check](../../tests/integration/cuda_field.py)
+libraries installed, run the [hardware check](../../python/sprezzatura/tests/cuda_field.py)
 from the repository root.
 
 ```sh
-python -I tests/integration/cuda_field.py "$WF_CUDA_LIBRARY" --device 0
+python -I python/sprezzatura/tests/cuda_field.py "$WF_CUDA_LIBRARY" --device 0
 ```
 
 The check requires a working GPU and driver. It verifies the SDK backend,
@@ -192,7 +192,7 @@ two visible, compatible GPUs. The test addresses logical devices
 GPUs before launching Python.
 
 ```sh
-python -I tests/integration/cuda_multi_field.py "$WF_CUDA_LIBRARY"
+python -I python/sprezzatura/tests/cuda_multi_field.py "$WF_CUDA_LIBRARY"
 ```
 
 For each precision, the test runs two sweeps over 16 blocks with
@@ -230,9 +230,9 @@ uses ordinary launches. It also supports disk sweeps with resident local
 rows and explicit device lists. Packed cell rows and row replay require
 Jacobi. Allocation errors and missing entry points fail the request.
 
-The [device test](../../tests/integration/cuda_field.py) compares graph
+The [device test](../../python/sprezzatura/tests/cuda_field.py) compares graph
 and ordinary launches at budgets 0, 1, 7, 8, 9 and 500 in both precisions.
 It also checks a restart and a geometric solve with varying weights.
 Run this test on a physical GPU and run the
-[two-device replay](../../tests/integration/cuda_multi_field.py) separately.
+[two-device replay](../../python/sprezzatura/tests/cuda_multi_field.py) separately.
 Compilation alone supplies no evidence of convergence or throughput.

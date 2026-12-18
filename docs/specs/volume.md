@@ -37,7 +37,7 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 | VOL-005 | `docs/ref/native-arrays.md` | IF an integer conversion would round a value, THEN the writer MUST reject the conversion. | Save `1.2` as unsigned byte. Require rejection and no new file. | TEST | `engine/tests/arrays.cpp` |
 | VOL-067 | `docs/ref/native-arrays.md` | The array reader MUST limit each array to the resident value limit of the machine. | Evaluate the memory rule at 0, 16 GiB, 128 GiB minus one byte and 1024 GiB. Require 67,108,864, 536,870,912, 4,294,967,295 and 4,294,967,296 values. Require rejection of a shape one value above the process limit. | TEST | `engine/tests/arrays.cpp` |
 | VOL-068 | `docs/ref/native-arrays.md` | IF `WF_MAX_ARRAY_VALUES` is not a decimal count from 67,108,864 to 4,294,967,296, THEN the reader MUST reject the limit. | Supply eight invalid texts, including both neighbours of the bounds, a leading zero and surrounding spaces. Require rejection of each. Require acceptance of both bounds. | TEST | `engine/tests/arrays.cpp` |
-| VOL-073 | `docs/ref/native-arrays.md` | The reader MUST undo supported Zarr v2 filters in reverse encoding order. | Compare 288 padded arrays with the source and vc_reader. Include Delta, Shuffle and their composition across six codecs and both storage orders. | TEST | `tests/integration/native_zarr.py` |
+| VOL-073 | `docs/ref/native-arrays.md` | The reader MUST undo supported Zarr v2 filters in reverse encoding order. | Compare C++ and installed SDK reads of 288 padded arrays with the source and vc_reader. Include Delta, Shuffle and their composition across six codecs and both storage orders. Confirm metadata, chunk and decoder hashes. | TEST | `python/sprezzatura/tests/native_zarr.py` |
 
 ## C-VOL-002 Pinned Zarr acquisition
 
@@ -242,7 +242,7 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 | VOL-034 | `docs/guides/surfaces/native-slabs.md` | The slab extractor MUST preserve the resident order of vertices and faces. | Run the plane and tilted spiral fixtures at the tested depths. Require exact vertex coordinates and ordered face indices against resident extraction. | TEST | `engine/tests/slabs.cpp` |
 | VOL-035 | `engine/include/wf/mesh.hpp` | IF chart construction fails, THEN the conformal mapper MUST preserve the original UVs. | Call `flatten` with the invalid fixture. Require an exception and exact equality with the saved UV vector. | TEST | `engine/tests/mesh.cpp` |
 | VOL-036 | `docs/guides/surfaces/native-mesh.md` | The rasterizer MUST reject charts that fail the distortion gate. | Rasterize after the first SLIM step on the distorted fixture. Require `metric_pass=false` and a rasterization exception. | TEST | `engine/tests/slim_cpu.cpp` |
-| VOL-080 | `docs/guides/surfaces/native-mesh.md` | The rasterizer MUST preserve local sample spacing under a representable translation of the input chart. | Translate the fixture by powers of two. Compare the grid, mask and three CT layers to the reference interpolation. | TEST | `tests/integration/geometry_reference.py` |
+| VOL-080 | `docs/guides/surfaces/native-mesh.md` | The rasterizer MUST preserve local sample spacing under a representable translation of the input chart. | Translate the fixture by powers of two. Compare the grid, mask and three CT layers to the reference interpolation. | TEST | `engine/tests/render.cpp` |
 
 ## C-VOL-010 SLIM refinement on CPU and CUDA
 
@@ -465,6 +465,6 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| VOL-077 | `docs/ref/native-arrays.md` | The reader MUST return local regular Zarr v3 crops in logical axis order. | Compare crops with the reference reader for each supported codec, both endiannesses and all six permutations of three axes. | TEST | `tests/integration/native_zarr.py` |
-| VOL-078 | `docs/ref/native-arrays.md` | IF the stored CRC32C differs from the calculated checksum, THEN the reader MUST reject the chunk. | Corrupt the checksum of a v3 chunk. Require rejection. | TEST | `tests/integration/native_zarr.py` |
+| VOL-077 | `docs/ref/native-arrays.md` | The reader MUST return local regular Zarr v3 crops in logical axis order. | Compare crops with the reference reader for each supported codec, both endiannesses and all six permutations of three axes. | TEST | `python/sprezzatura/tests/native_zarr.py` |
+| VOL-078 | `docs/ref/native-arrays.md` | IF the stored CRC32C differs from the calculated checksum, THEN the reader MUST reject the chunk. | Corrupt the checksum of a v3 chunk. Require rejection. | TEST | `python/sprezzatura/tests/native_zarr.py` |
 | VOL-081 | `docs/ref/native-arrays.md` | The byte reader MUST reject malformed chunk key directories. | Replace a directory with a file or symbolic link. Require an error on a sparse CT crop. | TEST | `engine/tests/arrays.cpp` |

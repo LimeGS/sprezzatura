@@ -1,6 +1,73 @@
 {
+  "auxiliary_migration": {
+    "baseline": "c5ec3d119280508e00774d982c7fabbbadad0b45",
+    "auxiliary_python_before": 288,
+    "auxiliary_python_after": 0,
+    "python_roots": ["python/sprezzatura", "studio"],
+    "boundary": "tests/unit/core_boundary_test.sh",
+    "notebooks": {"colab_bash": 15, "bash_cells": 58, "sdk_examples": 2},
+    "oracle_reference": "0bd9397f5c50de377e88e714e9d41ccfaec51acb",
+    "offline_options": ["WF_FIBRE_QUALITY", "WF_QUANT_OFFLINE"],
+    "release_ctest": {
+      "revision": "64cda87fad461a1a68fd27f30c85fae9538145ad",
+      "passed": 112,
+      "failed": 0,
+      "log_sha256": "b6f49f535ae772ada233e8127e88227ac972f57988c0fb5a1613d6970eb4b823"
+    },
+    "zarr_cpu": {
+      "v2": 288,
+      "v3": 384,
+      "vc_reader_source_archive_verified": true,
+      "vc_reader_source_archive_sha256": "430b9643f8bf2e54aeaf487830c9c3a420f5f2b3f700f902cae03c6221c9c00a",
+      "matching_source_files": 40
+    },
+    "cross_frontend": {
+      "receipt_sha256": "b19bf664ebff0b88e2bad4c31835104e296959e2e2bf5d44a89152d80085dae8",
+      "historical_mesh_receipt_sha256": "b0fe3b22eae9b8adde12de3c634840468c4288397a149e009493b41a71e4ff60",
+      "observed_nodes": 71,
+      "max_anchor_error": 0,
+      "sdk_max_abs_vs_analytic": 3.290701044988964e-13,
+      "sdk_max_abs_vs_historical": 5.375699885235008e-13,
+      "physical_acceptance": false
+    },
+    "paired_ramp": {
+      "lock_sha256": "da832da8a234c918720e78026ecd831badbfcafd130a7d6790b97fb61f28589d",
+      "runs": [
+        {"storage": "shared", "status": "FAIL", "valid_pairs": 9, "report_sha256": "9beba6ee52a6414e05de29862f034f34ca7b20d073d0f3896954d1de0febbff1"},
+        {"storage": "shared", "status": "FAIL", "valid_pairs": 5, "report_sha256": "730a357a99d8c8e3166c13d4cec37d76b1d63e0ef707fe6797c08492f6c53311"},
+        {"storage": "tmpfs", "status": "PASS", "valid_pairs": 10, "report_sha256": "20b9a50c4af6d7d15f0bc60f74434b5e31b188b8f6173f1878299415f88d1e1c"}
+      ],
+      "promoted": false
+    },
+    "science_inventory": {
+      "revision": "7a20ddd19fda1e8a82b45dc56741afeb9f7d0ecc",
+      "definitions": 1144,
+      "entries_sha256": "9ecbc7eb9f5e0bc2e9d91a809703c4707b05dbecdf2dee81844254dc9d86634e",
+      "gap": "sdk.migration.migrate"
+    },
+    "installed_sdk": {
+      "revision": "9dddd64398a87bf8b3f25907fe9b8fa18818d5bf",
+      "wheel_sha256": "73fc08fdfa94418c122ade0d1120a900d4f460da5df88fb60202f966351aea5a",
+      "integration_tests": 56,
+      "bare_runtime": "NOT_RUN"
+    },
+    "slim_fp64": {
+      "revision": "40b31c7a113a4425b8ebcd21fe4e25e13f9c3c42",
+      "plugin_sha256": "35c30859214933ded8e4eacb9903bc8e2cae1bd070de3f898bcf6d73c85bae50",
+      "paired_profiles_sha256": {
+        "0": "354193d055ac3851e80f696c2059f48a4c9cadd536054c627e1c3bc9208602ad",
+        "1": "2dedbb1aebe8a9a300b010a2c5b46571d77a80739c739cdb6f8150c3f450c731"
+      },
+      "matching_uv_digests_per_device": 7,
+      "max_abs_initial_or_final_energy_difference": 1.7763568394002505e-15,
+      "timing_comparison": "NOT_RUN"
+    },
+    "release_qualified": false
+  },
   "ci_schedule": {
     "fast_timeout_minutes": 15,
+    "fast_check_groups": 4,
+    "previous_timeouts": [50402726981, 50405611541],
     "fast_native": "Release CTest for the solver, CT and CPU inference. verify-pilot reuses the solver binary.",
     "full_native": "Linux installed-science runs unfiltered Release CTest with workflows and fuzzers enabled.",
     "long": "Nightly or manual: Linux migration at 06:00 UTC, Lean at 06:30 UTC."
@@ -9,12 +76,14 @@
     "archive": "2a158bd47a8ef9ac188b89c1467e47cd8d433306",
     "path": "components/core/src",
     "modules": 39,
+    "auxiliary_python_files": 106,
+    "reference_root": "components/core",
     "restore": "make core-reference PYTHON=python3.12",
     "runtime": "The default distribution contains native artifacts and SDK and Studio wheels. Studio reads stored mesh chunks via the SDK and host library.",
     "comparison": "make reference-packages OUT=<new-path> adds the historical Core and pins both wheels in reference.txt.",
-    "isolation_check": "tests/integration/sdk_without_core.py",
+    "isolation_check": "python/sprezzatura/tests/sdk_without_core.py",
     "checkpoint_validation": "Archive and rollback use the writer's bound library across chunks. Studio reads partial support under a shared lease.",
-    "recovery_check": "tests/integration/native_blocks.py checks traversal membership and coarse resume against the reference solver.",
+    "recovery_check": "python/sprezzatura/tests/native_blocks.py checks traversal membership and coarse resume against the reference solver.",
     "scope": "Reference distribution preserved. Full numerical parity remains unqualified."
   },
   "core_verification": {
@@ -700,8 +769,8 @@
     },
     "open_checks": [
       "make docs-check (Doxygen unavailable on this VM)",
-      "tests/integration/cuda_field.py cell and identity checks on a GPU",
-      "tests/integration/native_relations.py with Core and PyTorch",
+      "python/sprezzatura/tests/cuda_field.py cell and identity checks on a GPU",
+      "python/sprezzatura/tests/native_relations.py with Core and PyTorch",
       "macOS export list"
     ],
     "qualified": false,

@@ -39,7 +39,7 @@ ctest --test-dir "$RUN/cpu" --output-on-failure --no-tests=error -R 'grid'
 export PATH="$RUN/cpu:$PATH"
 export WF_SOLVER_LIBRARY="$RUN/cpu/libwf_solver.so"
 make test-profiles PYTHON=python OUT="$RUN/profiles" BARE_RUNTIME=1
-python tools/packaging/package_cpu.py --build "$RUN/cpu" --profile "$RUN/profiles" \
+PYTHON=python bash tools/packaging/package_cpu.sh --build "$RUN/cpu" --profile "$RUN/profiles" \
   --ct-sha256 "${ct_digest%% *}" --output "$RUN/cpu-pilot"
 ```
 
@@ -92,8 +92,8 @@ cmp session/CURRENT continuous/CURRENT
 sha256sum resumed.json
 python3.12 -m venv env
 env/bin/python -I -m pip install --no-index --no-deps ./*.whl
-env/bin/sprezzatura doctor --library "$WF_SOLVER_LIBRARY"
-env/bin/sprezzatura --block-size 4 plan coupled.rows
+env/bin/sprezzatura-sdk doctor --library "$WF_SOLVER_LIBRARY"
+env/bin/sprezzatura-sdk --block-size 4 plan coupled.rows
 ```
 
 For a replay in the same floating-point environment, compare the report

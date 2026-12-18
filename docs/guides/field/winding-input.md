@@ -21,7 +21,7 @@ outside Git. Observe the [scan terms](https://dl.ash2txt.org/LICENSE.txt).
 ## Reproduce a paired run
 
 Build the [native workers](native-networks.md) with workflow and neural
-support. Run from the repository root with Python 3.12 and NumPy. Use a
+support. Build the [offline tools](native-precision.md#build-the-offline-tools) from the repository root. Use a
 fresh output directory for each experiment. For the 32³ diagnostic, take
 the central 32 samples on each axis of the decoded 128³ Scroll1A chunk
 `42/25/26` in [the CPU pilot](native-quant-bench.md#cpu-pilot-on-phercparis4).
@@ -34,7 +34,7 @@ g++ -std=c++20 -O2 -ffp-contract=off -fno-fast-math -Iengine/include \
   tests/integration/winding_uv_probe.cpp \
   "$build/engine/src/workflow/libwf_workflow.a" "$build/libwf_cpu.a" \
   -lcrypto -lz -ldl -pthread -o /tmp/winding_uv_probe
-python tools/repo/quant_surface.py --binary "$build/sprezzatura-nn-quant" \
+"$SPREZZATURA_QUANT_OFFLINE" surface --binary "$build/sprezzatura-nn-quant" \
   --checkpoint wsm_v2_ckpt_025000.pt --side 32 --spacing-um 7.91 \
   --cube /tmp/42-32.raw --output /tmp/winding-ablation \
   --coordinator "$build/sprezzatura" --plan tests/fixtures/winding-input-plan.json \
@@ -128,7 +128,7 @@ and validation disjoint. Run each scale and format in a separate directory.
 ```sh
 for scale in scaled raw; do
   for format in fp8 nvfp4; do
-    SPREZZATURA_NN_THREADS=2 python tools/repo/quant_pipeline.py run \
+    SPREZZATURA_NN_THREADS=2 "$SPREZZATURA_QUANT_OFFLINE" pipeline run \
       --model winding --binary build/cpp/sprezzatura-nn-quant \
       --checkpoint wsm_v2_ckpt_025000.pt --dataset /tmp/ct/manifest.json \
       --surface-input "$scale" --formats "$format" --objective speed-quality \

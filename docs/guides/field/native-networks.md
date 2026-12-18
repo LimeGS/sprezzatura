@@ -40,10 +40,11 @@ From the full checkout, point the test at the extracted CLI with
 `sprezzatura-nn` beside it. The package check runs this test with `WF_NN=ON`.
 
 ```sh
-python3.12 -IS tests/integration/native_inference_chain.py /abs/sprezzatura-cli/bin/sprezzatura
+cmake --build build/cpp --target native_inference_chain
+build/cpp/native_inference_chain /abs/sprezzatura-cli/bin/sprezzatura
 ```
 
-The driver uses the Python standard library to create a small CT ramp and
+The C++ test driver creates a small CT ramp and
 synthetic checkpoints. It runs both native workers with an empty search
 path. The solver consumes the traced pairs and a synthetic surface
 tile. The test pauses and resumes the solve, checks the mesh,
@@ -218,6 +219,7 @@ it to compare the v2 network with the published implementation.
 
 ## Paired BF16 benchmark
 
+Build the [offline tools](native-precision.md#build-the-offline-tools).
 Build `sprezzatura-nn-quant` twice with the same compiler and flags, once
 from `9ebe152` and once with the new kernels. Keep each build separate.
 Build `sprezzatura-nn` beside the candidate for the Qual ridge check.
@@ -226,10 +228,10 @@ paths. For example, run these commands from the repository root.
 
 ```sh
 export SPREZZATURA_NN_THREADS=4
-python tools/repo/quant_bf16.py --baseline "$OLD/sprezzatura-nn-quant" \
+"$SPREZZATURA_QUANT_OFFLINE" bf16 --baseline "$OLD/sprezzatura-nn-quant" \
   --candidate "$NEW/sprezzatura-nn-quant" --model qual --checkpoint "$QUAL" \
   --side 64 --output "$OUT/qual.json" "$CT"/qual64/*.raw
-python tools/repo/quant_bf16.py --baseline "$OLD/sprezzatura-nn-quant" \
+"$SPREZZATURA_QUANT_OFFLINE" bf16 --baseline "$OLD/sprezzatura-nn-quant" \
   --candidate "$NEW/sprezzatura-nn-quant" --model winding --checkpoint "$WINDING" \
   --side 32 --output "$OUT/winding.json" "$CT"/winding32/*.raw
 ```

@@ -25,6 +25,13 @@ Pass an explicit threshold as the fourth
 argument to `classical` to use a prior calibration. Samples must be finite.
 Handle invalid-value sentinels separately before selecting a valid crop.
 
+For SDK-123, run the [geometry comparison](../guides/surfaces/native-spiral.md#compare-synthetic-cpu-geometry)
+with `Geometry.test_otsu_calibration` to compare with scikit-image. The
+[SDK test](../../python/sprezzatura/tests/native_ct.py) independently computes
+the Otsu threshold with NumPy and compares the automatic and fixed-threshold
+products from `commands.scroll_prepare`. The [C++ test](../../engine/tests/observations.cpp)
+checks the expected bins and rejection of repeated edges.
+
 The predictor thresholds strictly above the cutoff. It uses first Gaussian
 derivatives at sigma 1, a structure tensor at sigma 2 and symmetric fractional
 crossings on either side of the principal axis. Coherence requires occupancy

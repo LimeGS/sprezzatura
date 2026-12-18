@@ -1,14 +1,96 @@
 # Iterative C++ cuDSS comparison
 
-The current CPU test runs directly against the C++ geometry and scalar
+## Native checks for the direct ABI
+
+From the repository root on Linux, run the following command with C++20,
+LP64 `liblapack.so.3`, nlohmann/json and OpenSSL development files installed.
+
+```bash
+bash tools/ci/build_slim_checks.sh build/slim
+```
+
+The [CPU test](../../tests/unit/slim_cuda_check_test.cpp) uses the scalar
+kernels, the native iteration loop and a LAPACK band solve on the seven
+cases below. A separate dense SVD checks the first system and all nine
+steps of the convergent two-triangle case. For that case every relative
+energy error must be below `1e-10` and every Euclidean UV error below
+`1e-9`. Each accepted step rejects up to eleven trials. Each other step
+rejects twelve. Both diagnostic solves must take one full step. The dense
+check compares each face energy and the total with the decoded UVs at a
+relative tolerance of `1e-10`. The test checks
+the pinned observations, malformed seeds, inverted faces, stop decisions,
+trace mutations and timing calculations. CUDA remains `NOT_RUN`.
+
+For a reviewed hardware campaign, start with a clean checkout. Reserve the
+GPU and use the locked CUDA environment. Set `PLUGIN` to the absolute path
+of the direct plugin built from this revision and `SHA` to its trusted digest.
+Keep the build receipt: the kernel hashes identify the checkout and the
+plugin digest identifies the binary. Unset `WINDING_SLIM_BACKEND`.
+
+```bash
+build/slim/slim-check planar --candidate "$PLUGIN" --candidate-sha256 "$SHA"
+build/slim/slim-check direct --candidate "$PLUGIN" --candidate-sha256 "$SHA"
+build/slim/slim-check profile --candidate "$PLUGIN" --candidate-sha256 "$SHA"
+```
+
+`planar` checks the known minimum. `direct` checks the seven cases twice,
+including the dense diagnostic, decoded energies, decisions, transfers and
+exact replay. `profile` accepts the optional baseline and seed pairs from
+the [matched experiment](#matched-device-experiment). Check the three input
+hashes per mesh before comparing runs. Library implementations of the
+trigonometric functions can change the generated FP64 bytes.
+
+For a [frozen crop](slim.md#replay-frozen-scroll-crops-without-the-historical-executable),
+first check the original OBJ, NumPy FP64 UV array, observations and bound:
+
+```bash
+build/slim/slim-check crop --case "$CASE" --seed "$SEED" --seed-sha256 "$SEED_SHA" \
+  --reference "$REFERENCE" --reference-sha256 "$REFERENCE_SHA" --atol-um "$ATOL_UM" --preflight
+```
+
+CPU preflight reports `NOT_RUN`. For two direct solves, replace `--preflight`
+with `--candidate "$PLUGIN" --candidate-sha256 "$SHA"`. Require exit zero,
+`PASS`, matching identities and both trial reports. This checks the direct
+ABI only. Keep the installed selector, Python source comparison, CuPy solve,
+memory admission, profiling and cross-backend comparisons separate.
+
+## Pinned comparisons
+
+The [replay script](../../tools/ci/replay_slim.sh) restores the requested
+checks from `b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd` in a disposable
+directory below `build`. Use a full clone. The CLI checks also read five
+comparison files from the pinned CLI tree `c03df1deaf3fe436728daadf190354bc36a50b81`.
+Supply the matching installed wheel for `installed`, `cuda` and `direct`.
+These commands never install the CLI. `unit` uses the Python standard library.
+
+```bash
+bash tools/ci/replay_slim.sh unit python3.12
+bash tools/ci/replay_slim.sh installed "$SCIENCE_PYTHON"
+```
+
+Keep the existing Python profile until the native profile has paired device
+evidence. The [profile hook](../../tools/ci/slim_profiles.sh) runs both
+profilers in sequence with the same arguments. It writes two JSON lines,
+native first. Both must succeed. It needs NumPy and the pinned plugin.
+
+```bash
+bash tools/ci/slim_profiles.sh build/slim/slim-check "$SCIENCE_PYTHON" \
+  --candidate "$PLUGIN" --candidate-sha256 "$SHA"
+```
+
+### SciPy host comparison
+
+The existing CPU test runs directly against the C++ geometry and scalar
 kernels in this tree. It needs NumPy, SciPy and a C++20 compiler. From the
-repository root, run `"$SCIENCE_PYTHON" -I tests/integration/cudss_direct.py`.
+repository root, run `bash tools/ci/replay_slim.sh host "$SCIENCE_PYTHON"`.
+This independent test still checks ABI rejection, shuffled topology and
+rejected line searches against the current native sources.
 Use the [native Studio checklist](native-studio.md) for current GPU checks.
 
 ## Historical comparison with the retired Python solver
 
-The following instructions describe the archived experiment and require its
-original revision. They do not apply to a native release.
+The following instructions describe the archived experiment. Use the
+historical wheel and the current native solver in a clean checkout.
 
 The hardware experiment runs a complete FP64 symmetric Dirichlet SLIM loop
 on the current CUDA device. It compares the experimental C++ loop with the
@@ -25,8 +107,8 @@ Select an executable temporary directory. Unset `WINDING_SLIM_BACKEND`
 before checking the default backend. For a CPU rehearsal, run only the first command.
 
 ```bash
-"$SCIENCE_PYTHON" -I tests/integration/cudss_direct.py
-"$SCIENCE_PYTHON" -I tools/ci/check_cudss_direct.py
+bash tools/ci/replay_slim.sh host "$SCIENCE_PYTHON"
+bash tools/ci/replay_slim.sh direct "$SCIENCE_PYTHON"
 ```
 
 The first command also runs in the CPU science environment. It compiles
@@ -37,7 +119,7 @@ all seven meshes, the dense oracle, ABI rejection and altered receipts.
 The test executable contains no CUDA solver. Its timings and memory use
 have no bearing on GPU performance.
 
-The second command is the `cuda-cudss-direct` job in `make test-cuda`.
+The second command reproduces the historical `cuda-cudss-direct` comparison.
 It builds a disposable shared library against the installed CUDA 12 and
 cuDSS 1.0.0.35 wheel headers. NVRTC compiles the verified resident kernels
 and the additional deterministic reduction for the visible device.
@@ -55,7 +137,7 @@ The command fails on missing native support.
 | Curved strip with a hole | 762 | Twelve steps with early stopping disabled |
 | Rolled, corrugated sheet | 18,432 | Twelve steps with early stopping disabled |
 
-The [comparison driver](../../tools/ci/check_cudss_direct.py) requires identical
+The [comparison driver](https://github.com/LimeGS/sprezzatura/blob/b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd/tools/ci/check_cudss_direct.py) requires identical
 iteration counts, stopping decisions, sparse sizes and backtrack counts.
 Each entry in the energy history must agree within relative error `1e-8`.
 Both outputs must retain all vertices at FP64, keep every face oriented,
@@ -87,7 +169,7 @@ common origin by subtracting the seed's coordinate minima before both runs.
 It uses 200 iterations and tolerance `1e-6`.
 
 ```bash
-"$SCIENCE_PYTHON" -I tools/ci/check_cudss_direct.py \
+bash tools/ci/replay_slim.sh direct "$SCIENCE_PYTHON" \
   --seed "$SEED" --seed-sha256 "$SEED_SHA" --atol-um "$ATOL_UM"
 ```
 
@@ -239,13 +321,13 @@ paths and independently recorded SHA-256 values. Pass the same frozen
 OBJ as in the real mesh check above.
 
 ```bash
-"$SCIENCE_PYTHON" -I tools/ci/bench_slim_direct.py \
+bash tools/ci/slim_profiles.sh build/slim/slim-check "$SCIENCE_PYTHON" \
     --baseline "$OLD_PLUGIN" --baseline-sha256 "$OLD_SHA" \
     --candidate "$NEW_PLUGIN" --candidate-sha256 "$NEW_SHA" \
     --seed "$SEED" --seed-sha256 "$SEED_SHA"
 ```
 
-The [benchmark](../../tools/ci/bench_slim_direct.py) records one initial
+The [benchmark](https://github.com/LimeGS/sprezzatura/blob/b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd/tools/ci/bench_slim_direct.py) records one initial
 call per case and library separately. It then alternates order over 12
 pairs. The elapsed field covers the native solve through final validation,
 excluding Python allocation, OBJ loading and rendering. It requires

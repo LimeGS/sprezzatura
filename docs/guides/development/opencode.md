@@ -40,12 +40,12 @@ Use a separate branch, worktree and data directory for each concurrent writer.
 
 Run [/docs-audit](../../../.opencode/commands/docs-audit.md) for a read-only
 review. Fast CI runs the source audit on pull requests, pushes to `main`
-and manual dispatch when the private runner is enabled. A separate local
-OpenCode automation runs `python3.12 -B tools/repo/docs_audit.py` on Mondays
-at 09:00 UTC in the configured workspace. Cloning the repository does not
-install that schedule. Use Python 3.12.
+and manual dispatch when the private runner is enabled. For the separate local
+OpenCode automation, set the command to `make docs-audit` on Mondays at
+09:00 UTC in the configured workspace. Replace the previous Python command.
+Cloning the repository does not install or update that schedule.
 
-- `make docs-audit` checks indexed guides, catalogue-backed shell examples
+- `make docs-audit` builds the C++20 auditor and checks indexed guides, catalogue-backed shell examples
   and local script references. It does not execute Markdown or evaluate
   arbitrary shell expansions.
 - `make spec-check` checks active Markdown destinations and contract coverage.

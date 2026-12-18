@@ -4,8 +4,6 @@ site_name: Sprezzatura
 site_url: https://limegs.github.io/sprezzatura/
 docs_dir: docs
 site_dir: build/site
-hooks:
-  - tools/repo/docs_site.py
 exclude_docs: |
   Doxyfile
   requirements.txt

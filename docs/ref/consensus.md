@@ -47,7 +47,7 @@ The C++ overload `residual(x, center_weights)` replaces the weights
 in the mean for one evaluation. Pass one finite nonnegative value
 per row. A zero sum leaves the group residuals uncentered. The call
 leaves the stored weights and subsequent energy evaluations unchanged.
-The [installed fibre comparison](../../tests/integration/native_fibres.py) checks both
+The [installed fibre comparison](../guides/field/native-field-inputs.md#compare-against-installed-core) checks both
 residual forms against Core at the same field.
 
 Restriction uses the supplied local node order. Exterior contributions from
@@ -105,7 +105,7 @@ environment with the matching SDK and Core installed.
 ```sh
 cmake -S . -B build/grid -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
 cmake --build build/grid --target grid_test wf_solver --parallel 2
-"$SCIENCE_PYTHON" -I tests/integration/native_grid.py build/grid/grid_test
+"$SCIENCE_PYTHON" -I python/sprezzatura/tests/native_grid.py build/grid/grid_test
 ```
 
 The fixture compares sparse products, centered weights, the normal matrix,

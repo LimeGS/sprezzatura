@@ -5,6 +5,7 @@ help:
 	@echo "See README.md and docs/migration/qualification.md. PLAN=1 prints a campaign without running it."
 	@echo "doctor affected sources-check core-reference deps-audit history-check check-fast test-native parity verify-pilot"
 	@echo "baseline CORE=... CAMPAIGN=... | test-packages OUT=... | reference-packages OUT=... | bench LOCK=... OUT=... | bench-report OUT=..."
+	@echo "bench-build [BUILD=build/cpp] | bench-check | bench-workflow-check | bench-stages OUT=... ARGS=..."
 	@echo "test-profiles OUT=... | $(CAMPAIGNS) [OUT=...] [SCIENCE_PYTHON=...] [CORE_PYTHON=...]"
 
 CORE_PYTHON ?= $(PYTHON)
@@ -15,16 +16,33 @@ export CORE_PYTHON SCIENCE_PYTHON REFERENCE_PYTHON ACTIVE_REFERENCE_PYTHON QUALI
 CAMPAIGNS := test-cpu test-ct test-cuda test-multigpu test-resume verify-lean runtime-check contract-check test-studio e2e verify qualify
 .PHONY: $(CAMPAIGNS) test-profiles qualify-private-pilot
 qualify-private-pilot:
-	@$(PYTHON) -I tools/qualification/private_pilot.py "$(OUT)" "$(or $(BUILD),build/release)"
+	@PYTHON="$(PYTHON)" bash tools/qualification/private_pilot.sh "$(OUT)" "$(or $(BUILD),build/release)"
 $(CAMPAIGNS):
-	@$(PYTHON) tools/qualification/qualification.py $@ $(if $(OUT),--output "$(OUT)") $(if $(filter 1,$(PLAN)),--plan)
+	@PYTHON="$(PYTHON)" bash tools/qualification/qualification.sh $@ $(if $(OUT),--output "$(OUT)") $(if $(filter 1,$(PLAN)),--plan)
 test-profiles:
 	@test -n "$(OUT)"
-	@$(PYTHON) tools/qualification/test_profiles.py --output "$(OUT)" $(if $(filter 1,$(BARE_RUNTIME)),--bare-runtime)
+	@$(PYTHON) python/sprezzatura/tests/sdk_profile.py --output "$(OUT)" $(if $(filter 1,$(BARE_RUNTIME)),--bare-runtime)
 
-.PHONY: docs-audit docs-check docs-site spec-check spec-trace spec-selftest
-docs-audit:
-	@$(PYTHON) tools/repo/docs_audit.py
+.PHONY: docs-audit docs-audit-test docs-check docs-site spec-check spec-trace spec-selftest
+DOCS_OBJECTS := build/repo/docs_audit.o build/repo/json.o
+DOCS_FLAGS := -std=c++20 -Wall -Wextra -Werror -Iengine/include -Itools/repo
+build/repo/docs_audit.o: tools/repo/docs_audit.cpp Makefile
+build/repo/json.o: engine/src/workflow/json.cpp Makefile
+$(DOCS_OBJECTS):
+	@mkdir -p $(@D)
+	@pkg-config --print-errors --exists libxml-2.0
+	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(DOCS_FLAGS) $$(pkg-config --cflags libxml-2.0) -MMD -c $< -o $@
+-include $(DOCS_OBJECTS:.o=.d)
+build/repo/docs-audit: tools/repo/docs_audit_main.cpp $(DOCS_OBJECTS)
+build/repo/docs-site: tools/repo/docs_site.cpp $(DOCS_OBJECTS)
+build/repo/docs-audit-test: tests/unit/docs_audit_test.cpp $(DOCS_OBJECTS)
+build/repo/docs-audit build/repo/docs-site build/repo/docs-audit-test:
+	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(DOCS_FLAGS) $(LDFLAGS) $^ $$(pkg-config --libs libxml-2.0) -o $@
+docs-audit: build/repo/docs-audit
+	@$<
+docs-audit-test: build/repo/docs-audit-test build/repo/docs-site
+	@$<
+	@bash tests/unit/docs_site_test.sh
 # Build the engine API reference into build/docs/api. Any undocumented public symbol fails.
 docs-check:
 	@command -v doxygen >/dev/null || { echo "docs-check needs Doxygen 1.9 or later"; exit 1; }
@@ -32,56 +50,94 @@ docs-check:
 	@doxygen docs/Doxyfile
 # Build the Pages site into build/site: docs/ with MkDocs, the API reference under reference/.
 # Install the tools first: pip install --require-hashes -r docs/requirements.txt
-docs-site: docs-check docs-audit
-	@$(PYTHON) -m mkdocs build --clean --config-file mkdocs.yml
+docs-site: docs-check docs-audit build/repo/docs-site
+	@PYTHON="$(PYTHON)" bash tools/repo/docs_site.sh
 	@rm -rf build/site/reference
 	@cp -R build/docs/api build/site/reference
-	@$(PYTHON) tools/repo/docs_audit.py --site build/site
-spec-check:
-	@$(PYTHON) tools/repo/specs.py check
-spec-trace:
-	@$(PYTHON) tools/repo/specs.py trace
-spec-selftest:
-	@$(PYTHON) tools/repo/specs.py selftest
+	@build/repo/docs-audit --site build/site
+include tools/repo/specs.mk
 
-check-fast verify-pilot: spec-check
+check-fast verify-pilot: spec-check spec-selftest
+# Share the CI job limit across independent builds before running the pilot.
+.PHONY: pilot-tools pilot-oracles pilot-certificate pilot-matrix pilot-qualification pilot-evidence pilot-inventory
+pilot-tools: pilot-oracles pilot-certificate pilot-matrix pilot-qualification pilot-evidence pilot-inventory \
+	build/sheet_exports_test build/compare_sheet_exports build/repo/docs-audit-test build/repo/docs-site
+pilot-oracles:
+	cmake -S tools/oracles -B build/oracles
+	cmake --build build/oracles --target oracle_test schwarz_oracle --parallel 1
+pilot-certificate:
+	$(MAKE) -f tools/qualification/native_certificate.mk build/certificate/native_certificate_test
+pilot-matrix:
+	$(MAKE) -f tools/qualification/matrix.mk all build/matrix/matrix_test
+pilot-qualification:
+	$(MAKE) -f tools/qualification/qualification.mk all build/qualification/qualification_test
+pilot-evidence:
+	$(MAKE) -f tools/qualification/evidence.mk all build/evidence/evidence_test
+pilot-inventory:
+	$(MAKE) -f tools/repo/science_inventory.mk all
+	$(MAKE) -f tools/qualification/native_routes.mk all build/routes/native_inventory_test
+
+.PHONY: test-sheet-replay
+build/compare_sheet_exports: tools/qualification/compare_sheet_exports.cpp tools/qualification/sheet_replay.hpp
+	@mkdir -p build
+	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -Wall -Wextra -Werror $< -lsqlite3 -lcrypto -o $@
+build/sheet_exports_test: tests/unit/sheet_exports_test.cpp tools/qualification/sheet_replay.hpp
+	@mkdir -p build
+	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -Wall -Wextra -Werror $< -lsqlite3 -lcrypto -o $@
+test-sheet-replay: build/sheet_exports_test build/compare_sheet_exports
+	@set -eu; dir=$$(mktemp -d); trap 'rm -rf "$$dir"' EXIT; \
+	  build/sheet_exports_test "$$dir"; \
+	  build/compare_sheet_exports --reference "$$dir/continuous" --candidate "$$dir/resumed" \
+	    --reference-sha256 1d5a3cffcc3bd5ca93f988a71e8206fc52f1fcc0d30d3fdf183ae66f3bc214f5
 doctor check-fast:
-	@$(PYTHON) tools/repo/check.py $@
+	@PYTHON="$(PYTHON)" bash tools/repo/check.sh $@
 affected:
-	@$(PYTHON) tools/repo/check.py affected --base "$(or $(BASE),HEAD)"
+	@PYTHON="$(PYTHON)" bash tools/repo/check.sh affected --base "$(or $(BASE),HEAD)"
 sources-check:
-	@$(PYTHON) tools/repo/sources.py $(if $(SOURCES),--sources "$(SOURCES)")
+	@PYTHON="$(PYTHON)" bash tools/repo/sources.sh $(if $(SOURCES),--sources "$(SOURCES)")
 core-reference:
-	@$(PYTHON) -I tools/repo/sources.py --prepare-core
+	@PYTHON="$(PYTHON)" bash tools/repo/sources.sh --prepare-core
 deps-audit:
-	@$(PYTHON) tools/repo/catalog.py --check
+	@PYTHON="$(PYTHON)" bash tools/repo/catalog.sh --check
 history-check:
-	@$(PYTHON) tools/studio/studio_matrix.py $(if $(HOST),--host)
+	@$(PYTHON) studio/tools/studio_matrix.py $(if $(HOST),--host $(if $(CLI),--cli "$(CLI)") $(if $(CORE),--core "$(CORE)"))
 baseline parity verify-pilot:
-	@$(PYTHON) tools/repo/check.py $@ $(if $(CORE),--core "$(CORE)") $(if $(CASE),--case "$(CASE)") $(if $(BINARY),--binary "$(BINARY)") $(if $(CAMPAIGN),--campaign "$(CAMPAIGN)")
+	@PYTHON="$(PYTHON)" bash tools/repo/check.sh $@ $(if $(CORE),--core "$(CORE)") $(if $(CASE),--case "$(CASE)") $(if $(BINARY),--binary "$(BINARY)") $(if $(CAMPAIGN),--campaign "$(CAMPAIGN)")
 test-native:
 	@bash tests/scripts/native.sh build/pilot $(if $(BINARY),"$(BINARY)")
 .PHONY: reference-packages
 test-packages reference-packages:
 	@test -n "$(OUT)"
-	@$(PYTHON) tools/packaging/packages.py $(if $(filter reference-packages,$@),--with-reference) "$(OUT)"
+	@PYTHON="$(PYTHON)" bash tools/packaging/packages.sh $(if $(filter reference-packages,$@),--with-reference) "$(OUT)"
 bench:
 	@test -n "$(LOCK)" && test -n "$(OUT)"
-	@$(PYTHON) benchmarks/paired.py run "$(LOCK)" "$(OUT)" $(if $(CASE),--case "$(CASE)")
+	@$(MAKE) -s -f benchmarks/Makefile build/benchmarks/paired
+	@build/benchmarks/paired run "$(LOCK)" "$(OUT)" $(if $(CASE),--case "$(CASE)")
 bench-stages:
 	@test -n "$(OUT)"
-	@$(PYTHON) tools/repo/bench.py --output "$(OUT)" $(ARGS)
+	@$(MAKE) -s -f benchmarks/Makefile build/benchmarks/bench
+	@build/benchmarks/bench --output "$(OUT)" $(ARGS)
 bench-report:
 	@test -n "$(OUT)"
-	@$(PYTHON) benchmarks/paired.py report "$(OUT)"
+	@$(MAKE) -s -f benchmarks/Makefile build/benchmarks/paired
+	@build/benchmarks/paired report "$(OUT)"
+
+.PHONY: bench-build bench-check bench-workflow-check
+check-fast verify-pilot: bench-check
+bench-check:
+	@$(MAKE) -s -f benchmarks/Makefile check
+bench-build:
+	@$(MAKE) -f benchmarks/Makefile all
+bench-workflow-check:
+	@$(MAKE) -f benchmarks/Makefile check-workflow
 
 .PHONY: test-slim-cuda coverage-native
 test-slim-cuda:
-	@$(PYTHON) -I tools/ci/check_slim_cuda.py
+	@bash tools/ci/replay_slim.sh cuda "$(PYTHON)"
 
 coverage-native:
 	@rm -rf build/coverage
 	@cmake -S . -B build/coverage -DCMAKE_BUILD_TYPE=Debug -DWF_COVERAGE=ON -DWF_WERROR=ON -DWF_CT=ON
 	@cmake --build build/coverage --parallel $(or $(JOBS),2)
 	@ctest --test-dir build/coverage -R '^(grid-operators|field-solver|workflow-events|workflow-safe_io|workflow-sdk|nn)$$' --parallel $(or $(JOBS),2) --output-on-failure --no-tests=error
-	@$(PYTHON) -I tools/ci/run_coverage.py --build build/coverage --min-line-coverage $(or $(MIN_COV),10)
+	@bash tools/ci/run_coverage.sh --build build/coverage --min-line-coverage $(or $(MIN_COV),10)

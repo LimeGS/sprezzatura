@@ -52,8 +52,8 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-005 | `docs/ref/consensus.md` | The consensus operator MUST eliminate one weighted mean per positive-mass group. | On the dyadic fixture, compare every matrix column, right-hand side and energy exactly with the independent pair expansion. | TEST | `tests/integration/native_grid.py` |
-| NUM-006 | `engine/include/wf/consensus.hpp` | WHEN a caller restricts the operator, the restriction MUST retain exterior-only observations in group means. | For both exterior fields, compare the restricted equations exactly with the dense calculation that includes every group member. | TEST | `tests/integration/native_grid.py` |
+| NUM-005 | `docs/ref/consensus.md` | The consensus operator MUST eliminate one weighted mean per positive-mass group. | On the dyadic fixture, compare every matrix column, right-hand side and energy exactly with the independent pair expansion. | TEST | `python/sprezzatura/tests/native_grid.py` |
+| NUM-006 | `engine/include/wf/consensus.hpp` | WHEN a caller restricts the operator, the restriction MUST retain exterior-only observations in group means. | For both exterior fields, compare the restricted equations exactly with the dense calculation that includes every group member. | TEST | `python/sprezzatura/tests/native_grid.py` |
 
 ## C-NUM-003 Resident CPU field solve
 
@@ -101,9 +101,9 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-012 | `docs/ref/field-cuda.md` | IF the requested CUDA device is unavailable, THEN the SDK MUST fail the solve without CPU fallback. | On a CUDA host, request the invalid ordinal in the hardware check. Expect an SDK error. | TEST | `tests/integration/cuda_field.py` |
-| NUM-013 | `docs/ref/field-cuda.md` | The CUDA solver MUST decide convergence from the original binary64 free residual. | On one GPU, match the dense decision at budgets 0, 1 and 500 in each precision. Compare norms with relative and absolute tolerances 2e-13. | TEST | `tests/integration/cuda_field.py` |
-| NUM-014 | `docs/ref/field-cuda.md` | The two-device replay check MUST exercise every selected worker device in each precision. | On two matching GPUs, retain both JSON records. Require positive iteration counts on every selected device and matching replay metadata. | TEST | `tests/integration/cuda_multi_field.py` |
+| NUM-012 | `docs/ref/field-cuda.md` | IF the requested CUDA device is unavailable, THEN the SDK MUST fail the solve without CPU fallback. | On a CUDA host, request the invalid ordinal in the hardware check. Expect an SDK error. | TEST | `python/sprezzatura/tests/cuda_field.py` |
+| NUM-013 | `docs/ref/field-cuda.md` | The CUDA solver MUST decide convergence from the original binary64 free residual. | On one GPU, match the dense decision at budgets 0, 1 and 500 in each precision. Compare norms with relative and absolute tolerances 2e-13. | TEST | `python/sprezzatura/tests/cuda_field.py` |
+| NUM-014 | `docs/ref/field-cuda.md` | The two-device replay check MUST exercise every selected worker device in each precision. | On two matching GPUs, retain both JSON records. Require positive iteration counts on every selected device and matching replay metadata. | TEST | `python/sprezzatura/tests/cuda_multi_field.py` |
 | NUM-037 | `engine/include/wf/field_cells.h` | The CUDA solver MUST reject a cell row description that differs from the CSR rows of its input. | Pack the chained fixture without a device. Change one weight by one unit in the last place. Then move one cell, share one point, remove one first point and add one unused point. Then add one group and place one cell outside the grid. Require a failure for each change. | TEST | `engine/tests/field_cells.cpp` |
 | NUM-038 | `docs/ref/field-cuda.md` | The cell row kernels MUST reproduce the normal product of the described CSR rows. | Run the kernel arithmetic on the host for 64 described rows. Compare with the CSR product. Require a maximum difference of at most 1e-13 of the largest entry in FP64 and 2e-5 in FP32. | TEST | `engine/tests/field_cells.cpp` |
 | NUM-039 | `docs/ref/field-cuda.md` | WHEN the caller supplies cell rows, the CUDA solver MUST decide convergence from the binary64 CSR rows on the host. | On one GPU, solve the chained fixture through the cell row entry points at budgets 0, 1 and 5000 in each precision. Recompute the free residual of the CSR rows on the host. Compare the reported norm with relative and absolute tolerances 2e-13. Require equal repeated results. | TEST | `engine/tests/field_cells.cpp` |
@@ -153,9 +153,9 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-019 | `engine/include/wf/plan.h` | The coordinator MUST NOT publish a block outside its commit event. | Raise a provider exception before the first submission. Check the propagated exception, empty checkpoint chunks and next block 0. | TEST | `tests/integration/native_plan.py` |
-| NUM-020 | `engine/include/wf/energy.h` | IF the energy bound is infinite, THEN the guard MUST NOT authorize the proposed move. | Use the maximum binary64 target in the two-node fixture. Expect an unavailable upper bound and retention of the feasible core. | TEST | `tests/integration/native_energy.py` |
-| NUM-021 | `engine/include/wf/coarse.h` | The coarse coordinator MUST reduce worker contributions in original block order. | Compare the ordered reduction fixture across worker counts and restart. Require identical resumed and uninterrupted snapshots. | TEST | `tests/integration/native_coarse.py` |
+| NUM-019 | `engine/include/wf/plan.h` | The coordinator MUST NOT publish a block outside its commit event. | Raise a provider exception before the first submission. Check the propagated exception, empty checkpoint chunks and next block 0. | TEST | `python/sprezzatura/tests/native_plan.py` |
+| NUM-020 | `engine/include/wf/energy.h` | IF the energy bound is infinite, THEN the guard MUST NOT authorize the proposed move. | Use the maximum binary64 target in the two-node fixture. Expect an unavailable upper bound and retention of the feasible core. | TEST | `python/sprezzatura/tests/native_energy.py` |
+| NUM-021 | `engine/include/wf/coarse.h` | The coarse coordinator MUST reduce worker contributions in original block order. | Compare the ordered reduction fixture across worker counts and restart. Require identical resumed and uninterrupted snapshots. | TEST | `python/sprezzatura/tests/native_coarse.py` |
 
 ## C-NUM-007 Saved-field residual verification
 
@@ -177,7 +177,7 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-022 | `docs/ref/field-dispatch.md` | The small-grid verifier MUST compare the free residual using exact arithmetic on binary inputs. | With unit target and tolerance 0.5, accept the value 0.5 and reject the next representable value toward zero. | TEST | `tests/integration/native_exact.py` |
+| NUM-022 | `docs/ref/field-dispatch.md` | The small-grid verifier MUST compare the free residual using exact arithmetic on binary inputs. | With unit target and tolerance 0.5, accept the value 0.5 and reject the next representable value toward zero. | TEST | `python/sprezzatura/tests/native_exact.py` |
 | NUM-023 | `engine/include/wf/exact.h` | WHEN the exact reference norm is zero, the verifier MUST report NaN for the relative residual. | Inspect the zero-reference branch. Require a quiet NaN in the C report before any Python display conversion. | INSPECTION | `engine/src/solvers/exact.cpp` |
 
 ## C-NUM-008 File-backed stencil conversion
@@ -200,9 +200,9 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-024 | `docs/explanation/prepared-spill.md` | IF a group exceeds the row budget, THEN the converter MUST reject it before enumerating pairs. | With 2,049 positive members and 2,097,152 available rows, expect a 2,098,176-row budget error without calling pair enumeration. | TEST | `tests/integration/native_prepared.py` |
-| NUM-025 | `docs/explanation/prepared-spill.md` | The converter MUST apply the output width limit after coefficient cancellation. | In the repeated-slot fixture, accept the five-term contrast at limit five. Reject the same row at limit four. | TEST | `tests/integration/native_prepared.py` |
-| NUM-026 | `docs/explanation/prepared-spill.md` | The spill verifier MUST evaluate the original coalesced observations independently of the expanded contrasts. | Compare windowed normals against the full original equations. Exercise a spilled solve with full restriction disabled. | TEST | `tests/integration/native_prepared.py` |
+| NUM-024 | `docs/explanation/prepared-spill.md` | IF a group exceeds the row budget, THEN the converter MUST reject it before enumerating pairs. | With 2,049 positive members and 2,097,152 available rows, expect a 2,098,176-row budget error without calling pair enumeration. | TEST | `python/sprezzatura/tests/native_prepared.py` |
+| NUM-025 | `docs/explanation/prepared-spill.md` | The converter MUST apply the output width limit after coefficient cancellation. | In the repeated-slot fixture, accept the five-term contrast at limit five. Reject the same row at limit four. | TEST | `python/sprezzatura/tests/native_prepared.py` |
+| NUM-026 | `docs/explanation/prepared-spill.md` | The spill verifier MUST evaluate the original coalesced observations independently of the expanded contrasts. | Compare windowed normals against the full original equations. Exercise a spilled solve with full restriction disabled. | TEST | `python/sprezzatura/tests/native_prepared.py` |
 
 ## C-NUM-009 Rational CPU oracle
 
@@ -220,12 +220,12 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** Native sessions use temporary workspaces. The tool reports results without preserving the checkpoints.
 
-**Implementation** `tools/oracles/oracle.py`
+**Implementation** `tools/oracles/oracle.cpp`, `tools/oracles/exact.cpp`, `tools/oracles/replay.sh`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-027 | `docs/explanation/oracle.md` | The oracle MUST enforce the normalized residual limit independently of the pointwise field tolerance. | Displace node [0, 1, 1] by half the field tolerance in the regression fixture. Expect zero out-of-range nodes and a failed comparison. | TEST | `tests/unit/oracle_test.py` |
-| NUM-028 | `docs/explanation/oracle.md` | The native oracle MUST compare continuous and resumed checkpoint bytes for both nonconstant fixtures. | Run the native comparison on ramp and coupled. Require identical checkpoints for budgets 1 plus 99 and 100. | DEMONSTRATION | `tools/oracles/oracle.py` |
+| NUM-027 | `docs/explanation/oracle.md` | The oracle MUST enforce the normalized residual limit independently of the pointwise field tolerance. | Displace node [0, 1, 1] by half the field tolerance in the regression fixture. Expect zero out-of-range nodes and a failed comparison. | TEST | `tools/oracles/oracle_test.cpp` |
+| NUM-028 | `docs/explanation/oracle.md` | The native oracle MUST compare continuous and resumed checkpoint bytes for both nonconstant fixtures. | Run the native comparison on ramp and coupled. Require identical checkpoints for budgets 1 plus 99 and 100. | DEMONSTRATION | `tools/oracles/oracle.cpp` |
 
 ## C-NUM-010 Exact-minimum witnesses
 
@@ -243,13 +243,13 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** The harness executes native sessions and creates temporary proof archives. Keep each distribution's JSON summary with its hashes.
 
-**Implementation** `tools/qualification/native_certificate.py`, `components/core/lean-verification/WindingPilot/Owned.lean`, `components/core/lean-verification/WindingPilot/Optimality.lean`
+**Implementation** `tools/qualification/native_certificate.cpp`, `components/core/lean-verification/WindingPilot/Owned.lean`, `components/core/lean-verification/WindingPilot/Optimality.lean`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-029 | `docs/explanation/certificate.md` | The campaign MUST require ten accepted fields per distribution run. | With the pinned toolchain, check the JSON summary for all ten native sessions across the five fixtures. | DEMONSTRATION | `tools/qualification/native_certificate.py` |
-| NUM-030 | `docs/explanation/certificate.md` | The campaign MUST require rejection of all ten field perturbations per distribution run. | For each session, increase the last entry by one. Require an `inconclusive` verdict with an owner counterexample. | DEMONSTRATION | `tools/qualification/native_certificate.py` |
-| NUM-031 | `docs/explanation/certificate.md` | AFTER a lost commit event, the recovery run MUST reproduce the uninterrupted journal bytes. | Retry each committed cursor and compare all generation payloads and current pointers with continuous replay. Require byte equality. | DEMONSTRATION | `tools/qualification/native_certificate.py` |
+| NUM-029 | `docs/explanation/certificate.md` | The campaign MUST require ten accepted fields per distribution run. | With the pinned toolchain, check the JSON summary for all ten native sessions across the five fixtures. | DEMONSTRATION | `tools/qualification/native_certificate.cpp` |
+| NUM-030 | `docs/explanation/certificate.md` | The campaign MUST require rejection of all ten field perturbations per distribution run. | For each session, increase the last entry by one. Require an `inconclusive` verdict with an owner counterexample. | DEMONSTRATION | `tools/qualification/native_certificate.cpp` |
+| NUM-031 | `docs/explanation/certificate.md` | AFTER a lost commit event, the recovery run MUST reproduce the uninterrupted journal bytes. | Retry each committed cursor and compare all generation payloads and current pointers with continuous replay. Require byte equality. | DEMONSTRATION | `tools/qualification/native_certificate.cpp` |
 
 ## C-NUM-011 Tile merge and initialization experiment
 
@@ -267,13 +267,13 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** The reader check uses temporary files. The experiment writes per-arm checkpoints, measured samples, restart audits and a report.
 
-**Implementation** `tools/oracles/tiles_oracle.py`, `benchmarks/tiles_e2.py`
+**Implementation** `tools/oracles/tiles_oracle.cpp`, `tools/oracles/tile_checks.hpp`, `benchmarks/tiles_e2.cpp`, `benchmarks/tiles_e2.hpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-032 | `docs/explanation/tiles.md` | The merge comparison MUST preserve the declared stored and observed support masks. | With the two-tile fixture, require the exact masks for 10,368 stored nodes and 10,367 observed nodes in each environment. | DEMONSTRATION | `tools/oracles/tiles_oracle.py` |
-| NUM-033 | `docs/explanation/tiles.md` | The merge MUST NOT assert global convergence from tile compatibility. | Inspect both merge receipts for a false global convergence flag on the synthetic scroll. | DEMONSTRATION | `tools/oracles/tiles_oracle.py` |
-| NUM-034 | `docs/explanation/tiles.md` | The initialization experiment MUST check each final field against the independent cosine solution. | For each arm, require a maximum absolute error of at most 1e-8 turn and exact readback of the published array. | DEMONSTRATION | `benchmarks/tiles_e2.py` |
+| NUM-032 | `docs/explanation/tiles.md` | The merge comparison MUST preserve the declared stored and observed support masks. | With the two-tile fixture, require the exact masks for 10,368 stored nodes and 10,367 observed nodes in each environment. | DEMONSTRATION | `tools/oracles/replay.sh` |
+| NUM-033 | `docs/explanation/tiles.md` | The merge MUST NOT assert global convergence from tile compatibility. | Inspect both merge receipts for a false global convergence flag on the synthetic scroll. | DEMONSTRATION | `tools/oracles/replay.sh` |
+| NUM-034 | `docs/explanation/tiles.md` | The initialization experiment MUST check each final field against the independent cosine solution. | For each arm, require a maximum absolute error of at most 1e-8 turn and exact readback of the published array. | DEMONSTRATION | `benchmarks/tiles_e2.cpp` |
 
 ## C-NUM-012 Paired CPU timing
 
@@ -291,9 +291,9 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** Runs start child processes and write artifacts. Pre-run hashing can warm filesystem caches. The results describe only the measured host and case.
 
-**Implementation** `benchmarks/paired.py`, `benchmarks/ramp.py`, `benchmarks/coarse.py`, `benchmarks/row_storage.py`
+**Implementation** `benchmarks/paired.cpp`, `benchmarks/paired.hpp`, `benchmarks/bench.hpp`, `tools/oracles/ramp.sh`, `benchmarks/coarse.cpp`, `tools/oracles/exact.cpp`, `benchmarks/row_storage.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-035 | `docs/migration/benchmarks.md` | IF a warm-up fails, THEN the paired timing screen MUST report failure. | After the simulated timing regression, set the first warm-up status to `FAIL`. Expect status `FAIL`. | TEST | `tests/unit/bench_paired_test.py` |
-| NUM-036 | `docs/migration/benchmarks.md` | The timing screen MUST NOT promote a candidate automatically. | For ten measured pairs with reference time 10 and candidate time 5, expect `PASS` with `promoted` false. | TEST | `tests/unit/bench_paired_test.py` |
+| NUM-035 | `docs/migration/benchmarks.md` | IF a warm-up fails, THEN the paired timing screen MUST report failure. | After the simulated timing regression, set the first warm-up status to `FAIL`. Expect status `FAIL`. | TEST | `tests/unit/bench_paired_test.cpp` |
+| NUM-036 | `docs/migration/benchmarks.md` | The timing screen MUST NOT promote a candidate automatically. | For ten measured pairs with reference time 10 and candidate time 5, expect `PASS` with `promoted` false. | TEST | `tests/unit/bench_paired_test.cpp` |

@@ -33,10 +33,11 @@ if the browser fails to start. The workflow installs Chromium as the runner user
 ```bash
 apt-get update
 apt-get install --no-install-recommends \
-  ca-certificates curl git unzip xz-utils zstd build-essential cmake ninja-build \
-  pkg-config python3 python3-venv libssl-dev zlib1g-dev liblapack3 libblosc-dev \
-  libzstd-dev liblz4-dev libsqlite3-dev libcurl4-openssl-dev nlohmann-json3-dev \
-  libtiff-dev libpng-dev libjpeg-dev uidmap dbus-user-session slirp4netns \
+  ca-certificates curl git zip unzip xz-utils zstd build-essential cmake ninja-build \
+  jq ruby pkg-config python3 python3-venv libssl-dev libicu-dev libxml2-dev zlib1g-dev liblapack3 libblosc-dev \
+  libzstd-dev liblz4-dev libsqlite3-dev libcurl4-openssl-dev nlohmann-json3-dev libboost-dev \
+  libtiff-dev libpng-dev libjpeg-dev liblapack-dev liblapacke-dev libminizip-dev libseccomp2 \
+  uidmap dbus-user-session slirp4netns \
   libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
   libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 \
   libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1 \
@@ -108,7 +109,7 @@ docker compose version
 docker buildx version
 ```
 
-Expect `name=rootless`. The [runner check](../../tools/ci/ci_runner.py) verifies
+Expect `name=rootless`. The [runner check](../../tools/ci/ci_runner.sh) verifies
 the socket owner's UID and cgroup. It selects this socket for the job,
 including the Studio restore test. In the bare runtime, Docker
 [maps container UID 0](https://docs.docker.com/engine/security/rootless/uid-gid-mapping/)
@@ -173,6 +174,9 @@ Keep read access restricted to trusted collaborators. Check repository policy be
 The automatic Linux workflows share one queue. Manual GPU jobs have a separate
 queue. The single service runs one job at a time across both queues.
 Builds use up to four workers. CPU jobs hide CUDA devices.
+Fast CI sets `SPREZZATURA_PARALLEL_CHECKS=1` to run four groups of independent
+checks after compilation. The pilot records results in plan order through the
+first failure. Local checks run serially by default.
 The [manual GPU procedure](gpu-runner.md) selects idle GPU 0 by default.
 Reserve a maintenance window before requesting both GPUs. The CI checks do not stop RAG.
 Device visibility controls cooperative software. It does not isolate workloads from a hostile process.

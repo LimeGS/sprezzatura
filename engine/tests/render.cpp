@@ -1,5 +1,6 @@
 #include "wf/arrays.hpp"
 #include "wf/json.hpp"
+#include "wf/mesh.hpp"
 #include "wf/render.hpp"
 
 #include <bit>
@@ -66,6 +67,32 @@ std::vector<float> tile(const Path& p, std::size_t index=0, std::size_t count=1)
         values.push_back(std::bit_cast<float>(bits));
     }
     return values;
+}
+
+// VOL-080. Unit pitch is below one ULP at this offset. The local map is
+// exactly (column, row, 2), so XYZ and the three CT planes need no tolerance.
+void translated_uv(const Path& root) {
+    Mesh mesh{{{0,0,2},{4,0,2},{4,4,2},{0,4,2}}, {{0,1,2},{0,2,3}}, {}};
+    for (const auto& p : mesh.vertices) mesh.uv.push_back({0x1p53+p[0],-0x1p53+p[1]});
+    Array owners;
+    const auto grid = rasterize_faces(mesh,1,owners);
+    Array ct{{5,5,5},{}};
+    for (int z=0;z<5;++z) for (int y=0;y<5;++y) for (int x=0;x<5;++x)
+        ct.data.push_back(100*z + 10*y + x);
+    const auto out = root / "translated";
+    export_tifxyz(out,grid,Geometry{},ct,{-1,0,1});
+    const auto decoded = read_tifxyz(out);
+    check(decoded.mask.shape == std::vector<std::size_t>{5,5});
+    check(read_json(out / "meta.json").at("ct_pixels").dump() == "[25,25,25]");
+    for (int i=0;i<3;++i) {
+        const auto layer = tile(out / "layers" / ("000"+std::to_string(i)+".tif"));
+        for (int y=0;y<5;++y) for (int x=0;x<5;++x) {
+            const auto p = 5*y+x;
+            check(decoded.mask.data.at(p)==1 && owners.data.at(p)==(y>x));
+            check(decoded.xyz.data.at(3*p)==x && decoded.xyz.data.at(3*p+1)==y && decoded.xyz.data.at(3*p+2)==2);
+            check(layer.at(256*y+x)==100*(i+1)+10*y+x);
+        }
+    }
 }
 
 void deep_stack(const Path& root) {
@@ -263,6 +290,7 @@ int main(int argc, char** argv) {
         check(fs::create_directory(root));
         if (argc==3 && std::string(argv[1])=="--deep") deep_stack(root);
         else {
+            translated_uv(root);
             render_clearance(root);
             run(root);
         }

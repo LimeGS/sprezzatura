@@ -124,12 +124,12 @@ if(TARGET sprezzatura_sdk)
     message(STATUS "Check Python bindings and extracted packages separately with the release build.")
   elseif(EXISTS "${PROJECT_SOURCE_DIR}/python" OR EXISTS "${PROJECT_SOURCE_DIR}/tests/integration")
     if(NOT EXISTS "${PROJECT_SOURCE_DIR}/python/sprezzatura/src/sprezzatura/workflow.py" OR
-       NOT EXISTS "${PROJECT_SOURCE_DIR}/tests/integration/workflow_sdk.py")
+       NOT EXISTS "${PROJECT_SOURCE_DIR}/python/sprezzatura/tests/workflow_sdk.py")
       message(FATAL_ERROR "Incomplete Python workflow SDK test inputs")
     endif()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
     add_test(NAME workflow-sdk-python
-             COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/tests/integration/workflow_sdk.py"
+             COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/python/sprezzatura/tests/workflow_sdk.py"
                      "${CMAKE_BINARY_DIR}/sdk-python-test")
     set_tests_properties(workflow-sdk-python PROPERTIES ENVIRONMENT
       "SPREZZATURA_LIBRARY=$<TARGET_FILE:sprezzatura_sdk>;PYTHONPATH=${PROJECT_SOURCE_DIR}/python/sprezzatura/src")

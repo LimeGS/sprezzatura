@@ -42,14 +42,27 @@ The native tests compare prepared files byte for byte with resident
 preparation across each axis. Other constraints, per-node flags and
 other session profiles can still require memory proportional to grid size.
 
-Run `python -I tests/integration/session_capacity.py build/sprezzatura` on a Linux
-release build with NumPy. The test uses a 2 × 2 × 57,001 grid and a
+Run the [session capacity regression](../../../engine/tests/stream_verify.cpp)
+on a Linux Release build with `WF_WORKFLOW=ON` and `BUILD_TESTING=ON`:
+
+```sh
+cmake --build build --target workflow_stream_verify_test sprezzatura
+build/engine/tests/workflow_stream_verify_test --session-capacity build/sprezzatura
+```
+
+The test uses a 2 × 2 × 57,001 grid and a
 44 MiB address-space limit for preparation, resume and verification in
 every case.
 The test checks an exact nonzero solution after one Jacobi PCG step,
 both verification modes and all 891 paged windows in four cases. These
 cover a positive reference weight at the last node, a scalar penalty,
 a single fixed node near the end of the grid and an implicit gauge.
+The test compares input and output NPY files against SHA-256 digests
+from the NumPy fixture at `0f96c2c`. These cover the NPY 1.0 header,
+C-order payload, little-endian Float64 values and boolean masks.
+The scalar case checks that reversing the payload byte order changes the digest.
+The first case also replays the result with the inherited memory limit.
+Both limits must reject a changed byte in the published mask.
 The native tests compare mixed anchors and references, including zero
 scalar and nodal weights, against resident preparation and verification
 across each strip axis. They also reject negative scalar weights, negative

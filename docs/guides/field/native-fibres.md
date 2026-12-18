@@ -182,7 +182,7 @@ The receipt records these times in seconds.
 ## Checks
 
 `engine/tests/fibre_stream.cpp` runs the coordinator with a stand-in
-worker. The [synthetic integration fixture](../../../tests/integration/native_inference_chain.py)
+worker. The [synthetic integration fixture](../../../engine/tests/native_inference_chain.cpp)
 checks the native stream. Published model comparisons remain historical.
 [Contract C-SDK-019](../../specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing)
 lists the requirements.

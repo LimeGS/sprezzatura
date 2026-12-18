@@ -87,7 +87,7 @@ Each row identifies the source boundary, the competing reading, its impact and t
 The shared [glossary](glossary.md) distinguishes six commonly confused concepts.
 These are array order versus physical axes, raw units versus turns, probability versus phase,
 the two `sprezzatura` entry points, Studio versus its Web UI, and verification versus qualification.
-The contributor review also distinguished a two-node library probe from a separate three-node session in [deployment](../deploy/native/verify_native.py).
+The contributor review also distinguished a two-node library probe from a separate three-node session in the [SDK image check](../python/sprezzatura/verify_runtime.py).
 The original keyword scan flagged seven lines. Four imprecise phrases were replaced.
 Three instances of “robust” describe a mathematical objective or its factors.
 
@@ -118,7 +118,7 @@ The Makefile adds repository checks. The standalone export keeps its C++ runtime
 | Medium | Redirecting a failed freeze directly to the lock could truncate the reviewed copy. | Generate a temporary file and replace the lock only after success. |
 | Low | Some active guides lacked a root path. Conjunction warnings included paired quantities and joint predicates. | Link all 83 active guides from the root graph. Retain the 14 advisory findings after reviewing each response. |
 
-The [negative suite](../tests/unit/specs_test.py) also covers duplicate keys and IDs, invalid states, unsupported omissions, unsafe paths,
+The [negative suite](../tests/unit/specs_test.cpp) also covers duplicate keys and IDs, invalid states, unsupported omissions, unsafe paths,
 missing or altered evidence, incorrect environment and revision, empty sets and inert command text.
 In a disposable worktree, changing GOV-004 from MUST to MAY and deleting GOV-004 each failed the locked check.
 Regenerating a local lock allowed a local check to pass. Comparing with the independent prior register detected both changes.
@@ -146,7 +146,7 @@ Hardware campaigns and full release checks use separate environments.
 | `make test-packages`, isolated product checks and `make test-profiles` | PASS. The SDK profile records 37 tests. These counts overlap other checks. |
 | `tools/packaging/package-cpp.sh` and archive checksum checks | PASS. 223 regular source files and 93 regular binary-package files. Neither archive contains Python source or notebooks. |
 | `make qualify PLAN=1` | Plan generated. Campaign execution remained NOT_RUN. |
-| `python -I tools/qualification/qualification.py check-matrix docs/migration` | Expected release refusal, exit 2. The historical inventory has 245 outstanding entries. |
+| `bash tools/qualification/qualification.sh check-matrix docs/migration` | Expected release refusal, exit 2. The historical inventory has 245 outstanding entries. |
 
 The last row comprises four obligations for each of 59 operations, plus nine release or identity items.
 These include the Studio inventory, repository and component identities, a real scroll, macOS arm64, Playwright with OIDC, GPU SLIM, multiple GPUs and P01.
@@ -165,7 +165,7 @@ Use the reviewed checkout for the following pins. Verify the index and result fi
 Changes to the protected inputs make the historical trace stale by design.
 
 ```sh
-python tools/repo/specs.py trace \
+build/repo/specs trace \
   --evidence records/spec-reports/2026-12-14-cpu/index.json \
   --environment 'Linux x86_64 CPU | CPython 3.12.16 | GCC 14.2.0 | CMake 3.31.10 Release -Werror | WF_CT,WF_CURL,WF_WORKFLOW=ON' \
   --source-sha256 4826e5201a60acecadf0e0642be33226822e5ee3b5667aec9ccd4e45cf6eecbc \

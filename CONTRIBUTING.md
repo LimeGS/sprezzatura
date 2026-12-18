@@ -86,7 +86,11 @@ ctest --test-dir build/cpp --output-on-failure --no-tests=error
 ## Reproduction
 
 For source verification, use a full Git checkout with the [pinned P02 tree](provenance/import.json).
-Use Python 3.12, Bash, Git, Make, a C++20 compiler and OpenSSL 3 development files for repository checks.
+Use Python 3.12, Bash, Git, Make, jq 1.7 with decimal support, a C++20 compiler and SQLite 3 development files for repository checks.
+Install Ruby with Psych for the YAML syntax tree in the CI workflow tests.
+Install `pkg-config` and the libxml2 development files for the documentation audit and its unit tests.
+Install ICU development files for Unicode handling in the specification checker.
+Install OpenSSL 3, Boost, nlohmann/json and zlib development files for the [certificate checks](docs/explanation/certificate.md).
 On Linux, install `flock` and `unzip` for the native and local SSH tests.
 
 | Command | Scope |
@@ -97,6 +101,9 @@ On Linux, install `flock` and `unzip` for the native and local SSH tests.
 | `make verify-pilot BINARY=build/cpp/sprezzatura-native` | Add native tests, the catalog and numerical comparisons. Run this after the full CPU build. |
 | `make qualify PLAN=1` | Inspect the release plan without running it. |
 
+Both `make check-fast` and `make verify-pilot` run `make bench-check`.
+Install the [benchmark dependencies](docs/migration/benchmarks.md#commands)
+first. The full CPU workflow job also runs `make bench-workflow-check`.
 The pilot needs no external CT data, model, CUDA, scientific Python libraries or running services.
 It does not run the original component suites.
 Read the [qualification guide](docs/migration/qualification.md) before running `make verify` or `make qualify`.
@@ -131,7 +138,7 @@ The wheel requires external contract and migration files. Keep this test separat
   See [active sources](provenance/active.lock.json), [historical sources](provenance/sources.lock.json),
   [reviewed changes](provenance/import.json) and [rollback](docs/migration/rollback.md).
 - Run `make deps-audit` to check the [static catalog](docs/migration/catalog.md).
-  Run `make history-check HOST=1` to compare the installed scientific parser with the historical snapshot.
+  Run `make history-check HOST=1 CLI=/path/to/winding-field-cli CORE=/path/to/winding-field` to compare the historical source parser with the snapshot.
   Verify the deployed image separately.
 - With a frozen external Core checkout and CPU dependencies, run `make parity CORE=/path/to/winding-field CAMPAIGN=/new/external/path`.
   Omit `CORE` to compare against the rational oracle alone.
@@ -160,6 +167,8 @@ how-to guides, reference and explanation. Add each new guide to the matching sec
   Put internal helpers in a `detail` namespace.
 - Run `make docs-check`. It builds the C API reference into `build/docs/api`
   and fails on any undocumented public symbol or comment error. It needs Doxygen 1.9 or later.
+- Run `make docs-audit` from the repository root to check the guide indexes and shell examples.
+  `make check-fast` includes the auditor tests (`make docs-audit-test`).
 - To preview the published site, run `make docs-site` after installing
   `docs/requirements.txt` (see [docs/api.md](docs/api.md#build-the-documentation-site)).
   Main deploys it to <https://limegs.github.io/sprezzatura/>.

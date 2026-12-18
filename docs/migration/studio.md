@@ -14,15 +14,17 @@ the Studio import. Keep them frozen for future comparisons.
 1. Verify the source snapshots.
 2. Use Python 3.12 from the repository root for the first two commands.
 3. For the optional third command, activate the CLI scientific environment.
+   Set `CLI` and `CORE` to the historical source checkouts.
    Use only trusted source paths. The host check loads code from these paths.
 
 ```sh
-python tools/studio/studio_matrix.py
-python -m unittest discover -s tests -p 'studio*.py'
-python tools/studio/studio_matrix.py --host
+python studio/tools/studio_matrix.py
+python -m unittest discover -s studio/tests/standalone
+python studio/tools/studio_matrix.py --host --cli "$CLI" --core "$CORE"
 ```
 
-For separate reference checkouts pass `--studio PATH --cli PATH --core PATH`.
+The root `check-fast` and `verify-pilot` targets run the standalone Studio tests with the Python standard library.
+Studio also collects them with pytest. Use `--studio PATH` to select another Studio checkout for the audit.
 Set `STUDIO_B_ROOT` for unit tests outside the imported layout.
 The host check runs Studio's introspector in a fresh subprocess and checks
 the origins of the CLI, contracts and Core modules.
@@ -49,7 +51,7 @@ IDs and digest against the host matrix. Studio repeats this comparison
 with the parser captured inside the selected immutable CUDA image before
 generating or verifying its runtime lock. The parser digest excludes the
 interpreter and package paths. Review a mismatch before freezing any
-new contract. Use `make history-check HOST=1`
+new contract. Use `make history-check HOST=1 CLI="$CLI" CORE="$CORE"`
 with the scientific interpreter to compare the source capture. All four
 candidate results per operation still require deployment evidence.
 

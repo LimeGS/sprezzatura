@@ -18,5 +18,13 @@ dist/
 node_modules/
 .verify/
 /components/core/src/*.py
+/components/core/tests/*.py
+/components/core/tools/*.py
+/components/core/examples/*.py
+/components/core/benchmarks/performance/*.py
+/components/core/benchmarks/winding/*.py
+/components/core/lean-verification/__init__.py
+/components/core/lean-verification/bridge/*.py
+/components/core/lean-verification/scripts/*.py
 artifacts/
 runs/

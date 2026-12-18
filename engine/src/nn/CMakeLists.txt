@@ -48,6 +48,16 @@ set_target_properties(sprezzatura-nn PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAK
 install(TARGETS sprezzatura-nn RUNTIME DESTINATION bin COMPONENT cpp)
 
 if(BUILD_TESTING)
+  if(WF_WORKFLOW)
+    find_package(ZLIB REQUIRED)
+    add_executable(native_inference_chain ${PROJECT_SOURCE_DIR}/engine/tests/native_inference_chain.cpp
+                   ../workflow/json.cpp)
+    target_include_directories(native_inference_chain PRIVATE ${PROJECT_SOURCE_DIR}/engine/include)
+    target_compile_features(native_inference_chain PRIVATE cxx_std_20)
+    target_link_libraries(native_inference_chain PRIVATE OpenSSL::Crypto ZLIB::ZLIB ${CMAKE_DL_LIBS})
+    set_target_properties(native_inference_chain PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
+    wf_flags(native_inference_chain)
+  endif()
   foreach(mode IN ITEMS "fp32;first" "fp32;last" "bf16;first" "bf16;last")
     list(GET mode 0 precision)
     list(GET mode 1 layout)

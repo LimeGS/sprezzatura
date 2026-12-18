@@ -74,7 +74,13 @@ case "$2" in
         cd "$folder/src"
         export WINDING_FLATBOI_OFFLINE=1 CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
         rc=0
-        "$3" tools/qualification/verify_cli_import.py --reference "$4" --output "$folder/results" --steps review,flags,golden,e2e-demo,cross-version || rc=$?
+        if [[ -f tools/qualification/verify_cli_import.sh ]]; then
+            verifier=(bash tools/qualification/verify_cli_import.sh)
+        else
+            # Original migration/p05-recovery bundles predate the Bash verifier.
+            verifier=("$3" tools/qualification/verify_cli_import.py)
+        fi
+        REFERENCE_PYTHON="$3" "${verifier[@]}" --reference "$4" --output "$folder/results" --steps review,flags,golden,e2e-demo,cross-version || rc=$?
         for item in source receipt assessment; do
             if [[ -s "$folder/results/$item.json" ]]; then cat "$folder/results/$item.json"; echo; else rc=1; fi
         done

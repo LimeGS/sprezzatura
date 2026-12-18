@@ -102,7 +102,7 @@ python -m pip install ./python/sprezzatura
 export PATH="$VIRTUAL_ENV/bin:$PWD/build/runtime/bin:$PATH"
 sprezzatura-sdk --help
 sprezzatura-sdk --backend cpu plan tests/fixtures/oracle/coupled.rows
-python -I tests/integration/sdk_integration.py tests/fixtures/oracle
+python -I python/sprezzatura/tests/sdk_integration.py tests/fixtures/oracle
 ```
 
 Install only the adapters you use. The base package and `[solver]` keep
@@ -259,8 +259,8 @@ its pinned historical checkout.
 ```sh
 make reference-packages OUT="$BUNDLE/packages"
 (cd "$BUNDLE/packages" && python -m pip install --no-index --no-deps --require-hashes -r reference.txt)
-python -I tools/qualification/installed_identity.py --root "$PWD"
-python -I tests/integration/sdk_rollback.py
+PYTHON=python bash tools/qualification/installed_identity.sh --root "$PWD"
+python -I python/sprezzatura/tests/sdk_rollback.py
 ```
 
 Run the following example in a new workspace using an original local
@@ -312,7 +312,7 @@ verification. The scientific CLI's `prepared verify` returns 3 in this case.
 
 ### From a verified field to CT and TIFXYZ
 
-The [CPU mesh notebook](../../notebooks/prepared_mesh.ipynb) builds its own
+The [CPU mesh notebook](../../python/sprezzatura/examples/prepared_mesh.ipynb) builds its own
 synthetic observations and checks the reconstructed field against an
 analytic ramp. Its demonstration stops at the mesh.
 
@@ -414,7 +414,7 @@ cmake --build build/cpu --parallel 2
 export PATH="$VIRTUAL_ENV/bin:$PWD/build/cpu:$PATH"
 export WF_SOLVER_LIBRARY="$PWD/build/cpu/libwf_solver.so"
 sprezzatura-sdk doctor --library "$WF_SOLVER_LIBRARY"
-python -I tests/integration/solver_binding.py
+python -I python/sprezzatura/tests/solver_binding.py
 ```
 
 ```python
@@ -430,7 +430,7 @@ print(report.converged, report.relative_residual)
 Pass a `FieldProblem` or prepared bytes. Optional `amg=True` selects AMG.
 For ordered Schwarz, use `block_size` with optional `workers` and `coarse_factor`.
 Each solve starts over. See the [ABI decision](../adr/0009-solver-binding.md)
-and [notebook](../../notebooks/prepared_cpu.ipynb).
+and [notebook](../../python/sprezzatura/examples/prepared_cpu.ipynb).
 
 ## Optional operators and profiles
 
@@ -542,7 +542,7 @@ restart. The reference implementations remain available.
 
 Supply the original CT, an AFV file with its coordinate frame, and a complete
 Lasagna v2 manifest. The latter needs scalar grad_mag, nx, ny and cos channels.
-Classical demo exports lack cos. The [integration case](../../tests/integration/scientific_sdk.py)
+Classical demo exports lack cos. The [integration case](../../python/sprezzatura/tests/scientific_sdk.py)
 uses a synthetic cosine of known period to exercise the full import.
 Replace the two input paths below with compatible products. For external
 winding-surface predictions use `winding_tiles` in place of `lasagna_input`.
@@ -600,7 +600,7 @@ For an explicit CPU comparison use `solver="lscm"` and
 `stages="ct"` later with the same mesh, settings and output directory
 to avoid a second UV solve. The CPU export checks the memory limit and disk reserve.
 Expose the memory limit to the process. Leave the configured disk reserve
-available for each stage. Run `python -I tests/integration/scientific_sdk.py`
+available for each stage. Run `python -I python/sprezzatura/tests/scientific_sdk.py`
 for the offline scientific integration check. Add `--sheets` on a suitable
 Linux runner to exercise the separate CPU UV and CT stages.
 
@@ -642,5 +642,5 @@ coordinates and masks with the installed CLI, checks restart and rejects a
 damaged turn. The optional CUDA export remains disabled for this CPU check.
 
 ```sh
-"$SCIENCE_PYTHON" -I tests/integration/sdk_notebook.py
+SPREZZATURA_REFERENCE_CHECKOUT="$CHECKOUT" "$SCIENCE_PYTHON" -I python/sprezzatura/tests/sdk_notebook.py
 ```

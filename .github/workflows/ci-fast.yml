@@ -15,6 +15,7 @@ env:
   CUDA_VISIBLE_DEVICES: ''
   # Keep CPU checks independent of the host NVIDIA driver.
   SPREZZATURA_NVML: ''
+  SPREZZATURA_PARALLEL_CHECKS: '1'
   CMAKE_BUILD_PARALLEL_LEVEL: '4'
   MAX_JOBS: '4'
   OMP_NUM_THREADS: '1'
@@ -52,17 +53,19 @@ jobs:
             (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) ||
             'HEAD~1' }}
         run: |
-          plan=$(python tools/repo/check.py affected --base "$BASE")
+          plan=$(PYTHON=python bash tools/repo/check.sh affected --base "$BASE")
           echo "$plan"
-          native=$(python -c 'import json,sys; print(str("native" in json.load(sys.stdin)["pilot_checks"]).lower())' <<<"$plan")
+          native=$(jq -r '.pilot_checks | index("native") != null' <<<"$plan")
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then native=true; fi
           echo "native=$native" >> "$GITHUB_OUTPUT"
       - name: Check specifications, sources and unit tests
         run: |
-          python -m pip install PyYAML==6.0.3
-          make docs-audit PYTHON=python
-          make check-fast PYTHON=python
-          python -I tests/integration/ci_workflows.py
+          make -j4 docs-audit build/repo/specs pilot-tools
+          # verify-pilot includes every check-fast job.
+          if [[ "${{ steps.plan.outputs.native }}" != true ]]; then
+            make check-fast PYTHON=python -j4
+          fi
+          bash tests/integration/ci_workflows.sh
       - name: Check the C API reference
         run: make docs-check
       - name: Build and test the solver, CT sampler and CPU inference
@@ -73,4 +76,4 @@ jobs:
           ctest --test-dir "$RUNNER_TEMP/fast" --parallel 4 --output-on-failure --no-tests=error
       - name: Compare the native solver with the rational oracle
         if: steps.plan.outputs.native == 'true'
-        run: make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/fast/sprezzatura-native"
+        run: make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/fast/sprezzatura-native" -j4

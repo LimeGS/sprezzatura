@@ -46,6 +46,48 @@ The [native release checklist](native-studio.md) describes the active campaign. 
 
 Use `make qualify PLAN=1` to inspect the active matrix without allocating hardware or claiming a result. The release evidence check stays open until its independent requirements have been satisfied.
 
+### Field verification and checkpoints
+
+CTest runs `field-solver` and `field-checkpoint` directly against the CPU library.
+They cover the streamed residual, encoded gauge, checkpoint codec, publication and writer lease.
+The CPU campaign also runs [field-buffers](../../python/sprezzatura/tests/native_buffers.py).
+Core calls the installed SDK for native block solves and reads back the saved field and support mask.
+
+Use `bash tools/oracles/run.sh` for the native [PCG and Schwarz checks](../explanation/oracle.md)
+and [AMG check](../ref/native.md#resident-smoothed-aggregation-pcg).
+For historical comparisons, [replay the pinned Python oracles](../explanation/oracle.md#historical-core-comparison)
+with `CORE_PYTHON` for the upstream checkout or `SCIENCE_PYTHON` for installed AMG.
+
+Use an isolated environment with the current SDK and reference Core.
+Set `WF_SOLVER_LIBRARY` to the matching host library. The checkpoint comparison
+also requires the historical Python CLI from `d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2`.
+Run [native_global.py](../../python/sprezzatura/tests/native_global.py) to compare the SDK with the independent Core field operator.
+Run [native_checkpoint.py](../../python/sprezzatura/tests/native_checkpoint.py) to compare the SDK writer with Core readers and test CLI budget extension.
+
+The [prepared workflow test](../../python/sprezzatura/tests/native_prepared.py) compares two installed producers.
+Install the current SDK and reference Core in `SCIENCE_PYTHON`.
+In a separate environment, install Core, CLI and SDK from the same historical revision.
+Export `SPREZZATURA_PREPARED_REFERENCE_PYTHON` with that environment's absolute Python path.
+Use a private copy of the CPU build for both tests. Put its `sprezzatura-native` on `PATH`
+and set `SPREZZATURA_LIBRARY` to its `libsprezzatura`. Rebuilding in place can invalidate a session.
+
+```sh
+"$SCIENCE_PYTHON" -I python/sprezzatura/tests/native_prepared.py \
+  NativePrepared.test_cross_frontend NativePrepared.test_masked_free_node
+"$SPREZZATURA_PREPARED_REFERENCE_PYTHON" -I python/sprezzatura/tests/native_prepared.py NativePrepared.test_historical_mesh
+```
+
+The first case checks the current SDK field against the analytic solution and the historical producer.
+The SDK receipt reports `max_abs_error` against the analytic solution and
+`max_abs_vs_historical` against the field published by the historical producer.
+It passes the original historical receipts to the [Studio reader](../../studio/tests/standalone/native_observation.py)
+with `-I -S`. Expect `PAUSED`, `FAILED` for the stale receipt and `COMPLETE` for the resumed generation.
+The masked corner has one free value. Its three edge weights are 2, 1 and 1.
+Both producers must return −0.5 turns there. Removing its weight would give −0.6 turns.
+The historical mesh case checks `extract()` and requires the CLI mesh dependencies, including `scikit-image`.
+To record the two producers and the historical mesh separately, set
+`SPREZZATURA_CROSS_FRONTEND_RECEIPT` and `SPREZZATURA_PREPARED_RECEIPT` to distinct new files.
+
 ### Current GPU checks
 
 Reserve GPU 0 for `make test-cuda` or GPUs 0 and 1 for `make test-multigpu`.
@@ -57,7 +99,7 @@ directory. The two-device job compares SDK fields and checkpoint history
 on one and two workers, including restarts in both directions. The split CT crop checks
 two sweeps and refusal of a changed device order.
 
-The Core [Schwarz precision checks](../../components/core/benchmarks/winding/schwarz_precision.py)
+The Core [Schwarz precision checks](https://github.com/LimeGS/sprezzatura/blob/2a158bd47a8ef9ac188b89c1467e47cd8d433306/components/core/benchmarks/winding/schwarz_precision.py)
 run separately with `--device cuda:0` and `--kernel eager` or `--kernel fused`.
 For the separate Core comparison, set `RUN` to an existing private directory
 outside the checkout. Keep both devices reserved.
@@ -72,7 +114,7 @@ UUIDs in `CUDA_VISIBLE_DEVICES` for `compare-gpus`. Use a new log.
 
 ```sh
 (set -C
- "$RUN/multigpu/ci-python/bin/python" -I tools/qualification/qualification.py compare-gpus > "$RUN/multigpu.log")
+ PYTHON="$RUN/multigpu/ci-python/bin/python" bash tools/qualification/qualification.sh compare-gpus > "$RUN/multigpu.log")
 ```
 
 The standalone command emits the measurement only. The second colour
@@ -126,9 +168,10 @@ separate from the active A1/B1 campaign.
 
 The installed-identity gate checks the recorded Python inventory, import
 resolution and tracked resources for the three installed distributions.
-The full CPU path runs the [AMG comparison](../../tools/oracles/amg_oracle.py) and the
-installed [prepared workflow](../ref/sdk.md). The `verify` and `qualify` targets also compare a
-[tile merge](../explanation/tiles.md) against reference A using REFERENCE_PYTHON and CLI.
+The full CPU path ran the [AMG comparison](../ref/native.md#resident-smoothed-aggregation-pcg)
+and the installed [prepared workflow](../ref/sdk.md). The historical `verify` and
+`qualify` targets also compared a [stored tile merge](../explanation/tiles.md#historical-stored-tile-comparison)
+against reference A using `REFERENCE_PYTHON` and `CLI`.
 
 Full CPU campaigns build the C++ field library and run the native test,
 [SDK comparison](../ref/field-sdk.md) and [synthetic CT pipeline](../ref/field-pipeline.md).
@@ -145,8 +188,8 @@ Missing or mismatched authorization blocks the job. The launcher selects
 physical indices on the host and sets visibility for the child processes.
 Dry plans and CPU jobs need no reservation.
 Set `CUDAARCHS` to the actual device architectures for the fresh CMake build.
-Both run [the one-device comparison](../../tests/integration/cuda_field.py). The multi-GPU
-campaign also checks [worker activity and restart](../../tests/integration/cuda_multi_field.py)
+Both run [the one-device comparison](../../python/sprezzatura/tests/cuda_field.py). The multi-GPU
+campaign also checks [worker activity and restart](../../python/sprezzatura/tests/cuda_multi_field.py)
 on ordinals 0 and 1. Keep the GPU SLIM and real-volume evidence separate.
 
 ## Local targets
@@ -165,7 +208,7 @@ make verify CORE=/path/to/winding-field CLI=/path/to/winding-field-cli OUT=/tmp/
   Schwarz FP32/FP64 comparison. The full CPU campaign runs the installed
   `scientific-sdk` case with `--sheets` to publish LSCM UV and CT products
   from the synthetic reconstruction. This requires a readable memory cgroup
-  on Linux. The shorter `"$SCIENCE_PYTHON" -I tools/qualification/qualification.py field-sdk`
+  on Linux. The shorter `PYTHON="$SCIENCE_PYTHON" bash tools/qualification/qualification.sh field-sdk`
   check stops at the atlas for this fixture. Tests run with CUDA hidden. Explicit
   references enable the frozen Python comparison. `test-resume` is a
   smaller selection for checkpoint changes.
@@ -245,7 +288,8 @@ as the receipt alone cannot authenticate hardware.
 
 Run `make test-profiles OUT=/new/path` with Python 3.12, the root build
 dependencies from the README, and the candidate `sprezzatura-native` on
-PATH. The script exports the committed SDK tree twice, sets SOURCE_DATE_EPOCH
+PATH. The [SDK profile check](../../python/sprezzatura/tests/sdk_profile.py)
+exports the committed SDK tree twice, sets SOURCE_DATE_EPOCH
 to its last commit time and runs `python -m build --no-isolation` in fresh
 directories. It requires byte-identical wheels and equal source paths, file
 modes and file contents in the two source distributions. Archive timestamps
@@ -254,13 +298,13 @@ can differ. Keep the first pair under `dist/` with `summary.json`.
 The wheel is installed with `--no-index --no-deps` into a fresh virtual
 environment. The check compares installed distributions to the bootstrap
 inventory, runs `pip check`, checks the type marker and CLI help, plans the
-coupled CPU fixture, and runs `tests/integration/sdk_integration.py` against that install.
+coupled CPU fixture, and runs `python/sprezzatura/tests/sdk_integration.py` against that install.
 A successful receipt covers only the minimal SDK and its native process.
 Science, CUDA and Studio have separate checks.
 
 The Linux pilot and `make qualify` require the
 [Python-free CPU runtime comparison](../ref/native.md#run-without-python-in-the-image)
-on an Ubuntu x86-64 host with a local Docker daemon. For a standalone
+on an Ubuntu x86-64 host with `jq` and a local Docker daemon. For a standalone
 profile add `BARE_RUNTIME=1`. A null `bare_runtime` entry means this check
 was omitted. Other SDK builds, including the macOS pilot, remain independent
 of Docker.
@@ -344,8 +388,10 @@ It records integer `exit` zero, `fallback` false and `requested_backend` equal t
 must have the result `"PASS"`. Include the exact assertion listed for the
 operation in [operation-checks.json](../../records/operation-checks.json).
 The first two segments identify the comparator in
-[operation_science.py](../../tools/qualification/operation_science.py) or
-[operation_research.py](../../tools/qualification/operation_research.py).
+[operation_science.py](https://github.com/LimeGS/sprezzatura/blob/b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd/tools/qualification/operation_science.py) or
+[operation_research.py](https://github.com/LimeGS/sprezzatura/blob/b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd/tools/qualification/operation_research.py).
+Use the [historical replay](operation-replay.md#run-the-installed-operations-on-synthetic-inputs)
+to inspect those checks in isolation.
 The final segment names the required observation. For `wf.scroll_surface`,
 the assessment must record
 `operation_science.check_surface_maps.reduced_windows_match_full_resolution_maps`.
@@ -377,7 +423,7 @@ To inspect a prepared inventory without running hardware jobs, set
 `QUALIFICATION_EVIDENCE` to the campaign directory and run the following.
 
 ```sh
-python -I tools/qualification/qualification.py check-matrix "$QUALIFICATION_EVIDENCE"
+bash tools/qualification/qualification.sh check-matrix "$QUALIFICATION_EVIDENCE"
 ```
 
 The matrix command reports unresolved checks in `outstanding`. Exit 2
@@ -441,7 +487,7 @@ Each change passes through four tiers on `gpu-1` after activation:
 | Lean | 06:30 UTC on `main`; manual | Proofs, bridges, installed certificate | 25 minutes |
 | Nightly | 06:00 UTC on `main`; manual Linux run | Full Release CTest including CLI, SDK and fuzzers, Core, Studio, sanitizers, clang-tidy when installed, coverage and installed science | Overnight |
 
-`tools/repo/check.py affected` selects the fast checks from the changed paths.
+`bash tools/repo/check.sh affected` selects the fast checks from the changed paths.
 A pull request that changes only guides skips the engine build. The 15 minutes
 start when the runner starts the job. Queue time is separate.
 The nightly run tests the tip of `main`. A failure there blocks the next release.

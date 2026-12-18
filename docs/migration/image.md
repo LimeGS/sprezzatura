@@ -4,11 +4,22 @@ Build the CPU worker from the same committed revision as the API. Stage only tra
 
 ```sh
 make test-packages OUT=/tmp/sprezzatura-dist
-python tools/build_image.py /tmp/sprezzatura-dist --stage-only /tmp/sprezzatura-context
-python tools/build_image.py /tmp/sprezzatura-dist --variant cpu
+bash tools/packaging/build_image.sh /tmp/sprezzatura-dist --stage-only /tmp/sprezzatura-context
+bash tools/packaging/build_image.sh /tmp/sprezzatura-dist --variant cpu
 ```
 
 Each output directory must be new. Staging returns `NOT_RUN`. The local build checks the executable digest against the builder output using the inspected image ID, with networking disabled. It does not push an image. Production still needs independent image provenance and qualification of the actual deployment.
+
+Staging uses Bash, Git, jq, GNU command-line tools and `unzip` on Linux.
+The [wheel check](../../tools/packaging/wheel_record.sh) compares the indexed
+digest, distribution metadata and source files with the committed project.
+Use the default distribution to stage without Core history. A comparison
+distribution requires the [archived Core tree](../../components/README.md)
+and a matching `reference.txt`. Keep `science.txt` limited to the SDK.
+
+The builder runs the staged [shell verifier](../../deploy/native/verify_native.sh)
+in the read-only worker. It compares the measured SHA-256 with the separate
+`engine.sha256` receipt before running `sprezzatura --help`.
 
 For the combined stack, follow [Studio](../../studio/README.md). The API and worker share the same binary digest and a directory owned by UID 10001. Use a private filesystem and retain the compatible worker image with each backup.
 
@@ -18,6 +29,27 @@ For host-side Studio mesh extraction from a chunked checkpoint, build
 `wf_solver` beside `sprezzatura-mesh`. The local launcher sets
 `WF_SOLVER_LIBRARY` to that build. If you launch the adapter directly, set
 the variable to the absolute path of the matching host library.
+
+## Verify a separate SDK image
+
+Staging writes the wheel, pins and two verification scripts under `candidate/`,
+outside the worker build context `src/`. `science.json` records both script
+digests. Keep a trusted copy of the staged manifest for comparison.
+
+The [SDK build fragment](../../deploy/native/build.Dockerfile) uses the staging
+directory as its build context. Supply a Linux toolchain, `uv`, the Python
+3.12 environment `/opt/winding-field` and `TORCH_VARIANT=cpu`. The fragment
+installs the pinned SDK offline. It runs the [SDK check](../../python/sprezzatura/verify_runtime.py)
+with isolated Python. The worker build does not run this fragment.
+
+Before importing the SDK, the check compares the exact wheel name and hash in
+`science.txt` with `science.json`. It verifies the script hashes, native files,
+installed distribution and module origins. It rejects a shadowed package or
+module. The CPU library probe uses two nodes. A separate three-node session
+checks pause, restart, snapshot and agreement with the shared solver.
+Compare the `PASS` receipt with the staged revision, native sources, wheel
+digest and independently measured executable digest. The CUDA branch checks
+library bytes without probing a device. Studio staging accepts only CPU.
 
 ## Build an integrated image
 

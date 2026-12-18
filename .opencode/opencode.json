@@ -36,10 +36,10 @@
         {"action":"shell", "resource":"git rev-parse HEAD", "effect":"allow"},
         {"action":"shell", "resource":"git status --short", "effect":"allow"},
         {"action":"external_directory", "resource":"*", "effect":"ask"},
-        {"action":"shell", "resource":"python3.12 benchmarks/paired.py freeze *", "effect":"ask"},
-        {"action":"shell", "resource":"python3.12 benchmarks/paired.py run *", "effect":"ask"},
-        {"action":"shell", "resource":"python3.12 benchmarks/paired.py report *", "effect":"ask"},
-        {"action":"shell", "resource":"python3.12 tools/repo/bench.py *", "effect":"ask"}
+        {"action":"shell", "resource":"build/benchmarks/paired freeze *", "effect":"ask"},
+        {"action":"shell", "resource":"build/benchmarks/paired run *", "effect":"ask"},
+        {"action":"shell", "resource":"build/benchmarks/paired report *", "effect":"ask"},
+        {"action":"shell", "resource":"build/benchmarks/bench *", "effect":"ask"}
       ]
     },
     "native-engineer": {

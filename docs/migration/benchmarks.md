@@ -51,17 +51,34 @@ transitive dependencies externally. Distinct wrapper bytes alone cannot establis
 
 ## Commands
 
+Use GNU Make, a POSIX C++20 compiler, OpenSSL 3 and the nlohmann JSON
+and Boost headers. On Debian install `libssl-dev`, `openssl`,
+`nlohmann-json3-dev` and `libboost-dev`. Build only the paired executable
+with `make -f benchmarks/Makefile build/benchmarks/paired`.
+`make bench-check` runs the CPU unit tests without the workflow libraries.
+For all executables, first build the [native workflow](../../README.md#quick-start)
+with `WF_WORKFLOW=ON`. Run `make bench-build BUILD=build/cpp` with that
+build directory. `make bench-workflow-check BUILD=build/cpp` also needs
+the native test targets, Bash and jq. Use a fresh binary directory when
+switching builds (`BIN=build/other-benchmarks`).
+
 Set `SPEC` to the protocol JSON path and `CASE` to its case ID.
 Use new paths for `LOCK` and `NEW_CAMPAIGN`. Run from the repository root.
 
 ```sh
-python benchmarks/paired.py freeze "$SPEC" "$LOCK"
-python benchmarks/paired.py run "$LOCK" "$NEW_CAMPAIGN" --case "$CASE"
-python benchmarks/paired.py report "$NEW_CAMPAIGN"
-python -B -m unittest discover -s tests -p 'bench*.py'
+build/benchmarks/paired freeze "$SPEC" "$LOCK"
+build/benchmarks/paired run "$LOCK" "$NEW_CAMPAIGN" --case "$CASE"
+build/benchmarks/paired report "$NEW_CAMPAIGN"
+make bench-check
 ```
 
-The [harness test](../../tests/unit/bench_paired_test.py) runs a complete example
+The lock pins the native harness binary. Keep that executable for reporting.
+Freeze a new lock after a rebuild or a change from the historical Python harness.
+`make bench LOCK=... OUT=... CASE=...` and `make bench-report OUT=...` use
+the default executable. Read the exit codes below from the executable directly:
+Make maps a failed recipe to its own status.
+
+The [harness test](../../tests/unit/bench_paired_test.cpp) runs a complete example
 with real subprocesses. It exercises rejection of changed data, self-comparisons,
 incorrect implementations, failed quality checks and altered samples.
 
@@ -103,7 +120,7 @@ GPU, multi-GPU and scientific qualification.
 ## Guarded storage
 
 On Linux, use a fresh directory with
-`python benchmarks/row_storage.py /absolute/path/sprezzatura-native /new/campaign`.
+`build/benchmarks/row_storage /absolute/path/sprezzatura-native /new/campaign`.
 The protocol fixes a diagonal 65,536-node problem, a 128 MiB child address-space
 ceiling, two warm-up pairs, ten measured pairs and seed 723. It uses the paired
 harness to balance order and bootstrap median time ratios. Each child starts
@@ -114,3 +131,9 @@ same executable and partition with resident rows. The candidate spills rows.
 Peak RSS comes from wait4 and includes the short fork phase before exec. A
 shared host and anonymous temporary files limit interpretation of memory and
 storage throughput. Do not promote a default based on this fixture.
+
+The storage, spill and coarse comparisons require CPU FP64 multiplicative
+Schwarz receipts with the expected partition and canonical WFROWS1 digest.
+The integer storage fixtures have pinned canonical bytes. The [exact
+oracle](../../tools/oracles/exact.cpp) generates the canonical ramp and
+coupled inputs independently of the executable.

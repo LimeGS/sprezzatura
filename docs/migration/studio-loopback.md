@@ -4,7 +4,7 @@
 [native queue](../guides/studio/runbook.md). The following steps require
 the former CLI installation.
 
-The Linux `installed-science` job runs these checks after it builds the CLI.
+The Linux `installed-science` job now checks the native worker. Run the historical checks separately.
 Use a fresh checkout, Python 3.12, uv, Node 22 and the Chromium system libraries.
 Set `SCIENCE_PYTHON` to the absolute path of the Python executable in the
 environment that contains the installed CLI and Core wheels.
@@ -20,9 +20,9 @@ From the repository root, run these commands.
   npm run build
   npx --no-install playwright install chromium --only-shell
 )
-studio/.venv/bin/python -I -B tools/qualification/operation_replay.py \
+studio/.venv/bin/python -I -B studio/tools/operation_replay.py \
   --cli-python "$SCIENCE_PYTHON" --output operations.json
-studio/.venv/bin/python -I -B tools/studio/studio_loopback.py \
+studio/.venv/bin/python -I -B studio/tools/studio_loopback.py \
   --cli-python "$SCIENCE_PYTHON"
 ```
 
@@ -42,9 +42,11 @@ the token against a temporary local key server. The test uses SQLite.
 Do not supply deployment credentials.
 
 To check the historical snapshot, omit `--cli-python` from the second command.
-For a candidate snapshot, replace that option and its value with
-`--contract /path/to/cli-contract.snapshot.json`. This enables production
-contract checks and requires the matching `runtime.lock.json` beside the snapshot.
+The local rehearsal sets `STUDIO_NATIVE_ONLY=0` to expose the historical worker routes.
+The `--contract /path/to/cli-contract.snapshot.json` profile retains production
+settings and requires the matching `runtime.lock.json` beside the snapshot.
+Current production settings require the native worker and exclude the historical
+worker routes. This historical rehearsal cannot pass against that configuration.
 
 The tests do not verify a deployed login provider, reverse proxy, production
 database, container image or execution of a scientific job on a worker.
@@ -61,7 +63,7 @@ For a native Linux PostgreSQL installation, put `initdb`, `postgres` and
 `pg_isready` on PATH. The server uses loopback TCP and a new SCRAM password.
 
 ```sh
-studio/.venv/bin/python -I -B tools/studio/studio_loopback.py \
+studio/.venv/bin/python -I -B studio/tools/studio_loopback.py \
   --cli-python "$SCIENCE_PYTHON" --postgres local
 ```
 
@@ -80,7 +82,7 @@ To run the production worker process, set `CLI_IMAGE_ID` to the
 for the current commit. Use a dedicated local rootless daemon.
 
 ```sh
-studio/.venv/bin/python -I -B tools/studio/studio_loopback.py \
+studio/.venv/bin/python -I -B studio/tools/studio_loopback.py \
   --cli-python "$SCIENCE_PYTHON" --postgres docker --worker-image "$CLI_IMAGE_ID"
 ```
 
@@ -101,7 +103,7 @@ Use an independent Studio environment, the installed science CLI and the
 local PostgreSQL programs listed above. Choose a new output file.
 
 ```sh
-studio/.venv/bin/python -I -B tools/studio/studio_recovery.py \
+studio/.venv/bin/python -I -B studio/tools/studio_recovery.py \
   --cli-python "$SCIENCE_PYTHON" --output recovery.json
 ```
 

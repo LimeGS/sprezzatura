@@ -209,6 +209,9 @@ Merged field values and proposed levels use the raw field unit. Affine
 corrections, seam errors and phase offsets in the receipt use turns.
 Use `phase_weights` in the merge object for circular phase calibration.
 The command `scroll merge` requires an explicit tile list.
+The result reports `anchors` in tile order. Each label identifies the
+orientation rule used for that tile, such as `coarse` for a shared prior
+or `provided` when the command keeps the supplied orientation.
 Use [scroll plan and scroll tiles](../guides/field/native-scroll.md) for automatic
 partitioning and restartable processing. [Scroll run](native-volume.md)
 combines [blockwise preparation](../guides/field/native-prepare-grid.md), constrained

@@ -1,10 +1,26 @@
 # P01 CLI CPU golden comparison
 
 Use a clean Linux checkout with full Git history and a readable memory controller.
-Set `SCIENCE_PYTHON` to the absolute path of the locked CPU interpreter
-from the [installed-science job](../../.github/workflows/migration.yml).
+Export `SCIENCE_PYTHON` with the absolute path of the locked historical CPU interpreter.
 Set `RUNNER_TEMP` to a private directory outside the checkout.
 Use a new output directory for each invocation.
+
+These comparisons apply to the retired Python CLI. The Bash launcher exports
+the [historical harness](https://github.com/LimeGS/sprezzatura/tree/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/tools/qualification)
+from Git into a private directory. The candidate in the CPU
+receipt is that archived revision. The result cannot qualify the native CLI.
+Use `bash tools/qualification/golden_cpu.sh --profile` for host preflight alone.
+It requires Bash and jq and runs without Python or a full Git history.
+
+The unit and integration checks use the [tests and probe helpers](https://github.com/LimeGS/sprezzatura/tree/b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd/tests)
+at `b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd`. The launcher reports both
+revisions and runs each selected test suite in verbose mode.
+`--test-portable` restores `tests/integration/portable_cpu.py` and uses
+the digest encoder from the retired CLI. `--test-dependencies` restores
+`tests/integration/installed_dependencies.py` and `tools/ci/check_slim_cuda.py`.
+It checks dependency metadata and compares five installed files with the
+retired CLI. The test mocks the historical CuPy solver and prohibits CuPy
+imports. It supplies no GPU execution evidence.
 
 | Mode | Scope | Required comparison |
 | --- | --- | --- |
@@ -13,13 +29,13 @@ Use a new output directory for each invocation.
 | `--portable` | [Target CPU](#portable-numerical-comparison) | Compare the candidate with the pinned products and UV fixtures under the stated bounds. |
 
 Select one mode per invocation. The tool rejects combinations.
-The [private Linux runner](#private-linux-ci) uses `--ci` for the three-way comparison
+The [private Linux runner](#private-linux-ci) used `--ci` for the three-way comparison
 with an additional set of exact checks for the CPU profile. Keep its evidence separate from release qualification.
 
 ## Three-way source comparison
 
 ```sh
-"$SCIENCE_PYTHON" -I tools/qualification/golden_cpu.py --output "$RUNNER_TEMP/golden-cpu"
+bash tools/qualification/golden_cpu.sh --output "$RUNNER_TEMP/golden-cpu"
 ```
 
 The command resolves the CLI and its pinned core directly from the P02
@@ -35,8 +51,8 @@ hash-only upstream paths in `provenance/active.lock.json` cover author maps,
 documentation and the external notebook with its test. They are outside the
 CPU probe. The archived launcher and executable are removed from both
 reference exports before any probe starts. The candidate wheel excludes
-both assets. The adapted Colab workflow has its own CI checks. The candidate
-comes from `HEAD` with both active tree IDs checked against
+both assets. The candidate comes from the archived commit. The launcher
+checks both active tree IDs against
 `provenance/import.json`.
 
 The runner checks `components/cli/tools/verify.py` from review #10
@@ -75,11 +91,30 @@ to keep local paths and credentials out of the report. The parser uses
 timings and does not install or execute any additional product.
 
 A successful `receipt.json` requires exactly the nine products defined in
-`tools/qualification/verify_cli_import.py`, with identical SHA-256 digests across A, A1 and the candidate.
+`tools/qualification/cli_import.jq`, with identical SHA-256 digests across A, A1 and the candidate.
 Resource denials, missing or additional products, and mismatches fail the
 command. A source or probe error can abort before a receipt is written.
 Only a zero exit and a matching PASS receipt establish this CPU comparison.
+The launcher checks the product hashes and the dependency graph digest again
+before it returns success.
 The result covers neither CUDA SLIM nor the complete P01 campaign.
+
+### Comparison of the archived scripts
+
+We compared the Git blobs at `d8d9c6e` and `b2fd36d` with `git diff` and
+`git show REV:PATH | sha256sum`. The table gives SHA-256 prefixes.
+
+| Script | `d8d9c6e` | `b2fd36d` | Observed change |
+| --- | --- | --- | --- |
+| `tools/qualification/golden_cpu.py` | `78bb888e2a07` | `a9fc04fa82db` | The later script resolves archived Core via `core_tree`. Both expect the CLI in `HEAD`. |
+| `tools/qualification/verify_cli_import.py` | `5cb1c4fac8e2` | `6ada69509fc7` | The later script loads `core_tree` from the source audit. |
+| `tools/qualification/portable_cpu.py` | `1e9ecfb29d60` | `1e9ecfb29d60` | Identical bytes, including the UV threshold and topology checks. |
+| `tools/repo/sources.py` | `2c6dabf88373` | `ea7e8a4fa236` | The later audit restores archived Core and reconstructs A1 from the pinned import tree. |
+| `tools/ci/check_slim_cuda.py` | `5bf48a139078` | `f0403759ebde` | Only the path to `slim-cuda-observations.json` changed. |
+
+Both unit scripts, both integration scripts, the CPU receipt and the UV
+fixture were byte-identical across the two revisions. Only `d8d9c6e`
+contains the CLI tree required to run the complete historical comparison.
 
 ## Replaying the 2.1.1 reference
 
@@ -88,13 +123,15 @@ On the locked Ubuntu 24.04 x86-64 job with Python 3.12.12, pass
 select a fresh output path.
 
 ```sh
-"$SCIENCE_PYTHON" -I tools/qualification/golden_cpu.py --recorded --output "$RUNNER_TEMP/recorded-cpu"
+bash tools/qualification/golden_cpu.sh --recorded --output "$RUNNER_TEMP/recorded-cpu"
 ```
 
 The job requires the SHA-256 of
 [the reviewed receipt](../../records/evidence/20261212-cpu.json), both upstream identities
 and all nine prior product hashes. It fails even if the same discrepancy
-affects A, A1 and the candidate. The receipt identifies the original
+affects A, A1 and the candidate. The launcher checks `recorded_receipt_sha256`
+against `9df97bee2b4c51bfa50fbb999e11522eaafefb84c584e893090a5dfb29105dec`.
+The receipt identifies the original
 [hosted run](https://github.com/LimeGS/sprezzatura/actions/runs/48996171007).
 The candidate commit may change. A new campaign, verifier or reference
 requires separate review before the pin changes. Other platforms can run
@@ -114,14 +151,14 @@ The same nine pinned hashes remain mandatory on every recorded run.
 
 #### Private Linux CI
 
-The [private runner](ci-runner.md) runs `--ci` and a separate `--portable` check.
+The historical [private runner](ci-runner.md) ran `--ci` and a separate `--portable` check.
 The tool verifies the historical receipt, Python version and source identities before either exact comparison.
 
 * On a CPU with the required SKX flags, CI requests SkylakeX.
   Require each probe to confirm that dispatch and match the nine historical hashes.
 * Otherwise, leave OpenBLAS on automatic dispatch. Require every probe to report only Haswell kernels.
   Reject missing or mixed dispatch reports. Compare all nine products from each tree with the Haswell reference.
-  The [three UV hashes](../../tools/qualification/golden_cpu.py) come from
+  The [three UV hashes](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/tools/qualification/golden_cpu.py) come from
   [the earlier Linux run](https://github.com/LimeGS/sprezzatura/actions/runs/49021877350/job/150785193554)
   and the independent experiment below. The six remaining hashes come from the historical receipt.
 
@@ -170,15 +207,16 @@ For a controlled reproduction with the original memory admission checks,
 use a clean full checkout on the compatible host described above, the
 recording's Python and the locked science environment. First run the
 required `--recorded` command. To compare the two dispatches independently
-on the frozen A source, run this diagnostic from the same checkout.
+on the frozen A source, run this diagnostic from a separate clean checkout of
+`d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2`. Start at its root.
 It never updates a pin or issues a qualification receipt.
 
 ```sh
-"$SCIENCE_PYTHON" -I - <<'PY'
-import hashlib, sys
-from pathlib import Path
-sys.path.insert(0, str(Path.cwd()))
-from tools import golden_cpu as golden
+test "$(git rev-parse HEAD)" = d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2 || exit 1
+"$SCIENCE_PYTHON" -I -B - <<'PY'
+import hashlib, runpy
+from types import SimpleNamespace
+golden = SimpleNamespace(**runpy.run_path("tools/qualification/golden_cpu.py"))
 profile = golden.replay_profile()
 if profile["openblas_coretype"] != "SkylakeX":
     raise SystemExit("This experiment requires AVX-512 SKX")
@@ -208,8 +246,8 @@ requires the independent Linux `--recorded` replay with all nine exact hashes.
 AVX-512 is a property of that reference environment.
 
 ```sh
-"$SCIENCE_PYTHON" -I tests/integration/portable_cpu.py
-"$SCIENCE_PYTHON" -I tools/qualification/golden_cpu.py --portable --output "$RUNNER_TEMP/portable-cpu"
+bash tools/qualification/golden_cpu.sh --test-portable
+bash tools/qualification/golden_cpu.sh --portable --output "$RUNNER_TEMP/portable-cpu"
 ```
 
 The unmodified verifier hashes all nine candidate products. A second
@@ -247,10 +285,11 @@ These kernel diagnostics cover neither separate physical CPU models nor ARM.
 
 ## Hosted evidence
 
-The installed Linux job uses the locked science interpreter for
-`tests/integration/installed_dependencies.py`. A passing run requires nonempty
+Use `bash tools/qualification/golden_cpu.sh --test-dependencies` to replay
+the installed dependency and adapter tests with the historical CLI wheel.
+The historical Linux job required nonempty
 `golden-cpu/receipt.json`, `golden-cpu/dependencies.json` and
-`prepared-mesh.json`. The job retains partial evidence after a failure,
+`prepared-mesh.json`. The job retained partial evidence after a failure,
 including available restart, CT and CLI results. The
 artifact name includes the tested commit and workflow attempt. Check
 the graph digest in the golden receipt before using it. The mesh receipt

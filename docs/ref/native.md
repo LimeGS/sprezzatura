@@ -78,9 +78,9 @@ See [managed recovery](../explanation/recovery.md), [the CPU oracle](../explanat
 
 ## Run without Python in the image
 
-On an Ubuntu x86-64 host with Docker, the root packaging environment and
+On an Ubuntu x86-64 host with Docker, `jq`, the root packaging environment and
 the release build above, run the installed SDK comparison from the repository
-root. Use a local Docker daemon that can bind mount the temporary directory.
+root. Use a local Docker daemon.
 
 ```sh
 run=$(mktemp -d)
@@ -88,11 +88,17 @@ PATH="$PWD/build/native:$PATH" WF_SOLVER_LIBRARY="$PWD/build/native/libwf_solver
   make test-profiles PYTHON=python OUT="$run/sdk" BARE_RUNTIME=1
 ```
 
-The host stages a trusted binary in a scratch image with the glibc loader
+The [Bash runner](../../tools/qualification/bare_runtime.sh)
+stages a trusted binary in a scratch image with the glibc loader
 and an allowlist of native libraries. Unexpected runtime dependencies fail
-the build. Only the prepared fixture (read-only) and a fresh output directory
-are mounted. Each command runs as the caller with no network, a read-only
-root and no Linux capabilities. The temporary image tag is removed on exit.
+the build. For a nonzero user, the runner mounts the fixture read-only and
+binds a fresh output directory. With rootless Docker, container user `0:0`
+maps to the daemon owner. For `0:0`, the runner copies only the checked
+fixture into the image and uses a private output volume. It exports the
+volume after the [SDK check](../../python/sprezzatura/tests/runtime_parity.py)
+accepts the native responses. Each command runs with no network, a read-only
+root and no Linux capabilities. The runner removes the temporary volume and
+image on exit.
 
 The coupled case fixes nodes 0 and 11 and includes rows spanning three
 blocks. The executable inspects and plans the input, stops at two sweeps,
@@ -316,9 +322,16 @@ resume and verification are refused. The hierarchy is derived from the
 problem and rebuilt on restart. The problem hash still identifies the
 canonical rows alone. Normal PCG publication and event rules apply.
 
-For an independent differential check use Python 3.12 with the pinned
-Core distribution and CPU Torch installed. The checker verifies the
-installed Core version and AMG source against the repository, compares
+Run the independent C++ V-cycle check from the repository root:
+
+```sh
+bash tools/oracles/run.sh amg_oracle "$exe"
+```
+
+For the [historical comparison](../explanation/oracle.md#historical-core-comparison),
+set `SCIENCE_PYTHON` to the Python 3.12 interpreter with the pinned Core
+distribution, NumPy and CPU Torch. The checker verifies the installed
+Core version and AMG source against the archived files, compares
 the initial direction against the Core V-cycle with `max_coarse=64` and
 checks the resumed field against a known dyadic solution. It covers
 uniform and weighted problems with anchors and nonlocal pairs across
@@ -328,7 +341,7 @@ the pure native CTest and introduces no runtime dependency.
 
 ```sh
 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-    python -I tools/oracles/amg_oracle.py "$exe"
+    ORACLE_PYTHON="$SCIENCE_PYTHON" bash tools/oracles/replay.sh amg_oracle "$exe"
 ```
 
 ## Multiplicative Schwarz for prepared rows
@@ -344,7 +357,7 @@ work=$(mktemp -d)
 "$exe" --block-size 4 solve "$casefile" "$work/session" 2
 "$exe" --block-size 4 resume "$casefile" "$work/session" 126
 "$exe" --block-size 4 verify "$casefile" "$work/session"
-python tools/oracles/schwarz_oracle.py "$exe"
+bash tools/oracles/run.sh schwarz_oracle "$exe"
 ```
 
 The integration Python SDK accepts
@@ -395,7 +408,8 @@ The header is `WFSCHWARZ2 block_size coarse_factor problem_sha256 sweeps`.
 Changing or omitting the factor invalidates a restart. A coarse correction
 and all local steps share a single publication boundary. See decision
 0007 in `docs/adr/0007-coarse.md` in the integration checkout.
-Run `python benchmarks/coarse.py "$exe" "$work/measurements"` for the
+From the integration checkout, run `make bench-build BUILD=build/cpp`
+and `build/benchmarks/coarse "$exe" "$work/measurements"` for the
 paired synthetic comparison with one-level Schwarz. Both sides include
 durable publication and an independent rational check.
 
@@ -488,13 +502,14 @@ and a suitable worker count for untrusted workloads.
 On Linux run the following from the repository root with a fresh path.
 
 ```sh
-python -I benchmarks/spill_scale.py "$exe" /tmp/new-spill-check
+make -f benchmarks/Makefile build/benchmarks/spill_scale
+build/benchmarks/spill_scale "$exe" /tmp/new-spill-check
 ```
 
 The fixture has 1,048,576 nodes, 2,097,153 observations and 4,194,306 terms.
 It streams a one-node-per-block schedule, then starts, resumes and verifies
 a 1,024-block solve. It compares the field, receipt, generation digest and
-checkpoint against a continuous run. The Linux x86-64 development build
+checkpoint against a continuous run. In the historical Python run, the Linux x86-64 development build
 recovered every value exactly with zero residual under a 24 MiB virtual
 address limit per solver process. The largest child peak RSS from `wait4`
 was 6,844 KiB, including any inherited pages at launch. This measurement
@@ -581,7 +596,8 @@ can differ from freshly evaluated residuals and follow the original policy.
 ## Independent proof fixture
 
 With an installed Core distribution, its dependencies and Lean 4.19.0 on PATH,
-run `python -I tools/qualification/native_certificate.py "$exe"`. The checker decodes the
+build the [independent checker](../explanation/certificate.md) and run
+`build/certificate/native_certificate "$exe" --historical-core "$VIRTUAL_ENV"`. The checker decodes the
 native checkpoint directly and binds the expected input, solver, cursor and
 four-node field to an independent exact integer specification. It checks a
 nonzero external anchor with one owner per node and requires perturbed fields

@@ -81,7 +81,7 @@ entries, the hierarchy uses the unprojected Gram matrix and reports
 projection. Budget for the sparse matrix and hierarchy in addition to the
 field buffers.
 
-Run `python -I tests/integration/native_preconditioners.py` with the installed SDK,
+Run `python -I python/sprezzatura/tests/native_preconditioners.py` with the installed SDK,
 Core and `WF_SOLVER_LIBRARY` set to the matching host build. The checks
 include non-power-of-two transforms, grouped constraints, broad group
 projection, prescribed masks, pair penalties and invalid device requests.

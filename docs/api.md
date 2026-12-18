@@ -21,13 +21,22 @@ The published copy is at <https://limegs.github.io/sprezzatura/reference/>.
 ## Build the documentation site
 
 The site at <https://limegs.github.io/sprezzatura/> serves every guide in `docs/` with
-MkDocs Material and this reference under `reference/`. Build it locally with the
-pinned tools:
+MkDocs Material and this reference under `reference/`. The C++20 auditor uses
+`pkg-config` and the libxml2 development files to parse rendered HTML without
+fetching remote URLs. On Debian, install `g++ pkg-config libxml2-dev`.
+Use Bash, Git and Python 3.12 with the pinned MkDocs tools:
 
 ```sh
 python -m pip install --require-hashes -r docs/requirements.txt
 make docs-site
 ```
+
+The [build script](../tools/repo/docs_site.sh) runs the [C++20 preprocessor](../tools/repo/docs_site.cpp)
+in a temporary directory. It stages the guides, assets and [status archive](../records/status-history.md)
+for MkDocs. Repository links use the checkout revision. The archive uses the
+[path map](../records/path-moves.csv) and pinned Git revisions for retired CLI and auxiliary files.
+The script removes the temporary directory after the build, including on failure.
+Run `make docs-audit-test` to check the preprocessor and auditor without installing MkDocs.
 
 Open `build/site/index.html`. The [Pages workflow](../.github/workflows/pages.yml) runs the
 same build on gpu-1 after each push to main, uploads the site artifact, and deploys it when

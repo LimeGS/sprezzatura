@@ -1,21 +1,33 @@
 # Measure fibre tracer quality
 
-Use `benchmarks/fibre_quality` to compare the outputs of several fibre tracers on one region.
+Use the native `fibre-quality` command to compare the outputs of several fibre tracers on one region.
 The benchmark ranks the tracers by sheet jumps first. It reports every measurement next to the rank.
 Status: PROPOSED. No acceptance threshold is approved.
 
 ## Run it
 
-Score the planted synthetic tracers first. Each planted error has a known count.
+Build the C++20 benchmark from the repository root. The example uses an existing
+CPU workflow build in `build/release` with `WF_WORKFLOW=ON`. Set `WF_BUILD_DIR`
+to your build directory. The benchmark also needs LP64 LAPACK, SQLite, libtiff and classic MiniZip.
 
 ```bash
-python -m benchmarks.fibre_quality demo --out /tmp/fibre-quality-demo
+cmake -S benchmarks/fibre_quality -B build/quality \
+  -DWF_BUILD_DIR="$PWD/build/release" -DCMAKE_BUILD_TYPE=Release
+cmake --build build/quality -j1
+ctest --test-dir build/quality --output-on-failure
+```
+
+Score the synthetic tracers first. The JSON report gives the planted counts for
+sheet jumps and lane switches. The seed is a nonnegative 64-bit integer.
+
+```bash
+OPENBLAS_NUM_THREADS=1 build/quality/fibre-quality demo --seed 0 --out build/quality/demo
 ```
 
 Score real outputs in one voxel frame. Repeat `--trace` for each tracer.
 
 ```bash
-python -m benchmarks.fibre_quality score \
+build/quality/fibre-quality score \
   --trace qual-v2=qual.afv --trace ridge=ridge.afv \
   --reference eval_fibers/ --voxel-um 9.6 \
   --crop 1000 1000 8400 1512 1512 8912 \
@@ -24,25 +36,52 @@ python -m benchmarks.fibre_quality score \
 ```
 
 The command writes `fibre_quality.json` and `fibre_quality.md` to `--out`.
-The consensus measurement takes about 10 minutes per tracer on one 512³ Paris 4 crop.
-`--workers N` splits it over N processes with the same counts.
+`--workers N` distributes consensus scoring across up to N CPU threads.
+The jump counts and ordered curve identifiers stay the same. Length sums can differ in the last digits.
+Use `build/quality/fibre-quality score --help` to list the options.
 
 | Input | Format |
 | --- | --- |
 | `--trace` | AFV v1 archive, `sprezzatura fibres` output `fibres.bin`, trace JSON (`curves` with `points_xyz`) or NPZ (`points_xyz`, `offsets`) |
 | `--reference` | Organisers' `eval_fibers/` folder, fiber-continuity reference JSON or trace JSON |
-| `--field` | Winding field `W` as NPY or Zarr, ZYX order |
-| `--spiral-fit` | Spiral fit that `spiralfiteval` reads (optional package) |
+| `--field` | Winding field `W` as a local [NPY or Zarr array](../../ref/native-arrays.md), ZYX order |
+| `--spiral-fit` | Root directory of TIFXYZ winding meshes or an NPZ archive of XYZ grids |
 
-Each input maps to the common frame as `xyz * scale + offset`.
-The `eval_fibers/` reader converts the organisers' L0 points to level-2 voxel centres.
-This rule comes from `spiralfiteval`. Use `--voxel-um 9.6` for the 2.4 µm Paris 4 scan.
+Trace and reference positions map to the common frame as `xyz * scale + offset`.
+The field transform maps common XYZ positions to field XYZ indices.
+The crop includes its lower bounds and excludes its upper bounds.
+For `eval_fibers/`, the reader first converts the organisers' L0 points to level-2
+voxel centres using the `spiralfiteval` rule. It then applies the scale and XYZ
+offset before cropping. Use `--voxel-um 9.6` for the 2.4 µm Paris 4 scan at level 2.
+
+### Optional spiral fit
+
+Use a fit in the same XYZ voxel frame as the transformed curves. For example,
+with a level-0 mesh and traces already in level-0 voxels:
+
+```bash
+build/quality/fibre-quality score --trace ridge=ridge.afv \
+  --spiral-fit meshes/mesh --voxel-um 2.4 --out results/fibre-fit
+```
+
+Pass the parent of `w000/`, `w001/`, …, each containing `x.tif`, `y.tif` and
+`z.tif`. If `meta.json` contains a non-null `grid_orientation`, the reader
+reverses columns. It also reverses rows when `z_direction_is_top_to_bottom`
+is false. For NPZ, use `--spiral-fit grids.npz` with `w000`, `w001`, … arrays
+of shape `(3, height, width)` in XYZ order. The reader skips `_spliced` grids.
+`--field` takes precedence over `--spiral-fit`. Field transforms apply only to fields.
+
+The [projection](../../../benchmarks/fibre_quality/README.md#spiral-fit-reference)
+uses the nearest 16 vertices within the search radius. It selects the smallest
+absolute normal distance among candidates within one median grid step sideways
+and at most 10 voxels along the normal. A sample without a candidate has no label.
+Only intervals with labels at both ends contribute to labelled length.
 
 ## Measurements
 
 | Family | Measurement | Needs | Source of the method |
 | --- | --- | --- | --- |
-| Sheet | Sheet jumps per metre, drift in wraps per cm | Field, spiral fit or synthetic truth | spiralfiteval H2, windbench `switch_rate` |
+| Sheet | Sheet jumps per metre, drift in wraps per cm | Field, synthetic truth or spiral fit | spiralfiteval H2, windbench `switch_rate` |
 | Sheet | Consensus jumps per metre | `--sheet-spacing` only | Qual: the other fibres' consensus finds a divergent fibre |
 | Sheet | Labelling floor on the reference fibres | Reference and a labelling | spiralfiteval floors |
 | Reference | Coverage, switches between reference fibres, same-chain continuity | Reference fibres | fiber-continuity evaluator contract v1 |
@@ -56,8 +95,9 @@ An excursion shorter than 15 voxels moves neither median. Slow change along a ju
 
 Consensus works without a field. A neighbour trace that crosses the scored trace gives the sheet direction, smoothed along the curve via parallel transport and a 5-tap Gaussian kernel, with neighbour offsets taken inside the cross-sectional slab around the normal plane and checked symmetrically in backward and forward windows.
 When the scored trace jumps one sheet, its neighbours move by one sheet spacing along the normal.
-On the synthetic scene, consensus finds 90 to 100 % of the planted jumps when one trace in four jumps.
-It reports no jump for lane switches or slow drift.
+In the size-120 test scene with seed 3, consensus reports 18 jumps for 20 planted jumps.
+In the default demo with seed 0, it reports 44 for 43 planted jumps.
+These aggregate counts do not establish recall. The demo reports no consensus jumps for lane switches or slow drift.
 
 The reference measurements use radius 2 voxels, ambiguity margin 1 voxel and sustained support 8 voxels.
 The re-seed check follows one chain along each reference fibre. It re-seeds when the chain is more than 10 voxels away.
@@ -91,7 +131,7 @@ The registration between the two scans has residuals up to 51 µm, so do not sco
 4. Score the runs. `fibres.bin` holds indices of the cropped array, so offset them by the crop origin in XYZ.
 
 ```bash
-python -m benchmarks.fibre_quality score \
+build/quality/fibre-quality score \
   --trace qual-v2=runs/A/fibres.bin --trace qual-lock=runs/B/fibres.bin --trace ridge=runs/C/fibres.bin \
   --trace-offset 4096 2432 11392 --crop 4096 2432 11392 4608 2944 11904 \
   --reference eval_fibers/ --voxel-um 9.6 --sheet-spacing 11 --out score
@@ -119,7 +159,7 @@ These numbers predate the fixes below. Read the second result instead.
 
 ### Fixes after the first result
 
-Three faults changed the counts. Each fix has a check in `tests/integration/fibre_quality.py`.
+Three faults changed the counts. Each fix has a check in `tests/integration/fibre_quality.cpp`.
 
 - A crop split a human fibre that leaves and re-enters the box into two references.
   A tracer that followed it scored a switch. Every piece now keeps the identity of its fibre.
@@ -180,4 +220,6 @@ Wall time per `ridge` run was 78 to 121 s.
 - A tracer and the field it is scored against can share an error. Prefer a labelling made without that tracer.
 - Consensus loses recall where many neighbours jump at the same place.
 - Consensus flags human fibres at 135 to 206 jumps per metre on Paris 4. Treat it as a relative count only.
-- The readers load whole files into memory. Crop large archives to a region first.
+- The trace readers load the curves before applying `--crop`. Restrict large archives to a region first.
+- The native JSON reader accepts up to 16 MiB and 500,000 values per file.
+  NPZ `chain_ids` and `family` accept numeric arrays or fixed-width NumPy Unicode.

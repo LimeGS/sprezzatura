@@ -26,6 +26,18 @@ Set `CMAKE_PREFIX_PATH` to the extracted SDK or combined directory.
 See `docs/ref/workflow-sdk.md` for the C, C++ and Python interfaces.
 Python bindings are available separately.
 
+The CMake build of `sprezzatura-native` also provides the SDK console.
+Use `sprezzatura-native sdk --help` for options. Prepared CPU sessions and
+`doctor --profile solver` run without Python. Use the matching wheel's
+`sprezzatura-sdk` launcher to inspect Python distribution metadata or call
+the scientific checkpoint adapters for `archive` and `rollback`. Put the
+matching `sprezzatura-native` on `PATH` before you run the launcher.
+The launcher checks `sprezzatura-native sdk --version` before dispatch.
+To select an older prepared solver, keep the current console on `PATH`
+and pass the solver path in `--executable`. A prepared-only binary cannot
+serve as the console. The wheel reads checkpoint arguments directly and
+does not run a solver for `archive` or `rollback`.
+
 Run `bin/sprezzatura doctor` to check executable identity. Use
 `bin/sprezzatura demo --output scan` with an unused output name.
 Run `bin/sprezzatura verify --output scan/run`. Expect exit 0 and

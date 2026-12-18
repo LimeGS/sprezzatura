@@ -52,7 +52,7 @@ jobs:
         run: |
           bash tools/ci/locked_cpu.sh fingerprint
           docker compose version
-          python -c 'from tools.qualification.golden_cpu import replay_profile; print(replay_profile())'
+          bash tools/qualification/golden_cpu.sh --profile
   cpp:
     name: Standalone C++ source distribution
     if: >-
@@ -149,19 +149,23 @@ jobs:
           docker: 'true'
       - run: python -m pip install ruff==0.17.6 setuptools==84.2.1 wheel==0.48.0 build==1.6.1
       - run: |
-          ruff check tools tests benchmarks python/sprezzatura deploy/native
-          ruff format --check tools tests benchmarks python/sprezzatura deploy/native
+          ruff check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone
+          ruff format --check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone
           cmake -S . -B "$RUNNER_TEMP/cpu" -DWF_CT=ON -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/cpu" --parallel 2
           ct_digest=$(sha256sum "$RUNNER_TEMP/cpu/libwf_ct.so")
           echo "CT_SHA256=${ct_digest%% *}" >> "$GITHUB_ENV"
           ctest --test-dir "$RUNNER_TEMP/cpu" --output-on-failure --no-tests=error -R 'grid'
           make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/cpu/sprezzatura-native"
+          ORACLE_PYTHON=python bash tools/oracles/replay.sh unit
+          make bench-workflow-check BUILD="$RUNNER_TEMP/cpu"
           make test-packages PYTHON=python OUT="$RUNNER_TEMP/distributions"
           test ! -e "$RUNNER_TEMP/distributions/core"
           test ! -e "$RUNNER_TEMP/distributions/reference.txt"
       - name: Verify SDK and Studio in separate empty environments
-        run: python -I tools/qualification/isolated_products.py "$RUNNER_TEMP/distributions"
+        run: |
+          PYTHON=python bash tools/qualification/isolated_products.sh "$RUNNER_TEMP/distributions"
+          PYTHON=python bash tests/unit/isolated_products_test.sh "$RUNNER_TEMP/distributions"
       - name: Exercise the installed scientific SDK without Python Core
         run: |
           python -m venv "$RUNNER_TEMP/sdk-arrays"
@@ -169,7 +173,7 @@ jobs:
           "$py" -m pip install numpy==2.4.6
           (cd "$RUNNER_TEMP/distributions" && "$py" -m pip install --no-index --no-deps --require-hashes -r science.txt)
           export WF_SOLVER_LIBRARY="$RUNNER_TEMP/cpu/libwf_solver.so"
-          "$py" -I tests/integration/sdk_without_core.py
+          "$py" -I python/sprezzatura/tests/sdk_without_core.py
       - name: Compare a Python-free runtime with the installed SDK
         run: |
           export PATH="$RUNNER_TEMP/cpu:$PATH"
@@ -181,7 +185,7 @@ jobs:
       - name: Assemble the private Linux CPU pilot from the tested binaries
         if: github.event.repository.private
         run: |
-          python tools/packaging/package_cpu.py --build "$RUNNER_TEMP/cpu" --profile "$RUNNER_TEMP/profiles" \
+          PYTHON=python bash tools/packaging/package_cpu.sh --build "$RUNNER_TEMP/cpu" --profile "$RUNNER_TEMP/profiles" \
             --ct-sha256 "$CT_SHA256" --output "$RUNNER_TEMP/cpu-pilot"
           test -s "$RUNNER_TEMP/cpu-pilot/recovery.json"
       - name: Rehearse the Studio bind and PostgreSQL restore in an isolated Compose project
@@ -198,7 +202,7 @@ jobs:
           cmake -S . -B "$RUNNER_TEMP/cov" -DWF_COVERAGE=ON -DWF_WERROR=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Debug
           cmake --build "$RUNNER_TEMP/cov" --parallel 2
           ctest --test-dir "$RUNNER_TEMP/cov" -R '^(grid-operators|field-solver|workflow-events|workflow-safe_io|workflow-sdk|nn)$' --parallel 2 --output-on-failure --no-tests=error
-          python -I tools/ci/run_coverage.py --build "$RUNNER_TEMP/cov" --min-line-coverage 10 --json-out "$RUNNER_TEMP/coverage.json"
+          bash tools/ci/run_coverage.sh --build "$RUNNER_TEMP/cov" --min-line-coverage 10 --json-out "$RUNNER_TEMP/coverage.json"
           rm -rf "$RUNNER_TEMP/cov"
       - name: Retain the pilot for private evaluation only
         if: github.event.repository.private
@@ -275,9 +279,10 @@ jobs:
           py="$RUNNER_TEMP/reference-builder/bin/python"
           "$py" -m pip install setuptools==84.2.1 wheel==0.48.0 build==1.6.1
           make reference-packages PYTHON="$py" OUT="$RUNNER_TEMP/reference-distributions"
-          "$py" -I tools/qualification/isolated_products.py --with-reference "$RUNNER_TEMP/reference-distributions"
+          PYTHON="$py" bash tools/qualification/isolated_products.sh --with-reference "$RUNNER_TEMP/reference-distributions"
+          PYTHON="$py" bash tests/unit/isolated_products_test.sh "$RUNNER_TEMP/reference-distributions"
       - run: |
-          python -I ../../tools/repo/sources.py --prepare-core
+          PYTHON=python bash ../../tools/repo/sources.sh --prepare-core
           python -m pip install 'torch>=2.1,<3' --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -e '.[test,dev]'
       - env:
@@ -350,14 +355,16 @@ jobs:
           # The GPU-counter test supplies its own NVML stub.
           SPREZZATURA_NVML: ''
         run: |
-          cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_GEOMETRY=ON -DWF_QUAL=ON -DWF_WERROR=ON -DWF_FUZZ=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_GEOMETRY=ON -DWF_QUAL=ON -DWF_WERROR=ON -DWF_FUZZ=ON -DWF_FIBRE_QUALITY=ON -DWF_QUANT_OFFLINE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           cmake --build "$RUNNER_TEMP/grid" --parallel 3
+          bash tools/ci/build_slim_checks.sh "$RUNNER_TEMP/slim-checks"
           ctest --test-dir "$RUNNER_TEMP/grid" --output-on-failure --no-tests=error --output-junit "$RUNNER_TEMP/native.xml"
+          bash tests/integration/colab_workflow.sh "$RUNNER_TEMP/grid/sprezzatura"
       - name: Run clang-tidy static analysis
         run: |
           for tidy in clang-tidy clang-tidy-18 clang-tidy-19 clang-tidy-17; do
             if command -v "$tidy" >/dev/null; then
-              exec python -I tools/ci/run_clang_tidy.py --clang-tidy "$tidy" --build "$RUNNER_TEMP/grid" --jobs 4
+              exec bash tools/ci/run_clang_tidy.sh --clang-tidy "$tidy" --build "$RUNNER_TEMP/grid" --jobs 4
             fi
           done
           echo "clang-tidy not installed on runner; skipping"

@@ -13,7 +13,7 @@ to compare each precision with BF16 on the same input scale. Use the
 ## Run
 
 Use a [native build](native-networks.md) with `WF_NN` enabled.
-The report script needs Python 3.12 and NumPy. Supply one raw unsigned byte
+Build the [offline tools](native-precision.md#build-the-offline-tools). Supply one raw unsigned byte
 cube per file in ZYX order with X contiguous. All cubes must have the same side.
 Qual accepts multiples of 64. Winding accepts multiples of 16 from 32.
 The default device is CPU. Pass `--device cuda:0` for a CUDA build with BF16 support.
@@ -21,14 +21,14 @@ The default device is CPU. Pass `--device cuda:0` for a CUDA build with BF16 sup
 ```sh
 cmake --build build/cpp --target sprezzatura-nn-quant sprezzatura-nn
 build/cpp/sprezzatura-nn-quant selftest
-python tools/repo/quant_bench.py build/cpp/sprezzatura-nn-quant qual \
+"$SPREZZATURA_QUANT_OFFLINE" bench build/cpp/sprezzatura-nn-quant qual \
   checkpoint_final.pth 64 42-64.raw 56-64.raw 70-64.raw \
   --ridge-worker build/cpp/sprezzatura-nn > qual.json
-python tools/repo/quant_bench.py build/cpp/sprezzatura-nn-quant winding \
+"$SPREZZATURA_QUANT_OFFLINE" bench build/cpp/sprezzatura-nn-quant winding \
   wsm_v2_ckpt_025000.pt 64 42-64.raw 56-64.raw 70-64.raw > winding.json
 ```
 
-The script stages the input once and uses batch size one. Reserve temporary
+The program stages the input once and uses batch size one. Reserve temporary
 space for the input and three sets of float32 maps (25 bytes per voxel for
 Qual or 61 for Winding). The report includes input, executable and model
 digests. The optional ridge worker counts nodes per family. It uses the same

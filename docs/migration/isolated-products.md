@@ -8,7 +8,7 @@ already built for this revision. For a new build, choose an unused output path.
 ```sh
 out="$(mktemp -d)/distributions"
 make test-packages PYTHON=python OUT="$out"
-python -I tools/qualification/isolated_products.py "$out"
+PYTHON=python bash tools/qualification/isolated_products.sh "$out"
 ```
 
 The default build exports only the SDK and Studio wheels from HEAD.
@@ -17,7 +17,7 @@ The complete build writes `packages.json`, the native package under `native/`,
 the SDK wheel list `science.txt`, the SDK and Studio wheel list `control.txt` and the frozen
 `studio-reference-B/` files. The lists contain relative wheel paths with
 SHA-256 pins. Resolve them from the distribution directory. They omit external
-dependencies. A `tools/packaging/packages.py --component` build omits the lists and
+dependencies. A `bash tools/packaging/packages.sh --component` build omits the lists and
 reference directory.
 
 For a scientific comparison, use a full clone and a separate destination:
@@ -25,7 +25,7 @@ For a scientific comparison, use a full clone and a separate destination:
 ```sh
 ref="$(mktemp -d)/comparison"
 make reference-packages PYTHON=python OUT="$ref"
-python -I tools/qualification/isolated_products.py --with-reference "$ref"
+PYTHON=python bash tools/qualification/isolated_products.sh --with-reference "$ref"
 ```
 
 Only this build adds the Core wheel and source distribution from

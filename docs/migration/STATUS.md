@@ -6,12 +6,28 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- The 288 auxiliary Python files tracked at `c5ec3d1` have moved to native
+  tools, shell checks, SDK or Studio tests, or explicit Git recovery.
+  The [boundary test](../../tests/unit/core_boundary_test.sh) checks tracked paths.
+  The 15 Colab workflows run Bash cells; two Python examples belong to the SDK.
+  Regenerate older sheet renders before audit: both the field and mask need digests.
+- The [standalone oracles](../../tools/oracles/README.md) check CPU results
+  independently. Historical comparisons need the pinned Git objects.
+  Enable `WF_FIBRE_QUALITY` and `WF_QUANT_OFFLINE` for the offline suites.
+  The local installed Zarr differential passed 288 v2 and 384 v3 cases.
+  The `vc_reader` source archive matched the SHA-256 in the [CPU lock](../../tools/ci/locks/cli-cpu.txt).
+  All 40 files under `src/vc_reader` matched the installed sources.
 - [Fast CI](ci-runner.md#operation) tests the solver, CT and CPU inference
-  with a 15-minute job limit. The full Release CTest suite runs in the
+  with a 15-minute job limit. After two pilot timeouts, fast CI builds the
+  tools first and runs four groups of checks. The full Release CTest suite runs in the
   Linux workflow. Linux and Lean run nightly and on manual dispatch.
 - [Reconstruct a synthetic sheet](../tutorials/quick-start.md) with the C++ CLI.
   The Python SDK installs `sprezzatura-sdk`. The former Python CLI is archived.
+  The [Python binding tests](../../python/sprezzatura/tests) run from the
+  checkout. The SDK wheel contains only the package under `src/` and its metadata.
 - The [Core reference](../../components/README.md) uses the pinned Git tree.
+  `make core-reference` restores all 145 historical Python files, including
+  tests, benchmarks and Lean bridges. The proofs remain in the checkout.
   `make test-packages` builds native artifacts and the SDK and Studio wheels.
   Only `make reference-packages` adds Core and `reference.txt` for comparisons.
   Studio reads stored mesh chunks through the SDK. Archive and rollback
@@ -31,6 +47,31 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   experiment records, handoff and documentation audits.
 
 ## Verification and limits
+
+At `64cda87`, all 112 Linux Release tests passed with the offline quantization
+and fibre quality suites enabled. The tests used tmpfs for temporary data.
+
+At `40b31c7`, the native and historical [SLIM profilers](slim-direct.md#pinned-comparisons)
+produced identical UV hashes for seven meshes on each of two GTX 1660 cards.
+The largest difference in initial or final FP64 energy was `1.78e-15`.
+Other clients used the cards during the checks. Keep both profilers and exclude timing claims.
+
+At `9dddd64`, the installed SDK passed 56 integration tests. The ordinary and
+reference builds produced identical SDK wheels. The local Docker socket was
+unavailable for the scratch image check. The [science inventory](science-inventory.md)
+still lists one gap: historical block conversion needs an independent observation operator.
+
+The installed SDK and historical producer agreed on the mask of 71 observed
+nodes with zero anchor error. The SDK field differed from the analytic solution
+by at most `3.30e-13` turns. The largest difference between producers was
+`5.38e-13` turns or less. `FieldSource` returned the exact mask for the
+historical field used in the comparison.
+The masked corner test recovered `-0.5` turns. The extracted CPU solver and
+reconstruction each initialized eight shared objects without Python or CUDA.
+
+Two [paired ramp runs](benchmarks.md) on shared storage timed out with nine
+and five valid pairs. The same protocol passed all ten pairs on tmpfs.
+These measurements do not establish a general speedup.
 
 WSM v3 specifies `zscore_nonzero`. The previous worker applied the v2
 `scaled` input to that checkpoint. After the correction, the FP32 band,

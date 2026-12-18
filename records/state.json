@@ -1,4 +1,9 @@
 {
+  "ci_schedule": {
+    "fast_timeout_minutes": 15,
+    "fast_native": "Release CTest and verify-pilot with the same solver binary.",
+    "long": "Nightly or manual: Linux migration at 06:00 UTC, Lean at 06:30 UTC."
+  },
   "core_reference": {
     "archive": "2a158bd47a8ef9ac188b89c1467e47cd8d433306",
     "path": "components/core/src",

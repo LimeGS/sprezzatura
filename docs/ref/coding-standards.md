@@ -44,5 +44,5 @@ The static `wf_workflow` archive (`engine/src/workflow/CMakeLists.txt`) preserve
 
 Two repository operations reside in GitHub / runner administration rather than source files:
 
-1. **Branch protection on `main`**: Require pull request reviews before merging, dismiss stale reviews on new pushes, require status checks from fast PR workflows (ASan+UBSan, fuzzers, TSan, `clang-tidy`, strict conversion builds, `check-fast`), and forbid force pushes.
+1. **Branch protection on `main`**: Require pull request reviews before merging, dismiss stale reviews on new pushes, require the `fast` check (Release build with strict conversions, seeded fuzz tests, `check-fast` and the oracle for native changes), and forbid force pushes. Review ASan+UBSan, TSan and `clang-tidy` results in the long Linux workflow before release.
 2. **Runner capacity & scheduled suites**: Maintain a second CPU CI runner for redundancy and schedule non-CPU-VM suites (`-DWF_CUDA=ON`, `macOS arm64`, `WF_LIBFUZZER=ON` corpus campaigns, and `make docs-check` Doxygen verification).

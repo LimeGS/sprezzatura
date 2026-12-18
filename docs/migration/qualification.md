@@ -437,12 +437,13 @@ Each change passes through four tiers on `gpu-1` after activation:
 | Tier | Trigger | Checks | Target |
 |---|---|---|---|
 | Local | Before a push | `make affected`, `make check-fast` | Under 1 minute |
-| Fast | Pull request, push to `main` | `check-fast`, engine build, CTest, `verify-pilot`; Core and CLI suites for changed components | 5 minutes without Core |
-| Lean | After the fast checks pass on a push to `main` with proof, Core or solver paths; nightly | Proofs, bridges, installed certificate | 25 minutes |
-| Nightly | 06:00 UTC on `main`; manual | All Linux jobs, including sanitizers and installed science | Overnight |
+| Fast | Pull request, push to `main` | `check-fast`, documentation, Release build, CTest and `verify-pilot` | 15-minute job limit |
+| Lean | 06:30 UTC on `main`; manual | Proofs, bridges, installed certificate | 25 minutes |
+| Nightly | 06:00 UTC on `main`; manual Linux run | Core, Studio, sanitizers, clang-tidy when installed, coverage and installed science | Overnight |
 
 `tools/repo/check.py affected` selects the fast checks from the changed paths.
-A documentation-only change skips the engine build.
+A pull request that changes only guides skips the engine build. The 15 minutes
+start when the runner starts the job. Queue time is separate.
 The nightly run tests the tip of `main`. A failure there blocks the next release.
 GPU and Apple Silicon checks remain manual.
 Check the tested commit and individual results before promotion.

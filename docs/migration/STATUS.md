@@ -6,6 +6,8 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- [Fast CI](ci-runner.md#operation) has a 15-minute job limit. The long
+  Linux and Lean workflows run nightly and on manual dispatch.
 - [Reconstruct a synthetic sheet](../tutorials/quick-start.md) with the C++ CLI.
   The Python SDK installs `sprezzatura-sdk`. The former Python CLI is archived.
 - The [Core reference](../../components/README.md) uses the pinned Git tree.

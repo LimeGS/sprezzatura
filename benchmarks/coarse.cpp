@@ -130,6 +130,7 @@ void run_case(const Path& exe, const Path& root, std::string name, int width, co
     std::cout << name << ' ' << report.at("status").get<std::string>() << ' ' << report.at("metrics").at("q") << '\n';
 }
 
+#ifndef BENCH_TEST
 int main(int argc, char** argv) try {
     require(argc == 3, "coarse BINARY NEW_FOLDER");
     auto exe = fs::canonical(argv[1]), root = fs::absolute(argv[2]);
@@ -139,3 +140,4 @@ int main(int argc, char** argv) try {
 } catch (const std::exception& e) {
     return fail(e);
 }
+#endif

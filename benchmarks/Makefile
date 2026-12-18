@@ -7,7 +7,7 @@ LDLIBS += -lcrypto -pthread
 WORKFLOW = $(BUILD)/engine/src/workflow/libwf_workflow.a $(BUILD)/libwf_cpu.a
 
 .PHONY: all check check-stages
-all: $(addprefix $(BIN)/,paired row_storage spill_scale coarse fields bench)
+all: $(addprefix $(BIN)/,paired row_storage spill_scale coarse fields bench tiles_e2)
 
 $(BIN):
 	mkdir -p "$@"
@@ -18,8 +18,9 @@ $(BIN)/%: benchmarks/%.cpp benchmarks/bench.hpp benchmarks/paired.hpp | $(BIN)
 $(BIN)/bench: tools/repo/bench.cpp benchmarks/bench.hpp benchmarks/stages.hpp $(WORKFLOW) | $(BIN)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 "$<" $(WORKFLOW) $(LDLIBS) -lz -ldl -o "$@"
 
-$(BIN)/fields: $(WORKFLOW)
-$(BIN)/fields: LDLIBS := $(WORKFLOW) $(LDLIBS) -lz -ldl
+$(BIN)/tiles_e2: benchmarks/tiles_e2.hpp
+$(BIN)/fields $(BIN)/tiles_e2: $(WORKFLOW)
+$(BIN)/fields $(BIN)/tiles_e2: LDLIBS := $(WORKFLOW) $(LDLIBS) -lz -ldl
 
 $(BIN)/bench_paired_test: tests/unit/bench_paired_test.cpp benchmarks/paired.cpp benchmarks/paired.hpp benchmarks/bench.hpp | $(BIN)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 "$<" $(LDLIBS) -o "$@"
@@ -27,9 +28,17 @@ $(BIN)/bench_paired_test: tests/unit/bench_paired_test.cpp benchmarks/paired.cpp
 $(BIN)/bench_test: tests/unit/bench_test.cpp benchmarks/stages.hpp benchmarks/bench.hpp | $(BIN)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 "$<" $(LDLIBS) -o "$@"
 
-check: $(BIN)/bench_paired_test $(BIN)/bench_test
+$(BIN)/tiles_e2_test: tests/unit/tiles_e2_test.cpp benchmarks/tiles_e2.hpp benchmarks/paired.hpp benchmarks/bench.hpp | $(BIN)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 "$<" $(LDLIBS) -o "$@"
+
+$(BIN)/bench_coarse_test: tests/unit/bench_coarse_test.cpp benchmarks/coarse.cpp benchmarks/paired.hpp benchmarks/bench.hpp | $(BIN)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 "$<" $(LDLIBS) -o "$@"
+
+check: $(BIN)/bench_paired_test $(BIN)/bench_test $(BIN)/tiles_e2_test $(BIN)/bench_coarse_test
 	"$(BIN)/bench_paired_test"
 	"$(BIN)/bench_test"
+	"$(BIN)/tiles_e2_test"
+	"$(BIN)/bench_coarse_test"
 
 check-stages: $(BIN)/bench
 	bash tests/scripts/bench-stages.sh "$(BIN)/bench"

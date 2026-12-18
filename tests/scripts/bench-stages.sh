@@ -10,6 +10,7 @@ out=${!#}
 case "$1" in
     doctor) echo '{"version":"fixture"}' ;;
     fibres)
+        if [ "${FAIL_FIBRES:-}" = 1 ]; then echo 'bad weights' >&2; exit 1; fi
         /bin/mkdir "$out"
         echo '{"timing":{"wall_seconds":2,"read_seconds":1,"worker_seconds":2,"trace_thread_seconds":3},"windows":{"total":8,"predicted":6},"tracers":2,"trace_blocks":1,"trace_block":64,"model_load_seconds":1,"peak_resident_bytes":23}' >"$out/fibres.json" ;;
     winding)
@@ -38,3 +39,8 @@ PATH="$work" "$bin" --mode real --exe "$work/fixture" --output "$work/real" --st
 jq -e '.scan.occupied.source=="--air-level" and .scan.occupied.mean==0 and
     .stages.coarse.input=="real recipe" and .stages.coarse.scroll_nodes==512' "$work/real/bench.json"
 test -f "$work/run/coarse/ct.npy"
+if FAIL_FIBRES=1 PATH="$work" "$bin" --mode real --exe "$work/fixture" --output "$work/partial" \
+    --ct "$work/run/synthetic-ct.npy" --stages fibres,winding --winding-windows 1 --provider fixture \
+    --winding-checkpoint winding --fibres-checkpoint fibres; then exit 1; fi
+jq -e '(.stages.fibres.error | contains("bad weights")) and .stages.winding.windows_per_second==0.5' \
+    "$work/partial/bench.json"

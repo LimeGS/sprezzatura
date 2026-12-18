@@ -86,14 +86,21 @@ Json occupancy(const Json& options, Shape full) {
         auto shape = shape_of(level);
         auto box = std::max<int64_t>(1, std::nearbyint(96 / (double(full[0]) / shape[0])));
         int air = options.at("air");
-        auto low = wf::flow::load_array(level);
+        wf::flow::ArrayReader low(level);
         std::vector<bool> occupied(windows(shape, box));
         auto ny = (shape[1] + box - 1) / box, nx = (shape[2] + box - 1) / box;
-        size_t index = 0;
-        for (int64_t z = 0; z < shape[0]; ++z)
-            for (int64_t y = 0; y < shape[1]; ++y)
-                for (int64_t x = 0; x < shape[2]; ++x)
-                    if (low.data[index++] > air) occupied[(z / box * ny + y / box) * nx + x / box] = true;
+        // Bound decoded memory even when a whole pyramid level exceeds the resident limit.
+        auto depth = std::max<int64_t>(1, (1 << 22) / (shape[1] * shape[2]));
+        for (int64_t z0 = 0; z0 < shape[0]; z0 += depth) {
+            auto z1 = std::min(shape[0], z0 + depth);
+            auto slab = low.crop(wf::flow::Shape{size_t(z0), 0, 0},
+                                 wf::flow::Shape{size_t(z1), size_t(shape[1]), size_t(shape[2])});
+            size_t index = 0;
+            for (int64_t z = z0; z < z1; ++z)
+                for (int64_t y = 0; y < shape[1]; ++y)
+                    for (int64_t x = 0; x < shape[2]; ++x)
+                        if (slab.data[index++] > air) occupied[(z / box * ny + y / box) * nx + x / box] = true;
+        }
         return band(double(std::count(occupied.begin(), occupied.end(), true)) / occupied.size(), "--air-level");
     } catch (const std::exception& error) {
         std::cerr << "bench: cannot read the air level (" << error.what() << "); using measured shares\n";

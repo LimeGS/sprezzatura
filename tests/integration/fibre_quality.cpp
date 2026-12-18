@@ -26,6 +26,9 @@ struct Fixture {
 
 void sheet_checks(const Fixture& f) {
     CHECK(f.planted.jumps == 20 && f.planted.switches == 25 && f.fragmented.size() == 503);
+    // Same low 32 bits as seed 3; truncating the seed would repeat that scene.
+    const auto high = synth(Scene{120,4,4294967299ULL});
+    CHECK(high.jumps == 11 && high.switches == 16 && high.tracers.at(1).second.size() == 500);
     auto label = f.scene.winding();
     auto still = score_labelled(f.perfect,label);
     auto jump = score_labelled(f.jumper,label);
@@ -197,6 +200,54 @@ void report_checks(const Fixture& f) {
     CHECK(result.at("consensus_floor_on_reference").at("consensus_jumps").integer() == 0);
     auto turn = geometry({{"bend",{{0,0,0},{20,0,0},{20,20,0}}}},8.64);
     CHECK(turn.at("sharp_turns").integer() == 1);
+
+    auto lines = [](std::initializer_list<double> lengths) {
+        Curves curves;
+        for (double n : lengths) curves.push_back({std::to_string(curves.size()),{{0,0,0},{n,0,0}}});
+        return curves;
+    };
+    auto half = geometry(lines({100,40,10,10,10,10,10,10}),10);
+    CHECK(half.at("total_length_mm").number() == 2 && half.at("n50_mm").number() == 1);
+    auto tie = evaluate({{"one",lines({205})},{"many",lines({100,45,10,10,10,10,10,10})}},10);
+    CHECK(tie.at("tracers").at("many").at("geometry").at("total_length_mm").number() == 2.05);
+    CHECK(tie.at("ranking").dump() == R"(["one","many"])");
+    Curves long_set;
+    for (int i = 1; i <= 129; ++i) long_set.push_back({std::to_string(i),{{0,0,0},{double(i%90+1),0,0}}});
+    CHECK(geometry(long_set,10).at("total_length_mm").number() == 0x1.891eb851eb852p+5);
+}
+
+void tied_npz_ids(const Path& dir) {
+    const double points[]{0,0,0,119,0,0,0,0,0,119,0,0};
+    const int64_t offsets[]{0,2,4};
+    auto check_ids = [&](const char* dtype, const auto& ids, const std::string& first, const std::string& second) {
+        wf::nn::Npz npz;
+        npz.add("points_xyz","<f8",{4,3},points,sizeof points);
+        npz.add("offsets","<i8",{3},offsets,sizeof offsets);
+        npz.add("chain_ids",dtype,{2},ids.data(),sizeof ids);
+        const auto bytes = npz.finish();
+        auto file = dir/"ids.npz";
+        std::ofstream(file,std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+        auto curves = load_any(file);
+        CHECK(curves.at(0).id == first && curves.at(1).id == second);
+        auto row = score_labelled(curves,[](const Points& xyz) {
+            Values labels;
+            for (Vec p : xyz) labels.push_back(p[0] >= 60);
+            return labels;
+        });
+        const auto& worst = row.at("curves_with_most_jumps").array();
+        CHECK(worst.size() == 2 && worst[0].str() == std::max(first,second) &&
+              worst[1].str() == std::min(first,second));
+    };
+    check_ids("<i8",std::array<int64_t,2>{1000000,2},"1000000","2");
+    check_ids("<u8",std::array<uint64_t,2>{UINT64_MAX,2},"18446744073709551615","2");
+    check_ids("<i4",std::array<int32_t,2>{1000000,-2},"1000000","-2");
+    check_ids("<f8",std::array{1.0,1.2},"1.0","1.2");
+    check_ids("<f8",std::array{2040351.7194709145,-0.0},"2040351.7194709145","-0.0");
+    check_ids("<f4",std::array{1.2f,123456789.0f},"1.2","123456790.0");
+    check_ids("<f4",std::array{-7729693.5f,1e-4f},"-7729693.5","1e-04");
+    check_ids("<f2",std::array<uint16_t,2>{0x3c00,0x3ccd},"1.0","1.2");
+    check_ids("<f2",std::array<uint16_t,2>{0x2400,0xa400},"0.01563","-0.01563");
+    check_ids("<U1",std::array{U'α',U'β'},"α","β");
 }
 
 void readers(const Path& dir) {
@@ -238,6 +289,19 @@ void readers(const Path& dir) {
     bin.close();
     got = load_any(dir/"fibres.bin");
     CHECK(got.size() == 2 && got[0].family == "H" && got[1].family == "H" && got[1].xyz == pts);
+    for (auto [family,count] : {std::pair{2,2},std::pair{1,0},std::pair{0,1}}) {
+        auto path = dir/"invalid.bin";
+        std::ofstream invalid(path,std::ios::binary);
+        invalid << "SPZFIBR1";
+        invalid.put(static_cast<char>(family)).put(static_cast<char>(count)).write("\0\0\0",3);
+        invalid.write(reinterpret_cast<const char*>(data),12*count);
+        invalid.close();
+        bool rejected = false;
+        try { load_any(path); }
+        catch (const std::invalid_argument&) { rejected = true; }
+        CHECK(rejected);
+    }
+    tied_npz_ids(dir);
     wf::nn::Npz npz;
     const int64_t offsets[]{0,3};
     const char32_t chain[]{U'α',U'1'}, family[]{U'V'};
@@ -252,10 +316,14 @@ void readers(const Path& dir) {
     std::filesystem::create_directory(dir/"eval");
     std::ofstream eval(dir/"eval/f.json");
     eval << R"({"control_points":[],"line_points":[)";
-    for (int i = 0; i < 40; ++i) eval << (i ? "," : "") << "[" << i << ",0,0]";
+    for (int i = 0; i < 20; ++i) eval << (i ? "," : "") << "[" << i << ",0,0]";
     eval << "]}";
     eval.close();
     CHECK(load_any(dir/"eval").at(0).xyz.at(0)[0] == -0.375);
+    auto transformed = load_any(dir/"eval",{2,{1,2,3}});
+    CHECK(transformed.size() == 1 && transformed.front().xyz.size() == 20);
+    CHECK(transformed.front().xyz.front() == Vec({0.25,1.25,2.25}));
+    CHECK(transformed.front().xyz.back() == Vec({9.75,1.25,2.25}));
 }
 } // namespace
 

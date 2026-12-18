@@ -119,8 +119,12 @@ def load_spzfibr(path, scale=1.0, offset=(0.0, 0.0, 0.0)) -> list[Curve]:
         raise ValueError(f"{path}: not a SPZFIBR1 file")
     out, pos, k = [], 8, 0
     while pos < len(data):
+        if len(data) - pos < 5 or data[pos] not in (0, 1):
+            raise ValueError(f"{path}: invalid SPZFIBR1 record header")
         family = "V" if data[pos] == 0 else "H"
         n = int(np.frombuffer(data, "<u4", 1, pos + 1)[0])
+        if n < 2 or n > (len(data) - pos - 5) // 12:
+            raise ValueError(f"{path}: invalid SPZFIBR1 point count")
         pts = np.frombuffer(data, "<f4", 3 * n, pos + 5).reshape(n, 3)
         pos += 5 + 12 * n
         out.append(Curve(str(k), _frame(pts, scale, offset), family))
@@ -196,7 +200,10 @@ def load_any(path, scale=1.0, offset=(0.0, 0.0, 0.0)) -> list[Curve]:
     """Pick a reader from the path: AFV, NPZ, eval-fibre folder, reference JSON or trace JSON."""
     p = Path(path)
     if p.is_dir():
-        return load_eval_fibres(p)
+        curves = load_eval_fibres(p)
+        for curve in curves:
+            curve.xyz = _frame(curve.xyz, scale, offset)
+        return curves
     if p.suffix == ".afv":
         return load_afv(p, scale, offset)
     if p.suffix == ".npz":

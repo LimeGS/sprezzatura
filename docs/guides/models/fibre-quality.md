@@ -49,8 +49,9 @@ Use `build/quality/fibre-quality score --help` to list the options.
 Trace and reference positions map to the common frame as `xyz * scale + offset`.
 The field transform maps common XYZ positions to field XYZ indices.
 The crop includes its lower bounds and excludes its upper bounds.
-The `eval_fibers/` reader converts the organisers' L0 points to level-2 voxel centres.
-This rule comes from `spiralfiteval`. Use `--voxel-um 9.6` for the 2.4 µm Paris 4 scan.
+For `eval_fibers/`, the reader first converts the organisers' L0 points to level-2
+voxel centres using the `spiralfiteval` rule. It then applies the scale and XYZ
+offset before cropping. Use `--voxel-um 9.6` for the 2.4 µm Paris 4 scan at level 2.
 
 ### Optional spiral fit
 

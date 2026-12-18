@@ -2,6 +2,7 @@
 #include "wf/arrays.hpp"
 
 #include <bit>
+#include <charconv>
 #include <cstring>
 #include <fstream>
 #include <memory>
@@ -127,6 +128,8 @@ Curves binary(const Path& path) {
         uint32_t n;
         file.read(reinterpret_cast<char*>(&n),4);
         left -= 5;
+        require(family == 0 || family == 1,"invalid SPZFIBR1 family");
+        require(n >= 2,"SPZFIBR1 curve requires at least two points");
         require(n <= left/12,"truncated SPZFIBR1 points");
         Curve c{std::to_string(out.size()),{},family ? "H" : "V"};
         for (size_t i = 0; i < n; ++i) {
@@ -201,6 +204,55 @@ Curves afv(const Path& path) {
     return out;
 }
 
+// NumPy stringifies scalars in their stored precision. JSON number formatting
+// would drop ".0" and use exponential notation for some integer identifiers.
+std::string scalar_text(double v, const std::string& dtype) {
+    require(std::isfinite(v),"non-finite NPZ metadata");
+    if (dtype[1] == 'b') return v ? "True" : "False";
+    char buf[64];
+    auto end = buf+sizeof buf;
+    if (dtype[1] != 'f') return {buf,std::to_chars(buf,end,v,std::chars_format::fixed,0).ptr};
+    const double mag = std::abs(v);
+    const bool exponent = mag >= 1e16 || (mag > 0 && mag < 1e-4);
+    const auto format = exponent ? std::chars_format::scientific : std::chars_format::general;
+    auto result = dtype[2] == '8' ? std::to_chars(buf,end,v,format)
+                                  : std::to_chars(buf,end,static_cast<float>(v),format);
+    if (dtype[2] == '2' && mag) {
+        // C++20 has no binary16 to_chars. Select the shortest decimal that
+        // rounds back to the same half, including the subnormal range.
+        auto half = [](double x) {
+            const double step = std::ldexp(1.0,std::max(-14,std::ilogb(std::abs(x)))-10);
+            return std::nearbyint(x/step)*step;
+        };
+        for (int digits = 1; digits <= 5; ++digits) {
+            result = std::to_chars(buf,end,v,format,digits-int(exponent));
+            double candidate = 0;
+            std::from_chars(buf,result.ptr,candidate);
+            if (half(candidate) == v) break;
+            // At a power of two the interval above the value is wider.
+            if (std::abs(candidate) < mag) {
+                candidate += std::copysign(std::pow(10.,std::floor(std::log10(mag))+1-digits),v);
+                if (half(candidate) == v) {
+                    result = std::to_chars(buf,end,candidate,format,digits-int(exponent));
+                    break;
+                }
+            }
+        }
+    }
+    std::string value(buf,result.ptr);
+    if (exponent) return value;
+    // General format can use an exponent before NumPy's 1e16 threshold.
+    if (auto e = value.find('e'); e != std::string::npos) {
+        const size_t decimal = std::stoi(value.substr(e+1))+1+(v < 0);
+        value.resize(e);
+        std::erase(value,'.');
+        if (value.size() > decimal) value.insert(decimal,1,'.');
+        else value.resize(decimal,'0');
+    }
+    if (value.find('.') == std::string::npos) value += ".0";
+    return value;
+}
+
 Curves npz(const Path& path) {
     auto points = wf::flow::load_npz(path,"points_xyz");
     auto offsets = wf::flow::load_npz(path,"offsets");
@@ -215,7 +267,7 @@ Curves npz(const Path& path) {
         if (auto strings = npz_text(path,key,count)) return std::move(*strings);
         auto data = wf::flow::load_npz(path,key);
         require(data.shape == std::vector<size_t>{count},"invalid NPZ "+key);
-        for (double v : data.data) values.push_back(number(v).dump());
+        for (double v : data.data) values.push_back(scalar_text(v,data.dtype));
         return values;
     };
     auto ids = metadata("chain_ids"), families = metadata("family");
@@ -241,10 +293,8 @@ Curves npz(const Path& path) {
 
 Curves load_any(const Path& path, Frame frame) {
     Curves out;
-    if (std::filesystem::is_directory(path)) {
-        out = eval_directory(path);
-        frame = {};
-    } else if (path.extension() == ".bin") out = binary(path);
+    if (std::filesystem::is_directory(path)) out = eval_directory(path);
+    else if (path.extension() == ".bin") out = binary(path);
     else if (path.extension() == ".afv") out = afv(path);
     else if (path.extension() == ".npz") out = npz(path);
     else out = json_curves(path);

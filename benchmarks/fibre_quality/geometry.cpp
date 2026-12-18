@@ -2,7 +2,6 @@
 
 #include <charconv>
 #include <numbers>
-#include <numeric>
 
 namespace fq {
 Json number(double value) {
@@ -12,10 +11,37 @@ Json number(double value) {
     return Json(Json::Number{std::string(buf, end.ptr)});
 }
 
-double Curve::length() const {
+namespace {
+// NumPy's binary64 sum uses eight lanes and recursively splits blocks over
+// 128 values. The reduction order matters at N50 and rounded ranking ties.
+template<class Value>
+double pair_sum(size_t first, size_t n, const Value& value) {
+    if (n > 8192) {
+        double result = 0;
+        for (size_t i = 0; i < n; i += 8192)
+            result += pair_sum(first+i,std::min<size_t>(8192,n-i),value);
+        return result;
+    }
+    if (n > 128) {
+        const size_t split = (n/2)/8*8;
+        return pair_sum(first,split,value) + pair_sum(first+split,n-split,value);
+    }
+    size_t i = 0;
     double sum = 0;
-    for (size_t i = 1; i < xyz.size(); ++i) sum += norm(xyz[i] - xyz[i-1]);
+    if (n >= 8) {
+        double lane[8]{};
+        for (; i+8 <= n; i += 8)
+            for (size_t k = 0; k < 8; ++k) lane[k] += value(first+i+k);
+        sum = ((lane[0]+lane[1])+(lane[2]+lane[3])) + ((lane[4]+lane[5])+(lane[6]+lane[7]));
+    }
+    for (; i < n; ++i) sum += value(first+i);
     return sum;
+}
+} // namespace
+
+double Curve::length() const {
+    if (xyz.size() < 2) return 0;
+    return pair_sum(0,xyz.size()-1,[&](size_t i){ return norm(xyz[i+1]-xyz[i]); });
 }
 
 Samples resample(const Points& xyz, double step) {
@@ -88,9 +114,11 @@ Row geometry(const Curves& curves, double voxel_um) {
         }
     }
     std::sort(mm.begin(), mm.end(), std::greater<>());
-    const double total = std::accumulate(mm.begin(), mm.end(), 0.0);
+    auto length = [&](size_t i){ return mm[i]; };
+    const double total = pair_sum(0,mm.size(),length);
     const auto cut = std::find_if(mm.begin(), mm.end(), [](double v) { return v < 1; });
-    const double long_mm = std::accumulate(mm.begin(), cut, 0.0);
+    const double long_mm = pair_sum(0,cut-mm.begin(),length);
+    // The historical N50 search uses sequential cumsum against the pairwise total.
     double n50 = 0, sum = 0;
     for (double v : mm) if ((sum += v) >= total/2) { n50 = v; break; }
     const auto n = mm.size();

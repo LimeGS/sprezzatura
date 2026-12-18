@@ -1,5 +1,6 @@
 #include "quality.hpp"
 
+#include <bit>
 #include <charconv>
 #include <memory>
 
@@ -48,19 +49,30 @@ std::optional<std::vector<std::string>> npz_text(const Path& path, const std::st
     constexpr std::string_view lead = "{'descr': '";
     require(header.starts_with(lead) && header.size() > lead.size()+2,"invalid NPY metadata header");
     const auto type = header.substr(lead.size(),2);
-    if (type != "<U" && type != ">U") return std::nullopt;
+    const bool integer64 = (type == "<i" || type == ">i" || type == "<u" || type == ">u")
+                           && header[lead.size()+2] == '8';
+    if (type != "<U" && type != ">U" && !integer64) return std::nullopt;
     size_t width = 0;
     const auto end = header.data()+size;
     auto parsed = std::from_chars(header.data()+lead.size()+2,end,width);
-    require(parsed.ec == std::errc{} && width && width <= (1u<<27)/std::max<size_t>(1,count),
-            "invalid NPY Unicode width");
+    const size_t limit = integer64 ? 1u<<29 : 1u<<27;
+    require(parsed.ec == std::errc{} && width && width <= limit/std::max<size_t>(1,count),
+            "invalid NPY metadata width");
     const std::string_view rest(parsed.ptr,end);
     const auto shape = "'shape': ("+std::to_string(count)+",), }";
     require(rest.starts_with("', 'fortran_order': ") && rest.find(shape) != rest.npos,"invalid NPZ "+key);
     std::vector<std::string> values(count);
-    std::string row(width*4,'\0');
+    require(!integer64 || width == 8,"invalid NPZ integer width");
+    std::string row(integer64 ? width : width*4,'\0');
     for (auto& value : values) {
         read(row.data(),row.size());
+        if (integer64) {
+            // Integer identifiers must not pass through binary64.
+            uint64_t bits = 0;
+            for (size_t i = 0; i < 8; ++i) bits = (bits << 8) | uint8_t(row[type[0] == '<' ? 7-i : i]);
+            value = type[1] == 'i' ? std::to_string(std::bit_cast<int64_t>(bits)) : std::to_string(bits);
+            continue;
+        }
         for (size_t i = 0; i < row.size(); i += 4) {
             uint32_t c = 0;
             for (size_t d = 0; d < 4; ++d)

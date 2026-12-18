@@ -1,0 +1,162 @@
+#include "exact.hpp"
+
+#include <algorithm>
+#include <iostream>
+#include <numeric>
+
+namespace {
+using namespace oracle;
+
+void blocks(const Exact& ref, Vector& field, int width) {
+    for (int start = 0; start < int(field.size()); start += width) {
+        std::vector<size_t> inside;
+        for (size_t i = 0; i < ref.free.size(); ++i)
+            if (ref.free[i] >= start && ref.free[i] < start + width) inside.push_back(i);
+        Matrix system;
+        for (size_t i : inside) {
+            Q rhs = ref.rhs[i];
+            Vector row;
+            for (size_t j = 0; j < ref.free.size(); ++j) {
+                if (ref.free[j] >= start && ref.free[j] < start + width) row.push_back(ref.matrix[i][j]);
+                else rhs -= ref.matrix[i][j] * field[ref.free[j]];
+            }
+            row.push_back(rhs);
+            system.push_back(std::move(row));
+        }
+        eliminate(system);
+        for (size_t i = 0; i < inside.size(); ++i)
+            field[ref.free[inside[i]]] = system[i].back();
+    }
+}
+
+Q dot(const Vector& x, const Vector& y) {
+    return std::inner_product(x.begin(), x.end(), y.begin(), Q(0));
+}
+
+// Evaluate the tensor hats on the free nodes, including truncated end intervals.
+void coarse(const Problem& p, const Exact& ref, Vector& field, int factor) {
+    Matrix basis;
+    for (int i = 0; i < p.size(); ++i) {
+        auto knot = p.point(i);
+        bool selected = true;
+        for (int d = 0; d < 3; ++d)
+            if (knot[d] % factor && knot[d] != p.shape[d] - 1) selected = false;
+        if (!selected) continue;
+        Vector column;
+        for (int node : ref.free) {
+            const auto point = p.point(node);
+            Q value = 1;
+            for (int d = 0; d < 3; ++d) {
+                const int k = knot[d], x = point[d];
+                if (x == k) continue;
+                const int edge = x < k ? ((k - 1) / factor) * factor : std::min(k + factor, p.shape[d] - 1);
+                value *= std::max(Q(0), Q(edge - x) / (edge - k));
+            }
+            column.push_back(value);
+        }
+        if (dot(column, column) != 0) basis.push_back(std::move(column));
+    }
+    const auto residual = ref.residual(field);
+    Matrix images, system;
+    for (const auto& column : basis) {
+        Vector image;
+        for (const auto& row : ref.matrix) image.push_back(dot(row, column));
+        images.push_back(std::move(image));
+    }
+    for (const auto& column : basis) {
+        Vector row;
+        for (const auto& image : images) row.push_back(dot(column, image));
+        row.push_back(dot(column, residual));
+        system.push_back(std::move(row));
+    }
+    eliminate(system);
+    for (size_t i = 0; i < basis.size(); ++i)
+        for (size_t j = 0; j < ref.free.size(); ++j)
+            field[ref.free[j]] += basis[i][j] * system[i].back();
+}
+
+Json run(const std::string& exe, const std::string& name, int width, int factor) {
+    Workspace work;
+    const Fixture f(name);
+    write(work.root / "input.rows", f.rows);
+    auto invoke = [&](std::string action, std::string dir, int count = -1) {
+        Args args{exe, "--block-size", std::to_string(width)};
+        if (factor) args.insert(args.end(), {"--coarse-factor", std::to_string(factor)});
+        args.insert(args.end(), {action, "input.rows", dir});
+        if (count >= 0) args.push_back(std::to_string(count));
+        auto report = work.invoke(args);
+        require(read(work.root / "input.rows") == f.rows, "input changed");
+        return report;
+    };
+    auto field = f.problem.initial();
+    auto report = invoke("solve", "split", 0);
+    Values steps;
+    while (steps.size() < 4 && !report.at("converged").get<bool>()) {
+        if (factor) coarse(f.problem, f.ref, field, factor);
+        blocks(f.ref, field, width);
+        const auto prior = number(report.at("energy"));
+        report = invoke("resume", "split", 1);
+        require(number(report.at("energy")) <= prior, "increased energy");
+        const Q error = max_error(report.at("field"), field);
+        require(error <= Q(f.atol), "restricted dense solution differs");
+        steps.push_back(double(error));
+    }
+    write(work.root / "split/.stage", "incomplete");
+    std::string whole = "whole";
+    auto final = invoke("resume", "split", 256 - int(steps.size()));
+    require(final == invoke("solve", whole, 256), "initial sweep budget changed result");
+    if (!final.at("converged").get<bool>()) {
+        require(final.at("iterations") == 256, "incomplete pause cursor");
+        final = invoke("resume", "split", 256);
+        whole = "long";
+        require(final == invoke("solve", whole, 512), "extended sweep budget changed result");
+    }
+    require(final == invoke("verify", "split"), "restart changed result");
+    const auto pointer = read(work.root / "split/CURRENT");
+    require(pointer == read(work.root / whole / "CURRENT"), "restart changed generation");
+    const Json expected_factor = factor ? Json(factor) : Json(nullptr);
+    require(final.at("method") == "multiplicative-schwarz" && final.at("block_size") == width &&
+            final.value("coarse_factor", Json(nullptr)) == expected_factor &&
+            final.at("converged") == true, "method mismatch or incomplete");
+    auto result = f.compare(final.at("field"));
+    require(result.at("status") == "PASS", "global residual or field failed");
+    result.update({{"case", name}, {"width", width}, {"factor", expected_factor},
+                   {"sweeps", final.at("iterations")}, {"first_sweep_errors", steps},
+                   {"generation", pointer}});
+    return result;
+}
+
+double interior(const std::string& exe) {
+    Workspace work;
+    Problem p;
+    p.shape = {3, 3, 5};
+    p.anchors.emplace_back(44, -1.75);
+    p.pairs = {{1, 43}, {6, 30}};
+    const Exact ref(p);
+    auto field = p.initial();
+    coarse(p, ref, field, 3);
+    blocks(ref, field, 1);
+    write(work.root / "grid.rows", p.prepared());
+    const auto report = work.invoke({exe, "--spill-rows", "--workers", "4", "--coarse-factor", "3",
+                                     "--block-size", "1", "solve", "grid.rows", "out", "1"});
+    const auto error = max_error(report.at("field"), field);
+    require(error < Q(1) / 100000000000LL, "trilinear projection differs");
+    return double(error);
+}
+} // namespace
+
+int main(int argc, char** argv) try {
+    using namespace oracle;
+    require(argc == 2, "usage: schwarz_oracle binary");
+    const auto exe = fs::canonical(argv[1]).string();
+    Json results = Json::array();
+    for (auto [name, width] : std::vector<std::pair<std::string, int>>{
+             {"constant", 3}, {"ramp", 5}, {"coupled", 4}, {"coupled", 5}})
+        for (int factor : {0, 2}) results.push_back(run(exe, name, width, factor));
+    const Json output{{"binary_sha256", sha(read(exe))}, {"cases", results},
+                      {"interior_sweep_error", interior(exe)}, {"status", "PASS"}};
+    std::cout << output.dump() << '\n';
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

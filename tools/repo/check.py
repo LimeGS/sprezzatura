@@ -140,14 +140,20 @@ def commands(binary, core, case):
             *([str(binary)] if binary else []),
         ],
         "schwarz": [
-            py,
-            "tools/oracles/schwarz_oracle.py",
+            *(
+                [py, "tools/oracles/schwarz_oracle.py"]
+                if core
+                else ["bash", "tools/oracles/run.sh", "schwarz_oracle"]
+            ),
             str(binary or ROOT / "build/pilot/sprezzatura-native"),
             *(["--core", str(core)] if core else []),
         ],
         "oracle": [
-            py,
-            "tools/oracles/oracle.py",
+            *(
+                [py, "tools/oracles/oracle.py"]
+                if core
+                else ["bash", "tools/oracles/run.sh", "oracle"]
+            ),
             "--native",
             str(binary or ROOT / "build/pilot/sprezzatura-native"),
             *(["--core", str(core)] if core else []),

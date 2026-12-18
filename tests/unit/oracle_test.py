@@ -1,6 +1,8 @@
 """Run with python -m unittest discover -s tests -p 'oracle*.py'."""
 
+import json
 import math
+import subprocess
 import tempfile
 import unittest
 from dataclasses import replace
@@ -11,6 +13,15 @@ from tools.oracles.schwarz_oracle import sweep_error
 
 
 class TestOracle(unittest.TestCase):
+    def test_standalone_oracles(self):
+        root = Path(__file__).resolve().parents[2]
+        runner = ["bash", "tools/oracles/run.sh"]
+        subprocess.run([*runner, "oracle_test"], cwd=root, check=True)
+        output = subprocess.check_output([*runner, "oracle"], cwd=root)
+        self.assertEqual(
+            json.loads(output), [o.run_case(name, None, None) for name in o.CASES]
+        )
+
     def setUp(self):
         self.p, self.ref, self.m = o.frozen("ramp")
         self.field = list(map(float, self.ref.field))

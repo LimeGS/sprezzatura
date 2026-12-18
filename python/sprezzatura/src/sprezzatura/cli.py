@@ -16,7 +16,7 @@ import sprezzatura as sdk
 
 from . import EngineError, _resolve, _sha
 from .prepared import _byte_cap
-from .problem import SPILL_TERMS, _scalar
+from .problem import SPILL_TERMS, _index, _scalar
 from .worker import _record
 
 _VERSION = b"sprezzatura-sdk-console-v1\n"
@@ -167,14 +167,21 @@ def _check_problem(path: str, data: dict, spill: bool) -> None:
             raise ValueError
         return int(word)
 
-    def decimal() -> str:
+    def node(*, anchor: bool = False) -> int:
+        index = _index(count(), nodes)
+        if anchor and covered[index]:
+            raise ValueError
+        covered[index] = 1
+        return index
+
+    def decimal() -> float:
         word = next(tokens)
         if len(word) > 128 or word.startswith(b"+") or b"_" in word:
             raise ValueError
         value = _scalar(float(word))
         if value == 0 and word.lower().partition(b"e")[0].strip(b"0-."):
             raise ValueError
-        return format(value, ".17g")
+        return value
 
     fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
     with os.fdopen(fd, "rb") as stream:
@@ -188,40 +195,41 @@ def _check_problem(path: str, data: dict, spill: bool) -> None:
         nodes = z * y * x
         if nodes != data["nodes"] or rows != data["rows"] or anchors > nodes:
             raise ValueError
+        # Check that every free node occurs without computing the solver diagonal.
+        covered = bytearray(nodes)
         digest = hashlib.sha256(f"WFROWS1 {z} {y} {x} {anchors} {rows}\n".encode())
         if anchors <= 65536:
-            fixed = {count(): decimal() for _ in range(anchors)}
-            if len(fixed) != anchors or max(fixed, default=-1) >= nodes:
-                raise ValueError
+            fixed = {node(anchor=True): decimal() for _ in range(anchors)}
             for index, value in sorted(fixed.items()):
-                digest.update(f"{index} {value}\n".encode())
+                digest.update(f"{index} {value:.17g}\n".encode())
         else:
             # WFROWS1 bounds a canonical anchor at 34 bytes. Sort large sets on disk.
             with tempfile.TemporaryFile() as ordered:
                 for _ in range(anchors):
-                    index = count()
-                    if index >= nodes:
-                        raise ValueError
+                    index = node(anchor=True)
                     ordered.seek(index * 34)
-                    ordered.write(f"{index} {decimal()}\n".encode().ljust(34, b"\0"))
+                    ordered.write(f"{index} {decimal():.17g}\n".encode())
                 ordered.seek(0)
                 while block := ordered.read(65536):
                     digest.update(block.replace(b"\0", b""))
-                    anchors -= block.count(b"\n")
-                if anchors:
-                    raise ValueError
         remaining = SPILL_TERMS if spill else 262144
         for _ in range(rows):
             weight, target, width = decimal(), decimal(), count()
-            if not 1 <= width <= min(nodes, remaining, 65536):
+            if weight <= 0 or not 1 <= width <= min(nodes, remaining, 65536):
                 raise ValueError
             remaining -= width
-            digest.update(f"{weight} {target} {width}".encode())
+            digest.update(f"{weight:.17g} {target:.17g} {width}".encode())
+            seen: set[int] = set()
             for _ in range(width):
-                digest.update(f" {count()} {decimal()}".encode())
+                index, coefficient = node(), decimal()
+                if coefficient == 0 or index in seen:
+                    raise ValueError
+                seen.add(index)
+                digest.update(f" {index} {coefficient:.17g}".encode())
             digest.update(b"\n")
         if (
-            next(tokens, None) is not None
+            0 in covered
+            or next(tokens, None) is not None
             or digest.hexdigest() != data["problem_sha256"]
         ):
             raise ValueError
@@ -307,16 +315,21 @@ def main() -> int:
         help_requested = bool(
             {"-h", "--h", "--he", "--hel", "--help"}.intersection(flags)
         )
-        if command == "--" and len(args.tail) > 1:
-            args.tail.pop(0)
-            command = args.tail[0]
+        operands = args.tail[1:]
+        if command == "--" and operands:
+            # The action parser must also treat everything after -- as positional.
+            command = operands[0]
+            operands[0] = "--"
         if command == "doctor" and not help_requested:
             from .diagnostics import PROFILE_NAMES
 
             local = argparse.ArgumentParser(prog="sprezzatura-sdk doctor")
             local.add_argument("--profile", action="append", choices=PROFILE_NAMES)
             local.add_argument("--library")
-            local.parse_args(args.tail[1:], namespace=args)
+            # argparse leaves a trailing separator unconsumed without positionals.
+            if operands[-1:] == ["--"] and operands.count("--") == 1:
+                operands.pop()
+            local.parse_args(operands, namespace=args)
             if args.profile and set(args.profile) != {"solver"}:
                 return _inventory(args)
         if not help_requested and command in _PLANS + _REPORTS:
@@ -326,7 +339,7 @@ def main() -> int:
                 local.add_argument("workspace")
                 if command not in ("verify", "snapshot"):
                     local.add_argument("iterations", type=int)
-            local.parse_args(args.tail[1:], namespace=args)
+            local.parse_args(operands, namespace=args)
             _check_options(args, parser)
             workers = 1 if args.workers is None else args.workers
             if (

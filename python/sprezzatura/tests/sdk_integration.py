@@ -273,6 +273,39 @@ class SDK(unittest.TestCase):
                 self.assertEqual(result.returncode, status, result.stderr)
                 self.assertEqual(result.stdout, b"" if status else output.encode())
 
+    def test_console_checks_rows_even_with_matching_digest(self):
+        child = self._substitute_console()
+        for row, status in (
+            ("1 0 2 1 -1 0 1", 0),
+            ("0 0 1 1 1", 1),
+            ("-1 0 1 1 1", 1),
+            ("1 0 2 1 1 2 1", 1),
+            ("1 0 2 1 1 0 0", 1),
+            ("1 0 2 1 1 0 -0", 1),
+            ("1 0 2 1 1 1 -1", 1),
+            ("1 0 1 0 1", 1),
+        ):
+            with self.subTest(row=row):
+                # Canonical spelling lets the substitute hash even an invalid row.
+                raw = f"WFROWS1 1 1 2 1 2\n0 1\n1 0 1 0 1\n{row}\n".encode()
+                self.problem.write_bytes(raw)
+                plan = asdict(self.session.plan) | {
+                    "nodes": 2,
+                    "rows": 2,
+                    "problem_sha256": hashlib.sha256(raw).hexdigest(),
+                }
+                args = ["plan", self.problem]
+                native = subprocess.run(
+                    ["sprezzatura-native", *args], capture_output=True, check=False
+                )
+                self.assertEqual(native.returncode, status, native.stderr)
+                if not status:
+                    self.assertEqual(json.loads(native.stdout), plan)
+                output = json.dumps(plan)
+                result = self._substitute_response(child, args, output)
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(result.stdout, b"" if status else output.encode())
+
     def test_console_checks_submitted_problem_on_incomplete_verify(self):
         child = self._substitute_console()
         report = asdict(self.session.solve(1))
@@ -332,6 +365,36 @@ class SDK(unittest.TestCase):
                     self.assertIn(b"usage:", result.stderr)
                 else:
                     self.assertIn(b"incompatible engine or problem", result.stderr)
+
+    def test_console_preserves_end_of_options(self):
+        shutil.copyfile(self.problem, self.root / "--help")
+        for args, status in (
+            (["--", "verify", "--help"], 2),
+            (["verify", "--", "--help"], 2),
+            (["--", "doctor", "--help"], 2),
+            (["--", "doctor"], 0),
+            (["doctor", "--"], 0),
+            (["--", "plan", "--help"], 0),
+            (["plan", "--", "--help"], 0),
+            (["verify", "--help"], 0),
+        ):
+            with self.subTest(args=args):
+                native, installed = (
+                    subprocess.run(
+                        [*prefix, *args],
+                        cwd=self.root,
+                        capture_output=True,
+                        check=False,
+                    )
+                    for prefix in (["sprezzatura-native", "sdk"], ["sprezzatura-sdk"])
+                )
+                self.assertEqual(native.returncode, status, native.stderr)
+                self.assertEqual(installed.returncode, status, installed.stderr)
+                self.assertEqual(installed.stdout, native.stdout)
+                if status:
+                    self.assertIn(b"usage:", installed.stderr)
+                    if "verify" in args:
+                        self.assertIn(b"required: workspace", installed.stderr)
 
     def test_console_enforces_requested_storage_mode(self):
         child = self._substitute_console()

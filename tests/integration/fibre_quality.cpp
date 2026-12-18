@@ -264,6 +264,30 @@ void metadata_headers(const Path& dir) {
     }
 }
 
+void deflated_ids(const Path& path, std::string zip) {
+    // Wrap the last NPY member in one final, uncompressed DEFLATE block.
+    const auto local = zip.rfind("PK\3\4"), body = zip.rfind("\x93NUMPY");
+    const auto size = zip.find("PK\1\2")-body;
+    CHECK(size < 250);
+    zip.insert(body,{1,char(size),0,char(~size),char(0xff)});
+    const auto central = zip.rfind("PK\1\2");
+    zip[local+8] = zip[central+10] = Z_DEFLATED;
+    zip[local+18] = zip[central+20] = char(size+5);
+    const auto directory = body+size+5;
+    for (size_t i = 0; i < 4; ++i) zip[zip.size()-6+i] = char(directory >> (8*i));
+    auto read = [&] {
+        std::ofstream(path,std::ios::binary).write(zip.data(),zip.size());
+        return load_any(path);
+    };
+    CHECK(read().at(0).id == "18446744073709551615");
+    zip[local+22] = zip[central+24] = char(size+1);
+    zip[local+14] ^= 1;
+    zip[central+16] ^= 1;
+    bool rejected = false;
+    try { read(); } catch (const std::invalid_argument&) { rejected = true; }
+    CHECK(rejected);
+}
+
 void tied_npz_ids(const Path& dir) {
     const double points[]{0,0,0,119,0,0,0,0,0,119,0,0};
     const int64_t offsets[]{0,2,4};
@@ -277,6 +301,8 @@ void tied_npz_ids(const Path& dir) {
         std::ofstream(file,std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
         auto curves = load_any(file);
         CHECK(curves.at(0).id == first && curves.at(1).id == second);
+        if (std::string_view(dtype) == "<u8")
+            deflated_ids(file,{reinterpret_cast<const char*>(bytes.data()),bytes.size()});
         auto row = score_labelled(curves,[](const Points& xyz) {
             Values labels;
             for (Vec p : xyz) labels.push_back(p[0] >= 60);

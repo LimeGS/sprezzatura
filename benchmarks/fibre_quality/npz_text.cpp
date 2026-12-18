@@ -15,6 +15,7 @@ int unzClose(unzFile);
 int unzLocateFile(unzFile, const char*, int);
 int unzOpenCurrentFile(unzFile);
 int unzReadCurrentFile(unzFile, void*, unsigned);
+int unzeof(unzFile);
 int unzCloseCurrentFile(unzFile);
 }
 #endif
@@ -129,8 +130,9 @@ std::optional<std::vector<std::string>> npz_text(const Path& path, const std::st
         while (!value.empty() && value.back() == '\0') value.pop_back();
     }
     char extra;
-    require(unzReadCurrentFile(file.get(),&extra,1) == 0 && unzCloseCurrentFile(file.get()) == 0,
-            "invalid NPZ metadata size or checksum");
+    // Classic MiniZip skips the CRC check if any declared bytes remain unread.
+    require(unzReadCurrentFile(file.get(),&extra,1) == 0 && unzeof(file.get()) == 1 &&
+            unzCloseCurrentFile(file.get()) == 0,"invalid NPZ metadata size or checksum");
     return values;
 }
 } // namespace fq

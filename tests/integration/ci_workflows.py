@@ -165,24 +165,22 @@ class WorkflowTests(unittest.TestCase):
         for check in (
             "make check-fast",
             "make docs-check",
-            "ctest --test-dir",
-            "make verify-pilot",
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DWF_WERROR=ON",
+            "-DWF_FUZZ=ON",
+            'ctest --test-dir "$RUNNER_TEMP/fast"',
+            'make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/fast/sprezzatura-native"',
         ):
             self.assertIn(check, commands)
         self.assertNotRegex(commands, r"WF_SANITIZE|WF_TSAN|clang-tidy|pytest")
         jobs = load(directory / "migration.yml")["jobs"]
         for name, checks in {
-            "native-sanitizers": (
-                "WF_SANITIZE=ON",
-                "WF_FUZZ=ON",
-                "WF_TSAN=ON",
-                "TSAN_OPTIONS",
-                "ctest --test-dir",
-                "--no-tests=error",
-            ),
+            "native-sanitizers": ("-DWF_FUZZ=ON",),
             "core-cpu": ("--prepare-core", "mypy", "pytest"),
             "installed-science": (
                 "run_clang_tidy.py",
+                "clang-tidy-19",
+                "clang-tidy-17",
                 "ruff check",
                 "ruff format",
                 "pytest",
@@ -192,6 +190,25 @@ class WorkflowTests(unittest.TestCase):
             self.assertIn("inputs.target == 'linux'", jobs[name]["if"])
             for check in checks:
                 self.assertIn(check, str(jobs[name]["steps"]))
+
+        asan, tsan = jobs["native-sanitizers"]["steps"][-2:]
+        for step, build, option in (
+            (asan, "sanitized", "WF_SANITIZE"),
+            (tsan, "tsan", "WF_TSAN"),
+        ):
+            self.assertIn(f"-D{option}=ON", step["run"])
+            self.assertIn("-DWF_WERROR=ON", step["run"])
+            self.assertIn("-DWF_CT=ON", step["run"])
+            self.assertIn(f'ctest --test-dir "$RUNNER_TEMP/{build}"', step["run"])
+            self.assertIn("--no-tests=error", step["run"])
+        self.assertIn("halt_on_error=1", asan["env"]["UBSAN_OPTIONS"])
+        self.assertIn("halt_on_error=1", tsan["env"]["TSAN_OPTIONS"])
+        self.assertIn(
+            "-R '^(grid-operators|field-solver|workflow-events|workflow-afv|"
+            "workflow-stream_verify|workflow-safe_io|workflow-worker|workflow-queue|"
+            "workflow-sdk|nn)$'",
+            tsan["run"],
+        )
 
     def test_extended_gpu_wheels(self):
         pins = subprocess.check_output(

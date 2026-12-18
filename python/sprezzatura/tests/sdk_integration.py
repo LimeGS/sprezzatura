@@ -248,10 +248,96 @@ class SDK(unittest.TestCase):
                     self.assertIn(b"receipt", result.stderr)
         self.assertFalse(self.workspace.exists())
 
+    def test_console_checks_submitted_problem(self):
+        child = self._substitute_console()
+        ramp = fixtures / "ramp.rows"
+        plan = asdict(sp.inspect(ramp, backend="cpu", amg=True))
+        equivalent = self.root / "same rows"
+        equivalent.write_bytes(b"\t" + ramp.read_bytes().replace(b"1.25", b"125e-2"))
+        changed = self.root / "changed rows"
+        changed.write_bytes(ramp.read_bytes().replace(b"1.25", b"1.5"))
+        for problem, change, status in (
+            (ramp, {}, 0),
+            (equivalent, {}, 0),
+            (self.problem, {}, 1),
+            (changed, {}, 1),
+            (ramp, {"nodes": 13}, 1),
+            (ramp, {"rows": 23}, 1),
+            (ramp, {"problem_sha256": self.session.plan.problem_sha256}, 1),
+        ):
+            with self.subTest(problem=problem, change=change):
+                output = json.dumps(plan | change)
+                result = self._substitute_response(
+                    child, ["--amg", "plan", problem], output
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertEqual(result.stdout, b"" if status else output.encode())
+
+    def test_console_checks_submitted_problem_on_incomplete_verify(self):
+        child = self._substitute_console()
+        report = asdict(self.session.solve(1))
+        report["binary_sha256"] = hashlib.sha256(child.read_bytes()).hexdigest()
+        output = json.dumps(report)
+        args = ["verify", self.problem, self.workspace]
+        rows = self.problem.read_bytes()
+        self.problem.write_bytes(rows.replace(b"0 1.25\n11 -1.75", b"11 -1.75\n0 1.25"))
+        matching = self._substitute_response(child, args, output, status=2)
+        self.assertEqual(matching.returncode, 2, matching.stderr)
+        self.assertEqual(matching.stdout, output.encode())
+        self.problem.write_bytes(rows.replace(b"1.5 0.5", b"1.5 0.25"))
+        swapped = self._substitute_response(child, args, output, status=2)
+        self.assertEqual(swapped.returncode, 1)
+        self.assertFalse(swapped.stdout)
+
+    def test_native_console_checks_selected_problem_before_solve(self):
+        selected = self.root / "selected"
+        invoked = self.root / "solve invoked"
+        ramp = fixtures / "ramp.rows"
+        plan = json.dumps(asdict(sp.inspect(ramp, backend="cpu")))
+        selected.write_text(
+            f"#!/bin/sh\nif [ \"$1\" = inspect ]; then echo '{plan}'; exit 0; fi\n"
+            f"touch '{invoked}'\nexit 1\n"
+        )
+        selected.chmod(0o700)
+        prefix = ["sprezzatura-native", "sdk", "--executable", selected]
+        matching = subprocess.check_output([*prefix, "inspect", ramp])
+        self.assertEqual(json.loads(matching), json.loads(plan))
+        for args in (
+            ["inspect", self.problem],
+            ["solve", self.problem, self.workspace, "1"],
+        ):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    [*prefix, *args], capture_output=True, check=False
+                )
+                self.assertFalse(invoked.exists())
+                self.assertEqual(result.returncode, 1)
+                self.assertFalse(result.stdout)
+                self.assertFalse(self.workspace.exists())
+
+    def test_console_checks_syntax_before_controls(self):
+        for args, status in (
+            (["--workers", "0", "plan"], 2),
+            (["--workers", "0", "plan", self.problem], 1),
+            (["--amg", "--spill-rows", "solve", self.problem], 2),
+            (["--workers", "0", "resume", self.problem, self.workspace, "bad"], 2),
+        ):
+            with self.subTest(args=args):
+                result = subprocess.run(
+                    ["sprezzatura-sdk", *args], capture_output=True, check=False
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                self.assertFalse(result.stdout)
+                if status == 2:
+                    self.assertIn(b"usage:", result.stderr)
+                else:
+                    self.assertIn(b"incompatible engine or problem", result.stderr)
+
     def test_console_enforces_requested_storage_mode(self):
         child = self._substitute_console()
-        amg = asdict(sp.inspect(fixtures / "ramp.rows", backend="cpu", amg=True))
-        limit = asdict(self.session.plan) | {"nodes": 65536, "rows": 131072}
+        ramp = fixtures / "ramp.rows"
+        amg = asdict(sp.inspect(ramp, backend="cpu", amg=True))
+        limit = asdict(self.session.plan)
         for flags, plan, status in (
             (["--amg"], amg, 0),
             (["--amg", "--spill-rows"], amg, 1),
@@ -261,14 +347,12 @@ class SDK(unittest.TestCase):
             (["--workers", "2"], limit, 1),
             (["--workers", "0"], limit, 1),
             ([], limit, 0),
-            ([], limit | {"nodes": 65537}, 1),
-            ([], limit | {"rows": 131073}, 1),
-            (["--spill-rows"], limit | {"nodes": 65537, "rows": 131073}, 0),
             (["--spill-rows"], limit | {"nodes": 16777217}, 1),
         ):
             with self.subTest(flags=flags, nodes=plan["nodes"], rows=plan["rows"]):
+                problem = ramp if "--amg" in flags else self.problem
                 result = self._substitute_response(
-                    child, [*flags, "plan", self.problem], json.dumps(plan)
+                    child, [*flags, "plan", problem], json.dumps(plan)
                 )
                 self.assertEqual(result.returncode, status, result.stderr)
                 if status:
@@ -276,6 +360,25 @@ class SDK(unittest.TestCase):
                     self.assertTrue(result.stderr)
                 else:
                     self.assertEqual(json.loads(result.stdout), plan)
+
+    def test_console_storage_limits_with_matching_inputs(self):
+        child = self._substitute_console()
+        for nodes, rows in ((65536, 131072), (65537, 0), (1, 131073)):
+            self.problem.write_text(
+                f"WFROWS1 1 1 {nodes} {nodes} {rows}\n"
+                + "".join(f"{i} 1\n" for i in reversed(range(nodes)))
+                + "1 1 1 0 1\n" * rows
+            )
+            plan = sp.inspect(self.problem, backend="cpu", spill_rows=True)
+            output = json.dumps(asdict(plan))
+            for flags in ([], ["--spill-rows"]):
+                with self.subTest(flags=flags, nodes=nodes, rows=rows):
+                    result = self._substitute_response(
+                        child, [*flags, "inspect", self.problem], output
+                    )
+                    allowed = flags or (nodes <= 65536 and rows <= 131072)
+                    self.assertEqual(result.returncode, 0 if allowed else 1)
+                    self.assertEqual(result.stdout, output.encode() if allowed else b"")
 
     def test_console_checks_entire_doctor_json(self):
         child = self._substitute_console()

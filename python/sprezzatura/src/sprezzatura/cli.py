@@ -1,14 +1,22 @@
 """Launch the native console and bind interpreter-local SDK operations."""
 
 import argparse
+import hashlib
 import json
+import os
 import shutil
+import stat
 import subprocess
 import sys
+import tempfile
+from collections.abc import Iterator
+from typing import BinaryIO
 
 import sprezzatura as sdk
 
 from . import EngineError, _resolve, _sha
+from .prepared import _byte_cap
+from .problem import SPILL_TERMS, _scalar
 from .worker import _record
 
 _VERSION = b"sprezzatura-sdk-console-v1\n"
@@ -133,6 +141,92 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _tokens(stream: BinaryIO, size: int) -> Iterator[bytes]:
+    pending = b""
+    while chunk := stream.read(65536):
+        size -= len(chunk)
+        if size < 0:
+            raise ValueError
+        parts = (pending + chunk).split()
+        pending = b"" if chunk[-1:].isspace() else parts.pop()
+        if len(pending) > 128:
+            raise ValueError
+        yield from parts
+    if size:
+        raise ValueError
+    if pending:
+        yield pending
+
+
+def _check_problem(path: str, data: dict, spill: bool) -> None:
+    # The selected console may be the only executable available. Hash the
+    # WFROWS1 wire format independently, without asking it for a second plan.
+    def count() -> int:
+        word = next(tokens)
+        if len(word) > 128 or not word.isdigit():
+            raise ValueError
+        return int(word)
+
+    def decimal() -> str:
+        word = next(tokens)
+        if len(word) > 128 or word.startswith(b"+") or b"_" in word:
+            raise ValueError
+        value = _scalar(float(word))
+        if value == 0 and word.lower().partition(b"e")[0].strip(b"0-."):
+            raise ValueError
+        return format(value, ".17g")
+
+    fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    with os.fdopen(fd, "rb") as stream:
+        info = os.fstat(fd)
+        if not stat.S_ISREG(info.st_mode) or info.st_size > _byte_cap(spill):
+            raise ValueError
+        tokens = _tokens(stream, info.st_size)
+        if next(tokens) != b"WFROWS1":
+            raise ValueError
+        z, y, x, anchors, rows = count(), count(), count(), count(), count()
+        nodes = z * y * x
+        if nodes != data["nodes"] or rows != data["rows"] or anchors > nodes:
+            raise ValueError
+        digest = hashlib.sha256(f"WFROWS1 {z} {y} {x} {anchors} {rows}\n".encode())
+        if anchors <= 65536:
+            fixed = {count(): decimal() for _ in range(anchors)}
+            if len(fixed) != anchors or max(fixed, default=-1) >= nodes:
+                raise ValueError
+            for index, value in sorted(fixed.items()):
+                digest.update(f"{index} {value}\n".encode())
+        else:
+            # WFROWS1 bounds a canonical anchor at 34 bytes. Sort large sets on disk.
+            with tempfile.TemporaryFile() as ordered:
+                for _ in range(anchors):
+                    index = count()
+                    if index >= nodes:
+                        raise ValueError
+                    ordered.seek(index * 34)
+                    ordered.write(f"{index} {decimal()}\n".encode().ljust(34, b"\0"))
+                ordered.seek(0)
+                while block := ordered.read(65536):
+                    digest.update(block.replace(b"\0", b""))
+                    anchors -= block.count(b"\n")
+                if anchors:
+                    raise ValueError
+        remaining = SPILL_TERMS if spill else 262144
+        for _ in range(rows):
+            weight, target, width = decimal(), decimal(), count()
+            if not 1 <= width <= min(nodes, remaining, 65536):
+                raise ValueError
+            remaining -= width
+            digest.update(f"{weight} {target} {width}".encode())
+            for _ in range(width):
+                digest.update(f" {count()} {decimal()}".encode())
+            digest.update(b"\n")
+        if (
+            next(tokens, None) is not None
+            or digest.hexdigest() != data["problem_sha256"]
+        ):
+            raise ValueError
+
+
 def _receipt(
     args: argparse.Namespace, command: str, proc: subprocess.CompletedProcess
 ) -> None:
@@ -169,17 +263,25 @@ def _receipt(
             raise ValueError
         if command in _PLANS:
             plan(**data)
-            return
-        if command not in _REPORTS:
+        elif command in _REPORTS:
+            if data.pop("binary_sha256") != _sha(_resolve(args.executable, "cpu")):
+                raise ValueError
+            if not isinstance(data["field"], list):
+                raise TypeError
+            if command == "verify" and data["converged"] is not (proc.returncode == 0):
+                raise ValueError
+            (snapshot if command == "snapshot" else report)(**data)
+        else:
             raise ValueError
-        if data.pop("binary_sha256") != _sha(_resolve(args.executable, "cpu")):
-            raise ValueError
-        if not isinstance(data["field"], list):
-            raise TypeError
-        if command == "verify" and data["converged"] is not (proc.returncode == 0):
-            raise ValueError
-        (snapshot if command == "snapshot" else report)(**data)
-    except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
+        _check_problem(args.problem, data, args.spill_rows)
+    except (
+        KeyError,
+        TypeError,
+        ValueError,
+        OverflowError,
+        RecursionError,
+        StopIteration,
+    ) as exc:
         raise EngineError(f"invalid {command} receipt") from exc
 
 
@@ -218,6 +320,13 @@ def main() -> int:
             if args.profile and set(args.profile) != {"solver"}:
                 return _inventory(args)
         if not help_requested and command in _PLANS + _REPORTS:
+            local = argparse.ArgumentParser(prog=f"sprezzatura-sdk {command}")
+            local.add_argument("problem")
+            if command in _REPORTS:
+                local.add_argument("workspace")
+                if command not in ("verify", "snapshot"):
+                    local.add_argument("iterations", type=int)
+            local.parse_args(args.tail[1:], namespace=args)
             _check_options(args, parser)
             workers = 1 if args.workers is None else args.workers
             if (

@@ -256,6 +256,14 @@ struct Solver {
         try {
             plan = parse_json(invoke(std::move(command), "inspect", status));
             check_plan(plan, args);
+            // A separate solver can return a valid plan for a different input.
+            if (args.executable != "sprezzatura-native" && path != resolve(program)) {
+                const auto submitted = wf::Problem::load_file(problem.c_str(), args.spill);
+                if (plan.at("nodes").size_value() != submitted.nodes()
+                    || plan.at("rows").size_value() != submitted.rows()
+                    || plan.at("problem_sha256").str() != submitted.digest())
+                    throw Error("plan differs from submitted problem");
+            }
         } catch (const std::invalid_argument&) {
             throw Error("incompatible engine or problem");
         }

@@ -15,7 +15,9 @@ cases below. A separate dense SVD checks the first system and all nine
 steps of the convergent two-triangle case. For that case every relative
 energy error must be below `1e-10` and every Euclidean UV error below
 `1e-9`. Each accepted step rejects up to eleven trials. Each other step
-rejects twelve. Both diagnostic solves must pass the dense check. The test checks
+rejects twelve. Both diagnostic solves must take one full step. The dense
+check compares each face energy and the total with the decoded UVs at a
+relative tolerance of `1e-10`. The test checks
 the pinned observations, malformed seeds, inverted faces, stop decisions,
 trace mutations and timing calculations. CUDA remains `NOT_RUN`.
 

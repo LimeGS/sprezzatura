@@ -50,7 +50,7 @@ Json dense_check(const Case& mesh, const Result& result);
 Json direct(const Case& mesh, Solve candidate);
 
 bool close(double a, double b, double rtol);
-double energy(const Case& mesh, const Values& uv);
+double energy(const Case& mesh, const Values& uv, std::span<const double> face_terms = {});
 Values reference_uv(const string& raw, size_t n);
 Json planar(const Case& mesh, const Values& uv, const Json& receipt);
 Json compare_mesh(const Case& mesh, const Values& uv, const Values& expected, double atol,

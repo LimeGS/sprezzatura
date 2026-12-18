@@ -63,6 +63,7 @@ Json quality(const Case& mesh, const Result& result) {
     require((steps == mesh.limit || stopped) && r.converged == int(stopped),
             "invalid SLIM stopping decision");
     require(r.accepted == accepted && r.clipped <= uint64_t(steps) && r.analyses == 1 &&
+            (mesh.name != "two-triangles-one-step" || (!r.clipped && !r.backtracks)) &&
             r.factorizations == uint64_t(steps) && (mesh.name != "flip-bound" || r.clipped) &&
             (mesh.name != "backtrack" || r.backtracks) &&
             ((mesh.name != "cylinder" && mesh.name != "two-triangles-converged") || stopped),
@@ -140,7 +141,8 @@ static void dense_system(const Case& mesh, const Values& seed, double (&normal)[
 
 Json dense_check(const Case& mesh, const Result& result) {
     require(mesh.n() == 4 && mesh.nf() == 2 && result.trace.size() == 58 &&
-            result.report.nnz == 32 && result.report.iterations == 1 && !result.report.backtracks &&
+            result.report.nnz == 32 && result.report.iterations == 1 && result.report.accepted == 1 &&
+            !result.report.clipped && !result.report.backtracks &&
             result.uv.size() == 8, "unexpected dense probe dimensions or decisions");
     for (double x : result.trace) require(std::isfinite(x), "invalid direct solution");
     double normal[8][8]{}, expected_rhs[8]{}, matrix[8][8]{}, total_area = 0;
@@ -178,7 +180,7 @@ Json dense_check(const Case& mesh, const Result& result) {
     translate(uv);
     for (int i = 0; i < 8; ++i)
         require(std::abs(uv[i]-result.uv[i]) <= 1e-8, "diagnostic UV mismatch");
-    const double final = energy(mesh, uv), initial = energy(mesh, mesh.seed);
+    const double final = energy(mesh, uv, {trial+8, 2}), initial = energy(mesh, mesh.seed);
     require(final < initial && close(final, 2*(trial[8]+trial[9])/total_area, 1e-10),
             "invalid decoded UV objective");
     return {{"initial_energy", initial}, {"final_energy", final}, {"inverted", 0},

@@ -61,6 +61,14 @@ void review_regressions() {
         accepted += " " + name;
     };
     const auto& one = charts[0];
+    auto diagnostic = solve(wf_slim_solve_v1, one, 32);
+    auto balanced = diagnostic;
+    balanced.trace[56] += 0.1;
+    balanced.trace[57] -= 0.1;
+    expect_failure("balanced-face-energies", [&] { dense_check(one, balanced); });
+    diagnostic.report.clipped = 1;
+    expect_failure("clipped-diagnostic", [&] { dense_check(one, diagnostic); });
+    expect_failure("clipped-profile", [&] { quality(one, diagnostic); });
     auto step = solve(sample<'c'>, one);
     for (uint64_t count : {0,1}) {
         step.report.accepted = count;
@@ -187,7 +195,7 @@ void oracle_checks() {
             require(close(dense.at("initial_energy"), 11.915153640744286, 1e-11) &&
                     close(dense.at("final_energy"), 8.07089892927445, 1e-11) &&
                     dense.at("backward_error").get<double>() < 1e-12, "dense oracle");
-            for (int index : {0,32,40,48,56}) {
+            for (int index : {0,32,40,48,56,57}) {
                 auto bad = result;
                 bad.trace[index] += 0.1;
                 rejects([&] { dense_check(mesh, bad); });

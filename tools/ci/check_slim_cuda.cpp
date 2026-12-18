@@ -13,8 +13,9 @@ bool close(double a, double b, double rtol) {
            std::abs(a - b) <= rtol * std::max(std::abs(a), std::abs(b));
 }
 
-double energy(const Case& mesh, const Values& uv) {
+double energy(const Case& mesh, const Values& uv, std::span<const double> face_terms) {
     require(uv.size() == 2 * mesh.n() && mesh.nf(), "UV support changed");
+    require(face_terms.empty() || face_terms.size() == mesh.nf(), "wrong face energy count");
     double total = 0, area = 0;
     for (size_t f = 0; f < mesh.nf(); ++f) {
         const size_t i = mesh.faces[3*f], j = mesh.faces[3*f+1], k = mesh.faces[3*f+2];
@@ -37,7 +38,10 @@ double energy(const Case& mesh, const Values& uv) {
         const double d = (uv[2*k+1] - uv[2*i+1] - b*projection) / height;
         const double det = a*d - b*c;
         require(std::isfinite(det) && det > 0, "inverted or collapsed UV triangle");
-        total += weight * (a*a+b*b+c*c+d*d) * (1 + 1/(det*det));
+        const double term = weight * (a*a+b*b+c*c+d*d) * (1 + 1/(det*det));
+        if (!face_terms.empty())
+            require(close(term, face_terms[f], 1e-10), "diagnostic face energy mismatch");
+        total += term;
         area += weight;
     }
     const double value = 2*total / area;

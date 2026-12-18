@@ -25,10 +25,12 @@ def payload(root: Path, project: str, scratch: Path) -> dict[str, Path]:
     )
     result = {}
     if project == "components/core":
-        src = scratch / "src"
         sources = Path(__file__).resolve().parents[1] / "repo/sources.py"
-        runpy.run_path(str(sources))["export_core_src"](src, root)
-        result.update({p.name: p for p in src.glob("*.py")})
+        runpy.run_path(str(sources))["export_core_reference"](scratch, root)
+        result.update({p.name: p for p in (scratch / "src").glob("*.py")})
+        for path in (scratch / "lean-verification").rglob("*.py"):
+            rel = path.relative_to(scratch / "lean-verification")
+            result[f"winding_field_verification/{rel}"] = path
     for item in files:
         if not item:
             continue

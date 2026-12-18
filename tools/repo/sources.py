@@ -72,7 +72,7 @@ def inspect(base, materialized, ref, count):
 
 
 def core_tree(root=ROOT, revision="HEAD"):
-    """Require the exact integrated Core tree, with only src archived."""
+    """Require the exact integrated Core tree, with Python files archived."""
     pin = json.loads((root / "provenance/import.json").read_bytes())["active_trees"][
         "core"
     ]
@@ -83,11 +83,22 @@ def core_tree(root=ROOT, revision="HEAD"):
     except subprocess.CalledProcessError as exc:
         raise ValueError("missing Core archive; use a full Git clone") from exc
     check(archived == pin, "archived Core tree drift")
-    original = git(root, "ls-tree", "-z", pin).split(b"\0")
-    retained = [entry for entry in original if not entry.endswith(b"\tsrc")]
-    live = git(root, "ls-tree", "-z", revision + ":components/core").split(b"\0")
+    original = git(root, "ls-tree", "-r", "-z", pin).split(b"\0")
+    retained = [entry for entry in original if not entry.endswith(b".py")]
+    live = git(root, "ls-tree", "-r", "-z", revision + ":components/core").split(b"\0")
     check(live == retained, "retained Core tree drift")
     return pin
+
+
+def core_python(root=ROOT):
+    """Include the numerical modules, upstream tests, benchmarks and Lean bridges."""
+    return {
+        name: (mode, oid)
+        for name, mode, _, oid, _ in rows(
+            git(root, "ls-tree", "-r", "-l", "-z", core_tree(root))
+        )
+        if name.endswith(".py")
+    }
 
 
 def core_modules(root=ROOT):
@@ -158,6 +169,42 @@ def export_core_src(destination, root=ROOT):
     check(verify_core_src(destination, root), "missing Core sources")
 
 
+def verify_core_reference(core, root=ROOT):
+    """Accept an absent reference, or all pinned Python inputs with their modes."""
+    have_src = verify_core_src(core / "src", root)
+    files = core_python(root)
+    parents = {Path(name).parent for name in files}
+    found = set()
+    for directory in parents:
+        for parent in (*directory.parents, directory):
+            check(not (core / parent).is_symlink(), f"symlink in Core: {parent}")
+        for path in (core / directory).glob("*.py"):
+            name = path.relative_to(core).as_posix()
+            check(name in files and not path.is_symlink() and path.is_file(), name)
+            mode, oid = files[name]
+            check(
+                bool(path.stat().st_mode & 0o111) == (mode == "100755"), f"mode {name}"
+            )
+            data = path.read_bytes()
+            blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+            check(blob == oid, f"content {name}")
+            found.add(name)
+    check(not found or found == files.keys(), "partial Core reference")
+    return have_src
+
+
+def export_core_reference(core, root=ROOT):
+    if verify_core_reference(core, root):
+        return
+    for name, (mode, oid) in core_python(root).items():
+        path = core / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        with path.open("xb") as stream:
+            stream.write(git(root, "cat-file", "blob", oid))
+            os.fchmod(stream.fileno(), int(mode, 8) & 0o777)
+    check(verify_core_reference(core, root), "missing Core reference")
+
+
 def inventory(external=None):
     table = io.StringIO(newline="")
     out = csv.writer(table, lineterminator="\n")
@@ -221,7 +268,7 @@ def inventory(external=None):
                 retained = "HEAD:" + prefix
                 count = git(ROOT, "ls-tree", "-r", "-z", retained).count(b"\0")
                 inspect(ROOT, ROOT / prefix, retained, count)
-                verify_core_src(ROOT / prefix / "src")
+                verify_core_reference(ROOT / prefix)
             else:
                 live = "HEAD:" + prefix
                 tree = git(base, "rev-parse", live).decode().strip()
@@ -496,11 +543,11 @@ def main():
         check(
             not args.sources and not args.create_map, "choose a single source operation"
         )
-        src = ROOT / "components/core/src"
+        directory = ROOT / "components/core"
         if args.prepare_core:
-            export_core_src(src)
+            export_core_reference(directory)
         else:
-            check(verify_core_src(src), "missing Core sources")
+            check(verify_core_reference(directory), "missing Core reference")
         return
     if args.create_map and not args.sources:
         parser.error("--create-map requires --sources")

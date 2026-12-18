@@ -540,7 +540,7 @@ def compare_gpus():
     from unittest.mock import patch
 
     sources = runpy.run_path(str(ROOT / "tools/repo/sources.py"))
-    sources["export_core_src"](CORE / "src")
+    sources["export_core_reference"](CORE)
     sys.pycache_prefix = None
     sys.dont_write_bytecode = True
     sys.path[:0] = [str(CORE / "src"), str(CORE / "tests")]
@@ -630,7 +630,7 @@ def compare_gpus():
                     },
                 }
             )
-    if not sources["verify_core_src"](CORE / "src"):
+    if not sources["verify_core_reference"](CORE):
         raise ValueError("missing Core reference after GPU comparison")
     if head != git("rev-parse", "HEAD") or git("status", "--porcelain"):
         raise RuntimeError("checkout changed during GPU comparison")
@@ -1408,8 +1408,8 @@ def campaign(action, out, dry=False):
     if needs_core or any(c.name == "studio" for c in checks):
         sources = runpy.run_path(str(ROOT / "tools/repo/sources.py"))
         if needs_core:
-            sources["export_core_src"](CORE / "src")
-        had_core = sources["verify_core_src"](CORE / "src")
+            sources["export_core_reference"](CORE)
+        had_core = sources["verify_core_reference"](CORE)
     out.mkdir(exist_ok=False)
     results = {}
     for check in checks:
@@ -1423,7 +1423,7 @@ def campaign(action, out, dry=False):
         (key for key in ("FAIL", "BLOCKED", "INCONCLUSIVE") if counts[key]), "PASS"
     )
     try:
-        intact = sources is None or sources["verify_core_src"](CORE / "src") == had_core
+        intact = sources is None or sources["verify_core_reference"](CORE) == had_core
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         summary["core_error"] = str(exc)
         intact = False

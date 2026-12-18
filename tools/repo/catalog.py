@@ -129,8 +129,11 @@ def scan(root: Path):
         raise ValueError(f"Missing tracked project manifest under {root}")
     archived = {}
     if root == ROOT / "components/core":
-        modules = runpy.run_path(str(ROOT / "tools/repo/sources.py"))["core_modules"]()
-        archived = {"src/" + name: data for name, data in modules.items()}
+        sources = runpy.run_path(str(ROOT / "tools/repo/sources.py"))
+        archived = {
+            name: sources["git"](ROOT, "cat-file", "blob", oid)
+            for name, (_, oid) in sources["core_python"]().items()
+        }
         paths.extend(archived)
     inv = {
         k: {}

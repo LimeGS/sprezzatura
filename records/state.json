@@ -9,6 +9,8 @@
     "archive": "2a158bd47a8ef9ac188b89c1467e47cd8d433306",
     "path": "components/core/src",
     "modules": 39,
+    "auxiliary_python_files": 106,
+    "reference_root": "components/core",
     "restore": "make core-reference PYTHON=python3.12",
     "runtime": "The default distribution contains native artifacts and SDK and Studio wheels. Studio reads stored mesh chunks via the SDK and host library.",
     "comparison": "make reference-packages OUT=<new-path> adds the historical Core and pins both wheels in reference.txt.",

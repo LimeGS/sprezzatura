@@ -12,6 +12,8 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 - [Reconstruct a synthetic sheet](../tutorials/quick-start.md) with the C++ CLI.
   The Python SDK installs `sprezzatura-sdk`. The former Python CLI is archived.
 - The [Core reference](../../components/README.md) uses the pinned Git tree.
+  `make core-reference` restores all 145 historical Python files, including
+  tests, benchmarks and Lean bridges. The proofs remain in the checkout.
   `make test-packages` builds native artifacts and the SDK and Studio wheels.
   Only `make reference-packages` adds Core and `reference.txt` for comparisons.
   Studio reads stored mesh chunks through the SDK. Archive and rollback

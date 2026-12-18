@@ -153,6 +153,8 @@ class RepoPathsTest(unittest.TestCase):
         tracked = _tracked_set()
         sources = _load_module(ROOT / "tools/repo/sources.py", "_spz_source_paths")
         self.assertIn("field_store.py", sources.core_modules())
+        archived = {"components/core/" + p for p in sources.core_python()}
+        archived.update(str(Path(p).parent) for p in list(archived))
         dirs = {str(a.as_posix()) for p in tracked for a in Path(p).parents}
         files: list[Path] = [
             ROOT / "Makefile",
@@ -180,7 +182,11 @@ class RepoPathsTest(unittest.TestCase):
                     continue
                 if is_workflow and re.match(r"^  [\w-]+:$", line):
                     core_prepared = False
-                if is_workflow and stripped.startswith("make core-reference "):
+                if is_workflow and (
+                    stripped.startswith("make core-reference ")
+                    or stripped
+                    == "python -I ../../tools/repo/sources.py --prepare-core"
+                ):
                     core_prepared = True
                 if f.name == "Dockerfile" and not stripped.startswith(
                     ("COPY ", "ADD ")
@@ -215,7 +221,7 @@ class RepoPathsTest(unittest.TestCase):
                         continue
                     if f.name == "Dockerfile" and m.end() == len(line.rstrip()):
                         continue
-                    if is_workflow and resolved == "components/core/src":
+                    if is_workflow and resolved in archived and resolved not in dirs:
                         self.assertTrue(
                             core_prepared, f"{rel_f}:{line_no}: prepare Core first"
                         )

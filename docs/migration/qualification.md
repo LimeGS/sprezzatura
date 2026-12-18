@@ -57,7 +57,7 @@ directory. The two-device job compares SDK fields and checkpoint history
 on one and two workers, including restarts in both directions. The split CT crop checks
 two sweeps and refusal of a changed device order.
 
-The Core [Schwarz precision checks](../../components/core/benchmarks/winding/schwarz_precision.py)
+The Core [Schwarz precision checks](https://github.com/LimeGS/sprezzatura/blob/2a158bd47a8ef9ac188b89c1467e47cd8d433306/components/core/benchmarks/winding/schwarz_precision.py)
 run separately with `--device cuda:0` and `--kernel eager` or `--kernel fused`.
 For the separate Core comparison, set `RUN` to an existing private directory
 outside the checkout. Keep both devices reserved.

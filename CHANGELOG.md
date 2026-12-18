@@ -11,8 +11,9 @@ The imported components keep their own logs, for example the [Core changelog](co
 - Limit fast CI to 15 minutes. Test the solver, CT and CPU inference on
   changes. Run full Release CTest, instrumented builds, static analysis
   and full Core, Studio and Lean suites nightly or on request.
-- Archive the Python Core source in Git. Use `make core-reference` before
-  direct Core tests or editable installs. The reference wheel remains available.
+- Archive the Python Core source, tests, examples, benchmarks, tools and Lean
+  bridges in Git. Use `make core-reference` before direct Core tests or
+  editable installs. The reference wheel remains available.
 
 ### Field construction
 

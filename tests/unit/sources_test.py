@@ -8,10 +8,13 @@ from unittest.mock import patch
 from tools.repo.sources import (
     IMPORT,
     MAP,
+    core_python,
     core_tree,
+    export_core_reference,
     export_core_src,
     inventory,
     rows,
+    verify_core_reference,
     verify_core_src,
 )
 
@@ -34,6 +37,40 @@ class Records(unittest.TestCase):
 
 
 class ImportedHistory(unittest.TestCase):
+    def test_complete_reference_restores_checks_and_executable_mode(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            core = Path(tmp)
+            self.assertFalse(verify_core_reference(core))
+            export_core_reference(core)
+            self.assertTrue(verify_core_reference(core))
+            self.assertEqual(len(core_python()), 145)
+            self.assertEqual(len(list(core.rglob("*.py"))), 145)
+            verifier = core / "tools/verify.py"
+            self.assertTrue(verifier.stat().st_mode & 0o111)
+            verifier.chmod(0o644)
+            with self.assertRaisesRegex(ValueError, "mode"):
+                export_core_reference(core)
+            verifier.chmod(0o755)
+            (core / "tests/conftest.py").unlink()
+            with self.assertRaisesRegex(ValueError, "partial"):
+                export_core_reference(core)
+
+    def test_reference_rejects_replaced_test_and_symlinked_parent(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            core = Path(tmp)
+            link = core / "lean-verification"
+            link.symlink_to(core)
+            with self.assertRaisesRegex(ValueError, "symlink"):
+                export_core_reference(core)
+            self.assertFalse((core / "src").exists())
+            link.unlink()
+            export_core_reference(core)
+            test = core / "tests/conftest.py"
+            test.write_bytes(b"local edit")
+            with self.assertRaisesRegex(ValueError, "content"):
+                export_core_reference(core)
+            self.assertEqual(test.read_bytes(), b"local edit")
+
     def test_cached_bytecode_cannot_override_pinned_sources(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "src"

@@ -17,6 +17,6 @@ dist/
 *.zarr/
 node_modules/
 .verify/
-/components/core/src/*.py
+/components/core/**/*.py
 artifacts/
 runs/

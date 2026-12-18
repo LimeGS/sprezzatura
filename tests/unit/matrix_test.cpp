@@ -274,6 +274,13 @@ void observations(Campaign& c, const string& op, const Json& job, const Json& ve
         {"status":"PASS","assessment":{"status":"UNVERIFIED"}},
         {"status":"COMPLETE","operations":[{"status":"PAUSED"}]},
         {"status":"COMPLETE","operations":{"wf.run":{"status":"PAUSED"}}},
+        {"wf.run":{"status":"PAUSED"}},
+        {"observed":{"wf.run":{"skipped":true}}},
+        {"assessment":{"wf.run":{"product":{"kind":"CHECKPOINT"}}}},
+        {"product":{"wf.run":{"status":"UV_READY_DIAGNOSTIC"}}},
+        {"response":[{"wf.run":{"fallback":true}}]},
+        {"rows":{"batch":{"wf.run":{"checks":{"parity":"SKIP"}}}}},
+        {"results":{"wf.run":{"history":[{"status":"COMPLETE"}],"status":"PAUSED"}}},
         {"status":"PASS","observed":{"product":{"kind":"CHECKPOINT"}}},
         {"status":"PASS","result":{"status":"skipped"}},
         {"status":"PASS","results":[{"fallback":true}]},
@@ -307,12 +314,24 @@ void observations(Campaign& c, const string& op, const Json& job, const Json& ve
         paused.resize(size, ' ');
         submit(paused);
     }
+    for (const auto size : {limit - 1, limit + 1}) {
+        string current = R"({"status":"PASS","result":{"wf.run":{"status":"PAUSED"}}})";
+        string resumed = R"({"status":"PASS","result":{"wf.run":{"status":"COMPLETE","history":[{"status":"PAUSED"}]}}})";
+        current.resize(size, ' ');
+        resumed.resize(size, ' ');
+        submit(current);
+        submit(resumed, true);
+    }
     submit(string(limit, ' ') + R"([{"status":"PASS","result":{"status":"PAUSED"}}])");
     submit(string(limit, '\n') + R"({"status":"PAUSED","status":"COMPLETE"})");
     submit(string(limit, ' ') + R"({"status":"COMPLETE","history":[{"status":"PAUSED"}]})", true);
     submit(R"({"padding":")" + string(limit, 'x') + R"(","result":{"status":"PAUSED"}})");
     submit(string(limit + 1, '\xff'), true);
     submit(R"({"status":"COMPLETE","values":[0.1],"history":[{"status":"PAUSED"}]})", true);
+    write(c.root / "skipped", "captured stdout");
+    const Json paths = {{"products", {{"skipped", c.sha("skipped")}}}};
+    c.publish(op, changed(job, paths), changed(verdict, paths));
+    c.expect();
 }
 
 void operation(Campaign& c, const string& op) {
@@ -331,6 +350,7 @@ void operation(Campaign& c, const string& op) {
     const Json edits[] = {
         {{"exit", false}}, {{"exit", 1}}, {{"exit", 0.0}}, {{"status", "NOT_RUN"}}, {{"fallback", true}},
         {{"skipped", true}}, {{"backend", "other"}}, {{"observed", {{"status", "SWEEP_BUDGET_REACHED"}}}},
+        {{"result", {{"wf.run", {{"status", "PAUSED"}}}}}},
         {{"product", {{"kind", "RESPONSE"}}}}, {{"command", "doctor"}}, {{"campaign", "prior"}},
         {{"operation_id", "other"}}, {{"image_id", "other"}}, {{"runtime_sha256", zeros}},
         {{"products", Json::object()}}, {{"attempt", "test-wf.assemble"}}, {{"attempt", "\u2002"}}};
@@ -340,6 +360,7 @@ void operation(Campaign& c, const string& op) {
     }
     const Json changes[] = {
         {{"status", "FAIL"}}, {{"reopened", false}}, {{"observed", {{"status", "RUNNING"}}}},
+        {{"assessment", {{"wf.run", {{"skipped", true}}}}}},
         {{"product", {{"kind", "FILE_CHANGE"}}}}, {{"fallback", true}}, {{"skipped", true}},
         {{"checks", Json::object()}}, {{"checks", {{"content", "SKIP"}}}},
         {{"checks", {{"dispatch", "PASS"}, {"route", "PASS"}}}},

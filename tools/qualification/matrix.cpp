@@ -304,7 +304,7 @@ string normalized(string value) {
     return end ? value.substr(start, end - start) : "";
 }
 
-bool incomplete(const Json& data, bool keyed = false) {
+bool incomplete(const Json& data, bool receipt = false) {
     if (data.is_array()) return std::ranges::any_of(data, [](const Json& row) { return incomplete(row); });
     if (!data.is_object()) return false;
     static const Names kinds = {"CHECKPOINT", "FILE_CHANGE", "RESPONSE", "ROUTE", "CLASSIFICATION"};
@@ -323,17 +323,18 @@ bool incomplete(const Json& data, bool keyed = false) {
         data.value("delivery_verified", Json(true)) != true ||
         (has(data, {"requested_backend", "backend"}) && data.at("requested_backend") != data.at("backend")))
         return true;
-    if (data.contains("checks") && data.at("checks").is_structured()) {
-        for (const auto& check : data.at("checks"))
+    // Current results can be indexed by operation ID at any depth. A restart may retain prior pauses.
+    for (const auto& [key, child] : data.items()) {
+        if (!child.is_structured() || key == "history") continue;
+        if (receipt && key == "products") continue;  // Path-to-digest bindings are verified separately.
+        if (key != "checks") {
+            if (incomplete(child)) return true;
+            continue;
+        }
+        for (const auto& check : child)
             if (check.is_string() ? normalized(text(check)) != "PASS" :
                 check == false || check.is_null() || incomplete(check)) return true;
     }
-    // A completed restart may retain a pause in its history. Only inspect the current assessment.
-    if (keyed) return std::ranges::any_of(data, [](const Json& row) { return incomplete(row); });
-    for (auto key : {"observed", "product", "result", "response", "assessment"})
-        if (data.contains(key) && incomplete(data.at(key))) return true;
-    for (auto key : {"operations", "rows", "extensions", "results"})
-        if (data.contains(key) && incomplete(data.at(key), true)) return true;
     return false;
 }
 
@@ -384,7 +385,7 @@ void verify_job(const fs::path& folder, const Json& job, Json binding, const str
                     {"status", "PASS"}, {"skipped", false}});
     const auto bound = [&](const Json& doc) {
         for (const auto& [key, value] : binding.items()) if (doc.at(key) != value) return false;
-        return !incomplete(doc);
+        return !incomplete(doc, true);
     };
     require(!blank(attempt) && !reserved.attempts.contains(attempt) && !blank(backend) &&
             job.at("schema") == "sprezzatura-operation-execution-v1" && bound(job) && success(job) &&

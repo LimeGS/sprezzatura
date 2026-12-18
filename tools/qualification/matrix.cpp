@@ -333,12 +333,13 @@ bool incomplete(const Json& data, bool receipt = false, bool results = false) {
         if (receipt && key == "products") continue;  // Path-to-digest bindings are verified separately.
         if (key != "checks") {
             const bool indexed = key.starts_with("wf.") || key == "result" || key == "results" || key == "operations";
-            if (incomplete(child, false, indexed || (results && child.is_string()))) return true;
+            // Preserve result context through nested maps and arrays. File names are metadata.
+            if (incomplete(child, false, indexed || (results && key != "files"))) return true;
             continue;
         }
         for (const auto& check : child)
             if (check.is_string() ? normalized(text(check)) != "PASS" :
-                check == false || check.is_null() || incomplete(check)) return true;
+                check == false || check.is_null() || incomplete(check, false, true)) return true;
     }
     return false;
 }

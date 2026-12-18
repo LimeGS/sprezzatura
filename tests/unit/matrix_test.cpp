@@ -295,6 +295,9 @@ void observations(Campaign& c, const string& op, const Json& job, const Json& ve
         {"status":"PASS","operations":{"wf.run":"PAUSED"}},
         {"status":"PASS","operations":{"wf.run":"CHECKPOINT"}},
         {"status":"PASS","results":{"field":"SKIPPED"}},
+        {"status":"PASS","results":{"field":["SKIPPED"]}},
+        {"status":"PASS","results":{"field":["CHECKPOINT"]}},
+        {"status":"PASS","results":{"batch":{"field":[["PAUSED"]]}}},
         {"status":"PASS","results":["SKIPPED"]},
         {"operation_id":"wf.run","host_path":"run","status":"PASS"},
         [{"product":{"kind":"FILE_CHANGE"}}],
@@ -311,6 +314,7 @@ void observations(Campaign& c, const string& op, const Json& job, const Json& ve
     submit(R"({"status":"PAUSED","status":"COMPLETE"})");
     submit("[INFO] completed", true);
     submit(R"({"status":"PASS","files":["lámina.npy","SKIPPED"]})", true);
+    submit(R"({"results":{"field":{"status":"COMPLETE","files":["lámina.npy","SKIPPED"]}}})", true);
     submit(R"([{"status":"COMPLETE"})");
     submit(R"({"status":"COMPLETE")");
     constexpr size_t limit = 16 << 20;

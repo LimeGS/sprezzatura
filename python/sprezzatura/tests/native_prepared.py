@@ -735,6 +735,73 @@ class NativePrepared(unittest.TestCase):
             rtol=0,
             atol=1e-10,
         )
+        if receipt := os.environ.get("SPREZZATURA_CROSS_FRONTEND_RECEIPT"):
+            with Path(receipt).open("x") as out:
+                json.dump(
+                    {
+                        "reference": {
+                            key: reference[key]
+                            for key in (
+                                "binary_sha256",
+                                "implementation_sha256",
+                                "generation_sha256",
+                                "verification",
+                            )
+                        }
+                        | {"field_sha256": reference["field"]["sha256"]},
+                        "sdk": {
+                            "module": artifact(Path(sp.prepared.__file__)),
+                            "library": artifact(
+                                Path(os.environ["SPREZZATURA_LIBRARY"])
+                            ),
+                            "field": artifact(data / "field.npy"),
+                            "mask": artifact(data / "observed.npy"),
+                            "verification": streamed,
+                            "max_abs_error": float(np.max(abs(field - self.x))),
+                        },
+                    },
+                    out,
+                    allow_nan=False,
+                )
+
+    def test_masked_free_node(self):
+        # Only the masked corner is free. Its three forward edges disagree.
+        target = np.zeros((*self.shape, 3), "f4")
+        target[0, 0, 0, 0] = 1
+        weights = np.ones(self.shape, "f4")
+        weights[0, 0, 1] = 3
+        fixed = np.zeros(self.shape)
+        fixed.flat[0] = np.nan
+        del self.cfg["constraints"]
+        for name, values in (
+            ("target", target),
+            ("weights", weights),
+            ("fixed", fixed),
+        ):
+            path = self.root / f"{name}.npy"
+            np.save(path, values)
+            entries = self.cfg if name == "fixed" else self.cfg["observations"]
+            entries[name] = artifact(path)
+        self.path.write_text(json.dumps(self.cfg))
+        reference = self._reference_cli(
+            os.environ["SPREZZATURA_PREPARED_REFERENCE_PYTHON"], "build", 128
+        )
+        workspace = self.root / "sdk"
+        result = sp.PreparedRun(self.path, workspace).execute("build", 128)
+        self.assertEqual(result["status"], "COMPLETE")
+        self.assertTrue(reference["verification"]["global_converged"])
+        # X spacing 2 gives target 1. Edge weights (2,1,1) give -1/2;
+        # zeroing the masked weight would give (1.5,0.5,0.5) and -3/5.
+        fixed.flat[0] = -0.5
+        data = workspace / "field/data"
+        for field, mask in (
+            (data / "field.npy", data / "observed.npy"),
+            (reference["field"]["path"], reference["field"]["mask"]["path"]),
+        ):
+            np.testing.assert_array_equal(np.load(mask, allow_pickle=False), self.mask)
+            np.testing.assert_allclose(
+                np.load(field, allow_pickle=False), fixed, rtol=0, atol=1e-10
+            )
 
     def test_historical_mesh(self):
         """Run with the paired historical SDK and CLI that expose extract()."""

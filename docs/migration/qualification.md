@@ -72,14 +72,19 @@ Use a private copy of the CPU build for both tests. Put its `sprezzatura-native`
 and set `SPREZZATURA_LIBRARY` to its `libsprezzatura`. Rebuilding in place can invalidate a session.
 
 ```sh
-"$SCIENCE_PYTHON" -I python/sprezzatura/tests/native_prepared.py NativePrepared.test_cross_frontend
+"$SCIENCE_PYTHON" -I python/sprezzatura/tests/native_prepared.py \
+  NativePrepared.test_cross_frontend NativePrepared.test_masked_free_node
 "$SPREZZATURA_PREPARED_REFERENCE_PYTHON" -I python/sprezzatura/tests/native_prepared.py NativePrepared.test_historical_mesh
 ```
 
 The first case checks the current SDK field against the analytic solution and the historical producer.
 It passes the original historical receipts to the [Studio reader](../../studio/tests/standalone/native_observation.py)
 with `-I -S`. Expect `PAUSED`, `FAILED` for the stale receipt and `COMPLETE` for the resumed generation.
-The second case checks the historical `extract()` API and requires the CLI mesh dependencies, including `scikit-image`.
+The masked corner has one free value. Its three edge weights are 2, 1 and 1.
+Both producers must return −0.5 turns there. Removing its weight would give −0.6 turns.
+The historical mesh case checks `extract()` and requires the CLI mesh dependencies, including `scikit-image`.
+To record the two producers and the historical mesh separately, set
+`SPREZZATURA_CROSS_FRONTEND_RECEIPT` and `SPREZZATURA_PREPARED_RECEIPT` to distinct new files.
 
 ### Current GPU checks
 

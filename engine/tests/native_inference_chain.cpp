@@ -258,28 +258,48 @@ std::size_t npy_offset(const Bytes& data) {
     return offset;
 }
 
-void check_surface(const Path& file) {
+std::size_t check_layout(const Bytes& data, const std::string& dtype, const std::string& shape,
+                         const std::string& name) {
+    const auto offset = npy_offset(data);
+    const auto header = data.substr(10, offset-10);
+    const auto layout = "{'descr': '" + dtype + "', 'fortran_order': False, 'shape': (" + shape + "), }";
+    require(header.starts_with(layout) && header.ends_with('\n') &&
+            header.find_first_not_of(' ', layout.size()) == header.size()-1, "unexpected NPY layout: " + name);
+    return offset;
+}
+
+Members check_surface(const Path& dir, const Json& tile) {
+    const auto file = dir/tile.at("path").str();
+    require(digest(file) == tile.at("sha256").str(), "tile SHA-256");
     const auto archive = read_file(file);
     Members members;
     for (std::size_t pos = 0; sample<uint32_t>(archive, pos) == 0x04034b50;) {
         const auto size = sample<uint32_t>(archive, pos+18);
         const auto length = sample<uint16_t>(archive, pos+26);
         auto name = archive.substr(pos+30, length);
-        require(name != "embedding.npy", "unexpected embedding");
         pos += 30 + length;
         members.emplace_back(name, archive.substr(pos, size));
         pos += size;
     }
     // Rebuild the directory and all CRCs independently of the worker.
     require(zip(members, false) == archive, "invalid surface archive");
+    require(members.size() == 5, "unexpected surface member count");
     auto verify = [&]<class T>(const std::string& name, std::initializer_list<T> values) {
         unsigned matches = 0;
         for (const auto& [key, data] : members) if (key == name) {
             ++matches;
-            auto pos = npy_offset(data);
-            for (int i = 0; i < 4096; ++i) for (T expected : values) {
-                require(sample<T>(data, pos) == expected, name + " at node " + std::to_string(i));
-                pos += sizeof(T);
+            auto pos = check_layout(data, sizeof(T) == 4 ? "<f4" : "<f8",
+                                    values.size() == 3 ? "16, 16, 16, 3" : "16, 16, 16", name);
+            for (int i = 0; i < 4096; ++i) {
+                for (T expected : values) {
+                    if (name == "feather.npy") {
+                        // Window centers are half a voxel from the edge, sampled every two voxels.
+                        auto taper = [](int k) { return std::min({1., (2*k+.5)/8, (31.5-2*k)/8}); };
+                        expected = T(taper(i/256) * taper(i/16%16) * taper(i%16));
+                    }
+                    require(sample<T>(data, pos) == expected, name + " at node " + std::to_string(i));
+                    pos += sizeof(T);
+                }
             }
             require(pos == data.size(), "trailing data in " + name);
         }
@@ -289,18 +309,44 @@ void check_surface(const Path& file) {
     verify("normal_xyz.npy", {1.f, 0.f, 0.f});
     verify("phase.npy", {.25f});
     verify("grad_phi_xyz.npy", {0., 0., 0.});
+    verify("feather.npy", {1.f});
+    return members;
+}
+
+void check_surface_mutations(const Members& original, const Json& tile) {
+    auto reject = [&](Members members, const std::string& expected) {
+        const Path path = "mutated.npz";
+        write_file(path, zip(members, false));
+        auto receipt = tile.object();
+        receipt["path"] = Json(path.string());
+        receipt["sha256"] = Json(digest(path));
+        try {
+            check_surface(".", Json(receipt));
+        } catch (const std::runtime_error& e) {
+            if (e.what() == expected) return;
+            throw;
+        }
+        throw std::runtime_error("accepted mutated surface tile: " + expected);
+    };
+    for (auto [name, from, to] : {std::array<std::string, 3>{"surface_prob.npy", "<f4", "<i4"},
+                                 {"normal_xyz.npy", "16, 16, 16, 3", "3, 16, 16, 16"},
+                                 {"grad_phi_xyz.npy", "False", "True "}}) {
+        auto members = original;
+        for (auto& [key, data] : members)
+            if (key == name) data.replace(data.find(from), from.size(), to);
+        reject(members, "unexpected NPY layout: " + name);
+    }
+    auto extra = original;
+    extra.emplace_back("embedding.npy", original.front().second);
+    reject(extra, "unexpected surface member count");
 }
 
 std::vector<double> field_values(const Path& root, const Json& receipt, const Json& volume) {
     const auto path = root / "solve" / receipt.at("field").str();
     require(digest(path) == volume.at("field_sha256").str(), "field digest");
     const auto data = read_file(path);
-    const auto pos = npy_offset(data);
-    const auto header = data.substr(10, pos-10);
-    const std::string layout = "{'descr': '<f8', 'fortran_order': False, 'shape': (16, 16, 16, ), }";
-    require(header.starts_with(layout) && header.ends_with('\n') &&
-            header.find_first_not_of(' ', layout.size()) == header.size()-1 &&
-            data.size() == pos + 4096*8, "unexpected field layout: " + header);
+    const auto pos = check_layout(data, "<f8", "16, 16, 16, ", "field");
+    require(data.size() == pos + 4096*8, "unexpected field length");
     std::vector<double> values(4096);
     std::memcpy(values.data(), data.data()+pos, values.size()*8);
     for (double v : values) require(std::isfinite(v), "nonfinite field");
@@ -429,9 +475,7 @@ void exercise(const Path& binary, const Path& provider) {
     const Path v2 = "v2/winding-surface";
     const auto tiles = read_json(v2/"winding_tiles.json").at("tiles").array();
     require(tiles.size() == 1, "expected one surface tile");
-    const auto archive = v2/tiles[0].at("path").str();
-    require(digest(archive) == tiles[0].at("sha256").str(), "tile SHA-256");
-    check_surface(archive);
+    check_surface_mutations(check_surface(v2, tiles[0]), tiles[0]);
     check_replay(infer("v2", "surface.pt"));
     for (std::string fault : {"heads.Q.0.weight", "heads.Q.3.bias", "backbone.blocks.0.attn.qkv.weight",
                               "decoder.block_48.skip.weight", "shape", "extra"}) {
@@ -504,7 +548,7 @@ void exercise(const Path& binary, const Path& provider) {
         {"winding_windows", winding.at("windows_inferred")}, {"surface_v2_sha256", tiles[0].at("sha256")},
         {"mesh", mesh}, {"mesh_sha256", Json(digest("out/products/mesh/data/mesh.obj"))},
         {"ct_pixels", meta.at("ct_pixels")}, {"tiff_sha256", Json(tiffs)}, {"volume", Json(summary)}});
-    std::cout << report.dump() << '\n';
+    write_file("report.json", report.dump() + '\n');
 }
 } // namespace inference
 
@@ -514,11 +558,20 @@ int main(int argc, char** argv) try {
             "usage: native_inference_chain CLI [--provider WORKER] | WORKER --qualify-ridge");
     const auto binary = fs::canonical(argv[1]);
     const auto provider = argc == 4 ? fs::canonical(argv[3]) : Path{};
-    isolate();
     Workspace workspace;
-    if (argc == 3) {
-        for (bool mirror : {false, true}) crossed_layers(binary, true, mirror);
-    } else exercise(binary, provider);
+    auto test = [&] {
+        if (argc == 3) {
+            for (bool mirror : {false, true}) crossed_layers(binary, true, mirror);
+        } else exercise(binary, provider);
+    };
+#ifdef __linux__
+    check_supervisor();
+    require(offline(test), "SDK-055: socket or connect attempted in offline test");
+#else
+    require(argc == 3, "SDK-055 requires Linux seccomp user notification");
+    test();
+#endif
+    if (argc != 3) std::cout << read_file("report.json");
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "native_inference_chain: " << e.what() << '\n';

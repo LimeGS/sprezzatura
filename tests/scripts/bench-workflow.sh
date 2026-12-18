@@ -14,6 +14,12 @@ jq '.solver.mode="session" | del(.solver.rtol)' "$work/stage/coarse/recipe.json"
 PATH="$work" "$bin/bench" --mode real --exe "$build/sprezzatura" --output "$work/session" --stages coarse \
     --coarse-recipe "$work/stage/coarse/session.json" --coarse-iterations 2 --device cpu --coarse-device cpu
 jq -e '.stages.coarse | .iterations == 2 and .note == "iteration budget exhausted"' "$work/session/bench.json"
+jq '.solver.block_size=128' "$work/stage/coarse/session.json" >"$work/stage/coarse/schwarz.json"
+if PATH="$work" "$bin/bench" --mode real --exe "$build/sprezzatura" --output "$work/schwarz" --stages coarse \
+    --coarse-recipe "$work/stage/coarse/schwarz.json" --coarse-iterations 2 --device cpu --coarse-device cpu; then
+    exit 1
+fi
+jq -e '.stages.coarse == {"error":"coarse rates require PCG iterations"}' "$work/schwarz/bench.json"
 
 "$build/engine/tests/workflow_winding_import_test" --reduced-fixture "$work/observations"
 "$bin/fields" --build "$build" --source "$work/observations/source.json" --chunk 16 --repeats 2 >"$work/fields.json"
@@ -46,3 +52,21 @@ for role in reference candidate; do
         (.identity.generations | length) == .identity.sweeps + 1' "$work/$role/restart.json"
 done
 jq -e '.status == "COMPLETE" and .result.anchors == ["coarse","coarse"]' "$work/candidate/merge.stdout"
+
+# Flip one mantissa bit in the last FP64 node after the CLI commits the merge.
+mkdir "$work/mutant"
+cp "$build/sprezzatura-native" "$work/mutant/"
+cat >"$work/mutant/sprezzatura" <<'SH'
+#!/bin/bash
+set -eu
+"$REAL_CLI" "$@"
+field=merged/field/data/field.npy
+offset=$(($(wc -c <"$field") - 8))
+byte=$(od -An -tu1 -j "$offset" -N1 "$field")
+printf '%b' "\\$(printf '%03o' "$((byte ^ 1))")" | dd of="$field" bs=1 seek="$offset" conv=notrunc
+SH
+chmod +x "$work/mutant/sprezzatura"
+if REAL_CLI="$build/sprezzatura" "$bin/tiles_e2" "$work/mutant/sprezzatura-native" "$work/changed" \
+    --audit candidate 2>"$work/changed.err"; then exit 1; fi
+grep -F 'merged seed differs from CLI receipt' "$work/changed.err"
+test ! -e "$work/changed/global"

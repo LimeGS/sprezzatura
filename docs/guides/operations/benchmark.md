@@ -71,6 +71,9 @@ digest, the options and one entry per stage. A failed stage records its
 error and the other stages still run. The exit code is 1 if any stage
 failed.
 
+The coarse rate counts PCG iterations. The benchmark rejects Schwarz
+sweeps, including sessions with a nonzero `block_size`. The receipt must
+confirm PCG and match the requested mode, device and data type.
 For resident PCG, the native failure diagnostic must identify
 `reason: iteration_limit` before the benchmark can count an unconverged
 solve. A session must report `PAUSED` at the iteration limit with a

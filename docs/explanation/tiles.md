@@ -87,6 +87,9 @@ reversed orientation. The native `scroll merge` command merges the two fields
 and masks from the generated recipe. The historical reader check above
 remains separate. The measured merge must report `COMPLETE`, signs
 `[1,-1]` and both orientation anchors as `coarse` in `merge.stdout`.
+The harness checks the published arrays against the CLI receipt and
+reads `merged/field/data/field.npy` again before the first global sweep.
+Every node must equal the seed used to construct the correction.
 A coarse ramp determines polarity. Its values never enter the global
 objective. The candidate requires full merged support and a finite
 initial relative residual above 1e-9.

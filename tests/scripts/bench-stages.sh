@@ -19,12 +19,13 @@ case "$1" in
         echo '{"event":"stage.start","stage":"field","elapsed_s":0.0}' >"$out.events.jsonl"
         if [ "${PAUSE:-}" = 1 ]; then
             echo '{"event":"stage.end","stage":"field","elapsed_s":1.0,"status":"paused"}' >>"$out.events.jsonl"
-            echo '{"status":"PAUSED","reason":"iteration_limit","result":{"mode":"session","iterations":2,"converged":false,"max_anchor_error":0,"residual":1,"scale":2,"verification_rtol":1e-12,"generation_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}'
+            printf '{"status":"PAUSED","reason":"iteration_limit","result":{"mode":"session","method":"%s","device":"%s","dtype":"%s","iterations":2,"converged":false,"max_anchor_error":0,"residual":1,"scale":2,"verification_rtol":1e-12,"generation_sha256":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}\n' \
+                "${BENCH_METHOD:-pcg}" "${BENCH_DEVICE:-cpu}" "${BENCH_DTYPE:-float64}"
             exit 0
         fi
         echo '{"event":"stage.end","stage":"field","elapsed_s":1.0,"status":"failed"}' >>"$out.events.jsonl"
         if [ "${REASON:-}" = bare ]; then echo '{"iterations":2}'; exit 1; fi
-        echo "sprezzatura: failure error: field failed convergence or independent verification: {\"mode\":\"resident\",\"method\":\"pcg\",\"iterations\":2,\"converged\":false,\"reason\":\"${REASON:-iteration_limit}\",\"max_anchor_error\":${ANCHOR:-0},\"residual\":1,\"scale\":2,\"verification_rtol\":1e-30}" >&2
+        echo "sprezzatura: failure error: field failed convergence or independent verification: {\"mode\":\"resident\",\"method\":\"pcg\",\"device\":\"cpu\",\"dtype\":\"float32\",\"iterations\":2,\"converged\":false,\"reason\":\"${REASON:-iteration_limit}\",\"max_anchor_error\":${ANCHOR:-0},\"residual\":1,\"scale\":2,\"verification_rtol\":1e-30}" >&2
         exit 1 ;;
     *) exit 1 ;;
 esac
@@ -39,13 +40,25 @@ jq -e '.schema=="sprezzatura-bench-v1" and .stages.fibres.windows_per_second==3 
     .stages.coarse.iterations==2 and .stages.coarse.node_iterations_per_second==1024' "$work/run/bench.json"
 test "$(openssl dgst -sha256 -r < "$work/run/synthetic-ct.npy" | cut -c1-64)" = 1f2297568fdcd7928ae0f1e40855c445e53a9e7393bc764cecf3780659509298
 if PATH="$work" "$bin" --exe "$work/fixture" --output "$work/run" --stages coarse; then exit 1; fi
-jq '.solver.mode="session" | del(.solver.rtol)' "$work/run/coarse/recipe.json" >"$work/run/coarse/session.json"
+jq '.solver.mode="session" | .solver.dtype="float64" | del(.solver.rtol)' "$work/run/coarse/recipe.json" >"$work/run/coarse/session.json"
 PAUSE=1 PATH="$work" "$bin" --mode real --exe "$work/fixture" --output "$work/real" --stages coarse \
     --coarse-recipe "$work/run/coarse/session.json" --coarse-iterations 2 --ct "$work/run/synthetic-ct.npy" \
     --air-level "$work/run/synthetic-ct.npy" --air 255
 jq -e '.scan.occupied.source=="--air-level" and .scan.occupied.mean==0 and
     .stages.coarse.input=="real recipe" and .stages.coarse.scroll_nodes==512' "$work/real/bench.json"
 test -f "$work/run/coarse/ct.npy"
+for fault in method device dtype; do
+    method=pcg device=cpu dtype=float64
+    case $fault in
+        method) method=multiplicative-schwarz ;;
+        device) device=cuda:0 ;;
+        dtype) dtype=float32 ;;
+    esac
+    if PAUSE=1 BENCH_METHOD=$method BENCH_DEVICE=$device BENCH_DTYPE=$dtype PATH="$work" "$bin" \
+        --mode real --exe "$work/fixture" --output "$work/$fault" --stages coarse \
+        --coarse-recipe "$work/run/coarse/session.json" --coarse-iterations 2; then exit 1; fi
+    jq -e '.stages.coarse == {"error":"field solver identity mismatch"}' "$work/$fault/bench.json"
+done
 for fault in bare early early-anchor early-verification anchor verification; do
     budget=2 anchor=0 reason=iteration_limit
     case $fault in

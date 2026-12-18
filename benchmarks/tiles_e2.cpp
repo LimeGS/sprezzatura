@@ -1,6 +1,7 @@
 // Measure zero and tile-seeded corrections against one physical objective.
 #include "tiles_e2.hpp"
 #include "wf/arrays.hpp"
+#include "wf/pipeline.hpp"
 
 namespace e2 {
 using wf::flow::Array;
@@ -91,7 +92,14 @@ Values initialize(const Path& exe, const Path& root, const Values& data, Clock::
     auto result = command(root, {exe.parent_path() / "sprezzatura", "scroll", "merge", "--config", "TILES.json",
                                  "--output", "merged"}, "merge");
     validate_merge(result);
-    return read_seed(root);
+    auto seed = read_seed(root);
+    auto stage = root / "merged/field";
+    auto receipt = load(stage / "receipt.json");
+    require(result.at("receipt_sha256") == digest(stage / "receipt.json") &&
+            receipt.at("result") == result.at("result") &&
+            receipt.at("payload_sha256") == wf::flow::artifact_hash(stage / "data"),
+            "merged seed differs from CLI receipt");
+    return seed;
 }
 
 auto ns(Clock::time_point a, Clock::time_point b) {
@@ -107,6 +115,7 @@ Json trial(const Path& exe, const Path& folder, const Fixture& f, bool warm) {
     require(warm ? std::isfinite(initial) && initial > rtol : initial == 1, "invalid starting residual");
     auto work = folder / "global";
     auto problem = prepare(work, shape, f.data, seed, -1. / 16);
+    if (warm) require(read_seed(folder) == seed, "merged seed changed before solve");
     Values field;
     int sweep = 0;
     double relative = initial;

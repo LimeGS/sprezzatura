@@ -54,8 +54,7 @@ std::pair<double, Json> launch(const Strings& cmd, const Path& log) {
         constexpr std::string_view prefix = "sprezzatura: failure error: field failed convergence or independent verification: ";
         if (cmd[1] == "field" && p.code == 1 && data.empty() && errors.starts_with(prefix)) {
             auto receipt = Json::parse(errors.substr(prefix.size()));
-            require(receipt.at("reason") == "iteration_limit" && receipt.at("method") == "pcg",
-                    "field verification failed");
+            require(receipt.at("reason") == "iteration_limit", "field verification failed");
             return {p.ns * 1e-9, {{"status", "BUDGET"}, {"result", receipt}}};
         }
         throw std::runtime_error(cmd[0] + " " + cmd[1] + " exited " + std::to_string(p.code) + ": " +
@@ -224,7 +223,10 @@ Json coarse(const Json& a, const Path& work, Shape full) {
     }
     auto& solver = recipe["solver"];
     solver["maxiter"] = a.at("coarse_iterations");
-    if (solver.value("mode", "") != "session") solver["rtol"] = 1e-30;
+    require(solver.value("method", "pcg") == "pcg" && solver.value("block_size", Json(0)) == 0,
+            "coarse rates require PCG iterations");
+    const auto mode = solver.value("mode", "resident");
+    if (mode != "session") solver["rtol"] = 1e-30;
     if (a.at("coarse_device_set") == true) solver["device"] = a.at("coarse_device");
     write_new(config, recipe.dump(1) + "\n");
     auto nodes = windows(recipe.at("grid").at("shape_zyx").get<Shape>(), 1);
@@ -232,19 +234,20 @@ Json coarse(const Json& a, const Path& work, Shape full) {
     auto [wall, result] = launch({a.at("exe"), "field", "--config", config, "--output", work / "f"},
                                  work / "field.log");
     const auto& receipt = result.at("result");
+    require(receipt.at("method") == "pcg" && receipt.at("mode") == mode &&
+            receipt.at("device") == solver.value("device", "cpu") &&
+            receipt.at("dtype") == solver.value("dtype", "float64"), "field solver identity mismatch");
     const auto& count = receipt.at("iterations");
     require(count.is_number_integer() && count > 0 && count <= solver.at("maxiter") &&
             receipt.at("max_anchor_error") == 0, "invalid field iteration count or anchor");
     int iterations = count;
-    bool session = solver.value("mode", "resident") == "session";
     bool paused = result.at("status") == "PAUSED" && result.at("reason") == "iteration_limit";
     bool exhausted = result.at("status") == "BUDGET";
     if (paused || exhausted) {
-        require(paused == session && receipt.at("mode") == (session ? "session" : "resident") &&
+        require(mode == (paused ? "session" : "resident") &&
                 count == solver.at("maxiter") && receipt.at("converged") == false &&
                 (!paused || hex_digest(receipt.at("generation_sha256"))) &&
-                (!exhausted || (solver.value("method", "pcg") == "pcg" &&
-                                receipt.at("verification_rtol") == solver.at("rtol"))), "unexpected field stop");
+                (!exhausted || receipt.at("verification_rtol") == solver.at("rtol")), "unexpected field stop");
         double scale = receipt.at("scale"), rtol = receipt.at("verification_rtol");
         require(scale > 0 && rtol > 0 && receipt.at("residual").get<double>() > scale * rtol,
                 "inconsistent budget exhaustion");
@@ -258,7 +261,7 @@ Json coarse(const Json& a, const Path& work, Shape full) {
     require(stages.at("field").get<double>() > 0, "missing field duration");
     double prep = stages.value("prepare", 0.), field = stages.at("field"), per = field / iterations;
     Json row{{"input", real ? "real recipe" : "synthetic planar grid without fibre rows"}, {"nodes", nodes},
-             {"device", solver.value("device", "cpu")}, {"dtype", solver.value("dtype", "float64")},
+             {"device", receipt.at("device")}, {"dtype", receipt.at("dtype")},
              {"process_wall_seconds", rounded(wall, 2)}, {"prepare_seconds", rounded(prep, 3)},
              {"solve_seconds", rounded(field, 3)}, {"iterations", iterations},
              {"seconds_per_iteration", per ? Json(rounded(per, 5)) : Json(nullptr)},

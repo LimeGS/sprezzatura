@@ -8,6 +8,7 @@
 #include <numeric>
 #include <sqlite3.h>
 #include <unistd.h>
+#include <zlib.h>
 
 namespace {
 using namespace fq;
@@ -216,6 +217,53 @@ void report_checks(const Fixture& f) {
     CHECK(geometry(long_set,10).at("total_length_mm").number() == 0x1.891eb851eb852p+5);
 }
 
+void metadata_headers(const Path& dir) {
+    const double points[12]{};
+    const int64_t offsets[]{0,2,4};
+    for (std::string key : {"chain_ids","family"}) for (std::string dtype : {"<i8",">i8","<u8",">u8"}) {
+        const bool sign = dtype[1] == 'i';
+        std::array<uint64_t,2> ids = sign ? std::array<uint64_t,2>{uint64_t(INT64_MIN),INT64_MAX}
+                                          : std::array<uint64_t,2>{0,UINT64_MAX};
+        if (dtype[0] == '>') for (auto& v : ids) {
+            auto* bytes = reinterpret_cast<unsigned char*>(&v);
+            std::reverse(bytes,bytes+8);
+        }
+        wf::nn::Npz npz;
+        npz.add(key,dtype.c_str(),{2},ids.data(),sizeof ids);
+        npz.add("points_xyz","<f8",{4,3},points,sizeof points);
+        npz.add("offsets","<i8",{3},offsets,sizeof offsets);
+        const auto bytes = npz.finish();
+        auto path = dir/"header.npz";
+        auto write = [&](std::string header, bool corrupt = false) {
+            std::string zip(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+            const auto body = zip.find("\x93NUMPY"), start = body+10;
+            auto length = zip.find('\n',start)-start;
+            CHECK(header.size() <= length);
+            header.resize(length,' ');
+            zip.replace(start,length,header);
+            // Recompute both CRCs so rejection tests isolate the header grammar.
+            const uint32_t crc = crc32(0,reinterpret_cast<const Bytef*>(zip.data()+body),10+length+1+sizeof ids);
+            for (auto pos : {size_t{14},zip.find("PK\1\2")+16})
+                zip.replace(pos,4,reinterpret_cast<const char*>(&crc),4);
+            if (corrupt) zip[start+length+1] ^= 1;
+            std::ofstream(path,std::ios::binary).write(zip.data(),zip.size());
+        };
+        auto prefix = "{'descr': '"+dtype+"', 'fortran_order': ";
+        const auto valid = prefix+"False, 'shape': (2,)}";
+        write(valid);
+        const auto curves = load_any(path);
+        auto text = [&](size_t i) { return key == "chain_ids" ? curves.at(i).id : curves.at(i).family; };
+        CHECK(text(0) == (sign ? "-9223372036854775808" : "0"));
+        CHECK(text(1) == (sign ? "9223372036854775807" : "18446744073709551615"));
+        for (bool corrupt : {false,true}) {
+            write(corrupt ? valid : prefix+"None, 'shape': (2,), }",corrupt);
+            bool rejected = false;
+            try { load_any(path); } catch (const std::invalid_argument&) { rejected = true; }
+            CHECK(rejected);
+        }
+    }
+}
+
 void tied_npz_ids(const Path& dir) {
     const double points[]{0,0,0,119,0,0,0,0,0,119,0,0};
     const int64_t offsets[]{0,2,4};
@@ -302,6 +350,7 @@ void readers(const Path& dir) {
         CHECK(rejected);
     }
     tied_npz_ids(dir);
+    metadata_headers(dir);
     wf::nn::Npz npz;
     const int64_t offsets[]{0,3};
     const char32_t chain[]{U'α',U'1'}, family[]{U'V'};

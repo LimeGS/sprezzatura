@@ -20,8 +20,52 @@ int unzCloseCurrentFile(unzFile);
 #endif
 
 namespace fq {
-// The workflow array reader accepts numeric arrays only. NumPy saves string
-// identifiers and family tags as fixed-width Unicode, one code point per u32.
+namespace {
+// Match the workflow NPY literal grammar for vectors. Unicode and exact
+// 64-bit IDs cannot pass through the workflow's binary64 value conversion.
+std::string_view vector_dtype(std::string_view text, size_t count) {
+    auto space = [&] { text.remove_prefix(std::min(text.size(),text.find_first_not_of(" \t"))); };
+    auto take = [&](std::string_view token) {
+        space();
+        if (!text.starts_with(token)) return false;
+        text.remove_prefix(token.size());
+        return true;
+    };
+    auto quoted = [&] {
+        space();
+        require(!text.empty() && (text.front() == '\'' || text.front() == '"'),"expected NPY string");
+        auto end = text.find(text.front(),1);
+        require(end != text.npos,"unterminated NPY string");
+        auto s = text.substr(1,end-1);
+        text.remove_prefix(end+1);
+        return s;
+    };
+    require(take("{"),"invalid NPY dictionary");
+    std::string_view dtype;
+    unsigned fields = 0;
+    for (int i = 0; i < 3; ++i) {
+        require(!i || take(","),"invalid NPY separator");
+        auto name = quoted();
+        require(take(":"),"invalid NPY key");
+        if (name == "descr") {
+            dtype = quoted();
+            fields |= 1;
+        } else if (name == "shape") {
+            require(take("(") && take(std::to_string(count)) && take(",") && take(")"),"invalid NPY vector shape");
+            fields |= 2;
+        } else {
+            require(name == "fortran_order" && (take("True") || take("False")),"invalid NPY order");
+            fields |= 4;
+        }
+    }
+    take(",");
+    require(fields == 7 && take("}"),"invalid or duplicate NPY field");
+    space();
+    require(text.empty(),"trailing NPY header data");
+    return dtype;
+}
+} // namespace
+
 std::optional<std::vector<std::string>> npz_text(const Path& path, const std::string& key, size_t count) {
     std::unique_ptr<std::remove_pointer_t<unzFile>, decltype(&unzClose)> file(unzOpen64(path.c_str()),unzClose);
     require(file && unzLocateFile(file.get(),(key+".npy").c_str(),1) == 0 &&
@@ -43,26 +87,23 @@ std::optional<std::vector<std::string>> npz_text(const Path& path, const std::st
         require(!prefix[10] && !prefix[11],"oversized NPY metadata header");
     }
     const size_t size = uint8_t(prefix[8]) + 256u*uint8_t(prefix[9]);
-    require(size <= 10000,"oversized NPY metadata header");
+    require(size && size <= 10000 && (size+(prefix[6] == 1 ? 10 : 12))%16 == 0,"invalid NPY header length");
     std::string header(size,' ');
     read(header.data(),size);
-    constexpr std::string_view lead = "{'descr': '";
-    require(header.starts_with(lead) && header.size() > lead.size()+2,"invalid NPY metadata header");
-    const auto type = header.substr(lead.size(),2);
-    const bool integer64 = (type == "<i" || type == ">i" || type == "<u" || type == ">u")
-                           && header[lead.size()+2] == '8';
+    require(header.back() == '\n',"missing NPY header newline");
+    header.pop_back();
+    auto dtype = vector_dtype(header,count);
+    if (dtype == "i8" || dtype == "u8") dtype = dtype == "i8" ? "<i8" : "<u8";
+    const auto type = dtype.substr(0,2);
+    const bool integer64 = dtype == "<i8" || dtype == ">i8" || dtype == "<u8" || dtype == ">u8";
     if (type != "<U" && type != ">U" && !integer64) return std::nullopt;
     size_t width = 0;
-    const auto end = header.data()+size;
-    auto parsed = std::from_chars(header.data()+lead.size()+2,end,width);
+    const auto end = dtype.data()+dtype.size();
+    auto parsed = std::from_chars(dtype.data()+2,end,width);
     const size_t limit = integer64 ? 1u<<29 : 1u<<27;
-    require(parsed.ec == std::errc{} && width && width <= limit/std::max<size_t>(1,count),
+    require(parsed.ec == std::errc{} && parsed.ptr == end && width && width <= limit/std::max<size_t>(1,count),
             "invalid NPY metadata width");
-    const std::string_view rest(parsed.ptr,end);
-    const auto shape = "'shape': ("+std::to_string(count)+",), }";
-    require(rest.starts_with("', 'fortran_order': ") && rest.find(shape) != rest.npos,"invalid NPZ "+key);
     std::vector<std::string> values(count);
-    require(!integer64 || width == 8,"invalid NPZ integer width");
     std::string row(integer64 ? width : width*4,'\0');
     for (auto& value : values) {
         read(row.data(),row.size());

@@ -117,3 +117,8 @@ Separately, the native NPZ reader matched NumPy `str` for all 63,488 finite
 binary16 encodings and for 49,804 binary32 and 49,980 binary64 samples.
 For each wider type, `default_rng(7)` drew 50,000 unsigned bit patterns
 of the corresponding width. The check excluded nonfinite values.
+The comparator rejected a changed string, a missing row and an extra row
+in separate negative controls. The integration test covers signed and
+unsigned 64-bit extremes in both byte orders for `chain_ids` and `family`.
+It checks a valid NPY dictionary without a trailing comma, invalid
+`fortran_order: None` with a recomputed CRC, and corrupted member data.

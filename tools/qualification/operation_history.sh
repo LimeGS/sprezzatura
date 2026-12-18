@@ -105,11 +105,24 @@ from importlib.metadata import distribution
 audit = runpy.run_path("tools/qualification/installed_identity.py")
 site = Path(sysconfig.get_path("purelib")).resolve()
 for project, module in (("components/cli", "winding_field"), ("components/core", "field_store")):
-    origin = Path(importlib.util.find_spec(module).origin).resolve(strict=True)
-    if not origin.is_relative_to(site) or origin.is_relative_to(sys.argv[1]) or origin.is_relative_to(Path.cwd()):
+    spec = importlib.util.find_spec(module)
+    if not spec or not spec.origin:
+        raise SystemExit(f"Missing reference import: {module}")
+    origin = Path(spec.origin).resolve(strict=True)
+    if origin.is_relative_to(sys.argv[1]) or origin.is_relative_to(Path.cwd()):
         raise SystemExit(f"Unexpected source import: {module}")
     meta = tomllib.loads((Path(project) / "pyproject.toml").read_text())["project"]
-    url = json.loads(distribution(meta["name"]).read_text("direct_url.json") or "{}")
+    dist = distribution(meta["name"])
+    installed = Path(dist.locate_file("")).resolve(strict=True)
+    if installed != site:
+        # A private overlay may reference an external venv via a path-only .pth.
+        prefix = installed.parent.parent.parent
+        expected = Path(sysconfig.get_path("purelib", vars={"base": str(prefix)}))
+        if installed != expected or not (prefix / "pyvenv.cfg").is_file():
+            raise SystemExit(f"Unexpected wheel directory: {module}")
+    if not origin.is_relative_to(installed):
+        raise SystemExit(f"Unexpected source import: {module}")
+    url = json.loads(dist.read_text("direct_url.json") or "{}")
     if url.get("dir_info", {}).get("editable"):
         raise SystemExit(f"Editable install: {module}")
     print(json.dumps(audit["check"](meta, audit["payload"](Path.cwd(), project, Path("audit")))))

@@ -48,8 +48,10 @@ The active `records/operation-checks.json` must match the archived bytes.
 The science, tile and native differential checks restore the integrated CLI and its fixtures from
 `7f490220a1b0afb495482d8ac4fd537898c063e7` and the Core Python files from
 `2a158bd47a8ef9ac188b89c1467e47cd8d433306` there. The scripts compare the
-installed modules with those sources. Use a separate environment outside the
-checkout. The launcher rejects editable installations and shadowed imports.
+installed modules with those sources. Install the reference wheels in a separate
+environment outside the checkout. A private virtual environment can add that
+environment's `site-packages` through a path-only `.pth` file.
+The launcher rejects editable installations and shadowed imports.
 It removes the directory on exit.
 
 Run the 23 historical unit tests and the launcher checks without science packages:

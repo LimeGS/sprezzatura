@@ -55,6 +55,13 @@ if [[ $# == 2 ]]; then
     grep -q -- '--isolate-groups' "$tmp/help"
     jq -es 'map(.name) == ["winding-field-cli", "winding-field"]' "$tmp/audit" >/dev/null
     [[ ! -e $tmp/report.json ]]
+    "$PYTHON" -IB -m venv --without-pip "$tmp/overlay"
+    overlay="$tmp/overlay/bin/python"
+    overlay_site=$("$overlay" -IB -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+    "$2" -IB -c 'import sysconfig; print(sysconfig.get_path("purelib"))' > "$overlay_site/reference.pth"
+    SCIENCE_PYTHON=$overlay bash "$runner" science "$tmp/report.json" --help >"$tmp/overlay-help" 2>"$tmp/overlay-audit"
+    cmp "$tmp/audit" "$tmp/overlay-audit"
+    cmp "$tmp/help" "$tmp/overlay-help"
 fi
 
 # A .pth editable install selects exact CLI bytes in the candidate checkout.
@@ -72,6 +79,13 @@ printf 'Name: winding-field-cli\nVersion: 2.1.1\n' > "$dist/METADATA"
 echo '{"dir_info":{"editable":true}}' > "$dist/direct_url.json"
 if bash "$tmp/empty/$runner" science "$tmp/report.json" --help >"$tmp/error" 2>&1; then exit 1; fi
 grep -q 'Editable install: winding_field' "$tmp/error"
+# A .pth entry pointing at loose sources with metadata is still not a venv.
+mkdir "$tmp/loose"
+rm "$dist/direct_url.json"
+mv "$dist" "$site/winding_field" "$tmp/loose/"
+echo "$tmp/loose" > "$site/candidate.pth"
+if bash "$tmp/empty/$runner" science "$tmp/report.json" --help >"$tmp/error" 2>&1; then exit 1; fi
+grep -q 'Unexpected wheel directory: winding_field' "$tmp/error"
 [[ ! -e $tmp/report.json ]]
 bash "$runner" unit 2>&1 | tee "$tmp/result"
 grep -q '^Ran 23 tests in ' "$tmp/result"

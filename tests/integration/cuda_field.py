@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 from scipy.sparse import csr_matrix
@@ -284,6 +285,56 @@ def check_cells_and_identity(device: str, digest: str) -> None:
         solve_field(target, weights, device=device, constraints=rows, cells=wrong)
 
 
+def check_graph(device: str) -> None:
+    # Include both sides of the eight-iteration polling boundary.
+    for dtype, rtol in (("float64", 1e-11), ("float32", 2e-6)):
+        args, _, _ = problem()
+        args.update(device=device, dtype=dtype, rtol=rtol)
+        for budget in (0, 1, 7, 8, 9, 500):
+            with patch.dict(os.environ, WF_CUDA_PCG_GRAPH="0"):
+                reference, before = solve_field(**args, maxiter=budget)
+            with patch.dict(os.environ, WF_CUDA_PCG_GRAPH="1"):
+                candidate, after = solve_field(**args, maxiter=budget)
+            np.testing.assert_array_equal(candidate, reference)
+            for key in ("converged", "iterations", "residual_norm", "residual_scale"):
+                if before[key] != after[key]:
+                    raise AssertionError((dtype, budget, key, before[key], after[key]))
+    with patch.dict(os.environ, WF_CUDA_PCG_GRAPH="1"):
+        check_cells_and_identity(device, library_digest(device))
+        target = np.zeros((1, 1, 2, 3))
+        target[..., 0] = 1
+        x, info = solve_field(
+            target,
+            np.ones((1, 1, 2)),
+            device=device,
+            initial=np.array([[[0.0, 2.0**54]]]),
+            maxiter=2,
+        )
+        np.testing.assert_array_equal(x.ravel(), [0, 1])
+        if info["iterations"] != 2 or not info["converged"]:
+            raise AssertionError(info)
+
+
+def check_geometric(device: str) -> None:
+    shape = (9, 13, 17)
+    k = np.arange(np.prod(shape)).reshape(shape)
+    target = np.zeros((*shape, 3))
+    target[..., 0] = 1
+    fixed = np.full(shape, np.nan)
+    fixed.flat[0] = 3
+    x, info = solve_field(
+        target,
+        0.25 + k % 7,
+        fixed=fixed,
+        preconditioner="geometric",
+        device=device,
+        rtol=1e-10,
+    )
+    if not info["converged"] or info["relative_residual"] > 1e-10:
+        raise AssertionError(info)
+    np.testing.assert_allclose(x, 3 + k % shape[2], rtol=0, atol=1e-6)
+
+
 def check(library: Path, ordinal: int) -> None:
     os.environ["WF_CUDA_LIBRARY"] = str(library)
     device = f"cuda:{ordinal}"
@@ -291,6 +342,8 @@ def check(library: Path, ordinal: int) -> None:
     check_dense(device, digest, "float64")
     check_dense(device, digest, "float32")
     check_fp32(device)
+    check_graph(device)
+    check_geometric(device)
     check_cells_and_identity(device, digest)
     weights = np.ones((1, 1, 4))
     target = np.zeros((*weights.shape, 3))

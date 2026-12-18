@@ -1003,6 +1003,29 @@ std::string scroll_prepare(const Path& config,const RunOptions& options) {
                            {"prepared_blocks",number(done)}}).dump();
     };
     if (!align_manifest(plan,root,chain,sealed || existing,stop)) return pause();
+    // A small CT can straddle several publication blocks. Compute it once
+    // within the original scratch bound. Preserve block hashes and stop points.
+    prep::Records shared;
+    const auto compute=[&](const Region& region) {
+        if (plan.sign || !plan.blobs.empty() || plan.blocks==1 || plan.count>edge*edge*edge ||
+            *std::max_element(plan.shape.begin(),plan.shape.end())>94)
+            return plan.compute(region);
+        if (shared.empty()) {
+            const auto ct=load_crop(plan.source,{},plan.shape);
+            const auto mask=plan.validity.empty()?Array{}:load_crop(plan.validity,{},plan.shape);
+            shared=prep::material(ct,mask,{},plan.shape,plan.geo,plan.cut,plan.presence);
+        }
+        prep::Records result;
+        result.reserve(region.count);
+        const auto [z0,y0,x0]=region.start;
+        const auto [nz,ny,nx]=region.extent;
+        for (Index z=z0;z<z0+nz;++z)
+            for (Index y=y0;y<y0+ny;++y) {
+                const auto* row=shared.data()+(z*plan.shape[1]+y)*plan.shape[2]+x0;
+                result.insert(result.end(),row,row+nx);
+            }
+        return result;
+    };
     for (Index z=0;z<plan.shape[0];z+=edge)
         for (Index y=0;y<plan.shape[1];y+=edge)
             for (Index x=0;x<plan.shape[2];x+=edge) {
@@ -1013,7 +1036,7 @@ std::string scroll_prepare(const Path& config,const RunOptions& options) {
                 check(resume ? fs::is_directory(fs::symlink_status(dir)) : !present(dir),
                       "non-contiguous preparation history");
                 const Region region({z,y,x},plan.shape,plan.sign?5:40);
-                const auto hash=resume ? raw.block(region) : raw.block(region,plan.compute(region));
+                const auto hash=resume ? raw.block(region) : raw.block(region,compute(region));
                 const Json record(Object{{"block",number(done)},{"records_sha256",Json(hash)},
                                          {"previous_sha256",Json(chain)}});
                 if (resume) check(stored(receipt).dump()==record.dump(),"invalid prepared block");

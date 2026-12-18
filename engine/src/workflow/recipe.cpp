@@ -217,7 +217,8 @@ void parse_solve(Recipe& r, const Json& input) {
     if (!p.workers || p.workers>32 || (p.workers != 1 && !p.block_size) ||
         (p.coarse_factor && (!p.block_size || p.coarse_factor<2 || p.coarse_factor>65536)) ||
         (s.maxiter > wf::iteration_limit) || s.rtol >= 1 || (s.dtype!="float32" && s.dtype!="float64")
-        || (s.preconditioner!="jacobi" && s.preconditioner!="spectral" && s.preconditioner!="amg"))
+        || (s.preconditioner!="jacobi" && s.preconditioner!="spectral" && s.preconditioner!="amg" &&
+            s.preconditioner!="auto" && s.preconditioner!="geometric"))
         throw Error("invalid solver settings");
     if ((s.method!="pcg" || s.field_atol>0) &&
         (r.persistent || s.dtype!="float64" || s.device!="cpu"))
@@ -229,7 +230,7 @@ void parse_solve(Recipe& r, const Json& input) {
         if (nodes>(p.spill_rows?wf::spill_nodes:65536) || edges>(p.spill_rows?wf::spill_rows:131072) ||
             (s.preconditioner=="amg" && nodes>8192))
             throw Error("prepared session grid exceeds selected storage profile");
-        if (s.device!="cpu" || s.dtype!="float64" || s.preconditioner=="spectral" || r.initial ||
+        if (s.device!="cpu" || s.dtype!="float64" || (s.preconditioner!="jacobi" && s.preconditioner!="amg") || r.initial ||
             (s.preconditioner=="amg" && (p.spill_rows || p.block_size)))
             throw Error("incompatible prepared CPU session settings");
     } else if (p.block_size || p.spill_rows || (s.dtype=="float32" && s.preconditioner!="jacobi")) {
@@ -237,8 +238,9 @@ void parse_solve(Recipe& r, const Json& input) {
     }
     if (s.device != "cpu") {
         if (!s.device.starts_with("cuda:") || s.device.size()==5 ||
-            s.device.find_first_not_of("0123456789",5)!=std::string::npos || s.preconditioner!="jacobi")
-            throw Error("native CUDA requires cuda:N and Jacobi");
+            s.device.find_first_not_of("0123456789",5)!=std::string::npos ||
+            (s.preconditioner!="jacobi" && s.preconditioner!="geometric"))
+            throw Error("native CUDA requires cuda:N and Jacobi or FP64 geometric");
         if ((s.device.size()>6 && s.device[5]=='0') || s.device.size()>15 ||
             std::stoull(s.device.substr(5))>std::numeric_limits<int>::max()) throw Error("invalid CUDA ordinal");
         const auto* lib = std::getenv("WF_CUDA_LIBRARY");

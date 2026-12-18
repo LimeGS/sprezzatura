@@ -426,7 +426,7 @@ Use a trusted private local POSIX filesystem for workspaces. Keep paths, inputs 
 
 **Inputs** The [sweep profile](../guides/field/native-sweeps.md) supplies the FP64 grid, support, constraints, solver configuration and restart identities.
 
-**Preconditions** Each lane needs space for its halo crop and group metadata. CPU supports Jacobi, AMG and eligible spectral masks. CUDA requires Jacobi and a compatible plugin.
+**Preconditions** Each lane needs space for its halo crop and group metadata. CPU supports Jacobi, auto, geometric, AMG and eligible spectral masks. CUDA requires a compatible plugin and either Jacobi or FP64 geometric with resident rows.
 
 **Postconditions** The convergence and publication criteria of C-VOL-005 apply to each profile. A managed recovery writes a new recipe.
 

@@ -120,6 +120,11 @@ ordinals. The engine probes each device. It binds the library hash, ordered devi
 UUIDs, compute capabilities, CUDA runtime and driver API versions to the
 run. The driver API version identifies compatibility, not a driver patch.
 Use a matching build of the CUDA library with `wf_cuda_get_identity_v1`.
+On Linux the solver checks the loaded library against its device and inode
+using `/proc/self/maps`. Restart the process after replacing the library.
+The receipt records `cuda_graph`. Keep `WF_CUDA_PCG_GRAPH` unchanged
+when resuming resident Jacobi sweeps. Start a new workspace for CUDA
+checkpoints created before this profile was recorded.
 A changed device assignment requires a new workspace. A failed probe or solve stops the run. Global verification uses CPU FP64.
 
 With several lanes and local observations, the coordinator groups cores
@@ -142,12 +147,14 @@ already includes the sheet calibration. Weights are finite, strictly positive an
 The binary ZYX support mask contributes to observed counts. Encode
 uncertainty in the weights. All grid nodes participate in the equations.
 The solver uses FP64 and a one-node halo. The default local
-`solver.preconditioner` is `jacobi`. CPU windows also accept `amg`
+`solver.preconditioner` is `jacobi`. CPU windows also accept `auto`, `geometric`, `amg`
 and `spectral` with the [field preconditioner limits](../../explanation/field-preconditioners.md).
 Each spectral window needs one fixed node, exactly six fixed faces or
 all nodes fixed. Interior and boundary windows can have different masks.
 An unsupported mask stops that sweep and leaves the last checkpoint intact.
-CUDA requires Jacobi. The receipt names a nondefault preconditioner.
+CUDA accepts Jacobi and FP64 geometric with resident window rows.
+Set `WF_FIELD_THREADS=1` when parallel CPU windows already occupy the available cores.
+The receipt names a nondefault preconditioner.
 
 The recipe supports the following optional entries alongside `observations`.
 

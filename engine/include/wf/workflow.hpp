@@ -51,7 +51,7 @@ struct Grid {
 /// effective tolerance for a prepared session.
 struct SolveOptions {
     std::string device = "cpu";              ///< `cpu` or a CUDA device.
-    std::string preconditioner = "jacobi";   ///< `jacobi`, `amg` or `spectral`.
+    std::string preconditioner = "jacobi";   ///< `jacobi`, `amg`, `spectral`, `auto` or `geometric`.
     std::string dtype = "float64";           ///< Iteration precision.
     double rtol = 1e-8;                      ///< Relative residual tolerance.
     std::size_t maxiter = 4000;              ///< Iteration budget.

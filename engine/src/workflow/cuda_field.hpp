@@ -14,6 +14,13 @@
 #include <memory>
 #include <stdexcept>
 #include <string_view>
+#ifdef __linux__
+#include <cinttypes>
+#include <cstdio>
+#include <fstream>
+#include <sys/stat.h>
+#include <sys/sysmacros.h>
+#endif
 
 namespace wf::flow::device {
 using arithmetic::require;
@@ -68,6 +75,28 @@ struct CloseLibrary {
     void operator()(void* handle) const { dlclose(handle); }
 };
 
+#ifdef __linux__
+// dlopen can reuse a live mapping after its pathname has been replaced.
+inline void verify_mapping(const std::filesystem::path& path, const void* symbol) {
+    struct stat file{};
+    require(stat(path.c_str(), &file)==0, "cannot stat CUDA library");
+    const auto address=reinterpret_cast<std::uintptr_t>(symbol);
+    std::ifstream maps("/proc/self/maps");
+    for (std::string line; std::getline(maps,line);) {
+        std::uintptr_t begin{},end{};
+        unsigned maj{},min{};
+        std::uintmax_t inode{};
+        if (std::sscanf(line.c_str(),"%" SCNxPTR "-%" SCNxPTR " %*s %*s %x:%x %" SCNuMAX,
+                        &begin,&end,&maj,&min,&inode)==5 && begin<=address && address<end) {
+            require(file.st_dev==makedev(maj,min) && file.st_ino==inode,
+                    "loaded CUDA library differs from WF_CUDA_LIBRARY");
+            return;
+        }
+    }
+    throw std::runtime_error("cannot verify CUDA library mapping");
+}
+#endif
+
 inline Solver cuda_solver(bool fp32, int device, std::unique_ptr<void, CloseLibrary>& library) {
     const char* path = std::getenv("WF_CUDA_LIBRARY");
     require(path && *path, "CUDA requires an absolute WF_CUDA_LIBRARY path to a regular file");
@@ -85,6 +114,9 @@ inline Solver cuda_solver(bool fp32, int device, std::unique_ptr<void, CloseLibr
     }
     const auto symbol = dlsym(library.get(), fp32 ? "wf_field_solve_fp32_v1" : "wf_field_solve_v1");
     if (!symbol) throw std::runtime_error("missing CUDA field solver entry point");
+#ifdef __linux__
+    verify_mapping(resolved,symbol);
+#endif
     const auto run = reinterpret_cast<Solver>(symbol);
     // CPU and CUDA expose the same ABI. Exercise one free equation on
     // the requested ordinal and precision before accepting the library.
@@ -107,6 +139,12 @@ inline Solver cuda_solver(bool fp32, int device, std::unique_ptr<void, CloseLibr
         throw std::runtime_error(std::string("CUDA field probe failed: ") + error);
     require(report.converged && output[0] == 7 && output[1] == 8, "CUDA field probe failed");
     return run;
+}
+
+inline auto cuda_preconditioned(const std::unique_ptr<void,CloseLibrary>& library) {
+    const auto symbol=dlsym(library.get(),"wf_field_solve_preconditioned_v1");
+    if (!symbol) throw std::runtime_error("CUDA library lacks geometric field solver");
+    return reinterpret_cast<decltype(&wf_field_solve_preconditioned_v1)>(symbol);
 }
 
 // The probe in cuda_solver has already accepted this library and device.

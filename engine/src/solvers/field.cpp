@@ -5,6 +5,7 @@
 #include "accuracy.hpp"
 #include "field_preconditioners.hpp"
 #include "field_fp32.hpp"
+#include "grid_pcg.hpp"
 #include "field_replay.hpp"
 
 #include <algorithm>
@@ -158,13 +159,31 @@ wf_field_report_v1 solve(const wf_field_input_v1& input, double* output, int pol
 static wf_field_report_v1 iterate(const wf_field_input_v1& input, FieldSystem& system,
                                   const detail::Cycle& precondition, double* output, double tolerance,
                                   const detail::FieldReplay* extra) {
-    auto x = std::move(system.initial);
+    const bool regular = detail::GridPCG::supported() && !precondition && !extra && !input.pair_count && !system.constraints &&
+                         system.reference_weight.empty() && input.nodes>=4096 && input.shape_zyx[2]>=8;
+    auto x = regular ? system.initial : std::move(system.initial);
     const double rhs_norm = norm2(system.rhs);
     const double scale = rhs_norm ? rhs_norm : 1;
     const double threshold = std::min(input.rtol * scale, tolerance);
     auto r = residual(system, x,extra);
     double length = norm2(r);
     std::size_t iterations = 0;
+    if (regular && length>threshold && input.maxiter) {
+        detail::GridPCG solver(input,system);
+        auto result=solver.solve(x,r,scale,threshold,input.maxiter,[&] {
+            r=residual(system,x);
+            return norm2(r);
+        });
+        if (result) {
+            require(std::isfinite(result->residual_norm/scale),"nonfinite relative field residual");
+            for (std::size_t i=0;i<x.size();++i)
+                output[i]=system.fixed[i] ? system.fixed_values[i] : x[i];
+            return *result;
+        }
+        x=std::move(system.initial);
+        r=residual(system,x);
+        length=norm2(r);
+    }
     Vector z(input.nodes), p;
     Product previous{};
     bool restart = true;

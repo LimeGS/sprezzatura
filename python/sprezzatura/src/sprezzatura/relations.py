@@ -12,6 +12,7 @@ from . import EngineError
 from ._engine import library
 from .energy import _request
 from .field import (
+    _POLICIES,
     _bind_rows,
     _Doubles,
     _host,
@@ -176,9 +177,10 @@ def solve_with_relations(
         raise ValueError("native relations require CPU and dtype='float64'")
     if prepared is not None or return_tensor is not False:
         raise ValueError("native relations do not support prepared or return_tensor")
-    policies = {"jacobi": 0, "amg": 1, "spectral": 2}
-    if preconditioner not in policies:
-        raise ValueError("native relations require jacobi, amg or spectral")
+    if preconditioner not in _POLICIES:
+        raise ValueError(
+            "native relations require jacobi, amg, spectral, geometric or auto"
+        )
     if type(outer_iterations) is not int or not 1 <= outer_iterations <= np.iinfo(
         np.intp
     ).max // ct.sizeof(_Iteration):
@@ -230,7 +232,7 @@ def solve_with_relations(
         delta,
         atol,
         outer_iterations,
-        policies[preconditioner],
+        _POLICIES[preconditioner],
         output.ctypes.data_as(_Doubles),
         output.size,
         factors.ctypes.data_as(_Doubles),
@@ -292,14 +294,16 @@ def solve_with_relations(
         )
     metadata: dict[str, Any] = {"kind": preconditioner}
     pc = report.preconditioner
-    if preconditioner == "amg":
+    if preconditioner == "auto":
+        metadata["kind"] = "spectral" if pc.spectral_kind else "jacobi"
+    if preconditioner in ("amg", "geometric"):
         metadata.update(
             dtype="float64",
             setup="native",
             smoother="chebyshev",
             projected_groups=bool(pc.projected_groups),
         )
-    elif preconditioner == "spectral":
+    elif metadata["kind"] == "spectral":
         kinds = {1: "point", 2: "faces", 3: "all_fixed"}
         metadata.update(kind=kinds[pc.spectral_kind], alpha=pc.alpha)
     info: dict[str, Any] = {

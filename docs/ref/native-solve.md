@@ -62,8 +62,8 @@ By default, `field_atol=0` disables the extra accuracy test and
 
 | `SolveOptions.method` | Supported settings |
 | --- | --- |
-| `pcg` | CPU float64 with Jacobi, AMG or spectral. CPU float32 and CUDA float32 or float64 use Jacobi. |
-| `schwarz` | Resident CPU float64 with grid, pairs and hard anchors. Local Jacobi or AMG. Optional trilinear or aggregation coarse space. |
+| `pcg` | CPU float64 with Jacobi, AMG, spectral, geometric or auto. CUDA float64 with Jacobi or geometric. Float32 uses Jacobi. |
+| `schwarz` | Resident CPU float64 with grid, pairs and hard anchors. Local Jacobi, AMG, geometric or auto. Optional trilinear or aggregation coarse space. |
 | `relations` | Resident CPU float64. Positive `robust_delta` selects profiled Huber loss on stencil observations. Lower stencils add squared hinges. |
 
 `solve_schwarz` and `solve_relations` select the corresponding method.

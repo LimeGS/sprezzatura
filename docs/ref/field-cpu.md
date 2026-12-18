@@ -4,7 +4,7 @@ The [CPU field ABI](../../engine/include/wf/field.h) solves one nonperiodic
 grid by preconditioned conjugate gradients (PCG). See the
 [CPU contract](../specs/science.md#c-num-003-resident-cpu-field-solve).
 `wf_field_solve_v1` uses FP64 Jacobi.
-`wf_field_solve_preconditioned_v1` also accepts AMG and spectral
+`wf_field_solve_preconditioned_v1` also accepts AMG, spectral, geometric and automatic
 [preconditioners](../explanation/field-preconditioners.md). Each call owns its workspace
 and returns an in-memory field. For durable sweeps over many grids see the
 [block engine](field-dispatch.md).
@@ -133,3 +133,44 @@ The [native tests](../../engine/tests/field.cpp) check a hand-reduced coupled
 system at three budgets. Other cases cover anisotropic ramps, hard and soft
 anchors, grouped exterior rows, invalid buffers and extreme FP64 scales.
 One case checks a restart after rounding hides the true residual.
+
+## Measure field construction
+
+Use a matching Python SDK with NumPy and a private CT source recipe for
+`scroll prepare`. Compare separate processes for the two builds. Use the
+same input files, host, precision, solver settings and thread budget.
+
+```sh
+WF_FIELD_THREADS=4 python benchmarks/fields.py --build build/cpp \
+  --source /private/cpu-source.json --chunk 40 --local auto --repeats 3
+```
+
+The workflow timers cover the native prepare, solve and verify commands,
+including process startup, hashes and publication. Each repetition has a new
+temporary workspace. The total is the median of complete runs after one
+warmup. The recipe controls this workflow, including devices and constraints.
+
+The separate SDK measurements use only the prepared targets and weights,
+one implicit zero anchor and no extra rows. The coarse sample takes every
+second node on each axis and doubles the spacing. It measures a smaller
+problem and does not replace the production coarse recipe. The optional
+CPU Schwarz run uses the full grid with halo two and trilinear factor four.
+The SDK recomputes the free residual at zero iteration budget on the CPU.
+Use `--policy geometric` to measure a V-cycle or `--device cuda:0` for
+resident GPU timing with a matching CUDA build.
+
+## Regular CPU grids
+
+On supported x86-64 CPUs, FP64 Jacobi can evaluate the weighted seven-point
+stencil in parallel. The fast path needs at least 4,096 nodes and an X extent
+of at least eight. It reads the validated edge weights. Reference terms,
+pairs, sparse rows and paged operators retain the general path. Fixed nodes
+are excluded from updates. The solver folds fixed-size partial sums in
+index order. A detected floating-point range exception restarts the checked
+solver from its original input. Every stopping decision uses a fresh
+binary64 residual from the full operator.
+
+`WF_FIELD_THREADS` sets a per-solve or per-CT-tile ceiling from 1 to 16.
+The automatic ceiling is the smaller of four and the host thread count.
+Small jobs can use fewer threads. Multiple CPU windows each have their own
+ceiling. Large interior CT blocks still receive their full real halo.

@@ -1,14 +1,16 @@
 # FP64 CPU field preconditioners
 
 Use the [field SDK](../ref/field-sdk.md) with the matching host library. The
-[CPU ABI](../../engine/include/wf/field.h) offers three policies through
+[CPU ABI](../../engine/include/wf/field.h) offers five policies through
 `wf_field_solve_preconditioned_v1`. Existing callers of `wf_field_solve_v1`
-keep the Jacobi policy. CUDA supports Jacobi only. An explicit request for
+keep the Jacobi policy. The native CUDA library supports Jacobi and FP64 geometric. An explicit request for
 an unsupported policy or mask fails.
 
 | SDK policy | Effective fixed nodes | Setup | Native block workflows |
 | --- | --- | --- | --- |
 | `jacobi` | Any valid gauge | Inverse free diagonal | CPU and CUDA |
+| `auto` | Any valid gauge | Spectral on a constant grid with one anchor and no extra terms, otherwise Jacobi | Native CPU |
+| `geometric` | Any valid gauge | Trilinear Galerkin V-cycle on free nodes | Native CPU and FP64 CUDA |
 | `amg` | Any valid gauge | FP64 smoothed aggregation on free nodes | CPU |
 | `spectral` | One node, exactly all six faces, or every node | Separable constant-weight Laplacian | Unavailable |
 
@@ -83,3 +85,23 @@ Run `python -I tests/integration/native_preconditioners.py` with the installed S
 Core and `WF_SOLVER_LIBRARY` set to the matching host build. The checks
 include non-power-of-two transforms, grouped constraints, broad group
 projection, prescribed masks, pair penalties and invalid device requests.
+
+## Choosing a hierarchy
+
+Use `auto` to avoid building a sparse hierarchy for a local window. One fixed
+value, constant nodal weights and no pairs, reference or observation rows
+permit the spectral inverse. Other systems use Jacobi. Explicit policies
+remain available. A Schwarz coarse correction is independent of this choice.
+
+The geometric cycle samples even nodes, omits fixed knots, restricts with
+the transpose of trilinear interpolation and builds the Galerkin operator
+at each level. The final unmatched sample extends the last knot. Each
+retained coarse column has an injection row. A level that cannot reduce
+uses a diagonal terminal solve. Up to 64 free nodes use Cholesky.
+CPU levels use symmetric Chebyshev smoothing. CUDA levels use damped
+Jacobi with the same spectral bound. The hierarchy is reused within the
+solve. With local reuse enabled a Schwarz tile retains it across sweeps.
+
+Assembly and sparse fill can dominate a small problem. Measure setup,
+iterations and wall time on representative constraints before changing
+a production recipe. A residual check cannot establish physical sheet quality.

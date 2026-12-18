@@ -19,6 +19,13 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Verification and limits
 
+Field construction now shares CT observations and supports threaded PCG on
+regular CPU grids. Geometric cycles and CUDA Graphs are optional. See the
+[benchmark procedure](../ref/field-cpu.md#measure-field-construction).
+CUDA sweep recovery now binds the graph profile and checks the loaded
+library on Linux. Hardware replay, large-volume throughput and physical
+review remain open.
+
 Studio storage recovery: see the [upload and backup rules](../../studio/README.md#upload-and-backup-recovery)
 and [failure cases](../../studio/tests/integration/test_storage_recovery.py).
 The project restore checks archive contents in scratch storage. It does not

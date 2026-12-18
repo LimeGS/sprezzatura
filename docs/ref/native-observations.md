@@ -31,8 +31,11 @@ crossings on either side of the principal axis. Coherence requires occupancy
 above 0.02 and anisotropy above 0.3. Density and coherence are filtered with
 sigma 6. A supported sample requires filtered coherence above 0.2 and a
 resolved physical director and density. Intermediate arrays use at most a
-64³ core with a 40-voxel halo on every face and edge repetition at the CT
-boundary. The input and output remain resident. Plan for about 126 MiB of
+144³ working grid. A 64³ publication block retains up to 40 real
+samples per face. At a CT boundary the engine repeats at least 25 samples
+for the last Gaussian radius of 24 and the fractional crossing. It can share
+the prepared records for a small CT of at most 64³ samples and at most 94
+samples per axis across several publication blocks. The input and output remain resident. Plan for about 126 MiB of
 scratch in addition to the input and result.
 
 A dominant orientation concentration above 0.65 selects the planar rule.

@@ -55,8 +55,8 @@ array in both modes to preserve the original hard values. In FP32 mode
 the free values are exact widenings of FP32 iterates. The receipt's `dtype`
 identifies iteration precision. The solver checks the original system's
 residual in FP64, including at zero budget. See [FP32 Jacobi](field-cpu.md#fp32-jacobi).
-FP64 CPU solves also support [AMG and spectral preconditioning](../explanation/field-preconditioners.md).
-CUDA supports Jacobi only. The SDK rejects other precisions, a prepared
+FP64 CPU solves also support [AMG, spectral, geometric and automatic selection](../explanation/field-preconditioners.md).
+CUDA accepts Jacobi and resident FP64 geometric solves. The SDK rejects other precisions, a prepared
 workspace, `return_tensor=True` and kernel overrides. It keeps the requested
 device and propagates failures. To call this implementation through Core,
 pass `kernel="native", dtype="float64"` to `field_solver.solve_field`.
@@ -133,7 +133,7 @@ receipt. Budget for the whole field in memory. Both accept `field_atol`.
 - `sprezzatura.schwarz.solve_schwarz` runs flexible CG with one eight-color
   Schwarz sweep per outer step. Set `chunk` and `halo` explicitly. A
   multi-block field needs a positive halo. Local solves default to AMG
-  and can use Jacobi. The optional coarse space uses trilinear interpolation
+  and accepts `local_preconditioner="auto"`, `"geometric"` or `"jacobi"`. The optional coarse space uses trilinear interpolation
   or aggregation. Set `coarse_factor=None` to disable it. This solver
   accepts discrete pairs and fixed values. By default the host returns the
   entire residual history in one call. If you request a Python progress

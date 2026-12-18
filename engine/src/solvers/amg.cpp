@@ -467,6 +467,66 @@ detail::Cycle detail::make_cycle(Matrix matrix) {
     return [hierarchy](const Vector& x) { return hierarchy->cycle(0, x); };
 }
 
+// Retain only free even-grid knots. Each surviving column has a distinct
+// injection row, so the Galerkin product preserves positive definiteness.
+// At a final unpaired sample the extension is constant.
+detail::Cycle detail::geometric_cycle(Matrix matrix, std::array<size_t,3> shape, Indices nodes, GeometricSink* sink) {
+    auto setup = scientific_setup(matrix);
+    auto hierarchy = std::make_shared<Multigrid>();
+    while (matrix.size()>coarse_limit) {
+        std::array<size_t,3> coarse{};
+        for (size_t d=0;d<3;++d) coarse[d]=(shape[d]+1)/2;
+        const auto total=coarse[0]*coarse[1]*coarse[2];
+        Indices position(total,nodes.size()), next;
+        auto location=[&](size_t i) {
+            return std::array<size_t,3>{i/shape[2]/shape[1],i/shape[2]%shape[1],i%shape[2]};
+        };
+        auto flat=[&](size_t z,size_t y,size_t x) { return (z*coarse[1]+y)*coarse[2]+x; };
+        for (auto node:nodes) {
+            const auto [z,y,x]=location(node);
+            if ((z|y|x)&1) continue;
+            const auto index=flat(z/2,y/2,x/2);
+            position[index]=next.size();
+            next.push_back(index);
+        }
+        if (next.empty() || next.size()==nodes.size()) {
+            hierarchy->terminal=diagonal(matrix);
+            break;
+        }
+        Matrix p(nodes.size());
+        for (size_t i=0;i<nodes.size();++i) {
+            const auto at=location(nodes[i]);
+            std::array<size_t,3> hi{};
+            double weight=1;
+            for (size_t d=0;d<3;++d) {
+                hi[d]=std::min((at[d]+1)/2,coarse[d]-1);
+                if (hi[d]!=at[d]/2) weight*=0.5;
+            }
+            for (auto z=at[0]/2;z<=hi[0];++z)
+                for (auto y=at[1]/2;y<=hi[1];++y)
+                    for (auto x=at[2]/2;x<=hi[2];++x) {
+                        const auto j=position[flat(z,y,x)];
+                        if (j!=nodes.size()) setup.add(p,i,j,weight);
+                    }
+        }
+        auto scale=diagonal(matrix);
+        for (auto& v:scale) v=arithmetic::divide(1,v);
+        const auto bounds=spectral(matrix,scale,true);
+        auto projected=setup.galerkin(matrix,p,next.size());
+        if (sink) sink->level(matrix,p,scale,bounds.smoother,next.size());
+        else hierarchy->levels.push_back({std::move(matrix),std::move(p),std::move(scale),bounds.smoother,next.size()});
+        matrix=std::move(projected);
+        nodes=std::move(next);
+        shape=coarse;
+    }
+    if (hierarchy->terminal.empty()) hierarchy->coarse.factor(matrix);
+    if (sink) {
+        sink->terminal(hierarchy->coarse.lower,hierarchy->terminal);
+        return {};
+    }
+    return [hierarchy](const Vector& x) { return hierarchy->cycle(0,x); };
+}
+
 void Problem::use_amg() {
     arithmetic::require(!block_size_ && !file_, "AMG requires resident PCG");
     arithmetic::require(nodes() <= 8192 && rows() <= 32768, "AMG input limit");

@@ -45,7 +45,7 @@ class FieldInfo(TypedDict):
     gauge: dict[str, str | int | float]
     reason: Literal["converged", "maxiter", "field_accuracy"]
     dtype: Precision
-    preconditioner: Literal["jacobi", "spectral", "amg"]
+    preconditioner: Literal["jacobi", "spectral", "amg", "geometric", "auto"]
     preconditioner_metadata: dict[str, str | float | bool]
     backend: Literal["native"]
     device: str
@@ -157,11 +157,14 @@ class _Accuracy(ct.Structure):
     ]
 
 
+_POLICIES = {"jacobi": 0, "amg": 1, "spectral": 2, "geometric": 3, "auto": 4}
+
+
 def _run(
     lib: ct.CDLL,
     request: _Input,
     output: Any,
-    policy: Literal["jacobi", "spectral", "amg"] = "jacobi",
+    policy: Literal["jacobi", "spectral", "amg", "geometric", "auto"] = "jacobi",
     field_atol: float | None = None,
     accuracy: _Accuracy | None = None,
     *,
@@ -221,7 +224,7 @@ def _run(
         run.restype = ct.c_int
         failed = run(
             ct.byref(request),
-            {"jacobi": 0, "amg": 1, "spectral": 2}[policy],
+            _POLICIES[policy],
             field_atol,
             output,
             request.nodes,
@@ -257,7 +260,7 @@ def _run(
         run.restype = ct.c_int
         failed = run(
             ct.byref(request),
-            1 if policy == "amg" else 2,
+            _POLICIES[policy],
             output,
             request.nodes,
             ct.byref(report),
@@ -296,19 +299,21 @@ def _run(
         or (not report.converged and report.iterations != request.maxiter)
     ):
         raise EngineError("incompatible native field response")
+    if policy == "auto":
+        policy = "spectral" if details.spectral_kind else "jacobi"
     metadata: dict[str, str | float | bool] = {"kind": policy}
     if policy == "spectral":
         kind = {1: "point", 2: "faces", 3: "all_fixed"}.get(details.spectral_kind)
         if not kind or not math.isfinite(details.alpha) or details.alpha <= 0:
             raise EngineError("invalid native spectral response")
         metadata.update(kind=kind, alpha=details.alpha)
-    elif policy == "amg":
+    elif policy in ("amg", "geometric"):
         if details.spectral_kind or details.projected_groups not in (0, 1):
             raise EngineError("invalid native AMG response")
         metadata.update(
             dtype="float64",
             setup="native",
-            smoother="chebyshev",
+            smoother="damped-jacobi" if request.device >= 0 else "chebyshev",
             projected_groups=bool(details.projected_groups),
         )
     return report, metadata
@@ -671,7 +676,9 @@ def solve_field(
     dtype: Precision = "float64",
     prepared: None = None,
     return_tensor: Literal[False] = False,
-    preconditioner: Literal["jacobi", "spectral", "amg"] = "jacobi",
+    preconditioner: Literal[
+        "jacobi", "spectral", "amg", "geometric", "auto"
+    ] = "jacobi",
     kernel: None = None,
     field_atol: float | None = None,
     cells: FieldCells | None = None,
@@ -680,7 +687,9 @@ def solve_field(
 
     Jacobi runs on CPU and CUDA. dtype="float32" uses FP32 iterations,
     FP64 setup and true residual checks. The field always uses float64
-    storage to preserve exact hard values. AMG and spectral require FP64 CPU.
+    storage to preserve exact hard values. CUDA supports Jacobi or FP64 geometric.
+    On CPU, auto selects spectral for a uniform grid with one anchor and
+    no additional constraints. Geometric uses a trilinear V-cycle.
     Spectral requires a point gauge, all six faces prescribed or all fixed.
     On CPU field_atol also requires an absolute error certificate.
     Read info["converged"] before using the result. Budget exhaustion returns
@@ -693,9 +702,11 @@ def solve_field(
         "jacobi",
         "amg",
         "spectral",
+        "auto",
+        "geometric",
     ):
         raise ValueError(
-            "native fields require float32 or float64 and jacobi, amg or spectral"
+            "native fields require float32 or float64 and jacobi, amg, spectral, auto or geometric"
         )
     if dtype == "float32" and (preconditioner != "jacobi" or field_atol is not None):
         raise ValueError("native float32 requires jacobi without field_atol")
@@ -710,8 +721,10 @@ def solve_field(
         field_atol = float(_real(field_atol, "field_atol", ()))
         if field_atol <= 0:
             raise ValueError("field_atol must be positive")
-    if ordinal >= 0 and preconditioner != "jacobi":
-        raise ValueError("native CUDA field solves require jacobi")
+    if ordinal >= 0 and preconditioner not in ("jacobi", "geometric"):
+        raise ValueError("native CUDA field solves require jacobi or geometric")
+    if cells is not None and preconditioner != "jacobi":
+        raise ValueError("cell rows require jacobi")
     if cells is not None and (ordinal < 0 or constraints is None):
         raise ValueError("cells require a CUDA device and constraints")
     try:

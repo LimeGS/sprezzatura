@@ -1,4 +1,5 @@
 #include "wf/sweeps.hpp"
+#include "../src/workflow/cuda_field.hpp"
 #include "../src/workflow/row_replay.hpp"
 #include "../src/solvers/field_replay_cuda.hpp"
 #include "wf/arrays.hpp"
@@ -963,7 +964,7 @@ struct ReplayGrid {
     };
 
     Measurement run(const Path& dir,const std::string& name,const std::string& settings,
-                    const Measurement* cpu=nullptr,const Measurement* repeat=nullptr) const {
+                    const Measurement* cpu=nullptr,const Measurement* repeat=nullptr,bool resume=false) const {
         const auto config=dir/(name+".json");
         write(config,R"({"schema":"sprezzatura-native-v1","frame":"test/device",
           "sheet_step":1,"calibration":"analytic","grid":{"origin_xyz":[0,0,0],
@@ -975,6 +976,26 @@ struct ReplayGrid {
         RunOptions op;
         op.output=dir/name;
         op.binary_sha256=binary_hash;
+        if (resume) {
+            op.iterations=1;
+            const auto paused=parse_json(scroll_solve(config,op));
+            check(!paused.at("global_converged").boolean(),"expected paused sweep");
+            op.iterations.reset();
+            if (!paused.has("preconditioner")) {
+                const auto* mode=std::getenv("WF_CUDA_PCG_GRAPH");
+                const std::string saved=mode ? mode : "0";
+                check(paused.at("cuda_graph").boolean()==(saved=="1"),"wrong graph profile");
+                check(!setenv("WF_CUDA_PCG_GRAPH",saved=="1" ? "0" : "1",1),"set graph mode");
+                bool rejected=false;
+                try { scroll_solve(config,op); }
+                catch (const std::exception& e) {
+                    rejected=std::string_view(e.what()).find("changed inputs or executable")!=std::string_view::npos;
+                }
+                check(rejected && !fs::exists(op.output/"sweep-2"),"changed graph profile accepted");
+                check(!(mode ? setenv("WF_CUDA_PCG_GRAPH",saved.c_str(),1) : unsetenv("WF_CUDA_PCG_GRAPH")),
+                      "restore graph mode");
+            }
+        }
         using Clock=std::chrono::steady_clock;
         const auto start=Clock::now();
         const auto result=parse_json(scroll_solve(config,op));
@@ -1012,6 +1033,7 @@ struct ReplayGrid {
         check(std::abs(rhs_norm-result.at("rhs_norm").number())<=1e-12*rhs_norm &&
               residual<=1e-11*rhs_norm &&
               std::abs(residual-result.at("residual").number())<1e-10,"fresh residual mismatch");
+        if (resume) return measurement;
         Json::List hashes;
         for (const auto& digest:measurement.trajectory) hashes.emplace_back(digest);
         std::cout<<std::setprecision(17)<<R"({"profile":)"<<quote_json(name)
@@ -1032,6 +1054,16 @@ void benchmark_devices(const Path& dir,int devices,const Path& executable) {
     const auto single=R"("device":"cuda:0")";
     auto gpu=grid.run(dir,"gpu",single,&cpu);
     grid.run(dir,"gpu-repeat",single,&cpu,&gpu);
+    grid.run(dir,"gpu-resume",single,&cpu,&gpu,true);
+    const auto geometric=R"("device":"cuda:0","preconditioner":"geometric")";
+    auto cycle=grid.run(dir,"geometric",geometric,&cpu);
+    grid.run(dir,"geometric-resume",geometric,&cpu,&cycle,true);
+    try { grid.run(dir,"geometric-paged",std::string(geometric)+R"(,"spill_rows":true)"); }
+    catch (const std::exception& e) {
+        if (std::string_view(e.what()).find("CUDA geometric requires resident window rows")==std::string_view::npos)
+            throw;
+    }
+    check(!fs::exists(dir/"geometric-paged"/"sweep-0"),"paged geometric checkpoint created");
     if (devices==2) {
         const auto multi=R"("device":["cuda:0","cuda:1"])";
         grid.run(dir,"dual",multi,&cpu,&gpu);
@@ -1869,6 +1901,21 @@ int main(int argc,char** argv) try {
         group_capacity(tmp.dir);
         return 0;
     }
+#ifdef __linux__
+    if (argc==3 && std::string(argv[1])=="--mapping") {
+        Scratch tmp;
+        const auto path=tmp.dir/"plugin.so";
+        fs::copy_file(argv[2],path);
+        std::unique_ptr<void,device::CloseLibrary> loaded(dlopen(path.c_str(),RTLD_NOW));
+        check(bool(loaded),"cannot load fixture");
+        const auto symbol=dlsym(loaded.get(),"nvmlInit_v2");
+        device::verify_mapping(path,symbol);
+        fs::copy_file(argv[2],tmp.dir/"replacement");
+        fs::rename(tmp.dir/"replacement",path);
+        reject([&]{device::verify_mapping(path,symbol);});
+        return 0;
+    }
+#endif
     if (argc==3 && std::string(argv[1])=="--benchmark-devices") {
         Scratch tmp;
         const std::string count=argv[2];

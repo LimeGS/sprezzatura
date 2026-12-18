@@ -3,6 +3,7 @@
 #include <bit>
 #include <charconv>
 #include <memory>
+#include <zlib.h>
 
 #if __has_include(<minizip/unzip.h>)
 #include <minizip/unzip.h>
@@ -13,7 +14,7 @@ using unzFile = void*;
 unzFile unzOpen64(const void*);
 int unzClose(unzFile);
 int unzLocateFile(unzFile, const char*, int);
-int unzOpenCurrentFile(unzFile);
+int unzOpenCurrentFile2(unzFile, int*, int*, int);
 int unzReadCurrentFile(unzFile, void*, unsigned);
 int unzeof(unzFile);
 int unzCloseCurrentFile(unzFile);
@@ -22,6 +23,33 @@ int unzCloseCurrentFile(unzFile);
 
 namespace fq {
 namespace {
+// MiniZip stops at the declared size even if DEFLATE has no final block.
+void check_deflate(unzFile file, size_t expected) {
+    int method;
+    require(unzOpenCurrentFile2(file,&method,nullptr,1) == 0 && method == Z_DEFLATED,
+            "cannot reopen compressed NPZ metadata");
+    z_stream stream{};
+    require(inflateInit2(&stream,-MAX_WBITS) == Z_OK,"cannot initialize NPZ inflater");
+    std::unique_ptr<z_stream,decltype(&inflateEnd)> cleanup(&stream,inflateEnd);
+    Bytef input[16384], output[16384];
+    int rc;
+    do {
+        if (!stream.avail_in) {
+            const int n = unzReadCurrentFile(file,input,sizeof input);
+            require(n >= 0,"cannot read compressed NPZ metadata");
+            stream.next_in = input;
+            stream.avail_in = static_cast<uInt>(n);
+        }
+        stream.next_out = output;
+        stream.avail_out = sizeof output;
+        rc = inflate(&stream,Z_NO_FLUSH);
+        require(stream.total_out <= expected,"oversized NPZ metadata");
+    } while (rc == Z_OK);
+    require(rc == Z_STREAM_END && stream.total_out == expected && !stream.avail_in &&
+            unzReadCurrentFile(file,input,1) == 0 && unzCloseCurrentFile(file) == 0,
+            "invalid compressed NPZ metadata");
+}
+
 // Match the workflow NPY literal grammar for vectors. Unicode and exact
 // 64-bit IDs cannot pass through the workflow's binary64 value conversion.
 std::string_view vector_dtype(std::string_view text, size_t count) {
@@ -69,8 +97,9 @@ std::string_view vector_dtype(std::string_view text, size_t count) {
 
 std::optional<std::vector<std::string>> npz_text(const Path& path, const std::string& key, size_t count) {
     std::unique_ptr<std::remove_pointer_t<unzFile>, decltype(&unzClose)> file(unzOpen64(path.c_str()),unzClose);
+    int method;
     require(file && unzLocateFile(file.get(),(key+".npy").c_str(),1) == 0 &&
-            unzOpenCurrentFile(file.get()) == 0,"cannot open NPZ "+key);
+            unzOpenCurrentFile2(file.get(),&method,nullptr,0) == 0,"cannot open NPZ "+key);
     auto read = [&](char* dst, size_t n) {
         while (n) {
             int got = unzReadCurrentFile(file.get(),dst,static_cast<unsigned>(n));
@@ -133,6 +162,7 @@ std::optional<std::vector<std::string>> npz_text(const Path& path, const std::st
     // Classic MiniZip skips the CRC check if any declared bytes remain unread.
     require(unzReadCurrentFile(file.get(),&extra,1) == 0 && unzeof(file.get()) == 1 &&
             unzCloseCurrentFile(file.get()) == 0,"invalid NPZ metadata size or checksum");
+    if (method == Z_DEFLATED) check_deflate(file.get(),(prefix[6] == 1 ? 10 : 12)+size+count*row.size());
     return values;
 }
 } // namespace fq

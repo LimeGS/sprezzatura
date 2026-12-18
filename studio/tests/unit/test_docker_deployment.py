@@ -31,7 +31,11 @@ def test_native_queue_is_private():
     assert "CLI_IMAGE" not in compose and "docker.sock" not in compose
     worker = services["worker"]
     assert worker["network_mode"] == "none" and worker["read_only"]
-    assert set(worker["environment"]) == {"STUDIO_DATA_ROOT", "STUDIO_ENV"}
+    assert worker["environment"] == {
+        "STUDIO_DATA_ROOT": "${STUDIO_HOST_DATA_ROOT:-/srv/winding-field-studio/data}",
+        "STUDIO_ENV": "${STUDIO_ENV:-dev}",
+        "STUDIO_WORKER_NAME": "${STUDIO_WORKER_NAME:-native}",
+    }
     for name in ("api", "worker", "preview", "scheduler"):
         assert services[name]["build"]["additional_contexts"]["engine_src"] == ".."
         assert services[name]["build"]["target"] == {"api": "control", "scheduler": "control"}.get(name, name)

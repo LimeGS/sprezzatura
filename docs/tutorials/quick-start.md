@@ -34,7 +34,7 @@ cmake --build build/cpp --target sprezzatura --parallel 2
 ```
 
 The executable is `build/cpp/sprezzatura`. Use this path to select the [C++ command](native-workflow.md).
-The optional Python package installs a command with the same name.
+The optional Python package installs `sprezzatura-sdk`.
 
 ## 3. Reconstruct and verify a sheet
 

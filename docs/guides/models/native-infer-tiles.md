@@ -50,7 +50,7 @@ by setting the predicted probability to zero.
 
 The C++ writer packages `surface_prob`, `phase`, `normal_xyz` and
 `embedding` as uncompressed NPZ members, validates their contents and
-retains the FP16 embeddings supplied by the PyTorch provider. The
+retains the FP16 embeddings supplied by the external batch provider. The
 [historical manifest](../field/native-winding-import.md) is
 `complete/winding_tiles.json`. The consumer computes feather weights
 and aligns normal and phase signs across overlapping windows. Inference

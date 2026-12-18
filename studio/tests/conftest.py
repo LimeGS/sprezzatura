@@ -22,6 +22,8 @@ if executable := os.environ.get("STUDIO_TEST_ENGINE"):
     os.environ["STUDIO_ENGINE_SHA256"] = hashlib.sha256(Path(executable).read_bytes()).hexdigest()
 TEST_ROOT = Path(tempfile.mkdtemp(prefix="studio-tests-"))
 os.environ["STUDIO_DATA_ROOT"] = str(TEST_ROOT)
+os.environ["STUDIO_MANAGED_ROOTS"] = ""
+os.environ["STUDIO_IMPORT_ROOTS"] = ""
 os.environ["STUDIO_DATABASE_URL"] = f"sqlite:///{TEST_ROOT / 'studio.db'}"
 os.environ["STUDIO_WORKER_TOKEN"] = "test-worker-token"
 os.environ["STUDIO_PREVIEW_TOKEN"] = "test-preview-token"
@@ -43,9 +45,9 @@ science.use_client(TestClient(science_service.app))
 def _reset() -> None:
     db.reset_engine()
     (TEST_ROOT / "studio.db").unlink(missing_ok=True)
-    for root in settings().managed_root_paths:
-        shutil.rmtree(root, ignore_errors=True)
-    for root in settings().import_root_paths:
+    for root in settings().managed_root_paths + settings().import_root_paths:
+        if TEST_ROOT.resolve() not in root.resolve().parents:
+            raise RuntimeError("Refusing to reset storage outside the test directory")
         shutil.rmtree(root, ignore_errors=True)
     settings().ensure_directories()
 

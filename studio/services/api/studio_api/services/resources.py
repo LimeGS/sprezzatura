@@ -7,6 +7,7 @@ API never trusts a client-supplied path for an execution input.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import os
 import shutil
@@ -17,7 +18,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 from studio_contracts.digests import digest, file_sha256
 
@@ -82,9 +83,23 @@ def begin_upload(session: Session, *, project_id: str, actor: str, payload) -> U
     return upload
 
 
-def append_upload(session: Session, upload: UploadSession, offset: int, data: bytes) -> UploadSession:
+def _lock_upload(session: Session, upload: UploadSession, stream) -> None:
+    if session.get_bind().dialect.name == "sqlite":
+        fcntl.flock(stream, fcntl.LOCK_EX)
+    session.refresh(upload, with_for_update=True)
     if upload.state != "OPEN":
         raise ApiError(409, "UPLOAD_CLOSED", "upload is not open")
+
+
+def append_upload(session: Session, upload: UploadSession, offset: int, data: bytes | bytearray) -> UploadSession:
+    if upload.state != "OPEN":
+        raise ApiError(409, "UPLOAD_CLOSED", "upload is not open")
+    with Path(upload.partial_path).open("r+b") as stream:
+        _lock_upload(session, upload, stream)
+        return _append_locked(session, upload, offset, data, stream)
+
+
+def _append_locked(session, upload, offset, data, stream):
     if offset != upload.offset:
         raise ApiError(
             409,
@@ -94,13 +109,17 @@ def append_upload(session: Session, upload: UploadSession, offset: int, data: by
         )
     if upload.offset + len(data) > upload.expected_bytes:
         raise ApiError(413, "UPLOAD_TOO_LARGE", "chunk exceeds the declared upload size")
-    path = Path(upload.partial_path)
-    with path.open("ab") as stream:
-        stream.write(data)
-        stream.flush()
-        os.fsync(stream.fileno())
+    if stream.seek(0, os.SEEK_END) < offset:
+        raise ApiError(409, "UPLOAD_INCOMPLETE", "committed upload bytes are missing")
+    # A crash after fsync but before commit can leave an uncommitted tail.
+    stream.seek(offset)
+    stream.truncate()
+    stream.write(data)
+    stream.flush()
+    os.fsync(stream.fileno())
     upload.offset += len(data)
     upload.updated_at = _utcnow()
+    session.commit()
     return upload
 
 
@@ -108,12 +127,14 @@ def finish_upload(session: Session, upload: UploadSession) -> UploadSession:
     from .job_progress import observe
 
     with observe(upload.project_id, "uploads", upload.id, "Verifying uploaded payload"):
-        return _finish_upload(session, upload)
+        if upload.state != "OPEN":
+            raise ApiError(409, "UPLOAD_CLOSED", "upload is not open")
+        with Path(upload.partial_path).open("rb") as stream:
+            _lock_upload(session, upload, stream)
+            return _finish_upload(session, upload)
 
 
 def _finish_upload(session: Session, upload: UploadSession) -> UploadSession:
-    if upload.state != "OPEN":
-        raise ApiError(409, "UPLOAD_CLOSED", "upload is not open")
     path = Path(upload.partial_path)
     if upload.offset != upload.expected_bytes or path.stat().st_size != upload.expected_bytes:
         raise ApiError(
@@ -122,14 +143,15 @@ def _finish_upload(session: Session, upload: UploadSession) -> UploadSession:
             "uploaded bytes do not match the declared size",
             reason_details={"offset": upload.offset, "expected": upload.expected_bytes},
         )
-    if upload.expected_sha256:
-        actual, _ = payload_sha(path)
-        if actual != upload.expected_sha256:
-            raise ApiError(
-                422, "UPLOAD_HASH_MISMATCH", "uploaded payload digest differs", reason_details={"actual": actual}
-            )
+    actual, _ = payload_sha(path)
+    if upload.expected_sha256 and actual != upload.expected_sha256:
+        raise ApiError(
+            422, "UPLOAD_HASH_MISMATCH", "uploaded payload digest differs", reason_details={"actual": actual}
+        )
+    upload.expected_sha256 = actual
     upload.state = "COMPLETE"
     upload.updated_at = _utcnow()
+    session.commit()
     return upload
 
 
@@ -189,7 +211,12 @@ def create_import_job(
         upload = session.get(UploadSession, payload.upload_id) if payload.upload_id else None
         if upload is None or upload.project_id != project_id:
             raise ApiError(404, "UPLOAD_NOT_FOUND", "upload session not found")
-        if upload.state != "COMPLETE":
+        claimed = session.execute(
+            update(UploadSession)
+            .where(UploadSession.id == upload.id, UploadSession.state == "COMPLETE")
+            .values(state="IMPORTING")
+        )
+        if not claimed.rowcount:
             raise ApiError(409, "UPLOAD_INCOMPLETE", "upload has not completed")
     else:
         raise ApiError(422, "INVALID_MODE", "unsupported import mode")
@@ -376,6 +403,18 @@ def _tree_digest(root: Path, *, max_bytes: int) -> tuple[str, int, list[dict]]:
     return hasher.hexdigest(), total, entries
 
 
+def _sync_managed_parents(target: Path) -> None:
+    # Persist the rename and newly created directories before consuming the upload.
+    for directory in target.parents:
+        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(fd)
+        finally:
+            os.close(fd)
+        if directory == settings().data_root:
+            break
+
+
 def _copy_file_safe(source: Path, target: Path, *, max_bytes: int) -> tuple[str, int, list[dict]]:
     from .job_progress import begin, report
 
@@ -402,6 +441,7 @@ def _copy_file_safe(source: Path, target: Path, *, max_bytes: int) -> tuple[str,
             raise ApiError(413, "PAYLOAD_TOO_LARGE", "file exceeds the import budget")
         sha, _ = payload_sha(staged, limit=max_bytes)
         os.replace(staged, target)
+        _sync_managed_parents(target)
         return sha, copied, [{"path": target.name, "sha256": sha, "bytes": copied}]
     finally:
         staged.unlink(missing_ok=True)
@@ -536,12 +576,6 @@ def process_import_job(session: Session, job: ImportJob, config: Settings, *, co
 
 
 def _process_import_job(session: Session, job: ImportJob, config: Settings, *, correlation_id: str) -> Resource:
-    # Registered payload hashing must not autoflush pending metadata and lock SQLite.
-    with session.no_autoflush:
-        return _process_import_job(session, job, config, correlation_id=correlation_id)
-
-
-def _process_import_job(session: Session, job: ImportJob, config: Settings, *, correlation_id: str) -> Resource:
     if job.source_kind == "prepared_assets":
         from .prepared_assets import process
 
@@ -562,8 +596,10 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
     elif mode == "upload":
         upload_id = (job.request or {}).get("upload_id")
         upload = session.get(UploadSession, upload_id) if upload_id else None
-        if upload is None:
+        if upload is None or upload.project_id != job.project_id:
             raise ApiError(404, "UPLOAD_NOT_FOUND", "upload session disappeared")
+        if upload.state not in {"IMPORTING", "COMPLETE"}:
+            raise ApiError(409, "UPLOAD_CLOSED", "upload is unavailable")
         source = Path(upload.partial_path)
         if not source.is_file():
             raise ApiError(409, "UPLOAD_MISSING", "uploaded payload is missing")
@@ -578,6 +614,10 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
         created_by=job.created_by,
     )
     session.add(resource)
+    if mode in {"upload", "copy", "lasagna_stream"}:
+        directory = managed_data_root(resource.project_id) / resource.id
+        directory.mkdir()
+        session.info["managed_import"] = directory
     if mode != "register":
         session.flush()
     try:
@@ -698,6 +738,10 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
             if source.is_file():
                 target = base / (upload_name or source.name)
                 sha, size, member_entries = _copy_file_safe(source, target, max_bytes=config.max_import_bytes)
+                if mode == "upload":
+                    if size != upload.expected_bytes or sha != upload.expected_sha256:
+                        raise ApiError(422, "UPLOAD_HASH_MISMATCH", "completed upload changed before import")
+                    upload.state = "CONSUMED"
             else:
                 target = base
                 sha, size, member_entries = _copy_tree_safe(source, target, max_bytes=config.max_import_bytes)
@@ -713,8 +757,6 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
                 )
                 inspection["bundle_verification"] = {"ok": ok, "members": results}
                 quarantined = not ok
-            if mode == "upload":
-                source.unlink(missing_ok=True)
 
         if resource.kind in {"unknown"}:
             resource.status = "UNSUPPORTED"
@@ -865,16 +907,19 @@ def component_kind(kind: str, inspection: dict) -> str:
 
 
 def resource_source(
-    session: Session, resource: Resource, revision: ResourceRevision | None, *, include_paths: bool
+    session: Session, resource: Resource, revision: ResourceRevision | None, *, include_paths: bool, locations=None
 ) -> dict:
     if revision is None:
         return {"kind": "unknown", "uri": None}
     inspection = (revision.scientific_meta or {}).get("inspection") or {}
-    locations = list(
-        session.scalars(
-            select(ResourceLocation).where(ResourceLocation.revision_id == revision.id).order_by(ResourceLocation.id)
+    if locations is None:
+        locations = list(
+            session.scalars(
+                select(ResourceLocation)
+                .where(ResourceLocation.revision_id == revision.id)
+                .order_by(ResourceLocation.id)
+            )
         )
-    )
     streamed = inspection.get("streaming_lasagna") or inspection.get("streaming_field")
     uri = inspection.get("source_url") or inspection.get("url")
     remote = [item for item in locations if item.scheme in {"remote", "http", "https", "s3", "gs"}]
@@ -930,12 +975,52 @@ def resource_source(
     return {"kind": kind, "uri": uri}
 
 
+def resource_page(session: Session, rows, *, include_paths: bool):
+    if not rows:
+        return []
+    latest = (
+        select(ResourceRevision.resource_id, func.max(ResourceRevision.revision_no).label("number"))
+        .where(ResourceRevision.resource_id.in_([row.id for row in rows]))
+        .group_by(ResourceRevision.resource_id)
+        .subquery()
+    )
+    revisions = {
+        item.resource_id: item
+        for item in session.scalars(
+            select(ResourceRevision).join(
+                latest,
+                (ResourceRevision.resource_id == latest.c.resource_id)
+                & (ResourceRevision.revision_no == latest.c.number),
+            )
+        )
+    }
+    locations = {item.id: [] for item in revisions.values()}
+    for location in session.scalars(
+        select(ResourceLocation).where(ResourceLocation.revision_id.in_(list(locations))).order_by(ResourceLocation.id)
+    ):
+        locations[location.revision_id].append(location)
+    return [
+        _resource_dict(
+            session,
+            row,
+            revisions.get(row.id),
+            include_paths,
+            locations[revisions[row.id].id] if row.id in revisions else [],
+        )
+        for row in rows
+    ]
+
+
 def resource_dict(session: Session, resource: Resource, *, include_paths: bool = False) -> dict:
     latest = session.scalar(
         select(ResourceRevision)
         .where(ResourceRevision.resource_id == resource.id)
         .order_by(ResourceRevision.revision_no.desc())
     )
+    return _resource_dict(session, resource, latest, include_paths)
+
+
+def _resource_dict(session, resource, latest, include_paths, locations=None):
     return {
         "id": resource.id,
         "project_id": resource.project_id,
@@ -952,7 +1037,7 @@ def resource_dict(session: Session, resource: Resource, *, include_paths: bool =
         "latest_revision_id": latest.id if latest else None,
         "latest_revision_no": latest.revision_no if latest else None,
         "verification_scope": (latest.scientific_meta or {}).get("verification_scope") if latest else None,
-        "source": resource_source(session, resource, latest, include_paths=include_paths),
+        "source": resource_source(session, resource, latest, include_paths=include_paths, locations=locations),
     }
 
 

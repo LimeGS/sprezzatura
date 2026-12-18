@@ -1,7 +1,7 @@
 PYTHON ?= python3
 .PHONY: help doctor affected sources-check deps-audit history-check check-fast parity verify-pilot baseline test-native test-packages bench bench-stages bench-report
 help:
-	@echo "spec-check spec-trace spec-selftest docs-check docs-site"
+	@echo "spec-check spec-trace spec-selftest docs-audit docs-check docs-site"
 	@echo "See README.md and docs/migration/qualification.md. PLAN=1 prints a campaign without running it."
 	@echo "doctor affected sources-check deps-audit history-check check-fast test-native parity verify-pilot"
 	@echo "baseline CORE=... CAMPAIGN=... | test-packages OUT=... | bench LOCK=... OUT=... | bench-report OUT=..."
@@ -13,14 +13,18 @@ REFERENCE_PYTHON ?= $(PYTHON)
 ACTIVE_REFERENCE_PYTHON ?= $(PYTHON)
 export CORE_PYTHON SCIENCE_PYTHON REFERENCE_PYTHON ACTIVE_REFERENCE_PYTHON QUALIFICATION_EVIDENCE CORE CLI PACKAGES WINDING_FIELD_CLI_IMAGE
 CAMPAIGNS := test-cpu test-ct test-cuda test-multigpu test-resume verify-lean runtime-check contract-check test-studio e2e verify qualify
-.PHONY: $(CAMPAIGNS) test-profiles
+.PHONY: $(CAMPAIGNS) test-profiles qualify-private-pilot
+qualify-private-pilot:
+	@$(PYTHON) -I tools/qualification/private_pilot.py "$(OUT)" "$(or $(BUILD),build/release)"
 $(CAMPAIGNS):
 	@$(PYTHON) tools/qualification/qualification.py $@ $(if $(OUT),--output "$(OUT)") $(if $(filter 1,$(PLAN)),--plan)
 test-profiles:
 	@test -n "$(OUT)"
 	@$(PYTHON) tools/qualification/test_profiles.py --output "$(OUT)" $(if $(filter 1,$(BARE_RUNTIME)),--bare-runtime)
 
-.PHONY: docs-check docs-site spec-check spec-trace spec-selftest
+.PHONY: docs-audit docs-check docs-site spec-check spec-trace spec-selftest
+docs-audit:
+	@$(PYTHON) tools/repo/docs_audit.py
 # Build the engine API reference into build/docs/api. Any undocumented public symbol fails.
 docs-check:
 	@command -v doxygen >/dev/null || { echo "docs-check needs Doxygen 1.9 or later"; exit 1; }
@@ -28,10 +32,11 @@ docs-check:
 	@doxygen docs/Doxyfile
 # Build the Pages site into build/site: docs/ with MkDocs, the API reference under reference/.
 # Install the tools first: pip install --require-hashes -r docs/requirements.txt
-docs-site: docs-check
+docs-site: docs-check docs-audit
 	@$(PYTHON) -m mkdocs build --clean --config-file mkdocs.yml
 	@rm -rf build/site/reference
 	@cp -R build/docs/api build/site/reference
+	@$(PYTHON) tools/repo/docs_audit.py --site build/site
 spec-check:
 	@$(PYTHON) tools/repo/specs.py check
 spec-trace:

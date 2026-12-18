@@ -31,6 +31,35 @@ make smoke
 
 The optional Ubuntu installer at `tools/install.sh` builds the worker from the parent checkout. Start the host services with `tools/local_stack.sh start` and stop them with `tools/local_stack.sh stop`. The Web and API default to native mode. The historical test server explicitly selects the old reference screens and control-plane routes. Keep those settings out of deployments.
 
+## Upload and backup recovery
+
+Use chunks of at most 8 MiB. `STUDIO_MAX_UPLOAD_BYTES` limits the whole
+upload (8 GiB by default). After a connection fails, read the upload offset
+before you retry a chunk. In the same browser tab, select the same file
+and retry. The browser matches the project, filename and incremental SHA-256.
+Studio serializes writes and completion. A retry replaces only bytes beyond
+the committed offset. An import retains the upload until the revision commits.
+An accepted import changes `COMPLETE` to `IMPORTING`. A failed import releases
+the claim. A successful import verifies the copy and marks the upload `CONSUMED`.
+Before upgrading, finish pending imports and resubmit older uploads that have
+no recorded digest. Native submissions check free space less held reservations
+under the storage admission lock before copying inputs.
+
+Stop writers before running `tools/backup.py`. Only the top-level `cache/`
+and `dev/` directories are excluded by name. Select a new output path outside
+the data root on a filesystem that supports hard links. Keep installation
+backups private. Use `tools/restore_test.py` to check the files and SQLite integrity.
+Use the separate Docker recovery procedure for Compose deployments.
+
+Project administrators can register a private regular file under
+`published/<project-id>/` in the data root. Move older project archives there
+and register them again. Never place an installation backup in a project.
+The restore job checks the `winding-field-studio-backup/1` gzip archive in
+scratch storage. It verifies the database dump and all payload sizes and
+SHA-256 digests against `manifest.json`. It does not import the database.
+The limits are 200,000 regular files, 64 MiB for the manifest, and the smaller
+of `STUDIO_MAX_IMPORT_BYTES` and available disk space for expanded files.
+
 ## Direct API and MCP
 
 Discover supported operations at `GET /v1/operations`. In native mode the service exposes these tools at `/mcp`.

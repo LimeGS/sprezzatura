@@ -225,9 +225,8 @@ int main(int argc, char** argv) try {
     }
     check(argc == 6 || argc == 7, "usage: sprezzatura-nn-quant DEVICE winding CHECKPOINT SIDE bf16|weights|both|calibrate OUTPUT.json|profile PROFILE.json");
     const std::string model = argv[2], mode = argv[5];
-    const bool qual = model == "qual";
     check(model == "winding", "bad model");
-    const auto input = qual ? SurfaceInput::scaled : configured_surface_input();
+    const auto input = configured_surface_input();
     const bool collecting = mode == "calibrate";
     const bool custom = mode == "profile" || mode == "--profile";
     check((argc == 6 && (mode == "bf16" || mode == "weights" || mode == "both")) ||
@@ -236,22 +235,21 @@ int main(int argc, char** argv) try {
     const std::string size = argv[4];
     const auto parsed = std::from_chars(size.data(), size.data()+size.size(), side);
     check(parsed.ec == std::errc{} && parsed.ptr == size.data()+size.size(), "bad side");
-    check(side >= 32 && side <= 512 && side%(qual ? 64 : 16) == 0, "bad side");
-    const std::string prefix = qual ? "network_weights/" : "ema_model/";
-    auto ck = read_checkpoint(argv[3], [&](const std::string& n) {
-        return n.starts_with(prefix) && n.find(".all_modules.") == std::string::npos;
-    }, [&](const Checkpoint& header) {
-        authenticate_checkpoint(header.sha256);
-    });
+    check(side >= 32 && side <= 512 && side%16 == 0, "bad side");
+    auto [ck, averaged, grid, turns] = read_surface_checkpoint(argv[3]);
+    check(averaged, "precision profile requires winding-surface V2 EMA");
+    const std::string prefix = "ema_model/";
     std::map<std::string, Array> weights;
-    for (auto& [key, w] : ck.tensors) weights.emplace(key.substr(prefix.size()), std::move(w));
+    for (auto& [key, w] : ck.tensors)
+        if (key.starts_with(prefix)) weights.emplace(key.substr(prefix.size()), std::move(w));
+    ck.tensors.clear();
     auto b = make_backend(argv[1], "bf16", "first");
-    const auto stats = collecting ? quant::calibrate(*b, weights, qual) : nullptr;
+    const auto stats = collecting ? quant::calibrate(*b, weights, false) : nullptr;
     std::shared_ptr<quant::Policies> policies;
     quant::OutputAdapter adapter;
     if (custom) {
         const auto profile = wf::flow::read_json(argv[6]);
-        if (!qual) check_surface_input(profile, input);
+        check_surface_input(profile, input);
         check((!profile.has("reference_border") || !profile.at("reference_border").size_value()) &&
               (!profile.has("protect_phase") || !profile.at("protect_phase").boolean()),
               "use the paired study driver for protected maps");
@@ -259,29 +257,22 @@ int main(int argc, char** argv) try {
         policies = quant::install(*b, weights, profile, model, argv[1], side, ck.sha256,
                                   profile.has("accelerate") && profile.at("accelerate").boolean());
     } else if (mode == "weights" || mode == "both") {
-        const std::string format = qual ? "fp8" : "nvfp4";
+        const std::string format = "nvfp4";
         Json::Object layers;
         for (const auto& [key, w] : weights) {
-            if (!quant::legacy_target(key, qual)) continue;
+            if (!quant::legacy_target(key, false)) continue;
             layers.emplace(key.substr(0, key.size()-7), Json(Json::Object{
                 {"weights", Json(format)}, {"activations", Json(mode == "both" ? format : std::string("bf16"))}}));
         }
-        check(layers.size() == (qual ? 74u : 30u), "unexpected layer count");
+        check(layers.size() == 30u, "unexpected layer count");
         const Json profile(Json::Object{{"model", Json(model)}, {"device", Json(std::string(argv[1]))},
             {"side", Json(Json::Number{size})}, {"checkpoint_sha256", Json(ck.sha256)}, {"layers", Json(std::move(layers))}});
         policies = quant::install(*b, weights, profile, model, argv[1], side, ck.sha256);
     }
     std::cerr << model << ' ' << mode << ' ' << b->describe() << '\n';
-    if (!qual) std::cerr << "surface_input " << input_name(input) << '\n';
-    std::unique_ptr<Backend> fine;
-    std::unique_ptr<QualNet> q;
-    std::unique_ptr<SurfaceNet> w;
-    if (qual) q = std::make_unique<QualNet>(*b, weights);
-    else {
-        fine = make_backend(argv[1], "fp32", "first");
-        w = std::make_unique<SurfaceNet>(Loader(*b, weights, "surface v2"), *fine, weights,
-            std::stoul(ck.scalars.at("cfg/pooled_phasor_grid")), std::stof(ck.scalars.at("cfg/pooled_phasor_max_turns")));
-    }
+    std::cerr << "surface_input " << input_name(input) << '\n';
+    auto fine = make_backend(argv[1], "fp32", "first");
+    SurfaceNet network(Loader(*b, weights, "surface v2"), *fine, weights, grid, turns);
     weights.clear();
     std::vector<std::uint8_t> raw(side*side*side);
     std::size_t windows = 0;
@@ -289,15 +280,9 @@ int main(int argc, char** argv) try {
         b->wait();
         const auto start = std::chrono::steady_clock::now();
         auto x = b->bytes({1,1,side,side,side}, raw.data());
-        std::vector<Tensor> outputs;
-        if (qual) {
-            b->standardise(x, 10);
-            outputs.push_back(b->fibre_probabilities(q->forward(x)));
-        } else {
-            const auto maps = w->forward(x, input_floor(input));
-            outputs = {maps.band, maps.phase, b->orientation_normal(maps.orientation)};
-            adapter.apply(*b, outputs[0], outputs[1]);
-        }
+        const auto maps = network.forward(x, input_floor(input));
+        std::vector<Tensor> outputs{maps.band, maps.phase, b->orientation_normal(maps.orientation)};
+        adapter.apply(*b, outputs[0], outputs[1]);
         b->wait();
         const auto elapsed = std::chrono::steady_clock::now()-start;
         std::cerr << "forward_ms " << std::chrono::duration<double, std::milli>(elapsed).count() << '\n';

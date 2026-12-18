@@ -1,5 +1,9 @@
 # Replay the Studio operation routes on a host
 
+**Historical comparison.** The instructions below require the former CLI.
+For current route coverage use the [native checklist](native-studio.md)
+and the [Studio runbook](../guides/studio/runbook.md).
+
 Use this check after you change a CLI parser, a Studio adapter or a client route.
 Use the Studio test environment and a separate environment with the installed CLI
 wheel. Follow the installed science job in

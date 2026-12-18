@@ -5,14 +5,66 @@ import hashlib
 import importlib.util
 import json
 import os
+import secrets
+import shutil
 import subprocess
+import time
 from pathlib import Path
 
+import pytest
 from sprezzatura.worker import WorkerQueue
 from studio_api.settings import settings
 from studio_scheduler.main import process_imports
 from test_mcp import call
 from test_resources_flow import upload_bytes
+
+
+@pytest.fixture(autouse=True)
+def pilot_database(monkeypatch, tmp_path):
+    """Use a disposable PostgreSQL instance for the private pilot acceptance run."""
+    if os.environ.get("STUDIO_PILOT_POSTGRES") != "1":
+        yield
+        return
+    from studio_api import db
+
+    password = secrets.token_hex(32)
+    socket = tmp_path / "pg"
+    socket.mkdir()
+    # The private pytest parent restricts access. Keep ownership on the host.
+    socket.chmod(0o777)
+    container = subprocess.check_output(
+        [
+            "docker",
+            "run",
+            "--rm",
+            "-d",
+            "--network=none",
+            "-v",
+            f"{socket}:/pg",
+            "-e",
+            "POSTGRES_PASSWORD",
+            "postgres:16-alpine",
+            "-c",
+            "unix_socket_directories=/var/run/postgresql,/pg",
+        ],
+        env={**os.environ, "POSTGRES_PASSWORD": password},
+        text=True,
+    ).strip()
+    try:
+        deadline = time.monotonic() + 60
+        while subprocess.call(["docker", "exec", container, "pg_isready", "-q", "-h", "127.0.0.1", "-U", "postgres"]):
+            if time.monotonic() > deadline:
+                raise TimeoutError("PostgreSQL startup")
+            time.sleep(0.25)
+        monkeypatch.setattr(
+            settings(), "database_url", f"postgresql+psycopg://postgres:{password}@/postgres?host={socket}"
+        )
+        db.reset_engine()
+        assert db.engine().dialect.name == "postgresql"
+        yield
+    finally:
+        db.reset_engine()
+        subprocess.run(["docker", "rm", "-f", container], check=True)
 
 
 def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
@@ -49,7 +101,6 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
     runtime = root / "pending/runtime.json"
     original = runtime.read_bytes()
     runtime.write_text(json.dumps({**json.loads(original), "catalogue_sha256": "0" * 64}))
-    import pytest
     from sprezzatura.worker import QueueError
 
     with pytest.raises(QueueError, match="incompatible"):
@@ -85,6 +136,18 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
     revision = client.get(url + "/resources", headers=headers).json()["resources"][0]["latest_revision_id"]
     recipe = json.loads((demo / "recipe.json").read_bytes())
     body = {"inputs": {"ct.npy": revision}, "recipe": recipe, "iterations": 0}
+    with monkeypatch.context() as patch:
+        from types import SimpleNamespace
+
+        patch.setattr("studio_api.services.engine.shutil.disk_usage", lambda _: SimpleNamespace(free=0))
+        refused = client.post(url + "/engine/runs", headers=headers, json=body)
+        assert refused.status_code == 409 and refused.json()["error"]["code"] == "INSUFFICIENT_STORAGE"
+    before = set(root.rglob("*"))
+    runtime.write_text("{}")
+    for _ in range(2):
+        assert client.post(url + "/engine/runs", headers=headers, json=body).status_code >= 400
+    runtime.write_bytes(original)
+    assert not [p for p in set(root.rglob("*")) - before if p.is_file() or len(p.name) == 32]
     path = {"project_id": project_id}
     key = {"Idempotency-Key": "native-retry"}
     posted = call(client, "start_engine_run", {"path": path, "body": body, "headers": key})
@@ -93,7 +156,8 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
     route = url + "/engine/runs/" + run
     assert submissions == [client.get(route, headers=headers).json()["attempt_id"]]
     path["run_id"] = run
-    retry = client.post(url + "/engine/runs", headers={**headers, **key}, json=body)
+    reordered = {**body, "recipe": dict(reversed(recipe.items()))}
+    retry = client.post(url + "/engine/runs", headers={**headers, **key}, json=reordered)
     assert len(submissions) == 1
     assert retry.status_code == 202 and retry.json()["run_id"] == run
     assert (
@@ -145,11 +209,73 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
     assert {first["runs"][0]["run_id"], second["runs"][0]["run_id"]} == {run, bad.json()["run_id"]}
     assert second["next_cursor"] is None
 
+    # Interrupt the producer after database commit but before the atomic move.
+    from studio_api.db import SessionLocal
+    from studio_api.models import IdempotencyRecord
+    from studio_api.services.engine import OUTBOX, intent_digest, reconcile
+
+    with SessionLocal() as fresh:
+        broken = IdempotencyRecord(
+            scope=OUTBOX,
+            key="e" * 32,
+            resource_id="unrelated-project",
+            response_code=202,
+            request_digest=intent_digest({}),
+            response={},
+        )
+        fresh.add(broken)
+        fresh.commit()
+
+    def interrupt(*args):
+        raise OSError("interrupted publication")
+
+    recovery_headers = {**headers, "Idempotency-Key": "crash-after-commit"}
+    recovery_body = {**body, "recipe": {**recipe, "ct": "ct.npy"}}
+    with monkeypatch.context() as fault:
+        fault.setattr("sprezzatura.worker._publish", interrupt)
+        failed = client.post(url + "/engine/runs", headers=recovery_headers, json=recovery_body)
+        assert failed.status_code == 503, failed.text
+    assert tick()["status"] == "IDLE"
+    with SessionLocal() as fresh:
+        reconcile(fresh)
+        reconcile(fresh)
+        assert fresh.get(IdempotencyRecord, broken.id) is not None
+    retry = client.post(url + "/engine/runs", headers=recovery_headers, json=recovery_body)
+    assert retry.status_code == 202, retry.text
+    assert tick(3)["status"] == "PAUSED"
+    assert tick()["status"] == "IDLE"
+    recovered = client.get(url + "/engine/runs/" + retry.json()["run_id"], headers=headers).json()
+    assert recovered["attempt_id"] == retry.json()["attempt_id"]
+    assert recovered["status"] == "PAUSED"
+
+    continuation = url + "/engine/runs/" + retry.json()["run_id"]
+    with monkeypatch.context() as fault:
+        fault.setattr("sprezzatura.worker._publish", interrupt)
+        assert client.post(continuation, headers=recovery_headers, json={"action": "resume"}).status_code == 503
+    with monkeypatch.context() as race:
+        # Simulate the first read racing the commit that made the key visible.
+        reads = []
+
+        def miss_first(*args):
+            reads.append(True)
+            if len(reads) > 1:
+                reconcile(*args)
+
+        race.setattr("studio_api.services.engine.reconcile", miss_first)
+        assert client.post(continuation, headers=recovery_headers, json={"action": "resume"}).status_code == 202
+    assert tick()["status"] == "SUCCEEDED"
+    assert tick()["status"] == "IDLE"
+
+    cases = []
+
     def submit(operation, config, inputs=None, expected=0, **extra):
+        from sprezzatura import workflow
+
+        payload = {"operation": operation, "recipe": config, "inputs": inputs or {"ct.npy": revision}, **extra}
         start = client.post(
             url + "/engine/runs",
             headers=headers,
-            json={"operation": operation, "recipe": config, "inputs": inputs or {"ct.npy": revision}, **extra},
+            json=payload,
         )
         assert start.status_code == 202, start.text
         endpoint = url + "/engine/runs/" + start.json()["run_id"]
@@ -157,10 +283,52 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
         tick(expected)
         state = client.get(endpoint, headers=headers).json()
         assert state["status"] == ("PAUSED" if expected == 3 else "SUCCEEDED"), (operation, state)
+        mcp = call(client, "start_engine_run", {"path": {"project_id": project_id}, "body": payload})
+        assert not mcp["isError"], mcp
+        other = mcp["structuredContent"]["body"]["run_id"]
+        tick(expected)
+        assert client.get(url + "/engine/runs/" + other, headers=headers).json()["status"] == state["status"]
+        work = next(root.glob("*/" + state["run_id"] + "/work"))
+        reference_work = tmp_path / ("reference-" + state["run_id"])
+        reference_work.mkdir()
+        for name in payload["inputs"]:
+            stage = "field" if name == "field.npy" else "prepare"
+            src = demo / name if name == "ct.npy" else demo / "run" / stage / "data" / name
+            shutil.copyfile(src, reference_work / name)
+        (reference_work / "recipe.json").write_text(json.dumps(config))
+        if "source" in extra:
+            (reference_work / "source.json").write_text(json.dumps(extra["source"]))
+        args = [*operation.split(), "--config", str(reference_work / "recipe.json")]
+        if operation == "prepared build":
+            args.extend(["--engine", "native"])
+        if "iterations" in extra:
+            args.extend(["--sweeps" if operation == "scroll run" else "--iterations", str(extra["iterations"])])
+        direct = tmp_path / ("cli-" + state["run_id"])
+        sdk = tmp_path / ("sdk-" + state["run_id"])
+        # Workflow starts report a pause in JSON. Queue workers additionally exit 3.
+        report = execute(*args, "--output", direct)
+        result = workflow.run_words([*args, "--output", str(sdk)])
+        assert result.code == 0, result
+        if expected == 3:
+            assert report["status"] == result.data["status"] == "PAUSED"
+
+        def products(folder):
+            return {
+                str(p.relative_to(folder)): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in folder.rglob("*")
+                if p.suffix in {".npy", ".obj", ".bin", ".tif", ".rows"} and p.is_file()
+            }
+
+        reference = products(direct)
+        assert reference, (operation, list(direct.rglob("*"))[:20])
+        for product_path in (sdk, work / "product", next(root.glob("*/" + other + "/work/product"))):
+            assert products(product_path) == reference, operation
+        cases.append({**payload, "inputs": list(payload["inputs"]), "status": state["status"], "hashes": reference})
         return endpoint
 
     recipe["ct"] = "ct.npy"
     recipe["grid"]["origin_xyz"] = [0, 0, 0]
+    submit("run", recipe)
     sheet = {**recipe, "surface": dict(recipe["surface"])}
     sheet["surface"]["levels"] = [sheet["surface"].pop("level"), 3.15]
     submit("sheets", sheet)
@@ -233,6 +401,10 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
     endpoint = submit("scroll merge", merge, {"field.npy": bind("field", "field")})
     merged = client.get(endpoint, headers=headers).json()
     assert merged["result"]["last_stage"] == "field"
+    assert len({case["operation"] for case in cases}) == 8
+    if os.environ.get("STUDIO_PILOT_CASES"):
+        with Path(os.environ["STUDIO_PILOT_CASES"]).open("x") as stream:
+            json.dump(cases, stream)
 
     # A CPU-only run cannot silently stand in for an explicit CUDA request.
     solver = {"device": "cuda:0", "mode": "resident"}

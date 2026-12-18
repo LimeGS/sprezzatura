@@ -166,6 +166,10 @@ The worker writes `runtime.json` under the queue lease. The
 `catalogue_sha256`. The SDK checks both before submission. A stopped
 consumer leaves its last identity on disk. Readiness also checks the lease.
 The SDK rejects duplicate JSON members and nonfinite numbers in receipts.
+The SDK serializes submissions with an exclusive advisory lock on the
+run directory. It rechecks the current receipt before a continuation and
+publishes with exclusive rename. After a host crash, reconcile the
+current attempt with the queue before issuing another request.
 
 Use these commands instead of the direct assignment in the first example.
 Start with an unused `product` path. The initial empty poll creates the
@@ -230,6 +234,24 @@ job failure from a queue error. Check stderr and the terminal directory.
 
 ### Recover an interrupted queue
 
+Studio stores the assignment digest and workspace in a `native-publication-v1`
+record before the SDK publishes the assignment. Startup, scheduler ticks
+and request retries reconcile committed records. After a submission error,
+retry the same request with its original idempotency key. Without a key,
+inspect the project audit first. A lost commit acknowledgement can leave
+hidden staging even when the transaction did not commit.
+
+The SDK locks the run directory and checks the previous attempt before
+publishing. It verifies an existing assignment or claim without recreating
+it. Studio retains conflicting records for inspection and logs their IDs.
+An operator can investigate one conflict while other projects continue.
+
+The SDK also reports `RECONCILIATION_REQUIRED` when the producer saved
+`current.json` but the attempt has no visible assignment, claim, rejection
+or result. This status has no worker exit code. Stop producers and inspect
+the project audit and idempotency records before issuing another attempt.
+Preserve hidden files for diagnosis. Never move them into the live queue.
+
 At startup the worker checks retained claim and result digests. A claim
 without a terminal directory may have changed scientific output before an
 interruption. Recovery publishes `RECONCILIATION_REQUIRED` for that ID and
@@ -251,23 +273,9 @@ queued cancellation waits its turn behind the active job.
 
 ## Web UI compatibility
 
-The local queue has no network transport. Direct registration requires
-additional coordination. The paths below refer to the full integration
-checkout.
-
-- Registration and claim in `studio/services/api/studio_api/services/worker_service.py`
-  check the locked runtime identity and CLI image. Claiming selects the
-  oldest queued run without filtering by supported operation. A local
-  consumer could take a run it cannot execute.
-- The launcher in `studio/services/worker/studio_worker/launcher.py`
-  requires a pinned container image, isolated networking, restricted
-  privileges and read-only prepared mounts. The prepared entry point uses
-  a pinned Python verifier inside the container.
-- The observer in `studio/packages/adapters/studio_adapters/native.py`
-  checks the UI-specific `native-source.json`, runtime implementation
-  identity, checkpoint generation and publication descriptors. The C++
-  queue publishes independent scientific workflow manifests.
-
-The existing service remains responsible for authenticated registration,
-heartbeats, remote cancellation, fencing and UI publication. Local queue
-events carry no authority to update remote runs.
+The local queue has no network transport. The [Studio API](../guides/studio/architecture.md)
+and native worker share a private filesystem. Studio uses the SDK to
+validate assignments and published results. Use the [runbook](../guides/studio/runbook.md)
+to check runtime identity and consumer readiness. Local queue events alone
+cannot authorize updates to a project. The former CLI image deployment is
+preserved in the [historical comparison](../migration/studio.md).

@@ -163,6 +163,7 @@ def plan(action: str, out: Path) -> list[Check]:
             build_dir,
             "-DWF_CT=ON",
             "-DWF_WORKFLOW=ON",
+            "-DWF_NN=ON",
             "-DWF_QUAL=ON",
             "-DWF_GEOMETRY=ON",
             "-DWF_WERROR=ON",
@@ -193,6 +194,15 @@ def plan(action: str, out: Path) -> list[Check]:
         )
     if cpu or action == "test-ct":
         add(
+            "ridge-contact",
+            py,
+            "-IS",
+            "tests/integration/native_inference_chain.py",
+            build_dir / "sprezzatura-nn",
+            "--qualify-ridge",
+            requires=("ct-build",),
+        )
+        add(
             "installed-identity",
             science,
             "-I",
@@ -212,6 +222,7 @@ def plan(action: str, out: Path) -> list[Check]:
             requires=("ct-native", "installed-identity"),
         )
         for name, script, target in (
+            ("fibre-adapter", "pinned_fibre_oracle", "sprezzatura-nn"),
             ("ct-zarr", "native_zarr", "engine/tests/workflow_arrays_test"),
             ("grid-reference", "native_grid", "grid_test"),
         ):
@@ -1221,6 +1232,12 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
         json.dumps([candidate, record], sort_keys=True).encode()
     ).hexdigest()
     unmet = [name for name in check.requires if prior[name]["status"] != "PASS"]
+    if check.name in ("gpu-single", "gpu-multi"):
+        allowed = {f"{candidate}:0,1"}
+        if check.name == "gpu-single":
+            allowed.add(f"{candidate}:0")
+        if os.environ.get("SPREZZATURA_GPU_AUTHORIZATION") not in allowed:
+            unmet.append("SPREZZATURA_GPU_AUTHORIZATION")
     if check.missing or unmet:
         return record | {"status": "BLOCKED", "unmet": unmet}
     log = out / f"{check.name}.log"

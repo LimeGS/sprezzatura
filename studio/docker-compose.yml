@@ -103,6 +103,7 @@ services:
       <<: *studio-build
       target: worker
     environment:
+      STUDIO_WORKER_NAME: ${STUDIO_WORKER_NAME:-native}
       STUDIO_DATA_ROOT: ${STUDIO_HOST_DATA_ROOT:-/srv/winding-field-studio/data}
       STUDIO_ENV: ${STUDIO_ENV:-dev}
     network_mode: none

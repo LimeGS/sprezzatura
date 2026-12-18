@@ -65,9 +65,9 @@ def test_evaluation_returns_id(client, headers, project_id):
 
 
 def test_archive_and_restore_return_ids(client, headers, project_id):
-    from studio_api.settings import settings
+    from studio_api.services.paths import published_root
 
-    path = settings().data_root / "test-archive.tar"
+    path = published_root(project_id) / "test-archive.tar"
     path.write_bytes(b"not really a tar, only registered")
     archive = client.post(
         f"/v1/projects/{project_id}/archives",

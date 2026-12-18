@@ -87,6 +87,7 @@ def test_backup_rehearses_managed_bind_and_detects_drift(tmp_path, stack):
     backup.create(directory)
     manifest = (directory / "manifest.json").read_text()
     assert "private-marker" not in manifest
+    assert json.loads(manifest)["containers"]["db"] == "db-container"
     assert json.loads(manifest)["files"] == {stack["receipt"].name: backup._digest(stack["receipt"])}
     assert os.stat(directory).st_mode & 0o077 == 0
     with pytest.raises(FileExistsError):

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import hashlib
+import socket
+
 from fastapi import APIRouter, status
 from sqlalchemy import select
 from studio_adapters.recipes import RECIPES, recipe_payload
@@ -90,7 +93,7 @@ def capabilities(session: DbSession, principal: CurrentPrincipal) -> dict:
 @router.get("/operations")
 def operations() -> dict:
     if settings().native_only:
-        return native_catalog()
+        return {**native_catalog(), "instance_sha256": hashlib.sha256(socket.gethostname().encode()).hexdigest()}
     contract = load_contract()
     return {
         "contract_digest": contract.digest,

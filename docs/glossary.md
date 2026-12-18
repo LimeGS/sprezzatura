@@ -27,9 +27,9 @@ The linked interface controls the exact representation when formats differ.
 
 | Term | Meaning and scope | Unit and domain | Related terms or distinctions |
 | --- | --- | --- | --- |
-| Standalone workflow | C++20 [recipe runner](tutorials/native-workflow.md) and SDK | Local supported inputs and private workspaces | The command `sprezzatura` differs from the Python pilot command with the same name. |
+| Standalone workflow | C++20 [recipe runner](tutorials/native-workflow.md) and SDK | Local supported inputs and private workspaces | `sprezzatura` runs workflows. `sprezzatura-sdk` is the Python command. `sprezzatura-nn` serves native model streams. |
 | Prepared solver | Native solver for assembled rows | `sprezzatura-native` or `sprezzatura wfrows` | The [Python pilot](ref/sdk.md) can launch it. The C binding has a separate lifetime. |
-| Integrated CLI | `winding-field` with its selected kernel | Imported scientific environment | A native field kernel changes the solve boundary only. |
+| Integrated CLI | Historical `winding-field` with its selected kernel | Archived scientific environment | The current distribution omits this Python CLI. |
 | Studio | Integrated service and Web UI | Versioned parser and deployment contract | Use “Web UI” for the browser interface. Keep Studio in service and source names. |
 | MCP | Model Context Protocol | Operations supported by the selected server | The [local server](ref/native-mcp.md) and Studio expose distinct tools and access controls. |
 | PCG | Preconditioned conjugate gradient iteration | Count completed iterations | A Schwarz sweep visits the ordered blocks. A sweep and an iteration have different costs. |

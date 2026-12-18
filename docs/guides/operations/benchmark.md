@@ -17,7 +17,8 @@ files. It scales each rate to a whole scroll.
 | `synthetic` (default) | A generated spiral scroll of 1024 samples per axis | A planar grid of 256 nodes per axis without fibre rows | Compare machines without data |
 | `real` | A crop of the real scan, `--ct` | The real recipe of the whole scroll with all its inputs, `--coarse-recipe` | Predict a real whole-scroll run |
 
-Both modes use the real model checkpoints. In `synthetic` mode the results
+Inference requires compatible operator-pinned checkpoints in both modes.
+In `synthetic` mode the results
 scale to `--scroll-shape`, by default the 175A scan of 12,750 by 9,376 by
 9,376 samples. In `real` mode they scale to the shape of `--ct`.
 
@@ -31,28 +32,32 @@ the original files.
 
 ## Run it
 
+Use a dedicated Python 3.12 environment with NumPy for synthetic inputs
+and NPY files. The [CPU lock](../../../tools/ci/locks/cli-cpu.txt) specifies
+`numpy==2.4.6`. The synthetic `coarse` stage needs no model or scan.
+Run from the repository root and substitute the path of your built executable.
+
 Build the C++ command and, for CUDA, the field libraries
-([CUDA field solver](../../ref/field-cuda.md)). Install the PyTorch provider of
-[`providers/pytorch`](../../../providers/pytorch/README.md). The output directory
-must not exist.
+([CUDA field solver](../../ref/field-cuda.md)). Use separate processes
+for each inference stage so each worker receives its own trusted pin.
+Replacement weights are unqualified. Use a new output directory for each run.
 
 ```sh
 # Synthetic: no scan or recipe needed.
-python tools/repo/bench.py --exe build/cuda/sprezzatura --output bench-synthetic-$(hostname) \
-    --provider "$PWD/providers/pytorch/sprezzatura-ai" --device cuda:0 \
-    --fibres-checkpoint /weights/qual-v2.pth \
-    --winding-checkpoint /weights/atlas_joint_192_v4_step9000.pt
+python3.12 tools/repo/bench.py --exe build/release/sprezzatura --output bench-cpu \
+    --stages coarse --device cpu --coarse-device cpu --coarse-dtype float64 \
+    --coarse-nodes 48 --coarse-iterations 50
 
-# Real: a local copy of the scan and the scroll's coarse recipe.
-python tools/repo/bench.py --mode real --exe build/cuda/sprezzatura --output bench-real-$(hostname) \
+# Real: a local copy of the scan and a separately authorized device.
+SPREZZATURA_NN_CHECKPOINT_SHA256="${SURFACE_PIN:?}" \
+python3.12 tools/repo/bench.py --mode real --exe build/cuda/sprezzatura --output bench-winding \
     --ct /data/175A.zarr/0 --air-level /data/175A.zarr/4 --spacing-um 8.64 \
-    --coarse-recipe /runs/175A/coarse/recipe.json \
-    --provider "$PWD/providers/pytorch/sprezzatura-ai" --device cuda:0 \
-    --fibres-checkpoint /weights/qual-v2.pth \
-    --winding-checkpoint /weights/atlas_joint_192_v4_step9000.pt
+    --stages winding --provider "$PWD/build/cuda/sprezzatura-nn" --device cuda:0 \
+    --winding-checkpoint /weights/surface.pt
 ```
 
-Select stages with `--stages fibres,winding,coarse`. List several devices,
+Select one of `--stages fibres`, `--stages winding` or `--stages coarse`.
+List several devices,
 for example `--device cuda:0,cuda:1`, to measure two GPUs. Set
 `WF_CUDA_CELL_ROWS=0` or `1` and `--coarse-dtype` to compare solver variants.
 Use `--at Z,Y,X` to move the real crop from the scan centre to another

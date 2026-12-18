@@ -21,7 +21,7 @@ command uses `SPREZZATURA_PROVIDER` if set to a nonempty value. Otherwise
 it looks for the [native model worker](native-networks.md). If that worker
 is missing, the command fails.
 
-The command starts one [trusted worker](../../../providers/pytorch/README.md#streamed-qual-v2-presence)
+The command starts one [trusted worker](native-networks.md)
 for each listed device. Each worker loads the pinned checkpoint once.
 The output directory must not exist.
 
@@ -48,7 +48,7 @@ distances in the same unit.
 | `border` | 16 | Samples that each window discards on every face. An even number. |
 | `batch` | 4 | Windows per request to one worker, from 1 to 64. |
 | `precision` | `bf16` | `bf16` runs the network under BF16 autocast. `fp32` does not. |
-| `engine` | `eager` | `compile` applies `torch.compile` and keeps one batch shape. |
+| `engine` | `eager` | Stream protocol setting: `eager` or `compile`. |
 | `air` | 0 | A window whose samples are all at or below this value is not predicted. |
 | `readers` | a quarter of the CPU budget, 1 to 8 | Threads that decode CT and cut windows. |
 | `tracers` | remaining CPU budget, at least one | Threads that trace blocks. |
@@ -182,8 +182,9 @@ The receipt records these times in seconds.
 ## Checks
 
 `engine/tests/fibre_stream.cpp` runs the coordinator with a stand-in
-worker. `providers/pytorch/smoke.py` compares the stream worker with the
-pinned adapter on CPU. [Contract C-SDK-019](../../specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing)
+worker. The [synthetic integration fixture](../../../tests/integration/native_inference_chain.py)
+checks the native stream. Published model comparisons remain historical.
+[Contract C-SDK-019](../../specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing)
 lists the requirements.
 
 On Linux the default reader and tracer counts account for process affinity

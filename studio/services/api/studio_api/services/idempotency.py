@@ -31,6 +31,11 @@ def begin(session: Session, scope: str, key: str | None, request_digest: str) ->
         raise ApiError(409, "IDEMPOTENCY_RACE", "another request with this key is in flight")
     if not key:
         return None
+    if session.get_bind().dialect.name == "sqlite":
+        # A first SAVEPOINT in sqlite3 legacy mode commits on RELEASE.
+        connection = session.connection()
+        if not connection.connection.driver_connection.in_transaction:
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
     record = IdempotencyRecord(
         scope=scope,
         key=key,

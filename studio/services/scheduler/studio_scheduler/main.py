@@ -3,14 +3,17 @@
 from __future__ import annotations
 
 import logging
+import shutil
 import signal
 import time
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 from sqlalchemy import select
 from studio_api.db import SessionLocal, ensure_utc, init_db, session_scope
-from studio_api.models import ImportJob, RestoreJob, Run, StorageReservation, Worker
+from studio_api.models import ImportJob, Resource, RestoreJob, Run, StorageReservation, UploadSession, Worker
 from studio_api.services import admin as admin_service
+from studio_api.services import engine as native_engine
 from studio_api.services import resources as resources_service
 from studio_api.services import worker_service
 from studio_api.services.storage_admin import storage_roots_seed
@@ -50,8 +53,10 @@ def _process_imports(config: Settings, limit: int) -> int:
         )
     processed = 0
     for job_id in ids:
+        attempt = None
         try:
             with session_scope() as session:
+                attempt = session
                 from studio_api.services.runs import lock_storage_admission
 
                 job = session.scalar(select(ImportJob).where(ImportJob.id == job_id).with_for_update())
@@ -68,18 +73,48 @@ def _process_imports(config: Settings, limit: int) -> int:
                 if job.state not in {"QUEUED", "PREPARING", "PREPARATION_BLOCKED"}:
                     job.state = "QUEUED"
                 resources_service.process_import_job(session, job, config, correlation_id=f"import-{job.id}")
+                uploaded = None
+                if job.source_kind == "upload" and job.state == "COMPLETED":
+                    uploaded = Path(session.get(UploadSession, job.request["upload_id"]).partial_path)
+            if uploaded is not None:
+                try:
+                    uploaded.unlink(missing_ok=True)
+                except OSError:
+                    log.exception("cannot remove committed upload for import %s", job_id)
             processed += 1
         except Exception as error:  # pragma: no cover - exercised through failure tests
             log.warning("import %s failed: %s", job_id, error)
             with session_scope() as session:
-                job = session.get(ImportJob, job_id)
+                job = session.get(ImportJob, job_id, with_for_update=True)
+                directory = attempt.info.get("managed_import") if attempt else None
+                if directory and session.get(Resource, directory.name) is None:
+                    try:
+                        shutil.rmtree(directory)
+                    except OSError:
+                        log.exception("cannot remove failed import %s", job_id)
                 if job is not None and job.state not in {"COMPLETED"}:
+                    if job.source_kind == "upload":
+                        upload = session.get(UploadSession, job.request["upload_id"])
+                        if upload and upload.project_id == job.project_id and upload.state == "IMPORTING":
+                            upload.state = "COMPLETE"
                     job.state = "FAILED"
                     job.error = f"{type(error).__name__}: {error}"
     return processed
 
 
 def process_restores(limit: int = 4) -> int:
+    import fcntl
+
+    # The scratch directory is shared by all schedulers, including SQLite deployments.
+    with (settings().data_root / ".restores.lock").open("a") as lock:
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return 0
+        return _process_restores(limit)
+
+
+def _process_restores(limit: int) -> int:
     with session_scope() as session:
         ids = list(
             session.scalars(
@@ -88,11 +123,31 @@ def process_restores(limit: int = 4) -> int:
         )
     processed = 0
     for job_id in ids:
-        with session_scope() as session:
-            job = session.get(RestoreJob, job_id)
-            if job is None or job.state != "QUEUED":
-                continue
-            admin_service.process_restore_job(session, job, settings())
+        try:
+            with session_scope() as session:
+                job = session.get(RestoreJob, job_id)
+                if job is None or job.state != "QUEUED":
+                    continue
+                admin_service.process_restore_job(session, job, settings())
+        except Exception as error:
+            log.exception("restore %s failed", job_id)
+            with session_scope() as session:
+                job = session.get(RestoreJob, job_id)
+                if job is not None and job.state == "QUEUED":
+                    job.state = "FAILED"
+                    job.result = {"error": f"{type(error).__name__}: archive restore failed"}
+            # Only remove the rehearsal after a fresh transaction confirms failure.
+            if job is not None and job.state == "FAILED":
+                from studio_api.services.job_progress import finish, observe
+
+                with observe(job.project_id, "restores", job_id, "Restore transaction failed"):
+                    finish("failed")
+                try:
+                    shutil.rmtree(settings().data_root / "scratch" / "restore" / job_id)
+                except FileNotFoundError:
+                    pass
+                except OSError:
+                    log.exception("cannot remove failed restore %s", job_id)
         processed += 1
     return processed
 
@@ -110,7 +165,16 @@ def expire_reservations() -> int:
 
         lock_storage_admission(session)
         rows = list(session.scalars(select(StorageReservation).where(StorageReservation.state == "HELD")))
-        terminal = {run.id for run in session.scalars(select(Run).where(Run.state.not_in(tuple(ACTIVE))))}
+        if not rows:
+            return 0
+        terminal = set(
+            session.scalars(
+                select(Run.id).where(
+                    Run.id.in_(select(StorageReservation.run_id).where(StorageReservation.state == "HELD")),
+                    Run.state.not_in(tuple(ACTIVE)),
+                )
+            )
+        )
         for row in rows:
             if (row.expires_at and ensure_utc(row.expires_at) <= now) or (row.run_id and row.run_id in terminal):
                 row.state = "RELEASED"
@@ -139,6 +203,9 @@ def tick(config: Settings | None = None) -> dict:
         "reservations_released": expire_reservations(),
         "workers_offline": mark_workers_offline(config),
     }
+    if config.engine_sha256:
+        with SessionLocal() as session:
+            native_engine.reconcile(session)
     return result
 
 

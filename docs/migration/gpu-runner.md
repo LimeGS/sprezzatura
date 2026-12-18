@@ -1,5 +1,10 @@
 # Private GPU checks
 
+**Historical CLI profiles.** The following wheel and replay procedures
+require the original CLI. For the current engine, start with the
+[single-GPU smoke test](../tutorials/native-gpu.md) and review the
+[qualification scope](qualification.md).
+
 ## Prerequisites
 
 1. Obtain `REVIEWED_SHA` independently from the review. Use the full lowercase 40-digit commit hash.

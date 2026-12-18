@@ -1,14 +1,15 @@
 # SDK capability diagnostics
 
-Run `sprezzatura doctor` in the Python environment under test.
+Run `sprezzatura-sdk doctor` in the Python environment under test.
+The separate C++ command `sprezzatura doctor` reports engine identity.
 The default command solves and verifies a two-node CPU problem with the
 installed executable. It preserves the existing JSON format. Supply `--library` to
 compare that result with a trusted build of the shared solver.
 
 ```sh
-sprezzatura doctor --profile prepared --profile ct
-sprezzatura doctor --profile solver --library "$WF_SOLVER_LIBRARY"
-sprezzatura doctor --profile cuda
+sprezzatura-sdk doctor --profile prepared --profile ct
+sprezzatura-sdk doctor --profile solver --library "$WF_SOLVER_LIBRARY"
+sprezzatura-sdk doctor --profile cuda
 ```
 
 With one or more `--profile` arguments, JSON results appear under `profiles`.

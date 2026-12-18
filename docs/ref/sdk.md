@@ -56,7 +56,7 @@ caller-owned buffer with exactly one double per sample.
 
 | Task | Entry point | State |
 | --- | --- | --- |
-| Solve prepared WFROWS1 rows | `Session` or SDK command `sprezzatura` | The separate [native pilot](native.md) manages durable state. |
+| Solve prepared WFROWS1 rows | `Session` or SDK command `sprezzatura-sdk` | The separate [native pilot](native.md) manages durable state. |
 | Build from scientific NPY arrays | [`PreparedRun`](#native-scientific-workflows) | The adapter binds the scientific inputs to the native state. |
 | Solve resident arrays | [`solve_field`](field-sdk.md) | The caller owns the returned array and receipt. |
 | Prepare CT with the scientific stack | [`Reconstruction`](#native-scientific-workflows) | The workflow publishes stage receipts. |
@@ -73,7 +73,7 @@ For the separate in-process field solver, use
 [`sprezzatura.field.solve_field`](field-sdk.md). It accepts NumPy arrays and
 a matching [CPU](field-cpu.md) or [CUDA](field-cuda.md) library. For volumes
 that need multiple blocks use [Core dispatch](field-dispatch.md) or the
-[scientific CLI](field-pipeline.md) to manage windows and persistent state.
+[native sweep workflow](../guides/field/native-sweeps.md) to manage windows and persistent state.
 
 ## Install and check the standalone session
 
@@ -514,9 +514,9 @@ completed atlas alone gives no global convergence guarantee.
 **Blocked in the native candidate.** `migration.migrate` refuses historical
 `winding-block-solve-v1` input before writing. The manifest alone does not
 reconstruct the observation operator for an independent residual check.
-Keep the source and its inputs. `rollback` only restores an existing pinned
-`sprezzatura-block-migration-v1` backup with the Core codec. It does not
-convert a session. The following procedure is historical.
+Keep the source and its inputs. Use [archive and rollback](../guides/field/checkpoint-migration.md#preserve-a-stopped-generation)
+with independent checkpoint and run digests to preserve a committed
+generation with the Core codec. The following conversion procedure is historical.
 
 The [checkpoint migration guide](../guides/field/checkpoint-migration.md) covers the supported
 CPU inputs, required receipts, independent residual comparison and rollback.

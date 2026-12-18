@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <charconv>
 #include <cmath>
 #include <chrono>
 #include <cstdlib>
@@ -445,30 +446,11 @@ struct Winding {
         quantization = std::move(selected.quantization);
         backend = std::move(selected.backend);
         const auto& precision = selected.precision;
-        const auto checkpoint = read_checkpoint(path, [](const std::string& name) {
-            return (name.rfind("model/", 0) == 0 || name.rfind("ema/", 0) == 0 || name.rfind("ema_model/", 0) == 0) &&
-                   name.find(".all_modules.") == std::string::npos;
-        }, trust);
-        const bool surface = checkpoint.tensors.contains("ema_model/heads.Q.0.weight") ||
-                             checkpoint.tensors.contains("model/heads.Q.0.weight");
-        require(surface, "expected winding-surface v2 orientation head");
-        const bool averaged = surface_uses_ema(checkpoint);
+        const auto [checkpoint, averaged, grid, turns] = read_surface_checkpoint(path);
         require(!quantization || averaged, "precision profile requires winding-surface V2 EMA");
         {
             // The published inference code loads the averaged weights.
             auto weights = below(checkpoint, averaged ? "ema_model/" : "model/");
-            const auto record = [&](const char* name, const char* otherwise) {
-                const auto it = checkpoint.scalars.find(std::string("cfg/") + name);
-                return it == checkpoint.scalars.end() ? std::string(otherwise) : it->second;
-            };
-            require(record("decoder_96_only", "false") == "false" && record("vit_attention_mode", "full") == "full",
-                    "this variant of winding-surface v2 is not supported");
-            const std::size_t grid = whole(record("pooled_phasor_grid", "0"), 4, 64,
-                                           "the checkpoint has no pooled phasor head");
-            char* end = nullptr;
-            const std::string text = record("pooled_phasor_max_turns", "0.55");
-            const float turns = std::strtof(text.c_str(), &end);
-            require(end != text.c_str() && !*end && turns > 0 && turns <= 8, "invalid phasor record");
             const auto scale = quant::input_name(selected.input);
             floor = quant::input_floor(selected.input);
             if (quantization) {
@@ -728,6 +710,31 @@ int inspect(const std::vector<std::string>& a) {
 }
 
 } // namespace
+
+SurfaceCheckpoint read_surface_checkpoint(const std::string& path) {
+    auto checkpoint = read_checkpoint(path, [](const std::string& name) {
+        return (name.starts_with("model/") || name.starts_with("ema_model/")) &&
+               name.find(".all_modules.") == std::string::npos;
+    }, trust);
+    require(checkpoint.tensors.contains("ema_model/heads.Q.0.weight") ||
+            checkpoint.tensors.contains("model/heads.Q.0.weight"), "expected winding-surface v2 orientation head");
+    const bool averaged = surface_uses_ema(checkpoint);
+    const auto record = [&](const char* name, const char* otherwise) {
+        const auto it = checkpoint.scalars.find(std::string("cfg/") + name);
+        return it == checkpoint.scalars.end() ? std::string(otherwise) : it->second;
+    };
+    require(record("decoder_96_only", "false") == "false" && record("vit_attention_mode", "full") == "full",
+            "this variant of winding-surface v2 is not supported");
+    const auto grid = whole(record("pooled_phasor_grid", "0"), 4, 64, "the checkpoint has no pooled phasor head");
+    require(!checkpoint.nonscalar_config.contains("cfg/pooled_phasor_max_turns"), "invalid phasor record");
+    const auto text = record("pooled_phasor_max_turns", "0.55");
+    double turns = 0;
+    const auto end = text.data() + text.size();
+    const auto parsed = std::from_chars(text.data(), end, turns);
+    require(parsed.ec == std::errc{} && parsed.ptr == end && turns > 0 && turns <= 8 &&
+            static_cast<float>(turns) > 0, "invalid phasor record");
+    return {std::move(checkpoint), averaged, grid, static_cast<float>(turns)};
+}
 
 void authenticate_checkpoint(const std::string& sha256) {
     require(sha256 != RETIRED_FIBRE && sha256 != RETIRED_WINDING && sha256 != RETIRED_SURFACE,

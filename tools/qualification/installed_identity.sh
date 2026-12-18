@@ -80,12 +80,44 @@ inventory() {
         [[ $rel =~ ^[a-zA-Z0-9_./+-]+$ && -f $base/$path && ! -L $base/$path ]] ||
             fail "invalid package resource: $path"
         printf '%s\t%s\n' "$rel" "$path"
-    done < "$work/tracked" > "$work/files"
+    done < "$work/tracked" | sort > "$work/files"
     [[ -s $work/files ]] || fail "empty source manifest for $name"
+
+    # Hash sorted installation paths, NUL separators and raw source digests before probing.
+    local -a destinations=() sources=()
+    local hash
+    while IFS=$'\t' read -r rel path; do
+        destinations+=("$rel")
+        sources+=("$path")
+    done < "$work/files"
+    file_count=${#destinations[@]}
+    payload=$(
+        cd "$base"
+        sha256sum -- "${sources[@]}" | cut -c1-64 | sed 's/../\\x&/g' |
+            for rel in "${destinations[@]}"; do
+                read -r hash || exit 1
+                printf '%s\0%b' "$rel" "$hash"
+            done | sha256sum
+    )
+    payload=${payload%% *}
     jq -Rn --arg base "$base" --slurpfile project "$project" \
         '[$project[0], (reduce inputs as $line ({};
             ($line | split("\t")) as [$rel,$path] | .[$rel] = ($base + "/" + $path)))]' \
         < "$work/files" > "$work/request"
+}
+
+check_receipt() {
+    local fields=(files name payload_sha256 version)
+    if [[ $1 == wheel ]]; then
+        fields+=(dependencies installed_bytes metadata_peak_rss_bytes metadata_ready_ns scripts)
+    fi
+    jq -es --arg dist "$dist" --arg version "$version" --argjson count "$file_count" \
+        --arg payload "$payload" --args '
+        if length == 1 and (.[0] |
+            keys == ($ARGS.positional | sort) and
+            .name == $dist and .version == $version and
+            .files == $count and .payload_sha256 == $payload)
+        then .[0] else error("\($dist): invalid installed receipt") end' "${fields[@]}"
 }
 
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
@@ -96,14 +128,7 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     trap 'rm -rf -- "$work"' EXIT
     for name in core sdk; do
         inventory "$name" installed
-        "$py" -I -B "$probes/installed_identity.py" --installed < "$work/request" |
-            jq -es --arg dist "$dist" --arg version "$version" --slurpfile request "$work/request" '
-                if length == 1 and (.[0] |
-                    keys == ["files","name","payload_sha256","version"] and
-                    .name == $dist and .version == $version and
-                    .files == ($request[0][1] | length) and
-                    (.payload_sha256 | type == "string" and test("^[0-9a-f]{64}\\z")))
-                then .[0] else error("\($dist): invalid installed receipt") end'
+        "$py" -I -B "$probes/installed_identity.py" --installed < "$work/request" | check_receipt installed
     done > "$work/components"
     jq -s '{status:"PASS", components:.}' "$work/components"
 fi

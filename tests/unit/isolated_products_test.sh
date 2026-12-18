@@ -37,6 +37,19 @@ jq -e '.status == "PASS" and [.components[].name] == ["sprezzatura","winding-fie
            and .dependencies.installed_direct == [] and .dependencies.installed_transitive == [])' \
     "$work/default" >/dev/null
 
+# Change only the digest returned by the isolated interpreter.
+cat > "$work/env" <<'EOF'
+#!/bin/bash
+set -euo pipefail
+if [[ ${*: -2:1} == */metadata_startup.py && ${!#} != --clock ]]; then
+    /usr/bin/env "$@" | jq -c '.payload_sha256=("0"*64)'
+else
+    exec /usr/bin/env "$@"
+fi
+EOF
+chmod +x "$work/env"
+reject 'sprezzatura: invalid installed receipt' env PATH="$work:$PATH" bash "$verify" "$work"
+
 if jq -e 'has("core")' "$folder/packages.json" >/dev/null; then
     reject 'unexpected distribution set' bash "$verify" "$folder"
     bash "$verify" --with-reference "$folder" > "$work/reference"
@@ -60,7 +73,8 @@ if [[ $mode == empty ]]; then exit 0; fi
 EOF
     chmod +x "$work/mock"
     for mode in empty '., .' 'if .name=="sprezzatura" then .name="winding-field" else . end' \
-        '.version="0"' '.files=0' 'del(.payload_sha256)' '.payload_sha256="invalid"'; do
+        '.version="0"' '.files=0' 'del(.payload_sha256)' '.payload_sha256="invalid"' \
+        '.payload_sha256=("0"*64)'; do
         reject 'invalid installed receipt' env PYTHON="$work/mock" science="$science" mode="$mode" \
             bash "$identity" --root "$PWD"
     done

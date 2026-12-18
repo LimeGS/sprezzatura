@@ -85,18 +85,18 @@ verify() (
     stamp finished
     exec {clock_input}>&-
     wait "$clock_pid"
-    jq -es --arg tree "$tree" --arg sha "$digest" --argjson bytes "$bytes" \
+    check_receipt wheel < receipt |
+    jq -e --arg tree "$tree" --arg sha "$digest" --argjson bytes "$bytes" \
         --argjson started "$started" --argjson installed "$installed" \
         --argjson launch "$launch" --argjson finished "$finished" \
         --slurpfile project "$project" '
-        if length != 1 then error("expected one installed receipt") else .[0] end
-        | if $started < $installed and $installed <= $launch and
+        if $started < $installed and $installed <= $launch and
              $launch < .metadata_ready_ns and .metadata_ready_ns <= $finished
           then . else error("invalid timing") end
         | . + {wheel_bytes:$bytes, wheel_sha256:$sha, source_tree:$tree,
              data_files:($project[0].data | length), install_s:(($installed - $started) / 1e9),
              metadata_startup_s:((.metadata_ready_ns - $launch) / 1e9)}
-        | del(.metadata_ready_ns)' receipt
+        | del(.metadata_ready_ns)'
 )
 
 for name in "${names[@]}"; do verify "$name"; done > "$work/components"

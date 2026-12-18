@@ -32,6 +32,7 @@ class ImportedHistory(unittest.TestCase):
             self.assertEqual(len(list(src.glob("*.py"))), 39)
             module = src / "field_solver.py"
             original = module.read_bytes()
+            (src / "winding_field.egg-info").mkdir()
             export_core_src(src)
             self.assertEqual(module.read_bytes(), original)
             module.write_bytes(b"local edits")
@@ -48,6 +49,11 @@ class ImportedHistory(unittest.TestCase):
             with self.assertRaises(ValueError):
                 export_core_src(src)
             extra.unlink()
+            module = src / "field_solver.py"
+            module.unlink()
+            with self.assertRaises(ValueError):
+                export_core_src(src)
+            self.assertFalse(module.exists())
             link = Path(tmp) / "link"
             link.symlink_to(src)
             with self.assertRaises(ValueError):

@@ -74,7 +74,9 @@ def core_tree(root=ROOT, revision="HEAD"):
     pin = json.loads((root / "provenance/import.json").read_bytes())["active_trees"][
         "core"
     ]
-    archived = git(root, "rev-parse", CORE_ARCHIVE + ":components/core").decode().strip()
+    archived = (
+        git(root, "rev-parse", CORE_ARCHIVE + ":components/core").decode().strip()
+    )
     check(archived == pin, "archived Core tree drift")
     original = git(root, "ls-tree", "-z", pin).split(b"\0")
     retained = [entry for entry in original if not entry.endswith(b"\tsrc")]
@@ -100,8 +102,12 @@ def verify_core_src(destination, root=ROOT):
     check(not destination.is_symlink(), "symlinked Core source directory")
     if not destination.exists():
         return False
-    check(not (destination / "__pycache__").is_symlink(), "symlinked Core cache")
-    existing = {p.name for p in destination.iterdir()} - {"__pycache__"}
+    existing = set()
+    for path in destination.iterdir():
+        check(not path.is_symlink(), f"symlink in Core sources: {path}")
+        if path.name in {"__pycache__", "winding_field.egg-info"} and path.is_dir():
+            continue
+        existing.add(path.name)
     if not existing:
         return False
     tree = core_tree(root) + ":src"
@@ -443,7 +449,9 @@ def current_trees():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--prepare-core", action="store_true")
+    core = parser.add_mutually_exclusive_group()
+    core.add_argument("--prepare-core", action="store_true")
+    core.add_argument("--check-core", action="store_true")
     parser.add_argument(
         "--sources", type=Path, help="parent of the three clean original checkouts"
     )
@@ -453,11 +461,15 @@ def main():
         help="one-time creation from original Git objects",
     )
     args = parser.parse_args()
-    if args.prepare_core:
+    if args.prepare_core or args.check_core:
         check(
             not args.sources and not args.create_map, "choose a single source operation"
         )
-        export_core_src(ROOT / "components/core/src")
+        src = ROOT / "components/core/src"
+        if args.prepare_core:
+            export_core_src(src)
+        else:
+            check(verify_core_src(src), "missing Core sources")
         return
     if args.create_map and not args.sources:
         parser.error("--create-map requires --sources")

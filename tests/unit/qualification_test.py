@@ -333,6 +333,22 @@ class Qualification(unittest.TestCase):
         self.assertEqual(result["status"], "INCONCLUSIVE")
         self.assertTrue(result["unverified_tree"])
 
+    def test_modified_ignored_core_cannot_qualify(self):
+        module = self.root / "src/field_solver.py"
+        command = q.Check(
+            "studio",
+            (sys.executable, "-c", f"open({str(module)!r}, 'w').write('changed')"),
+        )
+        with (
+            patch.object(q, "CORE", self.root),
+            patch.object(q, "plan", return_value=[command]),
+            patch.object(q, "git", side_effect=["same", "", "same", ""]),
+        ):
+            result = q.campaign("test-studio", self.out)
+        self.assertEqual(result["results"]["studio"]["exit"], 0)
+        self.assertEqual(result["status"], "INCONCLUSIVE")
+        self.assertTrue(result["unverified_tree"])
+
     def test_partial_matrix_blocks_release(self):
         self.root.joinpath("state.json").write_text(
             json.dumps(

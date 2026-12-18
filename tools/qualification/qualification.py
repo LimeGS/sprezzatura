@@ -541,7 +541,8 @@ def compare_gpus():
     """Compare the same Core colour batches on one, two and resumed CUDA devices."""
     from unittest.mock import patch
 
-    runpy.run_path(str(ROOT / "tools/repo/sources.py"))["export_core_src"](CORE / "src")
+    sources = runpy.run_path(str(ROOT / "tools/repo/sources.py"))
+    sources["export_core_src"](CORE / "src")
     sys.path[:0] = [str(CORE / "src"), str(CORE / "tests")]
     import block_solver
     import numpy as np
@@ -623,6 +624,8 @@ def compare_gpus():
                     },
                 }
             )
+    if not sources["verify_core_src"](CORE / "src"):
+        raise ValueError("missing Core reference after GPU comparison")
     if head != git("rev-parse", "HEAD") or git("status", "--porcelain"):
         raise RuntimeError("checkout changed during GPU comparison")
     report = {
@@ -1393,10 +1396,10 @@ def campaign(action, out, dry=False):
         return summary | {"status": "NOT_RUN", "plan": [asdict(c) for c in checks]}
     if out.is_relative_to(ROOT):
         raise ValueError("choose a new OUT directory outside the checkout")
+    sources = None
     if any(c.cwd.startswith("components/core") or c.name == "studio" for c in checks):
-        runpy.run_path(str(ROOT / "tools/repo/sources.py"))["export_core_src"](
-            CORE / "src"
-        )
+        sources = runpy.run_path(str(ROOT / "tools/repo/sources.py"))
+        sources["export_core_src"](CORE / "src")
     out.mkdir(exist_ok=False)
     results = {}
     for check in checks:
@@ -1409,7 +1412,17 @@ def campaign(action, out, dry=False):
     status = next(
         (key for key in ("FAIL", "BLOCKED", "INCONCLUSIVE") if counts[key]), "PASS"
     )
-    if dirty or git("rev-parse", "HEAD") != head or git("status", "--porcelain"):
+    try:
+        intact = sources is None or sources["verify_core_src"](CORE / "src")
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        summary["core_error"] = str(exc)
+        intact = False
+    if (
+        not intact
+        or dirty
+        or git("rev-parse", "HEAD") != head
+        or git("status", "--porcelain")
+    ):
         summary["unverified_tree"] = True
         if status == "PASS":
             status = "INCONCLUSIVE"

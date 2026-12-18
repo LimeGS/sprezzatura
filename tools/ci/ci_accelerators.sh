@@ -84,4 +84,5 @@ run_check triton env TRITON_INTERPRET=0 "$py" -m pytest -q -p no:cacheprovider c
 if [[ $count == 2 ]]; then
     run_check multi-sdk "$py" tests/integration/cuda_multi_field.py "$WF_CUDA_LIBRARY"
 fi
+run_check core-integrity "$py" -I tools/repo/sources.py --check-core
 exit "$failed"

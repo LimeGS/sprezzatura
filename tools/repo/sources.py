@@ -74,9 +74,12 @@ def core_tree(root=ROOT, revision="HEAD"):
     pin = json.loads((root / "provenance/import.json").read_bytes())["active_trees"][
         "core"
     ]
-    archived = (
-        git(root, "rev-parse", CORE_ARCHIVE + ":components/core").decode().strip()
-    )
+    try:
+        archived = (
+            git(root, "rev-parse", CORE_ARCHIVE + ":components/core").decode().strip()
+        )
+    except subprocess.CalledProcessError as exc:
+        raise ValueError("missing Core archive; use a full Git clone") from exc
     check(archived == pin, "archived Core tree drift")
     original = git(root, "ls-tree", "-z", pin).split(b"\0")
     retained = [entry for entry in original if not entry.endswith(b"\tsrc")]
@@ -105,7 +108,11 @@ def verify_core_src(destination, root=ROOT):
     existing = set()
     for path in destination.iterdir():
         check(not path.is_symlink(), f"symlink in Core sources: {path}")
-        if path.name in {"__pycache__", "winding_field.egg-info"} and path.is_dir():
+        if path.name == "__pycache__" and path.is_dir():
+            # Python can load unchecked bytecode even with -B and intact sources.
+            check(not any(path.iterdir()), f"move {path} aside before using Core")
+            continue
+        if path.name == "winding_field.egg-info" and path.is_dir():
             continue
         existing.add(path.name)
     if not existing:

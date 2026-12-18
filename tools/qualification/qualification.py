@@ -543,6 +543,8 @@ def compare_gpus():
 
     sources = runpy.run_path(str(ROOT / "tools/repo/sources.py"))
     sources["export_core_src"](CORE / "src")
+    sys.pycache_prefix = None
+    sys.dont_write_bytecode = True
     sys.path[:0] = [str(CORE / "src"), str(CORE / "tests")]
     import block_solver
     import numpy as np
@@ -1253,6 +1255,7 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
         COVERAGE_FILE=str(out / ".coverage"),
     )
     for variable in (
+        "PYTHONPYCACHEPREFIX",
         "WF_CUDA_LIBRARY",
         "WF_GEOMETRY_LIBRARY",
         "WF_QUAL_LIBRARY",

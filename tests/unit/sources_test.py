@@ -1,9 +1,19 @@
+import py_compile
+import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.repo.sources import IMPORT, MAP, core_tree, export_core_src, inventory, rows
+from tools.repo.sources import (
+    IMPORT,
+    MAP,
+    core_tree,
+    export_core_src,
+    inventory,
+    rows,
+    verify_core_src,
+)
 
 
 class Records(unittest.TestCase):
@@ -24,6 +34,26 @@ class Records(unittest.TestCase):
 
 
 class ImportedHistory(unittest.TestCase):
+    def test_cached_bytecode_cannot_override_pinned_sources(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            export_core_src(src)
+            module = src / "field_solver.py"
+            original = module.read_bytes()
+            module.write_text("marker = True")
+            py_compile.compile(
+                str(module),
+                cfile=str(
+                    src / f"__pycache__/field_solver.{sys.implementation.cache_tag}.pyc"
+                ),
+                invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH,
+                doraise=True,
+            )
+            module.write_bytes(original)
+            for operation in (verify_core_src, export_core_src):
+                with self.assertRaisesRegex(ValueError, "__pycache__"):
+                    operation(src)
+
     def test_archived_core_is_complete_and_never_overwrites_changes(self):
         self.assertEqual(core_tree(), IMPORT["active_trees"]["core"])
         with tempfile.TemporaryDirectory() as tmp:

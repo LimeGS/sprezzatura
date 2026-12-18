@@ -22,7 +22,7 @@ build=$OUT/build
 logs=$OUT/receipts
 export WF_SOLVER_LIBRARY="$build/libwf_solver.so" WF_CUDA_LIBRARY="$build/libwf_cuda.so"
 export TRITON_CACHE_DIR="$OUT/triton" PYTHONDONTWRITEBYTECODE=1
-unset TRITON_INTERPRET PYTHONHOME PYTHONPATH
+unset TRITON_INTERPRET PYTHONHOME PYTHONPATH PYTHONPYCACHEPREFIX
 run_check() {
     local name=$1
     shift

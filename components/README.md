@@ -6,7 +6,9 @@ Use a full clone. Before an editable Core install or a direct Core test, run
 `make core-reference PYTHON=python3.12` at the repository root. This restores
 the [39 reference modules](https://github.com/LimeGS/sprezzatura/tree/2a158bd47a8ef9ac188b89c1467e47cd8d433306/components/core/src)
 to the ignored `components/core/src/` directory. The command refuses a partial or
-modified copy. Move local edits elsewhere before retrying. The native CLI needs
+modified copy. Move local edits and any populated `src/__pycache__` directory
+elsewhere before retrying. For direct tests, unset `PYTHONPYCACHEPREFIX` and use
+`PYTHONDONTWRITEBYTECODE=1` to keep the reference reusable. The native CLI needs
 no restore. `make test-packages` builds the complete Core wheel directly from Git.
 
 - **Do not treat nested configuration or CI files as active.** Files such as `components/*/.github/workflows/`, `components/*/CLAUDE.md`, `components/*/REVIEW.md`, and `components/*/CONTRIBUTING.md` come from the upstream snapshots. GitHub Actions runs only the root [.github/workflows/](../.github/workflows) pipelines.

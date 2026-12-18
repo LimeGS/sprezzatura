@@ -31,7 +31,7 @@ dev-down:
 
 test: contract-check client-check test-web
 	$(PY) -I ../tools/repo/sources.py --prepare-core
-	STUDIO_TEST_ENGINE="$(STUDIO_ENGINE_BIN)" PYTHONPATH="$(abspath ../components/core/src)" $(PY) -m pytest -q
+	STUDIO_TEST_ENGINE="$(STUDIO_ENGINE_BIN)" PYTHONPATH="$(abspath ../components/core/src)" PYTHONPYCACHEPREFIX= PYTHONDONTWRITEBYTECODE=1 $(PY) -m pytest -q
 
 test-web:
 	cd $(WEB) && npm run typecheck

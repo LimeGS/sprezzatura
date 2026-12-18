@@ -6,5 +6,5 @@ repo=$(git -C "${1:?usage: verify-core.sh CORE_CHECKOUT [verifier options]}" rev
 shift
 test "$repo" != "$root"
 py=${PYTHON:-python3.12}
-"$py" -I "$root/tools/repo/sources.py" --prepare-core
+PYTHON="$py" bash "$root/tools/repo/sources.sh" --prepare-core
 exec "$py" -I "$root/components/core/tools/verify.py" --repo "$repo" "$@"

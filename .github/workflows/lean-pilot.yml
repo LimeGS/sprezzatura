@@ -69,7 +69,7 @@ jobs:
           lake --wfail build
       - name: Audit transitive axioms
         run: |
-          python -I ../../tools/repo/sources.py --prepare-core
+          PYTHON=python bash ../../tools/repo/sources.sh --prepare-core
           python lean-verification/scripts/check_axioms.py
       - name: Install existing Python test dependencies
         run: |

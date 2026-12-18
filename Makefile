@@ -74,9 +74,9 @@ doctor check-fast:
 affected:
 	@PYTHON="$(PYTHON)" bash tools/repo/check.sh affected --base "$(or $(BASE),HEAD)"
 sources-check:
-	@$(PYTHON) tools/repo/sources.py $(if $(SOURCES),--sources "$(SOURCES)")
+	@PYTHON="$(PYTHON)" bash tools/repo/sources.sh $(if $(SOURCES),--sources "$(SOURCES)")
 core-reference:
-	@$(PYTHON) -I tools/repo/sources.py --prepare-core
+	@PYTHON="$(PYTHON)" bash tools/repo/sources.sh --prepare-core
 deps-audit:
 	@$(PYTHON) tools/repo/catalog.py --check
 history-check:

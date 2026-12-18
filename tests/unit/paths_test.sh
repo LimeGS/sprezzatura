@@ -29,16 +29,7 @@ while IFS=$'\t' read -r key script; do
     [[ -f $script ]] || fail "FIELD_SUITES[$key]: missing $script"
 done < "$work/suites"
 
-if [[ -f tools/repo/sources.sh ]]; then
-    bash tools/repo/sources.sh --core-files > "$work/core"
-else
-    pin=$(jq -er '.active_trees.core' provenance/import.json)
-    [[ $(git rev-parse 2a158bd47a8ef9ac188b89c1467e47cd8d433306:components/core) == "$pin" ]]
-    git ls-tree -r "$pin" | grep -v '\.py$' > "$work/retained"
-    git ls-tree -r HEAD:components/core > "$work/live"
-    diff -u "$work/retained" "$work/live"
-    git ls-tree -r --name-only "$pin" | grep '\.py$' > "$work/core"
-fi
+bash tools/repo/sources.sh --core-files > "$work/core"
 declare -A archived=() tracked=() dirs=()
 while IFS= read -r path; do
     path=components/core/${path#components/core/}
@@ -127,8 +118,7 @@ scan() {
             if [[ $stripped == *')'* ]]; then subshell=''; fi
             case $stripped in
                 'make core-reference'|'make core-reference '*|\
-                'python -I ../../tools/repo/sources.py --prepare-core'|\
-                'bash ../../tools/repo/sources.sh --prepare-core') prepared=1 ;;
+                'PYTHON=python bash ../../tools/repo/sources.sh --prepare-core') prepared=1 ;;
             esac
         fi
         if [[ $file == */Dockerfile && $stripped != 'COPY '* && $stripped != 'ADD '* ]]; then continue; fi

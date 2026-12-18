@@ -4,7 +4,7 @@ set -euo pipefail
 script=$(realpath -- "$0")
 root=${script%/tools/repo/check.sh}
 FAST=(
-    sources unit plan-test certificate sdk-unit package-unit cpu-package image
+    sources source-tests source-counts unit plan-test certificate sdk-unit package-unit cpu-package image
     notebooks native-profiles native-routes ci-runner gpu-environment gpu-launcher
     studio-unit history sheet-replay docs-audit-test evidence remote-cpu opencode paths core-boundary operation-science
 )
@@ -82,7 +82,9 @@ doctor() {
 command_for() {
     local solver=${binary:-"$root/build/pilot/sprezzatura-native"}
     case $1 in
-        sources) cmd=("$py" tools/repo/sources.py) ;;
+        sources) cmd=(env "PYTHON=$py" bash tools/repo/sources.sh) ;;
+        source-tests) cmd=(env "PYTHON=$py" bash tests/unit/sources_test.sh) ;;
+        source-counts) cmd=(env "PYTHON=$py" bash tests/unit/source_counts_test.sh) ;;
         unit) cmd=("$py" -m unittest discover -s tests/unit -p '*_test.py') ;;
         plan-test) cmd=(bash tests/unit/plan_test.sh) ;;
         evidence) cmd=(make -f tools/qualification/evidence.mk test) ;;

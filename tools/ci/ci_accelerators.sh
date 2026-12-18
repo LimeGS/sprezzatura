@@ -49,7 +49,7 @@ wheel_list > "$OUT/accelerators.txt"
     --torch-backend cu128 -r "$OUT/accelerators.txt"
 "$uv" pip install --python "$py" --only-binary :all: pytest==8.4.2
 "$uv" pip freeze --python "$py" > "$logs/versions.txt"
-"$py" -I tools/repo/sources.py --prepare-core
+PYTHON="$py" bash tools/repo/sources.sh --prepare-core
 export PYTHONPATH="$PWD/components/core/src:$PWD/python/sprezzatura/src"
 for ((i=0;i<count;i++)); do
     run_check "oracle-$i" "$py" python/sprezzatura/tests/cuda_field.py "$WF_CUDA_LIBRARY" --device "$i"
@@ -84,5 +84,5 @@ run_check triton env TRITON_INTERPRET=0 "$py" -m pytest -q -p no:cacheprovider c
 if [[ $count == 2 ]]; then
     run_check multi-sdk "$py" python/sprezzatura/tests/cuda_multi_field.py "$WF_CUDA_LIBRARY"
 fi
-run_check core-integrity "$py" -I tools/repo/sources.py --check-core
+run_check core-integrity env PYTHON="$py" bash tools/repo/sources.sh --check-core
 exit "$failed"

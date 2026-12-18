@@ -98,14 +98,14 @@ touch engine/src/solvers/amg.cpp
 affected '.suites == ["lean"]'
 touch studio/client
 affected '.suites == ["lean","studio"] and (.pilot_checks |
-    length == (unique | length) and contains(["native","oracle","history","catalog"]))'
+    length == (unique | length) and index("native") and index("oracle") and index("history") and index("catalog"))'
 rm engine/src/a.cpp engine/src/solvers/amg.cpp
 touch components/core/test.py
 affected '.suites == ["core","lean","studio"]'
 rm studio/client
 for path in components/core/test.py tests/fixtures/oracle/coupled.rows; do
     touch "$path"
-    affected '.pilot_checks | contains(["native","oracle"])'
+    affected '.pilot_checks | index("native") != null and index("oracle") != null'
     rm "$path"
 done
 touch $'unexpected\npath'

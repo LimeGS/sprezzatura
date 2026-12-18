@@ -8,6 +8,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
+from field_constraints import QuadraticConstraints
 from scipy.sparse import csr_matrix
 from sprezzatura import EngineError
 from sprezzatura.field import (
@@ -189,8 +190,6 @@ def check_fp32(device: str) -> None:
             raise AssertionError(info)
     # A constraint that provides the only absolute gauge in FP64 becomes
     # a pure difference after rounding. A zero-step solve must reject it.
-    from field_constraints import QuadraticConstraints
-
     lost = QuadraticConstraints(np.array([[1.0, -1 + 2.0**-30]]))
     with np.testing.assert_raises_regex(EngineError, "FP32 constraint gauge"):
         solve_field(
@@ -254,8 +253,8 @@ def check_cells_and_identity(device: str, digest: str) -> None:
         dense[0, base[0] + offset] += cell_weights[0, corner]
         dense[0, base[1] + offset] -= cell_weights[1, corner]
         dense[1, base[2] + offset] += cell_weights[2, corner]
-    rows = SimpleNamespace(
-        matrix=csr_matrix(dense),
+    rows = QuadraticConstraints(
+        matrix=dense,
         groups=np.array([-1, -1]),
         targets=np.array([0.25, -0.5]),
         weights=np.array([2.0, 1.0]),

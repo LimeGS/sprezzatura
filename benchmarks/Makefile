@@ -5,8 +5,9 @@ CXXFLAGS ?= -O2
 CPPFLAGS += -Iengine/include -Ibenchmarks
 LDLIBS += -lcrypto -pthread
 WORKFLOW = $(BUILD)/engine/src/workflow/libwf_workflow.a $(BUILD)/libwf_cpu.a
+REFERENCE = $(BIN)/common.o $(BIN)/exact.o
 
-.PHONY: all check check-stages
+.PHONY: all check check-stages check-workflow
 all: $(addprefix $(BIN)/,paired row_storage spill_scale coarse fields bench tiles_e2)
 
 $(BIN):
@@ -14,6 +15,13 @@ $(BIN):
 
 $(BIN)/%: benchmarks/%.cpp benchmarks/bench.hpp benchmarks/paired.hpp | $(BIN)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 "$<" $(LDLIBS) -o "$@"
+
+$(BIN)/%.o: tools/oracles/%.cpp tools/oracles/common.hpp tools/oracles/exact.hpp | $(BIN)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 -ffp-contract=off -DFIXTURES='"tests/fixtures/oracle"' -c "$<" -o "$@"
+
+$(BIN)/coarse: $(REFERENCE)
+$(BIN)/coarse $(BIN)/bench_coarse_test: CPPFLAGS += -Itools/oracles
+$(BIN)/coarse $(BIN)/bench_coarse_test: LDLIBS := $(REFERENCE) $(LDLIBS)
 
 $(BIN)/bench: tools/repo/bench.cpp benchmarks/bench.hpp benchmarks/stages.hpp $(WORKFLOW) | $(BIN)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 "$<" $(WORKFLOW) $(LDLIBS) -lz -ldl -o "$@"
@@ -31,7 +39,7 @@ $(BIN)/bench_test: tests/unit/bench_test.cpp benchmarks/stages.hpp benchmarks/be
 $(BIN)/tiles_e2_test: tests/unit/tiles_e2_test.cpp benchmarks/tiles_e2.hpp benchmarks/paired.hpp benchmarks/bench.hpp | $(BIN)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 "$<" $(LDLIBS) -o "$@"
 
-$(BIN)/bench_coarse_test: tests/unit/bench_coarse_test.cpp benchmarks/coarse.cpp benchmarks/paired.hpp benchmarks/bench.hpp | $(BIN)
+$(BIN)/bench_coarse_test: tests/unit/bench_coarse_test.cpp benchmarks/coarse.cpp benchmarks/paired.hpp benchmarks/bench.hpp $(REFERENCE) | $(BIN)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 "$<" $(LDLIBS) -o "$@"
 
 check: $(BIN)/bench_paired_test $(BIN)/bench_test $(BIN)/tiles_e2_test $(BIN)/bench_coarse_test
@@ -42,3 +50,6 @@ check: $(BIN)/bench_paired_test $(BIN)/bench_test $(BIN)/tiles_e2_test $(BIN)/be
 
 check-stages: $(BIN)/bench
 	bash tests/scripts/bench-stages.sh "$(BIN)/bench"
+
+check-workflow: all check-stages
+	bash tests/scripts/bench-workflow.sh "$(BIN)" "$(BUILD)"

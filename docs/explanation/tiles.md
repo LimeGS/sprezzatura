@@ -60,15 +60,16 @@ criteria in the [Schwarz comparison](../../components/core/benchmarks/winding/RE
 
 ## E2 experiment with tile initialization
 
-Run the isolated CPU experiment from the checkout with the current installed
-science wheels. The solver is the release build described in [native.md](../ref/native.md).
+Run the isolated CPU experiment from the checkout with the
+[native benchmarks](../migration/benchmarks.md#commands). Build `sprezzatura`
+and `sprezzatura-native` in the same workflow build directory.
 Choose an unused output path. Use a fixed CPU on a dedicated host for timing
 decisions. The experiment never changes a production default.
 
 ```sh
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-"$SCIENCE_PYTHON" -I -B benchmarks/tiles_e2.py \
-  build/runtime/sprezzatura-native /tmp/new-tile-experiment
+make bench-build BUILD=build/cpp
+build/benchmarks/tiles_e2 build/cpp/sprezzatura-native /tmp/new-tile-experiment
 ```
 
 Both arms start with the same synthetic 5 × 5 × 48 observations. Their
@@ -82,9 +83,9 @@ transform. A separate reflected Laplacian checks its stationarity.
 
 The reference starts at zero. The candidate solves two overlapping 5 × 5 × 32
 restrictions independently with native FP64 Jacobi PCG. The second tile has
-reversed orientation. The installed single-worker CLI merges the resulting
-checkpoints using the same overlap, sign and tilt logic as the reader check
-above. A coarse ramp determines polarity. Its values never enter the global
+reversed orientation. The native `scroll merge` command merges the two fields
+and masks from the generated recipe. The historical reader check above
+remains separate. A coarse ramp determines polarity. Its values never enter the global
 objective. The candidate requires full merged support and a finite
 initial relative residual above 1e-9.
 
@@ -104,8 +105,8 @@ The comparison requires agreement with the cosine solution to 1e-8 turn
 at every node. The harness rereads the published NPY array before recording success.
 
 Two warm-up pairs precede ten measured pairs in balanced order.
-The pair-order seed is 723. Times include the tile solves, plan and map
-creation, actual merge and worker startup. They also include correction
+The pair-order seed is 723. Times include the tile solves, recipe and array
+creation, actual merge and CLI startup. They also include correction
 encoding, process startup on each sweep, checkpoint publication,
 verification and result output. Fixture generation and the common
 independent solution are outside both measurements. Inspect `protocol.json`,
@@ -118,7 +119,7 @@ outside this experiment.
 
 ### Reproducibility and memory
 
-After timing, the harness runs each arm once more in a fresh interpreter.
+After timing, the harness runs each arm once more in a fresh process.
 It verifies the digest, problem, partition and cursor of every generation
 from zero through the committed sweep. The audit requires identical generation
 sequences after continuous replay and after a repeated absolute resume
@@ -137,7 +138,7 @@ directory receives `restart.json` with no paired timing verdict.
 
 ### Historical observation
 
-In a Linux x86-64 development run on a shared host, ten measured pairs
+In a historical Python run on a shared Linux x86-64 host, ten measured pairs
 passed the numerical comparison and both fresh restarts matched. The
 tile seed reduced the sweep count from 13 to 8. End-to-end median times
 were 310 ms from zero and 1,931 ms with tile initialization. The median

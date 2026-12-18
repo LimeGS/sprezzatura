@@ -120,7 +120,8 @@ void job(const std::string& name, const Json& config) {
     } else if (name == "pilot" || name == "native-sanitizers" || name == "core-cpu" || name == "installed-science") {
         includes(predicate, {"github.event_name == 'schedule'", "inputs.target == 'linux'"});
         if (name == "pilot") {
-            includes(commands, {"bash tools/ci/run_coverage.sh", "--min-line-coverage 10"});
+            includes(commands, {"bash tools/ci/run_coverage.sh", "--min-line-coverage 10",
+                                "make bench-workflow-check BUILD=\"$RUNNER_TEMP/cpu\""});
         } else if (name == "native-sanitizers") {
             includes(commands, {"-DWF_FUZZ=ON"});
             sanitizers(list);

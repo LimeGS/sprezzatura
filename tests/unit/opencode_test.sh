@@ -27,6 +27,9 @@ while read -r name agent template; do
     case $name in
         implement|regression)
             [[ $body == *scientific-reviewer* ]] || fail 'missing scientific-reviewer' ;;
+        benchmark)
+            [[ $text == *build/benchmarks/paired* && $text == *build/benchmarks/bench* ]] ||
+                fail 'missing native benchmark commands' ;;
         handoff)
             for rule in 'Missing, stale or INCOMPLETE review: report PENDING' \
                 'BLOCKED review: report BLOCKED' \
@@ -73,10 +76,10 @@ jq -e '
     specialist("native-engineer"; $git; ["engine/src/*", "engine/tests/*", "apps/native/*"]; []) and
     specialist("sdk-engineer"; $git; ["python/sprezzatura/*", "engine/include/wf/*.h"]; []) and
     specialist("scientist"; $git; []; [
-        "python3.12 benchmarks/paired.py freeze *",
-        "python3.12 benchmarks/paired.py run *",
-        "python3.12 benchmarks/paired.py report *",
-        "python3.12 tools/repo/bench.py *"
+        "build/benchmarks/paired freeze *",
+        "build/benchmarks/paired run *",
+        "build/benchmarks/paired report *",
+        "build/benchmarks/bench *"
     ]) and
     specialist("qualification"; $git + $diff; []; [
         "make check-fast PYTHON=python3.12",

@@ -136,12 +136,13 @@ One case checks a restart after rounding hides the true residual.
 
 ## Measure field construction
 
-Use a matching Python SDK with NumPy and a private CT source recipe for
+Use the matching native C SDK libraries and a private CT source recipe for
 `scroll prepare`. Compare separate processes for the two builds. Use the
 same input files, host, precision, solver settings and thread budget.
 
 ```sh
-WF_FIELD_THREADS=4 python benchmarks/fields.py --build build/cpp \
+make bench-build BUILD=build/cpp
+WF_FIELD_THREADS=4 build/benchmarks/fields --build build/cpp \
   --source /private/cpu-source.json --chunk 40 --local auto --repeats 3
 ```
 

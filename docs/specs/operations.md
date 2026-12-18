@@ -182,13 +182,13 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The harness starts processes directly without a sandbox. It writes raw samples, logs, host metadata and a report.
 
-**Implementation** `benchmarks/paired.py`
+**Implementation** `benchmarks/paired.cpp`, `benchmarks/paired.hpp`, `benchmarks/bench.hpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-031 | `docs/migration/benchmarks.md` | IF the frozen input changes, THEN the harness MUST reject the run. | Change the input bytes after freezing. Verify rejection before creation of the campaign directory. | TEST | `tests/unit/bench_paired_test.py` |
-| OPS-032 | `docs/migration/benchmarks.md` | The paired timing screen MUST require the documented sample counts and ratio bounds. | Inspect the paired gate. Require at least two warmup pairs and ten measured pairs. Confirm median Q ≤ 0.95, lower S > 1 and upper Q ≤ 1.05. | INSPECTION | `benchmarks/paired.py` |
-| OPS-033 | `docs/migration/benchmarks.md` | The report verifier MUST reject altered sample times. | Change a recorded elapsed time. Verify that recomputing the report raises a sample drift error. | TEST | `tests/unit/bench_paired_test.py` |
+| OPS-031 | `docs/migration/benchmarks.md` | IF the frozen input changes, THEN the harness MUST reject the run. | Change the input bytes after freezing. Verify rejection before creation of the campaign directory. | TEST | `tests/unit/bench_paired_test.cpp` |
+| OPS-032 | `docs/migration/benchmarks.md` | The paired timing screen MUST require the documented sample counts and ratio bounds. | Inspect the paired gate. Require at least two warmup pairs and ten measured pairs. Confirm median Q ≤ 0.95, lower S > 1 and upper Q ≤ 1.05. | INSPECTION | `benchmarks/paired.hpp` |
+| OPS-033 | `docs/migration/benchmarks.md` | The report verifier MUST reject altered sample times. | Change a recorded elapsed time. Verify that recomputing the report raises a sample drift error. | TEST | `tests/unit/bench_paired_test.cpp` |
 
 ## C-OPS-008 Private GPU qualification
 

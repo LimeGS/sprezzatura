@@ -1,4 +1,4 @@
-"""Freeze a non-promoting Linux CPU process comparison using the exact ramp fixture."""
+"""Historical Linux comparison with the original Python Core API."""
 
 from __future__ import annotations
 
@@ -108,7 +108,7 @@ def freeze(folder: Path, core: Path, oracle_root: Path, native: Path) -> str:
             "dependencies": list(map(str, deps)),
         }
     publish(folder / "spec.json", spec)
-    harness = entry.parents[1] / "build/benchmarks/paired"
+    harness = entry.parents[2] / "build/benchmarks/paired"
     result = subprocess.check_output(
         [harness, "freeze", folder / "spec.json", folder / "lock.json"]
     )

@@ -401,7 +401,8 @@ The header is `WFSCHWARZ2 block_size coarse_factor problem_sha256 sweeps`.
 Changing or omitting the factor invalidates a restart. A coarse correction
 and all local steps share a single publication boundary. See decision
 0007 in `docs/adr/0007-coarse.md` in the integration checkout.
-Run `python benchmarks/coarse.py "$exe" "$work/measurements"` for the
+From the integration checkout, run `make bench-build BUILD=build/cpp`
+and `build/benchmarks/coarse "$exe" "$work/measurements"` for the
 paired synthetic comparison with one-level Schwarz. Both sides include
 durable publication and an independent rational check.
 
@@ -494,13 +495,14 @@ and a suitable worker count for untrusted workloads.
 On Linux run the following from the repository root with a fresh path.
 
 ```sh
-python -I benchmarks/spill_scale.py "$exe" /tmp/new-spill-check
+make -f benchmarks/Makefile build/benchmarks/spill_scale
+build/benchmarks/spill_scale "$exe" /tmp/new-spill-check
 ```
 
 The fixture has 1,048,576 nodes, 2,097,153 observations and 4,194,306 terms.
 It streams a one-node-per-block schedule, then starts, resumes and verifies
 a 1,024-block solve. It compares the field, receipt, generation digest and
-checkpoint against a continuous run. The Linux x86-64 development build
+checkpoint against a continuous run. In the historical Python run, the Linux x86-64 development build
 recovered every value exactly with zero residual under a 24 MiB virtual
 address limit per solver process. The largest child peak RSS from `wait4`
 was 6,844 KiB, including any inherited pages at launch. This measurement

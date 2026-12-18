@@ -28,6 +28,9 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ### Development
 
+- Build the paired CPU and stage benchmarks with `make bench-build`.
+  Freeze new locks with the native harness. Keep the
+  [historical Core comparison](benchmarks/ramp.md) separate.
 - Added eleven OpenCode commands, six scoped agents and templates for experiments, commit messages and session handoff.
 - Updated native worker, SDK and installation guides. Added current Studio instructions, a decision index and checks for documentation drift and generated links.
 

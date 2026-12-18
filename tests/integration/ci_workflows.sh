@@ -4,6 +4,7 @@ set -eu
 cd "$(dirname "$0")/../.."
 source tests/unit/ci_test_helpers.sh
 root=$PWD
+grep -Fxq 'check-fast verify-pilot: bench-check' Makefile
 
 # Read libyaml's syntax tree through Ruby's standard library. Preserve "on" and all scalar values.
 parse_yaml() {

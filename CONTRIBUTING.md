@@ -101,6 +101,9 @@ On Linux, install `flock` and `unzip` for the native and local SSH tests.
 | `make verify-pilot BINARY=build/cpp/sprezzatura-native` | Add native tests, the catalog and numerical comparisons. Run this after the full CPU build. |
 | `make qualify PLAN=1` | Inspect the release plan without running it. |
 
+Both `make check-fast` and `make verify-pilot` run `make bench-check`.
+Install the [benchmark dependencies](docs/migration/benchmarks.md#commands)
+first. The full CPU workflow job also runs `make bench-workflow-check`.
 The pilot needs no external CT data, model, CUDA, scientific Python libraries or running services.
 It does not run the original component suites.
 Read the [qualification guide](docs/migration/qualification.md) before running `make verify` or `make qualify`.

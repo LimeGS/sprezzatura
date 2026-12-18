@@ -34,13 +34,15 @@ same trusted binary on resume. See [native limits](../ref/native.md).
 
 ## Two-level Schwarz measurements
 
-[The harness](../../benchmarks/coarse.py) ran on one Linux CPU with two
+The historical Python harness ran on one Linux CPU with two
 warmup pairs then ten balanced pairs per prepared 12-node problem.
 Timing includes process startup, all durable sweep publications, reload and
 in-process comparison against a precomputed exact rational solution.
 The ratio is paired two-level over one-level time. Intervals use the
 paired bootstrap. The executable and block widths are fixed within each
-pair. Factor 2 is experimental. These runs say little about larger grids,
+pair. Use the [C++ harness](../../benchmarks/coarse.cpp) and
+[rational oracle](../../tools/oracles/exact.cpp) for new measurements.
+Factor 2 is experimental. These runs say little about larger grids,
 physical disk latency or GPU throughput.
 
 | Case | One level median ms | Two levels median ms | Median ratio | 95% interval | Timing gate |

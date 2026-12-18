@@ -5,6 +5,7 @@ help:
 	@echo "See README.md and docs/migration/qualification.md. PLAN=1 prints a campaign without running it."
 	@echo "doctor affected sources-check core-reference deps-audit history-check check-fast test-native parity verify-pilot"
 	@echo "baseline CORE=... CAMPAIGN=... | test-packages OUT=... | reference-packages OUT=... | bench LOCK=... OUT=... | bench-report OUT=..."
+	@echo "bench-build [BUILD=build/cpp] | bench-check | bench-workflow-check | bench-stages OUT=... ARGS=..."
 	@echo "test-profiles OUT=... | $(CAMPAIGNS) [OUT=...] [SCIENCE_PYTHON=...] [CORE_PYTHON=...]"
 
 CORE_PYTHON ?= $(PYTHON)
@@ -91,13 +92,25 @@ test-packages reference-packages:
 	@PYTHON="$(PYTHON)" bash tools/packaging/packages.sh $(if $(filter reference-packages,$@),--with-reference) "$(OUT)"
 bench:
 	@test -n "$(LOCK)" && test -n "$(OUT)"
-	@$(PYTHON) benchmarks/paired.py run "$(LOCK)" "$(OUT)" $(if $(CASE),--case "$(CASE)")
+	@$(MAKE) -s -f benchmarks/Makefile build/benchmarks/paired
+	@build/benchmarks/paired run "$(LOCK)" "$(OUT)" $(if $(CASE),--case "$(CASE)")
 bench-stages:
 	@test -n "$(OUT)"
-	@$(PYTHON) tools/repo/bench.py --output "$(OUT)" $(ARGS)
+	@$(MAKE) -s -f benchmarks/Makefile build/benchmarks/bench
+	@build/benchmarks/bench --output "$(OUT)" $(ARGS)
 bench-report:
 	@test -n "$(OUT)"
-	@$(PYTHON) benchmarks/paired.py report "$(OUT)"
+	@$(MAKE) -s -f benchmarks/Makefile build/benchmarks/paired
+	@build/benchmarks/paired report "$(OUT)"
+
+.PHONY: bench-build bench-check bench-workflow-check
+check-fast verify-pilot: bench-check
+bench-check:
+	@$(MAKE) -s -f benchmarks/Makefile check
+bench-build:
+	@$(MAKE) -f benchmarks/Makefile all
+bench-workflow-check:
+	@$(MAKE) -f benchmarks/Makefile check-workflow
 
 .PHONY: test-slim-cuda coverage-native
 test-slim-cuda:

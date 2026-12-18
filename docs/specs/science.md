@@ -267,13 +267,13 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** The reader check uses temporary files. The experiment writes per-arm checkpoints, measured samples, restart audits and a report.
 
-**Implementation** `tools/oracles/tiles_oracle.py`, `benchmarks/tiles_e2.py`
+**Implementation** `tools/oracles/tiles_oracle.py`, `benchmarks/tiles_e2.cpp`, `benchmarks/tiles_e2.hpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | NUM-032 | `docs/explanation/tiles.md` | The merge comparison MUST preserve the declared stored and observed support masks. | With the two-tile fixture, require the exact masks for 10,368 stored nodes and 10,367 observed nodes in each environment. | DEMONSTRATION | `tools/oracles/tiles_oracle.py` |
 | NUM-033 | `docs/explanation/tiles.md` | The merge MUST NOT assert global convergence from tile compatibility. | Inspect both merge receipts for a false global convergence flag on the synthetic scroll. | DEMONSTRATION | `tools/oracles/tiles_oracle.py` |
-| NUM-034 | `docs/explanation/tiles.md` | The initialization experiment MUST check each final field against the independent cosine solution. | For each arm, require a maximum absolute error of at most 1e-8 turn and exact readback of the published array. | DEMONSTRATION | `benchmarks/tiles_e2.py` |
+| NUM-034 | `docs/explanation/tiles.md` | The initialization experiment MUST check each final field against the independent cosine solution. | For each arm, require a maximum absolute error of at most 1e-8 turn and exact readback of the published array. | DEMONSTRATION | `benchmarks/tiles_e2.cpp` |
 
 ## C-NUM-012 Paired CPU timing
 
@@ -291,9 +291,9 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** Runs start child processes and write artifacts. Pre-run hashing can warm filesystem caches. The results describe only the measured host and case.
 
-**Implementation** `benchmarks/paired.py`, `benchmarks/ramp.py`, `benchmarks/coarse.py`, `benchmarks/row_storage.py`
+**Implementation** `benchmarks/paired.cpp`, `benchmarks/paired.hpp`, `benchmarks/bench.hpp`, `tools/oracles/ramp.py`, `benchmarks/coarse.cpp`, `tools/oracles/exact.cpp`, `benchmarks/row_storage.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-035 | `docs/migration/benchmarks.md` | IF a warm-up fails, THEN the paired timing screen MUST report failure. | After the simulated timing regression, set the first warm-up status to `FAIL`. Expect status `FAIL`. | TEST | `tests/unit/bench_paired_test.py` |
-| NUM-036 | `docs/migration/benchmarks.md` | The timing screen MUST NOT promote a candidate automatically. | For ten measured pairs with reference time 10 and candidate time 5, expect `PASS` with `promoted` false. | TEST | `tests/unit/bench_paired_test.py` |
+| NUM-035 | `docs/migration/benchmarks.md` | IF a warm-up fails, THEN the paired timing screen MUST report failure. | After the simulated timing regression, set the first warm-up status to `FAIL`. Expect status `FAIL`. | TEST | `tests/unit/bench_paired_test.cpp` |
+| NUM-036 | `docs/migration/benchmarks.md` | The timing screen MUST NOT promote a candidate automatically. | For ten measured pairs with reference time 10 and candidate time 5, expect `PASS` with `promoted` false. | TEST | `tests/unit/bench_paired_test.cpp` |

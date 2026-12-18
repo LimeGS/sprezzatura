@@ -1,6 +1,6 @@
 # Stage benchmark
 
-`tools/repo/bench.py` measures the throughput of the three heavy stages on one
+The [stage benchmark](../../../tools/repo/bench.cpp) measures the throughput of the three heavy stages on one
 machine in a few minutes. Run it on each setup and compare the `bench.json`
 files. It scales each rate to a whole scroll.
 
@@ -32,9 +32,8 @@ the original files.
 
 ## Run it
 
-Use a dedicated Python 3.12 environment with NumPy for synthetic inputs
-and NPY files. The [CPU lock](../../../tools/ci/locks/cli-cpu.txt) specifies
-`numpy==2.4.6`. The synthetic `coarse` stage needs no model or scan.
+Build the [native benchmarks](../../migration/benchmarks.md#commands) against
+the same workflow build as the CLI. The synthetic `coarse` stage needs no model or scan.
 Run from the repository root and substitute the path of your built executable.
 
 Build the C++ command and, for CUDA, the field libraries
@@ -45,13 +44,15 @@ Replacement weights are unqualified. Use a new output directory for each run.
 
 ```sh
 # Synthetic: no scan or recipe needed.
-python3.12 tools/repo/bench.py --exe build/release/sprezzatura --output bench-cpu \
+make bench-build BUILD=build/release
+build/benchmarks/bench --exe build/release/sprezzatura --output bench-cpu \
     --stages coarse --device cpu --coarse-device cpu --coarse-dtype float64 \
     --coarse-nodes 48 --coarse-iterations 50
 
 # Real: a local copy of the scan and a separately authorized device.
+make bench-build BUILD=build/cuda BIN=build/cuda-benchmarks
 SPREZZATURA_NN_CHECKPOINT_SHA256="${SURFACE_PIN:?}" \
-python3.12 tools/repo/bench.py --mode real --exe build/cuda/sprezzatura --output bench-winding \
+build/cuda-benchmarks/bench --mode real --exe build/cuda/sprezzatura --output bench-winding \
     --ct /data/175A.zarr/0 --air-level /data/175A.zarr/4 --spacing-um 8.64 \
     --stages winding --provider "$PWD/build/cuda/sprezzatura-nn" --device cuda:0 \
     --winding-checkpoint /weights/winding_surface_model_v3.pt
@@ -94,7 +95,7 @@ share of such boxes in the scan box: `min`, `p10`, `mean`, `p90` and `max`.
 
 - With `--air-level` (real mode), the harness measures the share on a
   coarse pyramid level, a Zarr v2 array or NPY file, with `--air` as the
-  threshold. All three values are equal.
+  threshold. All five values are equal.
 - With `--occupied X`, the share is X.
 - Otherwise the band of measured scrolls applies (see the table below).
 

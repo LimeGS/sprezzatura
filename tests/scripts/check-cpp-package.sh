@@ -89,7 +89,7 @@ if [[ -d sprezzatura-nn ]]; then
 fi
 
 if getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
-    "$python" -IS "$root/tools/qualification/native_profiles.py" "$work"
+    bash "$root/tools/qualification/native_profiles.sh" "$work"
 else
     echo "Loader trace unavailable outside glibc" >&2
 fi

@@ -103,7 +103,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The packager uses temporary storage. Full isolation builds, tests and installs inside a separate filesystem with HTTP disabled.
 
-**Implementation** `tools/packaging/package-cpp.sh`, `tools/ci/test-cpp-isolated.sh`, `tests/scripts/native-isolation.sh`, `apps/native/Dockerfile`
+**Implementation** `tools/packaging/package-cpp.sh`, `tools/ci/test-cpp-isolated.sh`, `tests/scripts/native-isolation.sh`, `apps/native/Dockerfile`, `tools/qualification/native_profiles.sh`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -113,7 +113,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 | OPS-021 | `docs/guides/operations/native-isolation.md` | The standalone CPU replay MUST NOT invoke a Python interpreter. | Run the installed executable through the command traps. Confirm the self-test trips and the workflow leaves the trap log absent. | TEST | `tests/scripts/native-isolation.sh` |
 | OPS-093 | `docs/guides/operations/native-package.md` | The SDK archive MUST supply a relocatable CMake package for the standalone engine. | Extract in a fresh directory. Link an external C and C++ consumer against all three targets. Expect the extracted library digest and catalogue. | TEST | `tests/scripts/check-cpp-package.sh` |
 | OPS-094 | `docs/guides/operations/native-package.md` | The packager MUST provide a separate archive for each CPU executable. | Run both extracted executables with an empty command search path. Expect a verified field and a verified reconstruction. Require no SDK or model worker in either archive. | TEST | `tests/scripts/check-cpp-package.sh` |
-| OPS-095 | `docs/guides/operations/native-package.md` | The CPU probe MUST reject an initialized Python runtime. | Add a libpython initialization event after program startup. Expect rejection for both types of probe. | TEST | `tests/unit/native_profiles_test.py` |
+| OPS-095 | `docs/guides/operations/native-package.md` | The CPU probe MUST reject an initialized Python runtime. | Add a libpython initialization event after program startup. Expect rejection for both types of probe. | TEST | `tests/unit/native_profiles_test.sh` |
 
 ## C-OPS-005 Integrated worker images
 

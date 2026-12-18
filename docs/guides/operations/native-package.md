@@ -109,20 +109,21 @@ The test removes its temporary directory on exit.
 A full Linux Git checkout with the workflow enabled also runs this check
 as `workflow-sdk-package` in CTest. Stage the relevant sources before the test.
 
-On Linux with glibc, the check also records the SHA-256 and size of each
+On Linux with glibc, install `jq` for the loader trace.
+The check also records the SHA-256 and size of each
 executable, the extracted payload size and the shared objects initialized
 during the CPU probes. To repeat the measurement, extract the solver,
 reconstruction and optional model archives into the same empty directory.
 
 ```bash
-python3.12 -IS tools/qualification/native_profiles.py /path/to/extracted
+bash tools/qualification/native_profiles.sh /path/to/extracted
 ```
 
 The probe uses the glibc loader trace with an empty command search path.
 The count includes the loader and transitive libraries. It covers a small
 prepared solve, a synthetic reconstruction, their verification and the
 optional model self-test. Other codecs and devices can load more libraries.
-Python runs the measurement outside the native processes.
+Bash and `jq` process the traces outside the native processes.
 
 The packager sorts archive paths and checksum entries. It writes zero
 owner and group IDs. Supply `SOURCE_DATE_EPOCH` as a nonnegative decimal

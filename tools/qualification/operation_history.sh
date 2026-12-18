@@ -18,6 +18,7 @@ base=$(cd "${TMPDIR:-/tmp}" && pwd -P)
 work=$(mktemp -d "$base/operation-history.XXXXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 git -C "$root" archive "$revision" tools/__init__.py tools/qualification/__init__.py \
+    tools/qualification/installed_identity.py \
     tools/qualification/operation_{research,science}.py tests/unit/operation_science_test.py \
     tests/integration/scroll_tile_product.py records/compatibility{,-59}.csv records/operation-checks.json \
     tools/repo/sources.py provenance/{active.lock,sources.lock,import}.json | tar -xf - -C "$work"
@@ -26,6 +27,7 @@ git -C "$root" archive "$revision" tools/__init__.py tools/qualification/__init_
     sha256sum --check --quiet <<'HASHES'
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  tools/__init__.py
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  tools/qualification/__init__.py
+525b95f713c5e73e5f5c088036396254f393110662eb262199914527807b78fa  tools/qualification/installed_identity.py
 030fd605f9088b70b2497cac8185f55e7f95595b55cf3c0f2cd87dadeb6cd174  tools/qualification/operation_research.py
 382cbaaa2af2e4958418f0535838ea42cb763720da92341f03eff5ebaad99e32  tools/qualification/operation_science.py
 a617fc24a1cdfdf72497d14ad0ba0a2f961c6a6e38771e869c70cadce8e8668f  tests/unit/operation_science_test.py
@@ -39,6 +41,11 @@ c59f82a7e0c136322ed9a361049faf495867f2676ecae8e161f6b7214fc18f70  provenance/act
 a2f959baeeb85637d752d205ff78f1a2fd32df3dcd2abd52d3fc4b8f76753766  provenance/import.json
 HASHES
 )
+checks=records/operation-checks.json
+if [[ ! -f $root/$checks || -L $root/$checks ]] || ! cmp -s "$root/$checks" "$work/$checks"; then
+    echo "Active $checks differs from $revision" >&2
+    exit 1
+fi
 case $1 in
     source) cat "$work/tools/qualification/$2.py"; exit ;;
     unit)
@@ -56,10 +63,27 @@ git -C "$work" update-ref --no-deref HEAD "$revision"
 [[ $(git -C "$work" rev-parse "$cli:components/cli") == "$(jq -er .active_trees.cli "$work/provenance/import.json")" ]]
 git -C "$work" restore --source="$cli" --staged --worktree -- components/cli
 git -C "$work" diff --quiet "$cli" -- components/cli
-git -C "$work" restore --source="$revision" --worktree -- components/core
+git -C "$work" restore --source="$revision" --staged --worktree -- components/core
 export CUDA_VISIBLE_DEVICES='' WINDING_FLATBOI_OFFLINE=1
 cd "$work"
 "$SCIENCE_PYTHON" -I -B tools/repo/sources.py --prepare-core
+# Invoke the archived wheel auditor for the two historical projects only.
+"$SCIENCE_PYTHON" -I -B -c '
+import importlib.util, json, runpy, sys, sysconfig, tomllib
+from pathlib import Path
+from importlib.metadata import distribution
+audit = runpy.run_path("tools/qualification/installed_identity.py")
+site = Path(sysconfig.get_path("purelib")).resolve()
+for project, module in (("components/cli", "winding_field"), ("components/core", "field_store")):
+    origin = Path(importlib.util.find_spec(module).origin).resolve(strict=True)
+    if not origin.is_relative_to(site) or origin.is_relative_to(sys.argv[1]) or origin.is_relative_to(Path.cwd()):
+        raise SystemExit(f"Unexpected source import: {module}")
+    meta = tomllib.loads((Path(project) / "pyproject.toml").read_text())["project"]
+    url = json.loads(distribution(meta["name"]).read_text("direct_url.json") or "{}")
+    if url.get("dir_info", {}).get("editable"):
+        raise SystemExit(f"Editable install: {module}")
+    print(json.dumps(audit["check"](meta, audit["payload"](Path.cwd(), project, Path("audit")))))
+' "$root" >&2
 if [[ $1 == tiles ]]; then
     "$SCIENCE_PYTHON" -I -B tests/integration/scroll_tile_product.py
 else

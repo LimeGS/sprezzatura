@@ -44,10 +44,13 @@ Use a full Git clone for the [historical product checks](../../tools/qualificati
 The launcher extracts the scripts, both matrices, the check inventory and the
 source audit from `b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd` into a fresh
 temporary directory. It checks their SHA-256 digests before execution.
+The active `records/operation-checks.json` must match the archived bytes.
 The science and tile checks restore the integrated CLI and its fixtures from
 `7f490220a1b0afb495482d8ac4fd537898c063e7` and the Core Python files from
 `2a158bd47a8ef9ac188b89c1467e47cd8d433306` there. The scripts compare the
-installed modules with those sources. The launcher removes the directory on exit.
+installed modules with those sources. Use a separate environment outside the
+checkout. The launcher rejects editable installations and shadowed imports.
+It removes the directory on exit.
 
 Run the 23 historical unit tests and the launcher checks without science packages:
 

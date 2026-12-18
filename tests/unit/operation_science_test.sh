@@ -28,9 +28,31 @@ sed 's/^382cbaaa/00000000/' "$runner" > "$tmp/empty/$runner"
 if bash "$tmp/empty/$runner" source operation_science >"$tmp/error" 2>&1; then exit 1; fi
 grep -q 'operation_science.py' "$tmp/error"
 
-# Exercise the CLI and Core restoration without importing either wheel.
-SCIENCE_PYTHON=$(command -v "$PYTHON") bash "$runner" science "$tmp/report.json" --help > "$tmp/help"
-grep -q -- '--isolate-groups' "$tmp/help"
+# A permutation still has 60 unique comparators with valid function names.
+cp "$runner" "$tmp/empty/$runner"
+mkdir "$tmp/empty/records"
+checks=records/operation-checks.json
+jq '.["wf.calibrate_spiral"] as $a | .["wf.calibrate_spiral"] = .["wf.cut_range"] | .["wf.cut_range"] = $a' \
+    "$checks" > "$tmp/empty/$checks"
+if bash "$tmp/empty/$runner" source operation_science >"$tmp/error" 2>&1; then exit 1; fi
+grep -q 'Active records/operation-checks.json differs' "$tmp/error"
+cp "$checks" "$tmp/empty/$checks"
+
+# A .pth editable install selects exact CLI bytes in the candidate checkout.
+git archive 7f490220a1b0afb495482d8ac4fd537898c063e7 components/cli/src | tar -xf - -C "$tmp/empty"
+"$PYTHON" -I -B -m venv --without-pip "$tmp/venv"
+export SCIENCE_PYTHON="$tmp/venv/bin/python"
+site=$("$SCIENCE_PYTHON" -IB -c 'import sysconfig; print(sysconfig.get_path("purelib"))')
+echo "$tmp/empty/components/cli/src" > "$site/candidate.pth"
+if bash "$tmp/empty/$runner" science "$tmp/report.json" --help >"$tmp/error" 2>&1; then exit 1; fi
+grep -q 'Unexpected source import: winding_field' "$tmp/error"
+cp -r "$tmp/empty/components/cli/src/winding_field" "$site/"
+dist="$site/winding_field_cli-2.1.1.dist-info"
+mkdir "$dist"
+printf 'Name: winding-field-cli\nVersion: 2.1.1\n' > "$dist/METADATA"
+echo '{"dir_info":{"editable":true}}' > "$dist/direct_url.json"
+if bash "$tmp/empty/$runner" science "$tmp/report.json" --help >"$tmp/error" 2>&1; then exit 1; fi
+grep -q 'Editable install: winding_field' "$tmp/error"
 [[ ! -e $tmp/report.json ]]
 bash "$runner" unit 2>&1 | tee "$tmp/result"
 grep -q '^Ran 23 tests in ' "$tmp/result"

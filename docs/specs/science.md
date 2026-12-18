@@ -291,7 +291,7 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** Runs start child processes and write artifacts. Pre-run hashing can warm filesystem caches. The results describe only the measured host and case.
 
-**Implementation** `benchmarks/paired.cpp`, `benchmarks/paired.hpp`, `benchmarks/bench.hpp`, `tools/oracles/ramp.py`, `benchmarks/coarse.cpp`, `tools/oracles/exact.cpp`, `benchmarks/row_storage.cpp`
+**Implementation** `benchmarks/paired.cpp`, `benchmarks/paired.hpp`, `benchmarks/bench.hpp`, `tools/oracles/ramp.sh`, `benchmarks/coarse.cpp`, `tools/oracles/exact.cpp`, `benchmarks/row_storage.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

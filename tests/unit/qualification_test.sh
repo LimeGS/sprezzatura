@@ -14,6 +14,12 @@ export QUALIFICATION_EVIDENCE="$tmp/evidence"
 cat > "$PYTHON" <<'SH'
 #!/usr/bin/env bash
 set -eu
+if [[ $# == 3 && $1 == -I && $2 == -B && $3 == */tests/integration/cudss_direct.py ]]; then
+    [[ -f $3 ]]
+    echo tools/ci/replay_slim.sh >> "$LOG"
+    [[ $FAIL != tools/ci/replay_slim.sh ]]
+    exit
+fi
 [[ $# == 2 && $1 == -I && -f $2 ]]
 printf '%s\n' "$2" >> "$LOG"
 [[ $2 != "$FAIL" ]]
@@ -78,8 +84,12 @@ jq -e --arg head "$(git rev-parse HEAD)" --arg out "$tmp/no output" --arg root "
     $jobs.browser.argv[-1] == ($out + "/ct/sprezzatura") and
     ($jobs.studio.argv | index("STUDIO_TEST_ENGINE=" + $jobs.browser.argv[-1]) != null) and
     ($jobs["ct-sampling"].argv | index("python/sprezzatura/tests/native_ct.py") != null) and
+    $jobs["ct-zarr"].argv == ["env",$jobs["ct-sampling"].argv[1],env.SCIENCE_PYTHON,"-I",
+        "python/sprezzatura/tests/native_zarr.py",($out + "/ct/engine/tests/workflow_arrays_test")] and
     ($jobs["grid-reference"].argv | index("python/sprezzatura/tests/native_grid.py") != null) and
-    $jobs["slim-host"].argv[2] == "tests/integration/cudss_direct.py" and
+    $jobs["slim-host"].argv == ["bash","tools/ci/replay_slim.sh","host",env.SCIENCE_PYTHON] and
+    $jobs["fibre-adapter"].argv == ["bash","tools/oracles/fibre.sh",env.SCIENCE_PYTHON,($out + "/ct/sprezzatura-nn")] and
+    $jobs.catalog.argv == ["env",("PYTHON=" + env.PYTHON),"bash","tools/repo/catalog.sh","--check"] and
     $jobs["field-buffers"].argv[2] == "python/sprezzatura/tests/native_buffers.py" and
     all(["gpu-single","gpu-multi"][]; . as $name | $jobs[$name] |
         .backend == "cuda" and (.argv | index("GPU_PROFILE=extended") != null) and
@@ -97,15 +107,17 @@ jq -e 'any(.plan[]; .name == "packages" and (.argv | index("--with-reference") !
 grep -Fq '$build/native_inference_chain' tests/scripts/check-cpp-package.sh
 
 printf '%s\n' python/sprezzatura/tests/{sdk_rollback,native_{field,preconditioners,schwarz,plan,relations,buffers,coarse,energy,exact,blocks}}.py \
-    tests/integration/cudss_direct.py > "$tmp/suites"
+    tools/ci/replay_slim.sh > "$tmp/suites"
 jq -er '.plan[] | select(.name | test("^(field-|sdk-rollback$|slim-host$)")) |
-    if .requires == ["ct-native","installed-identity"] and .argv == [env.SCIENCE_PYTHON,"-I",.argv[2]]
+    if .requires != ["ct-native","installed-identity"] then error(.name)
+    elif .name == "slim-host" then .argv[1]
+    elif .argv == [env.SCIENCE_PYTHON,"-I",.argv[2]]
     then .argv[2] else error(.name) end' "$tmp/qualify" | diff -u "$tmp/suites" -
 while IFS= read -r suite; do
     [[ -f $suite ]]
     if grep -Eq 'from winding_field[ .]' "$suite"; then exit 1; fi
 done < "$tmp/suites"
-for failure in '' python/sprezzatura/tests/native_field.py; do
+for failure in '' python/sprezzatura/tests/native_field.py tools/ci/replay_slim.sh; do
     export LOG="$tmp/log" FAIL="$failure"
     : > "$LOG"
     code=0

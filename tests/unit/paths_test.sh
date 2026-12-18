@@ -17,14 +17,9 @@ while IFS=$'\t' read -r key arg; do
     [[ -e $arg ]] || fail "check.commands()[$key]: missing $arg"
 done < "$work/commands"
 
-if [[ -f tools/qualification/qualification.sh ]]; then
-    qualification=(bash tools/qualification/qualification.sh)
-else
-    qualification=("$python" -B tools/qualification/qualification.py)
-fi
-"${qualification[@]}" qualify --plan > "$work/plan"
+PYTHON="$python" bash tools/qualification/qualification.sh qualify --plan > "$work/plan"
 jq -er '.plan[] | select(.name | test("^(sdk-rollback|field-.+|slim-host)$")) |
-    [.name, .argv[-1]] | @tsv' "$work/plan" > "$work/suites"
+    [.name, (if .name == "slim-host" then .argv[1] else .argv[-1] end)] | @tsv' "$work/plan" > "$work/suites"
 while IFS=$'\t' read -r key script; do
     [[ -f $script ]] || fail "FIELD_SUITES[$key]: missing $script"
 done < "$work/suites"

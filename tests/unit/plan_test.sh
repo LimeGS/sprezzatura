@@ -13,6 +13,8 @@ check=(bash tools/repo/check.sh)
 for group in check-fast verify-pilot; do
     "${check[@]}" "$group" --commands | jq -e '
         .["docs-audit-test"] == ["make","docs-audit-test"] and
+        .["cli-import"] == ["bash","tests/unit/cli_import_test.sh"] and
+        .["golden-cpu"][0:2] == ["bash","tests/unit/golden_cpu_test.sh"] and
         .["plan-test"] == ["bash","tests/unit/plan_test.sh"]' >/dev/null
 done
 "${check[@]}" --commands | jq -e '

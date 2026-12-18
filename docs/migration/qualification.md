@@ -86,7 +86,7 @@ UUIDs in `CUDA_VISIBLE_DEVICES` for `compare-gpus`. Use a new log.
 
 ```sh
 (set -C
- "$RUN/multigpu/ci-python/bin/python" -I tools/qualification/qualification.py compare-gpus > "$RUN/multigpu.log")
+ PYTHON="$RUN/multigpu/ci-python/bin/python" bash tools/qualification/qualification.sh compare-gpus > "$RUN/multigpu.log")
 ```
 
 The standalone command emits the measurement only. The second colour
@@ -179,7 +179,7 @@ make verify CORE=/path/to/winding-field CLI=/path/to/winding-field-cli OUT=/tmp/
   Schwarz FP32/FP64 comparison. The full CPU campaign runs the installed
   `scientific-sdk` case with `--sheets` to publish LSCM UV and CT products
   from the synthetic reconstruction. This requires a readable memory cgroup
-  on Linux. The shorter `"$SCIENCE_PYTHON" -I tools/qualification/qualification.py field-sdk`
+  on Linux. The shorter `PYTHON="$SCIENCE_PYTHON" bash tools/qualification/qualification.sh field-sdk`
   check stops at the atlas for this fixture. Tests run with CUDA hidden. Explicit
   references enable the frozen Python comparison. `test-resume` is a
   smaller selection for checkpoint changes.
@@ -394,7 +394,7 @@ To inspect a prepared inventory without running hardware jobs, set
 `QUALIFICATION_EVIDENCE` to the campaign directory and run the following.
 
 ```sh
-python -I tools/qualification/qualification.py check-matrix "$QUALIFICATION_EVIDENCE"
+bash tools/qualification/qualification.sh check-matrix "$QUALIFICATION_EVIDENCE"
 ```
 
 The matrix command reports unresolved checks in `outstanding`. Exit 2

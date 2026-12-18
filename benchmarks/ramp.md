@@ -20,7 +20,7 @@ test -z "$(git -C "$CORE" status --porcelain)"
 ```
 
 1. Protect that checkout from writes. Select the historical Python environment with NumPy, SciPy and Torch.
-2. Set `CORE` to that checkout and `ORACLE_ROOT` to a read-only snapshot containing `tools/oracles/oracle.py` and `tests/fixtures/oracle`.
+2. Set `CORE` to that checkout. Choose a new external `ORACLE_ROOT` for the adapter and fixtures from `f89964d`. Keep this snapshot intact until the run completes.
 3. Set `NATIVE` to the frozen executable. Select the CPU reference environment.
 4. Choose new `PROTOCOL` and `RUN` directories outside the repository. Use absolute paths throughout.
 5. Run the commands from the repository root.
@@ -28,7 +28,7 @@ test -z "$(git -C "$CORE" status --porcelain)"
 ```sh
 make -f benchmarks/Makefile build/benchmarks/paired
 export PYTHONDONTWRITEBYTECODE=1 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-"$CORE_PYTHON" tools/oracles/ramp.py freeze "$PROTOCOL" "$CORE" "$ORACLE_ROOT" "$NATIVE"
+CORE_PYTHON="$CORE_PYTHON" bash tools/oracles/ramp.sh freeze "$PROTOCOL" "$CORE" "$ORACLE_ROOT" "$NATIVE"
 build/benchmarks/paired run "$PROTOCOL/lock.json" "$RUN" --case ramp
 build/benchmarks/paired report "$RUN"
 ```
@@ -42,7 +42,7 @@ digest to identify the measured binary.
 
 ## Acceptance and measurement
 
-The [ramp adapter](../tools/oracles/ramp.py) sets one thread and a 60-second timeout per
+The [ramp adapter](../tools/oracles/ramp.sh) sets one thread and a 60-second timeout per
 launch. It requests two warm-up pairs and ten measured pairs with order seed
 20261211. The [paired protocol](../docs/migration/benchmarks.md) defines
 the timing screen, bootstrap intervals and exit codes.

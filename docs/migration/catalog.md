@@ -3,7 +3,7 @@
 ## Reproduce the inventory
 
 1. Use CPython 3.12 from the repository root.
-2. Run `python tools/repo/catalog.py --check` to compare imported components with the recorded inventory.
+2. Run `bash tools/repo/catalog.sh --check` to compare imported components with the recorded inventory.
 3. Check the exit code and JSON status. A matching comparison returns zero and `PASS`.
 4. If the comparison fails, inspect source changes before regenerating any files.
 5. Verify the Git trees separately. The script reads current contents of tracked files.

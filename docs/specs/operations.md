@@ -20,16 +20,16 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** Execution starts subprocesses and can build, install or start services. Keep logs private. A plan leaves the selected output untouched.
 
-**Implementation** `Makefile`, `tools/qualification/qualification.py`
+**Implementation** `Makefile`, `tools/qualification/qualification.sh`, `tools/qualification/qualification.cpp`, `tools/qualification/qualification_main.cpp`, `tools/qualification/installed_proof.sh`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-001 | `docs/migration/qualification.md` | WHEN the operator requests a plan, the launcher MUST report `NOT_RUN`. | Request a release plan and check the returned status even when plan generation exits zero. | TEST | `tests/unit/qualification_test.py` |
-| OPS-002 | `docs/migration/qualification.md` | WHEN the operator requests a plan, the launcher MUST preserve the selected output path. | Request a dry plan with an unused path and confirm that the directory remains absent. | TEST | `tests/unit/qualification_test.py` |
-| OPS-003 | `docs/migration/qualification.md` | IF a required input is missing, THEN the launcher MUST block the dependent job. | Remove a required input and confirm a `BLOCKED` job record without child execution. | TEST | `tests/unit/qualification_test.py` |
-| OPS-004 | `docs/migration/qualification.md` | IF a pytest suite skips a case, THEN the launcher MUST NOT report campaign success. | Submit valid JUnit with two skipped cases. Verify an inconclusive job and both skip reasons in its record. | TEST | `tests/unit/qualification_test.py` |
-| OPS-005 | `docs/migration/qualification.md` | IF JUnit counts contradict recorded cases, THEN the launcher MUST reject the suite. | Declare two tests for one case and check that `junit_status` returns `FAIL`. | TEST | `tests/unit/qualification_test.py` |
-| OPS-006 | `docs/migration/qualification.md` | IF the source revision changes during execution, THEN the launcher MUST NOT report campaign success. | Change HEAD across otherwise successful checks and verify the inconclusive verdict and unverified tree flag. | TEST | `tests/unit/qualification_test.py` |
+| OPS-001 | `docs/migration/qualification.md` | WHEN the operator requests a plan, the launcher MUST report `NOT_RUN`. | Request a release plan and check the returned status even when plan generation exits zero. | TEST | `tests/unit/qualification_test.sh` |
+| OPS-002 | `docs/migration/qualification.md` | WHEN the operator requests a plan, the launcher MUST preserve the selected output path. | Request a dry plan with an unused path and confirm that the directory remains absent. | TEST | `tests/unit/qualification_probes.sh` |
+| OPS-003 | `docs/migration/qualification.md` | IF a required input is missing, THEN the launcher MUST block the dependent job. | Remove a required input and confirm a `BLOCKED` job record without child execution. | TEST | `tests/unit/qualification_test.cpp` |
+| OPS-004 | `docs/migration/qualification.md` | IF a pytest suite skips a case, THEN the launcher MUST NOT report campaign success. | Submit valid JUnit with two skipped cases. Verify an inconclusive job and both skip reasons in its record. | TEST | `tests/unit/qualification_test.cpp` |
+| OPS-005 | `docs/migration/qualification.md` | IF JUnit counts contradict recorded cases, THEN the launcher MUST reject the suite. | Declare two tests for one case and check that `junit_status` returns `FAIL`. | TEST | `tests/unit/qualification_test.cpp` |
+| OPS-006 | `docs/migration/qualification.md` | IF the source revision changes during execution, THEN the launcher MUST NOT report campaign success. | Change HEAD across otherwise successful checks and verify the inconclusive verdict and unverified tree flag. | TEST | `tests/unit/qualification_test.cpp` |
 
 ## C-OPS-002 Release evidence
 
@@ -47,18 +47,18 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The checker reads Git, local records and artifacts. It does not repeat hardware experiments or authorize deployment.
 
-**Implementation** `tools/qualification/qualification.py`, `tools/qualification/verify_cli_import.sh`, `tools/qualification/cli_import.jq`, `studio/packages/contracts/studio_contracts/candidate.py`
+**Implementation** `tools/qualification/matrix.cpp`, `tools/qualification/check_matrix.sh`, `tools/qualification/verify_cli_import.sh`, `tools/qualification/cli_import.jq`, `studio/packages/contracts/studio_contracts/candidate.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-007 | `docs/migration/qualification.md` | The release checker MUST reject gate receipts for a different revision. | Replace the reviewed commit in one gate receipt and update its digest. Confirm that the gate remains outstanding. | TEST | `tests/unit/qualification_test.py` |
-| OPS-008 | `docs/migration/qualification.md` | The release checker MUST reject an incomplete Studio operation inventory. | Give the deployed contract a second copy of one operation and check the inventory gap. | TEST | `tests/unit/qualification_test.py` |
-| OPS-009 | `docs/migration/qualification.md` | The release checker MUST reject a deployed runtime that differs from its lock. | Change only the image ID in the adjacent lock. Confirm the candidate runtime gap. | TEST | `tests/unit/qualification_test.py` |
-| OPS-010 | `docs/migration/qualification.md` | The release checker MUST reject gate artifacts with mismatched SHA-256 digests. | Declare 64 zeros as the digest of the existing multi-GPU receipt. Verify that the gate remains outstanding. | TEST | `tests/unit/qualification_test.py` |
-| OPS-011 | `docs/migration/qualification.md` | The release checker MUST reject duplicate keys in submitted JSON receipts. | Repeat a receipt key and recompute its file digest. Confirm that the gate remains outstanding. | TEST | `tests/unit/qualification_test.py` |
-| OPS-012 | `docs/migration/qualification.md` | The CLI product gate MUST require passing CPU and CUDA comparisons. | Submit a passing CPU verdict without CUDA evidence. Confirm that the full product gate remains inconclusive. | TEST | `tests/unit/qualification_test.py` |
-| OPS-097 | `docs/migration/operation-replay.md` | The operation product gate MUST reject host observations as evidence of delivery. | Submit renamed observations and intermediate checkpoints with correct hashes. Require rejection. | TEST | `tests/unit/qualification_test.py` |
-| OPS-098 | `docs/migration/operation-replay.md` | The operation product gate MUST reject incomplete current results. | Nest skipped, diagnostic and paused results under a passing status. Require rejection. Accept a completed restart with a pause confined to its history. | TEST | `tests/unit/qualification_test.py` |
+| OPS-007 | `docs/migration/qualification.md` | The release checker MUST reject gate receipts for a different revision. | Replace the reviewed commit in one gate receipt and update its digest. Confirm that the gate remains outstanding. | TEST | `tests/unit/matrix_test.cpp` |
+| OPS-008 | `docs/migration/qualification.md` | The release checker MUST reject an incomplete Studio operation inventory. | Give the deployed contract a second copy of one operation and check the inventory gap. | TEST | `tests/unit/matrix_test.cpp` |
+| OPS-009 | `docs/migration/qualification.md` | The release checker MUST reject a deployed runtime that differs from its lock. | Change only the image ID in the adjacent lock. Confirm the candidate runtime gap. | TEST | `tests/unit/matrix_test.cpp` |
+| OPS-010 | `docs/migration/qualification.md` | The release checker MUST reject gate artifacts with mismatched SHA-256 digests. | Declare 64 zeros as the digest of the existing multi-GPU receipt. Verify that the gate remains outstanding. | TEST | `tests/unit/matrix_test.cpp` |
+| OPS-011 | `docs/migration/qualification.md` | The release checker MUST reject duplicate keys in submitted JSON receipts. | Repeat a receipt key and recompute its file digest. Confirm that the gate remains outstanding. | TEST | `tests/unit/matrix_test.cpp` |
+| OPS-012 | `docs/migration/qualification.md` | The CLI product gate MUST require passing CPU and CUDA comparisons. | Submit a passing CPU verdict without CUDA evidence. Confirm that the full product gate remains inconclusive. | TEST | `tests/unit/matrix_test.cpp` |
+| OPS-097 | `docs/migration/operation-replay.md` | The operation product gate MUST reject host observations as evidence of delivery. | Submit renamed observations and intermediate checkpoints with correct hashes. Require rejection. | TEST | `tests/unit/matrix_test.cpp` |
+| OPS-098 | `docs/migration/operation-replay.md` | The operation product gate MUST reject incomplete current results. | Nest skipped, diagnostic and paused results under a passing status. Require rejection. Accept a completed restart with a pause confined to its history. | TEST | `tests/unit/matrix_test.cpp` |
 
 ## C-OPS-003 Installed distributions
 
@@ -206,16 +206,16 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The launcher starts real GPU workloads. Keep raw logs private. The wrapper does not install packages or change device visibility.
 
-**Implementation** `tools/ci/prepare_gpu.sh`, `tools/ci/qualify_gpu.sh`, `tools/ci/gpu_environment.sh`, `tools/qualification/qualification.py`, `.github/workflows/gpu-qualification.yml`
+**Implementation** `tools/ci/prepare_gpu.sh`, `tools/ci/qualify_gpu.sh`, `tools/ci/gpu_environment.sh`, `tools/qualification/qualification.cpp`, `python/sprezzatura/tests/compare_gpus.py`, `.github/workflows/gpu-qualification.yml`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | OPS-034 | `docs/migration/gpu-runner.md` | The default GPU launcher MUST require both hardware campaigns. | Fail one campaign in the launcher fixture. Confirm both target names and a nonzero launcher exit. | TEST | `tests/unit/gpu_launcher_test.sh` |
 | OPS-035 | `docs/migration/gpu-runner.md` | WHERE single-device mode is selected, the launcher MUST run only `test-cuda`. | Pass `--single` in the launcher fixture. Confirm one campaign and no multi-GPU receipt. | TEST | `tests/unit/gpu_launcher_test.sh` |
 | OPS-036 | `docs/migration/gpu-runner.md` | IF the reviewed checkout changes during qualification, THEN the launcher MUST reject the run. | Modify the fixture checkout before the final comparison. Verify nonzero exit and the checkout diagnostic. | TEST | `tests/unit/gpu_launcher_test.sh` |
-| OPS-037 | `docs/migration/qualification.md` | The multi-GPU comparison MUST require two distinct physical GPUs. | Map both visible ordinals to one board in the inventory fixture and confirm rejection. | TEST | `tests/unit/qualification_test.py` |
-| OPS-038 | `docs/migration/qualification.md` | The multi-GPU checker MUST reject a broken checkpoint handoff. | Change the restart segment's starting digest alone. Verify that the measurement fails validation. | TEST | `tests/unit/qualification_test.py` |
-| OPS-039 | `docs/migration/qualification.md` | The multi-GPU checker MUST reject differing final fields. | Mutate the resumed field digest in the synthetic receipt. Check for a rejected measurement. | TEST | `tests/unit/qualification_test.py` |
+| OPS-037 | `docs/migration/qualification.md` | The multi-GPU comparison MUST require two distinct physical GPUs. | Map both visible ordinals to one board in the inventory fixture and confirm rejection. | TEST | `tests/unit/qualification_probes.sh` |
+| OPS-038 | `docs/migration/qualification.md` | The multi-GPU checker MUST reject a broken checkpoint handoff. | Change the restart segment's starting digest alone. Verify that the measurement fails validation. | TEST | `tests/unit/qualification_test.cpp` |
+| OPS-039 | `docs/migration/qualification.md` | The multi-GPU checker MUST reject differing final fields. | Mutate the resumed field digest in the synthetic receipt. Check for a rejected measurement. | TEST | `tests/unit/qualification_test.cpp` |
 | OPS-040 | `docs/migration/gpu-runner.md` | The private GPU workflow MUST restrict execution to reviewed revisions on `main`. | Inspect the job predicate for manual dispatch, private repository identity, main ref and exact input SHA equality. | INSPECTION | `.github/workflows/gpu-qualification.yml` |
 
 ## C-OPS-009 Standalone GPU smoke test

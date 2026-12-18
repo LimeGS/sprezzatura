@@ -63,7 +63,8 @@ run_check slim bash tools/ci/ci_slim.sh "$build" "$prefix"
 profile_slim() {
     local plugin="$build/libwf_cudss.so" digest
     digest=$(sha256sum <"$plugin") || return 1
-    "$py" -I tools/ci/bench_slim_direct.py \
+    bash tools/ci/build_slim_checks.sh "$build/slim" || return 1
+    bash tools/ci/slim_profiles.sh "$build/slim/slim-check" "$py" \
         --candidate "$plugin" --candidate-sha256 "${digest%% *}"
 }
 run_check slim-profile profile_slim

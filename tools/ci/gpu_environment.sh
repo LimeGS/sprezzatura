@@ -69,7 +69,7 @@ architectures() {
     [[ $status =~ ^True\ ([0-9]+)$ ]] && ((BASH_REMATCH[1] >= devices)) ||
         fail "Require $devices usable CUDA device(s)"
     if [[ $devices == 2 ]]; then
-        "$py" -I -B -c 'import sys,torch; sys.path.insert(0,sys.argv[1]); from tools.qualification.qualification import gpu_inventory; gpu_inventory(torch)' "$root"
+        "$py" -I -B "$root/python/sprezzatura/tests/compare_gpus.py" --inventory
     fi
     caps=$("$py" -I -c 'import sys,torch; [print(*torch.cuda.get_device_capability(i)) for i in range(int(sys.argv[1]))]' "$devices")
     [[ $(wc -l <<< "$caps") == "$devices" ]] || fail "Invalid CUDA inventory"

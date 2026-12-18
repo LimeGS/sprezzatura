@@ -98,7 +98,7 @@ make -C studio smoke
 make -C studio e2e
 bash tests/scripts/native-real-crop.sh "$PWD/build/studio" /tmp/sprezzatura-crop 0
 make qualify PLAN=1
-python tools/qualification/qualification.py check-matrix
+bash tools/qualification/qualification.sh check-matrix
 ```
 
 Install the locked [Studio test dependencies](../../studio/README.md) first. Use a fresh crop directory. The final command returns a nonzero status while release evidence is missing. The plan does not execute hardware tests.

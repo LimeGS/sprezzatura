@@ -8,7 +8,7 @@ locks=$ci/locks
 mkdir -p "$locks"
 cp tools/ci/gpu_environment.sh "$guard"
 cp tools/ci/locks/*cu12* "$locks/"
-ln -s "$PWD/tools/qualification" "$ci/../qualification"
+ln -s "$PWD/python" "$work/checkout/python"
 "$python" -I -m venv --without-pip "$work/science"
 py=$work/science/bin/python
 site=$work/science/lib/python3.12/site-packages

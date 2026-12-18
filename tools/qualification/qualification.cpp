@@ -40,8 +40,13 @@ const std::pair<string, string> fields[] = {
     {"field-energy", "python/sprezzatura/tests/native_energy.py"},
     {"field-exact", "python/sprezzatura/tests/native_exact.py"},
     {"field-blocks", "python/sprezzatura/tests/native_blocks.py"},
-    {"slim-host", "tests/integration/cudss_direct.py"},
+    {"slim-host", "tools/ci/replay_slim.sh"},
 };
+
+Args field_command(const string& python, const string& name, const string& script) {
+    if (name == "slim-host") return {"bash", script, "host", python};
+    return {python, "-I", script};
+}
 
 string env(const char* key, const string& fallback = {}) {
     const char* value = std::getenv(key);
@@ -91,7 +96,7 @@ Plan plan(const string& action, const fs::path& out, const string& head, const s
     };
     if (verify) {
         add("fast", {"make", "check-fast", "PYTHON=" + py});
-        add("catalog", {py, "tools/repo/catalog.py", "--check"});
+        add("catalog", {"env", "PYTHON=" + py, "bash", "tools/repo/catalog.sh", "--check"});
     }
     if (cpu || resume || lean) add("native", {"bash", "tests/scripts/native.sh", out / "native"});
     if (cpu) {
@@ -124,14 +129,15 @@ Plan plan(const string& action, const fs::path& out, const string& head, const s
         add("ct-sampling", {"env", "SPREZZATURA_LIBRARY=" + (build / ("libsprezzatura"s + suffix)).string(),
                             science, "-I", "python/sprezzatura/tests/native_ct.py", build / ("libwf_ct"s + suffix)},
             installed);
-        add("fibre-adapter", {science, "-I", "tests/integration/pinned_fibre_oracle.py", build / "sprezzatura-nn"},
+        add("fibre-adapter", {"bash", "tools/oracles/fibre.sh", science, build / "sprezzatura-nn"},
             installed);
-        add("ct-zarr", {science, "-I", "tests/integration/native_zarr.py", build / "engine/tests/workflow_arrays_test"},
+        add("ct-zarr", {"env", "SPREZZATURA_LIBRARY=" + (build / ("libsprezzatura"s + suffix)).string(),
+                        science, "-I", "python/sprezzatura/tests/native_zarr.py", build / "engine/tests/workflow_arrays_test"},
             installed);
         add("grid-reference", {science, "-I", "python/sprezzatura/tests/native_grid.py", build / "grid_test"}, installed);
     }
     if (cpu) {
-        for (const auto& [name, script] : fields) add(name, {science, "-I", script}, installed);
+        for (const auto& [name, script] : fields) add(name, field_command(science, name, script), installed);
         add("amg-native", {"bash", "tools/oracles/run.sh", "amg_oracle", binary}, {"native"});
         add("amg", {science, "-I", "tools/oracles/amg_oracle.py", binary}, {"native", "installed-identity"});
         tests("core-cpu", {"--cov=src", "--cov-report=term-missing"});
@@ -365,7 +371,7 @@ int field_sdk(const string& python) {
     bool failed = false;
     for (const auto& [name, script] : fields) {
         std::cout << script << std::endl;
-        if (run({name, {python, "-I", script}})) failed = true;
+        if (run({name, field_command(python, name, script)})) failed = true;
     }
     return failed;
 }

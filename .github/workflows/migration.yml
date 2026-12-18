@@ -52,7 +52,7 @@ jobs:
         run: |
           bash tools/ci/locked_cpu.sh fingerprint
           docker compose version
-          python -c 'from tools.qualification.golden_cpu import replay_profile; print(replay_profile())'
+          bash tools/qualification/golden_cpu.sh --profile
   cpp:
     name: Standalone C++ source distribution
     if: >-

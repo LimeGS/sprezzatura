@@ -146,7 +146,7 @@ Hardware campaigns and full release checks use separate environments.
 | `make test-packages`, isolated product checks and `make test-profiles` | PASS. The SDK profile records 37 tests. These counts overlap other checks. |
 | `tools/packaging/package-cpp.sh` and archive checksum checks | PASS. 223 regular source files and 93 regular binary-package files. Neither archive contains Python source or notebooks. |
 | `make qualify PLAN=1` | Plan generated. Campaign execution remained NOT_RUN. |
-| `python -I tools/qualification/qualification.py check-matrix docs/migration` | Expected release refusal, exit 2. The historical inventory has 245 outstanding entries. |
+| `bash tools/qualification/qualification.sh check-matrix docs/migration` | Expected release refusal, exit 2. The historical inventory has 245 outstanding entries. |
 
 The last row comprises four obligations for each of 59 operations, plus nine release or identity items.
 These include the Studio inventory, repository and component identities, a real scroll, macOS arm64, Playwright with OIDC, GPU SLIM, multiple GPUs and P01.

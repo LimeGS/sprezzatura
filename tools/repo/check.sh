@@ -5,7 +5,8 @@ script=$(realpath -- "$0")
 root=${script%/tools/repo/check.sh}
 FAST=(
     sources source-tests source-counts unit plan-test certificate sdk-unit package-unit cpu-package image
-    notebooks native-profiles native-routes ci-runner gpu-environment gpu-launcher
+    notebooks native-profiles native-routes science-inventory ci-runner gpu-environment gpu-launcher
+    cli-import golden-cpu matrix qualification catalog-test slim-replay slim-unit
     studio-unit history sheet-replay docs-audit-test evidence remote-cpu opencode paths core-boundary operation-science
 )
 PARITY=(native oracle schwarz)
@@ -93,6 +94,14 @@ command_for() {
         paths) cmd=(bash tests/unit/paths_test.sh "$py") ;;
         core-boundary) cmd=(bash tests/unit/core_boundary_test.sh "$py") ;;
         operation-science) cmd=(bash tests/unit/operation_science_test.sh "$py") ;;
+        cli-import) cmd=(bash tests/unit/cli_import_test.sh) ;;
+        golden-cpu) cmd=(bash tests/unit/golden_cpu_test.sh "$py") ;;
+        matrix) cmd=(make -f tools/qualification/matrix.mk test "PYTHON=$py") ;;
+        qualification) cmd=(env "PYTHON=$py" bash tests/unit/qualification_test.sh) ;;
+        catalog-test) cmd=(bash tests/unit/catalog_test.sh "$py") ;;
+        slim-replay) cmd=(bash tests/unit/slim_replay_test.sh) ;;
+        slim-unit) cmd=(bash tools/ci/replay_slim.sh unit "$py") ;;
+        science-inventory) cmd=(make -f tools/repo/science_inventory.mk test "PYTHON=$py") ;;
         certificate) cmd=(make -f tools/qualification/native_certificate.mk test) ;;
         sdk-unit) cmd=("$py" -m unittest discover -s python/sprezzatura/tests -p '*_test.py') ;;
         package-unit) cmd=(bash tests/unit/package_test.sh) ;;
@@ -109,7 +118,7 @@ command_for() {
         host) cmd=("$py" studio/tools/studio_matrix.py --host) ;;
         sheet-replay) cmd=(make --no-print-directory test-sheet-replay) ;;
         docs-audit-test) cmd=(make docs-audit-test) ;;
-        catalog) cmd=("$py" tools/repo/catalog.py --check) ;;
+        catalog) cmd=(env "PYTHON=$py" bash tools/repo/catalog.sh --check) ;;
         native) cmd=(bash tests/scripts/native.sh build/pilot ${binary:+"$binary"}) ;;
         schwarz)
             if [[ -n $core ]]; then

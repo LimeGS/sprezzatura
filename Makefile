@@ -18,7 +18,7 @@ CAMPAIGNS := test-cpu test-ct test-cuda test-multigpu test-resume verify-lean ru
 qualify-private-pilot:
 	@PYTHON="$(PYTHON)" bash tools/qualification/private_pilot.sh "$(OUT)" "$(or $(BUILD),build/release)"
 $(CAMPAIGNS):
-	@$(PYTHON) tools/qualification/qualification.py $@ $(if $(OUT),--output "$(OUT)") $(if $(filter 1,$(PLAN)),--plan)
+	@PYTHON="$(PYTHON)" bash tools/qualification/qualification.sh $@ $(if $(OUT),--output "$(OUT)") $(if $(filter 1,$(PLAN)),--plan)
 test-profiles:
 	@test -n "$(OUT)"
 	@$(PYTHON) python/sprezzatura/tests/sdk_profile.py --output "$(OUT)" $(if $(filter 1,$(BARE_RUNTIME)),--bare-runtime)
@@ -79,7 +79,7 @@ sources-check:
 core-reference:
 	@PYTHON="$(PYTHON)" bash tools/repo/sources.sh --prepare-core
 deps-audit:
-	@$(PYTHON) tools/repo/catalog.py --check
+	@PYTHON="$(PYTHON)" bash tools/repo/catalog.sh --check
 history-check:
 	@$(PYTHON) studio/tools/studio_matrix.py $(if $(HOST),--host $(if $(CLI),--cli "$(CLI)") $(if $(CORE),--core "$(CORE)"))
 baseline parity verify-pilot:
@@ -114,7 +114,7 @@ bench-workflow-check:
 
 .PHONY: test-slim-cuda coverage-native
 test-slim-cuda:
-	@$(PYTHON) -I tools/ci/check_slim_cuda.py
+	@bash tools/ci/replay_slim.sh cuda "$(PYTHON)"
 
 coverage-native:
 	@rm -rf build/coverage

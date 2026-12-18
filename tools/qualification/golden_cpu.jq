@@ -21,7 +21,10 @@ def exact($pins):
         all("baseline","current","candidate"; ($cost[.].openblas_cores | unique) == [$core]) and
         (if $core == "SkylakeX" then .scope == "golden-cpu" and .baseline == $pins
          else $core == "Haswell" and .scope == "ci-haswell-cpu" and .baseline == ($pins + haswell) end)
-     else .scope == "golden-cpu" and ($mode == "" or .baseline == $pins) end);
+     else .scope == "golden-cpu" and
+        ($mode == "" or ($mode == "--recorded" and .baseline == $pins and
+            .recorded_receipt_sha256 == "9df97bee2b4c51bfa50fbb999e11522eaafefb84c584e893090a5dfb29105dec"))
+     end);
 
 length == 1 and (.[0] |
     $recorded[0].golden.baseline as $pins |

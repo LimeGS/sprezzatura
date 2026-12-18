@@ -35,7 +35,12 @@ expect() {
 }
 run=$baseline
 expect '' PASS .
+recorded=$(sha256sum < records/evidence/20261212-cpu.json)
+run=$(jq --arg pin "${recorded%% *}" '.recorded_receipt_sha256=$pin' <<< "$baseline")
 expect --recorded PASS .
+expect --recorded FAIL 'del(.recorded_receipt_sha256)'
+expect --recorded FAIL '.recorded_receipt_sha256=null'
+expect --recorded FAIL '.recorded_receipt_sha256=("0"*64)'
 expect --recorded FAIL '.shared_runtime.dependency_graph.sha256="other"'
 expect --recorded FAIL '.candidate.extra=("a"*64)'
 expect '' FAIL '.resource_failures.current=["denied"]'

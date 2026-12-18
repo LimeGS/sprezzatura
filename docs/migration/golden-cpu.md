@@ -99,6 +99,23 @@ The launcher checks the product hashes and the dependency graph digest again
 before it returns success.
 The result covers neither CUDA SLIM nor the complete P01 campaign.
 
+### Comparison of the archived scripts
+
+We compared the Git blobs at `d8d9c6e` and `b2fd36d` with `git diff` and
+`git show REV:PATH | sha256sum`. The table gives SHA-256 prefixes.
+
+| Script | `d8d9c6e` | `b2fd36d` | Observed change |
+| --- | --- | --- | --- |
+| `tools/qualification/golden_cpu.py` | `78bb888e2a07` | `a9fc04fa82db` | The later script resolves archived Core via `core_tree`. Both expect the CLI in `HEAD`. |
+| `tools/qualification/verify_cli_import.py` | `5cb1c4fac8e2` | `6ada69509fc7` | The later script loads `core_tree` from the source audit. |
+| `tools/qualification/portable_cpu.py` | `1e9ecfb29d60` | `1e9ecfb29d60` | Identical bytes, including the UV threshold and topology checks. |
+| `tools/repo/sources.py` | `2c6dabf88373` | `ea7e8a4fa236` | The later audit restores archived Core and reconstructs A1 from the pinned import tree. |
+| `tools/ci/check_slim_cuda.py` | `5bf48a139078` | `f0403759ebde` | Only the path to `slim-cuda-observations.json` changed. |
+
+Both unit scripts, both integration scripts, the CPU receipt and the UV
+fixture were byte-identical across the two revisions. Only `d8d9c6e`
+contains the CLI tree required to run the complete historical comparison.
+
 ## Replaying the 2.1.1 reference
 
 On the locked Ubuntu 24.04 x86-64 job with Python 3.12.12, pass
@@ -112,7 +129,9 @@ bash tools/qualification/golden_cpu.sh --recorded --output "$RUNNER_TEMP/recorde
 The job requires the SHA-256 of
 [the reviewed receipt](../../records/evidence/20261212-cpu.json), both upstream identities
 and all nine prior product hashes. It fails even if the same discrepancy
-affects A, A1 and the candidate. The receipt identifies the original
+affects A, A1 and the candidate. The launcher checks `recorded_receipt_sha256`
+against `9df97bee2b4c51bfa50fbb999e11522eaafefb84c584e893090a5dfb29105dec`.
+The receipt identifies the original
 [hosted run](https://github.com/LimeGS/sprezzatura/actions/runs/48996171007).
 The candidate commit may change. A new campaign, verifier or reference
 requires separate review before the pin changes. Other platforms can run

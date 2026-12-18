@@ -4,6 +4,7 @@ import hashlib
 import importlib.util
 import json
 import math
+import os
 import shutil
 import subprocess
 import sys
@@ -120,6 +121,115 @@ class SDK(unittest.TestCase):
         self.assertIn(b"Unsupported winding-block-solve-v1", refused.stderr)
         self.assertFalse(self.workspace.exists())
 
+    def test_managed_console_rejects_workspace_aliases(self):
+        session = sp.Session(self.problem, self.workspace, backend="cpu", block_size=4)
+        session.run_policy(1, policy_sha256="8" * 64, decide=lambda event: False)
+        current = self.workspace / "CURRENT"
+        pointer = current.read_bytes()
+        journal = session._journal
+        history = {p.name: p.read_bytes() for p in journal.iterdir() if p.is_file()}
+        for suffix in ("/.", "/././", "/../native run/.", "/"):
+            with self.subTest(suffix=suffix):
+                result = subprocess.run(
+                    [
+                        "sprezzatura-sdk",
+                        "--block-size",
+                        "4",
+                        "resume",
+                        self.problem,
+                        str(self.workspace) + suffix,
+                        "1",
+                    ],
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(current.read_bytes(), pointer)
+                self.assertEqual(
+                    {p.name: p.read_bytes() for p in journal.iterdir() if p.is_file()},
+                    history,
+                )
+                self.assertEqual(result.returncode, 1)
+                self.assertIn(b"managed session requires run_policy", result.stderr)
+
+    def test_console_requires_compatible_frontend(self):
+        launcher = shutil.which("sprezzatura-sdk")
+        env = dict(os.environ, PATH="/nonexistent")
+        args = ["solve", self.problem, self.workspace, "1"]
+        prepared = self.root / "prepared only"
+        prepared.write_text(
+            '#!/bin/sh\nif [ "$1" = sdk ]; then exit 1; fi\n'
+            'exec sprezzatura-native "$@"\n'
+        )
+        prepared.chmod(0o700)
+        for incompatible in ("/bin/true", prepared):
+            failed = subprocess.run(
+                [launcher, "--executable", incompatible, *args],
+                env=env,
+                capture_output=True,
+                check=False,
+            )
+            self.assertEqual(failed.returncode, 1)
+            self.assertFalse(failed.stdout)
+            self.assertIn(b"SDK console", failed.stderr)
+            self.assertFalse(self.workspace.exists())
+        result = subprocess.check_output(
+            [launcher, "--executable", shutil.which("sprezzatura-native"), *args],
+            env=env,
+        )
+        self.assertEqual(
+            json.loads(result)["binary_sha256"], self.session.binary_sha256
+        )
+        snapshot = subprocess.check_output(
+            [
+                launcher,
+                "--executable",
+                prepared,
+                "snapshot",
+                self.problem,
+                self.workspace,
+            ]
+        )
+        self.assertEqual(
+            json.loads(snapshot)["binary_sha256"],
+            hashlib.sha256(prepared.read_bytes()).hexdigest(),
+        )
+
+    def test_console_never_accepts_child_checkpoint_requests(self):
+        from sprezzatura import cli, migration
+
+        child = self.root / "sprezzatura-native"
+        invoked = self.root / "invoked"
+        request = {
+            "method": "archive",
+            "source": "unrelated",
+            "destination": "unrequested",
+            "pins": {"checkpoint_sha256": "a" * 64, "run_sha256": "b" * 64},
+        }
+        child.write_text(
+            f"#!{sys.executable}\nimport os, sys\n"
+            "if sys.argv[1:] == ['sdk', '--version']:\n"
+            "    print('sprezzatura-sdk-console-v1')\n"
+            "    sys.exit(0)\n"
+            f"open({str(invoked)!r}, 'w').close()\n"
+            "if 'SPREZZATURA_CONSOLE_FD' in os.environ:\n"
+            "    fd = int(os.environ['SPREZZATURA_CONSOLE_FD'])\n"
+            f"    os.write(fd, {json.dumps(request).encode()!r} + b'\\n')\n"
+            "    os.read(fd, 4096)\n"
+            "sys.exit(1)\n"
+        )
+        child.chmod(0o700)
+        with (
+            patch.dict(os.environ, PATH=str(self.root)),
+            patch.object(sys, "argv", ["sprezzatura-sdk", "plan", str(self.problem)]),
+            patch.object(migration, "archive", return_value={}) as archive,
+            patch.object(migration, "rollback", return_value={}) as rollback,
+        ):
+            status = cli.main()
+            self.assertTrue(invoked.exists())
+            archive.assert_not_called()
+            rollback.assert_not_called()
+            self.assertEqual(status, 1)
+
     def test_console_checks_selected_executable_receipts(self):
         selected = self.root / "test solver"
         plan = json.dumps(asdict(self.session.plan))
@@ -148,6 +258,40 @@ class SDK(unittest.TestCase):
             self.assertTrue(invalid.stderr)
             self.assertFalse(invalid.stdout)
         self.assertEqual((self.workspace / "CURRENT").read_bytes(), before)
+
+    def test_console_compares_tolerance_as_binary64(self):
+        selected = self.root / "test solver"
+        plan = json.dumps(asdict(self.session.plan))
+        result = json.dumps(asdict(self.session.solve(1)))
+        for spelling, status in (
+            ("9.9999999999999998e-13", 2),
+            ("1.0000000000000002e-12", 1),
+        ):
+            with self.subTest(spelling=spelling):
+                receipt = result.replace('"rtol": 1e-12', f'"rtol": {spelling}')
+                self.assertNotEqual(receipt, result)
+                selected.write_text(
+                    f"#!/bin/sh\nif [ \"$1\" = inspect ]; then echo '{plan}'; exit 0; fi\n"
+                    f"echo '{receipt}'\nexit 2\n"
+                )
+                selected.chmod(0o700)
+                proc = subprocess.run(
+                    [
+                        "sprezzatura-sdk",
+                        "--executable",
+                        selected,
+                        "verify",
+                        self.problem,
+                        self.workspace,
+                    ],
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(proc.returncode, status, proc.stderr)
+                if status == 2:
+                    self.assertEqual(json.loads(proc.stdout)["rtol"], 1e-12)
+                else:
+                    self.assertIn(b"receipt differs from plan", proc.stderr)
 
     def test_parent_alias_is_bound_before_reserving_a_workspace(self):
         directory = self.root / "parent"

@@ -248,8 +248,8 @@ class Standalone(unittest.TestCase):
         )
         manifest.write_text(json.dumps(data))
         command = Path(sys.executable).with_name("sprezzatura-sdk")
-        native = Path(os.environ["WF_SOLVER_LIBRARY"]).parent
-        env = dict(os.environ, PATH=os.pathsep.join([str(native), os.environ["PATH"]]))
+        # Checkpoint commands use the caller's pins without launching a solver.
+        env = dict(os.environ, PATH="/nonexistent")
         backup, copy = self.root / "console archive", self.root / "console restore"
         for action, source, target in (
             ("archive", src, backup),

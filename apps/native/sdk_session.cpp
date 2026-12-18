@@ -188,8 +188,11 @@ void check_report(const std::string& raw, const Json& plan, const std::string& a
         if (right == std::string::npos) throw Error("invalid field");
         auto header = parse_json(raw.substr(0, left + 1) + raw.substr(right));
         if (!header.at("field").array().empty()) throw Error("invalid field");
-        for (const auto& [key, value] : plan.object())
-            if (header.at(key).dump() != value.dump()) throw Error("receipt differs from plan");
+        for (const auto& [key, value] : plan.object()) {
+            const auto& actual = header.at(key);
+            if (key == "rtol" ? actual.number() != value.number() : actual.dump() != value.dump())
+                throw Error("receipt differs from plan");
+        }
         const auto& values = header.object();
         if (values.size() != plan.object().size() + (action == "snapshot" ? 9U : 8U)
             || (action == "snapshot" && !sha(header.at("generation_sha256").str()))
@@ -229,7 +232,11 @@ struct Solver {
         if (!inspect) {
             problem = fs::absolute(problem);
             auto run = fs::absolute(args.paths[1]);
-            if (!run.has_filename()) run = run.parent_path();
+            // Derive the journal from the workspace name, even for run/./.
+            // Preserve the final component for the solver's O_NOFOLLOW check.
+            while (run != run.root_path() && (!run.has_filename() || run.filename() == "."))
+                run = run.parent_path();
+            if (run.filename() == "..") run = fs::canonical(run);
             workspace = fs::weakly_canonical(run.parent_path()) / run.filename();
             binary = digest(path);
         }

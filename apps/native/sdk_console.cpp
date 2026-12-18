@@ -2,15 +2,11 @@
 
 #include <algorithm>
 #include <charconv>
-#include <cstdlib>
-#include <fcntl.h>
 #include <iostream>
 #include <stdexcept>
-#include <unistd.h>
 
 namespace sdk {
 namespace {
-using wf::flow::parse_json;
 using Error = std::runtime_error;
 const Strings commands{"doctor", "migrate", "rollback", "archive", "inspect", "plan",
                        "solve", "resume", "resume-to", "verify", "snapshot"};
@@ -218,42 +214,7 @@ bool parse(Options& args, int argc, char** argv) {
     return true;
 }
 
-// Only the installed SDK can see its interpreter's distribution metadata
-// and the scientific checkpoint adapter. Never load an interpreter here.
-int descriptor() {
-    const auto* value = std::getenv("SPREZZATURA_CONSOLE_FD");
-    if (!value) return -1;
-    int fd = -1;
-    const std::string_view text(value);
-    const auto end = text.data() + text.size();
-    auto [ptr, ec] = std::from_chars(text.data(), end, fd);
-    if (ec != std::errc{} || ptr != end || fd < 3) throw Error("invalid SDK descriptor");
-    return fd;
-}
-
-Json binding(Json::Object request) {
-    const auto fd = descriptor();
-    if (fd < 0) throw Error("use sprezzatura-sdk for this SDK operation");
-    const std::string line = Json(std::move(request)).dump() + '\n';
-    std::string_view pending(line);
-    while (!pending.empty()) {
-        const auto n = write(fd, pending.data(), pending.size());
-        if (n <= 0) throw Error("SDK request failed");
-        pending.remove_prefix(static_cast<std::size_t>(n));
-    }
-    std::string response;
-    while (!response.ends_with('\n')) {
-        char block[4096];
-        const auto n = read(fd, block, sizeof block);
-        if (n <= 0 || response.size() > (16U << 20)) throw Error("invalid SDK response");
-        response.append(block, static_cast<std::size_t>(n));
-    }
-    auto result = parse_json(response);
-    if (result.has("error")) throw Error(result.at("error").str());
-    return result;
-}
-
-Json migration(const Options& args) {
+[[noreturn]] void migration(const Options& args) {
     if (args.amg) throw Error("checkpoint migration uses the recipe preconditioner");
     if (args.command == "migrate")
         throw Error("Unsupported winding-block-solve-v1 conversion: the source observation "
@@ -261,12 +222,7 @@ Json migration(const Options& args) {
                     "CHECKPOINT.json. Preserve the original run; no native session was created.");
     if (args.executable != "sprezzatura-native" || args.width || args.workers.value_or(1) != 1
         || args.factor || args.spill) throw Error(args.command + " takes no solver controls");
-    Json::Object pins{{"checkpoint_sha256", Json(*args.checkpoint)}};
-    if (args.run) pins["run_sha256"] = Json(*args.run);
-    if (args.trust) pins["trust_legacy_report"] = Json(true);
-    if (args.order) pins["order"] = Json(*args.order);
-    return binding({{"method", Json(args.command)}, {"source", Json(args.paths[0])},
-                    {"destination", Json(args.paths[1])}, {"pins", Json(std::move(pins))}});
+    throw Error("use sprezzatura-sdk for this SDK operation");
 }
 
 int doctor(const Options& args, const std::string& program) {
@@ -276,30 +232,18 @@ int doctor(const Options& args, const std::string& program) {
         std::cout << probe(args, program).dump() << '\n';
         return 0;
     }
-    Json::Object results;
-    Json::List requested;
     for (const auto& name : args.profiles)
-        if (name != "solver") requested.emplace_back(name);
-    if (!requested.empty())
-        results = binding({{"method", Json(std::string("inventory"))}, {"profiles", Json(std::move(requested))}}).object();
-    if (args.library || contains(args.profiles, "solver") || contains(args.profiles, "prepared")
-        || contains(args.profiles, "all")) {
-        Json::Object solver;
-        try {
-            solver = probe(args, program).object();
-            solver["status"] = Json(std::string("PASS"));
-        } catch (const std::exception& error) {
-            solver["status"] = Json(std::string("FAIL"));
-            solver["error"] = Json(std::string(error.what()));
-        }
-        results["solver"] = Json(std::move(solver));
+        if (name != "solver") throw Error("use sprezzatura-sdk to inspect Python distribution metadata");
+    Json::Object solver;
+    try {
+        solver = probe(args, program).object();
+        solver["status"] = Json(std::string("PASS"));
+    } catch (const std::exception& error) {
+        solver["status"] = Json(std::string("FAIL"));
+        solver["error"] = Json(std::string(error.what()));
     }
-    bool failed = false;
-    for (const auto& [name, row] : results) {
-        const auto& status = row.at("status").str();
-        failed |= status != "DETECTED" && status != "PASS";
-    }
-    std::cout << "{\"profiles\":" << Json(std::move(results)).dump() << "}\n";
+    const bool failed = solver.at("status").str() == "FAIL";
+    std::cout << "{\"profiles\":{\"solver\":" << Json(std::move(solver)).dump() << "}}\n";
     return failed ? 1 : 0;
 }
 } // namespace
@@ -308,14 +252,14 @@ int doctor(const Options& args, const std::string& program) {
 int sdk_console(int argc, char** argv) {
     sdk::Options args;
     try {
-        if (const auto fd = sdk::descriptor(); fd >= 0 && fcntl(fd, F_SETFD, FD_CLOEXEC) == -1)
-            throw std::runtime_error("cannot isolate SDK descriptor");
-        if (!sdk::parse(args, argc, argv)) return 0;
-        if (args.command == "doctor") return sdk::doctor(args, argv[0]);
-        if (args.command == "migrate" || args.command == "archive" || args.command == "rollback") {
-            std::cout << sdk::migration(args).dump() << '\n';
+        if (argc == 3 && std::string_view(argv[2]) == "--version") {
+            std::cout << "sprezzatura-sdk-console-v1\n";
             return 0;
         }
+        if (!sdk::parse(args, argc, argv)) return 0;
+        if (args.command == "doctor") return sdk::doctor(args, argv[0]);
+        if (args.command == "migrate" || args.command == "archive" || args.command == "rollback")
+            sdk::migration(args);
         return sdk::session(args, argv[0]);
     } catch (const sdk::Syntax& error) {
         sdk::usage(std::cerr, args.command, false);

@@ -32,6 +32,11 @@ Use `sprezzatura-native sdk --help` for options. Prepared CPU sessions and
 `sprezzatura-sdk` launcher to inspect Python distribution metadata or call
 the scientific checkpoint adapters for `archive` and `rollback`. Put the
 matching `sprezzatura-native` on `PATH` before you run the launcher.
+The launcher checks `sprezzatura-native sdk --version` before dispatch.
+To select an older prepared solver, keep the current console on `PATH`
+and pass the solver path in `--executable`. A prepared-only binary cannot
+serve as the console. The wheel reads checkpoint arguments directly and
+does not run a solver for `archive` or `rollback`.
 
 Run `bin/sprezzatura doctor` to check executable identity. Use
 `bin/sprezzatura demo --output scan` with an unused output name.

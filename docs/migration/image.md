@@ -10,6 +10,10 @@ python tools/build_image.py /tmp/sprezzatura-dist --variant cpu
 
 Each output directory must be new. Staging returns `NOT_RUN`. The local build checks the executable digest against the builder output using the inspected image ID, with networking disabled. It does not push an image. Production still needs independent image provenance and qualification of the actual deployment.
 
+The builder runs the staged [shell verifier](../../deploy/native/verify_native.sh)
+in the read-only worker. It compares the measured SHA-256 with the separate
+`engine.sha256` receipt before running `sprezzatura --help`.
+
 For the combined stack, follow [Studio](../../studio/README.md). The API and worker share the same binary digest and a directory owned by UID 10001. Use a private filesystem and retain the compatible worker image with each backup.
 
 For the independent native package, see the [standalone CPU container](../guides/operations/native-package.md#standalone-cpu-container).
@@ -18,6 +22,26 @@ For host-side Studio mesh extraction from a chunked checkpoint, build
 `wf_solver` beside `sprezzatura-mesh`. The local launcher sets
 `WF_SOLVER_LIBRARY` to that build. If you launch the adapter directly, set
 the variable to the absolute path of the matching host library.
+
+## Verify a separate SDK image
+
+Staging writes the wheel, pins and two verification scripts under `candidate/`,
+outside the worker build context `src/`. `science.json` records both script
+digests. Keep a trusted copy of the staged manifest for comparison.
+
+The [SDK build fragment](../../deploy/native/build.Dockerfile) uses the staging
+directory as its build context. Supply a Linux toolchain, `uv`, the Python
+3.12 environment `/opt/winding-field` and `TORCH_VARIANT=cpu`. The fragment
+installs the pinned SDK offline. It runs the [SDK check](../../python/sprezzatura/verify_runtime.py)
+with isolated Python. The worker build does not run this fragment.
+
+Before importing the SDK, the check verifies the script hashes, native files,
+installed distribution and module origins. It rejects a shadowed package or
+module. The CPU library probe uses two nodes. A separate three-node session
+checks pause, restart, snapshot and agreement with the shared solver.
+Compare the `PASS` receipt with the staged revision, native sources, wheel
+digest and independently measured executable digest. The CUDA branch checks
+library bytes without probing a device. Studio staging accepts only CPU.
 
 ## Build an integrated image
 

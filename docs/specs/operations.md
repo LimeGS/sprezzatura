@@ -117,7 +117,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 ## C-OPS-005 Integrated worker images
 
-**Scope** The image builder stages the [Studio CPU worker](../migration/image.md) from native sources. It checks SDK provenance and validates historical pins only when the comparison distribution is supplied.
+**Scope** The image builder stages the [Studio CPU worker](../migration/image.md) from native sources. It checks SDK provenance and validates historical pins only when the comparison distribution is supplied. The separate SDK image check exercises the installed solver.
 
 **Inputs** Use the complete distribution directory, variant and optional matching native SDK profile. For staging alone, use a new destination.
 
@@ -125,13 +125,13 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Postconditions** The build returns a tag and local image ID after checking installed payloads. A stage-only result reports `NOT_RUN`.
 
-**Invariants** Offline project wheel installation uses local hashes. The registry manifest and the hardware verdict require independent evidence.
+**Invariants** Offline project wheel installation uses local hashes. The SDK check validates the executable, libraries, installed files and import origins before importing the package. The registry manifest and the hardware verdict require independent evidence.
 
 **Failures** A mismatched tree, wheel or runtime identity prevents acceptance. Preserve the previous image and receipts for rollback.
 
 **Effects** Staging writes files. A full build can fetch dependencies and load a local image. Payload verification uses a network-disabled container.
 
-**Implementation** `tools/packaging/build_image.py`, `deploy/native/build.Dockerfile`, `deploy/native/verify_native.py`, `tools/qualification/installed_identity.py`
+**Implementation** `tools/packaging/build_image.py`, `deploy/native/build.Dockerfile`, `deploy/native/verify_native.sh`, `python/sprezzatura/verify_runtime.py`, `tools/qualification/installed_identity.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

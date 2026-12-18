@@ -151,11 +151,24 @@ def stage(packages: Path, dest: Path, variant: str):
     }
     with tarfile.open(fileobj=io.BytesIO(git("archive", revision, *parts))) as stream:
         stream.extractall(dest / "src", filter="data")
+    # Keep SDK verification outside the wheel and the C++ worker build context.
+    context["verifiers"] = {}
+    for source in (
+        "deploy/native/verify_native.sh",
+        "python/sprezzatura/verify_runtime.py",
+    ):
+        data = git("show", f"{revision}:{source}")
+        name = Path(source).name
+        (candidate / name).write_bytes(data)
+        context["verifiers"][name] = hashlib.sha256(data).hexdigest()
     (candidate / "science.json").write_text(json.dumps(context, sort_keys=True) + "\n")
     return context
 
 
 def build(dest, variant, context):
+    checker = (dest / "candidate/verify_native.sh").read_bytes()
+    if hashlib.sha256(checker).hexdigest() != context["verifiers"]["verify_native.sh"]:
+        raise ValueError("staged native verifier differs from Git")
     tag = f"sprezzatura-worker:{variant}-{context['revision']}"
     subprocess.run(
         [
@@ -187,7 +200,18 @@ def build(dest, variant, context):
         [*cmd, "cat", image, "/usr/share/doc/sprezzatura/engine.sha256"], text=True
     ).strip()
     actual = subprocess.check_output(
-        [*cmd, "sha256sum", image, "/usr/local/bin/sprezzatura"], text=True
+        [
+            *cmd,
+            "/bin/sh",
+            image,
+            "-c",
+            checker.decode(),
+            "verify_native.sh",
+            "worker",
+            "/usr/local",
+            "/usr/share/doc/sprezzatura",
+        ],
+        text=True,
     ).strip()
     if (
         not re.fullmatch("[0-9a-f]{64}", expected)

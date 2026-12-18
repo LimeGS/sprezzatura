@@ -8,6 +8,8 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+- Verify the worker executable and SDK image libraries with a shell script.
+  Check installed SDK import origins before running the CPU session.
 - Limit fast CI to 15 minutes. Test the solver, CT and CPU inference on
   changes. Run full Release CTest, instrumented builds, static analysis
   and full Core, Studio and Lean suites nightly or on request.

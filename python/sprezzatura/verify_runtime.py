@@ -2,8 +2,10 @@
 
 import hashlib
 import importlib.metadata
+import importlib.util
 import json
-import shutil
+import re
+import subprocess
 import sys
 import tempfile
 from importlib.machinery import PathFinder
@@ -21,58 +23,64 @@ def verify_modules(root, files):
     # The installed SDK is a flat package. Reject residual packages or native
     # extensions that would take precedence over a matching module on disk.
     for item in files:
-        if not item.startswith("sprezzatura/") or not item.endswith(".py"):
-            continue
         path = root / item
-        if path.name == "__init__.py" and path.parent == root / "sprezzatura":
-            continue
         if path.parent != root / "sprezzatura":
             raise ValueError("unexpected nested SDK package")
-        spec = PathFinder.find_spec(path.stem, [str(path.parent)])
-        if (
-            spec is None
-            or not spec.origin
-            or Path(spec.origin).resolve() != path.resolve()
-        ):
+        if path.name == "__init__.py":
+            spec = importlib.util.find_spec("sprezzatura")
+        else:
+            spec = PathFinder.find_spec(path.stem, [str(path.parent)])
+        if spec is None or not spec.origin or Path(spec.origin) != path:
             raise ValueError(f"shadowed SDK module: {item}")
 
 
 def verify(provenance):
     prefix = Path(sys.prefix).resolve()
-    binary = prefix / "bin/sprezzatura-native"
-    digest = (provenance / "sprezzatura-native.sha256").read_text().split()[0]
-    if (
-        shutil.which(binary.name) != str(binary)
-        or binary.is_symlink()
-        or sha(binary) != digest
-    ):
-        raise ValueError("unexpected native executable")
     context = json.loads((provenance / "science.json").read_bytes())
-    libraries = ["libwf_solver", "libwf_ct"]
-    if context["variant"] == "cuda":
-        libraries.append("libwf_cuda")
-    for name in libraries:
-        path = prefix / "lib" / f"{name}.so"
-        expected = (provenance / f"{name}.sha256").read_text().split()[0]
+    record = context["sdk"]
+    if (
+        context["variant"] not in ("cpu", "cuda")
+        or not re.fullmatch("[0-9a-f]{40}", context["revision"])
+        or not context["native_sources"]
+        or not all(
+            re.fullmatch("[0-9a-f]{40}", tree)
+            for tree in context["native_sources"].values()
+        )
+        or not re.fullmatch("[0-9a-f]{64}", record["sha256"])
+        or record["distribution"] != "sprezzatura"
+    ):
+        raise ValueError("invalid runtime provenance")
+    checker = provenance / "verify_native.sh"
+    for path in (checker, Path(__file__)):
+        if path.is_symlink() or sha(path) != context["verifiers"][path.name]:
+            raise ValueError(f"unexpected runtime verifier: {path.name}")
+    digest, solver, _, *cuda = subprocess.check_output(
+        ["/bin/sh", checker, context["variant"], prefix, provenance], text=True
+    ).splitlines()
+
+    dist = importlib.metadata.distribution("sprezzatura")
+    root = Path(dist.locate_file(""))
+    modules = {
+        p for p in record["files"] if p.startswith("sprezzatura/") and p.endswith(".py")
+    }
+    installed = {str(p.relative_to(root)) for p in (root / "sprezzatura").glob("*.py")}
+    if (
+        dist.version != record["version"]
+        or "sprezzatura/__init__.py" not in modules
+        or modules != installed
+    ):
+        raise ValueError("wrong SDK distribution")
+    for item, expected in record["files"].items():
+        path = Path(dist.locate_file(item))
         if (
             path.is_symlink()
             or not path.resolve().is_relative_to(prefix)
             or sha(path) != expected
         ):
-            raise ValueError(f"unexpected native library: {name}")
-    library = prefix / "lib/libwf_solver.so"
-    record = context["sdk"]
-    dist = importlib.metadata.distribution("sprezzatura")
-    if (
-        dist.version != record["version"]
-        or "sprezzatura/__init__.py" not in record["files"]
-    ):
-        raise ValueError("wrong SDK distribution")
-    for item, expected in record["files"].items():
-        path = Path(dist.locate_file(item))
-        if not path.resolve().is_relative_to(prefix) or sha(path) != expected:
             raise ValueError(f"wrong installed SDK payload: {item}")
-    verify_modules(Path(dist.locate_file("")), record["files"])
+    verify_modules(root, modules)
+    # Ignore unverified bytecode, including a cache with a matching timestamp.
+    sys.pycache_prefix = "/dev/null"
     import sprezzatura as sp
 
     if (
@@ -84,11 +92,10 @@ def verify(provenance):
     from sprezzatura.solver import solve_rows
 
     # library_digest probes two CPU nodes. The separate session below uses three.
-    if library_digest("cpu") != sha(library):
+    library = prefix / "lib/libwf_solver.so"
+    if library_digest("cpu") != solver:
         raise ValueError("unexpected CPU field solver")
-    if context["variant"] == "cuda" and library_digest("cuda:0", probe=False) != sha(
-        prefix / "lib/libwf_cuda.so"
-    ):
+    if context["variant"] == "cuda" and cuda != [library_digest("cuda:0", probe=False)]:
         raise ValueError("unexpected CUDA field solver")
 
     with tempfile.TemporaryDirectory() as temporary:
@@ -96,6 +103,8 @@ def verify(provenance):
         problem = root / "sample.rows"
         problem.write_text("WFROWS1 1 1 3 1 2\n0 1\n1 1 2 0 -1 1 1\n1 1 2 1 -1 2 1\n")
         session = sp.Session(problem, root / "state", backend="cpu")
+        if session.binary_sha256 != digest:
+            raise ValueError("unexpected SDK executable")
         if session.solve(0).converged:
             raise ValueError("unexpected initial convergence")
         result = session.extend_budget(10)

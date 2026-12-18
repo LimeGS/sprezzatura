@@ -87,7 +87,7 @@ Each row identifies the source boundary, the competing reading, its impact and t
 The shared [glossary](glossary.md) distinguishes six commonly confused concepts.
 These are array order versus physical axes, raw units versus turns, probability versus phase,
 the two `sprezzatura` entry points, Studio versus its Web UI, and verification versus qualification.
-The contributor review also distinguished a two-node library probe from a separate three-node session in [deployment](../deploy/native/verify_native.py).
+The contributor review also distinguished a two-node library probe from a separate three-node session in the [SDK image check](../python/sprezzatura/verify_runtime.py).
 The original keyword scan flagged seven lines. Four imprecise phrases were replaced.
 Three instances of “robust” describe a mathematical objective or its factors.
 

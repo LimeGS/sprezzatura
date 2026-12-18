@@ -359,8 +359,10 @@ It records integer `exit` zero, `fallback` false and `requested_backend` equal t
 must have the result `"PASS"`. Include the exact assertion listed for the
 operation in [operation-checks.json](../../records/operation-checks.json).
 The first two segments identify the comparator in
-[operation_science.py](../../tools/qualification/operation_science.py) or
-[operation_research.py](../../tools/qualification/operation_research.py).
+[operation_science.py](https://github.com/LimeGS/sprezzatura/blob/b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd/tools/qualification/operation_science.py) or
+[operation_research.py](https://github.com/LimeGS/sprezzatura/blob/b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd/tools/qualification/operation_research.py).
+Use the [historical replay](operation-replay.md#run-the-installed-operations-on-synthetic-inputs)
+to inspect those checks in isolation.
 The final segment names the required observation. For `wf.scroll_surface`,
 the assessment must record
 `operation_science.check_surface_maps.reduced_windows_match_full_resolution_maps`.

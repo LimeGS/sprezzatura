@@ -1,6 +1,7 @@
 """Check Studio routes and worker argument vectors against an installed CLI."""
 
 import argparse
+import csv
 import hashlib
 import json
 import os
@@ -13,6 +14,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 STUDIO = ROOT / "studio"
 MATRIX = ROOT / "records/compatibility.csv"
+BASE_MATRIX = ROOT / "records/compatibility-59.csv"
+BASE_SHA = "fdab3b526bc74b0ae0f474ea18de45bf2c5b4d1bc1627d59896f2fdb97e00a92"
 HEADERS = {"X-Studio-User": "dev"}
 
 
@@ -28,6 +31,25 @@ def indexed(items, key):
         require(name and name not in result, f"missing or duplicate {key}: {name}")
         result[name] = row
     return result
+
+
+def reviewed_routes():
+    archived = BASE_MATRIX.read_bytes()
+    require(hashlib.sha256(archived).hexdigest() == BASE_SHA, "Changed historical operation matrix")
+    rows = list(csv.DictReader(archived.decode().splitlines()))
+    routes = {row["host_path"]: row["operation_id"] for row in rows}
+    require(
+        len(rows) == len(routes) == len(set(routes.values())) == 59 and all(routes) and all(routes.values()),
+        "Unexpected operation matrix",
+    )
+    routes["scroll surface"] = "wf.scroll_surface"
+    with MATRIX.open(newline="") as stream:
+        active = list(csv.DictReader(stream))
+    require(
+        len(active) == 60 and {row["host_path"]: row["operation_id"] for row in active} == routes,
+        "Unexpected candidate operation matrix",
+    )
+    return routes
 
 
 def capture(cli, work):
@@ -46,11 +68,8 @@ def capture(cli, work):
     digest = freeze.contract_digest(freeze.normalized_contract(ops, source))
     freeze.check_host_matrix(MATRIX, ops, digest)
     # Bind both inventories to the installed entry points, even for module commands.
-    from tools.qualification.operation_science import EXTENSION, matrix
-
     require(
-        {(" ".join(op["invocation"]) or op["module"]): op["operation_id"] for op in ops}
-        == matrix() | EXTENSION,
+        {(" ".join(op["invocation"]) or op["module"]): op["operation_id"] for op in ops} == reviewed_routes(),
         "installed operation paths differ from the historical inventory and reviewed extension",
     )
     contract = work / "contract.json"
@@ -114,11 +133,7 @@ def worker_arguments(ops, work):
     args = {}
     for op, spec in ops.items():
         adapter = registry().get(op)
-        values = {
-            name: _required_value(name, p, work)
-            for name, p in spec["parameters"].items()
-            if p["required"]
-        }
+        values = {name: _required_value(name, p, work) for name, p in spec["parameters"].items() if p["required"]}
         require(validate_parameters(adapter, values).ok, f"invalid sample {op}")
         bad = validate_parameters(adapter, {**values, "__invalid_studio_option": True})
         require(
@@ -243,14 +258,10 @@ def rejected(client, op, tool, path, body, status, code):
     )
     error = response.json()["error"]
     require(
-        error["code"] == code
-        and error.get("operation_id")
-        in (op, None, "wf.run" if op == "wf.resume" else op),
+        error["code"] == code and error.get("operation_id") in (op, None, "wf.run" if op == "wf.resume" else op),
         f"wrong rejection for {op}: {error}",
     )
-    result = mcp(
-        client, "tools/call", {"name": tool, "arguments": {"path": path, "body": body}}
-    )
+    result = mcp(client, "tools/call", {"name": tool, "arguments": {"path": path, "body": body}})
     content = result["structuredContent"]
     require(
         result["isError"]
@@ -266,9 +277,7 @@ def rejected(client, op, tool, path, body, status, code):
 
 def accepted_action(client, project, op, host, action):
     """Pair REST dispatch with an MCP retry against the same run revision."""
-    run, revision = seed_host(
-        project, host, op, "PAUSED" if action == "resume" else "COMPLETED"
-    )
+    run, revision = seed_host(project, host, op, "PAUSED" if action == "resume" else "COMPLETED")
     body = {"action": action, "expected_revision": revision}
     if action == "stage":
         body["payload"] = {"operation_id": op}
@@ -279,11 +288,7 @@ def accepted_action(client, project, op, host, action):
         f"REST dispatch failed for {op} on {host}: {response.text[:300]}",
     )
     receipt = response.json()
-    expected = (
-        receipt["result"]["stage"]
-        if action == "stage"
-        else receipt["result"]["route"]["operation_id"]
-    )
+    expected = receipt["result"]["stage"] if action == "stage" else receipt["result"]["route"]["operation_id"]
     require(
         not receipt["replayed"] and receipt["run_state"] == "QUEUED" and expected == op,
         f"misrouted {op}",
@@ -296,9 +301,7 @@ def accepted_action(client, project, op, host, action):
     )
     content = result["structuredContent"]
     require(
-        not result["isError"]
-        and content["status"] == 202
-        and content["body"] == {**receipt, "replayed": True},
+        not result["isError"] and content["status"] == 202 and content["body"] == {**receipt, "replayed": True},
         f"action replay failed for {op}",
     )
     return "QUEUED_AND_REPLAYED"
@@ -327,15 +330,9 @@ def empty_plan(client, project, op, recipe, digest):
         },
     )
     content = result["structuredContent"]
-    require(
-        content["status"] == response.status_code, f"plan status differs for {recipe}"
-    )
+    require(content["status"] == response.status_code, f"plan status differs for {recipe}")
     if response.status_code == 422:
-        code = (
-            "MESH_SOURCE_REQUIRED"
-            if recipe == "prepared.field.mesh"
-            else "INPUT_REQUIRED"
-        )
+        code = "MESH_SOURCE_REQUIRED" if recipe == "prepared.field.mesh" else "INPUT_REQUIRED"
         require(
             result["isError"]
             and data["error"]["code"] == code
@@ -357,8 +354,7 @@ def empty_plan(client, project, op, recipe, digest):
         f"invalid plan expected for {recipe}",
     )
     require(
-        stable_preflight(content["body"]["preflight"])
-        == stable_preflight(data["preflight"]),
+        stable_preflight(content["body"]["preflight"]) == stable_preflight(data["preflight"]),
         f"preflight differs for {recipe}",
     )
     for key in ("state", "operation_id", "recipe_id", "contract_digest"):
@@ -374,9 +370,7 @@ def routes(ops, digest):
     def offline(request):
         raise httpx.ConnectError("offline operation replay", request=request)
 
-    with httpx.Client(
-        base_url="http://offline", transport=httpx.MockTransport(offline)
-    ) as unavailable:
+    with httpx.Client(base_url="http://offline", transport=httpx.MockTransport(offline)) as unavailable:
         science.use_client(unavailable)
         try:
             return replay_routes(ops, digest)
@@ -405,20 +399,14 @@ def replay_routes(ops, digest):
         require(inventory["contract_digest"] == digest, "wrong API contract")
         advertised = indexed(inventory["operations"], "operation_id")
         coverage = indexed(inventory["coverage"], "operation_id")
-        require(
-            ops.keys() == advertised.keys() == coverage.keys(), "operation set differs"
-        )
-        project = client.get("/v1/projects", headers=HEADERS).json()["projects"][0][
-            "id"
-        ]
+        require(ops.keys() == advertised.keys() == coverage.keys(), "operation set differs")
+        project = client.get("/v1/projects", headers=HEADERS).json()["projects"][0]["id"]
         result = {}
         hosts = {}
         for op, spec in sorted(ops.items()):
             route = coverage[op]
             require(
-                route["implementation_status"] == "IMPLEMENTED"
-                and route["endpoint"]
-                and route["screen"],
+                route["implementation_status"] == "IMPLEMENTED" and route["endpoint"] and route["screen"],
                 f"incomplete route {op}",
             )
             require(
@@ -437,8 +425,7 @@ def replay_routes(ops, digest):
                 f"unregistered recipe {recipe_id}",
             )
             require(
-                recipe["parameters"]["properties"].keys()
-                == ops[op]["parameters"].keys(),
+                recipe["parameters"]["properties"].keys() == ops[op]["parameters"].keys(),
                 f"recipe flags differ for {recipe_id}",
             )
             detail = client.get(f"/v1/recipes/{recipe_id}", headers=HEADERS)
@@ -452,18 +439,11 @@ def replay_routes(ops, digest):
                 },
             )
             require(
-                not result_rpc["isError"]
-                and result_rpc["structuredContent"]["body"] == detail.json() == recipe,
+                not result_rpc["isError"] and result_rpc["structuredContent"]["body"] == detail.json() == recipe,
                 f"recipe mismatch {recipe_id}",
             )
-            result[op]["dispatch"][recipe_id] = empty_plan(
-                client, project, op, recipe_id, digest
-            )
-            code = (
-                "PARAMETER_NOT_ALLOWED"
-                if op == "wf.tifxyz_build"
-                else "SERVER_OWNED_PATH"
-            )
+            result[op]["dispatch"][recipe_id] = empty_plan(client, project, op, recipe_id, digest)
+            code = "PARAMETER_NOT_ALLOWED" if op == "wf.tifxyz_build" else "SERVER_OWNED_PATH"
             result[op]["rejections"][recipe_id] = rejected(
                 client,
                 op,
@@ -495,9 +475,7 @@ def replay_routes(ops, digest):
                     422,
                     "STAGE_PARAMETER_NOT_ALLOWED",
                 )
-                row["dispatch"]["stage:" + host] = accepted_action(
-                    client, project, op, host, "stage"
-                )
+                row["dispatch"]["stage:" + host] = accepted_action(client, project, op, host, "stage")
             if op in ACTION_OPERATIONS:
                 if "wf.run" not in hosts:
                     hosts["wf.run"] = seed_host(project, "wf.run")
@@ -512,9 +490,7 @@ def replay_routes(ops, digest):
                     409,
                     "ACTION_NOT_ALLOWED",
                 )
-                row["dispatch"][action] = accepted_action(
-                    client, project, op, "wf.run", action
-                )
+                row["dispatch"][action] = accepted_action(client, project, op, "wf.run", action)
         return result
 
 
@@ -585,13 +561,12 @@ def main():
             del os.environ[name]
     sys.path.insert(0, str(ROOT))
     for parent in ("services", "packages"):
-        sys.path[:0] = [
-            str(p) for p in sorted((STUDIO / parent).iterdir()) if p.is_dir()
-        ]
+        sys.path[:0] = [str(p) for p in sorted((STUDIO / parent).iterdir()) if p.is_dir()]
     with tempfile.TemporaryDirectory() as folder:
         work = Path(folder)
         os.chdir(work)
         os.environ.update(
+            STUDIO_NATIVE_ONLY="0",
             STUDIO_DATABASE_URL="sqlite:///" + str(work / "replay.db"),
             STUDIO_DATA_ROOT=str(work / "data"),
             STUDIO_MCP_ALLOWED_HOSTS="testserver",
@@ -599,7 +574,7 @@ def main():
         )
         digest, ops = capture(cli, work)
         arguments = worker_arguments(ops, work)
-        program = f"import sys;sys.path[:0]={[str(ROOT), str(STUDIO / 'packages/contracts')]!r};from tools.qualification.operation_replay import replay_argv;replay_argv()"
+        program = f"import sys;sys.path[:0]={[str(ROOT), str(STUDIO / 'packages/contracts')]!r};from studio.tools.operation_replay import replay_argv;replay_argv()"
         subprocess.run(
             [cli, "-I", "-c", program],
             input=json.dumps(arguments),

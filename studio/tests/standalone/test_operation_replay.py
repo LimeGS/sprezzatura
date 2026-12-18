@@ -1,14 +1,30 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
 
-from tools.qualification.operation_replay import (
-    indexed,
-    report,
-    stable_preflight,
-    web_routes,
-)
+from studio.tools import operation_replay
+from studio.tools.operation_replay import indexed, report, stable_preflight, web_routes
 
 
 class ReplayTests(unittest.TestCase):
+    def test_reviewed_routes_reject_drift_in_either_matrix(self):
+        routes = operation_replay.reviewed_routes()
+        self.assertEqual(len(routes), 60)
+        self.assertEqual(routes["scroll surface"], "wf.scroll_surface")
+        with TemporaryDirectory() as tmp:
+            altered = Path(tmp) / "altered.csv"
+            altered.write_bytes(operation_replay.BASE_MATRIX.read_bytes() + b"\n")
+            with (
+                patch.object(operation_replay, "BASE_MATRIX", altered),
+                self.assertRaisesRegex(ValueError, "historical"),
+            ):
+                operation_replay.reviewed_routes()
+            for name in (b"wf.scroll_surface", b"wf.scroll_plan"):
+                altered.write_bytes(operation_replay.MATRIX.read_bytes().replace(name, b"wf.unreviewed"))
+                with patch.object(operation_replay, "MATRIX", altered), self.assertRaisesRegex(ValueError, "candidate"):
+                    operation_replay.reviewed_routes()
+
     def test_duplicate_or_empty_id(self):
         for names in [["a", "a"], [""]]:
             with self.assertRaisesRegex(ValueError, "missing or duplicate"):
@@ -53,10 +69,7 @@ class ReplayTests(unittest.TestCase):
         ops = {i: {"invocation": [str(i)], "module": None} for i in range(59)}
         rows = {i: {"rejections": {}, "dispatch": {}} for i in ops}
         for i, outcome in enumerate(
-            ["INVALID_PLAN"] * 45
-            + ["INPUT_REQUIRED"] * 25
-            + ["MESH_SOURCE_REQUIRED"]
-            + ["QUEUED_AND_REPLAYED"] * 12
+            ["INVALID_PLAN"] * 45 + ["INPUT_REQUIRED"] * 25 + ["MESH_SOURCE_REQUIRED"] + ["QUEUED_AND_REPLAYED"] * 12
         ):
             row = rows[i % 59]
             row["dispatch"][str(i)] = outcome

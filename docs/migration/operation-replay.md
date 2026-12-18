@@ -6,14 +6,13 @@ and the [Studio runbook](../guides/studio/runbook.md).
 
 Use this check after you change a CLI parser, a Studio adapter or a client route.
 Use the Studio test environment and a separate environment with the installed CLI
-wheel. Follow the installed science job in
-[migration.yml](../../.github/workflows/migration.yml) to prepare both environments.
-Set `SCIENCE_PYTHON` to the Python executable in the CLI environment.
+and Core wheels. Export `SCIENCE_PYTHON` as the absolute path of that environment's
+Python executable. The current distribution omits the retired CLI.
 
 From the repository root, select a new output file.
 
 ```sh
-studio/.venv/bin/python -I -B tools/qualification/operation_replay.py \
+studio/.venv/bin/python -I -B studio/tools/operation_replay.py \
   --cli-python "$SCIENCE_PYTHON" --output /tmp/operations.json
 ```
 
@@ -41,11 +40,24 @@ tile bytes, the v2 run identity, ordered sidecar hashes and grid metadata. Its n
 
 ## Run the installed operations on synthetic inputs
 
-Run the [product checks](../../tools/qualification/operation_science.py) separately from
-the route replay. Use the installed Linux science environment from the
-[CPU job](../../.github/workflows/migration.yml), including pytest and the
-locked reader, plotting, AFV and geometry dependencies. Set `BUILD` to
-the CMake build directory containing the
+Use a full Git clone for the [historical product checks](../../tools/qualification/operation_history.sh).
+The launcher extracts the scripts, both matrices, the check inventory and the
+source audit from `b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd` into a fresh
+temporary directory. It checks their SHA-256 digests before execution.
+The science and tile checks restore the integrated CLI and its fixtures from
+`7f490220a1b0afb495482d8ac4fd537898c063e7` and the Core Python files from
+`2a158bd47a8ef9ac188b89c1467e47cd8d433306` there. The scripts compare the
+installed modules with those sources. The launcher removes the directory on exit.
+
+Run the 23 historical unit tests and the launcher checks without science packages:
+
+```sh
+bash tests/unit/operation_science_test.sh python3.12
+```
+
+For product checks, use the separate Linux CLI environment with pytest and the
+locked reader, plotting, AFV and geometry dependencies. Set `RUNNER_TEMP`
+to a private absolute path. Set `BUILD` to the absolute CMake build directory containing the
 [surface test adapter](../../engine/tests/surface_app.cpp).
 Use a private temporary filesystem with more than 9 GiB free and a runner
 that exposes its effective memory limits. Keep the resource guards enabled.
@@ -54,8 +66,7 @@ that exposes its effective memory limits. Keep the resource guards enabled.
 export SPREZZATURA_SURFACE_APP="$BUILD/engine/tests/workflow_surface_app"
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export CUDA_VISIBLE_DEVICES='' WINDING_FLATBOI_OFFLINE=1
-"$SCIENCE_PYTHON" -I -B tools/qualification/operation_science.py --profile cpu \
-  --output "$RUNNER_TEMP/operation-science.json"
+bash tools/qualification/operation_history.sh science "$RUNNER_TEMP/operation-science.json" --profile cpu
 ```
 
 The CPU profile requires successful execution and product checks for 55
@@ -63,7 +74,7 @@ operations. It also requires success for each optional case with supplied
 inputs. The default profile (`all`) requires all 59 historical products and
 the `scroll surface` product. The runner reports the latter under `extensions`,
 outside the original counts. A missing checkpoint remains `BLOCKED`. Use a fresh output
-path for every attempt. The [research checks](../../tools/qualification/operation_research.py)
+path for every attempt. The [research checks](https://github.com/LimeGS/sprezzatura/blob/b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd/tools/qualification/operation_research.py)
 exercise two surface operations with the C++ SLIM adapter. The result
 records the adapter digest. Historical Flatboi equivalence remains unmeasured.
 
@@ -146,7 +157,7 @@ The full profile failed.
 | `constant-sheet flatten`, `constant-sheet import-native` | Set `SPREZZATURA_CHECKPOINT_APP` to the verified AppRun for the `installed-2f89bfc9` recipe. Use the required cgroup v2 memory and swap limits. The importer reads the fresh flattening checkpoint. |
 | `surface-geometry-check` | Extract the two pinned Helena scripts as described below. The check verifies their digests, the gate receipt and the fold mask on the planar chart. |
 
-The runner compares installed Core and CLI Python sources with the checkout.
+The runner compares installed Core and CLI Python sources with the isolated reference.
 It generates temporary examples using the [CLI fixtures](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tests).
 A zero exit code alone cannot produce a passing result. The runner checks
 each command's products or diagnostics before it records `PASS`.
@@ -177,7 +188,7 @@ each command's products or diagnostics before it records `PASS`.
   This check covers one complete chunk only. The receipt retains the solver's
   original convergence flag alongside `independent_residual`. Neither check
   establishes native parity or physical acceptance. Run the corruption checks with
-  `"$SCIENCE_PYTHON" -I -B tests/integration/scroll_tile_product.py`.
+  `bash tools/qualification/operation_history.sh tiles`.
   An independent example measures overlap
   correction on three biased tiles. A generated sheet index supplies the
   viewer with a real rendered level.
@@ -236,8 +247,8 @@ specified commit into a fresh directory outside either checkout.
   do
     git -C "$HELENA_REPO" cat-file blob "$rev:$src/$file" > "$tools/$file"
   done
-  "$SCIENCE_PYTHON" -I -B tools/qualification/operation_science.py --profile all --isolate-groups \
-    --output "$RUNNER_TEMP/operation-science-all.json"
+  bash tools/qualification/operation_history.sh science "$RUNNER_TEMP/operation-science-all.json" \
+    --profile all --isolate-groups
 )
 ```
 

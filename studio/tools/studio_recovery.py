@@ -388,8 +388,8 @@ def restored_artifacts(client, path, data, files, expected, cli):
 
 
 def run(root, cli):
+    from studio.tools import operation_replay
     from studio.tools.studio_loopback import certificate, issuer
-    from tools.qualification import operation_replay
 
     for key in list(os.environ):
         if key.startswith(("STUDIO_", "PG")):

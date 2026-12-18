@@ -20,7 +20,7 @@ From the repository root, run these commands.
   npm run build
   npx --no-install playwright install chromium --only-shell
 )
-studio/.venv/bin/python -I -B tools/qualification/operation_replay.py \
+studio/.venv/bin/python -I -B studio/tools/operation_replay.py \
   --cli-python "$SCIENCE_PYTHON" --output operations.json
 studio/.venv/bin/python -I -B studio/tools/studio_loopback.py \
   --cli-python "$SCIENCE_PYTHON"

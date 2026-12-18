@@ -245,7 +245,7 @@ def run(root, contract, cli, postgres=None, worker_image=None):
             del os.environ[var]
     snapshot = contract or STUDIO / "cli-contract.snapshot.json"
     if cli:
-        from tools.qualification.operation_replay import capture
+        from studio.tools.operation_replay import capture
 
         capture(cli, root)
         snapshot = root / "contract.json"

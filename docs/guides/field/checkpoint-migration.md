@@ -19,7 +19,9 @@ sprezzatura-sdk rollback "$ARCHIVE" "$RESTORED" --checkpoint-sha256 "$PIN" --run
 
 `archive` holds shared leases, verifies the referenced chunks with the
 native checkpoint decoder and publishes a copy marked `archive-only`. The copy covers
-the committed generation. Preserve the recipe, original inputs and
+the committed chunks and the coarse operator and correction files named
+by the checkpoint. A solver cursor with missing committed chunks prevents
+publication. Preserve the recipe, original inputs and
 historical software separately. Keep both pins outside the archive and
 always supply them on restore. The checkpoint digest alone cannot detect
 a coordinated change to the run record and the archive report.

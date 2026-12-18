@@ -311,6 +311,8 @@ def _admit_constraints(stream, spill):
 def _crop_reader(entry, shape, name):
     import numpy as np
 
+    from .restrict import _integers
+
     path = Path(entry["path"]).absolute()
     digest = entry["sha256"]
     with path.open("rb") as stream:
@@ -331,6 +333,7 @@ def _crop_reader(entry, shape, name):
         raise ValueError(f"invalid {name} shape or dtype")
 
     def read(lo, hi, receipts=None):
+        lo, hi = _integers(lo), _integers(hi)
         with path.open("rb") as stream:
             current = os.fstat(stream.fileno())
             if (
@@ -341,8 +344,8 @@ def _crop_reader(entry, shape, name):
             ):
                 raise ValueError(f"{name} source changed")
         if (
-            len(lo) != 3
-            or len(hi) != 3
+            lo.shape != (3,)
+            or hi.shape != (3,)
             or any(
                 not 0 <= a < b <= n for a, b, n in zip(lo, hi, shape[:3], strict=True)
             )

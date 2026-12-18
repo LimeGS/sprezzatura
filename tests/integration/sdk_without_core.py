@@ -108,6 +108,17 @@ class Standalone(unittest.TestCase):
                 np.testing.assert_array_equal(observed, mask)
                 encodings.append(stream.getvalue())
         self.assertEqual(*encodings)
+        for lo, hi in (
+            ((-1, 0, 0), (1, 1, 1)),
+            ((0, 0, 0), (3, 3, 4)),
+            ((1, 0, 0), (1, 1, 1)),
+            ((0, 0), (1, 1, 1)),
+            ((0.0, 0, 0), (1, 1, 1)),
+            ((False, 0, 0), (1, 1, 1)),
+            ((0, 0, 0), (True, 1, 1)),
+        ):
+            with self.subTest(lo=lo, hi=hi), self.assertRaises(ValueError):
+                inputs[2](lo, hi)
         field = np.broadcast_to(np.arange(5.0), self.shape).copy()
 
         def read(lo, hi):

@@ -7,6 +7,7 @@ import json
 import math
 import os
 import re
+import shutil
 import stat
 import sys
 import tempfile
@@ -189,6 +190,73 @@ def _validate_chunk(writer, raw, shape):
     )
 
 
+def _check_inventory(manifest):
+    progress = manifest["progress"]
+    identity = manifest["identity"]
+    # Standalone BlockStore snapshots can omit unobserved zero chunks.
+    # The block solver commits an observation mask for every visited block.
+    if not (
+        {"next_block", "completed_sweeps"} & progress.keys()
+        or "order_sha256" in identity
+    ):
+        return
+    total = math.prod((n - 1) // manifest["chunk"] + 1 for n in manifest["shape"])
+    sweep = progress.get("sweep", 1)
+    cursor = progress.get("next_block", 0)
+    history = progress.get("completed_sweeps", [])
+    if not isinstance(history, list) or any(
+        not isinstance(item, dict)
+        or type(item.get("sweep")) is not int
+        or type(item.get("cores")) is not int
+        for item in history
+    ):
+        raise ValueError("invalid checkpoint sweep history")
+    if identity.get("order_scope") == "partial" and history:
+        total = history[0]["cores"]
+    if (
+        total < 1
+        or type(sweep) is not int
+        or sweep < 1
+        or type(cursor) is not int
+        or not 0 <= cursor <= total
+        or len(history) != sweep - int(cursor < total)
+        or any(
+            item["cores"] != total or item["sweep"] != i
+            for i, item in enumerate(history, 1)
+        )
+        or len(manifest["chunks"]) != (cursor if sweep == 1 else total)
+    ):
+        raise ValueError("inconsistent checkpoint inventory")
+
+
+def _copy_coarse(root, dest, progress):
+    files = {}
+    if "coarse_operator" in progress:
+        files["COARSE_OPERATOR.npz"] = progress["coarse_operator"]["sha256"]
+    if "coarse" in progress:
+        state = progress["coarse"]
+        digest = state["correction_sha256"]
+        name = state.get("correction_file", "COARSE_CORRECTION.npy")
+        if not files or (
+            "correction_file" in state and name != f"COARSE_CORRECTION.{digest}.npy"
+        ):
+            raise ValueError("invalid coarse correction generation")
+        files[name] = digest
+    for name, digest in files.items():
+        if not _sha(digest):
+            raise ValueError("invalid coarse digest")
+        fd = os.open(root / name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        with os.fdopen(fd, "rb") as src, (dest / name).open("x+b") as dst:
+            if not stat.S_ISREG(os.fstat(fd).st_mode):
+                raise ValueError("invalid coarse file")
+            shutil.copyfileobj(src, dst)
+            dst.flush()
+            os.fsync(dst.fileno())
+            dst.seek(0)
+            if hashlib.file_digest(dst, "sha256").hexdigest() != digest:
+                raise ValueError("coarse digest differs")
+
+
 def _copy_generation(root, dest, snapshot, run):
     """Lease only the private copy for native readback and codec validation."""
     from .checkpoint import Writer
@@ -210,7 +278,9 @@ def _copy_generation(root, dest, snapshot, run):
     ):
         raise ValueError("malformed checkpoint manifest")
 
+    _check_inventory(manifest)
     dest.mkdir(mode=0o700)
+    _copy_coarse(root, dest, manifest["progress"])
     _save(dest / "RUN.json", run)
     _save(dest / "CHECKPOINT.json", snapshot)
     with closing(Writer(dest, True, RuntimeError)) as copied:

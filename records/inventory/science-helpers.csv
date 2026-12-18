@@ -178,7 +178,7 @@ sdk.migration,storage,sdk.migration:rollback,_save _paths _read
 sdk.migration,encoding,sdk.migration:rollback,_canonical _record _record.finite
 sdk.migration,validation,sdk.checkpoint:Writer.validate,_validate_chunk
 sdk.migration,resources,sdk.migration:rollback,_lease _lease.check
-sdk.migration,checkpoint,sdk.migration:rollback,_copy_generation
+sdk.migration,checkpoint,sdk.migration:rollback,_copy_generation _check_inventory _copy_coarse
 sdk.migration,validation,sdk.migration:rollback,_geometry _geometry.check
 sdk.plan,binding,sdk.plan:Plan.run,_bind _bind.bind _call _int64 _buffer Plan.__init__
 sdk.plan,constraints,sdk.plan:Plan.run,Plan._hazard

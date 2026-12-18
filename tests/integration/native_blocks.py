@@ -1,5 +1,6 @@
 """Cross-stage regression for the installed scientific block engine."""
 
+import hashlib
 import json
 import os
 import tempfile
@@ -90,6 +91,62 @@ class IntegratedBlocks(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def test_restored_coarse_checkpoint_resumes(self):
+        from sprezzatura.migration import archive, rollback
+
+        settings, *_ = problem()
+        settings.update(checkpoint="block", colours=0, coarse_workers=1)
+        settings["identity"].update(
+            grid={
+                "shape_zyx": settings["shape"],
+                "origin_xyz": settings["origin_xyz"],
+                "spacing_xyz": settings["spacing_xyz"],
+            },
+            frame="sample",
+            voxel_um=1,
+            sheet_step=2,
+        )
+        root, backup, target = (
+            self.root / name for name in ("run", "copy", "restored")
+        )
+        checkpoint = root / "CHECKPOINT.json"
+        core.solve_blocks(
+            root,
+            **settings,
+            stop=lambda: bool(json.loads(checkpoint.read_bytes())["chunks"]),
+        )
+        run = root / "RUN.json"
+        run.write_text(json.dumps({"identity": settings["identity"]}))
+        pins = {
+            "checkpoint_sha256": hashlib.sha256(checkpoint.read_bytes()).hexdigest(),
+            "run_sha256": hashlib.sha256(run.read_bytes()).hexdigest(),
+        }
+        archive(root, backup, **pins)
+        rollback(backup, target, **pins)
+        correction = json.loads(checkpoint.read_bytes())["progress"]["coarse"][
+            "correction_file"
+        ]
+        for name in ("COARSE_OPERATOR.npz", correction):
+            self.assertEqual((root / name).read_bytes(), (target / name).read_bytes())
+            sidecar = backup / "rollback" / name
+            raw = sidecar.read_bytes()
+            sidecar.write_bytes(raw + b"?")
+            with self.assertRaisesRegex(ValueError, "coarse digest"):
+                rollback(backup, self.root / "damaged", **pins)
+            self.assertFalse((self.root / "damaged").exists())
+            sidecar.write_bytes(raw)
+        for folder in (root, target):
+            core.solve_blocks(folder, **settings, resume=True)
+        np.testing.assert_array_equal(read(root)[1], read(target)[1])
+        data = json.loads(checkpoint.read_bytes())
+        self.assertGreater(len(data["chunks"]), 1)
+        data["chunks"].popitem()
+        checkpoint.write_text(json.dumps(data))
+        pins["checkpoint_sha256"] = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            archive(root, self.root / "damaged", **pins)
+        self.assertFalse((self.root / "damaged").exists())
 
     def test_cache_refreshes_observations_and_never_caches_exterior_values(self):
         shape = (1, 1, 8)

@@ -5,8 +5,14 @@ import sys
 import time
 from importlib import metadata
 
+if sys.argv[1] == "--clock":
+    # Share the probe's monotonic time base without starting Python inside each interval.
+    for _ in sys.stdin:
+        print(time.monotonic_ns(), flush=True)
+    sys.exit()
+
 version = metadata.version(sys.argv[1])
-ready = time.time_ns()
+ready = time.monotonic_ns()
 rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 
 import json

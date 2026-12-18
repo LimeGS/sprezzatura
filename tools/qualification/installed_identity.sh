@@ -37,8 +37,8 @@ inventory() {
         fail "$name: unreviewed source tree"
     project=$work/project.json
     "$py" -I -B "$probes/installed_identity.py" --manifest "$PWD/$prefix/pyproject.toml" > "$project"
-    jq -e --arg dist "$dist" --arg version "$version" \
-        '.name == $dist and .version == $version' "$project" >/dev/null ||
+    jq -es --arg dist "$dist" --arg version "$version" \
+        'length == 1 and .[0].name == $dist and .[0].version == $version' "$project" >/dev/null ||
         fail "$name: source metadata mismatch"
 
     if [[ $name == studio ]]; then
@@ -96,7 +96,14 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     trap 'rm -rf -- "$work"' EXIT
     for name in core sdk; do
         inventory "$name" installed
-        "$py" -I -B "$probes/installed_identity.py" --installed < "$work/request"
+        "$py" -I -B "$probes/installed_identity.py" --installed < "$work/request" |
+            jq -es --arg dist "$dist" --arg version "$version" --slurpfile request "$work/request" '
+                if length == 1 and (.[0] |
+                    keys == ["files","name","payload_sha256","version"] and
+                    .name == $dist and .version == $version and
+                    .files == ($request[0][1] | length) and
+                    (.payload_sha256 | type == "string" and test("^[0-9a-f]{64}\\z")))
+                then .[0] else error("\($dist): invalid installed receipt") end'
     done > "$work/components"
     jq -s '{status:"PASS", components:.}' "$work/components"
 fi

@@ -54,8 +54,13 @@ check_wheel() {
     sort "$work/expected" | cmp -s - "$work/actual" || fail "$name: wheel inventory mismatch"
 }
 
+stamp() {
+    echo >&"${CLOCK[1]}"
+    read -r -u "${CLOCK[0]}" "$1"
+}
+
 verify() (
-    local name=$1 target=$work/$1/env started installed launch rel src
+    local name=$1 target=$work/$1/env started installed launch finished rel src
     inventory "$name" wheel
     check_wheel "$name"
     mkdir "$work/$name"
@@ -63,27 +68,35 @@ verify() (
     local clean=(env -i PATH=/bin:/usr/bin HOME="$PWD" TMPDIR="$PWD" PIP_CONFIG_FILE=/dev/null)
     if [[ -v LD_LIBRARY_PATH ]]; then clean+=(LD_LIBRARY_PATH="$LD_LIBRARY_PATH"); fi
     "${clean[@]}" "$py" -I -B -m venv --without-pip --symlinks "$target"
-    started=$EPOCHREALTIME
+    coproc CLOCK { exec "${clean[@]}" "$py" -I -B "$probes/metadata_startup.py" --clock; }
+    local clock_input=${CLOCK[1]} clock_pid=$CLOCK_PID
+    stamp started
     "${clean[@]}" "$py" -I -B -m pip --isolated --python "$target/bin/python" install \
         --disable-pip-version-check --no-cache-dir --no-index --no-deps --no-compile "$wheel" >&2
-    installed=$EPOCHREALTIME
+    stamp installed
     jq -r '.data | to_entries[] | [.key, .value] | @tsv' "$project" > data
     while IFS=$'\t' read -r rel src; do
         [[ ! -L $target/$rel ]] && cmp -s "$target/$rel" "$root/$prefix/$src" ||
             fail "$name: data mismatch for $rel"
     done < data
-    launch=$EPOCHREALTIME
+    stamp launch
     "${clean[@]}" "$target/bin/python" -I -B "$probes/metadata_startup.py" "$dist" \
         < "$work/request" > receipt
+    stamp finished
+    exec {clock_input}>&-
+    wait "$clock_pid"
     jq -es --arg tree "$tree" --arg sha "$digest" --argjson bytes "$bytes" \
-        --argjson started "$started" --argjson installed "$installed" --argjson launch "$launch" \
+        --argjson started "$started" --argjson installed "$installed" \
+        --argjson launch "$launch" --argjson finished "$finished" \
         --slurpfile project "$project" '
         if length != 1 then error("expected one installed receipt") else .[0] end
+        | if $started < $installed and $installed <= $launch and
+             $launch < .metadata_ready_ns and .metadata_ready_ns <= $finished
+          then . else error("invalid timing") end
         | . + {wheel_bytes:$bytes, wheel_sha256:$sha, source_tree:$tree,
-             data_files:($project[0].data | length), install_s:($installed - $started),
-             metadata_startup_s:(.metadata_ready_ns / 1e9 - $launch)}
-        | del(.metadata_ready_ns)
-        | if .install_s > 0 and .metadata_startup_s > 0 then . else error("invalid timing") end' receipt
+             data_files:($project[0].data | length), install_s:(($installed - $started) / 1e9),
+             metadata_startup_s:((.metadata_ready_ns - $launch) / 1e9)}
+        | del(.metadata_ready_ns)' receipt
 )
 
 for name in "${names[@]}"; do verify "$name"; done > "$work/components"

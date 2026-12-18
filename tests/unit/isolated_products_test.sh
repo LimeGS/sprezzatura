@@ -29,7 +29,8 @@ jq 'del(.core) | .sdk.source_tree = "stale"' "$folder/packages.json" > "$work/pa
 reject 'sdk: unreviewed source tree' bash "$verify" "$work"
 jq 'del(.core)' "$folder/packages.json" > "$work/packages.json"
 reject 'unexpected distribution set' bash "$verify" "$work" --with-reference
-bash "$verify" "$work" > "$work/default"
+# Freeze the shell wall clock. Both intervals must still use the monotonic clock.
+bash -c 'unset EPOCHREALTIME; EPOCHREALTIME=1; source "$0" "$@"' "$verify" "$work" > "$work/default"
 jq -e '.status == "PASS" and [.components[].name] == ["sprezzatura","winding-field-studio"]
        and all(.components[]; .installed_bytes > 0 and .metadata_peak_rss_bytes > 0
            and .install_s > 0 and .metadata_startup_s > 0 and .dependencies.mode == "no-deps"
@@ -50,6 +51,19 @@ if jq -e 'has("core")' "$folder/packages.json" >/dev/null; then
     jq -e --slurpfile ref "$work/reference" '.status == "PASS" and
         [.components[].name] == ["winding-field","sprezzatura"] and
         .components[1].payload_sha256 == $ref[0].components[1].payload_sha256' "$work/installed" >/dev/null
+    cat > "$work/mock" <<'EOF'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ $4 != --installed ]]; then exec "$science" "$@"; fi
+if [[ $mode == empty ]]; then exit 0; fi
+"$science" "$@" | jq -c "$mode"
+EOF
+    chmod +x "$work/mock"
+    for mode in empty '., .' 'if .name=="sprezzatura" then .name="winding-field" else . end' \
+        '.version="0"' '.files=0' 'del(.payload_sha256)' '.payload_sha256="invalid"'; do
+        reject 'invalid installed receipt' env PYTHON="$work/mock" science="$science" mode="$mode" \
+            bash "$identity" --root "$PWD"
+    done
     printf '\n# changed\n' >> "$work"/science/lib/python*/site-packages/sprezzatura/cli.py
     reject 'payload mismatch for sprezzatura/cli.py' env PYTHON="$science" bash "$identity" --root "$PWD"
 fi

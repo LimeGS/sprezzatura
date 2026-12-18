@@ -127,6 +127,21 @@ void campaigns(const fs::path& root, Json receipt) {
     corrupt("/cases/4/p95", 0, "inconsistent Schwarz case");
     corrupt("/cases/4/p99", 0, "inconsistent Schwarz case");
     corrupt("/cases/4/rms", 0, "inconsistent Schwarz case");
+    auto sample = report.at("cases").at(4);
+    const double maximum = number(sample.at("max"));
+    sample.update({{"p50", maximum}, {"p95", maximum}, {"p99", maximum}, {"rms", maximum / 2}});
+    corrupt("/cases/4", sample, "inconsistent Schwarz case");
+    sample.update({{"p50", 0}, {"rms", 0.9 * maximum}});
+    corrupt("/cases/4", sample, "inconsistent Schwarz case");
+
+    // Six equal nonzero errors reach the upper RMS bound; seven reach the lower bound.
+    const Fixture ramp("ramp");
+    Values field;
+    for (const auto& value : ramp.ref.field) field.push_back(double(value));
+    for (int i = 0; i < 7; ++i) {
+        field.at(ramp.ref.free.at(i)) += 0x1p-46;
+        if (i >= 5) evidence::schwarz_metrics(ramp.compare(field), ramp);
+    }
     corrupt("/cases/4/energy", -1, "inconsistent Schwarz case");
     corrupt("/cases/4/residual_norm", 1e-10, "inconsistent Schwarz case");
     corrupt("/cases/4/worst_zyx", Json{0, 0, 3}, "inconsistent Schwarz case");

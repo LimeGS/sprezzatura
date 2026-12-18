@@ -13,8 +13,7 @@ permissions:
 
 env:
   CUDA_VISIBLE_DEVICES: ''
-  # CPU checks must not load the host NVIDIA driver through event telemetry.
-  # The GPU-counter test supplies its own NVML stub; GPU qualification is separate.
+  # Keep CPU checks independent of the host NVIDIA driver.
   SPREZZATURA_NVML: ''
   CMAKE_BUILD_PARALLEL_LEVEL: '4'
   MAX_JOBS: '4'
@@ -66,10 +65,10 @@ jobs:
           python -I tests/integration/ci_workflows.py
       - name: Check the C API reference
         run: make docs-check
-      - name: Build the engine and run its tests
+      - name: Build and test the solver, CT sampler and CPU inference
         if: steps.plan.outputs.native == 'true'
         run: |
-          cmake -S . -B "$RUNNER_TEMP/fast" -DCMAKE_BUILD_TYPE=Release -DWF_WERROR=ON -DWF_FUZZ=ON
+          cmake -S . -B "$RUNNER_TEMP/fast" -DCMAKE_BUILD_TYPE=Release -DWF_WERROR=ON -DWF_WORKFLOW=OFF -DWF_CT=ON -DWF_NN=ON
           cmake --build "$RUNNER_TEMP/fast" --parallel 4
           ctest --test-dir "$RUNNER_TEMP/fast" --parallel 4 --output-on-failure --no-tests=error
       - name: Compare the native solver with the rational oracle

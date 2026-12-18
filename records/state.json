@@ -1,7 +1,8 @@
 {
   "ci_schedule": {
     "fast_timeout_minutes": 15,
-    "fast_native": "Release CTest and verify-pilot with the same solver binary.",
+    "fast_native": "Release CTest for the solver, CT and CPU inference. verify-pilot reuses the solver binary.",
+    "full_native": "Linux installed-science runs unfiltered Release CTest with workflows and fuzzers enabled.",
     "long": "Nightly or manual: Linux migration at 06:00 UTC, Lean at 06:30 UTC."
   },
   "core_reference": {

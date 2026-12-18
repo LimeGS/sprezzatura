@@ -437,9 +437,9 @@ Each change passes through four tiers on `gpu-1` after activation:
 | Tier | Trigger | Checks | Target |
 |---|---|---|---|
 | Local | Before a push | `make affected`, `make check-fast` | Under 1 minute |
-| Fast | Pull request, push to `main` | `check-fast`, documentation, Release build, CTest and `verify-pilot` | 15-minute job limit |
+| Fast | Pull request, push to `main` | `check-fast`, documentation, Release CTest for the solver, CT and CPU inference, and `verify-pilot` | 15-minute job limit |
 | Lean | 06:30 UTC on `main`; manual | Proofs, bridges, installed certificate | 25 minutes |
-| Nightly | 06:00 UTC on `main`; manual Linux run | Core, Studio, sanitizers, clang-tidy when installed, coverage and installed science | Overnight |
+| Nightly | 06:00 UTC on `main`; manual Linux run | Full Release CTest including CLI, SDK and fuzzers, Core, Studio, sanitizers, clang-tidy when installed, coverage and installed science | Overnight |
 
 `tools/repo/check.py affected` selects the fast checks from the changed paths.
 A pull request that changes only guides skips the engine build. The 15 minutes

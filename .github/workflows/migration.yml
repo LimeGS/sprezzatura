@@ -346,6 +346,9 @@ jobs:
           node-version: '22'
           package-manager-cache: false
       - name: Build and test the engine without any Python runtime on its launch path
+        env:
+          # The GPU-counter test supplies its own NVML stub.
+          SPREZZATURA_NVML: ''
         run: |
           cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_GEOMETRY=ON -DWF_QUAL=ON -DWF_WERROR=ON -DWF_FUZZ=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           cmake --build "$RUNNER_TEMP/grid" --parallel 3

@@ -125,10 +125,21 @@ class Image(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "wheel pins"):
             self.stage()
 
-    def test_core_only_reference(self):
+    def test_missing_sdk_record_and_pin(self):
         del self.index["sdk"]
         (self.root / "science.txt").write_text(self.pins[0])
-        self.assertNotIn("sdk", self.stage())
+        with self.assertRaisesRegex(ValueError, "incomplete science package index"):
+            self.stage()
+
+    def test_stale_sdk(self):
+        self.index["sdk"]["source_tree"] = "1" * 40
+        with self.assertRaisesRegex(ValueError, "stale sdk"):
+            self.stage()
+
+    def test_tampered_sdk_wheel(self):
+        next((self.root / "sdk").glob("*.whl")).write_bytes(b"tampered")
+        with self.assertRaisesRegex(ValueError, "sdk wheel hash"):
+            self.stage()
 
     def test_prepared_module_cannot_be_shadowed(self):
         from deploy.native.verify_native import verify_modules

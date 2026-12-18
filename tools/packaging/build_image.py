@@ -108,7 +108,9 @@ def stage(packages: Path, dest: Path, variant: str):
     requirements = []
     if "cli" in index:
         raise ValueError("retired CLI in package index")
-    for name in ("core", "sdk") if "sdk" in index else ("core",):
+    if not {"core", "sdk"}.issubset(index):
+        raise ValueError("incomplete science package index")
+    for name in ("core", "sdk"):
         if name == "core":
             tree = runpy.run_path(str(ROOT / "tools/repo/sources.py"))["core_tree"](
                 ROOT, revision

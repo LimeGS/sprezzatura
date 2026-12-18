@@ -1,10 +1,11 @@
 #pragma once
 /// @file
-/// @brief Winding-surface v2 network ("Atlas Surface"): DINOvol backbone, trilinear decoder,
+/// @brief Winding-surface network ("Atlas Surface"): DINOvol backbone, trilinear decoder,
 /// band and orientation heads, coarse-to-fine phase and its pooled phasor refinement.
 ///
 /// Guide: docs/guides/field/native-networks.md
 #include "backbone.hpp"
+#include "quant/surface_input.hpp"
 
 #include <numeric>
 
@@ -26,9 +27,8 @@ public:
     SurfaceNet(const Loader& load, Backend& exact, const std::map<std::string, Array>& weights, std::size_t grid,
                float turns);
     /// `ct` holds raw CT values [n, 1, s, s, s] of cubes with a side that is a multiple of
-    /// `multiple()` and at least `least()`. `floor` is the least deviation of the
-    /// standardisation: 1 follows the training code and 255 the published inference code.
-    SurfaceMaps forward(const Tensor& ct, float floor) const;
+    /// `multiple()` and at least `least()`. Keep the original CT for the foreground mask.
+    SurfaceMaps forward(const Tensor& ct, quant::SurfaceInput input) const;
     std::size_t multiple() const { return std::lcm(grid, std::size_t(8)); }
     std::size_t least() const { return 2*grid; }
 

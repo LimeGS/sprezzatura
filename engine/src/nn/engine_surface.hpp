@@ -3,6 +3,16 @@
 
 namespace wf::nn {
 
+template<class Exec> void Engine<Exec>::zscore_nonzero(Tensor& x) {
+    const auto& s = x.shape;
+    need(s.c == 1, "expected single-channel CT");
+    const Size length = 256, chunks = (s.voxels()+length-1)/length;
+    auto partial = buffer<double>(3*s.n*chunks), stats = buffer<double>(2*s.n);
+    exec.run(s.n*chunks, op::NonzeroMoments{span(x), s.voxels(), chunks, length, raw<double>(partial.data)});
+    exec.run(s.n, op::NonzeroStats{raw<double>(partial.data), chunks, raw<double>(stats.data)});
+    exec.run(s.count(), op::NonzeroZscore{span(x), s.voxels(), raw<double>(stats.data)});
+}
+
 template<class Exec> Tensor Engine<Exec>::exact(Shape shape, const float* data) {
     Tensor x{shape, exec.allocate(shape.count()*4), false, false};
     exec.write(x.data.get(), data, shape.count()*4);

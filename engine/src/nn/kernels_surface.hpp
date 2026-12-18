@@ -1,10 +1,62 @@
 #pragma once
-// Kernels of the surface model (winding-surface v2): float32 projections,
+// Kernels of the surface model: float32 projections,
 // phase alignment, pooled phasor statistics and the normal of the
 // orientation tensor.
 #include "kernels.hpp"
 
 namespace wf::nn::op {
+
+// Raw uint8 values and their squares sum exactly in double for a CT cube.
+struct NonzeroMoments {
+    Span x;
+    Size voxels, chunks, length;
+    double* partial;
+    WF_NN_FN void operator()(Size i) const {
+        const Size start = i/chunks*voxels, first = i%chunks*length;
+        double count = 0, sum = 0, squares = 0;
+        for (Size j = first; j < voxels && j < first+length; ++j) {
+            const double v = x.get(start+j);
+            count += v != 0;
+            sum += v;
+            squares += v*v;
+        }
+        partial[3*i] = count;
+        partial[3*i+1] = sum;
+        partial[3*i+2] = squares;
+    }
+};
+
+struct NonzeroStats {
+    const double* partial;
+    Size chunks;
+    double* stats;
+    WF_NN_FN void operator()(Size n) const {
+        double count = 0, sum = 0, squares = 0;
+        for (Size i = n*chunks; i < (n+1)*chunks; ++i) {
+            count += partial[3*i];
+            sum += partial[3*i+1];
+            squares += partial[3*i+2];
+        }
+        const double mean = count ? sum/count : 0;
+        // Center the integer sums before division to retain small deviations near 255.
+        const double center = floor(mean+0.5);
+        const double centered = squares-center*(2*sum-center*count);
+        const double variance = count ? centered/count-(mean-center)*(mean-center) : 0;
+        stats[2*n] = mean;
+        stats[2*n+1] = 1/sqrt(variance > 1e-12 ? variance : 1e-12);
+    }
+};
+
+struct NonzeroZscore {
+    Span x;
+    Size voxels;
+    const double* stats;
+    WF_NN_FN void operator()(Size i) const {
+        const double v = x.get(i);
+        const Size k = 2*(i/voxels);
+        if (v != 0) x.set(i, float((v-stats[k])*stats[k+1]));
+    }
+};
 
 // y[n, o, v] = bias[o] + sum over c of weight[o, c] * x[n, c, v]; item is a channel-first index of y.
 struct Project {

@@ -1,14 +1,14 @@
 # Native model worker
 
-`sprezzatura-nn` runs explicitly pinned fibre U-Net and surface fixtures
+`sprezzatura-nn` runs explicitly pinned fibre U-Net fixtures and WSM v3
 without Python. It speaks the stream protocol of the
 [fibre stream](native-fibres.md) and the
 [winding stream](native-winding.md). It is the default worker of
 `sprezzatura fibres` and `sprezzatura winding`: without `--provider`
 they start the `sprezzatura-nn` beside the program, or the worker that
 `SPREZZATURA_PROVIDER` names. The bundled Python provider, Qual V2 and
-Atlas weights including Surface v14 are retired. The measurements below
-describe historical implementations. No replacement weights are qualified.
+the published WSM v1 and v2 checkpoints are retired. WSM v3 has no
+production qualification.
 
 One A100 ran the published Qual V2 and winding-surface v2 checkpoints
 through the CUDA backend and compared them with PyTorch. No GPU has run
@@ -65,7 +65,7 @@ weights and hardware measurements have separate evidence below.
 SPREZZATURA_NN_CHECKPOINT_SHA256="${FIBRE_PIN:?}" sprezzatura fibres \
   --config fibres.json --checkpoint fibre-unet.pt --device cpu --output run
 SPREZZATURA_NN_CHECKPOINT_SHA256="${SURFACE_PIN:?}" sprezzatura winding \
-  --config winding.json --checkpoint surface.pt --device cpu --output plan
+  --config winding.json --checkpoint winding_surface_model_v3.pt --device cpu --output plan
 ```
 
 The worker checks the SHA-256 before parsing the archive. It checks each
@@ -77,7 +77,7 @@ when explicitly pinned.
 | --- | --- | --- |
 | `SPREZZATURA_NN_LAYOUT` | `first`, `last` | Channel order of the activations. |
 | `SPREZZATURA_NN_PRECISION` | `fp32`, `bf16` | Winding-surface storage. The default is `bf16` on CUDA and `fp32` on a GPU without a bfloat16 convolution. |
-| `SPREZZATURA_NN_SURFACE_INPUT` | `scaled`, `raw` | [Input scale](#winding-surface-v2) of winding-surface v2. The default is `scaled`. |
+| `SPREZZATURA_NN_SURFACE_INPUT` | `zscore_nonzero`, `scaled`, `raw` | Leave unset for automatic selection. [WSM v3](#winding-surface-v3) requires `zscore_nonzero`. Legacy fixtures default to `scaled` and also accept `raw`. |
 | `SPREZZATURA_NN_THREADS` | a count | Threads of the CPU backend. |
 | `SPREZZATURA_NN_CPU_CONV` | `direct` | Disable CPU convolution tiling only. Other optimisations stay active. |
 | `SPREZZATURA_NN_ALGORITHMS` | `heuristic`, `shared` | The default measures each layer. The heuristic skips measurement. Shared mode reuses measured cuDNN rankings for identical BF16 convolution shapes within one backend. |
@@ -115,6 +115,33 @@ patch embedding, ten attention blocks with rotary positions and
 normalised queries and keys, the decoder and the band, normal, phase and
 embedding heads. The worker reduces each window to field nodes on its
 device and replies with the uncompressed archive of the window.
+
+### Winding-surface v3
+
+Use [ScrollPrize WSM v3](https://huggingface.co/scrollprize/winding_surface_model_v3/tree/c465422ef757649cbe3e4c9e0c98316129453e71).
+Keep the weights outside Git. In a new model directory, run:
+
+```sh
+SURFACE_PIN=f4a8747c12cf499ead3cb25ece58ee812b20f88eb102768046b8b601c720e0d9
+curl -fL -O https://huggingface.co/scrollprize/winding_surface_model_v3/resolve/c465422ef757649cbe3e4c9e0c98316129453e71/winding_surface_model_v3.pt
+printf '%s  %s\n' "$SURFACE_PIN" winding_surface_model_v3.pt | sha256sum -c -
+```
+
+Set `SPREZZATURA_NN_CHECKPOINT_SHA256` to that digest for inference.
+The worker selects the normalization from the trusted pin during the identity
+probe. It checks the file digest, averaged weights and `cfg.ct_norm` on load.
+The profile records `surface_input=zscore_nonzero`. Use a fresh plan for
+the new checkpoint. Legacy precision profiles and the offline quantization
+benchmark do not support this normalization.
+
+The [model](https://github.com/ScrollPrize/villa/blob/4aedfb25892acd8f2b662b6e6d50cc845df5335c/vesuvius/src/vesuvius/neural_tracing/winding_models/atlas_surface/model.py#L52-L101)
+uses [nonzero population statistics](https://github.com/ScrollPrize/villa/blob/4aedfb25892acd8f2b662b6e6d50cc845df5335c/vc_reader/src/cpp/transforms/cpu/normalization.hpp#L87-L163).
+For each padded uint8 cube, compute the mean and population standard
+deviation over nonzero samples. For each such sample, subtract the mean
+and divide by the larger of the deviation and `1e-6`. Zeros stay zero.
+Empty and constant cubes give zero normalized input. The phasor head uses
+the original CT for the foreground mask. WSM v3 retains the v2 decoder,
+orientation channels, phase refinement and archive layout described below.
 
 ### Winding-surface v2
 
@@ -171,7 +198,9 @@ values.
 `sprezzatura-nn selftest DEVICE [fp32|bf16] [first|last]` runs 33
 operations on fixed data and compares each with the CPU float32
 reference. The limit is 2e-4 of the largest value for `fp32` and 4e-2
-for `bf16`. Run it on each new GPU before a stream.
+for `bf16`. A separate check compares WSM v3 normalization with a
+two-pass float64 reference on two padded cubes. Run the self-test on each
+new GPU before a stream.
 
 `sprezzatura-nn-fp8 [DEVICE [CHANNELS [WIDTH]]]` asks cuDNN for a 3D
 convolution with FP8 E4M3 tensors and prints its time against float32

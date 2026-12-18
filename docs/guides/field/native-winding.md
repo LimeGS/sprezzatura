@@ -7,11 +7,12 @@ tile inferred its own overlapping CT-resolution windows and stored about 550 MB 
 
 ```
 SPREZZATURA_NN_CHECKPOINT_SHA256="${SURFACE_PIN:?}" \
-    sprezzatura winding --config WINDING.json --checkpoint surface.pt --device cpu --output PLAN_DIR
+    sprezzatura winding --config WINDING.json --checkpoint winding_surface_model_v3.pt --device cpu --output PLAN_DIR
 ```
 
-Use an independently pinned compatible test model. All published Atlas variants
-are retired. No production replacement has been qualified. Without `--provider`, the
+Use the [WSM v3 checkpoint and pin](native-networks.md#winding-surface-v3).
+Leave `SPREZZATURA_NN_SURFACE_INPUT` unset. The native worker selects
+`zscore_nonzero`. WSM v1 and v2 remain retired. Without `--provider`, the
 command uses `SPREZZATURA_PROVIDER` if set to a nonempty value. Otherwise
 it looks for the [native model worker](native-networks.md). If that worker
 is missing, the command fails.
@@ -42,7 +43,7 @@ is missing, the command fails.
    gradient, feather and embedding at every field node. Air windows get empty arrays
    without the model. The reply is one uncompressed NPZ per window, the same archive the
    Python scroll path writes. The [native model worker](native-networks.md) also serves
-   this protocol. With a winding-surface v2 checkpoint its archives have no embedding.
+   this protocol. WSM v3 and v2 fixtures have no embedding.
    The native worker prefers the averaged `ema_model` weights of v2. It uses raw
    `model` weights only when the checkpoint contains no averaged tensors. If both
    groups are present, the worker checks matching parameter names and shapes in

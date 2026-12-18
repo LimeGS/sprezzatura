@@ -3,6 +3,7 @@
 #include "pth.hpp"
 #include "tensor.hpp"
 #include "kernels_ridge.hpp"
+#include "kernels_surface.hpp"
 #include "serve.hpp"
 #include "wf/json.hpp"
 
@@ -153,6 +154,21 @@ void verify_identity() {
           raw.at("implementation_sha256").str() != info.at("implementation_sha256").str(),
           "identity binds raw CT");
     ::unsetenv("SPREZZATURA_NN_SURFACE_INPUT");
+    ::setenv("SPREZZATURA_NN_CHECKPOINT_SHA256", SURFACE_V3, 1);
+    authenticate_checkpoint(SURFACE_V3);
+    const auto v3 = probe();
+    check(v3.at("devices").at("cpu").at("surface_input").str() == "zscore_nonzero" &&
+          v3.at("devices").at("cpu").at("profile_sha256").str() != expected,
+          "WSM v3 identity binds nonzero normalization");
+    for (const auto* scale : {"raw", "scaled"}) {
+        ::setenv("SPREZZATURA_NN_SURFACE_INPUT", scale, 1);
+        bool denied = false;
+        try { command({"--winding-identity", "compile", "cpu"}); }
+        catch (const std::runtime_error& e) { denied = std::string(e.what()).find("zscore_nonzero") != std::string::npos; }
+        check(denied, "legacy normalization must not override WSM v3");
+    }
+    ::unsetenv("SPREZZATURA_NN_SURFACE_INPUT");
+    ::unsetenv("SPREZZATURA_NN_CHECKPOINT_SHA256");
     ::setenv("SPREZZATURA_NN_PRECISION", "bf16", 1);
     check(probe().at("devices").at("cpu").at("profile_sha256").str() != expected, "profile binds precision");
     bool rejected = false;
@@ -320,10 +336,23 @@ int main() try {
         check(sharp >= 0 && sharp < ambiguous && ambiguous <= 1, "narrower peak margins raise the risk");
     }
 
+    {
+        // A 512^3 cube with 257 zeros, one 254 and all other samples 255.
+        constexpr double n = 512*512*512-257;
+        const double partial[]{n, 255*n-1, 65025*n-509};
+        double stats[2]{};
+        op::NonzeroStats{partial, 1, stats}(0);
+        check(std::abs((254-stats[0])*stats[1]+std::sqrt(n-1)) < 1e-6, "almost constant CT");
+    }
     // Operations of the surface model against values worked out by hand, in both storage types.
     for (const char* precision : {"fp32", "bf16"}) {
         const auto backend = make_cpu_backend(precision, "last");
         auto& b = *backend;
+        const std::uint8_t ct[]{0, 1, 2, 0, 0, 0, 0, 0, 7, 0, 7, 7, 255, 254, 0, 0};
+        auto input = b.bytes({4, 1, 1, 1, 4}, ct);
+        b.zscore_nonzero(input);
+        check(b.download(input) == std::vector<float>{0, -1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1, -1, 0, 0},
+              "nonzero population deviation per cube, including empty, constant and padded CT");
         const auto near = [](float a, float e, float limit = 1e-5f) { return std::fabs(a-e) <= limit; };
         // Orientation tensor of a known normal (z, y, x): Q = n n^T - I/3, packed zz, yy, zy, zx, yx.
         const float nz = 2.f/3, ny = -1.f/3, nx = 2.f/3;

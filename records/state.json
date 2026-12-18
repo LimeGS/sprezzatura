@@ -167,6 +167,32 @@
     "gpu": "NOT_RUN",
     "physical_review": "unassessed"
   },
+  "winding_surface_v3": {
+    "checkpoint": "scrollprize/winding_surface_model_v3/winding_surface_model_v3.pt",
+    "revision": "c465422ef757649cbe3e4c9e0c98316129453e71",
+    "checkpoint_sha256": "f4a8747c12cf499ead3cb25ece58ee812b20f88eb102768046b8b601c720e0d9",
+    "bytes": 1180923329,
+    "surface_input": "zscore_nonzero",
+    "reference": "ScrollPrize/villa 4aedfb25892acd8f2b662b6e6d50cc845df5335c, AtlasV9Model EMA in PyTorch on CPU with an independent nonzero population z-score, deviation floor 1e-6",
+    "comparison": "FP32 surface-maps on two synthetic 32-cubes, one padded. Maximum absolute difference divided by the peak absolute reference value per map: band, Q, phi_192 and base_96.",
+    "limit": 0.0002,
+    "baseline_d2626f8_cpu_max": 0.89744604,
+    "cpu_max": 0.000014986947,
+    "gtx_1660_max": 0.00001891969,
+    "padded_crop": {
+      "scope": "PHerc0139, 17x32x32 padded to 32 cubed. The exploratory full-network comparison uses the same per-map limit as the synthetic comparison.",
+      "status": "FAIL",
+      "map": "phi_192",
+      "cpu_peak_relative": 0.00028396663,
+      "cpu_max_abs_turns": 0.00016023219,
+      "gtx_1660_peak_relative": 0.0003578302,
+      "gtx_1660_max_abs_turns": 0.00020191073,
+      "nonzero_samples": 17408,
+      "nearest_integer_changes_on_nonzero": 0
+    },
+    "stream": "CPU: one padded window, no embedding, v3 digest and normalization in receipt, one window reused on replay.",
+    "qualified": false
+  },
   "winding_input_study": {
     "base": "31f4854fe605649a6da0e364acabcb45fec2d799",
     "qualified": false,

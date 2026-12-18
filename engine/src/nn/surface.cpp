@@ -110,14 +110,15 @@ std::vector<float> SurfaceNet::refinement_input(const std::vector<float>& pooled
     return x;
 }
 
-SurfaceMaps SurfaceNet::forward(const Tensor& ct, float floor) const {
+SurfaceMaps SurfaceNet::forward(const Tensor& ct, quant::SurfaceInput scale) const {
     const auto s = ct.shape;
     if (s.c != 1 || s.d != s.h || s.h != s.w || s.d%multiple() || s.d < least())
-        throw std::runtime_error("winding-surface v2 input must be a cube with a side that is a multiple of " +
+        throw std::runtime_error("winding-surface input must be a cube with a side that is a multiple of " +
                                  std::to_string(multiple()) + " and at least " + std::to_string(least()));
     const std::array<std::size_t, 3> full{s.d, s.h, s.w}, half{s.d/2, s.h/2, s.w/2}, quarter{s.d/4, s.h/4, s.w/4};
     auto x = b.concatenate({ct});
-    b.standardise(x, floor);
+    if (scale == quant::SurfaceInput::zscore_nonzero) b.zscore_nonzero(x);
+    else b.standardise(x, quant::input_floor(scale));
     auto features = backbone.forward(x);
     const auto reduce = [&](const Normed& unit, const Tensor& y) { return conv_norm_silu(b, unit, y); };
     const auto block = [&](const ResBlock& k, const Tensor& y) { return residual(b, k, y); };

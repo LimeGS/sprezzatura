@@ -69,6 +69,9 @@ public:
     void standardise(Tensor& x, float floor) override {
         timed("standardise", [&] { inner_->standardise(x, floor); return 0; });
     }
+    void zscore_nonzero(Tensor& x) override {
+        timed("zscore_nonzero", [&] { inner_->zscore_nonzero(x); return 0; });
+    }
     void group_norm(Tensor& x, std::size_t groups, const Buffer& weight, const Buffer& bias, float eps, Act act,
                     float slope, const Tensor* residual) override {
         timed("group norm", [&] { inner_->group_norm(x, groups, weight, bias, eps, act, slope, residual); return 0; });

@@ -103,6 +103,8 @@ public:
     virtual Tensor apply(const Layer& layer, const Tensor& x) = 0;
     /// Subtracts the mean of each sample and divides by its unbiased deviation, at least `floor`.
     virtual void standardise(Tensor& x, float floor) = 0;
+    /// WSM v3: population statistics of nonzero CT per cube. Padding stays zero.
+    virtual void zscore_nonzero(Tensor& x) = 0;
     /// Group normalisation with an affine map and an activation. One group per channel is instance normalisation.
     /// With `residual`, x = act(normalised x + residual) in one pass; `residual` has the shape and storage of x.
     virtual void group_norm(Tensor& x, std::size_t groups, const Buffer& weight, const Buffer& bias, float eps,

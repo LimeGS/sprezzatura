@@ -626,13 +626,13 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 ## C-SDK-025 Native model worker
 
-**Scope** The [native model worker](../guides/field/native-networks.md) `sprezzatura-nn` serves the fibre stream and the winding stream without Python. It reads the PyTorch checkpoint, runs the network and reduces the output on one device. It runs both generations of the winding-surface model.
+**Scope** The [native model worker](../guides/field/native-networks.md) `sprezzatura-nn` serves the fibre stream and the winding stream without Python. It reads the PyTorch checkpoint, runs the network and reduces the output on one device. It supports the pinned WSM v3 checkpoint and compatible legacy fixtures.
 
 **Inputs** Supply the arguments of the stream protocol: the model name, the device, the checkpoint, the stage directory and the stream options.
 
-**Preconditions** The checkpoint is an uncompressed `torch.save` archive. Its SHA-256 is a pinned digest or the digest of `SPREZZATURA_NN_CHECKPOINT_SHA256`.
+**Preconditions** The checkpoint is an uncompressed `torch.save` archive. Its SHA-256 matches `SPREZZATURA_NN_CHECKPOINT_SHA256`. Retired digests are forbidden.
 
-**Postconditions** Each reply has the layout of the PyTorch worker for the same request. A reply of the winding-surface v2 model has no `embedding` array. The worker writes its stage times to the stage directory when the stream closes.
+**Postconditions** Each reply has the layout of the PyTorch worker for the same request. WSM v3 and v2 fixtures have no `embedding` array. The worker writes its stage times to the stage directory when the stream closes.
 
 **Invariants** The reader evaluates no pickled call. One set of kernels defines every operation for the CPU and the CUDA backend.
 
@@ -653,6 +653,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-114 | `docs/guides/field/native-networks.md` | IF the SHA-256 of the checkpoint is not accepted, THEN the model worker MUST fail before it reads a request. | Inspect the digest checks of `fibres` and `winding` in the worker. | INSPECTION | `engine/src/nn/serve.cpp` |
 | SDK-124 | `docs/guides/field/native-networks.md` | The separate CPU worker MUST reproduce the scientific outputs of the combined CLI package. | Run the synthetic CT fixture in both installations. Compare SHA-256 values of the pairs, field, OBJ and TIFF files. Require exact equality. | TEST | `tests/scripts/check-cpp-package.sh` |
 | SDK-115 | `docs/guides/field/native-networks.md` | The backend MUST compute the surface model operations as their definitions state. | Supply inputs with known results in both precisions: an orientation tensor, a projection, means, bins, phase sums and pooled phasors. Expect each result. | TEST | `engine/tests/nn.cpp` |
+| SDK-131 | `docs/guides/field/native-networks.md` | WHEN the operator pins WSM v3, the worker MUST select `zscore_nonzero` for each cube. | Check the identity, refusal of legacy scales and normalized values for padded, empty and constant cubes in both precisions. | TEST | `engine/tests/nn.cpp` |
 | SDK-116 | `docs/guides/field/native-networks.md` | WHEN the checkpoint holds the winding-surface v2 model, the model worker MUST reply without an `embedding` array. | Inspect `Winding::maps` and `archive` in the worker. | INSPECTION | `engine/src/nn/serve.cpp` |
 | SDK-130 | `docs/guides/field/native-networks.md` | The v2 worker MUST use the supplied complete averaged model. | Set different training and averaged biases. Check the output keys and the averaged prediction at 4,096 nodes. | TEST | `tests/integration/native_inference_chain.py` |
 | SDK-125 | `docs/guides/field/native-networks.md` | IF an averaged v2 checkpoint is incomplete, THEN the worker MUST reject that checkpoint. | Supply a partial EMA alongside a complete training model. Expect failure. | TEST | `tests/integration/native_inference_chain.py` |

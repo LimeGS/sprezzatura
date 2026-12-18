@@ -226,7 +226,6 @@ int main(int argc, char** argv) try {
     check(argc == 6 || argc == 7, "usage: sprezzatura-nn-quant DEVICE winding CHECKPOINT SIDE bf16|weights|both|calibrate OUTPUT.json|profile PROFILE.json");
     const std::string model = argv[2], mode = argv[5];
     check(model == "winding", "bad model");
-    const auto input = configured_surface_input();
     const bool collecting = mode == "calibrate";
     const bool custom = mode == "profile" || mode == "--profile";
     check((argc == 6 && (mode == "bf16" || mode == "weights" || mode == "both")) ||
@@ -237,6 +236,8 @@ int main(int argc, char** argv) try {
     check(parsed.ec == std::errc{} && parsed.ptr == size.data()+size.size(), "bad side");
     check(side >= 32 && side <= 512 && side%16 == 0, "bad side");
     auto [ck, averaged, grid, turns] = read_surface_checkpoint(argv[3]);
+    check(ck.sha256 != SURFACE_V3, "legacy precision experiments do not support WSM v3 normalization");
+    const auto input = configured_surface_input(false);
     check(averaged, "precision profile requires winding-surface V2 EMA");
     const std::string prefix = "ema_model/";
     std::map<std::string, Array> weights;
@@ -280,7 +281,7 @@ int main(int argc, char** argv) try {
         b->wait();
         const auto start = std::chrono::steady_clock::now();
         auto x = b->bytes({1,1,side,side,side}, raw.data());
-        const auto maps = network.forward(x, input_floor(input));
+        const auto maps = network.forward(x, input);
         std::vector<Tensor> outputs{maps.band, maps.phase, b->orientation_normal(maps.orientation)};
         adapter.apply(*b, outputs[0], outputs[1]);
         b->wait();

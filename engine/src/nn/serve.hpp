@@ -19,6 +19,8 @@ inline constexpr const char* RETIRED_FIBRE = "b8519a4ce4044c93ed98af0c278628fdcd
 inline constexpr const char* RETIRED_WINDING = "812916b7b79d3755b71c7185bc6e80f5b454dcc01baed17cad4da55a0db8afb9";
 /// winding_surface_model_v2, wsm_v2_ckpt_025000.pt.
 inline constexpr const char* RETIRED_SURFACE = "c10f3599a2602764fd7ac61dd05076caa25ef7d4b5e4e6987d2603e524e3e83e";
+/// scrollprize/winding_surface_model_v3 at c465422ef757649cbe3e4c9e0c98316129453e71.
+inline constexpr const char* SURFACE_V3 = "f4a8747c12cf499ead3cb25ece58ee812b20f88eb102768046b8b601c720e0d9";
 
 void authenticate_checkpoint(const std::string& sha256);
 

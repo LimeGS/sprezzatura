@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from tools.qualification import installed_identity as identity
+from python.sprezzatura.tests import installed_identity as identity
 
 
 class InstalledIdentity(unittest.TestCase):
@@ -36,10 +36,11 @@ class InstalledIdentity(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "payload mismatch"):
             identity.check(self.project, self.expected)
 
-    def test_extra_module(self):
-        self.dist.files.append(Path("extra.py"))
-        with self.assertRaisesRegex(ValueError, "inventory mismatch"):
-            identity.check(self.project, self.expected)
+    def test_extra_or_duplicate_module(self):
+        for extra in ("extra.py", "sample.py"):
+            self.dist.files = [Path("sample.py"), Path(extra)]
+            with self.assertRaisesRegex(ValueError, "inventory mismatch"):
+                identity.check(self.project, self.expected)
 
     def test_shadow(self):
         self.spec.origin = str(self.installed.parent / "stale.py")
@@ -76,28 +77,8 @@ class InstalledIdentity(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "version"):
             identity.check(self.project, self.expected)
 
-
-class NotebookIdentity(unittest.TestCase):
-    def test_kernel_and_isolated_worker_reject_an_empty_checkout(self):
-        import runpy
-        import subprocess
-        import sys
-
-        script = (
-            Path(__file__).resolve().parents[2]
-            / "tools/qualification/installed_identity.py"
-        )
-        with tempfile.TemporaryDirectory() as tmp:
-            root = Path(tmp)
-            with self.assertRaisesRegex(
-                FileNotFoundError, "components/core/pyproject.toml"
-            ):
-                runpy.run_path(str(script))["main"](root)
-            result = subprocess.run(
-                [sys.executable, "-I", script, "--root", root],
-                capture_output=True,
-                text=True,
-                check=False,
-            )
-            self.assertNotEqual(result.returncode, 0)
-            self.assertIn("components/core/pyproject.toml", result.stderr)
+    def test_missing_project(self):
+        with self.assertRaisesRegex(
+            FileNotFoundError, "components/core/pyproject.toml"
+        ):
+            identity.manifest(self.installed.parent / "components/core/pyproject.toml")

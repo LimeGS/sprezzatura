@@ -3,10 +3,20 @@ import unittest
 from pathlib import Path
 from unittest.mock import Mock
 
-from tools.qualification.isolated_products import installed_bytes
+from python.sprezzatura.tests.installed_identity import installed_bytes, probe
 
 
 class InstalledBytes(unittest.TestCase):
+    def test_reject_second_distribution(self):
+        from unittest.mock import patch
+
+        with (
+            patch("sys.prefix", str(Path.cwd() / "env")),
+            patch("importlib.metadata.distributions", return_value=[Mock(), Mock()]),
+            self.assertRaisesRegex(ValueError, "too many values"),
+        ):
+            probe({}, {}, "1")
+
     def test_installed_size_accounts_for_scripts_but_excludes_bootstrap(self):
         with tempfile.TemporaryDirectory() as tmp:
             prefix = Path(tmp).resolve() / "env"

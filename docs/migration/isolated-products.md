@@ -8,7 +8,7 @@ already built for this revision. For a new build, choose an unused output path.
 ```sh
 out="$(mktemp -d)/distributions"
 make test-packages PYTHON=python OUT="$out"
-python -I tools/qualification/isolated_products.py "$out"
+PYTHON=python bash tools/qualification/isolated_products.sh "$out"
 ```
 
 The default build exports only the SDK and Studio wheels from HEAD.
@@ -25,7 +25,7 @@ For a scientific comparison, use a full clone and a separate destination:
 ```sh
 ref="$(mktemp -d)/comparison"
 make reference-packages PYTHON=python OUT="$ref"
-python -I tools/qualification/isolated_products.py --with-reference "$ref"
+PYTHON=python bash tools/qualification/isolated_products.sh --with-reference "$ref"
 ```
 
 Only this build adds the Core wheel and source distribution from

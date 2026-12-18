@@ -18,12 +18,17 @@ echo "$4" > "$OUT-devices"
 echo 89
 SH
 mv "$work/bin/gpu_environment.sh" tools/ci/
+mkdir tools/qualification
+mock installed_identity.sh <<'SH'
+[[ $PYTHON == "$SCIENCE_PYTHON" && $* == "--root $PWD" ]]
+SH
+mv "$work/bin/installed_identity.sh" tools/qualification/
 git init -q
 git add tools
 git -c user.name=Test -c user.email=test@example.invalid commit -qm fixture
 sha=$(git rev-parse HEAD)
 mock science <<'SH'
-[[ $* == "-I tools/qualification/installed_identity.py --root $PWD" ]]
+exit 93
 SH
 mock make <<'SH'
 [[ $CUDAARCHS == 89 && $2 == "OUT=$OUT/$1" ]]

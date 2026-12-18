@@ -55,7 +55,7 @@ PY
         "$work/core/core/"*.whl "$work/sdk/"*.whl
     uv pip install --python "$py" pytest==8.4.2 build==1.6.1
     uv pip check --python "$py"
-    "$py" -I tools/qualification/installed_identity.py --root "$PWD" > "$work/installed.json"
+    PYTHON="$py" bash tools/qualification/installed_identity.sh --root "$PWD" > "$work/installed.json"
     bash tools/ci/gpu_environment.sh "$py" "$work/results"
     if [[ $1 != "$(git rev-parse HEAD)" || -n "$(git status --porcelain)" ]]; then
         echo "Checkout changed during preparation" >&2

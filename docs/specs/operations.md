@@ -76,15 +76,15 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The build exports tracked products and writes package receipts. The isolated verifier removes temporary environments after use.
 
-**Implementation** `tools/packaging/packages.sh`, `tools/qualification/release_inputs.sh`, `tools/qualification/installed_identity.py`, `tools/qualification/isolated_products.py`, `python/sprezzatura/tests/sdk_profile.py`
+**Implementation** `tools/packaging/packages.sh`, `tools/qualification/release_inputs.sh`, `tools/qualification/installed_identity.sh`, `tools/qualification/isolated_products.sh`, `python/sprezzatura/tests/installed_identity.py`, `python/sprezzatura/tests/sdk_profile.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | OPS-013 | `docs/migration/isolated-products.md` | The package verifier MUST reject a wheel that differs from its recorded digest. | Substitute the Core wheel after indexing. Confirm a digest error before publication of `science.txt`. | TEST | `tests/unit/package_test.sh` |
-| OPS-014 | `docs/migration/qualification.md` | The installed identity check MUST reject changed package bytes. | Modify one tracked module after installation. Check for a payload mismatch. | TEST | `tests/unit/installed_identity_test.py` |
-| OPS-015 | `docs/migration/qualification.md` | The installed identity check MUST reject shadowed modules. | Make the import resolver report a stale module path. Confirm a shadowing error. | TEST | `tests/unit/installed_identity_test.py` |
+| OPS-014 | `docs/migration/qualification.md` | The installed identity check MUST reject changed package bytes. | Modify one tracked module after installation. Check for a payload mismatch. | TEST | `python/sprezzatura/tests/installed_identity_test.py` |
+| OPS-015 | `docs/migration/qualification.md` | The installed identity check MUST reject shadowed modules. | Make the import resolver report a stale module path. Confirm a shadowing error. | TEST | `python/sprezzatura/tests/installed_identity_test.py` |
 | OPS-016 | `docs/migration/qualification.md` | The minimal SDK verifier MUST require identical wheel bytes from both builds. | Change one wheel in the rebuild fixture. Confirm rejection before accepting a profile receipt. | TEST | `python/sprezzatura/tests/sdk_profile_test.py` |
-| OPS-017 | `docs/migration/isolated-products.md` | The isolated installer MUST keep each product in a separate environment. | Inspect the full build invocation and the verifier loop for one fresh environment per product with no dependency installations. | INSPECTION | `tools/qualification/isolated_products.py` |
+| OPS-017 | `docs/migration/isolated-products.md` | The isolated installer MUST keep each product in a separate environment. | Inspect the full build invocation and the verifier loop for one fresh environment per product with no dependency installations. | INSPECTION | `tools/qualification/isolated_products.sh` |
 | OPS-099 | `docs/migration/isolated-products.md` | The default package build MUST omit the historical Core distribution. | Run test-packages and check the output for absent core directory and reference list. Verify both default wheels in isolated environments. | TEST | `.github/workflows/migration.yml` |
 
 ## C-OPS-004 Standalone CPU delivery
@@ -131,7 +131,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** Staging writes files. A full build can fetch dependencies and load a local image. Payload verification uses a network-disabled container.
 
-**Implementation** `tools/packaging/build_image.sh`, `tools/packaging/wheel_record.sh`, `deploy/native/build.Dockerfile`, `deploy/native/verify_native.sh`, `python/sprezzatura/verify_runtime.py`, `tools/qualification/installed_identity.py`
+**Implementation** `tools/packaging/build_image.sh`, `tools/packaging/wheel_record.sh`, `deploy/native/build.Dockerfile`, `deploy/native/verify_native.sh`, `python/sprezzatura/verify_runtime.py`, `tools/qualification/installed_identity.sh`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

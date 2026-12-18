@@ -210,9 +210,10 @@ def plan(action: str, out: Path) -> list[Check]:
         )
         add(
             "installed-identity",
-            science,
-            "-I",
-            "tools/qualification/installed_identity.py",
+            "env",
+            f"PYTHON={science}",
+            "bash",
+            "tools/qualification/installed_identity.sh",
             "--root",
             ROOT,
         )
@@ -360,9 +361,10 @@ def plan(action: str, out: Path) -> list[Check]:
         web = STUDIO / "apps/web"
         add(
             "isolated-products",
-            py,
-            "-I",
-            "tools/qualification/isolated_products.py",
+            "env",
+            f"PYTHON={py}",
+            "bash",
+            "tools/qualification/isolated_products.sh",
             dist,
             *reference_args,
             requires=("packages",),

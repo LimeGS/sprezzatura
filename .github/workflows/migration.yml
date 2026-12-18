@@ -161,7 +161,9 @@ jobs:
           test ! -e "$RUNNER_TEMP/distributions/core"
           test ! -e "$RUNNER_TEMP/distributions/reference.txt"
       - name: Verify SDK and Studio in separate empty environments
-        run: python -I tools/qualification/isolated_products.py "$RUNNER_TEMP/distributions"
+        run: |
+          PYTHON=python bash tools/qualification/isolated_products.sh "$RUNNER_TEMP/distributions"
+          PYTHON=python bash tests/unit/isolated_products_test.sh "$RUNNER_TEMP/distributions"
       - name: Exercise the installed scientific SDK without Python Core
         run: |
           python -m venv "$RUNNER_TEMP/sdk-arrays"
@@ -275,7 +277,8 @@ jobs:
           py="$RUNNER_TEMP/reference-builder/bin/python"
           "$py" -m pip install setuptools==84.2.1 wheel==0.48.0 build==1.6.1
           make reference-packages PYTHON="$py" OUT="$RUNNER_TEMP/reference-distributions"
-          "$py" -I tools/qualification/isolated_products.py --with-reference "$RUNNER_TEMP/reference-distributions"
+          PYTHON="$py" bash tools/qualification/isolated_products.sh --with-reference "$RUNNER_TEMP/reference-distributions"
+          PYTHON="$py" bash tests/unit/isolated_products_test.sh "$RUNNER_TEMP/reference-distributions"
       - run: |
           python -I ../../tools/repo/sources.py --prepare-core
           python -m pip install 'torch>=2.1,<3' --index-url https://download.pytorch.org/whl/cpu

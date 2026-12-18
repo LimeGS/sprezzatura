@@ -101,7 +101,7 @@ The commands leave the parent shell's GPU interpreter unchanged.
   export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
   export WINDING_FLATBOI_OFFLINE=1
   unset PYTEST_ADDOPTS PYTEST_PLUGINS WINDING_REQUIRE_CUDA WINDING_SLIM_BACKEND
-  "$SCIENCE_PYTHON" -I tools/qualification/installed_identity.py --root "$PWD"
+  PYTHON="$SCIENCE_PYTHON" bash tools/qualification/installed_identity.sh --root "$PWD"
   cmake -S . -B "$WORK/cpu" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
   cmake --build "$WORK/cpu" --target wf_solver --parallel 2
   export WF_SOLVER_LIBRARY="$WORK/cpu/libwf_solver.so"

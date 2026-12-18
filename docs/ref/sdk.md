@@ -259,7 +259,7 @@ its pinned historical checkout.
 ```sh
 make reference-packages OUT="$BUNDLE/packages"
 (cd "$BUNDLE/packages" && python -m pip install --no-index --no-deps --require-hashes -r reference.txt)
-python -I tools/qualification/installed_identity.py --root "$PWD"
+PYTHON=python bash tools/qualification/installed_identity.sh --root "$PWD"
 python -I python/sprezzatura/tests/sdk_rollback.py
 ```
 

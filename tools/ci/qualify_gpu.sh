@@ -27,7 +27,7 @@ export PATH="$(dirname "$SCIENCE_PYTHON"):$PATH"
 
 # Parse the final revision check before starting long operations.
 run_campaigns() {
-    "$SCIENCE_PYTHON" -I tools/qualification/installed_identity.py --root "$PWD"
+    bash tools/qualification/installed_identity.sh --root "$PWD"
     archs=$(bash tools/ci/gpu_environment.sh "$SCIENCE_PYTHON" "$OUT" --devices "$devices")
     export CUDAARCHS="${CUDAARCHS:-$archs}"
     echo "Target CUDA architectures: $CUDAARCHS" >&2

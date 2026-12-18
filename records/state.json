@@ -9,6 +9,29 @@
     "oracle_reference": "0bd9397f5c50de377e88e714e9d41ccfaec51acb",
     "offline_options": ["WF_FIBRE_QUALITY", "WF_QUANT_OFFLINE"],
     "zarr_cpu": {"v2": 288, "v3": 384, "vc_reader_source_archive_verified": false},
+    "science_inventory": {
+      "revision": "7a20ddd19fda1e8a82b45dc56741afeb9f7d0ecc",
+      "definitions": 1144,
+      "entries_sha256": "9ecbc7eb9f5e0bc2e9d91a809703c4707b05dbecdf2dee81844254dc9d86634e",
+      "gap": "sdk.migration.migrate"
+    },
+    "installed_sdk": {
+      "revision": "9dddd64398a87bf8b3f25907fe9b8fa18818d5bf",
+      "wheel_sha256": "73fc08fdfa94418c122ade0d1120a900d4f460da5df88fb60202f966351aea5a",
+      "integration_tests": 56,
+      "bare_runtime": "NOT_RUN"
+    },
+    "slim_fp64": {
+      "revision": "40b31c7a113a4425b8ebcd21fe4e25e13f9c3c42",
+      "plugin_sha256": "35c30859214933ded8e4eacb9903bc8e2cae1bd070de3f898bcf6d73c85bae50",
+      "paired_profiles_sha256": {
+        "0": "354193d055ac3851e80f696c2059f48a4c9cadd536054c627e1c3bc9208602ad",
+        "1": "2dedbb1aebe8a9a300b010a2c5b46571d77a80739c739cdb6f8150c3f450c731"
+      },
+      "matching_uv_digests_per_device": 7,
+      "max_abs_initial_or_final_energy_difference": 1.7763568394002505e-15,
+      "timing_comparison": "NOT_RUN"
+    },
     "release_qualified": false
   },
   "ci_schedule": {

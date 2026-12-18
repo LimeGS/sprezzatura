@@ -47,6 +47,16 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Verification and limits
 
+At `40b31c7`, the native and historical [SLIM profilers](slim-direct.md#pinned-comparisons)
+produced identical UV hashes for seven meshes on each of two GTX 1660 cards.
+The largest difference in initial or final FP64 energy was `1.78e-15`.
+Other clients used the cards during the checks. Keep both profilers and exclude timing claims.
+
+At `9dddd64`, the installed SDK passed 56 integration tests. The ordinary and
+reference builds produced identical SDK wheels. The local Docker socket was
+unavailable for the scratch image check. The [science inventory](science-inventory.md)
+still lists one gap: historical block conversion needs an independent observation operator.
+
 WSM v3 specifies `zscore_nonzero`. The previous worker applied the v2
 `scaled` input to that checkpoint. After the correction, the FP32 band,
 orientation, refined phase and half-resolution phase matched the PyTorch

@@ -217,6 +217,32 @@ def test_native_chunk_offset_and_padding(tmp_path):
             source.read((0, 0, 0), (3, 3, 3))
 
 
+def test_native_edge_crop_preserves_partial_support(tmp_path):
+    from studio_adapters.native_mesh import FieldSource
+
+    geometry = dict(GEOMETRY, shape_zyx=[2, 3, 7])
+    z, y, x = np.indices(geometry["shape_zyx"])
+    values = z * 100 + y * 10 + x
+    valid = (z + 2 * y + x) % 3 == 0
+    chunks = {}
+    for i, span in enumerate((slice(0, 4), slice(4, 7))):
+        key = f"0-0-{i}"
+        path = tmp_path / f"{key}.g1234.npz"
+        delta = (values[:, :, span] - 0.5).astype("f4")
+        np.savez(path, delta=delta, offset=0.5, observed=np.packbits(valid[:, :, span]))
+        chunks[key] = dict(
+            path=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest(), bytes=path.stat().st_size
+        )
+    checkpoint = tmp_path / "CHECKPOINT.json"
+    identity = dict(source_identity=dict(geometry=geometry))
+    checkpoint.write_bytes(encoded_json(dict(shape=geometry["shape_zyx"], chunk=4, identity=identity, chunks=chunks)))
+    field = dict(kind="chunks", path=str(checkpoint), sha256=hashlib.sha256(checkpoint.read_bytes()).hexdigest())
+    with FieldSource(field, geometry, cache_bytes=0) as source:
+        crop, support = source.read((0, 1, 2), (2, 3, 7))
+        np.testing.assert_array_equal(crop, values[:, 1:, 2:])
+        np.testing.assert_array_equal(support, valid[:, 1:, 2:])
+
+
 def try_writer(lock):
     code = """import fcntl,os,sys
 fd=os.open(sys.argv[1],os.O_RDWR|os.O_NOFOLLOW)

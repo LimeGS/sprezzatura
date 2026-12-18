@@ -139,8 +139,7 @@ def _check(status: int, error: bytes, budget_error: type[Exception]) -> None:
     raise RuntimeError(message)
 
 
-def decode_chunk(raw: bytes, shape: tuple[int, int, int]) -> _Encoded:
-    """Decode a hash-verified NPZ under the caller's shared read lease."""
+def _chunk_arrays(raw: bytes, shape: tuple[int, int, int]) -> _Encoded:
     from .prepared import _array_header
 
     if len(shape) != 3 or any(type(n) is not int or n < 1 for n in shape):
@@ -173,7 +172,12 @@ def decode_chunk(raw: bytes, shape: tuple[int, int, int]) -> _Encoded:
     except (BadZipFile, EOFError, OSError, RuntimeError) as exc:
         raise ValueError("invalid checkpoint NPZ") from exc
     delta = np.require(arrays["delta.npy"], requirements=["C", "A"])
-    value = delta, float(arrays["offset.npy"]), arrays["observed.npy"]
+    return delta, float(arrays["offset.npy"]), arrays["observed.npy"]
+
+
+def decode_chunk(raw: bytes, shape: tuple[int, int, int]) -> _Encoded:
+    """Decode a hash-verified NPZ under the caller's shared read lease."""
+    value = _chunk_arrays(raw, shape)
     error = ct.create_string_buffer(256)
     status = _bind(library()).wf_checkpoint_validate_v1(ct.byref(_chunk(value)), error)
     _check(status, error.value, RuntimeError)

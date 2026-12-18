@@ -140,7 +140,7 @@ sdk.checkpoint,binding,sdk.checkpoint:Writer.publish,_bind Writer.__init__ Write
 sdk.checkpoint,encoding,sdk.checkpoint:Writer.publish,_name
 sdk.checkpoint,encoding,sdk.checkpoint:Writer.validate,_array _chunk
 sdk.checkpoint,validation,sdk.checkpoint:Writer.encode,_inputs
-sdk.checkpoint,validation,sdk.checkpoint:Writer.validate,_check
+sdk.checkpoint,validation,sdk.checkpoint:Writer.validate,_check _chunk_arrays
 sdk.checkpoint,resources,sdk.checkpoint:Writer.close,Writer.__del__
 sdk.coarse,geometry,sdk.coarse:CoarseSpace.setup,_Box.shape
 sdk.coarse,binding,sdk.coarse:CoarseSpace.setup,_bindings _call CoarseSpace.__init__

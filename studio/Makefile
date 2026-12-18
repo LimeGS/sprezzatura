@@ -19,7 +19,7 @@ help:
 
 install:
 	cmake -S .. -B ../build/studio -DWF_WORKFLOW=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Release
-	cmake --build ../build/studio --target sprezzatura sprezzatura-mesh wf_solver --parallel 3
+	cmake --build ../build/studio --target sprezzatura sprezzatura-mesh sprezzatura_sdk wf_solver --parallel 3
 	uv sync --frozen --extra test --extra dev
 	cd $(WEB) && npm ci --no-audit --no-fund
 

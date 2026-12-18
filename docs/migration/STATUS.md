@@ -13,7 +13,9 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 - The [Core reference](../../components/README.md) uses the pinned Git tree.
   `make test-packages` builds native artifacts and the SDK and Studio wheels.
   Only `make reference-packages` adds Core and `reference.txt` for comparisons.
-  Studio reads stored mesh chunks through the SDK. The arrays SDK uses NumPy
+  Studio reads stored mesh chunks through the SDK. Archive and rollback
+  validate every chunk with the library bound to the writer lease.
+  The arrays SDK uses NumPy
   and `WF_SOLVER_LIBRARY` for stencil preparation and checkpoint validation.
   [Archive and rollback](../guides/field/checkpoint-migration.md) verify
   the traversal for interrupted first sweeps and preserve coarse corrections.

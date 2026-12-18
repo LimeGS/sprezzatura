@@ -3,6 +3,7 @@
 import hashlib
 import io
 import json
+import os
 import tempfile
 import unittest
 from importlib.util import find_spec
@@ -10,7 +11,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
-from sprezzatura import _constraint_spill, global_residual, migration, prepared
+from sprezzatura import (
+    _constraint_spill,
+    checkpoint,
+    global_residual,
+    migration,
+    prepared,
+)
 from sprezzatura.restrict import StencilConstraints, UnreliableGauge, prepare_nodes
 
 
@@ -160,34 +167,37 @@ class Standalone(unittest.TestCase):
             "schema": "winding-block-solve-v1",
             "source_identity": source,
             "shape": self.shape,
-            "chunk": 5,
+            "chunk": 4,
         }
         run = src / "RUN.json"
         run.write_text(json.dumps({"identity": source}))
         manifest = src / "CHECKPOINT.json"
-        chunk = src / "0-0-0.g1234.npz"
         archive, restored = self.root / "archive", self.root / "restored"
         for padding in (1, 0):
-            np.savez(
-                chunk,
-                delta=np.ones(self.shape, "f4"),
-                offset=np.float64(2),
-                observed=np.array([0, 0, 0, padding], "u1"),
-            )
-            entry = {
-                "path": chunk.name,
-                "sha256": pin(chunk),
-                "bytes": chunk.stat().st_size,
-                "quantization_max": 0,
-            }
+            chunks = {}
+            for index, width in enumerate((4, 1)):
+                label = f"0-0-{index}"
+                chunk = src / f"{label}.g1234.npz"
+                np.savez(
+                    chunk,
+                    delta=np.ones((2, 3, width), "f4"),
+                    offset=np.float64(2),
+                    observed=np.array([0, 0, 0] if index == 0 else [padding], "u1"),
+                )
+                chunks[label] = {
+                    "path": chunk.name,
+                    "sha256": pin(chunk),
+                    "bytes": chunk.stat().st_size,
+                    "quantization_max": 0,
+                }
             manifest.write_text(
                 json.dumps(
                     {
                         "identity": identity,
                         "shape": self.shape,
-                        "chunk": 5,
+                        "chunk": 4,
                         "progress": {},
-                        "chunks": {"0-0-0": entry},
+                        "chunks": chunks,
                     }
                 )
             )
@@ -197,7 +207,18 @@ class Standalone(unittest.TestCase):
                     migration.archive(src, archive, **pins)
                 self.assertFalse(archive.exists())
         before = {p.name: p.read_bytes() for p in src.iterdir()}
-        migration.archive(src, archive, **pins)
+        read = checkpoint.Writer.read
+
+        def redirect(writer, name, *args):
+            if name == chunks["0-0-1"]["path"]:
+                os.environ["WF_SOLVER_LIBRARY"] = str(self.root / "missing.so")
+            return read(writer, name, *args)
+
+        with patch.dict(os.environ), patch.object(checkpoint.Writer, "read", redirect):
+            migration.archive(src, archive, **pins)
+            self.assertEqual(
+                os.environ["WF_SOLVER_LIBRARY"], str(self.root / "missing.so")
+            )
         migration.rollback(archive, restored, **pins)
         for folder in (src, restored):
             self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, before)

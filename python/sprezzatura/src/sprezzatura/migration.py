@@ -281,7 +281,7 @@ def _copy_coarse(root, dest, progress):
 
 def _copy_generation(root, dest, snapshot, run, order):
     """Lease only the private copy for native readback and codec validation."""
-    from .checkpoint import Writer, decode_chunk
+    from .checkpoint import Writer, _chunk_arrays
 
     manifest = _record(snapshot)
     record = _record(run)
@@ -331,7 +331,9 @@ def _copy_generation(root, dest, snapshot, run, order):
                 raise ValueError("source chunk digest differs")
             _save(dest / name, raw)
             del raw
-            decode_chunk(copied.read(name, entry["sha256"], size), dims)
+            copied.validate(
+                _chunk_arrays(copied.read(name, entry["sha256"], size), dims)
+            )
         if (
             copied.read("CHECKPOINT.json") != snapshot
             or _read(dest / "RUN.json") != run

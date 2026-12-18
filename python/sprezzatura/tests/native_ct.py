@@ -9,8 +9,9 @@ from pathlib import Path
 
 import numpy as np
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.qualification import native_ct as candidate
+SRC = Path(__file__).resolve().parents[1] / "src"
+sys.path.insert(0, str(SRC))
+from sprezzatura import sampling as candidate
 
 
 def synthetic(folder):
@@ -535,6 +536,10 @@ class Sampling(unittest.TestCase):
                     saved["depth_offsets_um"], [-38.4, 0, 38.4]
                 )
             receipt = json.loads((root / "out/receipt.json").read_bytes())
+            source = (SRC / "sprezzatura/sampling.py").read_bytes()
+            self.assertEqual(
+                receipt["source_sha256"], hashlib.sha256(source).hexdigest()
+            )
             self.assertFalse(receipt["physical_acceptance"])
             with self.assertRaises(FileExistsError):
                 candidate.main(args)

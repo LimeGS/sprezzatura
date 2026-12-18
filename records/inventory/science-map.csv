@@ -215,7 +215,7 @@ sdk.plan,Plan.coupled,candidate,plan.h,wf_plan_coupling_v1,python/sprezzatura/te
 sdk.plan,Plan.run,candidate,plan.h,wf_plan_run_v1,python/sprezzatura/tests/native_plan.py,Plan run.
 sdk.plan,Plan.validate_cursor,candidate,plan.h,wf_plan_cursor_v1,python/sprezzatura/tests/native_plan.py,Plan cursor.
 sdk._volume,Volume.confirm,control,,,,Check the pinned source bytes and library after sampling.
-sdk._volume,Volume.read,candidate,arrays.hpp,load_crop,tests/integration/native_ct.py,Read only requested ZYX boxes through the C++ array reader.
+sdk._volume,Volume.read,candidate,arrays.hpp,load_crop,python/sprezzatura/tests/native_ct.py,Read only requested ZYX boxes through the C++ array reader.
 sdk.prepared,PreparedRun.execute,candidate,pipeline.hpp,run,python/sprezzatura/tests/workflow_sdk.py,Build and resume from native observation recipes. Compare the field and verify the receipt.
 sdk.problem,FieldProblem.from_observations FieldProblem.prepared edge_rows,alternative,solve.hpp,prepare_rows,python/sprezzatura/tests/native_prepared.py,Compare observation validation and forward edge rows including positive halos and duplicate pairs.
 sdk.problem,FieldProblem.write,alternative,solve.hpp,prepare_rows,python/sprezzatura/tests/native_prepared.py,Compare prepared row files and fresh publication semantics.
@@ -232,8 +232,8 @@ sdk.restrict,prepare restrict,candidate,restrict.h,wf_stencil_plan_create_v1,pyt
 sdk.restrict,prepare_nodes,candidate,restrict.h,wf_node_plan_v1,python/sprezzatura/tests/native_restrict.py,Node ownership.
 sdk.sampling,main,control,,,,Command entry for native CT sampling through the SDK.
 sdk.sampling,read_grid,control,,,,Validate the SDK surface NPZ and extract the point and normal arrays.
-sdk.sampling,sample_npy sample_ct_stack,candidate,ct.h,wf_ct_stack_v1,tests/integration/native_ct.py,CT sampling without Zarr staging.
-sdk.sampling,sample_zarr,candidate,ct.h,wf_ct_crop_stack_v1,tests/integration/native_ct.py,Sample staged Zarr crops.
+sdk.sampling,sample_npy sample_ct_stack,candidate,ct.h,wf_ct_stack_v1,python/sprezzatura/tests/native_ct.py,CT sampling without Zarr staging.
+sdk.sampling,sample_zarr,candidate,ct.h,wf_ct_crop_stack_v1,python/sprezzatura/tests/native_ct.py,Sample staged Zarr crops.
 sdk.schwarz,solve_schwarz,candidate,schwarz.h,wf_schwarz_solve_history_v1,python/sprezzatura/tests/native_schwarz.py,Ordered solve with history.
 sdk.science,GlobalField.solve GlobalField.resume,candidate,sweeps.hpp,scroll_solve,python/sprezzatura/tests/workflow_sdk.py,Solve global native sweeps with an absolute budget.
 sdk.science,GlobalField.verify,candidate,sweeps.hpp,verify_sweeps,python/sprezzatura/tests/workflow_sdk.py,Reopen a pinned native configuration and verify global convergence.

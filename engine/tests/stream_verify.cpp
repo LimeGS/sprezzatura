@@ -3,12 +3,18 @@
 #include "wf/scroll.hpp"
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <limits>
 #include <stdexcept>
+#include <sys/resource.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 namespace {
 using namespace wf::flow;
@@ -34,6 +40,122 @@ struct Scratch {
 void write(const Path& path, const Array& array, const std::string& dtype = "<f8") {
     fs::remove(path);
     save_array(path,array,dtype);
+}
+
+// Linux Release regression. Only the CLI child runs under the 44 MiB limit.
+void session_capacity(const Path& binary, std::string_view mode) {
+    Scratch dir;
+    const auto root = fs::absolute(dir.root);
+    const bool gauge = mode == "gauge";
+    constexpr std::size_t width = 57001, count = 4*width;
+    const Array ones{{2,2,width}, std::vector<double>(count,1)};
+    Array expected = ones;
+    Array target{{2,2,width,3}, std::vector<double>(3*count)};
+    // Opposite Y/Z neighbours cancel, as do both X neighbours (including
+    // zero exterior values). A f = diag(A) f, so one Jacobi step is exact.
+    constexpr int cosine[] = {1,0,-1,0}, dx[] = {0,-2,0,2};
+    for (std::size_t i = 0; i < count; ++i) {
+        const auto phase = i%width%4;
+        const int y = int(i/width%2), z = int(i/width/2);
+        const int amplitude = gauge ? y-z : y+z-1;
+        expected.data[i] = amplitude*cosine[phase];
+        target.data[3*i] = amplitude*dx[phase];
+        target.data[3*i+1] = cosine[phase];
+        target.data[3*i+2] = gauge ? -cosine[phase] : cosine[phase];
+    }
+    auto save = [&](const std::string& name, const Array& array, const char* dtype = "<f8") {
+        save_array(root/name,array,dtype);
+        return Json(Json::Object{{"path",Json(name)},{"sha256",Json(file_hash(root/name))}});
+    };
+    auto recipe = parse_json(R"({
+        "schema":"sprezzatura-native-v1","frame":"lab","sheet_step":1,"calibration":"linear",
+        "grid":{"shape_zyx":[2,2,57001],"origin_xyz":[0,0,0],"spacing_xyz":[1,1,1]},
+        "solver":{"mode":"session","spill_rows":true}
+    })").object();
+    recipe["observations"] = Json(Json::Object{
+        {"target",save("target.npy",target)}, {"weights",save("weights.npy",ones)},
+        {"observed",save("mask.npy",ones,"|b1")}});
+    if (mode == "reference" || mode == "scalar") {
+        Array penalty = mode == "scalar" ? Array{{},{0}} : Array{ones.shape,std::vector<double>(count)};
+        penalty.data.back() = 2;
+        recipe["reference"] = save("reference.npy",expected);
+        recipe["reference_weight"] = save("penalty.npy",penalty);
+    } else if (mode == "fixed") {
+        // Pin a zero outside the first strip and its halo.
+        Array fixed{ones.shape,std::vector<double>(count,std::numeric_limits<double>::quiet_NaN())};
+        fixed.data[count-2] = expected.data[count-2];
+        recipe["fixed"] = save("fixed.npy",fixed);
+    }
+    std::ofstream(root/"input.json") << Json(std::move(recipe)).dump();
+
+    auto call = [&](std::vector<std::string> args, bool bounded = true, bool damaged = false) {
+        args.insert(args.begin(),binary.string());
+        args.insert(args.end(), {"--output","run"});
+        std::vector<char*> argv;
+        for (auto& arg : args) argv.push_back(arg.data());
+        argv.push_back(nullptr);
+        char path[] = "PATH=/nonexistent";
+        auto tmp = "TMPDIR=" + root.string();
+        char* env[] = {path,tmp.data(),nullptr};
+        const auto pid = ::fork();
+        check(pid >= 0,"cannot fork session CLI");
+        if (!pid) {
+            constexpr rlimit limit{44 << 20,44 << 20};
+            if (::chdir(root.c_str()) || !std::freopen("report.json","w",stdout) ||
+                (damaged && !std::freopen("error","w",stderr)) ||
+                (bounded && ::setrlimit(RLIMIT_AS,&limit))) ::_exit(126);
+            ::execve(binary.c_str(),argv.data(),env);
+            ::_exit(127);
+        }
+        int status;
+        pid_t waited;
+        do { waited = ::waitpid(pid,&status,0); } while (waited < 0 && errno == EINTR);
+        check(waited == pid && WIFEXITED(status),"session CLI terminated abnormally");
+        if (damaged) {
+            std::ifstream error(root/"error");
+            const std::string text{std::istreambuf_iterator<char>(error),{}};
+            check(WEXITSTATUS(status) == 1 && text.find("damaged or stale stage") != text.npos,
+                  "expected rejection of changed field member");
+            return Json{};
+        }
+        check(WEXITSTATUS(status) == 0,"session CLI failed");
+        return read_json(root/"report.json");
+    };
+    check(call({"run","--config","input.json","--iterations","0"}).at("status").str() == "PAUSED",
+          "expected initial pause");
+    const auto solved = call({"resume","--iterations","1"});
+    const auto& result = solved.at("result");
+    check(solved.at("status").str() == "COMPLETE" && result.at("iterations").integer() == 1 &&
+          result.at("residual").number() == 0 && result.at("spill_rows").boolean(),
+          "expected exact one-step spill solution");
+    auto verify = [&](const Json& report) {
+        check(report.at("status").str() == "COMPLETE" && report.at("result").dump() == result.dump(),
+              "session replay differs from solution");
+    };
+    verify(call({"verify"}));
+    const auto streamed = call({"verify","--chunk","64"});
+    verify(streamed);
+    const auto& audit = streamed.at("streamed");
+    constexpr auto windows = (width+63)/64;
+    check(audit.at("chunk").integer() == 64 && audit.at("global_converged").boolean() &&
+          audit.at("implicit_gauge").boolean() == gauge && audit.at("residual").number() == 0 &&
+          audit.at("free_nodes").size_value() == count-(gauge || mode == "fixed") &&
+          audit.at("observed_nodes").size_value() == count &&
+          audit.at("windows").size_value() == windows && audit.at("paged_windows").size_value() == windows,
+          "incorrect streamed session audit");
+    const auto data = root/"run/field/data";
+    const auto field = load_array(data/"field.npy"), mask = load_array(data/"observed.npy");
+    check(field.shape == expected.shape && field.data == expected.data,"incorrect session field");
+    check(mask.shape == ones.shape && mask.data == ones.data,"incorrect session mask");
+    if (mode == "reference") {
+        verify(call({"verify"},false));
+        std::fstream out(data/"observed.npy",std::ios::in|std::ios::out|std::ios::binary);
+        out.exceptions(std::ios::badbit|std::ios::failbit);
+        out.seekp(-1,std::ios::end).put('\0');
+        out.close();
+        for (bool bounded : {true,false}) call({"verify"},bounded,true);
+    }
+    std::cout << result.dump() << std::endl;
 }
 
 void test() {
@@ -311,8 +433,14 @@ void merged_scroll(bool compatible) {
 }
 }
 
-int main() {
+int main(int argc, char** argv) {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--session-capacity") {
+            const auto binary = fs::canonical(argv[2]);
+            for (const auto mode : {"reference","scalar","fixed","gauge"}) session_capacity(binary,mode);
+            return 0;
+        }
+        check(argc == 1,"usage: workflow_stream_verify_test [--session-capacity CLI]");
         test();
         merged_scroll(true);
         merged_scroll(false);

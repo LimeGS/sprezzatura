@@ -223,7 +223,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "SPREZZATURA_LIBRARY=" + str(build_dir / f"libsprezzatura.{suffix}"),
             science,
             "-I",
-            "tests/integration/native_ct.py",
+            "python/sprezzatura/tests/native_ct.py",
             build_dir / f"libwf_ct.{suffix}",
             requires=("ct-native", "installed-identity"),
         )

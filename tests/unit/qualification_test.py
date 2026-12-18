@@ -111,7 +111,7 @@ class Qualification(unittest.TestCase):
         )
         self.assertIn("chromium", jobs["browser"].requires)
         self.assertIn("ct-sampling", jobs)
-        self.assertIn("tests/integration/native_ct.py", jobs["ct-sampling"].argv)
+        self.assertIn("python/sprezzatura/tests/native_ct.py", jobs["ct-sampling"].argv)
         self.assertIn(
             "python/sprezzatura/tests/native_grid.py", jobs["grid-reference"].argv
         )

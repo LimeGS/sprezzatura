@@ -165,7 +165,7 @@ cli.flattening.original,scale_uv_to_world,candidate,sheet_checks.hpp,scale_uv_to
 cli.flattening.original_pipeline,component,alternative,surface_charts.hpp,face_components,engine/tests/surface_charts.cpp,Component discovery uses in-memory face indices. The historical reader selects the largest SQLite level component.
 cli.flattening.original_pipeline,export_mesh run_original export_existing,alternative,sheets.hpp,run_sheets,tests/scripts/native-sheets.sh,Compare native field surface exports. Historical level databases and raster receipts differ.
 cli.flattening.original_pipeline,frame_coordinates,alternative,render.hpp,export_tifxyz,engine/tests/render.cpp,The native writer converts physical coordinates to its own isotropic voxel frame.
-cli.flattening.original_pipeline,sample_ct,candidate,ct.h,wf_ct_stack_v1,tests/integration/native_ct.py,Compare layer maps and missing CT.
+cli.flattening.original_pipeline,sample_ct,candidate,ct.h,wf_ct_stack_v1,python/sprezzatura/tests/native_ct.py,Compare layer maps and missing CT.
 cli.flattening.original_pipeline,settings admit available_memory,control,,,,Parse historical export settings and check the memory estimate against headroom.
 cli.flattening.original_pipeline,verify_level,alternative,render.hpp,verify_tifxyz,engine/tests/render.cpp,Validate the native inventory. The old map and LEVEL.json have a different schema.
 cli.flattening.original_pipeline,verify_missing_ct,candidate,chunk_ledger.hpp,verify_missing_ct,engine/tests/chunk_ledger.cpp,Use an authoritative callback for previously unavailable keys. Reappearing chunks invalidate the prior result.
@@ -270,7 +270,7 @@ cli.meshes,select_levels,candidate,product_inputs.hpp,select_levels,engine/tests
 cli.models,*,ai,,,,Imported network definitions and weight loading.
 cli.native_cache_index,cache_index,control,,,,Open the SQLite cache index with the reader library.
 cli.native_ct_sampling,NativeCTSampler.close,control,,,,Release the underlying CT reader.
-cli.native_ct_sampling,NativeCTSampler.sample,candidate,ct.h,wf_ct_crop_stack_v1,tests/integration/native_ct.py,Compare layer samples on the same crop.
+cli.native_ct_sampling,NativeCTSampler.sample,candidate,ct.h,wf_ct_crop_stack_v1,python/sprezzatura/tests/native_ct.py,Compare layer samples on the same crop.
 cli.native_mesh,MeshDB.add MeshDB.rebuild_topology,alternative,mesh.hpp,extract_mesh,engine/tests/mesh.cpp,Check connectivity of native meshes. C++ builds topology in memory and does not rebuild historical database tables.
 cli.native_mesh,MeshDB.finish,alternative,product_inputs.hpp,summarize_mesh,engine/tests/product_inputs.cpp,Compare per-level counts and area on native geometry. This API does not commit SQLite tables or publish historical exports.
 cli.native_mesh,extract_mesh,alternative,mesh.hpp,extract_mesh,engine/tests/mesh.cpp,Compare tessellation and supported boundaries.
@@ -285,7 +285,7 @@ cli.native_pipeline,work,alternative,sheets.hpp,run_sheets,tests/scripts/native-
 cli.native_render,layer_offsets,candidate,product_inputs.hpp,layer_offsets,engine/tests/product_inputs.cpp,Compare ties-to-even rounding of centered slabs within the native layer limit.
 cli.native_render,rasterize,candidate,mesh.hpp,rasterize,engine/tests/mesh.cpp,Check coverage and interpolation.
 cli.native_render,render,candidate,render.hpp,export_tifxyz,engine/tests/render.cpp,Compare geometry and CT samples.
-cli.native_render,sample_layers,candidate,ct.h,wf_ct_stack_v1,tests/integration/native_ct.py,Compare normals and offsets.
+cli.native_render,sample_layers,candidate,ct.h,wf_ct_stack_v1,python/sprezzatura/tests/native_ct.py,Compare normals and offsets.
 cli.native_store,Journal.path Journal.get Journal.set Journal.elapsed Journal.phase Journal.timings Journal.check Journal.scratch_bytes Journal.checkpoint,control,,,,Manage journal state and enforce stop signals and run budgets.
 cli.native_store,Journal.validate_file Journal.register Journal.register_many Journal.save_arrays Journal.stage_arrays Journal.load_arrays Journal.close,control,,,,Stage arrays and verify durable file identities under the historical journal.
 cli.observation_store,key_document ObservationStore.has ObservationStore.get ObservationStore.put,control,,,,Key and persist cached observation boxes across process restarts.
@@ -402,7 +402,7 @@ cli.surface_export,mesh_geometry,alternative,mesh.hpp,read_obj,engine/tests/mesh
 cli.surface_export,project_pca,alternative,disk.hpp,prepare_disk,engine/tests/disk.cpp,Compare the PCA seed including handedness and scale.
 cli.surface_export,rasterize_surface,candidate,mesh.hpp,rasterize,engine/tests/mesh.cpp,Check rasterized coordinates.
 cli.surface_export,read_flatboi_uv,alternative,chart_checkpoint.hpp,load_checkpoint,engine/tests/chart_checkpoint.cpp,Compare UV binding to original mesh geometry under the checkpoint identity rules.
-cli.surface_export,sample_ct_stack,candidate,ct.h,wf_ct_stack_v1,tests/integration/native_ct.py,Compare CT layers and support.
+cli.surface_export,sample_ct_stack,candidate,ct.h,wf_ct_stack_v1,python/sprezzatura/tests/native_ct.py,Compare CT layers and support.
 cli.surface_export,scale_uv_to_world,alternative,mesh.hpp,flatten,engine/tests/mesh.cpp,Native LSCM rescales charts independently. Compare with one global physical scale.
 cli.surface_export,validate_uv,alternative,mesh.hpp,check_chart,engine/tests/mesh.cpp,Compare admission and distortion.
 cli.surface_geometry_check,*,reference,,,,Geometry acceptance harness.

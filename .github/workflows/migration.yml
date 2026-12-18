@@ -198,7 +198,7 @@ jobs:
           cmake -S . -B "$RUNNER_TEMP/cov" -DWF_COVERAGE=ON -DWF_WERROR=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Debug
           cmake --build "$RUNNER_TEMP/cov" --parallel 2
           ctest --test-dir "$RUNNER_TEMP/cov" -R '^(grid-operators|field-solver|workflow-events|workflow-safe_io|workflow-sdk|nn)$' --parallel 2 --output-on-failure --no-tests=error
-          python -I tools/ci/run_coverage.py --build "$RUNNER_TEMP/cov" --min-line-coverage 10 --json-out "$RUNNER_TEMP/coverage.json"
+          bash tools/ci/run_coverage.sh --build "$RUNNER_TEMP/cov" --min-line-coverage 10 --json-out "$RUNNER_TEMP/coverage.json"
           rm -rf "$RUNNER_TEMP/cov"
       - name: Retain the pilot for private evaluation only
         if: github.event.repository.private

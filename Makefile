@@ -111,4 +111,4 @@ coverage-native:
 	@cmake -S . -B build/coverage -DCMAKE_BUILD_TYPE=Debug -DWF_COVERAGE=ON -DWF_WERROR=ON -DWF_CT=ON
 	@cmake --build build/coverage --parallel $(or $(JOBS),2)
 	@ctest --test-dir build/coverage -R '^(grid-operators|field-solver|workflow-events|workflow-safe_io|workflow-sdk|nn)$$' --parallel $(or $(JOBS),2) --output-on-failure --no-tests=error
-	@$(PYTHON) -I tools/ci/run_coverage.py --build build/coverage --min-line-coverage $(or $(MIN_COV),10)
+	@bash tools/ci/run_coverage.sh --build build/coverage --min-line-coverage $(or $(MIN_COV),10)

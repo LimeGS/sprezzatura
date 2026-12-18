@@ -191,6 +191,7 @@ class WorkflowTests(unittest.TestCase):
         self.assertNotRegex(commands, r"WF_SANITIZE|WF_TSAN|clang-tidy|pytest")
         jobs = load(directory / "migration.yml")["jobs"]
         for name, checks in {
+            "pilot": ("bash tools/ci/run_coverage.sh", "--min-line-coverage 10"),
             "native-sanitizers": ("-DWF_FUZZ=ON",),
             "core-cpu": (
                 "--prepare-core",
@@ -337,6 +338,58 @@ class NativeChecks(unittest.TestCase):
         )
         self.assertEqual(
             second["arguments"], ["c++", "-DSPREZZATURA_SDK", "-c", entry["file"]]
+        )
+
+    def test_coverage_merges_source_lines_and_enforces_the_threshold(self):
+        fake = self.build / "fake gcov"
+        fake.write_text(
+            "#!/bin/bash\nset -eu\n"
+            '[[ $1 == --json-format && $2 == --stdout && $PWD == "$TMPDIR" ]]\n'
+            'cat "$3"\n'
+        )
+        fake.chmod(0o700)
+        source = "engine/src/workflow/json.cpp"
+
+        def record(name, count):
+            return {
+                "file": str(name),
+                "lines": [{"line_number": 1, "count": count}],
+            }
+
+        a = [record(source, 0), record("engine/tests/tests.cpp", 1)]
+        b = [
+            record(ROOT / source, 2),
+            record("apps/native/main.cpp", 0),
+            record("engine/include/wf/json.hpp", 0),
+            record("engine/fuzz/test.cpp", 1),
+            record("engine/../../outside.cpp", 1),
+        ]
+        (self.build / "a.gcda").write_text(json.dumps({"files": a}))
+        (self.build / "b.gcda").write_text(json.dumps({"files": b}))
+        (self.build / "empty.gcda").touch()
+        skip = self.build / "engine/tests"
+        skip.mkdir(parents=True)
+        (skip / "skip.gcda").write_text("invalid")
+        result = self.run_check(
+            "run_coverage",
+            "--gcov",
+            fake,
+            "--min-line-coverage=33.34",
+            "--json-out",
+            "results/coverage.json",
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("33.33% is below threshold 33.34%", result.stderr)
+        report = json.loads((self.build / "results/coverage.json").read_text())
+        self.assertEqual(report, json.loads(result.stdout))
+        self.assertEqual(report["tool"], "fake gcov")
+        self.assertEqual(report["gcda_files"], 3)
+        self.assertEqual(report["files_measured"], 3)
+        self.assertEqual(report["lines_total"], 3)
+        self.assertEqual(report["lines_covered"], 1)
+        self.assertEqual(report["line_coverage_pct"], 33.33)
+        self.assertEqual(
+            report["per_directory"]["engine/src/workflow"]["line_coverage_pct"], 100
         )
 
 

@@ -2,6 +2,8 @@
 # Run the historical AST check against the CLI it reviewed, including its nested imports.
 set -euo pipefail
 unset TAR_OPTIONS
+outside=$(git ls-files '*.py' ':!python/sprezzatura/**' ':!studio/**')
+[[ -z $outside ]] || { echo "Python outside the SDK or Studio: $outside" >&2; exit 1; }
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 git --no-replace-objects archive d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2 \

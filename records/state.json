@@ -1,4 +1,16 @@
 {
+  "auxiliary_migration": {
+    "baseline": "c5ec3d119280508e00774d982c7fabbbadad0b45",
+    "auxiliary_python_before": 288,
+    "auxiliary_python_after": 0,
+    "python_roots": ["python/sprezzatura", "studio"],
+    "boundary": "tests/unit/core_boundary_test.sh",
+    "notebooks": {"colab_bash": 15, "bash_cells": 58, "sdk_examples": 2},
+    "oracle_reference": "0bd9397f5c50de377e88e714e9d41ccfaec51acb",
+    "offline_options": ["WF_FIBRE_QUALITY", "WF_QUANT_OFFLINE"],
+    "zarr_cpu": {"v2": 288, "v3": 384, "vc_reader_source_archive_verified": false},
+    "release_qualified": false
+  },
   "ci_schedule": {
     "fast_timeout_minutes": 15,
     "fast_native": "Release CTest for the solver, CT and CPU inference. verify-pilot reuses the solver binary.",

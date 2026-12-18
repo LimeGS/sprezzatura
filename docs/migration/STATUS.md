@@ -6,6 +6,17 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- The 288 auxiliary Python files tracked at `c5ec3d1` have moved to native
+  tools, shell checks, SDK or Studio tests, or explicit Git recovery.
+  The [boundary test](../../tests/unit/core_boundary_test.sh) checks tracked paths.
+  The 15 Colab workflows run Bash cells; two Python examples belong to the SDK.
+  Regenerate older sheet renders before audit: both the field and mask need digests.
+- The [standalone oracles](../../tools/oracles/README.md) check CPU results
+  independently. Historical comparisons need the pinned Git objects.
+  Enable `WF_FIBRE_QUALITY` and `WF_QUANT_OFFLINE` for the offline suites.
+  The local installed Zarr differential passed 288 v2 and 384 v3 cases.
+  The local `vc_reader` copy matched its installation record and the pinned
+  source URL. Its original source archive digest was unavailable.
 - [Fast CI](ci-runner.md#operation) tests the solver, CT and CPU inference
   with a 15-minute job limit. The full Release CTest suite runs in the
   Linux workflow. Linux and Lean run nightly and on manual dispatch.

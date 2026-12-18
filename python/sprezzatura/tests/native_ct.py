@@ -9,7 +9,6 @@ import unittest
 from pathlib import Path
 
 import numpy as np
-
 from sprezzatura import EngineError
 
 fixture = runpy.run_path(str(Path(__file__).with_name("ct_fixture.py")))
@@ -111,7 +110,9 @@ class Sampling(unittest.TestCase):
                     sums = counts * centers
                     left = sums.cumsum()[:-1] / mass
                     right = sums[::-1].cumsum()[-2::-1] / rest
-                    expected = float(centers[(mass * rest * (left - right) ** 2).argmax()])
+                    expected = float(
+                        centers[(mass * rest * (left - right) ** 2).argmax()]
+                    )
                 ct = np.tile(row, (2, 4, 1))
                 np.save(root / "ct.npy", ct)
                 config = {
@@ -127,7 +128,7 @@ class Sampling(unittest.TestCase):
                     "ct": "ct.npy",
                 }
 
-                def prepare(name, **options):
+                def prepare(name, config=config, root=root, **options):
                     commands.scroll_prepare(
                         config=config | options, config_dir=root, output=root / name
                     )
@@ -145,7 +146,9 @@ class Sampling(unittest.TestCase):
                     ct.fill(1)
                     ct[..., -1] = np.nextafter(dtype(1), dtype(2))
                     np.save(root / "ct.npy", ct)
-                    with self.assertRaisesRegex(EngineError, "repeated CT histogram edge"):
+                    with self.assertRaisesRegex(
+                        EngineError, "repeated CT histogram edge"
+                    ):
                         prepare("narrow")
                     self.assertFalse((root / "narrow/PREPARE.json").exists())
 

@@ -304,7 +304,7 @@ string normalized(string value) {
     return end ? value.substr(start, end - start) : "";
 }
 
-bool incomplete(const Json& data, bool receipt = false) {
+bool incomplete(const Json& data, bool receipt = false, bool results = false) {
     static const Names kinds = {"CHECKPOINT", "FILE_CHANGE", "RESPONSE", "ROUTE", "CLASSIFICATION"};
     static const Names statuses = {
         "HOST_CHECKS_PASSED", "ROUTE_ONLY", "CLASSIFICATION_ONLY", "INCONCLUSIVE", "PENDING",
@@ -312,16 +312,17 @@ bool incomplete(const Json& data, bool receipt = false) {
         "INCOMPLETE", "RESOURCE_UNAVAILABLE", "NATIVE_FINISHED_PENDING_QUALITY_VALIDATION",
         "NOT_EVALUATED", "UNMEASURED", "ERROR", "NOT_RUN", "BLOCKED", "FAIL", "FAILED", "SKIP",
         "SKIPPED", "CANCELLED"};
-    if (data.is_array()) return std::ranges::any_of(data, [](const Json& row) { return incomplete(row); });
-    if (data.is_string()) {
+    if (data.is_array())
+        return std::ranges::any_of(data, [results](const Json& row) { return incomplete(row, false, results); });
+    if (results && data.is_string()) {
         const auto status = normalized(text(data));
-        return status.ends_with("_DIAGNOSTIC") || statuses.contains(status);
+        return status.ends_with("_DIAGNOSTIC") || statuses.contains(status) || kinds.contains(status);
     }
     if (!data.is_object()) return false;
     if (data.contains("profile_checks_passed") || has(data, {"cli", "dispatch", "endpoint"}) ||
         has(data, {"group", "rows", "inventory"}) || has(data, {"operation_id", "host_path", "status"}) ||
         has(data, {"record_sha256", "workspace_sha256"}) || kinds.contains(normalized(data.value("kind", ""))) ||
-        (data.contains("status") && (!data.at("status").is_string() || incomplete(data.at("status")))) ||
+        (data.contains("status") && (!data.at("status").is_string() || incomplete(data.at("status"), false, true))) ||
         data.value("skipped", Json(false)) != false || data.value("fallback", Json(false)) != false ||
         data.value("delivery_verified", Json(true)) != true ||
         (has(data, {"requested_backend", "backend"}) && data.at("requested_backend") != data.at("backend")))
@@ -329,11 +330,10 @@ bool incomplete(const Json& data, bool receipt = false) {
     // Current results can be indexed by operation ID at any depth. A restart may retain prior pauses.
     for (const auto& [key, child] : data.items()) {
         if (key == "history") continue;
-        if (!child.is_structured() && !key.starts_with("wf.") && key != "result" &&
-            key != "results" && key != "operations") continue;
         if (receipt && key == "products") continue;  // Path-to-digest bindings are verified separately.
         if (key != "checks") {
-            if (incomplete(child)) return true;
+            const bool indexed = key.starts_with("wf.") || key == "result" || key == "results" || key == "operations";
+            if (incomplete(child, false, indexed || (results && child.is_string()))) return true;
             continue;
         }
         for (const auto& check : child)

@@ -136,8 +136,11 @@ def plan(action: str, out: Path) -> list[Check]:
         reference = ["--core", os.environ["CORE"]] if os.environ.get("CORE") else []
         add(
             "pcg",
-            core,
-            "tools/oracles/oracle.py",
+            *(
+                [core, "tools/oracles/oracle.py"]
+                if reference
+                else ["bash", "tools/oracles/run.sh", "oracle"]
+            ),
             "--native",
             binary,
             *reference,
@@ -146,8 +149,11 @@ def plan(action: str, out: Path) -> list[Check]:
         )
         add(
             "schwarz",
-            core,
-            "tools/oracles/schwarz_oracle.py",
+            *(
+                [core, "tools/oracles/schwarz_oracle.py"]
+                if reference
+                else ["bash", "tools/oracles/run.sh", "schwarz_oracle"]
+            ),
             binary,
             *reference,
             requires=("native",),
@@ -197,9 +203,7 @@ def plan(action: str, out: Path) -> list[Check]:
     if cpu or action == "test-ct":
         add(
             "ridge-contact",
-            py,
-            "-IS",
-            "tests/integration/native_inference_chain.py",
+            build_dir / "native_inference_chain",
             build_dir / "sprezzatura-nn",
             "--qualify-ridge",
             requires=("ct-build",),
@@ -456,7 +460,9 @@ def installed_proof(kind, dist, binary):
             check=True,
         )
         checker = Path(binary).with_name("native_certificate")
-        subprocess.run([checker, binary, "--historical-core", env], cwd=temp, check=True)
+        subprocess.run(
+            [checker, binary, "--historical-core", env], cwd=temp, check=True
+        )
 
 
 # (CUDA workers, starting sweep, ending sweep). The last two share a journal.

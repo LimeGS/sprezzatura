@@ -40,10 +40,11 @@ From the full checkout, point the test at the extracted CLI with
 `sprezzatura-nn` beside it. The package check runs this test with `WF_NN=ON`.
 
 ```sh
-python3.12 -IS tests/integration/native_inference_chain.py /abs/sprezzatura-cli/bin/sprezzatura
+cmake --build build/cpp --target native_inference_chain
+build/cpp/native_inference_chain /abs/sprezzatura-cli/bin/sprezzatura
 ```
 
-The driver uses the Python standard library to create a small CT ramp and
+The C++ test driver creates a small CT ramp and
 synthetic checkpoints. It runs both native workers with an empty search
 path. The solver consumes the traced pairs and a synthetic surface
 tile. The test pauses and resumes the solve, checks the mesh,

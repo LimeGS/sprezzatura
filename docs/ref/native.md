@@ -344,7 +344,7 @@ work=$(mktemp -d)
 "$exe" --block-size 4 solve "$casefile" "$work/session" 2
 "$exe" --block-size 4 resume "$casefile" "$work/session" 126
 "$exe" --block-size 4 verify "$casefile" "$work/session"
-python tools/oracles/schwarz_oracle.py "$exe"
+bash tools/oracles/run.sh schwarz_oracle "$exe"
 ```
 
 The integration Python SDK accepts

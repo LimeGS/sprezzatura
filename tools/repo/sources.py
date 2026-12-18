@@ -237,13 +237,23 @@ def export_core_reference(core, root=ROOT):
             not folder.exists() or folder.is_dir(),
             f"obstructed Core directory: {folder}",
         )
-    for name, (mode, oid) in files.items():
-        path = core / name
-        path.parent.mkdir(parents=True, exist_ok=True)
-        with path.open("xb") as stream:
-            stream.write(git(root, "cat-file", "blob", oid))
-            os.fchmod(stream.fileno(), int(mode, 8) & 0o777)
-    check(verify_core_reference(core, root), "missing Core reference")
+    for name in files:
+        check(not os.path.lexists(core / name), f"obstructed Core input: {name}")
+    created = {}
+    try:
+        for name, (mode, oid) in files.items():
+            path = core / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("xb") as stream:
+                created[path] = os.fstat(stream.fileno())
+                stream.write(git(root, "cat-file", "blob", oid))
+                os.fchmod(stream.fileno(), int(mode, 8) & 0o777)
+        check(verify_core_reference(core, root), "missing Core reference")
+    except BaseException:
+        for path, original in created.items():
+            if os.path.lexists(path) and os.path.samestat(path.lstat(), original):
+                path.unlink()
+        raise
 
 
 def inventory(external=None):

@@ -10,7 +10,7 @@ See the [native workflow](../../docs/tutorials/native-workflow.md).
 This heading preserves historical links. The published checkpoint and command
 are retired. The generic residual U-Net reader requires a separate `fibre_unet`
 tensor group and an explicit `SPREZZATURA_NN_CHECKPOINT_SHA256` pin.
-The synthetic [integration fixture](../../tests/integration/native_inference_chain.py)
+The synthetic [integration fixture](../../engine/tests/native_inference_chain.cpp)
 checks the stream, tracing and field constraints. No production replacement
 weights have been qualified. Historical reference probabilities and crossed-layer
 acceptance remain separate obligations.

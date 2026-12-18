@@ -12,6 +12,7 @@ from tools.repo.sources import (
     core_tree,
     export_core_reference,
     export_core_src,
+    git,
     inventory,
     rows,
     verify_core_reference,
@@ -37,6 +38,26 @@ class Records(unittest.TestCase):
 
 
 class ImportedHistory(unittest.TestCase):
+    def test_missing_archived_blob_rolls_back_only_new_files(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            core = Path(tmp)
+            untouched = core / "LICENSE"
+            untouched.write_bytes(b"retained")
+            failed = core_python()["tools/verify.py"][1]
+
+            def read(root, *args):
+                if args == ("cat-file", "blob", failed):
+                    raise OSError("missing blob")
+                return git(root, *args)
+
+            with (
+                patch("tools.repo.sources.git", side_effect=read),
+                self.assertRaisesRegex(OSError, "missing blob"),
+            ):
+                export_core_reference(core)
+            self.assertEqual(list(core.rglob("*.py")), [])
+            self.assertEqual(untouched.read_bytes(), b"retained")
+
     def test_absent_core_does_not_require_history(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -67,6 +88,12 @@ class ImportedHistory(unittest.TestCase):
             self.assertEqual(list(core.rglob("*.py")), [])
             self.assertEqual(obstruction.read_bytes(), b"local file")
             obstruction.unlink()
+            directory = core / "tools/verify.py"
+            directory.mkdir(parents=True)
+            with self.assertRaisesRegex(ValueError, "obstructed"):
+                export_core_reference(core)
+            self.assertEqual(list(core.rglob("*.py")), [directory])
+            directory.rmdir()
             export_core_reference(core)
             self.assertEqual(len(list(core.rglob("*.py"))), 145)
 

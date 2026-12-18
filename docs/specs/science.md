@@ -220,12 +220,12 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** Native sessions use temporary workspaces. The tool reports results without preserving the checkpoints.
 
-**Implementation** `tools/oracles/oracle.py`
+**Implementation** `tools/oracles/oracle.cpp`, `tools/oracles/exact.cpp`, `tools/oracles/oracle.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | NUM-027 | `docs/explanation/oracle.md` | The oracle MUST enforce the normalized residual limit independently of the pointwise field tolerance. | Displace node [0, 1, 1] by half the field tolerance in the regression fixture. Expect zero out-of-range nodes and a failed comparison. | TEST | `tests/unit/oracle_test.py` |
-| NUM-028 | `docs/explanation/oracle.md` | The native oracle MUST compare continuous and resumed checkpoint bytes for both nonconstant fixtures. | Run the native comparison on ramp and coupled. Require identical checkpoints for budgets 1 plus 99 and 100. | DEMONSTRATION | `tools/oracles/oracle.py` |
+| NUM-028 | `docs/explanation/oracle.md` | The native oracle MUST compare continuous and resumed checkpoint bytes for both nonconstant fixtures. | Run the native comparison on ramp and coupled. Require identical checkpoints for budgets 1 plus 99 and 100. | DEMONSTRATION | `tools/oracles/oracle.cpp` |
 
 ## C-NUM-010 Exact-minimum witnesses
 

@@ -13,7 +13,7 @@ row problem. It does not replace this pipeline.
 
 The ramp, coupled and constant fixtures compare the decoded field with an
 independent rational solve. The cases enforce exact support and hard anchors.
-The [oracle](../../tools/oracles/oracle.py) includes a fresh matrix residual, voxel
+The [oracle](../../tools/oracles/exact.cpp) includes a fresh matrix residual, voxel
 statistics, coordinate and per-case criteria. The coupled case tests long
 edges in memory. No tile boundary or multi-block claim follows.
 

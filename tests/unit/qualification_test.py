@@ -129,7 +129,7 @@ class Qualification(unittest.TestCase):
 
     def test_workflow_sdk_includes_inference(self):
         package = (q.ROOT / "tests/scripts/check-cpp-package.sh").read_text()
-        self.assertIn("tests/integration/native_inference_chain.py", package)
+        self.assertIn("$build/native_inference_chain", package)
 
     def test_field_sdk_ci_collects_all_results_without_masking_failures(self):
         for failure in (None, "python/sprezzatura/tests/native_field.py"):

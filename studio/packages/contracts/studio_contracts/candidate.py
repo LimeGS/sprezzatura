@@ -14,12 +14,13 @@ import zipfile
 from pathlib import Path
 
 from . import freeze, profiles
-from .preview_identity import sdk_inventory
+from .preview_identity import ADAPTER, LEGACY, SHELL, sdk_inventory
 
 CANDIDATE = Path("deploy/candidate")
-PROVENANCE = "/opt/runtime-provenance/science.json"
-NATIVE_INPUTS = ("CMakeLists.txt", "engine", "apps/native", "deploy/native")
-NATIVE_CHECK = "/opt/runtime-provenance/verify_native.py"
+RUNTIME = "/opt/runtime-provenance"
+PROVENANCE = f"{RUNTIME}/science.json"
+NATIVE_INPUTS = ("CMakeLists.txt", "engine", "apps/native", "studio/deploy/Dockerfile")
+HISTORICAL_INPUTS = ("CMakeLists.txt", "engine", "apps/native", "deploy/native")
 NATIVE_BINARY = "/opt/winding-field/bin/sprezzatura-native"
 
 
@@ -141,37 +142,93 @@ def _native_identity(science: dict, image_id: str, profile: Path, repo: Path) ->
         }
     if sdk.get("files") != files or "sprezzatura/prepared.py" not in files:
         raise ValueError("SDK payload mismatch")
-    sources = {p: _checked_source(repo, revision, p, p) for p in NATIVE_INPUTS}
+    split = "verifiers" in science
+    if not split and science.get("variant") != "cuda":
+        raise ValueError("missing SDK verifier pins")
+    inputs = NATIVE_INPUTS if split else HISTORICAL_INPUTS
+    sources = {p: _checked_source(repo, revision, p, p) for p in inputs}
     if sources != science["native_sources"]:
         raise ValueError("native source identity mismatch")
 
     # Check the verifier before running it and measure the actual image binary.
     # A CPU profile built on the host can use a different compiler.
-    command = freeze.image_argv(image_id, "/usr/bin/sha256sum", NATIVE_CHECK, NATIVE_BINARY)
+    paths = [f"deploy/native/{SHELL}", f"python/sprezzatura/{ADAPTER}"] if split else [f"deploy/native/{LEGACY}"]
+    pins = {}
+    for path in paths:
+        _checked_source(repo, revision, path, path)
+        pins[Path(path).name] = freeze._file_sha(repo / path)
+    if split and science["verifiers"] != pins:
+        raise ValueError("native verifier pins mismatch")
+    checks = [f"{RUNTIME}/{name}" for name in pins]
+    command = freeze.image_argv(image_id, "/usr/bin/sha256sum", *checks, NATIVE_BINARY)
     hashes = subprocess.check_output(command, text=True, timeout=180).splitlines()
-    verifier = freeze._file_sha(repo / "deploy/native/verify_native.py")
     if (
-        len(hashes) != 2
-        or hashes[0] != f"{verifier}  {NATIVE_CHECK}"
-        or not re.fullmatch(r"[a-f0-9]{64}  " + re.escape(NATIVE_BINARY), hashes[1])
+        len(hashes) != len(pins) + 1
+        or hashes[:-1] != [f"{digest}  {RUNTIME}/{name}" for name, digest in pins.items()]
+        or not re.fullmatch(r"[a-f0-9]{64}  " + re.escape(NATIVE_BINARY), hashes[-1])
     ):
         raise ValueError("native image verifier or binary mismatch")
-    command = freeze.image_argv(image_id, freeze.IMAGE_PYTHON, "-I", NATIVE_CHECK, "/opt/runtime-provenance")
+    check = ADAPTER if split else LEGACY
+    command = freeze.image_argv(image_id, freeze.IMAGE_PYTHON, "-IB", f"{RUNTIME}/{check}", RUNTIME)
     observed = json.loads(subprocess.check_output(command, timeout=180))
     native = {
         "status": "PASS",
         "revision": revision,
         "native_sources": sources,
         "sdk_sha256": digest,
-        "binary_sha256": hashes[1][:64],
+        "binary_sha256": hashes[-1][:64],
     }
     if observed != native:
         raise ValueError("native runtime identity mismatch")
     return {
         "sdk": expected,
         "native": native,
-        "native_verifier_sha256": verifier,
+        "native_verifier_sha256": pins[SHELL if split else LEGACY],
+        **({"sdk_verifier_sha256": pins[ADAPTER]} if split else {}),
         "sdk_inventory_sha256": sdk_inventory(sdk),
+    }
+
+
+def _inspect(image: str) -> dict:
+    (info,) = json.loads(subprocess.check_output(["docker", "image", "inspect", image]))
+    if not re.fullmatch(r"sha256:[a-f0-9]{64}", info["Id"]):
+        raise ValueError("invalid CLI image ID")
+    if "@" in image and image.split("@")[1] not in {d.split("@")[-1] for d in info.get("RepoDigests") or []}:
+        raise ValueError("CLI image digest not found in registry provenance")
+    return info
+
+
+def capture_sdk_image(image: str, dist: Path, sdk_profile: Path | None = None) -> dict:
+    """Check the separate CPU SDK image. It supplies no historical CLI parser."""
+    if not image or image.startswith("-") or not re.fullmatch(r"(?:[a-zA-Z0-9:._/-]+@)?sha256:[a-f0-9]{64}", image):
+        raise ValueError("expected an immutable SDK image ID or digest")
+    info = _inspect(image)
+    image_id = info["Id"]
+    if ("@" not in image and image_id != image) or (info["Os"], info["Architecture"]) != ("linux", "amd64"):
+        raise ValueError("SDK image ID or platform mismatch")
+    repo = Path.cwd().parent
+    with tempfile.TemporaryDirectory() as directory:
+        context = Path(directory) / "context"
+        subprocess.run(
+            ["bash", "tools/packaging/build_image.sh", dist.resolve(), "--stage-only", context],
+            cwd=repo,
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        science = json.loads((context / "candidate/science.json").read_bytes())
+        pin = (context / "candidate/science.txt").read_bytes()
+    manifest = subprocess.check_output(freeze.image_argv(image_id, "/bin/cat", PROVENANCE), timeout=180)
+    actual_pin = subprocess.check_output(freeze.image_argv(image_id, "/bin/cat", f"{RUNTIME}/science.txt"), timeout=180)
+    if science != json.loads(manifest) or actual_pin != pin:
+        raise ValueError("SDK image differs from the verified staging context")
+    return {
+        "image": image,
+        "image_id": image_id,
+        "platform": "linux/amd64",
+        "registry_digests": sorted(info.get("RepoDigests") or []),
+        "variant": science["variant"],
+        "revision": science["revision"],
+        **_native_identity(science, image_id, sdk_profile or dist.parent / "profiles", repo),
     }
 
 
@@ -184,10 +241,8 @@ def capture_image(image: str, dist: Path, sdk_profile: Path | None = None) -> di
         )
     ):
         raise ValueError("set WINDING_FIELD_CLI_IMAGE to the build output or a verified digest")
-    (info,) = json.loads(subprocess.check_output(["docker", "image", "inspect", image]))
+    info = _inspect(image)
     image_id = info["Id"]
-    if not re.fullmatch(r"sha256:[a-f0-9]{64}", image_id):
-        raise ValueError("invalid CLI image ID")
     receipt = freeze.image_argv(
         image_id, freeze.IMAGE_PYTHON, "-I", "/opt/runtime-provenance/docker/verify-science.py", PROVENANCE
     )
@@ -195,14 +250,12 @@ def capture_image(image: str, dist: Path, sdk_profile: Path | None = None) -> di
     repo = Path.cwd().parent
     check_inputs(science, dist, repo)
     native = "sdk" in science
-    if native != ("native_sources" in science):
+    if native != ("native_sources" in science) or ("verifiers" in science and not native):
         raise ValueError("incomplete native image provenance")
     if "@" not in image:
         expected = f"sprezzatura-cli:cuda-{science['revision']}" + ("-native" if native else "")
         if image != expected:
             raise ValueError("CLI image tag differs from the verified revision or profile")
-    elif image.split("@")[1] not in {d.split("@")[-1] for d in info.get("RepoDigests") or []}:
-        raise ValueError("CLI image digest not found in registry provenance")
     if native and (info["Os"], info["Architecture"]) != ("linux", "amd64"):
         raise ValueError("native image must target linux/amd64")
     extra = _native_identity(science, image_id, sdk_profile or dist.parent / "profiles", repo) if native else {}
@@ -292,9 +345,15 @@ def main() -> None:
     parser.add_argument("--image", default=os.environ.get("WINDING_FIELD_CLI_IMAGE"))
     parser.add_argument("--packages", type=Path, required=True)
     parser.add_argument("--sdk-profile", type=Path, default=os.environ.get("SDK_PROFILE") or None)
+    parser.add_argument("--sdk-only", action="store_true", help="print a separate CPU SDK identity without CLI capture")
     parser.add_argument("--check", action="store_true")
     parser.add_argument("--compose", action="store_true")
     args = parser.parse_args()
+    if args.sdk_only:
+        if args.check or args.compose:
+            parser.error("--sdk-only cannot check the CLI contract or Compose")
+        print(json.dumps(capture_sdk_image(args.image, args.packages, args.sdk_profile), sort_keys=True))
+        return
     snapshot = capture_image(args.image, args.packages, args.sdk_profile)
     with tempfile.TemporaryDirectory(dir=CANDIDATE.parent) as directory:
         temp = Path(directory)

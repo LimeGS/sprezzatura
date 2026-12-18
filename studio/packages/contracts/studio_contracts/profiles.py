@@ -108,6 +108,8 @@ def install(root: Path, role: str, packages: Path, scripts: Path) -> None:
     mapping = manifest["tool"]["setuptools"]["package-dir"]
     contracts = Path(mapping["studio_contracts"])
     files = [contracts / f"{name}.py" for name in ("__init__", "digests", "freeze", "snapshot")]
+    if role in ("worker", "preview"):
+        files.append(contracts / "preview_identity.py")
     if role != "worker":
         files.append(contracts / "zarr2.py")
     if role == "control":

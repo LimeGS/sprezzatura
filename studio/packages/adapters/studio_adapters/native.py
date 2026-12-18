@@ -62,6 +62,7 @@ def profile_ready(identity: dict | None) -> bool:
             and native["status"] == "PASS"
             and native["revision"] == identity["revision"]
             and native["sdk_sha256"] == identity["sdk"]["sha256"]
+            and ("sdk_verifier_sha256" not in identity or SHA.fullmatch(identity["sdk_verifier_sha256"]) is not None)
             and all(
                 SHA.fullmatch(key)
                 for key in (

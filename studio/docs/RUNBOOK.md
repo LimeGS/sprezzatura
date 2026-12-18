@@ -168,12 +168,11 @@ Avoid `down -v` because it deletes the named database volume.
 If an old stack uses generated secrets, keep them; changing `POSTGRES_PASSWORD`
 in `.env` does not change an existing database's password.
 
-Studio requires an explicit candidate CLI image for the science service build and every worker job.
-For local qualification, build the integrated CLI from this checkout, then rebuild Studio from the same image:
+The current worker uses the [native deployment](../../docs/guides/studio/runbook.md).
+The following CLI capture procedure applies only to the historical integrated
+CUDA image. Use its original checkout and matching packages for replay.
 
 ```bash
-export PACKAGES="$(mktemp -d)/distributions"
-(cd .. && make test-packages OUT="$PACKAGES" && python tools/packaging/build_image.py "$PACKAGES" --variant cuda)
 export WINDING_FIELD_CLI_IMAGE="sprezzatura-cli:cuda-$(git rev-parse HEAD)"
 make freeze-contract PY=python3
 make contract-check runtime-check PY=python3
@@ -188,7 +187,23 @@ GPU execution requires NVIDIA Container Toolkit and a CUDA 12.8-compatible drive
 
 ### Native image capture
 
-For an image built with `--native-profile`, use its exact
+To check a separate CPU SDK image, use its local image ID or immutable
+registry digest. From `studio/`, supply the distribution used for
+[SDK staging](../../docs/migration/image.md#verify-a-separate-sdk-image)
+and the passing SDK profile for the same revision:
+
+```bash
+python -m studio_contracts.candidate --sdk-only --image "$SDK_IMAGE" \
+  --packages "$PACKAGES" --sdk-profile "$SDK_PROFILE"
+```
+
+This command runs `build_image.sh --stage-only`, compares `science.json` and
+`science.txt`, measures `verify_native.sh`, `verify_runtime.py` and the
+executable in the inspected image, then runs the isolated SDK check.
+It prints a separate identity. It cannot freeze a CLI parser or authorize
+a prepared CLI launch. The C++ worker image contains no SDK.
+
+For a historical image built with `--native-profile`, use its exact
 `sprezzatura-cli:cuda-<revision>-native` tag or registry digest. Set
 `SDK_PROFILE` to the passing SDK profile, including `summary.json` and the
 wheel in `dist/`. By default Studio checks `profiles/` beside the directory

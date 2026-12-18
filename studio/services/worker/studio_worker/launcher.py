@@ -61,11 +61,28 @@ DOCKER_TIMEOUT = 15
 NATIVE_EXEC = """
 import hashlib, json, os, pathlib, subprocess, sys
 root = pathlib.Path("/opt/runtime-provenance")
-check = root / "verify_native.py"
-if hashlib.sha256(check.read_bytes()).hexdigest() != sys.argv[1]:
-    raise SystemExit("Native verifier differs from the Studio lock")
-actual = subprocess.check_output([sys.executable, "-I", str(check), str(root)], timeout=180)
-if json.loads(actual) != json.loads(sys.argv[2]):
+pins, inventory = json.loads(sys.argv[1])
+for name, digest in pins.items():
+    check = root / name
+    if check.is_symlink() or hashlib.sha256(check.read_bytes()).hexdigest() != digest:
+        raise SystemExit("Native verifier differs from the Studio lock")
+science = json.loads((root / "science.json").read_bytes())
+expected = json.loads(sys.argv[2])
+if (science["variant"] != "cuda" or science["revision"] != expected["revision"]
+        or science["native_sources"] != expected["native_sources"]
+        or science["sdk"]["sha256"] != expected["sdk_sha256"]):
+    raise SystemExit("Native provenance differs from the Studio lock")
+files = json.dumps(science["sdk"]["files"], sort_keys=True, separators=(",", ":"), allow_nan=False)
+if hashlib.sha256(files.encode()).hexdigest() != inventory:
+    raise SystemExit("SDK inventory differs from the Studio lock")
+if "verify_runtime.py" in pins:
+    if science.get("verifiers") != pins:
+        raise SystemExit("Verifier pins differ from the Studio lock")
+    check = root / "verify_runtime.py"
+elif "verifiers" in science:
+    raise SystemExit("Missing SDK verifier pin")
+actual = subprocess.check_output([sys.executable, "-IB", str(check), str(root)], timeout=180)
+if json.loads(actual) != expected:
     raise SystemExit("Installed native runtime differs from the Studio lock")
 if hashlib.sha256(pathlib.Path("surface-run.json").read_bytes()).hexdigest() != sys.argv[3]:
     raise SystemExit("Prepared config changed before dispatch")
@@ -319,12 +336,14 @@ def containerize(argv: list[str], env: Mapping[str, str], cwd: Path, *, output_p
         "XDG_CACHE_HOME=/tmp/.cache",
     ]
     if native:
+        from studio_contracts.preview_identity import verifier_pins
         from studio_contracts.snapshot import load_contract
 
         identity = load_contract().data.get("runtime_identity") or {}
         if (
             not expected_id
             or identity.get("image_id") != expected_id
+            or identity.get("variant") != "cuda"
             or not identity.get("native")
             or identity["native"].get("status") != "PASS"
             or tail[:2] not in (["prepared", "build"], ["prepared", "resume"])
@@ -383,7 +402,7 @@ def containerize(argv: list[str], env: Mapping[str, str], cwd: Path, *, output_p
             "-I",
             "-c",
             NATIVE_EXEC,
-            identity["native_verifier_sha256"],
+            json.dumps([verifier_pins(identity), identity["sdk_inventory_sha256"]]),
             json.dumps(identity["native"], sort_keys=True),
             env["STUDIO_NATIVE_CONFIG_SHA256"],
             *tail,

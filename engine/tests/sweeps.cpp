@@ -989,7 +989,7 @@ struct ReplayGrid {
                 bool rejected=false;
                 try { scroll_solve(config,op); }
                 catch (const std::exception& e) {
-                    rejected=std::string_view(e.what()).find("damaged sweep history")!=std::string_view::npos;
+                    rejected=std::string_view(e.what()).find("changed inputs or executable")!=std::string_view::npos;
                 }
                 check(rejected && !fs::exists(op.output/"sweep-2"),"changed graph profile accepted");
                 check(!(mode ? setenv("WF_CUDA_PCG_GRAPH",saved.c_str(),1) : unsetenv("WF_CUDA_PCG_GRAPH")),

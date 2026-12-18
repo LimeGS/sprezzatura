@@ -13,6 +13,7 @@ LINUX = ["self-hosted", "linux", "x64", "gpu-1", "sprezzatura-ci"]
 WORKFLOWS = {
     "migration": {
         "preflight",
+        "native-sanitizers",
         "cpp",
         "pilot",
         "studio-web",
@@ -22,7 +23,7 @@ WORKFLOWS = {
     },
     "lean-pilot": {"proofs-and-bridges"},
     "gpu-qualification": {"hardware"},
-    "ci-fast": {"fast", "core", "studio", "lean"},
+    "ci-fast": {"fast"},
     "pages": {"site"},
 }
 EVENTS = {
@@ -79,13 +80,6 @@ class WorkflowTests(unittest.TestCase):
                     self.check_job(name, job)
 
     def check_job(self, name: str, job: dict) -> None:
-        if name == "lean":
-            # Lean starts only after the fast job passes on a push to main.
-            self.assertEqual(job["uses"], "./.github/workflows/lean-pilot.yml")
-            self.assertEqual(job["needs"], "fast")
-            self.assertIn("github.event_name == 'push'", job["if"])
-            self.assertIn("'lean'", job["if"])
-            return
         self.assertGreater(int(job["timeout-minutes"]), 0)
         predicate = job["if"]
         clauses = [
@@ -103,8 +97,6 @@ class WorkflowTests(unittest.TestCase):
                 "github.event.pull_request.head.repo.full_name == github.repository",
                 predicate,
             )
-        if name in {"core", "studio"}:
-            self.assertEqual(job["needs"], "fast")
         checkout, setup, *_ = job["steps"]
         self.assertTrue(checkout["uses"].startswith("actions/checkout@"))
         self.assertEqual(checkout["with"]["persist-credentials"], "false")
@@ -125,8 +117,6 @@ class WorkflowTests(unittest.TestCase):
         if name == "preflight":
             self.assertIn("github.event_name == 'workflow_dispatch'", predicate)
             self.assertIn("inputs.target == 'preflight'", predicate)
-        elif name in {"core", "studio"}:
-            pass
         else:
             self.assertIn("vars.SPREZZATURA_CI_READY == 'true'", predicate)
         if name == "site":
@@ -166,6 +156,59 @@ class WorkflowTests(unittest.TestCase):
         if name == "core-cpu":
             self.assertEqual(job["strategy"]["max-parallel"], "1")
             self.assertEqual(job["strategy"]["matrix"]["python"], ["3.11", "3.12"])
+
+    def test_fast_budget_and_long_checks(self):
+        directory = ROOT / ".github/workflows"
+        fast = load(directory / "ci-fast.yml")["jobs"]["fast"]
+        self.assertLessEqual(int(fast["timeout-minutes"]), 15)
+        commands = "\n".join(step.get("run", "") for step in fast["steps"])
+        for check in (
+            "make check-fast",
+            "make docs-check",
+            "-DCMAKE_BUILD_TYPE=Release",
+            "-DWF_WERROR=ON",
+            "-DWF_FUZZ=ON",
+            'ctest --test-dir "$RUNNER_TEMP/fast"',
+            'make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/fast/sprezzatura-native"',
+        ):
+            self.assertIn(check, commands)
+        self.assertNotRegex(commands, r"WF_SANITIZE|WF_TSAN|clang-tidy|pytest")
+        jobs = load(directory / "migration.yml")["jobs"]
+        for name, checks in {
+            "native-sanitizers": ("-DWF_FUZZ=ON",),
+            "core-cpu": ("--prepare-core", "mypy", "pytest"),
+            "installed-science": (
+                "run_clang_tidy.py",
+                "clang-tidy-19",
+                "clang-tidy-17",
+                "ruff check",
+                "ruff format",
+                "pytest",
+            ),
+        }.items():
+            self.assertIn("github.event_name == 'schedule'", jobs[name]["if"])
+            self.assertIn("inputs.target == 'linux'", jobs[name]["if"])
+            for check in checks:
+                self.assertIn(check, str(jobs[name]["steps"]))
+
+        asan, tsan = jobs["native-sanitizers"]["steps"][-2:]
+        for step, build, option in (
+            (asan, "sanitized", "WF_SANITIZE"),
+            (tsan, "tsan", "WF_TSAN"),
+        ):
+            self.assertIn(f"-D{option}=ON", step["run"])
+            self.assertIn("-DWF_WERROR=ON", step["run"])
+            self.assertIn("-DWF_CT=ON", step["run"])
+            self.assertIn(f'ctest --test-dir "$RUNNER_TEMP/{build}"', step["run"])
+            self.assertIn("--no-tests=error", step["run"])
+        self.assertIn("halt_on_error=1", asan["env"]["UBSAN_OPTIONS"])
+        self.assertIn("halt_on_error=1", tsan["env"]["TSAN_OPTIONS"])
+        self.assertIn(
+            "-R '^(grid-operators|field-solver|workflow-events|workflow-afv|"
+            "workflow-stream_verify|workflow-safe_io|workflow-worker|workflow-queue|"
+            "workflow-sdk|nn)$'",
+            tsan["run"],
+        )
 
     def test_extended_gpu_wheels(self):
         pins = subprocess.check_output(

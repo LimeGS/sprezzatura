@@ -11,6 +11,7 @@ import math
 import os
 import platform
 import re
+import runpy
 import shutil
 import subprocess
 import sys
@@ -538,8 +539,14 @@ def valid_multigpu(report, head):
 
 def compare_gpus():
     """Compare the same Core colour batches on one, two and resumed CUDA devices."""
+    from itertools import count
+    from threading import Barrier
     from unittest.mock import patch
 
+    sources = runpy.run_path(str(ROOT / "tools/repo/sources.py"))
+    sources["export_core_src"](CORE / "src")
+    sys.pycache_prefix = None
+    sys.dont_write_bytecode = True
     sys.path[:0] = [str(CORE / "src"), str(CORE / "tests")]
     import block_solver
     import numpy as np
@@ -559,8 +566,14 @@ def compare_gpus():
             selected = list(devices)[:width]
             seen = []
             events = []
+            starts = count()
+            ready = Barrier(width, timeout=30) if width == 2 else None
 
-            def recorded(*args, seen=seen, **kwargs):
+            def recorded(*args, seen=seen, starts=starts, ready=ready, **kwargs):
+                # The first two-block colour includes a serial warm-up. Start
+                # the next colour together so one thread cannot drain the pool.
+                if ready is not None and next(starts) in (2, 3):
+                    ready.wait()
                 field, report = solve_field(*args, **kwargs)
                 if (
                     str(field.device) != kwargs["device"]
@@ -621,6 +634,8 @@ def compare_gpus():
                     },
                 }
             )
+    if not sources["verify_core_src"](CORE / "src"):
+        raise ValueError("missing Core reference after GPU comparison")
     if head != git("rev-parse", "HEAD") or git("status", "--porcelain"):
         raise RuntimeError("checkout changed during GPU comparison")
     report = {
@@ -1035,12 +1050,12 @@ def _operation_evidence(folder, state, contract, rows, head, raw_matrix, raw_con
 
 def candidate_trees(head: str) -> dict[str, str]:
     paths = {
-        "core": "components/core",
         "engine": "engine",
         "application": "apps/native",
         "studio": "studio",
     }
-    return dict(
+    core = runpy.run_path(str(ROOT / "tools/repo/sources.py"))["core_tree"](ROOT, head)
+    return {"core": core} | dict(
         zip(
             paths,
             git(
@@ -1248,6 +1263,7 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
         COVERAGE_FILE=str(out / ".coverage"),
     )
     for variable in (
+        "PYTHONPYCACHEPREFIX",
         "WF_CUDA_LIBRARY",
         "WF_GEOMETRY_LIBRARY",
         "WF_QUAL_LIBRARY",
@@ -1391,6 +1407,10 @@ def campaign(action, out, dry=False):
         return summary | {"status": "NOT_RUN", "plan": [asdict(c) for c in checks]}
     if out.is_relative_to(ROOT):
         raise ValueError("choose a new OUT directory outside the checkout")
+    sources = None
+    if any(c.cwd.startswith("components/core") or c.name == "studio" for c in checks):
+        sources = runpy.run_path(str(ROOT / "tools/repo/sources.py"))
+        sources["export_core_src"](CORE / "src")
     out.mkdir(exist_ok=False)
     results = {}
     for check in checks:
@@ -1403,7 +1423,17 @@ def campaign(action, out, dry=False):
     status = next(
         (key for key in ("FAIL", "BLOCKED", "INCONCLUSIVE") if counts[key]), "PASS"
     )
-    if dirty or git("rev-parse", "HEAD") != head or git("status", "--porcelain"):
+    try:
+        intact = sources is None or sources["verify_core_src"](CORE / "src")
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        summary["core_error"] = str(exc)
+        intact = False
+    if (
+        not intact
+        or dirty
+        or git("rev-parse", "HEAD") != head
+        or git("status", "--porcelain")
+    ):
         summary["unverified_tree"] = True
         if status == "PASS":
             status = "INCONCLUSIVE"

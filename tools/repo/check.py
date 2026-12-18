@@ -21,13 +21,13 @@ GROUPS = {
     "verify-pilot": (*FAST, "catalog", "native", "oracle", "schwarz"),
 }
 IMPACT = {
-    "components/core/": ("catalog", "oracle"),
+    "components/core/": ("catalog", "native", "oracle"),
     "studio/": ("catalog", "history", "native"),
     "engine/": ("native", "oracle", "schwarz"),
     "apps/native/": ("native", "oracle", "schwarz"),
-    "tests/fixtures/": ("oracle",),
+    "tests/fixtures/": ("native", "oracle"),
 }
-# Component test suites that ci-fast.yml adds when their sources change.
+# Component suites affected by each change. CI runs these in the long workflows.
 # Lean certifies the bridged Core and the native solvers, so it follows those paths.
 SUITES = {
     "components/core/": ("core", "lean"),

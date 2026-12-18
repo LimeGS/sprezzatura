@@ -6,7 +6,9 @@ import argparse
 import hashlib
 import importlib.util
 import json
+import runpy
 import subprocess
+import tempfile
 import tomllib
 from importlib import metadata
 from importlib.machinery import PathFinder
@@ -15,13 +17,18 @@ from pathlib import Path
 PROJECTS = ("components/core", "python/sprezzatura")
 
 
-def payload(root: Path, project: str) -> dict[str, Path]:
+def payload(root: Path, project: str, scratch: Path) -> dict[str, Path]:
     files = (
         subprocess.check_output(["git", "-C", root, "ls-files", "-z", "--", project])
         .decode()
         .split("\0")
     )
     result = {}
+    if project == "components/core":
+        src = scratch / "src"
+        sources = Path(__file__).resolve().parents[1] / "repo/sources.py"
+        runpy.run_path(str(sources))["export_core_src"](src, root)
+        result.update({p.name: p for p in src.glob("*.py")})
     for item in files:
         if not item:
             continue
@@ -92,7 +99,8 @@ def main(root: Path):
     checks = []
     for project in PROJECTS:
         manifest = tomllib.loads((root / project / "pyproject.toml").read_text())
-        checks.append(check(manifest["project"], payload(root, project)))
+        with tempfile.TemporaryDirectory() as tmp:
+            checks.append(check(manifest["project"], payload(root, project, Path(tmp))))
     print(json.dumps({"status": "PASS", "components": checks}))
 
 

@@ -22,7 +22,7 @@ build=$OUT/build
 logs=$OUT/receipts
 export WF_SOLVER_LIBRARY="$build/libwf_solver.so" WF_CUDA_LIBRARY="$build/libwf_cuda.so"
 export TRITON_CACHE_DIR="$OUT/triton" PYTHONDONTWRITEBYTECODE=1
-unset TRITON_INTERPRET PYTHONHOME PYTHONPATH
+unset TRITON_INTERPRET PYTHONHOME PYTHONPATH PYTHONPYCACHEPREFIX
 run_check() {
     local name=$1
     shift
@@ -49,6 +49,7 @@ wheel_list > "$OUT/accelerators.txt"
     --torch-backend cu128 -r "$OUT/accelerators.txt"
 "$uv" pip install --python "$py" --only-binary :all: pytest==8.4.2
 "$uv" pip freeze --python "$py" > "$logs/versions.txt"
+"$py" -I tools/repo/sources.py --prepare-core
 export PYTHONPATH="$PWD/components/core/src:$PWD/python/sprezzatura/src"
 for ((i=0;i<count;i++)); do
     run_check "oracle-$i" "$py" tests/integration/cuda_field.py "$WF_CUDA_LIBRARY" --device "$i"
@@ -83,4 +84,5 @@ run_check triton env TRITON_INTERPRET=0 "$py" -m pytest -q -p no:cacheprovider c
 if [[ $count == 2 ]]; then
     run_check multi-sdk "$py" tests/integration/cuda_multi_field.py "$WF_CUDA_LIBRARY"
 fi
+run_check core-integrity "$py" -I tools/repo/sources.py --check-core
 exit "$failed"

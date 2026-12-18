@@ -11,7 +11,8 @@ make test-packages PYTHON=python OUT="$out"
 python -I tools/qualification/isolated_products.py "$out"
 ```
 
-The build exports each tracked product tree separately from HEAD.
+The build exports the SDK and Studio from HEAD and Core from its
+[pinned Git history](../../components/README.md). Use a full clone.
 The complete build writes `packages.json`, the native package under `native/`,
 the Core and SDK wheel list `science.txt`, the SDK and Studio wheel list `control.txt` and the frozen
 `studio-reference-B/` files. The two lists contain relative wheel paths with

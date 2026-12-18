@@ -93,6 +93,42 @@ jobs:
           env -i PATH=/nonexistent "$exe" run --config "$root/demo/recipe.json" --output "$root/replay"
           env -i PATH=/nonexistent "$exe" verify --output "$root/replay"
 
+  native-sanitizers:
+    if: >-
+      github.repository == 'LimeGS/sprezzatura' &&
+      github.event.repository.private &&
+      github.ref == 'refs/heads/main' &&
+      vars.SPREZZATURA_CI_READY == 'true' &&
+      (github.event_name == 'schedule' || inputs.target == 'linux')
+    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
+    timeout-minutes: 120
+    env:
+      # The uninstrumented NVIDIA driver leaks inside nvmlInit.
+      SPREZZATURA_NVML: ''
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/runner-guard
+        with:
+          python-version: '3.12'
+      - name: Check instrumented engine and fuzzers under ASan and UBSan
+        env:
+          UBSAN_OPTIONS: halt_on_error=1:print_stacktrace=1
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/sanitized" -DWF_SANITIZE=ON -DWF_WERROR=ON -DWF_CT=ON -DWF_FUZZ=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build "$RUNNER_TEMP/sanitized" --parallel 4
+          ctest --test-dir "$RUNNER_TEMP/sanitized" --parallel 4 --output-on-failure --no-tests=error
+          rm -rf "$RUNNER_TEMP/sanitized"
+      - name: Check concurrent native targets under ThreadSanitizer
+        env:
+          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+        run: |
+          cmake -S . -B "$RUNNER_TEMP/tsan" -DWF_TSAN=ON -DWF_WERROR=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
+          cmake --build "$RUNNER_TEMP/tsan" --parallel 4
+          ctest --test-dir "$RUNNER_TEMP/tsan" -R '^(grid-operators|field-solver|workflow-events|workflow-afv|workflow-stream_verify|workflow-safe_io|workflow-worker|workflow-queue|workflow-sdk|nn)$' --parallel 4 --output-on-failure --no-tests=error
+          rm -rf "$RUNNER_TEMP/tsan"
+
   pilot:
     if: >-
       github.repository == 'LimeGS/sprezzatura' &&
@@ -147,14 +183,8 @@ jobs:
           cmake -S . -B "$RUNNER_TEMP/sanitized" -DWF_SANITIZE=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Debug
           cmake --build "$RUNNER_TEMP/sanitized" --parallel 2
           ctest --test-dir "$RUNNER_TEMP/sanitized" --output-on-failure --no-tests=error
-      - name: Check instrumented ThreadSanitizer and gcov line coverage
-        env:
-          TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
+      - name: Check gcov line coverage
         run: |
-          cmake -S . -B "$RUNNER_TEMP/tsan" -DWF_TSAN=ON -DWF_WERROR=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=RelWithDebInfo
-          cmake --build "$RUNNER_TEMP/tsan" --parallel 2
-          ctest --test-dir "$RUNNER_TEMP/tsan" -R '^(grid-operators|field-solver|workflow-events|workflow-afv|workflow-stream_verify|workflow-safe_io|workflow-worker|workflow-queue|workflow-sdk|nn)$' --parallel 2 --output-on-failure --no-tests=error
-          rm -rf "$RUNNER_TEMP/tsan"
           cmake -S . -B "$RUNNER_TEMP/cov" -DWF_COVERAGE=ON -DWF_WERROR=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Debug
           cmake --build "$RUNNER_TEMP/cov" --parallel 2
           ctest --test-dir "$RUNNER_TEMP/cov" -R '^(grid-operators|field-solver|workflow-events|workflow-safe_io|workflow-sdk|nn)$' --parallel 2 --output-on-failure --no-tests=error
@@ -222,18 +252,23 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: ./.github/actions/runner-guard
         with:
           python-version: ${{ matrix.python }}
       - run: |
+          python -I ../../tools/repo/sources.py --prepare-core
           python -m pip install 'torch>=2.1,<3' --index-url https://download.pytorch.org/whl/cpu
           python -m pip install -e '.[test,dev]'
-      - run: |
-          ruff format --check .
-          ruff check .
+      - env:
+          PYTHONPYCACHEPREFIX: ''
+          PYTHONDONTWRITEBYTECODE: '1'
+        run: |
+          ruff format --check --no-respect-gitignore .
+          ruff check --no-respect-gitignore .
           mypy
-          python -m pytest -q --cov=src --cov-report=term-missing
+          python -m pytest -q --durations=25 --cov=src --cov-report=term-missing
           python examples/benchmark_demo.py --output "$RUNNER_TEMP/demo"
 
   native-arm64:
@@ -293,16 +328,29 @@ jobs:
           package-manager-cache: false
       - name: Build and test the engine without any Python runtime on its launch path
         run: |
-          cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_GEOMETRY=ON -DWF_QUAL=ON -DWF_WERROR=ON
+          cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_GEOMETRY=ON -DWF_QUAL=ON -DWF_WERROR=ON -DWF_FUZZ=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           cmake --build "$RUNNER_TEMP/grid" --parallel 3
           ctest --test-dir "$RUNNER_TEMP/grid" --output-on-failure --no-tests=error --output-junit "$RUNNER_TEMP/native.xml"
+      - name: Run clang-tidy static analysis
+        run: |
+          for tidy in clang-tidy clang-tidy-18 clang-tidy-19 clang-tidy-17; do
+            if command -v "$tidy" >/dev/null; then
+              exec python -I tools/ci/run_clang_tidy.py --clang-tidy "$tidy" --build "$RUNNER_TEMP/grid" --jobs 4
+            fi
+          done
+          echo "clang-tidy not installed on runner; skipping"
       - name: Install locked control and browser dependencies
         run: |
           python -m pip install uv==0.13.13
           (cd studio && uv sync --frozen --extra test --extra dev)
           (cd studio/apps/web && npm ci --no-audit --no-fund && npx --no-install playwright install chromium && npm run build)
       - name: Check Studio, the real native worker, REST, MCP and a browser
+        env:
+          PYTHONPYCACHEPREFIX: ''
+          PYTHONDONTWRITEBYTECODE: '1'
         run: |
+          make core-reference PYTHON=python
+          (cd studio && .venv/bin/ruff check . && .venv/bin/ruff format --check .)
           (cd studio && STUDIO_TEST_ENGINE="$RUNNER_TEMP/grid/sprezzatura" PYTHONPATH="$GITHUB_WORKSPACE/components/core/src" .venv/bin/python -m pytest -q --tb=short --junitxml="$RUNNER_TEMP/studio.xml")
           bash tools/ci/native_studio.sh "$RUNNER_TEMP/grid/sprezzatura"
       - name: Preserve test results

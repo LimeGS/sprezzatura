@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -33,7 +34,13 @@ def build(name, dest):
     def git(*args):
         return subprocess.check_output(["git", "-C", ROOT, *args])
 
-    tree = git("rev-parse", "HEAD:" + prefix).decode().strip()
+    revision = "HEAD"
+    if name == "core":
+        sources = runpy.run_path(str(ROOT / "tools/repo/sources.py"))
+        tree = sources["core_tree"]()
+        revision = sources["CORE_ARCHIVE"]
+    else:
+        tree = git("rev-parse", "HEAD:" + prefix).decode().strip()
     if (name != "sdk" and tree != ACTIVE[name]) or git(
         "status", "--porcelain", "--", prefix
     ):
@@ -41,7 +48,7 @@ def build(name, dest):
     with tempfile.TemporaryDirectory() as td:
         project = Path(td)
         with subprocess.Popen(
-            ["git", "-C", ROOT, "archive", "HEAD:" + prefix], stdout=subprocess.PIPE
+            ["git", "-C", ROOT, "archive", tree], stdout=subprocess.PIPE
         ) as proc:
             with tarfile.open(fileobj=proc.stdout, mode="r|") as archive:
                 archive.extractall(project, filter="data")
@@ -49,7 +56,7 @@ def build(name, dest):
                 raise RuntimeError("archive failed")
         env = dict(
             os.environ,
-            SOURCE_DATE_EPOCH=git("log", "-1", "--format=%ct", "--", prefix)
+            SOURCE_DATE_EPOCH=git("log", "-1", "--format=%ct", revision, "--", prefix)
             .decode()
             .strip(),
         )

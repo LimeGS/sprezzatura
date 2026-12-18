@@ -46,6 +46,39 @@ The [native release checklist](native-studio.md) describes the active campaign. 
 
 Use `make qualify PLAN=1` to inspect the active matrix without allocating hardware or claiming a result. The release evidence check stays open until its independent requirements have been satisfied.
 
+### Current GPU checks
+
+Reserve GPU 0 for `make test-cuda` or GPUs 0 and 1 for `make test-multigpu`.
+Set `SPREZZATURA_GPU_AUTHORIZATION` to the full reviewed commit SHA followed
+by `:0` or `:0,1` respectively. Both targets use the
+[extended GPU checks](ci-runner.md#extended-gpu-checks). They build the
+native solver and install pinned test dependencies in a fresh output
+directory. The two-device job compares SDK fields and checkpoint history
+on one and two workers, including restarts in both directions. The split CT crop checks
+two sweeps and refusal of a changed device order.
+
+The Core [Schwarz precision checks](../../components/core/benchmarks/winding/schwarz_precision.py)
+run separately with `--device cuda:0` and `--kernel eager` or `--kernel fused`.
+For the separate Core comparison, set `RUN` to an existing private directory
+outside the checkout. Keep both devices reserved.
+
+```sh
+make test-multigpu PYTHON=python3.12 OUT="$RUN/multigpu"
+```
+
+After `make` succeeds, check `result.json`, `SHA256` and
+`gpu-multi/receipts/checks.txt` under `$RUN/multigpu`. Select both physical
+UUIDs in `CUDA_VISIBLE_DEVICES` for `compare-gpus`. Use a new log.
+
+```sh
+(set -C
+ "$RUN/multigpu/ci-python/bin/python" -I tools/qualification/qualification.py compare-gpus > "$RUN/multigpu.log")
+```
+
+The standalone command emits the measurement only. The second colour
+starts two solves together to exercise both workers. The
+[checkpoint and field checks](#reproduce-the-multi-gpu-check) still apply.
+
 ## Archived qualification procedure
 
 The remaining material documents earlier evidence formats and the pre-migration deployment for historical review. Do not install the old CLI or use these historical launch commands to deploy the native stack.
@@ -404,12 +437,13 @@ Each change passes through four tiers on `gpu-1` after activation:
 | Tier | Trigger | Checks | Target |
 |---|---|---|---|
 | Local | Before a push | `make affected`, `make check-fast` | Under 1 minute |
-| Fast | Pull request, push to `main` | `check-fast`, engine build, CTest, `verify-pilot`; Core and CLI suites for changed components | 5 minutes without Core |
-| Lean | After the fast checks pass on a push to `main` with proof, Core or solver paths; nightly | Proofs, bridges, installed certificate | 25 minutes |
-| Nightly | 06:00 UTC on `main`; manual | All Linux jobs, including sanitizers and installed science | Overnight |
+| Fast | Pull request, push to `main` | `check-fast`, documentation, Release build, CTest and `verify-pilot` | 15-minute job limit |
+| Lean | 06:30 UTC on `main`; manual | Proofs, bridges, installed certificate | 25 minutes |
+| Nightly | 06:00 UTC on `main`; manual Linux run | Core, Studio, sanitizers, clang-tidy when installed, coverage and installed science | Overnight |
 
 `tools/repo/check.py affected` selects the fast checks from the changed paths.
-A documentation-only change skips the engine build.
+A pull request that changes only guides skips the engine build. The 15 minutes
+start when the runner starts the job. Queue time is separate.
 The nightly run tests the tip of `main`. A failure there blocks the next release.
 GPU and Apple Silicon checks remain manual.
 Check the tested commit and individual results before promotion.

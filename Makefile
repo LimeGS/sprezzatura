@@ -1,9 +1,9 @@
 PYTHON ?= python3
-.PHONY: help doctor affected sources-check deps-audit history-check check-fast parity verify-pilot baseline test-native test-packages bench bench-stages bench-report
+.PHONY: help doctor affected sources-check core-reference deps-audit history-check check-fast parity verify-pilot baseline test-native test-packages bench bench-stages bench-report
 help:
 	@echo "spec-check spec-trace spec-selftest docs-audit docs-check docs-site"
 	@echo "See README.md and docs/migration/qualification.md. PLAN=1 prints a campaign without running it."
-	@echo "doctor affected sources-check deps-audit history-check check-fast test-native parity verify-pilot"
+	@echo "doctor affected sources-check core-reference deps-audit history-check check-fast test-native parity verify-pilot"
 	@echo "baseline CORE=... CAMPAIGN=... | test-packages OUT=... | bench LOCK=... OUT=... | bench-report OUT=..."
 	@echo "test-profiles OUT=... | $(CAMPAIGNS) [OUT=...] [SCIENCE_PYTHON=...] [CORE_PYTHON=...]"
 
@@ -51,6 +51,8 @@ affected:
 	@$(PYTHON) tools/repo/check.py affected --base "$(or $(BASE),HEAD)"
 sources-check:
 	@$(PYTHON) tools/repo/sources.py $(if $(SOURCES),--sources "$(SOURCES)")
+core-reference:
+	@$(PYTHON) -I tools/repo/sources.py --prepare-core
 deps-audit:
 	@$(PYTHON) tools/repo/catalog.py --check
 history-check:

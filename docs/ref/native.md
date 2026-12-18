@@ -287,7 +287,7 @@ session creation. The CLI rejects `--spill-rows`, `--block-size`,
 path with `Problem::use_amg()` before constructing a resident state.
 
 The setup follows Core's Torch hierarchy in the integration checkout
-at `components/core/src/field_amg.py`.
+in the [archived Core](https://github.com/LimeGS/sprezzatura/blob/2a158bd47a8ef9ac188b89c1467e47cd8d433306/components/core/src/field_amg.py).
 Three passes of pairwise matching use six mutual-choice rounds per pass
 on strong negative edges with a relative threshold of 0.25. One damped
 Jacobi step smooths the tentative prolongator using a 20-step power

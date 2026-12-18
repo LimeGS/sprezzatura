@@ -196,6 +196,8 @@ class NotebooksCollectionTest(unittest.TestCase):
             if is_colab:
                 md_joined = "\n".join(all_md)
                 code_joined = "\n".join(all_code)
+                for archived in ("components/core", "components/cli"):
+                    self.assertNotIn(archived, code_joined, rel)
                 expected_badge = f"https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/{rel}"
                 self.assertIn(
                     expected_badge,

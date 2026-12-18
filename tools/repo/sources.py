@@ -6,7 +6,9 @@ import hashlib
 import io
 import json
 import os
+import py_compile
 import subprocess
+import sys
 import tempfile
 import tomllib
 from pathlib import Path
@@ -16,6 +18,7 @@ LOCK = json.loads((ROOT / "provenance/sources.lock.json").read_text())
 ACTIVE = json.loads((ROOT / "provenance/active.lock.json").read_text())
 IMPORT = json.loads((ROOT / "provenance/import.json").read_text())
 ARCHIVE = "7f490220a1b0afb495482d8ac4fd537898c063e7"
+CORE_ARCHIVE = "2a158bd47a8ef9ac188b89c1467e47cd8d433306"
 MAP = ROOT / "records/inventory/files.csv"
 
 
@@ -66,6 +69,93 @@ def inspect(base, materialized, ref, count):
             blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
             check(len(data) == size and blob == oid, f"content {path}")
     return entries
+
+
+def core_tree(root=ROOT, revision="HEAD"):
+    """Require the exact integrated Core tree, with only src archived."""
+    pin = json.loads((root / "provenance/import.json").read_bytes())["active_trees"][
+        "core"
+    ]
+    try:
+        archived = (
+            git(root, "rev-parse", CORE_ARCHIVE + ":components/core").decode().strip()
+        )
+    except subprocess.CalledProcessError as exc:
+        raise ValueError("missing Core archive; use a full Git clone") from exc
+    check(archived == pin, "archived Core tree drift")
+    original = git(root, "ls-tree", "-z", pin).split(b"\0")
+    retained = [entry for entry in original if not entry.endswith(b"\tsrc")]
+    live = git(root, "ls-tree", "-z", revision + ":components/core").split(b"\0")
+    check(live == retained, "retained Core tree drift")
+    return pin
+
+
+def core_modules(root=ROOT):
+    """Read the flat modules directly from the pinned Git objects."""
+    tree = core_tree(root) + ":src"
+    files = {}
+    for name, mode, _, oid, _ in rows(git(root, "ls-tree", "-r", "-l", "-z", tree)):
+        check(mode == "100644" and "/" not in name and name.endswith(".py"), name)
+        files[name] = git(root, "cat-file", "blob", oid)
+    return files
+
+
+def verify_core_cache(cache):
+    # Isolated (-I) reference tests write bytecode even with PYTHONDONTWRITEBYTECODE.
+    with tempfile.TemporaryDirectory() as tmp:
+        fresh = Path(tmp) / "expected.pyc"
+        for path in cache.iterdir():
+            name = path.name.partition(".")[0]
+            source = cache.parent / (name + ".py")
+            check(
+                path.name == f"{name}.{sys.implementation.cache_tag}.pyc"
+                and not path.is_symlink()
+                and path.is_file()
+                and source.is_file(),
+                f"unexpected Core cache entry {path}",
+            )
+            py_compile.compile(
+                str(source),
+                cfile=str(fresh),
+                doraise=True,
+                invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP,
+            )
+            check(
+                path.read_bytes() == fresh.read_bytes(), f"unverified bytecode {path}"
+            )
+
+
+def verify_core_src(destination, root=ROOT):
+    check(not destination.parent.is_symlink(), "symlinked Core parent")
+    if destination == root / "components/core/src":
+        check(not (root / "components").is_symlink(), "symlinked components")
+    check(not destination.is_symlink(), "symlinked Core source directory")
+    if not destination.exists():
+        return False
+    existing = set()
+    for path in destination.iterdir():
+        check(not path.is_symlink(), f"symlink in Core sources: {path}")
+        if path.name in {"__pycache__", "winding_field.egg-info"} and path.is_dir():
+            continue
+        existing.add(path.name)
+    if existing:
+        inspect(root, destination, core_tree(root) + ":src", len(existing))
+    cache = destination / "__pycache__"
+    if cache.is_dir():
+        verify_core_cache(cache)
+    return bool(existing)
+
+
+def export_core_src(destination, root=ROOT):
+    """Prepare an optional reference for upstream tests. Never replace user files."""
+    if verify_core_src(destination, root):
+        return
+    modules = core_modules(root)
+    destination.mkdir(exist_ok=True)
+    for name, data in modules.items():
+        with (destination / name).open("xb") as stream:
+            stream.write(data)
+    check(verify_core_src(destination, root), "missing Core sources")
 
 
 def inventory(external=None):
@@ -126,16 +216,16 @@ def inventory(external=None):
                     and not git(ROOT, "ls-files", "--", prefix),
                     "retired CLI present",
                 )
+            elif key == "core":
+                core_tree()
+                retained = "HEAD:" + prefix
+                count = git(ROOT, "ls-tree", "-r", "-z", retained).count(b"\0")
+                inspect(ROOT, ROOT / prefix, retained, count)
+                verify_core_src(ROOT / prefix / "src")
             else:
                 live = "HEAD:" + prefix
                 tree = git(base, "rev-parse", live).decode().strip()
-                pin = (
-                    IMPORT["active_trees"][key]
-                    if key == "core"
-                    else json.loads((ROOT / "provenance/studio.json").read_text())[
-                        "tree"
-                    ]
-                )
+                pin = json.loads((ROOT / "provenance/studio.json").read_text())["tree"]
                 check(tree == pin, f"active tree drift {key}")
                 count = int(
                     git(base, "ls-tree", "-r", "--name-only", live).count(b"\n")
@@ -390,6 +480,9 @@ def current_trees():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
+    core = parser.add_mutually_exclusive_group()
+    core.add_argument("--prepare-core", action="store_true")
+    core.add_argument("--check-core", action="store_true")
     parser.add_argument(
         "--sources", type=Path, help="parent of the three clean original checkouts"
     )
@@ -399,6 +492,16 @@ def main():
         help="one-time creation from original Git objects",
     )
     args = parser.parse_args()
+    if args.prepare_core or args.check_core:
+        check(
+            not args.sources and not args.create_map, "choose a single source operation"
+        )
+        src = ROOT / "components/core/src"
+        if args.prepare_core:
+            export_core_src(src)
+        else:
+            check(verify_core_src(src), "missing Core sources")
+        return
     if args.create_map and not args.sources:
         parser.error("--create-map requires --sources")
     content, counts = inventory(args.sources)

@@ -29,7 +29,10 @@ dev-up:
 dev-down:
 	tools/dev_down.sh
 
+test: export PYTHONPYCACHEPREFIX :=
+test: export PYTHONDONTWRITEBYTECODE := 1
 test: contract-check client-check test-web
+	$(PY) -I ../tools/repo/sources.py --prepare-core
 	STUDIO_TEST_ENGINE="$(STUDIO_ENGINE_BIN)" PYTHONPATH="$(abspath ../components/core/src)" $(PY) -m pytest -q
 
 test-web:

@@ -48,7 +48,7 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 
 **Effects** A successful resume can write checkpoints and receipts. Verifiers compare synthetic runs and write separate evidence.
 
-**Implementation** `components/core/src/block_solver.py`, `components/core/src/field_store.py`, `apps/native/worker.cpp`, `apps/native/workflow.cpp`, `engine/src/workflow/CMakeLists.txt`
+**Implementation** `tools/repo/sources.py`, `engine/src/solvers/schwarz.cpp`, `apps/native/worker.cpp`, `apps/native/workflow.cpp`, `engine/src/workflow/CMakeLists.txt`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

@@ -1,6 +1,42 @@
 {
+  "ci_schedule": {
+    "fast_timeout_minutes": 15,
+    "fast_native": "Release CTest and verify-pilot with the same solver binary.",
+    "long": "Nightly or manual: Linux migration at 06:00 UTC, Lean at 06:30 UTC."
+  },
+  "core_reference": {
+    "archive": "2a158bd47a8ef9ac188b89c1467e47cd8d433306",
+    "path": "components/core/src",
+    "modules": 39,
+    "restore": "make core-reference PYTHON=python3.12",
+    "scope": "Reference distribution preserved. Full numerical parity remains unqualified."
+  },
+  "core_verification": {
+    "candidate": "ec7698a520f42df906ff8bb22d114953c7b2d235",
+    "qualified": false,
+    "fixture": "The d09297b CUDA cell comparison stopped before the solve. QuadraticConstraints provides constant_gauge with byte-identical CSR arrays, groups, targets and weights.",
+    "result_sha256": {
+      "verify-lean": "298e2edf7cb4d213803514263914081913d8b6b97b7f35dd23167f660fa2283f",
+      "test-cuda": "d35b3523616cb2b6e328810f9fa7cdcd1d56fc83ef642c56518ac5aaad416af7",
+      "test-multigpu": "aa4131aaa68937c13d78c860a7b5f77c5dee1a853890448332d7082bec3594df"
+    },
+    "lean": "PASS: Lean 4.19.0, 280 audited declarations, 153 tests. The installed wheel and sdist each certified 10 valid native results and rejected 10 altered results.",
+    "cuda": "PASS: GTX 1660, FP32 and FP64, CUDA Graphs comparison, sweep recovery, PHerc0139 crop, SLIM/cuDSS and 42 Triton tests. Separate eager and fused Schwarz precision checks passed.",
+    "multi_gpu": "PASS: Two GTX 1660 cards. The SDK reproduced fields and checkpoint history in both directions in FP32 and FP64. The split crop rejected reordered devices and checked two sweeps only.",
+    "core_multi_gpu": {
+      "candidate": "f958a901850428f183ac33e328fdbbd215b33a95",
+      "status": "PASS",
+      "scope": "The separate compare-gpus check rejected the earlier run on GPU 0 alone. Coordinating both workers preserved the checkpoint handoff and all three final FP64 fields.",
+      "full_solves_by_device": [19, 17],
+      "resumed_solves_by_device": [13, 11],
+      "field_sha256": "5a2cb6c3f770fb5f24fec506235737e2ce5a1bc590ca59bae0bd6bf1d1fe9fdd",
+      "job_sha256": "8d785e3488e28ed4edea7c7679371dd641136a2a7d4adb496900ebccaec7339a",
+      "log_sha256": "751894b07885886e9079e0eb65efa9355c7ea1f0f4c941458ed5299541bf04d0"
+    },
+    "physical_review": "unassessed"
+  },
   "field_performance": {
-    "cuda_recovery": "Linux mapping check and graph profile binding. Hardware replay pending.",
+    "cuda_recovery": "Linux mapping check and graph profile binding. See core_verification for later hardware replay.",
     "implementation": "3a696a0",
     "qualified": false,
     "scope": "Native CT preparation, CPU grid PCG and local Schwarz. CUDA 13.0 build for sm_89.",

@@ -32,7 +32,11 @@ class Image(unittest.TestCase):
         self.sources = json.loads((ROOT / "provenance/active.lock.json").read_text())[
             "sources"
         ]
-        for name, distribution in (("core", "winding-field"),):
+        self.active["sdk"] = (
+            git("rev-parse", "HEAD:python/sprezzatura").decode().strip()
+        )
+        self.sources["sdk"] = {"version": "0.0.1.dev0"}
+        for name, distribution in (("core", "winding-field"), ("sdk", "sprezzatura")):
             version = self.sources[name]["version"]
             prefix = distribution.replace("-", "_") + "-" + version
             dest = self.root / name
@@ -75,6 +79,7 @@ class Image(unittest.TestCase):
             hashlib.sha256(b"x = 0").hexdigest(),
         )
         self.assertEqual(manifest["core"]["source_tree"], self.active["core"])
+        self.assertEqual(manifest["sdk"]["source_tree"], self.active["sdk"])
 
     def test_stale_active_version(self):
         self.sources["core"]["version"] = "0.0.0"
@@ -118,6 +123,22 @@ class Image(unittest.TestCase):
     def test_tampered_requirements(self):
         (self.root / "science.txt").write_text("-r malicious.txt\n")
         with self.assertRaisesRegex(ValueError, "wheel pins"):
+            self.stage()
+
+    def test_missing_sdk_record_and_pin(self):
+        del self.index["sdk"]
+        (self.root / "science.txt").write_text(self.pins[0])
+        with self.assertRaisesRegex(ValueError, "incomplete science package index"):
+            self.stage()
+
+    def test_stale_sdk(self):
+        self.index["sdk"]["source_tree"] = "1" * 40
+        with self.assertRaisesRegex(ValueError, "stale sdk"):
+            self.stage()
+
+    def test_tampered_sdk_wheel(self):
+        next((self.root / "sdk").glob("*.whl")).write_bytes(b"tampered")
+        with self.assertRaisesRegex(ValueError, "sdk wheel hash"):
             self.stage()
 
     def test_prepared_module_cannot_be_shadowed(self):

@@ -7,6 +7,7 @@ import hashlib
 import io
 import json
 import re
+import runpy
 import subprocess
 import sys
 import tarfile
@@ -107,17 +108,23 @@ def stage(packages: Path, dest: Path, variant: str):
     requirements = []
     if "cli" in index:
         raise ValueError("retired CLI in package index")
-    for name in ("core",):
-        source = sources[name]
-        tree = git("rev-parse", f"{revision}:{source['prefix']}").decode().strip()
-        if tree != active[name]:
-            raise ValueError(f"unreviewed {name} tree")
+    if not {"core", "sdk"}.issubset(index):
+        raise ValueError("incomplete science package index")
+    for name in ("core", "sdk"):
+        if name == "core":
+            tree = runpy.run_path(str(ROOT / "tools/repo/sources.py"))["core_tree"](
+                ROOT, revision
+            )
+            if tree != active[name]:
+                raise ValueError(f"unreviewed {name} tree")
+        else:
+            tree = git("rev-parse", f"{revision}:python/sprezzatura").decode().strip()
         project = tomllib.loads(git("show", tree + ":pyproject.toml").decode())[
             "project"
         ]
-        if project["version"] != source["version"]:
+        if name == "core" and project["version"] != sources[name]["version"]:
             raise ValueError(f"{name} version differs from active lock")
-        payload = wheel_record(packages, context, index, name, tree, source["version"])
+        payload = wheel_record(packages, context, index, name, tree, project["version"])
         folder = candidate / name
         folder.mkdir()
         wheel = context[name]["wheel"]

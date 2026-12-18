@@ -26,11 +26,11 @@ def git(*args: str) -> str:
     return subprocess.check_output(["git", "-C", ROOT, *args]).decode().strip()
 
 
-def inventory(name: str, prefix: str, config: dict) -> dict[str, Path]:
+def inventory(name: str, prefix: str, config: dict, scratch: Path) -> dict[str, Path]:
     """Cover tracked package resources as well as the science module inventory."""
     base = ROOT / prefix
     if name != "studio":
-        files = runpy.run_path(str(IDENTITY))["payload"](ROOT, prefix)
+        files = runpy.run_path(str(IDENTITY))["payload"](ROOT, prefix, scratch)
         if name == "core":
             for item in git(
                 "ls-files", "-z", "--", prefix + "/lean-verification"
@@ -131,11 +131,18 @@ def probe(version: str, ready: int, rss: int) -> None:
     )
 
 
-def verify(folder: Path, name: str, source: dict, tree: str, record: dict) -> dict:
+def verify(
+    folder: Path, name: str, source: dict, tree: str, record: dict, scratch: Path
+) -> dict:
     prefix = source["prefix"]
+    actual_tree = (
+        runpy.run_path(str(ROOT / "tools/repo/sources.py"))["core_tree"]()
+        if name == "core"
+        else git("rev-parse", "HEAD:" + prefix)
+    )
     if (
         record["source_tree"] != tree
-        or git("rev-parse", "HEAD:" + prefix) != tree
+        or actual_tree != tree
         or git("status", "--porcelain", "--", prefix)
     ):
         raise ValueError(f"{name}: unreviewed source tree")
@@ -155,7 +162,7 @@ def verify(folder: Path, name: str, source: dict, tree: str, record: dict) -> di
         or project["version"] != source["version"]
     ):
         raise ValueError(f"{name}: source metadata mismatch")
-    files = inventory(name, prefix, config)
+    files = inventory(name, prefix, config, scratch)
     data = {
         f"{dest}/{Path(src).name}": base / src
         for dest, paths in config.get("data-files", {}).items()
@@ -247,18 +254,20 @@ def verify(folder: Path, name: str, source: dict, tree: str, record: dict) -> di
 def main(folder: Path) -> None:
     packages = runpy.run_path(str(ROOT / "tools/packaging/packages.py"))
     index = json.loads((folder / "packages.json").read_text())
-    checks = [
-        verify(
-            folder,
-            name,
-            packages["SOURCES"][name],
-            git("rev-parse", "HEAD:" + packages["SDK"])
-            if name == "sdk"
-            else packages["ACTIVE"][name],
-            index[name],
-        )
-        for name in ("core", "sdk", "studio")
-    ]
+    with tempfile.TemporaryDirectory() as tmp:
+        checks = [
+            verify(
+                folder,
+                name,
+                packages["SOURCES"][name],
+                git("rev-parse", "HEAD:" + packages["SDK"])
+                if name == "sdk"
+                else packages["ACTIVE"][name],
+                index[name],
+                Path(tmp),
+            )
+            for name in ("core", "sdk", "studio")
+        ]
     print(
         json.dumps(
             {

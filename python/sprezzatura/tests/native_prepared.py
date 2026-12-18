@@ -655,20 +655,20 @@ class NativePrepared(unittest.TestCase):
             ],
             text=True,
         )
-        self.assertEqual(json.loads(observation)["state"], expected, observation)
+        result = json.loads(observation)
+        self.assertEqual(result["state"], expected, observation)
+        if expected == "FAILED":
+            self.assertEqual(result["error"], "invalid native checkpoint")
 
-    def test_cross_frontend(self):
-        from sprezzatura.surfaces import extract
-        from winding_field.surface_sources import FieldSource
-        from winding_field.surface_workflow import run_surfaces
-
+    def _reference_cli(self, python, action, iterations=None, *flags):
         command = [
-            sys.executable,
+            python,
             "-I",
+            "-B",
             "-m",
             "winding_field",
             "prepared",
-            "build",
+            action,
             "--config",
             self.path,
             "--output",
@@ -679,10 +679,70 @@ class NativePrepared(unittest.TestCase):
             "8",
             "--native-coarse-factor",
             "2",
-            "--native-iterations",
-            "1",
+            *flags,
         ]
-        first = json.loads(subprocess.check_output(command))
+        if iterations is not None:
+            command.extend(["--native-iterations", str(iterations)])
+        return json.loads(subprocess.check_output(command))
+
+    def test_cross_frontend(self):
+        from sprezzatura import commands
+
+        # The Studio adapter reads the historical publication protocol. Keep
+        # its installed producer separate from the current SDK workspace.
+        python = os.environ["SPREZZATURA_PREPARED_REFERENCE_PYTHON"]
+        first = self._reference_cli(python, "build", 1)
+        self.assertFalse(first["converged"])
+        self.assertNotIn("field", first)
+        self._observe_in_studio(first, "PAUSED")
+        reference = self._reference_cli(
+            python, "resume", 128, "--native-workers", "2", "--native-spill-rows"
+        )
+        self._observe_in_studio(first, "FAILED")
+        self._observe_in_studio(reference, "COMPLETE")
+        self.assertTrue(reference["verification"]["global_converged"])
+        self.assertEqual(reference["verification"]["fixed_storage_max_error"], 0)
+        self.assertEqual(reference["verification"]["observed_nodes"], 71)
+        self.assertEqual(reference, self._reference_cli(python, "verify"))
+
+        workspace = self.root / "sdk"
+        session = sp.PreparedRun(self.path, workspace)
+        paused = session.execute("build", 1)
+        self.assertEqual(paused["status"], "PAUSED")
+        self.assertFalse((workspace / "field").exists())
+        complete = session.execute("resume", 128)
+        self.assertEqual(complete["status"], "COMPLETE")
+        self.assertEqual(complete, session.execute("verify"))
+        whole = sp.PreparedRun(self.path, self.root / "whole").execute("build", 128)
+        self.assertEqual(whole["result"], complete["result"])
+        streamed = commands.prepared_verify(output=workspace, chunk=3).data["streamed"]
+        self.assertTrue(streamed["global_converged"])
+        self.assertEqual(streamed["max_anchor_error"], 0)
+        self.assertEqual(streamed["observed_nodes"], 71)
+        data = workspace / "field/data"
+        field = np.load(data / "field.npy", allow_pickle=False)
+        mask = np.load(data / "observed.npy", allow_pickle=False)
+        np.testing.assert_array_equal(mask, self.mask)
+        np.testing.assert_allclose(
+            field[self.mask], self.x[self.mask], rtol=0, atol=1e-10
+        )
+        np.testing.assert_array_equal(
+            mask, np.load(reference["field"]["mask"]["path"], allow_pickle=False)
+        )
+        np.testing.assert_allclose(
+            field,
+            np.load(reference["field"]["path"], allow_pickle=False),
+            rtol=0,
+            atol=1e-10,
+        )
+
+    def test_historical_mesh(self):
+        """Run with the paired historical SDK and CLI that expose extract()."""
+        from sprezzatura.surfaces import extract
+        from winding_field.surface_sources import FieldSource
+        from winding_field.surface_workflow import run_surfaces
+
+        first = self._reference_cli(sys.executable, "build", 1)
         self.assertFalse(first["converged"])
         self.assertNotIn("field", first)
         self._observe_in_studio(first, "PAUSED")

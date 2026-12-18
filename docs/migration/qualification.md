@@ -58,12 +58,28 @@ and [AMG check](../ref/native.md#resident-smoothed-aggregation-pcg).
 For historical comparisons, [replay the pinned Python oracles](../explanation/oracle.md#historical-core-comparison)
 with `CORE_PYTHON` for the upstream checkout or `SCIENCE_PYTHON` for installed AMG.
 
-Two additional comparisons require the historical Python CLI in a separate reference environment.
-Set `WF_SOLVER_LIBRARY` to the matching host library.
+Use an isolated environment with the current SDK and reference Core.
+Set `WF_SOLVER_LIBRARY` to the matching host library. The checkpoint comparison
+also requires the historical Python CLI from `d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2`.
 Run [native_global.py](../../python/sprezzatura/tests/native_global.py) to compare the SDK with the independent Core field operator.
 Run [native_checkpoint.py](../../python/sprezzatura/tests/native_checkpoint.py) to compare the SDK writer with Core readers and test CLI budget extension.
-The [prepared workflow test](../../python/sprezzatura/tests/native_prepared.py) runs the
-[Studio receipt reader](../../studio/tests/standalone/native_observation.py) with `-I -S` to exclude scientific packages.
+
+The [prepared workflow test](../../python/sprezzatura/tests/native_prepared.py) compares two installed producers.
+Install the current SDK and reference Core in `SCIENCE_PYTHON`.
+In a separate environment, install Core, CLI and SDK from the same historical revision.
+Export `SPREZZATURA_PREPARED_REFERENCE_PYTHON` with that environment's absolute Python path.
+Use a private copy of the CPU build for both tests. Put its `sprezzatura-native` on `PATH`
+and set `SPREZZATURA_LIBRARY` to its `libsprezzatura`. Rebuilding in place can invalidate a session.
+
+```sh
+"$SCIENCE_PYTHON" -I python/sprezzatura/tests/native_prepared.py NativePrepared.test_cross_frontend
+"$SPREZZATURA_PREPARED_REFERENCE_PYTHON" -I python/sprezzatura/tests/native_prepared.py NativePrepared.test_historical_mesh
+```
+
+The first case checks the current SDK field against the analytic solution and the historical producer.
+It passes the original historical receipts to the [Studio reader](../../studio/tests/standalone/native_observation.py)
+with `-I -S`. Expect `PAUSED`, `FAILED` for the stale receipt and `COMPLETE` for the resumed generation.
+The second case checks the historical `extract()` API and requires the CLI mesh dependencies, including `scikit-image`.
 
 ### Current GPU checks
 

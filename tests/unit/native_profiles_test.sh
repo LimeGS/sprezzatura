@@ -26,10 +26,19 @@ for lib in libpython3.12.so libtorch_cpu.so libc10.so libcupy.so libONNXRuntime.
         reject "$profile" "${trace}calling init: /lib/$lib" 'unexpected dependency'
     done
 done
-for lib in libcudart.so.13 libcudnn.so libcublas.so libcudss.so libnvrtc.so libcusparse.so; do
+for lib in libcuda.so.1 libcudart.so.13 libcudnn.so libcublas.so libcudss.so libnvrtc.so libcusparse.so; do
     gpu="${trace}calling init: /lib/$lib"
     reject solver "$gpu" 'unexpected dependency'
     reject reconstruction "$gpu" 'unexpected dependency'
     objects=$(initialized "$binary" nn <<< "$gpu")
     [[ $objects == "[\"libc.so.6\",\"$lib\"]" ]]
 done
+
+if getconf GNU_LIBC_VERSION >/dev/null 2>&1; then
+    work=$(mktemp -d)
+    trap 'rm -rf -- "$work"' EXIT
+    cd "$work"
+    binary=/bin/bash
+    profile=reconstruction
+    run --noprofile --norc -c '[[ -v SPREZZATURA_NVML && -z $SPREZZATURA_NVML ]]'
+fi

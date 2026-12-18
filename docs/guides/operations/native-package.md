@@ -120,6 +120,8 @@ bash tools/qualification/native_profiles.sh /path/to/extracted
 ```
 
 The probe uses the glibc loader trace with an empty command search path.
+It sets `SPREZZATURA_NVML` to an empty value to disable GPU telemetry during CPU measurements.
+The solver and reconstruction probes reject CUDA initialization, including late loads.
 The count includes the loader and transitive libraries. It covers a small
 prepared solve, a synthetic reconstruction, their verification and the
 optional model self-test. Other codecs and devices can load more libraries.

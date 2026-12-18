@@ -26,7 +26,8 @@ fail() {
 
 run() {
     local trace="$PWD/trace-$1" objects
-    env -i PATH=/nonexistent LC_ALL=C LD_DEBUG=files LD_DEBUG_OUTPUT="$trace" \
+    # On a GPU host a heartbeat can load libcuda through NVML during a CPU run.
+    env -i PATH=/nonexistent LC_ALL=C SPREZZATURA_NVML= LD_DEBUG=files LD_DEBUG_OUTPUT="$trace" \
         "$binary" "$@" > "$1.out"
     local logs=("$trace".*)
     [[ ${#logs[@]} == 1 && -f ${logs[0]} ]] || fail "expected one loader log for $1"

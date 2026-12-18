@@ -102,18 +102,19 @@ Check SQLite and PostgreSQL independently.
 
 ## Integrated CLI comparison
 
-Use the Python environment containing the candidate CLI wheel and its science
-dependencies. Run from a clean repository root. Provide the local CLI
+Export `REFERENCE_PYTHON` with the absolute path of the interpreter containing
+the historical candidate CLI wheel and its science dependencies.
+Run from a clean full checkout. Provide the local CLI
 reference clone and a new output directory outside both checkouts.
 The default comparison includes real CUDA execution. For the CPU subset,
 append `--steps review,flags,golden,e2e-demo,cross-version`.
 
 ```sh
-python tools/qualification/verify_cli_import.py --reference ../winding-field-cli --output /tmp/sprezzatura-cli-verification
+bash tools/qualification/verify_cli_import.sh --reference ../winding-field-cli --output /tmp/sprezzatura-cli-verification
 ```
 
 The adapter checks the baseline commit and tree and constructs a disposable
-local Git checkout of the exact candidate CLI subtree. The synthetic commit
+local Git checkout of the [archived candidate CLI subtree](https://github.com/LimeGS/sprezzatura/tree/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli). The synthetic commit
 allows the existing verifier to compare its normal root layout to the source
 commit. `source.json` records the relation to the monorepo and the verifier
 digest. Inspect each step in `receipt.json`, including `WARN` and the

@@ -47,7 +47,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The checker reads Git, local records and artifacts. It does not repeat hardware experiments or authorize deployment.
 
-**Implementation** `tools/qualification/qualification.py`, `tools/qualification/verify_cli_import.py`, `studio/packages/contracts/studio_contracts/candidate.py`
+**Implementation** `tools/qualification/qualification.py`, `tools/qualification/verify_cli_import.sh`, `tools/qualification/cli_import.jq`, `studio/packages/contracts/studio_contracts/candidate.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -156,14 +156,14 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The tool exports isolated sources and starts fresh processes. Keep the receipt and dependency graph together outside the checkout.
 
-**Implementation** `tools/qualification/golden_cpu.py`, `tools/qualification/portable_cpu.py`, `tools/qualification/verify_cli_import.py`, `.github/workflows/migration.yml`
+**Implementation** `tools/qualification/golden_cpu.sh`, `tools/qualification/golden_cpu.jq`, `tools/qualification/cli_archive.sh`, `tools/qualification/verify_cli_import.sh`, `tools/qualification/cli_import.jq`, `.github/workflows/migration.yml`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-026 | `docs/migration/golden-cpu.md` | The recorded replay MUST reject shared drift from the pinned products. | Change the same product hash in all three results. Confirm a failed verdict with recorded differences. | TEST | `tests/unit/golden_cpu_test.py` |
-| OPS-027 | `docs/migration/golden-cpu.md` | IF memory admission fails, THEN the CPU comparison MUST fail. | Supply a resource denial alongside comparison products. Confirm rejection even when available digests agree. | TEST | `tests/unit/golden_cpu_test.py` |
-| OPS-028 | `docs/migration/golden-cpu.md` | The portable comparison MUST reject fixture UV errors above `1e-8` per coordinate. | Compare the fixture at the absolute tolerance and just beyond it. Confirm acceptance at the limit and rejection above it. | TEST | `tests/integration/portable_cpu.py` |
-| OPS-029 | `docs/migration/golden-cpu.md` | The portable comparison MUST reject changed face correspondence. | Reverse the reference correspondence while keeping UV error within tolerance. Confirm the portable verdict fails. | TEST | `tests/integration/portable_cpu.py` |
+| OPS-026 | `docs/migration/golden-cpu.md` | The recorded replay MUST reject shared drift from the pinned products. | Change the same product hash in all three results. Confirm a failed verdict with recorded differences. | TEST | `tests/unit/golden_cpu_test.sh` |
+| OPS-027 | `docs/migration/golden-cpu.md` | IF memory admission fails, THEN the CPU comparison MUST fail. | Supply a resource denial alongside comparison products. Confirm rejection even when available digests agree. | TEST | `tests/unit/golden_cpu_test.sh` |
+| OPS-028 | `docs/migration/golden-cpu.md` | The portable comparison MUST reject fixture UV errors above `1e-8` per coordinate. | Compare the fixture at the absolute tolerance and just beyond it. Confirm acceptance at the limit and rejection above it. | TEST | `tools/qualification/golden_cpu.sh` |
+| OPS-029 | `docs/migration/golden-cpu.md` | The portable comparison MUST reject changed face correspondence. | Reverse the reference correspondence while keeping UV error within tolerance. Confirm the portable verdict fails. | TEST | `tools/qualification/golden_cpu.sh` |
 | OPS-030 | `docs/migration/qualification.md` | The installed Linux CLI replay MUST require all 242 cases without skips. | Inspect the replay step for both the exact case count and the JUnit acceptance check before proceeding. | INSPECTION | `.github/workflows/migration.yml` |
 
 ## C-OPS-007 Paired CPU timing

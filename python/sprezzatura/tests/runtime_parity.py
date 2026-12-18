@@ -6,16 +6,33 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import sprezzatura as sp
 
-_ROOT = Path(__file__).resolve().parents[2]
+_ROOT = Path(__file__).resolve().parents[3]
 if str(_ROOT) not in sys.path:
     sys.path.insert(0, str(_ROOT))
 
 from tools.oracles import oracle
-from tools.qualification.bare_runtime import bare_runtime
+
+
+@contextmanager
+def bare_runtime(binary: Path, root: Path) -> Iterator[list[str]]:
+    """Authorize checkpoint export only after the SDK accepts every response."""
+    command = ["/bin/bash", _ROOT / "tools/qualification/bare_runtime.sh", binary, root]
+    with subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True
+    ) as runner:
+        prefix = runner.stdout.readline()
+        if not prefix:
+            raise RuntimeError("could not prepare the standalone CPU runtime")
+        yield json.loads(prefix)
+        runner.communicate("PASS\n")
+        if runner.returncode:
+            raise subprocess.CalledProcessError(runner.returncode, command)
 
 
 def compare(binary: Path, root: Path) -> dict:

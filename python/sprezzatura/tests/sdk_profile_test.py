@@ -1,6 +1,7 @@
 import io
 import os
 import shutil
+import sys
 import tarfile
 import tempfile
 import tomllib
@@ -8,8 +9,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.qualification import test_profiles as profiles
-from tools.qualification.bare_runtime import _libraries
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import sdk_profile as profiles
 
 
 class Profiles(unittest.TestCase):
@@ -40,29 +42,6 @@ class Profiles(unittest.TestCase):
         self.assertEqual(extras["solver"], [])
         self.assertEqual(extras["arrays"], [numpy])
         self.assertCountEqual(extras["sparse"], [numpy, scipy])
-
-    def test_cpu_loader_anonymous_mapping_and_named_dependencies(self):
-        paths = {
-            name: Path("/lib/x86_64-linux-gnu") / name
-            for name in ("libc.so.6", "libcrypto.so.3", "libstdc++.so.6")
-        }
-        listing = "".join(
-            f"\t{name} => {path} (0x2350)\n" for name, path in paths.items()
-        )
-        for mapping in ("(0x00007306086df000)", "linux-vdso.so.1 (0x2350)"):
-            self.assertEqual(_libraries(f"\t{mapping}\n{listing}"), paths)
-        for entry in (
-            "libcuda.so.1 => /lib/libcuda.so.1",
-            "libm.so.6 => not found",
-            "(unknown)",
-        ):
-            with (
-                self.subTest(entry=entry),
-                self.assertRaisesRegex(ValueError, "unexpected"),
-            ):
-                _libraries(listing + entry)
-        with self.assertRaisesRegex(ValueError, "incomplete"):
-            _libraries("(0x2350)")
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
@@ -100,8 +79,12 @@ class Profiles(unittest.TestCase):
             profiles.compare(self.first, self.second)
 
     def test_existing_directory_is_never_reused(self):
-        with self.assertRaises(FileExistsError):
-            profiles.profile(self.first)
+        with patch.object(profiles, "ROOT", self.second):
+            with self.assertRaisesRegex(ValueError, "outside the checkout"):
+                profiles.profile(self.second / "profiles")
+            self.assertFalse((self.second / "profiles").exists())
+            with self.assertRaises(FileExistsError):
+                profiles.profile(self.first)
         self.assertEqual((self.first / "sdk.whl").read_bytes(), b"identical")
 
     def test_reject_unexpected_packages_or_version(self):
@@ -113,3 +96,7 @@ class Profiles(unittest.TestCase):
         ]:
             with self.subTest(overrides=overrides), self.assertRaises(ValueError):
                 profiles.check_installed(probe | overrides, "1", ["pip"])
+
+
+if __name__ == "__main__":
+    unittest.main()

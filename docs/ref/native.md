@@ -78,9 +78,9 @@ See [managed recovery](../explanation/recovery.md), [the CPU oracle](../explanat
 
 ## Run without Python in the image
 
-On an Ubuntu x86-64 host with Docker, the root packaging environment and
+On an Ubuntu x86-64 host with Docker, `jq`, the root packaging environment and
 the release build above, run the installed SDK comparison from the repository
-root. Use a local Docker daemon that can bind mount the temporary directory.
+root. Use a local Docker daemon.
 
 ```sh
 run=$(mktemp -d)
@@ -88,11 +88,17 @@ PATH="$PWD/build/native:$PATH" WF_SOLVER_LIBRARY="$PWD/build/native/libwf_solver
   make test-profiles PYTHON=python OUT="$run/sdk" BARE_RUNTIME=1
 ```
 
-The host stages a trusted binary in a scratch image with the glibc loader
+The [Bash runner](../../tools/qualification/bare_runtime.sh)
+stages a trusted binary in a scratch image with the glibc loader
 and an allowlist of native libraries. Unexpected runtime dependencies fail
-the build. Only the prepared fixture (read-only) and a fresh output directory
-are mounted. Each command runs as the caller with no network, a read-only
-root and no Linux capabilities. The temporary image tag is removed on exit.
+the build. For a nonzero user, the runner mounts the fixture read-only and
+binds a fresh output directory. With rootless Docker, container user `0:0`
+maps to the daemon owner. For `0:0`, the runner copies only the checked
+fixture into the image and uses a private output volume. It exports the
+volume after the [SDK check](../../python/sprezzatura/tests/runtime_parity.py)
+accepts the native responses. Each command runs with no network, a read-only
+root and no Linux capabilities. The runner removes the temporary volume and
+image on exit.
 
 The coupled case fixes nodes 0 and 11 and includes rows spanning three
 blocks. The executable inspects and plans the input, stops at two sweeps,

@@ -89,6 +89,22 @@ if [[ $OSTYPE != linux* || $(uname -m) != x86_64 ]]; then
     echo 'Scratch image checks require the Linux x86-64 loader' >&2
     exit 0
 fi
+mkdir "$work/source libs" "$work/staged"
+for name in libc.so.6 libcrypto.so.3 libstdc++.so.6; do
+    echo "$name" > "$work/source libs/$name"
+    printf '\t%s => %s (0x2350)\n' "$name" "$work/source libs/$name" >> "$work/list"
+done
+stage=(bash -c 'source "$1"; stage_libraries "$2"' test tools/qualification/bare_runtime.sh "$work/staged")
+for mapping in '(0x00007306086df000)' 'linux-vdso.so.1 (0x2350)'; do
+    expect 0 '' "${stage[@]}" <<< "$mapping"$'\n'"$(<"$work/list")"
+    diff -r "$work/source libs" "$work/staged"
+done
+for entry in 'libcuda.so.1 => /lib/libcuda.so.1' 'libm.so.6 => not found' '(unknown)' \
+             'libc.so.6 => /duplicate' 'libz.so.1 => relative'; do
+    expect 1 'unexpected CPU runtime dependency' "${stage[@]}" <<< "$(<"$work/list")"$'\n'"$entry"
+done
+expect 1 'incomplete CPU runtime dependency list' "${stage[@]}" <<< '(0x2350)'
+
 export FIXTURE_PLAN='{"backend":"cpu","precision":"float64","method":"multiplicative-schwarz",
     "problem_sha256":"baa28a3e522376b69eacffa50bd6fdd33c982805459b62656e8b987fc2824bb7",
     "nodes":12,"rows":23,"rtol":1e-12,"block_size":4,"blocks":3}'
@@ -108,13 +124,25 @@ output=${problem[0]%/*}/output
 log=$TMPDIR/calls
 case $1 in
     info) printf '["name=%s"]\n' "$SECURITY" ;;
-    build) [[ $2 == --network=none ]]; echo "$4" > "$TMPDIR/tag" ;;
+    build)
+        [[ $2 == --network=none && -x root/sprezzatura-native ]]
+        [[ -f root/lib64/ld-linux-x86-64.so.2 && -f root/lib/x86_64-linux-gnu/libcrypto.so.3 ]]
+        if [[ $SECURITY == rootless ]]; then
+            [[ $(<root/problem.rows) == "$(<"${problem[0]}")" ]]
+        else
+            [[ ! -e root/problem.rows ]]
+        fi
+        echo "$4" > "$TMPDIR/tag" ;;
     create)
         [[ $* == "create --network=none --volume /output $(<"$TMPDIR/tag")" ]]
         echo create >> "$log"
         echo holder ;;
     run)
         [[ " $* " == *" --user=$EXPECTED_USER "* ]]
+        for flag in --rm --pull=never --network=none --read-only --cap-drop=ALL \
+            --security-opt=no-new-privileges --tmpfs=/tmp:rw,noexec,nosuid,nodev,size=64m,mode=1777; do
+            [[ " $* " == *" $flag "* ]]
+        done
         mounts=()
         for arg in "$@"; do
             case $arg in --mount*|--volume*) mounts+=("$arg") ;; esac
@@ -148,7 +176,7 @@ case $1 in
 esac
 SH
 parity=(env PATH="$work/bin" PYTHONPATH="$PWD/python/sprezzatura/src" "$(command -v "$python")"
-    -B tools/qualification/runtime_parity.py "$work/solver")
+    -B python/sprezzatura/tests/runtime_parity.py "$work/solver")
 for failure in none solve cp; do
     rm -f "$work/calls" "$work/resumed"
     message='solve exited 91'

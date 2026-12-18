@@ -259,7 +259,8 @@ as the receipt alone cannot authenticate hardware.
 
 Run `make test-profiles OUT=/new/path` with Python 3.12, the root build
 dependencies from the README, and the candidate `sprezzatura-native` on
-PATH. The script exports the committed SDK tree twice, sets SOURCE_DATE_EPOCH
+PATH. The [SDK profile check](../../python/sprezzatura/tests/sdk_profile.py)
+exports the committed SDK tree twice, sets SOURCE_DATE_EPOCH
 to its last commit time and runs `python -m build --no-isolation` in fresh
 directories. It requires byte-identical wheels and equal source paths, file
 modes and file contents in the two source distributions. Archive timestamps
@@ -274,7 +275,7 @@ Science, CUDA and Studio have separate checks.
 
 The Linux pilot and `make qualify` require the
 [Python-free CPU runtime comparison](../ref/native.md#run-without-python-in-the-image)
-on an Ubuntu x86-64 host with a local Docker daemon. For a standalone
+on an Ubuntu x86-64 host with `jq` and a local Docker daemon. For a standalone
 profile add `BARE_RUNTIME=1`. A null `bare_runtime` entry means this check
 was omitted. Other SDK builds, including the macOS pilot, remain independent
 of Docker.

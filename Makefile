@@ -20,7 +20,7 @@ $(CAMPAIGNS):
 	@$(PYTHON) tools/qualification/qualification.py $@ $(if $(OUT),--output "$(OUT)") $(if $(filter 1,$(PLAN)),--plan)
 test-profiles:
 	@test -n "$(OUT)"
-	@$(PYTHON) tools/qualification/test_profiles.py --output "$(OUT)" $(if $(filter 1,$(BARE_RUNTIME)),--bare-runtime)
+	@$(PYTHON) python/sprezzatura/tests/sdk_profile.py --output "$(OUT)" $(if $(filter 1,$(BARE_RUNTIME)),--bare-runtime)
 
 .PHONY: docs-audit docs-audit-test docs-check docs-site spec-check spec-trace spec-selftest
 DOCS_OBJECTS := build/repo/docs_audit.o build/repo/json.o

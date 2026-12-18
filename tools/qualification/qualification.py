@@ -273,7 +273,7 @@ def plan(action: str, out: Path) -> list[Check]:
         add(
             "profiles",
             py,
-            "tools/qualification/test_profiles.py",
+            "python/sprezzatura/tests/sdk_profile.py",
             "--output",
             out / "profiles",
             *(["--bare-runtime"] if release else []),

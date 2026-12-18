@@ -272,11 +272,15 @@ struct Study {
         if (fs::exists(dest)) {
             auto score = read(dest);
             check_scale(score,"cached score");
+            auto checksum = score.value("score_sha256","");
+            score.erase("score_sha256");
+            require(checksum == fingerprint(score),"corrupt score cache");
             auto& rows = score.at("windows");
             require(score.at("profile_sha256") == key && score.at("baseline_sha256") == pin &&
                     rows.size() == records.size(),"corrupt score cache");
             for (size_t i=0; i<rows.size(); ++i)
-                require(rows.at(i).at("sha256") == records.at(i).at("sha256"),"corrupt score cache");
+                require(rows.at(i).at("sha256") == records.at(i).at("sha256") &&
+                        rows.at(i).at("passed") == rows.at(i).at("violations").empty(),"corrupt score cache");
             if (!score.value("unsupported",false)) aggregate(score);
             return score;
         }
@@ -326,7 +330,9 @@ struct Study {
                 score.update({{"passed",false},{"unsupported",true},{"penalty",std::max(2.,score.at("penalty").get<double>())}});
             score["latency_ms"] = median(timing,rows.size());
         }
+        score["score_sha256"] = fingerprint(score);
         save(dest,score);
+        score.erase("score_sha256");
         return score;
     }
     void optimize(bool sweep) {
@@ -420,7 +426,9 @@ struct Study {
         report.update({{"raw_passed",report.at("passed")},{"speed",speed},{"accepted",ok},{"adaptive_audit",stats},
                        {"status",status},{"candidate_sha256",pin}});
         verify();
-        save(root/"validation.json",report,true);
+        const auto validation = root/"validation.json";
+        if (fs::exists(validation)) require(read(validation) == report,"changed validation report");
+        else save(validation,report);
         chosen.update({{"status",status},{"validation_sha256",fingerprint(report)}});
         require(pins.at("offline") == hash_file(sources.at("offline")),"offline comparator changed");
         save(root/"profile.json",chosen,true);

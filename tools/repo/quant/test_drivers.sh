@@ -273,6 +273,22 @@ edit manifest ".windows[2].sha256=\"$(sha validation)\""
 study holdout run --adaptive
 check holdout/validation.json '.status=="rejected" and .adaptive_audit.false_negatives==1'
 reject 'holdout locked' study holdout optimize --adaptive --max-retry 0.5
+file=holdout/validation-scores/$(jq -r .search_score holdout/candidate.json).json
+check "$file" '.windows[0] | .passed==false and .metrics.phase_mae_turns==1 and (.violations|length)>0'
+cp holdout/profile.json rejected-profile
+cp holdout/validation.json rejected-validation
+edit holdout/validation.json '.windows[0].passed=true'
+reject 'changed validation report' study holdout validate --adaptive
+cmp rejected-profile holdout/profile.json
+cp rejected-validation holdout/validation.json
+cp "$file" original-score
+edit "$file" '.windows[0].passed=true'
+reject 'corrupt score cache' study holdout validate --adaptive
+cp original-score "$file"
+edit "$file" '.windows[0].metrics.phase_mae_turns=0'
+reject 'corrupt score cache' study holdout validate --adaptive
+cmp rejected-profile holdout/profile.json
+cmp rejected-validation holdout/validation.json
 printf mutate >ck
 reject 'inputs changed' study mutation run
 [[ ! -e mutation/profile.json ]]

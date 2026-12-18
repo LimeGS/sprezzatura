@@ -150,10 +150,10 @@ struct Study {
             std::ofstream stream(staged,std::ios::binary);
             stream.exceptions(std::ios::badbit|std::ios::failbit);
             for (auto& row : records) {
-                Mapping data(row.at("path").get<std::string>());
-                require(data.view().size() == cube.volume() && row.at("sha256") == digest(data.view()),"CT changed during staging");
-                stream << data.view();
-                if (warm) stream << data.view();
+                const auto data = read_cube(row.at("path").get<std::string>(),cube.volume());
+                require(row.at("sha256") == digest(data),"CT changed during staging");
+                stream << data;
+                if (warm) stream << data;
             }
             stream.close();
             inputs[split] = root/(split+".raw");

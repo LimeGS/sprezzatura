@@ -187,10 +187,9 @@ Json bench(const Names& args) {
     stream.exceptions(std::ios::badbit|std::ios::failbit);
     auto& windows = report["windows"];
     for (size_t i = 4; i < paths.size(); ++i) {
-        Mapping cube(paths[i]);
-        require(cube.view().size() == c.volume(),"wrong CT length for "+paths[i]);
-        stream.write(cube.view().data(),std::streamsize(c.volume()));
-        windows.push_back({{"name",Path(paths[i]).filename().string()},{"sha256",digest(cube.view())}});
+        const auto cube = read_cube(paths[i],c.volume());
+        stream.write(cube.data(),std::streamsize(cube.size()));
+        windows.push_back({{"name",Path(paths[i]).filename().string()},{"sha256",digest(cube)}});
     }
     stream.close();
     std::unique_ptr<Mapping> ref;
@@ -282,10 +281,9 @@ Json bf16(const Names& args) {
     std::ofstream stream(input,std::ios::binary);
     stream.exceptions(std::ios::badbit|std::ios::failbit);
     for (size_t i = 0; i < cubes.size(); ++i) {
-        const auto cube = Mapping(cubes[i]);
-        require(cube.view().size() == c.volume(),"wrong CT length for "+cubes[i]);
-        report["cubes_sha256"].push_back(digest(cube.view()));
-        for (int j = i ? 0 : warmup; j >= 0; --j) stream.write(cube.view().data(),std::streamsize(c.volume()));
+        const auto cube = read_cube(cubes[i],c.volume());
+        report["cubes_sha256"].push_back(digest(cube));
+        for (int j = i ? 0 : warmup; j >= 0; --j) stream.write(cube.data(),std::streamsize(cube.size()));
     }
     stream.close();
     auto verify_inputs = [&] {

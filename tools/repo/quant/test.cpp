@@ -662,6 +662,12 @@ void test_bf16(const Path& worker,const Path& root) {
         return report;
     };
     auto report = invoke("fast",false,{"--rounds","2"});
+    const auto snapshot = read_cube(cube1,32768);
+    std::ofstream(cube1,std::ios::binary|std::ios::in|std::ios::out).put(2);
+    CHECK(report["cubes_sha256"][0] == digest(snapshot) && snapshot.front() == 1);
+    CHECK(hash_file(cube1) != digest(snapshot));
+    rejects([&]{read_cube(cube1,32767);});
+    rejects([&]{read_cube(cube1,32769);});
     CHECK(report["passed"] && report["speedup"] == 2 && report["candidate"]["samples"] == 4);
     CHECK(report["candidate"]["median_ms"] == 6 && report["candidate"]["p95_ms"] == 8);
     auto& rounds = report["rounds"];

@@ -50,6 +50,15 @@ struct Args {
     }
 };
 inline std::string hash_file(const Path& path) { return digest(Mapping(path).view()); }
+// A private mapping can still reflect later writes to the underlying CT file.
+inline std::string read_cube(const Path& path,size_t bytes) {
+    require(fs::is_regular_file(path),"invalid CT file "+path.string());
+    std::ifstream input(path,std::ios::binary);
+    std::string data(bytes,0);
+    require(input.read(data.data(),std::streamsize(bytes)) && input.peek() == EOF && !input.bad(),
+            "wrong CT length for "+path.string());
+    return data;
+}
 inline Json read(const Path& path) { return Json::parse(Mapping(path).view()); }
 inline std::string fingerprint(const Json& value) { return digest(value.dump()); }
 inline void fresh(const Path& path) {

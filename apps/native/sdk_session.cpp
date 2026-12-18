@@ -330,10 +330,18 @@ Json probe(const Options& options, const std::string& program) {
     if (!file) throw Error("cannot write CPU probe");
     Solver solver(args, program);
     auto solved = parse_json(solver.execute("solve", 1).first);
-    const auto& field = solved.at("field").array();
-    if (!solved.at("converged").boolean() || field.size() != 2 || field[0].number() != 1
-        || field[1].number() != 3 || parse_json(solver.execute("verify").first).dump() != solved.dump())
+    const auto correct = [](const Json& report) {
+        const auto& field = report.at("field").array();
+        return report.at("converged").boolean() && field.size() == 2
+            && field[0].number() == 1 && field[1].number() == 3;
+    };
+    if (!correct(solved)) throw Error("CPU verification failed");
+    // Both receipts already match the same plan, including the binary64 tolerance.
+    const auto verified = parse_json(solver.execute("verify").first);
+    if (!correct(verified) || verified.at("iterations").size_value() != solved.at("iterations").size_value())
         throw Error("CPU verification failed");
+    for (const auto* key : {"residual_norm", "relative_residual", "energy"})
+        if (verified.at(key).number() != solved.at(key).number()) throw Error("CPU verification failed");
     if (args.library) compare(*args.library, rows, solved);
     return Json(Json::Object{{"backend", solved.at("backend")}, {"precision", solved.at("precision")},
                              {"binary_sha256", Json(solver.binary)}, {"executable", Json(std::string("PASS"))},

@@ -6,7 +6,11 @@ import shutil
 import subprocess
 import sys
 
-from . import EngineError
+import sprezzatura as sdk
+
+from . import EngineError, _resolve, _sha, _unique
+
+_VERSION = b"sprezzatura-sdk-console-v1\n"
 
 
 def _frontend(requested: str) -> str:
@@ -20,7 +24,7 @@ def _frontend(requested: str) -> str:
     version = subprocess.run(
         [binary, "sdk", "--version"], capture_output=True, check=False
     )
-    if version.returncode or version.stdout != b"sprezzatura-sdk-console-v1\n":
+    if version.returncode or version.stdout != _VERSION:
         raise EngineError(
             f"install a compatible sprezzatura-native SDK console: {binary}"
         )
@@ -64,14 +68,20 @@ def _checkpoint(args: argparse.Namespace, parser: argparse.ArgumentParser) -> di
     return operation(paths.pop("source"), paths.pop("destination"), **paths)
 
 
-def _inventory(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int | None:
-    from .diagnostics import PROFILE_NAMES, inventory
+def _probe_receipt(data: dict, executable: str, library: str | None) -> None:
+    if data != {
+        "backend": "cpu",
+        "precision": "float64",
+        "binary_sha256": _sha(_resolve(executable, "cpu")),
+        "executable": "PASS",
+        "shared_solver": "PASS" if library is not None else "NOT_RUN",
+    }:
+        raise EngineError("invalid CPU probe receipt")
 
-    parser.add_argument("--profile", action="append", choices=PROFILE_NAMES)
-    parser.add_argument("--library")
-    doctor = parser.parse_args(args.tail[1:])
-    if not doctor.profile or set(doctor.profile) == {"solver"}:
-        return None
+
+def _inventory(args: argparse.Namespace) -> int:
+    from .diagnostics import inventory
+
     if (
         args.block_size is not None
         or args.workers is not None
@@ -80,23 +90,24 @@ def _inventory(args: argparse.Namespace, parser: argparse.ArgumentParser) -> int
         or args.spill_rows
     ):
         raise ValueError("doctor uses a fixed CPU probe without solver overrides")
-    profiles = inventory(doctor.profile)
-    if doctor.library is not None or {"solver", "prepared", "all"}.intersection(
-        doctor.profile
+    profiles = inventory(args.profile)
+    if args.library is not None or {"solver", "prepared", "all"}.intersection(
+        args.profile
     ):
         try:
             binary = _frontend(args.executable)
             command = [binary, "sdk", "--executable", args.executable, "doctor"]
-            if doctor.library is not None:
-                command.extend(["--library", doctor.library])
+            if args.library is not None:
+                command.extend(["--library", args.library])
             probe = subprocess.run(command, capture_output=True, check=False)
-            result = json.loads(probe.stdout)
+            result = json.loads(probe.stdout, object_pairs_hook=_unique)
             if not isinstance(result, dict):
                 raise EngineError("invalid CPU probe response")
-            if probe.returncode or result.get("executable") != "PASS":
+            if probe.returncode:
                 raise EngineError(result.get("error", "CPU verification failed"))
+            _probe_receipt(result, args.executable, args.library)
             profiles["solver"] = {**result, "status": "PASS"}
-        except (EngineError, OSError, ValueError) as exc:
+        except (EngineError, OSError, ValueError, RecursionError) as exc:
             profiles["solver"] = {"status": "FAIL", "error": str(exc)}
     print(json.dumps({"profiles": profiles}))
     failed = any(row["status"] not in ("DETECTED", "PASS") for row in profiles.values())
@@ -117,28 +128,99 @@ def _options() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def _receipt(
+    args: argparse.Namespace, command: str, proc: subprocess.CompletedProcess
+) -> None:
+    try:
+        data = json.loads(proc.stdout, object_pairs_hook=_unique)
+        if not isinstance(data, dict):
+            raise TypeError
+        if command == "doctor":
+            if args.profile:
+                data = data["profiles"]["solver"]
+                if not isinstance(data, dict) or data.pop("status") != "PASS":
+                    raise ValueError
+            _probe_receipt(data, args.executable, args.library)
+            return
+
+        plan, report, snapshot = sdk.SolvePlan, sdk.VerificationReport, sdk.Snapshot
+        if args.amg:
+            plan, report, snapshot = sdk.AMGPlan, sdk.AMGReport, sdk.AMGSnapshot
+        elif args.block_size is not None:
+            plan, report, snapshot = (
+                sdk.SchwarzPlan,
+                sdk.SchwarzReport,
+                sdk.SchwarzSnapshot,
+            )
+            factor = args.coarse_factor[0] if args.coarse_factor else None
+            if (
+                data.get("block_size") != args.block_size
+                or data.get("coarse_factor") != factor
+            ):
+                raise ValueError
+        elif data.get("method") != "jacobi-pcg":
+            raise ValueError
+        if command in ("inspect", "plan"):
+            plan(**data)
+            return
+        if command not in ("solve", "resume", "resume-to", "verify", "snapshot"):
+            raise ValueError
+        if data.pop("binary_sha256") != _sha(_resolve(args.executable, "cpu")):
+            raise ValueError
+        if not isinstance(data["field"], list):
+            raise TypeError
+        if command == "verify" and data["converged"] is not (proc.returncode == 0):
+            raise ValueError
+        (snapshot if command == "snapshot" else report)(**data)
+    except (KeyError, TypeError, ValueError, OverflowError, RecursionError) as exc:
+        raise EngineError(f"invalid {command} receipt") from exc
+
+
 def main() -> int:
     # Only the caller's argv can authorize a checkpoint operation. No solver
     # process participates in this decision or receives an SDK callback.
-    local_commands = {"archive", "rollback", "doctor"}
-    requested = "sprezzatura-native"
     command = ""
     try:
-        if local_commands.intersection(sys.argv[1:]) or not shutil.which(requested):
-            args = _options()
-            requested = args.executable
-            command = args.tail[0] if args.tail and not args.help else ""
-            if command in local_commands:
-                local = argparse.ArgumentParser(prog=f"sprezzatura-sdk {command}")
-                if command != "doctor":
-                    print(json.dumps(_checkpoint(args, local), allow_nan=False))
-                    return 0
-                if not {"--help", "-h"}.intersection(args.tail):
-                    status = _inventory(args, local)
-                    if status is not None:
-                        return status
-        binary = _frontend(requested)
-        return subprocess.call([binary, "sdk", *sys.argv[1:]])
+        if sys.argv[1:] == ["--version"]:
+            _frontend("sprezzatura-native")
+            sys.stdout.buffer.write(_VERSION)
+            return 0
+        args = _options()
+        command = args.tail[0] if args.tail and not args.help else ""
+        if command in ("archive", "rollback"):
+            local = argparse.ArgumentParser(prog=f"sprezzatura-sdk {command}")
+            print(json.dumps(_checkpoint(args, local), allow_nan=False))
+            return 0
+        flags = sys.argv[1:]
+        if "--" in flags:
+            flags = flags[: flags.index("--")]
+        help_requested = bool(
+            {"-h", "--h", "--he", "--hel", "--help"}.intersection(flags)
+        )
+        if command == "--" and len(args.tail) > 1:
+            args.tail.pop(0)
+            command = args.tail[0]
+        if command == "doctor" and not help_requested:
+            from .diagnostics import PROFILE_NAMES
+
+            local = argparse.ArgumentParser(prog="sprezzatura-sdk doctor")
+            local.add_argument("--profile", action="append", choices=PROFILE_NAMES)
+            local.add_argument("--library")
+            local.parse_args(args.tail[1:], namespace=args)
+            if args.profile and set(args.profile) != {"solver"}:
+                return _inventory(args)
+        binary = _frontend(args.executable)
+        proc = subprocess.run(
+            [binary, "sdk", *sys.argv[1:]], stdout=subprocess.PIPE, check=False
+        )
+        paused = command == "verify" and proc.returncode == 2 and proc.stdout
+        if proc.returncode == 0 and help_requested:
+            if not proc.stdout.startswith(b"usage: sprezzatura-sdk "):
+                raise EngineError("invalid SDK console help")
+        elif proc.returncode == 0 or paused:
+            _receipt(args, command, proc)
+        sys.stdout.buffer.write(proc.stdout)
+        return proc.returncode
     except (ValueError, EngineError, OSError) as exc:
         if command == "doctor":
             print(json.dumps({"error": str(exc)}))

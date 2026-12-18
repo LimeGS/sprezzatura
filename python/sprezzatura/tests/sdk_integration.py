@@ -194,6 +194,59 @@ class SDK(unittest.TestCase):
             hashlib.sha256(prepared.read_bytes()).hexdigest(),
         )
 
+    def test_console_requires_action_receipt_after_version(self):
+        launcher = shutil.which("sprezzatura-sdk")
+        child = self.root / "sprezzatura-native"
+        child.write_text(
+            '#!/bin/sh\nif [ "$2" = --version ]; then\n'
+            "  echo sprezzatura-sdk-console-v1\n"
+            "else\n"
+            '  printf %s "$RESPONSE"\n'
+            "fi\n"
+        )
+        child.chmod(0o700)
+        solve = ["solve", self.problem, self.workspace, "1"]
+        plan = json.dumps(asdict(self.session.plan))
+        valid = asdict(
+            sp.Session(self.problem, self.root / "ref", backend="cpu").solve(1)
+        )
+        valid["binary_sha256"] = hashlib.sha256(child.read_bytes()).hexdigest()
+        for args, output in (
+            (solve, ""),
+            (solve, "not JSON"),
+            (solve, "{}"),
+            (solve, plan),
+            (solve, json.dumps(valid | {"field": [0]})),
+            (solve, json.dumps(valid | {"binary_sha256": "0" * 64})),
+            (solve, '{"nodes":1,' + json.dumps(valid)[1:]),
+            (["snapshot", self.problem, self.workspace], json.dumps(valid)),
+            (["verify", self.problem, self.workspace], json.dumps(valid)),
+            (["plan", self.problem], "[]"),
+            (["doctor"], '{"executable":"PASS"}'),
+        ):
+            with self.subTest(command=args[0], output=output):
+                result = subprocess.run(
+                    [launcher, "--executable", child, *args],
+                    env=dict(os.environ, PATH="/nonexistent", RESPONSE=output),
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, 1)
+                if args[0] == "doctor":
+                    self.assertIn("receipt", json.loads(result.stdout)["error"])
+                else:
+                    self.assertFalse(result.stdout)
+                    self.assertIn(b"receipt", result.stderr)
+        self.assertFalse(self.workspace.exists())
+
+    def test_console_preserves_text_actions(self):
+        for args in (["--version"], ["--help"], ["solve", "-h"], ["doctor", "--help"]):
+            with self.subTest(args=args):
+                self.assertEqual(
+                    subprocess.check_output(["sprezzatura-sdk", *args]),
+                    subprocess.check_output(["sprezzatura-native", "sdk", *args]),
+                )
+
     def test_console_never_accepts_child_checkpoint_requests(self):
         from sprezzatura import cli, migration
 
@@ -292,6 +345,39 @@ class SDK(unittest.TestCase):
                     self.assertEqual(json.loads(proc.stdout)["rtol"], 1e-12)
                 else:
                     self.assertIn(b"receipt differs from plan", proc.stderr)
+
+    def test_doctor_compares_tolerance_as_binary64(self):
+        self.problem.write_text("WFROWS1 1 1 2 1 1\n0 1\n1 2 2 0 -1 1 1\n")
+        probe = sp.Session(self.problem, self.workspace, backend="cpu")
+        plan = json.dumps(asdict(probe.plan))
+        solved = json.dumps(asdict(probe.solve(1)))
+        selected = self.root / "test solver"
+        for spelling, status in (
+            ("9.9999999999999998e-13", 0),
+            (str(math.nextafter(1e-12, math.inf)), 1),
+        ):
+            with self.subTest(spelling=spelling):
+                verified = solved.replace('"rtol": 1e-12', f'"rtol": {spelling}')
+                self.assertNotEqual(verified, solved)
+                selected.write_text(
+                    '#!/bin/sh\ncase "$1" in\n'
+                    f"inspect) echo '{plan}';;\n"
+                    f"solve) echo '{solved}';;\n"
+                    f"verify) echo '{verified}';;\n"
+                    "*) exit 1;;\nesac\n"
+                )
+                selected.chmod(0o700)
+                result = subprocess.run(
+                    ["sprezzatura-sdk", "--executable", selected, "doctor"],
+                    capture_output=True,
+                    check=False,
+                )
+                self.assertEqual(result.returncode, status, result.stdout)
+                report = json.loads(result.stdout)
+                if status:
+                    self.assertIn("receipt differs from plan", report["error"])
+                else:
+                    self.assertEqual(report["executable"], "PASS")
 
     def test_parent_alias_is_bound_before_reserving_a_workspace(self):
         directory = self.root / "parent"

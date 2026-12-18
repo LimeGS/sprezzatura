@@ -25,9 +25,30 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 Field construction now shares CT observations and supports threaded PCG on
 regular CPU grids. Geometric cycles and CUDA Graphs are optional. See the
 [benchmark procedure](../ref/field-cpu.md#measure-field-construction).
-CUDA sweep recovery now binds the graph profile and checks the loaded
-library on Linux. Hardware replay, large-volume throughput and physical
-review remain open.
+CUDA sweep recovery binds the graph profile and checks the loaded
+library on Linux. Large-volume throughput and physical review remain open.
+
+Candidate `ec7698a` passed `make verify-lean` with Lean 4.19.0. The audit
+covered 280 declarations. All 153 bridge and related tests passed. The
+installed wheel and source distribution each certified ten valid native
+results and rejected ten altered results.
+
+`make test-cuda` passed on a GTX 1660. The SDK compared ordinary launches
+and CUDA Graphs in FP32 and FP64. The native replay checked recovery and
+refused a changed graph profile. The maximum absolute field difference from
+the CPU on the PHerc0139 crop was `4.12e-14`. Separate eager and fused
+Schwarz checks passed in both precisions.
+
+`make test-multigpu` passed on two GTX 1660 cards at the same revision.
+The SDK reproduced the field and checkpoint history when it resumed
+from one GPU on two and from two on one in both precisions. The split
+crop checked two sweeps only. It did not reach global convergence.
+
+The separate [Core comparison](qualification.md#current-gpu-checks) at
+`ec7698a` rejected a run that used only GPU 0. At `f958a90`, the test
+coordinated the two workers after warm-up. Both GPUs returned solves
+in the full and resumed runs. The three final FP64 fields matched byte
+for byte.
 
 Studio storage recovery: see the [upload and backup rules](../../studio/README.md#upload-and-backup-recovery)
 and [failure cases](../../studio/tests/integration/test_storage_recovery.py).

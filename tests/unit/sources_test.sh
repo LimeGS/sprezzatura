@@ -102,6 +102,18 @@ case "${fault-}:$*" in
     absent:*"rev-parse"*) exit 1 ;;
     missing:*"cat-file --batch") "$real_git" "$@" | head -c -1 ;;
     extra:*"cat-file --batch") "$real_git" "$@"; printf 'extra' ;;
+    edited:*"ls-tree -r -l -z "*|chmod:*"ls-tree -r -l -z "*)
+        file=components/core/tools/verify.py
+        if [[ -f $file ]]; then
+            stat -c '%i %s' "$file" >identity
+            if [[ $fault == edited ]]; then
+                printf 'local edit' | dd of="$file" conv=notrunc status=none
+            else
+                chmod 644 "$file"
+            fi
+            cp "$file" edited
+        fi
+        exec "$real_git" "$@" ;;
     replaced:*"ls-tree -r -l -z "*)
         if [[ -f components/core/tools/verify.py ]]; then
             mv components/core/tools/verify.py moved
@@ -127,6 +139,14 @@ rm "$core/tests/nested"
 PATH="$tmp/bin:$PATH" fault=replaced reject 'mode ' --prepare-core
 [[ $(cat "$core/tools/verify.py") == 'local replacement' && ! -d $core/src ]]
 rm "$core/tools/verify.py" moved
+PATH="$tmp/bin:$PATH" fault=edited reject 'content tools/verify.py' --prepare-core
+cmp edited "$core/tools/verify.py"
+stat -c '%i %s' "$core/tools/verify.py" | cmp identity -
+[[ $(find "$core" -name '*.py') == "$core/tools/verify.py" ]]
+rm "$core/tools/verify.py"
+PATH="$tmp/bin:$PATH" fault=chmod reject 'mode ' --prepare-core
+[[ $(stat -c %a "$core/tools/verify.py") == 644 ]]
+rm "$core/tools/verify.py"
 
 audit --prepare-core
 audit --check-core

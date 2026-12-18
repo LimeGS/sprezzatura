@@ -153,8 +153,8 @@ void inspect_file(const fs::path& directory, const Entry& e, bool exact) {
     auto path = directory / e.name;
     struct stat info{};
     check(lstat(path.c_str(), &info) == 0 && S_ISREG(info.st_mode), "missing regular file " + path.string());
-    check(exact ? (info.st_mode & 07777) == e.permissions()
-                : bool(info.st_mode & 0111) == (e.mode == "100755"), "mode " + path.string());
+    bool git_mode = e.mode == "100755" ? (info.st_mode & S_IXUSR) != 0 : (info.st_mode & 0111) == 0;
+    check(exact ? (info.st_mode & 07777) == e.permissions() : git_mode, "mode " + path.string());
     check_blob(e, read_file(path));
 }
 
@@ -275,15 +275,25 @@ bool verify_core(const fs::path& core) {
     return true;
 }
 
-// On failure, remove only files or empty directories that still have their original identity.
+// A local edit can retain both the inode and the size of the file we wrote.
 struct Creation {
-    struct Item { fs::path path; struct stat info; };
+    struct Item { fs::path path; struct stat info; string bytes{}; };
     std::vector<Item> created;
     ~Creation() {
         for (auto it = created.rbegin(); it != created.rend(); ++it) {
             struct stat current{};
-            if (lstat(it->path.c_str(), &current) == 0 && current.st_dev == it->info.st_dev &&
-                current.st_ino == it->info.st_ino && std::remove(it->path.c_str()) != 0)
+            if (lstat(it->path.c_str(), &current) != 0 || current.st_dev != it->info.st_dev ||
+                current.st_ino != it->info.st_ino || current.st_mode != it->info.st_mode) continue;
+            if (S_ISREG(current.st_mode)) {
+                try {
+                    if (current.st_size != static_cast<off_t>(it->bytes.size()) ||
+                        read_file(it->path) != it->bytes) continue;
+                } catch (const std::exception& error) {
+                    std::cerr << "cannot verify rollback of " << it->path << ": " << error.what() << '\n';
+                    continue;
+                }
+            }
+            if (std::remove(it->path.c_str()) != 0)
                 std::cerr << "cannot roll back " << it->path << '\n';
         }
     }
@@ -303,9 +313,12 @@ struct Creation {
         check(fd >= 0, "cannot create " + path.string());
         struct stat info{};
         check(fstat(fd, &info) == 0, "cannot stat " + path.string());
-        created.push_back({path, info});
-        bool ok = write(fd, data.data(), data.size()) == static_cast<ssize_t>(data.size()) &&
-                  fchmod(fd, mode) == 0;
+        created.push_back({path, info, data});
+        auto written = write(fd, data.data(), data.size());
+        bool complete = written == static_cast<ssize_t>(data.size());
+        if (!complete) created.back().bytes.resize(written < 0 ? 0 : written);
+        bool ok = complete && fchmod(fd, mode) == 0;
+        if (ok) created.back().info.st_mode = S_IFREG | mode;
         check(close(fd) == 0 && ok, "cannot write " + path.string());
         check(!interrupted, "interrupted");
     }

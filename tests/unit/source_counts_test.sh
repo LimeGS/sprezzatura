@@ -71,12 +71,19 @@ pin core "$core" HEAD 1 components/core
 reject 'count '
 pin core "$core" HEAD 2 components/core
 audit >out
-printf x >>"$map"
-reject 'migration map mismatch'
 git -C "$core" config core.filemode false
+chmod 655 "$core/$odd"
+reject 'mode '
 chmod 644 "$core/$odd"
 reject 'mode '
+chmod 744 "$core/$odd"
+audit >out
 chmod 755 "$core/$odd"
+chmod 645 "$core/pyproject.toml"
+reject 'mode '
+chmod 644 "$core/pyproject.toml"
+printf x >>"$map"
+reject 'migration map mismatch'
 git -C "$core" update-index --assume-unchanged -- "$odd"
 printf 'version https://git-lfs.github.com/spec/v1\n' >"$core/$odd"
 reject 'LFS pointer'

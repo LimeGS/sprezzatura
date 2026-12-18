@@ -6,12 +6,33 @@ case ${1:-} in
         (( $# <= 2 )) || exit 2
         exec bash "$root/tools/qualification/check_matrix.sh" "${2-$root/records}"
         ;;
-    installed-proof|compare-gpus)
-        # These probes exercise the installed Python verifier and historical Torch solver.
-        exec "${PYTHON:-python3}" -I "$root/tools/qualification/qualification.py" "$@"
+    installed-proof)
+        shift
+        exec bash "$root/tools/qualification/installed_proof.sh" "$@"
         ;;
 esac
-build=${QUALIFICATION_BUILD:-"$root/build/qualification"}
-if [[ $build != /* ]]; then build=$PWD/$build; fi
+build=$(realpath -m -- "${QUALIFICATION_BUILD:-$root/build/qualification}")
+# A build in OUT would create the evidence directory even during a dry plan.
+output=
+for ((i=1; i<=$#; i++)); do
+    case ${!i} in
+        --output) i=$((i+1)); output=${!i-} ;;
+        --output=*) output=${!i#*=} ;;
+    esac
+done
+if [[ -n $output ]]; then
+    output=$(realpath -m -- "$output")
+    if [[ $build == "$output" || $build == "$output/"* ]]; then
+        build=$(mktemp -d)
+        trap 'rm -rf -- "$build"' EXIT
+    fi
+fi
 make -s -j1 -C "$root" -f tools/qualification/qualification.mk BUILD="$build" all >&2
-exec "$build/qualification" "$root" "$@"
+if [[ ${1:-} == compare-gpus ]]; then
+    (( $# == 1 )) || exit 2
+    work=$(mktemp -d)
+    trap 'rm -rf -- "$work"' EXIT
+    "$build/qualification" "$root" compare-gpus "$work"
+    exit
+fi
+"$build/qualification" "$root" "$@"

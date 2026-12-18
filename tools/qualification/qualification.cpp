@@ -90,7 +90,7 @@ Plan plan(const string& action, const fs::path& out, const string& head, const s
         add(name, argv, {}, core_dir);
     };
     if (verify) {
-        add("fast", {"bash", "tools/repo/check.sh", "check-fast"});
+        add("fast", {"make", "check-fast", "PYTHON=" + py});
         add("catalog", {py, "tools/repo/catalog.py", "--check"});
     }
     if (cpu || resume || lean) add("native", {"bash", "tests/scripts/native.sh", out / "native"});
@@ -119,7 +119,8 @@ Plan plan(const string& action, const fs::path& out, const string& head, const s
     if (cpu || action == "test-ct") {
         add("ridge-contact", {build / "native_inference_chain", build / "sprezzatura-nn", "--qualify-ridge"},
             {"ct-build"});
-        add("installed-identity", {science, "-I", "tools/qualification/installed_identity.py", "--root", root});
+        add("installed-identity", {"env", "PYTHON=" + science, "bash", "tools/qualification/installed_identity.sh",
+                                   "--root", root});
         add("ct-sampling", {"env", "SPREZZATURA_LIBRARY=" + (build / ("libsprezzatura"s + suffix)).string(),
                             science, "-I", "python/sprezzatura/tests/native_ct.py", build / ("libwf_ct"s + suffix)},
             installed);
@@ -134,7 +135,7 @@ Plan plan(const string& action, const fs::path& out, const string& head, const s
         add("amg-native", {"bash", "tools/oracles/run.sh", "amg_oracle", binary}, {"native"});
         add("amg", {science, "-I", "tools/oracles/amg_oracle.py", binary}, {"native", "installed-identity"});
         tests("core-cpu", {"--cov=src", "--cov-report=term-missing"});
-        Args args{py, "tools/qualification/test_profiles.py", "--output", out / "profiles"};
+        Args args{py, "python/sprezzatura/tests/sdk_profile.py", "--output", out / "profiles"};
         if (release) args.push_back("--bare-runtime");
         add("profiles", args, {"native", "ct-build"});
     }
@@ -167,14 +168,14 @@ Plan plan(const string& action, const fs::path& out, const string& head, const s
         }
         tests("bridges", bridges);
         for (const string kind : {"wheel", "sdist"}) {
-            add("lean-" + kind, {core, "-I", root / "tools/qualification/qualification.py",
+            add("lean-" + kind, {"env", "PYTHON=" + core, "bash", "tools/qualification/qualification.sh",
                                  "installed-proof", kind, dist, binary},
                 {"proofs", "packages", "native", "native-certificate"});
         }
     }
     if (studio) {
         const string web = "studio/apps/web";
-        Args isolated{py, "-I", "tools/qualification/isolated_products.py", dist};
+        Args isolated{"env", "PYTHON=" + py, "bash", "tools/qualification/isolated_products.sh", dist};
         if (lean) isolated.push_back("--with-reference");
         add("isolated-products", isolated, {"packages"});
         add("worker-image", {"docker", "compose", "-f", "studio/docker-compose.yml", "config", "-q"});
@@ -233,7 +234,7 @@ void isolate(const Check& job, const fs::path& out) {
     if (name == "cli-cpu") unsetenv("WINDING_REQUIRE_CUDA");
     auto path = env("PATH");
     if (job.argv.front().find('/') != string::npos &&
-        contains({"installed-identity", "sdk-cli", "cli-cpu", "cli-frozen-core", "cli-resume", "cli-reference",
+        contains({"sdk-cli", "cli-cpu", "cli-frozen-core", "cli-resume", "cli-reference",
                   "cuda-slim", "cuda-cudss-direct", "cuda-notebook", "cuda-cli"}, name)) {
         path = fs::absolute(job.argv.front()).parent_path().string() + ":" + path;
     }
@@ -559,6 +560,20 @@ string host() {
 }  // namespace
 
 string git_head() { return command("git rev-parse HEAD"); }
+
+Json compare_gpus(const string& python, const fs::path& work) {
+    const auto head = git_head();
+    require(command("git status --porcelain").empty(), "multi-GPU evidence requires a clean checkout");
+    command("bash tools/repo/sources.sh --prepare-core");
+    const auto file = work / "measurement.json";
+    const int code = run({"multigpu", {python, "-I", "-B", "python/sprezzatura/tests/compare_gpus.py", head, file}});
+    command("bash tools/repo/sources.sh --check-core");
+    require(git_head() == head && command("git status --porcelain").empty(), "checkout changed during GPU comparison");
+    require(code == 0, "multi-GPU probe failed");
+    const auto data = replay::read(file);
+    require(valid_multigpu(data, head), "multi-GPU execution or field mismatch");
+    return data;
+}
 
 Json campaign(const string& action, const Plan& jobs, const fs::path& out, const string& head,
               const fs::path& verifier, bool dry) {

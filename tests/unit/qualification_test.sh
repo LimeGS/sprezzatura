@@ -7,6 +7,7 @@ trap 'rm -rf "$tmp"' EXIT
 tmp=$(cd "$tmp" && pwd -P)
 export QUALIFICATION_BUILD=${QUALIFICATION_BUILD:-"$PWD/build/qualification"}
 make -s -j1 -f tools/qualification/qualification.mk BUILD="$QUALIFICATION_BUILD" test
+bash tests/unit/qualification_probes.sh "$tmp"
 unset CORE
 export PYTHON="$tmp/interpreter" CORE_PYTHON="$tmp/core python" SCIENCE_PYTHON="$tmp/science python"
 export QUALIFICATION_EVIDENCE="$tmp/evidence"
@@ -19,12 +20,32 @@ printf '%s\n' "$2" >> "$LOG"
 SH
 chmod +x "$PYTHON"
 run=(bash tools/qualification/qualification.sh)
+ct="ct-configure ct-build ct-native"
+sampling="$ct ridge-contact installed-identity ct-sampling fibre-adapter ct-zarr grid-reference"
+fields="sdk-rollback field-reference field-preconditioners field-schwarz field-plan field-relations field-buffers"
+fields+=" field-coarse field-energy field-exact field-blocks slim-host"
+cpu="native pcg schwarz $sampling $fields amg-native amg core-cpu profiles precision"
+lean="packages native-certificate proofs axioms bridges lean-wheel lean-sdist"
+studio="isolated-products worker-image studio-install studio web-install web-build"
+verify="fast catalog $cpu $lean $studio chromium browser"
 for action in test-cpu test-ct test-cuda test-multigpu test-resume verify-lean runtime-check contract-check \
               test-studio e2e verify qualify; do
     "${run[@]}" "$action" --plan --output "$tmp/no output" > "$tmp/$action"
-    jq -e --arg action "$action" --arg out "$tmp/no output" '
+    case $action in
+        test-cpu) expected=$cpu ;;
+        test-ct) expected=$sampling ;;
+        test-cuda) expected=gpu-single ;;
+        test-multigpu) expected=gpu-multi ;;
+        test-resume) expected="native $ct core-resume" ;;
+        verify-lean) expected="native precision $lean" ;;
+        runtime-check|contract-check|test-studio) expected="$ct packages $studio mcp" ;;
+        e2e) expected="$ct packages $studio chromium browser" ;;
+        verify) expected=$verify ;;
+        qualify) expected="$verify gpu-single gpu-multi matrix" ;;
+    esac
+    jq -e --arg action "$action" --arg out "$tmp/no output" --arg expected "$expected" '
         .action == $action and .status == "NOT_RUN" and .output == $out and
-        (.plan | length > 0 and
+        (.plan | map(.name) == ($expected | split(" ")) and
             length == (unique_by(.name) | length) and
             length == (unique_by([.cwd,.argv]) | length) and
             all(.[]; ([.cwd] + .argv | all(.[]; test("components/cli|winding-field-cli|--historical-slim") | not))) and
@@ -37,16 +58,19 @@ CORE="$tmp/reference core" "${run[@]}" verify --plan > "$tmp/reference"
 jq -e 'all(.plan[]; .missing == []) and
     ([.plan[] | select(.name == "pcg" or .name == "schwarz") | .argv[-2:]] ==
      [["--core",$core],["--core",$core]])' --arg core "$tmp/reference core" "$tmp/reference" >/dev/null
-jq -e --slurpfile local "$tmp/verify" --arg head "$(git rev-parse HEAD)" --arg out "$tmp/no output" '
-    ($local[0].plan | map(.name)) as $names |
-    (.plan | map(.name)) as $release |
+jq -e --arg head "$(git rev-parse HEAD)" --arg out "$tmp/no output" --arg root "$PWD" '
     (.plan | map({key:.name,value:.}) | from_entries) as $jobs |
-    (["packages","native","precision","core-cpu","ct-native","ridge-contact","fibre-adapter","ct-zarr",
-      "grid-reference","amg","amg-native","installed-identity","profiles","bridges","lean-wheel","lean-sdist",
-      "browser","studio","isolated-products","web-build"] - $names == []) and
-    ($names - $release == []) and ($release - $names == ["gpu-single","gpu-multi","matrix"]) and
     ([.plan[].missing[]] | unique == ["CORE"]) and
-    $jobs.fast.argv == ["bash","tools/repo/check.sh","check-fast"] and
+    $jobs.fast.argv == ["make","check-fast",("PYTHON=" + env.PYTHON)] and
+    $jobs["installed-identity"].argv == ["env",("PYTHON=" + env.SCIENCE_PYTHON),"bash",
+        "tools/qualification/installed_identity.sh","--root",$root] and
+    $jobs["isolated-products"].argv == ["env",("PYTHON=" + env.PYTHON),"bash",
+        "tools/qualification/isolated_products.sh",($out + "/distributions"),"--with-reference"] and
+    $jobs.profiles.argv == [env.PYTHON,"python/sprezzatura/tests/sdk_profile.py","--output",
+        ($out + "/profiles"),"--bare-runtime"] and
+    all(["wheel","sdist"][]; . as $kind | $jobs["lean-" + $kind].argv ==
+        ["env",("PYTHON=" + env.CORE_PYTHON),"bash","tools/qualification/qualification.sh","installed-proof",
+         $kind,($out + "/distributions"),($out + "/native/sprezzatura-native")]) and
     $jobs.matrix.argv == ["bash","tools/qualification/check_matrix.sh",env.QUALIFICATION_EVIDENCE] and
     ($jobs["ct-configure"].argv | index("-DWF_WORKFLOW=ON") != null) and
     ($jobs["ct-native"].argv | index("-R") == null and index("--no-tests=error") != null and index("--output-junit") != null) and
@@ -72,10 +96,11 @@ jq -e 'any(.plan[]; .name == "packages" and (.argv | index("--with-reference") !
 [[ -f tools/ci/native_studio.sh ]]
 grep -Fq '$build/native_inference_chain' tests/scripts/check-cpp-package.sh
 
+printf '%s\n' python/sprezzatura/tests/{sdk_rollback,native_{field,preconditioners,schwarz,plan,relations,buffers,coarse,energy,exact,blocks}}.py \
+    tests/integration/cudss_direct.py > "$tmp/suites"
 jq -er '.plan[] | select(.name | test("^(field-|sdk-rollback$|slim-host$)")) |
     if .requires == ["ct-native","installed-identity"] and .argv == [env.SCIENCE_PYTHON,"-I",.argv[2]]
-    then .argv[2] else error(.name) end' "$tmp/qualify" > "$tmp/suites"
-[[ $(wc -l < "$tmp/suites") == 12 ]]
+    then .argv[2] else error(.name) end' "$tmp/qualify" | diff -u "$tmp/suites" -
 while IFS= read -r suite; do
     [[ -f $suite ]]
     if grep -Eq 'from winding_field[ .]' "$suite"; then exit 1; fi

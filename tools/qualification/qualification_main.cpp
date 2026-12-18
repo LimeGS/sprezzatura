@@ -18,6 +18,13 @@ int usage(int code) {
 
 int main(int argc, char** argv) try {
     if (argc < 3) return usage(2);
+    const auto py = interpreter("PYTHON", "python3");
+    if (string(argv[2]) == "compare-gpus" && argc == 4) {
+        const auto work = fs::canonical(argv[3]);
+        fs::current_path(argv[1]);
+        std::cout << compare_gpus(py, work) << '\n';
+        return 0;
+    }
     string action;
     fs::path out;
     bool dry = false;
@@ -33,7 +40,6 @@ int main(int argc, char** argv) try {
         else if (action.empty()) action = arg;
         else return usage(2);
     }
-    const auto py = interpreter("PYTHON", "python3");
     if (action == "field-sdk" && argc == 3) {
         fs::current_path(argv[1]);
         return field_sdk(py);

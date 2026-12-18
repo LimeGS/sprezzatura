@@ -28,3 +28,30 @@ execute_process(COMMAND "${CLI}" score --trace "broken=${dir}/broken.bin" --voxe
 if(NOT code EQUAL 1 OR NOT error MATCHES "truncated fibre header")
   message(FATAL_ERROR "Expected rejection of truncated SPZFIBR1: ${error}")
 endif()
+
+# The optional fit has no verified native projector. It must never silently
+# produce a report with missing sheet labels or override an explicit field.
+execute_process(COMMAND "${CLI}" score --trace "test=${dir}/trace.json" --voxel-um 8.64
+                --spiral-fit "${dir}/fit.npz" --out "${dir}/fit"
+                RESULT_VARIABLE code ERROR_VARIABLE error)
+if(NOT code EQUAL 1 OR NOT error MATCHES "--spiral-fit requires.*spiralfiteval"
+   OR EXISTS "${dir}/fit/fibre_quality.json")
+  message(FATAL_ERROR "Expected explicit rejection of spiral projection: ${error}")
+endif()
+file(MAKE_DIRECTORY "${dir}/field")
+file(WRITE "${dir}/field/.zarray" [=[
+{"zarr_format":2,"dtype":"|u1","shape":[2,2,71],"chunks":[2,2,71],
+ "compressor":null,"fill_value":0,"order":"C","filters":null}
+]=])
+string(REPEAT "x" 284 samples)
+file(WRITE "${dir}/field/0.0.0" "${samples}")
+execute_process(COMMAND "${CLI}" score --trace "test=${dir}/trace.json" --voxel-um 8.64
+                --field "${dir}/field" --spiral-fit "${dir}/fit.npz" --out "${dir}/both"
+                OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
+file(READ "${dir}/both/fibre_quality.json" report)
+string(JSON source GET "${report}" tracers test sheet labelling)
+string(JSON length GET "${report}" tracers test sheet labelled_length_vox)
+string(JSON jumps GET "${report}" tracers test sheet sheet_jumps)
+if(NOT source STREQUAL "field field" OR NOT length EQUAL 60 OR NOT jumps EQUAL 0)
+  message(FATAL_ERROR "Expected field labels for the whole trace: ${report}")
+endif()

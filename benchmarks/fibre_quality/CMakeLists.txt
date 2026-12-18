@@ -33,5 +33,8 @@ if(BUILD_TESTING)
   add_test(NAME fibre-quality COMMAND fibre-quality-test)
   add_test(NAME fibre-quality-score COMMAND "${CMAKE_COMMAND}" -DCLI=$<TARGET_FILE:fibre-quality>
            -P "${CMAKE_CURRENT_SOURCE_DIR}/score_test.cmake")
-  set_tests_properties(fibre-quality fibre-quality-score PROPERTIES ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
+  add_test(NAME fibre-quality-demo COMMAND "${CMAKE_COMMAND}" -DCLI=$<TARGET_FILE:fibre-quality>
+           -P "${CMAKE_CURRENT_SOURCE_DIR}/demo_test.cmake")
+  set_tests_properties(fibre-quality fibre-quality-score fibre-quality-demo
+                       PROPERTIES ENVIRONMENT "OPENBLAS_NUM_THREADS=1;OMP_NUM_THREADS=1")
 endif()

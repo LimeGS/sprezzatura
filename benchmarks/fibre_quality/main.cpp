@@ -11,6 +11,7 @@ fibre-quality score --trace NAME=PATH [--trace NAME=PATH ...] --voxel-um UM --ou
   [--trace-scale S] [--trace-offset X Y Z] [--reference-scale S] [--reference-offset X Y Z]
   [--field NPY_OR_ZARR] [--sheet-step S] [--field-scale S] [--field-offset X Y Z]
   [--sheet-spacing VOX] [--workers N]
+Spiral fit projection needs the separate Python reader. Use --field for native labelling.
 )";
 
 template<class T> T parse(const std::string& s) {
@@ -82,7 +83,8 @@ int run(int argc, char** argv) {
     } else {
         require(!paths.empty() && voxel_um > 0,"expected --trace and positive --voxel-um");
         require(spacing >= 0 && workers && rp.radius >= 0,"invalid spacing, radius or worker count");
-        require(!field.empty() || spiral.empty(),"--spiral-fit requires the optional spiralfiteval Python reader");
+        require(!field.empty() || spiral.empty(),
+                "--spiral-fit requires the separate spiralfiteval Python reader; use --field for native labelling");
         Tracers tracers;
         for (auto& [name,path] : paths) {
             auto curves = load_any(path,trace_frame);

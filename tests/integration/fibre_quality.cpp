@@ -162,6 +162,26 @@ void reference_checks(const Fixture& f) {
     CHECK(score({a,b},{follow}).at("reference_switches").integer() == 0);
 }
 
+void reference_limits() {
+    auto line = [](std::string id, double y, double end = 40) {
+        return Curve{std::move(id),{{0,y,0},{end,y,0}},"H"};
+    };
+    const auto a = line("a",0), b = line("b",4);
+    const auto tie = score({a,b},{line("trace",2)});
+    CHECK(tie.at("coverage").number() == 1);
+    CHECK(tie.at("ambiguous_length_vox").number() == 40.5);
+    CHECK(tie.at("reference_switches_per_1000_vox").is_null());
+    const auto margin = score({a,b},{line("trace",1.5)});
+    CHECK(margin.at("coverage").number() == 0.5);
+    CHECK(margin.at("ambiguous_length_vox").number() == 0);
+    CHECK(margin.at("sustained_support_vox").number() == 40.5);
+    auto partial = [&](double end) { return score({a},{line("trace",0,end)}); };
+    CHECK(partial(30).at("restarts").integer() == 0);
+    CHECK(partial(29.5).at("restarts").integer() == 1);
+    CHECK(partial(7.5).at("sustained_support_vox").number() == 8);
+    CHECK(partial(7).at("sustained_support_vox").number() == 0);
+}
+
 void report_checks(const Fixture& f) {
     Tracers selected{{"sheet_jumper",f.jumper},{"fragmented",f.fragmented},{"perfect",f.perfect}};
     auto result = evaluate(selected,8.64,&f.refs,f.scene.winding(),"truth");
@@ -184,6 +204,8 @@ void readers(const Path& dir) {
     for (size_t i = 0; i < z.data.size(); ++i) z.data[i] = i/64;
     wf::flow::save_array(dir/"z.npy",z);
     auto label = field_label(dir/"z.npy",10);
+    CHECK(std::abs(label({{3,3,25}}).at(0)-2.5) < 0.5e-7);
+    CHECK(std::isnan(label({{3,3,80}}).at(0)));
     auto w = label({{3,3,25},{3,3,80},{3,3,25.5}});
     CHECK(std::abs(w[0]-2.5) < 0.5e-7 && std::isnan(w[1]) && std::abs(w[2]-2.55) < 0.5e-7);
 
@@ -243,6 +265,7 @@ int main() {
         sheet_checks(f);
         curved_sheets();
         reference_checks(f);
+        reference_limits();
         report_checks(f);
         auto dir = Path("fibre-quality-"+std::to_string(getpid()));
         CHECK(std::filesystem::create_directory(dir));

@@ -1,7 +1,10 @@
 """Check runner selection and require direct native integration."""
 
+import json
+import os
 import re
 import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -197,7 +200,7 @@ class WorkflowTests(unittest.TestCase):
                 "pytest",
             ),
             "installed-science": (
-                "run_clang_tidy.py",
+                "bash tools/ci/run_clang_tidy.sh",
                 "clang-tidy-19",
                 "clang-tidy-17",
                 "ruff check",
@@ -260,6 +263,80 @@ class WorkflowTests(unittest.TestCase):
         self.check_steps(action["runs"]["steps"])
         self.assertIn(
             "bash tools/ci/ci_runner.sh --docker", action["runs"]["steps"][0]["run"]
+        )
+
+
+class NativeChecks(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.build = Path(tmp.name)
+
+    def run_check(self, tool, *options):
+        return subprocess.run(
+            ["bash", ROOT / f"tools/ci/{tool}.sh", "--build", self.build, *options],
+            cwd=self.build,
+            env=os.environ | {"TMPDIR": str(self.build)},
+            capture_output=True,
+            text=True,
+        )
+
+    def test_tidy_filters_arguments_and_propagates_diagnostics(self):
+        fake = self.build / "fake tidy"
+        fake.write_text(
+            "#!/bin/bash\nset -eu\n"
+            '[[ $1 == -p && $3 == "--config-file=$PWD/.clang-tidy" && '
+            '$4 == "--warnings-as-errors=*" && $9 == "$PWD/engine/src/workflow/json.cpp" ]]\n'
+            'cp "$2/compile_commands.json" "$TMPDIR/clean.json"\n'
+            "echo diagnostic >&2\nexit 9\n"
+        )
+        fake.chmod(0o700)
+        entry = {
+            "directory": str(ROOT / "engine/src"),
+            "file": "workflow/json.cpp",
+            "command": "ccache c++ -pipe -Werror -fsanitize=address '-DNAME=a b' "
+            "'$(touch EXPANDED)' -c workflow/json.cpp",
+        }
+        sdk = [
+            "sccache",
+            "c++",
+            "-DSPREZZATURA_SDK",
+            "--coverage",
+            "-c",
+            entry["file"],
+        ]
+        database = [
+            entry,
+            entry,
+            entry | {"arguments": sdk},
+            entry | {"file": "workflow/afv.cpp"},
+            entry | {"file": "workflow/ignored.cu"},
+            entry | {"file": "../tests/ignored.cpp"},
+            entry | {"file": "sampling/ct.cpp"},
+        ]
+        (self.build / "compile_commands.json").write_text(json.dumps(database))
+        result = self.run_check(
+            "run_clang_tidy",
+            "--clang-tidy",
+            fake,
+            "--jobs",
+            "1",
+            "--files",
+            ROOT / "engine/src/workflow",
+        )
+        self.assertEqual(result.returncode, 1, result.stderr)
+        self.assertIn("failed on 2/2", result.stderr)
+        self.assertIn("json.cpp [SDK] (exit 9)", result.stderr)
+        self.assertEqual(result.stderr.count("diagnostic"), 2)
+        self.assertFalse((self.build / "EXPANDED").exists())
+        first, second = json.loads((self.build / "clean.json").read_text())
+        self.assertNotIn("command", first)
+        self.assertEqual(
+            first["arguments"],
+            ["c++", "-DNAME=a b", "$(touch EXPANDED)", "-c", entry["file"]],
+        )
+        self.assertEqual(
+            second["arguments"], ["c++", "-DSPREZZATURA_SDK", "-c", entry["file"]]
         )
 
 

@@ -357,7 +357,7 @@ jobs:
         run: |
           for tidy in clang-tidy clang-tidy-18 clang-tidy-19 clang-tidy-17; do
             if command -v "$tidy" >/dev/null; then
-              exec python -I tools/ci/run_clang_tidy.py --clang-tidy "$tidy" --build "$RUNNER_TEMP/grid" --jobs 4
+              exec bash tools/ci/run_clang_tidy.sh --clang-tidy "$tidy" --build "$RUNNER_TEMP/grid" --jobs 4
             fi
           done
           echo "clang-tidy not installed on runner; skipping"

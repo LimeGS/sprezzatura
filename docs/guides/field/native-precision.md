@@ -511,9 +511,10 @@ Only a passing replay with a reconstruction emits `deployment-profile.json`.
 It preserves the exact tested bytes. Use this file for deployment. The worker
 also accepts window-validated study profiles so that replay itself can run.
 A failed replay does not revoke the study file.
-Exit status 2 indicates a geometry rejection. A failed or incomplete
-workflow keeps its logs and produces no passing report. The default Qual
-limits allow 0.5% lost trace length, 1% excess trace count and one sample
+Replay returns 1 for an operational error, such as a checksum mismatch,
+and 2 for a completed comparison that fails the acceptance criteria.
+A failed or incomplete workflow keeps its logs and produces no passing report.
+The default Qual limits allow 0.5% lost trace length, 1% excess trace count and one sample
 at the symmetric nearest-point 95th percentile in each family. Excess
 count is a proxy for fragmentation. The reconstruction gates use 0.995
 support and raster Dice, 0.1% level changes on shared observed voxels,

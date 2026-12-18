@@ -16,6 +16,12 @@ reject() {
     if "$@" >stdout 2>stderr; then
         echo "unexpected success: $*" >&2
         exit 1
+    else
+        local rc=$?
+        if [[ $1 == replay && $rc != 1 ]]; then
+            echo "expected replay error 1, got $rc: $*" >&2
+            exit 1
+        fi
     fi
     grep -Fq "$message" stderr || { cat stderr >&2; exit 1; }
     echo "rejected: $message"
@@ -72,7 +78,8 @@ edit profile '.code={"quant-offline":"wrong"}'
 reject 'comparator mismatch' replay mismatch
 edit profile 'del(.code)'
 echo '[]' >windows-1.json
-reject 'winding page' replay corrupt
+reject 'invalid winding page checksum' replay corrupt
+[[ ! -e corrupt/deployment-profile.json ]]
 echo '[2048]' >windows-1.json
 edit plan '.stream.fixture="page"'
 reject 'changed during replay' replay changed

@@ -636,12 +636,13 @@ void test_surface(const Path& worker,const Path& root) {
     }
     auto probabilities = wf::flow::load_npz(pred,"surface_prob").data;
     for (auto p : probabilities) CHECK(p == .5);
-    rejects([&]{score_maps(worker,plan,raw,maps,Maps(maps).subspan(1),out);});
+    rejects([&]{score_maps(worker,plan,raw,maps,Maps(maps).subspan(1),root/"short-map");},
+            "need same-sized single-window Winding maps");
     plan["overlap_power"] = 3;
-    rejects([&]{score_maps(worker,plan,raw,maps,maps,out);});
+    rejects([&]{score_maps(worker,plan,raw,maps,maps,root/"bad-power");},"invalid overlap power");
     plan["overlap_power"] = 1;
     plan["tile_sign"] = 0;
-    rejects([&]{score_maps(worker,plan,raw,maps,maps,out);});
+    rejects([&]{score_maps(worker,plan,raw,maps,maps,root/"bad-sign");},"invalid gauge or sheet step");
 }
 void test_bf16(const Path& worker,const Path& root) {
     unsetenv("SPREZZATURA_NN_FIXTURE");

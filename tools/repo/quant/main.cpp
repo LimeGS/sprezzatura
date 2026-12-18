@@ -76,5 +76,5 @@ int main(int argc,char** argv) try {
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "quant-offline: " << e.what() << '\n';
-    return 2;
+    return argc > 1 && std::string_view(argv[1]) == "replay" ? 1 : 2;
 }

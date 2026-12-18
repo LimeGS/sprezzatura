@@ -3,6 +3,7 @@
 import ast
 import json
 import os
+import re
 import sys
 from pathlib import Path
 
@@ -55,7 +56,12 @@ class Definitions(ast.NodeVisitor):
         self.generic_visit(node)
 
     def visit_Constant(self, node):
-        if self.current is not None and isinstance(node.value, str):
+        # Python literals can contain lone surrogates that the JSON reader rejects.
+        if (
+            self.current is not None
+            and isinstance(node.value, str)
+            and re.fullmatch(r"wf_[a-z0-9_]+_v[0-9]+", node.value)
+        ):
             self.current.append(node.value)
 
 

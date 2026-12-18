@@ -26,7 +26,7 @@ class Public:
     def solve(self): ...
     async def solve(self):
         def inner():
-            return lib.wf_outer_v2()
+            return lib.wf_outer_v2(), "\ud800"
         return lambda: "wf_nested_v1"
 class _Private:
     def method(self): return lib.wf_secret_v1()
@@ -62,7 +62,7 @@ scan > first
 scan > second
 cmp first second
 # Digests from the independent Python reader at 34269c9.
-jq -e '.source_sha256 == "4ff19f7cce949b6037e60ea1bbeccb983cf8bf4bf8ff7626dd6ede420852fea1" and
+jq -e '.source_sha256 == "7eeb9ae050f1ed69c10f81bc231257e88e1982fa4d404cb8a3f8f07aba45bc1a" and
        .entries_sha256 == "de256adb102bb24f4705157c1ee1d36362a007b3f2415e7be492ab0a29043147" and
        .unclassified.core == {"definitions":3,"public_names":0}' first >/dev/null
 scan --csv | cut -d, -f4-8 > actual

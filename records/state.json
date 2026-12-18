@@ -8,7 +8,29 @@
     "notebooks": {"colab_bash": 15, "bash_cells": 58, "sdk_examples": 2},
     "oracle_reference": "0bd9397f5c50de377e88e714e9d41ccfaec51acb",
     "offline_options": ["WF_FIBRE_QUALITY", "WF_QUANT_OFFLINE"],
-    "zarr_cpu": {"v2": 288, "v3": 384, "vc_reader_source_archive_verified": false},
+    "zarr_cpu": {
+      "v2": 288,
+      "v3": 384,
+      "vc_reader_source_archive_verified": true,
+      "vc_reader_source_archive_sha256": "430b9643f8bf2e54aeaf487830c9c3a420f5f2b3f700f902cae03c6221c9c00a",
+      "matching_source_files": 40
+    },
+    "cross_frontend": {
+      "receipt_sha256": "596d67e4736aeaf430a0e26d3922794cacfeef69f34e6757c5123de07b888f5d",
+      "observed_nodes": 71,
+      "max_anchor_error": 0,
+      "max_abs_error": 3.290701044988964e-13,
+      "physical_acceptance": false
+    },
+    "paired_ramp": {
+      "lock_sha256": "da832da8a234c918720e78026ecd831badbfcafd130a7d6790b97fb61f28589d",
+      "runs": [
+        {"storage": "shared", "status": "FAIL", "valid_pairs": 9, "report_sha256": "9beba6ee52a6414e05de29862f034f34ca7b20d073d0f3896954d1de0febbff1"},
+        {"storage": "shared", "status": "FAIL", "valid_pairs": 5, "report_sha256": "730a357a99d8c8e3166c13d4cec37d76b1d63e0ef707fe6797c08492f6c53311"},
+        {"storage": "tmpfs", "status": "PASS", "valid_pairs": 10, "report_sha256": "20b9a50c4af6d7d15f0bc60f74434b5e31b188b8f6173f1878299415f88d1e1c"}
+      ],
+      "promoted": false
+    },
     "science_inventory": {
       "revision": "7a20ddd19fda1e8a82b45dc56741afeb9f7d0ecc",
       "definitions": 1144,

@@ -15,8 +15,8 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   independently. Historical comparisons need the pinned Git objects.
   Enable `WF_FIBRE_QUALITY` and `WF_QUANT_OFFLINE` for the offline suites.
   The local installed Zarr differential passed 288 v2 and 384 v3 cases.
-  The local `vc_reader` copy matched its installation record and the pinned
-  source URL. Its original source archive digest was unavailable.
+  The `vc_reader` source archive matched the SHA-256 in the [CPU lock](../../tools/ci/locks/cli-cpu.txt).
+  All 40 files under `src/vc_reader` matched the installed sources.
 - [Fast CI](ci-runner.md#operation) tests the solver, CT and CPU inference
   with a 15-minute job limit. The full Release CTest suite runs in the
   Linux workflow. Linux and Lean run nightly and on manual dispatch.
@@ -56,6 +56,15 @@ At `9dddd64`, the installed SDK passed 56 integration tests. The ordinary and
 reference builds produced identical SDK wheels. The local Docker socket was
 unavailable for the scratch image check. The [science inventory](science-inventory.md)
 still lists one gap: historical block conversion needs an independent observation operator.
+
+The installed SDK and historical producer agreed on 71 observed nodes with
+zero anchor error and a maximum field difference of `3.30e-13` turns or less.
+The masked corner test recovered `-0.5` turns. The extracted CPU solver and
+reconstruction each initialized eight shared objects without Python or CUDA.
+
+Two [paired ramp runs](benchmarks.md) on shared storage timed out with nine
+and five valid pairs. The same protocol passed all ten pairs on tmpfs.
+These measurements do not establish a general speedup.
 
 WSM v3 specifies `zscore_nonzero`. The previous worker applied the v2
 `scaled` input to that checkpoint. After the correction, the FP32 band,

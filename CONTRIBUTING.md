@@ -88,6 +88,7 @@ ctest --test-dir build/cpp --output-on-failure --no-tests=error
 For source verification, use a full Git checkout with the [pinned P02 tree](provenance/import.json).
 Use Python 3.12, Bash, Git, Make, a C++20 compiler, nlohmann JSON headers,
 SQLite 3 and OpenSSL 3 development files for repository checks.
+Install `pkg-config` and the libxml2 development files for the documentation audit and its unit tests.
 On Linux, install `flock` and `unzip` for the native and local SSH tests.
 
 | Command | Scope |
@@ -161,6 +162,8 @@ how-to guides, reference and explanation. Add each new guide to the matching sec
   Put internal helpers in a `detail` namespace.
 - Run `make docs-check`. It builds the C API reference into `build/docs/api`
   and fails on any undocumented public symbol or comment error. It needs Doxygen 1.9 or later.
+- Run `make docs-audit` from the repository root to check the guide indexes and shell examples.
+  `make check-fast` includes the auditor tests (`make docs-audit-test`).
 - To preview the published site, run `make docs-site` after installing
   `docs/requirements.txt` (see [docs/api.md](docs/api.md#build-the-documentation-site)).
   Main deploys it to <https://limegs.github.io/sprezzatura/>.

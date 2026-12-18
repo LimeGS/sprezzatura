@@ -1,9 +1,16 @@
 import unittest
 
-from tools.repo.check import plan, suites
+from tools.repo.check import GROUPS, commands, plan, suites
 
 
 class PilotChecks(unittest.TestCase):
+    def test_documentation_regressions_run_in_both_pilots(self):
+        for group in ("check-fast", "verify-pilot"):
+            self.assertIn("docs-audit-test", GROUPS[group])
+        self.assertEqual(
+            commands(None, None, None)["docs-audit-test"], ["make", "docs-audit-test"]
+        )
+
     def test_affected_deduplicates(self):
         jobs = plan(["engine/one", "engine/two", "studio/client"])
         self.assertEqual(len(jobs), len(set(jobs)))

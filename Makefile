@@ -22,9 +22,24 @@ test-profiles:
 	@test -n "$(OUT)"
 	@$(PYTHON) tools/qualification/test_profiles.py --output "$(OUT)" $(if $(filter 1,$(BARE_RUNTIME)),--bare-runtime)
 
-.PHONY: docs-audit docs-check docs-site spec-check spec-trace spec-selftest
-docs-audit:
-	@$(PYTHON) tools/repo/docs_audit.py
+.PHONY: docs-audit docs-audit-test docs-check docs-site spec-check spec-trace spec-selftest
+DOCS_OBJECTS := build/repo/docs_audit.o build/repo/json.o
+DOCS_FLAGS := -std=c++20 -Wall -Wextra -Werror -Iengine/include -Itools/repo
+build/repo/docs_audit.o: tools/repo/docs_audit.cpp Makefile
+build/repo/json.o: engine/src/workflow/json.cpp Makefile
+$(DOCS_OBJECTS):
+	@mkdir -p $(@D)
+	@pkg-config --print-errors --exists libxml-2.0
+	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(DOCS_FLAGS) $$(pkg-config --cflags libxml-2.0) -MMD -c $< -o $@
+-include $(DOCS_OBJECTS:.o=.d)
+build/repo/docs-audit: tools/repo/docs_audit_main.cpp $(DOCS_OBJECTS)
+build/repo/docs-audit-test: tests/unit/docs_audit_test.cpp $(DOCS_OBJECTS)
+build/repo/docs-audit build/repo/docs-audit-test:
+	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(DOCS_FLAGS) $(LDFLAGS) $^ $$(pkg-config --libs libxml-2.0) -o $@
+docs-audit: build/repo/docs-audit
+	@$<
+docs-audit-test: build/repo/docs-audit-test
+	@$<
 # Build the engine API reference into build/docs/api. Any undocumented public symbol fails.
 docs-check:
 	@command -v doxygen >/dev/null || { echo "docs-check needs Doxygen 1.9 or later"; exit 1; }
@@ -36,7 +51,7 @@ docs-site: docs-check docs-audit
 	@$(PYTHON) -m mkdocs build --clean --config-file mkdocs.yml
 	@rm -rf build/site/reference
 	@cp -R build/docs/api build/site/reference
-	@$(PYTHON) tools/repo/docs_audit.py --site build/site
+	@build/repo/docs-audit --site build/site
 spec-check:
 	@$(PYTHON) tools/repo/specs.py check
 spec-trace:

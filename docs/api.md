@@ -21,8 +21,10 @@ The published copy is at <https://limegs.github.io/sprezzatura/reference/>.
 ## Build the documentation site
 
 The site at <https://limegs.github.io/sprezzatura/> serves every guide in `docs/` with
-MkDocs Material and this reference under `reference/`. Build it locally with the
-pinned tools:
+MkDocs Material and this reference under `reference/`. The C++20 auditor uses
+`pkg-config` and the libxml2 development files to parse rendered HTML without
+fetching remote URLs. On Debian, install `g++ pkg-config libxml2-dev`.
+Build the site locally with the pinned Python tools:
 
 ```sh
 python -m pip install --require-hashes -r docs/requirements.txt

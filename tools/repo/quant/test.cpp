@@ -614,12 +614,19 @@ void test_surface(const Path& worker,const Path& root) {
         maps[i+64] = float(i%4);
         maps[i+128] = -1;
     }
-    Path raw = root/"tiny", out = root/"pair";
-    write_bytes(raw,std::string(64,0));
+    Path source = root/"tiny", out = root/"pair";
+    write_bytes(source,std::string(64,3));
+    const auto pin = hash_file(source);
+    const auto raw = read_cube(source,64);
+    CHECK(digest(raw) == pin);
+    write_bytes(source,std::string(64,7),true);
     Json plan{{"tile_sign",-1},{"overlap_power",2},
               {"recipe",{{"frame","local"},{"surface",{{"level",1}}},{"sheet_step",2},
                          {"grid",{{"shape_zyx",{4,4,4}},{"spacing_xyz",{2,2,2}}}}}}};
     auto result = score_maps(worker,plan,raw,maps,maps,out);
+    CHECK(wf::flow::load_array(out/"ct.npy").data == std::vector<double>(64,3));
+    write_bytes(source,raw,true);
+    CHECK(hash_file(source) == pin);
     CHECK(result["passed"] && result["penalty"] == 0 && !fs::exists(out/"deployment-profile.json"));
     CHECK(result["metrics"]["field"]["isolevel_turns"] == .5);
     CHECK(result["metrics"]["field"]["isolevel_side_changes"] == 0);

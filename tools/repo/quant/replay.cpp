@@ -177,7 +177,7 @@ Names violations(const Json& results,const Json& limits,double& penalty) {
 }
 } // namespace
 
-Json score_maps(const Path& binary,const Json& plan,const Path& raw,Maps ref,Maps pred,const Path& output) {
+Json score_maps(const Path& binary,const Json& plan,std::string_view ct,Maps ref,Maps pred,const Path& output) {
     auto recipe = plan.at("recipe");
     const auto& grid = recipe.at("grid");
     const auto shape = shape3(grid.at("shape_zyx"));
@@ -193,7 +193,7 @@ Json score_maps(const Path& binary,const Json& plan,const Path& raw,Maps ref,Map
     require(recipe.at("surface").at("level").is_number() && recipe.at("surface").value("flattening","lscm") != "spiral"
             && !recipe.contains("map_grid"),"need unit reduction, explicit isolevel and indexed UV export");
     fresh(output);
-    save_ct(output/"ct.npy",Mapping(raw).view(),n);
+    save_ct(output/"ct.npy",ct,n);
     recipe["ct"] = (output/"ct.npy").string();
     std::vector<Export> exports;
     for (bool candidate : {false,true}) {

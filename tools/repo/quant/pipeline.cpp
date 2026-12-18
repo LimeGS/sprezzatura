@@ -311,9 +311,9 @@ struct Study {
             if (plans.contains(hash)) {
                 auto plan = plans.at(hash);
                 plan["overlap_power"] = power;
-                Path raw = record.at("path").get<std::string>();
-                require(hash_file(raw) == hash,"reconstruction CT changed");
-                auto result = score_maps(sources.at("coordinator"),plan,raw,x,y,tmp.path/std::to_string(i));
+                const auto ct = read_cube(record.at("path").get<std::string>(),volume);
+                require(digest(ct) == hash,"reconstruction CT changed");
+                auto result = score_maps(sources.at("coordinator"),plan,ct,x,y,tmp.path/std::to_string(i));
                 row["passed"] = row.at("passed") && result.at("passed");
                 row["penalty"] = std::max(row.at("penalty"),result.at("penalty"));
                 for (auto& v : result.at("violations")) row["violations"].push_back("reconstruction: "+v.get<std::string>());

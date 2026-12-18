@@ -110,7 +110,7 @@ int process(const Names&,const Path& input,const Path& output,const Path& log,co
             const Path& cwd = {},bool clean = true);
 void check_surface(const std::string&,const std::string&);
 Json replay(const Names&,const Path& executable);
-Json score_maps(const Path& binary,const Json& plan,const Path& raw,Maps reference,Maps candidate,const Path& output);
+Json score_maps(const Path& binary,const Json& plan,std::string_view ct,Maps reference,Maps candidate,const Path& output);
 struct Tile {
     std::vector<float> probability,phase,normal,feather;
     std::vector<double> gradient;

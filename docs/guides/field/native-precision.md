@@ -346,6 +346,7 @@ jq --slurpfile recipe reference/recipe.json '
 ' study-ct/manifest.json >plan.json
 ```
 
+The driver hashes the same CT bytes it exports for reconstruction.
 Use isotropic spacing, unit reduction and fixed geometry. The driver refuses
 calibration rows. Only listed search or validation rows receive this extra
 check. A failed BF16 reference stops the study. A candidate failure rejects

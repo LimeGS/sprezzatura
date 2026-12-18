@@ -149,11 +149,13 @@ render() {
     cell run-render-sheets-uvw-guide
     local out
     out=$(< "$state.work")
-    jq -e --arg corrected "$corrected" --arg hash "$(sha256sum < "$mask" | cut -c1-64)" \
+    jq -e --arg corrected "$corrected" --arg field_sha "$(sha256sum < "$corrected" | cut -c1-64)" \
+        --arg mask_sha "$(sha256sum < "$mask" | cut -c1-64)" \
         --slurpfile sheet "$out/sheets_out/sheet-0000/RUN.json" '
         .grid.spacing_xyz==[1.5,2.75,3.75] and .grid.origin_xyz==[10,20,30] and .sheet_step==2
         and .ct_grid.spacing_xyz==[2,3,4] and .surface.pitch_um==1.25
-        and .field==$corrected and .mask.sha256==$hash and $sheet[0].recipe.mask.sha256==$hash' "$out/sheets.json"
+        and .field.path==$corrected and .field.sha256==$field_sha and $sheet[0].recipe.field.sha256==$field_sha
+        and .mask.sha256==$mask_sha and $sheet[0].recipe.mask.sha256==$mask_sha' "$out/sheets.json"
     jq -e --arg corrected "$corrected" --arg mask "$mask" '.ct_origin_xyz_um==[9,19,29] and .ct_spacing_xyz_um==[2,3,4]
         and .mask==$mask and .field==$corrected' "$out/guide.json"
     ln -s "$out" "$run/exports/render"
@@ -161,10 +163,17 @@ render() {
 support() {
     settings SYNTHETIC_SMOKE=false
     cell run-audits-pyramid-atlas
-    local audit sheets=$run/exports/render/sheets.json mask
+    local audit sheets=$run/exports/render/sheets.json mask field=$run/field/render-corrected.npy
     audit=$(< "$state.work")
     jq -e --slurpfile sheet "$sheets" '.support_checked and .unobserved_vertices==0
+        and .input_sha256.field==$sheet[0].field.sha256
         and .input_sha256.mask==$sheet[0].mask.sha256' "$audit/audit_out/AUDIT.json"
+    # Replace one supported float64 voxel at X=30, beyond both rendered sheets.
+    cp "$field" original-field.npy
+    printf '\0\0\0\0\0\0\360\077' | dd of="$field" bs=1 seek="$(($(stat -c%s "$field")-16))" conv=notrunc status=none
+    if cmp -s original-field.npy "$field"; then exit 1; fi
+    reject run-audits-pyramid-atlas 'source digest differs'
+    cp original-field.npy "$field"
     mask=$(jq -er .mask.path "$sheets")
     # Substitute all ones without changing the shape or file size.
     printf '\1' | dd of="$mask" bs=1 seek="$(($(stat -c%s "$mask")-1))" conv=notrunc status=none

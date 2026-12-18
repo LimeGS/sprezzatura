@@ -78,8 +78,8 @@ Set `corrected_field` only for a correction on the same grid and support. Range 
 
 Rendering also requires `ct`, `ct_origin_xyz_um` and `ct_spacing_xyz_um`. `PITCH_UM` sets the image sampling interval.
 Stage the selected render workspace at `exports/render` to audit its first sheet against the original support.
-Keep `sheets.json`, `sheets_out/` and the original mask unchanged. The audit checks the recipe against the batch receipt
-and the mask against its SHA-256 digest in the recipe. Render again if an older recipe has no mask digest.
+Keep `sheets.json`, `sheets_out/`, the selected field and its mask unchanged. The audit checks the recipe against the batch receipt
+and verifies the SHA-256 digests of the field and mask. Render again if an older recipe lacks either digest.
 
 ## Local checks
 

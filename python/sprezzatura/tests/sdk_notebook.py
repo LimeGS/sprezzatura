@@ -1,4 +1,4 @@
-"""Execute the integrated Colab forms with installed wheels and local analytical inputs."""
+"""Compare the archived SDK and CLI with their nine-stage notebook in isolation."""
 
 from __future__ import annotations
 
@@ -14,9 +14,24 @@ from pathlib import Path
 
 import numpy as np
 
-ROOT = Path(__file__).resolve().parents[2]
+REFERENCE = "d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2"
+ROOT = Path(os.environ["SPREZZATURA_REFERENCE_CHECKOUT"]).resolve(strict=True)
 CLI = ROOT / "components/cli"
 NOTEBOOK = CLI / "notebooks/scroll_winding_surface_to_spiral.ipynb"
+
+
+def setUpModule() -> None:
+    revision = subprocess.check_output(
+        ["git", "-C", ROOT, "rev-parse", "HEAD"], text=True
+    )
+    if revision.strip() != REFERENCE or subprocess.check_output(
+        ["git", "-C", ROOT, "status", "--porcelain"]
+    ):
+        raise RuntimeError(f"Use a clean reference checkout at {REFERENCE}")
+    if hashlib.sha256(NOTEBOOK.read_bytes()).hexdigest() != (
+        "e072921435426d6bbe6b10f38deba601001cef143759366aab21849a8a4b181e"
+    ):
+        raise RuntimeError("Archived notebook digest mismatch")
 
 
 def stage(number: int, scope: dict, **forms: object) -> None:

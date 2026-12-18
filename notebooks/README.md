@@ -1,15 +1,15 @@
 # Sprezzatura Notebook Collection
 
-The [local workflow check](../tests/integration/colab_workflow.py) runs the scientific cells from the full pipeline and sweep notebooks.
+The [local workflow check](../tests/integration/colab_workflow.sh) runs the Bash cells of all 15 workflows on CPU.
 It checks synthetic CT and imported predictions, early convergence, pause and refusal of altered inputs.
 It does not run Colab, Drive or a trained model.
 
 This directory holds interactive Jupyter and Google Colab notebooks for scroll surface reconstruction.
 Each notebook uses controlled English documentation adapted from ASD-STE100 Issue 9 and the [project glossary](../docs/glossary.md).
 
-- **Colab GPU notebooks (`00_end_to_end/` to `04_flattening_and_export/`):** These 15 notebooks run on a Google Colab graphics processing unit (`GPU`).
+- **Colab GPU notebooks (`00_end_to_end/` to `04_flattening_and_export/`):** These 15 notebooks use `%%bash` cells in a Colab or Jupyter kernel.
   They store inputs and outputs on Google Drive and cache compiled C++20 and CUDA binaries.
-- **Local SDK notebooks (`prepared_cpu.ipynb`, `prepared_mesh.ipynb`):** These 2 notebooks run the Python software development kit (`SDK`) in local memory.
+- **Local SDK notebooks (`python/sprezzatura/examples/`):** These 2 notebooks run the Python software development kit (`SDK`) in local memory.
   They use small synthetic arrays without a `GPU` or a computed tomography (`CT`) volume.
 
 > **NOTE:** Numerical convergence, seam overlap statistics, `verify-tifxyz`, and `audit-surface` reports provide numerical evidence only.
@@ -67,15 +67,39 @@ Because they share paths, downstream stage notebooks read files that upstream st
     └── exports/                           # render/tifxyz/, sheets/, uvw/, audit/, pyramid/, atlas/
 ```
 
-When you run a notebook outside Colab, it creates a local temporary workspace with the same directory tree.
+For local use, start Jupyter at the repository root. The default local workspace is `build/notebooks/runs/`.
+Each workflow saves its literal settings and the latest workspace path under `build/notebooks/`.
+Use separate checkouts for concurrent sessions. Stage selected outputs at the input paths in the next notebook.
+
+## Local checks
+
+Use a Linux Release build with `WF_WORKFLOW=ON`. Install Bash, jq, zip and the development files for SQLite, libpng and libtiff.
+The [fixture utility](fixtures.cpp) links the C++ SDK archives from that build.
+The [structure check](../tests/unit/notebooks_test.sh) also parses the two Python SDK examples with Python 3.12.
+
+```sh
+export SPREZZATURA_BIN="$PWD/build/release/sprezzatura"
+bash tests/unit/notebooks_test.sh
+bash tests/integration/colab_workflow.sh "$SPREZZATURA_BIN"
+```
+
+The integration check uses a private temporary directory under `build/`. It deletes that directory on exit.
+The [archived SDK comparison](../python/sprezzatura/tests/sdk_notebook.py) requires a separate historical environment.
+Set `SPREZZATURA_REFERENCE_CHECKOUT` to a clean reference checkout at `d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2` for that test.
 
 ## How to Run a Notebook in Google Colab
 
 1. Click an **Open in Colab** badge from the tables below.
 2. Open **Runtime**, select **Change runtime type**, and pick a GPU (`L4`, `A100`, or `T4`).
-3. In Step 1, enter `DRIVE_ROOT`, `SCROLL_ID`, `SCAN_ID`, and the stage parameters.
-4. To test without external files on Google Drive, set `SYNTHETIC_SMOKE` to `True`.
-5. Run the notebook cells in order from Step 1 through Step 4.
+3. Mount Google Drive from the Files pane. Use a private folder for the cache and data.
+4. Stage a trusted checkout at `/content/sprezzatura` or authorize Git access for the initial clone.
+5. Edit the `NAME=value` lines in Step 1. Do not add quotation marks.
+6. To test without external inputs, set `SYNTHETIC_SMOKE=true`.
+7. Run all cells in order. Open PNG and SVG previews in the output directory.
+8. For a paused volume, set `SWEEP_TARGET` above the previous target in Step 4. Keep the original recipe.
+
+The cells use Bash for commands and jq for JSON. They do not install the Python SDK.
+Preview images use separate intensity scales. Compare the printed ranges before you compare intensities.
 
 > **CAUTION:** Do not change input files, recipes, or binaries inside an active workspace. A changed SHA-256 digest stops resumption.
 
@@ -108,7 +132,7 @@ When you run a notebook outside Colab, it creates a local temporary workspace wi
 | Notebook | Purpose | Commands and SDK calls | Open in Colab |
 | --- | --- | --- | --- |
 | [Prepare observations and constraints](02_field/01_prepare_observations_and_constraints.ipynb) | Build resident, paged `WFROWS1`, and disk grids | `prepare`, `prepared build`, `scroll prepare` | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/02_field/01_prepare_observations_and_constraints.ipynb) |
-| [Coarse and fine solvers (GPU/CPU)](02_field/02_coarse_and_fine_solvers_gpu_cpu.ipynb) | Compare PCG, AMG, Schwarz, and Huber relations | `wfrows`, `solve_field`, `solve_schwarz`, `solve_with_relations` | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/02_field/02_coarse_and_fine_solvers_gpu_cpu.ipynb) |
+| [Coarse and fine solvers (GPU/CPU)](02_field/02_coarse_and_fine_solvers_gpu_cpu.ipynb) | Compare PCG, AMG, Schwarz, and Huber relations | `wfrows`, `solve`, `solve_schwarz`, `solve_relations` | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/02_field/02_coarse_and_fine_solvers_gpu_cpu.ipynb) |
 | [Scroll tiles, merge, and sweeps](02_field/03_scroll_tiles_merge_and_global_sweeps.ipynb) | Solve tiles, merge overlaps, run sweeps, and recover | `scroll plan`, `scroll tiles`, `scroll merge`, `scroll solve`, `scroll verify`, `recover-field` | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/02_field/03_scroll_tiles_merge_and_global_sweeps.ipynb) |
 | [Spiral calibration and field correction](02_field/04_spiral_calibration_and_field_correction.ipynb) | Calibrate axis, export crossings, and correct drift | `calibrate-spiral`, `export-spiral-crossings`, `correct-field`, `field-topology` | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/02_field/04_spiral_calibration_and_field_correction.ipynb) |
 
@@ -132,7 +156,7 @@ When you run a notebook outside Colab, it creates a local temporary workspace wi
 
 | Notebook | Purpose | Reference guide |
 | --- | --- | --- |
-| [Prepared CPU solver notebook](prepared_cpu.ipynb) | Solve a 3-voxel problem in memory with `solve_rows` | [Sprezzatura SDK](../docs/ref/sdk.md) |
-| [Prepared mesh notebook](prepared_mesh.ipynb) | Run a synthetic CPU reconstruction to a mesh | [Standalone scientific workflow](../docs/tutorials/native-workflow.md) |
+| [Prepared CPU solver notebook](../python/sprezzatura/examples/prepared_cpu.ipynb) | Solve a 3-voxel problem in memory with `solve_rows` | [Sprezzatura SDK](../docs/ref/sdk.md) |
+| [Prepared mesh notebook](../python/sprezzatura/examples/prepared_mesh.ipynb) | Run a synthetic CPU reconstruction to a mesh | [Standalone scientific workflow](../docs/tutorials/native-workflow.md) |
 
 See the [documentation map](../docs/README.md) for all specifications, API references, and command guides.

@@ -7,6 +7,7 @@
 #include <numbers>
 #include <numeric>
 #include <sqlite3.h>
+#include <tiffio.h>
 #include <unistd.h>
 #include <zlib.h>
 
@@ -184,6 +185,10 @@ void reference_limits() {
     CHECK(partial(29.5).at("restarts").integer() == 1);
     CHECK(partial(7.5).at("sustained_support_vox").number() == 8);
     CHECK(partial(7).at("sustained_support_vox").number() == 0);
+    const Curves refs{line("long",0,12.2),line("short",10,8)};
+    const double target = coverage(refs,{refs[0]});
+    CHECK(target == 0.5988295261468756);
+    CHECK(matched_prefix(refs,refs,target).size() == 2);
 }
 
 void report_checks(const Fixture& f) {
@@ -324,6 +329,105 @@ void tied_npz_ids(const Path& dir) {
     check_ids("<U1",std::array{U'α',U'β'},"α","β");
 }
 
+void write_fits(const Path& dir) {
+    wf::nn::Npz npz;
+    for (int w : {3,5}) {
+        std::string key = w == 3 ? "w003" : "w005";
+        auto path = dir/"mesh"/key;
+        std::filesystem::create_directories(path);
+        std::ofstream(path/"meta.json") << R"({"grid_orientation":{"z_direction_is_top_to_bottom":false}})";
+        float grid[3][4][19];
+        for (int y = 0; y < 4; ++y) for (int x = 0; x < 19; ++x) {
+            grid[0][y][x] = 4*x+(w == 5 ? 2 : 0);
+            grid[1][y][x] = 4*y;
+            grid[2][y][x] = w == 3 ? 10 : 26;
+        }
+        npz.add(key,"<f4",{3,4,19},grid,sizeof grid);
+        for (int d = 0; d < 3; ++d) {
+            TIFF* t = TIFFOpen((path/(std::string(1,"xyz"[d])+".tif")).c_str(),"w");
+            CHECK(t);
+            TIFFSetField(t,TIFFTAG_IMAGEWIDTH,19);
+            TIFFSetField(t,TIFFTAG_IMAGELENGTH,4);
+            TIFFSetField(t,TIFFTAG_BITSPERSAMPLE,32);
+            TIFFSetField(t,TIFFTAG_SAMPLEFORMAT,SAMPLEFORMAT_IEEEFP);
+            TIFFSetField(t,TIFFTAG_PHOTOMETRIC,PHOTOMETRIC_MINISBLACK);
+            for (int r = 0; r < 4; ++r) {
+                auto& row = grid[d][3-r];
+                std::reverse(std::begin(row),std::end(row));
+                CHECK(TIFFWriteScanline(t,row,r) == 1);
+            }
+            TIFFClose(t);
+        }
+    }
+    const auto bytes = npz.finish();
+    std::ofstream(dir/"mesh.npz",std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+}
+
+void spiral_checks(const Path& dir) {
+    write_fits(dir);
+    for (auto path : {dir/"mesh",dir/"mesh.npz"}) {
+        auto project = load_fit(path);
+        CHECK(project({0,0,18}).time == 3);
+        CHECK(project({2,2,10}).time == 3);
+        // The farther vertex in Euclidean distance is closer along its normal.
+        auto hit = project({0,0,18.05});
+        CHECK(hit.time == 5 && std::abs(hit.distance-7.95) < 1e-12);
+        CHECK(project({72,12,10}).time == 3+18./19);
+        hit = project({-4,0,0});
+        CHECK(hit.time == 3 && hit.distance == 10);
+        for (Vec p : Points{{-4.0000001,0,10},{0,0,-0.0000001},{100,200,300}}) {
+            hit = project(p);
+            CHECK(std::isnan(hit.time) && std::isnan(hit.distance));
+        }
+    }
+    auto save = [&](wf::nn::Npz& npz) {
+        auto bytes = npz.finish();
+        std::ofstream(dir/"extra.npz",std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()),bytes.size());
+        return load_fit(dir/"extra.npz");
+    };
+    // The four vertices tie at the centre. The pinned SciPy query returns
+    // the second column first. The tilted plane also exercises the normal.
+    wf::nn::Npz tiny;
+    const float square[3][4]{{0,4,0,4},{0,0,4,4},{30,30,30,30}};
+    tiny.add("w3","<f4",{3,2,2},square,sizeof square);
+    CHECK(save(tiny)({2,2,30}).time == 3.5);
+    wf::nn::Npz tilted;
+    const float slope[3][4]{{0,3,0,3},{0,0,5,5},{30,34,30,34}};
+    tilted.add("w1","<f4",{3,2,2},slope,sizeof slope);
+    auto off = save(tilted)({-4,0,33});
+    CHECK(off.time == 1.5 && std::abs(off.distance-5.000000059604645) < 1e-12);
+    wf::nn::Npz coarse;
+    float g[3][6][8];
+    for (int y = 0; y < 6; ++y) for (int x = 0; x < 8; ++x) {
+        g[0][y][x] = 8*x;
+        g[1][y][x] = 8*y;
+        g[2][y][x] = 30;
+    }
+    g[1][2][2] = -1;
+    g[0][2][3] = NAN;
+    g[2][2][4] = 0;
+    coarse.add("w7","<f4",{3,6,8},g,sizeof g);
+    coarse.add("w6_spliced","<f4",{3,6,8},g,sizeof g);
+    auto project = save(coarse);
+    CHECK(project({4,0,30}).time == 7+1./16);
+    CHECK(std::isnan(project({16,16,30}).time));
+    CHECK(std::isnan(project({24,16,30}).time));
+    CHECK(std::isnan(project({32,16,30}).time));
+    CHECK(project({40,16,30}).time == 7+10./16);
+    wf::nn::Npz reverse;
+    reverse.add("w4","<f4",{3,6,8},g,sizeof g);
+    for (auto& row : g[0]) for (float& x : row) x -= 64;
+    reverse.add("w5","<f4",{3,6,8},g,sizeof g);
+    project = save(reverse);
+    CHECK(project({0,0,30}).time == 4+7./8);
+    CHECK(project({-8,0,30}).time == 5);
+    wf::nn::Npz empty;
+    empty.add("w0_spliced","<f4",{3,6,8},g,sizeof g);
+    bool rejected = false;
+    try { save(empty); } catch (const std::invalid_argument&) { rejected = true; }
+    CHECK(rejected);
+}
+
 void readers(const Path& dir) {
     wf::flow::Array z{{40,8,8},Values(40*8*8)};
     for (size_t i = 0; i < z.data.size(); ++i) z.data[i] = i/64;
@@ -402,8 +506,12 @@ void readers(const Path& dir) {
 }
 } // namespace
 
-int main() {
+int main(int argc, char** argv) {
     try {
+        if (argc == 3 && std::string_view(argv[1]) == "--write-fits") {
+            write_fits(argv[2]);
+            return 0;
+        }
         Fixture f;
         sheet_checks(f);
         curved_sheets();
@@ -413,6 +521,7 @@ int main() {
         auto dir = Path("fibre-quality-"+std::to_string(getpid()));
         CHECK(std::filesystem::create_directory(dir));
         readers(dir);
+        spiral_checks(dir);
         std::filesystem::remove_all(dir);
         std::cout << "Fibre quality: sheet, reference, report and reader checks passed\n";
     } catch (const std::exception& e) {

@@ -35,31 +35,27 @@ std::vector<size_t> identities(const Curves& curves, const Index& ref, double ra
     return ids;
 }
 
-double total_length(const Index& ref) {
-    return std::accumulate(ref.weight.begin(), ref.weight.end(), 0.0);
-}
-
 double covered(const Index& ref, const Index& pred, double radius) {
-    double length = 0;
+    Values weights;
     const double limit = radius + 1e-9;
     for (size_t i = 0; i < ref.xyz.size(); ++i) {
         bool hit = false;
         pred.near(ref.xyz[i], limit, [&](size_t, double d2) { hit |= d2 < limit*limit; });
-        if (hit) length += ref.weight[i];
+        if (hit) weights.push_back(ref.weight[i]);
     }
-    return length;
+    return pair_sum(weights);
 }
 } // namespace
 
 double coverage(const Curves& refs, const Curves& curves, RefParams p) {
     Index ref(refs, p.step);
-    const double total = total_length(ref);
+    const double total = pair_sum(ref.weight);
     return total ? covered(ref, Index(curves, p.step), p.radius) / total : 0;
 }
 
 Row score(const Curves& refs, const Curves& curves, RefParams p) {
     Index ref(refs, p.step), pred(curves, p.step);
-    const double total = total_length(ref);
+    const double total = pair_sum(ref.weight);
     const bool can_score = total > 0 && !pred.xyz.empty();
     double on_ref = 0, ambiguous = 0, support = 0, continuity = 0, fragments = 0, cov = 0;
     size_t switches = 0, restarts = 0;
@@ -153,8 +149,9 @@ Curves matched_prefix(const Curves& refs, Curves order, double target, RefParams
         return a.length() > b.length();
     });
     Index ref(refs, p.step), pred(order, p.step);
-    const double total = total_length(ref);
+    const double total = pair_sum(ref.weight);
     if (!total || pred.xyz.empty()) return order;
+    // The target uses NumPy sum, but bincount and cumsum here are sequential.
     Values weight(order.size());
     for (size_t i = 0; i < ref.xyz.size(); ++i) {
         size_t rank = order.size();

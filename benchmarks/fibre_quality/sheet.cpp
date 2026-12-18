@@ -16,6 +16,7 @@ Json worst_ids(Worst worst) {
     for (size_t i = 0; i < std::min<size_t>(10,worst.size()); ++i) out.emplace_back(worst[i].second);
     return Json(std::move(out));
 }
+} // namespace
 
 double median(Values& values) {
     if (values.empty()) return NAN;
@@ -23,7 +24,6 @@ double median(Values& values) {
     std::nth_element(values.begin(), mid, values.end());
     return values.size()%2 ? *mid : (*std::max_element(values.begin(), mid) + *mid)/2;
 }
-} // namespace
 
 std::vector<size_t> step_events(const Values& w, const Values& arc, SheetParams p) {
     const size_t n = w.size();

@@ -50,6 +50,11 @@ struct Frame {
 Curves load_any(const Path&, Frame = {});
 Curves clip(const Curves&, Vec lo, Vec hi);
 Label field_label(const Path&, double sheet_step, Frame = {});
+struct Projection { double time, distance; };
+using Projector = std::function<Projection(Vec)>;
+Projector load_fit(const Path&);
+double median(Values&);
+double pair_sum(const Values&);
 
 struct Samples {
     Points xyz;

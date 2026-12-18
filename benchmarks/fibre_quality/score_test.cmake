@@ -29,14 +29,13 @@ if(NOT code EQUAL 1 OR NOT error MATCHES "truncated fibre header")
   message(FATAL_ERROR "Expected rejection of truncated SPZFIBR1: ${error}")
 endif()
 
-# The optional fit has no verified native projector. It must never silently
-# produce a report with missing sheet labels or override an explicit field.
+# A missing fit must fail before publication unless the field takes precedence.
 execute_process(COMMAND "${CLI}" score --trace "test=${dir}/trace.json" --voxel-um 8.64
                 --spiral-fit "${dir}/fit.npz" --out "${dir}/fit"
                 RESULT_VARIABLE code ERROR_VARIABLE error)
-if(NOT code EQUAL 1 OR NOT error MATCHES "--spiral-fit requires.*spiralfiteval"
+if(NOT code EQUAL 1 OR NOT error MATCHES "fit.npz"
    OR EXISTS "${dir}/fit/fibre_quality.json")
-  message(FATAL_ERROR "Expected explicit rejection of spiral projection: ${error}")
+  message(FATAL_ERROR "Expected rejection of missing spiral fit: ${error}")
 endif()
 file(MAKE_DIRECTORY "${dir}/field")
 file(WRITE "${dir}/field/.zarray" [=[
@@ -55,3 +54,21 @@ string(JSON jumps GET "${report}" tracers test sheet sheet_jumps)
 if(NOT source STREQUAL "field field" OR NOT length EQUAL 60 OR NOT jumps EQUAL 0)
   message(FATAL_ERROR "Expected field labels for the whole trace: ${report}")
 endif()
+execute_process(COMMAND "${FIXTURES}" --write-fits "${dir}" COMMAND_ERROR_IS_FATAL ANY)
+file(WRITE "${dir}/jump.json" [=[
+[{"id":"jump","points_xyz":[[0,0,10],[36,0,10],[36,0,26],[72,0,26]]}]
+]=])
+foreach(fit IN ITEMS mesh mesh.npz)
+  execute_process(COMMAND "${CLI}" score --trace "test=${dir}/jump.json" --voxel-um 8.64
+                  --spiral-fit "${dir}/${fit}" --out "${dir}/score-${fit}"
+                  OUTPUT_QUIET COMMAND_ERROR_IS_FATAL ANY)
+  file(READ "${dir}/score-${fit}/fibre_quality.json" report)
+  string(JSON sheet GET "${report}" tracers test sheet)
+  string(JSON source GET "${sheet}" labelling)
+  string(JSON length GET "${sheet}" labelled_length_vox)
+  string(JSON jumps GET "${sheet}" sheet_jumps)
+  string(JSON worst GET "${sheet}" curves_with_most_jumps 0)
+  if(NOT source STREQUAL "spiral ${fit}" OR NOT length EQUAL 88 OR NOT jumps EQUAL 1 OR NOT worst STREQUAL "jump")
+    message(FATAL_ERROR "Unexpected spiral labels: ${report}")
+  endif()
+endforeach()

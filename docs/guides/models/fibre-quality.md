@@ -8,7 +8,7 @@ Status: PROPOSED. No acceptance threshold is approved.
 
 Build the C++20 benchmark from the repository root. The example uses an existing
 CPU workflow build in `build/release` with `WF_WORKFLOW=ON`. Set `WF_BUILD_DIR`
-to your build directory. The benchmark also needs LP64 LAPACK, SQLite and classic MiniZip.
+to your build directory. The benchmark also needs LP64 LAPACK, SQLite, libtiff and classic MiniZip.
 
 ```bash
 cmake -S benchmarks/fibre_quality -B build/quality \
@@ -45,6 +45,7 @@ Use `build/quality/fibre-quality score --help` to list the options.
 | `--trace` | AFV v1 archive, `sprezzatura fibres` output `fibres.bin`, trace JSON (`curves` with `points_xyz`) or NPZ (`points_xyz`, `offsets`) |
 | `--reference` | Organisers' `eval_fibers/` folder, fiber-continuity reference JSON or trace JSON |
 | `--field` | Winding field `W` as a local [NPY or Zarr array](../../ref/native-arrays.md), ZYX order |
+| `--spiral-fit` | Root directory of TIFXYZ winding meshes or an NPZ archive of XYZ grids |
 
 Trace and reference positions map to the common frame as `xyz * scale + offset`.
 The field transform maps common XYZ positions to field XYZ indices.
@@ -55,17 +56,32 @@ offset before cropping. Use `--voxel-um 9.6` for the 2.4 µm Paris 4 scan at lev
 
 ### Optional spiral fit
 
-Only the Python reader supports `--spiral-fit`. It calls `spiralfiteval.fit.load_fit`
-and projects the trace samples with `tol_n=10.0`. A nonfinite projection distance
-excludes the sample. Use that reader with NumPy, SciPy and `spiralfiteval` when
-you need a fit instead of a field. The native command rejects `--spiral-fit`
-alone. When both options are present, `--field` takes precedence.
+Use a fit in the same XYZ voxel frame as the transformed curves. For example,
+with a level-0 mesh and traces already in level-0 voxels:
+
+```bash
+build/quality/fibre-quality score --trace ridge=ridge.afv \
+  --spiral-fit meshes/mesh --voxel-um 2.4 --out results/fibre-fit
+```
+
+Pass the parent of `w000/`, `w001/`, …, each containing `x.tif`, `y.tif` and
+`z.tif`. If `meta.json` contains a non-null `grid_orientation`, the reader
+reverses columns. It also reverses rows when `z_direction_is_top_to_bottom`
+is false. For NPZ, use `--spiral-fit grids.npz` with `w000`, `w001`, … arrays
+of shape `(3, height, width)` in XYZ order. The reader skips `_spliced` grids.
+`--field` takes precedence over `--spiral-fit`. Field transforms apply only to fields.
+
+The [projection](../../../benchmarks/fibre_quality/README.md#spiral-fit-reference)
+uses the nearest 16 vertices within the search radius. It selects the smallest
+absolute normal distance among candidates within one median grid step sideways
+and at most 10 voxels along the normal. A sample without a candidate has no label.
+Only intervals with labels at both ends contribute to labelled length.
 
 ## Measurements
 
 | Family | Measurement | Needs | Source of the method |
 | --- | --- | --- | --- |
-| Sheet | Sheet jumps per metre, drift in wraps per cm | Field, synthetic truth or Python spiral fit | spiralfiteval H2, windbench `switch_rate` |
+| Sheet | Sheet jumps per metre, drift in wraps per cm | Field, synthetic truth or spiral fit | spiralfiteval H2, windbench `switch_rate` |
 | Sheet | Consensus jumps per metre | `--sheet-spacing` only | Qual: the other fibres' consensus finds a divergent fibre |
 | Sheet | Labelling floor on the reference fibres | Reference and a labelling | spiralfiteval floors |
 | Reference | Coverage, switches between reference fibres, same-chain continuity | Reference fibres | fiber-continuity evaluator contract v1 |

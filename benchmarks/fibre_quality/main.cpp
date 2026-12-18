@@ -10,8 +10,8 @@ fibre-quality score --trace NAME=PATH [--trace NAME=PATH ...] --voxel-um UM --ou
   [--reference PATH] [--crop X0 Y0 Z0 X1 Y1 Z1] [--radius VOX]
   [--trace-scale S] [--trace-offset X Y Z] [--reference-scale S] [--reference-offset X Y Z]
   [--field NPY_OR_ZARR] [--sheet-step S] [--field-scale S] [--field-offset X Y Z]
-  [--sheet-spacing VOX] [--workers N]
-Spiral fit projection needs the separate Python reader. Use --field for native labelling.
+  [--spiral-fit TIFXYZ_ROOT_OR_NPZ] [--sheet-spacing VOX] [--workers N]
+If both labellings are present, --field takes precedence.
 )";
 
 template<class T> T parse(const std::string& s) {
@@ -83,8 +83,6 @@ int run(int argc, char** argv) {
     } else {
         require(!paths.empty() && voxel_um > 0,"expected --trace and positive --voxel-um");
         require(spacing >= 0 && workers && rp.radius >= 0,"invalid spacing, radius or worker count");
-        require(!field.empty() || spiral.empty(),
-                "--spiral-fit requires the separate spiralfiteval Python reader; use --field for native labelling");
         Tracers tracers;
         for (auto& [name,path] : paths) {
             auto curves = load_any(path,trace_frame);
@@ -100,9 +98,22 @@ int run(int argc, char** argv) {
             }
         }
         Label label;
-        if (!field.empty()) label = field_label(field,step,field_frame);
+        std::string source;
+        if (!field.empty()) {
+            label = field_label(field,step,field_frame);
+            source = "field "+field.filename().string();
+        } else if (!spiral.empty()) {
+            if (spiral.filename().empty()) spiral = spiral.parent_path();
+            label = [project = load_fit(spiral)](const Points& xyz) {
+                Values time;
+                time.reserve(xyz.size());
+                for (Vec p : xyz) time.push_back(project(p).time);
+                return time;
+            };
+            source = "spiral "+spiral.filename().string();
+        }
         result = evaluate(tracers,voxel_um,refs ? &*refs : nullptr,label,
-                          "field "+field.filename().string(),spacing,rp,{},workers);
+                          source,spacing,rp,{},workers);
     }
     write(result,output);
     std::cout << summary(result);

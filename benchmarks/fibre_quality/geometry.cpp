@@ -39,6 +39,10 @@ double pair_sum(size_t first, size_t n, const Value& value) {
 }
 } // namespace
 
+double pair_sum(const Values& values) {
+    return pair_sum(0,values.size(),[&](size_t i){ return values[i]; });
+}
+
 double Curve::length() const {
     if (xyz.size() < 2) return 0;
     return pair_sum(0,xyz.size()-1,[&](size_t i){ return norm(xyz[i+1]-xyz[i]); });
@@ -114,10 +118,9 @@ Row geometry(const Curves& curves, double voxel_um) {
         }
     }
     std::sort(mm.begin(), mm.end(), std::greater<>());
-    auto length = [&](size_t i){ return mm[i]; };
-    const double total = pair_sum(0,mm.size(),length);
+    const double total = pair_sum(mm);
     const auto cut = std::find_if(mm.begin(), mm.end(), [](double v) { return v < 1; });
-    const double long_mm = pair_sum(0,cut-mm.begin(),length);
+    const double long_mm = pair_sum(0,cut-mm.begin(),[&](size_t i){ return mm[i]; });
     // The historical N50 search uses sequential cumsum against the pairwise total.
     double n50 = 0, sum = 0;
     for (double v : mm) if ((sum += v) >= total/2) { n50 = v; break; }

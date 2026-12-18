@@ -63,9 +63,24 @@ void session_capacity(const Path& binary, std::string_view mode) {
         target.data[3*i+1] = cosine[phase];
         target.data[3*i+2] = gauge ? -cosine[phase] : cosine[phase];
     }
-    auto save = [&](const std::string& name, const Array& array, const char* dtype = "<f8") {
+    // Frozen with NumPy 2.5.5 np.save from 0f96c2c:tests/integration/session_capacity.py.
+    // Hash the complete NPY 1.0 bytes, including C order, ZYX shape and <f8 or |b1 dtype.
+    const std::string field_sha = gauge
+        ? "30fe5edee51dc66552caee716761d5d9ef7d76fb6f51e74aa14bfcd720d9aa0b"
+        : "4197e880525626c402e52144070783c1e3d6f4f1fa8b5a26e33a0291f49b1b76";
+    const std::string mask_sha = "08e46457a35a89afe569c673753a537ffa58b913a7f6648b8fe8b7c8f450b666";
+    const std::string target_sha = gauge
+        ? "14910e71af195823415dd29a00d7a4bbdf6fa820205e4364f1b37216d0469705"
+        : "cd8fbf99b2b718ae3eac209b2c1901dff8ca03deffd68e6d7791370b28ef78de";
+    const std::string weights_sha = "8078d85aadc4a1e10934fc834662b18a563a0758fda16f74878eca2141be131a";
+    const std::string scalar_sha = "673106d86d0a03bd99f97a105b7083f596c75fe26d270c7338ca790bb9fe2b0c";
+    const std::string nodal_sha = "af742d5e54973165c35a50da6658b4651e6fbf8a452f733aa360e8cb426fe4a9";
+    const std::string fixed_sha = "820bb42ccc3b3906638b72b2d8aae047d5fcbfadd4e4ab22e6907fcd5e9df3f5";
+    auto save = [&](const std::string& name, const Array& array, const std::string& sha,
+                    const char* dtype = "<f8") {
         save_array(root/name,array,dtype);
-        return Json(Json::Object{{"path",Json(name)},{"sha256",Json(file_hash(root/name))}});
+        if (file_hash(root/name) != sha) throw std::runtime_error("NumPy fixture mismatch: " + name);
+        return Json(Json::Object{{"path",Json(name)},{"sha256",Json(sha)}});
     };
     auto recipe = parse_json(R"({
         "schema":"sprezzatura-native-v1","frame":"lab","sheet_step":1,"calibration":"linear",
@@ -73,18 +88,18 @@ void session_capacity(const Path& binary, std::string_view mode) {
         "solver":{"mode":"session","spill_rows":true}
     })").object();
     recipe["observations"] = Json(Json::Object{
-        {"target",save("target.npy",target)}, {"weights",save("weights.npy",ones)},
-        {"observed",save("mask.npy",ones,"|b1")}});
+        {"target",save("target.npy",target,target_sha)}, {"weights",save("weights.npy",ones,weights_sha)},
+        {"observed",save("mask.npy",ones,mask_sha,"|b1")}});
     if (mode == "reference" || mode == "scalar") {
         Array penalty = mode == "scalar" ? Array{{},{0}} : Array{ones.shape,std::vector<double>(count)};
         penalty.data.back() = 2;
-        recipe["reference"] = save("reference.npy",expected);
-        recipe["reference_weight"] = save("penalty.npy",penalty);
+        recipe["reference"] = save("reference.npy",expected,field_sha);
+        recipe["reference_weight"] = save("penalty.npy",penalty,mode == "scalar" ? scalar_sha : nodal_sha);
     } else if (mode == "fixed") {
         // Pin a zero outside the first strip and its halo.
         Array fixed{ones.shape,std::vector<double>(count,std::numeric_limits<double>::quiet_NaN())};
         fixed.data[count-2] = expected.data[count-2];
-        recipe["fixed"] = save("fixed.npy",fixed);
+        recipe["fixed"] = save("fixed.npy",fixed,fixed_sha);
     }
     std::ofstream(root/"input.json") << Json(std::move(recipe)).dump();
 
@@ -144,6 +159,8 @@ void session_capacity(const Path& binary, std::string_view mode) {
           audit.at("windows").size_value() == windows && audit.at("paged_windows").size_value() == windows,
           "incorrect streamed session audit");
     const auto data = root/"run/field/data";
+    check(file_hash(data/"field.npy") == field_sha,"field bytes differ from NumPy");
+    check(file_hash(data/"observed.npy") == mask_sha,"mask bytes differ from NumPy");
     const auto field = load_array(data/"field.npy"), mask = load_array(data/"observed.npy");
     check(field.shape == expected.shape && field.data == expected.data,"incorrect session field");
     check(mask.shape == ones.shape && mask.data == ones.data,"incorrect session mask");
@@ -153,7 +170,15 @@ void session_capacity(const Path& binary, std::string_view mode) {
         out.exceptions(std::ios::badbit|std::ios::failbit);
         out.seekp(-1,std::ios::end).put('\0');
         out.close();
+        check(file_hash(data/"observed.npy") != mask_sha,"changed mask matched NumPy");
         for (bool bounded : {true,false}) call({"verify"},bounded,true);
+    } else if (mode == "scalar") {
+        // Keep the little-endian descriptor but replace the payload with big-endian 2.0.
+        std::fstream out(root/"penalty.npy",std::ios::in|std::ios::out|std::ios::binary);
+        out.exceptions(std::ios::badbit|std::ios::failbit);
+        out.seekp(-8,std::ios::end).write("\x40\0\0\0\0\0\0\0",8);
+        out.close();
+        check(file_hash(root/"penalty.npy") != scalar_sha,"byte-swapped scalar matched NumPy");
     }
     std::cout << result.dump() << std::endl;
 }

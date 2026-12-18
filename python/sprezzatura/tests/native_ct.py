@@ -1,17 +1,56 @@
 """Independent interpolation differential and saved-grid roundtrip for libwf_ct."""
 
+import base64
 import hashlib
 import json
 import sys
+import sysconfig
 import tempfile
 import unittest
+from importlib import import_module, metadata
+from importlib.util import find_spec
 from pathlib import Path
+from types import ModuleType
 
 import numpy as np
 
 SRC = Path(__file__).resolve().parents[1] / "src"
-sys.path.insert(0, str(SRC))
-from sprezzatura import sampling as candidate
+
+
+def installed_sampling() -> ModuleType:
+    """Verify both wheel members before running the differential."""
+    dist = metadata.distribution("sprezzatura")
+    if not dist.read_text("WHEEL"):
+        raise ImportError("expected an installed sprezzatura wheel")
+    files = {str(entry): entry for entry in dist.files or ()}
+    site = Path(sysconfig.get_path("purelib")).resolve()
+    for name in ("sampling", "_volume"):
+        relative = f"sprezzatura/{name}.py"
+        entry = files.get(relative)
+        path = site / relative
+        spec = find_spec(f"sprezzatura.{name}")
+        if (
+            entry is None
+            or Path(entry.locate()).resolve() != path
+            or spec is None
+            or spec.origin != str(path)
+        ):
+            raise ImportError(f"expected installed SDK module at {path}")
+        digest = hashlib.sha256(path.read_bytes()).digest()
+        if (
+            digest != hashlib.sha256((SRC / relative).read_bytes()).digest()
+            or not entry.hash
+            or entry.hash.mode != "sha256"
+            or entry.hash.value != base64.urlsafe_b64encode(digest).decode().rstrip("=")
+        ):
+            raise ImportError(f"SDK wheel or checkout digest mismatch: {relative}")
+        module = import_module(spec.name)
+        if module.__file__ != str(path):
+            raise ImportError(f"unexpected SDK import: {module.__file__}")
+    return import_module("sprezzatura.sampling")
+
+
+candidate = installed_sampling()
 
 
 def synthetic(folder):

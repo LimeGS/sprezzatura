@@ -9,8 +9,10 @@ enables a separate shared library. It defaults to `OFF`.
 ## C interface and build
 
 Build the sampler in a trusted directory. Run these commands from the
-source root. The differential test uses the SDK from the full checkout,
-Python 3.12, NumPy and a loopback HTTP server.
+source root. For the differential test, install the [SDK wheel](../../ref/sdk.md)
+from this checkout and NumPy in a Python 3.12 environment. The test checks
+the import paths and SHA-256 digests of `sampling.py` and `_volume.py`
+against the installed wheel and the checkout. It uses a loopback HTTP server.
 
 ```sh
 cmake -S . -B build/ct -DWF_CT=ON -DWF_WORKFLOW=ON -DCMAKE_BUILD_TYPE=Release

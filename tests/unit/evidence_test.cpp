@@ -141,6 +141,9 @@ void campaigns(const fs::path& root, Json receipt) {
     jobs.back()["output"] = paired.dump();
     store(root, receipt);
     require(evidence::rows(root).back().at("reference") == evidence::core_pin(), "Schwarz Core reference");
+    jobs.back()["command"] = Args{"bash", "tools/oracles/run.sh", "schwarz_oracle", "exe", "--core", "core"};
+    store(root, receipt);
+    require(evidence::rows(root).back().at("reference") == evidence::core_pin(), "current Schwarz Core reference");
     jobs.back()["command"][1] = "tools/oracles/oracle.py";
     store(root, receipt);
     rejected(root, "wrong verifier command");
@@ -157,7 +160,7 @@ void run(const string& exe) {
     const auto root = workspace.root / "campaign";
     fs::create_directory(root);
     const Args bash{"bash", "tools/oracles/run.sh", "oracle", "--native", "exe"};
-    const Args python{"python", "tools/oracles/oracle.py", "--core", "core", "--case", "ramp"};
+    const Args python{"bash", "tools/oracles/run.sh", "oracle", "--core", "core", "--case", "ramp"};
     Json all = Json::array();
     for (const auto& key : cases) all.push_back(example(key, false, true));
     const auto reference = Json::array({example("ramp", true, false)});

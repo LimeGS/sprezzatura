@@ -157,6 +157,7 @@ jobs:
           echo "CT_SHA256=${ct_digest%% *}" >> "$GITHUB_ENV"
           ctest --test-dir "$RUNNER_TEMP/cpu" --output-on-failure --no-tests=error -R 'grid'
           make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/cpu/sprezzatura-native"
+          ORACLE_PYTHON=python bash tools/oracles/replay.sh unit
           make bench-workflow-check BUILD="$RUNNER_TEMP/cpu"
           make test-packages PYTHON=python OUT="$RUNNER_TEMP/distributions"
           test ! -e "$RUNNER_TEMP/distributions/core"

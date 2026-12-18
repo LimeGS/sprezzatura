@@ -1,10 +1,10 @@
 """Compare a restarted, Python-free CPU process with an uninterrupted installed SDK."""
 
 import argparse
+import hashlib
 import json
 import shutil
 import subprocess
-import sys
 import tempfile
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -13,10 +13,6 @@ from pathlib import Path
 import sprezzatura as sp
 
 _ROOT = Path(__file__).resolve().parents[3]
-if str(_ROOT) not in sys.path:
-    sys.path.insert(0, str(_ROOT))
-
-from tools.oracles import oracle
 
 
 @contextmanager
@@ -37,9 +33,9 @@ def bare_runtime(binary: Path, root: Path) -> Iterator[list[str]]:
 
 def compare(binary: Path, root: Path) -> dict:
     # Two exterior anchors and nonlocal rows across three four-node blocks.
-    problem, reference, manifest = oracle.frozen("coupled")
     source = root / "problem.rows"
-    shutil.copyfile(oracle.FIXTURES / "coupled.rows", source)
+    shutil.copyfile(_ROOT / "tests/fixtures/oracle/coupled.rows", source)
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
     output = root / "output"
     output.mkdir()
     sdk = sp.Session(
@@ -89,21 +85,20 @@ def compare(binary: Path, root: Path) -> dict:
     ).read_bytes() != (root / "sdk" / generation).read_bytes():
         raise ValueError("restarted native checkpoint differs from the SDK")
 
-    metrics = oracle.compare(
-        problem,
-        reference,
-        manifest,
-        list(direct.field),
-        shape=problem.shape,
-        units="turns",
-        mask=manifest["mask"],
+    metrics = json.loads(
+        subprocess.check_output(
+            [_ROOT / "build/oracles/oracle", "--compare", "coupled"],
+            input=json.dumps(
+                {"field": direct.field, "input_sha256": digest}, allow_nan=False
+            ).encode(),
+        )
     )
     if metrics["status"] != "PASS":
         raise ValueError(f"independent coupled system failed: {metrics}")
     return {
         "case": "coupled",
         "binary_sha256": sdk.binary_sha256,
-        "input_sha256": manifest["prepared_sha256"],
+        "input_sha256": digest,
         "problem_sha256": plan.problem_sha256,
         "blocks": plan.blocks,
         "paused_at": paused["iterations"],

@@ -236,6 +236,11 @@ def installed(temp, wheel, version, native, *, bare_runtime=False):
         raise ValueError("SDK integration suite incomplete")
     parity = None
     if bare_runtime:
+        subprocess.run(
+            ["bash", ROOT / "tools/oracles/run.sh", "oracle", "--case", "coupled"],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
         env["PATH"] = _runtime_path(temp, env["PATH"])
         parity = json.loads(
             run(

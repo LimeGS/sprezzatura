@@ -23,3 +23,9 @@ reject "${replay[@]}" ../oracle
 reject "${replay[@]}" oracle --case ramp --core "$work/empty.git"
 grep -q '"status": "FAIL"' "$work/out"
 reject "${replay[@]}" export "$work"
+
+jq '{input_sha256:.prepared_sha256,field:(.exact_field|map(tonumber))}' \
+    "$here/../../tests/fixtures/oracle/constant.json" > "$work/field"
+"$1" --compare constant < "$work/field" | jq -e '.status == "PASS"' >/dev/null
+jq '.field[1]=1' "$work/field" | reject "$1" --compare constant
+jq '.input_sha256=""' "$work/field" | reject "$1" --compare constant

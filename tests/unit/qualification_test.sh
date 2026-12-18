@@ -89,6 +89,8 @@ jq -e --arg head "$(git rev-parse HEAD)" --arg out "$tmp/no output" --arg root "
     ($jobs["grid-reference"].argv | index("python/sprezzatura/tests/native_grid.py") != null) and
     $jobs["slim-host"].argv == ["bash","tools/ci/replay_slim.sh","host",env.SCIENCE_PYTHON] and
     $jobs["fibre-adapter"].argv == ["bash","tools/oracles/fibre.sh",env.SCIENCE_PYTHON,($out + "/ct/sprezzatura-nn")] and
+    $jobs.amg.argv == ["env",("ORACLE_PYTHON=" + env.SCIENCE_PYTHON),"bash","tools/oracles/replay.sh",
+        "amg_oracle",($out + "/native/sprezzatura-native")] and
     $jobs.catalog.argv == ["env",("PYTHON=" + env.PYTHON),"bash","tools/repo/catalog.sh","--check"] and
     $jobs["field-buffers"].argv[2] == "python/sprezzatura/tests/native_buffers.py" and
     all(["gpu-single","gpu-multi"][]; . as $name | $jobs[$name] |

@@ -27,7 +27,7 @@ fixtures available. Each run uses private temporary workspaces.
   trilinear transfer using exact rational restricted systems.
 - `amg_oracle` checks twelve graphs against an independently assembled
   CPU V-cycle and known dyadic fields. Its receipt identifies the C++
-  reference. The [installed Core check](amg_oracle.py) remains necessary
+  reference. The [installed Core check](replay.sh) remains necessary
   for the historical Torch source, version, depth and direction comparison.
 
 ## In-memory tile merge
@@ -45,7 +45,7 @@ build/oracles/tiles_oracle build/oracles/tile_probe
 The separate checker solves the two-tile affine fit with rational
 arithmetic on 71 shared samples. It checks the in-memory mask, field,
 coefficients, polarity, prior, seams and levels. Its receipt identifies
-the probe binary. The [historical comparison](tiles_oracle.py) additionally
+the probe binary. The [historical comparison](replay.sh) additionally
 requires both CLI environments, reader views, file payloads, acceptance
 flags and module pins. Retain that comparison for stored products.
 
@@ -53,7 +53,7 @@ flags and module pins. Retain that comparison for stored products.
 
 Run [replay.sh](replay.sh) explicitly with Bash, Git and Python 3.12.
 It reads the original Python tools, fixtures and tests from commit
-`666a4cb7ee12f948e6507d7556e330d719bf91f1`. Use a full local checkout.
+`0bd9397f5c50de377e88e714e9d41ccfaec51acb`. Use a full local checkout.
 For a shallow checkout or a source export, set `ORACLE_HISTORY` to the
 root of a separate local Git repository containing the pinned objects.
 The script disables Git replacement objects, lazy fetching and network
@@ -82,30 +82,20 @@ and CLI `d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2`.
 Historical runs preserve the checks at that revision. Always run the
 current C++ checks for convergence and generation integrity.
 
-For a frozen ramp campaign, use `bash tools/oracles/replay.sh export "$ORACLE_ROOT"`
-with a new directory. The export includes the original verifier, fixtures
-and benchmark scripts. Keep that directory read-only for the campaign.
+For a [frozen ramp campaign](../../benchmarks/ramp.md), use `ramp.sh`.
+The separate `replay.sh export NEW_DIRECTORY` command preserves the
+original verifier, fixtures and benchmark scripts for inspection.
 All other replay modes clean up their temporary directory.
 
 ## Active callers
 
-- `make check-fast` discovers `tests/unit/oracle_test.py`. It runs the C++
-  regressions and the same historical fixture comparison as CTest
-  `oracle_reference`. The latter requires the local history above.
-- `make parity` and `make verify-pilot` use `tools/repo/check.py`.
-  The direct C++ path covers exact and Schwarz. `CORE=...` selects the
-  Python adapters for the original Core API; `make baseline` runs Core alone.
-  `run.sh` also accepts `--core` with `CORE_PYTHON` set to the interpreter.
-- `tools/qualification/qualification.py` uses the Python entry points for
-  `pcg`, `schwarz` and installed `amg` in the CPU campaign. They run the
-  C++ checks. The optional `--transfer` and `--vectors` outputs carry the
-  validated data for the SciPy and Torch comparisons.
-- `tools/qualification/evidence.py`, `runtime_parity.py`, `benchmarks/coarse.py`
-  and `benchmarks/ramp.py` import `oracle.py`. It uses `ctypes` to load the
-  CMake module `oracle_adapter` for in-process C++ checks. A first call
-  builds the module under `build/oracles`. The coarse benchmark freezes
-  the reference before timing. `make bench` uses the selected paired lock.
-- `benchmarks/tiles_e2.py` uses `tiles_oracle.py` for installed module
-  identities and field writes. `tests/integration/tiles_readers.py` checks
-  the NumPy adapter against the C++ reader checks. The two explicit
-  reference flags on `tiles_oracle.py` select historical Bash replay.
+- `make check-fast` runs the C++ regressions and the historical fixture
+  comparison in `replay_test.sh`. Linux CI also runs the original tests.
+- `make parity` and `make verify-pilot` use `tools/repo/check.sh`.
+  With `CORE=...`, `run.sh` checks the native results before launching
+  the original API comparison. `make baseline` compares Core alone.
+- The CPU campaign pairs `amg-native` with the installed Torch check.
+  `--transfer` on Schwarz and `--vectors` on AMG expose the checked data.
+- The SDK runtime comparison sends a field and the SHA-256 of its input
+  to `oracle --compare coupled` on standard input. The checker uses the
+  frozen full-support mask, ZYX shape and units of turns.

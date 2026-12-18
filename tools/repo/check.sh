@@ -4,7 +4,7 @@ set -euo pipefail
 script=$(realpath -- "$0")
 root=${script%/tools/repo/check.sh}
 FAST=(
-    sources source-tests source-counts unit plan-test certificate sdk-unit package-unit cpu-package image
+    sources source-tests source-counts oracle-unit oracle-history plan-test certificate sdk-unit package-unit cpu-package image
     notebooks native-profiles native-routes science-inventory ci-runner gpu-environment gpu-launcher
     cli-import golden-cpu matrix qualification catalog-test slim-replay slim-unit fibre-history
     studio-unit history sheet-replay docs-audit-test evidence remote-cpu opencode paths core-boundary operation-science
@@ -86,7 +86,8 @@ command_for() {
         sources) cmd=(env "PYTHON=$py" bash tools/repo/sources.sh) ;;
         source-tests) cmd=(env "PYTHON=$py" bash tests/unit/sources_test.sh) ;;
         source-counts) cmd=(env "PYTHON=$py" bash tests/unit/source_counts_test.sh) ;;
-        unit) cmd=("$py" -m unittest discover -s tests/unit -p '*_test.py') ;;
+        oracle-unit) cmd=(bash tools/oracles/run.sh oracle_test) ;;
+        oracle-history) cmd=(bash tools/oracles/replay_test.sh build/oracles/oracle build/oracles/oracle_test) ;;
         plan-test) cmd=(bash tests/unit/plan_test.sh) ;;
         evidence) cmd=(make -f tools/qualification/evidence.mk test) ;;
         remote-cpu) cmd=(bash tests/unit/remote_cpu_test.sh) ;;
@@ -123,15 +124,15 @@ command_for() {
         native) cmd=(bash tests/scripts/native.sh build/pilot ${binary:+"$binary"}) ;;
         schwarz)
             if [[ -n $core ]]; then
-                cmd=("$py" tools/oracles/schwarz_oracle.py "$solver" --core "$core")
+                cmd=(bash tools/oracles/run.sh schwarz_oracle "$solver" --core "$core")
             else
                 cmd=(bash tools/oracles/run.sh schwarz_oracle "$solver")
             fi ;;
         oracle|reference)
             if [[ $1 == reference ]]; then
-                cmd=("$py" tools/oracles/oracle.py --core "$core")
+                cmd=(bash tools/oracles/run.sh oracle --core "$core")
             elif [[ -n $core ]]; then
-                cmd=("$py" tools/oracles/oracle.py --native "$solver" --core "$core")
+                cmd=(bash tools/oracles/run.sh oracle --native "$solver" --core "$core")
             else
                 cmd=(bash tools/oracles/run.sh oracle --native "$solver")
             fi
@@ -176,6 +177,7 @@ if [[ -z $action && $show_commands == true ]]; then action=commands; fi
 py=${PYTHON:-python3.12}
 py=$(type -P "$py" || printf '%s' "$py")
 if [[ $py == */* && $py != /* ]]; then py=$PWD/$py; fi
+export ORACLE_PYTHON="$py"
 case $action in
     doctor) cd "$root"; doctor; exit ;;
     affected) cd "$root"; affected; exit ;;

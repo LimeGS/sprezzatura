@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Explicit offline recovery. Never source this script from the native launchers.
 set -euo pipefail
-readonly pin=666a4cb7ee12f948e6507d7556e330d719bf91f1
+readonly pin=0bd9397f5c50de377e88e714e9d41ccfaec51acb
 readonly core=2a158bd47a8ef9ac188b89c1467e47cd8d433306
 readonly cli=d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2
 root=$(cd "$(dirname "$0")/../.." && pwd -P)

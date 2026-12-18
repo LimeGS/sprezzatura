@@ -77,6 +77,19 @@ Json run_case(const std::string& name, const fs::path& binary) {
 
 int main(int argc, char** argv) {
     using namespace oracle;
+    if (argc == 3 && std::string(argv[1]) == "--compare") {
+        try {
+            const Fixture fixture(argv[2]);
+            const auto input = parse_receipt(std::string(std::istreambuf_iterator<char>(std::cin), {}));
+            require(input.at("input_sha256") == sha(fixture.rows), "prepared input drift");
+            const auto metrics = fixture.compare(input.at("field"));
+            std::cout << metrics.dump() << '\n';
+            return metrics.at("status") != "PASS";
+        } catch (const std::exception& e) {
+            std::cerr << e.what() << '\n';
+            return 1;
+        }
+    }
     Args selected = cases;
     fs::path binary;
     for (int i = 1; i < argc; ++i) {
@@ -85,7 +98,7 @@ int main(int argc, char** argv) {
         else if (flag == "--case" && i+1 < argc &&
                  std::find(cases.begin(), cases.end(), argv[i+1]) != cases.end()) selected = {argv[++i]};
         else {
-            std::cerr << "usage: oracle [--case ramp|coupled|constant] [--native binary]\n";
+            std::cerr << "usage: oracle [--case ramp|coupled|constant] [--native binary] | --compare case\n";
             return 2;
         }
     }

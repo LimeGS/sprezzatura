@@ -22,8 +22,8 @@ done
     .schwarz[0:3] == ["bash","tools/oracles/run.sh","schwarz_oracle"]' >/dev/null
 "${check[@]}" commands --binary "a solver" --core "old core" --case coupled | jq -e '
     .native[-1] == "a solver" and
-    .oracle[1:] == ["tools/oracles/oracle.py","--native","a solver","--core","old core","--case","coupled"] and
-    .schwarz[1:] == ["tools/oracles/schwarz_oracle.py","a solver","--core","old core"]' >/dev/null
+    .oracle == ["bash","tools/oracles/run.sh","oracle","--native","a solver","--core","old core","--case","coupled"] and
+    .schwarz == ["bash","tools/oracles/run.sh","schwarz_oracle","a solver","--core","old core"]' >/dev/null
 
 # Exercise Git discovery and campaign publication without changing the checkout.
 unset $(git rev-parse --local-env-vars)
@@ -37,6 +37,10 @@ set -eu
 printf 'first\nsecond\n'
 EOF
 cat >tools/oracles/run.sh <<'EOF'
+if [[ ${2-} == --core ]]; then
+    [[ $ORACLE_PYTHON == */python && $# == 5 && $1 == oracle && $3 == "old core" && $4 == --case && $5 == ramp ]]
+    exit
+fi
 if [[ $1 == oracle ]]; then
     echo 'oracle error' >&2
     exit 7
@@ -75,8 +79,7 @@ reject parity --campaign "$tmp/campaign"
 cat >"$tmp/python" <<'EOF'
 #!/usr/bin/env bash
 if [[ $1 == --version ]]; then echo "Python 3.12"; exit; fi
-[[ $# == 5 && $1 == tools/oracles/oracle.py && $2 == --core &&
-   $3 == "old core" && $4 == --case && $5 == ramp ]]
+exit 1
 EOF
 chmod +x "$tmp/python"
 PYTHON="$tmp/python" "${check[@]}" baseline --core "old core" --case=ramp \

@@ -104,7 +104,7 @@ Plan plan(const string& action, const fs::path& out, const string& head, const s
         for (const string name : {"pcg", "schwarz"}) {
             const string script = name == "pcg" ? "oracle" : "schwarz_oracle";
             Args argv = reference.empty() ? Args{"bash", "tools/oracles/run.sh", script}
-                                          : Args{core, "tools/oracles/" + script + ".py"};
+                                          : Args{"env", "ORACLE_PYTHON=" + core, "bash", "tools/oracles/run.sh", script};
             if (name == "pcg") argv.push_back("--native");
             argv.push_back(binary);
             if (!reference.empty()) argv.insert(argv.end(), {"--core", reference});
@@ -139,7 +139,8 @@ Plan plan(const string& action, const fs::path& out, const string& head, const s
     if (cpu) {
         for (const auto& [name, script] : fields) add(name, field_command(science, name, script), installed);
         add("amg-native", {"bash", "tools/oracles/run.sh", "amg_oracle", binary}, {"native"});
-        add("amg", {science, "-I", "tools/oracles/amg_oracle.py", binary}, {"native", "installed-identity"});
+        add("amg", {"env", "ORACLE_PYTHON=" + science, "bash", "tools/oracles/replay.sh", "amg_oracle", binary},
+            {"amg-native", "installed-identity"});
         tests("core-cpu", {"--cov=src", "--cov-report=term-missing"});
         Args args{py, "python/sprezzatura/tests/sdk_profile.py", "--output", out / "profiles"};
         if (release) args.push_back("--bare-runtime");

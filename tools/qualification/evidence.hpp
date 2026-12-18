@@ -108,7 +108,7 @@ inline Args selection(const string& name, const Args& command, bool& core, bool&
         if (flag == "--case") {
             require(std::ranges::find(cases, value) != cases.end(), "missing or duplicate case");
             selected = {value};
-        } else require(flag == "--native" || (first == 2 && flag == "--core"), error);
+        } else require(flag == "--native" || flag == "--core", error);
     }
     core = seen.contains("--core");
     native = seen.contains("--native");
@@ -207,8 +207,8 @@ inline void schwarz_metrics(const Json& row, const Fixture& fixture) {
 
 inline void schwarz(const Args& command, const Json& report, Json& inputs) {
     const auto first = launcher(command, "schwarz_oracle");
-    const bool core = first == 2 && command.size() == 5 && command[3] == "--core" &&
-                      !command[4].empty() && !command[4].starts_with("--");
+    const bool core = command.size() == first + 3 && command[first + 1] == "--core" &&
+                      !command.back().empty() && !command.back().starts_with("--");
     require((core || command.size() == first + 1) && !command[first].empty() &&
             !command[first].starts_with("--"), "wrong verifier command");
     const auto binary = report.at("binary_sha256").get<string>();

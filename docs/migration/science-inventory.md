@@ -3,20 +3,22 @@
 Use this index to plan a comparison. Use [qualification](qualification.md) to assess actual results.
 A source match alone cannot show numerical equivalence or release readiness.
 
-Run these commands at the repository root with Python 3.12 or later.
-They use only the standard library. They parse the source without loading a product or running a solver.
+Run these commands at the repository root with Bash, Git, jq, Make, a C++20
+compiler, nlohmann/json, OpenSSL development files and Python 3.12.
+The [syntax reader](../../python/sprezzatura/tests/definition_ast.py) uses the Python standard library.
+It parses the source without loading a product or running a solver.
 
 ```sh
-python -I tools/repo/science_inventory.py
-python -I tools/repo/science_inventory.py --csv > /tmp/science.csv
-python -I tools/repo/science_inventory.py --csv --kind gap
-python -I tools/repo/science_inventory.py --csv --kind review
-python -I tools/repo/science_inventory.py --csv --kind helper > /tmp/science-helpers.csv
-python -I tools/repo/science_inventory.py --csv --role constraints
-python -m unittest discover -s tests -p science_inventory_test.py
+bash tools/repo/science_inventory.sh
+bash tools/repo/science_inventory.sh --csv > /tmp/science.csv
+bash tools/repo/science_inventory.sh --csv --kind gap
+bash tools/repo/science_inventory.sh --csv --kind review
+bash tools/repo/science_inventory.sh --csv --kind helper > /tmp/science-helpers.csv
+bash tools/repo/science_inventory.sh --csv --role constraints
+make -f tools/repo/science_inventory.mk test
 ```
 
-The [tool](../../tools/repo/science_inventory.py) reads the pinned Core source
+The [tool](../../tools/repo/science_inventory.sh) reads the pinned Core source
 from Git and the SDK from `python/sprezzatura/src/sprezzatura`. Use a full clone.
 Core rows retain their historical `components/core/src` paths.
 The initial inventory found 3,429 definition sites in 261 files, including five overload signatures.

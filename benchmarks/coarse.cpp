@@ -1,13 +1,20 @@
 // Paired time to an independently verified solution of the frozen Schwarz cases.
 #include "paired.hpp"
 #include "exact.hpp"
+#include "schwarz.hpp"
 
 using namespace bench;
+
+SchwarzProblem coarse_problem(const oracle::Fixture& fixture, int width) {
+    const auto& p = fixture.problem;
+    return {oracle::sha(p.prepared(true)), p.size(), int(p.rows().size()), width};
+}
 
 void run_case(const Path& exe, const Path& root, std::string name, int width, const Path& harness) {
     auto fixtures = fs::canonical("tests/fixtures/oracle");
     auto source = fixtures / (name + ".rows"), manifest = fixtures / (name + ".json");
     const oracle::Fixture fixture(name);
+    const auto problem = coarse_problem(fixture, width);
     require(digest(manifest) == (name == "coupled" ?
         "c0506a123408f17b687a763de9b35c08eae5d44dbb1b50bfe2b2ac02d58842cc" :
         "e9eb984394a137de0fdb8f885eefb6b0d1fa6bd2b07dfdd888fbe78a5d7b39f3"), "oracle manifest drift");
@@ -16,7 +23,7 @@ void run_case(const Path& exe, const Path& root, std::string name, int width, co
     info["timing"] = "native solve including publication, reload and in-process rational comparison, ns";
     Json spec{{"case", name}, {"warmups", 2}, {"pairs", 10}, {"seed", 723}, {"block_size", width},
               {"factor", 2}, {"budget", 512}, {"binary_sha256", digest(exe)}, {"input_sha256", digest(source)},
-              {"harness_sha256", digest(harness)}, {"paired_sha256", digest("benchmarks/paired.hpp")},
+              {"problem_sha256", problem.id}, {"harness_sha256", digest(harness)}, {"paired_sha256", digest("benchmarks/paired.hpp")},
               {"oracle_sha256", digest("tools/oracles/exact.cpp")}, {"manifest_sha256", digest(manifest)},
               {"host", info}, {"bootstrap_replicates", replicates}};
     publish(root / "protocol.json", spec);
@@ -33,9 +40,8 @@ void run_case(const Path& exe, const Path& root, std::string name, int width, co
         auto start = Clock::now();
         require(row["run"]["returncode"] == 0 && row["run"]["timeout"] == false, "failed solve");
         auto receipt = load(folder / "solve.stdout");
-        require(receipt.at("converged") == true && receipt.at("block_size") == width &&
-                (candidate ? receipt.at("coarse_factor") == 2 : !receipt.contains("coarse_factor")),
-                "unexpected method or convergence");
+        problem.validate(receipt, candidate ? 2 : 0);
+        require(receipt.at("converged") == true, "unexpected convergence");
         auto check = fixture.compare(receipt.at("field"));
         require(check["status"] == "PASS", "independent verification failed");
         check["elapsed_ns"] = elapsed(start);

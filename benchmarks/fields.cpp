@@ -121,7 +121,7 @@ struct Solver {
         probe.fixed = fixed;
         probe.rtol = 1e-12;
         probe.maxiter = 1;
-        Values field(2);
+        Values field(2, NAN);
         solve(probe, WF_FIELD_JACOBI, field);
         require(field == Values{7, 8}, "native field device probe failed");
     }
@@ -180,9 +180,16 @@ Values measure(const Grid& grid, const Solver& device, const Solver& cpu, int re
     auto kind = preconditioner(policy);
     require(!chunk || kind != WF_FIELD_SPECTRAL, "invalid Schwarz policy");
     require(chunk || device.device < 0 || kind == WF_FIELD_JACOBI || kind == WF_FIELD_GEOMETRIC, "invalid CUDA policy");
+    Values scratch(n);
+    auto verify = input;
+    verify.maxiter = 0;
+    verify.initial = field.data();
+    double relative = 0;
     wf_schwarz_report_v1 s{};
     wf_field_report_v1 r{};
     for (int rep = 0; rep <= repeats; ++rep) {
+        std::fill(field.begin(), field.end(), NAN);
+        s = {};
         auto start = Clock::now();
         if (chunk) {
             char error[256]{};
@@ -200,16 +207,18 @@ Values measure(const Grid& grid, const Solver& device, const Solver& cpu, int re
                     s.iterations <= s.sweeps && s.sweeps <= input.maxiter &&
                     s.local_solves == s.tiles * s.sweeps, "invalid Schwarz result");
         } else r = device.solve(input, kind, field);
+        auto duration = elapsed(start);
         require(field.front() == 0 && std::ranges::all_of(field, [](double x) { return std::isfinite(x); }),
                 "invalid field or anchor");
-        if (rep) times.push_back(elapsed(start) * 1e-9);
+        std::fill(scratch.begin(), scratch.end(), NAN);
+        auto check = cpu.solve(verify, WF_FIELD_JACOBI, scratch);
+        require(scratch == field, "CPU residual check changed the field");
+        relative = check.residual_norm / check.residual_scale;
+        require(relative <= rtol, "CPU residual exceeds tolerance");
+        if (rep) times.push_back(duration * 1e-9);
     }
-    input.initial = field.data();
-    input.maxiter = 0;
-    Values scratch(n);
-    auto check = cpu.solve(input, WF_FIELD_JACOBI, scratch);
     row = {{"median_s", distribution(times)["median"]}, {"runs_s", times},
-           {"cpu_relative_residual", check.residual_norm / check.residual_scale}};
+           {"cpu_relative_residual", relative}};
     if (chunk) {
         row["chunk"] = chunk;
         row["local"] = policy;

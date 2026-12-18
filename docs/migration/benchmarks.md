@@ -131,3 +131,9 @@ same executable and partition with resident rows. The candidate spills rows.
 Peak RSS comes from wait4 and includes the short fork phase before exec. A
 shared host and anonymous temporary files limit interpretation of memory and
 storage throughput. Do not promote a default based on this fixture.
+
+The storage, spill and coarse comparisons require CPU FP64 multiplicative
+Schwarz receipts with the expected partition and canonical WFROWS1 digest.
+The integer storage fixtures have pinned canonical bytes. The [exact
+oracle](../../tools/oracles/exact.cpp) generates the canonical ramp and
+coupled inputs independently of the executable.

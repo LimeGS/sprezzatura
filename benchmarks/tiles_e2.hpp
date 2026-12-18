@@ -43,6 +43,15 @@ inline void validate(const Json& receipt, const std::string& problem, Shape dims
         require(receipt.at("method") == "jacobi-pcg" && receipt.at("converged") == true, "tile did not converge");
 }
 
+inline void validate_merge(const Json& receipt) {
+    auto& meta = receipt.at("result");
+    require(receipt.at("status") == "COMPLETE" && receipt.at("last_stage") == "field" &&
+            meta.at("method") == "tile-merge" && meta.at("pairs") == 1 && meta.at("converged").is_null() &&
+            meta.at("signs") == Json::array({1, -1}) && meta.at("observed") == nodes && meta.at("stored") == nodes &&
+            meta.contains("anchors") && meta.at("anchors") == Json::array({"coarse", "coarse"}),
+            "incorrect tile join");
+}
+
 inline Strings generations(const Path& directory, const std::string& problem, int steps) {
     Strings chain(steps + 1);
     for (auto& entry : fs::directory_iterator(directory)) {

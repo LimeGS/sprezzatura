@@ -1,7 +1,6 @@
 // Measure zero and tile-seeded corrections against one physical objective.
 #include "tiles_e2.hpp"
 #include "wf/arrays.hpp"
-#include "wf/tile_merge.hpp"
 
 namespace e2 {
 using wf::flow::Array;
@@ -91,26 +90,8 @@ Values initialize(const Path& exe, const Path& root, const Values& data, Clock::
     boundary = Clock::now();
     auto result = command(root, {exe.parent_path() / "sprezzatura", "scroll", "merge", "--config", "TILES.json",
                                  "--output", "merged"}, "merge");
-    auto& meta = result.at("result");
-    require(meta.at("method") == "tile-merge" && meta.at("pairs") == 1 && meta.at("converged").is_null() &&
-            meta.at("signs") == Json::array({1, -1}) && meta.at("observed") == nodes && meta.at("stored") == nodes,
-            "incorrect tile join");
+    validate_merge(result);
     return read_seed(root);
-}
-
-// The native CLI omits the anchor label. Replay the SDK merge outside the timing boundary.
-void check_anchor(const Path& root, const Values& seed) {
-    std::vector<wf::flow::Tile> tiles;
-    for (size_t k : {0, 1}) {
-        auto dir = root / ("solve-" + std::to_string(k));
-        tiles.push_back({{0, 0, k * 16}, load_array(dir / "tile.npy"), load_array(dir / "mask.npy")});
-    }
-    auto phase = load_array(root / "phase.npy");
-    wf::flow::MergeOptions options;
-    options.phase = &phase;
-    options.prior_geometry = wf::flow::Geometry{{}, {4, 4, 4}};
-    auto merged = wf::flow::merge_tiles(tiles, {5, 5, 48}, {{}, {2, 2, 2}}, load_array(root / "prior.npy"), 8, options);
-    require(merged.anchors == Strings{"coarse", "coarse"} && merged.field.data == seed, "wrong tile anchor");
 }
 
 auto ns(Clock::time_point a, Clock::time_point b) {
@@ -147,7 +128,6 @@ Json trial(const Path& exe, const Path& folder, const Fixture& f, bool warm) {
     require(reloaded.shape == dims && reloaded.data == field, "published field changed");
     auto output_sha = digest(output), seed_sha = seed_digest(seed);
     auto end = Clock::now();
-    if (warm) check_anchor(folder, seed);
     return {{"run", {{"elapsed_ns", ns(start, verified)}}}, {"check", {{"elapsed_ns", ns(verified, end)}}},
             {"times_ns", {{"tiles", ns(start, boundary)}, {"merge", ns(boundary, ready)},
                           {"schwarz", ns(ready, verified)}, {"verify_publish", ns(verified, end)}, {"total", ns(start, end)}}},

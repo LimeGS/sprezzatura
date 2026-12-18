@@ -31,7 +31,7 @@ inline std::pair<Shape, Shape> crop(Shape shape, int64_t size, const Json& where
     return {lo, hi};
 }
 
-inline Json stage_seconds(const Path& events) {
+inline Json stage_seconds(const Path& events, std::string_view field_status = {}) {
     std::istringstream input(read(events));
     std::map<std::string, double> start;
     auto out = Json::object();
@@ -40,7 +40,11 @@ inline Json stage_seconds(const Path& events) {
         if (e["event"] != "stage.start" && e["event"] != "stage.end") continue;
         auto stage = e.at("stage").get<std::string>();
         if (e["event"] == "stage.start") start[stage] = e.at("elapsed_s");
-        else if (start.contains(stage)) out[stage] = e.at("elapsed_s").get<double>() - start.at(stage);
+        else if (start.contains(stage)) {
+            if (stage == "field" && !field_status.empty())
+                require(e.at("status") == field_status, "field event disagrees with receipt");
+            out[stage] = e.at("elapsed_s").get<double>() - start.at(stage);
+        }
     }
     return out;
 }

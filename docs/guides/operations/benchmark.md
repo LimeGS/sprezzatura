@@ -26,8 +26,8 @@ In `real` mode the coarse stage runs the real recipe on its whole grid. It
 prepares every input as a full run does, so `scroll_seconds_prepare` is the
 measured prepare time. The solve stops after `--coarse-iterations`. The
 harness copies the recipe into a directory of links to the recipe's own
-directory, so relative input paths still resolve. It overrides `maxiter`
-and `rtol`, and `device` if you give `--coarse-device`. It does not change
+directory, so relative input paths still resolve. It overrides `maxiter`,
+`rtol` for resident solves, and `device` if you give `--coarse-device`. It does not change
 the original files.
 
 ## Run it
@@ -70,6 +70,13 @@ mode, the host (CPU, threads, RAM, GPUs, driver and PCIe link), the binary
 digest, the options and one entry per stage. A failed stage records its
 error and the other stages still run. The exit code is 1 if any stage
 failed.
+
+For resident PCG, the native failure diagnostic must identify
+`reason: iteration_limit` before the benchmark can count an unconverged
+solve. A session must report `PAUSED` at the iteration limit with a
+generation digest. Both paths require the requested iteration count,
+zero anchor error, a residual above tolerance and matching field events.
+An early failure supplies no rate. Rebuild the CLI with the harness.
 
 ## Read the result
 

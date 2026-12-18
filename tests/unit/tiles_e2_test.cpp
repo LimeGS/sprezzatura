@@ -77,6 +77,19 @@ void restart(const Path& root) {
 }
 
 void execution() {
+    Json merge{{"status", "COMPLETE"}, {"last_stage", "field"},
+               {"result", {{"method", "tile-merge"}, {"converged", nullptr}, {"pairs", 1},
+                           {"anchors", {"coarse", "coarse"}}, {"signs", {1, -1}},
+                           {"observed", nodes}, {"stored", nodes}}}};
+    validate_merge(merge);
+    merge["status"] = "PAUSED";
+    rejects([&] { validate_merge(merge); }, "tile join");
+    merge["status"] = "COMPLETE";
+    merge["result"]["anchors"][1] = "planar_axis";
+    rejects([&] { validate_merge(merge); }, "tile join");
+    merge["result"].erase("anchors");
+    rejects([&] { validate_merge(merge); }, "tile join");
+
     Json receipt{{"backend", "cpu"}, {"precision", "float64"}, {"problem_sha256", "original"},
                  {"nodes", 1200}, {"method", "multiplicative-schwarz"}, {"block_size", 96},
                  {"blocks", 13}, {"iterations", 4}};

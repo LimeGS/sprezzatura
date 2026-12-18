@@ -156,7 +156,10 @@ one implicit zero anchor and no extra rows. The coarse sample takes every
 second node on each axis and doubles the spacing. It measures a smaller
 problem and does not replace the production coarse recipe. The optional
 CPU Schwarz run uses the full grid with halo two and trilinear factor four.
-The SDK recomputes the free residual at zero iteration budget on the CPU.
+After each grid solve, including warmup, the harness checks every output
+and the anchor. The SDK recomputes the free residual at zero iteration
+budget on the CPU. These checks run outside the grid timer.
+`cpu_relative_residual` reports the final repetition.
 Use `--policy geometric` to measure a V-cycle or `--device cuda:0` for
 resident GPU timing with a matching CUDA build.
 

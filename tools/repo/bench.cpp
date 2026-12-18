@@ -1,7 +1,6 @@
 // Stage throughput and whole-scroll estimates from native receipts.
 #include "stages.hpp"
 #include "wf/arrays.hpp"
-#include <regex>
 
 using namespace bench;
 
@@ -44,18 +43,27 @@ Json machine(const Path& root) {
     return result;
 }
 
-std::pair<double, Json> launch(const Strings& cmd, const Path& log, bool field = false) {
+std::pair<double, Json> launch(const Strings& cmd, const Path& log) {
     auto output = log.parent_path() / ".stdout";
     File out(output), err(log);
     auto p = execute(cmd, ".", out.fd, err.fd);
     auto data = trim(read(output));
     fs::remove(output);
-    if (p.code && !(field && p.code == 1)) {
+    if (p.code) {
         auto errors = read(log);
+        constexpr std::string_view prefix = "sprezzatura: failure error: field failed convergence or independent verification: ";
+        if (cmd[1] == "field" && p.code == 1 && data.empty() && errors.starts_with(prefix)) {
+            auto receipt = Json::parse(errors.substr(prefix.size()));
+            require(receipt.at("reason") == "iteration_limit" && receipt.at("method") == "pcg",
+                    "field verification failed");
+            return {p.ns * 1e-9, {{"status", "BUDGET"}, {"result", receipt}}};
+        }
         throw std::runtime_error(cmd[0] + " " + cmd[1] + " exited " + std::to_string(p.code) + ": " +
                                  errors.substr(errors.size() > 2000 ? errors.size() - 2000 : 0));
     }
     auto value = Json::parse(data.substr(data.rfind('\n') + 1), nullptr, false);
+    if (cmd[1] == "field")
+        require(value.at("status") == "COMPLETE" || value.at("status") == "PAUSED", "unexpected field status");
     return {p.ns * 1e-9, value.is_discarded() ? Json(nullptr) : value};
 }
 
@@ -222,18 +230,32 @@ Json coarse(const Json& a, const Path& work, Shape full) {
     auto nodes = windows(recipe.at("grid").at("shape_zyx").get<Shape>(), 1);
     if (real) scroll_nodes = nodes;
     auto [wall, result] = launch({a.at("exe"), "field", "--config", config, "--output", work / "f"},
-                                 work / "field.log", true);
-    auto events = work / "f.events.jsonl";
-    auto stages = stage_seconds(events);
-    auto log = read(work / "field.log") + result.dump();
-    std::regex pattern(R"(\\?"iterations\\?":\s*(\d+))");
-    int iterations = 0;
-    for (std::sregex_iterator it(log.begin(), log.end(), pattern), end; it != end; ++it)
-        iterations = std::stoi(it->str(1));
-    if (!iterations && read(events).find(R"("stage":"field","status":"paused")") != std::string::npos)
-        iterations = solver.at("maxiter");
-    require(stages.contains("field") && iterations, "field stage did not run: " +
-            log.substr(log.size() > 2000 ? log.size() - 2000 : 0));
+                                 work / "field.log");
+    const auto& receipt = result.at("result");
+    const auto& count = receipt.at("iterations");
+    require(count.is_number_integer() && count > 0 && count <= solver.at("maxiter") &&
+            receipt.at("max_anchor_error") == 0, "invalid field iteration count or anchor");
+    int iterations = count;
+    bool session = solver.value("mode", "resident") == "session";
+    bool paused = result.at("status") == "PAUSED" && result.at("reason") == "iteration_limit";
+    bool exhausted = result.at("status") == "BUDGET";
+    if (paused || exhausted) {
+        require(paused == session && receipt.at("mode") == (session ? "session" : "resident") &&
+                count == solver.at("maxiter") && receipt.at("converged") == false &&
+                (!paused || hex_digest(receipt.at("generation_sha256"))) &&
+                (!exhausted || (solver.value("method", "pcg") == "pcg" &&
+                                receipt.at("verification_rtol") == solver.at("rtol"))), "unexpected field stop");
+        double scale = receipt.at("scale"), rtol = receipt.at("verification_rtol");
+        require(scale > 0 && rtol > 0 && receipt.at("residual").get<double>() > scale * rtol,
+                "inconsistent budget exhaustion");
+    } else {
+        require((result.at("status") == "COMPLETE" ||
+                 (result.at("status") == "PAUSED" && result.at("reason") == "stage_limit")) &&
+                result.at("last_stage") == "field" && receipt.at("converged") == true,
+                "field stage failed");
+    }
+    auto stages = stage_seconds(work / "f.events.jsonl", paused ? "paused" : exhausted ? "failed" : "ok");
+    require(stages.at("field").get<double>() > 0, "missing field duration");
     double prep = stages.value("prepare", 0.), field = stages.at("field"), per = field / iterations;
     Json row{{"input", real ? "real recipe" : "synthetic planar grid without fibre rows"}, {"nodes", nodes},
              {"device", solver.value("device", "cpu")}, {"dtype", solver.value("dtype", "float64")},
@@ -242,7 +264,7 @@ Json coarse(const Json& a, const Path& work, Shape full) {
              {"seconds_per_iteration", per ? Json(rounded(per, 5)) : Json(nullptr)},
              {"node_iterations_per_second", per ? Json(std::nearbyint(nodes / per)) : Json(nullptr)},
              {"prepare_nodes_per_second", prep ? Json(std::nearbyint(nodes / prep)) : Json(nullptr)},
-             {"note", "fixed iteration budget, not converged by design"}};
+             {"note", paused || exhausted ? "iteration budget exhausted" : "converged"}};
     if (scroll_nodes && per) {
         row["scroll_nodes"] = std::nearbyint(scroll_nodes);
         row["scroll_seconds_prepare"] = rounded(prep * scroll_nodes / nodes, 1);

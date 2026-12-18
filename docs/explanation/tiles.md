@@ -85,7 +85,9 @@ The reference starts at zero. The candidate solves two overlapping 5 × 5 × 32
 restrictions independently with native FP64 Jacobi PCG. The second tile has
 reversed orientation. The native `scroll merge` command merges the two fields
 and masks from the generated recipe. The historical reader check above
-remains separate. A coarse ramp determines polarity. Its values never enter the global
+remains separate. The measured merge must report `COMPLETE`, signs
+`[1,-1]` and both orientation anchors as `coarse` in `merge.stdout`.
+A coarse ramp determines polarity. Its values never enter the global
 objective. The candidate requires full merged support and a finite
 initial relative residual above 1e-9.
 

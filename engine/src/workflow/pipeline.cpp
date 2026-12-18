@@ -183,7 +183,10 @@ std::string external_field(const Recipe& r,const Path& dir) {
         for (auto& x:merged.levels) x*=r.sheet_step;
         field=std::move(merged.field);
         mask=std::move(merged.mask);
+        Json::List anchors;
+        for (const auto& anchor:merged.anchors) anchors.emplace_back(anchor);
         result << R"({"method":"tile-merge","converged":null,"statistics_unit":"turns","signs":)" << numbers(merged.signs)
+               << R"(,"anchors":)" << Json(std::move(anchors)).dump()
                << R"(,"pairs":)" << merged.pairs << R"(,"frustrated":)" << merged.frustrated
                << R"(,"components":)" << merged.components << R"(,"stored":)" << merged.stored
                << R"(,"worst_p95_abs_dW":)" << merged.worst_p95_abs_dW
@@ -324,6 +327,10 @@ std::string solve_stage(const Recipe& r,const RunOptions& o,const Path& dir,bool
     if (r.persistent) result << R"(,"generation_sha256":)" << quote_json(generation);
     if (std::isfinite(check.field_error_bound))
         result << R"(,"field_error_bound":)" << check.field_error_bound;
+    if (!r.persistent && !solution.converged && !check.converged && !r.solver.field_atol &&
+        r.solver.method=="pcg" && solution.iterations==r.solver.maxiter && check.max_anchor_error==0 &&
+        check.residual>r.solver.rtol*check.scale)
+        result << R"(,"reason":"iteration_limit")";
     result << '}';
     if (!ok) {
         if (!r.persistent || solution.converged)

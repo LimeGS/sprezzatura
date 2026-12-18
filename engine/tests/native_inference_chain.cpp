@@ -290,6 +290,7 @@ Members check_surface(const Path& dir, const Json& tile) {
             ++matches;
             auto pos = check_layout(data, sizeof(T) == 4 ? "<f4" : "<f8",
                                     values.size() == 3 ? "16, 16, 16, 3" : "16, 16, 16", name);
+            require(pos % 64 == 0, "unaligned NPY member: " + name);
             for (int i = 0; i < 4096; ++i) {
                 for (T expected : values) {
                     if (name == "feather.npy") {
@@ -335,6 +336,16 @@ void check_surface_mutations(const Members& original, const Json& tile) {
         for (auto& [key, data] : members)
             if (key == name) data.replace(data.find(from), from.size(), to);
         reject(members, "unexpected NPY layout: " + name);
+    }
+    // SDK-113: keep the payload intact and rebuild the ZIP and receipt after removing one padding byte.
+    for (std::size_t i = 0; i < original.size(); ++i) {
+        auto members = original;
+        auto& [name, data] = members[i];
+        const auto padding = npy_offset(data) - 2;
+        require(data.at(padding) == ' ', "expected NPY padding: " + name);
+        data.erase(padding, 1);
+        data.replace(8, 2, pack(uint16_t(sample<uint16_t>(data, 8) - 1)));
+        reject(members, "unaligned NPY member: " + name);
     }
     auto extra = original;
     extra.emplace_back("embedding.npy", original.front().second);

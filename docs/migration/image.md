@@ -1,6 +1,6 @@
 # Local Studio worker image
 
-Build the CPU worker from the same committed revision as the API. Stage only tracked CMake, engine, worker and Dockerfile inputs. Verify the Core wheel against its tree and pins separately. The C++ worker image contains no Python wheel.
+Build the CPU worker from the same committed revision as the API. Stage only tracked CMake, engine, worker and Dockerfile inputs. Verify the Core and SDK wheels against their trees and pins separately. The C++ worker image contains no Python wheel.
 
 ```sh
 make test-packages OUT=/tmp/sprezzatura-dist

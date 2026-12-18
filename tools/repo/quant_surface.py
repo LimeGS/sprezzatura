@@ -12,16 +12,14 @@ from pathlib import Path
 import numpy as np
 
 if __package__:
-    from . import quant_bench, quant_replay
-    from .quant_geometry import SUPPORT_LOGIT
-    from .quant_pipeline import check, digest, read, save
+    from . import quant_replay
+    from .quant_pipeline import check, check_surface_input, digest, read, save
 else:
-    import quant_bench
     import quant_replay
-    from quant_geometry import SUPPORT_LOGIT
-    from quant_pipeline import check, digest, read, save
+    from quant_pipeline import check, check_surface_input, digest, read, save
 
 SCALES = ("scaled", "raw")
+SUPPORT_LOGIT = np.float32(-1.38629436)
 
 
 def compare(a, b, pitch):
@@ -32,9 +30,11 @@ def compare(a, b, pitch):
     old, new = a[0] >= SUPPORT_LOGIT, b[0] >= SUPPORT_LOGIT
     common = old & new
     delta = a[1][common].astype(float) - b[1][common]
+    counts = {"scaled": int(old.sum()), "raw": int(new.sum())}
+    size = sum(counts.values())
     result = {
-        "support_voxels": {"scaled": int(old.sum()), "raw": int(new.sum())},
-        "band_dice": quant_bench.dice(old, new),
+        "support_voxels": counts,
+        "band_dice": 2 * delta.size / size if size else None,
         "common": delta.size,
         "phase_mae_turns": float(np.mean(abs(delta))) if delta.size else None,
     }
@@ -232,7 +232,7 @@ def main(argv=None):
         (out / f"{name}.log").write_text(result.stderr)
         if result.returncode:
             raise RuntimeError(result.stderr[-1000:])
-        quant_bench.check_surface_input(result.stderr, name)
+        check_surface_input(result.stderr, name)
         check(path.stat().st_size == 20 * side**3, "wrong native map size")
         tensor = np.memmap(path, mode="r", dtype="=f4", shape=(5, side, side, side))
         maps.append(tensor[(slice(None), *crop)])

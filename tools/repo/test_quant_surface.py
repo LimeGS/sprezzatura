@@ -2,6 +2,7 @@
 
 import json
 import os
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -11,20 +12,20 @@ from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
-import quant_bench
+import quant_pipeline
 import quant_surface as surface
 
 
 class SurfaceTests(unittest.TestCase):
     def test_old_binary_is_scaled_only(self):
-        quant_bench.check_surface_input("", "scaled")
+        quant_pipeline.check_surface_input("", "scaled")
         for text in (
             "",
             "surface_input scaled",
             "surface_input raw\nsurface_input raw",
         ):
             with self.assertRaisesRegex(ValueError, "surface input"):
-                quant_bench.check_surface_input(text, "raw")
+                quant_pipeline.check_surface_input(text, "raw")
 
     def test_spacing_uses_same_interior_support_and_physical_units(self):
         a = np.zeros((5, 8, 8, 8), dtype="f4")
@@ -121,18 +122,16 @@ sys.stdout.buffer.write(struct.pack("=f",value)*len(ct)*5)
                     (output / f"{mode}.log").read_text().strip(),
                     f"surface_input {mode}",
                 )
-            cmd = ["quant_bench.py", str(binary), "winding", str(cube), "32", str(cube)]
+            cmd = [quant_pipeline.OFFLINE, "bench", binary, "winding", cube, "32", cube]
             for option, expected in (
                 ([], "scaled"),
                 (["--surface-input", "raw"], "raw"),
             ):
-                with (
-                    patch.object(sys, "argv", cmd + option),
-                    patch.dict(os.environ, SPREZZATURA_NN_SURFACE_INPUT="raw"),
-                    redirect_stdout(StringIO()) as out,
-                ):
-                    quant_bench.main()
-                self.assertEqual(json.loads(out.getvalue())["surface_input"], expected)
+                with patch.dict(os.environ, SPREZZATURA_NN_SURFACE_INPUT="raw"):
+                    out = json.loads(subprocess.check_output(cmd + option))
+                self.assertEqual(out["surface_input"], expected)
+                for mode in ("weights", "both"):
+                    self.assertEqual(out["windows"][0][mode]["phase_mae_turns"], 1)
 
     def test_diagnostic_requires_direct_level(self):
         plan = {"surface": {"level": 0}}

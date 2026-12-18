@@ -4,8 +4,53 @@ Historical procedure. The published checkpoints are retired and the native
 worker rejects their digests. Preserve these examples for interpreting archived
 [benchmark](native-quant-bench.md) results. The profile workflow adds named
 layer selection, SmoothQuant, independent geometric validation and optional
-window retries. The runtime remains C++20. The offline driver uses Python
-3.12 and NumPy. SciPy speeds up nearest-neighbour checks on large crops.
+window retries. The offline C++20 program `quant-offline` fits adapters,
+searches layer profiles, evaluates geometry and audits retries. The study
+driver, dataset builder and reconstruction replay still use Python 3.12 and NumPy.
+
+## Build the offline tools
+
+Use a POSIX system with OpenSSL, zlib, the LAPACKE development library
+and nlohmann-json 3.10 or later. LAPACKE supplies the linear solve and SVD.
+The offline tools use nlohmann-json for the mutable study records.
+The worker keeps its own profile reader. These tools have a separate build
+and do not enter the worker package.
+
+```sh
+cmake -S tools/repo/quant -B build/quant -DCMAKE_BUILD_TYPE=Release
+cmake --build build/quant --parallel 1
+ctest --test-dir build/quant --output-on-failure
+export SPREZZATURA_QUANT_OFFLINE="$PWD/build/quant/quant-offline"
+```
+
+The drivers default to `build/cpp/quant-offline`. Select an alternate build
+with `SPREZZATURA_QUANT_OFFLINE`. A study binds the executable hash.
+Choose a new study directory when switching from the historical Python tools.
+
+Use `quant-offline geometry KIND REFERENCE CANDIDATE` for two native exports
+in the same spatial frame. Select `fibres`, `field`, `mesh`, `uv` or `grid`.
+The [native array reader](../../ref/native-arrays.md) controls NPY and NPZ
+input limits. Use `quant-offline distill PROFILE TEACHER STUDENT [RANK [STEPS]]`
+with a base profile in worker JSON format and paired native float32 NCZYX
+calibration maps. The output is the `output_adapter` object. The layer digest
+uses the number tokens in the profile. Preserve them when attaching the adapter.
+
+`quant-offline search` reads one JSON line with `calibration` and the study
+options (`formats`, `objective`, `budget`, `native_only`, `sensitivity`,
+`sensitivity_history`, `reference_ms`, `baseline_ms`, `alphas`, `clips`).
+For each `{"evaluate": layers}` line, supply one JSON line with the measured
+`passed` and `penalty` and any timing or retry fields. The final line includes
+`layers` and `history`. Only a measured passing trial can populate `layers`.
+The driver keeps the best supported rejection separately for diagnosis.
+
+`quant-offline evaluate` reads one JSON line with `model`, `side`, `border`,
+`reference` and `candidate`. Supply the two file paths in native float32
+NCZYX order. Each window has two channels for Qual or five for Winding.
+Qual also needs a `worker` path. The optional `device` defaults to `cpu`.
+Use `limits` to override named thresholds. The output contains one row per
+window. Pass these rows as `{"rows": [...]}` to `quant-offline fit-policy`.
+Use `quant-offline audit` with `policy` and held-out `rows` to count missed
+failures and retries before substitution.
 
 ## Run a study
 
@@ -85,7 +130,7 @@ is a pre-solver approximation. Real support depends on the blended probability,
 invalid samples and a nonzero gradient.
 
 Set limits before search, for example `--limit max_level_change=0.001`.
-The file `tools/repo/quant_geometry.py` lists every key. The raw penalty
+Run `quant-offline defaults qual` or `quant-offline defaults winding` to list every key. The raw penalty
 is the maximum ratio of observed error to allowed error. Empty masks
 leave some metrics undefined. Include foreground-rich regions and inspect
 per-window counts. A phase rounding change alone cannot establish a jump

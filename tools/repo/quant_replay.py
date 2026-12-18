@@ -11,10 +11,12 @@ from pathlib import Path
 
 import numpy as np
 
-if __package__:
-    from .quant_geometry import compare_products
-else:
-    from quant_geometry import compare_products
+OFFLINE = Path(
+    os.getenv(
+        "SPREZZATURA_QUANT_OFFLINE",
+        Path(__file__).resolve().parents[2] / "build/cpp/quant-offline",
+    )
+).resolve()
 
 
 LIMITS = {
@@ -205,7 +207,15 @@ def uv_area_error(path):
 
 
 def compare(a, b, recipe):
-    metrics = {k: compare_products(k, a[k], b[k]) for k in a}
+    metrics = {}
+    for kind, reference in a.items():
+        process = subprocess.run(
+            [OFFLINE, "geometry", kind, reference, b[kind]],
+            capture_output=True,
+            check=False,
+        )
+        check(process.returncode == 0, process.stderr.decode(errors="replace"))
+        metrics[kind] = json.loads(process.stdout)
     if "field" in metrics:
         uv = metrics["uv"]
         uv["reference_relative_area_error_p95"] = uv_area_error(a["uv"])

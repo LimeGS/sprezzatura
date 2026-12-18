@@ -17,16 +17,13 @@ from pathlib import Path
 import numpy as np
 
 if __package__:
-    from . import quant_bench, quant_dataset, quant_distill, quant_replay
-    from . import quant_geometry as geo
-    from . import quant_search as search
+    from . import quant_dataset, quant_replay
 else:
-    import quant_bench
     import quant_dataset
-    import quant_distill
-    import quant_geometry as geo
     import quant_replay
-    import quant_search as search
+
+
+OFFLINE = quant_replay.OFFLINE
 
 
 def digest(path):
@@ -58,6 +55,49 @@ def read(path):
 def check(ok, message):
     if not ok:
         raise ValueError(message)
+
+
+def check_surface_input(log: str, expected: str) -> None:
+    """Old native benchmarks always used scaled CT and omitted the marker."""
+    markers = [line for line in log.splitlines() if line.startswith("surface_input")]
+    if not markers and expected == "scaled":
+        return
+    if expected not in ("scaled", "raw") or markers != [f"surface_input {expected}"]:
+        raise ValueError("native benchmark surface input mismatch")
+
+
+def offline(command, *args, **request):
+    result = subprocess.run(
+        [OFFLINE, command, *args],
+        input=encoded(request) if request else b"",
+        capture_output=True,
+        check=False,
+    )
+    check(result.returncode == 0, result.stderr.decode(errors="replace"))
+    return json.loads(result.stdout)
+
+
+def search(calibration, evaluate, **options):
+    """Supply full study evaluations to the native search in proposal order."""
+    request = {"calibration": calibration}
+    request.update({k: v for k, v in options.items() if v is not None})
+    with subprocess.Popen(
+        [OFFLINE, "search"], stdin=subprocess.PIPE, stdout=subprocess.PIPE
+    ) as process:
+        try:
+            while True:
+                process.stdin.write(encoded(request) + b"\n")
+                process.stdin.flush()
+                line = process.stdout.readline()
+                check(line, "offline search terminated before returning a history")
+                response = json.loads(line)
+                if "evaluate" not in response:
+                    check(process.wait() == 0, "offline search failed")
+                    return response
+                request = evaluate(response["evaluate"])
+        except BaseException:
+            process.kill()
+            raise
 
 
 def forward_median(timing):
@@ -132,7 +172,7 @@ class Study:
         )
         check(a.budget > 0, "positive search budget required")
         self.worker = a.worker or a.binary.with_name("sprezzatura-nn")
-        limits = dict(geo.DEFAULT_LIMITS[a.model])
+        limits = offline("defaults", a.model)
         for pair in a.limit:
             name, value = pair.split("=", 1)
             check(name in limits, f"unknown {a.model} limit {name}")
@@ -198,12 +238,8 @@ class Study:
                 Path(f).name: digest(f)
                 for f in (
                     __file__,
-                    quant_bench.__file__,
-                    geo.__file__,
-                    search.__file__,
-                    search.quant_cost.__file__,
+                    OFFLINE,
                     quant_dataset.__file__,
-                    quant_distill.__file__,
                     quant_replay.__file__,
                 )
             },
@@ -295,7 +331,7 @@ class Study:
             if proc.returncode:
                 raise RuntimeError(proc.stderr[-4000:])
             if self.args.model == "winding":
-                quant_bench.check_surface_input(proc.stderr, self.args.surface_input)
+                check_surface_input(proc.stderr, self.args.surface_input)
             if warmup:
                 dst.seek(self.maps * self.side**3 * 4)
                 with output.open("wb") as out:
@@ -386,16 +422,10 @@ class Study:
                     student, _ = self.forward(
                         "calibration", "profile", Path(tmp) / "student.bin", path
                     )
-                    teacher = np.memmap(
-                        self.root / "calibration.bin",
-                        mode="r",
-                        dtype="=f4",
-                        shape=student.shape,
+                    self.adapters[key] = offline(
+                        "distill", path, self.root / "calibration.bin", student.filename
                     )
-                    self.adapters[key] = quant_distill.fit(
-                        "winding", teacher, student, profile=base
-                    )
-                    del student, teacher
+                    del student
             base["output_adapter"] = self.adapters[key]
         return base
 
@@ -468,20 +498,31 @@ class Study:
             path = Path(d) / "candidate.json"
             save(path, self.raw_profile(profile))
             pred, timing = self.forward(split, "profile", Path(d) / "maps.bin", path)
-            rows = []
-            for item, x, y in zip(self.windows(split), ref, pred, strict=True):
-                y = protected_maps(
-                    x, y, self.args.reference_border, self.args.protect_phase
+            if self.dual:
+                # Reuse the same corrected maps for geometry and reconstruction.
+                del pred
+                pred = np.memmap(
+                    Path(d) / "maps.bin", mode="r+", dtype="=f4", shape=ref.shape
                 )
-                row = geo.evaluate(
-                    self.args.model,
-                    x,
-                    y,
-                    self.args.border,
-                    self.worker,
-                    self.args.device,
-                    self.info["limits"],
-                )
+                for x, y in zip(ref, pred, strict=True):
+                    y[:] = protected_maps(
+                        x, y, self.args.reference_border, self.args.protect_phase
+                    )
+                pred.flush()
+            rows = offline(
+                "evaluate",
+                model=self.args.model,
+                side=self.side,
+                border=self.args.border,
+                worker=str(self.worker),
+                device=self.args.device,
+                reference=str(ref.filename),
+                candidate=str(pred.filename),
+                limits=self.info["limits"],
+            )
+            for index, (item, x, y, row) in enumerate(
+                zip(self.windows(split), ref, pred, rows, strict=True)
+            ):
                 if item["sha256"] in self.plans:
                     plan = dict(
                         self.plans[item["sha256"]],
@@ -497,10 +538,10 @@ class Study:
                         Path(item["path"]),
                         x,
                         y,
-                        Path(d) / str(len(rows)),
+                        Path(d) / str(index),
                     )
                     combine_reconstruction(row, result)
-                rows.append(dict(row, sha256=item["sha256"]))
+                row["sha256"] = item["sha256"]
             del pred
         timing["reference_pass_required"] = self.dual
         result = dict(
@@ -528,14 +569,15 @@ class Study:
 
     def sensitivity(self):
         a = self.args
-        history = search.sensitivity(
+        history = search(
             self.cal,
             self.evaluate,
+            sensitivity=True,
             budget=a.sensitivity_budget,
             objective=a.objective,
             formats=a.formats,
             native_only=a.accelerate,
-        )
+        )["history"]
         save(self.root / "sensitivity.json", history)
         return history
 
@@ -550,7 +592,7 @@ class Study:
                 raw = dict(raw, latency_ms=raw["latency_ms"] + baseline_ms)
             if not a.adaptive:
                 return raw
-            policy = geo.fit_policy(raw["windows"])
+            policy = offline("fit-policy", rows=raw["windows"])
             evaluation = dict(raw, passed=acceptable(raw, policy, a.max_retry))
             retries = policy["calibration"]["fallback_fraction"]
             evaluation["retry_fraction"] = retries
@@ -564,7 +606,7 @@ class Study:
             else None
         )
         baseline_ms = reference_ms if a.accelerate else None
-        layers, trials = search.optimize(
+        outcome = search(
             self.cal,
             score_candidate,
             objective=a.objective,
@@ -575,24 +617,21 @@ class Study:
             formats=a.formats,
             sensitivity_history=history,
         )
-        save(self.root / "search.json", trials)
+        layers = outcome["layers"]
+        save(self.root / "search.json", outcome["history"])
         if a.objective == "speed-quality":
             save(
                 self.root / "frontier.json",
-                dict(search.quant_cost.frontier(trials), **self.surface),
+                dict(outcome["frontier"], **self.surface),
             )
         # Keep the best rejected trial for diagnosis. Never promote it as a passing profile.
         feasible = bool(layers)
         if not feasible:
-            rejected = [
-                t
-                for t in trials
-                if t.get("layers") and not t["result"].get("unsupported")
-            ]
-            check(rejected, "no supported quantized candidate was evaluated")
-            trial = min(rejected, key=lambda t: t["result"]["penalty"])
-            layers = search.expand(self.cal, trial["layers"])
-        control = search.smoothing_control(layers)
+            check(
+                "rejected" in outcome, "no supported quantized candidate was evaluated"
+            )
+            layers = outcome["rejected"]
+        control = outcome["control"]
         if control and a.device == "cpu":
             with tempfile.TemporaryDirectory(dir=self.root) as tmp:
                 path = Path(tmp) / "control.json"
@@ -613,7 +652,7 @@ class Study:
                 check(exact or a.legacy_qdq, "SmoothQuant identity control failed")
                 del test
         score = self.evaluate(layers)
-        policy = geo.fit_policy(score["windows"]) if a.adaptive else None
+        policy = offline("fit-policy", rows=score["windows"]) if a.adaptive else None
         chosen = dict(
             self.profile(layers),
             objective=a.objective,
@@ -655,7 +694,7 @@ class Study:
         policy = chosen.get("adaptive")
         if policy is not None:
             check(
-                policy == geo.fit_policy(search_score["windows"]),
+                policy == offline("fit-policy", rows=search_score["windows"]),
                 "policy changed after search",
             )
         dest = self.root / "validation.json"
@@ -668,7 +707,9 @@ class Study:
         else:
             save(lock, fingerprint(chosen))
         score = self.evaluate(chosen["layers"], "validation")
-        audit = geo.audit_policy(policy, score["windows"]) if policy else None
+        audit = (
+            offline("audit", policy=policy, rows=score["windows"]) if policy else None
+        )
         ok = (
             chosen["search_passed"]
             and acceptable(search_score, policy, chosen["max_retry"])
@@ -678,8 +719,12 @@ class Study:
         if chosen["objective"] == "speed-quality":
             baseline = self.reference_ms("validation")
             retry = audit["fallback_fraction"] if audit else 0
-            speed = search.quant_cost.model(
-                self.cal["layers"], chosen["layers"], baseline, retry
+            speed = offline(
+                "model",
+                inventory=self.cal["layers"],
+                layers=chosen["layers"],
+                reference_ms=baseline,
+                retry=retry,
             )
             if self.args.accelerate and not score.get("unsupported"):
                 speed["estimated_retry_fraction"] = retry
@@ -712,7 +757,7 @@ def acceptable(score, policy, max_retry):
         return False
     if not policy:
         return score["passed"]
-    audit = geo.audit_policy(policy, score["windows"])
+    audit = offline("audit", policy=policy, rows=score["windows"])
     return (
         audit["false_negatives"] == 0
         and audit["accepted_count"] > 0

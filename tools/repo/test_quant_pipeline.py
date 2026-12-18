@@ -246,11 +246,17 @@ class Pipeline(unittest.TestCase):
 
     def test_distill_only_calibration(self):
         self.prepare()
-        with patch.object(qp.quant_distill, "fit", wraps=qp.quant_distill.fit) as fit:
+        with patch.object(qp, "offline", wraps=qp.offline) as native:
             self.invoke(
                 "run", "--distill", "--reference-border", "8", "--objective", "quality"
             )
-            self.assertTrue(fit.called)
+            fits = [
+                call.args for call in native.call_args_list if call.args[0] == "distill"
+            ]
+            self.assertTrue(fits)
+            for _, profile, teacher, student in fits:
+                self.assertEqual(teacher, self.output / "calibration.bin")
+                self.assertEqual(student, profile.parent / "student.bin")
         data = qp.read(self.output / "profile.json")
         self.assertEqual(data["output_adapter"]["windows"], 1)
         self.assertTrue(
@@ -288,6 +294,7 @@ class Pipeline(unittest.TestCase):
             )
         score.assert_called_once()
         self.assertEqual(score.call_args.args[2].name, "validation")
+        self.assertEqual(score.call_args.args[5].name, "0")
         report = qp.read(self.output / "validation.json")
         self.assertEqual(report["status"], "rejected")
         self.assertIn("reconstruction: area", report["windows"][0]["violations"])

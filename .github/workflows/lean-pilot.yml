@@ -1,8 +1,6 @@
 name: Lean numerical contracts
 
 on:
-  # ci-fast.yml calls this after its fast job passes on a push to main that changes
-  # the proofs, the bridged numerical core or the certified native solvers.
   workflow_call:
   schedule:
     - cron: '30 6 * * *'

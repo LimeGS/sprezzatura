@@ -8,6 +8,8 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+- Limit fast CI to 15 minutes. Run the instrumented builds, static
+  analysis and full Core, Studio and Lean suites nightly or on request.
 - Archive the Python Core source in Git. Use `make core-reference` before
   direct Core tests or editable installs. The reference wheel remains available.
 

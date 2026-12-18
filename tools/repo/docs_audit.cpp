@@ -17,10 +17,7 @@
 #include <string_view>
 
 namespace docs {
-namespace {
 namespace fs = std::filesystem;
-using wf::flow::Json;
-using Strings = std::vector<std::string>;
 
 std::string read(const fs::path& path) {
     std::ifstream input(path);
@@ -30,6 +27,10 @@ std::string read(const fs::path& path) {
         throw std::runtime_error("invalid UTF-8 text: " + path.string());
     return text;
 }
+
+namespace {
+using wf::flow::Json;
+using Strings = std::vector<std::string>;
 
 std::set<std::string> executables() {
     std::set<std::string> names;
@@ -194,6 +195,8 @@ struct Links {
     }
 };
 
+}  // namespace
+
 std::string unquote(std::string_view text) {
     std::string decoded;
     for (std::size_t i = 0; i < text.size(); ++i) {
@@ -211,7 +214,6 @@ std::string unquote(std::string_view text) {
     }
     return decoded;
 }
-}  // namespace
 
 Errors examples(const std::string& text, const fs::path& cwd) {
     static const std::regex retired(

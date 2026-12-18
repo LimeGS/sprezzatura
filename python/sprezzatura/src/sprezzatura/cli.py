@@ -8,9 +8,12 @@ import sys
 
 import sprezzatura as sdk
 
-from . import EngineError, _resolve, _sha, _unique
+from . import EngineError, _resolve, _sha
+from .worker import _record
 
 _VERSION = b"sprezzatura-sdk-console-v1\n"
+_PLANS = ("inspect", "plan")
+_REPORTS = ("solve", "resume", "resume-to", "verify", "snapshot")
 
 
 def _frontend(requested: str) -> str:
@@ -29,6 +32,13 @@ def _frontend(requested: str) -> str:
             f"install a compatible sprezzatura-native SDK console: {binary}"
         )
     return binary
+
+
+def _check_options(args: argparse.Namespace, parser: argparse.ArgumentParser) -> None:
+    if args.amg > 1 or (args.amg and args.workers is not None):
+        parser.error("specify --amg once, without --workers")
+    if len(args.coarse_factor) > 1:
+        parser.error("duplicate --coarse-factor")
 
 
 def _checkpoint(args: argparse.Namespace, parser: argparse.ArgumentParser) -> dict:
@@ -50,10 +60,7 @@ def _checkpoint(args: argparse.Namespace, parser: argparse.ArgumentParser) -> di
         )
     parser.add_argument("--order", help="original custom traversal NPY")
     paths = vars(parser.parse_args(args.tail[1:]))
-    if args.amg > 1 or (args.amg and args.workers is not None):
-        parser.error("specify --amg once, without --workers")
-    if len(args.coarse_factor) > 1:
-        parser.error("duplicate --coarse-factor")
+    _check_options(args, parser)
     if args.amg:
         raise ValueError("checkpoint migration uses the recipe preconditioner")
     if (
@@ -100,21 +107,19 @@ def _inventory(args: argparse.Namespace) -> int:
             if args.library is not None:
                 command.extend(["--library", args.library])
             probe = subprocess.run(command, capture_output=True, check=False)
-            result = json.loads(probe.stdout, object_pairs_hook=_unique)
-            if not isinstance(result, dict):
-                raise EngineError("invalid CPU probe response")
+            result = _record(probe.stdout)
             if probe.returncode:
                 raise EngineError(result.get("error", "CPU verification failed"))
             _probe_receipt(result, args.executable, args.library)
             profiles["solver"] = {**result, "status": "PASS"}
-        except (EngineError, OSError, ValueError, RecursionError) as exc:
+        except (EngineError, OSError, TypeError, ValueError, RecursionError) as exc:
             profiles["solver"] = {"status": "FAIL", "error": str(exc)}
     print(json.dumps({"profiles": profiles}))
     failed = any(row["status"] not in ("DETECTED", "PASS") for row in profiles.values())
     return int(failed)
 
 
-def _options() -> argparse.Namespace:
+def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(add_help=False)
     parser.add_argument("-h", "--help", action="store_true")
     parser.add_argument("--executable", default="sprezzatura-native")
@@ -125,16 +130,16 @@ def _options() -> argparse.Namespace:
     parser.add_argument("--spill-rows", action="store_true")
     parser.add_argument("--amg", action="count", default=0)
     parser.add_argument("tail", nargs=argparse.REMAINDER)
-    return parser.parse_args()
+    return parser
 
 
 def _receipt(
     args: argparse.Namespace, command: str, proc: subprocess.CompletedProcess
 ) -> None:
     try:
-        data = json.loads(proc.stdout, object_pairs_hook=_unique)
-        if not isinstance(data, dict):
-            raise TypeError
+        data = _record(proc.stdout)
+        if proc.returncode and not (command == "verify" and proc.returncode == 2):
+            return  # Forward only well-formed JSON diagnostics on failure.
         if command == "doctor":
             if args.profile:
                 data = data["profiles"]["solver"]
@@ -143,6 +148,8 @@ def _receipt(
             _probe_receipt(data, args.executable, args.library)
             return
 
+        if not args.spill_rows and (data["nodes"] > 65536 or data["rows"] > 131072):
+            raise ValueError
         plan, report, snapshot = sdk.SolvePlan, sdk.VerificationReport, sdk.Snapshot
         if args.amg:
             plan, report, snapshot = sdk.AMGPlan, sdk.AMGReport, sdk.AMGSnapshot
@@ -160,10 +167,10 @@ def _receipt(
                 raise ValueError
         elif data.get("method") != "jacobi-pcg":
             raise ValueError
-        if command in ("inspect", "plan"):
+        if command in _PLANS:
             plan(**data)
             return
-        if command not in ("solve", "resume", "resume-to", "verify", "snapshot"):
+        if command not in _REPORTS:
             raise ValueError
         if data.pop("binary_sha256") != _sha(_resolve(args.executable, "cpu")):
             raise ValueError
@@ -185,7 +192,8 @@ def main() -> int:
             _frontend("sprezzatura-native")
             sys.stdout.buffer.write(_VERSION)
             return 0
-        args = _options()
+        parser = _parser()
+        args = parser.parse_args()
         command = args.tail[0] if args.tail and not args.help else ""
         if command in ("archive", "rollback"):
             local = argparse.ArgumentParser(prog=f"sprezzatura-sdk {command}")
@@ -209,15 +217,23 @@ def main() -> int:
             local.parse_args(args.tail[1:], namespace=args)
             if args.profile and set(args.profile) != {"solver"}:
                 return _inventory(args)
+        if not help_requested and command in _PLANS + _REPORTS:
+            _check_options(args, parser)
+            workers = 1 if args.workers is None else args.workers
+            if (
+                not 1 <= workers <= 32
+                or (args.block_size is None and (workers != 1 or args.coarse_factor))
+                or (args.amg and (args.spill_rows or args.block_size is not None))
+            ):
+                raise EngineError("incompatible engine or problem")
         binary = _frontend(args.executable)
         proc = subprocess.run(
             [binary, "sdk", *sys.argv[1:]], stdout=subprocess.PIPE, check=False
         )
-        paused = command == "verify" and proc.returncode == 2 and proc.stdout
         if proc.returncode == 0 and help_requested:
             if not proc.stdout.startswith(b"usage: sprezzatura-sdk "):
                 raise EngineError("invalid SDK console help")
-        elif proc.returncode == 0 or paused:
+        elif proc.returncode == 0 or proc.stdout:
             _receipt(args, command, proc)
         sys.stdout.buffer.write(proc.stdout)
         return proc.returncode

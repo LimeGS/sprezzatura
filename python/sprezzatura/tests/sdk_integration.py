@@ -194,17 +194,31 @@ class SDK(unittest.TestCase):
             hashlib.sha256(prepared.read_bytes()).hexdigest(),
         )
 
-    def test_console_requires_action_receipt_after_version(self):
-        launcher = shutil.which("sprezzatura-sdk")
+    def _substitute_console(self):
         child = self.root / "sprezzatura-native"
         child.write_text(
             '#!/bin/sh\nif [ "$2" = --version ]; then\n'
             "  echo sprezzatura-sdk-console-v1\n"
             "else\n"
             '  printf %s "$RESPONSE"\n'
+            '  exit "$STATUS"\n'
             "fi\n"
         )
         child.chmod(0o700)
+        return child
+
+    def _substitute_response(self, child, args, output, status=0):
+        return subprocess.run(
+            [shutil.which("sprezzatura-sdk"), "--executable", child, *args],
+            env=dict(
+                os.environ, PATH="/nonexistent", RESPONSE=output, STATUS=str(status)
+            ),
+            capture_output=True,
+            check=False,
+        )
+
+    def test_console_requires_action_receipt_after_version(self):
+        child = self._substitute_console()
         solve = ["solve", self.problem, self.workspace, "1"]
         plan = json.dumps(asdict(self.session.plan))
         valid = asdict(
@@ -225,12 +239,7 @@ class SDK(unittest.TestCase):
             (["doctor"], '{"executable":"PASS"}'),
         ):
             with self.subTest(command=args[0], output=output):
-                result = subprocess.run(
-                    [launcher, "--executable", child, *args],
-                    env=dict(os.environ, PATH="/nonexistent", RESPONSE=output),
-                    capture_output=True,
-                    check=False,
-                )
+                result = self._substitute_response(child, args, output)
                 self.assertEqual(result.returncode, 1)
                 if args[0] == "doctor":
                     self.assertIn("receipt", json.loads(result.stdout)["error"])
@@ -239,8 +248,77 @@ class SDK(unittest.TestCase):
                     self.assertIn(b"receipt", result.stderr)
         self.assertFalse(self.workspace.exists())
 
+    def test_console_enforces_requested_storage_mode(self):
+        child = self._substitute_console()
+        amg = asdict(sp.inspect(fixtures / "ramp.rows", backend="cpu", amg=True))
+        limit = asdict(self.session.plan) | {"nodes": 65536, "rows": 131072}
+        for flags, plan, status in (
+            (["--amg"], amg, 0),
+            (["--amg", "--spill-rows"], amg, 1),
+            (["--amg", "--block-size", "2"], amg, 1),
+            (["--amg", "--coarse-factor", "2"], amg, 1),
+            (["--amg", "--workers", "1"], amg, 2),
+            (["--workers", "2"], limit, 1),
+            (["--workers", "0"], limit, 1),
+            ([], limit, 0),
+            ([], limit | {"nodes": 65537}, 1),
+            ([], limit | {"rows": 131073}, 1),
+            (["--spill-rows"], limit | {"nodes": 65537, "rows": 131073}, 0),
+            (["--spill-rows"], limit | {"nodes": 16777217}, 1),
+        ):
+            with self.subTest(flags=flags, nodes=plan["nodes"], rows=plan["rows"]):
+                result = self._substitute_response(
+                    child, [*flags, "plan", self.problem], json.dumps(plan)
+                )
+                self.assertEqual(result.returncode, status, result.stderr)
+                if status:
+                    self.assertFalse(result.stdout)
+                    self.assertTrue(result.stderr)
+                else:
+                    self.assertEqual(json.loads(result.stdout), plan)
+
+    def test_console_checks_entire_doctor_json(self):
+        child = self._substitute_console()
+        solver = {
+            "status": "PASS",
+            "backend": "cpu",
+            "precision": "float64",
+            "binary_sha256": hashlib.sha256(child.read_bytes()).hexdigest(),
+            "executable": "PASS",
+            "shared_solver": "NOT_RUN",
+        }
+        args = ["doctor", "--profile", "solver"]
+        valid = json.dumps({"profiles": {"solver": solver}})
+        result = self._substitute_response(child, args, valid)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(result.stdout, valid.encode())
+        for fragment in (
+            "NaN",
+            "Infinity",
+            "-Infinity",
+            '[{"nested":NaN}]',
+            '{"nested":[1e999]}',
+            '{"a":1,"a":2}',
+            r'[{"a":1,"\u0061":2}]',
+        ):
+            with self.subTest(fragment=fragment):
+                output = valid[:-1] + ',"extra":' + fragment + "}"
+                result = self._substitute_response(child, args, output)
+                self.assertEqual(result.returncode, 1)
+                self.assertEqual(set(json.loads(result.stdout)), {"error"})
+        for output in ('{"error":NaN}', '{"error":"bad","error":"other"}'):
+            failed = self._substitute_response(child, args, output, status=1)
+            self.assertEqual(failed.returncode, 1)
+            self.assertIn("receipt", json.loads(failed.stdout)["error"])
+
     def test_console_preserves_text_actions(self):
-        for args in (["--version"], ["--help"], ["solve", "-h"], ["doctor", "--help"]):
+        for args in (
+            ["--version"],
+            ["--help"],
+            ["solve", "-h"],
+            ["doctor", "--help"],
+            ["--amg", "--spill-rows", "plan", "--help"],
+        ):
             with self.subTest(args=args):
                 self.assertEqual(
                     subprocess.check_output(["sprezzatura-sdk", *args]),

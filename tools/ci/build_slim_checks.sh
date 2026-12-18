@@ -22,3 +22,10 @@ libs=("${objects[@]}" -lcrypto -l:liblapack.so.3 -ldl)
 "${compiler[@]}" tests/unit/slim_cuda_check_test.cpp tests/integration/cudss_host.cpp \
     "$src/solver.cpp" "${libs[@]}" -o "$out/slim-test"
 TMPDIR="$out" OPENBLAS_NUM_THREADS=1 "$out/slim-test"
+# These guards must fail before discovery or loading a plugin, even on a GPU host.
+if error=$(WINDING_SLIM_BACKEND=cuda "$out/slim-check" planar --candidate /missing --candidate-sha256 bad); then
+    exit 1
+fi
+[[ $error == *"unset WINDING_SLIM_BACKEND"* ]]
+if error=$("$out/slim-check" profile --candidate /missing); then exit 1; fi
+[[ $error == *"missing path or digest"* ]]

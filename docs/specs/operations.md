@@ -258,15 +258,15 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** Hardware checks allocate device memory. Export verification reads both journals and committed products after their writers stop.
 
-**Implementation** `tools/ci/check_slim_cuda.py`, `tools/ci/check_cudss_direct.py`, `tools/qualification/compare_sheet_exports.cpp`, `tools/qualification/sheet_replay.hpp`
+**Implementation** `tools/ci/check_slim_cuda.cpp`, `tools/ci/check_cudss_direct.cpp`, `tools/ci/direct_slim.cpp`, `tools/ci/replay_slim.sh`, `tools/qualification/compare_sheet_exports.cpp`, `tools/qualification/sheet_replay.hpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-044 | `docs/migration/slim.md` | The crop verifier MUST reject seed bytes that differ from their pinned digest. | Append one byte after pinning the OBJ digest. Verify a changed-input error before the solver runs. | TEST | `tests/unit/slim_cuda_check_test.py` |
-| OPS-045 | `docs/migration/slim.md` | The crop verifier MUST reject inverted triangles. | Reverse the fixture UV order. Confirm a decoded geometry error. | TEST | `tests/unit/slim_cuda_check_test.py` |
-| OPS-046 | `docs/migration/slim.md` | The crop verifier MUST reject a convergence claim that contradicts the frozen stop reason. | Mark the recorded unconverged 200-step case as converged. Confirm rejection with unchanged coordinates. | TEST | `tests/unit/slim_cuda_check_test.py` |
+| OPS-044 | `docs/migration/slim.md` | The crop verifier MUST reject seed bytes that differ from their pinned digest. | Append one byte after pinning the OBJ digest. Verify a changed-input error before the solver runs. | TEST | `tests/unit/slim_cuda_check_test.cpp` |
+| OPS-045 | `docs/migration/slim.md` | The crop verifier MUST reject inverted triangles. | Reverse the fixture UV order. Confirm a decoded geometry error. | TEST | `tests/unit/slim_cuda_check_test.cpp` |
+| OPS-046 | `docs/migration/slim.md` | The crop verifier MUST reject a convergence claim that contradicts the frozen stop reason. | Mark the recorded unconverged 200-step case as converged. Confirm rejection with unchanged coordinates. | TEST | `tests/unit/slim_cuda_check_test.cpp` |
 | OPS-047 | `docs/migration/slim.md` | The sheet replay checker MUST reject fallback faces. | Rehash a complete export that sets faces aside. Verify the checker still rejects the product. | TEST | `tests/unit/sheet_exports_test.cpp` |
-| OPS-048 | `docs/migration/slim-direct.md` | The direct comparison MUST require repeatable UV bytes. | Inspect the comparison of repeated C++ solves. Verify that differing UV bytes stop acceptance. | INSPECTION | `tools/ci/check_cudss_direct.py` |
+| OPS-048 | `docs/migration/slim-direct.md` | The direct comparison MUST require repeatable UV bytes. | Inspect the comparison of repeated C++ solves. Verify that differing UV bytes stop acceptance. | INSPECTION | `tools/ci/direct_slim.cpp` |
 
 ## C-OPS-011 Private CPU pilot recovery
 

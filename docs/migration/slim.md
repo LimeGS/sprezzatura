@@ -48,10 +48,11 @@ In a Linux x86-64 CUDA environment with the matching CLI wheel and dependencies
 installed, remove any explicit backend override and run from the monorepo root.
 
 ```sh
-env -u WINDING_SLIM_BACKEND make test-slim-cuda PYTHON=/path/to/cli/bin/python
+env -u WINDING_SLIM_BACKEND bash tools/ci/replay_slim.sh cuda /path/to/cli/bin/python
 ```
 
-The command checks the installed solver sources against the checkout,
+The command checks the installed solver sources against the
+[pinned CLI tree](slim-direct.md#pinned-comparisons),
 requires the resident FP64 runtime identity, calls `slim_cuda.solve` directly
 and checks a decoded triangle against its known
 minimum. A rigid planar embedding has energy 8 in the CLI's normalization.
@@ -91,7 +92,7 @@ and `ATOL_UM` from the frozen campaign. Select an isolated GPU in
 `CUDA_VISIBLE_DEVICES`. Save stdout separately per case outside the checkout.
 
 ```bash
-env -u WINDING_SLIM_BACKEND "$SCIENCE_PYTHON" -I tools/ci/check_slim_cuda.py \
+env -u WINDING_SLIM_BACKEND bash tools/ci/replay_slim.sh cuda "$SCIENCE_PYTHON" \
   --case "$CASE" --seed "$SEED" --seed-sha256 "$SEED_SHA" \
   --reference "$REFERENCE" --reference-sha256 "$REFERENCE_SHA" --atol-um "$ATOL_UM"
 ```

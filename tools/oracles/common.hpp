@@ -18,6 +18,7 @@ void write(const fs::path& path, const std::string& data);
 std::string sha(const std::string& data);
 double number(const Json& value);
 Values numbers(const Json& values, size_t count);
+Json parse_receipt(const std::string& data);
 void check_solver(const Json& report, const std::string& method, const std::string& identity,
                   int nodes, size_t rows);
 
@@ -34,4 +35,6 @@ struct Checkpoint {
     Values field, residual, direction;
 };
 Checkpoint decode(const fs::path& root, const std::string& header, size_t count);
+Checkpoint generation(const fs::path& root, const std::string& prefix, size_t count,
+                      const Json& report, int budget);
 } // namespace oracle

@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <fcntl.h>
@@ -76,6 +77,22 @@ Workspace::~Workspace() {
     fs::remove_all(root, ec);
 }
 
+Json parse_receipt(const std::string& data) {
+    using Event = Json::parse_event_t;
+    std::vector<std::set<std::string>> keys;
+    return Json::parse(data, [&](int, Event event, Json& value) {
+        if (event == Event::object_start) keys.emplace_back();
+        if (event == Event::object_end) keys.pop_back();
+        if (event == Event::key) {
+            // The parser has decoded JSON escapes. All receipt schemas use ASCII keys.
+            const auto& key = value.get_ref<const std::string&>();
+            for (unsigned char c : key) require(c < 128, "non-ASCII receipt key");
+            require(keys.back().insert(key).second, "duplicate JSON key");
+        }
+        return true;
+    });
+}
+
 Json Workspace::invoke(Args args) const {
     std::vector<char*> argv;
     for (auto& arg : args) argv.push_back(arg.data());
@@ -95,7 +112,7 @@ Json Workspace::invoke(Args args) const {
     do { waited = waitpid(pid, &status, 0); } while (waited < 0 && errno == EINTR);
     require(waited == pid && WIFEXITED(status) && WEXITSTATUS(status) == 0,
             "command failed: " + args.front());
-    return Json::parse(read(root / "stdout"));
+    return parse_receipt(read(root / "stdout"));
 }
 
 Checkpoint decode(const fs::path& root, const std::string& header, size_t count) {
@@ -124,5 +141,15 @@ Checkpoint decode(const fs::path& root, const std::string& header, size_t count)
     }
     require(!std::getline(lines, line), "extra checkpoint rows");
     return out;
+}
+
+Checkpoint generation(const fs::path& root, const std::string& prefix, size_t count,
+                      const Json& report, int budget) {
+    const auto& cursor = report.at("iterations");
+    require(cursor.is_number_integer() && number(cursor) >= 0 && number(cursor) <= budget,
+            "invalid iteration cursor");
+    auto state = decode(root, prefix + " " + cursor.dump(), count);
+    require(numbers(report.at("field"), count) == state.field, "checkpoint and reported field differ");
+    return state;
 }
 } // namespace oracle

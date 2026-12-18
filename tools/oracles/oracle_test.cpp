@@ -114,6 +114,41 @@ void solver_identity() {
     rejects([&] { decode(work.root, "WFAMG1 " + digest + " 0", 1); });
 }
 
+void final_generation() {
+    Workspace work;
+    Problem p;
+    p.shape = {1, 1, 2};
+    const std::string digest = sha(p.prepared(true));
+    const Json report{{"iterations", 2}, {"field", {1.25, 1.75}}, {"problem_sha256", digest}};
+    for (std::string tag : {"WFAMG1", "WFSCHWARZ1 1", "WFSCHWARZ2 1 2", "WFPCG1"}) {
+        auto publish = [&](const std::string& identity, int cursor, const std::string& field) {
+            const auto data = tag + " " + identity + " " + std::to_string(cursor) + "\n" +
+                              field + " \n0 0 \n0 0 \n";
+            write(work.root / sha(data), data);
+            write(work.root / "CURRENT", sha(data));
+        };
+        auto check = [&] { generation(work.root, tag + " " + digest, 2, report, 2); };
+        publish(digest, 2, "1.25 1.75");
+        check();
+        // Publish a self-consistent new generation while keeping the original receipt.
+        publish(std::string(64, 'f'), 2, "1.25 1.75");
+        rejects(check);
+        publish(digest, 1, "1.25 1.75");
+        rejects(check);
+        publish(digest, 2, "1.25 1.5");
+        rejects(check);
+    }
+}
+
+void receipt_keys() {
+    rejects([] { parse_receipt(R"({"backend":"cuda","backend":"cpu"})"); });
+    rejects([] { parse_receipt(R"({"backend":"cuda","\u0062ackend":"cpu"})"); });
+    rejects([] { parse_receipt(R"({"data":[{"key":0,"k\u0065y":1}]})"); });
+    rejects([] { parse_receipt(R"({"\u00e9":1,"e\u0301":2})"); });
+    const auto valid = parse_receipt(R"({"a":[{"key":1},{"\u006bey":2}],"key":"\u00e9"})");
+    require(valid.at("a").at(1).at("key") == 2 && valid.at("key") == "é", "receipt key scopes");
+}
+
 void tile_phase() {
     TilePhase reference;
     reference.observe(14, 1.25);
@@ -132,6 +167,8 @@ int main() try {
     comparisons();
     checkpoints();
     solver_identity();
+    final_generation();
+    receipt_keys();
     tile_phase();
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

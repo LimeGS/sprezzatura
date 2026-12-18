@@ -29,8 +29,9 @@ Json native(const fs::path& binary, const Fixture& fixture, bool resume) {
         return state.payload;
     };
     const auto solved = run("solve", "continuous", "100");
+    const auto bytes = payload("continuous", solved, 100);
     auto verified = run("verify", "continuous");
-    const auto bytes = payload("continuous", verified, 100);
+    require(payload("continuous", verified, 100) == bytes, "verify changed checkpoint bytes");
     auto check = [&](const Json& result) {
         for (auto key : {"field", "iterations", "converged"})
             require(verified.at(key) == result.at(key), "restart or persisted field differs");
@@ -41,10 +42,13 @@ Json native(const fs::path& binary, const Fixture& fixture, bool resume) {
         require(partial.at("converged") == false && partial.at("iterations") == 1,
                 "expected a single, incomplete iteration");
         payload("resumed", partial, 1);
-        check(run("resume", "resumed", "99"));
+        const auto restarted = run("resume", "resumed", "99");
+        check(restarted);
+        require(payload("resumed", restarted, 100) == bytes, "restart changed checkpoint bytes");
         const auto resumed = run("verify", "resumed");
         check(resumed);
         require(payload("resumed", resumed, 100) == bytes, "restart changed checkpoint bytes");
+        require(payload("continuous", verified, 100) == bytes, "continuous checkpoint changed");
     }
     verified["checkpoint_sha256"] = sha(bytes);
     verified["binary_sha256"] = sha(read(binary));

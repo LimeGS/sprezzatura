@@ -273,7 +273,7 @@ Json probe(const std::string& exe, Shape shape, bool weighted) {
     };
     const auto start = invoke("solve", "0");
     require(start.at("iterations") == 0, "wrong initial cursor");
-    const auto state = decode(work.root / "session", "WFAMG1 " + identity + " 0", n);
+    const auto state = generation(work.root / "session", "WFAMG1 " + identity, n, start, 0);
     double direction_error = 0, field_error = 0;
     for (int i = 0; i < n; ++i) {
         const int j = free[i];
@@ -285,9 +285,11 @@ Json probe(const std::string& exe, Shape shape, bool weighted) {
     }
     const auto result = invoke("resume", "128");
     require(result.at("converged") == true, "failed to converge");
-    const auto field = numbers(result.at("field"), n);
+    const auto final = generation(work.root / "session", "WFAMG1 " + identity, n, result, 128);
     for (int i = 0; i < n; ++i) {
-        const double error = std::abs(field[i] - expected[i]);
+        if (free[i] < 0)
+            require(!final.residual[i] && !final.direction[i], "invalid AMG checkpoint anchor");
+        const double error = std::abs(final.field[i] - expected[i]);
         require(error <= (free[i] < 0 ? 0 : 1e-8), "AMG field differs");
         field_error = std::max(field_error, error);
     }

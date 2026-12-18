@@ -136,6 +136,7 @@ def winding_checkpoint(
     fault: str = "",
     ramp: bool = False,
     turns: float | str | bytes | None = "0.25",
+    ct_norm: str | bytes | None = None,
 ) -> None:
     # Keep the retired architecture only as a negative fixture.
     # One attention block and the remaining residual branches have zero weights.
@@ -209,6 +210,8 @@ def winding_checkpoint(
         w.add("heads.phasor.ev_proj.bias", 1)
         w.add("heads.phasor.out_proj.bias", 1)[0] = 10  # tanhf(10) rounds to 1
         cfg: dict[str, str | float | bytes] = {"pooled_phasor_grid": "4"}
+        if ct_norm is not None:
+            cfg["ct_norm"] = ct_norm
         if turns is not None:
             cfg["pooled_phasor_max_turns"] = turns
         # Leave a complete raw model with a different band prediction. The
@@ -363,6 +366,17 @@ def check_render(directory: Path, meta: dict) -> dict[int, tuple[float, float]]:
 
 def check_surface_config(worker: Path, root: Path) -> None:
     quant = worker.with_name("sprezzatura-nn-quant")
+    for i, norm in enumerate(("zscore_nonzero", "unknown", b"N")):
+        path = root / f"norm-{i}.pt"
+        winding_checkpoint(path, surface=True, ct_norm=norm)
+        result = subprocess.run(
+            [worker, "surface-maps", "cpu", path, "32"],
+            check=False,
+            input=b"",
+            capture_output=True,
+            env={"SPREZZATURA_NN_CHECKPOINT_SHA256": digest(path)},
+        )
+        require(result.returncode and b"ct_norm" in result.stderr, result.stderr)
     for i, turns in enumerate(
         (b"N", b"}", b"]", None, 8.0000004, math.inf, math.nan, "1bad", 0.0000004, 8.0)
     ):

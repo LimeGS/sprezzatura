@@ -272,6 +272,7 @@ public:
     Tensor exact(Shape shape, const float* data) override;
     Tensor project(const Tensor& x, const Buffer& weight, const Buffer& bias) override;
     std::vector<float> means(const Tensor& x) override;
+    void zscore_nonzero(Tensor& x) override;
     void shift(Tensor& x, const std::vector<float>& values) override;
     std::vector<float> area_pool(const Tensor& x, std::array<Size, 3> size) override;
     std::vector<std::array<double, 3>> phase_sums(const Tensor& phase, const Tensor& band) override;

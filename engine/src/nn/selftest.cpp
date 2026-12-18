@@ -42,6 +42,33 @@ struct Case {
 
 using Values = std::vector<float>;
 
+// Compare the chunked reduction with a centered two-pass reference.
+void check_nonzero(Backend& b, double limit) {
+    const Shape s{2, 1, 9, 9, 9};
+    std::vector<std::uint8_t> raw(s.count());
+    for (std::size_t i = 0; i < raw.size(); ++i)
+        raw[i] = i%5 ? std::uint8_t(i < s.voxels() ? i%251+1 : 255-i%3) : 0;
+    auto x = b.bytes(s, raw.data());
+    b.zscore_nonzero(x);
+    const auto found = b.download(x);
+    for (std::size_t start = 0; start < raw.size(); start += s.voxels()) {
+        const auto end = start+s.voxels();
+        double sum = 0, count = 0, squared = 0;
+        for (auto i = start; i < end; ++i) {
+            sum += raw[i];
+            count += raw[i] != 0;
+        }
+        const double mean = sum/count;
+        for (auto i = start; i < end; ++i)
+            if (raw[i]) squared += (raw[i]-mean)*(raw[i]-mean);
+        for (auto i = start; i < end; ++i) {
+            const double expected = raw[i] ? (raw[i]-mean)/std::sqrt(squared/count) : 0;
+            if (!(std::abs(found[i]-expected) <= limit))
+                throw std::runtime_error("nonzero CT normalization differs from the centered reference");
+        }
+    }
+}
+
 // Compare each shortcut with the original operations on the very same backend.
 // The usual BF16 tolerance would hide lost rounding between the affine map and skip.
 void check_shortcuts(Backend& b) {
@@ -182,6 +209,7 @@ int selftest(const std::string& device, const std::string& precision, const std:
     check_shortcuts(*candidate);
     // bfloat16 keeps 8 bits of mantissa, so its limit is relative to the largest value.
     const double limit = precision == "bf16" ? 4e-2 : 2e-4;
+    check_nonzero(*candidate, limit);
     bool passed = true;
     std::cout << candidate->describe() << '\n';
     for (std::size_t i = 0; i < expected.size(); ++i) {

@@ -10,7 +10,7 @@ namespace wf::nn::quant {
 
 // The worker always receives uint8 CT. Scaling by 1/255 before a unit
 // deviation floor is equivalent to a floor of 255 on the original samples.
-enum class SurfaceInput { scaled, raw };
+enum class SurfaceInput { scaled, raw, zscore_nonzero };
 
 inline SurfaceInput surface_input(const std::string& value) {
     if (value == "raw") return SurfaceInput::raw;
@@ -18,16 +18,23 @@ inline SurfaceInput surface_input(const std::string& value) {
     throw std::runtime_error("SPREZZATURA_NN_SURFACE_INPUT is scaled or raw");
 }
 
-inline SurfaceInput configured_surface_input() {
+inline SurfaceInput configured_surface_input(bool v3) {
     const char* value = std::getenv("SPREZZATURA_NN_SURFACE_INPUT");
+    if (v3) {
+        if (value && *value && std::string(value) != "zscore_nonzero")
+            throw std::runtime_error("winding-surface v3 requires zscore_nonzero");
+        return SurfaceInput::zscore_nonzero;
+    }
     return value && *value ? surface_input(value) : SurfaceInput::scaled;
 }
 
 inline std::string input_name(SurfaceInput input) {
+    if (input == SurfaceInput::zscore_nonzero) return "zscore_nonzero";
     return input == SurfaceInput::raw ? "raw" : "scaled";
 }
 
 inline float input_floor(SurfaceInput input) {
+    if (input == SurfaceInput::zscore_nonzero) throw std::runtime_error("expected a legacy surface input");
     return input == SurfaceInput::raw ? 1.f : 255.f;
 }
 

@@ -40,6 +40,7 @@ Run from the repository root and substitute the path of your built executable.
 Build the C++ command and, for CUDA, the field libraries
 ([CUDA field solver](../../ref/field-cuda.md)). Use separate processes
 for each inference stage so each worker receives its own trusted pin.
+For winding, set `SURFACE_PIN` to the [WSM v3 digest](../field/native-networks.md#winding-surface-v3).
 Replacement weights are unqualified. Use a new output directory for each run.
 
 ```sh
@@ -53,7 +54,7 @@ SPREZZATURA_NN_CHECKPOINT_SHA256="${SURFACE_PIN:?}" \
 python3.12 tools/repo/bench.py --mode real --exe build/cuda/sprezzatura --output bench-winding \
     --ct /data/175A.zarr/0 --air-level /data/175A.zarr/4 --spacing-um 8.64 \
     --stages winding --provider "$PWD/build/cuda/sprezzatura-nn" --device cuda:0 \
-    --winding-checkpoint /weights/surface.pt
+    --winding-checkpoint /weights/winding_surface_model_v3.pt
 ```
 
 Select one of `--stages fibres`, `--stages winding` or `--stages coarse`.

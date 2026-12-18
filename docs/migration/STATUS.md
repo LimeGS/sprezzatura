@@ -16,13 +16,33 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 - [Studio](../guides/studio/architecture.md) dispatches through the SDK and a
   private native worker queue. Use the [runbook](../guides/studio/runbook.md)
   for local checks.
-- [Native streams](../guides/field/native-networks.md) require compatible
-  checkpoints with independent pins. The published Qual V2 and Atlas weights
-  are retired. Replacement weights remain unqualified.
+- [Native winding inference](../guides/field/native-networks.md#winding-surface-v3)
+  supports the pinned ScrollPrize WSM v3 checkpoint. The published Qual V2
+  and WSM v1 and v2 weights remain retired.
 - [OpenCode](../guides/development/opencode.md) supports independent review,
   experiment records, handoff and documentation audits.
 
 ## Verification and limits
+
+WSM v3 specifies `zscore_nonzero`. The previous worker applied the v2
+`scaled` input to that checkpoint. After the correction, the FP32 band,
+orientation, refined phase and half-resolution phase matched the PyTorch
+reference on two synthetic 32³ cubes, including one with zero padding.
+The largest absolute difference divided by the peak absolute reference
+value of each map was below `1.4e-5` on CPU and `1.3e-5` on a GTX 1660.
+Both streams reused the completed window on replay. The backend
+self-tests passed on CPU and on the GTX 1660 in FP32 in both layouts.
+
+At `9bf1c3f`, refined phase on a padded PHerc0139 crop exceeded the
+exploratory `2e-4` peak-relative limit on both backends. Constructing
+the Compass mixing matrix in FP64 in PyTorch reproduced the discrepancy.
+WSM v3 now uses the published FP32 matrix. Legacy fixtures retain FP64.
+All four maps passed on the same crop. The largest peak-relative errors
+were `7.60e-5` or less on CPU and `4.63e-5` or less on the GTX 1660.
+The largest phase differences were below `0.000043` and `0.000027`
+turns, respectively. Rounding gave the same nearest integer on all
+17,408 nonzero samples. Full-scroll accuracy, physical sheet identity
+and production qualification remain open.
 
 Field construction now shares CT observations and supports threaded PCG on
 regular CPU grids. Geometric cycles and CUDA Graphs are optional. See the

@@ -14,7 +14,9 @@ struct Features {
 class Backbone {
 public:
     /// `prefix` is the name of the backbone in the checkpoint, with its final dot.
-    Backbone(const Loader& load, const std::string& prefix);
+    Backbone(const Loader& load, const std::string& prefix, bool v3);
+    /// One entry of the Compass rotary mixing matrix, in the checkpoint's precision.
+    static double hartley(std::size_t pairs, std::size_t row, std::size_t column, bool v3);
     /// `x` is [n, 1, d, h, w], standardised, with sides that are multiples of 8.
     Features forward(const Tensor& x) const;
     std::size_t width() const { return final_proj.out; }

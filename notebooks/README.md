@@ -58,7 +58,7 @@ Because they share paths, downstream stage notebooks read files that upstream st
 │   └── bin/<git_sha12>-<arch>-<cuda>/    # Reused C++20/CUDA binaries and shared libraries
 └── <SCROLL_ID>/<SCAN_ID>/                 # For example: PHerc0175A/20250521115057
     ├── ct/                                # Zarr v2 CT array (scan.zarr/0) or fetch-zarr crop
-    ├── models/                            # fibre-unet.pt, surface.pt, sd2.pt
+    ├── models/                            # fibre-unet.pt, winding_surface_model_v3.pt, sd2.pt
     ├── fibres/                            # fibres.bin, pairs.bin, fibres.afv, geometry.json
     ├── winding_plan/                      # winding-surface/PLAN.json, tiles/, winding_tiles.json
     ├── field/                             # prepare/, scroll_grid/, solve/, calibration/, correction/
@@ -84,7 +84,7 @@ When you run a notebook outside Colab, it creates a local temporary workspace wi
 - **Colab L4 or A100 with high random-access memory (`RAM`):** Select this runtime for whole-scroll runs, BF16 model inference, and multi-sweep solves.
 - **Colab T4 or high-RAM central processing unit (`CPU`):** Select this runtime for crops, calibration, mesh extraction, flattening, and audits.
 - **Model checkpoints (`models/`):** Real streams require compatible local weights and independent trusted pins in `SPREZZATURA_FIBRES_SHA256` and `SPREZZATURA_WINDING_SHA256`. The published legacy weights are retired. Replacement weights have no production qualification. Tiled inference needs an absolute path to an external provider in `SPREZZATURA_BATCH_PROVIDER`. Set `SPREZZATURA_MODEL_DEVICE` explicitly for a GPU in the fibre and tiled examples.
-  The [native worker](../docs/guides/field/native-networks.md) checks the trusted digest before inference. Batch inference needs an external provider.
+  The winding notebooks default to [WSM v3](../docs/guides/field/native-networks.md#winding-surface-v3). Use its SHA-256 for `SPREZZATURA_WINDING_SHA256` and leave `SPREZZATURA_NN_SURFACE_INPUT` unset. Batch inference needs an external provider.
 
 ## Notebook Index
 

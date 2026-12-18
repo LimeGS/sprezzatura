@@ -329,7 +329,8 @@ std::string setting(const char* name, const char* fallback = "") {
 }
 
 struct WindingBackend {
-    const quant::SurfaceInput input = quant::configured_surface_input();
+    // The identity probe runs before the worker opens and verifies the pinned file.
+    const quant::SurfaceInput input = quant::configured_surface_input(setting("SPREZZATURA_NN_CHECKPOINT_SHA256") == SURFACE_V3);
     std::string precision;
     std::unique_ptr<Backend> backend;
 
@@ -429,9 +430,8 @@ struct WindingMaps {
 };
 
 struct Winding {
-    std::unique_ptr<Backend> backend, fine;  // `fine` is the float32 backend of the v2 phase refinement
-    std::unique_ptr<SurfaceNet> second;      // winding-surface v2: band, orientation tensor and integer phase
-    float floor = 255;                       // least deviation of the v2 standardisation
+    std::unique_ptr<Backend> backend, fine;  // `fine` is the float32 backend of the phase refinement
+    std::unique_ptr<SurfaceNet> second;
     std::size_t channels = 0;                // embedding channels
 
     quant::RuntimeProfile quantization;
@@ -447,12 +447,15 @@ struct Winding {
         backend = std::move(selected.backend);
         const auto& precision = selected.precision;
         const auto [checkpoint, averaged, grid, turns] = read_surface_checkpoint(path);
+        const auto input = selected.input;
+        const bool v3 = checkpoint.sha256 == SURFACE_V3;
+        require(v3 == (input == quant::SurfaceInput::zscore_nonzero), "winding checkpoint profile changed");
+        const auto* name = v3 ? "winding-surface v3" : "winding-surface v2";
         require(!quantization || averaged, "precision profile requires winding-surface V2 EMA");
         {
             // The published inference code loads the averaged weights.
             auto weights = below(checkpoint, averaged ? "ema_model/" : "model/");
-            const auto scale = quant::input_name(selected.input);
-            floor = quant::input_floor(selected.input);
+            const auto scale = quant::input_name(input);
             if (quantization) {
                 quantization.check(precision, layout(), backend->describe());
                 adapter = quant::OutputAdapter(quantization.json);
@@ -461,9 +464,9 @@ struct Winding {
                 std::cerr << "Winding precision profile " << quantization.sha << '\n';
             }
             if (precision == "bf16") fine = make_backend(device, "fp32", layout());
-            second = std::make_unique<SurfaceNet>(Loader(*backend, weights, "winding-surface v2"),
-                                                  fine ? *fine : *backend, weights, grid, turns);
-            std::cerr << "sprezzatura-nn: winding-surface v2, phasor lattice " << grid << ", " << scale << " input, "
+            second = std::make_unique<SurfaceNet>(Loader(*backend, weights, name),
+                                                  fine ? *fine : *backend, weights, grid, turns, input);
+            std::cerr << "sprezzatura-nn: " << name << ", phasor lattice " << grid << ", " << scale << " input, "
                       << backend->describe() << '\n';
         }
     }
@@ -487,7 +490,7 @@ struct Winding {
     }
     // Band logits, normal, phase and embedding of a batch of padded windows.
     WindingMaps maps(const Tensor& ct) const {
-        auto found = second->forward(ct, floor);
+        auto found = second->forward(ct);
         WindingMaps out;
         out.normal = backend->orientation_normal(found.orientation);
         out.band = std::move(found.band);
@@ -654,10 +657,10 @@ int surface_maps(const std::vector<std::string>& a) {
     const Winding model(a[1], a[2]);
     require(!model.quantization || (side == model.quantization.side && !model.quantization.adaptive && !model.quantization.dual_pass()),
             "surface-maps requires matching side and a fixed profile");
-    require(bool(model.second), "surface-maps needs a winding-surface v2 checkpoint");
+    require(bool(model.second), "surface-maps needs a winding-surface checkpoint");
     std::vector<std::uint8_t> ct(side*side*side);
     while (std::cin.read(reinterpret_cast<char*>(ct.data()), std::streamsize(ct.size()))) {
-        auto maps = model.second->forward(model.backend->bytes({1, 1, side, side, side}, ct.data()), model.floor);
+        auto maps = model.second->forward(model.backend->bytes({1, 1, side, side, side}, ct.data()));
         model.adapter.apply(*model.backend, maps.band, maps.phase);
         for (const Tensor* map : {&maps.band, &maps.orientation, &maps.phase, &maps.coarse}) {
             const auto values = model.backend->download(*map);
@@ -723,6 +726,12 @@ SurfaceCheckpoint read_surface_checkpoint(const std::string& path) {
         const auto it = checkpoint.scalars.find(std::string("cfg/") + name);
         return it == checkpoint.scalars.end() ? std::string(otherwise) : it->second;
     };
+    if (checkpoint.sha256 == SURFACE_V3) {
+        require(averaged && record("ct_norm", "") == "zscore_nonzero", "expected WSM v3 EMA and zscore_nonzero");
+    } else {
+        require(!checkpoint.scalars.contains("cfg/ct_norm") && !checkpoint.nonscalar_config.contains("cfg/ct_norm"),
+                "unsupported winding checkpoint ct_norm");
+    }
     require(record("decoder_96_only", "false") == "false" && record("vit_attention_mode", "full") == "full",
             "this variant of winding-surface v2 is not supported");
     const auto grid = whole(record("pooled_phasor_grid", "0"), 4, 64, "the checkpoint has no pooled phasor head");

@@ -259,7 +259,7 @@ class WorkflowTests(unittest.TestCase):
         action = load(ROOT / GUARD / "action.yml")
         self.check_steps(action["runs"]["steps"])
         self.assertIn(
-            "tools/ci/ci_runner.py --docker", action["runs"]["steps"][0]["run"]
+            "bash tools/ci/ci_runner.sh --docker", action["runs"]["steps"][0]["run"]
         )
 
 

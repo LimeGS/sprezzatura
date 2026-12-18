@@ -43,6 +43,8 @@ Grids require at least two rows and columns and at most 67,108,864 pixels
 each before and after refinement. The fit and search index reside in RAM.
 In both formats, nonfinite coordinates, `z <= 0` and `x == -1` mark holes.
 NPZ also treats `y == -1` as missing.
+Each winding number may occur only once in either format. The native command
+rejects a fit containing both `w3` and `w003`, regardless of their order.
 
 The reader compares consecutive winding seams to determine column direction.
 It refines grids with median horizontal spacing above five voxels, preserving

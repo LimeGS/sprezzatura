@@ -126,7 +126,8 @@ Grids read_grids(const Path& path) {
         int winding = 0;
         auto parsed = std::from_chars(key.data()+1,key.data()+key.size(),winding);
         require(parsed.ec == std::errc{},"spiral winding number out of range");
-        grids.insert_or_assign(winding,archive ? npz_grid(path,key) : tif_grid(path/key));
+        require(!grids.contains(winding),"duplicate spiral winding "+std::to_string(winding));
+        grids.emplace(winding,archive ? npz_grid(path,key) : tif_grid(path/key));
     }
     require(!grids.empty(),"no winding grids");
     return grids;

@@ -391,6 +391,21 @@ void spiral_checks(const Path& dir) {
     const float square[3][4]{{0,4,0,4},{0,0,4,4},{30,30,30,30}};
     tiny.add("w3","<f4",{3,2,2},square,sizeof square);
     CHECK(save(tiny)({2,2,30}).time == 3.5);
+    auto rejects_duplicate = [](auto load) {
+        try { load(); }
+        catch (const std::invalid_argument& e) { return std::string_view(e.what()) == "duplicate spiral winding 3"; }
+        return false;
+    };
+    const float lower[3][4]{{0,4,0,4},{0,0,4,4},{10,10,10,10}};
+    for (bool padded_first : {false,true}) {
+        wf::nn::Npz duplicate;
+        if (padded_first) duplicate.add("w003","<f4",{3,2,2},square,sizeof square);
+        duplicate.add("w3","<f4",{3,2,2},lower,sizeof lower);
+        if (!padded_first) duplicate.add("w003","<f4",{3,2,2},square,sizeof square);
+        CHECK(rejects_duplicate([&]{ save(duplicate); }));
+    }
+    std::filesystem::rename(dir/"mesh/w005",dir/"mesh/w3");
+    CHECK(rejects_duplicate([&]{ load_fit(dir/"mesh"); }));
     wf::nn::Npz tilted;
     const float slope[3][4]{{0,3,0,3},{0,0,5,5},{30,34,30,34}};
     tilted.add("w1","<f4",{3,2,2},slope,sizeof slope);

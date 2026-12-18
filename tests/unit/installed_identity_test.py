@@ -83,7 +83,10 @@ class NotebookIdentity(unittest.TestCase):
         import subprocess
         import sys
 
-        script = Path(__file__).resolve().parents[2] / "tools/installed_identity.py"
+        script = (
+            Path(__file__).resolve().parents[2]
+            / "tools/qualification/installed_identity.py"
+        )
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             with self.assertRaisesRegex(

@@ -114,7 +114,7 @@ target_link_libraries(tool PRIVATE Sprezzatura::workflow) # C++ engine functions
 
 Set `SPREZZATURA_LIBRARY` to `libsprezzatura` from the same revision.
 `sprezzatura.commands` holds one typed function for each catalogue command.
-`tools/sdk/generate_commands.py` generates it from the catalogue.
+`python/sprezzatura/generate_commands.py` generates it from the catalogue.
 
 ```python
 from sprezzatura import commands, workflow

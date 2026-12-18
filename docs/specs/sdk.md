@@ -594,11 +594,11 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Effects** The call runs in a helper thread. An interrupt in the caller requests a pause.
 
-**Implementation** `python/sprezzatura/src/sprezzatura/workflow.py`, `python/sprezzatura/src/sprezzatura/commands.py`, `tools/sdk/generate_commands.py`
+**Implementation** `python/sprezzatura/src/sprezzatura/workflow.py`, `python/sprezzatura/src/sprezzatura/commands.py`, `python/sprezzatura/generate_commands.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-104 | `docs/ref/workflow-sdk.md` | The Python package MUST provide one function for each catalogue command with every option of that command. | Regenerate the module in check mode. Expect no change, a function per command and each option as a parameter that is required exactly when the catalogue requires it. | TEST | `tests/unit/sdk_commands_test.py` |
+| SDK-104 | `docs/ref/workflow-sdk.md` | The Python package MUST provide one function for each catalogue command with every option of that command. | Regenerate the module in check mode. Expect no change, a function per command and each option as a parameter that is required exactly when the catalogue requires it. | TEST | `python/sprezzatura/tests/sdk_commands_test.py` |
 | SDK-105 | `docs/ref/workflow-sdk.md` | The Python package MUST run a mapping configuration as a file in the configuration directory. | Run the demo recipe as a mapping to the field stage, then resume and verify. Expect one configuration file equal to the mapping and a complete verified run. | TEST | `python/sprezzatura/tests/workflow_sdk.py` |
 
 ## C-SDK-024 Python bindings of the remaining host and CUDA functions

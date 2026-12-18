@@ -83,6 +83,11 @@ int main(int argc, char** argv) {
     require(compare(ref, other, pin) == inspect(ref), "exact replay");
     rejected("separate", [&] { compare(ref, ref, pin); });
     rejected("frozen", [&] { compare(ref, other, string(64,'0')); });
+    fs::create_directories(root / "elsewhere/subdir");
+    fs::create_directory_symlink(fs::absolute(root / "elsewhere/subdir"), root / "link");
+    fs::copy(ref, root / "elsewhere/continuous", fs::copy_options::recursive);
+    write(root / "elsewhere/continuous/SHEETS.json", "corrupt");
+    rejected("parent traversal", [&] { compare(ref, root / "link/../continuous", pin); });
     const auto check = [&] { inspect(other); };
     const auto restore = [&] {
         fs::copy_file(ref / "level-0000/work.sqlite", dir / "work.sqlite", fs::copy_options::overwrite_existing);
@@ -100,6 +105,8 @@ int main(int argc, char** argv) {
     }
     const auto manifest = other / "SHEETS.json";
     const auto sheets = read(manifest);
+    write(manifest, sheets.dump() + string("\0garbage", 8));
+    rejected("invalid JSON input", [&] { compare(ref, other, pin); });
     for (auto change : Json::parse(R"([{"status":"PAUSED"},{"route":"matrix"},{"level_receipts":{}},{"levels":{}}])")) {
         auto edited = sheets;
         edited.update(change);

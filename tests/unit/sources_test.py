@@ -56,6 +56,20 @@ class ImportedHistory(unittest.TestCase):
                     export_core_reference(core)
                 self.assertEqual(list(core.rglob("*.py")), [])
 
+    def test_obstructed_parent_leaves_no_partial_reference(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            core = Path(tmp)
+            obstruction = core / "lean-verification/scripts"
+            obstruction.parent.mkdir()
+            obstruction.write_bytes(b"local file")
+            with self.assertRaisesRegex(ValueError, "obstructed"):
+                export_core_reference(core)
+            self.assertEqual(list(core.rglob("*.py")), [])
+            self.assertEqual(obstruction.read_bytes(), b"local file")
+            obstruction.unlink()
+            export_core_reference(core)
+            self.assertEqual(len(list(core.rglob("*.py"))), 145)
+
     def test_auxiliary_code_cannot_shadow_restored_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:
             core = Path(tmp)

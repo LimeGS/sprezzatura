@@ -4,8 +4,8 @@ Build the CPU worker from the same committed revision as the API. Stage only tra
 
 ```sh
 make test-packages OUT=/tmp/sprezzatura-dist
-python tools/build_image.py /tmp/sprezzatura-dist --stage-only /tmp/sprezzatura-context
-python tools/build_image.py /tmp/sprezzatura-dist --variant cpu
+python tools/packaging/build_image.py /tmp/sprezzatura-dist --stage-only /tmp/sprezzatura-context
+python tools/packaging/build_image.py /tmp/sprezzatura-dist --variant cpu
 ```
 
 Each output directory must be new. Staging returns `NOT_RUN`. The local build checks the executable digest against the builder output using the inspected image ID, with networking disabled. It does not push an image. Production still needs independent image provenance and qualification of the actual deployment.

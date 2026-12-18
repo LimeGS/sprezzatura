@@ -173,7 +173,7 @@ For local qualification, build the integrated CLI from this checkout, then rebui
 
 ```bash
 export PACKAGES="$(mktemp -d)/distributions"
-(cd .. && make test-packages OUT="$PACKAGES" && python tools/build_image.py "$PACKAGES" --variant cuda)
+(cd .. && make test-packages OUT="$PACKAGES" && python tools/packaging/build_image.py "$PACKAGES" --variant cuda)
 export WINDING_FIELD_CLI_IMAGE="sprezzatura-cli:cuda-$(git rev-parse HEAD)"
 make freeze-contract PY=python3
 make contract-check runtime-check PY=python3

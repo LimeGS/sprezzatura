@@ -1,6 +1,6 @@
 """Typed wrappers of every native workflow command. Generated; do not edit.
 
-Regenerate with `python3 tools/sdk/generate_commands.py` after a change to
+Regenerate with `python3 python/sprezzatura/generate_commands.py` after a change to
 apps/native/catalogue.json. Each function runs the command in process through
 :func:`sprezzatura.workflow.run`; see that module for configuration mappings,
 cancellation and exit codes.

@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "python/sprezzatura/src"))
 
 from sprezzatura import commands, workflow
@@ -357,7 +357,7 @@ class GeneratedCommands(unittest.TestCase):
     def test_module_matches_the_catalogue(self):
         # SDK-104: the typed wrappers are generated from apps/native/catalogue.json.
         result = subprocess.run(
-            [sys.executable, "tools/sdk/generate_commands.py", "--check"],
+            [sys.executable, "python/sprezzatura/generate_commands.py", "--check"],
             cwd=ROOT,
             check=False,
             capture_output=True,

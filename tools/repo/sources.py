@@ -230,7 +230,14 @@ def verify_core_reference(core, root=ROOT):
 def export_core_reference(core, root=ROOT):
     if verify_core_reference(core, root):
         return
-    for name, (mode, oid) in core_python(root).items():
+    files = core_python(root)
+    for parent in {Path(name).parent for name in files}:
+        folder = core / parent
+        check(
+            not folder.exists() or folder.is_dir(),
+            f"obstructed Core directory: {folder}",
+        )
+    for name, (mode, oid) in files.items():
         path = core / name
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("xb") as stream:

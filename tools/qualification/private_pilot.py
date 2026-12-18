@@ -97,7 +97,7 @@ def main(destination, build):
         )
         report["engine"] = sha(engine)
         report["sdk"] = sha(build / "libsprezzatura.so")
-        run("queue", sys.executable, "-m", "unittest", "tests.unit.sdk_commands_test")
+        run("queue", sys.executable, "python/sprezzatura/tests/sdk_commands_test.py")
         run(
             "oidc",
             ".venv/bin/python",

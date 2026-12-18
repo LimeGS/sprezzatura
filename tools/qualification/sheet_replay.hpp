@@ -52,10 +52,12 @@ inline string sha(const fs::path& path) {
 
 inline Json read(const fs::path& path) {
     regular(path);
-    std::ifstream input(path);
+    std::ifstream input(path, std::ios::binary);
+    string text(std::istreambuf_iterator<char>{input}, {});
+    require(!input.bad() && text.find('\0') == string::npos, "invalid JSON input");
     std::vector<std::set<string>> keys;
     using Event = Json::parse_event_t;
-    return Json::parse(input, [&](int depth, Event event, Json& value) {
+    return Json::parse(text, [&](int depth, Event event, Json& value) {
         require(depth <= 256, "JSON nesting limit");
         if (event == Event::object_start) keys.emplace_back();
         if (event == Event::key) require(keys.back().insert(value.get<string>()).second, "duplicate JSON key");
@@ -241,6 +243,7 @@ inline Json level_result(const fs::path& dir, const Json& sheets, const Json& bu
 }
 
 inline Json inspect(const fs::path& input) {
+    for (const auto& part : input) require(part != "..", "parent traversal in export path");
     const auto root = fs::absolute(input).lexically_normal();
     const auto sheets = read(root / "SHEETS.json"), bundle = read(root / "EXPORT.json");
     const auto& names = sheets.at("levels");

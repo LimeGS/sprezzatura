@@ -131,7 +131,7 @@ void command(const std::string& line, const fs::path& cwd, bool native, Errors& 
     static const std::regex relevant(R"(sprezzatura|\$exe|(?:tests|tools|benchmarks)/)");
     static const std::regex assignment(R"(^\w+=)");
     static const std::regex binary(R"(sprezzatura[\w-]*)");
-    static const std::regex script(R"((?:\./)?(?:tools|tests|benchmarks|python/sprezzatura/tests)/.*\.(?:py|sh))");
+    static const std::regex script(R"((?:\./)?(?:tools|tests|benchmarks|python/sprezzatura|studio/tools)/.*\.(?:py|sh))");
     if (!std::regex_search(line, relevant)) return;
     Strings words;
     try {

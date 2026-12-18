@@ -137,6 +137,30 @@ Json nodes(const Nodes& a, const Nodes& b) {
     return out;
 }
 
+// NumPy 2.4 reduces the entire contiguous float64 selection in aligned
+// halves. Consume samples in mask order without allocating another volume.
+template<class Next> auto pairwise(size_t n,Next& next) -> decltype(next()) {
+    if (n > 128) {
+        const auto half = n/16*8;
+        const auto left = pairwise(half,next);
+        return left + pairwise(n-half,next);
+    }
+    std::array<decltype(next()),8> lanes{};
+    size_t i = 0;
+    for (; i+8 <= n; i+=8)
+        for (auto& lane : lanes) lane = lane + next();
+    auto total = ((lanes[0]+lanes[1])+(lanes[2]+lanes[3]))
+               + ((lanes[4]+lanes[5])+(lanes[6]+lanes[7]));
+    for (; i<n; ++i) total = total + next();
+    return total;
+}
+struct Errors {
+    double phase,wrapped,gradient;
+    Errors operator+(Errors other) const {
+        return {phase+other.phase,wrapped+other.wrapped,gradient+other.gradient};
+    }
+};
+
 enum class Region { core, full, edge };
 Json winding(const Cube& c, Maps a, Maps b, Region region) {
     const size_t side = c.side, n = c.volume();
@@ -149,13 +173,13 @@ Json winding(const Cube& c, Maps a, Maps b, Region region) {
     Values angles, offsets;
     size_t flips = 0, large = 0, edges = 0, jumps = 0;
     double peak = 0, changed = 0;
-    Sum error, gradient, wrapped;
-    for (size_t i = 0; i < n; ++i) {
-        if (!inside(i)) continue;
-        dice.add(a[i] >= threshold,b[i] >= threshold);
-        if (a[i] < threshold) continue;
+    for (size_t i=0; i<n; ++i) if (inside(i)) dice.add(a[i] >= threshold,b[i] >= threshold);
+    size_t cursor = 0;
+    auto next = [&] {
+        while (cursor<n && (a[cursor] < threshold || !inside(cursor))) ++cursor;
+        if (cursor == n) throw std::invalid_argument("changed Winding support");
+        const size_t i = cursor++;
         const auto diff = delta(i), e = std::abs(diff);
-        error += e;
         peak = std::max(peak,e);
         large += e > .5;
         if (std::nearbyint(a[n+i]) != std::nearbyint(b[n+i])) {
@@ -164,12 +188,9 @@ Json winding(const Cube& c, Maps a, Maps b, Region region) {
         }
         const double theta = angle(normal(a,i),normal(b,i));
         if (theta >= 0) angles.push_back(theta);
-        if (central) {
-            offsets.push_back(diff);
-            wrapped += std::abs(diff-std::nearbyint(diff));
-        }
+        if (central) offsets.push_back(diff);
         double squared = 0;
-        for (auto stride : {size_t(1),side,side*side}) {
+        for (auto stride : {side*side,side,size_t(1)}) {
             auto coord = i/stride%side;
             if (coord+1 < side && inside(i+stride) && a[i+stride] >= threshold) {
                 ++edges;
@@ -182,12 +203,13 @@ Json winding(const Cube& c, Maps a, Maps b, Region region) {
                 squared += g*g;
             }
         }
-        gradient += std::sqrt(squared);
-    }
+        return Errors{e,central ? std::abs(diff-std::nearbyint(diff)) : 0.,std::sqrt(squared)};
+    };
     Json out{{"reference_voxels",dice.ref},{"band_dice",dice.score()}};
     if (!central) out["candidate_voxels"] = dice.test;
     if (!dice.ref) return out;
-    out.update({{"level_change_fraction",double(flips)/dice.ref},{"phase_mae_turns",error.value()/dice.ref},
+    const auto error = pairwise(dice.ref,next);
+    out.update({{"level_change_fraction",double(flips)/dice.ref},{"phase_mae_turns",error.phase/dice.ref},
                 {"undefined_normals",dice.ref-angles.size()},
                 {"axis_median_deg",angles.empty() ? Json(nullptr) : Json(quantile(angles,.5))},
                 {"axis_p95_deg",angles.empty() ? Json(nullptr) : Json(quantile(angles,.95))},
@@ -197,10 +219,10 @@ Json winding(const Cube& c, Maps a, Maps b, Region region) {
         out["median_integer_offset"] = std::abs(offset) < 0x1p63 ? Json(int64_t(offset)) : Json(offset);
         for (auto& d : offsets) d = std::abs(d);
         out["phase_p95_turns"] = quantile(offsets,.95);
-        out["wrapped_mae_turns"] = wrapped.value()/dice.ref;
+        out["wrapped_mae_turns"] = error.wrapped/dice.ref;
     } else {
         out.update({{"half_turn_exceedances",large},{"max_abs_turns",peak},{"level_changes",flips},
-                    {"max_rounded_change_turns",changed},{"gradient_mae_turns_per_sample",gradient.value()/dice.ref}});
+                    {"max_rounded_change_turns",changed},{"gradient_mae_turns_per_sample",error.gradient/dice.ref}});
     }
     return out;
 }
@@ -267,16 +289,18 @@ Json metrics(const Cube& c,Maps a,Maps b) {
         return row;
     }
     const size_t n = c.volume();
-    Sum error;
-    size_t count = 0, changed = 0;
+    const size_t width = c.side-2*c.border, count = 2*width*width*width;
+    size_t cursor = 0, changed = 0;
     Dice dice[2];
-    for (size_t i = 0; i < 2*n; ++i) if (core(i%n,c.side,c.border)) {
-        error += std::abs(double(a[i])-b[i]);
+    auto next = [&] {
+        while (!core(cursor%n,c.side,c.border)) ++cursor;
+        const size_t i = cursor++;
         changed += std::abs(std::nearbyint(a[i]*255)-std::nearbyint(b[i]*255)) > 1;
         dice[i/n].add(a[i] >= .5,b[i] >= .5);
-        ++count;
-    }
-    return {{"probability_mae",error.value()/count},{"byte_delta_gt_one_fraction",double(changed)/count},
+        return std::abs(double(a[i])-b[i]);
+    };
+    const auto error = pairwise(count,next);
+    return {{"probability_mae",error/count},{"byte_delta_gt_one_fraction",double(changed)/count},
             {"dice_by_family",Json::array({dice[0].score(),dice[1].score()})}};
 }
 Json geometry(const Cube& c, Maps a, Maps b, const Json& limits) {

@@ -400,6 +400,46 @@ void test_distill(const Path& root) {
 }
 void test_geometry(const Path& worker) {
     {
+        Cube window{"winding",32,2,{}};
+        const auto n = window.volume();
+        std::vector<float> ref(5*n);
+        std::fill_n(ref.begin(),n,-5.f);
+        std::fill_n(ref.begin()+2*n,n,1.f);
+        std::array errors{13421772*0x1p-29f,13421772*0x1p-53f,25*0x1p-58f,0x1p-59f,3*0x1p-60f};
+        for (bool edge : {false,true}) {
+            const size_t first = ((edge ? 0 : 4)*32+5)*32+4;
+            std::fill_n(ref.begin(),n,-5.f);
+            for (size_t j=0; j<errors.size(); ++j) ref[first+3*j] = 1;
+            for (bool reverse : {false,true}) {
+                auto pred = ref;
+                for (size_t j=0; j<errors.size(); ++j) pred[n+first+3*j] = errors[reverse ? 4-j : j];
+                auto row = geometry(window,ref,pred);
+                auto& m = row["metrics"];
+                double expected = reverse ? .005 : 0x1.47ae147ae147cp-8;
+                CHECK(m["full"]["phase_mae_turns"] == expected);
+                CHECK((edge ? m["edge"] : m)["phase_mae_turns"] == expected);
+                CHECK(row["passed"] == reverse);
+                if (reverse) CHECK(row["violations"].empty());
+                else if (edge) CHECK(row["violations"] == Json::array({"max_phase_mae[full]","max_gradient_mae[full]",
+                                                                       "max_phase_mae[edge]","max_gradient_mae[edge]"}));
+                else CHECK(row["violations"] == Json::array({"max_phase_mae","max_phase_mae[full]"}));
+            }
+        }
+        // NumPy float64 means at the lane, pairwise and iterator boundaries.
+        window.border = 0;
+        for (auto [count,expected] : std::map<size_t,double>{{7,0x1.2492492492492p-5},{8,0x1.0000000000001p-5},
+                 {128,0x1.000000000001cp-9},{129,0x1.fc07f01fc082cp-10},{8192,0x1.00000000007fcp-15},
+                 {8193,0x1.fff0007ffcffap-16},{25000,0x1.4f8b588e388edp-17}}) {
+            std::fill_n(ref.begin(),n,-5.f);
+            std::fill_n(ref.begin(),count,1.f);
+            auto pred = ref;
+            std::fill_n(pred.begin()+n,count,0x1p-56f);
+            pred[n] = .25f;
+            auto m = geometry(window,ref,pred).at("metrics");
+            CHECK(m["phase_mae_turns"] == expected && m["full"]["phase_mae_turns"] == expected);
+        }
+    }
+    {
         Cube window{"winding",32,6,{}};
         size_t n = window.volume();
         std::vector<float> ref(5*n);

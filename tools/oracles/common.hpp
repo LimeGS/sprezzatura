@@ -39,5 +39,5 @@ struct Checkpoint {
 };
 Checkpoint decode(const fs::path& root, const std::string& header, size_t count);
 Checkpoint generation(const fs::path& root, const std::string& prefix, size_t count,
-                      const Json& report, int budget);
+                      const Json& report, int budget, int minimum = 0);
 } // namespace oracle

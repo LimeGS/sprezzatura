@@ -160,9 +160,9 @@ Checkpoint decode(const fs::path& root, const std::string& header, size_t count)
 }
 
 Checkpoint generation(const fs::path& root, const std::string& prefix, size_t count,
-                      const Json& report, int budget) {
+                      const Json& report, int budget, int minimum) {
     const auto& cursor = report.at("iterations");
-    require(cursor.is_number_integer() && number(cursor) >= 0 && number(cursor) <= budget,
+    require(cursor.is_number_integer() && number(cursor) >= minimum && number(cursor) <= budget,
             "invalid iteration cursor");
     auto state = decode(root, prefix + " " + cursor.dump(), count);
     require(numbers(report.at("field"), count) == state.field, "checkpoint and reported field differ");

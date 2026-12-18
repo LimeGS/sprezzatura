@@ -6,7 +6,7 @@ root=${script%/tools/repo/check.sh}
 FAST=(
     sources source-tests source-counts unit plan-test certificate sdk-unit package-unit cpu-package image
     notebooks native-profiles native-routes science-inventory ci-runner gpu-environment gpu-launcher
-    cli-import golden-cpu matrix qualification catalog-test slim-replay slim-unit
+    cli-import golden-cpu matrix qualification catalog-test slim-replay slim-unit fibre-history
     studio-unit history sheet-replay docs-audit-test evidence remote-cpu opencode paths core-boundary operation-science
 )
 PARITY=(native oracle schwarz)
@@ -101,6 +101,7 @@ command_for() {
         catalog-test) cmd=(bash tests/unit/catalog_test.sh "$py") ;;
         slim-replay) cmd=(bash tests/unit/slim_replay_test.sh) ;;
         slim-unit) cmd=(bash tools/ci/replay_slim.sh unit "$py") ;;
+        fibre-history) cmd=(bash tests/unit/fibre_history_test.sh) ;;
         science-inventory) cmd=(make -f tools/repo/science_inventory.mk test "PYTHON=$py") ;;
         certificate) cmd=(make -f tools/qualification/native_certificate.mk test) ;;
         sdk-unit) cmd=("$py" -m unittest discover -s python/sprezzatura/tests -p '*_test.py') ;;

@@ -284,7 +284,8 @@ Json probe(const std::string& exe, Shape shape, bool weighted) {
     }
     const auto result = invoke("resume", "128");
     require(result.at("converged") == true, "failed to converge");
-    const auto final = generation(work.root / "session", "WFAMG1 " + identity, n, result, 128);
+    const auto final = generation(work.root / "session", "WFAMG1 " + identity, n, result, 128,
+                                  start.at("converged") == true ? 0 : 1);
     for (int i = 0; i < n; ++i) {
         if (free[i] < 0)
             require(!final.residual[i] && !final.direction[i], "invalid AMG checkpoint anchor");

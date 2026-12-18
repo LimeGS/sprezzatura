@@ -137,6 +137,13 @@ void final_generation() {
         rejects(check);
         publish(digest, 2, "1.25 1.5");
         rejects(check);
+        if (tag == "WFAMG1") {
+            auto reset = report;
+            reset["iterations"] = 0;
+            publish(digest, 0, "1.25 1.75");
+            generation(work.root, tag + " " + digest, 2, reset, 0);
+            rejects([&] { generation(work.root, tag + " " + digest, 2, reset, 2, 1); });
+        }
     }
 }
 

@@ -1,6 +1,57 @@
 # Iterative C++ cuDSS comparison
 
-The current CPU test runs directly against the C++ geometry and scalar
+## Native checks for the direct ABI
+
+From the repository root on Linux, run the following command with C++20,
+LP64 `liblapack.so.3`, nlohmann/json and OpenSSL development files installed.
+
+```bash
+bash tools/ci/build_slim_checks.sh build/slim
+```
+
+The [CPU test](../../tests/unit/slim_cuda_check_test.cpp) uses the scalar
+kernels, the native iteration loop and a LAPACK band solve on the seven
+cases below. A separate dense SVD checks the first system and all nine
+steps of the convergent two-triangle case. The test checks
+the pinned observations, malformed seeds, inverted faces, stop decisions,
+trace mutations and timing calculations. CUDA remains `NOT_RUN`.
+
+For a reviewed hardware campaign, start with a clean checkout. Reserve the
+GPU and use the locked CUDA environment. Set `PLUGIN` to the absolute path
+of the direct plugin built from this revision and `SHA` to its trusted digest.
+Keep the build receipt: the kernel hashes identify the checkout and the
+plugin digest identifies the binary. Unset `WINDING_SLIM_BACKEND`.
+
+```bash
+build/slim/slim-check planar --candidate "$PLUGIN" --candidate-sha256 "$SHA"
+build/slim/slim-check direct --candidate "$PLUGIN" --candidate-sha256 "$SHA"
+build/slim/slim-check profile --candidate "$PLUGIN" --candidate-sha256 "$SHA"
+```
+
+`planar` checks the known minimum. `direct` checks the seven cases twice,
+including the dense diagnostic, decoded energies, decisions, transfers and
+exact replay. `profile` accepts the optional baseline and seed pairs from
+the [matched experiment](#matched-device-experiment). Check the three input
+hashes per mesh before comparing runs. Library implementations of the
+trigonometric functions can change the generated FP64 bytes.
+
+For a [frozen crop](slim.md#replay-frozen-scroll-crops-without-the-historical-executable),
+first check the original OBJ, NumPy FP64 UV array, observations and bound:
+
+```bash
+build/slim/slim-check crop --case "$CASE" --seed "$SEED" --seed-sha256 "$SEED_SHA" \
+  --reference "$REFERENCE" --reference-sha256 "$REFERENCE_SHA" --atol-um "$ATOL_UM" --preflight
+```
+
+CPU preflight reports `NOT_RUN`. For two direct solves, replace `--preflight`
+with `--candidate "$PLUGIN" --candidate-sha256 "$SHA"`. Require exit zero,
+`PASS`, matching identities and both trial reports. This checks the direct
+ABI only. Keep the installed selector, Python source comparison, CuPy solve,
+memory admission, profiling and cross-backend comparisons separate.
+
+## SciPy host comparison
+
+The existing CPU test runs directly against the C++ geometry and scalar
 kernels in this tree. It needs NumPy, SciPy and a C++20 compiler. From the
 repository root, run `"$SCIENCE_PYTHON" -I tests/integration/cudss_direct.py`.
 Use the [native Studio checklist](native-studio.md) for current GPU checks.

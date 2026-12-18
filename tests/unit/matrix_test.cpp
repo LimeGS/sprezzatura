@@ -246,7 +246,7 @@ void observations(Campaign& c, const string& op, const Json& job, const Json& ve
         write(c.root / "unregistered.bin", raw);
         const Json edits = {{"products", {{"unregistered.bin", c.sha("unregistered.bin")}}}};
         c.publish(op, changed(job, edits), changed(verdict, edits));
-        c.expect(accept ? "" : op + ":invalid operation evidence", raw);
+        c.expect(accept ? "" : op + ":invalid operation evidence", raw.substr(0, 120));
     };
     submit(routes.at("operations").at("wf.assemble").dump());
     submit(Json{{"result", routes.at("extensions").at("wf.scroll_surface")}}.dump());
@@ -298,6 +298,20 @@ void observations(Campaign& c, const string& op, const Json& job, const Json& ve
     for (const auto& row : cases) submit(row.dump());
     submit(Json{{"record_sha256", string(64, 'a')}, {"workspace_sha256", string(64, 'b')}}.dump());
     submit(R"({"status":"PAUSED","status":"COMPLETE"})");
+    submit("[INFO] completed", true);
+    submit(R"([{"status":"COMPLETE"})");
+    submit(R"({"status":"COMPLETE")");
+    constexpr size_t limit = 16 << 20;
+    for (const auto size : {limit - 1, limit, limit + 1}) {
+        string paused = R"({"status":"PAUSED"})";
+        paused.resize(size, ' ');
+        submit(paused);
+    }
+    submit(string(limit, ' ') + R"([{"status":"PASS","result":{"status":"PAUSED"}}])");
+    submit(string(limit, '\n') + R"({"status":"PAUSED","status":"COMPLETE"})");
+    submit(string(limit, ' ') + R"({"status":"COMPLETE","history":[{"status":"PAUSED"}]})", true);
+    submit(R"({"padding":")" + string(limit, 'x') + R"(","result":{"status":"PAUSED"}})");
+    submit(string(limit + 1, '\xff'), true);
     submit(R"({"status":"COMPLETE","values":[0.1],"history":[{"status":"PAUSED"}]})", true);
 }
 
@@ -397,6 +411,23 @@ void artifacts(Campaign& c) {
         set(name, changed(receipt, {{"sha256", files.at(log)}}).dump());
         c.expect("multigpu", altered);
     }
+    // Insert literal integer tokens so that the fixture writer cannot round them before validation.
+    const auto with_elapsed = [](string data, const string& token) {
+        const string key = "\"elapsed\":";
+        data.replace(data.find(key) + key.size(), 3, token);
+        return data;
+    };
+    const auto compare = [&](const string& logged, const string& reported, bool accept = false) {
+        set(log, with_elapsed(raw, logged));
+        set(name, with_elapsed(changed(receipt, {{"sha256", files.at(log)}}).dump(), reported));
+        c.expect(accept ? "" : "multigpu", logged + " vs " + reported);
+    };
+    compare("18446744073709551617", "18446744073709551616");
+    compare("18446744073709551617", "1.8446744073709552e+19");
+    compare("1.8446744073709552e+19", "18446744073709551616");
+    compare("1e3", "1000.0", true);
+    compare("18446744073709551615", "18446744073709551615", true);
+    compare("18446744073709551614", "18446744073709551615");
     set(log, raw);
     set(name, receipt.dump());
     files.erase(log);

@@ -54,16 +54,44 @@ File load(const fs::path& root, const string& name, Read mode = Read::text) {
     const auto size = static_cast<size_t>(st.st_size);
     require(mode != Read::document || (size <= limit && path.extension() == ".json"),
             "invalid operation evidence document");
-    const bool retain = mode != Read::digest && (mode != Read::product || size <= limit);
     File result{{st.st_dev, st.st_ino}, {}, {}};
     std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)> ctx(EVP_MD_CTX_new(), EVP_MD_CTX_free);
     require(ctx && EVP_DigestInit_ex(ctx.get(), EVP_sha256(), nullptr), "SHA-256 init");
     std::array<char, 65536> buffer;
-    size_t total = 0;
+    const bool product = mode == Read::product;
+    bool null_prefix = false;
+    size_t total = 0, spaces = 0;
     while (auto n = read(file.fd, buffer.data(), buffer.size())) {
         require(n > 0 && size_t(n) <= size - total, "evidence read failed");
         require(EVP_DigestUpdate(ctx.get(), buffer.data(), n), "SHA-256 update");
-        if (retain) result.raw.append(buffer.data(), n);
+        std::string_view block(buffer.data(), n);
+        if (mode == Read::product) {
+            // Inspect structured products of any size. Stream binary products and leading padding.
+            if (!total) {
+                if (block.starts_with("\xef\xbb\xbf")) block.remove_prefix(3);
+                else if (block.starts_with("\xff\xfe") || block.starts_with("\xfe\xff")) block.remove_prefix(2);
+                else if (block.starts_with(std::string_view("\0\0\xfe\xff", 4))) block.remove_prefix(4);
+            }
+            const auto start = block.find_first_not_of(std::string_view(" \t\r\n\0", 5));
+            null_prefix |= block.substr(0, start).find('\0') != string::npos;
+            if (start != string::npos) {
+                block.remove_prefix(start);
+                mode = block.front() == '{' || block.front() == '[' ? Read::text : Read::digest;
+                require(mode != Read::text || !null_prefix, "invalid JSON product prefix");
+            }
+        }
+        if (product && mode == Read::text) {
+            // Restore spaces inside strings, but never allocate a trailing run of padding.
+            const auto end = block.find_last_not_of(' ');
+            if (end != string::npos) {
+                result.raw.append(spaces, ' ').append(block.substr(0, end + 1));
+                spaces = 0;
+                block.remove_prefix(end + 1);
+            }
+            spaces += block.size();
+        } else if (mode == Read::text || mode == Read::document) {
+            result.raw.append(block);
+        }
         total += n;
     }
     unsigned char bytes[32];
@@ -76,17 +104,31 @@ File load(const fs::path& root, const string& name, Read mode = Read::text) {
     return result;
 }
 
-Json parse(const string& raw) {
-    require(raw.find('\0') == string::npos, "invalid JSON input");
+// The DOM loses duplicate keys and converts overflowing integer tokens to floating point.
+struct EvidenceTokens : nlohmann::json_sax<Json> {
     std::vector<Names> keys;
-    using Event = Json::parse_event_t;
-    return Json::parse(raw, [&](int depth, Event event, Json& value) {
-        require(depth <= 256, "JSON nesting limit");
-        if (event == Event::object_start) keys.emplace_back();
-        if (event == Event::key) require(keys.back().insert(value.get<string>()).second, "duplicate evidence field");
-        if (event == Event::object_end) keys.pop_back();
-        return true;
-    });
+    size_t depth = 0;
+    bool start_array(size_t) override { return ++depth <= 256; }
+    bool end_array() override { --depth; return true; }
+    bool start_object(size_t) override { keys.emplace_back(); return ++depth <= 256; }
+    bool end_object() override { keys.pop_back(); --depth; return true; }
+    bool key(string_t& name) override { return keys.back().insert(name).second; }
+    bool number_float(number_float_t, const string_t& token) override {
+        return token.find_first_of(".eE") != string_t::npos;
+    }
+    bool number_integer(number_integer_t) override { return true; }
+    bool number_unsigned(number_unsigned_t) override { return true; }
+    bool null() override { return true; }
+    bool boolean(bool) override { return true; }
+    bool string(string_t&) override { return true; }
+    bool binary(binary_t&) override { return false; }
+    bool parse_error(size_t, const string_t&, const Json::exception&) override { return false; }
+};
+
+Json parse(const string& raw) {
+    EvidenceTokens tokens;
+    require(raw.find('\0') == string::npos && Json::sax_parse(raw, &tokens), "invalid JSON evidence");
+    return Json::parse(raw);
 }
 
 std::vector<Row> csv(const string& raw, std::initializer_list<const char*> required) {
@@ -151,6 +193,11 @@ bool success(const Json& receipt) {
     const auto& code = receipt.at("exit");
     return code.is_number_integer() && code == 0;
 }
+
+bool positive_integer(const Json& value) {
+    return value.is_number_unsigned() ? value.get<Json::number_unsigned_t>() > 0 :
+           value.is_number_integer() && value.get<Json::number_integer_t>() > 0;
+}
 }  // namespace
 
 bool valid_multigpu(const Json& report, const string& head) {
@@ -184,7 +231,8 @@ bool valid_multigpu(const Json& report, const string& head) {
                 row.at("status") != (last == 1 ? "CHECKPOINTED_STOP" : "SWEEP_BUDGET_REACHED") ||
                 row.at("local_solves_converged") != true || solves.size() != width || peaks.size() != width ||
                 !hash(text(row.at("field_sha256"))) || (last == 3 && row.at("field_sha256") != field) ||
-                !elapsed.is_number() || !std::isfinite(elapsed.get<double>()) || elapsed.get<double>() <= 0)
+                !(positive_integer(elapsed) || (elapsed.is_number_float() &&
+                  std::isfinite(elapsed.get<double>()) && elapsed.get<double>() > 0)))
                 return false;
             for (size_t s = first; s <= last; ++s) {
                 const auto& sweep = sweeps.at(s - first);
@@ -195,8 +243,8 @@ bool valid_multigpu(const Json& report, const string& head) {
                 const auto key = "cuda:" + std::to_string(j);
                 const auto& count = solves.at(key);
                 const auto& peak = peaks.at(key);
-                if (!count.is_number_integer() || count.get<double>() <= 0 || count.get<double>() > remaining ||
-                    !peak.is_number_integer() || peak.get<double>() <= 0) return false;
+                if (!positive_integer(count) || count.get<Json::number_unsigned_t>() > remaining ||
+                    !positive_integer(peak)) return false;
                 remaining -= count.get<size_t>();
             }
             if (remaining) return false;
@@ -299,13 +347,11 @@ Json document(const fs::path& folder, const Json& reference) {
 
 void check_content(const string& raw) {
     if (raw.empty()) return;
-    // Detect JSON objects and arrays even in renamed reports with a UTF-16/32 prefix.
-    size_t start = 0;
-    if (raw.starts_with("\xef\xbb\xbf")) start = 3;
-    else if (raw.starts_with("\xff\xfe") || raw.starts_with("\xfe\xff")) start = 2;
-    else if (raw.starts_with(std::string_view("\0\0\xfe\xff", 4))) start = 4;
-    start = raw.find_first_not_of(std::string_view(" \t\r\n\0", 5), start);
-    if (start == string::npos || (raw[start] != '{' && raw[start] != '[')) return;
+    // A bracketed log level in captured stdout cannot start a JSON array.
+    if (raw.front() == '[') {
+        const auto end = raw.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ", 1);
+        if (end > 1 && end != string::npos && raw.compare(end, 2, "] ") == 0) return;
+    }
     const auto data = parse(raw);
     require(!incomplete(data), "incomplete operation or host observation");
     if (!data.is_object()) return;

@@ -37,13 +37,13 @@
 
 ## Private Linux CPU pilot
 
-Use a clean x86-64 checkout, a Release build with CT and workflow enabled
+Use a clean x86-64 checkout, Bash, jq, a Release build with CT and workflow enabled
 and CUDA disabled, the locked Studio environment, Chromium and Docker Compose.
 Reserve loopback ports 8000 and 8010. Run on a dedicated acceptance host.
 Keep real deployment configuration outside the checkout and test directories.
 
 ```sh
-make qualify-private-pilot OUT=/absolute/new/private-directory BUILD=build/release
+bash tools/qualification/private_pilot.sh /absolute/new/private-directory build/release
 ```
 
 `result.json` identifies the candidate, binaries, images and check logs.
@@ -63,7 +63,12 @@ the trusted HTTPS origin without a trailing slash and `PILOT_PROJECT` to
 a private test project ID. Inject `STUDIO_SMOKE_BEARER_TOKEN` for a member
 and `PILOT_OTHER_TOKEN` for an authenticated nonmember using a secret store.
 
-`BLOCKED` (2 from the Python command) means local checks passed and private
+The [driver](../../tools/qualification/private_pilot.sh) runs the local checks
+and passes the two tokens only to the [Studio deployment check](../../studio/tools/private_pilot.py).
+To test the driver and Studio checks offline, run
+`python3.12 -m unittest discover -s studio/tests/standalone -p test_private_pilot.py`.
+
+`BLOCKED` (2 from the Bash command) means local checks passed and private
 inputs are missing. `NO-GO` (1) indicates a failed check. `GO` (0) covers
 only this private CPU scope: authorized users, new projects and approved
 inputs. The remote checks read the project, worker readiness, catalog and

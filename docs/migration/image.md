@@ -4,11 +4,18 @@ Build the CPU worker from the same committed revision as the API. Stage only tra
 
 ```sh
 make test-packages OUT=/tmp/sprezzatura-dist
-python tools/packaging/build_image.py /tmp/sprezzatura-dist --stage-only /tmp/sprezzatura-context
-python tools/packaging/build_image.py /tmp/sprezzatura-dist --variant cpu
+bash tools/packaging/build_image.sh /tmp/sprezzatura-dist --stage-only /tmp/sprezzatura-context
+bash tools/packaging/build_image.sh /tmp/sprezzatura-dist --variant cpu
 ```
 
 Each output directory must be new. Staging returns `NOT_RUN`. The local build checks the executable digest against the builder output using the inspected image ID, with networking disabled. It does not push an image. Production still needs independent image provenance and qualification of the actual deployment.
+
+Staging uses Bash, Git, jq, GNU command-line tools and `unzip` on Linux.
+The [wheel check](../../tools/packaging/wheel_record.sh) compares the indexed
+digest, distribution metadata and source files with the committed project.
+Use the default distribution to stage without Core history. A comparison
+distribution requires the [archived Core tree](../../components/README.md)
+and a matching `reference.txt`. Keep `science.txt` limited to the SDK.
 
 The builder runs the staged [shell verifier](../../deploy/native/verify_native.sh)
 in the read-only worker. It compares the measured SHA-256 with the separate

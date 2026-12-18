@@ -178,10 +178,13 @@ class WorkflowTests(unittest.TestCase):
             "-DWF_WORKFLOW=OFF",
             "-DWF_CT=ON",
             "-DWF_NN=ON",
-            'ctest --test-dir "$RUNNER_TEMP/fast" --parallel 4 --output-on-failure --no-tests=error',
             'make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/fast/sprezzatura-native"',
         ):
             self.assertIn(check, commands)
+        self.assertIn(
+            'ctest --test-dir "$RUNNER_TEMP/fast" --parallel 4 --output-on-failure --no-tests=error',
+            commands.splitlines(),
+        )
         self.assertNotRegex(commands, r"WF_SANITIZE|WF_TSAN|clang-tidy|pytest")
         jobs = load(directory / "migration.yml")["jobs"]
         for name, checks in {

@@ -330,14 +330,17 @@ void check_journal(const fs::path& folder, std::span<const State> states) {
     std::map<string, string> expected{{"CURRENT", states.back().generation()}};
     for (const auto& state : states) expected.emplace(state.generation(), state.payload);
     require(fs::is_directory(fs::symlink_status(folder)), "unexpected checkpoint journal");
+    // A substituted generation also changes CURRENT. Report the inventory error first in either directory order.
+    bool matches = true;
     for (const auto& entry : fs::directory_iterator(folder)) {
         auto it = expected.find(entry.path().filename().string());
         require(it != expected.end(), "unexpected checkpoint journal");
-        require(fs::is_regular_file(entry.symlink_status()) && entry.file_size() == it->second.size() &&
-                read(entry.path()) == it->second, "checkpoint state mismatch");
+        matches &= fs::is_regular_file(entry.symlink_status()) && entry.file_size() == it->second.size() &&
+                   read(entry.path()) == it->second;
         expected.erase(it);
     }
     require(expected.empty(), "unexpected checkpoint journal");
+    require(matches, "checkpoint state mismatch");
 }
 
 void check_result(const Result& result, const Json& report, const Json& events, int status) {

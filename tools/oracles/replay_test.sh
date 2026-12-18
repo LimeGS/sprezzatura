@@ -16,6 +16,10 @@ reject() {
 }
 sed 's/"PASS"/"FAIL"/' "$work/native" >"$work/changed"
 reject "$2" "$work/reference" "$work/changed"
+for filter in '[0,0,0]' '.[1]=.[0]' 'del(.[0].manifest_sha256)'; do
+    jq "$filter" "$work/native" >"$work/changed"
+    reject "$2" "$work/changed" "$work/changed"
+done
 git init --quiet --bare --template= "$work/empty.git"
 reject env ORACLE_HISTORY="$work/empty.git" "${replay[@]}" oracle
 [[ ! -s "$work/out" ]]

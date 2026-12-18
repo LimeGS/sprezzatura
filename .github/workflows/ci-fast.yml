@@ -59,8 +59,11 @@ jobs:
           echo "native=$native" >> "$GITHUB_OUTPUT"
       - name: Check specifications, sources and unit tests
         run: |
-          make docs-audit
-          make check-fast PYTHON=python
+          make -j4 docs-audit build/repo/specs
+          # verify-pilot includes every check-fast job.
+          if [[ "${{ steps.plan.outputs.native }}" != true ]]; then
+            make check-fast PYTHON=python -j4
+          fi
           bash tests/integration/ci_workflows.sh
       - name: Check the C API reference
         run: make docs-check
@@ -72,4 +75,4 @@ jobs:
           ctest --test-dir "$RUNNER_TEMP/fast" --parallel 4 --output-on-failure --no-tests=error
       - name: Compare the native solver with the rational oracle
         if: steps.plan.outputs.native == 'true'
-        run: make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/fast/sprezzatura-native"
+        run: make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/fast/sprezzatura-native" -j4

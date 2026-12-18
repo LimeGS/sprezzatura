@@ -131,6 +131,8 @@ void campaigns(const fs::path& root, Json receipt) {
     const double maximum = number(sample.at("max"));
     sample.update({{"p50", maximum}, {"p95", maximum}, {"p99", maximum}, {"rms", maximum / 2}});
     corrupt("/cases/4", sample, "inconsistent Schwarz case");
+    sample["rms"] = maximum;
+    corrupt("/cases/4", sample, "inconsistent Schwarz case");
     sample.update({{"p50", 0}, {"rms", 0.9 * maximum}});
     corrupt("/cases/4", sample, "inconsistent Schwarz case");
 
@@ -175,7 +177,7 @@ void run(const string& exe) {
     const auto root = workspace.root / "campaign";
     fs::create_directory(root);
     const Args bash{"bash", "tools/oracles/run.sh", "oracle", "--native", "exe"};
-    const Args python{"bash", "tools/oracles/run.sh", "oracle", "--core", "core", "--case", "ramp"};
+    const Args baseline{"bash", "tools/oracles/run.sh", "oracle", "--core", "core", "--case", "ramp"};
     Json all = Json::array();
     for (const auto& key : cases) all.push_back(example(key, false, true));
     const auto reference = Json::array({example("ramp", true, false)});
@@ -184,7 +186,7 @@ void run(const string& exe) {
         {"dirty", false}, {"status", "PASS"}, {"candidate", string(40, '1')}, {"verifier", string(64, '2')},
         {"reference", "exact only"}, {"platform", {{"machine", "x86_64"}, {"platform", "Linux"}, {"python", "3.12"}}},
         {"results", Json::array({job("unit", {"make", "test"}, nullptr),
-                                 job("oracle", bash, all), job("reference", python, reference)})}};
+                                 job("oracle", bash, all), job("reference", baseline, reference)})}};
     const auto digest = store(root, receipt);
     const auto rows = evidence::rows(root);
     const auto& numerical = rows.at(1);
@@ -233,10 +235,10 @@ void run(const string& exe) {
     bad("/results/0/check", "unregistered", "unsupported check");
     bad("/results/0/exit", 1, "contradictory exit");
     bad("/results/1/command/2", "oracle_test", "wrong verifier command");
-    bad("/results/1/command", python, "wrong verifier command");
+    bad("/results/1/command", baseline, "wrong verifier command");
     bad("/results/2/command", bash, "wrong verifier command");
-    bad("/results/2/command/5", "unknown", "missing or duplicate case");
-    bad("/results/2/command/5", "constant", "missing or duplicate case");
+    bad("/results/2/command/6", "unknown", "missing or duplicate case");
+    bad("/results/2/command/6", "constant", "missing or duplicate case");
     bad("/results/1/output", "[]", "missing or duplicate case");
     const auto corrupt = [&](const string& path, const Json& value, const string& reason) {
         auto changed = all;

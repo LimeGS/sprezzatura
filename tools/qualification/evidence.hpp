@@ -206,7 +206,9 @@ inline void schwarz_metrics(const Json& row, const Fixture& fixture) {
             residual <= rtol, error);
     // p50 is error 6 of 12. Ranks 6–11 are at least p50; ranks 1–6 are at most p50.
     const double lower = std::hypot(std::sqrt(6.0) * p50, maximum) / std::sqrt(12.0);
-    const double upper = std::hypot(p50, maximum) / std::sqrt(2.0);
+    // Exact anchors contribute zero among the six smallest errors.
+    const double upper = std::hypot(std::sqrt(6.0 - problem.anchors.size()) * p50,
+                                    std::sqrt(6.0) * maximum) / std::sqrt(12.0);
     const double rounding = 8 * std::numeric_limits<double>::epsilon() * maximum;
     require(lower - rounding <= rms && rms <= upper + rounding, error);
 }

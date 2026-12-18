@@ -284,8 +284,17 @@ void tile_reports() {
 int main(int argc, char** argv) try {
     if (argc == 3) {
         const auto original = parse_receipt(read(argv[1]));
-        require(original.size() == cases.size() && original == parse_receipt(read(argv[2])),
+        require(original.is_array() && original.size() == cases.size() && original == parse_receipt(read(argv[2])),
                 "historical fixture comparison failed");
+        for (size_t i = 0; i < cases.size(); ++i) {
+            const Fixture fixture(cases[i]);
+            const auto& row = original.at(i);
+            require(row.at("case") == cases[i] && row.at("input_sha256") == sha(fixture.rows) &&
+                    row.at("manifest_sha256") == sha(fixture.manifest) && row.at("frozen") == "PASS" &&
+                    row.at("status") == "NOT_RUN" && row.at("checks") == Json::object() &&
+                    row.at("max_native_vs_core").is_null() && row.at("worst_native_vs_core_zyx").is_null(),
+                    "invalid frozen fixture receipt");
+        }
         return 0;
     }
     require(argc == 1, "usage: oracle_test [historical.json current.json]");

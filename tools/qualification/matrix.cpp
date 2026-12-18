@@ -305,8 +305,6 @@ string normalized(string value) {
 }
 
 bool incomplete(const Json& data, bool receipt = false) {
-    if (data.is_array()) return std::ranges::any_of(data, [](const Json& row) { return incomplete(row); });
-    if (!data.is_object()) return false;
     static const Names kinds = {"CHECKPOINT", "FILE_CHANGE", "RESPONSE", "ROUTE", "CLASSIFICATION"};
     static const Names statuses = {
         "HOST_CHECKS_PASSED", "ROUTE_ONLY", "CLASSIFICATION_ONLY", "INCONCLUSIVE", "PENDING",
@@ -314,18 +312,25 @@ bool incomplete(const Json& data, bool receipt = false) {
         "INCOMPLETE", "RESOURCE_UNAVAILABLE", "NATIVE_FINISHED_PENDING_QUALITY_VALIDATION",
         "NOT_EVALUATED", "UNMEASURED", "ERROR", "NOT_RUN", "BLOCKED", "FAIL", "FAILED", "SKIP",
         "SKIPPED", "CANCELLED"};
-    const auto status = normalized(data.value("status", ""));
+    if (data.is_array()) return std::ranges::any_of(data, [](const Json& row) { return incomplete(row); });
+    if (data.is_string()) {
+        const auto status = normalized(text(data));
+        return status.ends_with("_DIAGNOSTIC") || statuses.contains(status);
+    }
+    if (!data.is_object()) return false;
     if (data.contains("profile_checks_passed") || has(data, {"cli", "dispatch", "endpoint"}) ||
         has(data, {"group", "rows", "inventory"}) || has(data, {"operation_id", "host_path", "status"}) ||
         has(data, {"record_sha256", "workspace_sha256"}) || kinds.contains(normalized(data.value("kind", ""))) ||
-        status.ends_with("_DIAGNOSTIC") || statuses.contains(status) ||
+        (data.contains("status") && (!data.at("status").is_string() || incomplete(data.at("status")))) ||
         data.value("skipped", Json(false)) != false || data.value("fallback", Json(false)) != false ||
         data.value("delivery_verified", Json(true)) != true ||
         (has(data, {"requested_backend", "backend"}) && data.at("requested_backend") != data.at("backend")))
         return true;
     // Current results can be indexed by operation ID at any depth. A restart may retain prior pauses.
     for (const auto& [key, child] : data.items()) {
-        if (!child.is_structured() || key == "history") continue;
+        if (key == "history") continue;
+        if (!child.is_structured() && !key.starts_with("wf.") && key != "result" &&
+            key != "results" && key != "operations") continue;
         if (receipt && key == "products") continue;  // Path-to-digest bindings are verified separately.
         if (key != "checks") {
             if (incomplete(child)) return true;

@@ -292,6 +292,8 @@ void observations(Campaign& c, const string& op, const Json& job, const Json& ve
         {"status":"PASS","fallback":true},
         {"status":"PASS","delivery_verified":false},
         {"status":"PASS","observed":{"status":"PAUSED"}},
+        {"status":"PASS","operations":{"wf.run":"PAUSED"}},
+        {"status":"PASS","results":["SKIPPED"]},
         {"operation_id":"wf.run","host_path":"run","status":"PASS"},
         [{"product":{"kind":"FILE_CHANGE"}}],
         {"group":"workflow","rows":[],"inventory":{}},

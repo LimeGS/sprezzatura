@@ -1,6 +1,7 @@
 // Independent dense fit for the in-memory merge. The archived CLI comparison
 // additionally checks both stored readers, encoded payloads and module pins.
 #include "exact.hpp"
+#include "tile_checks.hpp"
 #include "tile_phase.hpp"
 
 #include <algorithm>
@@ -9,7 +10,7 @@
 
 namespace {
 using namespace oracle;
-constexpr int count = 9*9*128;
+constexpr int count = tile_nodes;
 
 Q drift(int z, int y, int x) {
     return Q(1)/4 + Q(z-4)/1024 - Q(y-4)/512 + Q(2*x-127)/32768;
@@ -78,7 +79,7 @@ Json check(const Json& r) {
     TilePhase phase;
     for (int i = 0; i < count; ++i) {
         const int z = i/128/9, y = i/128%9, x = i%128;
-        const bool observed = !(z == 1 && y == 1 && x == 59);
+        const bool observed = observed_node(i);
         require(mask[i] == observed, "merged support changed");
         const auto row = basis(z, y, x);
         Q a = drift(z, y, x), b = -a;
@@ -97,11 +98,8 @@ Json check(const Json& r) {
     const double p95 = seam[(95*seam.size()-1)/100];
     require(r.at("seams").is_array() && r.at("seams").size() == 1, "unexpected seam pairs");
     const auto& pair = r.at("seams").at(0);
-    require(pair.at("first") == 0 && pair.at("second") == 1 && pair.at("nodes") == seam.size() &&
-            pair.at("over_half_winding") == 0, "wrong seam coverage");
-    const auto worst = number(pair.at("p95_abs_dW"));
-    require(p95-1e-7 <= worst && worst <= p95+0.0010001 &&
-            worst == number(r.at("worst_seam_p95_abs_dW")), "wrong seam p95");
+    require(pair.at("first") == 0 && pair.at("second") == 1, "wrong seam pair");
+    check_seam(pair, number(r.at("worst_seam_p95_abs_dW")), seam.size(), p95);
     const auto levels = numbers(r.at("levels"), 8);
     const double offset = number(r.at("phase_offset"));
     phase.check(offset, levels);

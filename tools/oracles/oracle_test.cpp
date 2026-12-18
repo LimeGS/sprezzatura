@@ -1,4 +1,5 @@
 #include "exact.hpp"
+#include "tile_checks.hpp"
 #include "tile_phase.hpp"
 
 #include <cmath>
@@ -217,9 +218,77 @@ void tile_phase() {
     rejects([&] { reference.check(0.375, levels); });
     rejects([&] { reference.check(0.25, levels); });
 }
+
+void tile_readers() {
+    const Json shape = {9, 9, 128};
+    Json field{{"shape", shape}, {"dtype", "float64"}, {"data", Values(tile_nodes, 1)}};
+    Json stored{{"shape", shape}, {"dtype", "bool"}, {"data", std::vector<bool>(tile_nodes, true)}};
+    Json observed = field, mask = stored;
+    constexpr int hole = (1*9+1)*128 + 59;
+    mask["data"][hole] = false;
+    observed["data"][hole] = nullptr;
+    auto check = [&] { check_views(field, stored, observed, mask); };
+    check();
+    for (auto view : {&field, &stored, &observed, &mask}) {
+        const auto original = *view;
+        (*view)["shape"] = {9, 128};
+        rejects(check);
+        (*view)["shape"] = shape;
+        (*view)["dtype"] = view == &field || view == &observed ? "float32" : "uint8";
+        rejects(check);
+        *view = original;
+    }
+    observed["data"][0] = 0;
+    rejects(check);
+    observed["data"][0] = 1;
+    mask = stored;
+    rejects(check);
+}
+
+void tile_reports() {
+    const char* key = "000-000-000|000-000-001";
+    const Json pair{{"nodes", 2592}, {"p95_abs_dW", 0.002}, {"over_half_winding", 0}};
+    const Json seams{{"pairs", {{key, pair}}}, {"worst_p95_abs_dW", 0.002}};
+    check_seams(seams, 0.002, 2592, 0.0018);
+    auto extra = seams;
+    extra["pairs"]["extra"] = pair;
+    rejects([&] { check_seams(extra, 0.002, 2592, 0.0018); });
+    auto changed = seams;
+    changed["worst_p95_abs_dW"] = 0.003;
+    rejects([&] { check_seams(seams, 0.003, 2592, 0.0018); });
+    for (double worst : {0.002, 0.003})
+        rejects([&] { check_seams(changed, worst, 2592, 0.0018); });
+
+    const Json before{{"signs", {1,-1}}, {"seams", seams}, {"observed_nodes", 10367},
+                      {"stored_nodes", 10368}, {"geometry", {{"sheet_step", 1}}},
+                      {"payloads", {{"observed.npy", "original"}}},
+                      {"coefficients", {0.25,0.01,0,0,-0.25,-0.01,0,0}},
+                      {"levels", {0.25,1.25}}, {"phase_offset", 0.25}};
+    auto after = before;
+    after["phase_offset"] = 0.250000001;
+    compare_tiles(before, after);
+    changed = seams;
+    changed["pairs"][key]["nodes"] = 2591;
+    for (auto [name, value] : std::vector<std::pair<std::string, Json>>{
+             {"signs", {1,1}}, {"seams", changed}, {"observed_nodes", 10368}, {"stored_nodes", 10367},
+             {"geometry", {{"sheet_step", 2}}}, {"payloads", {{"observed.npy", "shifted"}}},
+             {"coefficients", {0.25,0,0,0,-0.25,-0.01,0,0}}, {"coefficients", {0,0.01,0,0,-0.25,-0.01,0,0}},
+             {"levels", {0.25}}, {"levels", {0.25,NAN}}, {"phase_offset", INFINITY}}) {
+        after = before;
+        after[name] = value;
+        rejects([&] { compare_tiles(before, after); });
+    }
+}
 } // namespace
 
-int main() try {
+int main(int argc, char** argv) try {
+    if (argc == 3) {
+        const auto original = parse_receipt(read(argv[1]));
+        require(original.size() == cases.size() && original == parse_receipt(read(argv[2])),
+                "historical fixture comparison failed");
+        return 0;
+    }
+    require(argc == 1, "usage: oracle_test [historical.json current.json]");
     comparisons();
     checkpoints();
     solver_identity();
@@ -228,6 +297,8 @@ int main() try {
     publications();
     receipt_keys();
     tile_phase();
+    tile_readers();
+    tile_reports();
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

@@ -49,6 +49,63 @@ the probe binary. The [historical comparison](tiles_oracle.py) additionally
 requires both CLI environments, reader views, file payloads, acceptance
 flags and module pins. Retain that comparison for stored products.
 
-Explicit `--core` comparisons still use the Python entry points and the
-pinned original Core environment. The original modules also support
-historical evidence replay, benchmarks and differential tests.
+## Historical comparison
+
+Run [replay.sh](replay.sh) explicitly with Bash, Git and Python 3.12.
+It reads the original Python tools, fixtures and tests from commit
+`666a4cb7ee12f948e6507d7556e330d719bf91f1`. Use a full local checkout.
+For a shallow checkout or a source export, set `ORACLE_HISTORY` to the
+root of a separate local Git repository containing the pinned objects.
+The script disables Git replacement objects, lazy fetching and network
+protocols. Missing objects, a wrong repository and failed comparisons
+stop the run. The script checks each extracted blob before execution.
+Ordinary C++ builds and solver runs never invoke it.
+
+```sh
+bash tools/oracles/replay.sh oracle --native "$exe"
+bash tools/oracles/replay.sh schwarz_oracle "$exe"
+bash tools/oracles/replay.sh unit
+ORACLE_PYTHON="$CORE_PYTHON" bash tools/oracles/replay.sh oracle --core "$CORE" --native "$exe"
+ORACLE_PYTHON="$CORE_PYTHON" bash tools/oracles/replay.sh schwarz_oracle "$exe" --core "$CORE"
+ORACLE_PYTHON="$SCIENCE_PYTHON" bash tools/oracles/replay.sh amg_oracle "$exe"
+ORACLE_PYTHON="$SCIENCE_PYTHON" bash tools/oracles/replay.sh tiles_readers
+ORACLE_PYTHON="$SCIENCE_PYTHON" bash tools/oracles/replay.sh tiles_oracle \
+  --reference-python "$REFERENCE_PYTHON" --reference-cli "$CLI"
+```
+
+The exact and Schwarz comparisons need a clean original Core checkout
+and its CPU dependencies for `--core`. AMG requires the installed Core,
+NumPy and CPU Torch. The stored tile comparison needs both historical
+CLI environments. Source checks use Core `2a158bd47a8ef9ac188b89c1467e47cd8d433306`
+and CLI `d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2`.
+`tiles_readers` needs NumPy. `unit` builds the original standalone checks.
+Historical runs preserve the checks at that revision. Always run the
+current C++ checks for convergence and generation integrity.
+
+For a frozen ramp campaign, use `bash tools/oracles/replay.sh export "$ORACLE_ROOT"`
+with a new directory. The export includes the original verifier, fixtures
+and benchmark scripts. Keep that directory read-only for the campaign.
+All other replay modes clean up their temporary directory.
+
+## Active callers
+
+- `make check-fast` discovers `tests/unit/oracle_test.py`. It runs the C++
+  regressions and the same historical fixture comparison as CTest
+  `oracle_reference`. The latter requires the local history above.
+- `make parity` and `make verify-pilot` use `tools/repo/check.py`.
+  The direct C++ path covers exact and Schwarz. `CORE=...` selects the
+  Python adapters for the original Core API; `make baseline` runs Core alone.
+  `run.sh` also accepts `--core` with `CORE_PYTHON` set to the interpreter.
+- `tools/qualification/qualification.py` uses the Python entry points for
+  `pcg`, `schwarz` and installed `amg` in the CPU campaign. They run the
+  C++ checks. The optional `--transfer` and `--vectors` outputs carry the
+  validated data for the SciPy and Torch comparisons.
+- `tools/qualification/evidence.py`, `runtime_parity.py`, `benchmarks/coarse.py`
+  and `benchmarks/ramp.py` import `oracle.py`. It uses `ctypes` to load the
+  CMake module `oracle_adapter` for in-process C++ checks. A first call
+  builds the module under `build/oracles`. The coarse benchmark freezes
+  the reference before timing. `make bench` uses the selected paired lock.
+- `benchmarks/tiles_e2.py` uses `tiles_oracle.py` for installed module
+  identities and field writes. `tests/integration/tiles_readers.py` checks
+  the NumPy adapter against the C++ reader checks. The two explicit
+  reference flags on `tiles_oracle.py` select historical Bash replay.

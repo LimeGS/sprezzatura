@@ -170,7 +170,7 @@ Json run(const std::string& exe, const std::string& name, int width, int factor)
     return result;
 }
 
-double interior(const std::string& exe) {
+double interior(const std::string& exe, Json* transfer) {
     Workspace work;
     Problem p;
     p.shape = {3, 3, 5};
@@ -189,20 +189,32 @@ double interior(const std::string& exe) {
     require(report.at("iterations") == 1, "expected one interior sweep");
     const auto error = max_error(report.at("field"), field);
     require(error < Q(1) / 100000000000LL, "trilinear projection differs");
+    if (transfer) {
+        auto values = [](const Vector& v) {
+            Values out;
+            for (const auto& q : v) out.push_back(double(q));
+            return out;
+        };
+        Json matrix = Json::array();
+        for (const auto& row : ref.matrix) matrix.push_back(values(row));
+        *transfer = {{"shape", p.shape}, {"free", ref.free}, {"field", report.at("field")},
+                     {"matrix", matrix}, {"rhs", values(ref.rhs)}};
+    }
     return double(error);
 }
 } // namespace
 
 int main(int argc, char** argv) try {
     using namespace oracle;
-    require(argc == 2, "usage: schwarz_oracle binary");
+    const bool transfer = argc == 3 && std::string(argv[2]) == "--transfer";
+    require(argc == 2 || transfer, "usage: schwarz_oracle binary [--transfer]");
     const auto exe = fs::canonical(argv[1]).string();
     Json results = Json::array();
     for (auto [name, width] : std::vector<std::pair<std::string, int>>{
              {"constant", 3}, {"ramp", 5}, {"coupled", 4}, {"coupled", 5}})
         for (int factor : {0, 2}) results.push_back(run(exe, name, width, factor));
-    const Json output{{"binary_sha256", sha(read(exe))}, {"cases", results},
-                      {"interior_sweep_error", interior(exe)}, {"status", "PASS"}};
+    Json output{{"binary_sha256", sha(read(exe))}, {"cases", results}, {"status", "PASS"}};
+    output["interior_sweep_error"] = interior(exe, transfer ? &output["transfer"] : nullptr);
     std::cout << output.dump() << '\n';
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

@@ -199,7 +199,7 @@ Values cycle(const Sparse& a, const Values& b, int& levels) {
     return smooth(x);
 }
 
-Json probe(const std::string& exe, Shape shape, bool weighted) {
+Json probe(const std::string& exe, Shape shape, bool weighted, bool vectors) {
     const auto [nz, ny, nx] = shape;
     const int n = nz*ny*nx;
     Indices free(n, -1);
@@ -296,19 +296,27 @@ Json probe(const std::string& exe, Shape shape, bool weighted) {
     }
     // The persisted PCG residual belongs to the recurrence, not the final field.
     check_convergence(result, subtract(rhs, product(a, unknown)), scale);
-    return {{"shape", shape}, {"weighted_pairs", weighted}, {"levels", levels},
-            {"iterations", result.at("iterations")}, {"direction_max_error", direction_error},
-            {"field_max_error", field_error}};
+    Json output{{"shape", shape}, {"weighted_pairs", weighted}, {"levels", levels},
+                {"iterations", result.at("iterations")}, {"direction_max_error", direction_error},
+                {"field_max_error", field_error}};
+    if (vectors) {
+        output["initial"] = state.field;
+        output["residual"] = state.residual;
+        output["direction"] = state.direction;
+        output["field"] = final.field;
+    }
+    return output;
 }
 } // namespace
 
 int main(int argc, char** argv) try {
     using namespace oracle;
-    require(argc == 2, "usage: amg_oracle binary");
+    const bool vectors = argc == 3 && std::string(argv[2]) == "--vectors";
+    require(argc == 2 || vectors, "usage: amg_oracle binary [--vectors]");
     const auto exe = fs::canonical(argv[1]).string();
     Json results = Json::array();
     for (Shape shape : std::vector<Shape>{{1,1,41}, {1,1,129}, {5,9,11}, {8,9,13}, {16,16,16}, {16,16,32}})
-        for (bool weighted : {false, true}) results.push_back(probe(exe, shape, weighted));
+        for (bool weighted : {false, true}) results.push_back(probe(exe, shape, weighted, vectors));
     const Json output{{"binary_sha256", sha(read(exe))}, {"cases", results}, {"status", "PASS"},
                       {"reference", "independent C++ V-cycle"}};
     std::cout << output.dump() << '\n';

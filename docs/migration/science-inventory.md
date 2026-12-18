@@ -97,5 +97,7 @@ Use a dotted module with prefix `core`, `cli` or `sdk`, then space-separated qua
 Only AI, control and reference rows can use a module default of `*`.
 For each native route, name a header under `engine/include/wf`, a symbol, a comparison test and the scope.
 Find Python binding tests in `python/sprezzatura/tests`.
+For rows linked to `operation_history.sh`, use the `fibres` comparison with the
+absolute path to `engine/tests/workflow_field_inputs_test` in the CPU build.
 The tool rejects duplicate mappings, stale names, missing files and symbols without a matching header token followed by an opening parenthesis.
 This text check cannot resolve overloads or verify test assertions. Run the linked tests separately.

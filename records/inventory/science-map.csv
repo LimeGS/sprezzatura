@@ -13,18 +13,18 @@ core.coherence_pipeline,match_trace,candidate,coherence.hpp,match_trace,engine/t
 core.coherence_pipeline,nodal_pair_constraints,candidate,coherence.hpp,nodal_pair_constraints,engine/tests/coherence.cpp,Compare relation construction and trace normalization on a masked grid.
 core.coherence_pipeline,observed_edges,candidate,coherence.hpp,observed_edges,engine/tests/coherence.cpp,Check support boundaries and deterministic sample IDs.
 core.coherence_pipeline,observed_points,candidate,coherence.hpp,observed_points,engine/tests/coherence.cpp,Check support boundaries and deterministic sample IDs.
-core.common,arclength,candidate,product_inputs.hpp,curve_arclength,tests/integration/native_fibres.py,Compare cumulative lengths scaled per segment to millimetres.
-core.common,load_fibers,alternative,afv.hpp,read_fibre_chains,tests/integration/native_fibres.py,Compare full-volume AFV coordinates. Historical voxel crop selection differs.
+core.common,arclength,candidate,product_inputs.hpp,curve_arclength,tools/qualification/operation_history.sh,Compare cumulative lengths scaled per segment to millimetres.
+core.common,load_fibers,alternative,afv.hpp,read_fibre_chains,tools/qualification/operation_history.sh,Compare full-volume AFV coordinates. Historical voxel crop selection differs.
 core.common,decode_lasagna_normals,candidate,prediction.hpp,decode_lasagna,engine/tests/prediction.cpp,Encoded normal reconstruction with valid support.
-core.common,iter_fibre_records,alternative,afv.hpp,read_fibre_chains,tests/integration/native_fibres.py,Compare sorted 64-bit IDs and calibrated AFV v1 chains. The native result contains family and physical coordinates only.
+core.common,iter_fibre_records,alternative,afv.hpp,read_fibre_chains,tools/qualification/operation_history.sh,Compare sorted 64-bit IDs and calibrated AFV v1 chains. The native result contains family and physical coordinates only.
 core.common,report,reference,,,,Historical evaluation table of sheet differences by fibre span.
 core.common,trilinear,candidate,grid.hpp,interpolate,engine/tests/grid.cpp,Compare physical interpolation boundaries.
 core.constraint_templates,StencilConstraints.anchors_constant,candidate,restrict.h,wf_constraint_gauge_v1,python/sprezzatura/tests/native_restrict.py,Check binary64 anchoring on repeated nodes and consensus groups.
-core.constraint_templates,StencilConstraints.canonical_rows,candidate,field_inputs.hpp,canonical_rows,tests/integration/native_fibres.py,Compare repeated-node folding at the first nonzero slot and original group IDs.
+core.constraint_templates,StencilConstraints.canonical_rows,candidate,field_inputs.hpp,canonical_rows,tools/qualification/operation_history.sh,Compare repeated-node folding at the first nonzero slot and original group IDs.
 core.constraint_templates,StencilConstraints.constant_gauge StencilConstraints.canonical_gauge,candidate,restrict.h,wf_constraint_gauge_v1,python/sprezzatura/tests/native_restrict.py,Compare the canonicalized gauge.
 core.constraint_templates,StencilConstraints.load,alternative,field_inputs.hpp,load_stencils,engine/tests/field_inputs.cpp,Read the six numeric row members from an immutable local file. Template caches and binary streams are outside this API.
-core.constraint_templates,StencilConstraints.pairs,candidate,field_inputs.hpp,pair_stencils,tests/integration/native_fibres.py,Compare all sixteen original corner slots and per-row targets on a physical grid.
-core.constraint_templates,StencilConstraints.consensus,candidate,field_inputs.hpp,consensus_stencils,tests/integration/native_fibres.py,Compare eight slots and weighted lengths. Supply nonnegative factors and group IDs representable by the native array format.
+core.constraint_templates,StencilConstraints.pairs,candidate,field_inputs.hpp,pair_stencils,tools/qualification/operation_history.sh,Compare all sixteen original corner slots and per-row targets on a physical grid.
+core.constraint_templates,StencilConstraints.consensus,candidate,field_inputs.hpp,consensus_stencils,tools/qualification/operation_history.sh,Compare eight slots and weighted lengths. Supply nonnegative factors and group IDs representable by the native array format.
 core.constraint_templates,StencilConstraints.prepare,candidate,restrict.h,wf_stencil_plan_create_v1,python/sprezzatura/tests/native_restrict.py,Compare source rows and exterior slots in a prepared crop.
 core.constraint_templates,StencilConstraints.restrict,candidate,restrict.h,wf_stencil_plan_create_v1,python/sprezzatura/tests/native_restrict.py,Compare stencil restriction on exterior nodes.
 core.constraint_templates,StencilConstraints.save,alternative,field_inputs.hpp,save_stencils,engine/tests/field_inputs.cpp,"Store the six original fixed-width row members. The native API requires explicit per-row weights, targets and groups."
@@ -68,17 +68,17 @@ core.field_constraints,QuadraticConstraints.constant_gauge,candidate,restrict.h,
 core.field_constraints,QuadraticConstraints.digest,candidate,field_inputs.hpp,quadratic_digest,engine/tests/field_inputs.cpp,Compare the historical digest for canonical little-endian CSR arrays and compact groups.
 core.field_constraints,QuadraticConstraints.load,alternative,field_inputs.hpp,load_quadratic,engine/tests/field_inputs.cpp,"Read canonical producer archives. Reject duplicates, explicit zeros and unnormalized groups."
 core.field_constraints,QuadraticConstraints.operator,alternative,consensus.h,wf_consensus_create_v1,python/sprezzatura/tests/native_grid.py,Construct the CPU operator from CSR terms. Torch layout and device controls do not transfer.
-core.field_constraints,QuadraticConstraints.residual,candidate,consensus.hpp,residual,tests/integration/native_fibres.py,Compare default and explicit center weights including zero group mass on CPU.
+core.field_constraints,QuadraticConstraints.residual,candidate,consensus.hpp,residual,tools/qualification/operation_history.sh,Compare default and explicit center weights including zero group mass on CPU.
 core.field_constraints,QuadraticConstraints.restrict,candidate,restrict.h,wf_stencil_plan_create_v1,python/sprezzatura/tests/native_restrict.py,Compare restricted row membership and terms.
 core.field_constraints,QuadraticConstraints.robust_weights,candidate,relations.h,wf_robust_weights_v1,engine/tests/robust_weights.cpp,Check profiled centers and explicit centering weights separately.
 core.field_constraints,QuadraticConstraints.save,alternative,field_inputs.hpp,save_quadratic,engine/tests/field_inputs.cpp,Emit a new compressed CSR archive. Require sorted unique terms and a compact group namespace.
 core.field_constraints,QuadraticConstraints.trace,candidate,coherence.hpp,trace,engine/tests/coherence.cpp,Compare sums of the reduced constraint diagonal including grouped rows.
-core.field_constraints,QuadraticConstraints.with_targets,candidate,field_inputs.hpp,with_targets,tests/integration/native_fibres.py,Compare CSR identity after scalar and per-row target changes. Native storage is copied or moved.
+core.field_constraints,QuadraticConstraints.with_targets,candidate,field_inputs.hpp,with_targets,tools/qualification/operation_history.sh,Compare CSR identity after scalar and per-row target changes. Native storage is copied or moved.
 core.field_constraints,checked_integers,alternative,pipeline.hpp,constraints_for,python/sprezzatura/tests/native_field_pipeline.py,Check integer source dtypes for recipe constraint archives. Arbitrary Python integer sequences are outside this path.
-core.field_constraints,combine_constraints,candidate,field_inputs.hpp,combine_constraints,tests/integration/native_fibres.py,Stack canonical CSR blocks with disjoint group IDs. Omit absent blocks.
-core.field_constraints,consensus_constraints,candidate,field_inputs.hpp,consensus_stencils,tests/integration/native_fibres.py,Pass the fixed slots to quadratic_rows to compare sorted CSR and compact groups.
-core.field_constraints,pair_constraints,candidate,field_inputs.hpp,pair_stencils,tests/integration/native_fibres.py,Pass the selected endpoints to pair_stencils and compare the quadratic_rows digest with Core.
-core.field_constraints,sample_matrix,candidate,field_inputs.hpp,sample_matrix,tests/integration/native_fibres.py,Compare sparse interpolation columns and binary64 values in canonical order.
+core.field_constraints,combine_constraints,candidate,field_inputs.hpp,combine_constraints,tools/qualification/operation_history.sh,Stack canonical CSR blocks with disjoint group IDs. Omit absent blocks.
+core.field_constraints,consensus_constraints,candidate,field_inputs.hpp,consensus_stencils,tools/qualification/operation_history.sh,Pass the fixed slots to quadratic_rows to compare sorted CSR and compact groups.
+core.field_constraints,pair_constraints,candidate,field_inputs.hpp,pair_stencils,tools/qualification/operation_history.sh,Pass the selected endpoints to pair_stencils and compare the quadratic_rows digest with Core.
+core.field_constraints,sample_matrix,candidate,field_inputs.hpp,sample_matrix,tools/qualification/operation_history.sh,Compare sparse interpolation columns and binary64 values in canonical order.
 core.field_constraints,solve_with_relations,candidate,relations.h,wf_relations_solve_v1,python/sprezzatura/tests/native_relations.py,Verify relation feasibility and residuals.
 core.field_kernels,pcg FusedOperator.apply,alternative,field.h,wf_field_solve_v1,python/sprezzatura/tests/cuda_field.py,CUDA comparison covers native Jacobi separately from Triton.
 core.field_kernels,unavailable_reason,control,,,,Availability diagnostics for the historical fused backend.
@@ -128,7 +128,7 @@ core.paris_data,*,reference,,,,Paris benchmark utilities.
 core.paris_pair_check,*,reference,,,,Historical Paris pair scoring.
 core.paris_solve,*,reference,,,,Historical Paris solver.
 core.patch_check,*,reference,,,,Historical patch evaluation.
-core.physical_grid,check_pair_resolution,candidate,field_inputs.hpp,check_pair_resolution,tests/integration/native_fibres.py,Check supplied empty-row masks on coincident and distinct finite endpoints.
+core.physical_grid,check_pair_resolution,candidate,field_inputs.hpp,check_pair_resolution,tools/qualification/operation_history.sh,Check supplied empty-row masks on coincident and distinct finite endpoints.
 core.physical_grid,grid_shape,candidate,field_inputs.hpp,grid_shape,engine/tests/field_inputs.cpp,Check four-ULP admission for declared and inferred shapes under half-open XYZ bounds.
 core.physical_grid,point_stencils constraint_stencils,candidate,grid.h,wf_grid_stencil_v1,python/sprezzatura/tests/native_grid.py,Compare physical coordinates and stencil support.
 core.physical_grid,sample_volume,candidate,grid.h,wf_grid_sample_v1,python/sprezzatura/tests/native_grid.py,Compare interpolation and boundary admission.
@@ -138,7 +138,7 @@ core.winding_surface_observations,WindingTile.high_xyz,candidate,field_inputs.hp
 core.winding_surface_observations,assemble_winding_observations orient_tile_normals_to_phase,candidate,observations.hpp,winding_tiles,engine/tests/observations.cpp,Compare overlap weights and assembled gradients.
 core.winding_surface_observations,compile_winding_model_constraints annotate_fibre_breaks,alternative,afv.hpp,afv_constraints,engine/tests/afv.cpp,Check feature-aware AFV clipping and fibre breaks.
 core.winding_surface_observations,compute_overlap_coupling synchronize_tile_signs,candidate,observations.hpp,winding_tiles,engine/tests/observations.cpp,Verify sign synchronization and disconnected tiles.
-core.winding_surface_observations,concat_stencil_constraints,candidate,field_inputs.hpp,concat_stencil_constraints,tests/integration/native_fibres.py,Compare the original slot digest after zero padding and independent group remapping.
+core.winding_surface_observations,concat_stencil_constraints,candidate,field_inputs.hpp,concat_stencil_constraints,tools/qualification/operation_history.sh,Compare the original slot digest after zero padding and independent group remapping.
 core.winding_surface_observations,ensure_grid_shape,candidate,field_inputs.hpp,grid_shape,engine/tests/field_inputs.cpp,Use the same checked physical grid shape rule for winding tiles.
 core.winding_surface_observations,load_centerline_points,candidate,field_inputs.hpp,load_centerline_points,engine/tests/field_inputs.cpp,Check optional frame-bound centerline JSON points and file digest.
 core.winding_surface_observations,load_synchronized_tiles,alternative,winding_import.hpp,index_winding,engine/tests/winding_import.cpp,Check tile alignment and source identity.

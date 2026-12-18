@@ -54,15 +54,14 @@ jobs:
         run: |
           plan=$(python tools/repo/check.py affected --base "$BASE")
           echo "$plan"
-          native=$(python -c 'import json,sys; print(str("native" in json.load(sys.stdin)["pilot_checks"]).lower())' <<<"$plan")
+          native=$(jq -r '.pilot_checks | index("native") != null' <<<"$plan")
           if [[ "$GITHUB_EVENT_NAME" != pull_request ]]; then native=true; fi
           echo "native=$native" >> "$GITHUB_OUTPUT"
       - name: Check specifications, sources and unit tests
         run: |
-          python -m pip install PyYAML==6.0.3
           make docs-audit
           make check-fast PYTHON=python
-          python -I tests/integration/ci_workflows.py
+          bash tests/integration/ci_workflows.sh
       - name: Check the C API reference
         run: make docs-check
       - name: Build and test the solver, CT sampler and CPU inference

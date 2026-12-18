@@ -5,7 +5,7 @@ import json
 import sqlite3
 
 import pytest
-from test_monitoring import monitor
+from test_monitoring import mark_current, monitor
 from test_run_lifecycle import claim, make_run
 
 
@@ -26,6 +26,7 @@ def setup_field(client, headers, project_id, worker):
             )
         )
     )
+    mark_current(root / "RUN.json")
     (root / "FIBRES.json").write_text(json.dumps(dict(count=4)))
     with sqlite3.connect(root / "pairs/pairs.sqlite") as db:
         db.executescript(
@@ -301,6 +302,8 @@ def finished_field(client, headers, project_id, worker):
     saved = json.loads((root / "RUN.json").read_text())
     saved["status"] = "PAUSED"
     (root / "RUN.json").write_text(json.dumps(saved))
+    mark_current(root / "RUN.json")
+    mark_current(root / "GLOBAL_RESIDUAL.json")
     with SessionLocal() as session:
         a = session.get(Attempt, assignment["attempt_id"])
         a.state, a.exit_code = "EXITED", 0
@@ -380,10 +383,14 @@ def test_sweep_history_uses_only_extension_bound_saved_reports(client, headers, 
         dict(**{"from": 4, "to": 7 if evidence == "broken_chain" else 8}, previous_checkpoint_sha256=old_sha)
     ]
     path.write_text(json.dumps(value))
+    mark_current(path)
+    assert path.stat().st_mtime > (root / "GLOBAL_RESIDUAL.json").stat().st_mtime
     saved = json.loads((root / "RUN.json").read_text())
     saved["status"] = "RUNNING"
     (root / "RUN.json").write_text(json.dumps(saved))
+    mark_current(root / "RUN.json")
     (root / "field/STATUS.json").write_text(json.dumps(dict(status="RUNNING")))
+    mark_current(root / "field/STATUS.json")
     data = monitor(client, headers, project_id, run["id"])
     field = next(s for s in data["stages"] if s["id"] == "field")["field_monitor"]
     assert field["result"] is None and field["verification"]["global_converged"] is None
@@ -454,6 +461,8 @@ def test_finished_report_rejects_unbound_or_unfinished_results(client, headers, 
         path.symlink_to(root / "original.json")
     else:
         path.write_text("{" if bad == "malformed" else " " * (2 << 20))
+    if bad in ("hash", "incomplete", "malformed", "oversized"):
+        mark_current(path)
     stage = next(s for s in monitor(client, headers, project_id, run["id"])["stages"] if s["id"] == "field")
     assert stage["field_monitor"].get("result") is None
     assert stage["state"] != "complete"
@@ -465,6 +474,7 @@ def test_verified_result_uses_producer_status_and_bound_field_publication(client
     value = json.loads(path.read_text())
     value.update(status="VERIFIED", global_converged=True, relative_residual=1e-7, residual_l2=0.0002)
     path.write_text(json.dumps(value))
+    mark_current(path)
     (root / "FIELD.json").write_text(
         json.dumps(dict(status="FIELD_READY", global_converged=True, checkpoint_sha256=value["checkpoint_sha256"]))
     )
@@ -488,6 +498,7 @@ def test_contradictory_verification_cannot_qualify_a_field(client, headers, proj
     if bad == "missing_fixed":
         value.pop("fixed_storage_max_error")
     path.write_text(json.dumps(value))
+    mark_current(path)
     (root / "FIELD.json").write_text(
         json.dumps(dict(status="FIELD_READY", global_converged=True, checkpoint_sha256=value["checkpoint_sha256"]))
     )

@@ -304,7 +304,7 @@ studio,pyproject.toml,runtime,python-direct,psycopg,"psycopg[binary]>=3.2,<4",un
 studio,pyproject.toml,runtime,python-direct,pydantic,"pydantic>=2.9,<3",unknown,unknown,6,services/api/studio_api/routers/engine.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,pydantic-settings,"pydantic-settings>=2.5,<3",unknown,unknown,1,services/api/studio_api/settings.py,module,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,python-multipart,python-multipart>=0.0.9,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,pyproject.toml,runtime,python-direct,sprezzatura,sprezzatura==0.0.1.dev0,unknown,unknown,5,services/api/studio_api/main.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,pyproject.toml,runtime,python-direct,sprezzatura,sprezzatura==0.0.1.dev0,unknown,unknown,6,packages/adapters/studio_adapters/native_mesh.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,pyproject.toml,runtime,python-direct,uvicorn,"uvicorn[standard]>=0.30,<1",unknown,unknown,2,services/api/studio_api/main.py,nested,"base server / SSE, MCP and load tests",NOT_RUN
 studio,pyproject.toml,runtime,python-direct,zarr,"zarr>=3,<4",unknown,unknown,0,,,Studio v2 reader only / chunk and metadata parity,NOT_RUN
 studio,pyproject.toml,test,python-direct,pytest,"pytest>=8,<9",unknown,unknown,59,tests/conftest.py,module|nested,retain / clean profile test and product parity,NOT_RUN
@@ -362,7 +362,7 @@ studio,uv.lock,all-markers,python-lock,pyyaml,6.0.3,unknown,unknown,2,tests/unit
 studio,uv.lock,all-markers,python-lock,referencing,0.37.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,rpds-py,2026.9.1,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,ruff,0.17.5,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
-studio,uv.lock,all-markers,python-lock,sprezzatura,0.0.1.dev0,unknown,unknown,5,services/api/studio_api/main.py,module|nested,retain / clean profile test and product parity,NOT_RUN
+studio,uv.lock,all-markers,python-lock,sprezzatura,0.0.1.dev0,unknown,unknown,6,packages/adapters/studio_adapters/native_mesh.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,sqlalchemy,2.0.57,unknown,unknown,46,migrations/versions/1e95682f688d_initial_schema.py,module|nested,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,sse-starlette,3.7.0,unknown,unknown,0,,,retain / clean profile test and product parity,NOT_RUN
 studio,uv.lock,all-markers,python-lock,starlette,1.10.0,unknown,unknown,4,services/api/studio_api/main.py,module,retain / clean profile test and product parity,NOT_RUN

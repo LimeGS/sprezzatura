@@ -159,6 +159,29 @@ class ArchivedGeneration(unittest.TestCase):
             )
         self.assertFalse(self.target.exists())
 
+    def test_incomplete_committed_sweep(self):
+        checkpoint = self.backup / "CHECKPOINT.json"
+        data = json.loads(checkpoint.read_bytes())
+        data["progress"].update(
+            next_block=1, completed_sweeps=[{"sweep": 1, "cores": 1}]
+        )
+        data["chunks"].clear()
+        checkpoint.write_text(json.dumps(data))
+        self.pin = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+        self.bind_run()
+        for operation, source in ((archive, self.backup), (rollback, self.root)):
+            with (
+                self.subTest(operation=operation),
+                self.assertRaisesRegex(ValueError, "inventory"),
+            ):
+                operation(
+                    source,
+                    self.target,
+                    checkpoint_sha256=self.pin,
+                    run_sha256=hashlib.sha256(self.run.read_bytes()).hexdigest(),
+                )
+            self.assertFalse(self.target.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

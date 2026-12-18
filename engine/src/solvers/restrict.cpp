@@ -4,6 +4,7 @@
 #include "arithmetic.hpp"
 #include "gauge.hpp"
 #include "restrict_page.hpp"
+#include "stencil_fold.hpp"
 
 #include <algorithm>
 #include <array>
@@ -173,6 +174,22 @@ struct Crop {
     }
 };
 }  // namespace
+
+extern "C" int wf_stencil_fold_v1(Index count, size_t rows, size_t width, const Index* nodes,
+                                   const double* original, double* output, char* error) {
+    return guarded(error, [&] {
+        wf::require_constraint_arithmetic();
+        const auto size = slots(rows, width);
+        require(count > 0 && (!size || (nodes && original && output)), "invalid stencil buffers");
+        for (size_t i = 0; i < size; ++i) {
+            require(nodes[i] >= 0 && nodes[i] < count, "invalid stencil node inventory");
+            output[i] = 0;
+        }
+        for (size_t start = 0; start < size; start += width)
+            wf::flow::stencil_detail::fold(nodes, {original, size}, start, width,
+                [&](size_t, size_t first, double sum) { output[first] = sum; });
+    });
+}
 
 struct wf_stencil_plan_v1 {
     std::vector<Index> rows, indptr{0}, columns, groups;

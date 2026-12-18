@@ -52,7 +52,8 @@ class Image(unittest.TestCase):
                 "source_tree": self.active[name],
                 "artifacts": {wheel.name: {"sha256": digest}},
             }
-        (self.root / "science.txt").write_text("".join(self.pins))
+        (self.root / "reference.txt").write_text("".join(self.pins))
+        (self.root / "science.txt").write_text(self.pins[1])
         self.dest = self.root / "context"
         self.dest.mkdir()
 
@@ -73,13 +74,26 @@ class Image(unittest.TestCase):
         self.assertEqual(
             json.loads((candidate / "science.json").read_bytes()), manifest
         )
-        self.assertEqual((candidate / "science.txt").read_text(), "".join(self.pins))
+        self.assertEqual((candidate / "science.txt").read_text(), self.pins[1])
+        self.assertFalse((candidate / "core").exists())
+        self.assertNotIn("core", manifest)
         self.assertEqual(
-            manifest["core"]["files"]["payload.py"],
+            manifest["sdk"]["files"]["payload.py"],
             hashlib.sha256(b"x = 0").hexdigest(),
         )
-        self.assertEqual(manifest["core"]["source_tree"], self.active["core"])
         self.assertEqual(manifest["sdk"]["source_tree"], self.active["sdk"])
+
+    def test_worker_needs_no_reference_or_history(self):
+        del self.index["core"]
+        (self.root / "reference.txt").unlink()
+        next((self.root / "core").glob("*.whl")).unlink()
+        (self.root / "core").rmdir()
+        with patch(
+            "tools.packaging.build_image.runpy.run_path", side_effect=AssertionError
+        ):
+            manifest = self.stage()
+        self.assertNotIn("core", manifest)
+        self.assertTrue((self.dest / "candidate/sdk").is_dir())
 
     def test_stale_active_version(self):
         self.sources["core"]["version"] = "0.0.0"
@@ -123,6 +137,16 @@ class Image(unittest.TestCase):
     def test_tampered_requirements(self):
         (self.root / "science.txt").write_text("-r malicious.txt\n")
         with self.assertRaisesRegex(ValueError, "wheel pins"):
+            self.stage()
+
+    def test_reference_cannot_enter_runtime(self):
+        (self.root / "science.txt").write_text("".join(self.pins))
+        with self.assertRaisesRegex(ValueError, "science wheel pins"):
+            self.stage()
+
+    def test_missing_reference_pin(self):
+        (self.root / "reference.txt").write_text(self.pins[1])
+        with self.assertRaisesRegex(ValueError, "reference wheel pins"):
             self.stage()
 
     def test_missing_sdk_record_and_pin(self):

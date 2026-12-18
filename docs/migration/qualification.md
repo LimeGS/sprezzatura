@@ -42,7 +42,7 @@ After investigating a problem, repeat in a fresh output directory.
 
 ## Environments
 
-The [native release checklist](native-studio.md) describes the active campaign. Use a full checkout for the archived source audit. Install the current Core wheel and the Sprezzatura SDK into the scientific test environment, including Core test dependencies and the pinned vc-reader for the Zarr differential test. Set `CORE_PYTHON` and `SCIENCE_PYTHON` to that interpreter. Keep Studio in its own locked environment. Its C++ execution checks assert the absence of the retired Python module.
+The [native release checklist](native-studio.md) describes the active campaign. Use a full checkout for the archived source audit. For differential checks, install the [comparison wheels](isolated-products.md) from `make reference-packages`, Core test dependencies and the pinned vc-reader for the Zarr test. Set `CORE_PYTHON` and `SCIENCE_PYTHON` to that interpreter. Keep Studio in its own locked environment. Studio uses the host solver library for checkpoint chunks. Its C++ execution checks require the retired CLI and Core modules to be absent.
 
 Use `make qualify PLAN=1` to inspect the active matrix without allocating hardware or claiming a result. The release evidence check stays open until its independent requirements have been satisfied.
 
@@ -437,9 +437,9 @@ Each change passes through four tiers on `gpu-1` after activation:
 | Tier | Trigger | Checks | Target |
 |---|---|---|---|
 | Local | Before a push | `make affected`, `make check-fast` | Under 1 minute |
-| Fast | Pull request, push to `main` | `check-fast`, documentation, Release build, CTest and `verify-pilot` | 15-minute job limit |
+| Fast | Pull request, push to `main` | `check-fast`, documentation, Release CTest for the solver, CT and CPU inference, and `verify-pilot` | 15-minute job limit |
 | Lean | 06:30 UTC on `main`; manual | Proofs, bridges, installed certificate | 25 minutes |
-| Nightly | 06:00 UTC on `main`; manual Linux run | Core, Studio, sanitizers, clang-tidy when installed, coverage and installed science | Overnight |
+| Nightly | 06:00 UTC on `main`; manual Linux run | Full Release CTest including CLI, SDK and fuzzers, Core, Studio, sanitizers, clang-tidy when installed, coverage and installed science | Overnight |
 
 `tools/repo/check.py affected` selects the fast checks from the changed paths.
 A pull request that changes only guides skips the engine build. The 15 minutes

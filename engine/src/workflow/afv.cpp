@@ -1,7 +1,7 @@
 #include "host_budget.hpp"
 #include "afv_detail.hpp"
 #include "edge_samples.hpp"
-#include "stencil_fold.hpp"
+#include "../solvers/stencil_fold.hpp"
 #include "winding_cut.hpp"
 #include "../solvers/gauge.hpp"
 #include "wf/sampling.hpp"

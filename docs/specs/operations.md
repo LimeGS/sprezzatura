@@ -62,13 +62,13 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 ## C-OPS-003 Installed distributions
 
-**Scope** The packaging tools supply local Core, CLI and Studio wheels to [isolated installations](../migration/isolated-products.md). Installed scientific tests use Core, CLI and SDK.
+**Scope** The packaging tools supply SDK and Studio wheels to [isolated installations](../migration/isolated-products.md). Explicit scientific comparisons add the archived Core wheel.
 
 **Inputs** Use a committed tree, versioned wheel files and `packages.json`. The full build supplies separate science and control lists.
 
 **Preconditions** Build in the documented Python 3.12 environment. Use separate temporary environments for each isolated installation.
 
-**Postconditions** The isolated verifier reports all three checks on success. Scientific tests additionally depend on import resolution and payload identity for their own interpreter.
+**Postconditions** The isolated verifier reports each selected product on success. Scientific tests additionally depend on import resolution and payload identity for their own interpreter.
 
 **Invariants** A matching distribution version cannot establish byte identity. Offline installation of local wheels omits dependency resolution.
 
@@ -85,6 +85,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 | OPS-015 | `docs/migration/qualification.md` | The installed identity check MUST reject shadowed modules. | Make the import resolver report a stale module path. Confirm a shadowing error. | TEST | `tests/unit/installed_identity_test.py` |
 | OPS-016 | `docs/migration/qualification.md` | The minimal SDK verifier MUST require identical wheel bytes from both builds. | Change one wheel in the rebuild fixture. Confirm rejection before accepting a profile receipt. | TEST | `tests/unit/test_profiles_test.py` |
 | OPS-017 | `docs/migration/isolated-products.md` | The isolated installer MUST keep each product in a separate environment. | Inspect the full build invocation and the verifier loop for one fresh environment per product with no dependency installations. | INSPECTION | `tools/qualification/isolated_products.py` |
+| OPS-099 | `docs/migration/isolated-products.md` | The default package build MUST omit the historical Core distribution. | Run test-packages and check the output for absent core directory and reference list. Verify both default wheels in isolated environments. | TEST | `.github/workflows/migration.yml` |
 
 ## C-OPS-004 Standalone CPU delivery
 
@@ -116,7 +117,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 ## C-OPS-005 Integrated worker images
 
-**Scope** The image builder supplies [CPU and CUDA variants](../migration/image.md) for integrated CLI and Studio checks. These images include Python.
+**Scope** The image builder stages the [Studio CPU worker](../migration/image.md) from native sources. It checks SDK provenance and validates historical pins only when the comparison distribution is supplied.
 
 **Inputs** Use the complete distribution directory, variant and optional matching native SDK profile. For staging alone, use a new destination.
 

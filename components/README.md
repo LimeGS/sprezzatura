@@ -10,7 +10,8 @@ modified copy. It checks cached bytecode against a fresh compilation.
 Move local edits or a rejected `src/__pycache__` directory elsewhere before
 retrying. For direct tests, unset `PYTHONPYCACHEPREFIX` and use
 `PYTHONDONTWRITEBYTECODE=1` to keep the reference reusable. The native CLI needs
-no restore. `make test-packages` builds the complete Core wheel directly from Git.
+no restore. Only `make reference-packages OUT=/new/comparison/path` adds the
+Core distribution to the normal package set. It reads the pinned tree directly from Git.
 
 - **Do not treat nested configuration or CI files as active.** Files such as `components/*/.github/workflows/`, `components/*/CLAUDE.md`, `components/*/REVIEW.md`, and `components/*/CONTRIBUTING.md` come from the upstream snapshots. GitHub Actions runs only the root [.github/workflows/](../.github/workflows) pipelines.
 - **Keep upstream subtrees audited.** Both initial snapshot cuts (`records/inventory/files.csv`, 1,120 rows) and authorized integration adaptations (`provenance/import.json` `active_trees` / `adaptations` and `provenance/active.lock.json` `delta`) are verified automatically by `make sources-check` and package build checks.

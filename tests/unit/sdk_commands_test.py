@@ -26,9 +26,10 @@ class GeneratedCommands(unittest.TestCase):
             path.parent.mkdir(parents=True)
             path.write_bytes(b"first")
             state = {"status": "SUCCEEDED", "products": {name: digest(b"first")}}
-            with patch.object(WorkerQueue, "status", return_value=state), patch(
-                "hashlib.file_digest", wraps=hashlib.file_digest
-            ) as hashed:
+            with (
+                patch.object(WorkerQueue, "status", return_value=state),
+                patch("hashlib.file_digest", wraps=hashlib.file_digest) as hashed,
+            ):
                 for _ in range(3):
                     self.assertEqual(queue.product(folder, name)[0], path)
                 self.assertEqual(hashed.call_count, 1)

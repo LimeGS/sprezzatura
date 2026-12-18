@@ -3,7 +3,7 @@
 #include "fibre_pair_pages.hpp"
 
 #include "afv_detail.hpp"
-#include "stencil_fold.hpp"
+#include "../solvers/stencil_fold.hpp"
 #include "winding_cut.hpp"
 #include "../solvers/gauge.hpp"
 

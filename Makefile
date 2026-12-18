@@ -4,7 +4,7 @@ help:
 	@echo "spec-check spec-trace spec-selftest docs-audit docs-check docs-site"
 	@echo "See README.md and docs/migration/qualification.md. PLAN=1 prints a campaign without running it."
 	@echo "doctor affected sources-check core-reference deps-audit history-check check-fast test-native parity verify-pilot"
-	@echo "baseline CORE=... CAMPAIGN=... | test-packages OUT=... | bench LOCK=... OUT=... | bench-report OUT=..."
+	@echo "baseline CORE=... CAMPAIGN=... | test-packages OUT=... | reference-packages OUT=... | bench LOCK=... OUT=... | bench-report OUT=..."
 	@echo "test-profiles OUT=... | $(CAMPAIGNS) [OUT=...] [SCIENCE_PYTHON=...] [CORE_PYTHON=...]"
 
 CORE_PYTHON ?= $(PYTHON)
@@ -61,9 +61,10 @@ baseline parity verify-pilot:
 	@$(PYTHON) tools/repo/check.py $@ $(if $(CORE),--core "$(CORE)") $(if $(CASE),--case "$(CASE)") $(if $(BINARY),--binary "$(BINARY)") $(if $(CAMPAIGN),--campaign "$(CAMPAIGN)")
 test-native:
 	@bash tests/scripts/native.sh build/pilot $(if $(BINARY),"$(BINARY)")
-test-packages:
+.PHONY: reference-packages
+test-packages reference-packages:
 	@test -n "$(OUT)"
-	@$(PYTHON) tools/packaging/packages.py "$(OUT)"
+	@$(PYTHON) tools/packaging/packages.py $(if $(filter reference-packages,$@),--with-reference) "$(OUT)"
 bench:
 	@test -n "$(LOCK)" && test -n "$(OUT)"
 	@$(PYTHON) benchmarks/paired.py run "$(LOCK)" "$(OUT)" $(if $(CASE),--case "$(CASE)")

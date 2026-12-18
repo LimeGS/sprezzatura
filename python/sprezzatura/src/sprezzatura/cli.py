@@ -146,6 +146,8 @@ def main() -> int:
     backup.add_argument("destination", type=Path)
     backup.add_argument("--checkpoint-sha256", required=True)
     backup.add_argument("--run-sha256", required=True)
+    for command in (backup, restore):
+        command.add_argument("--order", type=Path, help="original custom traversal NPY")
     for name in (
         "inspect",
         "plan",
@@ -197,6 +199,7 @@ def main() -> int:
                     receipt = archive(
                         args.source,
                         args.destination,
+                        order=args.order,
                         checkpoint_sha256=args.checkpoint_sha256,
                         run_sha256=args.run_sha256,
                     )
@@ -204,6 +207,7 @@ def main() -> int:
                     receipt = rollback(
                         args.source,
                         args.destination,
+                        order=args.order,
                         checkpoint_sha256=args.checkpoint_sha256,
                         run_sha256=args.run_sha256,
                         trust_legacy_report=args.trust_legacy_report,

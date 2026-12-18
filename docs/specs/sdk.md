@@ -3,7 +3,7 @@
 The key words MUST, MUST NOT, SHOULD, SHOULD NOT and MAY are to be interpreted as described in BCP 14, RFC 2119 and RFC 8174, when they appear in uppercase.
 
 Each Source names an existing interface guarantee or decision. Contract descriptions also identify observed limits and unresolved evidence.
-Use the installed CPU SDK from the same checkout as the executable for session tests. Scientific tests add matching Core and CLI wheels.
+Use the installed CPU SDK from the same checkout as the executable for session tests. Historical comparisons add matching reference wheels.
 C++ checks use the native CPU test build unless the criterion names a different backend. A check path identifies a procedure. Its presence alone establishes no result.
 
 ## C-SDK-001 Full-support row conversion
@@ -93,7 +93,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Effects** The adapter stages the initial workspace. A parent lock protects final publication of that workspace. A shared native lock protects verification through product publication. Spill uses temporary files and mapped arrays.
 
-**Implementation** `python/sprezzatura/src/sprezzatura/prepared.py`, `python/sprezzatura/src/sprezzatura/_constraint_spill.py`, `python/sprezzatura/src/sprezzatura/problem.py`
+**Implementation** `python/sprezzatura/src/sprezzatura/prepared.py`, `python/sprezzatura/src/sprezzatura/_constraint_spill.py`, `python/sprezzatura/src/sprezzatura/problem.py`, `python/sprezzatura/src/sprezzatura/restrict.py`, `python/sprezzatura/src/sprezzatura/global_residual.py`, `engine/src/solvers/restrict.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -102,6 +102,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-011 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST preserve finite fixed values exactly. | Verify the resumed cross-frontend fixture. Expect fixed_storage_max_error equal to zero. | TEST | `tests/integration/native_prepared.py` |
 | SDK-012 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST verify the decoded field against the original constraints. | Resume the cross-frontend fixture to 128. Expect global_converged=true and an equal independent verification report. | TEST | `tests/integration/native_prepared.py` |
 | SDK-013 | `docs/ref/sdk.md` | WHILE the verifier measures the global residual, the adapter MUST retain the shared generation lock. | During global residual verification, try a nonblocking exclusive lock on state. Expect BlockingIOError for build, resume and verify. | TEST | `tests/integration/native_prepared.py` |
+| SDK-132 | `docs/ref/sdk.md` | The arrays SDK MUST run without the historical Python Core. | Install NumPy and the SDK with the matching host library. Check stencil restriction, resident and spilled rows, global residuals and byte-exact archive restoration. | TEST | `tests/integration/sdk_without_core.py` |
 
 ## C-SDK-005 Resident field solve
 
@@ -167,7 +168,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Effects** The migrator takes a source lease, stages a sibling tree and publishes by rename. Rollback writes a separate copy without restoring historical logs.
 
-**Implementation** `python/sprezzatura/src/sprezzatura/migration.py`, `python/sprezzatura/src/sprezzatura/cli.py`
+**Implementation** `python/sprezzatura/src/sprezzatura/migration.py`, `python/sprezzatura/src/sprezzatura/cli.py`, `python/sprezzatura/src/sprezzatura/checkpoint.py`, `engine/src/storage/checkpoint.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

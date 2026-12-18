@@ -134,16 +134,24 @@ class WorkflowTests(unittest.TestCase):
         if name == "installed-science":
             commands = "\n".join(s.get("run", "") for s in job["steps"])
             for probe in (
+                "-DCMAKE_BUILD_TYPE=Release",
                 "-DWF_WORKFLOW=ON",
                 "-DWF_CT=ON",
-                "ctest --test-dir",
-                "--no-tests=error",
+                "-DWF_WERROR=ON",
+                "-DWF_FUZZ=ON",
                 "uv sync --frozen",
                 "npm run build",
                 "tools/ci/native_studio.sh",
             ):
                 self.assertIn(probe, commands)
+            # Preserve unfiltered Release coverage when fast CI checks only a subset.
+            self.assertIn(
+                'ctest --test-dir "$RUNNER_TEMP/grid" --output-on-failure --no-tests=error --output-junit "$RUNNER_TEMP/native.xml"',
+                commands.splitlines(),
+            )
             self.assertNotIn("components/cli", commands)
+            self.assertNotIn("components/core", commands)
+            self.assertNotIn("core-reference", commands)
             self.assertNotIn("WINDING_FIELD_CLI", commands)
             script = (ROOT / "tools/ci/native_studio.sh").read_text()
             for probe in (
@@ -167,16 +175,27 @@ class WorkflowTests(unittest.TestCase):
             "make docs-check",
             "-DCMAKE_BUILD_TYPE=Release",
             "-DWF_WERROR=ON",
-            "-DWF_FUZZ=ON",
-            'ctest --test-dir "$RUNNER_TEMP/fast"',
+            "-DWF_WORKFLOW=OFF",
+            "-DWF_CT=ON",
+            "-DWF_NN=ON",
             'make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/fast/sprezzatura-native"',
         ):
             self.assertIn(check, commands)
+        self.assertIn(
+            'ctest --test-dir "$RUNNER_TEMP/fast" --parallel 4 --output-on-failure --no-tests=error',
+            commands.splitlines(),
+        )
         self.assertNotRegex(commands, r"WF_SANITIZE|WF_TSAN|clang-tidy|pytest")
         jobs = load(directory / "migration.yml")["jobs"]
         for name, checks in {
             "native-sanitizers": ("-DWF_FUZZ=ON",),
-            "core-cpu": ("--prepare-core", "mypy", "pytest"),
+            "core-cpu": (
+                "--prepare-core",
+                "reference-packages",
+                "--with-reference",
+                "mypy",
+                "pytest",
+            ),
             "installed-science": (
                 "run_clang_tidy.py",
                 "clang-tidy-19",

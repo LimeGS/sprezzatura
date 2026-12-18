@@ -1,6 +1,6 @@
 # Local Studio worker image
 
-Build the CPU worker from the same committed revision as the API. Stage only tracked CMake, engine, worker and Dockerfile inputs. Verify the Core and SDK wheels against their trees and pins separately. The C++ worker image contains no Python wheel.
+Build the CPU worker from the same committed revision as the API. Stage only tracked CMake, engine, worker and Dockerfile inputs. Staging checks the SDK wheel against its tree and pin. If supplied a comparison bundle, staging also checks the reference but excludes it from the build context. The C++ worker image contains no Python wheel.
 
 ```sh
 make test-packages OUT=/tmp/sprezzatura-dist
@@ -13,6 +13,11 @@ Each output directory must be new. Staging returns `NOT_RUN`. The local build ch
 For the combined stack, follow [Studio](../../studio/README.md). The API and worker share the same binary digest and a directory owned by UID 10001. Use a private filesystem and retain the compatible worker image with each backup.
 
 For the independent native package, see the [standalone CPU container](../guides/operations/native-package.md#standalone-cpu-container).
+
+For host-side Studio mesh extraction from a chunked checkpoint, build
+`wf_solver` beside `sprezzatura-mesh`. The local launcher sets
+`WF_SOLVER_LIBRARY` to that build. If you launch the adapter directly, set
+the variable to the absolute path of the matching host library.
 
 ## Build an integrated image
 

@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 import ctypes as ct
+import math
 import os
 from contextlib import ExitStack
 from functools import cache
+from io import BytesIO
 from pathlib import Path
 from typing import Any
+from zipfile import BadZipFile, ZipFile
 
 import numpy as np
 from numpy.typing import NDArray
@@ -123,6 +126,64 @@ def _inputs(
     return values, exact
 
 
+def _check(status: int, error: bytes, budget_error: type[Exception]) -> None:
+    if not status:
+        return
+    message = error.decode(errors="replace")
+    if status < 0:
+        raise OSError(-status, message)
+    if status == 1:
+        raise ValueError(message)
+    if status == 2:
+        raise budget_error(message)
+    raise RuntimeError(message)
+
+
+def _chunk_arrays(raw: bytes, shape: tuple[int, int, int]) -> _Encoded:
+    from .prepared import _array_header
+
+    if len(shape) != 3 or any(type(n) is not int or n < 1 for n in shape):
+        raise ValueError("invalid checkpoint chunk shape")
+    count = math.prod(shape)
+    mask = (count + 7) // 8
+    specs = {
+        "delta.npy": ((shape,), (np.float32, np.float64), count * 8),
+        "offset.npy": (((),), (np.float64,), 8),
+        "observed.npy": (((0,), (mask,)), (np.uint8,), mask),
+    }
+    arrays = {}
+    try:
+        with ZipFile(BytesIO(raw)) as archive:
+            if len(archive.infolist()) != 3 or set(archive.namelist()) != specs.keys():
+                raise ValueError("checkpoint NPZ members differ")
+            for info in archive.infolist():
+                shapes, types, limit = specs[info.filename]
+                if info.file_size > limit + 10016 or info.flag_bits & 1:
+                    raise ValueError("oversized or encrypted checkpoint member")
+                with archive.open(info) as stream:
+                    dims, fortran, dtype = _array_header(
+                        stream, info.file_size, "checkpoint"
+                    )
+                    if dims not in shapes or dtype not in types:
+                        raise ValueError("checkpoint array shape/dtype differs")
+                    arrays[info.filename] = np.frombuffer(stream.read(), dtype).reshape(
+                        dims, order="F" if fortran else "C"
+                    )
+    except (BadZipFile, EOFError, OSError, RuntimeError) as exc:
+        raise ValueError("invalid checkpoint NPZ") from exc
+    delta = np.require(arrays["delta.npy"], requirements=["C", "A"])
+    return delta, float(arrays["offset.npy"]), arrays["observed.npy"]
+
+
+def decode_chunk(raw: bytes, shape: tuple[int, int, int]) -> _Encoded:
+    """Decode a hash-verified NPZ under the caller's shared read lease."""
+    value = _chunk_arrays(raw, shape)
+    error = ct.create_string_buffer(256)
+    status = _bind(library()).wf_checkpoint_validate_v1(ct.byref(_chunk(value)), error)
+    _check(status, error.value, RuntimeError)
+    return value
+
+
 class Writer:
     """One exclusive native lease. Python supplies JSON, NPY and NPZ containers."""
 
@@ -155,16 +216,7 @@ class Writer:
             raise RuntimeError("checkpoint host engine changed during writer lease")
         error = ct.create_string_buffer(256)
         status = getattr(self._lib, f"wf_checkpoint_{name}_v1")(*args, error)
-        if not status:
-            return
-        message = error.value.decode(errors="replace")
-        if status < 0:
-            raise OSError(-status, message)
-        if status == 1:
-            raise ValueError(message)
-        if status == 2:
-            raise self._budget_error(message)
-        raise RuntimeError(message)
+        _check(status, error.value, self._budget_error)
 
     def close(self) -> None:
         if self._handle.value:

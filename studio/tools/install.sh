@@ -68,7 +68,7 @@ main() {
   fi
 
   cmake -S "$parent" -B "$parent/build/studio" -DWF_WORKFLOW=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-  cmake --build "$parent/build/studio" --parallel 3 --target sprezzatura sprezzatura-mesh
+  cmake --build "$parent/build/studio" --parallel 3 --target sprezzatura sprezzatura-mesh sprezzatura_sdk wf_solver
   [[ -x "$engine" && -x "$engine-mesh" ]] || { echo 'Missing native worker or mesh extractor.' >&2; exit 1; }
   "$engine" --help >/dev/null
   (cd "$root" && uv sync --frozen --python 3.12)

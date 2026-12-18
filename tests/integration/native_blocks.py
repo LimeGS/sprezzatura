@@ -1,5 +1,6 @@
 """Cross-stage regression for the installed scientific block engine."""
 
+import hashlib
 import json
 import os
 import tempfile
@@ -90,6 +91,114 @@ class IntegratedBlocks(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
+
+    def stopped_run(self, settings):
+        settings.update(checkpoint="block", colours=0, coarse_workers=1)
+        settings["identity"].update(
+            grid={
+                "shape_zyx": settings["shape"],
+                "origin_xyz": settings["origin_xyz"],
+                "spacing_xyz": settings["spacing_xyz"],
+            },
+            frame="sample",
+            voxel_um=1,
+            sheet_step=2,
+        )
+        root = self.root / "source"
+        path = root / "CHECKPOINT.json"
+        core.solve_blocks(
+            root, **settings, stop=lambda: bool(json.loads(path.read_bytes())["chunks"])
+        )
+        run = root / "RUN.json"
+        run.write_text(json.dumps({"identity": settings["identity"]}))
+        pins = {
+            "checkpoint_sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+            "run_sha256": hashlib.sha256(run.read_bytes()).hexdigest(),
+        }
+        return root, pins
+
+    def test_interrupted_inventory_must_match_visit_order(self):
+        from sprezzatura.migration import archive, rollback
+
+        settings, *_ = problem((4, 4, 8))
+        settings["coarse_factor"] = None
+        settings["order"].reverse()
+        root, pins = self.stopped_run(settings)
+        backup = self.root / "archive"
+        archive(root, backup, **pins)
+        path = backup / "rollback/CHECKPOINT.json"
+        data = json.loads(path.read_bytes())
+        self.assertEqual(list(data["chunks"]), ["0-0-0"])
+        entry = data["chunks"].pop("0-0-0")
+        old = path.parent / entry["path"]
+        entry["path"] = old.name.replace("0-0-0.", "0-0-1.")
+        old.rename(path.parent / entry["path"])
+        data["chunks"]["0-0-1"] = entry
+        path.write_text(json.dumps(data))
+        pins["checkpoint_sha256"] = hashlib.sha256(path.read_bytes()).hexdigest()
+        report = backup / "MIGRATION.json"
+        report.write_text(
+            json.dumps({**json.loads(report.read_bytes()), "source": pins})
+        )
+        for operation, source in ((archive, path.parent), (rollback, backup)):
+            target = self.root / f"invalid-{operation.__name__}"
+            with (
+                self.subTest(operation=operation),
+                self.assertRaisesRegex(ValueError, "inventory"),
+            ):
+                operation(source, target, **pins)
+            self.assertFalse(target.exists())
+
+    def test_restored_coarse_checkpoint_resumes(self):
+        from sprezzatura.migration import archive, rollback
+
+        settings, *_ = problem()
+        root, pins = self.stopped_run(settings)
+        backup, target = self.root / "copy", self.root / "restored"
+        checkpoint = root / "CHECKPOINT.json"
+        archive(root, backup, **pins)
+        rollback(backup, target, **pins)
+        correction = json.loads(checkpoint.read_bytes())["progress"]["coarse"][
+            "correction_file"
+        ]
+        for name in ("COARSE_OPERATOR.npz", correction):
+            self.assertEqual((root / name).read_bytes(), (target / name).read_bytes())
+            sidecar = backup / "rollback" / name
+            raw = sidecar.read_bytes()
+            sidecar.write_bytes(raw + b"?")
+            with self.assertRaisesRegex(ValueError, "coarse digest"):
+                rollback(backup, self.root / "damaged", **pins)
+            self.assertFalse((self.root / "damaged").exists())
+            sidecar.write_bytes(raw)
+        for folder in (root, target):
+            core.solve_blocks(folder, **settings, resume=True)
+        np.testing.assert_array_equal(read(root)[1], read(target)[1])
+        data = json.loads(checkpoint.read_bytes())
+        self.assertGreater(len(data["chunks"]), 1)
+        data["chunks"].popitem()
+        checkpoint.write_text(json.dumps(data))
+        pins["checkpoint_sha256"] = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+        with self.assertRaisesRegex(ValueError, "inventory"):
+            archive(root, self.root / "damaged", **pins)
+        self.assertFalse((self.root / "damaged").exists())
+
+    def test_custom_order_requires_matching_traversal(self):
+        from sprezzatura.migration import archive, rollback
+
+        settings, *_ = problem((4, 4, 12))
+        settings["coarse_factor"] = None
+        settings["order"] = [(0, 0, 1), (0, 0, 2), (0, 0, 0)]
+        root, pins = self.stopped_run(settings)
+        backup = self.root / "archive"
+        order = self.root / "order.npy"
+        np.save(order, settings["order"][::-1])
+        for supplied in (None, order):
+            with self.assertRaisesRegex(ValueError, "original order"):
+                archive(root, backup, order=supplied, **pins)
+            self.assertFalse(backup.exists())
+        np.save(order, np.asarray(settings["order"], dtype=">i4", order="F"))
+        archive(root, backup, order=order, **pins)
+        rollback(backup, self.root / "restored", order=order, **pins)
 
     def test_cache_refreshes_observations_and_never_caches_exterior_values(self):
         shape = (1, 1, 8)

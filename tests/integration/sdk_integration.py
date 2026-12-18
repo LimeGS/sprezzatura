@@ -38,7 +38,10 @@ class SDK(unittest.TestCase):
             ["--block-size", "1", "doctor"],
         ]:
             failure = subprocess.run(
-                ["sprezzatura-sdk", *args], check=False, cwd=self.root, capture_output=True
+                ["sprezzatura-sdk", *args],
+                check=False,
+                cwd=self.root,
+                capture_output=True,
             )
             self.assertEqual(failure.returncode, 1)
             self.assertTrue(json.loads(failure.stdout)["error"])

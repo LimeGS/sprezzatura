@@ -24,6 +24,9 @@ export STUDIO_ENGINE_BIN="${STUDIO_ENGINE_BIN:-$ROOT/../build/studio/sprezzatura
 export STUDIO_CONTRACT_PATH="${STUDIO_CONTRACT_PATH:-$ROOT/cli-contract.snapshot.json}"
 export STUDIO_NATIVE_ONLY=1
 export STUDIO_MESH_ENGINE="${STUDIO_MESH_ENGINE:-$STUDIO_ENGINE_BIN-mesh}"
+solver=libwf_solver.so
+if [[ $(uname) == Darwin ]]; then solver=libwf_solver.dylib; fi
+export WF_SOLVER_LIBRARY="${WF_SOLVER_LIBRARY:-$(dirname "$STUDIO_ENGINE_BIN")/$solver}"
 export STUDIO_LOG_LEVEL="${STUDIO_LOG_LEVEL:-INFO}"
 started=()
 

@@ -161,9 +161,12 @@ The manual preflight can run before you set the variable.
 The [fast checks](../../.github/workflows/ci-fast.yml) run on each pull request and push to `main`.
 They start only for branches of this repository. A pull request from a fork never reaches the runner.
 The persistent runner must never execute untrusted pull request code.
-The fast workflow has one job with a 15-minute timeout. It reuses the
-Release solver for the rational oracle. The Linux suites, including Core,
-Studio and the instrumented builds, start nightly on `main` at 06:00 UTC.
+The fast workflow has one job with a 15-minute timeout. It tests the Release
+solver, CT sampler and CPU inference and reuses the solver for the rational
+oracle. The Linux `installed-science` job runs the full Release suite,
+including the workflow CLI, SDK, extracted packages and parser regressions.
+The Linux suites, including Core, Studio and the instrumented builds,
+start nightly on `main` at 06:00 UTC.
 Lean starts at 06:30 UTC. Both long workflows also accept manual dispatch.
 Keep read access restricted to trusted collaborators. Check repository policy before adding contributors.
 

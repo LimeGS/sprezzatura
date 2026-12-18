@@ -5,6 +5,17 @@ command. The [SDK contracts](../specs/sdk.md) cover the session, scientific
 adapters and prediction inputs. The wheel and the native workflow executable
 share the name `sprezzatura`. Check the executable path before running examples.
 
+For the arrays SDK, install NumPy in a Python 3.12 environment. From the
+package output directory run:
+
+```sh
+python -m pip install --no-index --no-deps --require-hashes -r science.txt
+export WF_SOLVER_LIBRARY=/absolute/path/to/libwf_solver.so
+```
+
+Use the host library built from the same revision. The comparison install
+below adds the historical reference.
+
 ## Native scientific workflows
 
 Set `SPREZZATURA_LIBRARY` to the absolute path of the matching
@@ -99,8 +110,9 @@ the standard-library path. Use `python -m pip install './python/sprezzatura[arra
 for NumPy buffers, block adapters and checkpoint arrays. Choose
 `python -m pip install './python/sprezzatura[sparse]'` for NumPy and SciPy
 to exchange SciPy CSR matrices. The paged verifier projects each stencil
-page with NumPy in CSR traversal order. The integrated Core package still
-requires SciPy to load and canonicalize constraints and check gauge. Both options
+page with NumPy in CSR traversal order. The host library folds repeated
+stencil nodes, checks the gauge and validates decoded checkpoints. The
+arrays SDK runs without the Python Core, SciPy or Torch. Both options
 require a matching native library for solver calls. Use the workflow library for
 `Reconstruction` and `scroll`.
 
@@ -239,18 +251,16 @@ Use a device run to qualify CUDA. A CPU refusal only verifies admission control.
 > and checkpoint importer. For the candidate use the [native handles](#native-scientific-workflows).
 
 For a checkout, first install the CPU executable as in [native.md](native.md).
-Use a prepared Python 3.12 scientific environment with the locked external
-requirements. The next commands install the three project distributions
-offline into that environment. Set `BUNDLE` to the unpacked delivery directory.
-The SDK has its own wheel and the scientific requirements file names the
-matching CLI and Core wheels. The legacy CLI installer alone omits the SDK.
+Use a Python 3.12 comparison environment with the locked external requirements.
+Set `BUNDLE` to a new comparison directory. `reference.txt` installs the
+SDK and archived Core. Tests that import the former Python CLI also require
+its pinned historical checkout.
 
 ```sh
-export PATH="$BUNDLE/packages/native-linux-x86_64:$PATH"
-(cd "$BUNDLE/packages" && python -m pip install --no-index --no-deps --require-hashes -r science.txt)
-python -m pip install --no-index --no-deps "$BUNDLE"/packages/sdk/*.whl
+make reference-packages OUT="$BUNDLE/packages"
+(cd "$BUNDLE/packages" && python -m pip install --no-index --no-deps --require-hashes -r reference.txt)
 python -I tools/qualification/installed_identity.py --root "$PWD"
-python -I tests/integration/native_prepared.py
+python -I tests/integration/sdk_rollback.py
 ```
 
 Run the following example in a new workspace using an original local
@@ -516,7 +526,7 @@ completed atlas alone gives no global convergence guarantee.
 reconstruct the observation operator for an independent residual check.
 Keep the source and its inputs. Use [archive and rollback](../guides/field/checkpoint-migration.md#preserve-a-stopped-generation)
 with independent checkpoint and run digests to preserve a committed
-generation with the Core codec. The following conversion procedure is historical.
+generation with the native checkpoint codec. The following conversion procedure is historical.
 
 The [checkpoint migration guide](../guides/field/checkpoint-migration.md) covers the supported
 CPU inputs, required receipts, independent residual comparison and rollback.

@@ -10,7 +10,7 @@ export STUDIO_CONTRACT_PATH="$PWD/cli-contract.snapshot.json" STUDIO_TEST_ENGINE
 export STUDIO_MANAGED_ROOTS="" STUDIO_IMPORT_ROOTS=""
 export SPREZZATURA_LIBRARY="$(dirname "$engine")/libsprezzatura.so"
 if [[ $(uname) == Darwin ]]; then export SPREZZATURA_LIBRARY="$(dirname "$engine")/libsprezzatura.dylib"; fi
-"$python" -I -c 'import importlib.util as i; assert not i.find_spec("winding_field")'
+"$python" -I -c 'import importlib.util as i; assert all(i.find_spec(m) is None for m in ("winding_field", "field_store", "block_solver"))'
 "$python" tools/generate_client.py --check
 umask 077
 base=$(mktemp -d)

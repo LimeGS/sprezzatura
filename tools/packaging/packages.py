@@ -1,4 +1,4 @@
-"""Build local Core, SDK and Studio distributions from clean tracked trees."""
+"""Build SDK and Studio distributions, optionally with the archived reference."""
 
 from __future__ import annotations
 
@@ -6,6 +6,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import runpy
 import subprocess
 import sys
@@ -74,11 +75,11 @@ def build(name, dest):
                 or package["Name"] != src["repository"].split("/")[1]
             ):
                 raise ValueError(f"package mismatch {name}")
-            if any(
-                "winding-field-cli" in dep.lower()
-                for dep in package.get_all("Requires-Dist", [])
-            ):
-                raise ValueError("retired CLI dependency in distribution")
+            for dep in package.get_all("Requires-Dist", []):
+                if re.match(
+                    r"\s*winding[-_.]+field(?:[-_.]+cli)?(?![\w.-])", dep, re.IGNORECASE
+                ):
+                    raise ValueError("retired Core or CLI dependency in distribution")
             if name == "core" and not any(
                 n.endswith("/WindingPilot/Energy.lean") for n in z.namelist()
             ):
@@ -98,14 +99,20 @@ def build(name, dest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path, help="new build directory")
-    parser.add_argument("--component", choices=["core", "studio", "sdk"])
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--component", choices=["core", "studio", "sdk"])
+    selection.add_argument(
+        "--with-reference",
+        action="store_true",
+        help="include the pinned Core wheel and sdist for comparison",
+    )
     args = parser.parse_args()
     out = args.output.resolve()
     out.mkdir(parents=True, exist_ok=False)
-    result = {
-        n: build(n, out)
-        for n in ([args.component] if args.component else ["core", "sdk", "studio"])
-    }
+    names = ["sdk", "studio"]
+    if args.with_reference:
+        names.insert(0, "core")
+    result = {n: build(n, out) for n in ([args.component] if args.component else names)}
     receipt = json.dumps(result, indent=2) + "\n"
     (out / "packages.json").write_text(receipt)
     if not args.component:

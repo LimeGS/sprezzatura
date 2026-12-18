@@ -6,13 +6,21 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
-- [Fast CI](ci-runner.md#operation) has a 15-minute job limit. The long
-  Linux and Lean workflows run nightly and on manual dispatch.
+- [Fast CI](ci-runner.md#operation) tests the solver, CT and CPU inference
+  with a 15-minute job limit. The full Release CTest suite runs in the
+  Linux workflow. Linux and Lean run nightly and on manual dispatch.
 - [Reconstruct a synthetic sheet](../tutorials/quick-start.md) with the C++ CLI.
   The Python SDK installs `sprezzatura-sdk`. The former Python CLI is archived.
 - The [Core reference](../../components/README.md) uses the pinned Git tree.
-  Some SDK adapters and historical checkpoint tests still require the Core
-  wheel. Native alternatives can differ in scheduling and checkpoint formats.
+  `make test-packages` builds native artifacts and the SDK and Studio wheels.
+  Only `make reference-packages` adds Core and `reference.txt` for comparisons.
+  Studio reads stored mesh chunks through the SDK. Archive and rollback
+  validate every chunk with the library bound to the writer lease.
+  The arrays SDK uses NumPy
+  and `WF_SOLVER_LIBRARY` for stencil preparation and checkpoint validation.
+  [Archive and rollback](../guides/field/checkpoint-migration.md) verify
+  the traversal for interrupted first sweeps and preserve coarse corrections.
+  Historical warm-start conversion remains unavailable.
 - [Studio](../guides/studio/architecture.md) dispatches through the SDK and a
   private native worker queue. Use the [runbook](../guides/studio/runbook.md)
   for local checks.

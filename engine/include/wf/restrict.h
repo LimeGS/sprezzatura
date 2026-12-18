@@ -25,7 +25,14 @@ int wf_node_plan_v1(const int64_t shape[3], int64_t chunk, const int64_t* flat,
                     size_t count, int64_t* keys, int64_t* starts, int64_t* order,
                     int64_t* local, size_t* chunks, char error[256]);
 
-/// Input is an immutable, pre-coalesced Core archive. Original slots decide
+/// Fold repeated nodes into the first nonzero slot per row. Each buffer has
+/// rows * width entries. Reject nodes outside [0, count), nonfinite inputs
+/// and sums that cannot be represented exactly in binary64.
+WF_NODISCARD int wf_stencil_fold_v1(int64_t count, size_t rows, size_t width,
+                                    const int64_t* nodes, const double* original,
+                                    double* output, char error[256]);
+
+/// Input is an immutable, pre-coalesced stencil archive. Original slots decide
 /// which rows touch a crop, including rows that cancel after coalescing.
 /// The optional sorted posting list contains one (node, row) per original
 /// nonzero slot. Matrix dimensions are rows x width. Groups use -1 for

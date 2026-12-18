@@ -112,7 +112,8 @@ void job(const std::string& name, const Json& config) {
     } else if (name == "fast") {
         includes(predicate, {"github.event.pull_request.head.repo.full_name == github.repository"});
         require(std::stoul(timeout) <= 15, "fast budget exceeded");
-        includes(commands, {"make check-fast", "make docs-check", "-DCMAKE_BUILD_TYPE=Release",
+        includes(commands, {"make -j4 docs-audit build/repo/specs pilot-tools\n",
+            "make check-fast", "make docs-check", "-DCMAKE_BUILD_TYPE=Release",
             "-DWF_WERROR=ON", "-DWF_WORKFLOW=OFF", "-DWF_CT=ON", "-DWF_NN=ON",
             "make verify-pilot PYTHON=python BINARY=\"$RUNNER_TEMP/fast/sprezzatura-native\"",
             "\nctest --test-dir \"$RUNNER_TEMP/fast\" --parallel 4 --output-on-failure --no-tests=error\n"});

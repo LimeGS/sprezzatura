@@ -52,6 +52,7 @@ reject() {
     expect 1 "$2" "$work/check" "$work/pins" < "$work/changed"
 }
 reject '."ci-fast".jobs.fast."timeout-minutes" = "16"' 'fast budget'
+reject '."ci-fast".jobs.fast.steps[].run |= if . then sub("make -j4 docs-audit"; "make -j8 docs-audit") else "" end' 'missing make -j4'
 reject '."ci-fast".jobs.fast.steps[0].uses = "actions/checkout@main"' 'unpinned action'
 reject '."ci-fast".jobs.fast.steps[0].with."persist-credentials" = "true"' 'unsafe checkout'
 reject '."ci-fast".jobs.fast.if |= sub("head.repo.full_name"; "base.repo.full_name")' 'head.repo.full_name'

@@ -58,6 +58,25 @@ docs-site: docs-check docs-audit build/repo/docs-site
 include tools/repo/specs.mk
 
 check-fast verify-pilot: spec-check spec-selftest
+# Share the CI job limit across independent builds. check.sh still runs every test in order.
+.PHONY: pilot-tools pilot-oracles pilot-certificate pilot-matrix pilot-qualification pilot-evidence pilot-inventory
+pilot-tools: pilot-oracles pilot-certificate pilot-matrix pilot-qualification pilot-evidence pilot-inventory \
+	build/sheet_exports_test build/compare_sheet_exports build/repo/docs-audit-test build/repo/docs-site
+pilot-oracles:
+	cmake -S tools/oracles -B build/oracles
+	cmake --build build/oracles --target oracle_test schwarz_oracle --parallel 1
+pilot-certificate:
+	$(MAKE) -f tools/qualification/native_certificate.mk build/certificate/native_certificate_test
+pilot-matrix:
+	$(MAKE) -f tools/qualification/matrix.mk all build/matrix/matrix_test
+pilot-qualification:
+	$(MAKE) -f tools/qualification/qualification.mk all build/qualification/qualification_test
+pilot-evidence:
+	$(MAKE) -f tools/qualification/evidence.mk all build/evidence/evidence_test
+pilot-inventory:
+	$(MAKE) -f tools/repo/science_inventory.mk all
+	$(MAKE) -f tools/qualification/native_routes.mk all build/routes/native_inventory_test
+
 .PHONY: test-sheet-replay
 build/compare_sheet_exports: tools/qualification/compare_sheet_exports.cpp tools/qualification/sheet_replay.hpp
 	@mkdir -p build

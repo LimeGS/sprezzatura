@@ -59,7 +59,7 @@ jobs:
           echo "native=$native" >> "$GITHUB_OUTPUT"
       - name: Check specifications, sources and unit tests
         run: |
-          make -j4 docs-audit build/repo/specs
+          make -j4 docs-audit build/repo/specs pilot-tools
           # verify-pilot includes every check-fast job.
           if [[ "${{ steps.plan.outputs.native }}" != true ]]; then
             make check-fast PYTHON=python -j4

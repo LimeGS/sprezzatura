@@ -1,17 +1,12 @@
 """Check the Studio Compose URL at the actual pg_dump boundary."""
 
-import importlib.util
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-SPEC = importlib.util.spec_from_file_location(
-    "backup", Path(__file__).resolve().parents[2] / "studio/tools/backup.py"
-)
-backup = importlib.util.module_from_spec(SPEC)
-SPEC.loader.exec_module(backup)
+from studio.tools import backup
 
 
 class Backup(unittest.TestCase):
@@ -47,9 +42,7 @@ class Backup(unittest.TestCase):
 
     def test_query_password(self):
         call = self.dump("postgresql:///wf?%70assword=a%2Bb&host=%2Ftmp&sslmode=prefer")
-        self.assertEqual(
-            call.args[0][-1], "postgresql:///wf?host=%2Ftmp&sslmode=prefer"
-        )
+        self.assertEqual(call.args[0][-1], "postgresql:///wf?host=%2Ftmp&sslmode=prefer")
         self.assertEqual(call.kwargs["env"]["PGPASSWORD"], "a+b")
 
     def test_empty_dump(self):
@@ -58,8 +51,7 @@ class Backup(unittest.TestCase):
 
     def test_ambiguous_secrets(self):
         for url in ["postgresql:///wf?sslpassword=value"] + [
-            f"postgresql+psycopg://studio:a{delimiter}b@db/studio"
-            for delimiter in "#?/@"
+            f"postgresql+psycopg://studio:a{delimiter}b@db/studio" for delimiter in "#?/@"
         ]:
             with (
                 self.subTest(url=url),

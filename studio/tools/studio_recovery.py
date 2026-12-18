@@ -20,13 +20,14 @@ from urllib.parse import urlsplit
 if __name__ == "__main__":
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
-from tools.studio.studio_postgres import (
+from studio.tools.studio_postgres import (
     HOST,
     STUDIO,
     check_demo,
     local_database,
     process,
     queue_demo,
+    rehearsal_env,
     require,
     services,
     verify_receipts,
@@ -147,10 +148,7 @@ def api(pem, private, bearer):
 
             def ready():
                 try:
-                    return (
-                        client.get("/readyz").raise_for_status().json()["status"]
-                        == "ready"
-                    )
+                    return client.get("/readyz").raise_for_status().json()["status"] == "ready"
                 except httpx.TransportError:
                     return False
 
@@ -177,14 +175,10 @@ def ledger(url):
     from psycopg import sql
 
     with psycopg.connect(url.replace("postgresql+psycopg:", "postgresql:")) as db:
-        tables = db.execute(
-            "SELECT tablename FROM pg_tables WHERE schemaname='public'"
-        ).fetchall()
+        tables = db.execute("SELECT tablename FROM pg_tables WHERE schemaname='public'").fetchall()
         result = {}
         for (name,) in tables:
-            query = sql.SQL(
-                "SELECT to_jsonb(t)::text FROM public.{} AS t ORDER BY 1"
-            ).format(sql.Identifier(name))
+            query = sql.SQL("SELECT to_jsonb(t)::text FROM public.{} AS t ORDER BY 1").format(sql.Identifier(name))
             result[name] = row_digest(db.execute(query))
         require(
             result["alembic_version"][0] == 1
@@ -237,10 +231,7 @@ def unpack(root: Path, archive: Path):
                 and member.name not in marked
                 and member.name == path.as_posix()
                 and ".." not in path.parts
-                and (
-                    member.name in {"manifest.json", "database/studio.sql"}
-                    or path.is_relative_to("payload")
-                ),
+                and (member.name in {"manifest.json", "database/studio.sql"} or path.is_relative_to("payload")),
                 "Invalid archive member",
             )
             marked.add(member.name)
@@ -372,23 +363,16 @@ def restored_artifacts(client, path, data, files, expected, cli):
     fields = [a for a in artifacts if a["kind"] == "field_receipt"]
     require(len(fields) == 1, "Expected one field receipt")
     field = fields[0]
-    require(
-        field["verified"] and field["sha256"] == digest, "Unverified restored field"
-    )
+    require(field["verified"] and field["sha256"] == digest, "Unverified restored field")
     require("meshes/RUN.json" in paths, "Missing published mesh binding")
     for item in artifacts:
         require(
-            item["verified"]
-            or (
-                item["relative_path"] == "meshes/RUN.json"
-                and item["kind"] == "unknown_receipt"
-            ),
+            item["verified"] or (item["relative_path"] == "meshes/RUN.json" and item["kind"] == "unknown_receipt"),
             "Unexpected unverified artifact",
         )
     root = output / "meshes"
     hashes = {
-        name: files[(root / name).relative_to(data).as_posix()][1]
-        for name in ("RUN.json", "MESH.json", "mesh.sqlite")
+        name: files[(root / name).relative_to(data).as_posix()][1] for name in ("RUN.json", "MESH.json", "mesh.sqlite")
     }
     return {
         "mesh_binding_sha256": mesh_binding(cli, root, hashes),
@@ -399,30 +383,18 @@ def restored_artifacts(client, path, data, files, expected, cli):
             json.dumps(sorted(identities), separators=(",", ":")).encode()
         ).hexdigest(),
         "api_verified_count": sum(a["verified"] for a in artifacts),
-        "api_unverified_kinds": sorted(
-            a["kind"] for a in artifacts if not a["verified"]
-        ),
+        "api_unverified_kinds": sorted(a["kind"] for a in artifacts if not a["verified"]),
     }
 
 
 def run(root, cli):
+    from studio.tools.studio_loopback import certificate, issuer
     from tools.qualification import operation_replay
-    from tools.studio.studio_loopback import certificate, issuer
 
     for key in list(os.environ):
         if key.startswith(("STUDIO_", "PG")):
             del os.environ[key]
-    os.environ.update(
-        STUDIO_ENV="local-check",
-        STUDIO_REQUIRE_HTTPS="1",
-        STUDIO_AUTH_MODE="oidc",
-        STUDIO_OIDC_AUDIENCE="studio",
-        STUDIO_WORKER_TOKEN=secrets.token_hex(32),
-        STUDIO_PREVIEW_TOKEN=secrets.token_hex(32),
-        STUDIO_DATA_ROOT=str(root / "data"),
-        no_proxy=HOST,
-        NO_PROXY=HOST,
-    )
+    os.environ.update(rehearsal_env(root, production=False))
     digest, _ = operation_replay.capture(cli, root)
     pem, private, _ = certificate(root)
     data = root / "data"
@@ -435,9 +407,7 @@ def run(root, cli):
                 positive = check_demo(root, origin, pem, bearer, cli, None)
                 files = index_payload(data)
                 records = ledger(os.environ["STUDIO_DATABASE_URL"])
-                published = restored_artifacts(
-                    client, positive, data, files, records["artifacts"][0], cli
-                )
+                published = restored_artifacts(client, positive, data, files, records["artifacts"][0], cli)
             # Take the database and filesystem snapshots only after API shutdown.
             records = ledger(os.environ["STUDIO_DATABASE_URL"])
             files = index_payload(data)
@@ -453,9 +423,7 @@ def run(root, cli):
             require(index_payload(data) == files, "Restored data differs")
             with api(pem, private, bearer) as (_, client):
                 refusal(client, negative)
-                products = restored_artifacts(
-                    client, positive, data, files, records["artifacts"][0], cli
-                )
+                products = restored_artifacts(client, positive, data, files, records["artifacts"][0], cli)
                 require(
                     products == published,
                     "Restored artifact index differs from original",

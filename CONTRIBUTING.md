@@ -132,7 +132,7 @@ The wheel requires external contract and migration files. Keep this test separat
   See [active sources](provenance/active.lock.json), [historical sources](provenance/sources.lock.json),
   [reviewed changes](provenance/import.json) and [rollback](docs/migration/rollback.md).
 - Run `make deps-audit` to check the [static catalog](docs/migration/catalog.md).
-  Run `make history-check HOST=1` to compare the installed scientific parser with the historical snapshot.
+  Run `make history-check HOST=1 CLI=/path/to/winding-field-cli CORE=/path/to/winding-field` to compare the historical source parser with the snapshot.
   Verify the deployed image separately.
 - With a frozen external Core checkout and CPU dependencies, run `make parity CORE=/path/to/winding-field CAMPAIGN=/new/external/path`.
   Omit `CORE` to compare against the rational oracle alone.

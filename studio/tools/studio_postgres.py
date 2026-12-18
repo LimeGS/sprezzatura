@@ -19,8 +19,24 @@ from contextlib import contextmanager
 from pathlib import Path
 from threading import Barrier
 
-STUDIO = Path(__file__).resolve().parents[2] / "studio"
+STUDIO = Path(__file__).resolve().parents[1]
 HOST = "127.0.0.1"
+
+
+def rehearsal_env(root: Path, *, production: bool) -> dict[str, str]:
+    """Only disposable local checks can use the historical worker routes."""
+    return {
+        "STUDIO_ENV": "production" if production else "local-check",
+        "STUDIO_NATIVE_ONLY": "1" if production else "0",
+        "STUDIO_REQUIRE_HTTPS": "1",
+        "STUDIO_AUTH_MODE": "oidc",
+        "STUDIO_OIDC_AUDIENCE": "studio",
+        "STUDIO_WORKER_TOKEN": secrets.token_hex(32),
+        "STUDIO_PREVIEW_TOKEN": secrets.token_hex(32),
+        "STUDIO_DATA_ROOT": str(root / "data"),
+        "no_proxy": HOST,
+        "NO_PROXY": HOST,
+    }
 
 
 def require(condition, message):
@@ -86,9 +102,7 @@ def local_database(root):
 
         def ready():
             probe = ["pg_isready", "-q", *address, *user, "-d", "postgres"]
-            return (
-                subprocess.run(probe, check=False, env=env, timeout=5).returncode == 0
-            )
+            return subprocess.run(probe, check=False, env=env, timeout=5).returncode == 0
 
         wait_ready(server, ready)
         yield f"postgresql+psycopg://studio:{secret.read_text()}@{HOST}:{port}/postgres"
@@ -100,9 +114,7 @@ def docker_env(root):
         "HOME": str(root),
         "DOCKER_HOST": f"unix:///run/user/{os.getuid()}/docker.sock",
     }
-    security = subprocess.check_output(
-        ["docker", "info", "--format", "{{json .SecurityOptions}}"], env=env, timeout=30
-    )
+    security = subprocess.check_output(["docker", "info", "--format", "{{json .SecurityOptions}}"], env=env, timeout=30)
     require(
         os.getuid() and "name=rootless" in json.loads(security),
         "Use a local rootless daemon",
@@ -176,8 +188,7 @@ def services(root: Path, cli: Path, backend: str):
         env = {
             k: v
             for k, v in os.environ.items()
-            if k in {"STUDIO_DATA_ROOT", "STUDIO_PREVIEW_TOKEN", "STUDIO_CONTRACT_PATH"}
-            or not k.startswith("STUDIO_")
+            if k in {"STUDIO_DATA_ROOT", "STUDIO_PREVIEW_TOKEN", "STUDIO_CONTRACT_PATH"} or not k.startswith("STUDIO_")
         }
         env.update(
             WINDING_FIELD_CLI_PYTHON=str(cli),
@@ -203,10 +214,7 @@ def services(root: Path, cli: Path, backend: str):
 
             def ready():
                 try:
-                    return (
-                        client.get("/healthz").raise_for_status().json()["service"]
-                        == "studio-preview"
-                    )
+                    return client.get("/healthz").raise_for_status().json()["service"] == "studio-preview"
                 except httpx.TransportError:
                     return False
 
@@ -229,9 +237,7 @@ def host_demo(client, run_id, output, cli):
 
     def claim(name):
         payload = {"name": name, "token": os.environ["STUDIO_WORKER_TOKEN"]}
-        registration = client.post(
-            "/v1/workers/register", json=payload
-        ).raise_for_status()
+        registration = client.post("/v1/workers/register", json=payload).raise_for_status()
         headers = {"X-Worker-Token": registration.json()["token"]}
         start.wait()
         response = client.post("/v1/workers/claim", headers=headers).raise_for_status()
@@ -242,9 +248,7 @@ def host_demo(client, run_id, output, cli):
     ((owner, job),) = [row for row in results if row[1] is not None]
     (idle,) = [headers for headers, result in results if result is None]
     client.headers.update(owner)
-    require(
-        job["run_id"] == run_id and job["operation_id"] == "wf.demo", "Wrong assignment"
-    )
+    require(job["run_id"] == run_id and job["operation_id"] == "wf.demo", "Wrong assignment")
     require(
         Path(job["workspace"]) == output.parent and Path(job["output_path"]) == output,
         "Expected the managed workspace",
@@ -261,8 +265,7 @@ def host_demo(client, run_id, output, cli):
     token = {"fencing_token": job["fencing_token"]}
     rejected = client.post(attempt + "/heartbeat", headers=idle, json={})
     require(
-        rejected.status_code == 404
-        and rejected.json()["error"]["code"] == "ATTEMPT_NOT_FOUND",
+        rejected.status_code == 404 and rejected.json()["error"]["code"] == "ATTEMPT_NOT_FOUND",
         "A different worker could access the attempt",
     )
     beat = client.post(attempt + "/heartbeat", json=token).raise_for_status().json()
@@ -270,9 +273,7 @@ def host_demo(client, run_id, output, cli):
         beat["state"] == "RUNNING" and beat["fencing_token"] == job["fencing_token"],
         "Heartbeat did not start the attempt",
     )
-    env = {
-        k: v for k, v in os.environ.items() if k in {"HOME", "PATH", "LANG", "TMPDIR"}
-    }
+    env = {k: v for k, v in os.environ.items() if k in {"HOME", "PATH", "LANG", "TMPDIR"}}
     env.update(
         CUDA_VISIBLE_DEVICES="",
         OMP_NUM_THREADS="1",
@@ -291,9 +292,7 @@ def host_demo(client, run_id, output, cli):
     completion = token | {"exit_code": 0, "killed": False}
     done = client.post(attempt + "/complete", json=completion).raise_for_status().json()
     require(done["run_state"] == "COMPLETED", "Host demo did not complete")
-    replay = (
-        client.post(attempt + "/complete", json=completion).raise_for_status().json()
-    )
+    replay = client.post(attempt + "/complete", json=completion).raise_for_status().json()
     require(replay.get("idempotent") is True, "Repeated completion was not idempotent")
 
 
@@ -321,9 +320,7 @@ def clean_attempts(env, name):
                 all(re.fullmatch("[0-9a-f]{64}", cid) for cid in listed),
                 "Invalid container ID",
             )
-            subprocess.run(
-                ["docker", "rm", "-f", *listed], check=True, env=env, timeout=30
-            )
+            subprocess.run(["docker", "rm", "-f", *listed], check=True, env=env, timeout=30)
 
 
 def container_demo(root, image, client, path, pem):
@@ -333,9 +330,7 @@ def container_demo(root, image, client, path, pem):
         "Expected an immutable local image ID",
     )
     env = docker_env(root)
-    revision = subprocess.check_output(
-        ["git", "-C", STUDIO.parent, "rev-parse", "HEAD"], text=True, timeout=5
-    ).strip()
+    revision = subprocess.check_output(["git", "-C", STUDIO.parent, "rev-parse", "HEAD"], text=True, timeout=5).strip()
     inspected = subprocess.check_output(
         ["docker", "image", "inspect", image],
         text=True,
@@ -345,8 +340,7 @@ def container_demo(root, image, client, path, pem):
     (actual,) = json.loads(inspected)
     labels = actual["Config"]["Labels"]
     require(
-        actual["Id"] == image
-        and labels.get("org.opencontainers.image.revision") == revision,
+        actual["Id"] == image and labels.get("org.opencontainers.image.revision") == revision,
         "CLI image does not match this revision",
     )
     name = "ci-worker-" + secrets.token_hex(12)
@@ -388,11 +382,7 @@ def container_demo(root, image, client, path, pem):
 
 
 def queue_demo(client, slug):
-    project = (
-        client.post("/v1/projects", json={"name": "Demo", "slug": slug})
-        .raise_for_status()
-        .json()
-    )
+    project = client.post("/v1/projects", json={"name": "Demo", "slug": slug}).raise_for_status().json()
     prefix = "/v1/projects/" + project["id"]
     request = {
         "recipe_id": "ct.demo.classical",
@@ -442,11 +432,7 @@ def check_demo(root, origin, pem, bearer, cli, image):
         final = client.get(path).raise_for_status().json()
         digest, checkpoint = verify_receipts(output, final, image)
         query = {"run_id": run_id, "kind": "field_receipt"}
-        (artifact,) = (
-            client.get(prefix + "/artifacts", params=query)
-            .raise_for_status()
-            .json()["artifacts"]
-        )
+        (artifact,) = client.get(prefix + "/artifacts", params=query).raise_for_status().json()["artifacts"]
         require(
             artifact["verified"] and artifact["sha256"] == digest,
             "Unverified published field",
@@ -494,9 +480,7 @@ def verify_receipts(output: Path, final: dict, image: str | None) -> tuple[str, 
     field = json.loads((output / "FIELD.json").read_bytes())
     bundle = json.loads((output / "RUN.json").read_bytes())
     digest = hashlib.sha256((output / "FIELD.json").read_bytes()).hexdigest()
-    checkpoint = hashlib.sha256(
-        (output / "field/CHECKPOINT.json").read_bytes()
-    ).hexdigest()
+    checkpoint = hashlib.sha256((output / "field/CHECKPOINT.json").read_bytes()).hexdigest()
     require(
         bundle["status"] == "COMPLETE"
         and bundle["config"]["device"] == "cpu"

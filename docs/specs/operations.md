@@ -337,8 +337,8 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-056 | `docs/migration/rollback.md` | The backup command MUST exclude the PostgreSQL password from `pg_dump` arguments. | Supply an encoded test password. Verify the captured `pg_dump` URL contains no password. | TEST | `tests/unit/backup_test.py` |
-| OPS-057 | `docs/migration/rollback.md` | The backup command MUST reject an empty PostgreSQL dump. | Simulate a successful `pg_dump` exit with zero output bytes. Verify the backup command reports an empty dump. | TEST | `tests/unit/backup_test.py` |
+| OPS-056 | `docs/migration/rollback.md` | The backup command MUST exclude the PostgreSQL password from `pg_dump` arguments. | Supply an encoded test password. Verify the captured `pg_dump` URL contains no password. | TEST | `studio/tests/standalone/test_postgres_backup.py` |
+| OPS-057 | `docs/migration/rollback.md` | The backup command MUST reject an empty PostgreSQL dump. | Simulate a successful `pg_dump` exit with zero output bytes. Verify the backup command reports an empty dump. | TEST | `studio/tests/standalone/test_postgres_backup.py` |
 | OPS-058 | `docs/migration/rollback.md` | The restore checker MUST reject corrupt managed files. | Inspect the file loop and exit path. Confirm a digest mismatch increments the corruption count and yields a nonzero exit. | INSPECTION | `studio/tools/restore_test.py` |
 
 ## C-OPS-014 Studio candidate capture
@@ -357,7 +357,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** Capture runs Docker and stages generated files in a temporary directory. A successful freeze renames the directory into place.
 
-**Implementation** `tools/studio/studio_matrix.py`, `studio/Makefile`, `studio/packages/contracts/studio_contracts/candidate.py`, `studio/packages/contracts/studio_contracts/snapshot.py`
+**Implementation** `studio/tools/studio_matrix.py`, `studio/Makefile`, `studio/packages/contracts/studio_contracts/candidate.py`, `studio/packages/contracts/studio_contracts/snapshot.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

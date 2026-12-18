@@ -7,7 +7,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.studio import studio_postgres as check
+from studio.tools import studio_postgres as check
 
 
 class StudioPostgresTest(unittest.TestCase):
@@ -16,17 +16,25 @@ class StudioPostgresTest(unittest.TestCase):
         self.addCleanup(tmp.cleanup)
         self.root = Path(tmp.name)
 
+    def test_historical_routes_only_in_local_rehearsals(self):
+        for production, mode, native in ((False, "local-check", "0"), (True, "production", "1")):
+            with self.subTest(mode=mode):
+                env = check.rehearsal_env(self.root, production=production)
+                self.assertEqual(env["STUDIO_ENV"], mode)
+                self.assertEqual(env["STUDIO_NATIVE_ONLY"], native)
+                self.assertEqual(env["STUDIO_REQUIRE_HTTPS"], "1")
+                self.assertEqual(env["STUDIO_AUTH_MODE"], "oidc")
+                self.assertNotEqual(env["STUDIO_WORKER_TOKEN"], env["STUDIO_PREVIEW_TOKEN"])
+
     def test_database_is_private_and_removed_on_failure(self):
-        # Exercise planning and cleanup only. Real Compose runs in installed-science.
+        # Exercise planning and cleanup only.
         with (
             patch.object(check, "docker_env", return_value={}),
             patch.object(check.subprocess, "run") as run,
             self.assertRaisesRegex(RuntimeError, "fixture failed"),
             check.docker_database(self.root) as url,
         ):
-            self.assertEqual(
-                url, f"postgresql+psycopg://studio@/studio?host={self.root}/pg"
-            )
+            self.assertEqual(url, f"postgresql+psycopg://studio@/studio?host={self.root}/pg")
             config = json.loads((self.root / "compose.json").read_bytes())
             self.assertEqual(set(config["services"]), {"db"})
             db = config["services"]["db"]
@@ -42,9 +50,7 @@ class StudioPostgresTest(unittest.TestCase):
 
     def test_refuse_rootful_daemon(self):
         with (
-            patch.object(
-                check.subprocess, "check_output", return_value=b'["name=seccomp"]'
-            ),
+            patch.object(check.subprocess, "check_output", return_value=b'["name=seccomp"]'),
             self.assertRaisesRegex(RuntimeError, "rootless"),
         ):
             check.docker_env(self.root)
@@ -58,9 +64,7 @@ class StudioPostgresTest(unittest.TestCase):
         inspection = json.dumps([{"Id": image, "Config": cfg}])
         with (
             patch.object(check, "docker_env", return_value={}),
-            patch.object(
-                check.subprocess, "check_output", side_effect=["d" * 40, inspection]
-            ),
+            patch.object(check.subprocess, "check_output", side_effect=["d" * 40, inspection]),
             self.assertRaisesRegex(RuntimeError, "revision"),
         ):
             check.container_demo(self.root, image, *args)
@@ -92,9 +96,7 @@ class StudioPostgresTest(unittest.TestCase):
                 "observation": {"receipts": {"field": field}},
             },
         }
-        self.assertEqual(
-            check.verify_receipts(self.root, result, None), (field_hash, digest)
-        )
+        self.assertEqual(check.verify_receipts(self.root, result, None), (field_hash, digest))
         with self.assertRaisesRegex(RuntimeError, "identity"):
             check.verify_receipts(self.root, result, "sha256:" + "a" * 64)
         with self.assertRaisesRegex(RuntimeError, "attempt"):

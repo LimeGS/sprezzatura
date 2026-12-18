@@ -37,7 +37,7 @@ at its original relative path resolved the error. The staging tool preserves it.
 Keep Node 22 throughout the next qualification campaign.
 
 ```sh
-python tools/studio/studio_web_radix.py --studio studio "$NEW_DIR"
+python studio/tools/studio_web_radix.py --studio studio "$NEW_DIR"
 cd "$NEW_DIR/apps/web"
 npm ci --cache "$EMPTY_CACHE" --no-audit --no-fund
 du -sb node_modules

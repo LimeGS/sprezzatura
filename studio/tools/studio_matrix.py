@@ -12,7 +12,8 @@ import sys
 import tempfile
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parents[2]
+STUDIO = Path(__file__).resolve().parents[1]
+ROOT = STUDIO.parent
 DIGEST = "9f5a85aaf3e335aae13337be22d8dcdb9d0ef01e063eb6df59d949ffe6a53706"
 IMAGE = "ghcr.io/limegs/winding-field-cli@sha256:33ccc352c238a7e64f750c4365b2c35bfcbd6888fffe6aa972457fa20a863110"
 CLI = "165449df28ba5a492abaa04837c1f3d93838c15c"
@@ -48,31 +49,19 @@ def historical(studio):
     normalized = {
         "schema": snapshot["schema"],
         "operations": snapshot["operations"],
-        **{
-            k: capture[k]
-            for k in ("parsers", "entrypoint_errors", "cli_module_version")
-        },
+        **{k: capture[k] for k in ("parsers", "entrypoint_errors", "cli_module_version")},
     }
-    canonical = json.dumps(
-        normalized, sort_keys=True, separators=(",", ":"), allow_nan=False
-    )
+    canonical = json.dumps(normalized, sort_keys=True, separators=(",", ":"), allow_nan=False)
     require(
-        hashlib.sha256(canonical.encode()).hexdigest()
-        == snapshot["contract_digest"]
-        == DIGEST,
+        hashlib.sha256(canonical.encode()).hexdigest() == snapshot["contract_digest"] == DIGEST,
         "B digest mismatch",
     )
     require(
-        inventory["cli_commit"]
-        == snapshot["cli"]["git"]["commit"]
-        == env["CLI_SOURCE_COMMIT"]
-        == CLI,
+        inventory["cli_commit"] == snapshot["cli"]["git"]["commit"] == env["CLI_SOURCE_COMMIT"] == CLI,
         "CLI mismatch",
     )
     require(
-        snapshot["core"]["pinned_revision"]
-        == snapshot["core"]["git"]["commit"]
-        == CORE,
+        snapshot["core"]["pinned_revision"] == snapshot["core"]["git"]["commit"] == CORE,
         "core mismatch",
     )
     require(snapshot["runtime"] == runtime, "capabilities mismatch")
@@ -91,29 +80,21 @@ def historical(studio):
         "image mismatch",
     )
     require(
-        capture["cli_module_version"]
-        == env["CLI_VERSION"]
-        == env["CLI_TAG"]
-        == "2.0.3",
+        capture["cli_module_version"] == env["CLI_VERSION"] == env["CLI_TAG"] == "2.0.3",
         "version mismatch",
     )
     ops = index(snapshot["operations"])
     require(
-        len(capture["parsers"]["root"]["subcommands"])
-        == snapshot["counts"]["root_commands"]
-        == 35,
+        len(capture["parsers"]["root"]["subcommands"]) == snapshot["counts"]["root_commands"] == 35,
         "root count",
     )
-    require(
-        len(ops) == snapshot["counts"]["public_operations"] == 55, "operation count"
-    )
+    require(len(ops) == snapshot["counts"]["public_operations"] == 55, "operation count")
     require(ops == index(inventory["operations"]), "inventory mismatch")
     require(coverage.keys() == ops.keys(), "coverage mismatch")
     for key, spec in ops.items():
         row = coverage[key]
         require(
-            row["cli_path"] == invocation(spec)
-            and row["classification"] == spec["classification"],
+            row["cli_path"] == invocation(spec) and row["classification"] == spec["classification"],
             key,
         )
         require(
@@ -176,9 +157,7 @@ def host_capture(studio, cli, core):
 
 def different_keys(left, right):
     return sorted(
-        key
-        for key in left.keys() | right.keys()
-        if key not in left or key not in right or left[key] != right[key]
+        key for key in left.keys() | right.keys() if key not in left or key not in right or left[key] != right[key]
     )
 
 
@@ -207,15 +186,7 @@ def matrix(snapshot, coverage, host):
     )
     for key in sorted(old.keys() | new.keys()):
         a, b = old.get(key, {}), new.get(key, {})
-        delta = (
-            "added"
-            if not a
-            else "removed"
-            if not b
-            else "unchanged"
-            if a == b
-            else "changed"
-        )
+        delta = "added" if not a else "removed" if not b else "unchanged" if a == b else "changed"
         left, right = a.get("parameters", {}), b.get("parameters", {})
         changes = []
         for name in sorted(left.keys() & right.keys()):
@@ -245,15 +216,11 @@ def matrix(snapshot, coverage, host):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--studio", type=Path, default=ROOT / "studio")
+    parser.add_argument("--studio", type=Path, default=STUDIO)
     parser.add_argument("--cli", type=Path, default=ROOT / "components/cli")
     parser.add_argument("--core", type=Path, default=ROOT / "components/core")
-    parser.add_argument(
-        "--host", action="store_true", help="also check provisional host matrix"
-    )
-    parser.add_argument(
-        "--output", type=Path, help="write new provisional matrix instead of comparing"
-    )
+    parser.add_argument("--host", action="store_true", help="also check provisional host matrix")
+    parser.add_argument("--output", type=Path, help="write new provisional matrix instead of comparing")
     args = parser.parse_args()
     if args.output and not args.host:
         parser.error("--output requires --host")

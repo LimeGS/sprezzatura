@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-FAST = ("sources", "unit", "history", "sheet-replay")
+FAST = ("sources", "unit", "studio-unit", "history", "sheet-replay")
 GROUPS = {
     "check-fast": FAST,
     "parity": ("native", "oracle", "schwarz"),
@@ -112,8 +112,16 @@ def commands(binary, core, case):
             "-p",
             "*_test.py",
         ],
-        "history": [py, "tools/studio/studio_matrix.py"],
-        "host": [py, "tools/studio/studio_matrix.py", "--host"],
+        "studio-unit": [
+            py,
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "studio/tests/standalone",
+        ],
+        "history": [py, "studio/tools/studio_matrix.py"],
+        "host": [py, "studio/tools/studio_matrix.py", "--host"],
         "catalog": [py, "tools/repo/catalog.py", "--check"],
         "native": [
             "bash",

@@ -17,9 +17,7 @@ MODULES = {
     "RadioGroup": "radio-group",
     "Collapsible": "collapsible",
 }
-IMPORT = re.compile(
-    r'^import \{ (\w+)(?: as (\w+))? \} from "radix-ui";$', re.MULTILINE
-)
+IMPORT = re.compile(r'^import \{ (\w+)(?: as (\w+))? \} from "radix-ui";$', re.MULTILINE)
 
 
 def graph(packages):
@@ -37,9 +35,7 @@ def stage(source, output):
     shutil.copytree(
         source / "apps/web",
         web,
-        ignore=shutil.ignore_patterns(
-            "node_modules", "dist", ".env*", "test-results", "playwright-report"
-        ),
+        ignore=shutil.ignore_patterns("node_modules", "dist", ".env*", "test-results", "playwright-report"),
     )
     scans = Path("services/api/studio_api/public_scans.json")
     (output / scans).parent.mkdir(parents=True)
@@ -93,10 +89,7 @@ def stage(source, output):
     if "node_modules/radix-ui" in after:
         raise ValueError("aggregate retained")
     for name, entry in after.items():
-        if name and any(
-            entry.get(k) != before[name].get(k)
-            for k in ("version", "resolved", "integrity")
-        ):
+        if name and any(entry.get(k) != before[name].get(k) for k in ("version", "resolved", "integrity")):
             raise ValueError(f"unexpected dependency drift: {name}")
     return {
         "before": graph(before),
@@ -109,11 +102,7 @@ def stage(source, output):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
-        "--studio", type=Path, default=Path(__file__).resolve().parents[2] / "studio"
-    )
+    parser.add_argument("--studio", type=Path, default=Path(__file__).resolve().parents[1])
     parser.add_argument("output", type=Path)
     args = parser.parse_args()
-    print(
-        json.dumps(stage(args.studio.resolve(), args.output.resolve()), sort_keys=True)
-    )
+    print(json.dumps(stage(args.studio.resolve(), args.output.resolve()), sort_keys=True))

@@ -10,9 +10,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.studio.studio_matrix import ROOT, historical, matrix
+from studio.tools.studio_matrix import STUDIO, historical, matrix
 
-STUDIO = Path(os.environ.get("STUDIO_B_ROOT", ROOT / "studio"))
+STUDIO_B = Path(os.environ.get("STUDIO_B_ROOT", STUDIO))
 
 
 class MatrixTest(unittest.TestCase):
@@ -28,7 +28,7 @@ class MatrixTest(unittest.TestCase):
             "runtime-capabilities.json",
             "deploy/cli-image.env",
         ):
-            shutil.copy(STUDIO / name, self.path / name)
+            shutil.copy(STUDIO_B / name, self.path / name)
 
     def test_historical(self):
         snapshot, coverage = historical(self.path)
@@ -53,9 +53,7 @@ class MatrixTest(unittest.TestCase):
 
     def test_wrong_image(self):
         path = self.path / "deploy/cli-image.env"
-        path.write_text(
-            path.read_text().replace("CLI_DIGEST=sha256:", "CLI_DIGEST=sha256:0")
-        )
+        path.write_text(path.read_text().replace("CLI_DIGEST=sha256:", "CLI_DIGEST=sha256:0"))
         with self.assertRaisesRegex(ValueError, "image"):
             historical(self.path)
 
@@ -70,9 +68,7 @@ class MatrixTest(unittest.TestCase):
         rows = {row["operation_id"]: row for row in csv.DictReader(io.StringIO(data))}
         self.assertEqual(rows[old_id]["host_delta"], "removed")
         self.assertEqual(rows["wf.new"]["host_delta"], "added")
-        self.assertEqual(
-            rows[first["operation_id"]]["changed_parameters"], "offline(default)"
-        )
+        self.assertEqual(rows[first["operation_id"]]["changed_parameters"], "offline(default)")
         for row in rows.values():
             for key in ("C_contract", "C_UI_API_MCP", "C_execution", "C_science"):
                 self.assertEqual(row[key], "NOT_RUN")

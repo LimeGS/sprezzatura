@@ -21,6 +21,7 @@ SOURCES = json.loads(
 )["sources"]
 CHECKS = {
     "unit": ("P01", "Unit and mutation tests must exit successfully."),
+    "studio-unit": ("P01", "Standalone Studio tests must exit successfully."),
     "sources": (
         "P00",
         "Git trees, reviewed changes, materialized bytes and 1120 source records agree.",

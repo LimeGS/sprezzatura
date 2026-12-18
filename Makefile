@@ -68,7 +68,7 @@ core-reference:
 deps-audit:
 	@$(PYTHON) tools/repo/catalog.py --check
 history-check:
-	@$(PYTHON) tools/studio/studio_matrix.py $(if $(HOST),--host)
+	@$(PYTHON) studio/tools/studio_matrix.py $(if $(HOST),--host $(if $(CLI),--cli "$(CLI)") $(if $(CORE),--core "$(CORE)"))
 baseline parity verify-pilot:
 	@$(PYTHON) tools/repo/check.py $@ $(if $(CORE),--core "$(CORE)") $(if $(CASE),--case "$(CASE)") $(if $(BINARY),--binary "$(BINARY)") $(if $(CAMPAIGN),--campaign "$(CAMPAIGN)")
 test-native:

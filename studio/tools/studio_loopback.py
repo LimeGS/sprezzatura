@@ -34,9 +34,12 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.x509.oid import NameOID
 
-STUDIO = Path(__file__).resolve().parents[2] / "studio"
+if __name__ == "__main__":
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from studio.tools.studio_postgres import HOST, STUDIO, check_demo, rehearsal_env, services
+
 WEB = STUDIO / "apps/web"
-HOST = "127.0.0.1"
 
 
 def certificate(root: Path):
@@ -60,9 +63,7 @@ def certificate(root: Path):
     )
     pem, private = root / "cert.pem", root / "private.pem"
     pem.write_bytes(cert.public_bytes(ser.Encoding.PEM))
-    private.write_bytes(
-        key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption())
-    )
+    private.write_bytes(key.private_bytes(ser.Encoding.PEM, ser.PrivateFormat.PKCS8, ser.NoEncryption()))
     spki = public.public_bytes(ser.Encoding.DER, ser.PublicFormat.SubjectPublicKeyInfo)
     return pem, private, b64encode(hashlib.sha256(spki).digest()).decode()
 
@@ -71,9 +72,7 @@ def certificate(root: Path):
 def issuer():
     key = ec.generate_private_key(ec.SECP256R1())
     public = jwt.algorithms.ECAlgorithm.to_jwk(key.public_key(), as_dict=True)
-    jwks = json.dumps(
-        {"keys": [public | {"kid": "ci", "use": "sig", "alg": "ES256"}]}
-    ).encode()
+    jwks = json.dumps({"keys": [public | {"kid": "ci", "use": "sig", "alg": "ES256"}]}).encode()
 
     class Keys(BaseHTTPRequestHandler):
         def do_GET(self):
@@ -149,10 +148,7 @@ def worker_check(origin, pem, bearer, expected):
             raise TimeoutError("Studio worker did not register")
 
     def require_registration(response):
-        if (
-            response.request.url.path == "/v1/workers/register"
-            and response.status_code != 201
-        ):
+        if response.request.url.path == "/v1/workers/register" and response.status_code != 201:
             raise RuntimeError(f"Worker registration returned {response.status_code}")
 
     with httpx.Client(
@@ -167,19 +163,13 @@ def worker_check(origin, pem, bearer, expected):
             headers={"Authorization": f"Bearer {bearer}"},
             json={"name": "Browser check", "slug": "browser-check"},
         ).raise_for_status()
-        payload = (
-            client.get("/v1/operations", headers={"Authorization": f"Bearer {bearer}"})
-            .raise_for_status()
-            .json()
-        )
+        payload = client.get("/v1/operations", headers={"Authorization": f"Bearer {bearer}"}).raise_for_status().json()
         ids = sorted(op["operation_id"] for op in payload["operations"])
         if (
             ids != sorted(op["operation_id"] for op in expected["operations"])
             or payload["contract_digest"] != expected["contract_digest"]
         ):
-            raise RuntimeError(
-                "Operation list or digest differs from the selected contract"
-            )
+            raise RuntimeError("Operation list or digest differs from the selected contract")
         print(f"API operation identities passed ({len(ids)})", flush=True)
         claim = "/v1/workers/claim"
         if client.post(claim).status_code not in (401, 403):
@@ -240,9 +230,7 @@ def browser_check(root, pem, pin, origin, session):
     )
     results = json.loads(report.read_bytes())
     stats = results["stats"]
-    if stats["expected"] < 4 or any(
-        stats[key] for key in ("skipped", "unexpected", "flaky")
-    ):
+    if stats["expected"] < 4 or any(stats[key] for key in ("skipped", "unexpected", "flaky")):
         raise RuntimeError("Incomplete browser session checks")
     projects = {project["name"] for project in results["config"]["projects"]}
     if projects != {"desktop", "mobile"}:
@@ -257,7 +245,6 @@ def run(root, contract, cli, postgres=None, worker_image=None):
             del os.environ[var]
     snapshot = contract or STUDIO / "cli-contract.snapshot.json"
     if cli:
-        sys.path.insert(0, str(STUDIO.parent))
         from tools.qualification.operation_replay import capture
 
         capture(cli, root)
@@ -268,28 +255,16 @@ def run(root, contract, cli, postgres=None, worker_image=None):
         listener.bind((HOST, 0))
         origin = f"https://{HOST}:{listener.getsockname()[1]}"
         os.environ.update(
-            STUDIO_ENV="production" if contract else "local-check",
-            STUDIO_REQUIRE_HTTPS="1",
-            STUDIO_AUTH_MODE="oidc",
-            STUDIO_OIDC_AUDIENCE="studio",
-            STUDIO_WORKER_TOKEN=secrets.token_hex(32),
-            STUDIO_PREVIEW_TOKEN=secrets.token_hex(32),
+            rehearsal_env(root, production=contract is not None),
             STUDIO_CONTRACT_PATH=str(snapshot),
             STUDIO_WEB_ROOT=str(WEB / "dist"),
-            STUDIO_DATA_ROOT=str(root / "data"),
             STUDIO_DATABASE_URL=f"sqlite:///{root / 'test.db'}",
             STUDIO_API_URL=origin,
             STUDIO_PREVIEW_URL=origin,
             STUDIO_MCP_ALLOWED_ORIGINS=origin,
             STUDIO_CORS_ORIGINS=origin,
-            no_proxy=HOST,
-            NO_PROXY=HOST,
         )
         if postgres:
-            if str(STUDIO.parent) not in sys.path:
-                sys.path.insert(0, str(STUDIO.parent))
-            from tools.studio.studio_postgres import check_demo, services
-
             stack.enter_context(services(root, cli, postgres))
         from studio_api.main import app
 
@@ -297,14 +272,10 @@ def run(root, contract, cli, postgres=None, worker_image=None):
 
         async def gateway(scope, receive, send):
             if scope["type"] == "http":
-                cookies = SimpleCookie(
-                    dict(scope["headers"]).get(b"cookie", b"").decode("latin1")
-                )
+                cookies = SimpleCookie(dict(scope["headers"]).get(b"cookie", b"").decode("latin1"))
                 value = cookies.get("__Host-studio-ci")
                 if value and value.value == session:
-                    scope["headers"].append(
-                        (b"authorization", f"Bearer {bearer}".encode())
-                    )
+                    scope["headers"].append((b"authorization", f"Bearer {bearer}".encode()))
             await app(scope, receive, send)
 
         with serve(gateway, listener, pem, private):

@@ -7,10 +7,20 @@ Use a new output directory for each invocation.
 
 These comparisons apply to the retired Python CLI. The Bash launcher exports
 the [historical harness](https://github.com/LimeGS/sprezzatura/tree/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/tools/qualification)
-and its tests from Git into a private directory. The candidate in the CPU
+from Git into a private directory. The candidate in the CPU
 receipt is that archived revision. The result cannot qualify the native CLI.
 Use `bash tools/qualification/golden_cpu.sh --profile` for host preflight alone.
 It requires Bash and jq and runs without Python or a full Git history.
+
+The unit and integration checks use the [tests and probe helpers](https://github.com/LimeGS/sprezzatura/tree/b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd/tests)
+at `b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd`. The launcher reports both
+revisions and runs each selected test suite in verbose mode.
+`--test-portable` restores `tests/integration/portable_cpu.py` and uses
+the digest encoder from the retired CLI. `--test-dependencies` restores
+`tests/integration/installed_dependencies.py` and `tools/ci/check_slim_cuda.py`.
+It checks dependency metadata and compares five installed files with the
+retired CLI. The test mocks the historical CuPy solver and prohibits CuPy
+imports. It supplies no GPU execution evidence.
 
 | Mode | Scope | Required comparison |
 | --- | --- | --- |

@@ -69,5 +69,26 @@ expect --portable FAIL '.uv["matrix.lscm.sheet"].nonpositive_faces=1'
 expect --portable FAIL '.candidate["native._lscm"]=("a"*64)'
 expect --portable FAIL 'del(.uv["legacy.parameterize"])'
 
+# Verify both exports without importing the science wheel or starting a GPU.
+for suite in portable dependencies; do
+    repo=$work/$suite
+    git init -q --template= "$repo"
+    git rev-parse --path-format=absolute --git-path objects > "$repo/.git/objects/info/alternates"
+    export_tests "--test-$suite"
+    if [[ $suite == portable ]]; then
+        test_path=tests/integration/portable_cpu.py
+        digest=$(sha256sum < "$repo/components/cli/tools/verify.py")
+        [[ ${digest%% *} == "$verifier_sha256" && ! -e $repo/tools/ci ]]
+    else
+        test_path=tests/integration/installed_dependencies.py
+        git -C "$repo" diff --exit-code b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd -- tools/ci/check_slim_cuda.py
+        files=("$repo"/components/cli/src/winding_field/flattening/*)
+        [[ ${#files[@]} == 5 && ! -e $repo/components/cli/tools ]]
+        git -C "$repo" diff --exit-code "$archive" -- components/cli/src/winding_field/flattening/{native_charts.py,native_global.py,slim_cuda.py,slim_cuda.cu,_cudss.py}
+    fi
+    git -C "$repo" diff --exit-code b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd -- \
+        "$test_path" tools/qualification/{golden_cpu,portable_cpu,verify_cli_import}.py tools/repo/sources.py
+done
+
 # Run the exact historical probe, dispatch, resource and shared-drift regressions.
 SCIENCE_PYTHON=${1:-${PYTHON:-python3.12}} bash "$runner" --historical-unit-tests

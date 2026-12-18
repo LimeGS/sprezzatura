@@ -1,5 +1,7 @@
-add_executable(sprezzatura-native main.cpp)
-target_link_libraries(sprezzatura-native PRIVATE wf_cpu)
+add_executable(sprezzatura-native main.cpp sdk_console.cpp sdk_session.cpp
+  "${PROJECT_SOURCE_DIR}/engine/src/workflow/json.cpp")
+target_compile_definitions(sprezzatura-native PRIVATE WF_SDK_CONSOLE=1)
+target_link_libraries(sprezzatura-native PRIVATE wf_cpu OpenSSL::Crypto ${CMAKE_DL_LIBS})
 set_target_properties(sprezzatura-native PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
 wf_flags(sprezzatura-native)
 wf_strict_conversions(sprezzatura-native)

@@ -4,6 +4,8 @@ import hashlib
 import io
 import json
 import os
+import subprocess
+import sys
 import tempfile
 import unittest
 from importlib.util import find_spec
@@ -222,6 +224,58 @@ class Standalone(unittest.TestCase):
         migration.rollback(archive, restored, **pins)
         for folder in (src, restored):
             self.assertEqual({p.name: p.read_bytes() for p in folder.iterdir()}, before)
+
+        # The visit order is neither lexicographic nor recoverable from the
+        # partial inventory. Both console operations must pass the supplied NPY.
+        order = self.root / "custom order.npy"
+        keys = np.array([[0, 0, 1]], dtype="<i8")
+        np.save(order, keys)
+        identity.update(
+            order_sha256=hashlib.sha256(keys).hexdigest(),
+            order_scope="partial",
+            halo=1,
+            sweeps=1,
+        )
+        data = json.loads(manifest.read_bytes())
+        data.update(
+            identity=identity,
+            chunks={"0-0-1": chunks["0-0-1"]},
+            progress={
+                "sweep": 1,
+                "next_block": 1,
+                "completed_sweeps": [{"sweep": 1, "cores": 1}],
+            },
+        )
+        manifest.write_text(json.dumps(data))
+        command = Path(sys.executable).with_name("sprezzatura-sdk")
+        native = Path(os.environ["WF_SOLVER_LIBRARY"]).parent
+        env = dict(os.environ, PATH=os.pathsep.join([str(native), os.environ["PATH"]]))
+        backup, copy = self.root / "console archive", self.root / "console restore"
+        for action, source, target in (
+            ("archive", src, backup),
+            ("rollback", backup, copy),
+        ):
+            argv = [
+                command,
+                action,
+                source,
+                target,
+                "--checkpoint-sha256",
+                pin(manifest),
+                "--run-sha256",
+                pin(run),
+            ]
+            failed = subprocess.run(argv, env=env, capture_output=True, check=False)
+            self.assertEqual(failed.returncode, 1)
+            self.assertIn(b"requires the original order", failed.stderr)
+            self.assertFalse(target.exists())
+            receipt = json.loads(
+                subprocess.check_output([*argv, "--order", order], env=env)
+            )
+            pins = {"checkpoint_sha256": pin(manifest), "run_sha256": pin(run)}
+            self.assertEqual(receipt.get("source", receipt), pins)
+        for name in ("RUN.json", "CHECKPOINT.json", chunks["0-0-1"]["path"]):
+            self.assertEqual((copy / name).read_bytes(), (src / name).read_bytes())
 
 
 if __name__ == "__main__":

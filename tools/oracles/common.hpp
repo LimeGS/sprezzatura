@@ -18,6 +18,9 @@ void write(const fs::path& path, const std::string& data);
 std::string sha(const std::string& data);
 double number(const Json& value);
 Values numbers(const Json& values, size_t count);
+double l2(const Values& values);
+void check_convergence(const Json& report, const Values& residual, double scale);
+void check_publication(const fs::path& dir, const std::string& digest);
 Json parse_receipt(const std::string& data);
 void check_solver(const Json& report, const std::string& method, const std::string& identity,
                   int nodes, size_t rows);

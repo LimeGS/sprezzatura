@@ -117,15 +117,12 @@ std::pair<double, double> bounds(const Sparse& a, const Values& scale) {
         for (auto [j, value] : a[i]) sum += std::abs(value);
         limit = std::max(limit, scale[i]*sum);
     }
-    auto norm = [](const Values& v) {
-        return std::sqrt(std::inner_product(v.begin(), v.end(), v.begin(), 0.0));
-    };
     double omega = 0, estimate = 0;
     for (int step = 1; step <= 40; ++step) {
         auto y = product(a, x);
         for (size_t i = 0; i < x.size(); ++i) y[i] *= scale[i];
-        const double length = norm(y);
-        estimate = length / norm(x);
+        const double length = l2(y);
+        estimate = length / l2(x);
         if (step == 20) omega = (4.0 / 3) / estimate;
         for (size_t i = 0; i < x.size(); ++i) x[i] = y[i] / length;
     }
@@ -274,6 +271,8 @@ Json probe(const std::string& exe, Shape shape, bool weighted) {
     const auto start = invoke("solve", "0");
     require(start.at("iterations") == 0, "wrong initial cursor");
     const auto state = generation(work.root / "session", "WFAMG1 " + identity, n, start, 0);
+    const double scale = l2(rhs);
+    check_convergence(start, rhs, scale);
     double direction_error = 0, field_error = 0;
     for (int i = 0; i < n; ++i) {
         const int j = free[i];
@@ -289,10 +288,13 @@ Json probe(const std::string& exe, Shape shape, bool weighted) {
     for (int i = 0; i < n; ++i) {
         if (free[i] < 0)
             require(!final.residual[i] && !final.direction[i], "invalid AMG checkpoint anchor");
+        else unknown[free[i]] = final.field[i];
         const double error = std::abs(final.field[i] - expected[i]);
         require(error <= (free[i] < 0 ? 0 : 1e-8), "AMG field differs");
         field_error = std::max(field_error, error);
     }
+    // The persisted PCG residual belongs to the recurrence, not the final field.
+    check_convergence(result, subtract(rhs, product(a, unknown)), scale);
     return {{"shape", shape}, {"weighted_pairs", weighted}, {"levels", levels},
             {"iterations", result.at("iterations")}, {"direction_max_error", direction_error},
             {"field_max_error", field_error}};

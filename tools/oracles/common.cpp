@@ -4,6 +4,7 @@
 #include <charconv>
 #include <cmath>
 #include <fstream>
+#include <numeric>
 #include <set>
 #include <sstream>
 #include <stdexcept>
@@ -56,6 +57,21 @@ Values numbers(const Json& values, size_t count) {
     Values result;
     for (const auto& value : values) result.push_back(number(value));
     return result;
+}
+
+double l2(const Values& values) {
+    return std::sqrt(std::inner_product(values.begin(), values.end(), values.begin(), 0.0));
+}
+
+void check_convergence(const Json& report, const Values& residual, double scale) {
+    const double length = l2(residual);
+    require(std::isfinite(length) && report.at("converged") == (length <= rtol * scale),
+            "convergence contradicts global residual");
+}
+
+void check_publication(const fs::path& dir, const std::string& digest) {
+    require(read(dir / "CURRENT") == digest && sha(read(dir / digest)) == digest,
+            "published generation changed");
 }
 
 void check_solver(const Json& report, const std::string& method, const std::string& identity,

@@ -140,6 +140,55 @@ void final_generation() {
     }
 }
 
+void convergence() {
+    const Json done{{"converged", true}}, paused{{"converged", false}};
+    const Fixture ramp("ramp"), constant("constant");
+    Values initial;
+    for (const auto& v : ramp.ref.rhs) initial.push_back(double(v));
+    check_convergence(paused, initial, ramp.ref.scale());
+    rejects([&] { check_convergence(done, initial, ramp.ref.scale()); });
+    check_convergence(done, Values(11), constant.ref.scale());
+    rejects([&] { check_convergence(paused, Values(11), constant.ref.scale()); });
+
+    // Free node 1 on the anchored uniform line: the pointwise gate alone passes.
+    Values field(41);
+    for (int i = 1; i <= 40; ++i) field[i] = (i*7%19 - 9)/8.0;
+    auto apply = [&] {
+        Values result;
+        for (int i = 1; i <= 40; ++i)
+            result.push_back(field[i]-field[i-1] + (i < 40 ? field[i]-field[i+1] : 0));
+        return result;
+    };
+    const auto rhs = apply();
+    field[1] += 5e-9;
+    auto residual = apply();
+    for (size_t i = 0; i < rhs.size(); ++i) residual[i] -= rhs[i];
+    rejects([&] { check_convergence(done, residual, l2(rhs)); });
+}
+
+void publications() {
+    Workspace work;
+    const std::string header = "WFSCHWARZ1 3 " + sha("constant") + " 0";
+    const auto payload = header + "\n0\n0\n0\n";
+    const auto original = sha(payload);
+    for (auto name : {"split", "whole"}) {
+        const auto dir = work.root / name;
+        fs::create_directory(dir);
+        auto publish = [&](const std::string& bytes) {
+            write(dir / sha(bytes), bytes);
+            write(dir / "CURRENT", sha(bytes));
+        };
+        publish(payload);
+        check_publication(dir, original);
+        publish(header + "\n0.0\n0\n0\n");
+        require(decode(dir, header, 1).field == Values{0}, "equivalent decimal");
+        rejects([&] { check_publication(dir, original); });
+        write(dir / "CURRENT", original);
+        write(dir / original, payload + " ");
+        rejects([&] { check_publication(dir, original); });
+    }
+}
+
 void receipt_keys() {
     rejects([] { parse_receipt(R"({"backend":"cuda","backend":"cpu"})"); });
     rejects([] { parse_receipt(R"({"backend":"cuda","\u0062ackend":"cpu"})"); });
@@ -168,6 +217,8 @@ int main() try {
     checkpoints();
     solver_identity();
     final_generation();
+    convergence();
+    publications();
     receipt_keys();
     tile_phase();
 } catch (const std::exception& e) {

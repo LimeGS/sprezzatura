@@ -79,6 +79,12 @@ reject parity --campaign "$tmp/campaign"
 mkdir "$tmp/bin"
 cat >"$tmp/bin/bash" <<'EOF'
 #!/bin/bash
+case $1 in
+    tests/unit/plan_test.sh) touch build/plan-ran ;;
+    tools/repo/sources.sh) [[ -e build/plan-ran ]] || exit 8 ;;
+    tests/unit/qualification_test.sh) echo "$PPID" >build/qualification-writer ;;
+    tests/unit/paths_test.sh) [[ $(<build/qualification-writer) == "$PPID" ]] || exit 8 ;;
+esac
 if [[ $1 == tests/scripts/native.sh ]]; then touch build/native-ran; fi
 if [[ $1 == tests/unit/image_test.sh && ! -f build/allow-image ]]; then
     echo 'image error' >&2

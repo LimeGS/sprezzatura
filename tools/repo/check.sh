@@ -233,11 +233,12 @@ run_check() {
 run_group() {
     local job group
     for job in "${jobs[@]}"; do
-        # Keep source recovery together and serialize all users of build/oracles.
+        # paths uses both the source checker and the qualification build.
         case $job in
-            sources|source-tests|source-counts|science-inventory|paths|core-boundary|catalog) group=1 ;;
+            plan-test) group=fixture ;;
+            sources|source-tests|source-counts|science-inventory|qualification|paths|core-boundary|catalog) group=1 ;;
             package-unit|cpu-package|image|notebooks|ci-runner|gpu-environment|gpu-launcher) group=2 ;;
-            matrix|qualification|catalog-test|docs-audit-test|evidence) group=3 ;;
+            matrix|catalog-test|docs-audit-test|evidence) group=3 ;;
             *) group=4 ;;
         esac
         if [[ $1 != all && $1 != "$group" ]]; then continue; fi
@@ -248,6 +249,8 @@ run_group() {
 }
 
 if [[ ${SPREZZATURA_PARALLEL_CHECKS:-} == 1 && ($action == check-fast || $action == verify-pilot) ]]; then
+    # The plan fixture runs its own four mock groups.
+    run_group fixture
     pids=()
     for group in 1 2 3 4; do
         run_group "$group" &

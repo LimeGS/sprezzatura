@@ -19,7 +19,7 @@ help:
 
 install:
 	cmake -S .. -B ../build/studio -DWF_WORKFLOW=ON -DWF_CT=ON -DCMAKE_BUILD_TYPE=Release
-	cmake --build ../build/studio --target sprezzatura sprezzatura-mesh --parallel 3
+	cmake --build ../build/studio --target sprezzatura sprezzatura-mesh wf_solver --parallel 3
 	uv sync --frozen --extra test --extra dev
 	cd $(WEB) && npm ci --no-audit --no-fund
 
@@ -32,8 +32,7 @@ dev-down:
 test: export PYTHONPYCACHEPREFIX :=
 test: export PYTHONDONTWRITEBYTECODE := 1
 test: contract-check client-check test-web
-	$(PY) -I ../tools/repo/sources.py --prepare-core
-	STUDIO_TEST_ENGINE="$(STUDIO_ENGINE_BIN)" PYTHONPATH="$(abspath ../components/core/src)" $(PY) -m pytest -q
+	STUDIO_TEST_ENGINE="$(STUDIO_ENGINE_BIN)" PYTHONPATH= $(PY) -m pytest -q
 
 test-web:
 	cd $(WEB) && npm run typecheck

@@ -335,6 +335,7 @@ class Qualification(unittest.TestCase):
 
     def test_modified_ignored_core_cannot_qualify(self):
         module = self.root / "src/field_solver.py"
+        module.parent.mkdir()
         command = q.Check(
             "studio",
             (sys.executable, "-c", f"open({str(module)!r}, 'w').write('changed')"),
@@ -348,6 +349,24 @@ class Qualification(unittest.TestCase):
         self.assertEqual(result["results"]["studio"]["exit"], 0)
         self.assertEqual(result["status"], "INCONCLUSIVE")
         self.assertTrue(result["unverified_tree"])
+
+    def test_studio_does_not_restore_core(self):
+        jobs = {c.name: c for c in q.plan("test-studio", self.out)}
+        self.assertNotIn("--with-reference", jobs["packages"].argv)
+        self.assertNotIn("components/core", " ".join(jobs["studio"].argv))
+        with (
+            patch.object(q, "CORE", self.root),
+            patch.object(
+                q,
+                "plan",
+                return_value=[q.Check("studio", (sys.executable, "-c", "pass"))],
+            ),
+            patch.object(q, "git", side_effect=["same", "", "same", ""]),
+        ):
+            q.campaign("test-studio", self.out)
+        self.assertFalse((self.root / "src").exists())
+        lean = {c.name: c for c in q.plan("verify-lean", self.out)}
+        self.assertIn("--with-reference", lean["packages"].argv)
 
     def test_partial_matrix_blocks_release(self):
         self.root.joinpath("state.json").write_text(

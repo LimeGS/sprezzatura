@@ -106,9 +106,11 @@ Read the [qualification guide](docs/migration/qualification.md) before running `
 
 In a dedicated Python 3.12 environment, install `build==1.6.1`, `setuptools==84.2.1`, `wheel==0.48.0` and their prerequisites.
 Run `make test-packages OUT=/new/build/path` with an unused path.
-The build packages Core, SDK and Studio wheels and the native archive.
+The build packages SDK and Studio wheels and the native archive.
 `science.txt` pins the SDK. `control.txt` pins SDK and Studio.
-Use `reference.txt` only for comparisons that require both the archived Core and the SDK.
+For historical comparisons, `make reference-packages OUT=/new/comparison/path`
+also builds the archived Core and writes `reference.txt`. See the
+[isolated checks](docs/migration/isolated-products.md).
 
 Follow the [isolated installation guide](docs/migration/isolated-products.md).
 From the output directory, run `python -m pip install --no-index --no-deps --require-hashes -r science.txt` in the science environment.

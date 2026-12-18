@@ -15,19 +15,19 @@ def sha(p):
 
 def assemble(out):
     index = json.loads((out / "packages.json").read_text())
-    for name in ("core", "studio", "sdk"):
+    groups = {"science": ["sdk"], "control": ["sdk", "studio"]}
+    if "core" in index:
+        groups["reference"] = ["core", "sdk"]
+    pins = {}
+    for name in ("core", "studio", "sdk") if "core" in index else ("studio", "sdk"):
         (wheel,) = (out / name).glob("*.whl")
-        if index[name]["artifacts"][wheel.name]["sha256"] != sha(wheel):
+        digest = sha(wheel)
+        if index[name]["artifacts"][wheel.name]["sha256"] != digest:
             raise ValueError(f"{name} wheel hash mismatch")
-    for group, keys in (
-        ("science", ["sdk"]),
-        ("reference", ["core", "sdk"]),
-        ("control", ["sdk", "studio"]),
-    ):
+        pins[name] = f"./{name}/{wheel.name} --hash=sha256:{digest}\n"
+    for group, keys in groups.items():
         with (out / (group + ".txt")).open("x") as f:
-            for k in keys:
-                (w,) = (out / k).glob("*.whl")
-                f.write(f"./{k}/{w.name} --hash=sha256:{sha(w)}\n")
+            f.writelines(pins[k] for k in keys)
     # Separate test resources. The API must never fall back to the B contract.
     src = ROOT / "studio"
     folder = out / "studio-reference-B"

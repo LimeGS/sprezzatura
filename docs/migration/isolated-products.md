@@ -11,26 +11,38 @@ make test-packages PYTHON=python OUT="$out"
 python -I tools/qualification/isolated_products.py "$out"
 ```
 
-The build exports the SDK and Studio from HEAD and Core from its
-[pinned Git history](../../components/README.md). Use a full clone.
+The default build exports only the SDK and Studio wheels from HEAD.
+It does not require the historical Core Git objects.
 The complete build writes `packages.json`, the native package under `native/`,
 the SDK wheel list `science.txt`, the SDK and Studio wheel list `control.txt` and the frozen
-`studio-reference-B/` files. Only `reference.txt` pairs the historical Core
-with the SDK for differential tests. The lists contain relative wheel paths with
+`studio-reference-B/` files. The lists contain relative wheel paths with
 SHA-256 pins. Resolve them from the distribution directory. They omit external
 dependencies. A `tools/packaging/packages.py --component` build omits the lists and
 reference directory.
 
+For a scientific comparison, use a full clone and a separate destination:
+
+```sh
+ref="$(mktemp -d)/comparison"
+make reference-packages PYTHON=python OUT="$ref"
+python -I tools/qualification/isolated_products.py --with-reference "$ref"
+```
+
+Only this build adds the Core wheel and source distribution from
+[pinned Git history](../../components/README.md). It also writes
+`reference.txt` with the Core and SDK wheel hashes. The default installation
+lists stay unchanged. The reference build leaves the checkout untouched.
+
 The verifier checks each
 wheel against its recorded tree, SHA-256, size and tracked file inventory. It
-installs Core, SDK and Studio one at a time in separate temporary environments
+installs each selected product in a separate temporary environment
 outside the checkout. The installs use the build interpreter's pip with no
 package index, dependencies or cache. The temporary environments are removed
 even on failure.
 
 Each isolated interpreter verifies the installed distribution and version,
 module origins and bytes, packaged resources and console launchers. A successful run
-prints one JSON receipt with all three results. Any missing product, stale
+prints one JSON receipt with all selected results. Any missing product, stale
 tree, installation failure or mismatch stops the command with a nonzero exit.
 
 This check expects trusted local build artifacts. It does not execute console

@@ -11,8 +11,9 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 - [Reconstruct a synthetic sheet](../tutorials/quick-start.md) with the C++ CLI.
   The Python SDK installs `sprezzatura-sdk`. The former Python CLI is archived.
 - The [Core reference](../../components/README.md) uses the pinned Git tree.
-  `science.txt` installs the SDK alone. Use `reference.txt` for tests that
-  compare the SDK against the historical Core. The arrays SDK uses NumPy
+  `make test-packages` builds native artifacts and the SDK and Studio wheels.
+  Only `make reference-packages` adds Core and `reference.txt` for comparisons.
+  Studio reads stored mesh chunks through the SDK. The arrays SDK uses NumPy
   and `WF_SOLVER_LIBRARY` for stencil preparation and checkpoint validation.
   [Archive and rollback](../guides/field/checkpoint-migration.md) verify
   the traversal for interrupted first sweeps and preserve coarse corrections.

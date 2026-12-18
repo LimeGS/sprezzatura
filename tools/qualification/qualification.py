@@ -284,7 +284,8 @@ def plan(action: str, out: Path) -> list[Check]:
             cwd=CORE,
         )
     if lean or studio:
-        add("packages", py, "tools/packaging/packages.py", dist)
+        reference_args = ["--with-reference"] if lean else []
+        add("packages", py, "tools/packaging/packages.py", dist, *reference_args)
     if lean:
         add("proofs", "lake", "--wfail", "build", cwd=CORE / "lean-verification")
         add(
@@ -324,6 +325,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "-I",
             "tools/qualification/isolated_products.py",
             dist,
+            *reference_args,
             requires=("packages",),
         )
         add(
@@ -350,7 +352,7 @@ def plan(action: str, out: Path) -> list[Check]:
             "studio",
             "env",
             "STUDIO_TEST_ENGINE=" + str(build_dir / "sprezzatura"),
-            "PYTHONPATH=" + str(CORE / "src"),
+            "PYTHONPATH=",
             STUDIO / ".venv/bin/python",
             "-m",
             "pytest",
@@ -1278,7 +1280,7 @@ def execute(check: Check, out: Path, prior: dict, candidate: str):
             env[f"WF_{kernel.upper()}_LIBRARY"] = str(
                 out / "ct" / f"libwf_{kernel}.{suffix}"
             )
-    if check.name == "profiles" or check.name in FIELD_SUITES:
+    if check.name in ("profiles", "studio") or check.name in FIELD_SUITES:
         lib = "libwf_solver.dylib" if sys.platform == "darwin" else "libwf_solver.so"
         env["WF_SOLVER_LIBRARY"] = str(out / "ct" / lib)
     elif check.name in ("cuda-field", "cuda-field-multi", "cuda-notebook"):
@@ -1402,9 +1404,12 @@ def campaign(action, out, dry=False):
     if out.is_relative_to(ROOT):
         raise ValueError("choose a new OUT directory outside the checkout")
     sources = None
-    if any(c.cwd.startswith("components/core") or c.name == "studio" for c in checks):
+    needs_core = any(c.cwd.startswith("components/core") for c in checks)
+    if needs_core or any(c.name == "studio" for c in checks):
         sources = runpy.run_path(str(ROOT / "tools/repo/sources.py"))
-        sources["export_core_src"](CORE / "src")
+        if needs_core:
+            sources["export_core_src"](CORE / "src")
+        had_core = sources["verify_core_src"](CORE / "src")
     out.mkdir(exist_ok=False)
     results = {}
     for check in checks:
@@ -1418,7 +1423,7 @@ def campaign(action, out, dry=False):
         (key for key in ("FAIL", "BLOCKED", "INCONCLUSIVE") if counts[key]), "PASS"
     )
     try:
-        intact = sources is None or sources["verify_core_src"](CORE / "src")
+        intact = sources is None or sources["verify_core_src"](CORE / "src") == had_core
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         summary["core_error"] = str(exc)
         intact = False

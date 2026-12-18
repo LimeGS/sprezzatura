@@ -100,6 +100,7 @@ def test_native_build_precedes_studio_setup(installation):
     assert result.returncode == 0, result.stdout + result.stderr
     assert log.index("cmake --build") < log.index("uv sync --frozen") < log.index("npm ci")
     assert "sprezzatura-mesh" in log
+    assert "wf_solver" in log
     assert "Installed Studio" in result.stdout
     assert "tools/local_stack.sh" in result.stdout
 

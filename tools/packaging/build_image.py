@@ -95,12 +95,6 @@ def stage(packages: Path, dest: Path, variant: str):
     if variant != "cpu":
         raise ValueError("the Studio worker image currently supports CPU only")
     revision = git("rev-parse", "HEAD").decode().strip()
-    sources = json.loads(git("show", f"{revision}:provenance/active.lock.json"))[
-        "sources"
-    ]
-    active = json.loads(git("show", f"{revision}:provenance/import.json"))[
-        "active_trees"
-    ]
     index = json.loads((packages / "packages.json").read_bytes())
     context = {"revision": revision, "variant": variant}
     candidate = dest / "candidate"
@@ -108,10 +102,16 @@ def stage(packages: Path, dest: Path, variant: str):
     requirements = []
     if "cli" in index:
         raise ValueError("retired CLI in package index")
-    if not {"core", "sdk"}.issubset(index):
+    if "sdk" not in index:
         raise ValueError("incomplete science package index")
-    for name in ("core", "sdk"):
+    for name in ("core", "sdk") if "core" in index else ("sdk",):
         if name == "core":
+            sources = json.loads(
+                git("show", f"{revision}:provenance/active.lock.json")
+            )["sources"]
+            active = json.loads(git("show", f"{revision}:provenance/import.json"))[
+                "active_trees"
+            ]
             tree = runpy.run_path(str(ROOT / "tools/repo/sources.py"))["core_tree"](
                 ROOT, revision
             )
@@ -133,8 +133,12 @@ def stage(packages: Path, dest: Path, variant: str):
         requirements.append(
             f"./{name}/{wheel} --hash=sha256:{context[name]['sha256']}\n"
         )
-    if (packages / "reference.txt").read_text() != "".join(requirements):
-        raise ValueError("unexpected reference wheel pins")
+    if "core" in index:
+        if (packages / "reference.txt").read_text() != "".join(requirements):
+            raise ValueError("unexpected reference wheel pins")
+        del context["core"]
+    elif (packages / "reference.txt").exists() or (packages / "core").exists():
+        raise ValueError("unindexed reference artifacts")
     pins = requirements[-1]
     if (packages / "science.txt").read_text() != pins:
         raise ValueError("unexpected science wheel pins")

@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import os
 import shutil
+import sys
 import tempfile
 from pathlib import Path
 
@@ -20,6 +21,8 @@ os.environ.setdefault("STUDIO_NATIVE_ONLY", "0")
 os.environ.setdefault("STUDIO_CONTRACT_PATH", str(Path(__file__).resolve().parents[1] / "cli-contract.snapshot.json"))
 if executable := os.environ.get("STUDIO_TEST_ENGINE"):
     os.environ["STUDIO_ENGINE_SHA256"] = hashlib.sha256(Path(executable).read_bytes()).hexdigest()
+    solver = "libwf_solver.dylib" if sys.platform == "darwin" else "libwf_solver.so"
+    os.environ["WF_SOLVER_LIBRARY"] = str(Path(executable).with_name(solver))
 TEST_ROOT = Path(tempfile.mkdtemp(prefix="studio-tests-"))
 os.environ["STUDIO_DATA_ROOT"] = str(TEST_ROOT)
 os.environ["STUDIO_MANAGED_ROOTS"] = ""

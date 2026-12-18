@@ -158,7 +158,9 @@ jobs:
           ctest --test-dir "$RUNNER_TEMP/cpu" --output-on-failure --no-tests=error -R 'grid'
           make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/cpu/sprezzatura-native"
           make test-packages PYTHON=python OUT="$RUNNER_TEMP/distributions"
-      - name: Verify Core and Studio in separate empty environments
+          test ! -e "$RUNNER_TEMP/distributions/core"
+          test ! -e "$RUNNER_TEMP/distributions/reference.txt"
+      - name: Verify SDK and Studio in separate empty environments
         run: python -I tools/qualification/isolated_products.py "$RUNNER_TEMP/distributions"
       - name: Exercise the installed scientific SDK without Python Core
         run: |
@@ -265,6 +267,15 @@ jobs:
       - uses: ./.github/actions/runner-guard
         with:
           python-version: ${{ matrix.python }}
+      - name: Audit the explicit historical comparison distributions
+        if: matrix.python == '3.12'
+        working-directory: .
+        run: |
+          python -m venv "$RUNNER_TEMP/reference-builder"
+          py="$RUNNER_TEMP/reference-builder/bin/python"
+          "$py" -m pip install setuptools==84.2.1 wheel==0.48.0 build==1.6.1
+          make reference-packages PYTHON="$py" OUT="$RUNNER_TEMP/reference-distributions"
+          "$py" -I tools/qualification/isolated_products.py --with-reference "$RUNNER_TEMP/reference-distributions"
       - run: |
           python -I ../../tools/repo/sources.py --prepare-core
           python -m pip install 'torch>=2.1,<3' --index-url https://download.pytorch.org/whl/cpu
@@ -357,9 +368,8 @@ jobs:
           PYTHONPYCACHEPREFIX: ''
           PYTHONDONTWRITEBYTECODE: '1'
         run: |
-          make core-reference PYTHON=python
           (cd studio && .venv/bin/ruff check . && .venv/bin/ruff format --check .)
-          (cd studio && STUDIO_TEST_ENGINE="$RUNNER_TEMP/grid/sprezzatura" PYTHONPATH="$GITHUB_WORKSPACE/components/core/src" .venv/bin/python -m pytest -q --tb=short --junitxml="$RUNNER_TEMP/studio.xml")
+          (cd studio && STUDIO_TEST_ENGINE="$RUNNER_TEMP/grid/sprezzatura" PYTHONPATH= .venv/bin/python -m pytest -q --tb=short --junitxml="$RUNNER_TEMP/studio.xml")
           bash tools/ci/native_studio.sh "$RUNNER_TEMP/grid/sprezzatura"
       - name: Preserve test results
         if: success() || failure()

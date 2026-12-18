@@ -1,6 +1,6 @@
 # Core and CLI import boundary
 
-For the integrated build, use the [complete package build](isolated-products.md).
+For a comparison, use [make reference-packages](isolated-products.md).
 Install the paired wheels in its generated `reference.txt` within the comparison
 environment. The historical Core revision predates these public entry points.
 To reproduce the historical cut, pair the original CLI with the original Core.

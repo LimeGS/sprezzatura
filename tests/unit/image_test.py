@@ -76,12 +76,24 @@ class Image(unittest.TestCase):
         )
         self.assertEqual((candidate / "science.txt").read_text(), self.pins[1])
         self.assertFalse((candidate / "core").exists())
+        self.assertNotIn("core", manifest)
         self.assertEqual(
-            manifest["core"]["files"]["payload.py"],
+            manifest["sdk"]["files"]["payload.py"],
             hashlib.sha256(b"x = 0").hexdigest(),
         )
-        self.assertEqual(manifest["core"]["source_tree"], self.active["core"])
         self.assertEqual(manifest["sdk"]["source_tree"], self.active["sdk"])
+
+    def test_worker_needs_no_reference_or_history(self):
+        del self.index["core"]
+        (self.root / "reference.txt").unlink()
+        next((self.root / "core").glob("*.whl")).unlink()
+        (self.root / "core").rmdir()
+        with patch(
+            "tools.packaging.build_image.runpy.run_path", side_effect=AssertionError
+        ):
+            manifest = self.stage()
+        self.assertNotIn("core", manifest)
+        self.assertTrue((self.dest / "candidate/sdk").is_dir())
 
     def test_stale_active_version(self):
         self.sources["core"]["version"] = "0.0.0"

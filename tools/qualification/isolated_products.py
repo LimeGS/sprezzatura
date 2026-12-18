@@ -251,9 +251,12 @@ def verify(
         }
 
 
-def main(folder: Path) -> None:
+def main(folder: Path, *, with_reference: bool = False) -> None:
     packages = runpy.run_path(str(ROOT / "tools/packaging/packages.py"))
     index = json.loads((folder / "packages.json").read_text())
+    names = ("core", "sdk", "studio") if with_reference else ("sdk", "studio")
+    if set(index) != set(names):
+        raise ValueError("unexpected distribution set; check --with-reference")
     with tempfile.TemporaryDirectory() as tmp:
         checks = [
             verify(
@@ -266,7 +269,7 @@ def main(folder: Path) -> None:
                 index[name],
                 Path(tmp),
             )
-            for name in ("core", "sdk", "studio")
+            for name in names
         ]
     print(
         json.dumps(
@@ -289,4 +292,6 @@ if __name__ == "__main__":
     parser.add_argument(
         "packages", type=Path, help="complete output of make test-packages"
     )
-    main(parser.parse_args().packages.resolve(strict=True))
+    parser.add_argument("--with-reference", action="store_true")
+    args = parser.parse_args()
+    main(args.packages.resolve(strict=True), with_reference=args.with_reference)

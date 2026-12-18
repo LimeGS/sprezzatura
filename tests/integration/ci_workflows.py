@@ -144,6 +144,8 @@ class WorkflowTests(unittest.TestCase):
             ):
                 self.assertIn(probe, commands)
             self.assertNotIn("components/cli", commands)
+            self.assertNotIn("components/core", commands)
+            self.assertNotIn("core-reference", commands)
             self.assertNotIn("WINDING_FIELD_CLI", commands)
             script = (ROOT / "tools/ci/native_studio.sh").read_text()
             for probe in (
@@ -176,7 +178,13 @@ class WorkflowTests(unittest.TestCase):
         jobs = load(directory / "migration.yml")["jobs"]
         for name, checks in {
             "native-sanitizers": ("-DWF_FUZZ=ON",),
-            "core-cpu": ("--prepare-core", "mypy", "pytest"),
+            "core-cpu": (
+                "--prepare-core",
+                "reference-packages",
+                "--with-reference",
+                "mypy",
+                "pytest",
+            ),
             "installed-science": (
                 "run_clang_tidy.py",
                 "clang-tidy-19",

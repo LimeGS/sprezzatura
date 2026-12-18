@@ -42,7 +42,7 @@ After investigating a problem, repeat in a fresh output directory.
 
 ## Environments
 
-The [native release checklist](native-studio.md) describes the active campaign. Use a full checkout for the archived source audit. Install the current Core wheel and the Sprezzatura SDK into the scientific test environment, including Core test dependencies and the pinned vc-reader for the Zarr differential test. Set `CORE_PYTHON` and `SCIENCE_PYTHON` to that interpreter. Keep Studio in its own locked environment. Its C++ execution checks assert the absence of the retired Python module.
+The [native release checklist](native-studio.md) describes the active campaign. Use a full checkout for the archived source audit. For differential checks, install the [comparison wheels](isolated-products.md) from `make reference-packages`, Core test dependencies and the pinned vc-reader for the Zarr test. Set `CORE_PYTHON` and `SCIENCE_PYTHON` to that interpreter. Keep Studio in its own locked environment. Studio uses the host solver library for checkpoint chunks. Its C++ execution checks require the retired CLI and Core modules to be absent.
 
 Use `make qualify PLAN=1` to inspect the active matrix without allocating hardware or claiming a result. The release evidence check stays open until its independent requirements have been satisfied.
 

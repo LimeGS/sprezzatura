@@ -140,6 +140,7 @@ sdk.checkpoint,binding,sdk.checkpoint:Writer.publish,_bind Writer.__init__ Write
 sdk.checkpoint,encoding,sdk.checkpoint:Writer.publish,_name
 sdk.checkpoint,encoding,sdk.checkpoint:Writer.validate,_array _chunk
 sdk.checkpoint,validation,sdk.checkpoint:Writer.encode,_inputs
+sdk.checkpoint,validation,sdk.checkpoint:Writer.validate,_check
 sdk.checkpoint,resources,sdk.checkpoint:Writer.close,Writer.__del__
 sdk.coarse,geometry,sdk.coarse:CoarseSpace.setup,_Box.shape
 sdk.coarse,binding,sdk.coarse:CoarseSpace.setup,_bindings _call CoarseSpace.__init__
@@ -176,7 +177,6 @@ sdk.grid,binding,sdk.grid:PhysicalGrid.point_stencil,PhysicalGrid.__init__ Physi
 sdk.migration,identity,sdk.migration:rollback,_hash _sha
 sdk.migration,storage,sdk.migration:rollback,_save _paths _read
 sdk.migration,encoding,sdk.migration:rollback,_canonical _record _record.finite
-sdk.migration,validation,sdk.checkpoint:Writer.validate,_validate_chunk
 sdk.migration,resources,sdk.migration:rollback,_lease _lease.check
 sdk.migration,checkpoint,sdk.migration:rollback,_copy_generation _check_inventory _check_order _copy_coarse
 sdk.migration,validation,sdk.migration:rollback,_geometry _geometry.check

@@ -106,8 +106,7 @@ class FieldSource:
                 valid &= self.mask[box] != 0
             return values, valid
 
-        # Decode the existing Core checkpoint container without acquiring a writer lease.
-        from field_store import _decode
+        from sprezzatura.checkpoint import decode_chunk
 
         chunk = self.checkpoint["chunk"]
         if type(chunk) is not int or not 0 < chunk <= 1024:
@@ -133,7 +132,7 @@ class FieldSource:
             raw = path.read_bytes()
             if hashlib.sha256(raw).hexdigest() != record["sha256"]:
                 raise ValueError("Checkpoint hash mismatch")
-            delta, offset, observed = _decode(raw, size)
+            delta, offset, observed = decode_chunk(raw, size)
             src = tuple(slice(max(0, a - k), min(n, b - k)) for a, b, k, n in zip(lo, hi, base, size))
             dst = tuple(slice(max(0, k - a), min(b - a, k + n - a)) for a, b, k, n in zip(lo, hi, base, size))
             phi[dst] = delta[src].astype(float) + offset

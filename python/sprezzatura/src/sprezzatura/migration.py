@@ -12,9 +12,7 @@ import stat
 import sys
 import tempfile
 from contextlib import ExitStack, closing, contextmanager
-from io import BytesIO
 from pathlib import Path
-from zipfile import BadZipFile, ZipFile
 
 from . import EngineError, _number, _unique
 from .prepared import _array_header, _sync
@@ -155,41 +153,6 @@ def _canonical(value):
     ).encode()
 
 
-def _validate_chunk(writer, raw, shape):
-    import numpy as np
-
-    count = math.prod(shape)
-    mask = (count + 7) // 8
-    specs = {
-        "delta.npy": ((shape,), (np.float32, np.float64), count * 8),
-        "offset.npy": (((),), (np.float64,), 8),
-        "observed.npy": (((0,), (mask,)), (np.uint8,), mask),
-    }
-    arrays = {}
-    try:
-        with ZipFile(BytesIO(raw)) as archive:
-            if len(archive.infolist()) != 3 or set(archive.namelist()) != specs.keys():
-                raise ValueError("checkpoint NPZ members differ")
-            for info in archive.infolist():
-                shapes, types, limit = specs[info.filename]
-                if info.file_size > limit + 10016 or info.flag_bits & 1:
-                    raise ValueError("oversized or encrypted checkpoint member")
-                with archive.open(info) as stream:
-                    dims, fortran, dtype = _array_header(
-                        stream, info.file_size, "checkpoint"
-                    )
-                    if dims not in shapes or dtype not in types:
-                        raise ValueError("checkpoint array shape/dtype differs")
-                    arrays[info.filename] = np.frombuffer(stream.read(), dtype).reshape(
-                        dims, order="F" if fortran else "C"
-                    )
-    except (BadZipFile, EOFError, OSError, RuntimeError) as exc:
-        raise ValueError("invalid checkpoint NPZ") from exc
-    writer.validate(
-        (arrays["delta.npy"], float(arrays["offset.npy"]), arrays["observed.npy"])
-    )
-
-
 def _check_order(manifest, grid, order):
     import numpy as np
 
@@ -318,7 +281,7 @@ def _copy_coarse(root, dest, progress):
 
 def _copy_generation(root, dest, snapshot, run, order):
     """Lease only the private copy for native readback and codec validation."""
-    from .checkpoint import Writer
+    from .checkpoint import Writer, decode_chunk
 
     manifest = _record(snapshot)
     record = _record(run)
@@ -368,7 +331,7 @@ def _copy_generation(root, dest, snapshot, run, order):
                 raise ValueError("source chunk digest differs")
             _save(dest / name, raw)
             del raw
-            _validate_chunk(copied, copied.read(name, entry["sha256"], size), dims)
+            decode_chunk(copied.read(name, entry["sha256"], size), dims)
         if (
             copied.read("CHECKPOINT.json") != snapshot
             or _read(dest / "RUN.json") != run

@@ -74,10 +74,12 @@ Use separate checkouts for concurrent sessions. Stage selected outputs at the in
 For calibrated ranges and rendering, copy `calibration.json` from the full scroll run to `field/calibration.json`.
 Keep the absolute `field` and `mask` paths, `origin_xyz_um`, `spacing_xyz_um` and `geometry_sheet_step`.
 For range extraction, stage the matching spiral calibration in `field/calibration/`.
-Set `corrected_field` only for a correction on the same grid and support.
+Set `corrected_field` only for a correction on the same grid and support. Range extraction and rendering both select it when present.
 
 Rendering also requires `ct`, `ct_origin_xyz_um` and `ct_spacing_xyz_um`. `PITCH_UM` sets the image sampling interval.
 Stage the selected render workspace at `exports/render` to audit its first sheet against the original support.
+Keep `sheets.json`, `sheets_out/` and the original mask unchanged. The audit checks the recipe against the batch receipt
+and the mask against its SHA-256 digest in the recipe. Render again if an older recipe has no mask digest.
 
 ## Local checks
 

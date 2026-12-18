@@ -39,9 +39,11 @@ calibration() {
         def spacing: xyz and all(.[]; .>0);
         def local_path: type=="string" and startswith(env.RUN_ROOT+"/");
         if (.field|local_path) and (.mask|local_path) and (.origin_xyz_um|xyz) and (.spacing_xyz_um|spacing)
+            and (if has("corrected_field") then (.corrected_field|local_path) else true end)
             and (.geometry_sheet_step|type=="number" and .>0 and isfinite)
             and (if has("ct") then (.ct|local_path) and (.ct_origin_xyz_um|xyz) and (.ct_spacing_xyz_um|spacing) else true end)
-        then . else error("Expected calibrated geometry and field support") end' "$RUN_ROOT/field/calibration.json"
+        then .field=(.corrected_field // .field)
+        else error("Expected calibrated geometry and field support") end' "$RUN_ROOT/field/calibration.json"
 }
 inventory() (
     cd "$1" || exit 1

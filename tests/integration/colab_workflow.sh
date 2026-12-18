@@ -118,45 +118,70 @@ prepared() (
     "$scratch/build/notebooks/fixtures" compare-fields {resident_prepare_out,spill_build_out}/field/data/field.npy
 )
 ranges() {
-    jq --arg work "$work" '{field:($work+"/field.npy"),mask:($work+"/mask.npy"),
+    cp "$work/field.npy" "$run/field/corrected.npy"
+    jq --arg work "$work" --arg corrected "$run/field/corrected.npy" '{field:($work+"/field.npy"),corrected_field:$corrected,mask:($work+"/mask.npy"),
         origin_xyz_um:[10,20,30],spacing_xyz_um:[2,2,3],geometry_sheet_step:2,
         umbilicus:[[42,52,30],[42,52,42]]}' "$work/input.json" > "$run/field/calibration.json"
     "$SPREZZATURA_BIN" calibrate-spiral --config "$run/field/calibration.json" --output "$run/field/calibration"
     settings SYNTHETIC_SMOKE=false
     cell run-ranges-and-turns
+    jq -e --arg corrected "$run/field/corrected.npy" '.field.path==$corrected' "$(< "$state.work")/input.json"
     jq -e --arg hash "$(sha256sum < "$work/mask.npy" | cut -c1-64)" '
         .recipe.mask_sha256==$hash and .recipe.spacing_xyz==[2,2,3] and .recipe.origin_xyz==[10,20,30]
         and .faces>0 and .node_states.unsupported>0' \
         "$(< "$state.work")/range_joined/RANGE.json"
 }
 render() {
-    local cal=$run/field/calibration.json
+    local cal=$run/field/calibration.json mask=$run/field/support.npy corrected=$run/field/render-corrected.npy
     settings SYNTHETIC_SMOKE=false PITCH_UM=1.25
     jq 'del(.mask)' "$work/calibration.json" > "$cal"
     reject run-render-sheets-uvw-guide 'Expected calibrated geometry and field support'
-    jq '.origin_xyz_um=[10,20,30] | .ct_origin_xyz_um=[9,19,29] | .ct_spacing_xyz_um=[2,3,4] |
+    cp "$(jq -er .field "$work/calibration.json")" "$corrected"
+    cp "$(jq -er .mask "$work/calibration.json")" "$mask"
+    local nodes
+    nodes=$(jq -er '.grid.shape_zyx | .[0]*.[1]*.[2]' "$work/sheets.json")
+    [[ $(tail -c "$nodes" "$mask" | tr -d '\001' | wc -c) == 0 ]]
+    # A missing corner is outside the selected sheets. Restoring it must invalidate the audit.
+    printf '\0' | dd of="$mask" bs=1 seek="$(($(stat -c%s "$mask")-1))" conv=notrunc status=none
+    jq --arg mask "$mask" --arg corrected "$corrected" '.mask=$mask | .corrected_field=$corrected |
+        .origin_xyz_um=[10,20,30] | .ct_origin_xyz_um=[9,19,29] | .ct_spacing_xyz_um=[2,3,4] |
         .geometry_sheet_step=2' "$work/calibration.json" > "$cal"
     cell run-render-sheets-uvw-guide
     local out
     out=$(< "$state.work")
-    jq -e '.grid.spacing_xyz==[1.5,2.75,3.75] and .grid.origin_xyz==[10,20,30] and .sheet_step==2
-        and .ct_grid.spacing_xyz==[2,3,4] and .surface.pitch_um==1.25 and .mask' "$out/sheets.json"
-    jq -e '.ct_origin_xyz_um==[9,19,29] and .ct_spacing_xyz_um==[2,3,4] and .mask' "$out/guide.json"
+    jq -e --arg corrected "$corrected" --arg hash "$(sha256sum < "$mask" | cut -c1-64)" \
+        --slurpfile sheet "$out/sheets_out/sheet-0000/RUN.json" '
+        .grid.spacing_xyz==[1.5,2.75,3.75] and .grid.origin_xyz==[10,20,30] and .sheet_step==2
+        and .ct_grid.spacing_xyz==[2,3,4] and .surface.pitch_um==1.25
+        and .field==$corrected and .mask.sha256==$hash and $sheet[0].recipe.mask.sha256==$hash' "$out/sheets.json"
+    jq -e --arg corrected "$corrected" --arg mask "$mask" '.ct_origin_xyz_um==[9,19,29] and .ct_spacing_xyz_um==[2,3,4]
+        and .mask==$mask and .field==$corrected' "$out/guide.json"
     ln -s "$out" "$run/exports/render"
 }
 support() {
     settings SYNTHETIC_SMOKE=false
     cell run-audits-pyramid-atlas
-    jq -e '.support_checked and .unobserved_vertices==0' "$(< "$state.work")/audit_out/AUDIT.json"
-    local mask
-    mask=$(jq -er .mask "$run/exports/render/sheets.json")
-    # Remove support across the central YZ sample at every X.
+    local audit sheets=$run/exports/render/sheets.json mask
+    audit=$(< "$state.work")
+    jq -e --slurpfile sheet "$sheets" '.support_checked and .unobserved_vertices==0
+        and .input_sha256.mask==$sheet[0].mask.sha256' "$audit/audit_out/AUDIT.json"
+    mask=$(jq -er .mask.path "$sheets")
+    # Substitute all ones without changing the shape or file size.
+    printf '\1' | dd of="$mask" bs=1 seek="$(($(stat -c%s "$mask")-1))" conv=notrunc status=none
+    reject run-audits-pyramid-atlas 'source digest differs'
+    cp "$sheets" original-sheets.json
+    jq --arg hash "$(sha256sum < "$mask" | cut -c1-64)" '.mask.sha256=$hash' original-sheets.json > "$sheets"
+    reject run-audits-pyramid-atlas 'Render recipe changed'
+    cp original-sheets.json "$sheets"
+    # Test geometric support independently, with a matching digest for the new hole.
     local shape
     shape=$("$SPREZZATURA_BIN" inspect --source "$mask" | jq -er '.shape|@tsv')
     local z y x
     read -r z y x <<< "$shape"
     dd if=/dev/zero of="$mask" bs=1 count="$x" seek="$(($(stat -c%s "$mask")-z*y*x+(z/2*y+y/2)*x))" conv=notrunc status=none
-    reject run-audits-pyramid-atlas 'insufficient observed field support'
+    jq --arg hash "$(sha256sum < "$mask" | cut -c1-64)" '.mask.sha256=$hash' "$audit/audit.json" > hole.json
+    if "$SPREZZATURA_BIN" audit-surface --config hole.json --output hole >failure.log 2>&1; then exit 1; fi
+    grep -F 'insufficient observed field support' failure.log
 }
 cache_checks() (
     unset SPREZZATURA_BIN
@@ -230,8 +255,11 @@ for book in notebooks/*/*.ipynb; do
         02_render_tifxyz*) [[ -s $work/0001.png && -d $work/query_out ]]; render ;;
         03_surface_audit*) support ;;
         01_flattening*)
-            cache_checks
             echo keep > "$work/../sentinel.svg"
+            ln -sf ../sentinel.svg "$work/slim.svg"
+            cell visualize-uv-wireframe
+            [[ ! -L $work/slim.svg && -s $work/slim.svg && $(< "$work/../sentinel.svg") == keep ]]
+            cache_checks
             settings FLATTEN_METHOD=../sentinel
             reject visualize-uv-wireframe 'Invalid FLATTEN_METHOD'
             [[ $(< "$work/../sentinel.svg") == keep ]]

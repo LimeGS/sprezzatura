@@ -1,8 +1,12 @@
-"""Cross-check native reads against vc_reader, Zarr and the source array."""
+"""Cross-check C++ and installed SDK reads against vc_reader, Zarr and NumPy."""
 
+import hashlib
 import json
+import os
+import runpy
 import subprocess
 import sys
+from collections.abc import Callable
 from itertools import permutations, product
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -10,8 +14,10 @@ from tempfile import TemporaryDirectory
 import numcodecs as nc
 import numpy as np
 import zarr
-from vc_reader.reader import decode_chunk
 from zarr import codecs as zc
+
+fixture = runpy.run_path(str(Path(__file__).with_name("ct_fixture.py")))
+Volume = fixture["installed_module"]("_volume").Volume
 
 
 def samples(dtype: str, shape: tuple[int, ...]) -> np.ndarray:
@@ -33,9 +39,20 @@ def samples(dtype: str, shape: tuple[int, ...]) -> np.ndarray:
     return data
 
 
-def compare(executable: Path, root: Path) -> tuple[int, int]:
-    source = root / "source.zarr"
-    source.mkdir()
+def reject_crop(group: Path) -> None:
+    # A fresh session must fail in the decoder, independently of stale pins.
+    volume = Volume(str(group), level=0, cache=None, offline=True)
+    with np.testing.assert_raises_regex(ValueError, "^Cannot decode native CT crop$"):
+        volume.read((0, 0, 0), volume.shape)
+
+
+def compare(
+    executable: Path, root: Path, decode_chunk: Callable[[bytes, dict], bytes]
+) -> tuple[int, int]:
+    group = root / "source.zarr"
+    source = fixture["ome_level"](group)
+    library = Path(os.environ["SPREZZATURA_LIBRARY"])
+    decoder = hashlib.sha256(library.read_bytes()).hexdigest()
     expected = root / "reference.npy"
     command = [executable, "--compare", source, expected]
     shape, chunks = (3, 5, 7), (2, 3, 4)
@@ -64,6 +81,7 @@ def compare(executable: Path, root: Path) -> tuple[int, int]:
             "dimension_separator": "/",
         }
         (source / ".zarray").write_text(json.dumps(metadata))
+        pins = {}
         for index in np.ndindex(2, 2, 2):
             tile = np.zeros(chunks, dtype=dtype)
             span = tuple(slice(i * n, (i + 1) * n) for i, n in zip(index, chunks))
@@ -78,8 +96,42 @@ def compare(executable: Path, root: Path) -> tuple[int, int]:
             chunk = source.joinpath(*map(str, index))
             chunk.parent.mkdir(parents=True, exist_ok=True)
             chunk.write_bytes(encoded)
+            key = chunk.relative_to(group).as_posix()
+            pins[key] = hashlib.sha256(encoded).hexdigest()
         np.save(expected, data)
         subprocess.run(command, check=True)
+
+        volume = Volume(str(group), level=0, cache=None, offline=True)
+        identity = {
+            "source": str(group.resolve()),
+            "level": 0,
+            "metadata_sha256": {
+                key: hashlib.sha256((group / key).read_bytes()).hexdigest()
+                for key in (".zattrs", "0/.zarray")
+            },
+            "decoder_sha256": decoder,
+        }
+        if (
+            volume.identity != identity
+            or volume.shape != shape
+            or volume.chunks != chunks
+            or volume.dtype != data.dtype
+            or volume.spacing_xyz != [4, 4, 4]
+            or volume.origin_xyz != [20, 40, 80]
+        ):
+            raise ValueError("SDK OME geometry or source identity mismatch")
+        native = data.astype(data.dtype.newbyteorder("="), copy=False)
+        np.testing.assert_array_equal(
+            volume.read(chunks, shape), native[2:, 3:, 4:], strict=True
+        )
+        if volume.pins != {"0/1/1/1": pins["0/1/1/1"]}:
+            raise ValueError("SDK edge crop pinned the wrong chunks")
+        np.testing.assert_array_equal(
+            volume.read((0, 0, 0), shape), native, strict=True
+        )
+        if volume.pins != pins:
+            raise ValueError("SDK chunk digests differ from the encoded tiles")
+        volume.confirm()
         cases += 1
         if mode == "delta" and codec is None and data.itemsize == 8:
             # Only the Zarr data contains the inexact integer. The NPY
@@ -98,6 +150,7 @@ def compare(executable: Path, root: Path) -> tuple[int, int]:
                 or result.stderr.strip() != "array integer loses precision in binary64"
             ):
                 raise ValueError(f"64-bit precision rejection failed: {result}")
+            reject_crop(group)
             rejected += 1
 
     # The last case uses an LZ4 block. Prove that size and payload errors
@@ -114,6 +167,14 @@ def compare(executable: Path, root: Path) -> tuple[int, int]:
         result = subprocess.run(command, check=False, capture_output=True, text=True)
         if result.returncode != 1 or result.stderr.strip() != message:
             raise ValueError(f"LZ4 rejection failed: {result}")
+        reject_crop(group)
+    with np.testing.assert_raises_regex(ValueError, "^source chunk changed$"):
+        volume.confirm()
+    chunk.write_bytes(valid)
+    with (group / ".zattrs").open("a") as attrs:
+        attrs.write("\n")
+    with np.testing.assert_raises_regex(ValueError, "^source metadata changed$"):
+        volume.confirm()
     return cases, rejected
 
 
@@ -193,11 +254,17 @@ def compare_transpose(executable: Path, root: Path) -> int:
 
 
 if __name__ == "__main__":
+    from vc_reader.reader import decode_chunk
+
     with TemporaryDirectory() as directory:
         executable = Path(sys.argv[1]).resolve(strict=True)
-        checked, rejected = compare(executable, Path(directory))
+        checked, rejected = compare(executable, Path(directory), decode_chunk)
+        if (checked, rejected) != (288, 8):
+            raise ValueError("incomplete Zarr v2 matrix")
         print(
-            f"PASS: {checked} filtered Zarr arrays, {rejected} inexact integer rejections, 4 malformed LZ4 blocks"
+            f"PASS: C++ and SDK Volume: {checked} filtered Zarr v2 arrays, "
+            f"{rejected} inexact integer rejections, 4 malformed LZ4 blocks, "
+            "changed chunk and metadata pins"
         )
         regular = compare_v3(executable, Path(directory))
         print(f"PASS: {regular} regular Zarr v3 arrays, 1 corrupted CRC32C payload")

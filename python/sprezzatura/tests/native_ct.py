@@ -1,84 +1,23 @@
 """Independent interpolation differential and saved-grid roundtrip for libwf_ct."""
 
-import base64
 import hashlib
 import json
+import runpy
 import sys
-import sysconfig
 import tempfile
 import unittest
-from importlib import import_module, metadata
-from importlib.util import find_spec
 from pathlib import Path
-from types import ModuleType
 
 import numpy as np
 
-SRC = Path(__file__).resolve().parents[1] / "src"
-
-
-def installed_sampling() -> ModuleType:
-    """Verify both wheel members before running the differential."""
-    dist = metadata.distribution("sprezzatura")
-    if not dist.read_text("WHEEL"):
-        raise ImportError("expected an installed sprezzatura wheel")
-    files = {str(entry): entry for entry in dist.files or ()}
-    site = Path(sysconfig.get_path("purelib")).resolve()
-    for name in ("sampling", "_volume"):
-        relative = f"sprezzatura/{name}.py"
-        entry = files.get(relative)
-        path = site / relative
-        spec = find_spec(f"sprezzatura.{name}")
-        if (
-            entry is None
-            or Path(entry.locate()).resolve() != path
-            or spec is None
-            or spec.origin != str(path)
-        ):
-            raise ImportError(f"expected installed SDK module at {path}")
-        digest = hashlib.sha256(path.read_bytes()).digest()
-        if (
-            digest != hashlib.sha256((SRC / relative).read_bytes()).digest()
-            or not entry.hash
-            or entry.hash.mode != "sha256"
-            or entry.hash.value != base64.urlsafe_b64encode(digest).decode().rstrip("=")
-        ):
-            raise ImportError(f"SDK wheel or checkout digest mismatch: {relative}")
-        module = import_module(spec.name)
-        if module.__file__ != str(path):
-            raise ImportError(f"unexpected SDK import: {module.__file__}")
-    return import_module("sprezzatura.sampling")
-
-
-candidate = installed_sampling()
+fixture = runpy.run_path(str(Path(__file__).with_name("ct_fixture.py")))
+candidate = fixture["installed_module"]("sampling")
+fixture["installed_module"]("_volume")
 
 
 def synthetic(folder):
     """Two ZYX chunks, with padding in the outer chunk and an OME transform."""
-    layer = folder / "0"
-    layer.mkdir(parents=True)
-    metadata = {
-        "multiscales": [
-            {
-                "version": "0.4",
-                "axes": [
-                    {"name": axis, "unit": "micrometer", "type": "space"}
-                    for axis in "zyx"
-                ],
-                "datasets": [
-                    {
-                        "path": "0",
-                        "coordinateTransformations": [
-                            {"type": "scale", "scale": [4.0, 4.0, 4.0]},
-                            {"type": "translation", "translation": [80.0, 40.0, 20.0]},
-                        ],
-                    }
-                ],
-            }
-        ]
-    }
-    (folder / ".zattrs").write_text(json.dumps(metadata))
-    (folder / ".zgroup").write_text('{"zarr_format":2}')
+    layer = fixture["ome_level"](folder)
     (layer / ".zarray").write_text(
         json.dumps(
             {
@@ -575,7 +514,7 @@ class Sampling(unittest.TestCase):
                     saved["depth_offsets_um"], [-38.4, 0, 38.4]
                 )
             receipt = json.loads((root / "out/receipt.json").read_bytes())
-            source = (SRC / "sprezzatura/sampling.py").read_bytes()
+            source = (fixture["SRC"] / "sprezzatura/sampling.py").read_bytes()
             self.assertEqual(
                 receipt["source_sha256"], hashlib.sha256(source).hexdigest()
             )

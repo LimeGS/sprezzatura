@@ -105,14 +105,23 @@ The [native tests](../../engine/tests/arrays.cpp) cover exact round trips,
 cropping, boolean and integer validation, NPY layout, ZIP checksums and
 Zarr edge chunks. They require no Python interpreter or network.
 
-To compare against the installed scientific CLI environment, build the
-`workflow_arrays_test` target and run the [differential check](../../tests/integration/native_zarr.py).
-It uses numcodecs to encode synthetic chunks and verifies the decoded bytes
+For the [differential check](../../python/sprezzatura/tests/native_zarr.py),
+build the `workflow_arrays_test` and `sprezzatura_sdk` targets with
+`WF_WORKFLOW=ON`. Use the installed SDK
+wheel from this checkout, NumPy, numcodecs, Zarr and the
+[pinned vc-reader](../../tools/ci/locks/cli-cpu.txt).
+The test uses numcodecs to encode synthetic chunks and verifies the decoded bytes
 with vc_reader. The C++ executable compares the reconstructed array with
-the original NPY values. Cases cover each filter separately and together,
+the original NPY values. For each of the 288 OME-Zarr v2 arrays, the SDK
+`Volume` reads the padded edge crop and the full array. The test checks
+values, dtype, OME geometry and SHA-256 digests of metadata, encoded chunks
+and the decoder. It calls `confirm()` before and after changing a chunk
+or the OME metadata. Cases cover each filter separately and together,
 including three-byte shuffle groups spanning element boundaries and signed
-and unsigned 64-bit Delta streams in both byte orders. The check also rejects
-integer maxima that would lose precision in binary64 and malformed LZ4 blocks.
+and unsigned 64-bit Delta streams in both byte orders. The test checks
+that both readers reject inexact integer maxima in eight cases and
+reject four malformed LZ4 blocks.
+
 The v3 check uses Zarr 3.4.2 to write and reopen regular chunks. It
 compares the array, stored byte order and the uint8 CT byte path across
 both key encodings and all four compression choices, including raw bytes.
@@ -120,5 +129,7 @@ It corrupts a checksummed frame to test rejection before decompression.
 This separate check needs all three codec libraries.
 
 ```sh
-"$SCIENCE_PYTHON" -I tests/integration/native_zarr.py build/cpp/engine/tests/workflow_arrays_test
+SPREZZATURA_LIBRARY="$PWD/build/cpp/libsprezzatura.so" \
+  "$SCIENCE_PYTHON" -I python/sprezzatura/tests/native_zarr.py \
+  build/cpp/engine/tests/workflow_arrays_test
 ```

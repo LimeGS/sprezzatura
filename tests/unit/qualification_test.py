@@ -76,6 +76,7 @@ class Qualification(unittest.TestCase):
                 "ct-zarr",
                 "grid-reference",
                 "amg",
+                "amg-native",
                 "installed-identity",
                 "profiles",
                 "bridges",

@@ -254,6 +254,14 @@ def plan(action: str, out: Path) -> list[Check]:
                 job, science, "-I", script, requires=("ct-native", "installed-identity")
             )
         add(
+            "amg-native",
+            "bash",
+            "tools/oracles/run.sh",
+            "amg_oracle",
+            binary,
+            requires=("native",),
+        )
+        add(
             "amg",
             science,
             "-I",

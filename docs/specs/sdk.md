@@ -217,12 +217,12 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Effects** The notebook launches separate tile workers and writes plan, field and turn products. Optional CUDA export adds separate outputs.
 
-**Implementation** `python/sprezzatura/src/sprezzatura/scroll.py`, `python/sprezzatura/src/sprezzatura/surfaces.py`, `tests/integration/sdk_notebook.py`
+**Implementation** `python/sprezzatura/src/sprezzatura/scroll.py`, `python/sprezzatura/src/sprezzatura/surfaces.py`, `python/sprezzatura/tests/sdk_notebook.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-027 | `docs/ref/sdk.md` | The integrated notebook MUST bind the resolved revision to the plan. | Run the nine-cell synthetic CPU fixture. Expect plan_inputs.revision to equal the checkout commit exactly. | TEST | `tests/integration/sdk_notebook.py` |
-| SDK-028 | `docs/ref/sdk.md` | The integrated notebook MUST identify the active native field library in the plan. | For the same CPU fixture, compare native_solver.library_sha256 with the SHA-256 of the loaded host library. Expect exact equality. | TEST | `tests/integration/sdk_notebook.py` |
+| SDK-027 | `docs/ref/sdk.md` | The integrated notebook MUST bind the resolved revision to the plan. | Run the nine-cell synthetic CPU fixture. Expect plan_inputs.revision to equal the checkout commit exactly. | TEST | `python/sprezzatura/tests/sdk_notebook.py` |
+| SDK-028 | `docs/ref/sdk.md` | The integrated notebook MUST identify the active native field library in the plan. | For the same CPU fixture, compare native_solver.library_sha256 with the SHA-256 of the loaded host library. Expect exact equality. | TEST | `python/sprezzatura/tests/sdk_notebook.py` |
 
 ## C-SDK-010 Oriented CT and winding observations
 

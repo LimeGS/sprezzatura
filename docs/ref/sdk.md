@@ -312,7 +312,7 @@ verification. The scientific CLI's `prepared verify` returns 3 in this case.
 
 ### From a verified field to CT and TIFXYZ
 
-The [CPU mesh notebook](../../notebooks/prepared_mesh.ipynb) builds its own
+The [CPU mesh notebook](../../python/sprezzatura/examples/prepared_mesh.ipynb) builds its own
 synthetic observations and checks the reconstructed field against an
 analytic ramp. Its demonstration stops at the mesh.
 
@@ -430,7 +430,7 @@ print(report.converged, report.relative_residual)
 Pass a `FieldProblem` or prepared bytes. Optional `amg=True` selects AMG.
 For ordered Schwarz, use `block_size` with optional `workers` and `coarse_factor`.
 Each solve starts over. See the [ABI decision](../adr/0009-solver-binding.md)
-and [notebook](../../notebooks/prepared_cpu.ipynb).
+and [notebook](../../python/sprezzatura/examples/prepared_cpu.ipynb).
 
 ## Optional operators and profiles
 
@@ -642,5 +642,5 @@ coordinates and masks with the installed CLI, checks restart and rejects a
 damaged turn. The optional CUDA export remains disabled for this CPU check.
 
 ```sh
-"$SCIENCE_PYTHON" -I tests/integration/sdk_notebook.py
+SPREZZATURA_REFERENCE_CHECKOUT="$CHECKOUT" "$SCIENCE_PYTHON" -I python/sprezzatura/tests/sdk_notebook.py
 ```

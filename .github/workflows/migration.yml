@@ -350,9 +350,10 @@ jobs:
           # The GPU-counter test supplies its own NVML stub.
           SPREZZATURA_NVML: ''
         run: |
-          cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_GEOMETRY=ON -DWF_QUAL=ON -DWF_WERROR=ON -DWF_FUZZ=ON -DWF_FIBRE_QUALITY=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          cmake -S . -B "$RUNNER_TEMP/grid" -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_GEOMETRY=ON -DWF_QUAL=ON -DWF_WERROR=ON -DWF_FUZZ=ON -DWF_FIBRE_QUALITY=ON -DWF_QUANT_OFFLINE=ON -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
           cmake --build "$RUNNER_TEMP/grid" --parallel 3
           ctest --test-dir "$RUNNER_TEMP/grid" --output-on-failure --no-tests=error --output-junit "$RUNNER_TEMP/native.xml"
+          bash tests/integration/colab_workflow.sh "$RUNNER_TEMP/grid/sprezzatura"
       - name: Run clang-tidy static analysis
         run: |
           for tidy in clang-tidy clang-tidy-18 clang-tidy-19 clang-tidy-17; do

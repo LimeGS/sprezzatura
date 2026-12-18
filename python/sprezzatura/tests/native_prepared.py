@@ -26,7 +26,7 @@ def artifact(path):
 
 class PreparedStorage(unittest.TestCase):
     def test_installed_mesh_notebook(self):
-        notebook = ROOT / "notebooks/prepared_mesh.ipynb"
+        notebook = ROOT / "python/sprezzatura/examples/prepared_mesh.ipynb"
         cells = json.loads(notebook.read_bytes())["cells"]
         code = "\n\n".join(
             "".join(cell["source"]) for cell in cells if cell["cell_type"] == "code"
@@ -38,7 +38,7 @@ class PreparedStorage(unittest.TestCase):
                     sys.executable,
                     "-I",
                     "-c",
-                    code + "\nassert surface['status'] == 'MESH_READY'",
+                    code + "\nassert surface['last_stage'] == 'mesh' and surface['result']['faces'] > 0",
                 ],
                 cwd=directory,
                 check=True,

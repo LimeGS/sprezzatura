@@ -150,7 +150,8 @@ class Binding(unittest.TestCase):
             solve_rows(data, 1, library=LIBRARY.parent / "missing")
 
     def test_notebook(self):
-        notebook = json.loads((ROOT / "notebooks/prepared_cpu.ipynb").read_bytes())
+        path = ROOT / "python/sprezzatura/examples/prepared_cpu.ipynb"
+        notebook = json.loads(path.read_bytes())
         code = "\n".join(
             "".join(c["source"]) for c in notebook["cells"] if c["cell_type"] == "code"
         )

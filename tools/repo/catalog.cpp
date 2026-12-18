@@ -123,6 +123,17 @@ wstring decode(const string& data) {
     return utf_to_utf<wchar_t>(data, boost::locale::conv::stop);
 }
 
+// CPython 3.12 str.isspace(), including the nonbreaking spaces omitted by C.UTF-8.
+const wstring whitespace = L"\t\n\v\f\r\x1c\x1d\x1e\x1f \x85\xa0\u1680\u2000\u2001\u2002\u2003"
+                           L"\u2004\u2005\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000";
+
+std::wregex spaced_pattern(const wstring& pattern, std::wregex::flag_type flags = std::wregex::ECMAScript) {
+    // Expand the classes in the pattern so captured text stays byte-for-byte intact.
+    static const std::wregex space(LR"(\\s)"), nonspace(LR"(\\S)");
+    auto expanded = std::regex_replace(pattern, space, L"[" + whitespace + L"]");
+    return std::wregex(std::regex_replace(expanded, nonspace, L"[^" + whitespace + L"]"), flags);
+}
+
 std::vector<string> captures(const wstring& data, const std::wregex& pattern) {
     std::vector<string> values;
     for (std::wsregex_iterator it(data.begin(), data.end(), pattern), end; it != end; ++it)
@@ -131,8 +142,8 @@ std::vector<string> captures(const wstring& data, const std::wregex& pattern) {
 }
 
 Json web(const wstring& data, const string& name, Usages& usages) {
-    static const std::wregex module(LR"((?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["'])");
-    static const std::wregex symbol(
+    static const auto module = spaced_pattern(LR"((?:\bfrom\s*|\bimport\s*\(?\s*)["']([^"']+)["'])");
+    static const auto symbol = spaced_pattern(
         LR"(^export\s+(?:default\s+)?(?:async\s+)?(?:function|const|interface|type|class)\s+(\w+))",
         std::wregex::multiline);
     static const std::wregex test(LR"(\btest(?:\.\w+)?\(["'`]([^"'\n`]+))");
@@ -151,8 +162,9 @@ Json scan(const fs::path& root, const fs::path& work, const string& owner, Usage
     static const std::set<string> asset_types{".ipynb", ".cu", ".cpp", ".h", ".woff2", ".png", ".jpg", ".svg"};
     static const std::set<string> manifests{"pyproject.toml", "uv.lock", "package.json", "package-lock.json",
         "MANIFEST.in", "lean-toolchain", "lake-manifest.json", "docker-compose.yml", "compose.yaml", "ubuntu-packages.txt"};
-    static const std::wregex lean(LR"(^(?:theorem|lemma|def|structure|inductive)\s+(\S+))", std::wregex::multiline);
-    static const std::wregex command(LR"(\b(?:uses:|run:|FROM|install|pytest|ruff|mypy|npm|lake)\s)");
+    static const auto lean = spaced_pattern(LR"(^(?:theorem|lemma|def|structure|inductive)\s+(\S+))", std::wregex::multiline);
+    static const auto command = spaced_pattern(LR"(\b(?:uses:|run:|FROM|install|pytest|ruff|mypy|npm|lake)\s)");
+    static const std::wregex line_break(L"[\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029]");
     Json inv;
     for (auto key : {"web", "lean", "assets", "manifests", "provenance", "automation"})
         inv[key] = Json::object();
@@ -179,14 +191,13 @@ Json scan(const fs::path& root, const fs::path& work, const string& owner, Usage
         if (manifests.contains(base) || automation || name.starts_with("provenance/") || name.starts_with("docker/"))
             inv["manifests"][name] = digest(data);
         if (automation || base == "Makefile") {
-            std::wistringstream input(decode(data));
-            wstring line;
+            const auto text = decode(data);
             auto& commands = inv["automation"][name] = Json::array();
-            while (std::getline(input, line)) {
-                if (line.ends_with(L'\r')) line.pop_back();
+            for (std::wsregex_token_iterator it(text.begin(), text.end(), line_break, -1), end; it != end; ++it) {
+                const auto line = it->str();
                 if (!std::regex_search(line, command)) continue;
-                const auto first = line.find_first_not_of(L" \t");
-                commands.push_back(utf_to_utf<char>(line.substr(first, line.find_last_not_of(L" \t") - first + 1)));
+                const auto first = line.find_first_not_of(whitespace);
+                commands.push_back(utf_to_utf<char>(line.substr(first, line.find_last_not_of(whitespace) - first + 1)));
             }
         }
     }

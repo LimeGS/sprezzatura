@@ -106,6 +106,18 @@ sha256sum --check --status "$work/digests"
 snapshot > "$work/after"
 cmp "$work/before" "$work/after"
 
+# Python accepts nonbreaking spaces as separators, preserves them inside matches and rejects U+200B.
+LC_ALL=C.UTF-8 printf 'import\u00a0"pkg"\nimport\u200b"ignored"\nexport\u202fconst Name = 1\n' >> "$studio/apps/web/widget.tsx"
+LC_ALL=C.UTF-8 printf 'def\u2007foo\u00a0:= 1\n' >> "$core/test.lean"
+LC_ALL=C.UTF-8 printf 'npm\u00a0test\u0085npm\u0085ignored\n' >> "$studio/Dockerfile"
+expect 1 '' "${external[@]}" --check
+jq -e '.studio.web["apps/web/widget.tsx"].imports == ["@a/b","pkg","radix-ui"] and
+    .studio.web["apps/web/widget.tsx"].exports == ["Widget","Índice","Name"] and
+    .core.lean["test.lean"] == ["example","foo"] and
+    .studio.automation.Dockerfile == ["FROM scratch","npm\u00a0test"]' "$work/catalog.json" > /dev/null
+git -C "$studio" checkout -- apps/web/widget.tsx Dockerfile
+git -C "$core" checkout -- test.lean
+
 echo 'import PIL' >> "$studio/demo.py"
 expect 1 '' "${external[@]}" --check
 jq -e '.status == "FAIL"' "$work/stdout" > /dev/null

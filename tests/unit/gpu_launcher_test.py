@@ -22,6 +22,17 @@ class GpuLauncher(unittest.TestCase):
                 Path(__file__).resolve().parents[2] / "tools/ci" / script,
                 self.root / "tools/ci",
             )
+        self.script(
+            "repo/tools/ci/gpu_environment.sh",
+            """
+test "$1" = "$SCIENCE_PYTHON"
+test "$2" = "$OUT"
+test "$3" = --devices
+echo "$4" > "$OUT-devices"
+echo "${CUDA_VISIBLE_DEVICES-}" > "$OUT-visible"
+echo 89
+""",
+        )
         for cmd in (
             ["init", "-q"],
             ["add", "tools"],
@@ -49,10 +60,6 @@ class GpuLauncher(unittest.TestCase):
             """
 case "$2" in
     tools/qualification/installed_identity.py) exit 0 ;;
-    tools/ci/gpu_environment.py)
-        echo "$5" > "$OUT-devices"
-        echo "${CUDA_VISIBLE_DEVICES-}" > "$OUT-visible"
-        echo 89 ;;
     *) exit 91 ;;
 esac
 """,

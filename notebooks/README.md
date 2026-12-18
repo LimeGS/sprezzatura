@@ -71,6 +71,14 @@ For local use, start Jupyter at the repository root. The default local workspace
 Each workflow saves its literal settings and the latest workspace path under `build/notebooks/`.
 Use separate checkouts for concurrent sessions. Stage selected outputs at the input paths in the next notebook.
 
+For calibrated ranges and rendering, copy `calibration.json` from the full scroll run to `field/calibration.json`.
+Keep the absolute `field` and `mask` paths, `origin_xyz_um`, `spacing_xyz_um` and `geometry_sheet_step`.
+For range extraction, stage the matching spiral calibration in `field/calibration/`.
+Set `corrected_field` only for a correction on the same grid and support.
+
+Rendering also requires `ct`, `ct_origin_xyz_um` and `ct_spacing_xyz_um`. `PITCH_UM` sets the image sampling interval.
+Stage the selected render workspace at `exports/render` to audit its first sheet against the original support.
+
 ## Local checks
 
 Use a Linux Release build with `WF_WORKFLOW=ON`. Install Bash, jq, zip and the development files for SQLite, libpng and libtiff.
@@ -97,6 +105,12 @@ Set `SPREZZATURA_REFERENCE_CHECKOUT` to a clean reference checkout at `d8d9c6ea6
 6. To test without external inputs, set `SYNTHETIC_SMOKE=true`.
 7. Run all cells in order. Open PNG and SVG previews in the output directory.
 8. For a paused volume, set `SWEEP_TARGET` above the previous target in Step 4. Keep the original recipe.
+
+Step 2 prints `SPREZZATURA_CACHE_SHA256` after a local build. Keep this value outside Drive.
+To reuse a Drive cache in a fresh runtime, export that trusted value before `source notebooks/common.sh` in Step 2.
+
+Without a trusted digest the setup builds from source. The local checkout stores its own digest for later cells.
+If verification fails, start with a clean checkout and a trusted build. Keep the checkout and its `build/` directory private.
 
 The cells use Bash for commands and jq for JSON. They do not install the Python SDK.
 Preview images use separate intensity scales. Compare the printed ranges before you compare intensities.

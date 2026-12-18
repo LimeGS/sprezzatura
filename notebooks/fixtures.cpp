@@ -65,10 +65,11 @@ void lasagna() {
 void observations() {
     auto a = grid(12,16,48,1);
     save_array("weights.npy", a);
+    a.data.back() = 0;
     save_array("observed.npy", a, "|b1");
     save_array("target.npy", vector_field(a,0,.25));
     fill(a.data.begin(), a.data.end(), NAN);
-    a.data[0] = 0;
+    a.data[0] = 1;
     save_array("fixed.npy", a);
     save_array("pairs.npy", {{2,2},{0,1,10,11}}, "<u8");
 }
@@ -267,7 +268,7 @@ int main(int argc, char** argv) try {
         for (size_t i = 0; i < a.data.size(); ++i) {
             const double r = hypot(2.*(i%32)-32, 2.*(i/32%32)-32);
             a.data[i] = step*(r/10);
-            mask.data[i] = r >= 4;
+            mask.data[i] = !(i%32 == 21 && i/32%32 == 16);
         }
         save_array("field.npy", a);
         save_array("mask.npy", mask, "|u1");
@@ -289,6 +290,17 @@ int main(int argc, char** argv) try {
             png("delta.png", b);
         }
     } else if (op == "compare" && argc == 13) compare(argv+2);
+    else if (op == "compare-fields" && argc == 4) {
+        const auto a = load_array(argv[2]), b = load_array(argv[3]);
+        if (a.shape != b.shape) throw invalid_argument("different field shapes");
+        double error = 0;
+        for (size_t i = 0; i < a.data.size(); ++i) {
+            const double delta = abs(a.data[i]-b.data[i]);
+            if (!(delta <= 1e-6)) throw runtime_error("different field solutions");
+            error = max(error, delta);
+        }
+        cout << "Maximum field difference: " << error << '\n';
+    }
     else if (op == "rows") {
         auto weights = grid(1,4,8,1);
         Constraints c;

@@ -33,9 +33,35 @@ demo() {
     export mask="$PWD/demo_scan/run/field/data/observed.npy" uv="$PWD/demo_scan/run/flatten/data/uv.obj"
     export spacing='[1.5,2.75,3.75]' frame=synthetic/planar
 }
+calibration() {
+    jq -e '
+        def xyz: type=="array" and length==3 and all(.[]; type=="number" and isfinite);
+        def spacing: xyz and all(.[]; .>0);
+        def local_path: type=="string" and startswith(env.RUN_ROOT+"/");
+        if (.field|local_path) and (.mask|local_path) and (.origin_xyz_um|xyz) and (.spacing_xyz_um|spacing)
+            and (.geometry_sheet_step|type=="number" and .>0 and isfinite)
+            and (if has("ct") then (.ct|local_path) and (.ct_origin_xyz_um|xyz) and (.ct_spacing_xyz_um|spacing) else true end)
+        then . else error("Expected calibrated geometry and field support") end' "$RUN_ROOT/field/calibration.json"
+}
+inventory() (
+    cd "$1" || exit 1
+    local file
+    for file in "${files[@]}"; do
+        [[ -f $file && ! -L $file ]] || fail "Missing or linked runtime file: $file"
+    done
+    sha256sum -- "${files[@]}" | sha256sum | cut -d' ' -f1
+)
+runtime_pin() (
+    local cli=$1 helper=$2 dir=${1%/*} file
+    for file in "$cli" "$helper" "$dir"/sprezzatura-{native,nn} "$dir"/lib*.so*; do
+        [[ -e $file || -L $file ]] || continue
+        [[ -f $file && ! -L $file ]] || fail "Invalid runtime file: $file"
+        sha256sum -- "$file"
+    done | sha256sum | cut -d' ' -f1
+)
 setup() {
     if [[ -z ${SPREZZATURA_BIN:-} ]]; then
-        local cuda=OFF tag=cpu slim=OFF key cache
+        local cuda=OFF tag=cpu slim=OFF key cache file
         if command -v nvcc >/dev/null && command -v nvidia-smi >/dev/null &&
             nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader; then
             cuda=ON
@@ -45,31 +71,48 @@ setup() {
             [[ -d $CUDSS_ROOT ]] || fail "Missing cuDSS: $CUDSS_ROOT"
             slim=ON
         fi
-        key=$(git rev-parse --short=12 HEAD)-$(uname -m)-$tag-$slim
+        key=$(git rev-parse --short=12 HEAD)
+        key=$key-$(uname -m)-$tag-$slim
         cache=$DRIVE_ROOT/_cache/bin/$key
-        local build=$PWD/build/colab-$key
+        local build=$PWD/build/colab-$key trust=$PWD/build/notebooks/$key.sha256
+        local pin=${SPREZZATURA_CACHE_SHA256:-}
+        local files=(sprezzatura sprezzatura-native sprezzatura-nn fixtures libsprezzatura.so libwf_{ct,solver,geometry,qual}.so)
+        if [[ $cuda == ON ]]; then files+=(libwf_cuda.so); fi
+        if [[ $slim == ON ]]; then files+=(libwf_cudss.so); fi
+        if [[ -z $pin && -f $trust ]]; then pin=$(< "$trust"); fi
         if [[ ! -f $build/.ready ]]; then
             if [[ -d /content && $EUID == 0 ]]; then
                 apt-get -qq update
                 apt-get -qq install -y build-essential cmake libssl-dev zlib1g-dev libcurl4-openssl-dev \
                     liblapack-dev libsqlite3-dev libblosc-dev libzstd-dev libpng-dev libtiff-dev jq zip
             fi
-            if [[ -f $cache/SHA256SUMS ]]; then
-                mkdir -p "$build"
-                cp "$cache"/* "$build/"
-                (cd "$build"; sha256sum -c SHA256SUMS; chmod +x sprezzatura* fixtures)
+            if [[ -n $pin && -d $cache ]]; then
+                [[ $(inventory "$cache") == "$pin" ]] || fail 'Untrusted Drive cache'
+                mkdir "$build"
+                (cd "$cache"; cp -- "${files[@]}" "$build/")
+                chmod +x "$build"/{sprezzatura,sprezzatura-native,sprezzatura-nn,fixtures}
             else
+                [[ ! -e $build ]] || fail "Remove incomplete build: $build"
                 cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
                     -DWF_WORKFLOW=ON -DWF_NN=ON -DWF_CT=ON -DWF_QUAL=ON -DWF_GEOMETRY=ON -DWF_CURL=ON \
                     -DWF_CUDA="$cuda" -DWF_CUDSS="$slim" -DWF_CUDSS_ROOT="${CUDSS_ROOT:-}"
                 cmake --build "$build" --parallel "$(nproc)"
                 compile "$build" "$build/fixtures"
+                local built
+                built=$(inventory "$build")
+                [[ -z $pin || $pin == "$built" ]] || fail 'Build differs from trusted pin'
+                pin=$built
                 mkdir -p "$cache"
-                cp "$build"/{sprezzatura,sprezzatura-native,sprezzatura-nn,fixtures,*.so} "$cache/"
-                (cd "$cache"; sha256sum sprezzatura* fixtures ./*.so > SHA256SUMS.tmp; mv SHA256SUMS.tmp SHA256SUMS)
+                (cd "$build"; cp --remove-destination -- "${files[@]}" "$cache/")
             fi
-            touch "$build/.ready"
         fi
+        [[ $pin =~ ^[a-f0-9]{64}$ && $(inventory "$build") == "$pin" ]] || fail 'Untrusted local cache'
+        for file in "$build"/lib*.so*; do
+            [[ " ${files[*]} " == *" ${file##*/} "* ]] || fail 'Unexpected runtime library'
+        done
+        printf '%s\n' "$pin" > "$trust"
+        touch "$build/.ready"
+        echo "SPREZZATURA_CACHE_SHA256=$pin"
         SPREZZATURA_BIN=$build/sprezzatura
         fixture=$build/fixtures
     else
@@ -81,8 +124,10 @@ setup() {
             compile "$lib" "$fixture"
         fi
     fi
+    local runtime
+    runtime=$(runtime_pin "$SPREZZATURA_BIN" "$fixture")
     spz doctor
-    printf '%s\n' "$SPREZZATURA_BIN" "$fixture" > "$state.bin"
+    printf '%s\n' "$SPREZZATURA_BIN" "$fixture" "$runtime" > "$state.bin"
 }
 compile() {
     "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -Iengine/include notebooks/fixtures.cpp \
@@ -91,16 +136,40 @@ compile() {
 }
 
 state=$PWD/build/notebooks/$1
+case $1 in
+    00-1) keys='CT_SUBPATH SCAN_FRAME CT_ORIGIN_XYZ_UM OBSERVATIONS USE_FIBRES MANIFEST_SUBPATH MANIFEST_SHA256 IMPORT_CT_SHA256 SOLVER_DEVICE MODEL_DEVICE FIBRE_CKPT_NAME WINDING_CKPT_NAME LEVEL_SPACING_UM FIELD_SPACING_UM SHEET_STEP TILE_NODES OVERLAP_NODES GLOBAL_SWEEPS SLAB_CELLS TARGET_LEVEL OFFSETS_UM INFERENCE_PRECISION SPREZZATURA_FIBRES_SHA256 SPREZZATURA_WINDING_SHA256' ;;
+    00-2) keys='CT_SOURCE_PATH CROP_LO_ZYX CROP_HI_ZYX VOXEL_UM SHEET_STEP SURFACE_LEVEL SOLVER_MODE INITIAL_ITERS RESUME_ITERS USE_GPU' ;;
+    01-1) keys='CT_SUBPATH FIBRE_CKPT_NAME VOXEL_UM TRACER PRECISION ENGINE_MODE WINDOW BORDER BATCH SHEET_LOCK PAIR_LAGS_UM SPREZZATURA_MODEL_DEVICE SPREZZATURA_FIBRES_SHA256' ;;
+    01-2) keys='CT_SUBPATH WINDING_CKPT_NAME BATCH_WINDOWS READERS WRITERS ENGINE_MODE MULTI_GPU_DEVICES SPREZZATURA_WINDING_SHA256' ;;
+    01-3) keys='MODEL_NAME CHECKPOINT_NAME CT_SUBPATH TILE_SIDE OVERLAP_SIDE ARRIVAL_C_PARALLEL ARRIVAL_C_PERP SPREZZATURA_MODEL_DEVICE SPREZZATURA_BATCH_PROVIDER' ;;
+    02-1) keys='OBSERVATION_SOURCE CHUNK_SIZE SPILL_ROWS PAIR_WEIGHT CUT_PHASE_TURNS CUT_MIN_COSINE WINDING_RECIPE' ;;
+    02-2) keys='GRID_Z GRID_Y GRID_X SCHWARZ_CHUNK SCHWARZ_HALO COARSE_FACTOR COARSE_KIND RTOL MAXITER ROBUST_DELTA' ;;
+    02-3) keys='JOIN_MODE COARSE_SIGMA_MM ALIGN_SIGNS SOLVE_RECIPE SWEEP_WORKSPACE GLOBAL_SWEEPS KEEP_SWEEPS WORKERS' ;;
+    02-4) keys='FIELD_SPACING_UM GEOMETRY_SHEET_STEP CORRECTION_MODEL APPLY_CORRECTION FIT_VOXEL_UM' ;;
+    03-1) keys='TARGET_LEVEL SLAB_CELLS DECIMATE_FACTOR SPACING_UM' ;;
+    03-2) keys='HANDEDNESS_H SHEET_STEP SAMPLES_PER_W W_LO W_HI BLEND_CELLS MAX_DISTANCE_UM' ;;
+    03-3) keys='MAX_FACES MAX_CHARTS MAX_DEPTH HANDLE_COLLAR DISK_METHOD' ;;
+    04-1) keys='FLATTEN_METHOD SEED_METHOD SLIM_ITERS SLIM_RTOL USE_CUDA_SLIM CUDSS_ROOT' ;;
+    04-2) keys='LEVELS PITCH_UM OFFSETS_UM UVW_CANVAS_SAMPLES GUIDE_STRIDE' ;;
+    04-3) keys='MAX_ERROR_SHEETS MAX_STRETCH' ;;
+    *) fail 'Unknown notebook' ;;
+esac
+keys="DRIVE_ROOT SCROLL_ID SCAN_ID SYNTHETIC_SMOKE $keys"
 declare -A seen=()
-while IFS= read -r setting; do
+while IFS= read -r setting || [[ -n $setting ]]; do
     name=${setting%%=*}
     value=${setting#*=}
     [[ $setting == *=* && $name =~ ^[A-Z][A-Z_0-9]*$ ]] || fail "Invalid setting: $name"
+    [[ " $keys " == *" $name "* ]] || fail "Unknown setting: $name"
     [[ ! -v seen[$name] ]] || fail "Duplicate setting: $name"
     seen[$name]=1
     if [[ $name == SPREZZATURA_* && -z $value && -n ${!name:-} ]]; then continue; fi
     export "$name=$value"
 done < "$state.params"
+for name in $keys; do [[ -v seen[$name] ]] || fail "Missing setting: $name"; done
+if [[ $1 == 04-1 ]]; then
+    case $FLATTEN_METHOD in lscm|slim|spiral) ;; *) fail 'Invalid FLATTEN_METHOD' ;; esac
+fi
 [[ $SYNTHETIC_SMOKE == true || $SYNTHETIC_SMOKE == false ]] || fail 'Use true or false'
 if [[ $DRIVE_ROOT == /content/drive/* && ! -d /content/drive/MyDrive ]]; then
     [[ ! -d /content ]] || fail 'Mount Drive from the Colab Files pane first'
@@ -120,9 +189,10 @@ fi
 mapfile -t bins < "$state.bin"
 SPREZZATURA_BIN=${bins[0]}
 fixture=${bins[1]}
+runtime=$(runtime_pin "$SPREZZATURA_BIN" "$fixture")
+[[ $runtime == "${bins[2]}" ]] || fail 'Runtime changed after setup'
 bin=${SPREZZATURA_BIN%/*}
 provider=$bin/sprezzatura-nn
-export PATH="$bin:$PATH"
 for lib in solver ct cuda qual geometry cudss; do
     if [[ -f $bin/libwf_$lib.so ]]; then
         key=${lib^^}

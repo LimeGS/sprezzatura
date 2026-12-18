@@ -59,7 +59,137 @@ volume() {
     settings IMPORT_CT_SHA256="$(sha256sum < "$ct" | cut -c1-64)" MANIFEST_SHA256="$(printf '%064d' 0)"
     reject run-inference-solve 'trusted digest'
     [[ ! -e $work/verified.json ]]
+    settings OBSERVATIONS=unknown IMPORT_CT_SHA256="$(printf '%064d' 0)"
+    reject run-inference-solve 'Unknown observation mode'
+    [[ ! -e $work/verified.json ]]
+    settings OBSERVATIONS=winding-import IMPORT_CT_SHA256="$(sha256sum < "$ct" | cut -c1-64)" MANIFEST_SHA256="$pin"
+    fibres
 }
+fibres() (
+    # Substitute just the model prediction. Run the native pair importer, solve and verification.
+    export CLI=$SPREZZATURA_BIN
+    mkdir mock
+    export SPREZZATURA_BIN=$scratch/mock/sprezzatura
+    touch mock/sprezzatura-nn
+    cat > "$SPREZZATURA_BIN" <<'MOCK'
+#!/usr/bin/env bash
+set -eu
+if [[ $1 != fibres ]]; then exec "$CLI" "$@"; fi
+mkdir fibres
+# One SPZPAIR1 row: (2,2,2) and (2,4,2), weight 1, tag 0, little endian.
+printf 'SPZPAIR1\0\0\0@\0\0\0@\0\0\0@\0\0\0@\0\0\200@\0\0\0@\0\0\200\077\0\0\0\0' > fibres/pairs.bin
+jq --arg cfg "$(sha256sum < fibres.json | cut -c1-64)" --arg bin "$(sha256sum < "$0" | cut -c1-64)" '
+    {schema:"sprezzatura-fibres-receipt-v1",status:"TRACED",ct,spacing_xyz,worker_exit:"clean",
+     config_sha256:$cfg,binary_sha256:$bin,checkpoint_sha256:env.SPREZZATURA_NN_CHECKPOINT_SHA256,
+     lo_zyx:[0,0,0],shape_zyx:[8,12,64],pairs_bytes:40}' fibres.json > fibres/fibres.json
+echo '{"status":"TRACED","pairs":"fibres/pairs.bin"}'
+MOCK
+    chmod +x "$SPREZZATURA_BIN"
+    echo synthetic > "$run/models/fibre-unet.pt"
+    settings USE_FIBRES=true SPREZZATURA_FIBRES_SHA256="$(sha256sum < "$run/models/fibre-unet.pt" | cut -c1-64)"
+    cell bootstrap
+    cell prep-plan
+    work=$(< "$state.work")
+    SWEEP_TARGET=0 reject run-inference-solve 'Incomplete volume'
+    jq -e '.status=="PAUSED"' "$work/result.json"
+    cp "$work/fibres/pairs.bin" original.bin
+    printf X | dd of="$work/fibres/pairs.bin" bs=1 seek=9 conv=notrunc status=none
+    reject run-inference-solve 'Input changed at source.json'
+    cp original.bin "$work/fibres/pairs.bin"
+    echo changed >> "$run/models/fibre-unet.pt"
+    reject run-inference-solve 'Untrusted fibre checkpoint'
+    echo synthetic > "$run/models/fibre-unet.pt"
+    cell run-inference-solve
+    jq -e '.global_converged and .stencil_rows==1' "$work/check.json"
+    cell audit-and-plot
+)
+prepared() (
+    cd "$(< "$state.work")"
+    local rows=spill_build_out/prepare/data/problem.rows
+    jq -e --slurpfile base base.json 'del(.solver)==$base[0]' spill_prepare.json
+    [[ $(head -2 "$rows") == $'WFROWS1 12 16 48 1 26114\n0 1' ]]
+    [[ $(tail -2 "$rows") == $'7 0 2 0 1 1 -1\n7 0 2 10 1 11 -1' ]]
+    "$SPREZZATURA_BIN" resume --output resident_prepare_out --until field | jq -e '.result.converged'
+    "$SPREZZATURA_BIN" prepared resume --output spill_build_out --until field --iterations 500 | jq -e '.result.converged'
+    for mode in resident_prepare_out spill_build_out; do
+        "$SPREZZATURA_BIN" verify --output "$mode" | jq -e '.status=="COMPLETE"'
+        cmp observed.npy "$mode/field/data/observed.npy"
+    done
+    "$scratch/build/notebooks/fixtures" compare-fields {resident_prepare_out,spill_build_out}/field/data/field.npy
+)
+ranges() {
+    jq --arg work "$work" '{field:($work+"/field.npy"),mask:($work+"/mask.npy"),
+        origin_xyz_um:[10,20,30],spacing_xyz_um:[2,2,3],geometry_sheet_step:2,
+        umbilicus:[[42,52,30],[42,52,42]]}' "$work/input.json" > "$run/field/calibration.json"
+    "$SPREZZATURA_BIN" calibrate-spiral --config "$run/field/calibration.json" --output "$run/field/calibration"
+    settings SYNTHETIC_SMOKE=false
+    cell run-ranges-and-turns
+    jq -e --arg hash "$(sha256sum < "$work/mask.npy" | cut -c1-64)" '
+        .recipe.mask_sha256==$hash and .recipe.spacing_xyz==[2,2,3] and .recipe.origin_xyz==[10,20,30]
+        and .faces>0 and .node_states.unsupported>0' \
+        "$(< "$state.work")/range_joined/RANGE.json"
+}
+render() {
+    local cal=$run/field/calibration.json
+    settings SYNTHETIC_SMOKE=false PITCH_UM=1.25
+    jq 'del(.mask)' "$work/calibration.json" > "$cal"
+    reject run-render-sheets-uvw-guide 'Expected calibrated geometry and field support'
+    jq '.origin_xyz_um=[10,20,30] | .ct_origin_xyz_um=[9,19,29] | .ct_spacing_xyz_um=[2,3,4] |
+        .geometry_sheet_step=2' "$work/calibration.json" > "$cal"
+    cell run-render-sheets-uvw-guide
+    local out
+    out=$(< "$state.work")
+    jq -e '.grid.spacing_xyz==[1.5,2.75,3.75] and .grid.origin_xyz==[10,20,30] and .sheet_step==2
+        and .ct_grid.spacing_xyz==[2,3,4] and .surface.pitch_um==1.25 and .mask' "$out/sheets.json"
+    jq -e '.ct_origin_xyz_um==[9,19,29] and .ct_spacing_xyz_um==[2,3,4] and .mask' "$out/guide.json"
+    ln -s "$out" "$run/exports/render"
+}
+support() {
+    settings SYNTHETIC_SMOKE=false
+    cell run-audits-pyramid-atlas
+    jq -e '.support_checked and .unobserved_vertices==0' "$(< "$state.work")/audit_out/AUDIT.json"
+    local mask
+    mask=$(jq -er .mask "$run/exports/render/sheets.json")
+    # Remove support across the central YZ sample at every X.
+    local shape
+    shape=$("$SPREZZATURA_BIN" inspect --source "$mask" | jq -er '.shape|@tsv')
+    local z y x
+    read -r z y x <<< "$shape"
+    dd if=/dev/zero of="$mask" bs=1 count="$x" seek="$(($(stat -c%s "$mask")-z*y*x+(z/2*y+y/2)*x))" conv=notrunc status=none
+    reject run-audits-pyramid-atlas 'insufficient observed field support'
+}
+cache_checks() (
+    unset SPREZZATURA_BIN
+    git() { echo abcdef123456; }
+    nvidia-smi() { return 1; }
+    apt-get() { exit 91; }
+    cmake() { exit 92; }
+    export -f git nvidia-smi apt-get cmake
+    local key=abcdef123456-$(uname -m)-cpu-OFF
+    local cache=$scratch/runs/_cache/bin/$key build=$scratch/build/colab-$key
+    local files=(sprezzatura sprezzatura-native sprezzatura-nn fixtures libsprezzatura.so libwf_{ct,solver,geometry,qual}.so)
+    mkdir -p "$cache"
+    (
+        cd "$cache"
+        touch "${files[@]}"
+        printf '#!/bin/bash\necho ran >> "$DRIVE_ROOT/marker"\n' > sprezzatura
+        sha256sum -- "${files[@]}" > SHA256SUMS
+    )
+    SPREZZATURA_CACHE_SHA256=$(sha256sum < "$cache/SHA256SUMS" | cut -c1-64)
+    export SPREZZATURA_CACHE_SHA256
+    echo changed > "$cache/fixtures"
+    (cd "$cache"; sha256sum -- "${files[@]}" > SHA256SUMS)
+    reject bootstrap 'Untrusted Drive cache'
+    [[ ! -e runs/marker ]]
+    : > "$cache/fixtures"
+    cell bootstrap
+    [[ -f $build/.ready && $(< runs/marker) == ran ]]
+    unset SPREZZATURA_CACHE_SHA256
+    echo changed >> "$build/sprezzatura"
+    reject bootstrap 'Untrusted local cache'
+    reject run-flatten 'Runtime changed after setup'
+    [[ $(< runs/marker) == ran ]]
+)
 sweeps() {
     local saved=$work/global_sweeps
     jq -e '.windows==2 and .sweeps<8' "$work/check.json"
@@ -90,12 +220,23 @@ for book in notebooks/*/*.ipynb; do
             [[ -s $work/0001.png && -s $work/mask.png && -s $work/field.png ]]
             volume ;;
         01_prepare_observations*)
-            settings SYNTHETIC_SMOKE=false OBSERVATION_SOURCE=observations
-            cell prepare-all-modes | tail -1 | jq -e '.status=="PAUSED" and .sweeps==0 and .pair_rows==2'
-            cell inspect-prepared ;;
+            settings SYNTHETIC_SMOKE=false OBSERVATION_SOURCE=observations PAIR_WEIGHT=7
+            cell prepare-all-modes | tail -1 | jq -e '.status=="PAUSED" and .sweeps==0 and .pair_rows==2 and .observed_nodes==9215'
+            cell inspect-prepared
+            prepared ;;
         02_coarse_and_fine*)
             awk 'NR>1{if($5!="true") exit 1} END{if(NR!=6) exit 1}' "$work/comparison.txt" ;;
-        02_render_tifxyz*) [[ -s $work/0001.png && -d $work/query_out ]] ;;
+        02_spiral_turns*) ranges ;;
+        02_render_tifxyz*) [[ -s $work/0001.png && -d $work/query_out ]]; render ;;
+        03_surface_audit*) support ;;
+        01_flattening*)
+            cache_checks
+            echo keep > "$work/../sentinel.svg"
+            settings FLATTEN_METHOD=../sentinel
+            reject visualize-uv-wireframe 'Invalid FLATTEN_METHOD'
+            [[ $(< "$work/../sentinel.svg") == keep ]]
+            echo 'PATH=/invalid' >> "$state.params"
+            reject bootstrap 'Unknown setting: PATH' ;;
         03_scroll_tiles*) sweeps ;;
     esac
 done

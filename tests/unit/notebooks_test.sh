@@ -85,6 +85,7 @@ for file in "$sdk"/prepared_{cpu,mesh}.ipynb "${books[@]/#/notebooks/}"; do
     done < <(grep -oE 'spz ((scroll|prepared) )?[a-z0-9-]+' <<< "$code" | cut -c5-)
     # Check shell globals and jq environment lookups in both real and synthetic branches.
     awk -F"'" '
+        /^ +demo$/ {known["field"]=known["mask"]=known["spacing"]=known["ct"]=1}
         {
             line=""
             while(match($0,/env\.[a-zA-Z_][a-zA-Z_0-9]*/)){
@@ -110,7 +111,7 @@ for file in "$sdk"/prepared_{cpu,mesh}.ipynb "${books[@]/#/notebooks/}"; do
             }
         }
         END{
-            split("PWD RANDOM RUN_ROOT WF_CUDA_LIBRARY WF_SLIM_LIBRARY SWEEP_TARGET frame provider fixture device work",external," ")
+            split("PWD RANDOM RUN_ROOT SPREZZATURA_BIN WF_CUDA_LIBRARY WF_SLIM_LIBRARY SWEEP_TARGET frame provider fixture device work",external," ")
             for(i in external) known[external[i]]=1
             for(key in used) if(!(key in known)) {print "Undefined:",key;bad=1}
             exit bad

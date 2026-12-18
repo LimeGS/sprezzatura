@@ -315,9 +315,7 @@ Json search(const Json& request, const Evaluate& evaluate) {
             }
         } else {
             require(positive(reference), "speed-quality requires a full BF16 forward time");
-            double total = 0;
-            for (auto& layer : inv) total += layer.at("cost_ms").get<double>();
-            propose(options,std::max(reference,total),history,probes,smooth,test,budget);
+            propose(options,std::max(reference,total_cost(inv)),history,probes,smooth,test,budget);
         }
         return finish();
     }

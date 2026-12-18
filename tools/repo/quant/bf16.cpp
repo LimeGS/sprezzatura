@@ -275,10 +275,23 @@ Json bf16(const Names& args) {
         for (int j = i ? 0 : warmup; j >= 0; --j) stream.write(cube.view().data(),std::streamsize(c.volume()));
     }
     stream.close();
+    auto verify_inputs = [&] {
+        require(report.at("checkpoint_sha256") == digest(Mapping(options.at("checkpoint")).view()),
+                "checkpoint changed during BF16 comparison");
+        for (const auto& arm : arms)
+            require(report.at(arm).at("binary_sha256") == digest(Mapping(options.at(arm)).view()),
+                    arm+" binary changed during BF16 comparison");
+        if (!c.worker.empty()) require(report.at("worker_sha256") == digest(Mapping(c.worker).view()),
+                                       "worker changed during BF16 comparison");
+    };
+    verify_inputs();
     for (int round = 0; round < rounds; ++round) {
         Json row{{"order",arms}};
-        for (auto& name : arms) row[name] = forward(c,options[name],options["checkpoint"],
-            report.at(name).at("settings"),input,dir.path/name,warmup,count);
+        for (auto& name : arms) {
+            row[name] = forward(c,options[name],options["checkpoint"],
+                                report.at(name).at("settings"),input,dir.path/name,warmup,count);
+            verify_inputs();
+        }
         Mapping a(dir.path/"baseline"), b(dir.path/"candidate");
         for (size_t i = 0; i < count; ++i) {
             auto item = compare(c,a.maps().subspan(i*elements,elements),b.maps().subspan(i*elements,elements),
@@ -309,6 +322,7 @@ Json bf16(const Names& args) {
     dst.exceptions(std::ios::badbit|std::ios::failbit);
     dst << report.dump(2) << '\n';
     dst.close();
+    verify_inputs();
     std::filesystem::create_hard_link(staged,output);
     return report;
 }

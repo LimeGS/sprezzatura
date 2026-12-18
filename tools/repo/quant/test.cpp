@@ -230,6 +230,16 @@ void test_search() {
     rejects([&] { search(request,success); });
 }
 void test_cost() {
+    Json six;
+    for (int i = 0; i < 6; ++i) six[std::to_string(i)] = layer(.1);
+    auto coverage = search({{"objective","speed-quality"},{"reference_ms",.59},{"budget",2},{"formats","fp8"},
+                            {"calibration",{{"model","qual"},{"layers",six}}}},success);
+    CHECK(coverage["history"][0]["layers"].size() == 3 && coverage["history"][1]["layers"].size() == 5);
+    CHECK(total_cost(six) == .6000000000000001);
+    for (Pair pair : {Pair{"bad","bad"},Pair{"nvfp4","fp8"}}) {
+        rejects([&]{ choices(six,{pair}); });
+        rejects([&]{ cost_model(six,{{"0",{{"weights",pair.first},{"activations",pair.second}}}},.59,0); });
+    }
     const auto decoder = "decoder.block_192.first"s, projection = "backbone.blocks.1.attn.proj"s;
     const std::vector<int> conv{32,32,3,3,3};
     Json request{{"objective","speed-quality"},{"reference_ms",100.},{"budget",8},{"formats","fp8"}};
@@ -354,6 +364,24 @@ void test_distill(const Path& root) {
     throw std::runtime_error("invalid scale accepted");
 }
 void test_geometry(const Path& worker) {
+    {
+        Cube window{"winding",32,6,{}};
+        size_t n = window.volume();
+        std::vector<float> ref(5*n);
+        std::fill_n(ref.begin(),n,-5.f);
+        std::fill_n(ref.begin()+2*n,n,1.f);
+        for (int z=6; z<26; ++z) for (int y=6; y<26; ++y) for (int x=6; x<26; ++x)
+            ref[(z*32+y)*32+x] = 1;
+        for (float tail : {0.f,0x1p-49f}) {
+            auto pred = ref;
+            size_t count = 0;
+            for (size_t i=0; i<n; ++i) if (ref[i] > 0) pred[n+i] = count++ < 320 ? .125f : tail;
+            auto row = geometry(window,ref,pred);
+            CHECK(row["passed"] == (tail == 0));
+            if (tail) CHECK(row["violations"] == Json::array({"max_phase_mae","max_phase_mae[full]"}));
+            else CHECK(row["metrics"]["phase_mae_turns"] == .005);
+        }
+    }
     Cube c{"winding",4,1,{}};
     std::vector<float> a(5*64);
     std::fill_n(a.begin()+128,64,1.f);
@@ -544,7 +572,15 @@ void test_bf16(const Path& worker,const Path& root) {
     CHECK(!row["finite"] && row["max_abs"].is_null() && !row["passed"]);
     auto unstable = root/"unstable";
     std::ofstream(unstable) << 0;
-    report = invoke("fast",false,{"--rounds","2","--checkpoint",unstable.string()});
+    rejects([&]{ invoke("fast",false,{"--checkpoint",unstable.string()}); });
+    CHECK(!fs::exists(output));
+    auto copy = root/"baseline-copy", variable = root/"variable";
+    fs::copy_file(worker,copy);
+    std::ofstream(variable) << 0;
+    rejects([&]{ invoke("replace",false,{"--checkpoint",variable.string(),"--baseline",copy.string()}); });
+    CHECK(!fs::exists(output));
+    fs::remove(root/"count");
+    report = invoke("fast",false,{"--rounds","2","--checkpoint",variable.string()});
     CHECK(!report["passed"] && !report["baseline"]["repeatable"] && !report["candidate"]["repeatable"]);
     comparison = bench({worker.string(),"winding",worker.string(),"32",cube1.string(),"--surface-input","raw"});
     CHECK(comparison["surface_input"] == "raw");

@@ -148,7 +148,8 @@ Json winding(const Cube& c, Maps a, Maps b, Region region) {
     Dice dice;
     Values angles, offsets;
     size_t flips = 0, large = 0, edges = 0, jumps = 0;
-    double peak = 0, changed = 0, error = 0, gradient = 0, wrapped = 0;
+    double peak = 0, changed = 0;
+    Sum error, gradient, wrapped;
     for (size_t i = 0; i < n; ++i) {
         if (!inside(i)) continue;
         dice.add(a[i] >= threshold,b[i] >= threshold);
@@ -186,7 +187,7 @@ Json winding(const Cube& c, Maps a, Maps b, Region region) {
     Json out{{"reference_voxels",dice.ref},{"band_dice",dice.score()}};
     if (!central) out["candidate_voxels"] = dice.test;
     if (!dice.ref) return out;
-    out.update({{"level_change_fraction",double(flips)/dice.ref},{"phase_mae_turns",error/dice.ref},
+    out.update({{"level_change_fraction",double(flips)/dice.ref},{"phase_mae_turns",error.value()/dice.ref},
                 {"undefined_normals",dice.ref-angles.size()},
                 {"axis_median_deg",angles.empty() ? Json(nullptr) : Json(quantile(angles,.5))},
                 {"axis_p95_deg",angles.empty() ? Json(nullptr) : Json(quantile(angles,.95))},
@@ -196,10 +197,10 @@ Json winding(const Cube& c, Maps a, Maps b, Region region) {
         out["median_integer_offset"] = std::abs(offset) < 0x1p63 ? Json(int64_t(offset)) : Json(offset);
         for (auto& d : offsets) d = std::abs(d);
         out["phase_p95_turns"] = quantile(offsets,.95);
-        out["wrapped_mae_turns"] = wrapped/dice.ref;
+        out["wrapped_mae_turns"] = wrapped.value()/dice.ref;
     } else {
         out.update({{"half_turn_exceedances",large},{"max_abs_turns",peak},{"level_changes",flips},
-                    {"max_rounded_change_turns",changed},{"gradient_mae_turns_per_sample",gradient/dice.ref}});
+                    {"max_rounded_change_turns",changed},{"gradient_mae_turns_per_sample",gradient.value()/dice.ref}});
     }
     return out;
 }
@@ -266,7 +267,7 @@ Json metrics(const Cube& c,Maps a,Maps b) {
         return row;
     }
     const size_t n = c.volume();
-    double error = 0;
+    Sum error;
     size_t count = 0, changed = 0;
     Dice dice[2];
     for (size_t i = 0; i < 2*n; ++i) if (core(i%n,c.side,c.border)) {
@@ -275,7 +276,7 @@ Json metrics(const Cube& c,Maps a,Maps b) {
         dice[i/n].add(a[i] >= .5,b[i] >= .5);
         ++count;
     }
-    return {{"probability_mae",error/count},{"byte_delta_gt_one_fraction",double(changed)/count},
+    return {{"probability_mae",error.value()/count},{"byte_delta_gt_one_fraction",double(changed)/count},
             {"dice_by_family",Json::array({dice[0].score(),dice[1].score()})}};
 }
 Json geometry(const Cube& c, Maps a, Maps b, const Json& limits) {
@@ -478,7 +479,8 @@ Json field(const Path& ref,const Path& test) {
     const auto shape = array_shape(ref);
     require(shape.size() == 3 && shape == array_shape(test),"expected equal ZYX field grids");
     size_t common = 0, changed = 0, lost = 0, gained = 0, large = 0;
-    double peak = 0, rounded = 0, sum = 0;
+    double peak = 0, rounded = 0;
+    Sum sum;
     for (size_t z = 0; z < shape[0]; ++z) {
         Shape lo{z,0,0}, hi{z+1,shape[1],shape[2]};
         auto a = load_crop(ref,lo,hi), b = load_crop(test,lo,hi);
@@ -497,11 +499,11 @@ Json field(const Path& ref,const Path& test) {
             }
         }
     }
-    require(std::isfinite(sum),"nonfinite field error");
+    require(std::isfinite(sum.value()),"nonfinite field error");
     return {{"common_voxels",common},{"level_changes",changed},{"half_turn_exceedances",large},
             {"lost_voxels",lost},{"gained_voxels",gained},{"max_abs_turns",common ? Json(peak) : Json(nullptr)},
             {"max_rounded_change_turns",changed ? Json(rounded) : Json(nullptr)},
-            {"mae_turns",common ? Json(sum/common) : Json(nullptr)},
+            {"mae_turns",common ? Json(sum.value()/common) : Json(nullptr)},
             {"level_change_fraction",common ? Json(double(changed)/common) : Json(nullptr)}};
 }
 Point point(const Values& data,size_t i,size_t dim) {

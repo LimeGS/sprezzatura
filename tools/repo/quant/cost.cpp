@@ -5,6 +5,7 @@ namespace {
 constexpr std::array targets{1.25, 1.5, 1.8};
 
 double saved(const Json& layer, const std::string& fmt) {
+    require(fmt == "fp8" || fmt == "nvfp4","unknown packed format");
     auto shape = layer.at("shape").get<std::vector<size_t>>();
     if (shape.size() != 2 && shape.size() != 5) return 0;
     size_t k = 1;
@@ -28,7 +29,8 @@ std::vector<Choice> choices(const Json& inventory, const std::vector<Pair>& pair
     std::vector<Choice> out;
     for (const auto& [name, layer] : inventory.items()) {
         require(positive(layer.value("cost_ms", 0.)), "missing or invalid BF16 timing for " + name);
-        for (const auto& [w, a] : pairs) if (w == a) {
+        for (const auto& [w, a] : pairs) {
+            require(w == a,"incompatible packed operands");
             const auto gain = saved(layer, w);
             if (gain > 0) out.emplace_back(name, w, gain);
         }
@@ -40,16 +42,24 @@ std::vector<Choice> choices(const Json& inventory, const std::vector<Pair>& pair
     return out;
 }
 
-Json cost_model(const Json& inventory, const Json& layers, double reference_ms, double retry) {
-    require(positive(reference_ms) && retry >= 0 && retry <= 1, "invalid reference latency or retries");
-    double sum = 0, gain = 0;
+double total_cost(const Json& inventory) {
+    Sum sum;
     for (const auto& layer : inventory) {
         const double time = layer.at("cost_ms");
         require(positive(time), "invalid layer time");
         sum += time;
     }
-    for (const auto& [name, cfg] : layers.items()) gain += saved(inventory.at(name), cfg.at("weights"));
-    const double fraction = gain/std::max(sum, reference_ms);
+    require(std::isfinite(sum.value()),"invalid total layer time");
+    return sum.value();
+}
+Json cost_model(const Json& inventory, const Json& layers, double reference_ms, double retry) {
+    require(positive(reference_ms) && retry >= 0 && retry <= 1, "invalid reference latency or retries");
+    Sum gain;
+    for (const auto& [name, cfg] : layers.items()) {
+        require(cfg.contains("activations") && cfg.at("weights") == cfg.at("activations"),"incompatible packed operands");
+        gain += saved(inventory.at(name), cfg.at("weights"));
+    }
+    const double fraction = gain.value()/std::max(total_cost(inventory), reference_ms);
     return {{"reference_ms", reference_ms}, {"modeled_fraction_saved", fraction},
             {"modeled_speedup", 1/(1-fraction+retry)}};
 }

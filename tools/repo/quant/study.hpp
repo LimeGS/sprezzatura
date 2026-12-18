@@ -28,6 +28,17 @@ inline void require(bool ok, const std::string& why) {
     if (!ok) throw std::invalid_argument(why);
 }
 inline bool positive(double x) { return x > 0 && std::isfinite(x); }
+// Neumaier summation, as in Python 3.12 sum(float), keeps small residuals at gates.
+struct Sum {
+    double high = 0, low = 0;
+    void operator+=(double x) {
+        const double next = high+x;
+        low += std::abs(high) >= std::abs(x) ? (high-next)+x : (x-next)+high;
+        high = next;
+    }
+    double value() const { return high+low; }
+};
+double total_cost(const Json& inventory);
 
 class Mapping {
     size_t bytes;

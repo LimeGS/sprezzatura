@@ -54,12 +54,15 @@ int main(int argc,char** argv) {
     if (mode == "shift") shift = .25f;
     if (mode == "zero") shift = -0.f;
     if (mode == "nan") shift = std::numeric_limits<float>::quiet_NaN();
-    if (std::filesystem::path(argv[3]).filename() == "unstable") {
+    const std::filesystem::path checkpoint(argv[3]);
+    if (checkpoint.filename() == "unstable" || checkpoint.filename() == "variable") {
+        const auto counter = checkpoint.filename() == "unstable" ? checkpoint : checkpoint.parent_path()/"count";
         int count = 0;
-        std::ifstream(argv[3]) >> count;
-        std::ofstream(argv[3]) << count+1;
+        std::ifstream(counter) >> count;
+        std::ofstream(counter) << count+1;
         if (count >= 2) shift = .25f;
     }
+    if (mode == "replace") std::ofstream(checkpoint.parent_path()/"baseline-copy",std::ios::app) << 'x';
     int i = 0;
     while (std::cin.read(cube.data(),n)) {
         int t = i++ ? (option ? 4 : 8)*cube.front() : 1000;

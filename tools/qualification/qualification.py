@@ -297,7 +297,15 @@ def plan(action: str, out: Path) -> list[Check]:
         )
     if lean or studio:
         reference_args = ["--with-reference"] if lean else []
-        add("packages", py, "tools/packaging/packages.py", dist, *reference_args)
+        add(
+            "packages",
+            "env",
+            f"PYTHON={py}",
+            "bash",
+            "tools/packaging/packages.sh",
+            *reference_args,
+            dist,
+        )
     if lean:
         add(
             "native-certificate",

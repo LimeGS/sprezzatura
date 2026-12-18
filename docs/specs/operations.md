@@ -76,11 +76,11 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The build exports tracked products and writes package receipts. The isolated verifier removes temporary environments after use.
 
-**Implementation** `tools/packaging/packages.py`, `tools/qualification/release_inputs.py`, `tools/qualification/installed_identity.py`, `tools/qualification/isolated_products.py`, `tools/qualification/test_profiles.py`
+**Implementation** `tools/packaging/packages.sh`, `tools/qualification/release_inputs.sh`, `tools/qualification/installed_identity.py`, `tools/qualification/isolated_products.py`, `tools/qualification/test_profiles.py`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| OPS-013 | `docs/migration/isolated-products.md` | The package verifier MUST reject a wheel that differs from its recorded digest. | Substitute the Core wheel after indexing. Confirm a digest error before publication of `science.txt`. | TEST | `tests/unit/package_test.py` |
+| OPS-013 | `docs/migration/isolated-products.md` | The package verifier MUST reject a wheel that differs from its recorded digest. | Substitute the Core wheel after indexing. Confirm a digest error before publication of `science.txt`. | TEST | `tests/unit/package_test.sh` |
 | OPS-014 | `docs/migration/qualification.md` | The installed identity check MUST reject changed package bytes. | Modify one tracked module after installation. Check for a payload mismatch. | TEST | `tests/unit/installed_identity_test.py` |
 | OPS-015 | `docs/migration/qualification.md` | The installed identity check MUST reject shadowed modules. | Make the import resolver report a stale module path. Confirm a shadowing error. | TEST | `tests/unit/installed_identity_test.py` |
 | OPS-016 | `docs/migration/qualification.md` | The minimal SDK verifier MUST require identical wheel bytes from both builds. | Change one wheel in the rebuild fixture. Confirm rejection before accepting a profile receipt. | TEST | `tests/unit/test_profiles_test.py` |
@@ -206,7 +206,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The launcher starts real GPU workloads. Keep raw logs private. The wrapper does not install packages or change device visibility.
 
-**Implementation** `tools/ci/prepare_gpu.sh`, `tools/ci/qualify_gpu.sh`, `tools/ci/gpu_environment.py`, `tools/qualification/qualification.py`, `.github/workflows/gpu-qualification.yml`
+**Implementation** `tools/ci/prepare_gpu.sh`, `tools/ci/qualify_gpu.sh`, `tools/ci/gpu_environment.sh`, `tools/qualification/qualification.py`, `.github/workflows/gpu-qualification.yml`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

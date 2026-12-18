@@ -1,6 +1,6 @@
 import unittest
 
-from tools.repo.check import GROUPS, commands, plan, suites
+from tools.repo.check import GROUPS, ROOT, commands, plan, suites
 
 
 class PilotChecks(unittest.TestCase):
@@ -32,6 +32,4 @@ class PilotChecks(unittest.TestCase):
                 self.assertTrue({"native", "oracle"} <= set(plan([path])))
 
     def test_deleted_cli_is_not_packaged(self):
-        from tools.packaging.packages import ROOT
-
         self.assertFalse((ROOT / "components/cli").exists())

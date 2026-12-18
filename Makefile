@@ -91,7 +91,7 @@ test-native:
 .PHONY: reference-packages
 test-packages reference-packages:
 	@test -n "$(OUT)"
-	@$(PYTHON) tools/packaging/packages.py $(if $(filter reference-packages,$@),--with-reference) "$(OUT)"
+	@PYTHON="$(PYTHON)" bash tools/packaging/packages.sh $(if $(filter reference-packages,$@),--with-reference) "$(OUT)"
 bench:
 	@test -n "$(LOCK)" && test -n "$(OUT)"
 	@$(PYTHON) benchmarks/paired.py run "$(LOCK)" "$(OUT)" $(if $(CASE),--case "$(CASE)")

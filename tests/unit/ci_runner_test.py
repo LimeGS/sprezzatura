@@ -30,6 +30,7 @@ class RunnerTests(unittest.TestCase):
     def guard(self, command, *args, error=None, **env):
         result = subprocess.run(
             ["bash", "-c", 'source "$GUARD"\n' + command, "runner-test", *args],
+            check=False,
             env=os.environ | {"RUNNER_TEMP": str(self.root), "GUARD": str(GUARD)} | env,
             capture_output=True,
             text=True,
@@ -117,7 +118,7 @@ class RunnerTests(unittest.TestCase):
             "#!/bin/bash\n"
             'if [[ $# == 0 ]]; then echo "$DOCKER_HOST"; exit; fi\n'
             "[[ $1 == --host && $2 == unix:///run/user/1001/docker.sock && "
-            '$3 == info && $4 == --format && $5 == *\'eq . "name=rootless"\'* ]] || exit 2\n'
+            "$3 == info && $4 == --format && $5 == *'eq . \"name=rootless\"'* ]] || exit 2\n"
             'echo "$REPLY_TEST"\n'
         )
         fake.chmod(0o700)

@@ -276,6 +276,7 @@ class NativeChecks(unittest.TestCase):
     def run_check(self, tool, *options):
         return subprocess.run(
             ["bash", ROOT / f"tools/ci/{tool}.sh", "--build", self.build, *options],
+            check=False,
             cwd=self.build,
             env=os.environ | {"TMPDIR": str(self.build)},
             capture_output=True,

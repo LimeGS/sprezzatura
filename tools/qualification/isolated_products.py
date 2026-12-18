@@ -252,7 +252,17 @@ def verify(
 
 
 def main(folder: Path, *, with_reference: bool = False) -> None:
-    packages = runpy.run_path(str(ROOT / "tools/packaging/packages.py"))
+    sources = json.loads((ROOT / "provenance/active.lock.json").read_bytes())["sources"]
+    sources["sdk"] = {
+        "prefix": "python/sprezzatura",
+        "version": "0.0.1.dev0",
+        "repository": "LimeGS/sprezzatura",
+    }
+    active = json.loads((ROOT / "provenance/import.json").read_bytes())["active_trees"]
+    active["studio"] = json.loads((ROOT / "provenance/studio.json").read_bytes())[
+        "tree"
+    ]
+    active["sdk"] = git("rev-parse", "HEAD:" + sources["sdk"]["prefix"])
     index = json.loads((folder / "packages.json").read_text())
     names = ("core", "sdk", "studio") if with_reference else ("sdk", "studio")
     if set(index) != set(names):
@@ -262,10 +272,8 @@ def main(folder: Path, *, with_reference: bool = False) -> None:
             verify(
                 folder,
                 name,
-                packages["SOURCES"][name],
-                git("rev-parse", "HEAD:" + packages["SDK"])
-                if name == "sdk"
-                else packages["ACTIVE"][name],
+                sources[name],
+                active[name],
                 index[name],
                 Path(tmp),
             )

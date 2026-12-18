@@ -31,7 +31,8 @@ class GpuEnvironment(unittest.TestCase):
 
     def pins(self, cuda, error=None):
         result = subprocess.run(
-            [
+            check=False,
+            args=[
                 "bash",
                 "-c",
                 'source "$1"\ngpu_pins "$2" "$3"',
@@ -59,6 +60,7 @@ class GpuEnvironment(unittest.TestCase):
     def check(self, *options, error=None, **env):
         result = subprocess.run(
             ["bash", self.guard, self.py, *options],
+            check=False,
             env=os.environ | {"PATH": f"{self.root}:{os.environ['PATH']}"} | env,
             text=True,
             capture_output=True,
@@ -100,8 +102,10 @@ cuda = SimpleNamespace(
             ("nvcc", "exit 92"),
             (
                 "nvidia-smi",
-                'echo called >> "${0%/*}/called"\n'
-                f"echo GPU-{ids[0]}\necho GPU-{ids[1]}",
+                (
+                    'echo called >> "${0%/*}/called"\n'
+                    f"echo GPU-{ids[0]}\necho GPU-{ids[1]}"
+                ),
             ),
         ):
             tool = self.root / command

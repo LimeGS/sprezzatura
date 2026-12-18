@@ -10,12 +10,12 @@ Every hardened target links or applies `wf_flags()` (`engine/cmake/upstream.cmak
 | --- | --- | --- |
 | Strict language warnings | `-std=c++20 -Wall -Wextra -Wpedantic -Wformat=2 -Werror` | All C++ targets |
 | Narrowing & sign checks | `-Wconversion -Wsign-conversion` (`WF_STRICT_CONVERSIONS=ON`) | `wf_cpu`, `wf_ct`, `wf_solver`, `wf_wf_io`, `wf_nn`, `apps/native/`, `engine/fuzz/` |
-| Static analysis | `.clang-tidy` + `tools/ci/run_clang_tidy.py` (`bugprone-*`, `cert-*`, lifetime Core Guidelines) | Default `--scope hardened` (`apps/native/`, `solvers/`, `storage/`, `sampling/`, `nn/`, `wf_wf_io`), optional `--scope all`, `--warnings-as-errors='*'` |
+| Static analysis | `.clang-tidy` + `tools/ci/run_clang_tidy.sh` (`bugprone-*`, `cert-*`, lifetime Core Guidelines) | Default `--scope hardened` (`apps/native/`, `solvers/`, `storage/`, `sampling/`, `nn/`, `wf_wf_io`), optional `--scope all`, `--warnings-as-errors='*'` |
 | Memory & UB runtime | `-DWF_SANITIZE=ON` (ASan + UBSan) | Unit tests + parser fuzzers |
 | Data-race & deadlock runtime | `-DWF_TSAN=ON` (ThreadSanitizer) | Concurrent solver, queue, worker, SDK, and NN tests |
 | Parser robustness | `-DWF_FUZZ=ON` (7 deterministic + libFuzzer harnesses under `engine/fuzz/CMakeLists.txt`) | JSON, `WFROWS1`, NPY/NPZ/Zarr, TIFXYZ, `SPZPAIR1`, `.pth`, NN NPZ |
 | Descriptor-confined I/O | `engine/src/workflow/safe_io.hpp` (`O_NOFOLLOW`, `openat`, `fstat`, bounded reads) | `apps/native/` MCP/worker/queue and neural checkpoint writers |
-| Line coverage tracking | `-DWF_COVERAGE=ON` + `tools/ci/run_coverage.py` (`make coverage-native`) | `engine/` and `apps/native/` |
+| Line coverage tracking | `-DWF_COVERAGE=ON` + `tools/ci/run_coverage.sh` (`make coverage-native`) | `engine/` and `apps/native/` |
 
 ## 2. MISRA C++ Formal Deviation Profile
 

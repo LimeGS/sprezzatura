@@ -19,6 +19,7 @@ FAST = (
     "unit",
     "certificate",
     "sdk-unit",
+    "package-unit",
     "studio-unit",
     "history",
     "sheet-replay",
@@ -113,6 +114,7 @@ def commands(binary, core, case):
         "sources": [py, "tools/repo/sources.py"],
         "sheet-replay": ["make", "--no-print-directory", "test-sheet-replay"],
         "sdk-unit": [py, "python/sprezzatura/tests/sdk_commands_test.py"],
+        "package-unit": ["bash", "tests/unit/package_test.sh"],
         "docs-audit-test": ["make", "docs-audit-test"],
         "certificate": [
             "make",

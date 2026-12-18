@@ -272,6 +272,7 @@ class Runtime(unittest.TestCase):
     def native(self, variant):
         return subprocess.run(
             ["/bin/sh", self.verifier, variant, self.prefix, self.root],
+            check=False,
             env=self.env,
             capture_output=True,
             text=True,
@@ -337,6 +338,7 @@ class Runtime(unittest.TestCase):
         def rejected(reason):
             result = subprocess.run(
                 [self.prefix / "bin/python", "-IB", self.adapter, self.root],
+                check=False,
                 env=self.env,
                 capture_output=True,
                 text=True,

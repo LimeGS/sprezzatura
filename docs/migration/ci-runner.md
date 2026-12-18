@@ -108,7 +108,7 @@ docker compose version
 docker buildx version
 ```
 
-Expect `name=rootless`. The [runner check](../../tools/ci/ci_runner.py) verifies
+Expect `name=rootless`. The [runner check](../../tools/ci/ci_runner.sh) verifies
 the socket owner's UID and cgroup. It selects this socket for the job,
 including the Studio restore test. In the bare runtime, Docker
 [maps container UID 0](https://docs.docker.com/engine/security/rootless/uid-gid-mapping/)

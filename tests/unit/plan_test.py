@@ -19,6 +19,11 @@ class PilotChecks(unittest.TestCase):
         self.assertEqual(suites(["engine/src/solvers/amg.cpp"]), ["lean"])
         self.assertNotIn("native", plan(["docs/guides/operations/native-events.md"]))
 
+    def test_oracle_inputs_also_build_the_solver(self):
+        for path in ("tests/fixtures/oracle/coupled.rows", "components/core/test.py"):
+            with self.subTest(path=path):
+                self.assertTrue({"native", "oracle"} <= set(plan([path])))
+
     def test_deleted_cli_is_not_packaged(self):
         from tools.packaging.packages import ROOT
 

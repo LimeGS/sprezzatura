@@ -201,12 +201,20 @@ def verify_core_reference(core, root=ROOT):
                         f"unexpected Core code: {path}",
                     )
     if not have_src and not found:
+        for cache in caches:
+            check(
+                not any(cache.iterdir()),
+                f"remove stale Core cache before restoring: {cache}",
+            )
         return False
     expected = core_python(root)
+    for name, (mode, _) in expected.items():
+        if have_src and name.startswith("src/"):
+            check((core / name).stat().st_mode == int(mode, 8), f"mode {name}")
     for name, path in found.items():
         check(name in expected, f"unexpected Core input: {name}")
         mode, oid = expected[name]
-        check(bool(path.stat().st_mode & 0o111) == (mode == "100755"), f"mode {name}")
+        check(path.stat().st_mode == int(mode, 8), f"mode {name}")
         data = path.read_bytes()
         blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
         check(blob == oid, f"content {name}")
@@ -222,14 +230,7 @@ def verify_core_reference(core, root=ROOT):
 def export_core_reference(core, root=ROOT):
     if verify_core_reference(core, root):
         return
-    inputs = core_python(root)
-    for parent in {Path(name).parent for name in inputs}:
-        cache = core / parent / "__pycache__"
-        check(
-            not cache.is_symlink() and not (cache.exists() and any(cache.iterdir())),
-            f"remove stale Core cache before restoring: {cache}",
-        )
-    for name, (mode, oid) in inputs.items():
+    for name, (mode, oid) in core_python(root).items():
         path = core / name
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("xb") as stream:

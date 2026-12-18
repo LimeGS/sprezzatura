@@ -43,14 +43,18 @@ class ImportedHistory(unittest.TestCase):
             self.assertFalse(verify_core_reference(root / "components/core", root))
 
     def test_stale_cache_prevents_restore_before_any_writes(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            core = Path(tmp)
-            cache = core / "tests/__pycache__"
-            cache.mkdir(parents=True)
-            (cache / "leftover.pyc").touch()
-            with self.assertRaisesRegex(ValueError, "stale Core cache"):
-                export_core_reference(core)
-            self.assertEqual(list(core.rglob("*.py")), [])
+        for directory in ("tests", "tests/extra"):
+            with (
+                self.subTest(directory=directory),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                core = Path(tmp)
+                cache = core / directory / "__pycache__"
+                cache.mkdir(parents=True)
+                (cache / "leftover.pyc").touch()
+                with self.assertRaisesRegex(ValueError, "stale Core cache"):
+                    export_core_reference(core)
+                self.assertEqual(list(core.rglob("*.py")), [])
 
     def test_auxiliary_code_cannot_shadow_restored_inputs(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -88,10 +92,19 @@ class ImportedHistory(unittest.TestCase):
             self.assertEqual(len(list(core.rglob("*.py"))), 145)
             verifier = core / "tools/verify.py"
             self.assertTrue(verifier.stat().st_mode & 0o111)
-            verifier.chmod(0o644)
-            with self.assertRaisesRegex(ValueError, "mode"):
-                export_core_reference(core)
+            for mode in (0o644, 0o655, 0o4755):
+                verifier.chmod(mode)
+                for operation in (verify_core_reference, export_core_reference):
+                    with self.assertRaisesRegex(ValueError, "mode"):
+                        operation(core)
+                    self.assertEqual(verifier.stat().st_mode & 0o7777, mode)
             verifier.chmod(0o755)
+            self.assertTrue(verify_core_reference(core))
+            module = core / "src/field_solver.py"
+            module.chmod(0o600)
+            with self.assertRaisesRegex(ValueError, "mode"):
+                verify_core_reference(core)
+            module.chmod(0o644)
             (core / "tests/conftest.py").unlink()
             with self.assertRaisesRegex(ValueError, "partial"):
                 export_core_reference(core)

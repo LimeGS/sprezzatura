@@ -23,10 +23,11 @@
   [reconciliation required](../ref/native-worker.md#recover-an-interrupted-queue)
   when no assignment or outcome is visible. Studio commits a publication
   record with the audit and request response before the SDK exposes the job.
-- Run `python3.12 -I tools/qualification/native_routes.py` to inspect the
-  candidate path, queue access, continuations and independent check for
-  each historical operation. Seven rows point to queue starts. The report
-  leaves all execution and science verdicts unchanged.
+- From the repository root, run `make -f tools/qualification/native_routes.mk test`
+  with a C++20 compiler and nlohmann/json. Run `build/routes/native_routes`
+  to inspect the candidate path, queue access, continuations and independent
+  check for each historical operation. Seven rows point to queue starts.
+  The report leaves all execution and science verdicts unchanged.
 - `python3.12 -I studio/tools/check_docker_backup.py` restored synthetic
   PostgreSQL and bind data in isolated Compose services. The private
   deployment still needs its own restore rehearsal.

@@ -218,9 +218,7 @@ def web_routes(tools, schema, screens):
             f"wrong MCP path for {tool}",
         )
         routes = [
-            line.split(":")[0].strip()
-            for line in schema.splitlines()
-            if f'method: "{method}", path: "{path}"' in line
+            line.split(":")[0].strip() for line in schema.splitlines() if f'method: "{method}", path: "{path}"' in line
         ]
         require(
             len(routes) == 1 and f'"{routes[0]}"' in screens[screen],
@@ -267,8 +265,7 @@ def rejected(client, op, tool, path, body, status, code):
         result["isError"]
         and content["status"] == status
         and all(
-            content["body"]["error"][key] == error[key]
-            for key in ("code", "operation_id", "field_path", "message")
+            content["body"]["error"][key] == error[key] for key in ("code", "operation_id", "field_path", "message")
         ),
         f"REST/MCP rejection mismatch for {op}",
     )
@@ -391,10 +388,7 @@ def replay_routes(ops, digest):
         web_routes(
             tools,
             (src / "api/schema.ts").read_text(),
-            {
-                screen: (src / "screens" / f"{screen}.tsx").read_text()
-                for screen in ("Catalog", "Plan", "Run")
-            },
+            {screen: (src / "screens" / f"{screen}.tsx").read_text() for screen in ("Catalog", "Plan", "Run")},
         )
         require(inventory["contract_digest"] == digest, "wrong API contract")
         advertised = indexed(inventory["operations"], "operation_id")

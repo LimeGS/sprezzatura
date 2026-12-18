@@ -2,12 +2,19 @@
 
 import json
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from studio_api.db import SessionLocal
 from studio_api.models import Attempt, Run
 from test_run_lifecycle import claim, make_run
+
+
+def mark_current(path):
+    # Filesystem timestamps can lag the database clock by one kernel tick.
+    now = time.time_ns()
+    os.utime(path, ns=(now, now))
 
 
 def monitor(client, headers, project_id, run_id, **params):
@@ -175,12 +182,14 @@ def test_original_precedence_matches_runtime_and_native_counters_survive_project
             )
         )
     )
+    mark_current(output / "RUN.json")
     data = monitor(client, headers, project_id, run["id"])
     assert [s["id"] for s in data["stages"]][-2:] == ["mesh", "original"]
     assert next(s for s in data["stages"] if s["id"] == "mesh")["state"] == "running"
     (output / "RUN.json").write_text(
         json.dumps(dict(status="RUNNING", active_stage="surfaces", stages={}, config={"surface_output": "native"}))
     )
+    mark_current(output / "RUN.json")
     (output / "surfaces").mkdir()
     (output / "surfaces/STATUS.json").write_text(
         json.dumps(
@@ -446,6 +455,7 @@ def test_terminal_and_previous_attempt_do_not_show_running_stage(client, headers
     output = Path(assignment["output_path"])
     output.mkdir(parents=True)
     (output / "RUN.json").write_text(json.dumps(dict(active_stage="field", stages={}, plan={"stages": ["field"]})))
+    mark_current(output / "RUN.json")
     with SessionLocal() as db:
         attempt = db.get(Attempt, assignment["attempt_id"])
         attempt.state = "EXITED"

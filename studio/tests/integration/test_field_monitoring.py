@@ -5,7 +5,7 @@ import json
 import sqlite3
 
 import pytest
-from test_monitoring import monitor
+from test_monitoring import mark_current, monitor
 from test_run_lifecycle import claim, make_run
 
 
@@ -26,6 +26,7 @@ def setup_field(client, headers, project_id, worker):
             )
         )
     )
+    mark_current(root / "RUN.json")
     (root / "FIBRES.json").write_text(json.dumps(dict(count=4)))
     with sqlite3.connect(root / "pairs/pairs.sqlite") as db:
         db.executescript(
@@ -301,6 +302,8 @@ def finished_field(client, headers, project_id, worker):
     saved = json.loads((root / "RUN.json").read_text())
     saved["status"] = "PAUSED"
     (root / "RUN.json").write_text(json.dumps(saved))
+    mark_current(root / "RUN.json")
+    mark_current(root / "GLOBAL_RESIDUAL.json")
     with SessionLocal() as session:
         a = session.get(Attempt, assignment["attempt_id"])
         a.state, a.exit_code = "EXITED", 0

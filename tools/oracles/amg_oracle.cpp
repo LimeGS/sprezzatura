@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iomanip>
 #include <iostream>
 #include <map>
 #include <numeric>
@@ -206,19 +207,24 @@ Json probe(const std::string& exe, Shape shape, bool weighted) {
     const int n = nz*ny*nx;
     Indices free(n, -1);
     Values expected(n), unknown;
-    std::ostringstream anchors, edges;
+    std::ostringstream source, canonical;
+    canonical << std::setprecision(17);
     int count = 0;
     for (int i = 0; i < n; ++i) {
         expected[i] = ((i*7)%19 - 9)/8.0;
-        if (i == 0 || (weighted && i%29 == 17)) anchors << i << ' ' << Json(expected[i]) << '\n';
-        else {
+        if (i == 0 || (weighted && i%29 == 17)) {
+            source << i << ' ' << Json(expected[i]) << '\n';
+            canonical << i << ' ' << expected[i] << '\n';
+        } else {
             free[i] = int(unknown.size());
             unknown.push_back(expected[i]);
         }
     }
     auto edge = [&](int i, int j, double weight) {
-        edges << Json(weight) << ' ' << Json(expected[j] - expected[i])
-              << " 2 " << i << " -1 " << j << " 1\n";
+        const double target = expected[j] - expected[i];
+        source << Json(weight) << ' ' << Json(target);
+        canonical << weight << ' ' << target;
+        for (auto* stream : {&source, &canonical}) *stream << " 2 " << i << " -1 " << j << " 1\n";
         ++count;
     };
     auto weight = [&](int i, int j) { return weighted ? 1 + (i%7 + j%7)/16.0 : 1; };
@@ -230,9 +236,11 @@ Json probe(const std::string& exe, Shape shape, bool weighted) {
     }
     if (weighted)
         for (int i = 1; i < n/2; i += 17) edge(i, n-1-i, 2);
-    std::ostringstream rows;
-    rows << "WFROWS1 " << nz << ' ' << ny << ' ' << nx << ' ' << n-unknown.size() << ' '
-         << count << '\n' << anchors.str() << edges.str();
+    std::ostringstream header;
+    header << "WFROWS1 " << nz << ' ' << ny << ' ' << nx << ' ' << n-unknown.size() << ' '
+           << count << '\n';
+    const auto rows = header.str() + source.str();
+    const auto identity = sha(header.str() + canonical.str());
     // Assemble a graph Laplacian from node neighbours, independently of the row stream.
     Sparse a(unknown.size());
     for (int i = 0; i < n; ++i) {
@@ -255,11 +263,17 @@ Json probe(const std::string& exe, Shape shape, bool weighted) {
     int levels = 0;
     const auto direction = cycle(a, rhs, levels);
     Workspace work;
-    write(work.root / "graph.rows", rows.str());
-    const auto start = work.invoke({exe, "--amg", "solve", "graph.rows", "session", "0"});
-    const auto state = decode(work.root / "session", "WFAMG1 " +
-                              start.at("problem_sha256").get<std::string>() + " 0", n);
-    require(start.at("amg_levels") == levels && start.at("method") == "amg-pcg", "wrong AMG hierarchy");
+    write(work.root / "graph.rows", rows);
+    auto invoke = [&](std::string action, std::string budget) {
+        auto report = work.invoke({exe, "--amg", action, "graph.rows", "session", budget});
+        require(read(work.root / "graph.rows") == rows, "input changed");
+        check_solver(report, "amg-pcg", identity, n, count);
+        require(report.at("amg_levels") == levels, "wrong AMG hierarchy");
+        return report;
+    };
+    const auto start = invoke("solve", "0");
+    require(start.at("iterations") == 0, "wrong initial cursor");
+    const auto state = decode(work.root / "session", "WFAMG1 " + identity + " 0", n);
     double direction_error = 0, field_error = 0;
     for (int i = 0; i < n; ++i) {
         const int j = free[i];
@@ -269,7 +283,7 @@ Json probe(const std::string& exe, Shape shape, bool weighted) {
         require(error <= 1e-10, "AMG direction differs: node " + std::to_string(i));
         direction_error = std::max(direction_error, error);
     }
-    const auto result = work.invoke({exe, "--amg", "resume", "graph.rows", "session", "128"});
+    const auto result = invoke("resume", "128");
     require(result.at("converged") == true, "failed to converge");
     const auto field = numbers(result.at("field"), n);
     for (int i = 0; i < n; ++i) {

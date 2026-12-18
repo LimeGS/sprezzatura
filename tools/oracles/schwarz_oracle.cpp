@@ -75,6 +75,13 @@ void coarse(const Problem& p, const Exact& ref, Vector& field, int factor) {
             field[ref.free[j]] += basis[i][j] * system[i].back();
 }
 
+void check_schwarz(const Json& report, const Problem& p, int width, int factor) {
+    check_solver(report, "multiplicative-schwarz", sha(p.prepared(true)), p.size(), p.rows().size());
+    const Json expected = factor ? Json(factor) : Json(nullptr);
+    require(report.at("block_size") == width && report.at("blocks") == (p.size()+width-1)/width &&
+            report.value("coarse_factor", Json(nullptr)) == expected, "Schwarz partition mismatch");
+}
+
 Json run(const std::string& exe, const std::string& name, int width, int factor) {
     Workspace work;
     const Fixture f(name);
@@ -86,6 +93,7 @@ Json run(const std::string& exe, const std::string& name, int width, int factor)
         if (count >= 0) args.push_back(std::to_string(count));
         auto report = work.invoke(args);
         require(read(work.root / "input.rows") == f.rows, "input changed");
+        check_schwarz(report, f.problem, width, factor);
         return report;
     };
     auto field = f.problem.initial();
@@ -115,9 +123,7 @@ Json run(const std::string& exe, const std::string& name, int width, int factor)
     const auto pointer = read(work.root / "split/CURRENT");
     require(pointer == read(work.root / whole / "CURRENT"), "restart changed generation");
     const Json expected_factor = factor ? Json(factor) : Json(nullptr);
-    require(final.at("method") == "multiplicative-schwarz" && final.at("block_size") == width &&
-            final.value("coarse_factor", Json(nullptr)) == expected_factor &&
-            final.at("converged") == true, "method mismatch or incomplete");
+    require(final.at("converged") == true, "incomplete Schwarz solve");
     auto result = f.compare(final.at("field"));
     require(result.at("status") == "PASS", "global residual or field failed");
     result.update({{"case", name}, {"width", width}, {"factor", expected_factor},
@@ -136,9 +142,13 @@ double interior(const std::string& exe) {
     auto field = p.initial();
     coarse(p, ref, field, 3);
     blocks(ref, field, 1);
-    write(work.root / "grid.rows", p.prepared());
+    const auto rows = p.prepared();
+    write(work.root / "grid.rows", rows);
     const auto report = work.invoke({exe, "--spill-rows", "--workers", "4", "--coarse-factor", "3",
                                      "--block-size", "1", "solve", "grid.rows", "out", "1"});
+    require(read(work.root / "grid.rows") == rows, "input changed");
+    check_schwarz(report, p, 1, 3);
+    require(report.at("iterations") == 1, "expected one interior sweep");
     const auto error = max_error(report.at("field"), field);
     require(error < Q(1) / 100000000000LL, "trilinear projection differs");
     return double(error);

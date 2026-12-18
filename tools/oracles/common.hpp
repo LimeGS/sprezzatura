@@ -10,6 +10,7 @@ namespace fs = std::filesystem;
 using Json = nlohmann::json;
 using Args = std::vector<std::string>;
 using Values = std::vector<double>;
+constexpr double rtol = 1e-12;
 
 void require(bool ok, const std::string& reason);
 std::string read(const fs::path& path);
@@ -17,6 +18,8 @@ void write(const fs::path& path, const std::string& data);
 std::string sha(const std::string& data);
 double number(const Json& value);
 Values numbers(const Json& values, size_t count);
+void check_solver(const Json& report, const std::string& method, const std::string& identity,
+                  int nodes, size_t rows);
 
 struct Workspace {
     fs::path root;

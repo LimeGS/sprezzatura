@@ -57,6 +57,14 @@ Values numbers(const Json& values, size_t count) {
     return result;
 }
 
+void check_solver(const Json& report, const std::string& method, const std::string& identity,
+                  int nodes, size_t rows) {
+    require(report.value("backend", Json{}) == "cpu" && report.value("precision", Json{}) == "float64" &&
+            report.value("method", Json{}) == method && report.value("problem_sha256", Json{}) == identity &&
+            report.value("nodes", Json{}) == nodes && report.value("rows", Json{}) == rows &&
+            report.value("rtol", Json{}) == rtol, "native identity mismatch");
+}
+
 Workspace::Workspace() {
     auto pattern = (fs::absolute(fs::temp_directory_path()) / "sp-oracle-XXXXXX").string();
     require(mkdtemp(pattern.data()), "cannot create workspace");

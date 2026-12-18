@@ -1,6 +1,7 @@
 // Independent dense fit for the in-memory merge. The archived CLI comparison
 // additionally checks both stored readers, encoded payloads and module pins.
 #include "exact.hpp"
+#include "tile_phase.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -74,9 +75,11 @@ Json check(const Json& r) {
     }
     require(max_error(actual, coefficients) <= Q(1e-7), "affine fit differs");
     Values errors, seam;
+    TilePhase phase;
     for (int i = 0; i < count; ++i) {
         const int z = i/128/9, y = i/128%9, x = i%128;
-        require(mask[i] == !(z == 1 && y == 1 && x == 59), "merged support changed");
+        const bool observed = !(z == 1 && y == 1 && x == 59);
+        require(mask[i] == observed, "merged support changed");
         const auto row = basis(z, y, x);
         Q a = drift(z, y, x), b = -a;
         for (int k = 0; k < 4; ++k) {
@@ -85,6 +88,7 @@ Json check(const Json& r) {
         }
         const Q t = Q(std::clamp(2*x - 95, 0, 64))/64;
         const Q expected = Q(17)/8 - Q(x)/16 + (1-t)*a + t*b;
+        if (observed) phase.observe(x, double(expected));
         errors.push_back(double(abs(Q(field[i]) - expected)));
         require(errors.back() <= 3e-7, "blend differs from dense oracle");
         if (x >= 48 && x < 80) seam.push_back(double(abs(a-b)));
@@ -100,8 +104,7 @@ Json check(const Json& r) {
             worst == number(r.at("worst_seam_p95_abs_dW")), "wrong seam p95");
     const auto levels = numbers(r.at("levels"), 8);
     const double offset = number(r.at("phase_offset"));
-    for (int i = 0; i < 8; ++i)
-        require(std::abs(levels[i] - (i-6+offset)) <= 1e-7, "changed levels");
+    phase.check(offset, levels);
     return {{"stored_nodes", count}, {"observed_nodes", count-1}, {"signs", r.at("signs")},
             {"coefficients", actual}, {"seams", r.at("seams")}, {"levels", levels},
             {"phase_offset", offset}, {"fit_error_turns", metrics(errors)}};

@@ -10,7 +10,6 @@ using Q = boost::multiprecision::cpp_rational;
 using Vector = std::vector<Q>;
 using Matrix = std::vector<Vector>;
 using Index = std::array<int, 3>;
-constexpr double rtol = 1e-12;
 inline const Args cases{"ramp", "coupled", "constant"};
 
 struct Row {

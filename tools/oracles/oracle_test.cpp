@@ -1,4 +1,5 @@
 #include "exact.hpp"
+#include "tile_phase.hpp"
 
 #include <cmath>
 #include <iostream>
@@ -85,11 +86,53 @@ void checkpoints() {
         rejects([&] { saved(work.root, "test", p, 1, 1); });
     }
 }
+
+void solver_identity() {
+    const Problem p;
+    const auto digest = sha(p.prepared(true));
+    require(digest == "8ebb968b6fbc42d3c55b95e8d7f4d9dd37229483e2361b975ae6258df9e890c9",
+            "canonical ramp identity");
+    const std::string fake(64, 'f');
+    for (auto method : {"multiplicative-schwarz", "amg-pcg"}) {
+        auto verify = [&](const Json& r) { check_solver(r, method, digest, p.size(), p.rows().size()); };
+        const Json good{{"backend", "cpu"}, {"precision", "float64"}, {"method", method},
+                        {"nodes", 12}, {"rows", 20}, {"rtol", 1e-12}, {"problem_sha256", digest}};
+        verify(good);
+        for (auto [key, value] : std::vector<std::pair<std::string, Json>>{
+                 {"backend", "cuda"}, {"precision", "float32"}, {"problem_sha256", fake},
+                 {"method", "jacobi-pcg"}, {"nodes", 11}, {"rows", 19}, {"rtol", 1e-6}}) {
+            auto changed = good;
+            changed[key] = value;
+            rejects([&] { verify(changed); });
+        }
+        rejects([&] { verify(Json{{"field", rounded(Exact(p))}}); });
+    }
+    Workspace work;
+    const std::string payload = "WFAMG1 " + fake + " 0\n1\n0\n0\n";
+    write(work.root / "CURRENT", sha(payload));
+    write(work.root / sha(payload), payload);
+    rejects([&] { decode(work.root, "WFAMG1 " + digest + " 0", 1); });
+}
+
+void tile_phase() {
+    TilePhase reference;
+    reference.observe(14, 1.25);
+    reference.observe(30, -0.75);
+    reference.observe(6, 0); // Zero phase weight.
+    Values levels;
+    for (int i = -6; i < 2; ++i) levels.push_back(i + 0.25);
+    reference.check(0.25, levels);
+    for (auto& v : levels) v += 0.125;
+    rejects([&] { reference.check(0.375, levels); });
+    rejects([&] { reference.check(0.25, levels); });
+}
 } // namespace
 
 int main() try {
     comparisons();
     checkpoints();
+    solver_identity();
+    tile_phase();
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';
     return 1;

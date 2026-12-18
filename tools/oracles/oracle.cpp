@@ -17,9 +17,7 @@ Json native(const fs::path& binary, const Fixture& fixture, bool resume) {
         if (!count.empty()) args.push_back(count);
         const auto r = work.invoke(args);
         require(read(input) == fixture.rows, "input changed");
-        require(r.at("backend") == "cpu" && r.at("method") == "jacobi-pcg" &&
-                r.at("precision") == "float64" && r.at("nodes") == p.size() &&
-                r.at("rtol") == rtol && r.at("problem_sha256") == identity, "native identity mismatch");
+        check_solver(r, "jacobi-pcg", identity, p.size(), p.rows().size());
         require(r.at("reason") == (r.at("converged").get<bool>() ? "converged" : "maxiter"),
                 "inconsistent native stop reason");
         return r;

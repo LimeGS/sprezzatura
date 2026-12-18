@@ -31,10 +31,19 @@ Json evaluate(const Json& request) {
 
 int main(int argc,char** argv) try {
     using namespace quant;
-    require(argc >= 2,"usage: quant-offline dataset|bench|bf16|distill|search|model|defaults|evaluate|geometry|fit-policy|audit");
+    require(argc >= 2,"usage: quant-offline dataset|pipeline|replay|surface|bench|bf16|distill|search|model|defaults|evaluate|geometry|fit-policy|audit");
     const std::string command = argv[1];
     Json output;
     if (command == "dataset") { dataset(Names(argv+2,argv+argc)); return 0; }
+    if (command == "pipeline" || command == "surface" || command == "replay") {
+        const auto executable = fs::canonical(fs::exists("/proc/self/exe") ? "/proc/self/exe" : argv[0]);
+        Names args(argv+2,argv+argc);
+        if (command == "pipeline") { pipeline(args,executable); return 0; }
+        if (command == "surface") { surface_study(args,executable); return 0; }
+        output = replay(args,executable);
+        std::cout << output << '\n';
+        return output.at("passed").get<bool>() ? 0 : 2;
+    }
     if (command == "bf16") {
         auto report = bf16(Names(argv+2,argv+argc));
         for (auto key : {"baseline","candidate","passed","speedup"}) output[key] = report.at(key);

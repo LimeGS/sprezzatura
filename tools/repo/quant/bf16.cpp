@@ -1,4 +1,4 @@
-#include "study.hpp"
+#include "drivers.hpp"
 #include <openssl/evp.h>
 #include <bit>
 #include <charconv>
@@ -55,11 +55,12 @@ Temp::~Temp() {
     std::filesystem::remove_all(path,error);
 }
 
-std::string run(const Names& command,const Path& input,const Path& output,const Json& env) {
-    const auto log = output.string()+".log";
+int process(const Names& command,const Path& input,const Path& output,const Path& log,const Json& env,
+            const Path& cwd,bool clean) {
     Names vars;
     for (auto p = environ; *p; ++p) {
         std::string entry(*p);
+        if (clean && entry.starts_with("SPREZZATURA_NN_")) continue;
         if (!env.contains(entry.substr(0,entry.find('=')))) vars.push_back(entry);
     }
     for (const auto& [key,value] : env.items()) vars.push_back(key+"="+value.get<std::string>());
@@ -73,17 +74,23 @@ std::string run(const Names& command,const Path& input,const Path& output,const 
     posix_spawn_file_actions_t files;
     if (posix_spawn_file_actions_init(&files)) throw std::runtime_error("cannot prepare native process");
     pid_t pid;
-    const int flags = O_WRONLY|O_CREAT|O_TRUNC;
+    const int flags = O_WRONLY|O_CREAT|O_TRUNC|O_NOFOLLOW;
     const bool failed = posix_spawn_file_actions_addopen(&files,0,input.c_str(),O_RDONLY,0) ||
                         posix_spawn_file_actions_addopen(&files,1,output.c_str(),flags,0600) ||
                         posix_spawn_file_actions_addopen(&files,2,log.c_str(),flags,0600) ||
+                        (!cwd.empty() && posix_spawn_file_actions_addchdir_np(&files,cwd.c_str())) ||
                         posix_spawn(&pid,args[0],&files,nullptr,args.data(),settings.data());
     posix_spawn_file_actions_destroy(&files);
     if (failed) throw std::runtime_error("cannot start "+command.front());
     int status;
     while (waitpid(pid,&status,0) < 0) if (errno != EINTR) throw std::runtime_error("waitpid failed");
+    return WIFEXITED(status) ? WEXITSTATUS(status) : -1;
+}
+std::string run(const Names& command,const Path& input,const Path& output,const Json& env) {
+    const auto log = output.string()+".log";
+    int rc = process(command,input,output,log,env,{},false);
     std::string text(Mapping(log).view());
-    if (!WIFEXITED(status) || WEXITSTATUS(status))
+    if (rc)
         throw std::runtime_error("native process failed: "+text.substr(text.size() > 4000 ? text.size()-4000 : 0));
     return text;
 }
@@ -97,6 +104,7 @@ int integer(const std::string& text) {
     require(result.ec == std::errc{} && result.ptr == end,"invalid integer: "+text);
     return value;
 }
+} // namespace
 void check_surface(const std::string& log,const std::string& scale) {
     Names markers;
     std::istringstream lines(log);
@@ -105,6 +113,7 @@ void check_surface(const std::string& log,const std::string& scale) {
     require((markers.empty() && scale == "scaled") || markers == Names{"surface_input "+scale},
             "native benchmark surface input mismatch");
 }
+namespace {
 Json forward(const Cube& c,const Path& binary,const Path& checkpoint,const Json& env,const Path& input,
              const Path& output,size_t warmup,size_t count) {
     const auto log = run({binary.string(),c.device,c.model,checkpoint.string(),std::to_string(c.side),"bf16"},
@@ -203,15 +212,19 @@ Json bench(const Names& args) {
     return report;
 }
 
-Json bf16(const Names& args) {
-    std::map<std::string,std::string> options{{"device","cpu"},{"surface-input","scaled"},{"border","8"},
-                                              {"rounds","2"},{"warmup","1"},{"worker",""}};
-    Names cubes;
-    Json env = Json::object(), overrides = Json::object();
+Json network_settings() {
+    Json env = Json::object();
     for (auto p = environ; *p; ++p) {
         std::string entry(*p);
         if (entry.starts_with("SPREZZATURA_NN_")) env[entry.substr(0,entry.find('='))] = entry.substr(entry.find('=')+1);
     }
+    return env;
+}
+Json bf16(const Names& args) {
+    std::map<std::string,std::string> options{{"device","cpu"},{"surface-input","scaled"},{"border","8"},
+                                              {"rounds","2"},{"warmup","1"},{"worker",""}};
+    Names cubes;
+    Json env = network_settings(), overrides = Json::object();
     for (size_t i = 0; i < args.size(); ++i) {
         if (!args[i].starts_with("--")) { cubes.push_back(args[i]); continue; }
         const auto key = args[i].substr(2);

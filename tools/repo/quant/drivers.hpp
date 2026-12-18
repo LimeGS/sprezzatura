@@ -80,4 +80,38 @@ Json cohort(int side,bool pilot);
 Json manifest(const Path& path);
 Path build_cohort(const Path&,int side,Json rows,int jobs,const Fetch&);
 void dataset(const Names&);
+inline constexpr auto scale_key = "SPREZZATURA_NN_SURFACE_INPUT";
+inline constexpr auto checkpoint_key = "SPREZZATURA_NN_CHECKPOINT_SHA256";
+inline constexpr auto profile_key = "SPREZZATURA_NN_PRECISION_PROFILE";
+inline std::string schema_for(const std::string& scale) {
+    require(scale == "scaled" || scale == "raw","invalid surface input");
+    return scale == "scaled" ? "sprezzatura-precision-v1" : "sprezzatura-precision-v2";
+}
+inline std::string tail(const Path& path,size_t length = 500) {
+    Mapping data(path);
+    return std::string(data.view().substr(data.view().size() > length ? data.view().size()-length : 0));
+}
+using Files = std::map<std::string,Path>;
+inline Json hashes(const Files& files) {
+    auto result = Json::object();
+    for (const auto& [key,path] : files) result[key] = hash_file(path);
+    return result;
+}
+int process(const Names&,const Path& input,const Path& output,const Path& log,const Json& env,
+            const Path& cwd = {},bool clean = true);
+void check_surface(const std::string&,const std::string&);
+Json replay(const Names&,const Path& executable);
+Json score_maps(const Path& binary,const Json& plan,const Path& raw,Maps reference,Maps candidate,const Path& output);
+struct Tile {
+    std::vector<float> probability,phase,normal,feather;
+    std::vector<double> gradient;
+};
+Tile tile(Maps,size_t side,double pitch,int power);
+void stage_tile(const Path&,Json recipe,const Tile&,int sign);
+void save_ct(const Path&,std::string_view,size_t side);
+Json reconstruct(const Path& binary,const Path& root);
+Json network_settings();
+Json spacing(Maps,Maps,size_t side,double pitch);
+void surface_study(const Names&,const Path&);
+void pipeline(const Names&,const Path&);
 } // namespace quant

@@ -517,6 +517,57 @@ void test_products(const Path& root) {
     family = products("fibres",a,b)["families"][0];
     CHECK(family["broken_link_fraction"] == 1 && family["merged_link_fraction"].is_null());
 }
+void test_surface(const Path& worker,const Path& root) {
+    std::vector<float> a(5*512),b(5*512);
+    for (size_t i=0; i<512; ++i) {
+        a[i+512] = float(i%8)/4;
+        b[i+512] = -2*a[i+512];
+        if (i < 64) b[i] = -9;
+    }
+    auto data = spacing(a,b,8,2);
+    CHECK(data["common"] == 448 && data["spacing_samples"] == 216);
+    CHECK(data["median_spacing_um"]["scaled"] == 8 && data["median_spacing_um"]["raw"] == 4);
+    near(data["band_dice"],14./15);
+    std::fill_n(b.begin()+512,512,1);
+    CHECK(spacing(a,b,8,2)["spacing_samples"] == 0);
+    std::fill_n(b.begin(),512,-9);
+    CHECK(spacing(a,b,8,2)["phase_mae_turns"].is_null());
+    b.back() = NAN;
+    rejects([&]{spacing(a,b,8,2);});
+    std::vector<float> maps(320);
+    for (size_t i=0; i<64; ++i) {
+        maps[i+64] = float(i%4);
+        maps[i+128] = -1;
+    }
+    Path raw = root/"tiny", out = root/"pair";
+    write_bytes(raw,std::string(64,0));
+    Json plan{{"tile_sign",-1},{"overlap_power",2},
+              {"recipe",{{"frame","local"},{"surface",{{"level",1}}},{"sheet_step",2},
+                         {"grid",{{"shape_zyx",{4,4,4}},{"spacing_xyz",{2,2,2}}}}}}};
+    auto result = score_maps(worker,plan,raw,maps,maps,out);
+    CHECK(result["passed"] && result["penalty"] == 0 && !fs::exists(out/"deployment-profile.json"));
+    CHECK(result["metrics"]["field"]["isolevel_turns"] == .5);
+    CHECK(result["metrics"]["field"]["isolevel_side_changes"] == 0);
+    auto ref = out/"bf16/tile.npz", pred = out/"candidate/tile.npz";
+    auto feather = wf::flow::load_npz(ref,"feather").data;
+    auto squared = wf::flow::load_npz(pred,"feather").data;
+    CHECK(feather.front() == .125);
+    for (size_t i=0; i<64; ++i) CHECK(squared[i] == feather[i]*feather[i]);
+    auto normals = wf::flow::load_npz(pred,"normal_xyz").data;
+    auto gradients = wf::flow::load_npz(pred,"grad_phi_xyz").data;
+    for (size_t i=0; i<192; ++i) {
+        CHECK(normals[i] == (i%3 == 0 ? 1 : 0));
+        CHECK(gradients[i] == (i%3 == 0 ? .5 : 0));
+    }
+    auto probabilities = wf::flow::load_npz(pred,"surface_prob").data;
+    for (auto p : probabilities) CHECK(p == .5);
+    rejects([&]{score_maps(worker,plan,raw,maps,Maps(maps).subspan(1),out);});
+    plan["overlap_power"] = 3;
+    rejects([&]{score_maps(worker,plan,raw,maps,maps,out);});
+    plan["overlap_power"] = 1;
+    plan["tile_sign"] = 0;
+    rejects([&]{score_maps(worker,plan,raw,maps,maps,out);});
+}
 void test_bf16(const Path& worker,const Path& root) {
     unsetenv("SPREZZATURA_NN_FIXTURE");
     unsetenv("SPREZZATURA_NN_PROFILE");
@@ -590,10 +641,11 @@ void test_bf16(const Path& worker,const Path& root) {
 } // namespace
 
 int main(int argc,char** argv) try {
-    CHECK(argc == 2);
+    CHECK(argc == 3);
     Temp dir(std::filesystem::current_path());
     setenv("TMPDIR",dir.path.c_str(),1);
     test_dataset(dir.path);
+    test_surface(argv[2],dir.path);
     test_distill(dir.path);
     test_search();
     test_cost();

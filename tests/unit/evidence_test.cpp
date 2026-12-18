@@ -14,7 +14,7 @@ Json example(const string& key, bool core, bool native) {
     Json receipt{{"field", field}, {"relative_residual", 0}, {"converged", true}, {"reason", "converged"}};
     if (core) {
         auto report = receipt;
-        report.update({{"commit", evidence::core_commit()}, {"dtype", "float64"}, {"preconditioner", "jacobi"}});
+        report.update({{"commit", evidence::core_pin()}, {"dtype", "float64"}, {"preconditioner", "jacobi"}});
         roles["core"] = {{"receipt", report}, {"metrics", f.compare(field)}};
     }
     if (native) {
@@ -59,8 +59,89 @@ void rejected(const fs::path& root, const string& reason) {
     throw std::runtime_error("expected rejection: " + reason);
 }
 
+Json schwarz_report() {
+    Json results = Json::array();
+    for (const auto& [name, width] : std::vector<std::pair<string, int>>{
+             {"constant", 3}, {"ramp", 5}, {"coupled", 4}, {"coupled", 5}}) {
+        for (const auto& factor : {Json(nullptr), Json(2)}) {
+            auto record = example(name, false, true).at("checks").at("native").at("metrics");
+            const auto sweeps = name == "constant" ? 0 : 12;
+            record.update({{"case", name}, {"width", width}, {"factor", factor}, {"sweeps", sweeps},
+                           {"first_sweep_errors", Values(std::min(4, sweeps))}, {"generation", string(64, 'c')}});
+            results.push_back(record);
+        }
+    }
+    return {{"cases", results}, {"binary_sha256", string(64, 'a')}, {"status", "PASS"}, {"interior_sweep_error", 0}};
+}
+
+void campaigns(const fs::path& root, Json receipt) {
+    const Args fast{"sources", "source-tests", "source-counts", "unit", "plan-test", "certificate", "sdk-unit", "package-unit",
+                    "cpu-package", "image", "notebooks", "native-profiles", "native-routes", "ci-runner",
+                    "gpu-environment", "gpu-launcher", "studio-unit", "history", "sheet-replay", "docs-audit-test",
+                    "evidence", "ssh", "remote-cpu", "opencode", "paths", "core-boundary", "operation-science", "science-inventory"};
+    const auto exact = receipt.at("results").at(1);
+    auto& jobs = receipt["results"];
+    jobs = Json::array();
+    for (const auto& name : fast) jobs.push_back(job(name, {"test", name}, nullptr));
+    store(root, receipt);
+    const auto recorded = evidence::rows(root);
+    require(recorded.size() == fast.size(), "incomplete fast campaign");
+    for (const auto& row : recorded) {
+        const auto& audit = row.at("metrics").at("evidence");
+        require(audit.at("execution_authenticated") == false && audit.at("recorded_status") == "PASS" &&
+                audit.at("validation") == "receipt_only", "execution claim from a receipt");
+        if (row.at("case") == "certificate")
+            require(row.at("status") == "INCONCLUSIVE" && row.at("effective_backend").is_null(), "certificate promoted");
+    }
+    jobs.push_back(job("host", {"test", "host"}, nullptr));
+    jobs.push_back(job("catalog", {"test", "catalog"}, nullptr));
+    jobs.push_back(job("native", {"bash", "tests/scripts/native.sh", "build/pilot"}, nullptr));
+    jobs.push_back(exact);
+    const auto report = schwarz_report();
+    jobs.push_back(job("schwarz", {"bash", "tools/oracles/run.sh", "schwarz_oracle", "exe"}, report));
+    store(root, receipt);
+    const auto rows = evidence::rows(root);
+    require(rows.size() == fast.size() + 5 && rows.back().at("status") == "INCONCLUSIVE" &&
+            rows.back().at("effective_backend").is_null() && rows.back().at("inputs").at("binary") == string(64, 'a') &&
+            rows.back().at("metrics").at("evidence").at("validation") == "reported_bounds" &&
+            rows.at(fast.size() + 2).at("status") == "INCONCLUSIVE" &&
+            rows.at(fast.size() + 3).at("metrics").at("evidence").at("validation") == "recomputed_fields",
+            "unsupported numerical claim");
+    const auto corrupt = [&](const string& path, const Json& value, const string& reason) {
+        auto changed = report;
+        changed.at(Json::json_pointer(path)) = value;
+        jobs.back()["output"] = changed.dump();
+        store(root, receipt);
+        rejected(root, reason);
+    };
+    corrupt("/status", "FAIL", "invalid Schwarz receipt");
+    corrupt("/binary_sha256", string(64, 'b'), "inconsistent campaign binary");
+    corrupt("/cases", Json::array(), "invalid Schwarz receipt");
+    corrupt("/cases/2/width", 1, "inconsistent Schwarz case");
+    corrupt("/cases/3/relative_residual", 1e-11, "inconsistent Schwarz case");
+    corrupt("/cases/7/first_sweep_errors/2", 1, "inconsistent Schwarz sweep");
+    corrupt("/interior_sweep_error", 1e-11, "invalid Schwarz receipt");
+    jobs.back() = job("schwarz", {"python", "tools/oracles/schwarz_oracle.py", "exe", "--core", "core"}, report);
+    store(root, receipt);
+    rejected(root, "inconsistent Schwarz reference");
+    auto paired = report;
+    paired.update({{"core_tree", evidence::core_pin("tree")}, {"python_sweep_error", 0}});
+    jobs.back()["output"] = paired.dump();
+    store(root, receipt);
+    require(evidence::rows(root).back().at("reference") == evidence::core_pin(), "Schwarz Core reference");
+    jobs.back()["command"][1] = "tools/oracles/oracle.py";
+    store(root, receipt);
+    rejected(root, "wrong verifier command");
+}
+
 void run(const string& exe) {
     Workspace workspace;
+    if (fs::exists("tools/repo/check.sh")) {
+        const auto runner = fs::absolute("tools/repo/check.sh").string();
+        const auto commands = workspace.invoke({"/bin/bash", runner, "commands", "--core", "core"});
+        for (const auto& [name, command] : commands.items())
+            require(evidence::checks.contains(name), "unregistered pilot job: " + name);
+    }
     const auto root = workspace.root / "campaign";
     fs::create_directory(root);
     const Args bash{"bash", "tools/oracles/run.sh", "oracle", "--native", "exe"};
@@ -77,6 +158,13 @@ void run(const string& exe) {
     const auto digest = store(root, receipt);
     const auto rows = evidence::rows(root);
     const auto& numerical = rows.at(1);
+    for (const auto i : {1, 2}) {
+        const auto& row = rows.at(i);
+        const auto& audit = row.at("metrics").at("evidence");
+        require(row.at("status") == "INCONCLUSIVE" && row.at("effective_backend").is_null() &&
+                audit.at("recorded_status") == "PASS" && audit.at("execution_authenticated") == false &&
+                audit.at("validation") == "recomputed_fields", "replayed field authenticated execution");
+    }
     require(rows.size() == 3 && rows.at(0).at("requested_backend") == "static" &&
             numerical.size() == 16 && numerical.at("phase") == "P01" &&
             numerical.at("inputs").at("receipt") == digest &&
@@ -84,7 +172,7 @@ void run(const string& exe) {
             numerical.at("inputs").at("binary") == string(64, 'a') &&
             numerical.at("metrics").at("ramp").at("native").at("energy") == 0 &&
             numerical.at("output") == all.dump() + "\nlog\n" &&
-            rows.at(2).at("reference") == evidence::core_commit(), "result identity");
+            rows.at(2).at("reference") == evidence::core_pin(), "result identity");
     const auto multi = workspace.invoke({exe, root.string(), root.string() + "/"});
     require(multi.size() == 6 && multi.at(1) == numerical && multi.at(4) == numerical, "multiple campaigns");
     fs::create_directory(root / "nested");
@@ -100,7 +188,8 @@ void run(const string& exe) {
     failed["status"] = "FAIL";
     store(root, failed);
     const auto fail = evidence::rows(root).at(1);
-    require(fail.at("effective_backend").is_null() && fail.at("metrics") == Json::object() &&
+    require(fail.at("effective_backend").is_null() && fail.at("metrics").size() == 1 &&
+            fail.at("metrics").at("evidence").at("recorded_status") == "FAIL" &&
             fail.at("output") == "incompletelog\n", "failed job promoted");
     const auto bad = [&](const string& path, const Json& value, const string& reason) {
         auto changed = receipt;
@@ -111,7 +200,7 @@ void run(const string& exe) {
     bad("/dirty", true, "dirty candidate");
     bad("/results", Json::array(), "empty or duplicate result");
     bad("/results/0/check", "oracle", "empty or duplicate result");
-    bad("/results/0/check", "schwarz", "unsupported check");
+    bad("/results/0/check", "unregistered", "unsupported check");
     bad("/results/0/exit", 1, "contradictory exit");
     bad("/results/1/command/2", "oracle_test", "wrong verifier command");
     bad("/results/1/command", python, "wrong verifier command");
@@ -141,6 +230,11 @@ void run(const string& exe) {
     auto wrong = reference;
     wrong[0]["checks"]["core"]["receipt"]["commit"] = string(40, '0');
     bad("/results/2/output", wrong.dump(), "inconsistent core identity");
+    for (auto key : {"kernel", "kernel_fallback"}) {
+        wrong = reference;
+        wrong[0]["checks"]["core"]["receipt"][key] = "cuda";
+        bad("/results/2/output", wrong.dump(), "inconsistent core identity");
+    }
 
     auto legacy = receipt;
     legacy["results"][1] = job("oracle", {"/bin/python3.12", "tools/oracle.py", "--native", "exe",
@@ -153,6 +247,7 @@ void run(const string& exe) {
     legacy["results"][1]["output"] = moved.dump();
     store(root, legacy);
     rejected(root, "incorrect worst error");
+    campaigns(root, receipt);
 }
 } // namespace
 

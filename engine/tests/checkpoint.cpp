@@ -173,6 +173,26 @@ void generation_commit() {
     check(wf_checkpoint_publish_v1(w, "{}", 2, name, "out", 3, error) != 0, "generation overwrite");
     check(manifest(w) == next, "failed commit advanced cursor");
     check(wf_checkpoint_write_v1(w, "../escape", payload, 3, error) == 1, "invalid name");
+    for (const char* target : {"CHECKPOINT.json", ".writer.lock"})
+        check(wf_checkpoint_write_v1(w, target, payload, 3, error) == 1, "reserved name");
+    check(!wf_checkpoint_write_v1(w, "STATUS.json", "{}", 2, error), error);
+    fs::create_symlink("STATUS.json", root / "COARSE_OPERATOR.npz");
+    check(wf_checkpoint_write_v1(w, "COARSE_OPERATOR.npz", payload, 3, error) == 1, "followed symlink");
+    std::string status;
+    std::ifstream(root / "STATUS.json") >> status;
+    check(status == "{}", "replaced status");
+    fs::remove(root / "COARSE_OPERATOR.npz");
+    char correction[65]{};
+    for (int i = 0; i < 2; ++i) {
+        check(!wf_checkpoint_correction_v1(w, payload, 3, correction, error), error);
+        check(!std::strcmp(correction, digest), "correction digest");
+    }
+    const auto path = root / ("COARSE_CORRECTION." + std::string(digest) + ".npy");
+    std::string saved;
+    std::ifstream(path) >> saved;
+    check(saved == payload, "missing correction payload");
+    std::ofstream(path) << "bad";
+    check(wf_checkpoint_correction_v1(w, payload, 3, correction, error) == 1, "reused corrupt correction");
     check(!wf_checkpoint_write_v1(w, "1-2-3.gffff.npz", payload, 3, error), error);
     writer.reset();
 
@@ -190,6 +210,10 @@ void generation_commit() {
     check(!wf_checkpoint_retire_v1(w, name, digest, 3, error) && !fs::exists(root / name), "retire generation");
     std::ofstream(root / "CHECKPOINT.json") << next;
     check(wf_checkpoint_publish_v1(w, "{}", 2, nullptr, nullptr, 0, error) != 0, "changed manifest");
+    fs::rename(root / ".writer.lock", root / "retired");
+    std::ofstream(root / ".writer.lock");
+    check(wf_checkpoint_check_v1(w, error) == 3, "replaced lease");
+    check(wf_checkpoint_publish_v1(w, "{}", 2, nullptr, nullptr, 0, error) == 3, "lost ownership");
 }
 
 void codec() {
@@ -222,6 +246,9 @@ void codec() {
     check(wf_checkpoint_gather_v1(&chunk, local, order, 3, output, 2, error) == 1, "short output");
     chunk.shape[0] = SIZE_MAX;
     check(wf_checkpoint_validate_v1(&chunk, error) == 1, "oversize shape");
+    const double overflow[]{1e40, -1e40}, invalid[]{INFINITY};
+    check(wf_checkpoint_preview_v1(overflow, nullptr, 2, output, error) == 1, "accepted delta overflow");
+    check(wf_checkpoint_preview_v1(invalid, nullptr, 1, output, error) == 1, "accepted infinite value");
 }
 }  // namespace
 

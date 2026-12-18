@@ -46,6 +46,20 @@ The [native release checklist](native-studio.md) describes the active campaign. 
 
 Use `make qualify PLAN=1` to inspect the active matrix without allocating hardware or claiming a result. The release evidence check stays open until its independent requirements have been satisfied.
 
+### Field verification and checkpoints
+
+CTest runs `field-solver` and `field-checkpoint` directly against the CPU library.
+They cover the streamed residual, encoded gauge, checkpoint codec, publication and writer lease.
+The CPU campaign also runs [field-buffers](../../python/sprezzatura/tests/native_buffers.py).
+Core calls the installed SDK for native block solves and reads back the saved field and support mask.
+
+Two additional comparisons require the historical Python CLI in a separate reference environment.
+Set `WF_SOLVER_LIBRARY` to the matching host library.
+Run [native_global.py](../../python/sprezzatura/tests/native_global.py) to compare the SDK with the independent Core field operator.
+Run [native_checkpoint.py](../../python/sprezzatura/tests/native_checkpoint.py) to compare the SDK writer with Core readers and test CLI budget extension.
+The [prepared workflow test](../../python/sprezzatura/tests/native_prepared.py) runs the
+[Studio receipt reader](../../studio/tests/standalone/native_observation.py) with `-I -S` to exclude scientific packages.
+
 ### Current GPU checks
 
 Reserve GPU 0 for `make test-cuda` or GPUs 0 and 1 for `make test-multigpu`.

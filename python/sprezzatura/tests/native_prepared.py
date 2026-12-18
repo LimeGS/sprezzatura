@@ -646,7 +646,7 @@ class NativePrepared(unittest.TestCase):
                 sys.executable,
                 "-I",
                 "-S",
-                ROOT / "tests/integration/native_observation.py",
+                ROOT / "studio/tests/standalone/native_observation.py",
                 self.run,
                 log,
                 self.path,

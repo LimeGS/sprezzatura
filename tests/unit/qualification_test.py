@@ -116,6 +116,9 @@ class Qualification(unittest.TestCase):
             "python/sprezzatura/tests/native_grid.py", jobs["grid-reference"].argv
         )
         self.assertIn("tests/integration/cudss_direct.py", jobs["slim-host"].argv)
+        self.assertIn(
+            "python/sprezzatura/tests/native_buffers.py", jobs["field-buffers"].argv
+        )
         for name in q.FIELD_SUITES:
             self.assertEqual(jobs[name].requires, ("ct-native", "installed-identity"))
             self.assertEqual(jobs[name].argv[1:], ("-I", q.FIELD_SUITES[name]))

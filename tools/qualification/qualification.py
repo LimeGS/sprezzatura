@@ -34,7 +34,7 @@ FIELD_SUITES = {
     "field-schwarz": "python/sprezzatura/tests/native_schwarz.py",
     "field-plan": "python/sprezzatura/tests/native_plan.py",
     "field-relations": "python/sprezzatura/tests/native_relations.py",
-    "field-buffers": "tests/integration/native_buffers.py",
+    "field-buffers": "python/sprezzatura/tests/native_buffers.py",
     "field-coarse": "python/sprezzatura/tests/native_coarse.py",
     "field-energy": "python/sprezzatura/tests/native_energy.py",
     "field-exact": "python/sprezzatura/tests/native_exact.py",

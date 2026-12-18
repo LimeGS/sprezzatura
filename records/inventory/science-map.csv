@@ -96,23 +96,23 @@ core.field_solver,_SpectralPreconditioner.apply,alternative,field.h,wf_field_sol
 core.field_solver,solve_field,candidate,field.h,wf_field_solve_v1,python/sprezzatura/tests/native_field.py,FP64 Jacobi entry only. Check other precisions and preconditioners separately.
 core.field_sources,CertifiedPresence.read,alternative,field_inputs.hpp,read_presence,engine/tests/field_inputs.cpp,Check complete chunk coverage and per-chunk receipts including implicit zeros. Use only the native Zarr codec set.
 core.field_sources,NpyObservations.identity NpyFixedValues.identity,alternative,sweeps.hpp,scroll_solve,engine/tests/sweeps.cpp,Native sweep receipts bind observation and fixed input hashes under a different identity format.
-core.field_store,BlockStore._encode_chunk,candidate,checkpoint.h,wf_checkpoint_encode_v1,tests/integration/native_checkpoint.py,Compare quantization and hard values.
-core.field_store,BlockStore._publish,alternative,checkpoint.h,wf_checkpoint_publish_v1,tests/integration/native_checkpoint.py,Compare atomic publication and generation checks.
-core.field_store,BlockStore.close,alternative,checkpoint.h,wf_checkpoint_close_v1,tests/integration/native_checkpoint.py,Check lease release.
-core.field_store,BlockStore.commit,alternative,checkpoint.h,wf_checkpoint_publish_v1,tests/integration/native_checkpoint.py,The C ABI publishes a manifest after separate chunk encoding and writes.
+core.field_store,BlockStore._encode_chunk,candidate,checkpoint.h,wf_checkpoint_encode_v1,python/sprezzatura/tests/native_checkpoint.py,Compare quantization and hard values.
+core.field_store,BlockStore._publish,alternative,checkpoint.h,wf_checkpoint_publish_v1,python/sprezzatura/tests/native_checkpoint.py,Compare atomic publication and generation checks.
+core.field_store,BlockStore.close,alternative,checkpoint.h,wf_checkpoint_close_v1,python/sprezzatura/tests/native_checkpoint.py,Check lease release.
+core.field_store,BlockStore.commit,alternative,checkpoint.h,wf_checkpoint_publish_v1,python/sprezzatura/tests/native_checkpoint.py,The C ABI publishes a manifest after separate chunk encoding and writes.
 core.field_store,BlockStore.extend_budget,control,,,,Append a historical supervisor sweep budget extension.
-core.field_store,BlockStore.flush BlockStore.save_progress,alternative,checkpoint.h,wf_checkpoint_publish_v1,tests/integration/native_checkpoint.py,Publish manifest bytes synchronously. Background queueing and record assembly are outside the call.
-core.field_store,BlockStore.manifest,alternative,checkpoint.h,wf_checkpoint_read_v1,tests/integration/native_checkpoint.py,The writer reads durable manifest bytes on resume. The Python accessor copies its in-memory dictionary.
-core.field_store,BlockStore.nodes BlockStore.read_nodes_plan,alternative,checkpoint.h,wf_checkpoint_gather_v1,tests/integration/native_checkpoint.py,Compare gathered values.
+core.field_store,BlockStore.flush BlockStore.save_progress,alternative,checkpoint.h,wf_checkpoint_publish_v1,python/sprezzatura/tests/native_checkpoint.py,Publish manifest bytes synchronously. Background queueing and record assembly are outside the call.
+core.field_store,BlockStore.manifest,alternative,checkpoint.h,wf_checkpoint_read_v1,python/sprezzatura/tests/native_checkpoint.py,The writer reads durable manifest bytes on resume. The Python accessor copies its in-memory dictionary.
+core.field_store,BlockStore.nodes BlockStore.read_nodes_plan,alternative,checkpoint.h,wf_checkpoint_gather_v1,python/sprezzatura/tests/native_checkpoint.py,Compare gathered values.
 core.field_store,BlockStore.pending_chunks,control,,,,Historical write-back queue length.
 core.field_store,BlockStore.prepare_nodes,candidate,restrict.h,wf_node_plan_v1,python/sprezzatura/tests/native_restrict.py,Compare node grouping and flat offsets by chunk.
-core.field_store,BlockStore.preview_core,candidate,checkpoint.h,wf_checkpoint_preview_v1,tests/integration/native_checkpoint.py,Compare packed field previews.
-core.field_store,BlockStore.read,candidate,checkpoint.h,wf_checkpoint_read_v1,tests/integration/native_checkpoint.py,Check crop decoding separately from the storage backend.
-core.field_store,BlockStore.read_observed,candidate,checkpoint.h,wf_checkpoint_box_v1,tests/integration/native_checkpoint.py,Check the observed output mode of the chunk overlap operation.
+core.field_store,BlockStore.preview_core,candidate,checkpoint.h,wf_checkpoint_preview_v1,python/sprezzatura/tests/native_checkpoint.py,Compare packed field previews.
+core.field_store,BlockStore.read,candidate,checkpoint.h,wf_checkpoint_read_v1,python/sprezzatura/tests/native_checkpoint.py,Check crop decoding separately from the storage backend.
+core.field_store,BlockStore.read_observed,candidate,checkpoint.h,wf_checkpoint_box_v1,python/sprezzatura/tests/native_checkpoint.py,Check the observed output mode of the chunk overlap operation.
 core.field_store,BlockStore.snapshot BlockStore.verify,alternative,recovery.hpp,recover_field,engine/tests/recovery.cpp,Import a stopped snapshot and verify referenced cores. The importer cannot join a live write-back flush.
 core.field_store,BlockStore.stored_bytes BlockStore.cache_nbytes,control,,,,Checkpoint payload and cache memory accounting.
 core.field_store,CheckpointSnapshot.checkpoint_sha256,candidate,session.hpp,sha256,engine/tests/checkpoint.cpp,Check the digest over unmodified checkpoint bytes.
-core.field_store,CheckpointSnapshot.manifest,alternative,checkpoint.h,wf_checkpoint_read_v1,tests/integration/native_checkpoint.py,Read the durable manifest as bytes. Decoding requires a separate JSON parser.
+core.field_store,CheckpointSnapshot.manifest,alternative,checkpoint.h,wf_checkpoint_read_v1,python/sprezzatura/tests/native_checkpoint.py,Read the durable manifest as bytes. Decoding requires a separate JSON parser.
 core.field_store,NodeReadPlan.nbytes,control,,,,Byte accounting for a cached checkpoint gather plan.
 core.field_store,atomic_json,control,,,,Generic JSON publication helper for the historical workspace.
 core.field_store,checkpoint_snapshot,alternative,recovery.hpp,recover_field,engine/tests/recovery.cpp,Check historical checkpoint and mask import.
@@ -161,21 +161,21 @@ sdk.blocks,Blocks.exterior,candidate,blocks.h,wf_exterior_v1,python/sprezzatura/
 sdk.blocks,Blocks.prepare,candidate,blocks.h,wf_prepare_crop_v1,python/sprezzatura/tests/native_blocks.py,Prepared crop.
 sdk.blocks,advance,candidate,blocks.h,wf_record_block_v1,python/sprezzatura/tests/native_blocks.py,Block update.
 sdk.blocks,gather_fixed,candidate,blocks.h,wf_gather_fixed_v1,python/sprezzatura/tests/native_blocks.py,Native fixed values.
-sdk.checkpoint,Writer.admit,candidate,checkpoint.h,wf_checkpoint_admit_v1,tests/integration/native_checkpoint.py,Checkpoint admit.
-sdk.checkpoint,Writer.box,candidate,checkpoint.h,wf_checkpoint_box_v1,tests/integration/native_checkpoint.py,Checkpoint box.
-sdk.checkpoint,Writer.check,candidate,checkpoint.h,wf_checkpoint_check_v1,tests/integration/native_checkpoint.py,Checkpoint check.
-sdk.checkpoint,Writer.close,candidate,checkpoint.h,wf_checkpoint_close_v1,tests/integration/native_checkpoint.py,Checkpoint close.
-sdk.checkpoint,Writer.correction,candidate,checkpoint.h,wf_checkpoint_correction_v1,tests/integration/native_checkpoint.py,Checkpoint correction.
-sdk.checkpoint,Writer.encode,candidate,checkpoint.h,wf_checkpoint_encode_v1,tests/integration/native_checkpoint.py,Checkpoint encode.
-sdk.checkpoint,Writer.gather,candidate,checkpoint.h,wf_checkpoint_gather_v1,tests/integration/native_checkpoint.py,Checkpoint gather.
-sdk.checkpoint,Writer.pack,candidate,checkpoint.h,wf_checkpoint_pack_v1,tests/integration/native_checkpoint.py,Checkpoint pack.
-sdk.checkpoint,Writer.preview,candidate,checkpoint.h,wf_checkpoint_preview_v1,tests/integration/native_checkpoint.py,Checkpoint preview.
-sdk.checkpoint,Writer.publish,candidate,checkpoint.h,wf_checkpoint_publish_v1,tests/integration/native_checkpoint.py,Checkpoint publish.
-sdk.checkpoint,Writer.read,candidate,checkpoint.h,wf_checkpoint_read_v1,tests/integration/native_checkpoint.py,Checkpoint read.
-sdk.checkpoint,Writer.retire,candidate,checkpoint.h,wf_checkpoint_retire_v1,tests/integration/native_checkpoint.py,Checkpoint retire.
-sdk.checkpoint,Writer.validate,candidate,checkpoint.h,wf_checkpoint_validate_v1,tests/integration/native_checkpoint.py,Checkpoint validate.
+sdk.checkpoint,Writer.admit,candidate,checkpoint.h,wf_checkpoint_admit_v1,python/sprezzatura/tests/native_checkpoint.py,Checkpoint admit.
+sdk.checkpoint,Writer.box,candidate,checkpoint.h,wf_checkpoint_box_v1,python/sprezzatura/tests/native_checkpoint.py,Checkpoint box.
+sdk.checkpoint,Writer.check,candidate,checkpoint.h,wf_checkpoint_check_v1,python/sprezzatura/tests/native_checkpoint.py,Checkpoint check.
+sdk.checkpoint,Writer.close,candidate,checkpoint.h,wf_checkpoint_close_v1,python/sprezzatura/tests/native_checkpoint.py,Checkpoint close.
+sdk.checkpoint,Writer.correction,candidate,checkpoint.h,wf_checkpoint_correction_v1,python/sprezzatura/tests/native_checkpoint.py,Checkpoint correction.
+sdk.checkpoint,Writer.encode,candidate,checkpoint.h,wf_checkpoint_encode_v1,python/sprezzatura/tests/native_checkpoint.py,Checkpoint encode.
+sdk.checkpoint,Writer.gather,candidate,checkpoint.h,wf_checkpoint_gather_v1,python/sprezzatura/tests/native_checkpoint.py,Checkpoint gather.
+sdk.checkpoint,Writer.pack,candidate,checkpoint.h,wf_checkpoint_pack_v1,python/sprezzatura/tests/native_checkpoint.py,Checkpoint pack.
+sdk.checkpoint,Writer.preview,candidate,checkpoint.h,wf_checkpoint_preview_v1,python/sprezzatura/tests/native_checkpoint.py,Checkpoint preview.
+sdk.checkpoint,Writer.publish,candidate,checkpoint.h,wf_checkpoint_publish_v1,python/sprezzatura/tests/native_checkpoint.py,Checkpoint publish.
+sdk.checkpoint,Writer.read,candidate,checkpoint.h,wf_checkpoint_read_v1,python/sprezzatura/tests/native_checkpoint.py,Checkpoint read.
+sdk.checkpoint,Writer.retire,candidate,checkpoint.h,wf_checkpoint_retire_v1,python/sprezzatura/tests/native_checkpoint.py,Checkpoint retire.
+sdk.checkpoint,Writer.validate,candidate,checkpoint.h,wf_checkpoint_validate_v1,python/sprezzatura/tests/native_checkpoint.py,Checkpoint validate.
 sdk.checkpoint,decode_chunk,candidate,checkpoint.h,wf_checkpoint_validate_v1,studio/tests/integration/test_mesh_extract_runner.py,Validate a leased mesh chunk without opening a writer.
-sdk.checkpoint,Writer.write,candidate,checkpoint.h,wf_checkpoint_write_v1,tests/integration/native_checkpoint.py,Checkpoint write.
+sdk.checkpoint,Writer.write,candidate,checkpoint.h,wf_checkpoint_write_v1,python/sprezzatura/tests/native_checkpoint.py,Checkpoint write.
 sdk.cli,*,control,,,,Historical SDK dispatch.
 sdk.coarse,CoarseSpace.add_block,candidate,coarse.h,wf_coarse_add_v1,python/sprezzatura/tests/native_coarse.py,Coarse add.
 sdk.coarse,CoarseSpace.export_csr,candidate,coarse.h,wf_coarse_export_v1,python/sprezzatura/tests/solver_binding.py,Copy a sealed coarse operator to independent native buffers.
@@ -201,7 +201,7 @@ sdk.energy,finish_core,candidate,energy.h,wf_energy_finish_v1,python/sprezzatura
 sdk.exact,verify,candidate,exact.h,wf_exact_verify_v1,python/sprezzatura/tests/native_exact.py,Exact verification.
 sdk.field,library_digest,control,,,,Hash the selected solver library and optionally probe it.
 sdk.field,solve_field,candidate,field.h,wf_field_solve_v1,python/sprezzatura/tests/native_field.py,Jacobi FP64 path only.
-sdk.global_residual,verify,candidate,global.h,wf_global_add_v1,tests/integration/native_global.py,Residual accumulation.
+sdk.global_residual,verify,candidate,global.h,wf_global_add_v1,python/sprezzatura/tests/native_global.py,Residual accumulation.
 sdk.grid,GridOperator.edge_weights,candidate,grid.h,wf_grid_apply_v1,python/sprezzatura/tests/native_grid.py,Check the edge weights operation on the shared grid operator.
 sdk.grid,GridOperator.gradient GridOperator.adjoint GridOperator.matvec GridOperator.diagonal GridOperator.rhs,candidate,grid.h,wf_grid_apply_v1,python/sprezzatura/tests/native_grid.py,Grid operator dispatch.
 sdk.grid,PhysicalGrid.interpolate,candidate,grid.h,wf_grid_sample_v1,python/sprezzatura/tests/native_grid.py,Single-point wrapper around the native batch sampler.

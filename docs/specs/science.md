@@ -243,13 +243,13 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** The harness executes native sessions and creates temporary proof archives. Keep each distribution's JSON summary with its hashes.
 
-**Implementation** `tools/qualification/native_certificate.py`, `components/core/lean-verification/WindingPilot/Owned.lean`, `components/core/lean-verification/WindingPilot/Optimality.lean`
+**Implementation** `tools/qualification/native_certificate.cpp`, `components/core/lean-verification/WindingPilot/Owned.lean`, `components/core/lean-verification/WindingPilot/Optimality.lean`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-029 | `docs/explanation/certificate.md` | The campaign MUST require ten accepted fields per distribution run. | With the pinned toolchain, check the JSON summary for all ten native sessions across the five fixtures. | DEMONSTRATION | `tools/qualification/native_certificate.py` |
-| NUM-030 | `docs/explanation/certificate.md` | The campaign MUST require rejection of all ten field perturbations per distribution run. | For each session, increase the last entry by one. Require an `inconclusive` verdict with an owner counterexample. | DEMONSTRATION | `tools/qualification/native_certificate.py` |
-| NUM-031 | `docs/explanation/certificate.md` | AFTER a lost commit event, the recovery run MUST reproduce the uninterrupted journal bytes. | Retry each committed cursor and compare all generation payloads and current pointers with continuous replay. Require byte equality. | DEMONSTRATION | `tools/qualification/native_certificate.py` |
+| NUM-029 | `docs/explanation/certificate.md` | The campaign MUST require ten accepted fields per distribution run. | With the pinned toolchain, check the JSON summary for all ten native sessions across the five fixtures. | DEMONSTRATION | `tools/qualification/native_certificate.cpp` |
+| NUM-030 | `docs/explanation/certificate.md` | The campaign MUST require rejection of all ten field perturbations per distribution run. | For each session, increase the last entry by one. Require an `inconclusive` verdict with an owner counterexample. | DEMONSTRATION | `tools/qualification/native_certificate.cpp` |
+| NUM-031 | `docs/explanation/certificate.md` | AFTER a lost commit event, the recovery run MUST reproduce the uninterrupted journal bytes. | Retry each committed cursor and compare all generation payloads and current pointers with continuous replay. Require byte equality. | DEMONSTRATION | `tools/qualification/native_certificate.cpp` |
 
 ## C-NUM-011 Tile merge and initialization experiment
 

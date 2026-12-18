@@ -34,8 +34,8 @@ if the browser fails to start. The workflow installs Chromium as the runner user
 apt-get update
 apt-get install --no-install-recommends \
   ca-certificates curl git unzip xz-utils zstd build-essential cmake ninja-build \
-  pkg-config python3 python3-venv libssl-dev libxml2-dev zlib1g-dev liblapack3 libblosc-dev \
-  libzstd-dev liblz4-dev libsqlite3-dev libcurl4-openssl-dev nlohmann-json3-dev \
+  jq pkg-config python3 python3-venv libssl-dev libxml2-dev zlib1g-dev liblapack3 libblosc-dev \
+  libzstd-dev liblz4-dev libsqlite3-dev libcurl4-openssl-dev nlohmann-json3-dev libboost-dev \
   libtiff-dev libpng-dev libjpeg-dev uidmap dbus-user-session slirp4netns \
   libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64 \
   libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64 \

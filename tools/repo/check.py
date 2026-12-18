@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FAST = (
     "sources",
     "unit",
+    "certificate",
     "sdk-unit",
     "studio-unit",
     "history",
@@ -44,7 +45,8 @@ SUITES = {
     "engine/include/": ("lean",),
     "engine/src/solvers/": ("lean",),
     "apps/native/": ("lean",),
-    "tools/qualification/native_certificate.py": ("lean",),
+    "tools/qualification/native_certificate": ("lean",),
+    "tests/unit/native_certificate_test.cpp": ("lean",),
     ".github/workflows/lean-pilot.yml": ("lean",),
 }
 
@@ -112,6 +114,12 @@ def commands(binary, core, case):
         "sheet-replay": ["make", "--no-print-directory", "test-sheet-replay"],
         "sdk-unit": [py, "python/sprezzatura/tests/sdk_commands_test.py"],
         "docs-audit-test": ["make", "docs-audit-test"],
+        "certificate": [
+            "make",
+            "-f",
+            "tools/qualification/native_certificate.mk",
+            "test",
+        ],
         "unit": [
             py,
             "-m",

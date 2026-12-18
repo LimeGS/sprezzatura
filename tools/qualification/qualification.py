@@ -295,6 +295,17 @@ def plan(action: str, out: Path) -> list[Check]:
         reference_args = ["--with-reference"] if lean else []
         add("packages", py, "tools/packaging/packages.py", dist, *reference_args)
     if lean:
+        add(
+            "native-certificate",
+            "make",
+            "-f",
+            "tools/qualification/native_certificate.mk",
+            f"BUILD={binary.parent}",
+            f"BINARY={binary}",
+            "all",
+            "test",
+            requires=("native",),
+        )
         add("proofs", "lake", "--wfail", "build", cwd=CORE / "lean-verification")
         add(
             "axioms",
@@ -323,7 +334,7 @@ def plan(action: str, out: Path) -> list[Check]:
                 kind,
                 dist,
                 binary,
-                requires=("proofs", "packages", "native"),
+                requires=("proofs", "packages", "native", "native-certificate"),
             )
     if studio:
         web = STUDIO / "apps/web"
@@ -439,11 +450,13 @@ def installed_proof(kind, dist, binary):
             cwd=temp,
             check=True,
         )
-        for script, args in [
-            (CORE / "tools/smoke_installed_certification.py", []),
-            (ROOT / "tools/qualification/native_certificate.py", [binary]),
-        ]:
-            subprocess.run([interpreter, "-I", script, *args], cwd=temp, check=True)
+        subprocess.run(
+            [interpreter, "-I", CORE / "tools/smoke_installed_certification.py"],
+            cwd=temp,
+            check=True,
+        )
+        checker = Path(binary).with_name("native_certificate")
+        subprocess.run([checker, binary, "--historical-core", env], cwd=temp, check=True)
 
 
 # (CUDA workers, starting sweep, ending sweep). The last two share a journal.

@@ -581,7 +581,8 @@ can differ from freshly evaluated residuals and follow the original policy.
 ## Independent proof fixture
 
 With an installed Core distribution, its dependencies and Lean 4.19.0 on PATH,
-run `python -I tools/qualification/native_certificate.py "$exe"`. The checker decodes the
+build the [independent checker](../explanation/certificate.md) and run
+`build/certificate/native_certificate "$exe" --historical-core "$VIRTUAL_ENV"`. The checker decodes the
 native checkpoint directly and binds the expected input, solver, cursor and
 four-node field to an independent exact integer specification. It checks a
 nonzero external anchor with one owner per node and requires perturbed fields

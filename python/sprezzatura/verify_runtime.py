@@ -50,6 +50,15 @@ def verify(provenance):
         or record["distribution"] != "sprezzatura"
     ):
         raise ValueError("invalid runtime provenance")
+    wheel = f"sprezzatura-{record['version']}-py3-none-any.whl"
+    expected = f"./sdk/{wheel} --hash=sha256:{record['sha256']}\n"
+    pins = provenance / "science.txt"
+    if (
+        record["wheel"] != wheel
+        or pins.is_symlink()
+        or pins.read_bytes() != expected.encode()
+    ):
+        raise ValueError("SDK installation pin differs from runtime provenance")
     checker = provenance / "verify_native.sh"
     for path in (checker, Path(__file__)):
         if path.is_symlink() or sha(path) != context["verifiers"][path.name]:

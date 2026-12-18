@@ -3,6 +3,14 @@ set -euo pipefail
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 verify=tools/qualification/release_inputs.sh
+metadata() {
+    printf 'Name: demo\r\nVersion: 1\r\nRequires-Dist:%s\r\n\r\nRequires-Dist: winding-field\n' "$1" |
+        awk -v dist=demo -v version=1 -f tools/packaging/metadata.awk
+}
+metadata $'\r\n numpy'
+for requirement in ' winding-field' $'\n winding-field>=2' $'\r\n\tWinding_Field.CLI[extra]'; do
+    if metadata "$requirement"; then exit 1; fi
+done
 mkdir -p "$work"/{sdk,studio,core}
 for name in sdk studio core; do
     printf '%s' "$name" > "$work/$name/test.whl"
@@ -17,6 +25,10 @@ index sdk studio core
 printf other-core > "$work/core/test.whl"
 if bash "$verify" "$work" 2>"$work/error"; then exit 1; fi
 grep -Fxq 'core wheel hash mismatch' "$work/error"
+cp "$work/packages.json" "$work/index"
+cat "$work/index" >> "$work/packages.json"
+if bash "$verify" "$work" 2>"$work/error"; then exit 1; fi
+grep -q 'expected one package index' "$work/error"
 [[ ! -e $work/science.txt ]]
 index sdk studio
 bash "$verify" "$work"

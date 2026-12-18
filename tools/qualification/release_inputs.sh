@@ -7,7 +7,9 @@ root=$(cd "$(dirname "$0")/../.." && pwd -P)
 cd -- "${1:?expected distribution directory}"
 declare -A pins=()
 names=(studio sdk)
-has_core=$(jq -r 'has("core")' packages.json)
+index=$(jq -ces 'if length == 1 and (.[0] | type == "object") then .[0]
+                else error("expected one package index") end' packages.json)
+has_core=$(jq -r 'has("core")' <<< "$index")
 if [[ $has_core == true ]]; then names=(core studio sdk); fi
 for name in "${names[@]}"; do
     wheels=("$name"/*.whl)
@@ -18,7 +20,7 @@ for name in "${names[@]}"; do
     digest=$(sha256sum < "$wheel")
     digest=${digest%% *}
     jq -e --arg name "$name" --arg file "${wheel##*/}" --arg sha "$digest" \
-        '.[$name].artifacts[$file].sha256 == $sha' packages.json >/dev/null ||
+        '.[$name].artifacts[$file].sha256 == $sha' <<< "$index" >/dev/null ||
         { echo "$name wheel hash mismatch" >&2; exit 1; }
     pins[$name]="./$wheel --hash=sha256:$digest"
 done

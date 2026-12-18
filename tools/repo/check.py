@@ -113,7 +113,16 @@ def commands(binary, core, case):
     return {
         "sources": [py, "tools/repo/sources.py"],
         "sheet-replay": ["make", "--no-print-directory", "test-sheet-replay"],
-        "sdk-unit": [py, "python/sprezzatura/tests/sdk_commands_test.py"],
+        "sdk-unit": [
+            py,
+            "-m",
+            "unittest",
+            "discover",
+            "-s",
+            "python/sprezzatura/tests",
+            "-p",
+            "*_test.py",
+        ],
         "package-unit": ["bash", "tests/unit/package_test.sh"],
         "docs-audit-test": ["make", "docs-audit-test"],
         "certificate": [

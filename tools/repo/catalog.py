@@ -130,10 +130,7 @@ def scan(root: Path):
     archived = {}
     if root == ROOT / "components/core":
         sources = runpy.run_path(str(ROOT / "tools/repo/sources.py"))
-        archived = {
-            name: sources["git"](ROOT, "cat-file", "blob", oid)
-            for name, (_, oid) in sources["core_python"]().items()
-        }
+        archived = dict(sources["core_blobs"](sources["core_python"]()))
         paths.extend(archived)
     inv = {
         k: {}

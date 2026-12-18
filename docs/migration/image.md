@@ -35,7 +35,8 @@ directory as its build context. Supply a Linux toolchain, `uv`, the Python
 installs the pinned SDK offline. It runs the [SDK check](../../python/sprezzatura/verify_runtime.py)
 with isolated Python. The worker build does not run this fragment.
 
-Before importing the SDK, the check verifies the script hashes, native files,
+Before importing the SDK, the check compares the exact wheel name and hash in
+`science.txt` with `science.json`. It verifies the script hashes, native files,
 installed distribution and module origins. It rejects a shadowed package or
 module. The CPU library probe uses two nodes. A separate three-node session
 checks pause, restart, snapshot and agreement with the shared solver.

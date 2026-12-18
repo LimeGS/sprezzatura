@@ -101,14 +101,33 @@ def core_python(root=ROOT):
     }
 
 
+def core_blobs(files, root=ROOT):
+    """Read pinned source bytes in one process, checking each response in order."""
+    data = subprocess.check_output(
+        ["git", "-C", root, "cat-file", "--batch"],
+        input="".join(oid + "\n" for _, oid in files.values()).encode(),
+    )
+    stream = io.BytesIO(data)
+    for name, (_, oid) in files.items():
+        header = stream.readline().split()
+        check(
+            len(header) == 3 and header[:2] == [oid.encode(), b"blob"],
+            f"missing blob {name}",
+        )
+        content = stream.read(int(header[2]))
+        check(stream.read(1) == b"\n", f"truncated blob {name}")
+        yield name, content
+    check(not stream.read(1), "unexpected Core data")
+
+
 def core_modules(root=ROOT):
     """Read the flat modules directly from the pinned Git objects."""
     tree = core_tree(root) + ":src"
     files = {}
     for name, mode, _, oid, _ in rows(git(root, "ls-tree", "-r", "-l", "-z", tree)):
         check(mode == "100644" and "/" not in name and name.endswith(".py"), name)
-        files[name] = git(root, "cat-file", "blob", oid)
-    return files
+        files[name] = mode, oid
+    return dict(core_blobs(files, root))
 
 
 def verify_core_cache(cache):
@@ -241,13 +260,13 @@ def export_core_reference(core, root=ROOT):
         check(not os.path.lexists(core / name), f"obstructed Core input: {name}")
     created = {}
     try:
-        for name, (mode, oid) in files.items():
+        for name, data in core_blobs(files, root):
             path = core / name
             path.parent.mkdir(parents=True, exist_ok=True)
             with path.open("xb") as stream:
                 created[path] = os.fstat(stream.fileno())
-                stream.write(git(root, "cat-file", "blob", oid))
-                os.fchmod(stream.fileno(), int(mode, 8) & 0o777)
+                stream.write(data)
+                os.fchmod(stream.fileno(), int(files[name][0], 8) & 0o777)
         check(verify_core_reference(core, root), "missing Core reference")
     except BaseException:
         for path, original in created.items():

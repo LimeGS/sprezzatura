@@ -46,6 +46,10 @@ include(CTest)
 add_subdirectory(engine)
 add_subdirectory(apps/native)
 if(WF_WORKFLOW)
+  option(WF_FIBRE_QUALITY "Build the offline fibre quality benchmark and tests" OFF)
+  if(WF_FIBRE_QUALITY)
+    add_subdirectory(benchmarks/fibre_quality)
+  endif()
   # find_package(Sprezzatura) gives Sprezzatura::sdk (libsprezzatura, C ABI),
   # Sprezzatura::workflow (C++ engine, static) and Sprezzatura::cpu.
   install(EXPORT SprezzaturaTargets NAMESPACE Sprezzatura::

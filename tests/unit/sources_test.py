@@ -8,11 +8,11 @@ from unittest.mock import patch
 from tools.repo.sources import (
     IMPORT,
     MAP,
+    core_blobs,
     core_python,
     core_tree,
     export_core_reference,
     export_core_src,
-    git,
     inventory,
     rows,
     verify_core_reference,
@@ -43,15 +43,15 @@ class ImportedHistory(unittest.TestCase):
             core = Path(tmp)
             untouched = core / "LICENSE"
             untouched.write_bytes(b"retained")
-            failed = core_python()["tools/verify.py"][1]
 
-            def read(root, *args):
-                if args == ("cat-file", "blob", failed):
-                    raise OSError("missing blob")
-                return git(root, *args)
+            def read(files, root):
+                for name, data in core_blobs(files, root):
+                    if name == "tools/verify.py":
+                        raise OSError("missing blob")
+                    yield name, data
 
             with (
-                patch("tools.repo.sources.git", side_effect=read),
+                patch("tools.repo.sources.core_blobs", side_effect=read),
                 self.assertRaisesRegex(OSError, "missing blob"),
             ):
                 export_core_reference(core)

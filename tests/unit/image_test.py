@@ -329,11 +329,15 @@ class Runtime(unittest.TestCase):
             "sdk": {
                 "distribution": "sprezzatura",
                 "version": "1",
+                "wheel": "sprezzatura-1-py3-none-any.whl",
                 "sha256": "c" * 64,
                 "files": {f"sprezzatura/{p.name}": self.sha(p) for p in (init, module)},
             },
         }
         (self.root / "science.json").write_text(json.dumps(context))
+        (self.root / "science.txt").write_text(
+            f"./sdk/{context['sdk']['wheel']} --hash=sha256:{'c' * 64}\n"
+        )
 
         def rejected(reason):
             result = subprocess.run(

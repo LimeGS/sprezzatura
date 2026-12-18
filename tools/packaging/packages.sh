@@ -55,14 +55,8 @@ build() {
     unzip -Z1 "${wheels[0]}" > "$work/members"
     [[ $(grep -c '\.dist-info/METADATA$' "$work/members") == 1 ]]
     unzip -p "${wheels[0]}" '*.dist-info/METADATA' > "$work/metadata"
-    awk -v dist="$dist" -v version="$version" '
-        {sub(/\r$/, "")}
-        !NF {exit}
-        /^Name: / {if (substr($0,7) != dist) exit 1; names++}
-        /^Version: / {if (substr($0,10) != version) exit 1; versions++}
-        tolower($0) ~ /^requires-dist:[[:space:]]*winding[-_.]+field([-_.]+cli)?([^a-z0-9_.-]|$)/ {exit 1}
-        END {if (names != 1 || versions != 1) exit 1}
-    ' "$work/metadata" || { echo "invalid $name distribution metadata" >&2; exit 1; }
+    awk -v dist="$dist" -v version="$version" -f tools/packaging/metadata.awk "$work/metadata" ||
+        { echo "invalid $name distribution metadata" >&2; exit 1; }
     if [[ $name == core ]]; then grep -q '/WindingPilot/Energy\.lean$' "$work/members"; fi
     for file in "${wheels[0]}" "${sources[0]}"; do
         sha=$(sha256sum < "$file")

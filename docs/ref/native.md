@@ -322,9 +322,16 @@ resume and verification are refused. The hierarchy is derived from the
 problem and rebuilt on restart. The problem hash still identifies the
 canonical rows alone. Normal PCG publication and event rules apply.
 
-For an independent differential check use Python 3.12 with the pinned
-Core distribution and CPU Torch installed. The checker verifies the
-installed Core version and AMG source against the repository, compares
+Run the independent C++ V-cycle check from the repository root:
+
+```sh
+bash tools/oracles/run.sh amg_oracle "$exe"
+```
+
+For the [historical comparison](../explanation/oracle.md#historical-core-comparison),
+set `SCIENCE_PYTHON` to the Python 3.12 interpreter with the pinned Core
+distribution, NumPy and CPU Torch. The checker verifies the installed
+Core version and AMG source against the archived files, compares
 the initial direction against the Core V-cycle with `max_coarse=64` and
 checks the resumed field against a known dyadic solution. It covers
 uniform and weighted problems with anchors and nonlocal pairs across
@@ -334,7 +341,7 @@ the pure native CTest and introduces no runtime dependency.
 
 ```sh
 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-    python -I tools/oracles/amg_oracle.py "$exe"
+    ORACLE_PYTHON="$SCIENCE_PYTHON" bash tools/oracles/replay.sh amg_oracle "$exe"
 ```
 
 ## Multiplicative Schwarz for prepared rows

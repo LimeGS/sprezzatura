@@ -1,12 +1,24 @@
 # Prepared tile merge oracle
 
-This CPU check compares the installed CLI and Core against reference A on
-one synthetic scroll. The [tile contract](../specs/science.md#c-num-011-tile-merge-and-initialization-experiment)
-identifies the evidence for each experiment. It starts from finished tile checkpoints. It covers the merge
-and its readers. See [the E2 experiment](#e2-experiment-with-tile-initialization)
+The [tile contract](../specs/science.md#c-num-011-tile-merge-and-initialization-experiment)
+identifies the evidence for each experiment. For the native in-memory
+merge, build the [tile probe](../../tools/oracles/README.md#in-memory-tile-merge)
+against the selected workflow build. Run the checker from the repository root.
+
+```sh
+bash tools/oracles/run.sh tiles_oracle build/oracles/tile_probe
+```
+
+See [the E2 experiment](#e2-experiment-with-tile-initialization)
 for local reconstruction and initialization of Schwarz from a merged field.
 
-Install the candidate CLI and Core wheels in the candidate science environment.
+## Historical stored tile comparison
+
+This CPU check compares the retired CLI and Core against reference A on
+one synthetic scroll. It starts from finished tile checkpoints and covers
+the merge and its readers. Use the [pinned replay](oracle.md#historical-core-comparison).
+Set `SCIENCE_PYTHON` to the interpreter with the historical candidate CLI
+and Core wheels.
 Use a second interpreter with the original CLI-pinned Core and the same
 numerical libraries. Set `CLI` to the clean reference A CLI checkout from
 [the source lock](../../provenance/sources.lock.json). The reference interpreter
@@ -14,14 +26,13 @@ takes the CLI from that checkout. Keep both interpreter paths inside their
 virtual environments. Run from the repository root.
 
 ```sh
-"$SCIENCE_PYTHON" -I -B tools/oracles/tiles_oracle.py \
+ORACLE_PYTHON="$SCIENCE_PYTHON" bash tools/oracles/replay.sh tiles_oracle \
   --reference-python "$REFERENCE_PYTHON" --reference-cli "$CLI"
+ORACLE_PYTHON="$SCIENCE_PYTHON" bash tools/oracles/replay.sh tiles_readers
 ```
 
-For reader regression checks run
-`"$SCIENCE_PYTHON" -m unittest discover -s tests -p 'tiles_readers.py'`.
-
-The reference completes before the candidate imports the scientific stack.
+`tiles_readers` runs the reader regression tests with NumPy.
+For `tiles_oracle`, the reference completes before the candidate imports the scientific stack.
 Each uses the ordinary single-worker merge in a separate temporary directory.
 The check requires no AFV export, CT data, model weights or GPU. It writes
 one JSON verdict to stdout on success and exits nonzero on failure.

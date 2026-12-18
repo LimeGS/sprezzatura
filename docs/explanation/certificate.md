@@ -99,4 +99,5 @@ The C++ harness checks the concrete translations, receipts and recovery
 histories. These examples do not prove C++ execution, general floating
 point recurrence, arbitrary checkpoint integrity, data provenance outside
 the fixtures or physical accuracy. AMG uses one coarse level here. See
-`tools/oracles/amg_oracle.py` for larger multilevel numerical comparisons.
+the [native and historical AMG checks](../ref/native.md#resident-smoothed-aggregation-pcg)
+for larger multilevel numerical comparisons.

@@ -53,6 +53,11 @@ They cover the streamed residual, encoded gauge, checkpoint codec, publication a
 The CPU campaign also runs [field-buffers](../../python/sprezzatura/tests/native_buffers.py).
 Core calls the installed SDK for native block solves and reads back the saved field and support mask.
 
+Use `bash tools/oracles/run.sh` for the native [PCG and Schwarz checks](../explanation/oracle.md)
+and [AMG check](../ref/native.md#resident-smoothed-aggregation-pcg).
+For historical comparisons, [replay the pinned Python oracles](../explanation/oracle.md#historical-core-comparison)
+with `CORE_PYTHON` for the upstream checkout or `SCIENCE_PYTHON` for installed AMG.
+
 Two additional comparisons require the historical Python CLI in a separate reference environment.
 Set `WF_SOLVER_LIBRARY` to the matching host library.
 Run [native_global.py](../../python/sprezzatura/tests/native_global.py) to compare the SDK with the independent Core field operator.
@@ -140,9 +145,10 @@ separate from the active A1/B1 campaign.
 
 The installed-identity gate checks the recorded Python inventory, import
 resolution and tracked resources for the three installed distributions.
-The full CPU path runs the [AMG comparison](../../tools/oracles/amg_oracle.py) and the
-installed [prepared workflow](../ref/sdk.md). The `verify` and `qualify` targets also compare a
-[tile merge](../explanation/tiles.md) against reference A using REFERENCE_PYTHON and CLI.
+The full CPU path ran the [AMG comparison](../ref/native.md#resident-smoothed-aggregation-pcg)
+and the installed [prepared workflow](../ref/sdk.md). The historical `verify` and
+`qualify` targets also compared a [stored tile merge](../explanation/tiles.md#historical-stored-tile-comparison)
+against reference A using `REFERENCE_PYTHON` and `CLI`.
 
 Full CPU campaigns build the C++ field library and run the native test,
 [SDK comparison](../ref/field-sdk.md) and [synthetic CT pipeline](../ref/field-pipeline.md).

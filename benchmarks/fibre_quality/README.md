@@ -119,7 +119,7 @@ Check the Markdown files and every JSON field, including nulls, ranks, counts
 and ordered identifiers. Floating-point reductions and fit coefficients can
 differ in the last digits. Keep both reports with the comparison evidence.
 
-For a spiral comparison, restore the Python reader at `eb81346` in a
+For a spiral comparison, restore the Python reader at `9c377ce` in a
 separate directory. Use an extracted archive or
 checkout of `jo-tud/spiralfiteval` at `747e1a94ed3fe219f7015632aa3b2f645da31618`
 and an environment with NumPy, SciPy and tifffile. Set `FIT`,
@@ -129,7 +129,7 @@ both runs. The example uses level-0 Paris 4 coordinates.
 ```bash
 set -eo pipefail
 reference=$(mktemp -d "$PWD/build/spiral-reference.XXXXXXXX")
-git archive eb81346aa4001eeb599f3239269c1610445a9bfb benchmarks/__init__.py \
+git archive 9c377ce8c2f76e4fd915bd4b187b1cd35e3dc7b6 benchmarks/__init__.py \
   'benchmarks/fibre_quality/*.py' | tar -x -C "$reference"
 src="$SPIRALFITEVAL/tools/spiralfiteval/src"
 expected=d2904fc857835cbb3d8de7beb3db5877fca266dcf6f7fdadd4517f2551457a36

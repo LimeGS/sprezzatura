@@ -1,9 +1,10 @@
 # Private GPU checks
 
-**Historical CLI profiles.** The following wheel and replay procedures
-require the original CLI. For the current engine, start with the
+For the current engine, start with the
 [single-GPU smoke test](../tutorials/native-gpu.md) and review the
-[qualification scope](qualification.md).
+[qualification scope](qualification.md#current-gpu-checks).
+Keep the [historical CLI replay](#remaining-cpu-checks-on-a-host-with-memory-accounting)
+in a separate CPU environment.
 
 ## Prerequisites
 
@@ -11,20 +12,23 @@ require the original CLI. For the current engine, start with the
 2. Check out that commit in a clean, full clone on a trusted, disposable Linux x86-64 host.
 3. Provide a readable memory controller, Bash, Git, GNU Make, coreutils and CMake 3.20 or later.
 4. Install OpenSSL 3 development files, a C++20 compiler and a compatible CUDA toolkit with `nvcc`.
-5. Expose two authorized physical GPUs to CUDA and `nvidia-smi` for the full run.
+5. Reserve physical GPUs 0 and 1 for the full run. Expose them to CUDA and
+   `nvidia-smi`. Export `SPREZZATURA_GPU_AUTHORIZATION="$REVIEWED_SHA:0,1"`
+   after reservation. For `--single`, reserve GPU 0 and export
+   `SPREZZATURA_GPU_AUTHORIZATION="$REVIEWED_SHA:0"`.
 
 For cu128, the [preparation script](#fresh-cu128-host) builds the science environment.
 For manual provisioning, use a dedicated Python 3.12 virtual environment
-outside the checkout. Install the Core, CLI and SDK wheels from the reviewed commit.
+outside the checkout. Install the reference Core and SDK wheels from the reviewed commit.
 Include the CLI test stack, CUDA-enabled PyTorch with device UUIDs, Triton
 and cuDSS. Match the CUDA version that PyTorch reports, independently of
 the host driver version.
 
-* For CUDA 12.8 use both [CLI](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docker/cli-cu128.txt) and
-  [SLIM](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docker/slim-cu128.txt) locks with hash checking,
-  as in the CLI runtime installer. The launcher checks the GPU package versions
+* For CUDA 12.8 use both [CLI](../../tools/ci/locks/cli-cu128.txt) and
+  [SLIM](../../tools/ci/locks/slim-cu128.txt) locks with hash checking.
+  The launcher checks the GPU package versions
   from both files, including PyTorch, torchvision and Triton.
-* For CUDA 12.9 use the exact CLI `cuda-slim` extra. Do not overlay it on cu128.
+* For CUDA 12.9 use the [SLIM pins](../../tools/ci/locks/slim-cu129.toml). Do not overlay them on cu128.
 
 Other PyTorch CUDA runtimes fail preflight. Keep the historical launcher
 (`/opt/vc3d/AppRun`) off the host. The [qualification launcher](../../tools/ci/qualify_gpu.sh)
@@ -60,7 +64,7 @@ bash tools/ci/qualify_gpu.sh "$REVIEWED_SHA"
 ```
 
 Preparation checks the toolchain and memory controller before syncing
-both hashed cu128 locks. It builds the local Core, CLI and SDK wheels in
+both hashed cu128 locks. It builds the reference Core and SDK wheels in
 isolation, installs them offline into the new science environment and
 checks the installed files. The two upstream archive dependencies require
 GitHub access for a cold install. The standalone CLI application installer
@@ -83,54 +87,26 @@ the operator supplies it. It rejects checkout changes during the run.
 
 ## Remaining CPU checks on a host with memory accounting
 
-Repeat the installed 242-case CLI replay, the SDK sheet export and the
-portable comparison with the actual controllers mounted. Use fresh output
-directories and an isolated CPU installation of the same revision for
-CPU-only evidence. Keep the GPU runtime separate for the hardware jobs.
-The full CPU and release campaigns have additional gates.
+For the historical CLI and SDK sheet export, use a separate clean checkout
+of `d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2` with the memory controllers
+mounted. Install its CPU wheels and pytest in an isolated environment.
+Set `CPU_PYTHON` to its absolute interpreter path and `WORK` to a private
+directory with unused output paths.
 
-For this CPU-only subshell, set `CPU_PYTHON` to the absolute interpreter
-path of the matching installed CPU stack, including pytest.
-Use an existing private `WORK` directory with unused paths for each output.
-The commands leave the parent shell's GPU interpreter unchanged.
+1. In that checkout, follow the [archived CPU procedure](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/docs/migration/gpu-runner.md#remaining-cpu-checks-on-a-host-with-memory-accounting)
+   through the pytest invocation. Keep the CPU environment active for steps 2 and 3.
+2. Set `RUNNER_TEMP="$WORK"` and export it. Run the [archived CI report check](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/.github/workflows/migration.yml#L428-L439)
+   from that checkout's root in place of the guide's inline JUnit check.
+   Require all 242 tests to pass with no skips.
+3. Run the archived guide's SDK test with `--sheets`.
+4. Return to the current checkout for the [portable comparison](golden-cpu.md#portable-numerical-comparison):
 
 ```bash
-(
-  set -eu
-  export SCIENCE_PYTHON="${CPU_PYTHON:?Set the installed CPU interpreter}"
-  export CUDA_VISIBLE_DEVICES="" OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-  export WINDING_FLATBOI_OFFLINE=1
-  unset PYTEST_ADDOPTS PYTEST_PLUGINS WINDING_REQUIRE_CUDA WINDING_SLIM_BACKEND
-  PYTHON="$SCIENCE_PYTHON" bash tools/qualification/installed_identity.sh --root "$PWD"
-  cmake -S . -B "$WORK/cpu" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF
-  cmake --build "$WORK/cpu" --target wf_solver --parallel 2
-  export WF_SOLVER_LIBRARY="$WORK/cpu/libwf_solver.so"
-  export PATH="$(dirname "$SCIENCE_PYTHON"):$PATH"
-  (
-    cd components/cli
-    "$SCIENCE_PYTHON" -I -m pytest -q -o pythonpath= --tb=short \
-      @../../tests/data/cli-regressions.txt \
-      tests/test_native_cli.py::test_new_cli_defaults_native_and_records_requested_controls \
-      tests/test_native_cli.py::test_run_and_plan_resolve_flattening_only_at_new_cli_boundary \
-      tests/test_field_cpu.py::test_pool_admission_reserves_parent_threads_and_memory \
-      --junitxml="$WORK/cli-replay.xml"
-  )
-  "$SCIENCE_PYTHON" -I - "$WORK/cli-replay.xml" <<'PY'
-import sys
-from pathlib import Path
-from xml.etree import ElementTree as ET
-sys.path.insert(0, str(Path.cwd()))
-from tools.qualification import junit_status
-report = Path(sys.argv[1])
-if junit_status(report) != "PASS" or len(ET.parse(report).findall(".//testcase")) != 242:
-    raise SystemExit("incomplete installed CLI replay")
-PY
-  "$SCIENCE_PYTHON" -I python/sprezzatura/tests/scientific_sdk.py --sheets
-  SCIENCE_PYTHON="$SCIENCE_PYTHON" bash tools/qualification/golden_cpu.sh --portable --output "$WORK/portable"
-)
+SCIENCE_PYTHON="${CPU_PYTHON:?Set the installed CPU interpreter}" \
+  bash tools/qualification/golden_cpu.sh --portable --output "$WORK/portable"
 ```
 
-## Solver checks
+## Historical solver checks
 
 The `cuda-notebook` job runs the integrated notebook on analytical CT,
 AFV and phase inputs. It checks the native CUDA field kernel and the digest

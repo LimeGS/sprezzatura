@@ -1,22 +1,37 @@
 # Exact CPU pilot
 
 Run the [standalone C++20 oracles](../../tools/oracles/README.md) from the repository root.
-For the optional original Core comparison, install Python 3.12,
-CPU PyTorch, NumPy and SciPy in its environment. Use an unmodified checkout
-at tree `cf323dfb88c853c37ab8455d35453526a6cca561`. The eager result omits
-the kernel key in that tree. The command checks imported paths and prints
-the actual commit and versions.
+Set `exe` to the prepared-row solver.
 
 ```sh
+exe=build/cpp/sprezzatura-native
 bash tools/oracles/run.sh oracle_test
-bash tools/oracles/run.sh oracle --native build/sprezzatura-native
-python tools/oracles/oracle.py --core ../winding-field --native build/sprezzatura-native
+bash tools/oracles/run.sh oracle --native "$exe"
+bash tools/oracles/run.sh schwarz_oracle "$exe"
 ```
 
-Select one fixture with `--case ramp`, `--case coupled` or `--case constant`.
-Omit either implementation to test the other independently. Without either
-argument, the command checks the fixtures and labels solver execution
-`NOT_RUN`. Any failed comparison exits nonzero.
+For `oracle`, select one fixture with `--case ramp`, `--case coupled` or
+`--case constant`. Without `--native`, the native checker validates the
+fixtures and reports `NOT_RUN` for solver execution. Any failed comparison
+exits nonzero.
+
+## Historical Core comparison
+
+The [replay script](../../tools/oracles/replay.sh) reads the Python oracles
+and fixtures from Git commit `0bd9397f5c50de377e88e714e9d41ccfaec51acb`.
+Use a full checkout or set `ORACLE_HISTORY` to a local repository with
+the pinned objects. Set `CORE_PYTHON` to the absolute path of a Python 3.12
+interpreter with CPU PyTorch, NumPy and SciPy. Set `CORE` to a clean upstream
+checkout at tree `cf323dfb88c853c37ab8455d35453526a6cca561`. The eager
+result omits the kernel key in that tree.
+
+```sh
+ORACLE_PYTHON="$CORE_PYTHON" bash tools/oracles/replay.sh oracle --core "$CORE" --native "$exe"
+ORACLE_PYTHON="$CORE_PYTHON" bash tools/oracles/replay.sh schwarz_oracle "$exe" --core "$CORE"
+```
+
+The historical `oracle` checks imported paths and reports the actual commit
+and versions. Omit `--native "$exe"` to check Core alone.
 
 The tool only reads the [fixture manifests and inputs](../../tests/fixtures/oracle).
 Review any modification independently against the original fixture commit.

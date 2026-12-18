@@ -208,15 +208,15 @@ use a clean full checkout on the compatible host described above, the
 recording's Python and the locked science environment. First run the
 required `--recorded` command. To compare the two dispatches independently
 on the frozen A source, run this diagnostic from a separate clean checkout of
-`d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2`.
+`d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2`. Start at its root.
 It never updates a pin or issues a qualification receipt.
 
 ```sh
-"$SCIENCE_PYTHON" -I - <<'PY'
-import hashlib, sys
-from pathlib import Path
-sys.path.insert(0, str(Path.cwd()))
-from tools.qualification import golden_cpu as golden
+test "$(git rev-parse HEAD)" = d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2 || exit 1
+"$SCIENCE_PYTHON" -I -B - <<'PY'
+import hashlib, runpy
+from types import SimpleNamespace
+golden = SimpleNamespace(**runpy.run_path("tools/qualification/golden_cpu.py"))
 profile = golden.replay_profile()
 if profile["openblas_coretype"] != "SkylakeX":
     raise SystemExit("This experiment requires AVX-512 SKX")

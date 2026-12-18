@@ -172,31 +172,64 @@ def export_core_src(destination, root=ROOT):
 def verify_core_reference(core, root=ROOT):
     """Accept an absent reference, or all pinned Python inputs with their modes."""
     have_src = verify_core_src(core / "src", root)
-    files = core_python(root)
-    parents = {Path(name).parent for name in files}
-    found = set()
-    for directory in parents:
-        for parent in (*directory.parents, directory):
-            check(not (core / parent).is_symlink(), f"symlink in Core: {parent}")
-        for path in (core / directory).glob("*.py"):
-            name = path.relative_to(core).as_posix()
-            check(name in files and not path.is_symlink() and path.is_file(), name)
-            mode, oid = files[name]
-            check(
-                bool(path.stat().st_mode & 0o111) == (mode == "100755"), f"mode {name}"
-            )
-            data = path.read_bytes()
-            blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
-            check(blob == oid, f"content {name}")
-            found.add(name)
-    check(not found or found == files.keys(), "partial Core reference")
+    found = {}
+    caches = []
+    for path in core.glob("*"):
+        check(
+            path.suffix not in (".py", ".pyc", ".so"), f"unexpected Core code: {path}"
+        )
+    for directory in ("benchmarks", "examples", "lean-verification", "tests", "tools"):
+        folder = core / directory
+        check(not folder.is_symlink(), f"symlink in Core: {folder}")
+        if not folder.exists():
+            continue
+        pending = [folder]
+        while pending:
+            for path in pending.pop().iterdir():
+                check(not path.is_symlink(), f"symlink in Core: {path}")
+                if path.is_dir():
+                    if path.name == "__pycache__":
+                        caches.append(path)
+                    else:
+                        pending.append(path)
+                elif path.suffix == ".py":
+                    check(path.is_file(), f"invalid Core input: {path}")
+                    found[path.relative_to(core).as_posix()] = path
+                else:
+                    check(
+                        path.suffix not in (".pyc", ".so"),
+                        f"unexpected Core code: {path}",
+                    )
+    if not have_src and not found:
+        return False
+    expected = core_python(root)
+    for name, path in found.items():
+        check(name in expected, f"unexpected Core input: {name}")
+        mode, oid = expected[name]
+        check(bool(path.stat().st_mode & 0o111) == (mode == "100755"), f"mode {name}")
+        data = path.read_bytes()
+        blob = hashlib.sha1(f"blob {len(data)}\0".encode() + data).hexdigest()
+        check(blob == oid, f"content {name}")
+    check(
+        have_src and found.keys() == {k for k in expected if not k.startswith("src/")},
+        "partial Core reference",
+    )
+    for cache in caches:
+        verify_core_cache(cache)
     return have_src
 
 
 def export_core_reference(core, root=ROOT):
     if verify_core_reference(core, root):
         return
-    for name, (mode, oid) in core_python(root).items():
+    inputs = core_python(root)
+    for parent in {Path(name).parent for name in inputs}:
+        cache = core / parent / "__pycache__"
+        check(
+            not cache.is_symlink() and not (cache.exists() and any(cache.iterdir())),
+            f"remove stale Core cache before restoring: {cache}",
+        )
+    for name, (mode, oid) in inputs.items():
         path = core / name
         path.parent.mkdir(parents=True, exist_ok=True)
         with path.open("xb") as stream:

@@ -8,7 +8,7 @@ the [145 Python files](https://github.com/LimeGS/sprezzatura/tree/2a158bd47a8ef9
 in their original directories under `components/core/`. These include the 39 modules,
 tests, benchmarks, examples, tools and Lean bridges. The command refuses a partial or
 modified copy. It checks cached bytecode against a fresh compilation.
-Move local edits or a rejected `src/__pycache__` directory elsewhere before
+Move local edits or rejected `__pycache__` directories elsewhere before
 retrying. For direct tests, unset `PYTHONPYCACHEPREFIX` and use
 `PYTHONDONTWRITEBYTECODE=1` to keep the reference reusable. The native CLI needs
 no restore. Only `make reference-packages OUT=/new/comparison/path` adds the

@@ -37,6 +37,47 @@ class Records(unittest.TestCase):
 
 
 class ImportedHistory(unittest.TestCase):
+    def test_absent_core_does_not_require_history(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            self.assertFalse(verify_core_reference(root / "components/core", root))
+
+    def test_stale_cache_prevents_restore_before_any_writes(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            core = Path(tmp)
+            cache = core / "tests/__pycache__"
+            cache.mkdir(parents=True)
+            (cache / "leftover.pyc").touch()
+            with self.assertRaisesRegex(ValueError, "stale Core cache"):
+                export_core_reference(core)
+            self.assertEqual(list(core.rglob("*.py")), [])
+
+    def test_auxiliary_code_cannot_shadow_restored_inputs(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            core = Path(tmp)
+            export_core_reference(core)
+            extra = core / "tests/extra/test_unreviewed.py"
+            extra.parent.mkdir()
+            extra.touch()
+            with self.assertRaisesRegex(ValueError, "test_unreviewed.py"):
+                verify_core_reference(core)
+            extra.unlink()
+            source = core / "tests/test_block_coarse.py"
+            data = source.read_bytes()
+            source.write_text("modified = True")
+            py_compile.compile(
+                str(source),
+                cfile=str(
+                    source.parent
+                    / f"__pycache__/{source.stem}.{sys.implementation.cache_tag}.pyc"
+                ),
+                invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH,
+                doraise=True,
+            )
+            source.write_bytes(data)
+            with self.assertRaisesRegex(ValueError, "unverified bytecode"):
+                export_core_reference(core)
+
     def test_complete_reference_restores_checks_and_executable_mode(self):
         with tempfile.TemporaryDirectory() as tmp:
             core = Path(tmp)

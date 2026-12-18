@@ -9,6 +9,7 @@ import subprocess
 import sys
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 
 def _find_root() -> Path:
@@ -27,6 +28,7 @@ PREFIXES = (
     "python",
     "providers",
     "components",
+    "lean-verification",
     "studio",
     "tests",
     "tools",
@@ -136,6 +138,31 @@ def _workflow_line_bases(lines: list[str]) -> list[str]:
 
 
 class RepoPathsTest(unittest.TestCase):
+    def test_axiom_audit_requires_prior_reference_recovery(self):
+        workflow = ROOT / ".github/workflows/lean-pilot.yml"
+        read_text = Path.read_text
+        lines = read_text(workflow).splitlines()
+        audit = next(
+            i for i, line in enumerate(lines) if "scripts/check_axioms.py" in line
+        )
+        prepare = next(i for i, line in enumerate(lines) if "--prepare-core" in line)
+        lines.insert(prepare, lines.pop(audit))
+
+        def reordered(path, *args, **kwargs):
+            return (
+                "\n".join(lines)
+                if path == workflow
+                else read_text(path, *args, **kwargs)
+            )
+
+        with (
+            patch.object(Path, "read_text", reordered),
+            self.assertRaisesRegex(
+                AssertionError, "lean-pilot.yml:.*prepare Core first"
+            ),
+        ):
+            self.test_build_and_ci_paths_exist()
+
     def test_header_guide_links_exist(self) -> None:
         missing = []
         for header in sorted((ROOT / "engine/include/wf").glob("*.hpp")):

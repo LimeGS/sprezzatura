@@ -26,8 +26,10 @@ tree=$(bash tools/repo/sources.sh --core-tree "$head")
 # Install the same bytes that passed verification, even if the input directory changes.
 cp -- "${files[0]}" "$work/$name"
 sha=$(sha256sum < "$work/$name")
-jq -es --arg name "$name" --arg sha "${sha%% *}" --arg tree "$tree" \
-    'length == 1 and .[0].core.source_tree == $tree and .[0].core.artifacts[$name].sha256 == $sha' \
+# Rebuilding one object must preserve every event, including keys jq would otherwise overwrite.
+jq --stream -es --arg name "$name" --arg sha "${sha%% *}" --arg tree "$tree" \
+    'fromstream(.[]) as $index | . == [$index | tostream] and
+     $index.core.source_tree == $tree and $index.core.artifacts[$name].sha256 == $sha' \
     "$dist/packages.json" >/dev/null || { echo "Core distribution checksum or tree mismatch" >&2; exit 1; }
 bash tools/repo/sources.sh --prepare-core
 cd "$work"

@@ -40,8 +40,13 @@ done
 exit 1
 SH
 chmod +x "$tmp/bin/"{make,git}
-out="$tmp/proposed output"
-for build in "$out" "$out/subdir"; do
+for layout in same child executable; do
+    out="$tmp/proposed output"
+    case $layout in
+        same) build=$out ;;
+        child) build=$out/subdir ;;
+        executable) build=$tmp/build; out=$build/qualification ;;
+    esac
     for form in separate joined; do
         args=(--output "$out")
         if [[ $form == joined ]]; then args=("--output=$out"); fi
@@ -115,6 +120,11 @@ for kind in wheel sdist; do
     diff -u <(printf '%s\n' venv pip smoke certificate) "$tmp/proof"
     FAIL_CHECKER=1 reject "${proof[@]}"
     : > "$tmp/proof"
+    cp "$dist/packages.json" "$tmp/valid"
+    sed 's/"sha256":/"sha256":"incorrect","sha256":/' "$tmp/valid" > "$dist/packages.json"
+    reject "${proof[@]}"
+    [[ ! -s $tmp/proof ]]
+    mv "$tmp/valid" "$dist/packages.json"
     ln -s "$artifact" "$dist/core/other-$artifact"
     reject "${proof[@]}"
     rm "$dist/core/other-$artifact"

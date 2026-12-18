@@ -12,7 +12,7 @@ case ${1:-} in
         ;;
 esac
 build=$(realpath -m -- "${QUALIFICATION_BUILD:-$root/build/qualification}")
-# A build in OUT would create the evidence directory even during a dry plan.
+# Keep OUT separate from the build directory and all files the build creates.
 output=
 for ((i=1; i<=$#; i++)); do
     case ${!i} in
@@ -22,7 +22,7 @@ for ((i=1; i<=$#; i++)); do
 done
 if [[ -n $output ]]; then
     output=$(realpath -m -- "$output")
-    if [[ $build == "$output" || $build == "$output/"* ]]; then
+    if [[ $build == "$output" || $build == "$output/"* || $output == "$build/"* ]]; then
         build=$(mktemp -d)
         trap 'rm -rf -- "$build"' EXIT
     fi

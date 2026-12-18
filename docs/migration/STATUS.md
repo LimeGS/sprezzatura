@@ -47,6 +47,9 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Verification and limits
 
+At `64cda87`, all 112 Linux Release tests passed with the offline quantization
+and fibre quality suites enabled. The tests used tmpfs for temporary data.
+
 At `40b31c7`, the native and historical [SLIM profilers](slim-direct.md#pinned-comparisons)
 produced identical UV hashes for seven meshes on each of two GTX 1660 cards.
 The largest difference in initial or final FP64 energy was `1.78e-15`.
@@ -57,8 +60,11 @@ reference builds produced identical SDK wheels. The local Docker socket was
 unavailable for the scratch image check. The [science inventory](science-inventory.md)
 still lists one gap: historical block conversion needs an independent observation operator.
 
-The installed SDK and historical producer agreed on 71 observed nodes with
-zero anchor error and a maximum field difference of `3.30e-13` turns or less.
+The installed SDK and historical producer agreed on the mask of 71 observed
+nodes with zero anchor error. The SDK field differed from the analytic solution
+by at most `3.30e-13` turns. The largest difference between producers was
+`5.38e-13` turns or less. `FieldSource` returned the exact mask for the
+historical field used in the comparison.
 The masked corner test recovered `-0.5` turns. The extracted CPU solver and
 reconstruction each initialized eight shared objects without Python or CUDA.
 

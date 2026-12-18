@@ -729,12 +729,8 @@ class NativePrepared(unittest.TestCase):
         np.testing.assert_array_equal(
             mask, np.load(reference["field"]["mask"]["path"], allow_pickle=False)
         )
-        np.testing.assert_allclose(
-            field,
-            np.load(reference["field"]["path"], allow_pickle=False),
-            rtol=0,
-            atol=1e-10,
-        )
+        historical = np.load(reference["field"]["path"], allow_pickle=False)
+        np.testing.assert_allclose(field, historical, rtol=0, atol=1e-10)
         if receipt := os.environ.get("SPREZZATURA_CROSS_FRONTEND_RECEIPT"):
             with Path(receipt).open("x") as out:
                 json.dump(
@@ -758,6 +754,9 @@ class NativePrepared(unittest.TestCase):
                             "mask": artifact(data / "observed.npy"),
                             "verification": streamed,
                             "max_abs_error": float(np.max(abs(field - self.x))),
+                            "max_abs_vs_historical": float(
+                                np.max(abs(field - historical))
+                            ),
                         },
                     },
                     out,

@@ -78,6 +78,8 @@ and set `SPREZZATURA_LIBRARY` to its `libsprezzatura`. Rebuilding in place can i
 ```
 
 The first case checks the current SDK field against the analytic solution and the historical producer.
+The SDK receipt reports `max_abs_error` against the analytic solution and
+`max_abs_vs_historical` against the field published by the historical producer.
 It passes the original historical receipts to the [Studio reader](../../studio/tests/standalone/native_observation.py)
 with `-I -S`. Expect `PAUSED`, `FAILED` for the stale receipt and `COMPLETE` for the resumed generation.
 The masked corner has one free value. Its three edge weights are 2, 1 and 1.

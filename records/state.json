@@ -8,6 +8,12 @@
     "notebooks": {"colab_bash": 15, "bash_cells": 58, "sdk_examples": 2},
     "oracle_reference": "0bd9397f5c50de377e88e714e9d41ccfaec51acb",
     "offline_options": ["WF_FIBRE_QUALITY", "WF_QUANT_OFFLINE"],
+    "release_ctest": {
+      "revision": "64cda87fad461a1a68fd27f30c85fae9538145ad",
+      "passed": 112,
+      "failed": 0,
+      "log_sha256": "b6f49f535ae772ada233e8127e88227ac972f57988c0fb5a1613d6970eb4b823"
+    },
     "zarr_cpu": {
       "v2": 288,
       "v3": 384,
@@ -16,10 +22,12 @@
       "matching_source_files": 40
     },
     "cross_frontend": {
-      "receipt_sha256": "596d67e4736aeaf430a0e26d3922794cacfeef69f34e6757c5123de07b888f5d",
+      "receipt_sha256": "b19bf664ebff0b88e2bad4c31835104e296959e2e2bf5d44a89152d80085dae8",
+      "historical_mesh_receipt_sha256": "b0fe3b22eae9b8adde12de3c634840468c4288397a149e009493b41a71e4ff60",
       "observed_nodes": 71,
       "max_anchor_error": 0,
-      "max_abs_error": 3.290701044988964e-13,
+      "sdk_max_abs_vs_analytic": 3.290701044988964e-13,
+      "sdk_max_abs_vs_historical": 5.375699885235008e-13,
       "physical_acceptance": false
     },
     "paired_ramp": {

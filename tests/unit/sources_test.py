@@ -40,12 +40,19 @@ class ImportedHistory(unittest.TestCase):
             export_core_src(src)
             module = src / "field_solver.py"
             original = module.read_bytes()
+            cache = src / f"__pycache__/field_solver.{sys.implementation.cache_tag}.pyc"
+            py_compile.compile(
+                str(module),
+                cfile=str(cache),
+                doraise=True,
+                invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP,
+            )
+            self.assertTrue(verify_core_src(src))
+            export_core_src(src)
             module.write_text("marker = True")
             py_compile.compile(
                 str(module),
-                cfile=str(
-                    src / f"__pycache__/field_solver.{sys.implementation.cache_tag}.pyc"
-                ),
+                cfile=str(cache),
                 invalidation_mode=py_compile.PycInvalidationMode.UNCHECKED_HASH,
                 doraise=True,
             )

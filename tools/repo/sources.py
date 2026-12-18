@@ -6,7 +6,9 @@ import hashlib
 import io
 import json
 import os
+import py_compile
 import subprocess
+import sys
 import tempfile
 import tomllib
 from pathlib import Path
@@ -98,6 +100,31 @@ def core_modules(root=ROOT):
     return files
 
 
+def verify_core_cache(cache):
+    # Isolated (-I) reference tests write bytecode even with PYTHONDONTWRITEBYTECODE.
+    with tempfile.TemporaryDirectory() as tmp:
+        fresh = Path(tmp) / "expected.pyc"
+        for path in cache.iterdir():
+            name = path.name.partition(".")[0]
+            source = cache.parent / (name + ".py")
+            check(
+                path.name == f"{name}.{sys.implementation.cache_tag}.pyc"
+                and not path.is_symlink()
+                and path.is_file()
+                and source.is_file(),
+                f"unexpected Core cache entry {path}",
+            )
+            py_compile.compile(
+                str(source),
+                cfile=str(fresh),
+                doraise=True,
+                invalidation_mode=py_compile.PycInvalidationMode.TIMESTAMP,
+            )
+            check(
+                path.read_bytes() == fresh.read_bytes(), f"unverified bytecode {path}"
+            )
+
+
 def verify_core_src(destination, root=ROOT):
     check(not destination.parent.is_symlink(), "symlinked Core parent")
     if destination == root / "components/core/src":
@@ -108,18 +135,15 @@ def verify_core_src(destination, root=ROOT):
     existing = set()
     for path in destination.iterdir():
         check(not path.is_symlink(), f"symlink in Core sources: {path}")
-        if path.name == "__pycache__" and path.is_dir():
-            # Python can load unchecked bytecode even with -B and intact sources.
-            check(not any(path.iterdir()), f"move {path} aside before using Core")
-            continue
-        if path.name == "winding_field.egg-info" and path.is_dir():
+        if path.name in {"__pycache__", "winding_field.egg-info"} and path.is_dir():
             continue
         existing.add(path.name)
-    if not existing:
-        return False
-    tree = core_tree(root) + ":src"
-    inspect(root, destination, tree, len(existing))
-    return True
+    if existing:
+        inspect(root, destination, core_tree(root) + ":src", len(existing))
+    cache = destination / "__pycache__"
+    if cache.is_dir():
+        verify_core_cache(cache)
+    return bool(existing)
 
 
 def export_core_src(destination, root=ROOT):

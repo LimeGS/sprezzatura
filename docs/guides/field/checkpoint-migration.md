@@ -26,6 +26,13 @@ historical software separately. Keep both pins outside the archive and
 always supply them on restore. The checkpoint digest alone cannot detect
 a coordinated change to the run record and the archive report.
 
+For an interrupted first sweep, the SDK verifies the committed coordinates
+against the native block plan. It recognizes sequential ZYX order and its
+reverse by SHA-256. For other traversals or partial domains, pass the original
+integer N×3 array with `--order ORDER.npy` to both commands (Python:
+`order=path`). Keep that file with your inputs. Traversal validation accepts
+at most 1,048,576 grid blocks to bound memory for the native plan.
+
 ### Restore an older archive
 
 For an existing `sprezzatura-block-migration-v1` archive, use the same SDK

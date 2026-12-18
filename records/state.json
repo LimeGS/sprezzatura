@@ -11,6 +11,7 @@
     "restore": "make core-reference PYTHON=python3.12",
     "runtime": "science.txt installs only the SDK. reference.txt retains the paired Core and SDK wheels for comparisons.",
     "isolation_check": "tests/integration/sdk_without_core.py",
+    "recovery_check": "tests/integration/native_blocks.py checks traversal membership and coarse resume against the reference solver.",
     "scope": "Reference distribution preserved. Full numerical parity remains unqualified."
   },
   "core_verification": {

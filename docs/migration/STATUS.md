@@ -14,6 +14,8 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   `science.txt` installs the SDK alone. Use `reference.txt` for tests that
   compare the SDK against the historical Core. The arrays SDK uses NumPy
   and `WF_SOLVER_LIBRARY` for stencil preparation and checkpoint validation.
+  [Archive and rollback](../guides/field/checkpoint-migration.md) verify
+  the traversal for interrupted first sweeps and preserve coarse corrections.
   Historical warm-start conversion remains unavailable.
 - [Studio](../guides/studio/architecture.md) dispatches through the SDK and a
   private native worker queue. Use the [runbook](../guides/studio/runbook.md)

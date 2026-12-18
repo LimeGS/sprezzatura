@@ -190,7 +190,61 @@ def _validate_chunk(writer, raw, shape):
     )
 
 
-def _check_inventory(manifest):
+def _check_order(manifest, grid, order):
+    import numpy as np
+
+    from .plan import Plan
+    from .restrict import _integers
+
+    identity = manifest["identity"]
+    partial = identity.get("order_scope") == "partial"
+    total = math.prod(grid)
+    # Bound both the native visit table and the Nx3 traversal before allocating.
+    if total > 1 << 20:
+        raise ValueError("checkpoint inventory exceeds traversal limit")
+    if order is None:
+        if partial:
+            raise ValueError("partial checkpoint inventory requires the original order")
+        keys = np.indices(grid, dtype=np.int64).reshape(3, -1).T.copy()
+        if _hash(keys.astype("<i8", copy=False)) != identity["order_sha256"]:
+            keys = keys[::-1].copy()
+    else:
+        with Path(order).open("rb") as stream:
+            size = os.fstat(stream.fileno()).st_size
+            shape, fortran, dtype = _array_header(stream, size, "order")
+            if (
+                len(shape) != 2
+                or shape[1] != 3
+                or shape[0] > total
+                or dtype.kind not in "iu"
+            ):
+                raise ValueError("invalid checkpoint order")
+            keys = _integers(
+                np.fromfile(stream, dtype, math.prod(shape)).reshape(
+                    shape, order="F" if fortran else "C"
+                )
+            )
+    if _hash(keys.astype("<i8", copy=False)) != identity["order_sha256"]:
+        raise ValueError("checkpoint inventory requires the original order")
+    plan = Plan(
+        keys,
+        tuple(manifest["shape"]),
+        manifest["chunk"],
+        identity["halo"],
+        partial,
+        identity.get("colours", 0),
+    )
+    progress = manifest["progress"]
+    plan.validate_cursor(identity["sweeps"], progress["sweep"], progress["next_block"])
+    count = progress["next_block"] if progress["sweep"] == 1 else len(keys)
+    if any(
+        f"{z}-{y}-{x}" not in manifest["chunks"] for z, y, x in plan.ordered[:count]
+    ):
+        raise ValueError("checkpoint inventory differs from visit order")
+    return len(keys)
+
+
+def _check_inventory(manifest, order):
     progress = manifest["progress"]
     identity = manifest["identity"]
     # Standalone BlockStore snapshots can omit unobserved zero chunks.
@@ -200,7 +254,8 @@ def _check_inventory(manifest):
         or "order_sha256" in identity
     ):
         return
-    total = math.prod((n - 1) // manifest["chunk"] + 1 for n in manifest["shape"])
+    grid = tuple((n - 1) // manifest["chunk"] + 1 for n in manifest["shape"])
+    total = math.prod(grid)
     sweep = progress.get("sweep", 1)
     cursor = progress.get("next_block", 0)
     history = progress.get("completed_sweeps", [])
@@ -211,8 +266,12 @@ def _check_inventory(manifest):
         for item in history
     ):
         raise ValueError("invalid checkpoint sweep history")
-    if identity.get("order_scope") == "partial" and history:
-        total = history[0]["cores"]
+    if (
+        order is not None
+        or identity.get("order_scope") == "partial"
+        or (sweep == 1 and cursor and cursor != total)
+    ):
+        total = _check_order(manifest, grid, order)
     if (
         total < 1
         or type(sweep) is not int
@@ -257,7 +316,7 @@ def _copy_coarse(root, dest, progress):
                 raise ValueError("coarse digest differs")
 
 
-def _copy_generation(root, dest, snapshot, run):
+def _copy_generation(root, dest, snapshot, run, order):
     """Lease only the private copy for native readback and codec validation."""
     from .checkpoint import Writer
 
@@ -278,7 +337,7 @@ def _copy_generation(root, dest, snapshot, run):
     ):
         raise ValueError("malformed checkpoint manifest")
 
-    _check_inventory(manifest)
+    _check_inventory(manifest, order)
     dest.mkdir(mode=0o700)
     _copy_coarse(root, dest, manifest["progress"])
     _save(dest / "RUN.json", run)
@@ -347,6 +406,7 @@ def archive(
     *,
     checkpoint_sha256: str,
     run_sha256: str,
+    order: str | Path | None = None,
 ) -> dict:
     """Preserve one stopped generation without claiming a native warm start."""
     from .sweeps import _publish
@@ -371,7 +431,7 @@ def archive(
             stage = Path(tmp) / "archive"
             stage.mkdir(mode=0o700)
             try:
-                _copy_generation(root, stage / "rollback", snapshot, run)
+                _copy_generation(root, stage / "rollback", snapshot, run, order)
             except (TypeError, KeyError, AttributeError, OverflowError) as exc:
                 raise ValueError("malformed archive metadata") from exc
             _save(stage / "MIGRATION.json", _canonical(report))
@@ -388,6 +448,7 @@ def rollback(
     checkpoint_sha256: str,
     run_sha256: str | None = None,
     trust_legacy_report: bool = False,
+    order: str | Path | None = None,
 ) -> dict:
     """Restore the pinned legacy generation to a fresh directory, never in place."""
     if trust_legacy_report is True:
@@ -422,7 +483,7 @@ def rollback(
             ):
                 raise ValueError("rollback digest or run identity differs")
             stage = Path(tmp) / "run"
-            _copy_generation(backup, stage, snapshot, run)
+            _copy_generation(backup, stage, snapshot, run, order)
         except (TypeError, KeyError, AttributeError, OverflowError) as exc:
             raise ValueError("malformed rollback metadata") from exc
         locked()

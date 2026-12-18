@@ -78,7 +78,9 @@ void campaigns(const fs::path& root, Json receipt) {
     const Args fast{"sources", "source-tests", "source-counts", "unit", "plan-test", "certificate", "sdk-unit", "package-unit",
                     "cpu-package", "image", "notebooks", "native-profiles", "native-routes", "ci-runner",
                     "gpu-environment", "gpu-launcher", "studio-unit", "history", "sheet-replay", "docs-audit-test",
-                    "evidence", "ssh", "remote-cpu", "opencode", "paths", "core-boundary", "operation-science", "science-inventory"};
+                    "evidence", "ssh", "remote-cpu", "opencode", "paths", "core-boundary", "operation-science", "science-inventory",
+                    "cli-import", "golden-cpu", "matrix", "qualification", "catalog-test", "slim-replay",
+                    "slim-unit", "oracle-unit", "oracle-history", "fibre-history"};
     const auto exact = receipt.at("results").at(1);
     auto& jobs = receipt["results"];
     jobs = Json::array();
@@ -119,6 +121,16 @@ void campaigns(const fs::path& root, Json receipt) {
     corrupt("/cases", Json::array(), "invalid Schwarz receipt");
     corrupt("/cases/2/width", 1, "inconsistent Schwarz case");
     corrupt("/cases/3/relative_residual", 1e-11, "inconsistent Schwarz case");
+    for (auto key : {"p50", "p95", "p99", "rms"})
+        corrupt(string("/cases/2/") + key, 1e-13, "inconsistent Schwarz case");
+    corrupt("/cases/4/p50", -1, "inconsistent Schwarz case");
+    corrupt("/cases/4/p95", 0, "inconsistent Schwarz case");
+    corrupt("/cases/4/p99", 0, "inconsistent Schwarz case");
+    corrupt("/cases/4/rms", 0, "inconsistent Schwarz case");
+    corrupt("/cases/4/energy", -1, "inconsistent Schwarz case");
+    corrupt("/cases/4/residual_norm", 1e-10, "inconsistent Schwarz case");
+    corrupt("/cases/4/worst_zyx", Json{0, 0, 3}, "inconsistent Schwarz case");
+    corrupt("/cases/4/worst_zyx", Json{0, 0}, "inconsistent Schwarz case");
     corrupt("/cases/7/first_sweep_errors/2", 1, "inconsistent Schwarz sweep");
     corrupt("/interior_sweep_error", 1e-11, "invalid Schwarz receipt");
     jobs.back() = job("schwarz", {"python", "tools/oracles/schwarz_oracle.py", "exe", "--core", "core"}, report);
@@ -230,11 +242,17 @@ void run(const string& exe) {
     auto wrong = reference;
     wrong[0]["checks"]["core"]["receipt"]["commit"] = string(40, '0');
     bad("/results/2/output", wrong.dump(), "inconsistent core identity");
-    for (auto key : {"kernel", "kernel_fallback"}) {
+    for (auto key : {"kernel", "kernel_fallback", "backend"}) {
         wrong = reference;
         wrong[0]["checks"]["core"]["receipt"][key] = "cuda";
         bad("/results/2/output", wrong.dump(), "inconsistent core identity");
     }
+    wrong = reference;
+    wrong[0]["checks"]["core"]["receipt"]["backend"] = "cpu";
+    auto cpu = receipt;
+    cpu["results"][2]["output"] = wrong.dump();
+    store(root, cpu);
+    require(evidence::rows(root).at(2).at("status") == "INCONCLUSIVE", "explicit Core CPU backend");
 
     auto legacy = receipt;
     legacy["results"][1] = job("oracle", {"/bin/python3.12", "tools/oracle.py", "--native", "exe",

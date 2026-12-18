@@ -35,6 +35,16 @@ inline const std::map<string, std::pair<string, string>> checks{
     {"core-boundary", {"P01", "Core boundary tests must exit successfully."}},
     {"operation-science", {"P01", "Operation science tests must exit successfully."}},
     {"science-inventory", {"P01", "Science inventory tests must exit successfully."}},
+    {"cli-import", {"P01", "CLI import tests must exit successfully."}},
+    {"golden-cpu", {"P01", "CPU reference tests must exit successfully."}},
+    {"matrix", {"P01", "Matrix tests must exit successfully."}},
+    {"qualification", {"P01", "Qualification tool tests must exit successfully."}},
+    {"catalog-test", {"P01", "Catalog tests must exit successfully."}},
+    {"slim-replay", {"P01", "SLIM replay tests must exit successfully."}},
+    {"slim-unit", {"P01", "SLIM unit tests must exit successfully."}},
+    {"oracle-unit", {"P01", "Oracle unit tests must exit successfully."}},
+    {"oracle-history", {"P01", "Historical oracle tests must exit successfully."}},
+    {"fibre-history", {"P01", "Historical fibre tests must exit successfully."}},
     {"studio-unit", {"P01", "Standalone Studio tests must exit successfully."}},
     {"sources", {"P00", "Git trees, reviewed changes, materialized bytes and 1120 source records agree."}},
     {"source-tests", {"P00", "Source integrity regression tests must exit successfully."}},
@@ -135,6 +145,7 @@ inline void validate_cases(const string& name, const Args& command, const Json& 
                     "inconsistent numeric pass");
             if (role == "core") {
                 require(!report.contains("kernel") && !report.contains("kernel_fallback") &&
+                        (!report.contains("backend") || report.at("backend") == "cpu") &&
                         report.value("commit", "") == commit && report.value("dtype", "") == "float64" &&
                         report.value("preconditioner", "") == "jacobi" && report.value("reason", "") == "converged",
                         "inconsistent core identity");
@@ -173,7 +184,27 @@ inline void validate_cases(const string& name, const Args& command, const Json& 
     }
 }
 
-// No field is recorded for Schwarz. These checks establish internal consistency only.
+// Schwarz records summary statistics without the field. Check their internal consistency.
+inline void schwarz_metrics(const Json& row, const Fixture& fixture) {
+    const auto& problem = fixture.problem;
+    const auto& worst = row.at("worst_zyx");
+    const string error = "inconsistent Schwarz case";
+    require(worst.is_array() && worst.size() == problem.shape.size(), error);
+    for (size_t i = 0; i < worst.size(); ++i)
+        require(worst[i].is_number_integer() && worst[i] >= 0 && worst[i] < problem.shape[i], error);
+
+    const double maximum = number(row.at("max")), rms = number(row.at("rms"));
+    const double p50 = number(row.at("p50")), p95 = number(row.at("p95")), p99 = number(row.at("p99"));
+    const double residual = number(row.at("relative_residual"));
+    const double norm = number(row.at("residual_norm"));
+    // With twelve samples the nearest-rank 95th and 99th percentiles both select the maximum.
+    require(row.at("support") == Json{{"union", problem.size()}, {"lost", 0}, {"gained", 0}} &&
+            row.at("out_of_range") == 0 && 0 <= p50 && p50 <= p95 && p95 == p99 && p99 == maximum &&
+            maximum <= fixture.atol && maximum / std::sqrt(problem.size()) <= rms && rms <= maximum &&
+            number(row.at("energy")) >= 0 && norm >= 0 && norm / fixture.ref.scale() == residual &&
+            residual <= rtol, error);
+}
+
 inline void schwarz(const Args& command, const Json& report, Json& inputs) {
     const auto first = launcher(command, "schwarz_oracle");
     const bool core = first == 2 && command.size() == 5 && command[3] == "--core" &&
@@ -200,16 +231,13 @@ inline void schwarz(const Args& command, const Json& report, Json& inputs) {
             const auto& row = results.at(index++);
             const auto& sweeps = row.at("sweeps");
             const auto& errors = row.at("first_sweep_errors");
-            const double residual = number(row.at("relative_residual"));
-            const double maximum = number(row.at("max"));
             require(row.at("case") == name && row.at("width") == width && row.at("factor") == factor &&
                     row.at("status") == "PASS" && hex(row.at("generation").get<string>()) &&
-                    row.at("support") == Json{{"union", fixture.problem.size()}, {"lost", 0}, {"gained", 0}} &&
-                    row.at("out_of_range") == 0 && residual >= 0 && residual <= rtol &&
-                    maximum >= 0 && maximum <= fixture.atol && sweeps.is_number_integer() &&
+                    sweeps.is_number_integer() &&
                     sweeps >= 0 && sweeps <= 512 && (sweeps == 0) == (name == "constant") &&
                     errors.is_array() && errors.size() == std::min<size_t>(4, sweeps.get<size_t>()),
                     "inconsistent Schwarz case");
+            schwarz_metrics(row, fixture);
             for (const auto& value : errors)
                 require(number(value) >= 0 && number(value) <= fixture.atol, "inconsistent Schwarz sweep");
         }

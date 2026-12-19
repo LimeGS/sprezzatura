@@ -47,11 +47,14 @@ run_campaigns() {
                 cp "$output/multigpu.json" "$destination/"
             fi
             if [[ $failed == 0 ]]; then
-                for log in installed-identity cuda-slim cuda-cudss-direct cuda-notebook cuda-field cuda-field-multi gpu-single gpu-multi multigpu; do
-                    if [[ -f "$output/$log.log" ]]; then
-                        cp "$output/$log.log" "$destination/"
-                    fi
-                done
+                job=gpu-single
+                [[ $action == test-multigpu ]] && job=gpu-multi
+                if [[ -f "$output/$job.log" ]]; then
+                    cp "$output/$job.log" "$destination/"
+                fi
+                if [[ -d "$output/$job/receipts" ]]; then
+                    cp -R "$output/$job/receipts" "$destination/receipts"
+                fi
             fi
         else
             failed=1

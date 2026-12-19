@@ -103,10 +103,11 @@ directory with unused output paths.
 
 The former `cuda-notebook` and `cuda-cudss-direct` Python comparisons were
 removed with the historical Core and CLI Python distributions. The active
-extended GPU job runs `native-e2e`, `real-crop`, per-device `cuda_field.py`
-checks, `cuda-slim`, and the native direct-ABI `slim-profile` check.
-`cuda-slim` exercises the production SLIM path against the native volume
-workflow; `slim-profile` retains the candidate profile in `slim-profile.log`.
+extended GPU job runs `native-e2e`, `real-crop`, per-device
+`oracle-<device>` checks calling `cuda_field.py`, `slim`, and the native
+direct-ABI `slim-profile` check. `slim` exercises the production SLIM path
+against the native volume workflow; `slim-profile` retains the candidate
+profile in `slim-profile.log`.
 The production selection and full-sheet performance qualification remain
 separate. The field checks also cover FP32 Jacobi and the FP64 residual.
 Use two visible devices for the multi-GPU comparison.

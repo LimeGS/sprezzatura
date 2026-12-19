@@ -43,11 +43,6 @@ class Constraints:
         if not np.isfinite(self.group_sum).all():
             raise ValueError("nonfinite constraint group weight")
 
-    def constant_gauge(self, precision=np.float64):
-        from sprezzatura.restrict import constant_gauge
-
-        return constant_gauge(self, precision)
-
     @property
     def digest(self):
         h = hashlib.sha256()

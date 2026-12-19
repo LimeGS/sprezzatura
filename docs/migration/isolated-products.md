@@ -61,11 +61,9 @@ installation can have many direct and transitive dependencies. No product
 module runs during the metadata measurement. Measure actual import and
 command latency in a fully provisioned profile.
 
-## Hosted dependency cache
+## Workflow checks
 
-The separate installed-science job fingerprints the dependency locks, build
-constraints and environment versions together. An exact cache hit still runs
-a fresh hash-locked installation. On a miss the workflow saves the external
-uv cache before building a candidate wheel. The candidate and pytest install
-use a separate cache. There is no fallback key. Cache availability depends on
-GitHub's branch and cache state.
+The nightly Linux pilot workflow runs the isolated-product script and its
+regression test against freshly built distributions in separate empty
+environments. The checks do not restore a hosted dependency cache. Their
+receipt records the executed installation and the artifact hashes.

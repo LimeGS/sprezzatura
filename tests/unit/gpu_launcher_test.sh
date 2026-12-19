@@ -34,10 +34,17 @@ mock make <<'SH'
 [[ $CUDAARCHS == 89 && $2 == "OUT=$OUT/$1" ]]
 if [[ -n $CHANGE_CHECKOUT ]]; then echo changed > tools/ci/qualify_gpu.sh; fi
 echo "$1" >> "$OUT-campaigns"
-mkdir "$OUT/$1"
+mkdir -p "$OUT/$1"
 cd "$OUT/$1"
 echo '{}' > result.json
 sha256sum result.json > SHA256
+job=gpu-single
+[[ $1 == test-multigpu ]] && job=gpu-multi
+echo "$job" > "$job.log"
+mkdir -p "$job/receipts"
+printf 'slim\n' > "$job/receipts/slim.log"
+printf 'profile\n' > "$job/receipts/slim-profile.log"
+printf 'oracle\n' > "$job/receipts/oracle-0.log"
 if [[ $1 == test-cuda && $INJECT_FAILURE == 1 ]]; then exit 1; fi
 SH
 mock nvidia-smi <<'SH'
@@ -127,5 +134,15 @@ for failure in 0 1; do
     diff -u <(echo 2) "$OUT-devices"
     diff -u <(printf 'test-cuda\ntest-multigpu\n') "$OUT-campaigns"
 done
+for action in test-cuda test-multigpu; do
+    job=gpu-single
+    [[ $action == test-multigpu ]] && job=gpu-multi
+    diff -u <(printf '%s\n' "$job") "$work/default-0/receipts/$action/$job.log"
+    diff -u <(printf 'slim\n') "$work/default-0/receipts/$action/receipts/slim.log"
+    diff -u <(printf 'profile\n') "$work/default-0/receipts/$action/receipts/slim-profile.log"
+    diff -u <(printf 'oracle\n') "$work/default-0/receipts/$action/receipts/oracle-0.log"
+done
+[[ ! -e "$work/default-1/receipts/test-cuda/gpu-single.log" ]]
+diff -u <(printf 'gpu-multi\n') "$work/default-1/receipts/test-multigpu/gpu-multi.log"
 export OUT=$work/changed
 expect 1 'changed during qualification' env CHANGE_CHECKOUT=yes "${launch[@]}" --single

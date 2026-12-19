@@ -299,8 +299,10 @@ the other installed jobs. The comparison requires successful package
 identity and CTest checks. CPU verification and release qualification also
 run this chain. See [local grid sampling](../guides/surfaces/native-ct.md).
 
-The migration workflow runs the Linux installation with the CLI's hashed lock.
-It tests CT, restart and cross-host transfer through surface generation.
+The nightly Linux migration job builds the full engine with CT, inference,
+workflow and offline suites enabled, runs the native CTest suite and the
+Colab workflow check, runs clang-tidy when installed, and exercises the
+installed Studio, worker, REST, MCP and browser checks against that build.
 The Apple Silicon native and SDK job requires a separate manual run.
 See the [runner setup and dispatch instructions](ci-runner.md).
 A workflow definition does not establish that a remote job ran.
@@ -341,9 +343,11 @@ start when the runner starts the job. Queue time is separate.
 The nightly run tests the tip of `main`. A failure there blocks the next release.
 GPU and Apple Silicon checks remain manual.
 Check the tested commit and individual results before promotion.
-The installed science job installs the locked CPU dependencies and the
-current wheels into a fresh environment with hash checking. A passing job
-result stands on the executed receipt, not a cached outcome.
+The nightly pilot job builds the distributions, runs the SDK arrays checks
+in a fresh NumPy-only environment with hash-checked SDK installation, checks
+the isolated products and compares the Python-free runtime. The installed
+science job runs the full native suite and installed Studio/browser checks.
+A passing job result stands on the executed receipt, not a cached outcome.
 
 The separate [Lean workflow](../../.github/workflows/lean-pilot.yml) runs the
 proof build and native axiom audit. Use its logs to assess that commit. A

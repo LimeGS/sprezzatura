@@ -1,4 +1,4 @@
-// CPU V-cycle reference for the dyadic graphs of amg_oracle.py.
+// CPU V-cycle reference for the AMG oracle graph fixtures.
 // It is independent of the native solver and has no Python runtime dependency.
 #include "common.hpp"
 

@@ -126,6 +126,13 @@ Plan plan(const string& action, const fs::path& out, const string& head, const s
     if (lean || studio) {
         add("packages", {"env", "PYTHON=" + py, "bash", "tools/packaging/packages.sh", dist});
     }
+    if (verify) {
+        add("sdk-without-core",
+            {"bash", "tools/qualification/sdk_without_core.sh", dist,
+             (build / ("libwf_solver"s + suffix)).string(),
+             (build / ("libsprezzatura"s + suffix)).string(), py, science},
+            {"packages", "ct-native", "installed-identity"});
+    }
     if (lean) {
         add("proofs", {"lake", "--wfail", "build"}, {}, "components/core/lean-verification");
         add("native-certificate", {"make", "-f", "tools/qualification/native_certificate.mk",

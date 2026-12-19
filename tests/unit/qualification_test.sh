@@ -25,7 +25,7 @@ fields+=" field-coarse field-energy field-exact"
 cpu="native pcg schwarz $sampling $fields amg-native profiles"
 lean="packages proofs native-certificate axioms"
 studio="isolated-products worker-image studio-install studio web-install web-build"
-verify="fast $cpu $lean $studio chromium browser"
+verify="fast $cpu packages sdk-without-core proofs native-certificate axioms $studio chromium browser"
 for action in test-cpu test-ct test-cuda test-multigpu test-resume verify-lean runtime-check contract-check \
               test-studio e2e verify qualify; do
     "${run[@]}" "$action" --plan --output "$tmp/no output" > "$tmp/$action"
@@ -63,6 +63,8 @@ jq -e --arg head "$(git rev-parse HEAD)" --arg out "$tmp/no output" --arg root "
         "tools/qualification/installed_identity.sh","--root",$root] and
     $jobs["isolated-products"].argv == ["env",("PYTHON=" + env.PYTHON),"bash",
         "tools/qualification/isolated_products.sh",($out + "/distributions")] and
+    $jobs["sdk-without-core"].requires == ["packages","ct-native","installed-identity"] and
+    ($jobs["sdk-without-core"].argv | index("tools/qualification/sdk_without_core.sh") != null) and
     $jobs.packages.argv == ["env",("PYTHON=" + env.PYTHON),"bash",
         "tools/packaging/packages.sh",($out + "/distributions")] and
     $jobs.axioms.argv == ["bash","tools/qualification/check_axioms.sh"] and

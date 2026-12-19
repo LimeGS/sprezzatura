@@ -637,12 +637,12 @@ class Standalone(unittest.TestCase):
             finally:
                 os.close(fd)
                 thread.join()
+            self.assertEqual(len(outcome), 1)
             value = outcome[0]
             if observed:
                 if isinstance(value, Exception):
-                    self.assertNotIn("busy", str(value))
-                else:
-                    self.assertTrue(value.ok)
+                    self.fail(f"verification failed after lease observation: {value}")
+                self.assertTrue(value.ok, value.error)
                 break
             if isinstance(value, Exception) and "busy" in str(value):
                 continue

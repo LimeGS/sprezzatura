@@ -64,30 +64,40 @@ class Constraints:
             raise ValueError("invalid gauge weight or group")
         if not np.isfinite(data).all():
             raise ValueError("invalid gauge coefficient")
+        low_fp32, high_fp32 = (
+            float(np.finfo(np.float32).tiny),
+            float(np.finfo(np.float32).max),
+        )
+        tiny = float(np.finfo(np.float64).tiny)
         if fp32:
-            low, high = float(np.finfo(np.float32).tiny), float(np.finfo(np.float32).max)
-            for value in (*weights, *data):
-                if value and not low <= abs(float(value)) <= high:
+            for value in weights:
+                if value and not low_fp32 <= abs(float(value)) <= high_fp32:
+                    raise ValueError("gauge weight outside normal FP32 range")
+            for value in data:
+                if value and not low_fp32 <= abs(float(value)) <= high_fp32:
                     raise ValueError("gauge coefficient outside normal FP32 range")
         rows = matrix.shape[0]
         slices = [data[indptr[i] : indptr[i + 1]] for i in range(rows)]
 
+        def checked(value, message):
+            if not math.isfinite(value):
+                raise ValueError(message)
+            if value and abs(value) < tiny:
+                raise ValueError("subnormal arithmetic")
+            return value
+
         def exact_same(a, b):
             parts = []
             for value in (*a, *(-np.asarray(b, dtype=np.float64))):
-                x = float(value)
-                if not math.isfinite(x):
-                    raise ValueError("invalid gauge coefficient")
+                x = checked(float(value), "invalid gauge coefficient")
                 remaining = []
                 for y in parts:
                     if abs(x) < abs(y):
                         x, y = y, x
-                    total = x + y
-                    if not math.isfinite(total):
-                        raise ValueError("constraint gauge exceeds binary64 range")
+                    total = checked(x + y, "constraint gauge exceeds binary64 range")
                     low = y - (total - x)
                     if low:
-                        remaining.append(low)
+                        remaining.append(checked(low, "subnormal arithmetic"))
                     x = total
                 if x:
                     remaining.append(x)
@@ -102,10 +112,10 @@ class Constraints:
             total = 0.0
             magnitude = 0.0
             for value in slices[i]:
-                total += float(value)
-                magnitude += abs(float(value))
-                if not (math.isfinite(total) and math.isfinite(magnitude)):
-                    raise ValueError("constraint gauge exceeds binary64 range")
+                total = checked(total + float(value), "nonfinite arithmetic")
+                magnitude = checked(
+                    magnitude + abs(float(value)), "nonfinite arithmetic"
+                )
             error = float(len(slices[i]) + 2) * eps * magnitude
             label = int(labels[i])
             if label < 0:

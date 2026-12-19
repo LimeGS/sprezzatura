@@ -34,7 +34,7 @@
     "dirty": false,
     "counts": {"PASS": 36},
     "native_sha256": "5f960d41f609c8c02f26f83ed3477afc7bcbe5af75c5a9483b9ec57bbfe7f8ad",
-    "verifier_sha256": "ee6a65550f7020353c97be65e9c6ee7e8e5c5466cc8544fe196f05f179f05f21",
+    "verifier_sha256": "37c980052b33c882b8d793da32384d924f3c5018ee06f4b019df7677fdc17060",
     "result_sha256": "615b90910a53455f6b3af0cd82614d4927d4f586d8db7b1cf7828634460a2a54",
     "evidence": "records/evidence/native-verify-f74b311.json",
     "sdk_without_core_tests": 10,

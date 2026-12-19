@@ -162,6 +162,79 @@ class Restriction(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "precision"):
             constant_gauge(archive, np.float16)
 
+    def test_independent_oracle_gauge_matches_native(self):
+        fixtures = (
+            ([[1.0, -1.0]], 1.0, [-1], np.float64, False, None),
+            ([[1.0, 0.0], [1.0, 0.0]], 1.0, [99, 99], np.float64, False, None),
+            ([[1.0, 0.0], [2.0, 0.0]], 1.0, [99, 99], np.float64, True, None),
+            ([[1.0, 0.0], [2.0, 0.0]], 1.0, [99, 99], np.float32, True, None),
+            (
+                [[1.0, -1.0 + 2.0**-30]],
+                1.0,
+                [-1],
+                np.float32,
+                None,
+                "not representable",
+            ),
+            (
+                [[1.0, -1.0]],
+                1e-40,
+                [-1],
+                np.float32,
+                None,
+                "gauge weight outside normal FP32 range",
+            ),
+            (
+                [[1e-40, -1e-40]],
+                1.0,
+                [-1],
+                np.float32,
+                None,
+                "gauge coefficient outside normal FP32 range",
+            ),
+            (
+                [[1e39, -1e39]],
+                1.0,
+                [-1],
+                np.float32,
+                None,
+                "gauge coefficient outside normal FP32 range",
+            ),
+            (
+                [[5e-324, -5e-324]],
+                1.0,
+                [-1],
+                np.float64,
+                None,
+                "subnormal arithmetic",
+            ),
+            ([[1.0, -1.0]], 5e-324, [-1], np.float64, False, None),
+        )
+        for matrix, weight, groups, precision, expected, message in fixtures:
+            rows = Constraints(matrix, weights=weight, groups=groups)
+            with self.subTest(
+                matrix=matrix, weight=weight, precision=precision
+            ):
+                native_error = oracle_error = None
+                try:
+                    native = constant_gauge(rows, precision)
+                except Exception as error:
+                    native_error = error
+                try:
+                    oracle = rows.constant_gauge(precision)
+                except Exception as error:
+                    oracle_error = error
+                if message is None:
+                    self.assertIsNone(native_error)
+                    self.assertIsNone(oracle_error)
+                    self.assertEqual(oracle, native)
+                    self.assertEqual(oracle, expected)
+                else:
+                    self.assertIsInstance(native_error, ValueError)
+                    self.assertIsInstance(oracle_error, ValueError)
+                    self.assertIn(message, str(native_error))
+                    self.assertEqual(str(oracle_error), str(native_error))
+
     def test_gauge(self):
         for coeff, expected in (
             ([[1, -1], [0, 0]], False),

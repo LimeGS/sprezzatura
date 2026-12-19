@@ -62,8 +62,6 @@ class Constraints:
         labels = np.asarray(self.groups, dtype=np.int64)
         if not np.isfinite(weights).all() or np.any(weights < 0):
             raise ValueError("invalid gauge weight or group")
-        if not np.isfinite(data).all():
-            raise ValueError("invalid gauge coefficient")
         low_fp32, high_fp32 = (
             float(np.finfo(np.float32).tiny),
             float(np.finfo(np.float32).max),
@@ -73,6 +71,9 @@ class Constraints:
             for value in weights:
                 if value and not low_fp32 <= abs(float(value)) <= high_fp32:
                     raise ValueError("gauge weight outside normal FP32 range")
+        if not np.isfinite(data).all():
+            raise ValueError("invalid gauge coefficient")
+        if fp32:
             for value in data:
                 if value and not low_fp32 <= abs(float(value)) <= high_fp32:
                     raise ValueError("gauge coefficient outside normal FP32 range")
@@ -89,15 +90,17 @@ class Constraints:
         def exact_same(a, b):
             parts = []
             for value in (*a, *(-np.asarray(b, dtype=np.float64))):
-                x = checked(float(value), "invalid gauge coefficient")
+                x = float(value)
                 remaining = []
                 for y in parts:
                     if abs(x) < abs(y):
                         x, y = y, x
-                    total = checked(x + y, "constraint gauge exceeds binary64 range")
+                    total = x + y
+                    if not math.isfinite(total):
+                        raise ValueError("constraint gauge exceeds binary64 range")
                     low = y - (total - x)
                     if low:
-                        remaining.append(checked(low, "subnormal arithmetic"))
+                        remaining.append(low)
                     x = total
                 if x:
                     remaining.append(x)

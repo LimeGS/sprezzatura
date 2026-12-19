@@ -20,7 +20,7 @@ chmod +x "$PYTHON"
 run=(bash tools/qualification/qualification.sh)
 ct="ct-configure ct-build ct-native"
 sampling="$ct ridge-contact installed-identity ct-sampling ct-zarr grid-reference"
-fields="sdk-rollback field-reference field-preconditioners field-schwarz field-plan field-relations"
+fields="sdk-rollback field-reference field-preconditioners field-restrict field-schwarz field-plan field-relations"
 fields+=" field-coarse field-energy field-exact"
 cpu="native pcg schwarz $sampling $fields amg-native profiles"
 lean="packages proofs native-certificate axioms"
@@ -91,7 +91,7 @@ jq -e 'all(.plan[]; (.argv | index("--with-reference") == null)) and
 [[ -f tools/ci/native_studio.sh ]]
 grep -Fq '$build/native_inference_chain' tests/scripts/check-cpp-package.sh
 
-printf '%s\n' python/sprezzatura/tests/{sdk_rollback,native_{field,preconditioners,schwarz,plan,relations,coarse,energy,exact}}.py > "$tmp/suites"
+printf '%s\n' python/sprezzatura/tests/{sdk_rollback,native_{field,preconditioners,restrict,schwarz,plan,relations,coarse,energy,exact}}.py > "$tmp/suites"
 jq -er '.plan[] | select(.name | test("^(field-|sdk-rollback$)")) |
     if .requires != ["ct-native","installed-identity"] then error(.name)
     elif .argv == [env.SCIENCE_PYTHON,"-I",.argv[2]]

@@ -209,6 +209,49 @@ class Restriction(unittest.TestCase):
                 "subnormal arithmetic",
             ),
             ([[1.0, -1.0]], 5e-324, [-1], np.float64, False, None),
+            (
+                [
+                    [2.0**-1022 + 2.0**-1074, 2.0**-1022],
+                    [2.0**-1022 + 2.0**-1074, 2.0**-1022],
+                ],
+                1.0,
+                [99, 99],
+                np.float64,
+                False,
+                None,
+            ),
+            (
+                [[1.0, 5e-324, -5e-324, -1.0]],
+                1.0,
+                [-1],
+                np.float64,
+                False,
+                None,
+            ),
+            (
+                [[np.nan, 1.0]],
+                1.0,
+                [-1],
+                np.float64,
+                None,
+                "invalid gauge coefficient",
+            ),
+            (
+                [[1e308, 1e308]],
+                1.0,
+                [-1],
+                np.float64,
+                None,
+                "nonfinite arithmetic",
+            ),
+            (
+                [[np.nan, 1.0]],
+                1e-40,
+                [-1],
+                np.float32,
+                None,
+                "gauge weight outside normal FP32 range",
+            ),
         )
         for matrix, weight, groups, precision, expected, message in fixtures:
             rows = Constraints(matrix, weights=weight, groups=groups)

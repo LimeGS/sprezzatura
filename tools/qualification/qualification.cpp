@@ -31,6 +31,7 @@ const std::pair<string, string> fields[] = {
     {"sdk-rollback", "python/sprezzatura/tests/sdk_rollback.py"},
     {"field-reference", "python/sprezzatura/tests/native_field.py"},
     {"field-preconditioners", "python/sprezzatura/tests/native_preconditioners.py"},
+    {"field-restrict", "python/sprezzatura/tests/native_restrict.py"},
     {"field-schwarz", "python/sprezzatura/tests/native_schwarz.py"},
     {"field-plan", "python/sprezzatura/tests/native_plan.py"},
     {"field-relations", "python/sprezzatura/tests/native_relations.py"},

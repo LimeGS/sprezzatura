@@ -1,10 +1,12 @@
 // Independent C-NUM-010 reference. The candidate supplies only process outputs.
 #include "native_certificate.hpp"
 
+#include <algorithm>
 #include <bit>
 #include <cerrno>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <fcntl.h>
 #include <fstream>
 #include <iomanip>
@@ -594,7 +596,7 @@ Json prepare_witness(const fs::path& binary, const fs::path& root, const Fixture
     return witness;
 }
 
-void check_model(const string& raw, const Model& model, const Field& field) {
+string model_source(const Model& model, const Field& field) {
     require(field.size() == model.count(), "incomplete model support");
     int scale = 1;
     auto include = [&](double x) {
@@ -639,7 +641,81 @@ void check_model(const string& raw, const Model& model, const Field& field) {
                 "def x : QField := ⟨fun i => (values.entry i).1, 1, by decide⟩\n"
                 "theorem closed : (rows.all fun r => r.terms.all fun t => decide (t.1 < nodeCount)) = true"
                 " := by decide\nend CertifiedField\n";
-    require(raw == expected.str(), "Lean model differs from prepared observations or decoded witness");
+    return expected.str();
+}
+
+void check_model(const string& raw, const Model& model, const Field& field) {
+    require(raw == model_source(model, field),
+            "Lean model differs from prepared observations or decoded witness");
+}
+
+Result lean_certificate(const Model& model, size_t block, const Field& field) {
+    require(block > 0 && field.size() == model.count(), "invalid Lean certificate request");
+    const auto project = [&] {
+        if (const auto* configured = std::getenv("WF_LEAN_PROJECT"); configured && *configured)
+            return fs::canonical(configured);
+        return fs::canonical(fs::current_path() / "components/core/lean-verification");
+    }();
+    require(fs::is_regular_file(project / "lakefile.lean"), "missing Lean proof project");
+    // Build the pinned proof library once before checking generated owner proofs.
+    static bool built = false;
+    if (!built) {
+        auto result = run({"lake", "--wfail", "build", "WindingPilot"}, project);
+        require(result.status == 0, "Lean proof library build failed: " + result.out + result.err);
+        built = true;
+    }
+    Workspace temp;
+    const auto work = temp.root / "lean";
+    fs::create_directories(work / "owners");
+    write(work / "FieldModel.lean", model_source(model, field));
+    const auto lean_path = string("LEAN_PATH=") + work.string();
+    auto check = [&](const string& relative, bool compile) {
+        auto args = vector<string>{"env", lean_path, "lake", "env", "lean", "-DwarningAsError=true",
+                                  "--root=" + work.string()};
+        if (compile)
+            args.insert(args.end(), {"-o", (work / fs::path(relative).replace_extension(".olean")).string()});
+        args.push_back((work / relative).string());
+        return run(args, project);
+    };
+    auto result = check("FieldModel.lean", true);
+    if (result.status != 0) return result;
+    vector<string> modules;
+    for (size_t lo = 0; lo < field.size(); lo += block) {
+        const auto hi = std::min(lo + block, field.size());
+        std::ostringstream name;
+        name << "Owner" << std::setw(16) << std::setfill('0') << lo;
+        const auto module = name.str();
+        const auto relative = "owners/" + module + ".lean";
+        write(work / relative,
+              "import FieldModel\nopen WindingPilot.Owned CertifiedField\n"
+              "set_option maxRecDepth 100000\nset_option maxHeartbeats 0\nnamespace " + module +
+              "\ndef nodes := List.range' " + std::to_string(lo) + " " + std::to_string(hi - lo) +
+              "\ntheorem checked : checkOwner rows free anchors x nodes = true := by decide\nend " + module + "\n");
+        result = check(relative, true);
+        if (result.status != 0) return result;
+        modules.push_back(module);
+    }
+    std::ostringstream composition;
+    composition << "import FieldModel\n";
+    for (const auto& module : modules) composition << "import owners." << module << "\n";
+    composition << "open WindingPilot.Owned WindingPilot.Optimality CertifiedField\n"
+                   "set_option maxRecDepth 100000\nset_option maxHeartbeats 0\n"
+                   "def partition : List (List Nat) := [";
+    for (size_t i = 0; i < modules.size(); ++i) {
+        if (i) composition << ", ";
+        composition << modules[i] << ".nodes";
+    }
+    composition << "]\ndef p := sparseProblem nodeCount rows free anchors\n"
+                   "theorem certified_global_minimum : Feasible p x ∧ ∀ y : QField, Feasible p y →\n"
+                   "    ((y.den : Int) * y.den) * objectiveNumerator p x ≤ "
+                   "((x.den : Int) * x.den) * objectiveNumerator p y := by\n"
+                   "  apply checkOwners_sound nodeCount rows free anchors x partition closed\n"
+                   "  · decide\n"
+                   "  · simp only [partition, List.all_cons, List.all_nil, Bool.and_self";
+    for (const auto& module : modules) composition << ", " << module << ".checked";
+    composition << "]\n";
+    write(work / "GlobalMinimum.lean", composition.str());
+    return check("GlobalMinimum.lean", false);
 }
 
 // These tiny historical bundles use single-disk ZIP32, stored or raw DEFLATE.

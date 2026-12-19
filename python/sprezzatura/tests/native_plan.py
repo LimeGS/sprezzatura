@@ -104,5 +104,118 @@ class Schedule(unittest.TestCase):
         self.assertLess(events.index(("done", 15)), events.index(("commit", 8)))
         self.assertEqual([i for name, i in events if name == "refresh"], [2])
 
+    def test_provider_exception_prevents_first_publication(self):
+        keys = np.array([[0, 0, i] for i in range(4)], np.int64)
+        plan = Plan(keys, (1, 1, 8), 2, 1, False, 8)
+        chunks = {}
+        cursor = {"next_block": 0}
+
+        def prepare(sweep, block, stamp, reads):
+            raise LookupError("missing block source")
+
+        with self.assertRaisesRegex(LookupError, "missing block source"):
+            plan.run(
+                1,
+                1,
+                0,
+                2,
+                plan.coupled(None),
+                stop=lambda: False,
+                policy=None,
+                begin=lambda sweep, start: True,
+                prepare=prepare,
+                refresh=lambda i: None,
+                submit=lambda i: None,
+                collect=lambda i: None,
+                commit=lambda sweep, i: (
+                    chunks.__setitem__(i, i),
+                    cursor.update(next_block=i + 1),
+                ),
+            )
+        self.assertEqual(chunks, {})
+        self.assertEqual(cursor["next_block"], 0)
+
+    def test_frozen_and_guarded_colours_refresh_reused_provider_buffers(self):
+        shape = (1, 1, 12)
+        keys = np.array([[0, 0, i] for i in range(6)], np.int64)
+        for guarded in (False, True):
+            with self.subTest(guarded=guarded):
+                plan = Plan(keys, shape, 2, 1, False, 8)
+                coupled = plan.coupled(None) if guarded else 0
+                self.assertEqual(bool(coupled), guarded)
+
+                def run(workers):
+                    field = np.zeros(12, np.float64)
+                    local = {}
+                    scratch = np.empty(1, np.float64)
+                    read_buffer = np.empty(1, np.int64)
+                    refreshed = []
+
+                    def read_nodes(i):
+                        if i == 0:
+                            return None
+                        current = plan.ordered[i]
+                        previous = plan.ordered[i - 1]
+                        if int(current[2] & 1) != int(previous[2] & 1):
+                            return None
+                        low = plan.bounds(previous)[0]
+                        read_buffer[0] = low[2]
+                        return read_buffer
+
+                    def load(i):
+                        nodes = read_nodes(i)
+                        if nodes is None:
+                            return 0.0
+                        scratch[:] = field[nodes]
+                        return float(scratch[0])
+
+                    def prepare(sweep, i, stamp, reads):
+                        if reads is not None:
+                            nodes = read_nodes(i)
+                            if nodes is not None:
+                                reads.append(nodes.copy())
+                        local[i] = load(i)
+                        return True
+
+                    def refresh(i):
+                        refreshed.append(i)
+                        local[i] = load(i)
+
+                    def commit(sweep, i):
+                        key = plan.ordered[i]
+                        low, high = plan.bounds(key)[:2]
+                        value = 1.0 + local[i]
+                        field[low[2] : high[2]] = value
+
+                    plan.run(
+                        1,
+                        1,
+                        0,
+                        workers,
+                        coupled,
+                        stop=lambda: False,
+                        policy=None,
+                        begin=lambda sweep, start: True,
+                        prepare=prepare,
+                        refresh=refresh,
+                        submit=lambda i: None,
+                        collect=lambda i: None,
+                        commit=commit,
+                    )
+                    return field, refreshed
+
+                serial, serial_refreshed = run(1)
+                parallel, parallel_refreshed = run(2)
+                np.testing.assert_array_equal(parallel, serial)
+                self.assertEqual(serial_refreshed, [])
+                if guarded:
+                    self.assertEqual(parallel_refreshed, [2, 4, 5])
+                    np.testing.assert_array_equal(
+                        serial, np.repeat([1.0, 1.0, 2.0, 2.0, 3.0, 3.0], 2)
+                    )
+                else:
+                    self.assertEqual(parallel_refreshed, [])
+                    np.testing.assert_array_equal(serial, np.ones(12))
+
 if __name__ == "__main__":
     unittest.main()

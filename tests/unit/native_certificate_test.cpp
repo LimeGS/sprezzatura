@@ -346,14 +346,22 @@ void replay(const fs::path& binary, const vector<Fixture>& tests) {
         {"grid", "673a2e1de8c4a53111342deae69d355b53ed0875d5e169d087703ed63f00e7a3"},
         {"seeded", "375532d5251c6c62cdd1fd5ba7e030216491523616a4f56bfaf662706503e3ae"}};
     Workspace temp;
-    size_t sessions = 0, generations = 0;
+    size_t sessions = 0, generations = 0, accepted = 0, rejected = 0;
     for (const auto& test : tests) {
         auto root = temp.root / test.name;
         auto result = prepare_witness(binary, root, test);
         auto hash = result.at("request_sha256").get<string>();
         require(hash == expected.at(test.name), test.name + " request changed: " + hash);
         for (const auto& solver : test.solvers) {
-            require(decode(root / solver.tag, solver.tag, test).second == test.fields.back(), "decoded witness");
+            const auto field = decode(root / solver.tag, solver.tag, test).second;
+            require(field == test.fields.back(), "decoded witness");
+            auto lean = lean_certificate(test.model, test.block, field);
+            require(lean.status == 0, "Lean certification failed for " + test.name + "/" + solver.tag +
+                                          ": " + lean.out + lean.err);
+            ++accepted;
+            auto perturbed = field;
+            perturbed.back() += 1;
+            if (lean_certificate(test.model, test.block, perturbed).status != 0) ++rejected;
             if (test.name == "coupled") {
                 const auto states = expected_states(test, solver.tag);
                 for (string suffix : {"-solve", "-lost-1", "-lost-2"})
@@ -365,7 +373,8 @@ void replay(const fs::path& binary, const vector<Fixture>& tests) {
         }
     }
     require(sessions == 10 && generations == 21, "incomplete replay");
-    std::cout << "10 native sessions, 21 generations checked; Lean verification not requested\n";
+    require(accepted == 10 && rejected == 10, "incomplete Lean witness campaign");
+    std::cout << "10 native sessions, 21 generations, 10 Lean certifications and 10 perturbations checked\n";
 }
 } // namespace
 

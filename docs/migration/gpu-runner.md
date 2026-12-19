@@ -101,22 +101,15 @@ directory with unused output paths.
 
 ## Historical solver checks
 
-The `cuda-notebook` job runs the integrated notebook on analytical CT,
-AFV and phase inputs. It checks the native CUDA field kernel and the digest
-of the library built for this run. The SDK then exports a turn with resident
-FP64 SLIM, checks the TIFXYZ product and resumes the export.
-It compares per-turn receipt hashes in the same workspace. The published notebook
-export remains a separate case in `cuda-cli`.
-
-`test-cuda` includes the production CuPy SLIM checks and a separate
-[iterative C++ cuDSS comparison](slim-direct.md). The latter builds a
-temporary library against the installed CUDA 12 headers and libraries.
-It checks a single step against an independent dense oracle and compares
-CuPy with C++ on seven cases up to 18,432 faces. Inspect the energy histories,
-UV errors, repeatability, memory samples and transfer counts in
-`cuda-cudss-direct.log`. Production selection and full-sheet performance
-qualification remain separate. The field checks also cover FP32 Jacobi
-and the FP64 residual. Use two visible devices for the multi-GPU comparison.
+The former `cuda-notebook` and `cuda-cudss-direct` Python comparisons were
+removed with the historical Core and CLI Python distributions. The active
+extended GPU job runs `native-e2e`, `real-crop`, per-device `cuda_field.py`
+checks, `cuda-slim`, and the native direct-ABI `slim-profile` check.
+`cuda-slim` exercises the production SLIM path against the native volume
+workflow; `slim-profile` retains the candidate profile in `slim-profile.log`.
+The production selection and full-sheet performance qualification remain
+separate. The field checks also cover FP32 Jacobi and the FP64 residual.
+Use two visible devices for the multi-GPU comparison.
 
 ## Before merge
 

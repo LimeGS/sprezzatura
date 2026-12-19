@@ -6,9 +6,11 @@ from pathlib import Path
 import unittest
 from fractions import Fraction
 
+from scipy.optimize import minimize
+
 import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from oracle import Constraints as Rows
+from oracle import Constraints as Rows, dense_field_operator
 from sprezzatura import EngineError
 from sprezzatura.relations import robust_weights, solve_with_relations
 
@@ -195,6 +197,74 @@ class NativeRelations(unittest.TestCase):
             "rtol": 1e-9,
         }
         before = (rows.digest, hinge.digest, kwargs["initial"].copy(), fixed.copy())
+        normal, rhs = dense_field_operator(
+            target,
+            weights,
+            kwargs["spacing"],
+            pairs=kwargs["pairs"],
+            lam=kwargs["lam"],
+            reference=kwargs["reference"],
+            reference_weight=kwargs["reference_weight"],
+        )
+        constraint_matrix = rows.matrix.toarray()
+        separation_matrix = hinge.matrix.toarray()
+        row_weights = np.asarray(rows.weights, dtype=np.float64)
+        row_targets = np.asarray(rows.targets, dtype=np.float64)
+        row_groups = np.asarray(rows.groups, dtype=np.int64)
+        lower_weights = np.asarray(hinge.weights, dtype=np.float64)
+        lower_targets = np.asarray(hinge.targets, dtype=np.float64)
+        group_ids = [g for g in sorted(set(row_groups.tolist()) - {-1})]
+        group_index = {g: i for i, g in enumerate(group_ids)}
+        fixed_mask = np.isfinite(fixed).ravel()
+        fixed_values = np.nan_to_num(fixed.ravel())
+        free = ~fixed_mask
+        delta = kwargs["robust_delta"]
+
+        def independent(y):
+            field = fixed_values.copy()
+            field[free] = y[: int(free.sum())]
+            centers = y[int(free.sum()) :]
+            residual = constraint_matrix @ field - row_targets
+            objective = 0.5 * field @ normal @ field - rhs @ field
+            gradient = normal @ field - rhs
+            center_gradient = np.zeros(len(group_ids))
+            for index, weight in enumerate(row_weights):
+                group = int(row_groups[index])
+                centered = residual[index] - (
+                    centers[group_index[group]] if group >= 0 else 0.0
+                )
+                if abs(centered) <= delta:
+                    objective += 0.5 * weight * centered * centered
+                    score = weight * centered
+                else:
+                    objective += weight * delta * (abs(centered) - 0.5 * delta)
+                    score = weight * float(np.clip(centered, -delta, delta))
+                gradient += score * constraint_matrix[index]
+                if group >= 0:
+                    center_gradient[group_index[group]] -= score
+            hinge_residual = separation_matrix @ field - lower_targets
+            active = hinge_residual < 0
+            objective += 0.5 * float(
+                np.sum(lower_weights[active] * hinge_residual[active] ** 2)
+            )
+            gradient += (
+                separation_matrix[active].T
+                @ (lower_weights[active] * hinge_residual[active])
+            )
+            return objective, np.r_[gradient[free], center_gradient]
+
+        start = np.r_[np.zeros(int(free.sum())), np.zeros(len(group_ids))]
+        optimum = minimize(
+            independent,
+            start,
+            jac=True,
+            method="L-BFGS-B",
+            options={"ftol": 1e-14, "gtol": 1e-12, "maxiter": 5000},
+        )
+        self.assertTrue(optimum.success, optimum.message)
+        expected = fixed_values.copy()
+        expected[free] = optimum.x[: int(free.sum())]
+        expected = expected.reshape(weights.shape)
         baseline = None
         for policy in ["jacobi", "amg", "spectral"]:
             with self.subTest(policy=policy):
@@ -204,6 +274,7 @@ class NativeRelations(unittest.TestCase):
                 self.assertLessEqual(info["relative_residual"], 1e-9)
                 self.assertEqual(info["gauge"], {"kind": "fixed", "count": 1})
                 self.assertEqual(len(info["robust_factors"]), rows.matrix.shape[0])
+                np.testing.assert_allclose(result, expected, atol=5e-6, rtol=5e-6)
                 if baseline is None:
                     baseline = (result, info)
                 else:

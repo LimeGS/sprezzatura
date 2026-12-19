@@ -127,10 +127,10 @@ Plan plan(const string& action, const fs::path& out, const string& head, const s
         add("packages", {"env", "PYTHON=" + py, "bash", "tools/packaging/packages.sh", dist});
     }
     if (lean) {
+        add("proofs", {"lake", "--wfail", "build"}, {}, "components/core/lean-verification");
         add("native-certificate", {"make", "-f", "tools/qualification/native_certificate.mk",
                                    "BUILD=" + binary.parent_path().string(), "BINARY=" + binary.string(),
-                                   "test"}, {"native"});
-        add("proofs", {"lake", "--wfail", "build"}, {}, "components/core/lean-verification");
+                                   "test"}, {"native", "proofs"});
         add("axioms", {"bash", "tools/qualification/check_axioms.sh"}, {"proofs"});
     }
     if (studio) {
@@ -180,6 +180,7 @@ void isolate(const Check& job, const fs::path& out) {
     if (name == "profiles" || name == "studio" ||
         std::ranges::any_of(fields, [&](const auto& item) { return item.first == name; })) {
         set("WF_SOLVER_LIBRARY", out / "ct" / ("libwf_solver"s + suffix));
+        set("SPREZZATURA_LIBRARY", out / "ct" / ("libsprezzatura"s + suffix));
     }
     set("PATH", (out / "native").string() + ":" + env("PATH"));
     if (job.backend == "cpu") set("CUDA_VISIBLE_DEVICES", "");

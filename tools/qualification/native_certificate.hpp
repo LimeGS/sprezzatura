@@ -83,7 +83,9 @@ void check_sources(const fs::path& root, const Json& objective);
 void check_journal(const fs::path& folder, std::span<const State> states);
 void check_result(const Result& result, const Json& report, const Json& events, int status = 0);
 std::pair<string, Field> decode(const fs::path& folder, const string& tag, const Fixture& test);
+string model_source(const Model& model, const Field& field);
 void check_model(const string& raw, const Model& model, const Field& field);
+Result lean_certificate(const Model& model, size_t block, const Field& field);
 void check_bundle(const fs::path& path, const Json& receipt, size_t count, size_t block,
                   const Model* model = nullptr, const Field& field = {});
 Json prepare_witness(const fs::path& binary, const fs::path& root, const Fixture& test);

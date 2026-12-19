@@ -100,17 +100,42 @@ class Field(unittest.TestCase):
         field, info = solve_field(*args, **settings)
         self.assertEqual(field.dtype, np.dtype(np.float64))
         self.assertEqual(field.shape, self.shape)
-        tolerance = 1e-8 if settings["dtype"] == "float64" else 2e-4
-        for key in (
-            "converged",
-            "convergence_criterion",
-            "reason",
-            "gauge",
-            "dtype",
-            "preconditioner",
-            "preconditioner_metadata",
-        ):
-            self.assertIn(key, info)
+        tolerance = 1e-10 if settings["dtype"] == "float64" else 2e-4
+        self.assertEqual(
+            info["reason"], "converged" if info["converged"] else "maxiter"
+        )
+        self.assertEqual(info["convergence_criterion"], "residual")
+        fixed_values = (
+            None
+            if fixed is None
+            else int(np.count_nonzero(np.isfinite(host(fixed))))
+        )
+        if fixed_values:
+            expected_gauge = {"kind": "fixed", "count": fixed_values}
+        elif np.any(penalty):
+            expected_gauge = (
+                {
+                    "kind": "reference",
+                    "weighting": "nodal",
+                    "count": int(np.count_nonzero(penalty)),
+                }
+                if np.ndim(settings.get("reference_weight", 0.0))
+                else {
+                    "kind": "reference",
+                    "weight": float(settings.get("reference_weight", 0.0)),
+                }
+            )
+        elif constraints_anchored(constraints):
+            expected_gauge = {"kind": "constraints"}
+        else:
+            expected_gauge = {"kind": "zero", "flat_index": 0, "value": 0.0}
+        self.assertEqual(info["gauge"], expected_gauge)
+        if info["converged"]:
+            self.assertEqual(info["reason"], "converged")
+            self.assertLessEqual(info["relative_residual"], settings["rtol"])
+        else:
+            self.assertEqual(info["reason"], "maxiter")
+            self.assertGreater(info["relative_residual"], settings["rtol"])
         self.assertEqual(info["dtype"], settings["dtype"])
         self.assertEqual(info["backend"], "native")
         self.assertEqual(info["device"], "cpu")

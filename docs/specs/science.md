@@ -202,7 +202,7 @@ A timing distribution describes the measured workload and host. None of these co
 | --- | --- | --- | --- | --- | --- |
 | NUM-024 | `docs/explanation/prepared-spill.md` | IF a group exceeds the row budget, THEN the converter MUST reject it before enumerating pairs. | With 2,049 positive members and 2,097,152 available rows, expect a 2,098,176-row budget error without calling pair enumeration. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
 | NUM-025 | `docs/explanation/prepared-spill.md` | The converter MUST apply the output width limit after coefficient cancellation. | In the repeated-slot fixture, accept the five-term contrast at limit five. Reject the same row at limit four. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
-| NUM-026 | `docs/explanation/prepared-spill.md` | The spill verifier MUST evaluate the original coalesced observations independently of the expanded contrasts. | Compare windowed normals against the full original equations. Exercise a spilled solve with full restriction disabled. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
+| NUM-026 | `docs/explanation/prepared-spill.md` | The spill verifier MUST evaluate the original coalesced observations independently of the expanded contrasts. | Compare windowed normals against dense NumPy assembly of the full original equations. Exercise spilled constraint construction without full restriction. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
 
 ## C-NUM-009 Rational CPU oracle
 
@@ -229,26 +229,26 @@ A timing distribution describes the measured workload and host. None of these co
 
 ## C-NUM-010 Exact-minimum witnesses
 
-**Scope** The [witness checks](../explanation/certificate.md) validate five declared quadratic fixtures with the native certificate test and the Lean proof library.
+**Scope** The [witness checks](../explanation/certificate.md) validate five declared quadratic fixtures with the native certificate test, Lean owner proofs and the pinned Lean proof library.
 
 **Inputs** Use the fixture declarations, original operands, optional seed, expected trajectories and a native executable with seed support.
 
-**Preconditions** Use the pinned Lean toolchain for the proof build and the distribution under test. Check the published declarations and ownership partition against the concrete fixture.
+**Preconditions** Use the pinned Lean toolchain for the proof build and the native executable under test. Check the published declarations and ownership partition against the concrete fixture.
 
-**Postconditions** The native checker validates decoded fields, trajectories, receipts and proof bundle structure. The Lean library states the exact-minimum proposition for the declared model.
+**Postconditions** The native checker validates decoded fields, trajectories, receipts and proof bundles. Lean independently certifies each decoded witness field as an exact minimum; a unit perturbation of the final value fails the owner proof.
 
 **Invariants** An imported seed changes the initial iterate. The original objective and the zero-free reference remain fixed.
 
-**Failures** A changed objective or rewind fails without changing the journal. A malformed bundle or mismatched Lean declaration fails the checker.
+**Failures** A changed objective or rewind fails without changing the journal. A malformed bundle or mismatched Lean declaration fails the checker. A perturbed witness field fails the owner proof.
 
-**Effects** The test executes native sessions and creates temporary workspaces. Keep each distribution's checks with its hashes.
+**Effects** The test executes native sessions, generates temporary Lean proof files and creates temporary workspaces. Keep the campaign summary with the native executable hash.
 
 **Implementation** `tools/qualification/native_certificate.cpp`, `tests/unit/native_certificate_test.cpp`, `components/core/lean-verification/WindingPilot/Owned.lean`, `components/core/lean-verification/WindingPilot/Optimality.lean`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-029 | `docs/explanation/certificate.md` | The native certificate test MUST validate all five declared fixtures and ten native sessions. | Run the test with a native executable. Check all fixture witnesses, decoded sessions, receipts and journals. | TEST | `tests/unit/native_certificate_test.cpp` |
-| NUM-030 | `docs/explanation/certificate.md` | The native certificate test MUST reject malformed witness bundles and altered Lean models. | Mutate bundle members, owner partitions, hashes and declared rows. Require rejection. | TEST | `tests/unit/native_certificate_test.cpp` |
+| NUM-029 | `docs/explanation/certificate.md` | The campaign MUST require ten accepted fields across the five fixtures. | Run the certificate test with a native executable and the pinned Lean toolchain. Check all fixture witnesses, decoded sessions, receipts, journals and successful Lean owner proofs. | TEST | `tests/unit/native_certificate_test.cpp` |
+| NUM-030 | `docs/explanation/certificate.md` | The campaign MUST reject ten field perturbations and malformed witness bundles. | For each session, increase the final entry by one and require a failed owner proof. Mutate bundle members, owner partitions, hashes and declared rows. Require rejection. | TEST | `tests/unit/native_certificate_test.cpp` |
 | NUM-031 | `docs/explanation/certificate.md` | AFTER a lost commit event, the recovery run MUST reproduce the uninterrupted journal bytes. | Retry each committed cursor and compare all generation payloads and current pointers with continuous replay. Require byte equality. | TEST | `tests/unit/native_certificate_test.cpp` |
 
 ## C-NUM-011 Tile merge and initialization experiment

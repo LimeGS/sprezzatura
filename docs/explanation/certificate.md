@@ -9,13 +9,17 @@ make -f tools/qualification/native_certificate.mk test BINARY=/path/to/sprezzatu
 ```
 
 The `test` target checks witness integrity and rejects malformed bundles and
-altered Lean declarations. With `BINARY`, it also replays the native solver
-and validates the decoded fields, receipts and journals against the rational
-reference. The checker has no Python runtime dependency.
+altered Lean declarations. With `BINARY`, it replays the native solver,
+validates decoded fields, receipts and journals against the rational
+reference, and invokes the pinned Lean project to certify each of the ten
+witness fields with generated owner proofs and a global composition theorem.
+For every field, increasing its final entry by one makes the owner proof fail.
+The checker has no Python runtime dependency.
 
 The root `make verify-lean` campaign runs the pinned Lake proof build, the
 native axiom audit, the native certificate checks and packaging without a
-Python Core environment. See the
+Python Core environment. The `native-certificate` job depends on the proof
+build and passes the native executable to the checker. See the
 [witness contract](../specs/science.md#c-num-010-exact-minimum-witnesses).
 
 ## Fixed objectives and exact trajectories
@@ -70,12 +74,10 @@ Each session tests a retry after a lost event following a durable commit.
 It also tests relative resume with stale staging and continuous execution
 from the same initial state. The harness requires identical journal bytes.
 It requires rejection of a changed objective or rewind without journal
-mutation. The negative cases require rejection of changed prepared inputs,
-reports, original grid operands or seed. They also cover a different
-objective, a stale request digest and incomplete support. The checker
-validates the exact ZIP inventory, hashes, owner ranges and receipt. The
-separate `proofs` job builds the Lean library and the `axioms` job audits its
-transitive axioms.
+mutation. Tests cover changed sources and malformed or altered Lean models,
+owner partitions, bundles and receipts. The checker validates the exact ZIP
+inventory, hashes, owner ranges and receipt. The separate `proofs` job builds
+the Lean library and the `axioms` job audits its transitive axioms.
 
 ## Proven proposition
 

@@ -1,5 +1,5 @@
 // CPU V-cycle reference for the dyadic graphs of amg_oracle.py.
-// The historical installed-Core comparison remains a separate qualification check.
+// It is independent of the native solver and has no Python runtime dependency.
 #include "common.hpp"
 
 #include <algorithm>

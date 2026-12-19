@@ -2,12 +2,15 @@
 
 import json
 import os
+import sys
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 import numpy as np
 from sprezzatura import EngineError
-from sprezzatura.field import solve_field
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle import dense_field_solution
 from sprezzatura.schwarz import solve_schwarz
 
 
@@ -30,10 +33,14 @@ class Schwarz(unittest.TestCase):
         }
 
     def test_coarse_spaces_and_nonlocal_penalties(self):
-        expected, info = solve_field(
-            self.g, self.w, **self.common, dtype="float64", rtol=1e-13
+        expected, *_ = dense_field_solution(
+            self.g,
+            self.w,
+            self.common["spacing_xyz"],
+            fixed=self.common["fixed"],
+            pairs=self.common["pairs"],
+            lam=self.common["lam"],
         )
-        self.assertTrue(info["converged"])
         for kind in ("trilinear", "aggregation"):
             for limit in (0, 1000):
                 events = []
@@ -80,10 +87,14 @@ class Schwarz(unittest.TestCase):
             "local_preconditioner": "jacobi",
             "rtol": 1e-9,
         }
-        expected, reference = solve_field(
-            self.g, self.w, **self.common, dtype="float64", rtol=1e-13
+        expected, *_ = dense_field_solution(
+            self.g,
+            self.w,
+            self.common["spacing_xyz"],
+            fixed=self.common["fixed"],
+            pairs=self.common["pairs"],
+            lam=self.common["lam"],
         )
-        self.assertTrue(reference["converged"])
         for restricted in (False, True):
             with self.subTest(restricted=restricted):
                 fresh, info = solve_schwarz(

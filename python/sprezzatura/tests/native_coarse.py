@@ -1,9 +1,13 @@
 """Compare the installed host Galerkin path with independent global operators."""
 
+import hashlib
 import itertools
+import json
 import math
-import threading
+import os
 import sys
+import tempfile
+import threading
 from pathlib import Path
 import unittest
 
@@ -12,6 +16,7 @@ import scipy.sparse as sp
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from oracle import assemble_free_operator, trilinear_prolongation
 from sprezzatura import EngineError
+from sprezzatura import EngineError, PreparedRun
 from sprezzatura.coarse import CoarseSpace
 from sprezzatura.restrict import StencilConstraints, prepare
 
@@ -239,6 +244,84 @@ class NativeCoarse(unittest.TestCase):
             run(3, "fail")
         self.assertIs(error.exception, failure)
         self.assertEqual(calls, [0, 1, 2, 3])
+
+    def test_ordered_reduction_matches_across_restart_and_worker_count(self):
+        shape = (2, 3, 8)
+        rng = np.random.default_rng(9)
+        target = rng.normal(size=(*shape, 3)).astype(np.float32)
+        weights = (1 + np.indices(shape)[2] / 10).astype(np.float32)
+        observed = np.ones(shape, bool)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+
+            def artifact(path):
+                return {
+                    "path": path.name,
+                    "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
+                }
+
+            paths = {}
+            for name, data in (
+                ("target", target),
+                ("weights", weights),
+                ("observed", observed),
+            ):
+                paths[name] = root / (name + ".npy")
+                np.save(paths[name], data)
+            settings = {
+                "schema": "sprezzatura-native-v1",
+                "frame": "synthetic/coarse",
+                "sheet_step": 1.0,
+                "calibration": "analytic",
+                "grid": {
+                    "shape_zyx": list(shape),
+                    "origin_xyz": [0, 0, 0],
+                    "spacing_xyz": [1, 1, 1],
+                },
+                "observations": {
+                    name: artifact(path) for name, path in paths.items()
+                },
+                "solver": {
+                    "rtol": 1e-12,
+                    "block_size": 3,
+                    "coarse_factor": 2,
+                    "workers": 1,
+                    "mode": "session",
+                },
+            }
+            recipe = root / "recipe.json"
+
+            def snapshot(run):
+                state = Path(run.workspace) / "state"
+                return {
+                    entry.name: entry.read_bytes()
+                    for entry in sorted(state.iterdir())
+                }
+
+            def execute(name, workers, restart):
+                settings["solver"]["workers"] = workers
+                recipe.write_text(json.dumps(settings))
+                run = PreparedRun(recipe, root / name)
+                if restart:
+                    first = run.execute("build", 1)
+                    self.assertEqual(first["status"], "PAUSED")
+                    self.assertEqual(first["result"]["iterations"], 1)
+                    result = run.execute("resume", 2)
+                else:
+                    result = run.execute("build", 2)
+                self.assertEqual(result["status"], "PAUSED")
+                self.assertEqual(result["result"]["iterations"], 2)
+                return result, snapshot(run)
+
+            straight = {workers: execute(f"straight-{workers}", workers, False) for workers in (1, 3)}
+            restarted = {workers: execute(f"restart-{workers}", workers, True) for workers in (1, 3)}
+            for workers in (1, 3):
+                self.assertEqual(straight[workers][1], restarted[workers][1])
+                self.assertEqual(straight[workers][0], restarted[workers][0])
+            self.assertEqual(straight[1][1], straight[3][1])
+            self.assertEqual(
+                straight[1][0]["result"], straight[3][0]["result"]
+            )
 
 if __name__ == "__main__":
     unittest.main()

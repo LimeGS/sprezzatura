@@ -98,10 +98,10 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | SDK-009 | `docs/adr/0008-prepared-cpu.md` | IF grid edges exceed the selected row budget, THEN the adapter MUST reject the grid before loading observations. | Present a resident 32 × 32 × 64 grid. Expect rejection of 191,488 edges before the observation reader runs. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
-| SDK-010 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST preserve the observation mask independently of positive gradient weights. | Read the cross-frontend publication through FieldSource. Expect the original mask exactly and 71 observed nodes. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
+| SDK-010 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST preserve the observation mask independently of positive gradient weights. | Resume the 3 × 4 × 6 prepared fixture. Expect the original mask exactly and 71 observed nodes. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
 | SDK-011 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST preserve finite fixed values exactly. | Verify the resumed cross-frontend fixture. Expect fixed_storage_max_error equal to zero. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
 | SDK-012 | `docs/adr/0008-prepared-cpu.md` | The adapter MUST verify the decoded field against the original constraints. | Resume the cross-frontend fixture to 128. Expect global_converged=true and an equal independent verification report. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
-| SDK-013 | `docs/ref/sdk.md` | WHILE the verifier measures the global residual, the adapter MUST retain the shared generation lock. | During global residual verification, try a nonblocking exclusive lock on state. Expect BlockingIOError for build, resume and verify. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
+| SDK-013 | `docs/ref/sdk.md` | WHILE the verifier checks a prepared publication, the adapter MUST retain the shared workspace lock. | Run chunked prepared verification and try a nonblocking exclusive lock on the workspace. Expect BlockingIOError during verification and a successful completion after it. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
 | SDK-132 | `docs/ref/sdk.md` | The arrays SDK MUST run without the historical Python Core. | Install NumPy and the SDK with the matching host library. Check stencil restriction, resident and spilled rows, global residuals and byte-exact archive restoration. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
 
 ## C-SDK-005 Resident field solve
@@ -148,7 +148,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| SDK-017 | `docs/ref/field-dispatch.md` | The native block preparation MUST refresh exterior reads on every visit. | Exercise frozen and guarded colours with reused provider buffers. Expect unchanged exterior support and matching serial and parallel fields. | TEST | `engine/tests/blocks.cpp` |
+| SDK-017 | `docs/ref/field-dispatch.md` | The native block preparation MUST refresh exterior reads on every visit. | Exercise frozen and guarded colour batches with a reused provider buffer. Expect refresh events for guarded hazards and matching serial and parallel fields. | TEST | `python/sprezzatura/tests/native_plan.py` |
 | SDK-018 | `docs/ref/field-dispatch.md` | WHEN a sweep checkpoint resumes, the scheduler MUST continue from the committed cursor. | Resume a paused workspace. Compare the final field, receipt and retained sweep hashes with an uninterrupted run. | TEST | `engine/tests/sweeps.cpp` |
 | SDK-019 | `docs/ref/field-pipeline.md` | IF a selected native library is unavailable, THEN the SDK MUST reject the native solve without CPU fallback. | Use a missing library path. Expect EngineError and a library diagnostic. | TEST | `python/sprezzatura/tests/native_field.py` |
 
@@ -199,7 +199,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | --- | --- | --- | --- | --- | --- |
 | SDK-024 | `docs/ref/sdk.md` | The global verifier MUST leave the published generation unchanged. | Resume a paused native workspace and verify it. Expect the same receipt and an unchanged workspace snapshot. | TEST | `python/sprezzatura/tests/workflow_sdk.py` |
 | SDK-025 | `docs/ref/sdk.md` | WHEN the caller extends a sweep budget, the SDK MUST preserve the original generation. | Extend a paused native sweep in a separate workspace. Expect matching committed fields and an unchanged source snapshot. | TEST | `python/sprezzatura/tests/workflow_sdk.py` |
-| SDK-026 | `docs/ref/sdk.md` | IF a prepared field lacks global convergence, THEN the extractor MUST reject the request. | Request extraction after the first incomplete cross-frontend step. Expect a ValueError identifying the convergence requirement. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
+| SDK-026 | `docs/ref/sdk.md` | IF a prepared field lacks global convergence, THEN the adapter MUST report the incomplete publication without publishing a field. | Verify a prepared build paused after the first step. Expect status PAUSED with reason incomplete and no published field directory. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
 
 ## C-SDK-009 Integrated scroll notebook
 

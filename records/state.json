@@ -167,7 +167,7 @@
     "baseline": "82b468d",
     "synthetic_queue_restart": {"attempts": 10000, "warm_seconds": [2.05, 2.16, 2.16]},
     "contract": "studio/README.md#upload-and-backup-recovery",
-    "tests": ["studio/tests/integration/test_storage_recovery.py", "studio/tests/unit/test_backup.py", "studio/tests/unit/test_restore_progress.py", "studio/tests/integration/native_queue.py", "studio/apps/web/e2e/reference-ui.spec.ts", "tests/unit/sdk_commands_test.py"],
+    "tests": ["studio/tests/integration/test_storage_recovery.py", "studio/tests/unit/test_backup.py", "studio/tests/unit/test_restore_progress.py", "studio/tests/integration/native_queue.py", "studio/apps/web/e2e/reference-ui.spec.ts", "python/sprezzatura/tests/sdk_commands_test.py"],
     "qualified": false
   },
   "opencode_workflow": {
@@ -1586,22 +1586,22 @@
   },
   "public_entry_review": {
     "date": "2026-12-14",
-    "inventory": "docs/migration/science-map.csv",
+    "inventory": "records/inventory/science-map.csv",
     "definitions": 3429,
     "public_names_unclassified": 0,
     "qualified": false
   },
   "native_data_routes": {
     "date": "2026-12-14",
-    "guide": "docs/native-workflow.md",
+    "guide": "docs/tutorials/native-workflow.md",
     "crop": "PHerc0139 CPU",
     "physical_review": "unassessed",
     "qualified": false
   },
   "science_and_routes": {
     "date": "2026-12-14",
-    "inventory": "docs/migration/science-map.csv",
-    "operation_replay": "docs/migration/operation-replay.md",
+    "inventory": "records/inventory/science-map.csv",
+    "operation_replay": "docs/migration/qualification.md#release-evidence",
     "local_https": "docs/migration/studio-loopback.md",
     "deployed_acceptance": false,
     "qualified": false
@@ -1653,7 +1653,7 @@
   },
   "local_event_log": {
     "date": "2026-12-14",
-    "guide": "docs/native-events.md",
+    "guide": "docs/guides/operations/native-events.md",
     "contracts": ["C-OPS-015", "C-OPS-016", "C-OPS-017"],
     "schema": "schemas/events.json",
     "readers": ["monitor", "report"],
@@ -2258,8 +2258,8 @@
     "qualified": false,
     "rollback": "Restore the previous matching wheels, libraries and stopped workspace copy together. Keep reference execution defaults.",
     "gpu_setup": {
-      "entrypoint": "tools/prepare_gpu.sh",
-      "launcher": "tools/qualify_gpu.sh",
+      "entrypoint": "tools/ci/prepare_gpu.sh",
+      "launcher": "tools/ci/qualify_gpu.sh",
       "profile": "cu128",
       "installed_files_verified": 301,
       "single_device": "test-cuda only",
@@ -2442,7 +2442,7 @@
       "studio_api": 27,
       "colab_cpu": 14,
       "colab_export": "REQUIRES_GPU",
-      "evidence": "docs/migration/evidence/20261212-cpu.json",
+      "evidence": "records/evidence/20261212-cpu.json",
       "sha256": "9df97bee2b4c51bfa50fbb999e11522eaafefb84c584e893090a5dfb29105dec"
     }
   },
@@ -3750,7 +3750,7 @@
     ],
     "notebook_count": 15,
     "root_sdk_notebooks_preserved": 2,
-    "unit_test": "tests/unit/notebooks_test.py",
+    "unit_test": "tests/unit/notebooks_test.sh",
     "limits": "Unit tests verify JSON schema, pure-Python AST, Colab metadata, relative doc links, ASD-STE100 prose/comment rules, README links, and CLI subcommands; synthetic CPU smoke runs exercise CLI recipes locally, while Colab GPU inference and Drive mounts are interactive runtime workflows.",
     "physical_review": "unassessed"
   },

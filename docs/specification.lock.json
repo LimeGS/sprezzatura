@@ -21,7 +21,7 @@
     "C-NUM-007": "0baece8ecc7753100e20c40a3e459f2c82b12359020b822306a866be66bb70c8",
     "C-NUM-008": "e44a8d5c7675b05740639a0fe803c4c396aa97a83cac57321d215142d4075ac2",
     "C-NUM-009": "83a29aa2414d18a73596069bbfd0a15a7308fcdb34bea89ef592666e6bd82a73",
-    "C-NUM-010": "ff77165b00a20c776c65f61b51d7c38965fabc83b7a0324d42395c9c3441582e",
+    "C-NUM-010": "e52df7c637f10e60711f59e5d3ace45f26fc6924b6b6d4c89d32d53c86e9217b",
     "C-NUM-011": "3c997b23b66c952767f8ce1c5947a073073d1bf864a21b6d975a2479634bb852",
     "C-NUM-012": "22fd046766f87e23844a611b8a626d7c49a702cdea25a55344c87d785d7b5abd",
     "C-OPS-001": "1e8cb7d7f5e84c48038bc5a8cf5381fba67a85ba61b34baf7224b6ccf59a7bd5",
@@ -500,7 +500,7 @@
     ],
     "NUM-026": [
       "MUST",
-      "a6bd36125ee0484bc9cf06f446f6c85a0a2ee0e3cdc5450b0505676e5e42b8f9"
+      "3c6c3d1baedfe20bd693a16dece776e6635b260008ccd236f8d2d5399e586c1a"
     ],
     "NUM-027": [
       "MUST",
@@ -512,11 +512,11 @@
     ],
     "NUM-029": [
       "MUST",
-      "a604adfbecdab65f8cc8553e62618243d4f8661248ea40adbb2d15a26eec4095"
+      "20a3920a1e8c4b68acd88aacae13b81517669c7b100d187b618d47908e7ea15a"
     ],
     "NUM-030": [
       "MUST",
-      "f74d9e9936090c3767943b90e525c3ef3453633866a8794b18b7fd4efe3f7221"
+      "79120aad68f7cdcc8d4f59b9c12e2ee61b092127b6eb8bf6c2c54f1d9aa340bd"
     ],
     "NUM-031": [
       "MUST",
@@ -956,7 +956,7 @@
     ],
     "SDK-010": [
       "MUST",
-      "773b9b792736fb94c3c76998f9881273346d521a144a8fdb2916cf08b590b1fb"
+      "b5838a0d66755bec52ba8783243562f266944d764702a013fc9d5ab6f845e922"
     ],
     "SDK-011": [
       "MUST",
@@ -968,7 +968,7 @@
     ],
     "SDK-013": [
       "MUST",
-      "0fdf5ec0b7243ec9ceca2ca5f9aef3cb89ce9d544b7f131d3c658d0e58b47e7c"
+      "4ca7bf79cb95b397214e303f2b0dc1e2104d194c34533065cdd9a925b6237c19"
     ],
     "SDK-014": [
       "MUST",
@@ -984,7 +984,7 @@
     ],
     "SDK-017": [
       "MUST",
-      "e3df8d9bc727c992885f5b34559e6f751c0275001f391c38b5b114f0c1f40fed"
+      "f81ebd338e48c6f6dbab7f21a90183bb494d51a807e23fca84f5431d9a4892c2"
     ],
     "SDK-018": [
       "MUST",
@@ -1020,7 +1020,7 @@
     ],
     "SDK-026": [
       "MUST",
-      "41ecc13e842bafde372944cd1c537e4ab3187b90beea288f4e07a630f64d46e3"
+      "57d0dee3c548d5b58458f3966b438fa4b5afcc33ae04062e0d34e5c8094caf63"
     ],
     "SDK-027": [
       "MUST",

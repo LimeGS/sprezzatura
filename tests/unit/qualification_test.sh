@@ -23,7 +23,7 @@ sampling="$ct ridge-contact installed-identity ct-sampling ct-zarr grid-referenc
 fields="sdk-rollback field-reference field-preconditioners field-schwarz field-plan field-relations"
 fields+=" field-coarse field-energy field-exact"
 cpu="native pcg schwarz $sampling $fields amg-native profiles"
-lean="packages native-certificate proofs axioms"
+lean="packages proofs native-certificate axioms"
 studio="isolated-products worker-image studio-install studio web-install web-build"
 verify="fast $cpu $lean $studio chromium browser"
 for action in test-cpu test-ct test-cuda test-multigpu test-resume verify-lean runtime-check contract-check \

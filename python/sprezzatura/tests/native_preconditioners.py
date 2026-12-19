@@ -38,7 +38,7 @@ class Preconditioners(unittest.TestCase):
         self.assertEqual(info["backend"], "native")
         self.assertEqual(info["gauge"], gauge)
         self.assertAlmostEqual(info["residual_scale"], scale, delta=1e-10 * max(1, scale))
-        np.testing.assert_allclose(saved, expected, atol=1e-8, rtol=1e-8)
+        np.testing.assert_allclose(saved, expected, atol=1e-9, rtol=1e-9)
         if fixed is not None:
             mask = np.isfinite(fixed)
             np.testing.assert_array_equal(saved[mask], fixed[mask])

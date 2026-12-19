@@ -318,19 +318,13 @@ analytic ramp. Its demonstration stops at the mesh.
 Continue the prepared example with an explicit raw field level. For winding
 number `W`, use `W * sheet_step`. The value 1.7 below is from the installed
 integration fixture. Choose a level that intersects your supported field.
-
-```python
-from sprezzatura.surfaces import extract
-
-surface = extract(run, "mesh-run", levels=[1.7], render=False)
-if surface["status"] != "MESH_READY" or not surface["levels"][0]["faces"]:
-    raise RuntimeError("No completed mesh at the requested level")
-```
-
-Extraction verifies the saved generation read-only and requires native and
-global convergence. It uses the published mask and geometry. Keep the
-mesh directory separate from the solver workspace. Geometry previews are
-optional. CT sampling requires the original scan in the same spatial frame.
+Use the native [mesh command](../guides/surfaces/native-mesh.md) or
+`commands.prepared_mesh` with a native surface recipe containing the field
+and mask. `PreparedRun` publishes no field until its field stage completes;
+a paused build reports `status="PAUSED"` on `execute("verify")` and publishes
+no field directory. Keep the mesh directory separate from the solver
+workspace. Geometry previews are optional. CT sampling requires the original
+scan in the same spatial frame.
 
 For sheet export, use the native recipe and CLI described in the
 [native sheets guide](../guides/surfaces/native-sheets.md):

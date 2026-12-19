@@ -116,11 +116,11 @@ See [the private GPU runner](gpu-runner.md) for the two-device procedure.
   requires the runtime and contract checks before starting Studio's
   browser suite and live smoke test. Shut down the disposable stack with
   `make -C studio dev-down` after examining the logs.
-- `qualify` adds the GPU checks, candidate CLI comparison, Studio checks
-  and the browser/worker path to local verification. It uses freshly
-  built distributions. Before accepting any result it also checks the
-  phase, component identities, operation inventory and pending release
-  evidence including real volumes, macOS and OIDC.
+- `qualify` adds the GPU checks, Studio checks and the browser/worker path
+  to local verification. It uses freshly built distributions. Before
+  accepting any result it also checks the phase, component identities,
+  operation inventory and pending release evidence including real volumes,
+  macOS and OIDC.
   See the [migration status](STATUS.md) for open gates.
   Review external receipts, hardware profiles, benchmark gates,
   recovery and physical evidence separately before a release decision.

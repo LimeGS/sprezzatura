@@ -1,5 +1,6 @@
 """Exercise the installed arrays SDK in a fresh environment with NumPy only."""
 
+import fcntl
 import hashlib
 import io
 import json
@@ -7,6 +8,8 @@ import os
 import subprocess
 import sys
 import tempfile
+import threading
+import time
 import unittest
 from importlib.util import find_spec
 from pathlib import Path
@@ -14,8 +17,10 @@ from unittest.mock import patch
 
 import numpy as np
 from sprezzatura import (
+    PreparedRun,
     _constraint_spill,
     checkpoint,
+    commands,
     global_residual,
     migration,
     prepared,
@@ -248,6 +253,70 @@ class Standalone(unittest.TestCase):
             list(prepared._stencils(paged, 1024, spill=True)),
         )
 
+
+    def test_spill_verifier_windows_match_original_normals(self):
+        from sprezzatura import _constraint_spill as spill
+
+        rng = np.random.default_rng(823)
+        shape = (3, 4, 6)
+        n = 49
+        slots = rng.integers(0, np.prod(shape), size=(n, 6))
+        coeff = rng.integers(-4, 5, size=(n, 6)) / 4
+        slots[0, 1] = slots[0, 0]
+        coeff[0, :2] = [0.25, 0.75]
+        labels = rng.integers(-1, 5, n)
+        labels[labels == 4] = 2**62
+        weights = rng.uniform(0.2, 1.2, n)
+        weights[::7] = 0
+        coeff[8] = 0
+        labels[7:9] = 2
+        arrays = {
+            "nodes": np.asfortranarray(slots, dtype=">u8"),
+            "coefficients": np.asfortranarray(coeff, dtype=">f8"),
+            "weights": weights,
+            "targets": rng.normal(size=n),
+            "groups": labels,
+            "shape_zyx": shape,
+        }
+        with patch.object(spill, "_SLOTS", 12):
+            paged = spill.SpillConstraints(arrays, shape, 1024)
+        self.assertEqual(paged.step, 2)
+        field = rng.normal(size=shape)
+        pins = np.full(shape, np.nan)
+        pins.flat[::11] = field.flat[::11]
+        anchors = [(int(i), float(pins.flat[i])) for i in np.flatnonzero(np.isfinite(pins))]
+        normal = paged.verifier(field, anchors, 2)
+        dense = np.zeros((n, int(np.prod(shape))), dtype=np.float64)
+        for row in range(n):
+            seen = {}
+            for slot in range(6):
+                if coeff[row, slot]:
+                    node = int(slots[row, slot])
+                    seen[node] = seen.get(node, 0.0) + float(coeff[row, slot])
+            for node, value in seen.items():
+                dense[row, node] += value
+        targets = np.asarray(arrays["targets"], dtype=np.float64)
+        labels = np.asarray(labels, dtype=np.int64)
+        residual = dense @ field.ravel() - targets
+        for group in np.unique(labels[labels >= 0]):
+            member = labels == group
+            mass = weights[member].sum()
+            if mass:
+                residual[member] -= (
+                    weights[member] @ residual[member]
+                ) / mass
+        full = dense.T @ (weights * residual)
+        for core in ((0, 0, 0), (0, 0, 2), (0, 2, 4), (2, 2, 4)):
+            core = np.asarray(core, dtype=np.int64)
+            end = np.minimum(core + 2, shape)
+            lo = np.maximum(core - 1, 0)
+            hi = np.minimum(end + 1, shape)
+            window = normal(core, end, lo, hi, False)
+            expected = full.reshape(shape)[
+                tuple(slice(int(a), int(b)) for a, b in zip(core, end, strict=True))
+            ]
+            np.testing.assert_allclose(window, expected, rtol=0, atol=1e-12)
+
     def test_archive(self):
         src = self.root / "run"
         src.mkdir()
@@ -366,6 +435,220 @@ class Standalone(unittest.TestCase):
         for name in ("RUN.json", "CHECKPOINT.json", chunks["0-0-1"]["path"]):
             self.assertEqual((copy / name).read_bytes(), (src / name).read_bytes())
 
+
+    def test_prepared_cross_frontend_fixture(self):
+        root = self.root / "prepared"
+        root.mkdir()
+        shape = (3, 4, 6)
+        target = np.zeros((*shape, 3), dtype=np.float32)
+        target[..., 0] = 0.125 + np.arange(6) / 32
+        mask = np.ones(shape, bool)
+        mask[0, 0, 0] = False
+        x = np.broadcast_to(
+            1.125 + np.arange(6) * 0.25 + np.arange(6) ** 2 / 32, shape
+        )
+        pins = np.full(shape, np.nan)
+        pins.flat[0] = x.flat[0]
+        pins.flat[-1] = x.flat[-1]
+        for name, data in (
+            ("target", target),
+            ("weights", np.ones(shape, dtype=np.float32)),
+            ("observed", mask),
+            ("fixed", pins),
+        ):
+            np.save(root / (name + ".npy"), data)
+        nodes = np.array([[0, 71], [1, 1], [31, 31], [64, 64]])
+        coefficients = np.array(
+            [[1, -1], [0.25, 0.75], [1, 0], [1, 0]], dtype=np.float64
+        )
+        targets = np.array([-2.03125, 0.28125, 0.28125, 1.5], dtype=np.float64)
+        weights = np.array([3, 2, 5, 7], dtype=np.float64)
+        groups = np.array([-1, 4, 4, 4], dtype=np.int64)
+        np.savez_compressed(
+            root / "stencils.npz",
+            nodes=nodes,
+            coefficients=coefficients,
+            shape_zyx=np.array(shape),
+            weights=weights,
+            targets=targets,
+            groups=groups,
+        )
+
+        def artifact(path):
+            return {"path": path.name, "sha256": pin(path)}
+
+        config = {
+            "schema": "winding-field-run-v1",
+            "frame": "synthetic/world",
+            "voxel_um": 8.64,
+            "sheet_step": 1.0,
+            "calibration": "analytic",
+            "grid": {
+                "shape_zyx": list(shape),
+                "origin_xyz": [11, -4, 19],
+                "spacing_xyz": [2, 3, 5],
+            },
+            "observations": {
+                name: artifact(root / (name + ".npy"))
+                for name in ("target", "weights", "observed")
+            },
+            "fixed": artifact(root / "fixed.npy"),
+            "constraints": artifact(root / "stencils.npz"),
+            "execution": {"chunk": 3, "halo": 1, "sweeps": 2},
+            "solver": {"rtol": 1e-10},
+        }
+        recipe = root / "recipe.json"
+        recipe.write_text(json.dumps(config))
+        workspace = root / "run"
+        session = PreparedRun(recipe, workspace)
+        paused = session.execute("build", 1)
+        self.assertEqual(paused["status"], "PAUSED")
+        self.assertFalse((workspace / "field").exists())
+        incomplete = session.execute("verify")
+        self.assertEqual(incomplete["status"], "PAUSED")
+        self.assertEqual(incomplete["reason"], "incomplete")
+        self.assertFalse((workspace / "field").exists())
+        resumed = session.execute("resume", 128)
+        self.assertEqual(resumed["status"], "COMPLETE")
+        self.assertTrue(resumed["result"]["converged"])
+        self.assertEqual(resumed["result"]["max_anchor_error"], 0)
+        self.assertLessEqual(resumed["result"]["iterations"], 128)
+        self.assertEqual(session.execute("verify"), resumed)
+        field = np.load(workspace / "field/data/field.npy", allow_pickle=False)
+        observed = np.load(
+            workspace / "field/data/observed.npy", allow_pickle=False
+        )
+        np.testing.assert_array_equal(observed, mask)
+        self.assertEqual(int(observed.sum()), 71)
+        self.assertGreater(float(target[0, 0, 0, 0]), 0.0)
+        np.testing.assert_allclose(field[mask], x[mask], rtol=0, atol=1e-10)
+        fixed_mask = np.isfinite(pins)
+        np.testing.assert_array_equal(field[fixed_mask], pins[fixed_mask])
+        rows = StencilConstraints(
+            nodes,
+            coefficients,
+            shape,
+            weights=weights,
+            targets=targets,
+            groups=groups,
+        )
+        one_weights = np.ones(shape, dtype=np.float32)
+
+        def crop(data):
+            return lambda lo, hi: data[
+                tuple(slice(a, b) for a, b in zip(lo, hi, strict=True))
+            ]
+
+        def observe(lo, hi):
+            return (
+                crop(target)(lo, hi),
+                crop(one_weights)(lo, hi),
+                crop(mask)(lo, hi),
+                {},
+            )
+
+        report = global_residual.verify(
+            shape,
+            3,
+            (2, 3, 5),
+            crop(field),
+            observe,
+            crop(pins),
+            rows.restrict,
+            1e-10,
+            None,
+            None,
+            [],
+        )
+        self.assertTrue(report["global_converged"])
+        self.assertEqual(report["observed_nodes"], 71)
+        self.assertEqual(report["fixed_storage_max_error"], 0.0)
+        self.assertLess(report["relative_residual"], 1e-10)
+
+    def test_prepared_verification_holds_shared_workspace_lease(self):
+        root = self.root / "lease"
+        root.mkdir()
+        shape = (3, 4, 6)
+        target = np.zeros((*shape, 3), dtype=np.float32)
+        target[..., 0] = 1
+        mask = np.ones(shape, bool)
+
+        def artifact(path):
+            return {"path": path.name, "sha256": pin(path)}
+
+        paths = {}
+        for name, data in (
+            ("target", target),
+            ("weights", np.ones(shape, dtype=np.float32)),
+            ("observed", mask),
+        ):
+            paths[name] = root / (name + ".npy")
+            np.save(paths[name], data)
+        config = {
+            "schema": "sprezzatura-native-v1",
+            "frame": "synthetic/lease",
+            "sheet_step": 1.0,
+            "calibration": "analytic",
+            "grid": {
+                "shape_zyx": list(shape),
+                "origin_xyz": [0, 0, 0],
+                "spacing_xyz": [1, 1, 1],
+            },
+            "observations": {
+                name: artifact(path) for name, path in paths.items()
+            },
+            "solver": {"rtol": 1e-12, "mode": "session"},
+        }
+        recipe = root / "recipe.json"
+        recipe.write_text(json.dumps(config))
+        workspace = root / "run"
+        session = PreparedRun(recipe, workspace)
+        self.assertEqual(session.execute("build", 0)["status"], "PAUSED")
+        self.assertFalse((workspace / "field").exists())
+        done = session.execute("resume", 1000)
+        self.assertEqual(done["status"], "COMPLETE")
+        observed = False
+        for _ in range(20):
+            outcome = []
+            started = threading.Event()
+
+            def verify():
+                started.set()
+                try:
+                    outcome.append(
+                        commands.prepared_verify(output=workspace, chunk=1)
+                    )
+                except Exception as error:  # retry only lease collisions
+                    outcome.append(error)
+
+            thread = threading.Thread(target=verify)
+            thread.start()
+            started.wait()
+            fd = os.open(workspace, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                while thread.is_alive():
+                    try:
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        fcntl.flock(fd, fcntl.LOCK_UN)
+                    except BlockingIOError:
+                        observed = True
+                        break
+                    time.sleep(0.0002)
+            finally:
+                os.close(fd)
+                thread.join()
+            value = outcome[0]
+            if observed:
+                if isinstance(value, Exception):
+                    self.assertNotIn("busy", str(value))
+                else:
+                    self.assertTrue(value.ok)
+                break
+            if isinstance(value, Exception) and "busy" in str(value):
+                continue
+            if not isinstance(value, Exception):
+                self.assertTrue(value.ok)
+        self.assertTrue(observed)
 
 if __name__ == "__main__":
     unittest.main()

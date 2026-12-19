@@ -85,13 +85,122 @@ def check_consensus(library):
     print("Native FP64 consensus and restrictions match the dense pair form.")
 
 
+def _edges(shape):
+    nodes = np.arange(np.prod(shape)).reshape(shape)
+    edges = []
+    for axis in range(3):
+        left = [slice(None)] * 3
+        right = [slice(None)] * 3
+        left[axis], right[axis] = slice(None, -1), slice(1, None)
+        for lo, hi in zip(
+            nodes[tuple(left)].flat, nodes[tuple(right)].flat, strict=True
+        ):
+            edges.append((int(lo), int(hi), axis))
+    return edges
+
+
+def _dense_operator(shape, weights, pairs, pair_weight, field, target, spacing):
+    flat_weights = np.asarray(weights, dtype=np.float64).reshape(-1)
+    field = np.asarray(field, dtype=np.float64).reshape(-1)
+    target = np.asarray(target, dtype=np.float64).reshape(-1, 3)
+    n = field.size
+    edges = _edges(shape)
+    edge_weights = np.array(
+        [(flat_weights[lo] + flat_weights[hi]) / 2 for lo, hi, _ in edges]
+    )
+    gradient = np.array(
+        [field[hi] - field[lo] for lo, hi, _ in edges], dtype=np.float64
+    )
+    diagonal = np.zeros(n)
+    adjoint_matrix = np.zeros((n, len(edges)))
+    for e, (lo, hi, _) in enumerate(edges):
+        diagonal[lo] += edge_weights[e]
+        diagonal[hi] += edge_weights[e]
+        adjoint_matrix[lo, e] = -1.0
+        adjoint_matrix[hi, e] = 1.0
+    matvec = adjoint_matrix @ (edge_weights * gradient)
+    for p, q in pairs:
+        if p == q:
+            continue
+        delta = field[p] - field[q]
+        matvec[p] += pair_weight * delta
+        matvec[q] -= pair_weight * delta
+        diagonal[p] += pair_weight
+        diagonal[q] += pair_weight
+    rhs = np.zeros(n)
+    spacing = np.asarray(spacing, dtype=np.float64)
+    for e, (lo, hi, axis) in enumerate(edges):
+        component = 2 - axis
+        mean_gradient = (target[lo, component] + target[hi, component]) / 2
+        value = edge_weights[e] * mean_gradient * spacing[component]
+        rhs[lo] -= value
+        rhs[hi] += value
+    return gradient, edge_weights, diagonal, matvec, rhs
+
+
+def _physical_stencils(shape, origin, spacing, point):
+    origin = np.asarray(origin, dtype=np.float64)
+    spacing = np.asarray(spacing, dtype=np.float64)
+    point = np.asarray(point, dtype=np.float64)
+    base = np.empty(3, dtype=np.int64)
+    fraction = np.empty(3, dtype=np.float64)
+    for axis in range(3):
+        extent = shape[2 - axis]
+        last = float(extent - 1)
+        grid = (point[axis] - origin[axis]) / spacing[axis]
+        nearest = float(np.rint(grid))
+        world = origin[axis] + nearest * spacing[axis]
+        if point[axis] == world:
+            grid = nearest
+        elif grid == nearest:
+            grid = float(np.nextafter(nearest, -np.inf if point[axis] < world else np.inf))
+        grid = float(np.clip(grid, 0.0, last))
+        base[axis] = min(int(grid), extent - 2)
+        fraction[axis] = grid - base[axis]
+    indices = []
+    weights = []
+    for corner in range(8):
+        index = 0
+        stride = 1
+        weight = 1.0
+        for axis in range(3):
+            high = (corner >> (2 - axis)) & 1
+            index += (int(base[axis]) + high) * stride
+            stride *= shape[2 - axis]
+            weight *= fraction[axis] if high else 1.0 - fraction[axis]
+        indices.append(index)
+        weights.append(weight)
+    scale = 1 << 53
+    units = []
+    remainder = scale
+    largest = 0
+    for i, weight in enumerate(weights):
+        if weight > weights[largest]:
+            largest = i
+        unit = int(np.rint(weight * scale))
+        if weight and not unit:
+            unit = 1
+        units.append(unit)
+        remainder -= unit
+    units[largest] += remainder
+    constrained = [unit / scale for unit in units]
+    return indices, weights, constrained
+
+
 def main(binary):
     output = subprocess.check_output([binary, "--fixture"], text=True).splitlines()
     lines = iter(output)
 
-    def check(expected):
-        actual = np.asarray(next(lines).split(), dtype=np.float64)
-        np.testing.assert_array_equal(actual, np.asarray(expected).ravel())
+    def line():
+        return np.asarray(next(lines).split(), dtype=np.float64)
+
+    def check(actual, expected, *, exact=False):
+        if exact:
+            np.testing.assert_array_equal(actual, np.asarray(expected).ravel())
+        else:
+            np.testing.assert_allclose(
+                actual, np.asarray(expected).ravel(), rtol=0, atol=1e-13
+            )
 
     shape = (3, 2, 4)
     i = np.arange(24, dtype=np.float64).reshape(shape)
@@ -105,11 +214,27 @@ def main(binary):
     op = GridOperator(
         shape, weights.ravel(), pairs=pairs, pair_weight=0.375, library=library
     )
-    check(op.gradient(field.ravel()))
-    check(op.edge_weights)
-    check(op.diagonal())
-    check(op.matvec(field.ravel()))
-    check(op.rhs(target.reshape(-1, 3), [2.5, 0.125, 4.75]))
+    expected_values = _dense_operator(
+        shape,
+        weights,
+        pairs,
+        0.375,
+        field,
+        target,
+        [2.5, 0.125, 4.75],
+    )
+    native_values = (
+        op.gradient(field.ravel()),
+        op.edge_weights,
+        op.diagonal(),
+        op.matvec(field.ravel()),
+        op.rhs(target.reshape(-1, 3), [2.5, 0.125, 4.75]),
+    )
+    for actual, expected, sdk in zip(
+        [line() for _ in range(5)], expected_values, native_values, strict=True
+    ):
+        check(actual, expected)
+        check(sdk, expected)
 
     origin = [52375.68, 34888.32, 12985.92]
     spacing = [8.64, 5.21, 14.3]
@@ -120,12 +245,18 @@ def main(binary):
         constraint = grid.constraint_stencil(point)
         if stencil is None or constraint is None:
             raise AssertionError("fixture outside physical grid")
-        check([index for index, _ in stencil])
-        check([coefficient for _, coefficient in stencil])
-        check([coefficient for _, coefficient in constraint])
+        indices, coefficients, constrained = _physical_stencils(
+            shape, origin, spacing, point
+        )
+        check(line(), indices)
+        check(line(), coefficients)
+        check(line(), constrained)
+        check([index for index, _ in stencil], indices)
+        check([coefficient for _, coefficient in stencil], coefficients)
+        check([coefficient for _, coefficient in constraint], constrained)
     if list(lines):
         raise AssertionError("unexpected extra native results")
-    print("Native FP64 grid, pairs and point stencils match the fixture.")
+    print("Native FP64 grid, pairs and point stencils match independent dense checks.")
     check_consensus(library)
 
 

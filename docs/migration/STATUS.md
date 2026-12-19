@@ -64,6 +64,17 @@ inconclusive results (`result.json` SHA-256
 This is local verification evidence, not release qualification. The private
 matrix remains open.
 
+At `f74b311` on `feat/remove-python-core`, a clean-tree local `make verify`
+passed all 36 jobs, including the installed arrays SDK checks in a NumPy-only
+environment (10 tests; log SHA-256
+`3af2b1672d912c9601c5d22f12a06bcb9ea5d86128dd081d171535ee8200f3f9`).
+The receipt is recorded at
+[`records/evidence/native-verify-f74b311.json`](../../records/evidence/native-verify-f74b311.json)
+with SHA-256
+`615b90910a53455f6b3af0cd82614d4927d4f586d8db7b1cf7828634460a2a54`.
+This is local verification evidence, not release qualification. The private
+matrix remains open.
+
 At `457ac5f`, the private matrix used the reviewed revision and all four
 component trees. It reported 247 open requirements: 240 operation checks,
 the Studio inventory, five campaign checks and P01. Of the 60 historical

@@ -24,6 +24,28 @@
     },
     "isolated_wheels_receipt_sha256": "d41cab57c9426cbfc0eb256339530d47441599ed5cc45ea35f9ddecd70b07dd7"
   },
+  "native_qualification_f74b311": {
+    "revision": "f74b31145feb7d68c26c16c48be027da377e50aa",
+    "baseline": "96e138a5f56aa31302bd81628b1c676ce1371262",
+    "qualified": false,
+    "scope": "Clean-tree local make verify on Linux CPU with Lean 4.19.0; not release qualification",
+    "action": "verify",
+    "status": "PASS",
+    "dirty": false,
+    "counts": {"PASS": 36},
+    "native_sha256": "5f960d41f609c8c02f26f83ed3477afc7bcbe5af75c5a9483b9ec57bbfe7f8ad",
+    "verifier_sha256": "ee6a65550f7020353c97be65e9c6ee7e8e5c5466cc8544fe196f05f179f05f21",
+    "result_sha256": "615b90910a53455f6b3af0cd82614d4927d4f586d8db7b1cf7828634460a2a54",
+    "evidence": "records/evidence/native-verify-f74b311.json",
+    "sdk_without_core_tests": 10,
+    "sdk_without_core_log_sha256": "3af2b1672d912c9601c5d22f12a06bcb9ea5d86128dd081d171535ee8200f3f9",
+    "matrix": {
+      "revision": "457ac5fed7941d6a3e1d31f88a0df98fe67c539e",
+      "operation_checks_open": 240,
+      "global_checks_open": 7,
+      "qualified": false
+    }
+  },
   "native_qualification_09c5f5c": {
     "revision": "09c5f5c6ba282bdb34b52ada939ce45e37f46c32",
     "baseline": "96e138a5f56aa31302bd81628b1c676ce1371262",

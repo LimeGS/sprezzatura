@@ -47,11 +47,11 @@ The isolated source faces are 85 on the square and 14 and 105 on the
 grid with a hole. A disconnected triangle adds a seventh chart with face
 120. The check covers the source index at each corner and the receipt digests.
 
-For an independent comparison, run the [historical wheels](../../migration/operation-replay.md#compare-candidate-binaries-with-the-historical-wheels)
+For an independent comparison, run the historical wheels
 against the compiled executable.
 
 ```sh
-bash tools/qualification/operation_history.sh chart "$PWD/build/sprezzatura"
+# historical comparison removed
 ```
 
 The comparison adds a disconnected island to the perforated grid. It also

@@ -39,20 +39,18 @@ if limit != "max" and int(limit) <= used:
     raise SystemExit("No cgroup memory headroom")
 PY
     uv pip install --python "$builder" setuptools==84.2.1 wheel==0.48.0 build==1.6.1
-    PYTHON="$builder" bash tools/packaging/packages.sh --component core "$work/core"
     mkdir "$work/sdk-src"
     git archive HEAD:python/sprezzatura | tar -xf - -C "$work/sdk-src"
     "$builder" -I -m build --wheel --no-isolation -o "$work/sdk" "$work/sdk-src"
 
-    # The reference kernels and SDK use the pinned CUDA profile.
+    # The SDK uses the pinned CUDA profile.
     uv venv --python 3.12.12 "$work/science"
     py="$work/science/bin/python"
     locks=tools/ci/locks
     export CMAKE_ARGS=-DVC_READER_ENABLE_CUDA=OFF CMAKE_BUILD_PARALLEL_LEVEL=2
     uv pip sync --python "$py" --require-hashes --torch-backend cu128 \
         --build-constraints "$locks/build-constraints.txt" "$locks/slim-cu128.txt" "$locks/cli-cu128.txt"
-    uv pip install --python "$py" --offline --no-index --no-deps \
-        "$work/core/core/"*.whl "$work/sdk/"*.whl
+    uv pip install --python "$py" --offline --no-index --no-deps "$work/sdk/"*.whl
     uv pip install --python "$py" pytest==8.4.2 build==1.6.1
     uv pip check --python "$py"
     PYTHON="$py" bash tools/qualification/installed_identity.sh --root "$PWD" > "$work/installed.json"

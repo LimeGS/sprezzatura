@@ -191,90 +191,6 @@ string core_tree(const string& revision = "HEAD") {
     return pin;
 }
 
-Entries core_files() {
-    auto files = rows(root, core_tree());
-    for (const auto& e : files) {
-        if (e.name.starts_with("src/")) {
-            check(e.mode == "100644" && e.name.ends_with(".py") &&
-                  e.name.find('/', 4) == string::npos, "invalid Core module " + e.name);
-        }
-    }
-    std::erase_if(files, [](const Entry& e) { return !e.name.ends_with(".py"); });
-    return files;
-}
-
-void verify_caches(const std::vector<fs::path>& caches) {
-    // Recompile without imports. Keep the original filename and timestamp in each code object.
-    const auto prefix = tmp / "bytecode";
-    const char* python = std::getenv("PYTHON");
-    Strings args{python && *python ? python : "python3.12", "-I", "-B", "-X",
-                 "pycache_prefix=" + prefix.string(), "-m", "py_compile"};
-    std::vector<fs::path> paths;
-    for (const auto& cache : caches) {
-        for (const auto& item : fs::directory_iterator(cache)) {
-            auto path = item.path();
-            auto name = path.filename().string();
-            auto source = cache.parent_path() / (name.substr(0, name.find('.')) + ".py");
-            check(fs::is_regular_file(item.symlink_status()) && fs::is_regular_file(fs::symlink_status(source)),
-                  "unexpected Core cache entry " + path.string());
-            paths.push_back(path);
-            args.push_back(source.string());
-        }
-    }
-    if (paths.empty()) return;
-    unsetenv("SOURCE_DATE_EPOCH");
-    run(args);
-    for (const auto& path : paths) {
-        auto fresh = prefix / path.parent_path().parent_path().relative_path() / path.filename();
-        check(fs::is_regular_file(fresh) && read_file(path) == read_file(fresh),
-              "unverified bytecode " + path.string());
-    }
-}
-
-bool verify_core(const fs::path& core) {
-    check(!fs::is_symlink(core.parent_path()) && !fs::is_symlink(core), "symlinked Core parent");
-    if (!fs::exists(core)) return false;
-    std::set<string> found;
-    std::vector<fs::path> caches;
-    const std::set<string> folders{"benchmarks", "examples", "lean-verification", "src", "tests", "tools"};
-    for (const auto& item : fs::directory_iterator(core)) {
-        auto folder = item.path();
-        auto ext = folder.extension();
-        check(ext != ".py" && ext != ".pyc" && ext != ".so", "unexpected Core code: " + folder.string());
-        if (!folders.contains(folder.filename())) continue;
-        check(!item.is_symlink() && item.is_directory(), "symlink or obstructed Core directory: " + folder.string());
-        bool src = folder.filename() == "src";
-        for (fs::recursive_directory_iterator it(folder), end; it != end; ++it) {
-            auto path = it->path();
-            check(!it->is_symlink(), "symlink in Core: " + path.string());
-            if (it->is_directory() && path.filename() == "__pycache__") {
-                caches.push_back(path);
-                it.disable_recursion_pending();
-            } else if (src && it->is_directory() && path.filename() == "winding_field.egg-info") {
-                it.disable_recursion_pending();
-            } else if (path.extension() == ".py") {
-                check(it->is_regular_file(), "obstructed Core input: " + path.string());
-                found.insert(path.lexically_relative(core).string());
-            } else {
-                check(!src && path.extension() != ".pyc" && path.extension() != ".so",
-                      "unexpected Core code: " + path.string());
-            }
-        }
-    }
-    if (found.empty()) {
-        for (const auto& cache : caches)
-            check(fs::is_empty(cache), "remove stale Core cache before restoring: " + cache.string());
-        return false;
-    }
-    for (const auto& e : core_files()) {
-        check(found.erase(e.name) == 1, "partial Core reference: " + e.name);
-        inspect_file(core, e, true);
-    }
-    if (!found.empty()) throw std::runtime_error("unexpected Core input: " + *found.begin());
-    verify_caches(caches);
-    return true;
-}
-
 // A local edit can retain both the inode and the size of the file we wrote.
 struct Creation {
     struct Item { fs::path path; struct stat info; string bytes{}; };
@@ -324,37 +240,6 @@ struct Creation {
     }
 };
 
-void export_core(const fs::path& core, bool exclusive) {
-    if (exclusive) check(!fs::exists(fs::symlink_status(core)), "Core destination exists");
-    if (verify_core(core)) return;
-    auto files = core_files();
-    string input;
-    for (const auto& e : files) {
-        auto target = core / e.name;
-        auto parent = target.parent_path();
-        check(!fs::exists(parent) || fs::is_directory(parent), "obstructed Core directory: " + parent.string());
-        check(!fs::exists(fs::symlink_status(target)), "obstructed Core input: " + target.string());
-        input += e.oid + "\n";
-    }
-    std::istringstream blobs(git(root, {"cat-file", "--batch"}, input));
-    Creation output;
-    output.directory(core, exclusive);
-    for (const auto& e : files) {
-        string header;
-        check(std::getline(blobs, header) && header == e.oid + " blob " + std::to_string(e.size),
-              "missing blob " + e.name);
-        string data(e.size, '\0');
-        check(blobs.read(data.data(), data.size()) && blobs.get() == '\n', "truncated blob " + e.name);
-        check_blob(e, data);
-        fs::path folder = core;
-        for (const auto& part : fs::path(e.name).parent_path()) output.directory(folder /= part);
-        output.file(core / e.name, data, e.permissions());
-    }
-    check(blobs.peek() == EOF, "unexpected Core data");
-    check(verify_core(core), "missing Core reference");
-    output.created.clear();
-}
-
 // All pinned pyproject blobs declare a single literal version in the [project] table.
 void version(const fs::path& base, const string& tree, const string& expected, const string& name) {
     std::istringstream manifest(git(base, {"show", tree + ":pyproject.toml"}));
@@ -399,7 +284,6 @@ void integrated(const string& key, const string& prefix, const Json& manifest) {
         auto live = "HEAD:" + prefix;
         if (key == "core") {
             core_tree();
-            verify_core(root / prefix);
         } else {
             auto studio = Json::parse(read_file(root / "provenance/studio.json"));
             check(resolve(root, live) == studio.at("tree").get<string>(), "active tree drift " + key);
@@ -591,8 +475,7 @@ void audit(const fs::path& external, bool create) {
 }
 
 constexpr auto usage =
-    "Usage: bash tools/repo/sources.sh [--sources DIR [--create-map] | --prepare-core | --check-core |\n"
-    "       --core-tree [REV] | --core-files | --export-core NEW_PATH | --verify-core PATH]\n";
+    "Usage: bash tools/repo/sources.sh [--sources DIR [--create-map] | --core-tree [REV]]\n";
 } // namespace
 
 int main(int argc, char** argv) try {
@@ -601,17 +484,10 @@ int main(int argc, char** argv) try {
     root = argv[1];
     tmp = argv[2];
     Strings args(argv + 3, argv + argc);
-    auto core = root / "components/core";
     if (args.empty()) {
         audit({}, false);
     } else if (args == Strings{"--help"} || args == Strings{"-h"}) {
         std::cout << usage;
-    } else if (args == Strings{"--prepare-core"}) {
-        export_core(core, false);
-    } else if (args == Strings{"--check-core"}) {
-        check(verify_core(core), "missing Core reference");
-    } else if (args == Strings{"--core-files"}) {
-        for (const auto& e : core_files()) std::cout << e.name << '\n';
     } else if (args[0] == "--core-tree" && (args.size() == 1 ||
                (args.size() == 2 && !args[1].empty() && !args[1].starts_with('-')))) {
         std::cout << core_tree(args.size() == 1 ? "HEAD" : args[1]) << '\n';
@@ -625,19 +501,7 @@ int main(int argc, char** argv) try {
             std::cerr << usage;
             return 2;
         }
-        auto path = fs::absolute(args[1]);
-        if (args[0] == "--export-core" || args[0] == "--verify-core") {
-            fs::path parent;
-            for (const auto& part : path) {
-                parent /= part;
-                check(!fs::is_symlink(parent), "symlink in Core path: " + parent.string());
-            }
-            path = path.lexically_normal();
-            if (!path.has_filename()) path = path.parent_path();
-        }
-        if (args[0] == "--sources") audit(path, create);
-        else if (args[0] == "--export-core") export_core(path, true);
-        else if (args[0] == "--verify-core") check(verify_core(path), "missing Core reference");
+        if (args[0] == "--sources") audit(fs::absolute(args[1]), create);
         else {
             std::cerr << usage;
             return 2;

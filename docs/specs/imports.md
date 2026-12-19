@@ -32,59 +32,6 @@ Acceptance examples describe probes. A simulated assignment cannot qualify a dep
 | SRC-004 | `docs/adr/0001-private-snapshots.md` | The distributor MUST keep Studio private. | Inspect public package contents and access settings. Reject public exposure of Studio sources or assets. | INSPECTION | `studio/CONTRIBUTING.md` |
 | SRC-005 | `AGENTS.md` | The contributor MUST NOT commit secrets, CT data, model weights or bulk results. | Inspect additions and staged artifacts against the exclusion list. Record findings without reproducing sensitive data. | INSPECTION | `components/core/CONTRIBUTING.md` |
 
-## C-SRC-002 Exchange numerical results with Core
-
-**Scope** The archived scientific CLI consumed the [public Core interfaces](../migration/core-boundary.md). Core owns numerical state. The CLI owns workflow state.
-
-**Inputs** Use paired wheels and preserve their hashes. The [method](../../components/core/docs/METHOD.md) defines evidence and limitations. The [formats](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/FORMATS.md) define geometry, masks and product receipts.
-
-**Preconditions** Use the matching implementation, immutable inputs and the original partition for checkpoint comparisons. Use disposable copies of synthetic checkpoints.
-
-**Postconditions** A successful resume continues the compatible computation. A completed workflow retains its output identity.
-
-**Invariants** Core R3 and R4 govern numerical comparisons. CLI R2 and R6 govern workflow compatibility and execution settings. Numerical agreement alone gives no physical acceptance.
-
-**Failures** Checkpoint refusal leaves the original available for recovery. Restore the compatible pair before retrying. A missing baseline leaves the comparison unverified.
-
-**Effects** A successful resume can write checkpoints and receipts. Verifiers compare synthetic runs and write separate evidence.
-
-**Implementation** `tools/repo/sources.cpp`, `engine/src/solvers/schwarz.cpp`, `apps/native/worker.cpp`, `apps/native/workflow.cpp`, `engine/src/workflow/CMakeLists.txt`
-
-| ID | Source | Statement | Acceptance | Method | Check |
-| --- | --- | --- | --- | --- | --- |
-| SRC-006 | `docs/migration/core-boundary.md` | The integrated CLI MUST use the public Core names for the migrated imports. | Scan CLI source, examples, tests and tools. Require zero private accesses to the mapped interfaces. Include the alias and nesting controls. | TEST | `tests/unit/core_boundary_test.sh` |
-| SRC-007 | `components/core/REVIEW.md` | WHEN Core resumes a compatible checkpoint, the solver MUST reproduce the uninterrupted result. | Core R3. Select a successful resume. Compare synthetic chunk hashes and completed sweep history with the uninterrupted control. Require exact equality in the cross-version evidence. | TEST | `tools/ci/verify-core.sh` |
-| SRC-008 | `components/core/REVIEW.md` | IF Core refuses a checkpoint, THEN the solver MUST leave that checkpoint unchanged. | Core R3. The automated refusal probe compares only CHECKPOINT.json. Independently compare all remaining checkpoint files before and after refusal. | ANALYSIS | `tools/ci/verify-core.sh` |
-| SRC-009 | `components/core/REVIEW.md` | WHEN cache, reader or prefetch settings change, the solver MUST preserve numerical output. | Core R4. Compare `block.case` with `block.case.perf` in the golden probe. Require identical hashes. | TEST | `tools/ci/verify-core.sh` |
-| SRC-010 | `docs/imports.md` | IF the CLI refuses a prior run, THEN the CLI MUST preserve that run. | CLI R2. Compare regular file contents before and after refusal. Independently inspect the captured diagnostic for an explanation without a traceback. | ANALYSIS | `tests/scripts/native-worker.sh` |
-| SRC-011 | `docs/imports.md` | WHEN execution settings change, the CLI MUST preserve scientific results. | CLI R6. Compare field bytes with the covered performance options enabled and disabled. Require exact equality and check option coverage. | TEST | `tests/scripts/native-worker.sh` |
-
-## C-SRC-003 Archived scientific CLI settings
-
-**Scope** The archived scientific CLI parsed command settings for callers and workflow adapters. See [flag mappings](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/docs/imports.md) and the [prepared interface](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/docs/adr/0008-prepared-cpu.md).
-
-**Inputs** The selected command determines types, choices and defaults. `--cli-config` accepts JSON or YAML. A command with its own `--config` recipe retains that meaning.
-
-**Preconditions** Select the command before applying defaults. Resolve file paths against the configuration directory and flag paths against the invocation directory.
-
-**Postconditions** Effective settings distinguish omission, false, zero and supported automatic values. A flag list replaces the configured list in encounter order.
-
-**Invariants** Scientific validators apply in both modes. Prepared builds default to Python in this CLI. The explicit native CPU path requires the matching SDK and executable.
-
-**Failures** Invalid options fail validation before execution. The [prepared contract](../adr/0008-prepared-cpu.md) separates resumable progress from a publishable field.
-
-**Effects** Parsing reads settings. Execution can write output-bound requests, checkpoints, masks and receipts. Keep the original inputs and workspace for resume.
-
-**Implementation** `apps/native/catalogue.json`, `apps/native/workflow.cpp`, `engine/src/workflow/CMakeLists.txt`
-
-| ID | Source | Statement | Acceptance | Method | Check |
-| --- | --- | --- | --- | --- | --- |
-| SRC-012 | `docs/imports.md` | The CLI MUST resolve settings in descending precedence of explicit flag, configuration and command default. | Supply conflicting values and then omit each higher priority input. Compare the resulting options, including false and zero, against the expected source. | INSPECTION | `docs/imports.md` |
-| SRC-013 | `docs/imports.md` | WHEN flags supply a list, the CLI MUST replace the configured list in flag order. | Supply a file list and repeated flags. Require the parsed list to equal the ordered flags alone. | INSPECTION | `docs/imports.md` |
-| SRC-014 | `docs/imports.md` | The CLI MUST resolve relative setting paths against the directory associated with their source. | Invoke from outside the configuration directory. Compare relative paths from the file and a flag against their respective bases. | INSPECTION | `docs/imports.md` |
-| SRC-015 | `docs/imports.md` | IF a configured value violates the argument schema, THEN the CLI MUST reject the configuration. | Supply invalid types, choices and conflicting sources. Require a parser error in each case. | INSPECTION | `docs/imports.md` |
-| SRC-016 | `docs/adr/0008-prepared-cpu.md` | WHILE a native prepared generation lacks verified convergence, the CLI MUST withhold its field descriptor. | In the installed cross-frontend case, inspect the first unconverged receipt and the verified continuation. Require a field only in the latter. | TEST | `python/sprezzatura/tests/native_prepared.py` |
-
 ## C-SRC-004 Map Studio operations
 
 **Scope** Studio accepts browser and MCP requests for the selected CLI contract. The [runbook](../../studio/docs/RUNBOOK.md#contract-drift) defines capture and client checks.

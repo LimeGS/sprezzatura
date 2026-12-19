@@ -11,7 +11,7 @@ if [[ $py != /* ]]; then py=$PWD/$py; fi
 fail() { echo "$*" >&2; exit 1; }
 
 inventory() {
-    local name=$1 scope=$2 pin revision=HEAD path rel directory package
+    local name=$1 scope=$2 revision=HEAD path rel directory package
     local -a paths=(src)
     local -A packages=()
     if [[ $name == sdk ]]; then
@@ -22,13 +22,7 @@ inventory() {
         dist=${dist##*/}
         version=$(jq -er ".sources.$name.version" provenance/active.lock.json)
     fi
-    if [[ $name == core ]]; then
-        revision=2a158bd47a8ef9ac188b89c1467e47cd8d433306
-        pin=$(jq -er '.active_trees.core' provenance/import.json)
-        git ls-tree -rz "$revision:$prefix" | sed -z '/\.py$/d' > "$work/retained"
-        git ls-tree -rz "HEAD:$prefix" | cmp - "$work/retained" || fail "retained Core tree drift"
-        paths+=(lean-verification)
-    elif [[ $name == studio ]]; then
+    if [[ $name == studio ]]; then
         pin=$(jq -er '.tree' provenance/studio.json)
     fi
     tree=$(git rev-parse --verify "$revision:$prefix")
@@ -50,24 +44,12 @@ inventory() {
         done < "$work/dirs"
         ((${#paths[@]})) || fail "empty Studio package inventory"
     fi
-    # Only materialize the archived modules and Lean resources, in one Git invocation.
+    # Materialize the tracked modules and resources, in one Git invocation.
     local base=$PWD/$prefix
-    if [[ $name == core ]]; then
-        base=$work/archive
-        mkdir "$base"
-        git archive "$tree" -- "${paths[@]}" | tar -xf - -C "$base"
-    fi
     git ls-tree -rz --name-only "$tree" -- "${paths[@]}" > "$work/tracked"
     while IFS= read -r -d '' path; do
         case $path in
             src/*) rel=${path#src/} ;;
-            lean-verification/*)
-                case $path in
-                    *.lean|*.py|*/lean-toolchain|*/lake-manifest.json) ;;
-                    *.md) [[ $scope == wheel ]] || continue ;;
-                    *) continue ;;
-                esac
-                rel=winding_field_verification/${path#*/} ;;
             *)
                 rel=
                 for directory in "${paths[@]}"; do
@@ -123,10 +105,10 @@ check_receipt() {
 if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     [[ $# == 2 && $1 == --root ]] || fail "Usage: bash $0 --root CHECKOUT"
     cd -P -- "$2"
-    [[ -f components/core/pyproject.toml ]] || fail "missing components/core/pyproject.toml"
+    [[ -f python/sprezzatura/pyproject.toml ]] || fail "missing python/sprezzatura/pyproject.toml"
     work=$(mktemp -d)
     trap 'rm -rf -- "$work"' EXIT
-    for name in core sdk; do
+    for name in sdk; do
         inventory "$name" installed
         "$py" -I -B "$probes/installed_identity.py" --installed < "$work/request" | check_receipt installed
     done > "$work/components"

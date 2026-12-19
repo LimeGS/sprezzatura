@@ -118,7 +118,7 @@ void job(const std::string& name, const Json& config) {
             "make verify-pilot PYTHON=python BINARY=\"$RUNNER_TEMP/fast/sprezzatura-native\"",
             "\nctest --test-dir \"$RUNNER_TEMP/fast\" --parallel 4 --output-on-failure --no-tests=error\n"});
         excludes(commands, {"WF_SANITIZE", "WF_TSAN", "clang-tidy", "pytest"});
-    } else if (name == "pilot" || name == "native-sanitizers" || name == "core-cpu" || name == "installed-science") {
+    } else if (name == "pilot" || name == "native-sanitizers" || name == "installed-science") {
         includes(predicate, {"github.event_name == 'schedule'", "inputs.target == 'linux'"});
         if (name == "pilot") {
             includes(commands, {"bash tools/ci/run_coverage.sh", "--min-line-coverage 10",
@@ -126,11 +126,6 @@ void job(const std::string& name, const Json& config) {
         } else if (name == "native-sanitizers") {
             includes(commands, {"-DWF_FUZZ=ON"});
             sanitizers(list);
-        } else if (name == "core-cpu") {
-            const auto& strategy = config.at("strategy");
-            require(strategy.at("max-parallel") == "1" &&
-                    strategy.at("matrix").at("python") == Json::array({"3.11", "3.12"}), "Core matrix");
-            includes(commands, {"--prepare-core", "reference-packages", "--with-reference", "mypy", "pytest"});
         } else {
             includes(commands, {"-DCMAKE_BUILD_TYPE=Release", "-DWF_WORKFLOW=ON", "-DWF_CT=ON",
                 "-DWF_WERROR=ON", "-DWF_FUZZ=ON", "uv sync --frozen", "npm run build", "tools/ci/native_studio.sh",
@@ -206,7 +201,7 @@ int main(int argc, char** argv) try {
     const auto docs = Json::parse(std::cin);
     keys(docs, {"migration", "lean-pilot", "gpu-qualification", "ci-fast", "pages", "action"});
     workflow(docs, "migration", {"schedule", "workflow_dispatch"},
-             {"preflight", "native-sanitizers", "cpp", "pilot", "studio-web", "core-cpu", "installed-science", "native-arm64"});
+             {"preflight", "native-sanitizers", "cpp", "pilot", "studio-web", "installed-science", "native-arm64"});
     workflow(docs, "lean-pilot", {"workflow_call", "schedule", "workflow_dispatch"}, {"proofs-and-bridges"});
     workflow(docs, "gpu-qualification", {"workflow_dispatch"}, {"hardware"});
     workflow(docs, "ci-fast", {"pull_request", "push", "workflow_dispatch"}, {"fast"});

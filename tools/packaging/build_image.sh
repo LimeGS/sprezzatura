@@ -9,26 +9,12 @@ fail() { echo "$*" >&2; exit 1; }
 verify_wheel() {
     local name=$1 tree=$2 target=$3 version digest
     local wheels=("$packages/$name"/*.whl)
-    if [[ $name == core ]]; then
-        git show "$revision:provenance/import.json" |
-            jq -e --arg tree "$tree" '.active_trees.core == $tree' >/dev/null &&
-            jq -e --arg tree "$tree" '.active_trees.core == $tree' provenance/import.json >/dev/null ||
-            fail 'unreviewed core tree'
-        git ls-tree -rz "$tree" | grep -zv '\.py$' > "$work/retained"
-        git ls-tree -rz "$revision:components/core" | cmp -s - "$work/retained" ||
-            fail 'retained Core tree drift'
-    fi
     # Both tracked projects declare a literal version in [project].
     version=$(git show "$tree:pyproject.toml" | awk '
         /^\[/ {project = ($0 == "[project]")}
         project && /^version = "[a-zA-Z0-9.+_-]+"$/ {print substr($0,12,length($0)-12); versions++}
         END {if (versions != 1) exit 1}
     ') || fail "invalid $name project version"
-    if [[ $name == core ]]; then
-        git show "$revision:provenance/active.lock.json" |
-            jq -e --arg version "$version" '.sources.core.version == $version' >/dev/null ||
-            fail 'core version differs from active lock'
-    fi
     jq -e --arg name "$name" --arg tree "$tree" '.[$name].source_tree == $tree' \
         "$work/index" >/dev/null || fail "stale $name source tree"
     [[ ${#wheels[@]} == 1 ]] || fail "expected one $name wheel"
@@ -48,19 +34,12 @@ stage() {
             else error("invalid package index") end' "$packages/packages.json" > "$work/index"
     if jq -e 'has("cli")' "$work/index" >/dev/null; then fail 'retired CLI in package index'; fi
     jq -e 'has("sdk")' "$work/index" >/dev/null || fail 'incomplete science package index'
-    if jq -e 'has("core")' "$work/index" >/dev/null; then
-        tree=$(git rev-parse --verify 2a158bd47a8ef9ac188b89c1467e47cd8d433306:components/core) ||
-            fail 'missing Core archive; use a full Git clone'
-        verify_wheel core "$tree" "$work/reference"
-    elif [[ -e $packages/core || -L $packages/core || -e $packages/reference.txt || -L $packages/reference.txt ]]; then
+    if jq -e 'has("core")' "$work/index" >/dev/null; then fail 'retired Core distribution in package index'; fi
+    if [[ -e $packages/core || -L $packages/core || -e $packages/reference.txt || -L $packages/reference.txt ]]; then
         fail 'unindexed reference artifacts'
     fi
     sdk=$(git rev-parse --verify "$revision:python/sprezzatura")
     verify_wheel sdk "$sdk" "$candidate/sdk"
-    if [[ -f $work/core.pin ]]; then
-        cat "$work/core.pin" "$work/sdk.pin" | cmp -s - "$packages/reference.txt" ||
-            fail 'unexpected reference wheel pins'
-    fi
     cmp -s "$work/sdk.pin" "$packages/science.txt" || fail 'unexpected science wheel pins'
     cp "$work/sdk.pin" "$candidate/science.txt"
 

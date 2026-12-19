@@ -4,21 +4,20 @@ set -euo pipefail
 script=$(realpath -- "$0")
 root=${script%/tools/repo/check.sh}
 FAST=(
-    sources source-tests source-counts oracle-unit oracle-history plan-test certificate sdk-unit package-unit cpu-package image
-    notebooks native-profiles native-routes science-inventory ci-runner gpu-environment gpu-launcher
-    cli-import golden-cpu matrix qualification catalog-test slim-replay slim-unit fibre-history
-    studio-unit history sheet-replay docs-audit-test evidence remote-cpu opencode paths core-boundary operation-science
+    sources source-counts plan-test certificate sdk-unit package-unit cpu-package image
+    notebooks native-profiles native-routes ci-runner gpu-environment gpu-launcher
+    matrix qualification studio-unit history sheet-replay docs-audit-test
+    opencode paths
 )
 PARITY=(native oracle schwarz)
 
 usage() {
     cat <<'EOF'
 Usage: bash tools/repo/check.sh ACTION [OPTIONS]
-Actions: doctor, affected, check-fast, parity, verify-pilot, baseline, commands
+Actions: doctor, affected, check-fast, parity, verify-pilot, commands
   --base REVISION                Compare tracked paths to REVISION (default HEAD)
   --binary PATH                  Use a prebuilt native solver
   --case ramp|coupled|constant   Select one exact case
-  --core PATH                    Use a clean, independent frozen reference checkout
   --campaign PATH                Create a new directory outside this checkout
   --commands                     Print the command map without running checks
 EOF
@@ -43,7 +42,7 @@ affected() {
             elif startswith("tests/fixtures/") then "native","oracle"
             else "catalog","history","native","oracle","schwarz" end;
         def suites:
-            if startswith("components/core/") then "core","lean"
+            if startswith("components/core/") then "lean"
             elif startswith("studio/") then "studio"
             elif startswith("apps/native/worker") then "studio","lean"
             elif startswith("engine/include/") or startswith("engine/src/solvers/")
@@ -84,26 +83,12 @@ command_for() {
     local solver=${binary:-"$root/build/pilot/sprezzatura-native"}
     case $1 in
         sources) cmd=(env "PYTHON=$py" bash tools/repo/sources.sh) ;;
-        source-tests) cmd=(env "PYTHON=$py" bash tests/unit/sources_test.sh) ;;
         source-counts) cmd=(env "PYTHON=$py" bash tests/unit/source_counts_test.sh) ;;
-        oracle-unit) cmd=(bash tools/oracles/run.sh oracle_test) ;;
-        oracle-history) cmd=(bash tools/oracles/replay_test.sh build/oracles/oracle build/oracles/oracle_test) ;;
         plan-test) cmd=(bash tests/unit/plan_test.sh) ;;
-        evidence) cmd=(make -f tools/qualification/evidence.mk test) ;;
-        remote-cpu) cmd=(bash tests/unit/remote_cpu_test.sh) ;;
         opencode) cmd=(bash tests/unit/opencode_test.sh) ;;
         paths) cmd=(bash tests/unit/paths_test.sh "$py") ;;
-        core-boundary) cmd=(bash tests/unit/core_boundary_test.sh "$py") ;;
-        operation-science) cmd=(bash tests/unit/operation_science_test.sh "$py") ;;
-        cli-import) cmd=(bash tests/unit/cli_import_test.sh) ;;
-        golden-cpu) cmd=(bash tests/unit/golden_cpu_test.sh "$py") ;;
         matrix) cmd=(make -f tools/qualification/matrix.mk test "PYTHON=$py") ;;
         qualification) cmd=(env "PYTHON=$py" bash tests/unit/qualification_test.sh) ;;
-        catalog-test) cmd=(bash tests/unit/catalog_test.sh "$py") ;;
-        slim-replay) cmd=(bash tests/unit/slim_replay_test.sh) ;;
-        slim-unit) cmd=(bash tools/ci/replay_slim.sh unit "$py") ;;
-        fibre-history) cmd=(bash tests/unit/fibre_history_test.sh) ;;
-        science-inventory) cmd=(make -f tools/repo/science_inventory.mk test "PYTHON=$py") ;;
         certificate) cmd=(make -f tools/qualification/native_certificate.mk test) ;;
         sdk-unit) cmd=("$py" -m unittest discover -s python/sprezzatura/tests -p '*_test.py') ;;
         package-unit) cmd=(bash tests/unit/package_test.sh) ;;
@@ -120,33 +105,21 @@ command_for() {
         host) cmd=("$py" studio/tools/studio_matrix.py --host) ;;
         sheet-replay) cmd=(make --no-print-directory test-sheet-replay) ;;
         docs-audit-test) cmd=(make docs-audit-test) ;;
-        catalog) cmd=(env "PYTHON=$py" bash tools/repo/catalog.sh --check) ;;
         native) cmd=(bash tests/scripts/native.sh build/pilot ${binary:+"$binary"}) ;;
-        schwarz)
-            if [[ -n $core ]]; then
-                cmd=(bash tools/oracles/run.sh schwarz_oracle "$solver" --core "$core")
-            else
-                cmd=(bash tools/oracles/run.sh schwarz_oracle "$solver")
-            fi ;;
-        oracle|reference)
-            if [[ $1 == reference ]]; then
-                cmd=(bash tools/oracles/run.sh oracle --core "$core")
-            elif [[ -n $core ]]; then
-                cmd=(bash tools/oracles/run.sh oracle --native "$solver" --core "$core")
-            else
-                cmd=(bash tools/oracles/run.sh oracle --native "$solver")
-            fi
+        schwarz) cmd=(bash tools/oracles/run.sh schwarz_oracle "$solver") ;;
+        oracle)
+            cmd=(bash tools/oracles/run.sh oracle --native "$solver")
             if [[ -n $selection ]]; then cmd+=(--case "$selection"); fi ;;
         *) fail "unknown job: $1" ;;
     esac
 }
 
-action= base=HEAD binary= core= selection= campaign= show_commands=false
+action= base=HEAD binary= selection= campaign= show_commands=false
 while (($#)); do
     case $1 in
         -h|--help) usage; exit ;;
         --commands) show_commands=true ;;
-        --base|--binary|--core|--case|--campaign|--base=*|--binary=*|--core=*|--case=*|--campaign=*)
+        --base|--binary|--case|--campaign|--base=*|--binary=*|--case=*|--campaign=*)
             option=${1%%=*}
             if [[ $1 == *=* ]]; then
                 value=${1#*=}
@@ -159,7 +132,6 @@ while (($#)); do
             case $option in
                 --base) base=$value ;;
                 --binary) binary=$value ;;
-                --core) core=$value ;;
                 --campaign) campaign=$value ;;
                 --case)
                     case $value in
@@ -177,21 +149,15 @@ if [[ -z $action && $show_commands == true ]]; then action=commands; fi
 py=${PYTHON:-python3.12}
 py=$(type -P "$py" || printf '%s' "$py")
 if [[ $py == */* && $py != /* ]]; then py=$PWD/$py; fi
-export ORACLE_PYTHON="$py"
 case $action in
     doctor) cd "$root"; doctor; exit ;;
     affected) cd "$root"; affected; exit ;;
     check-fast) jobs=("${FAST[@]}") ;;
     parity) jobs=("${PARITY[@]}") ;;
-    verify-pilot) jobs=("${FAST[@]}" catalog "${PARITY[@]}") ;;
-    baseline)
-        [[ -n $core && ( -n $campaign || $show_commands == true ) ]] ||
-            fail "baseline requires --core and a new --campaign"
-        jobs=(reference) ;;
+    verify-pilot) jobs=("${FAST[@]}" "${PARITY[@]}") ;;
     commands)
         show_commands=true
-        jobs=("${FAST[@]}" host catalog "${PARITY[@]}")
-        if [[ -n $core ]]; then jobs+=(reference); fi ;;
+        jobs=("${FAST[@]}" host "${PARITY[@]}") ;;
     *) usage >&2; exit 2 ;;
 esac
 if [[ $show_commands == true ]]; then
@@ -236,9 +202,9 @@ run_group() {
         # paths uses both the source checker and the qualification build.
         case $job in
             plan-test) group=fixture ;;
-            sources|source-tests|source-counts|science-inventory|qualification|paths|core-boundary|catalog) group=1 ;;
+            sources|source-counts|qualification|paths) group=1 ;;
             package-unit|cpu-package|image|notebooks|ci-runner|gpu-environment|gpu-launcher) group=2 ;;
-            matrix|catalog-test|docs-audit-test|evidence) group=3 ;;
+            matrix|docs-audit-test) group=3 ;;
             *) group=4 ;;
         esac
         if [[ $1 != all && $1 != "$group" ]]; then continue; fi
@@ -272,9 +238,9 @@ status=$(git status --porcelain)
 platform=$(doctor)
 verifier=$(sha256sum <"$script")
 jq -csS --arg candidate "$head" --arg dirty "${status:+true}" --argjson platform "$platform" \
-    --arg reference "${core:-exact only}" --arg verifier "${verifier%% *}" '
+    --arg verifier "${verifier%% *}" '
     {scope:"pilot only", status: .[-1].status, $candidate, dirty: ($dirty == "true"),
-     $platform, $reference, $verifier, results: .}
+     $platform, $verifier, results: .}
 ' "$work/rows" >"$work/result.json"
 if [[ -n $campaign ]]; then
     (

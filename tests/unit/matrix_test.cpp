@@ -109,19 +109,12 @@ struct Campaign {
         }
         const auto rows = routes::csv("records/compatibility.csv");
         const auto required = replay::read(fs::canonical("records/operation-checks.json"));
-        // CPython's AST with one-space indentation puts module-level definitions at depth two.
-        const std::map<string, string> modules = {{"operation_science", read(root / "operation_science.ast")},
-                                                  {"operation_research", read(root / "operation_research.ast")}};
         std::set<string> checks;
         for (const auto& value : required) {
             const auto check = value.get<string>();
             const auto first = check.find('.'), last = check.rfind('.');
             require(first < last && last + 1 < check.size() && std::count(check.begin(), check.end(), '.') == 2,
                     "invalid comparator: " + check);
-            const auto& ast = modules.at(check.substr(0, first));
-            const auto function = check.substr(first + 1, last - first - 1);
-            require(ast.find("\n  FunctionDef(\n   name='" + function + "',") != string::npos,
-                    "missing top-level comparator: " + check);
             checks.insert(check);
         }
         require(rows.size() == 60 && checks.size() == 60 && required.size() == 60 &&

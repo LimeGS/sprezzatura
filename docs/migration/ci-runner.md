@@ -142,7 +142,7 @@ The manual preflight can run before you set the variable.
 
 3. Inspect the **preflight** job. Require a pass for the host checks, Python installation,
    package fingerprint, Compose version and CPU profile report.
-   Review the [CPU flags](golden-cpu.md) before interpreting a recorded comparison.
+   Review the CPU flags before interpreting a recorded comparison.
 4. Enable automatic jobs in [repository variables](https://github.com/LimeGS/sprezzatura/settings/variables/actions).
    Start the first Linux suite and proof run. Setting a variable alone does not start them.
 

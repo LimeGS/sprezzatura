@@ -12,7 +12,7 @@ int usage(int code) {
     stream << "Usage: bash tools/qualification/qualification.sh ACTION [--plan] [--output PATH]\n"
               "Actions:";
     for (const auto& action : actions) stream << " " << action;
-    stream << "\n       field-sdk | installed-proof KIND DIST BINARY | compare-gpus | check-matrix [DIR]\n";
+    stream << "\n       field-sdk | compare-gpus | check-matrix [DIR]\n";
     return code;
 }
 
@@ -53,14 +53,13 @@ int main(int argc, char** argv) try {
     out = fs::weakly_canonical(fs::absolute(out));
     if (out != out.root_path() && !out.has_filename()) out = out.parent_path();
     const auto verifier = fs::canonical(argv[0]);
-    const auto core = interpreter("CORE_PYTHON", py);
     const auto science = interpreter("SCIENCE_PYTHON", py);
     const char* directory = std::getenv("QUALIFICATION_EVIDENCE");
     const auto evidence = fs::weakly_canonical(directory && *directory ? fs::absolute(directory)
                                                                      : fs::path(argv[1]) / "records");
     fs::current_path(argv[1]);
     const auto head = git_head();
-    const auto jobs = plan(action, out, head, py, core, science, evidence);
+    const auto jobs = plan(action, out, head, py, science, evidence);
     const auto result = campaign(action, jobs, out, head, verifier, dry);
     std::cout << result << '\n';
     return !dry && result.at("status") != "PASS";

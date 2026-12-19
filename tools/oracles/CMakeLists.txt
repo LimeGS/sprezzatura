@@ -29,5 +29,3 @@ endif()
 enable_testing()
 add_dependencies(oracle_test oracle)
 add_test(NAME oracle_test COMMAND oracle_test)
-add_test(NAME oracle_reference COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/replay_test.sh"
-    $<TARGET_FILE:oracle> $<TARGET_FILE:oracle_test>)

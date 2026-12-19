@@ -6,10 +6,6 @@ case ${1:-} in
         (( $# <= 2 )) || exit 2
         exec bash "$root/tools/qualification/check_matrix.sh" "${2-$root/records}"
         ;;
-    installed-proof)
-        shift
-        exec bash "$root/tools/qualification/installed_proof.sh" "$@"
-        ;;
 esac
 build=$(realpath -m -- "${QUALIFICATION_BUILD:-$root/build/qualification}")
 # Keep OUT separate from the build directory and all files the build creates.

@@ -18,20 +18,13 @@ while IFS=$'\t' read -r key arg; do
 done < "$work/commands"
 
 PYTHON="$python" bash tools/qualification/qualification.sh qualify --plan > "$work/plan"
-jq -er '.plan[] | select(.name | test("^(sdk-rollback|field-.+|slim-host)$")) |
-    [.name, (if .name == "slim-host" then .argv[1] else .argv[-1] end)] | @tsv' "$work/plan" > "$work/suites"
+jq -er '.plan[] | select(.name | test("^(sdk-rollback|field-.+)$")) |
+    [.name, .argv[-1]] | @tsv' "$work/plan" > "$work/suites"
 while IFS=$'\t' read -r key script; do
     [[ -f $script ]] || fail "FIELD_SUITES[$key]: missing $script"
 done < "$work/suites"
 
-bash tools/repo/sources.sh --core-files > "$work/core"
-declare -A archived=() tracked=() dirs=()
-while IFS= read -r path; do
-    path=components/core/${path#components/core/}
-    archived[$path]=1
-    archived[${path%/*}]=1
-done < "$work/core"
-[[ ${archived[components/core/src/field_store.py]:-} ]] || fail 'missing field_store.py'
+declare -A tracked=() dirs=()
 git ls-files -z > "$work/tracked"
 while IFS= read -r -d '' path; do
     tracked[$path]=1
@@ -80,7 +73,7 @@ resolve() {
 }
 
 scan() {
-    local file=$1 workflow=0 prepared=0 job='' step='' subshell='' steps=0 run=-1
+    local file=$1 workflow=0 job='' step='' subshell='' steps=0 run=-1
     local line stripped indent number=0 base cd_path rest match before cand resolved
     if [[ $file == .github/workflows/* ]]; then workflow=1; fi
     while IFS= read -r line || [[ -n $line ]]; do
@@ -111,10 +104,6 @@ scan() {
             fi
             base=${subshell:-${step:-$job}}
             if [[ $stripped == *')'* ]]; then subshell=''; fi
-            case $stripped in
-                'make core-reference'|'make core-reference '*|\
-                'PYTHON=python bash ../../tools/repo/sources.sh --prepare-core') prepared=1 ;;
-            esac
         fi
         if [[ $file == */Dockerfile && $stripped != 'COPY '* && $stripped != 'ADD '* ]]; then continue; fi
         rest=$line
@@ -130,29 +119,12 @@ scan() {
             case $resolved in
                 build/docs|build/site|docs/reference|*/.venv/*|*/dist/*|*/node_modules/*|studio/deploy/candidate/*) continue ;;
             esac
-            if [[ $workflow == 1 && ${archived[$resolved]:-} && ! ${dirs[$resolved]:-} ]]; then
-                if (( ! prepared )); then echo "$file:$number: prepare Core first" >&2; return 1; fi
-            elif [[ ! ${tracked[$resolved]:-} && ! ${dirs[$resolved]:-} && ! -e $resolved ]]; then
+            if [[ ! ${tracked[$resolved]:-} && ! ${dirs[$resolved]:-} && ! -e $resolved ]]; then
                 missing+=("$file:$number: $cand -> $resolved")
             fi
         done
     done < "${2:-$file}"
 }
-
-# Move the actual axiom audit before recovery without modifying the workflow.
-lean=.github/workflows/lean-pilot.yml
-awk '/scripts\/check_axioms\.py/ { audit=$0; next }
-     /--prepare-core|make core-reference/ && !prepare { prepare=NR }
-     { lines[NR]=$0 }
-     END {
-         if (!audit || !prepare) exit 1
-         for (i=1; i<=NR; i++) {
-             if (i==prepare) print audit
-             if (i in lines) print lines[i]
-         }
-     }' "$lean" > "$work/reordered"
-expect 1 'prepare Core first' scan "$lean" "$work/reordered"
-grep -Eq 'lean-pilot.yml:[0-9]+: prepare Core first' "$work/stderr"
 
 for file in Makefile CMakeLists.txt apps/native/Dockerfile .github/actions/runner-guard/action.yml \
     .github/workflows/*.y*ml {engine,apps}/**/CMakeLists.txt {engine,apps}/**/*.cmake; do

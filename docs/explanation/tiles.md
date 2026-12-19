@@ -26,9 +26,9 @@ takes the CLI from that checkout. Keep both interpreter paths inside their
 virtual environments. Run from the repository root.
 
 ```sh
-ORACLE_PYTHON="$SCIENCE_PYTHON" bash tools/oracles/replay.sh tiles_oracle \
+# historical comparison removed
   --reference-python "$REFERENCE_PYTHON" --reference-cli "$CLI"
-ORACLE_PYTHON="$SCIENCE_PYTHON" bash tools/oracles/replay.sh tiles_readers
+# historical comparison removed
 ```
 
 `tiles_readers` runs the reader regression tests with NumPy.
@@ -67,7 +67,7 @@ decoded fields, geometry, signs, masks and seam reports. It excludes random
 generation names, ZIP metadata and timing. It checks levels and phase offset
 to 1e-7 turn. The comparison requires both global convergence and physical
 acceptance to remain false. This check does not replace the separate absolute or free-gauge route
-criteria in the [Schwarz comparison](../../components/core/benchmarks/winding/README.md).
+# historical reference removed
 
 ## E2 experiment with tile initialization
 

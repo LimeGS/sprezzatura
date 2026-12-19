@@ -20,18 +20,8 @@ SHA-256 pins. Resolve them from the distribution directory. They omit external
 dependencies. A `bash tools/packaging/packages.sh --component` build omits the lists and
 reference directory.
 
-For a scientific comparison, use a full clone and a separate destination:
-
-```sh
-ref="$(mktemp -d)/comparison"
-make reference-packages PYTHON=python OUT="$ref"
-PYTHON=python bash tools/qualification/isolated_products.sh --with-reference "$ref"
-```
-
-Only this build adds the Core wheel and source distribution from
-[pinned Git history](../../components/README.md). It also writes
-`reference.txt` with the Core and SDK wheel hashes. The default installation
-lists stay unchanged. The reference build leaves the checkout untouched.
+Historical Core reference packages are no longer built. The package verifier
+rejects a Core distribution in the package index.
 
 The verifier checks each
 wheel against its recorded tree, SHA-256, size and tracked file inventory. It

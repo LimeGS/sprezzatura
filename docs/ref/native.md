@@ -74,7 +74,7 @@ For ordered Schwarz sweeps, run these commands in the same shell.
 ```
 
 The fixtures have full support and explicit anchors. They test synthetic cases only.
-See [managed recovery](../explanation/recovery.md), [the CPU oracle](../explanation/oracle.md) and [remote CPU checks](../guides/operations/remote-cpu.md).
+See [managed recovery](../explanation/recovery.md), [the CPU oracle](../explanation/oracle.md) and remote CPU checks.
 
 ## Run without Python in the image
 
@@ -293,7 +293,7 @@ session creation. The CLI rejects `--spill-rows`, `--block-size`,
 path with `Problem::use_amg()` before constructing a resident state.
 
 The setup follows Core's Torch hierarchy in the integration checkout
-in the [archived Core](https://github.com/LimeGS/sprezzatura/blob/2a158bd47a8ef9ac188b89c1467e47cd8d433306/components/core/src/field_amg.py).
+# historical reference removed
 Three passes of pairwise matching use six mutual-choice rounds per pass
 on strong negative edges with a relative threshold of 0.25. One damped
 Jacobi step smooths the tentative prolongator using a 20-step power
@@ -341,7 +341,7 @@ the pure native CTest and introduces no runtime dependency.
 
 ```sh
 OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-    ORACLE_PYTHON="$SCIENCE_PYTHON" bash tools/oracles/replay.sh amg_oracle "$exe"
+    # historical comparison removed
 ```
 
 ## Multiplicative Schwarz for prepared rows

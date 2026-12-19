@@ -127,7 +127,7 @@ thresholds. A retained solve recovered after injected disk exhaustion.
 The CUDA field library compiled for SM 75. Device execution and direct
 cuDSS qualification remain open. The legacy packages retain their dependencies.
 
-The [installed campaign](operation-replay.md) passed 46 of 59 checks.
+The installed campaign passed 46 of 59 checks.
 Ten verified intermediate states. Five checks failed, five did not run
 and three were blocked. The separate Atlas extension was also blocked.
 The [operation receipt](../../records/evidence/host-products-checkpoints.json)
@@ -262,7 +262,7 @@ The [isolated guest](../../records/evidence/guest-products-65.json) checked 15 p
 an additional multiprocessing group restarted the temporary driver. That attempt is incomplete.
 Do not combine these counts. All 240 deployed acceptance cells remain open.
 
-Next, run the [full campaign](operation-replay.md) with the pinned models, launcher,
+Next, run the full campaign with the pinned models, launcher,
 verified scripts, memory and swap limits, and sufficient disk.
 Check the [per-operation assertions](../../records/operation-checks.json) on reopened products.
 Retain the candidate image, execution and assessment receipts for the [release matrix](qualification.md#operation-products).
@@ -343,7 +343,7 @@ and isolated qualification remain open for `gpu-1` and release runners.
 The installed CPU runner previously accepted a change of 0.001 turns
 at one non-centre node after the test updated the hashes. The change
 preserved the observation mask, row ordering and all sheet assignments.
-The [residual check](operation-replay.md) rejects it and also rejects
+The residual check rejects it and also rejects
 a checkpoint that changes the tolerance. For the original synthetic field
 the relative residual was `8.014705010529497e-7` at `rtol=1e-6` across
 5,119 free nodes. This separate check uses the installed CLI operator.

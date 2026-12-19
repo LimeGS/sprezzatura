@@ -99,11 +99,11 @@ directory with unused output paths.
    from that checkout's root in place of the guide's inline JUnit check.
    Require all 242 tests to pass with no skips.
 3. Run the archived guide's SDK test with `--sheets`.
-4. Return to the current checkout for the [portable comparison](golden-cpu.md#portable-numerical-comparison):
+4. Return to the current checkout for the portable comparison:
 
 ```bash
 SCIENCE_PYTHON="${CPU_PYTHON:?Set the installed CPU interpreter}" \
-  bash tools/qualification/golden_cpu.sh --portable --output "$WORK/portable"
+  # historical comparison removed
 ```
 
 ## Historical solver checks

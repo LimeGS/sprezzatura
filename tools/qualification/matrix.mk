@@ -7,10 +7,6 @@ src := tools/qualification
 all: $(BUILD)/check_matrix
 test: $(BUILD)/matrix_test $(BUILD)/check_matrix
 	@set -eu; dir=$$(mktemp -d "$(BUILD)/test.XXXXXXXX"); trap 'rm -rf "$$dir"' EXIT; \
-	  for module in operation_science operation_research; do \
-	    bash $(src)/operation_history.sh source "$$module" > "$$dir/$$module.py"; \
-	    "$(PYTHON)" -IB -m ast -i 1 "$$dir/$$module.py" > "$$dir/$$module.ast"; \
-	  done; \
 	  "$<" "$$dir"
 
 $(BUILD)/matrix.o: $(src)/matrix.cpp $(src)/matrix.hpp $(src)/native_routes.hpp $(src)/matrix.mk

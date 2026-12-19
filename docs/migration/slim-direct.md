@@ -56,7 +56,7 @@ memory admission, profiling and cross-backend comparisons separate.
 
 ## Pinned comparisons
 
-The [replay script](../../tools/ci/replay_slim.sh) restores the requested
+The replay script restores the requested
 checks from `b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd` in a disposable
 directory below `build`. Use a full clone. The CLI checks also read five
 comparison files from the pinned CLI tree `c03df1deaf3fe436728daadf190354bc36a50b81`.
@@ -64,17 +64,17 @@ Supply the matching installed wheel for `installed`, `cuda` and `direct`.
 These commands never install the CLI. `unit` uses the Python standard library.
 
 ```bash
-bash tools/ci/replay_slim.sh unit python3.12
-bash tools/ci/replay_slim.sh installed "$SCIENCE_PYTHON"
+# historical comparison removed
+# historical comparison removed
 ```
 
 Keep the existing Python profile until the native profile has paired device
-evidence. The [profile hook](../../tools/ci/slim_profiles.sh) runs both
+evidence. The profile hook runs both
 profilers in sequence with the same arguments. It writes two JSON lines,
 native first. Both must succeed. It needs NumPy and the pinned plugin.
 
 ```bash
-bash tools/ci/slim_profiles.sh build/slim/slim-check "$SCIENCE_PYTHON" \
+# historical comparison removed
   --candidate "$PLUGIN" --candidate-sha256 "$SHA"
 ```
 
@@ -82,7 +82,7 @@ bash tools/ci/slim_profiles.sh build/slim/slim-check "$SCIENCE_PYTHON" \
 
 The existing CPU test runs directly against the C++ geometry and scalar
 kernels in this tree. It needs NumPy, SciPy and a C++20 compiler. From the
-repository root, run `bash tools/ci/replay_slim.sh host "$SCIENCE_PYTHON"`.
+# historical comparison removed
 This independent test still checks ABI rejection, shuffled topology and
 rejected line searches against the current native sources.
 Use the [native Studio checklist](native-studio.md) for current GPU checks.
@@ -107,8 +107,8 @@ Select an executable temporary directory. Unset `WINDING_SLIM_BACKEND`
 before checking the default backend. For a CPU rehearsal, run only the first command.
 
 ```bash
-bash tools/ci/replay_slim.sh host "$SCIENCE_PYTHON"
-bash tools/ci/replay_slim.sh direct "$SCIENCE_PYTHON"
+# historical comparison removed
+# historical comparison removed
 ```
 
 The first command also runs in the CPU science environment. It compiles
@@ -169,7 +169,7 @@ common origin by subtracting the seed's coordinate minima before both runs.
 It uses 200 iterations and tolerance `1e-6`.
 
 ```bash
-bash tools/ci/replay_slim.sh direct "$SCIENCE_PYTHON" \
+# historical comparison removed
   --seed "$SEED" --seed-sha256 "$SEED_SHA" --atol-um "$ATOL_UM"
 ```
 
@@ -321,7 +321,7 @@ paths and independently recorded SHA-256 values. Pass the same frozen
 OBJ as in the real mesh check above.
 
 ```bash
-bash tools/ci/slim_profiles.sh build/slim/slim-check "$SCIENCE_PYTHON" \
+# historical comparison removed
     --baseline "$OLD_PLUGIN" --baseline-sha256 "$OLD_SHA" \
     --candidate "$NEW_PLUGIN" --candidate-sha256 "$NEW_SHA" \
     --seed "$SEED" --seed-sha256 "$SEED_SHA"

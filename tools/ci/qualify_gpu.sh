@@ -22,7 +22,7 @@ if [[ ! ${SCIENCE_PYTHON:-} =~ ^/[a-zA-Z0-9_./+-]+$ || ! -x $SCIENCE_PYTHON ||
     exit 1
 fi
 unset PYTHONPATH PYTHONHOME WINDING_SLIM_BACKEND MAKEFLAGS GNUMAKEFLAGS MAKEFILES PLAN
-export PYTHON="$SCIENCE_PYTHON" CORE_PYTHON="$SCIENCE_PYTHON"
+export PYTHON="$SCIENCE_PYTHON"
 export PATH="$(dirname "$SCIENCE_PYTHON"):$PATH"
 
 # Parse the final revision check before starting long operations.

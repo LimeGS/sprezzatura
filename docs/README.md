@@ -109,13 +109,13 @@ Install, verify, run CI and recover hosts.
 
 - [Private C++ source and binary archives](guides/operations/native-package.md)
 - [Independent CPU installation check](guides/operations/native-isolation.md)
-- [Verify the delivery on a private Linux host](guides/operations/remote-cpu.md)
+- Verify the delivery on a private Linux host
 - [Set up the private Linux runner](migration/ci-runner.md)
 - [Historical GPU checks for the Python CLI](migration/gpu-runner.md)
 - [Running a verification campaign](migration/qualification.md)
 - [Private Linux CPU pilot](migration/private-cpu.md)
 - [Local Studio worker image](migration/image.md)
-- [Historical Studio operation replay](migration/operation-replay.md)
+- Historical Studio operation replay
 - [Historical CLI and Studio loopback](migration/studio-loopback.md)
 - [Recovery and rollback](migration/rollback.md)
 - [Record encoded Zarr chunks for a resumable run](guides/operations/native-chunk-ledger.md)
@@ -177,8 +177,8 @@ Why the methods and boundaries are the way they are.
 - [Native exact-minimum witnesses](explanation/certificate.md)
 - [Specification and verification standard](specification.md)
 - [Working with the imported components](imports.md)
-- [Core and CLI import boundary](migration/core-boundary.md)
-- [Validation boundaries](migration/validation.md)
+- Core and CLI import boundary
+- Validation boundaries
 - [Paired CPU experiments](migration/benchmarks.md)
 - [Iterative C++ cuDSS comparison](migration/slim-direct.md)
 - [Specification migration audit](spec-audit.md)
@@ -190,10 +190,10 @@ Decisions, audits and the current handoff. Read them for history, not for instru
 
 - [Sprezzatura integration · 20261212-main-01](migration/STATUS.md)
 - [Historical integration notes](migration/december-2026.md)
-- [P00 static inventory](migration/catalog.md)
-- [P01 CLI CPU golden comparison](migration/golden-cpu.md)
+- P00 static inventory
+- P01 CLI CPU golden comparison
 - [P02 isolated product installs](migration/isolated-products.md)
-- [Find Python functions and possible C++ replacements](migration/science-inventory.md)
+- Find Python functions and possible C++ replacements
 - [Studio contract audit, 20261211-main-01](migration/studio.md)
 - [P03 web experiment, 20261211-main-01](migration/studio-web-radix.md)
 

@@ -1,18 +1,15 @@
 PYTHON ?= python3
-.PHONY: help doctor affected sources-check core-reference deps-audit history-check check-fast parity verify-pilot baseline test-native test-packages bench bench-stages bench-report
+.PHONY: help doctor affected sources-check check-fast parity verify-pilot test-native test-packages bench bench-stages bench-report
 help:
 	@echo "spec-check spec-trace spec-selftest docs-audit docs-check docs-site"
 	@echo "See README.md and docs/migration/qualification.md. PLAN=1 prints a campaign without running it."
-	@echo "doctor affected sources-check core-reference deps-audit history-check check-fast test-native parity verify-pilot"
-	@echo "baseline CORE=... CAMPAIGN=... | test-packages OUT=... | reference-packages OUT=... | bench LOCK=... OUT=... | bench-report OUT=..."
+	@echo "doctor affected sources-check check-fast test-native parity verify-pilot"
+	@echo "test-packages OUT=... | bench LOCK=... OUT=... | bench-report OUT=..."
 	@echo "bench-build [BUILD=build/cpp] | bench-check | bench-workflow-check | bench-stages OUT=... ARGS=..."
-	@echo "test-profiles OUT=... | $(CAMPAIGNS) [OUT=...] [SCIENCE_PYTHON=...] [CORE_PYTHON=...]"
+	@echo "test-profiles OUT=... | $(CAMPAIGNS) [OUT=...] [SCIENCE_PYTHON=...]"
 
-CORE_PYTHON ?= $(PYTHON)
 SCIENCE_PYTHON ?= $(PYTHON)
-REFERENCE_PYTHON ?= $(PYTHON)
-ACTIVE_REFERENCE_PYTHON ?= $(PYTHON)
-export CORE_PYTHON SCIENCE_PYTHON REFERENCE_PYTHON ACTIVE_REFERENCE_PYTHON QUALIFICATION_EVIDENCE CORE CLI PACKAGES WINDING_FIELD_CLI_IMAGE
+export SCIENCE_PYTHON QUALIFICATION_EVIDENCE PACKAGES WINDING_FIELD_CLI_IMAGE
 CAMPAIGNS := test-cpu test-ct test-cuda test-multigpu test-resume verify-lean runtime-check contract-check test-studio e2e verify qualify
 .PHONY: $(CAMPAIGNS) test-profiles qualify-private-pilot
 qualify-private-pilot:
@@ -59,8 +56,8 @@ include tools/repo/specs.mk
 
 check-fast verify-pilot: spec-check spec-selftest
 # Share the CI job limit across independent builds before running the pilot.
-.PHONY: pilot-tools pilot-oracles pilot-certificate pilot-matrix pilot-qualification pilot-evidence pilot-inventory
-pilot-tools: pilot-oracles pilot-certificate pilot-matrix pilot-qualification pilot-evidence pilot-inventory \
+.PHONY: pilot-tools pilot-oracles pilot-certificate pilot-matrix pilot-qualification
+pilot-tools: pilot-oracles pilot-certificate pilot-matrix pilot-qualification \
 	build/sheet_exports_test build/compare_sheet_exports build/repo/docs-audit-test build/repo/docs-site
 pilot-oracles:
 	cmake -S tools/oracles -B build/oracles
@@ -71,10 +68,7 @@ pilot-matrix:
 	$(MAKE) -f tools/qualification/matrix.mk all build/matrix/matrix_test
 pilot-qualification:
 	$(MAKE) -f tools/qualification/qualification.mk all build/qualification/qualification_test
-pilot-evidence:
-	$(MAKE) -f tools/qualification/evidence.mk all build/evidence/evidence_test
 pilot-inventory:
-	$(MAKE) -f tools/repo/science_inventory.mk all
 	$(MAKE) -f tools/qualification/native_routes.mk all build/routes/native_inventory_test
 
 .PHONY: test-sheet-replay
@@ -95,20 +89,13 @@ affected:
 	@PYTHON="$(PYTHON)" bash tools/repo/check.sh affected --base "$(or $(BASE),HEAD)"
 sources-check:
 	@PYTHON="$(PYTHON)" bash tools/repo/sources.sh $(if $(SOURCES),--sources "$(SOURCES)")
-core-reference:
-	@PYTHON="$(PYTHON)" bash tools/repo/sources.sh --prepare-core
-deps-audit:
-	@PYTHON="$(PYTHON)" bash tools/repo/catalog.sh --check
-history-check:
-	@$(PYTHON) studio/tools/studio_matrix.py $(if $(HOST),--host $(if $(CLI),--cli "$(CLI)") $(if $(CORE),--core "$(CORE)"))
-baseline parity verify-pilot:
-	@PYTHON="$(PYTHON)" bash tools/repo/check.sh $@ $(if $(CORE),--core "$(CORE)") $(if $(CASE),--case "$(CASE)") $(if $(BINARY),--binary "$(BINARY)") $(if $(CAMPAIGN),--campaign "$(CAMPAIGN)")
+parity verify-pilot:
+	@PYTHON="$(PYTHON)" bash tools/repo/check.sh $@ $(if $(CASE),--case "$(CASE)") $(if $(BINARY),--binary "$(BINARY)") $(if $(CAMPAIGN),--campaign "$(CAMPAIGN)")
 test-native:
 	@bash tests/scripts/native.sh build/pilot $(if $(BINARY),"$(BINARY)")
-.PHONY: reference-packages
-test-packages reference-packages:
+test-packages:
 	@test -n "$(OUT)"
-	@PYTHON="$(PYTHON)" bash tools/packaging/packages.sh $(if $(filter reference-packages,$@),--with-reference) "$(OUT)"
+	@PYTHON="$(PYTHON)" bash tools/packaging/packages.sh "$(OUT)"
 bench:
 	@test -n "$(LOCK)" && test -n "$(OUT)"
 	@$(MAKE) -s -f benchmarks/Makefile build/benchmarks/paired
@@ -131,10 +118,7 @@ bench-build:
 bench-workflow-check:
 	@$(MAKE) -f benchmarks/Makefile check-workflow
 
-.PHONY: test-slim-cuda coverage-native
-test-slim-cuda:
-	@bash tools/ci/replay_slim.sh cuda "$(PYTHON)"
-
+.PHONY: coverage-native
 coverage-native:
 	@rm -rf build/coverage
 	@cmake -S . -B build/coverage -DCMAKE_BUILD_TYPE=Debug -DWF_COVERAGE=ON -DWF_WERROR=ON -DWF_CT=ON

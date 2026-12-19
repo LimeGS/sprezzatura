@@ -48,7 +48,7 @@ In a Linux x86-64 CUDA environment with the matching CLI wheel and dependencies
 installed, remove any explicit backend override and run from the monorepo root.
 
 ```sh
-env -u WINDING_SLIM_BACKEND bash tools/ci/replay_slim.sh cuda /path/to/cli/bin/python
+# historical comparison removed
 ```
 
 The command checks the installed solver sources against the
@@ -92,7 +92,7 @@ and `ATOL_UM` from the frozen campaign. Select an isolated GPU in
 `CUDA_VISIBLE_DEVICES`. Save stdout separately per case outside the checkout.
 
 ```bash
-env -u WINDING_SLIM_BACKEND bash tools/ci/replay_slim.sh cuda "$SCIENCE_PYTHON" \
+# historical comparison removed
   --case "$CASE" --seed "$SEED" --seed-sha256 "$SEED_SHA" \
   --reference "$REFERENCE" --reference-sha256 "$REFERENCE_SHA" --atol-um "$ATOL_UM"
 ```

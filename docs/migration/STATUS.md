@@ -7,12 +7,13 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 ## Current workflow
 
 - The 288 auxiliary Python files tracked at `c5ec3d1` have moved to native
-  tools, shell checks, SDK or Studio tests, or explicit Git recovery.
-  The [boundary test](../../tests/unit/core_boundary_test.sh) checks tracked paths.
-  The 15 Colab workflows run Bash cells; two Python examples belong to the SDK.
-  Regenerate older sheet renders before audit: both the field and mask need digests.
+  tools, shell checks, SDK or Studio tests. Tracked Python remains limited to
+  the SDK and Studio. The 15 Colab workflows run Bash cells; two Python examples
+  belong to the SDK. Regenerate older sheet renders before audit: both the field
+  and mask need digests.
 - The [standalone oracles](../../tools/oracles/README.md) check CPU results
-  independently. Historical comparisons need the pinned Git objects.
+  independently with native programs. The historical Core Python restore,
+  comparison scripts, reference packages and their checks were removed.
   Enable `WF_FIBRE_QUALITY` and `WF_QUANT_OFFLINE` for the offline suites.
   The local installed Zarr differential passed 288 v2 and 384 v3 cases.
   The `vc_reader` source archive matched the SHA-256 in the [CPU lock](../../tools/ci/locks/cli-cpu.txt).
@@ -25,11 +26,9 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   The Python SDK installs `sprezzatura-sdk`. The former Python CLI is archived.
   The [Python binding tests](../../python/sprezzatura/tests) run from the
   checkout. The SDK wheel contains only the package under `src/` and its metadata.
-- The [Core reference](../../components/README.md) uses the pinned Git tree.
-  `make core-reference` restores all 145 historical Python files, including
-  tests, benchmarks and Lean bridges. The proofs remain in the checkout.
-  `make test-packages` builds native artifacts and the SDK and Studio wheels.
-  Only `make reference-packages` adds Core and `reference.txt` for comparisons.
+- Historical Core Python is not restored or used. `make test-packages` builds
+  native artifacts and the SDK and Studio wheels. The Lean proofs remain in
+  the checkout under `components/core/lean-verification`.
   Studio reads stored mesh chunks through the SDK. Archive and rollback
   validate every chunk with the library bound to the writer lease.
   The arrays SDK uses NumPy
@@ -47,6 +46,14 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   experiment records, handoff and documentation audits.
 
 ## Verification and limits
+
+At `96e138a`, the qualification tooling rejects native route comparison
+reports and their rows, including copies in restart history, and reads ctest
+JUnit suites without the optional errors attribute. Fast checks and the
+documentation site pass on `main`. `make verify` uses independent native
+oracles, the native certificate checker and Lean proof plus axiom audit
+without Python Core. Historical comparison scripts and reference packaging
+were removed. The private matrix still reports 247 open requirements.
 
 At `457ac5f`, the private matrix used the reviewed revision and all four
 component trees. It reported 247 open requirements: 240 operation checks,
@@ -70,7 +77,7 @@ Other clients used the cards during the checks. Keep both profilers and exclude 
 
 At `9dddd64`, the installed SDK passed 56 integration tests. The ordinary and
 reference builds produced identical SDK wheels. The local Docker socket was
-unavailable for the scratch image check. The [science inventory](science-inventory.md)
+unavailable for the scratch image check. The science inventory
 still lists one gap: historical block conversion needs an independent observation operator.
 
 The installed SDK and historical producer agreed on the mask of 71 observed
@@ -156,8 +163,8 @@ rehearsal passed with synthetic data.
 The P0 branch starts at `c4335f5`. The [private CPU pilot](native-studio.md#private-linux-cpu-pilot)
 requires a trusted HTTPS origin, two OIDC identities, a private project and
 a verified backup from the running deployment. These inputs were unavailable.
-Keep private access closed. The historical matrix still has 240 operation
-checks and nine global checks open.
+Keep private access closed. The private matrix has 240 operation checks and
+seven global checks open.
 
 The [fibre CPU evidence](https://github.com/LimeGS/sprezzatura/blob/1f5d45c068a63b9c35d9c647d3f62f680c3aad5f/records/evidence/native-fibre-cpu.json)
 records synthetic SDK-072 and SDK-082 checks on `15ab3f0`. The engine and

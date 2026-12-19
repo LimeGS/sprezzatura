@@ -20,7 +20,6 @@ using replay::require;
 using namespace std::string_literals;
 
 namespace {
-constexpr auto core_dir = "components/core";
 #ifdef __APPLE__
 constexpr auto suffix = ".dylib";
 #else
@@ -40,11 +39,9 @@ const std::pair<string, string> fields[] = {
     {"field-energy", "python/sprezzatura/tests/native_energy.py"},
     {"field-exact", "python/sprezzatura/tests/native_exact.py"},
     {"field-blocks", "python/sprezzatura/tests/native_blocks.py"},
-    {"slim-host", "tools/ci/replay_slim.sh"},
 };
 
-Args field_command(const string& python, const string& name, const string& script) {
-    if (name == "slim-host") return {"bash", script, "host", python};
+Args field_command(const string& python, const string& script) {
     return {python, "-I", script};
 }
 
@@ -71,7 +68,7 @@ string interpreter(const char* variable, const string& fallback) {
 }
 
 Plan plan(const string& action, const fs::path& out, const string& head, const string& py,
-          const string& core, const string& science, const fs::path& evidence) {
+          const string& science, const fs::path& evidence) {
     const bool release = action == "qualify";
     const bool verify = release || action == "verify";
     const bool cpu = verify || action == "test-cpu";
@@ -88,27 +85,14 @@ Plan plan(const string& action, const fs::path& out, const string& head, const s
                    Args missing = {}) {
         jobs.push_back({name, argv, cwd, dependencies, backend, missing});
     };
-    auto tests = [&](const string& name, const Args& args) {
-        Args argv{core, "-m", "pytest", "-q"};
-        argv.insert(argv.end(), args.begin(), args.end());
-        argv.insert(argv.end(), {"--junitxml", out / (name + ".xml")});
-        add(name, argv, {}, core_dir);
-    };
-    if (verify) {
-        add("fast", {"make", "check-fast", "PYTHON=" + py});
-        add("catalog", {"env", "PYTHON=" + py, "bash", "tools/repo/catalog.sh", "--check"});
-    }
+    if (verify) add("fast", {"make", "check-fast", "PYTHON=" + py});
     if (cpu || resume || lean) add("native", {"bash", "tests/scripts/native.sh", out / "native"});
     if (cpu) {
-        const auto reference = env("CORE");
         for (const string name : {"pcg", "schwarz"}) {
-            const string script = name == "pcg" ? "oracle" : "schwarz_oracle";
-            Args argv = reference.empty() ? Args{"bash", "tools/oracles/run.sh", script}
-                                          : Args{"env", "ORACLE_PYTHON=" + core, "bash", "tools/oracles/run.sh", script};
+            Args argv{"bash", "tools/oracles/run.sh", name == "pcg" ? "oracle" : "schwarz_oracle"};
             if (name == "pcg") argv.push_back("--native");
             argv.push_back(binary);
-            if (!reference.empty()) argv.insert(argv.end(), {"--core", reference});
-            add(name, argv, {"native"}, ".", "cpu", verify && reference.empty() ? Args{"CORE"} : Args{});
+            add(name, argv, {"native"});
         }
     }
     if (cpu || studio || resume || action == "test-ct") {
@@ -129,61 +113,31 @@ Plan plan(const string& action, const fs::path& out, const string& head, const s
         add("ct-sampling", {"env", "SPREZZATURA_LIBRARY=" + (build / ("libsprezzatura"s + suffix)).string(),
                             science, "-I", "python/sprezzatura/tests/native_ct.py", build / ("libwf_ct"s + suffix)},
             installed);
-        add("fibre-adapter", {"bash", "tools/oracles/fibre.sh", science, build / "sprezzatura-nn"},
-            installed);
         add("ct-zarr", {"env", "SPREZZATURA_LIBRARY=" + (build / ("libsprezzatura"s + suffix)).string(),
                         science, "-I", "python/sprezzatura/tests/native_zarr.py", build / "engine/tests/workflow_arrays_test"},
             installed);
         add("grid-reference", {science, "-I", "python/sprezzatura/tests/native_grid.py", build / "grid_test"}, installed);
     }
     if (cpu) {
-        for (const auto& [name, script] : fields) add(name, field_command(science, name, script), installed);
+        for (const auto& [name, script] : fields) add(name, field_command(science, script), installed);
         add("amg-native", {"bash", "tools/oracles/run.sh", "amg_oracle", binary}, {"native"});
-        add("amg", {"env", "ORACLE_PYTHON=" + science, "bash", "tools/oracles/replay.sh", "amg_oracle", binary},
-            {"amg-native", "installed-identity"});
-        tests("core-cpu", {"--cov=src", "--cov-report=term-missing"});
         Args args{py, "python/sprezzatura/tests/sdk_profile.py", "--output", out / "profiles"};
         if (release) args.push_back("--bare-runtime");
         add("profiles", args, {"native", "ct-build"});
     }
-    if (resume) {
-        tests("core-resume", {"tests/test_schwarz_restart_contract.py", "tests/test_block_coarse.py",
-                              "tests/test_field_store.py"});
-    }
-    if (cpu || lean) {
-        add("precision", {core, "benchmarks/winding/schwarz_precision.py", "--device", "cpu",
-                          "--warmups", "1", "--repeats", "1", "--threads", "1"}, {}, core_dir);
-    }
     if (lean || studio) {
-        Args args{"env", "PYTHON=" + py, "bash", "tools/packaging/packages.sh"};
-        if (lean) args.push_back("--with-reference");
-        args.push_back(dist);
-        add("packages", args);
+        add("packages", {"env", "PYTHON=" + py, "bash", "tools/packaging/packages.sh", dist});
     }
     if (lean) {
         add("native-certificate", {"make", "-f", "tools/qualification/native_certificate.mk",
                                    "BUILD=" + binary.parent_path().string(), "BINARY=" + binary.string(),
                                    "all", "test"}, {"native"});
         add("proofs", {"lake", "--wfail", "build"}, {}, "components/core/lean-verification");
-        add("axioms", {core, "lean-verification/scripts/check_axioms.py"}, {"proofs"}, core_dir);
-        Args bridges{"lean-verification/bridge"};
-        if (!cpu) {
-            bridges.insert(bridges.end(), {"tests/test_fibre_selection.py", "tests/test_block_exterior_residual.py",
-                                           "tests/test_schwarz_restart_contract.py",
-                                           "benchmarks/winding/test_schwarz_precision.py",
-                                           "benchmarks/winding/test_compare_schwarz_tiles.py"});
-        }
-        tests("bridges", bridges);
-        for (const string kind : {"wheel", "sdist"}) {
-            add("lean-" + kind, {"env", "PYTHON=" + core, "bash", "tools/qualification/qualification.sh",
-                                 "installed-proof", kind, dist, binary},
-                {"proofs", "packages", "native", "native-certificate"});
-        }
+        add("axioms", {"bash", "tools/qualification/check_axioms.sh"}, {"proofs"});
     }
     if (studio) {
         const string web = "studio/apps/web";
         Args isolated{"env", "PYTHON=" + py, "bash", "tools/qualification/isolated_products.sh", dist};
-        if (lean) isolated.push_back("--with-reference");
         add("isolated-products", isolated, {"packages"});
         add("worker-image", {"docker", "compose", "-f", "studio/docker-compose.yml", "config", "-q"});
         add("studio-install", {"uv", "sync", "--frozen", "--extra", "test", "--extra", "dev"}, {}, "studio");
@@ -374,7 +328,7 @@ int field_sdk(const string& python) {
     bool failed = false;
     for (const auto& [name, script] : fields) {
         std::cout << script << std::endl;
-        if (run({name, field_command(python, name, script)})) failed = true;
+        if (run({name, field_command(python, script)})) failed = true;
     }
     return failed;
 }
@@ -519,34 +473,6 @@ string command(const char* cmd) {
     return text;
 }
 
-bool core_present(bool required) {
-    // --check-core requires a complete reference. Studio may start with no reference at all.
-    if (!required) {
-        bool found = fs::is_symlink("components") || fs::is_symlink(core_dir);
-        for (const auto& entry : fs::directory_iterator(core_dir)) {
-            const auto& path = entry.path();
-            auto code = [](const fs::path& file) {
-                return file.extension() == ".py" || file.extension() == ".pyc" || file.extension() == ".so";
-            };
-            if (code(path)) found = true;
-            if (!contains({"src", "benchmarks", "examples", "lean-verification", "tests", "tools"}, path.filename()))
-                continue;
-            if (entry.is_symlink() || !entry.is_directory()) found = true;
-            if (found) break;
-            for (const auto& file : fs::recursive_directory_iterator(path)) {
-                if (file.is_symlink() || code(file.path()) || (!file.is_directory() &&
-                    (path.filename() == "src" || file.path().parent_path().filename() == "__pycache__"))) {
-                    found = true;
-                    break;
-                }
-            }
-        }
-        if (!found) return false;
-    }
-    command("bash tools/repo/sources.sh --check-core");
-    return true;
-}
-
 void publish(const fs::path& file, const string& bytes) {
     std::unique_ptr<FILE, int (*)(FILE*)> stream(fopen(file.c_str(), "wx"), fclose);
     require(stream && fwrite(bytes.data(), 1, bytes.size(), stream.get()) == bytes.size() &&
@@ -573,10 +499,8 @@ string git_head() { return command("git rev-parse HEAD"); }
 Json compare_gpus(const string& python, const fs::path& work) {
     const auto head = git_head();
     require(command("git status --porcelain").empty(), "multi-GPU evidence requires a clean checkout");
-    command("bash tools/repo/sources.sh --prepare-core");
     const auto file = work / "measurement.json";
     const int code = run({"multigpu", {python, "-I", "-B", "python/sprezzatura/tests/compare_gpus.py", head, file}});
-    command("bash tools/repo/sources.sh --check-core");
     require(git_head() == head && command("git status --porcelain").empty(), "checkout changed during GPU comparison");
     require(code == 0, "multi-GPU probe failed");
     const auto data = replay::read(file);
@@ -588,11 +512,9 @@ Json campaign(const string& action, const Plan& jobs, const fs::path& out, const
               const fs::path& verifier, bool dry) {
     require(!jobs.empty(), "empty campaign");
     std::set<string> names;
-    bool needs_core = false;
     for (const auto& job : jobs) {
         for (const auto& dep : job.dependencies) require(names.contains(dep), "unknown prerequisite: " + dep);
         require(names.insert(job.name).second && !job.argv.empty(), "duplicate or empty job: " + job.name);
-        needs_core |= job.cwd.starts_with(core_dir);
     }
     const bool dirty = !command("git status --porcelain").empty();
     Json summary{{"action", action}, {"candidate", head}, {"dirty", dirty}, {"host", host()},
@@ -605,9 +527,6 @@ Json campaign(const string& action, const Plan& jobs, const fs::path& out, const
     }
     const auto relative = out.lexically_relative(fs::current_path());
     require(!relative.empty() && *relative.begin() == "..", "choose a new OUT directory outside the checkout");
-    const bool inspect = needs_core || names.contains("studio");
-    if (needs_core) command("bash tools/repo/sources.sh --prepare-core");
-    const bool had_core = inspect && core_present(needs_core);
     require(fs::create_directory(out), "output already exists: " + out.string());
     auto& results = summary["results"];
     std::map<string, size_t> counts;
@@ -624,14 +543,7 @@ Json campaign(const string& action, const Plan& jobs, const fs::path& out, const
             break;
         }
     }
-    bool intact = true;
-    try {
-        if (inspect) intact = core_present(had_core) == had_core;
-    } catch (const std::exception& error) {
-        summary["core_error"] = error.what();
-        intact = false;
-    }
-    if (!intact || dirty || git_head() != head || !command("git status --porcelain").empty()) {
+    if (dirty || git_head() != head || !command("git status --porcelain").empty()) {
         summary["unverified_tree"] = true;
         if (status == "PASS") status = "INCONCLUSIVE";
     }

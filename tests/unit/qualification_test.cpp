@@ -150,8 +150,6 @@ void multigpu(const fs::path& tmp) {
 void campaigns(const fs::path& tmp, const fs::path& verifier) {
     const auto root = tmp / "checkout";
     fs::create_directories(root / "provenance");
-    fs::create_directories(root / "components/core");
-    fs::create_directories(root / "tools/repo");
     fs::current_path(root);
     write("provenance/sources.lock.json", "{}");
     write("provenance/active.lock.json", "{}");
@@ -166,13 +164,6 @@ esac
     setenv("PATH", (root.string() + ":" + std::getenv("PATH")).c_str(), 1);
     write("head", "same");
     write("dirty", "");
-    write("tools/repo/sources.sh", R"(set -eu
-case "$1" in
-    --prepare-core) mkdir components/core/src; echo pinned > components/core/src/solver.py ;;
-    --check-core) grep -Fxq pinned components/core/src/solver.py ;;
-    *) exit 1 ;;
-esac
-)");
     auto run = [&](const fs::path& out, const Plan& jobs) {
         return campaign("verify", jobs, out, git_head(), verifier, false);
     };
@@ -206,14 +197,7 @@ esac
     write("dirty", "edited");
     require(run(tmp / "dirty", {{"true", {"true"}}}).at("status") == "INCONCLUSIVE", "dirty checkout");
     write("dirty", "");
-    require(run(tmp / "studio", {{"studio", {"true"}}}).at("status") == "PASS" &&
-            !fs::exists("components/core/src"), "studio restored Core");
-    result = run(tmp / "tamper", {{"studio", {"bash", "-c", "mkdir components/core/src; echo changed > components/core/src/solver.py"}}});
-    require(result.at("status") == "INCONCLUSIVE" && result.at("unverified_tree") &&
-            result.at("results").at("studio").at("exit") == 0, "ignored Core changed");
-    fs::remove_all("components/core/src");
-    result = run(tmp / "resume", {{"core-resume", {"bash", "-c", "grep -Fxq pinned src/solver.py"}, "components/core"}});
-    require(result.at("status") == "PASS", "Core preparation");
+    require(run(tmp / "studio", {{"studio", {"true"}}}).at("status") == "PASS", "studio runs without Core");
 }
 
 void isolation(const fs::path& tmp) {

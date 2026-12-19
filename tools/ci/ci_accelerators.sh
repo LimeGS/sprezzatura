@@ -49,8 +49,7 @@ wheel_list > "$OUT/accelerators.txt"
     --torch-backend cu128 -r "$OUT/accelerators.txt"
 "$uv" pip install --python "$py" --only-binary :all: pytest==8.4.2
 "$uv" pip freeze --python "$py" > "$logs/versions.txt"
-PYTHON="$py" bash tools/repo/sources.sh --prepare-core
-export PYTHONPATH="$PWD/components/core/src:$PWD/python/sprezzatura/src"
+export PYTHONPATH="$PWD/python/sprezzatura/src"
 for ((i=0;i<count;i++)); do
     run_check "oracle-$i" "$py" python/sprezzatura/tests/cuda_field.py "$WF_CUDA_LIBRARY" --device "$i"
 done
@@ -60,14 +59,6 @@ prefix=$("$py" -I -c 'import sysconfig; print(sysconfig.get_path("purelib"))')/n
 libraries=("$prefix"/*/lib)
 export LD_LIBRARY_PATH="$(IFS=:; echo "${libraries[*]}")"
 run_check slim bash tools/ci/ci_slim.sh "$build" "$prefix"
-profile_slim() {
-    local plugin="$build/libwf_cudss.so" digest
-    digest=$(sha256sum <"$plugin") || return 1
-    bash tools/ci/build_slim_checks.sh "$build/slim" || return 1
-    bash tools/ci/slim_profiles.sh "$build/slim/slim-check" "$py" \
-        --candidate "$plugin" --candidate-sha256 "${digest%% *}"
-}
-run_check slim-profile profile_slim
 
 # Fail before running the imported tests if Triton would use its CPU interpreter.
 "$py" -I - "$count" <<'PY'
@@ -81,9 +72,7 @@ for i in range(torch.cuda.device_count()):
     torch.ones(1, device=f"cuda:{i}").cpu()
 print("Triton", triton.__version__)
 PY
-run_check triton env TRITON_INTERPRET=0 "$py" -m pytest -q -p no:cacheprovider components/core/tests/test_field_kernels.py
 if [[ $count == 2 ]]; then
     run_check multi-sdk "$py" python/sprezzatura/tests/cuda_multi_field.py "$WF_CUDA_LIBRARY"
 fi
-run_check core-integrity env PYTHON="$py" bash tools/repo/sources.sh --check-core
 exit "$failed"

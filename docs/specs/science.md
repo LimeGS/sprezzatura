@@ -208,7 +208,7 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Scope** The [rational oracle](../explanation/oracle.md) checks full-support CPU Jacobi PCG fixtures independently of either implementation.
 
-**Inputs** Use the frozen ramp, coupled and constant cases with their manifests. Each grid has 12 nodes. The original Core comparison requires the specified tree and scientific environment.
+**Inputs** Use the frozen ramp, coupled and constant cases with their manifests. Each grid has 12 nodes. Use the native oracle without a historical reference environment.
 
 **Preconditions** Keep inputs read-only. Select each implementation explicitly. A fixture check alone produces no solver evidence.
 
@@ -220,7 +220,7 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** Native sessions use temporary workspaces. The tool reports results without preserving the checkpoints.
 
-**Implementation** `tools/oracles/oracle.cpp`, `tools/oracles/exact.cpp`, `tools/oracles/replay.sh`
+**Implementation** `tools/oracles/oracle.cpp`, `tools/oracles/exact.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -229,7 +229,7 @@ A timing distribution describes the measured workload and host. None of these co
 
 ## C-NUM-010 Exact-minimum witnesses
 
-**Scope** The [witness campaign](../explanation/certificate.md) checks exact minima for five declared quadratic fixtures with the installed Core verifier and Lean.
+**Scope** The [witness campaign](../explanation/certificate.md) checks exact minima for five declared quadratic fixtures with the native certificate verifier and Lean.
 
 **Inputs** Use the fixture declarations, original operands, optional seed, expected trajectories and a native executable with seed support.
 
@@ -271,13 +271,13 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-032 | `docs/explanation/tiles.md` | The merge comparison MUST preserve the declared stored and observed support masks. | With the two-tile fixture, require the exact masks for 10,368 stored nodes and 10,367 observed nodes in each environment. | DEMONSTRATION | `tools/oracles/replay.sh` |
-| NUM-033 | `docs/explanation/tiles.md` | The merge MUST NOT assert global convergence from tile compatibility. | Inspect both merge receipts for a false global convergence flag on the synthetic scroll. | DEMONSTRATION | `tools/oracles/replay.sh` |
+| NUM-032 | `docs/explanation/tiles.md` | The merge comparison MUST preserve the declared stored and observed support masks. | With the two-tile fixture, require the exact masks for 10,368 stored nodes and 10,367 observed nodes in each environment. | DEMONSTRATION | `tools/oracles/tiles_oracle.cpp` |
+| NUM-033 | `docs/explanation/tiles.md` | The merge MUST NOT assert global convergence from tile compatibility. | Inspect both merge receipts for a false global convergence flag on the synthetic scroll. | DEMONSTRATION | `tools/oracles/tiles_oracle.cpp` |
 | NUM-034 | `docs/explanation/tiles.md` | The initialization experiment MUST check each final field against the independent cosine solution. | For each arm, require a maximum absolute error of at most 1e-8 turn and exact readback of the published array. | DEMONSTRATION | `benchmarks/tiles_e2.cpp` |
 
 ## C-NUM-012 Paired CPU timing
 
-**Scope** The [paired protocol](../migration/benchmarks.md) screens a single declared CPU workload. The [ramp pilot](../../benchmarks/ramp.md) measures process-level time to a verified result.
+**Scope** The [paired protocol](../migration/benchmarks.md) screens a single declared CPU workload. The ramp pilot measures process-level time to a verified result.
 
 **Inputs** Freeze the case, revisions, executable hashes, host, environment, sample counts, timing boundaries, order seed and verifier. Use trusted executables on an isolated host.
 
@@ -291,7 +291,7 @@ A timing distribution describes the measured workload and host. None of these co
 
 **Effects** Runs start child processes and write artifacts. Pre-run hashing can warm filesystem caches. The results describe only the measured host and case.
 
-**Implementation** `benchmarks/paired.cpp`, `benchmarks/paired.hpp`, `benchmarks/bench.hpp`, `tools/oracles/ramp.sh`, `benchmarks/coarse.cpp`, `tools/oracles/exact.cpp`, `benchmarks/row_storage.cpp`
+**Implementation** `benchmarks/paired.cpp`, `benchmarks/paired.hpp`, `benchmarks/bench.hpp`, `benchmarks/coarse.cpp`, `tools/oracles/exact.cpp`, `benchmarks/row_storage.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |

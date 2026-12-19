@@ -17,7 +17,7 @@ exits nonzero.
 
 ## Historical Core comparison
 
-The [replay script](../../tools/oracles/replay.sh) reads the Python oracles
+The replay script reads the Python oracles
 and fixtures from Git commit `0bd9397f5c50de377e88e714e9d41ccfaec51acb`.
 Use a full checkout or set `ORACLE_HISTORY` to a local repository with
 the pinned objects. Set `CORE_PYTHON` to the absolute path of a Python 3.12
@@ -26,8 +26,8 @@ checkout at tree `cf323dfb88c853c37ab8455d35453526a6cca561`. The eager
 result omits the kernel key in that tree.
 
 ```sh
-ORACLE_PYTHON="$CORE_PYTHON" bash tools/oracles/replay.sh oracle --core "$CORE" --native "$exe"
-ORACLE_PYTHON="$CORE_PYTHON" bash tools/oracles/replay.sh schwarz_oracle "$exe" --core "$CORE"
+# historical comparison removed
+# historical comparison removed
 ```
 
 The historical `oracle` checks imported paths and reports the actual commit

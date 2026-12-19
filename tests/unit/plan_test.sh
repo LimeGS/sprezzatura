@@ -13,17 +13,15 @@ check=(bash tools/repo/check.sh)
 for group in check-fast verify-pilot; do
     "${check[@]}" "$group" --commands | jq -e '
         .["docs-audit-test"] == ["make","docs-audit-test"] and
-        .["cli-import"] == ["bash","tests/unit/cli_import_test.sh"] and
-        .["golden-cpu"][0:2] == ["bash","tests/unit/golden_cpu_test.sh"] and
         .["plan-test"] == ["bash","tests/unit/plan_test.sh"]' >/dev/null
 done
 "${check[@]}" --commands | jq -e '
     .oracle[0:4] == ["bash","tools/oracles/run.sh","oracle","--native"] and
     .schwarz[0:3] == ["bash","tools/oracles/run.sh","schwarz_oracle"]' >/dev/null
-"${check[@]}" commands --binary "a solver" --core "old core" --case coupled | jq -e '
+"${check[@]}" commands --binary "a solver" --case coupled | jq -e '
     .native[-1] == "a solver" and
-    .oracle == ["bash","tools/oracles/run.sh","oracle","--native","a solver","--core","old core","--case","coupled"] and
-    .schwarz == ["bash","tools/oracles/run.sh","schwarz_oracle","a solver","--core","old core"]' >/dev/null
+    .oracle == ["bash","tools/oracles/run.sh","oracle","--native","a solver","--case","coupled"] and
+    .schwarz == ["bash","tools/oracles/run.sh","schwarz_oracle","a solver"]' >/dev/null
 
 # Exercise Git discovery and campaign publication without changing the checkout.
 unset $(git rev-parse --local-env-vars)
@@ -37,10 +35,6 @@ set -eu
 printf 'first\nsecond\n'
 EOF
 cat >tools/oracles/run.sh <<'EOF'
-if [[ ${2-} == --core ]]; then
-    [[ $ORACLE_PYTHON == */python && $# == 5 && $1 == oracle && $3 == "old core" && $4 == --case && $5 == ramp ]]
-    exit
-fi
 if [[ $1 == oracle ]]; then
     echo 'oracle error' >&2
     exit 7
@@ -55,8 +49,6 @@ reject() {
     "${check[@]}" "$@" >"$tmp/out" 2>"$tmp/err" || status=$?
     [[ $status != 0 ]]
 }
-reject baseline --campaign "$tmp/missing-core"
-reject baseline --core old
 reject parity --case unknown
 reject parity --campaign build/inside
 ln -s "$PWD" "$tmp/alias"
@@ -66,7 +58,7 @@ reject parity --binary "a solver" --case constant --campaign "$tmp/campaign"
 cmp "$tmp/out" "$tmp/campaign/result.json"
 jq -e --arg head "$(git rev-parse HEAD)" '
     .scope == "pilot only" and .candidate == $head and .dirty == false and
-    .reference == "exact only" and .status == "FAIL" and
+    .status == "FAIL" and
     [.results[].check] == ["native","oracle"] and .results[0].status == "PASS" and
     .results[0].output == "first\nsecond\n" and .results[1].errors == "oracle error\n" and
     .results[1].command[-2:] == ["--case","constant"] and .results[1].exit == 7
@@ -113,22 +105,6 @@ ln -s bash "$tmp/bin/make"
     ' "$tmp/out" >/dev/null
 )
 
-# Record a successful historical dispatch without a dependency on Core.
-cat >"$tmp/python" <<'EOF'
-#!/usr/bin/env bash
-if [[ $1 == --version ]]; then echo "Python 3.12"; exit; fi
-exit 1
-EOF
-chmod +x "$tmp/python"
-PYTHON="$tmp/python" "${check[@]}" baseline --core "old core" --case=ramp \
-    --campaign "$tmp/baseline" >"$tmp/out"
-cmp "$tmp/out" "$tmp/baseline/result.json"
-jq -e --arg verifier "$(sha256sum <tools/repo/check.sh)" '
-    .status == "PASS" and .reference == "old core" and .verifier == ($verifier | split(" ")[0]) and
-    .platform.capability_only and [.results[].check] == ["reference"] and
-    .results[0].duration >= 0 and .results[0].exit == 0
-' "$tmp/out" >/dev/null
-
 affected() {
     "${check[@]}" affected --base HEAD | jq -e ".release_checks == \"NOT_RUN\" and ($1)" >/dev/null
 }
@@ -144,7 +120,7 @@ affected '.suites == ["lean","studio"] and (.pilot_checks |
     length == (unique | length) and index("native") and index("oracle") and index("history") and index("catalog"))'
 rm engine/src/a.cpp engine/src/solvers/amg.cpp
 touch components/core/test.py
-affected '.suites == ["core","lean","studio"]'
+affected '.suites == ["lean","studio"]'
 rm studio/client
 for path in components/core/test.py tests/fixtures/oracle/coupled.rows; do
     touch "$path"

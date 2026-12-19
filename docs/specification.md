@@ -21,7 +21,7 @@ Use the [handoff](migration/STATUS.md) for current work and the [audit](spec-aud
 | NUM | [Numerical methods](specs/science.md) | Linked method definitions, [oracle](explanation/oracle.md), [certificate](explanation/certificate.md) and [measurement protocol](migration/benchmarks.md) |
 | VOL | [Volumes and products](specs/volume.md) | [Volume recipe](tutorials/native-volume.md) and stage-specific file, coordinate and acceptance rules |
 | SDK | [SDK and model exchange](specs/sdk.md) | [SDK](ref/sdk.md), [field dispatch](ref/field-dispatch.md), adapter formats and [optional provider](../providers/pytorch/README.md) |
-| OPS | [Operations and recovery](specs/operations.md) | [Qualification](migration/qualification.md), [validation](migration/validation.md), [packaging](guides/operations/native-package.md) and [rollback](migration/rollback.md) |
+| OPS | [Operations and recovery](specs/operations.md) | [Qualification](migration/qualification.md), validation, [packaging](guides/operations/native-package.md) and [rollback](migration/rollback.md) |
 
 Each table owns its obligation, stable ID and acceptance criterion.
 The cited source supplies authority, scope, formulas, defaults and exceptions.

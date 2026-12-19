@@ -5,11 +5,7 @@ source "$(dirname "$0")/installed_identity.sh"
 shopt -s nullglob dotglob
 unset UNZIP UNZIPOPT ZIPINFO ZIPINFOOPT
 names=(sdk studio)
-if [[ $# == 2 && ( $1 == --with-reference || $2 == --with-reference ) ]]; then
-    names=(core sdk studio)
-    if [[ $1 == --with-reference ]]; then shift; else set -- "$1"; fi
-fi
-[[ $# == 1 && $1 != -* ]] || fail "Usage: bash $0 [--with-reference] DISTRIBUTIONS"
+[[ $# == 1 && $1 != -* ]] || fail "Usage: bash $0 DISTRIBUTIONS"
 folder=$(realpath -e -- "$1")
 cd -P -- "$(dirname "$0")/../.."
 root=$PWD
@@ -19,7 +15,7 @@ work=$(realpath -e -- "$work")
 [[ $work != "$root/"* ]] || fail "select a temporary directory outside the checkout"
 candidate=$(git rev-parse HEAD)
 jq -es --args 'if length == 1 and (.[0] | keys) == $ARGS.positional then .[0]
-               else error("unexpected distribution set; check --with-reference") end' \
+               else error("unexpected distribution set") end' \
     "${names[@]}" < "$folder/packages.json" > "$work/index"
 
 check_wheel() {

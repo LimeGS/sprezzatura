@@ -160,13 +160,13 @@ can differ between the iterative and direct solvers.
 
 ## Compare the installed reference
 
-Use the [historical wheels](../../migration/operation-replay.md#compare-candidate-binaries-with-the-historical-wheels)
+Use the historical wheels
 with NumPy and SciPy.
 The comparison invokes the native executable with an empty search path.
 
 ```sh
-bash tools/qualification/operation_history.sh correction "$PWD/build/sprezzatura"
-bash tools/qualification/operation_history.sh correction "$PWD/build/sprezzatura" --axial
+# historical comparison removed
+# historical comparison removed
 ```
 
 The first command tests affine and lattice correction on both helical and

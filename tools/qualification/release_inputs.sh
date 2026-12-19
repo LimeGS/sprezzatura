@@ -9,8 +9,9 @@ declare -A pins=()
 names=(studio sdk)
 index=$(jq -ces 'if length == 1 and (.[0] | type == "object") then .[0]
                 else error("expected one package index") end' packages.json)
-has_core=$(jq -r 'has("core")' <<< "$index")
-if [[ $has_core == true ]]; then names=(core studio sdk); fi
+if jq -e 'has("core")' <<< "$index" >/dev/null; then
+    printf '%s\n' 'unexpected Core distribution' >&2; exit 1
+fi
 for name in "${names[@]}"; do
     wheels=("$name"/*.whl)
     [[ ${#wheels[@]} == 1 && -f ${wheels[0]} && ! -L ${wheels[0]} ]] ||
@@ -27,9 +28,6 @@ done
 set -C
 printf '%s\n' "${pins[sdk]}" > science.txt
 printf '%s\n' "${pins[sdk]}" "${pins[studio]}" > control.txt
-if [[ $has_core == true ]]; then
-    printf '%s\n' "${pins[core]}" "${pins[sdk]}" > reference.txt
-fi
 
 # Historical Studio B assets stay separate from runtime packages.
 mkdir studio-reference-B

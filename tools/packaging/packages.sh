@@ -4,12 +4,11 @@ set -euo pipefail
 shopt -s nullglob
 export LC_ALL=C
 unset TAR_OPTIONS UNZIP UNZIPOPT
-usage='Usage: bash tools/packaging/packages.sh [--component core|studio|sdk | --with-reference] NEW_DIRECTORY'
+usage='Usage: bash tools/packaging/packages.sh [--component studio|sdk] NEW_DIRECTORY'
 case ${1:-} in
     --component)
-        [[ $# == 3 && $2 =~ ^(core|studio|sdk)$ ]] || { echo "$usage" >&2; exit 2; }
+        [[ $# == 3 && $2 =~ ^(studio|sdk)$ ]] || { echo "$usage" >&2; exit 2; }
         names=("$2"); shift 2 ;;
-    --with-reference) names=(core sdk studio); shift ;;
     --help|-h) echo "$usage"; exit 0 ;;
     *) names=(sdk studio) ;;
 esac
@@ -33,12 +32,7 @@ build() {
         dist=${dist##*/}
         version=$(jq -er ".sources.$name.version" provenance/active.lock.json)
     fi
-    if [[ $name == core ]]; then
-        revision=2a158bd47a8ef9ac188b89c1467e47cd8d433306
-        pin=$(jq -er '.active_trees.core' provenance/import.json)
-        git ls-tree -r "$revision:$prefix" | sed '/\.py$/d' > "$work/retained"
-        git ls-tree -r "HEAD:$prefix" | cmp - "$work/retained"
-    elif [[ $name == studio ]]; then
+    if [[ $name == studio ]]; then
         pin=$(jq -er '.tree' provenance/studio.json)
     fi
     tree=$(git rev-parse --verify "$revision:$prefix")
@@ -57,7 +51,6 @@ build() {
     unzip -p "${wheels[0]}" '*.dist-info/METADATA' > "$work/metadata"
     awk -v dist="$dist" -v version="$version" -f tools/packaging/metadata.awk "$work/metadata" ||
         { echo "invalid $name distribution metadata" >&2; exit 1; }
-    if [[ $name == core ]]; then grep -q '/WindingPilot/Energy\.lean$' "$work/members"; fi
     for file in "${wheels[0]}" "${sources[0]}"; do
         sha=$(sha256sum < "$file")
         jq -n --arg file "${file##*/}" --arg sha "${sha%% *}" --argjson bytes "$(stat -c%s "$file")" \

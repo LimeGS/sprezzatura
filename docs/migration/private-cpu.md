@@ -12,7 +12,7 @@ Use the matching workflow run. Download the artifacts within three days.
 
 * `cpu-evidence-<sha>-<attempt>` keeps the available CPU comparison, dependencies,
   prepared mesh, CT, recovery and CLI replay receipts even when the comparison
-  fails. The [CPU profile comparison](golden-cpu.md#private-linux-ci) runs immediately after installing
+  fails. The CPU profile comparison runs immediately after installing
   the wheels. A failed comparison still fails the job.
 * `cpu-pilot-<sha>-<attempt>` contains a tar and its `recovery.json` receipt
   for internal evaluation. The tar includes the verified SDK wheel,

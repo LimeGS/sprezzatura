@@ -252,13 +252,12 @@ Use a device run to qualify CUDA. A CPU refusal only verifies admission control.
 
 For a checkout, first install the CPU executable as in [native.md](native.md).
 Use a Python 3.12 comparison environment with the locked external requirements.
-Set `BUNDLE` to a new comparison directory. `reference.txt` installs the
-SDK and archived Core. Tests that import the former Python CLI also require
-its pinned historical checkout.
+Set `BUNDLE` to a new build directory. The SDK wheel installs without
+historical Core; use `science.txt` from `make test-packages`.
 
 ```sh
-make reference-packages OUT="$BUNDLE/packages"
-(cd "$BUNDLE/packages" && python -m pip install --no-index --no-deps --require-hashes -r reference.txt)
+make test-packages OUT="$BUNDLE/packages"
+(cd "$BUNDLE/packages" && python -m pip install --no-index --no-deps --require-hashes -r science.txt)
 PYTHON=python bash tools/qualification/installed_identity.sh --root "$PWD"
 python -I python/sprezzatura/tests/sdk_rollback.py
 ```

@@ -17,9 +17,9 @@ The imported components keep their own logs, for example the [Core changelog](co
 - Limit fast CI to 15 minutes. Test the solver, CT and CPU inference on
   changes. Run full Release CTest, instrumented builds, static analysis
   and full Core, Studio and Lean suites nightly or on request.
-- Archive the Python Core source, tests, examples, benchmarks, tools and Lean
-  bridges in Git. Use `make core-reference` before direct Core tests or
-  editable installs. The reference wheel remains available.
+- Remove historical Python Core restoration, reference packages, CLI
+  comparison scripts and their checks. Qualification uses independent
+  native oracles, SDK/Studio Python and Lean proof plus axiom audit only.
 
 ### Field construction
 
@@ -36,7 +36,7 @@ The imported components keep their own logs, for example the [Core changelog](co
   Use `bash tools/oracles/replay.sh` for explicit historical comparisons.
 - Build the paired CPU and stage benchmarks with `make bench-build`.
   Freeze new locks with the native harness. Keep the
-  [historical Core comparison](benchmarks/ramp.md) separate.
+  historical Core comparison separate.
 - Added eleven OpenCode commands, six scoped agents and templates for experiments, commit messages and session handoff.
 - Updated native worker, SDK and installation guides. Added current Studio instructions, a decision index and checks for documentation drift and generated links.
 

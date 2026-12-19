@@ -7,10 +7,16 @@ if [ "$#" -eq 2 ]; then
     exe=$2
 else
     exe=$build/sprezzatura-native
+    link=(-lcrypto)
+    if [[ $(uname) == Linux ]]; then link+=(-ldl); fi
     "${CXX:-g++}" -std=c++20 -pthread -O2 -Wall -Wextra -Werror -pedantic -fno-fast-math \
-        -ffp-contract=off -I"$root/engine/include" "$root/engine/src/solvers/prepared.cpp" \
-        "$root/engine/src/solvers/amg.cpp" "$root/engine/src/storage/session.cpp" "$root/apps/native/main.cpp" -lcrypto -o "$exe"
+        -ffp-contract=off -DWF_SDK_CONSOLE=1 -I"$root/engine/include" \
+        "$root/engine/src/solvers/prepared.cpp" "$root/engine/src/solvers/amg.cpp" \
+        "$root/engine/src/storage/session.cpp" "$root/engine/src/workflow/json.cpp" \
+        "$root/apps/native/main.cpp" "$root/apps/native/sdk_console.cpp" \
+        "$root/apps/native/sdk_session.cpp" "${link[@]}" -o "$exe"
 fi
+"$exe" sdk --version | grep -Fxq sprezzatura-sdk-console-v1
 tmp=$(mktemp -d "$build"/wf.XXXXXXXX)
 trap 'rm -rf "$tmp"' EXIT
 # CTest only shows captured output on failure. Report silent grep, test and

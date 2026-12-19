@@ -48,6 +48,18 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Verification and limits
 
+At `457ac5f`, the private matrix used the reviewed revision and all four
+component trees. It reported 247 open requirements: 240 operation checks,
+the Studio inventory, five campaign checks and P01. Of the 60 historical
+routes, 31 kept the same path, 17 had alternatives, eight had no mapping
+and four were retired. No operation received credit for a route match.
+
+The installed SDK passed 56 tests on Linux. The coupled case passed in
+a rootless Docker scratch image with the previously built solver.
+The ordinary and reference SDK and Studio wheels matched byte for byte
+under the same file creation mask. The extracted source file contents
+matched, but the compressed archives had different SHA-256 values.
+
 At `64cda87`, all 112 Linux Release tests passed with the offline quantization
 and fibre quality suites enabled. The tests used tmpfs for temporary data.
 

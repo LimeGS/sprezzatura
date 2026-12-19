@@ -250,6 +250,14 @@ void observations(Campaign& c, const string& op, const Json& job, const Json& ve
     };
     submit(routes.at("operations").at("wf.assemble").dump());
     submit(Json{{"result", routes.at("extensions").at("wf.scroll_surface")}}.dump());
+    submit(Json{{"history", routes.at("operations").at("wf.assemble")}}.dump());
+    const auto native = routes::audit(".");
+    const auto& row = native.at("operations").at("wf.assemble");
+    submit(native.dump());
+    submit(Json{{"status", "PASS"}, {"result", row}}.dump());
+    submit(Json{{"scope", native.at("scope")}, {"counts", native.at("counts")}}.dump());
+    submit(Json{{"history", native}}.dump());
+    submit(Json{{"status", "COMPLETE"}, {"history", Json::array({row})}}.dump());
     for (auto status : {"INCONCLUSIVE", "PENDING", "ROUTE_ONLY", "CLASSIFICATION_ONLY", "PAUSED", "RUNNING",
                         "SWEEP_BUDGET_REACHED", "CHECKPOINTED_STOP", "NOT_RUN", "BLOCKED", "PARTIAL",
                         "INCOMPLETE", "RESOURCE_UNAVAILABLE", "ERROR", "NATIVE_FINISHED_PENDING_QUALITY_VALIDATION",

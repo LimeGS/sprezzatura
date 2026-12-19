@@ -24,6 +24,8 @@ void junit(const fs::path& tmp) {
         return record.at("skipped_tests");
     };
     check(suite, "PASS");
+    check(R"(<testsuite tests="1" failures="0" skipped="0"><testcase/></testsuite>)", "PASS");
+    check(R"(<testsuite tests="1" errors="1" failures="0" skipped="0"><testcase/></testsuite>)", "FAIL");
     check("<testsuites tests=\"2\">" + suite + suite + "</testsuites>", "PASS");
     check("<testsuites tests=\"2\">" + suite + "</testsuites>", "FAIL");
     check("<testsuites>" + suite + "<testcase/></testsuites>", "FAIL");

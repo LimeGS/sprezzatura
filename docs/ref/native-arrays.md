@@ -109,7 +109,7 @@ For the [differential check](../../python/sprezzatura/tests/native_zarr.py),
 build the `workflow_arrays_test` and `sprezzatura_sdk` targets with
 `WF_WORKFLOW=ON`. Use the installed SDK
 wheel from this checkout, NumPy, numcodecs, Zarr and the
-[pinned vc-reader](../../tools/ci/locks/cli-cpu.txt).
+[pinned vc-reader](../../tools/ci/locks/cli-cu128.txt).
 The test uses numcodecs to encode synthetic chunks and verifies the decoded bytes
 with vc_reader. The C++ executable compares the reconstructed array with
 the original NPY values. For each of the 288 OME-Zarr v2 arrays, the SDK

@@ -131,11 +131,11 @@ class ConsensusOperator:
         self._adopt(lib, address, error, nodes, rows)
 
     @classmethod
-    def from_core(cls, constraints, *, library: str | Path) -> "ConsensusOperator":
-        """Copy an existing Core QuadraticConstraints without importing SciPy."""
+    def from_constraints(cls, constraints, *, library: str | Path) -> "ConsensusOperator":
+        """Copy constraint rows that provide a CSR matrix without importing SciPy."""
         matrix = constraints.matrix
         if matrix.format != "csr" or matrix.shape[0] != len(constraints.weights):
-            raise ValueError("expected Core constraints with a CSR matrix")
+            raise ValueError("expected constraints with a CSR matrix")
         return cls(
             matrix.shape[1],
             matrix.indptr,

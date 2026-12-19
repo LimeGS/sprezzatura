@@ -61,17 +61,11 @@ installation can have many direct and transitive dependencies. No product
 module runs during the metadata measurement. Measure actual import and
 command latency in a fully provisioned profile.
 
-## Hosted CPU dependency cache
+## Hosted dependency cache
 
-The separate installed-science job fingerprints the CPU lock, build
-constraints and [installation script](../../tools/ci/locked_cpu.sh) together
-with Python and its ABI, the compiler versions and target, native package
-versions and build flags. The script pins uv and disables CUDA in the CT
-reader. Unrelated workflow edits leave this key unchanged.
-
-An exact cache hit still runs the hash-locked sync into a new environment.
-On a miss the workflow saves the external uv cache before building any
-candidate wheel. The candidate and pytest install use a separate cache.
-There is no fallback key. Cache availability depends on GitHub's branch
-scope and retention. Compare restore status and install durations on
-matching runs on the same runner before attributing a speedup to this change.
+The separate installed-science job fingerprints the dependency locks, build
+constraints and environment versions together. An exact cache hit still runs
+a fresh hash-locked installation. On a miss the workflow saves the external
+uv cache before building a candidate wheel. The candidate and pytest install
+use a separate cache. There is no fallback key. Cache availability depends on
+GitHub's branch and cache state.

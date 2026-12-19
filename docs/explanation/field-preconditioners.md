@@ -16,7 +16,7 @@ an unsupported policy or mask fails.
 
 The [block engine](../ref/field-dispatch.md) accepts partial fixed faces and
 rebuilds the local preconditioner for each solve. Select its local policy
-with `preconditioner` in Core or `--preconditioner` in the CLI. The
+with `preconditioner` in the solver recipe. The
 optional coarse correction has a separate solver on the host.
 
 Each policy changes the PCG iteration and preserves the original field
@@ -70,8 +70,8 @@ contributions and assembles pair, reference and sparse row terms. It
 applies one symmetric V-cycle per iteration. When a signed Galerkin
 operator has too few negative neighbours for another level, a positive
 diagonal map terminates the cycle. The native hierarchy uses FP64.
-Core's Torch hierarchy uses float32 during an FP64 solve. Compare fields
-and recomputed residuals across implementations. Iteration counts can differ.
+Earlier Torch hierarchies used float32 during an FP64 solve. Compare fields
+and recomputed residuals when reviewing an implementation change. Iteration counts can differ.
 
 AMG setup bounds the sum of squared free row widths at 50 million
 potential row-product entries. Setup fails above that limit. Weighted group
@@ -81,8 +81,8 @@ entries, the hierarchy uses the unprojected Gram matrix and reports
 projection. Budget for the sparse matrix and hierarchy in addition to the
 field buffers.
 
-Run `python -I python/sprezzatura/tests/native_preconditioners.py` with the installed SDK,
-Core and `WF_SOLVER_LIBRARY` set to the matching host build. The checks
+Run `python -I python/sprezzatura/tests/native_preconditioners.py` with the installed SDK
+and `WF_SOLVER_LIBRARY` set to the matching host build. The checks
 include non-power-of-two transforms, grouped constraints, broad group
 projection, prescribed masks, pair penalties and invalid device requests.
 

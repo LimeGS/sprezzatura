@@ -330,6 +330,7 @@ class GeneratedCommands(unittest.TestCase):
 
     def test_retired_runtime(self):
         self.assertFalse((ROOT / "components/cli").exists())
+        self.assertFalse(list((ROOT / "components/core").rglob("*.py")))
         for folder in ("apps/native", "engine/src", "python/sprezzatura/src"):
             for path in (ROOT / folder).rglob("*"):
                 if path.suffix in {".cpp", ".hpp", ".py", ".json", ".cu"}:

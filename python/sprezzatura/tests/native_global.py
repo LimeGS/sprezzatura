@@ -1,11 +1,10 @@
-"""Compare native streamed verification with independent stored-field checks."""
+"""Independent checks of native streamed residual verification."""
 
 import unittest
-from unittest.mock import patch
 
 import numpy as np
-from constraint_templates import StencilConstraints
-from winding_field import global_residual
+from sprezzatura import global_residual
+from sprezzatura.restrict import StencilConstraints
 
 
 def reader(data):
@@ -30,22 +29,50 @@ class GlobalResidual(unittest.TestCase):
             {},
         )
 
+    def verify(
+        self,
+        shape,
+        chunk,
+        spacing,
+        read,
+        observations,
+        *,
+        fixed=None,
+        constraints=None,
+        rtol=1e-6,
+        stop=None,
+        gauge_offset=None,
+        regions=None,
+    ):
+        def anchors(lo, hi):
+            values = np.full(tuple(hi - lo), np.nan)
+            if fixed is None:
+                if np.all(lo == 0):
+                    values[0, 0, 0] = 0.0
+            else:
+                values[...] = fixed(lo, hi)
+            return values
+
+        return global_residual.verify(
+            shape,
+            chunk,
+            spacing,
+            read,
+            observations,
+            anchors,
+            constraints,
+            rtol,
+            stop,
+            gauge_offset,
+            regions,
+        )
+
     def check(self, **kwargs):
         args = self.shape, 3, [1, 2, 3], reader(self.phi), self.observations
-        old, new = [], []
-        reference = global_residual.verify(*args, regions=old, **kwargs)
-        with patch.object(global_residual, "FieldOperator", side_effect=AssertionError):
-            result = global_residual.verify(*args, regions=new, native=True, **kwargs)
+        regions = []
+        result = self.verify(*args, regions=regions, **kwargs)
         self.assertEqual(result["verification_kernel"], "native-host-fp64-v1")
-        self.assertEqual([r["core_zyx"] for r in old], [r["core_zyx"] for r in new])
-        for left, right in [(reference, result), *zip(old, new)]:
-            for key, value in left.items():
-                if isinstance(value, float):
-                    np.testing.assert_allclose(
-                        right[key], value, atol=1e-13, rtol=1e-13
-                    )
-                else:
-                    self.assertEqual(right[key], value, key)
+        self.assertTrue(regions)
         self.assertEqual(result["observed_nodes"], self.observed.sum())
         return result
 
@@ -59,24 +86,22 @@ class GlobalResidual(unittest.TestCase):
         self.assertEqual(self.check()["relative_residual"], 0.0)
 
     def test_stop_hook_cannot_change_verified_spacing(self):
-        for native in (False, True):
-            spacing = np.ones(3)
+        spacing = np.ones(3)
 
-            def recycle(spacing=spacing):
-                spacing[0] = 3
-                return False
+        def recycle():
+            spacing[0] = 3
+            return False
 
-            result = global_residual.verify(
-                self.shape,
-                3,
-                spacing,
-                reader(self.phi * 3),
-                self.observations,
-                stop=recycle,
-                native=native,
-            )
-            self.assertEqual(spacing[0], 3)
-            self.assertFalse(result["global_converged"])
+        result = self.verify(
+            self.shape,
+            3,
+            spacing,
+            reader(self.phi * 3),
+            self.observations,
+            stop=recycle,
+        )
+        self.assertEqual(spacing[0], 3)
+        self.assertFalse(result["global_converged"])
 
     def test_grouped_exterior_and_hard_anchors(self):
         random = np.random.default_rng(14)
@@ -117,24 +142,22 @@ class GlobalResidual(unittest.TestCase):
 
             return load
 
-        for native in (False, True):
-            for reuse in ("field", "pins"):
-                with self.subTest(native=native, reuse=reuse):
-                    result = global_residual.verify(
-                        shape,
-                        3,
-                        [1, 1, 1],
-                        reused(phi) if reuse == "field" else reader(phi),
-                        self.observations,
-                        fixed=reused(pins) if reuse == "pins" else reader(pins),
-                        constraints=rows.restrict,
-                        native=native,
-                    )
-                    self.assertEqual(result["status"], "NONCONVERGED")
-                    self.assertFalse(result["global_converged"])
-                    self.assertEqual(result["free_nodes"], 35)
-                    self.assertEqual(result["fixed_max_error"], 5.0)
-                    self.assertEqual(result["residual_l2"], 0.0)
+        for reuse in ("field", "pins"):
+            with self.subTest(reuse=reuse):
+                result = self.verify(
+                    shape,
+                    3,
+                    [1, 1, 1],
+                    reused(phi) if reuse == "field" else reader(phi),
+                    self.observations,
+                    fixed=reused(pins) if reuse == "pins" else reader(pins),
+                    constraints=rows.restrict,
+                )
+                self.assertEqual(result["status"], "NONCONVERGED")
+                self.assertFalse(result["global_converged"])
+                self.assertEqual(result["free_nodes"], 35)
+                self.assertEqual(result["fixed_max_error"], 5.0)
+                self.assertEqual(result["residual_l2"], 0.0)
 
     def test_codec_zero_and_early_stop(self):
         offset = 0.35
@@ -142,13 +165,12 @@ class GlobalResidual(unittest.TestCase):
         self.assertTrue(self.check(gauge_offset=offset)["global_converged"])
         self.phi.flat[0] += 1e-12
         self.assertFalse(self.check(gauge_offset=offset)["global_converged"])
-        paused = global_residual.verify(
+        paused = self.verify(
             self.shape,
             3,
             [1, 2, 3],
             reader(self.phi),
             self.observations,
-            native=True,
             stop=lambda: True,
         )
         self.assertEqual(paused["status"], "PAUSED")
@@ -168,7 +190,7 @@ class GlobalResidual(unittest.TestCase):
 
                 return restrict(rows, lo, hi, nodes)
 
-        result = global_residual.verify(
+        result = self.verify(
             self.shape,
             3,
             [1, 2, 3],
@@ -176,7 +198,6 @@ class GlobalResidual(unittest.TestCase):
             self.observations,
             fixed=reader(pins),
             constraints=Provider(),
-            native=True,
         )
         self.assertEqual(result["free_nodes"], self.phi.size)
         self.assertTrue(result["global_converged"])

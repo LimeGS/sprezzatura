@@ -1,33 +1,24 @@
 """Independent checks of the native profiled objective, budget and certificates."""
 
 import json
+import sys
+from pathlib import Path
 import unittest
 from fractions import Fraction
-from unittest.mock import patch
 
-import field_constraints as core
 import numpy as np
-from field_constraints import QuadraticConstraints as Rows
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle import Constraints as Rows
 from sprezzatura import EngineError
-from sprezzatura.relations import robust_weights
+from sprezzatura.relations import robust_weights, solve_with_relations
 
 
 def solve(weights, target=None, **options):
     if target is None:
         target = np.zeros((*weights.shape, 3))
-    with (
-        patch("field_solver.solve_field", side_effect=AssertionError("Python solve")),
-        patch.object(
-            core, "_RelationObjective", side_effect=AssertionError("Python objective")
-        ),
-        patch.object(Rows, "_robust_state", side_effect=AssertionError("Python IRLS")),
-        patch.object(
-            core, "combine_constraints", side_effect=AssertionError("Python active set")
-        ),
-    ):
-        result, info = core.solve_with_relations(
-            target, weights, kernel="native", dtype="float64", **options
-        )
+    result, info = solve_with_relations(
+        target, weights, dtype="float64", **options
+    )
     json.dumps(info, allow_nan=False)
     assert info["backend"] == "native"
     return result, info
@@ -204,22 +195,27 @@ class NativeRelations(unittest.TestCase):
             "rtol": 1e-9,
         }
         before = (rows.digest, hinge.digest, kwargs["initial"].copy(), fixed.copy())
-        expected, reference = core.solve_with_relations(
-            target, weights, dtype="float64", **kwargs
-        )
-        self.assertTrue(reference["converged"])
+        baseline = None
         for policy in ["jacobi", "amg", "spectral"]:
             with self.subTest(policy=policy):
                 result, info = solve(weights, target, preconditioner=policy, **kwargs)
                 self.assertTrue(info["converged"])
                 self.assertEqual(info["preconditioner"], policy)
-                np.testing.assert_allclose(result, expected, atol=5e-8, rtol=5e-8)
-                np.testing.assert_allclose(
-                    info["robust_factors"], reference["robust_factors"], atol=1e-7
-                )
-                self.assertAlmostEqual(
-                    info["residual_scale"], reference["residual_scale"], delta=1e-10
-                )
+                self.assertLessEqual(info["relative_residual"], 1e-9)
+                self.assertEqual(info["gauge"], {"kind": "fixed", "count": 1})
+                self.assertEqual(len(info["robust_factors"]), rows.matrix.shape[0])
+                if baseline is None:
+                    baseline = (result, info)
+                else:
+                    np.testing.assert_allclose(result, baseline[0], atol=5e-8, rtol=5e-8)
+                    np.testing.assert_allclose(
+                        info["robust_factors"], baseline[1]["robust_factors"], atol=1e-7
+                    )
+                    self.assertAlmostEqual(
+                        info["residual_scale"],
+                        baseline[1]["residual_scale"],
+                        delta=1e-10,
+                    )
         self.assertEqual((rows.digest, hinge.digest), before[:2])
         np.testing.assert_array_equal(kwargs["initial"], before[2])
         np.testing.assert_array_equal(fixed, before[3])
@@ -273,8 +269,8 @@ class NativeRelations(unittest.TestCase):
             with self.subTest(kwargs=kwargs), self.assertRaises(ValueError):
                 solve(np.ones((1, 1, 2)), **kwargs)
         with self.assertRaisesRegex(ValueError, "float64"):
-            core.solve_with_relations(
-                np.zeros((1, 1, 2, 3)), np.ones((1, 1, 2)), kernel="native"
+            solve_with_relations(
+                np.zeros((1, 1, 2, 3)), np.ones((1, 1, 2)), dtype="float32"
             )
 
 

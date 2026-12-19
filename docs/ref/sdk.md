@@ -442,204 +442,80 @@ discovery in the current interpreter.
 
 ## Scientific workflow from CT
 
-> Historical interface. The remaining examples describe the retired CLI
-> environment. For the candidate use the [native handles](#native-scientific-workflows).
-
-Install Core, CLI and SDK wheels built together as in the
-[field build instructions](field-pipeline.md). Point `WF_SOLVER_LIBRARY` to the
-matching CPU or host library. For local CUDA solves also set `WF_CUDA_LIBRARY`.
-These operations load the scientific stack on demand. Importing the SDK on
-the standalone profile still requires only the standard library.
-
-The following notebook cells use one new directory in the current working
-directory. The first cell builds a local demonstration volume and reads its
-selected CT level. The reader closes on leaving the context. Use an explicit
-device and a positive disk reserve for a production request.
+The current scientific handles consume a C++ recipe. Start with the small
+native demo recipe and let `Reconstruction` publish the preparation stage:
 
 ```python
 from pathlib import Path
-from tempfile import mkdtemp
+from tempfile import TemporaryDirectory
 
-import sprezzatura as sp
-from sprezzatura.surfaces import Spiral, export_sheets, extract
-from winding_field.demo import synthetic
+from sprezzatura import GlobalField, Reconstruction, commands
 
-root = Path(mkdtemp(prefix="science-", dir=".")).resolve()
-source = synthetic(root / "ct.zarr")
-job = sp.Reconstruction(
-    source, root / "observations", cache=root / "cache",
-    prediction="classical", offline=True, threads=1,
-    seed_stride=4, device="cpu", reserve_gib=0,
-    field_kernel="native", prepared_cache_bytes=0,
-    surface_output="atlas", sweeps=1,
-)
-estimate = job.plan()
-with job.open_volume() as volume:
-    assert volume.identity == estimate["source"]
-    assert tuple(volume.shape) == (24, 32, 56)
-state = job.prepare()
-assert {"prepare", "fibres"} <= set(state["stages"])
+with TemporaryDirectory() as directory:
+    root = Path(directory)
+    commands.demo(output=root / "demo")
+    job = Reconstruction(root / "demo/recipe.json", root / "run")
+    assert job.plan()["shape_zyx"] == [6, 8, 32]
+    assert job.prepare()["status"] == "PAUSED"
+    saved = Reconstruction.load(job.workspace)
+    assert saved.config == job.config
+    assert saved.run(resume=True)["status"] == "COMPLETE"
+    assert saved.verify(chunk=4)["streamed"]["global_converged"]
+
+    field = GlobalField(root / "global")
+    assert field.solve(job, max_sweeps=0)["status"] == "PAUSED"
+    assert field.resume(max_sweeps=1)["status"] == "COMPLETE"
+    assert field.verify()["global_converged"]
 ```
 
-The preparation stage stops at a checkpoint and can report `PAUSED`. Check
-both receipts before starting an independent global solve. The solver reads
-a fixed snapshot of the observations and global fibre pairs. It uses the
-automatic Jacobi policy with its own sweep limit and global tolerance.
-Local arithmetic defaults to FP64 and inherits an explicit `field_dtype`
-from the preparation request. The call below exercises an interruption. On a later process, construct
-`GlobalField` with the same path and call `resume()` directly.
-
-```python
-field = sp.GlobalField(root / "global")
-initial = field.solve(
-    job, kernel="native", max_sweeps=4, global_rtol=1e-3, stop=lambda: True,
-)
-assert initial["reason"] == "PAUSED"
-finished = field.resume()
-assert finished["reason"] == "VERIFIED_CONVERGED"
-receipt = field.verify()
-print(receipt["verification"]["relative_residual"])
-mesh = extract(field, root / "mesh", levels=[3.15])
-assert mesh["status"] == "MESH_READY" and mesh["levels"][0]["faces"] > 0
-```
-
-`verify()` checks a published generation read-only. It checks the input
-inventory, solver identity, verification journal, checkpoint chunks and the
-residual measured on the decoded snapshot. It does not rerun PCG or assess
-physical correctness. A run that stopped with `SWEEP_LIMIT` can continue
-with `field.extend_budget(root / "next", max_sweeps=8)`. The original
-generation remains intact. An interrupted mesh can resume with
-`extract(field, root / "mesh", levels=[3.15], resume=True)`.
-
-To use the ordinary stage sequence instead, run `job.run()` on a fresh
-request, or `sp.Reconstruction.load(job.workspace).run(resume=True)` after
-preparation. The latter example finishes a separate CPU atlas. That sequence
-uses its own solver controls, including optional AMG, a coarse correction
-and local devices. Check the published numerical status separately. A
-completed atlas alone gives no global convergence guarantee.
+`PreparedRun(config, workspace).execute("build", iterations)` accepts a native
+observations recipe and returns the native status and generation receipts.
+Use the same handle for `execute("resume", iterations)` and
+`execute("verify")`. Spill storage and solver controls are recipe fields.
+`GlobalField` manages a separate sweep workspace. Keep the original recipe
+and referenced inputs immutable and check global convergence before accepting
+a field.
 
 ### Import a stopped block checkpoint
 
 **Blocked in the native candidate.** `migration.migrate` refuses historical
 `winding-block-solve-v1` input before writing. The manifest alone does not
 reconstruct the observation operator for an independent residual check.
-Keep the source and its inputs. Use [archive and rollback](../guides/field/checkpoint-migration.md#preserve-a-stopped-generation)
+Keep the source and its inputs. Use
+[archive and rollback](../guides/field/checkpoint-migration.md#preserve-a-stopped-generation)
 with independent checkpoint and run digests to preserve a committed
-generation with the native checkpoint codec. The following conversion procedure is historical.
-
-The [checkpoint migration guide](../guides/field/checkpoint-migration.md) covers the supported
-CPU inputs, required receipts, independent residual comparison and rollback.
-Use a fresh destination for a warm start. Keep the original generation and
-its matching environment for any continuation of the old trajectory.
-
-The [bounded Qual kernels](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/NATIVE_QUAL.md) and
-[surface and spiral kernels](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/NATIVE_GEOMETRY.md)
-each accept an explicit library path. Keep the same binaries across a
-restart. The reference implementations remain available.
+generation with the native checkpoint codec.
 
 ### Existing AFV and surface observations
 
-Supply the original CT, an AFV file with its coordinate frame, and a complete
-Lasagna v2 manifest. The latter needs scalar grad_mag, nx, ny and cos channels.
-Classical demo exports lack cos. The [integration case](../../python/sprezzatura/tests/scientific_sdk.py)
-uses a synthetic cosine of known period to exercise the full import.
-Replace the two input paths below with compatible products. For external
-winding-surface predictions use `winding_tiles` in place of `lasagna_input`.
-
-```python
-imported = sp.Reconstruction(
-    source, root / "import", cache=root / "cache",
-    fibres="observations/curves.afv",
-    lasagna_input="observations/surface.lasagna.json",
-    device="cpu", offline=True, field_kernel="native", prepared_cache_bytes=0,
-)
-imported.prepare()
-```
-
-`Reconstruction.from_options(values)` resolves the complete set of CLI run
-options, including catalog selections, through the same declarations as the
-command. Pass sparse JSON values with underscore keys. Use `run(until="mesh")`
-for a stage limit. The `config` property returns a detached copy of the
-resolved settings. Use `Reconstruction.from_config(config)` for that exact
-format, with no new defaults.
+Use the native recipe fields for external AFV files and Lasagna v2 surface
+manifests. A Lasagna manifest needs scalar `grad_mag`, `nx`, `ny` and `cos`
+channels. Supply compatible external products; classical demo exports lack
+cos. See the [native AFV guide](../guides/field/native-afv.md) and the
+[workflow SDK](workflow-sdk.md) for the recipe keys.
 
 ### Spiral extraction and sheet export
 
-The synthetic axis below uses XYZ world coordinates. Inspect the turn files
-and supported area in `SPIRAL.json`. A cylindrical grid is an intermediate
-geometry product. `Spiral.correct` can write a separate correction from
-AFV fibres. Supply the resulting directory to `Spiral.extract` with
-`correction=...` only after a `GAIN` result for the same field and axis.
+Use `commands.spiral_quality`, `commands.calibrate_spiral`,
+`commands.correct_field`, `commands.export_spiral_crossings` and
+`commands.export_sheets` with native recipes. The
+[native spiral guide](../guides/surfaces/native-spiral.md) and
+[native sheets guide](../guides/surfaces/native-sheets.md) document the
+geometry and output contracts. The SDK exports the same Python functions
+through `sprezzatura.scroll` and `sprezzatura.surfaces`.
 
-```python
-spiral = Spiral(umbilicus=((100., 102., 60.), (100., 102., 190.)), h=1)
-turns = spiral.extract(
-    field, root / "turns", turns=(2, 3), nth=64, min_area_mm2=0, smoothing_um=1,
-)
-assert turns["status"] == "SPIRAL_READY"
+For the offline scientific integration check, run:
+
+```sh
+SPREZZATURA_LIBRARY=/path/to/libsprezzatura.so \
+  python -I python/sprezzatura/tests/workflow_sdk.py /new/scratch
 ```
-
-Use the indexed mesh bundle from the global solve for CT rendering and
-TIFXYZ. On a Linux x86-64 GPU host, set `CUDA_VISIBLE_DEVICES` to the
-intended GPU UUID and `WINDING_SLIM_BACKEND=cuda` before starting Python.
-The native sheet path uses the existing resident CUDA SLIM dispatcher.
-A request for native sheets rejects the historical backend. Inspect the
-per-level results and coverage before consuming the export.
-
-```python
-sheets = export_sheets(
-    root / "mesh", root / "sheets", source=source,
-    pitch_um=4.0, cache=root / "cache", solver="native",
-)
-print(sheets["levels"])
-```
-
-For an explicit CPU comparison use `solver="lscm"` and
-`scope="patches"` or `scope="sheet"`. Use `stages="uv"` first and
-`stages="ct"` later with the same mesh, settings and output directory
-to avoid a second UV solve. The CPU export checks the memory limit and disk reserve.
-Expose the memory limit to the process. Leave the configured disk reserve
-available for each stage. Run `python -I python/sprezzatura/tests/scientific_sdk.py`
-for the offline scientific integration check. Add `--sheets` on a suitable
-Linux runner to exercise the separate CPU UV and CT stages.
 
 ## Whole-scroll reconstruction in Colab or Jupyter
 
-> Historical interface. Use the native scroll commands in the current SDK.
-
-The [scroll notebook](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/notebooks/scroll_winding_surface_to_spiral.ipynb)
-uses the installed scientific SDK by default. In a fresh kernel with the matching
-Core, CLI and SDK wheels, set `CHECKOUT` to an absolute path to a clean, trusted
-monorepo checkout. Alternatively, export `SPREZZATURA_CHECKOUT` before launching
-the kernel. Keep `WORK_DIRECTORY` outside the checkout. You can set
-`EXPECTED_REVISION` to the reviewed 40-character Git commit. With that pin and
-no path, the notebook locates the Git root from the current working directory.
-
-Stage 2 verifies the active kernel and isolated worker against the checkout.
-The resolved revision enters the plan identity. Changing the active native field
-library creates a different plan. Restart the kernel after changing wheels or
-native libraries. A successful merge describes the observed overlaps and still
-requires physical review.
-
-For hosted Colab without a private checkout, choose `RUNTIME="published"` before
-running the cells. This separate historical route installs the pinned public CLI
-and Core v2.1.1. It keeps the public model and AFV digest checks. Use a fresh
-runtime to change profiles.
-
-The classes in `sprezzatura.scroll` are the same request classes the CLI executes.
-`ScrollPlan`, `ScrollTiles` and `ScrollMerge` each expose `execute()`. A
-`SpiralRecipe` loads a field descriptor or the calibrated recipe with relative
-paths resolved against the source file. The notebook uses `calibrate()`,
-`correct()` and `extract()` on that object, then `sprezzatura.surfaces.export_sheets`
-when CUDA export is selected. Tile workers still use separate Python processes.
-
-To exercise all nine cells without downloading CT or model weights, use the
-installed CPU science environment and set `WF_SOLVER_LIBRARY` to the matching
-C++ library. The test writes a synthetic ring CT, registered AFV and analytical
-`winding-tiles-v1` predictions into a temporary directory. It compares turn
-coordinates and masks with the installed CLI, checks restart and rejects a
-damaged turn. The optional CUDA export remains disabled for this CPU check.
-
-```sh
-SPREZZATURA_REFERENCE_CHECKOUT="$CHECKOUT" "$SCIENCE_PYTHON" -I python/sprezzatura/tests/sdk_notebook.py
-```
+The current SDK exposes the native scroll commands through `sprezzatura.scroll`
+and `sprezzatura.surfaces`; see [the workflow SDK](workflow-sdk.md) and the
+notebook index in [notebooks/README.md](../../notebooks/README.md). The
+historical standalone Python notebook comparison was removed with the
+historical Core runtime. Use `tests/unit/notebooks_test.sh` for notebook
+structure checks and `workflow_sdk.py` for the in-process scientific workflow.

@@ -30,7 +30,6 @@ int field_sdk(const string& python);
 Plan plan(const string& action, const fs::path& out, const string& head, const string& python,
           const string& science, const fs::path& evidence);
 string git_head();
-Json compare_gpus(const string& python, const fs::path& work);
 Json execute(const Check& job, const fs::path& out, const Json& prior, const string& head);
 Json campaign(const string& action, const Plan& jobs, const fs::path& out, const string& head,
               const fs::path& verifier, bool dry);

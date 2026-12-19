@@ -24,11 +24,4 @@ if [[ -n $output ]]; then
     fi
 fi
 make -s -j1 -C "$root" -f tools/qualification/qualification.mk BUILD="$build" all >&2
-if [[ ${1:-} == compare-gpus ]]; then
-    (( $# == 1 )) || exit 2
-    work=$(mktemp -d)
-    trap 'rm -rf -- "$work"' EXIT
-    "$build/qualification" "$root" compare-gpus "$work"
-    exit
-fi
 "$build/qualification" "$root" "$@"

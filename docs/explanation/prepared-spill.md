@@ -1,7 +1,7 @@
 # Prepared constraint storage
 
 The [scientific adapter](../../python/sprezzatura/src/sprezzatura/prepared.py)
-checks Core's six numeric NPY members on the same open file used for
+checks the six numeric NPY members on the same open file used for
 SHA-256 verification. The members are `shape_zyx`, `nodes`,
 `coefficients`, `weights`, `targets` and `groups`. It accepts NPY header
 versions 1 and 2, little or big endian, C or Fortran order, stored or
@@ -24,9 +24,8 @@ for checks at the row and width limits.
 
 With `--native-spill-rows` the converter validates headers before expanding
 any arrays. It streams member data in 64 KiB blocks into anonymous files.
-Core validates windows of at most 8,192 rows and 65,536 slots, or one wider
-row. `StencilConstraints.canonical_rows()` exposes its read-only, coalesced
-rows. Original slot order and the first nonzero occurrence of each repeated
+The adapter validates windows of at most 8,192 rows and 65,536 slots, or one
+wider row. The canonical row view preserves its read-only, coalesced rows. Original slot order and the first nonzero occurrence of each repeated
 node are preserved. Temporary mappings hold the canonical values, a sorted
 group index, diagonal checks and verification work buffers. A sparse label
 such as `2^62` does not trigger a label-sized allocation.
@@ -60,6 +59,6 @@ mapped arrays, indexes, canonical text and native scratch files. Scratch
 usage scales with input and grid size. RAM-backed temporary directories
 consume memory, and the OS can keep mapped file pages resident. The recipe
 verification chunk controls the separate in-memory flux and halo arrays.
-Use the matching SDK, Core and CLI together. Resume an older session with
+Use the matching SDK and native executable together. Resume an older session with
 its original builds. See [prepared storage](../ref/sdk.md#prepared-storage-and-concurrent-reads)
 for workspace compatibility and concurrent readers.

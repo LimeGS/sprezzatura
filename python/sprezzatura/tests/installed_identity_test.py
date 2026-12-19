@@ -78,7 +78,6 @@ class InstalledIdentity(unittest.TestCase):
             identity.check(self.project, self.expected)
 
     def test_missing_project(self):
-        with self.assertRaisesRegex(
-            FileNotFoundError, "components/core/pyproject.toml"
-        ):
-            identity.manifest(self.installed.parent / "components/core/pyproject.toml")
+        path = self.installed.parent / "missing/pyproject.toml"
+        with self.assertRaisesRegex(FileNotFoundError, "missing/pyproject.toml"):
+            identity.manifest(path)

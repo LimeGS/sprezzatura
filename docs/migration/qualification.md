@@ -50,7 +50,6 @@ Use `make qualify PLAN=1` to inspect the active matrix without allocating hardwa
 
 CTest runs `field-solver` and `field-checkpoint` directly against the CPU library.
 They cover the streamed residual, encoded gauge, checkpoint codec, publication and writer lease.
-The CPU campaign also runs [field-buffers](../../python/sprezzatura/tests/native_buffers.py).
 
 Use `bash tools/oracles/run.sh` for the independent native [PCG and Schwarz checks](../explanation/oracle.md)
 and [AMG check](../ref/native.md#resident-smoothed-aggregation-pcg).
@@ -62,10 +61,10 @@ Reserve GPU 0 for `make test-cuda` or GPUs 0 and 1 for `make test-multigpu`.
 Set `SPREZZATURA_GPU_AUTHORIZATION` to the full reviewed commit SHA followed
 by `:0` or `:0,1` respectively. Both targets use the
 [extended GPU checks](ci-runner.md#extended-gpu-checks). They build the
-native solver and install pinned test dependencies in a fresh output
-directory. The two-device job compares SDK fields and checkpoint history
-on one and two workers, including restarts in both directions. The split CT crop checks
-two sweeps and refusal of a changed device order.
+native solver and CUDA plugin and install pinned test dependencies in a fresh
+output directory. The two-device job runs the native two-device sweep replay
+and SDK field checks, comparing fields and restarts. The split CT crop check
+verifies two sweeps and refuses a changed device order.
 
 ## Local targets
 
@@ -98,13 +97,12 @@ See [the private GPU runner](gpu-runner.md) for the two-device procedure.
   the reported hardware, runs the installed FP64 SLIM planar solve, and
   tests CUDA selection, cancellation and fresh-process resume. It never requests
   the historical CPU launcher. No automatic provisioning occurs.
-- `test-multigpu` requires a clean checkout, a CUDA build of Torch with
-  device UUIDs, and `nvidia-smi` access to two distinct physical GPUs.
-  The Core coloured Schwarz fixture runs three sweeps on one GPU, then
-  on both GPUs. A third run stops at the first committed sweep on one GPU
-  and resumes on both from that checkpoint. All three final FP64 fields
-  must be finite and byte-identical. The fixture tests reproducibility and
-  recovery. It does not measure production scaling or run the separate
+- `test-multigpu` requires a clean checkout, a CUDA plugin build, and
+  `nvidia-smi` access to two distinct physical GPUs. The native
+  `workflow_sweeps_test --devices 2` replay and SDK field checks compare
+  one-device and two-device fields and restart receipts. The split CT crop
+  check runs a CUDA field solve and rejects a changed device order. It tests
+  reproducibility and recovery, not production scaling or the separate
   [SLIM real crop and CT export checks](slim.md).
 - For Studio, set `WINDING_FIELD_CLI_IMAGE` to the candidate CUDA image
   matching the verified contract. Provide Docker access.
@@ -138,17 +136,12 @@ installed identity check. Select `CUDAARCHS` for the new build.
 make test-multigpu OUT="$RUN/multigpu"
 ```
 
-After a successful exit, check `result.json` and `SHA256` under `$RUN/multigpu`. Keep
-`multigpu.json` and `multigpu.log` in the same directory. Include both
-relative paths and SHA-256 digests in the campaign's `multigpu` artifacts.
-The checker requires the `multi-gpu` backend, exit code 0 and the same
-measurement in the job JSON and its verified log. This measurement binds the
-revision, hashed physical device UUIDs, runtime versions and four execution
-segments. Each segment reports its committed boundaries, tensor counts,
-synchronized elapsed time, peak PyTorch allocations and decoded field hash.
-The release checker rejects a status-only receipt, missing GPU work, broken
-checkpoint handoff or differing final fields. Keep a trusted execution log
-as the receipt alone cannot authenticate hardware.
+After a successful exit, check `result.json` and `SHA256` under `$RUN/multigpu`.
+Keep `gpu-multi.json`, `gpu-multi.log` and the private GPU receipts together.
+The native two-device replay binds the revision, physical device UUIDs,
+runtime versions, compared fields and restart receipts. A dispatch result
+alone is not hardware evidence; keep a trusted execution log and review the
+receipts separately.
 
 ## Minimal SDK profile
 
@@ -258,10 +251,8 @@ It records integer `exit` zero, `fallback` false and `requested_backend` equal t
 `reopened` true and a nonempty `checks` map. Each named scientific check
 must have the result `"PASS"`. Include the exact assertion listed for the
 operation in [operation-checks.json](../../records/operation-checks.json).
-The first two segments identify the comparator in
-# historical reference removed
-# historical reference removed
-The final segment names the required observation. For `wf.scroll_surface`,
+The first two segments identify the comparator and the final segment names
+the required observation. For `wf.scroll_surface`,
 the assessment must record
 `operation_science.check_surface_maps.reduced_windows_match_full_resolution_maps`.
 A dispatch result alone leaves the check outstanding.
@@ -350,13 +341,9 @@ start when the runner starts the job. Queue time is separate.
 The nightly run tests the tip of `main`. A failure there blocks the next release.
 GPU and Apple Silicon checks remain manual.
 Check the tested commit and individual results before promotion.
-The installed science job caches uv downloads and native builds
-for the locked CPU dependencies. The [cache fingerprint](isolated-products.md#hosted-cpu-dependency-cache)
-covers the installation script, its uv pin, both dependency inputs and
-the build environment. The key includes the runner architecture.
-A workflow edit alone does not invalidate the cache.
-The job still synchronizes with hash checking and installs the current
-wheels into a fresh environment. A cache hit never replaces a job result.
+The installed science job installs the locked CPU dependencies and the
+current wheels into a fresh environment with hash checking. A passing job
+result stands on the executed receipt, not a cached outcome.
 
 The separate [Lean workflow](../../.github/workflows/lean-pilot.yml) runs the
 proof build and native axiom audit. Use its logs to assess that commit. A

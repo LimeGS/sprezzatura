@@ -27,25 +27,9 @@ runs:
           echo "npm_config_cache=$RUNNER_TEMP/npm-cache"
           echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/browsers"
         } >> "$GITHUB_ENV"
-    - name: Create a fresh Python environment
+    - name: Set up Python
       if: inputs.python-version != ''
-      working-directory: ${{ github.workspace }}
-      shell: bash
-      env:
-        VERSION: ${{ inputs.python-version }}
-        UV_PYTHON_INSTALL_DIR: ${{ runner.temp }}/interpreters
-        UV_PYTHON_BIN_DIR: ${{ runner.temp }}/managed-bin
-      run: |
-        python3 -I -m venv "$RUNNER_TEMP/bootstrap"
-        "$RUNNER_TEMP/bootstrap/bin/python" -I -m pip install uv==0.13.13
-        uv="$RUNNER_TEMP/bootstrap/bin/uv"
-        "$uv" python install "$VERSION" --no-bin
-        base=$("$uv" python find --managed-python --system "$VERSION")
-        "$base" -I -m venv "$RUNNER_TEMP/ci-python"
-        "$RUNNER_TEMP/ci-python/bin/python" -I -c '
-        import sys
-        wanted = tuple(map(int, sys.argv[1].split(".")))
-        if sys.version_info[:len(wanted)] != wanted:
-            raise SystemExit("unexpected Python version")
-        print(sys.version)' "$VERSION"
-        echo "$RUNNER_TEMP/ci-python/bin" >> "$GITHUB_PATH"
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      with:
+        python-version: ${{ inputs.python-version }}
+        cache: ''

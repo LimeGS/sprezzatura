@@ -159,6 +159,95 @@ class Standalone(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "hash"):
             prepared._load(config, False)
 
+    def test_grid_budget_before_observations(self):
+        config = {
+            "grid": {"shape_zyx": [32, 32, 64]},
+            "solver": {"device": "cpu", "dtype": "float64"},
+            "execution": {},
+            "observations": {
+                name: {"path": str(self.root / (name + ".npy")), "sha256": "0" * 64}
+                for name in ("target", "weights", "observed")
+            },
+        }
+        with self.assertRaisesRegex(ValueError, "191488 > 131072"):
+            prepared._load(config, False)
+        self.assertFalse(self.root.joinpath("target.npy").exists())
+
+    def test_spill_constraint_limits(self):
+        shape = (1, 1, 8)
+        arrays = {
+            "nodes": np.array(
+                [[4, 7, 1, 7], [0, 2, 4, 5], [6, 6, 6, 6], [6, 6, 6, 6]],
+                dtype=np.int64,
+            ),
+            "coefficients": np.array(
+                [[4, 1, 1, 2], [1, 2, 4, 5], [0, 1, 0, 0], [0, 0, 0, 1]],
+                dtype=np.float64,
+            ),
+            "shape_zyx": shape,
+            "targets": np.array([2.0, -1.0, 1.0, 1.0]),
+            "weights": np.ones(4),
+            "groups": np.array([5, 5, 2, 2], dtype=np.int64),
+        }
+        rows = _constraint_spill.SpillConstraints(arrays, shape, 1024)
+        expected = [(5, "0.5 3 5 1 1 7 3 0 -1 2 -2 5 -5")]
+        self.assertEqual(list(prepared._stencils(rows, 2)), expected)
+        with patch.object(prepared, "_MAX_STENCIL_TERMS", 5):
+            self.assertEqual(
+                list(prepared._stencils(rows, 2, spill=True)), expected
+            )
+        with (
+            patch.object(prepared, "_MAX_STENCIL_TERMS", 4),
+            self.assertRaisesRegex(ValueError, "unsupported constraint width"),
+        ):
+            list(prepared._stencils(rows, 2, spill=True))
+        with self.assertRaisesRegex(ValueError, "row budget"):
+            list(prepared._stencils(rows, 1, spill=True))
+
+        size = 2049
+        many = {
+            "nodes": (np.arange(size) % 8)[:, None].astype(np.int64),
+            "coefficients": np.ones((size, 1)),
+            "shape_zyx": (2, 2, 2),
+            "targets": np.zeros(size),
+            "weights": np.ones(size),
+            "groups": np.zeros(size, dtype=np.int64),
+        }
+        with (
+            patch.object(prepared, "combinations", side_effect=AssertionError),
+            self.assertRaisesRegex(ValueError, "2098176 > 2097152"),
+        ):
+            _constraint_spill.SpillConstraints(many, (2, 2, 2), 2097152)
+
+    def test_spilled_stencils_match_resident_rows(self):
+        rng = np.random.default_rng(823)
+        shape = (3, 4, 6)
+        n = 49
+        slots = rng.integers(0, np.prod(shape), size=(n, 6))
+        coeff = rng.integers(-4, 5, size=(n, 6)) / 4
+        slots[0, 1] = slots[0, 0]
+        coeff[0, :2] = [0.25, 0.75]
+        labels = rng.integers(-1, 5, n)
+        labels[labels == 4] = 2**62
+        weights = rng.uniform(0.2, 1.2, n)
+        weights[::7] = 0
+        coeff[8] = 0
+        labels[7:9] = 2
+        arrays = {
+            "nodes": np.asfortranarray(slots, dtype=">u8"),
+            "coefficients": np.asfortranarray(coeff, dtype=">f8"),
+            "weights": weights,
+            "targets": rng.normal(size=n),
+            "groups": labels,
+            "shape_zyx": shape,
+        }
+        with patch.object(_constraint_spill, "_SLOTS", 12):
+            paged = _constraint_spill.SpillConstraints(arrays, shape, 1024)
+        self.assertEqual(
+            list(prepared._stencils(paged, 1024)),
+            list(prepared._stencils(paged, 1024, spill=True)),
+        )
+
     def test_archive(self):
         src = self.root / "run"
         src.mkdir()

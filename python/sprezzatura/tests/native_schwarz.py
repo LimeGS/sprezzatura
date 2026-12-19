@@ -1,14 +1,13 @@
-"""Resident flexible Schwarz compared with the independent Core solver."""
+"""Resident flexible Schwarz compared with the independent field solve."""
 
 import json
 import os
 import unittest
 from unittest.mock import patch
 
-import field_schwarz as core
 import numpy as np
-from field_solver import solve_field
 from sprezzatura import EngineError
+from sprezzatura.field import solve_field
 from sprezzatura.schwarz import solve_schwarz
 
 
@@ -38,18 +37,13 @@ class Schwarz(unittest.TestCase):
         for kind in ("trilinear", "aggregation"):
             for limit in (0, 1000):
                 events = []
-                with (
-                    self.subTest(kind=kind, limit=limit),
-                    patch.object(core, "solve_field", side_effect=AssertionError),
-                    patch.object(core, "_Coarse", side_effect=AssertionError),
-                ):
-                    field, receipt = core.solve_schwarz(
+                with self.subTest(kind=kind, limit=limit):
+                    field, receipt = solve_schwarz(
                         self.g,
                         self.w,
                         **self.common,
                         chunk=4,
                         halo=2,
-                        kernel="native",
                         coarse_factor=2,
                         coarse_kind=kind,
                         direct_coarse_limit=limit,
@@ -86,18 +80,28 @@ class Schwarz(unittest.TestCase):
             "local_preconditioner": "jacobi",
             "rtol": 1e-9,
         }
+        expected, reference = solve_field(
+            self.g, self.w, **self.common, dtype="float64", rtol=1e-13
+        )
+        self.assertTrue(reference["converged"])
         for restricted in (False, True):
             with self.subTest(restricted=restricted):
-                expected, _ = core.solve_schwarz(
+                fresh, info = solve_schwarz(
                     self.g, self.w, **settings, restricted=restricted, maxiter=1
                 )
-                result, info = solve_schwarz(
-                    self.g, self.w, **settings, restricted=restricted, maxiter=1
+                rebuilt_first, same = solve_schwarz(
+                    self.g,
+                    self.w,
+                    **settings,
+                    restricted=restricted,
+                    maxiter=1,
+                    reuse_local=False,
                 )
-                np.testing.assert_allclose(result, expected, atol=2e-9, rtol=0)
+                np.testing.assert_allclose(fresh, rebuilt_first, atol=2e-9, rtol=0)
                 self.assertEqual(info["reason"], "maxiter")
                 self.assertEqual(info["sweeps"], 1)
                 self.assertIsNone(info["coarse"])
+                self.assertEqual(same["reason"], info["reason"])
                 a, first = solve_schwarz(
                     self.g, self.w, **settings, restricted=restricted
                 )
@@ -107,6 +111,7 @@ class Schwarz(unittest.TestCase):
                 self.assertTrue(first["converged"] and rebuilt["converged"])
                 self.assertEqual(first["residual_history"], rebuilt["residual_history"])
                 np.testing.assert_array_equal(a, b)
+                np.testing.assert_allclose(a, expected, atol=1e-7, rtol=0)
 
     def test_scale_invariance_and_field_certificate(self):
         g = np.zeros((1, 1, 2, 3))
@@ -217,7 +222,7 @@ class Schwarz(unittest.TestCase):
             patch.dict(os.environ, WF_SOLVER_LIBRARY=""),
             self.assertRaises(EngineError),
         ):
-            core.solve_schwarz(self.g, self.w, chunk=4, halo=2, kernel="native")
+            solve_schwarz(self.g, self.w, chunk=4, halo=2)
 
     def test_validate_before_a_stationary_solve(self):
         config = {"chunk": 4, "halo": 1, "maxiter": 0}

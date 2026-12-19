@@ -103,7 +103,7 @@ A timing distribution describes the measured workload and host. None of these co
 | --- | --- | --- | --- | --- | --- |
 | NUM-012 | `docs/ref/field-cuda.md` | IF the requested CUDA device is unavailable, THEN the SDK MUST fail the solve without CPU fallback. | On a CUDA host, request the invalid ordinal in the hardware check. Expect an SDK error. | TEST | `python/sprezzatura/tests/cuda_field.py` |
 | NUM-013 | `docs/ref/field-cuda.md` | The CUDA solver MUST decide convergence from the original binary64 free residual. | On one GPU, match the dense decision at budgets 0, 1 and 500 in each precision. Compare norms with relative and absolute tolerances 2e-13. | TEST | `python/sprezzatura/tests/cuda_field.py` |
-| NUM-014 | `docs/ref/field-cuda.md` | The two-device replay check MUST exercise every selected worker device in each precision. | On two matching GPUs, retain both JSON records. Require positive iteration counts on every selected device and matching replay metadata. | TEST | `python/sprezzatura/tests/cuda_multi_field.py` |
+| NUM-014 | `docs/ref/field-cuda.md` | The two-device replay check MUST exercise both selected devices and compare final fields across one and two devices. | On two matching GPUs, run the native GPU campaign. Require matching replay metadata and final fields. | TEST | `engine/tests/sweeps.cpp` |
 | NUM-037 | `engine/include/wf/field_cells.h` | The CUDA solver MUST reject a cell row description that differs from the CSR rows of its input. | Pack the chained fixture without a device. Change one weight by one unit in the last place. Then move one cell, share one point, remove one first point and add one unused point. Then add one group and place one cell outside the grid. Require a failure for each change. | TEST | `engine/tests/field_cells.cpp` |
 | NUM-038 | `docs/ref/field-cuda.md` | The cell row kernels MUST reproduce the normal product of the described CSR rows. | Run the kernel arithmetic on the host for 64 described rows. Compare with the CSR product. Require a maximum difference of at most 1e-13 of the largest entry in FP64 and 2e-5 in FP32. | TEST | `engine/tests/field_cells.cpp` |
 | NUM-039 | `docs/ref/field-cuda.md` | WHEN the caller supplies cell rows, the CUDA solver MUST decide convergence from the binary64 CSR rows on the host. | On one GPU, solve the chained fixture through the cell row entry points at budgets 0, 1 and 5000 in each precision. Recompute the free residual of the CSR rows on the host. Compare the reported norm with relative and absolute tolerances 2e-13. Require equal repeated results. | TEST | `engine/tests/field_cells.cpp` |
@@ -200,9 +200,9 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-024 | `docs/explanation/prepared-spill.md` | IF a group exceeds the row budget, THEN the converter MUST reject it before enumerating pairs. | With 2,049 positive members and 2,097,152 available rows, expect a 2,098,176-row budget error without calling pair enumeration. | TEST | `python/sprezzatura/tests/native_prepared.py` |
-| NUM-025 | `docs/explanation/prepared-spill.md` | The converter MUST apply the output width limit after coefficient cancellation. | In the repeated-slot fixture, accept the five-term contrast at limit five. Reject the same row at limit four. | TEST | `python/sprezzatura/tests/native_prepared.py` |
-| NUM-026 | `docs/explanation/prepared-spill.md` | The spill verifier MUST evaluate the original coalesced observations independently of the expanded contrasts. | Compare windowed normals against the full original equations. Exercise a spilled solve with full restriction disabled. | TEST | `python/sprezzatura/tests/native_prepared.py` |
+| NUM-024 | `docs/explanation/prepared-spill.md` | IF a group exceeds the row budget, THEN the converter MUST reject it before enumerating pairs. | With 2,049 positive members and 2,097,152 available rows, expect a 2,098,176-row budget error without calling pair enumeration. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
+| NUM-025 | `docs/explanation/prepared-spill.md` | The converter MUST apply the output width limit after coefficient cancellation. | In the repeated-slot fixture, accept the five-term contrast at limit five. Reject the same row at limit four. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
+| NUM-026 | `docs/explanation/prepared-spill.md` | The spill verifier MUST evaluate the original coalesced observations independently of the expanded contrasts. | Compare windowed normals against the full original equations. Exercise a spilled solve with full restriction disabled. | TEST | `python/sprezzatura/tests/sdk_without_core.py` |
 
 ## C-NUM-009 Rational CPU oracle
 
@@ -229,27 +229,27 @@ A timing distribution describes the measured workload and host. None of these co
 
 ## C-NUM-010 Exact-minimum witnesses
 
-**Scope** The [witness campaign](../explanation/certificate.md) checks exact minima for five declared quadratic fixtures with the native certificate verifier and Lean.
+**Scope** The [witness checks](../explanation/certificate.md) validate five declared quadratic fixtures with the native certificate test and the Lean proof library.
 
 **Inputs** Use the fixture declarations, original operands, optional seed, expected trajectories and a native executable with seed support.
 
-**Preconditions** Use the pinned Lean toolchain and the distribution under test. Check the published declarations and ownership partition against the concrete fixture.
+**Preconditions** Use the pinned Lean toolchain for the proof build and the distribution under test. Check the published declarations and ownership partition against the concrete fixture.
 
-**Postconditions** The harness reports accepted witnesses and rejected perturbations. The proof concerns the decoded rational field under the declared model.
+**Postconditions** The native checker validates decoded fields, trajectories, receipts and proof bundle structure. The Lean library states the exact-minimum proposition for the declared model.
 
 **Invariants** An imported seed changes the initial iterate. The original objective and the zero-free reference remain fixed.
 
-**Failures** A changed objective or rewind fails without changing the journal. A failed proof or mismatched translation leaves the witness unverified.
+**Failures** A changed objective or rewind fails without changing the journal. A malformed bundle or mismatched Lean declaration fails the checker.
 
-**Effects** The harness executes native sessions and creates temporary proof archives. Keep each distribution's JSON summary with its hashes.
+**Effects** The test executes native sessions and creates temporary workspaces. Keep each distribution's checks with its hashes.
 
-**Implementation** `tools/qualification/native_certificate.cpp`, `components/core/lean-verification/WindingPilot/Owned.lean`, `components/core/lean-verification/WindingPilot/Optimality.lean`
+**Implementation** `tools/qualification/native_certificate.cpp`, `tests/unit/native_certificate_test.cpp`, `components/core/lean-verification/WindingPilot/Owned.lean`, `components/core/lean-verification/WindingPilot/Optimality.lean`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-029 | `docs/explanation/certificate.md` | The campaign MUST require ten accepted fields per distribution run. | With the pinned toolchain, check the JSON summary for all ten native sessions across the five fixtures. | DEMONSTRATION | `tools/qualification/native_certificate.cpp` |
-| NUM-030 | `docs/explanation/certificate.md` | The campaign MUST require rejection of all ten field perturbations per distribution run. | For each session, increase the last entry by one. Require an `inconclusive` verdict with an owner counterexample. | DEMONSTRATION | `tools/qualification/native_certificate.cpp` |
-| NUM-031 | `docs/explanation/certificate.md` | AFTER a lost commit event, the recovery run MUST reproduce the uninterrupted journal bytes. | Retry each committed cursor and compare all generation payloads and current pointers with continuous replay. Require byte equality. | DEMONSTRATION | `tools/qualification/native_certificate.cpp` |
+| NUM-029 | `docs/explanation/certificate.md` | The native certificate test MUST validate all five declared fixtures and ten native sessions. | Run the test with a native executable. Check all fixture witnesses, decoded sessions, receipts and journals. | TEST | `tests/unit/native_certificate_test.cpp` |
+| NUM-030 | `docs/explanation/certificate.md` | The native certificate test MUST reject malformed witness bundles and altered Lean models. | Mutate bundle members, owner partitions, hashes and declared rows. Require rejection. | TEST | `tests/unit/native_certificate_test.cpp` |
+| NUM-031 | `docs/explanation/certificate.md` | AFTER a lost commit event, the recovery run MUST reproduce the uninterrupted journal bytes. | Retry each committed cursor and compare all generation payloads and current pointers with continuous replay. Require byte equality. | TEST | `tests/unit/native_certificate_test.cpp` |
 
 ## C-NUM-011 Tile merge and initialization experiment
 

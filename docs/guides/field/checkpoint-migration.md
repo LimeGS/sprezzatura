@@ -164,7 +164,7 @@ sprezzatura rollback "$NEW" "$RESTORED" --checkpoint-sha256 "$PIN"
 ```
 
 If the pin differs or a referenced chunk fails verification, rollback rejects
-the snapshot. The [migration tests](../../../python/sprezzatura/tests/native_field_pipeline.py)
+the snapshot. The [archive and rollback tests](../../../python/sprezzatura/tests/sdk_rollback.py)
 check that a wrong pin leaves no destination. On success, the command
 restores the published manifest, RUN record and referenced chunks byte for byte. It creates an empty writer lock. Runtime
 logs, derived products and stale generations are outside this snapshot.

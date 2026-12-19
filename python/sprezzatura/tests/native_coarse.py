@@ -1,24 +1,19 @@
 """Compare the installed host Galerkin path with independent global operators."""
 
 import itertools
-import json
 import math
-import tempfile
 import threading
-import unittest
+import sys
 from pathlib import Path
-from unittest.mock import patch
+import unittest
 
 import numpy as np
 import scipy.sparse as sp
-from block_solver import solve_blocks
-from constraint_templates import StencilConstraints
-from field_amg import assemble_free_operator
-from field_block_coarse import CoarseSpace as Reference
-from field_schwarz import trilinear_prolongation
-from field_store import BlockStore
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle import assemble_free_operator, trilinear_prolongation
 from sprezzatura import EngineError
 from sprezzatura.coarse import CoarseSpace
+from sprezzatura.restrict import StencilConstraints, prepare
 
 
 class NativeCoarse(unittest.TestCase):
@@ -32,6 +27,9 @@ class NativeCoarse(unittest.TestCase):
                 mask = rng.random(shape) < 0.08
                 mask.flat[[0, -1]] = True
                 ids = rng.integers(0, size, (13, 2))
+                ids[ids[:, 0] == ids[:, 1], 1] = (
+                    ids[ids[:, 0] == ids[:, 1], 0] + 1
+                ) % size
                 ids[0] = [0, size - 3]
                 ids[1] = [size - 1, 2]
                 rows = StencilConstraints(
@@ -56,10 +54,10 @@ class NativeCoarse(unittest.TestCase):
                     crop = tuple(map(slice, lo, hi))
                     owned = tuple(map(slice, low, high))
                     local = rows.restrict(lo, hi, zeros)
-                    template = rows.prepare(lo, hi)
+                    template = prepare(rows, lo, hi)
                     exterior = None
                     if template is not None:
-                        row, node, coeff = template.exterior()
+                        row, node, coeff = template.exterior
                         # The provider's terms need not be sorted by row.
                         exterior = tuple(
                             part[::-1]
@@ -241,71 +239,6 @@ class NativeCoarse(unittest.TestCase):
             run(3, "fail")
         self.assertIs(error.exception, failure)
         self.assertEqual(calls, [0, 1, 2, 3])
-
-    def test_ordered_reduction_matches_across_restart_and_worker_count(self):
-        shape = (1, 3, 8)
-        stride = 3
-        values = np.indices(shape)[2].astype(np.float64)
-        target = np.zeros((*shape, 3), np.float32)
-        target[..., 0] = 1
-        weights = (1 + values / 10).astype(np.float32)
-
-        def observations(lo, hi):
-            box = tuple(map(slice, lo, hi))
-            return target[box], weights[box], np.ones(tuple(hi - lo), bool), {}
-
-        def run(root, workers, **options):
-            return solve_blocks(
-                root,
-                shape,
-                stride,
-                {"case": "native-coarse-ramp"},
-                observations,
-                origin_xyz=[0, 0, 0],
-                spacing_xyz=[1, 1, 1],
-                order=[[0, 0, i] for i in range(3)],
-                kernel="native",
-                coarse_factor=2,
-                coarse_workers=workers,
-                sweeps=2,
-                rtol=1e-11,
-                **options,
-            )
-
-        def manifest(root):
-            return json.loads((root / "CHECKPOINT.json").read_bytes())
-
-        def snapshot(root):
-            m = manifest(root)
-            with BlockStore(root, shape, stride, m["identity"], resume=True) as store:
-                stored = store.read([0] * 3, shape)
-            np.testing.assert_allclose(stored, values, rtol=0.0, atol=1e-7)
-            p = m["progress"]
-            return (
-                stored.tobytes(),
-                p["coarse_operator"]["sha256"],
-                p["coarse"]["correction_sha256"],
-            )
-
-        with (
-            tempfile.TemporaryDirectory() as folder,
-            patch.object(
-                Reference, "solver", side_effect=AssertionError("Python solver called")
-            ),
-        ):
-            straight = Path(folder) / "straight"
-            restart = Path(folder) / "restart"
-            self.assertEqual(run(straight, 1)["status"], "SWEEP_BUDGET_REACHED")
-
-            def stop():
-                return bool(manifest(restart)["chunks"])
-
-            self.assertEqual(run(restart, 3, stop=stop)["status"], "CHECKPOINTED_STOP")
-            self.assertEqual(
-                run(restart, 2, resume=True)["status"], "SWEEP_BUDGET_REACHED"
-            )
-            self.assertEqual(snapshot(straight), snapshot(restart))
-
 
 if __name__ == "__main__":
     unittest.main()

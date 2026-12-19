@@ -28,7 +28,7 @@ correction, checks energy and commits checkpoints on the host. The
 arrays, `wf_cuda` suffices. The SDK also uses `wf_solver` when it restricts
 stencils or determines a gauge from constraints.
 
-With the matching Python SDK, Core, NumPy, SciPy and both native
+With the matching Python SDK, NumPy, SciPy and both native
 libraries installed, run the [hardware check](../../python/sprezzatura/tests/cuda_field.py)
 from the repository root.
 
@@ -177,39 +177,14 @@ products, and nonpositive curvature. Extreme inputs may require
 rescaling. The solver does not distribute one grid across devices or
 provide disk-backed iteration state.
 
-## Two-device block and restart check
+## Two-device sweeps
 
-The host engine distributes independent blocks of the same color across
-CUDA workers. Each worker runs one complete local solve on its assigned
-device. The scheduler orders the commits and the host writer publishes
-the checkpoint after the sweep. Keep the primary `device`, both binaries
-and the matching Core and SDK adapters fixed when changing
-`local_workers` and `local_devices` on resume.
-
-Use Python 3.12 with the matching Core and SDK wheels installed and
-two visible, compatible GPUs. The test addresses logical devices
-`cuda:0` and `cuda:1`. To change the visible devices, select the physical
-GPUs before launching Python.
-
-```sh
-python -I python/sprezzatura/tests/cuda_multi_field.py "$WF_CUDA_LIBRARY"
-```
-
-For each precision, the test runs two sweeps over 16 blocks with
-`kernel="native"` in separate workspaces. It
-compares uninterrupted runs on one and two devices, then resumes after
-the first sweep in both directions. It checks the replayed checkpoint
-hash, decoded fields, support, chunk hashes, source receipts and sweep
-history. Use matching devices for this exact comparison.
-
-A Python monitoring callback records the SDK's returned metadata without
-replacing the solver. The test requires completed local solves
-with positive iteration counts on every selected device. The command exits nonzero if either
-device is unavailable or goes unused. Each precision prints one JSON
-record with per-device solve counts and SHA-256 hashes of the field,
-library and SDK adapter. The local convergence checks cover the block
-equations before checkpoint encoding. Reaching the two-sweep budget
-does not establish convergence of the global field.
+The native workflow accepts `solver.device` as a list such as
+`["cuda:0","cuda:1"]` for disk sweeps and resident solves. The GPU campaign
+runs `workflow_sweeps_test --devices 2`, which compares one-device and
+two-device replays and requires identical fields and replay receipts. See
+[parallel windows and CUDA](../guides/field/native-sweeps.md#parallel-windows-and-cuda)
+and [the GPU runner guide](../migration/gpu-runner.md).
 
 ## Optional resident solvers
 
@@ -233,6 +208,6 @@ Jacobi. Allocation errors and missing entry points fail the request.
 The [device test](../../python/sprezzatura/tests/cuda_field.py) compares graph
 and ordinary launches at budgets 0, 1, 7, 8, 9 and 500 in both precisions.
 It also checks a restart and a geometric solve with varying weights.
-Run this test on a physical GPU and run the
-[two-device replay](../../python/sprezzatura/tests/cuda_multi_field.py) separately.
+Run this test on a physical GPU and run the native
+[two-device replay](../guides/field/native-sweeps.md#parallel-windows-and-cuda) separately.
 Compilation alone supplies no evidence of convergence or throughput.

@@ -28,20 +28,16 @@ class Profiles(unittest.TestCase):
             )
             self.assertIsNone(shutil.which("unrelated", path=isolated))
 
-    def test_array_adapters_keep_core_bounds_and_empty_solver(self):
-        def project(folder):
-            path = profiles.ROOT / folder / "pyproject.toml"
-            return tomllib.loads(path.read_text(encoding="utf-8"))["project"]
-
-        sdk = project(profiles.SOURCE)
-        core = project("components/core")["dependencies"]
-        (numpy,) = [item for item in core if item.startswith("numpy>=")]
-        (scipy,) = [item for item in core if item.startswith("scipy>=")]
+    def test_array_adapters_declare_bounded_dependencies(self):
+        path = profiles.ROOT / profiles.SOURCE / "pyproject.toml"
+        sdk = tomllib.loads(path.read_text(encoding="utf-8"))["project"]
         self.assertEqual(sdk["dependencies"], [])
         extras = sdk["optional-dependencies"]
         self.assertEqual(extras["solver"], [])
-        self.assertEqual(extras["arrays"], [numpy])
-        self.assertCountEqual(extras["sparse"], [numpy, scipy])
+        self.assertEqual(extras["arrays"], ["numpy>=1.26,<3"])
+        self.assertCountEqual(
+            extras["sparse"], ["numpy>=1.26,<3", "scipy>=1.11,<2"]
+        )
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

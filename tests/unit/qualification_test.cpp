@@ -70,83 +70,6 @@ void authorization(const fs::path& tmp) {
     unsetenv("SPREZZATURA_GPU_AUTHORIZATION");
 }
 
-void reports(const fs::path& tmp) {
-    Json data{{"passed", true}, {"hardware", {{"device", "cuda:0"}}}, {"kernel", "fused"},
-              {"cases", Json::array({{{"dtype", "float32"}, {"passed", true}},
-                                    {{"dtype", "float64"}, {"passed", true}}})}};
-    auto precision = [&](const Json& report, const string& status) {
-        fs::remove(tmp / "cuda-fused.log");
-        auto record = execute({"cuda-fused", {"printf", "%s", report.dump()}, ".", {}, "cuda"}, tmp, {}, "head");
-        require(record.at("status") == status, "precision: " + record.dump());
-    };
-    precision(data, "PASS");
-    for (const auto& [path, value] : Json::object_t{{"/kernel", "eager"}, {"/hardware/device", "cpu"},
-                                                 {"/cases/0/dtype", "float64"}, {"/cases/0/passed", 1}}) {
-        auto changed = data;
-        changed.at(Json::json_pointer(path)) = value;
-        precision(changed, "FAIL");
-    }
-    fs::create_directory(tmp / "cli-reference");
-    auto reference = [&](const Json& report, int code, const string& expected) {
-        fs::remove(tmp / "cli-reference.log");
-        write(tmp / "cli-reference/assessment.json", report.dump());
-        const auto record = execute({"cli-reference", {"bash", "-c", "exit " + std::to_string(code)}, ".", {}, "cuda"},
-                                    tmp, {}, "head");
-        require(record.at("status") == expected && record.at("assessment") == report, "reference verdict");
-    };
-    reference({{"status", "PASS"}, {"cpu", "PASS"}, {"full_comparison", "INCONCLUSIVE"}}, 0, "INCONCLUSIVE");
-    const Json historical{{"status", "INCONCLUSIVE"}, {"cpu", "PASS"}, {"cuda", "PASS"},
-                          {"candidate_comparison", "PASS"}, {"historical_slim", "NOT_RUN"},
-                          {"full_comparison", "INCONCLUSIVE"}, {"outstanding", {"historical native SLIM golden"}}};
-    reference(historical, 2, "PASS");
-    for (const auto& [key, value] : Json::object_t{{"cuda", "NOT_RUN"}, {"candidate_comparison", "INCONCLUSIVE"},
-                                                  {"cpu", "FAIL"}, {"outstanding", {"other issue"}},
-                                                  {"historical_slim", "FAIL"}}) {
-        auto changed = historical;
-        changed[key] = value;
-        reference(changed, 2, "INCONCLUSIVE");
-    }
-}
-
-void multigpu(const fs::path& tmp) {
-    // These are synthetic receipt values. No hardware commands run.
-    const string zero(64, '0'), one(64, '1'), three(64, '3');
-    Json data{{"candidate", "head"}, {"torch", "test"}, {"cuda", "test"}, {"field_sha256", three},
-              {"devices", {{"cuda:0", {{"model", "test"}, {"uuid_sha256", zero}}},
-                           {"cuda:1", {{"model", "test"}, {"uuid_sha256", one}}}}}};
-    for (int i = 0; i < 4; ++i) {
-        const int width = 1 + i % 2, first = i == 3, last = i == 2 ? 1 : 3;
-        Json trial{{"start_checkpoint", first ? one : zero}, {"end_checkpoint", last == 1 ? one : three},
-                   {"status", last == 1 ? "CHECKPOINTED_STOP" : "SWEEP_BUDGET_REACHED"},
-                   {"local_solves_converged", true}, {"elapsed", 1.0}, {"field_sha256", last == 1 ? one : three}};
-        for (int n = first; n <= last; ++n) trial["sweeps"].push_back(n);
-        for (int n = 0; n < width; ++n) {
-            trial["solves"]["cuda:" + std::to_string(n)] = (last - first) * 12 / width;
-            trial["peak_allocated_bytes"]["cuda:" + std::to_string(n)] = 1024;
-        }
-        data["trials"].push_back(trial);
-    }
-    auto check = [&](const string& text, const string& expected) {
-        fs::remove(tmp / "multigpu.log");
-        const auto record = execute({"multigpu", {"printf", "%s", text}, ".", {}, "multi-gpu"}, tmp, {}, "head");
-        require(record.at("status") == expected, "multigpu measurement");
-    };
-    check("", "FAIL");
-    check(data.dump(), "PASS");
-    check("{\"candidate\":\"head\"," + data.dump().substr(1), "FAIL");
-    for (const auto& [path, value] : Json::object_t{
-             {"/candidate", "old"}, {"/devices/cuda:1/uuid_sha256", zero}, {"/trials/0/field_sha256", one},
-             {"/trials/1/solves", {{"cuda:0", 36}}}, {"/trials/1/solves/cuda:1", 17},
-             {"/trials/1/peak_allocated_bytes/cuda:1", 0}, {"/trials/1/elapsed", nullptr},
-             {"/trials/2/status", "SWEEP_BUDGET_REACHED"}, {"/trials/3/start_checkpoint", zero},
-             {"/trials/3/sweeps", {0, 1, 2, 3}}, {"/trials/3/field_sha256", one},
-             {"/trials/3/local_solves_converged", false}}) {
-        auto changed = data;
-        changed.at(Json::json_pointer(path)) = value;
-        check(changed.dump(), "FAIL");
-    }
-}
-
 void campaigns(const fs::path& tmp, const fs::path& verifier) {
     const auto root = tmp / "checkout";
     fs::create_directories(root / "provenance");
@@ -203,14 +126,14 @@ esac
 void isolation(const fs::path& tmp) {
     for (const auto* key : {"PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD",
                             "MATRIX_NATIVE_APP", "MATRIX_NATIVE_RECIPE", "WINDING_SLIM_BACKEND",
-                            "WINDING_REQUIRE_FLATBOI", "WINDING_FLATBOI_APP_RUN", "WF_CUDA_LIBRARY",
-                            "WF_GEOMETRY_LIBRARY", "WF_QUAL_LIBRARY", "PYTHONPYCACHEPREFIX", "CUDA_VISIBLE_DEVICES"}) {
+                            "WF_CUDA_LIBRARY", "WF_GEOMETRY_LIBRARY", "WF_QUAL_LIBRARY",
+                            "PYTHONPYCACHEPREFIX", "CUDA_VISIBLE_DEVICES"}) {
         setenv(key, "unwanted", 1);
     }
     const string script = R"(set -eu
-if env | grep -E '^(PYTEST_|MATRIX_NATIVE_|WINDING_SLIM_BACKEND=|WINDING_REQUIRE_FLATBOI=|WINDING_FLATBOI_APP_RUN=|WF_(CUDA|GEOMETRY|QUAL)_LIBRARY=|PYTHONPYCACHEPREFIX=)'; then exit 1; fi
-[[ -z $CUDA_VISIBLE_DEVICES && $PYTHONDONTWRITEBYTECODE == 1 && $WINDING_FLATBOI_OFFLINE == 1 ]]
-[[ $WINDING_FLATBOI_CACHE == "$1/empty-historical-cache" && $COVERAGE_FILE == "$1/.coverage" ]]
+if env | grep -E '^(PYTEST_|MATRIX_NATIVE_|WINDING_SLIM_BACKEND=|WF_(CUDA|GEOMETRY|QUAL)_LIBRARY=|PYTHONPYCACHEPREFIX=)'; then exit 1; fi
+[[ -z $CUDA_VISIBLE_DEVICES && $PYTHONDONTWRITEBYTECODE == 1 ]]
+[[ $COVERAGE_FILE == "$1/.coverage" ]]
 [[ $PATH == "$1/native:"* && $WF_SOLVER_LIBRARY == "$1/ct/libwf_solver."* ]]
 )";
     auto record = execute({"field-plan", {"bash", "-c", script, "check", tmp}}, tmp, {}, "head");
@@ -223,8 +146,6 @@ int main(int argc, char** argv) try {
     const auto tmp = fs::canonical(argv[1]);
     junit(tmp);
     authorization(tmp);
-    reports(tmp);
-    multigpu(tmp);
     campaigns(tmp, fs::canonical(argv[0]));
     isolation(tmp);
     return 0;

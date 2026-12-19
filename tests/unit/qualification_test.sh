@@ -20,8 +20,8 @@ chmod +x "$PYTHON"
 run=(bash tools/qualification/qualification.sh)
 ct="ct-configure ct-build ct-native"
 sampling="$ct ridge-contact installed-identity ct-sampling ct-zarr grid-reference"
-fields="sdk-rollback field-reference field-preconditioners field-schwarz field-plan field-relations field-buffers"
-fields+=" field-coarse field-energy field-exact field-blocks"
+fields="sdk-rollback field-reference field-preconditioners field-schwarz field-plan field-relations"
+fields+=" field-coarse field-energy field-exact"
 cpu="native pcg schwarz $sampling $fields amg-native profiles"
 lean="packages native-certificate proofs axioms"
 studio="isolated-products worker-image studio-install studio web-install web-build"
@@ -79,7 +79,6 @@ jq -e --arg head "$(git rev-parse HEAD)" --arg out "$tmp/no output" --arg root "
     $jobs["ct-zarr"].argv == ["env",$jobs["ct-sampling"].argv[1],env.SCIENCE_PYTHON,"-I",
         "python/sprezzatura/tests/native_zarr.py",($out + "/ct/engine/tests/workflow_arrays_test")] and
     ($jobs["grid-reference"].argv | index("python/sprezzatura/tests/native_grid.py") != null) and
-    $jobs["field-buffers"].argv[2] == "python/sprezzatura/tests/native_buffers.py" and
     all(["gpu-single","gpu-multi"][]; . as $name | $jobs[$name] |
         .backend == "cuda" and (.argv | index("GPU_PROFILE=extended") != null) and
         .argv[-2:] == [$head,($name == "gpu-multi" | tostring)])
@@ -90,7 +89,7 @@ jq -e 'all(.plan[]; (.argv | index("--with-reference") == null)) and
 [[ -f tools/ci/native_studio.sh ]]
 grep -Fq '$build/native_inference_chain' tests/scripts/check-cpp-package.sh
 
-printf '%s\n' python/sprezzatura/tests/{sdk_rollback,native_{field,preconditioners,schwarz,plan,relations,buffers,coarse,energy,exact,blocks}}.py > "$tmp/suites"
+printf '%s\n' python/sprezzatura/tests/{sdk_rollback,native_{field,preconditioners,schwarz,plan,relations,coarse,energy,exact}}.py > "$tmp/suites"
 jq -er '.plan[] | select(.name | test("^(field-|sdk-rollback$)")) |
     if .requires != ["ct-native","installed-identity"] then error(.name)
     elif .argv == [env.SCIENCE_PYTHON,"-I",.argv[2]]

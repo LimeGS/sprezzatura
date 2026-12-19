@@ -180,14 +180,14 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 
 **Effects** The launcher starts real GPU workloads. Keep raw logs private. The wrapper does not install packages or change device visibility.
 
-**Implementation** `tools/ci/prepare_gpu.sh`, `tools/ci/qualify_gpu.sh`, `tools/ci/gpu_environment.sh`, `tools/qualification/qualification.cpp`, `python/sprezzatura/tests/compare_gpus.py`, `.github/workflows/gpu-qualification.yml`
+**Implementation** `tools/ci/prepare_gpu.sh`, `tools/ci/qualify_gpu.sh`, `tools/ci/gpu_environment.sh`, `tools/qualification/qualification.cpp`, `python/sprezzatura/tests/gpu_probe.py`, `.github/workflows/gpu-qualification.yml`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | OPS-034 | `docs/migration/gpu-runner.md` | The default GPU launcher MUST require both hardware campaigns. | Fail one campaign in the launcher fixture. Confirm both target names and a nonzero launcher exit. | TEST | `tests/unit/gpu_launcher_test.sh` |
 | OPS-035 | `docs/migration/gpu-runner.md` | WHERE single-device mode is selected, the launcher MUST run only `test-cuda`. | Pass `--single` in the launcher fixture. Confirm one campaign and no multi-GPU receipt. | TEST | `tests/unit/gpu_launcher_test.sh` |
 | OPS-036 | `docs/migration/gpu-runner.md` | IF the reviewed checkout changes during qualification, THEN the launcher MUST reject the run. | Modify the fixture checkout before the final comparison. Verify nonzero exit and the checkout diagnostic. | TEST | `tests/unit/gpu_launcher_test.sh` |
-| OPS-037 | `docs/migration/qualification.md` | The multi-GPU comparison MUST require two distinct physical GPUs. | Map both visible ordinals to one board in the inventory fixture and confirm rejection. | TEST | `python/sprezzatura/tests/compare_gpus.py` |
+| OPS-037 | `docs/migration/qualification.md` | The multi-GPU comparison MUST require two distinct physical GPUs. | Map both visible ordinals to one board in the inventory fixture and confirm rejection. | TEST | `tests/unit/gpu_environment_test.sh` |
 | OPS-038 | `docs/migration/qualification.md` | The multi-GPU checker MUST reject a broken checkpoint handoff. | Change the restart segment's starting digest alone. Verify that the measurement fails validation. | TEST | `tests/unit/qualification_test.cpp` |
 | OPS-039 | `docs/migration/qualification.md` | The multi-GPU checker MUST reject differing final fields. | Mutate the resumed field digest in the synthetic receipt. Check for a rejected measurement. | TEST | `tests/unit/qualification_test.cpp` |
 | OPS-040 | `docs/migration/gpu-runner.md` | The private GPU workflow MUST restrict execution to reviewed revisions on `main`. | Inspect the job predicate for manual dispatch, private repository identity, main ref and exact input SHA equality. | INSPECTION | `.github/workflows/gpu-qualification.yml` |

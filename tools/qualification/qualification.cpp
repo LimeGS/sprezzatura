@@ -34,11 +34,9 @@ const std::pair<string, string> fields[] = {
     {"field-schwarz", "python/sprezzatura/tests/native_schwarz.py"},
     {"field-plan", "python/sprezzatura/tests/native_plan.py"},
     {"field-relations", "python/sprezzatura/tests/native_relations.py"},
-    {"field-buffers", "python/sprezzatura/tests/native_buffers.py"},
     {"field-coarse", "python/sprezzatura/tests/native_coarse.py"},
     {"field-energy", "python/sprezzatura/tests/native_energy.py"},
     {"field-exact", "python/sprezzatura/tests/native_exact.py"},
-    {"field-blocks", "python/sprezzatura/tests/native_blocks.py"},
 };
 
 Args field_command(const string& python, const string& script) {
@@ -131,7 +129,7 @@ Plan plan(const string& action, const fs::path& out, const string& head, const s
     if (lean) {
         add("native-certificate", {"make", "-f", "tools/qualification/native_certificate.mk",
                                    "BUILD=" + binary.parent_path().string(), "BINARY=" + binary.string(),
-                                   "all", "test"}, {"native"});
+                                   "test"}, {"native"});
         add("proofs", {"lake", "--wfail", "build"}, {}, "components/core/lean-verification");
         add("axioms", {"bash", "tools/qualification/check_axioms.sh"}, {"proofs"});
     }
@@ -172,36 +170,19 @@ void set(const char* key, const string& value) {
 
 void isolate(const Check& job, const fs::path& out) {
     set("PYTHONDONTWRITEBYTECODE", "1");
-    set("WINDING_FLATBOI_OFFLINE", "1");
     set("COVERAGE_FILE", out / ".coverage");
-    set("WINDING_FLATBOI_CACHE", out / "empty-historical-cache");
     for (const auto* key : {"PYTHONPYCACHEPREFIX", "WF_CUDA_LIBRARY", "WF_GEOMETRY_LIBRARY", "WF_QUAL_LIBRARY",
                             "PYTEST_ADDOPTS", "PYTEST_PLUGINS", "PYTEST_DISABLE_PLUGIN_AUTOLOAD", "WINDING_SLIM_BACKEND",
-                            "WINDING_FLATBOI_APP_RUN", "WINDING_REQUIRE_FLATBOI", "MATRIX_NATIVE_APP", "MATRIX_NATIVE_RECIPE"}) {
+                            "MATRIX_NATIVE_APP", "MATRIX_NATIVE_RECIPE"}) {
         unsetenv(key);
     }
     const auto& name = job.name;
-    if (name == "native-crops") {
-        set("WF_GEOMETRY_LIBRARY", out / "ct" / ("libwf_geometry"s + suffix));
-        set("WF_QUAL_LIBRARY", out / "ct" / ("libwf_qual"s + suffix));
-    }
     if (name == "profiles" || name == "studio" ||
         std::ranges::any_of(fields, [&](const auto& item) { return item.first == name; })) {
         set("WF_SOLVER_LIBRARY", out / "ct" / ("libwf_solver"s + suffix));
-    } else if (name == "cuda-field" || name == "cuda-field-multi" || name == "cuda-notebook") {
-        set("WF_SOLVER_LIBRARY", out / "field-cuda/libwf_solver.so");
-        set("WF_CUDA_LIBRARY", out / "field-cuda/libwf_cuda.so");
     }
-    if (name == "cli-cpu") unsetenv("WINDING_REQUIRE_CUDA");
-    auto path = env("PATH");
-    if (job.argv.front().find('/') != string::npos &&
-        contains({"sdk-cli", "cli-cpu", "cli-frozen-core", "cli-resume", "cli-reference",
-                  "cuda-slim", "cuda-cudss-direct", "cuda-notebook", "cuda-cli"}, name)) {
-        path = fs::absolute(job.argv.front()).parent_path().string() + ":" + path;
-    }
-    set("PATH", (out / "native").string() + ":" + path);
+    set("PATH", (out / "native").string() + ":" + env("PATH"));
     if (job.backend == "cpu") set("CUDA_VISIBLE_DEVICES", "");
-    if (name == "cuda-cli" || name == "cuda-notebook") set("WINDING_REQUIRE_CUDA", "1");
 }
 
 // The close-on-exec pipe distinguishes launch errors (BLOCKED) from a child exiting 127 (FAIL).
@@ -305,19 +286,6 @@ string junit_status(const fs::path& path, Json& skipped) {
     return skipped.empty() ? "PASS" : "INCONCLUSIVE";
 }
 
-string reference_status(const Json& data, const string& backend, int code) {
-    if (backend == "cpu") {
-        return code == 0 && data.at("status") == "PASS" && data.at("cpu") == "PASS" ? "PASS" : "INCONCLUSIVE";
-    }
-    const auto gaps = data.value("outstanding", Json::array());
-    const bool historical_only = code == 2 && data.value("status", "") == "INCONCLUSIVE" &&
-        data.value("full_comparison", "") == "INCONCLUSIVE" && data.value("historical_slim", "") == "NOT_RUN" &&
-        gaps == Json::array({"historical native SLIM golden"});
-    const bool passed = data.value("candidate_comparison", "") == "PASS" && data.value("cpu", "") == "PASS" &&
-        data.value("cuda", "") == "PASS" && (historical_only || (code == 0 && data.at("status") == "PASS" && gaps.empty()));
-    return passed ? "PASS" : "INCONCLUSIVE";
-}
-
 Json describe(const Check& job) {
     return {{"name", job.name}, {"argv", job.argv}, {"cwd", job.cwd}, {"requires", job.dependencies},
             {"backend", job.backend}, {"missing", job.missing}};
@@ -334,54 +302,6 @@ int field_sdk(const string& python) {
 }
 
 namespace {
-bool valid_multigpu(const Json& report, const string& head) {
-    auto sha = [](const string& text) {
-        return text.size() == 64 && text.find_first_not_of("0123456789abcdef") == string::npos;
-    };
-    auto nonempty = [](const string& text) { return text.find_first_not_of(" \r\t\n\f\v") != string::npos; };
-    const auto& devices = report.at("devices");
-    const auto& trials = report.at("trials");
-    const auto field = report.at("field_sha256").get<string>();
-    if (report.at("candidate") != head || !nonempty(report.at("cuda")) || !nonempty(report.at("torch")) ||
-        devices.size() != 2 || !trials.is_array() || trials.size() != 4 || !sha(field)) return false;
-    std::set<string> boards;
-    for (const auto* key : {"cuda:0", "cuda:1"}) {
-        const auto& device = devices.at(key);
-        const auto uuid = device.at("uuid_sha256").get<string>();
-        if (!nonempty(device.at("model")) || !sha(uuid) || !boards.insert(uuid).second) return false;
-    }
-    if (trials.at(2).at("end_checkpoint") != trials.at(3).at("start_checkpoint")) return false;
-    for (size_t i = 0; i < trials.size(); ++i) {
-        const auto& row = trials.at(i);
-        const size_t width = i % 2 + 1;
-        const size_t first = i == 3 ? 1 : 0, last = i == 2 ? 1 : 3;
-        const auto& sweeps = row.at("sweeps");
-        const auto& solves = row.at("solves");
-        const auto& peaks = row.at("peak_allocated_bytes");
-        if (!sha(row.at("start_checkpoint")) || !sha(row.at("end_checkpoint")) ||
-            row.at("start_checkpoint") == row.at("end_checkpoint") ||
-            row.at("status") != (last == 1 ? "CHECKPOINTED_STOP" : "SWEEP_BUDGET_REACHED") ||
-            row.at("local_solves_converged") != true || !sha(row.at("field_sha256")) ||
-            (last == 3 && row.at("field_sha256") != field) || !row.at("elapsed").is_number() ||
-            row.at("elapsed").get<double>() <= 0 || !sweeps.is_array() || sweeps.size() != last - first + 1 ||
-            solves.size() != width || peaks.size() != width) return false;
-        for (size_t n = first; n <= last; ++n) {
-            if (!sweeps.at(n - first).is_number_unsigned() || sweeps.at(n - first) != n) return false;
-        }
-        size_t remaining = (last - first) * 12;  // 20 x 16 x 16 fixture, chunk width 8.
-        for (size_t n = 0; n < width; ++n) {
-            const auto key = "cuda:" + std::to_string(n);
-            const auto& count = solves.at(key);
-            const auto& peak = peaks.at(key);
-            if (!count.is_number_unsigned() || count == 0 || count > remaining ||
-                !peak.is_number_unsigned() || peak == 0) return false;
-            remaining -= count.get<size_t>();
-        }
-        if (remaining) return false;
-    }
-    return true;
-}
-
 string digest(const fs::path& file) {
     std::ifstream stream(file, std::ios::binary);
     require(stream.good(), "cannot open " + file.string());
@@ -407,45 +327,19 @@ Json execute(const Check& job, const fs::path& out, const Json& prior, const str
         record.update({{"status", "BLOCKED"}, {"unmet", unmet}});
         return record;
     }
-    if (name == "cli-cpu" && fs::is_regular_file("/opt/vc3d/AppRun")) {
-        record.update({{"status", "BLOCKED"}, {"reason", "use a CPU runner without an embedded historical launcher"}});
-        return record;
-    }
     const auto log = out / (name + ".log");
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();
     try {
         int code = run(job, out);
         record["exit"] = code;
-        if (name == "cli-reference" && (code == 0 || code == 2)) {
-            const auto assessment = out / "cli-reference/assessment.json";
-            record["assessment_sha256"] = digest(assessment);
-            record["assessment"] = replay::read(assessment);
-            record["status"] = reference_status(record.at("assessment"), job.backend, code);
-        } else if (code != 0) {
+        if (code != 0) {
             record["status"] = code == 2 && name == "matrix" ? "INCONCLUSIVE" : "FAIL";
         } else if (contains(job.argv, "--junitxml") || contains(job.argv, "--output-junit")) {
             const auto path = out / (name + ".xml");
             record["skipped_tests"] = Json::array();
             record["status"] = junit_status(path, record.at("skipped_tests"));
             record["junit_sha256"] = digest(path);
-        } else if (name == "multigpu") {
-            const auto data = replay::read(log);
-            record.update({{"check", name}, {"candidate", head}, {"measurement", data}});
-            record["status"] = valid_multigpu(data, head) ? "PASS" : "FAIL";
-        } else if (name == "precision" || name == "cuda-eager" || name == "cuda-fused") {
-            const auto data = replay::read(log);
-            record["device"] = data.at("hardware").at("device");
-            const auto& cases = data.at("cases");
-            std::set<string> types;
-            for (const auto& test : cases) {
-                if (test.at("passed") == true) types.insert(test.at("dtype").get<string>());
-            }
-            const bool passed = data.at("passed") == true && cases.is_array() && cases.size() == 2 &&
-                data.at("kernel") == (name == "cuda-fused" ? "fused" : "eager") &&
-                record.at("device") == (job.backend == "cuda" ? "cuda:0" : "cpu") &&
-                types == std::set<string>{"float32", "float64"};
-            record["status"] = passed ? "PASS" : "FAIL";
         } else {
             record["status"] = "PASS";
         }
@@ -495,18 +389,6 @@ string host() {
 }  // namespace
 
 string git_head() { return command("git rev-parse HEAD"); }
-
-Json compare_gpus(const string& python, const fs::path& work) {
-    const auto head = git_head();
-    require(command("git status --porcelain").empty(), "multi-GPU evidence requires a clean checkout");
-    const auto file = work / "measurement.json";
-    const int code = run({"multigpu", {python, "-I", "-B", "python/sprezzatura/tests/compare_gpus.py", head, file}});
-    require(git_head() == head && command("git status --porcelain").empty(), "checkout changed during GPU comparison");
-    require(code == 0, "multi-GPU probe failed");
-    const auto data = replay::read(file);
-    require(valid_multigpu(data, head), "multi-GPU execution or field mismatch");
-    return data;
-}
 
 Json campaign(const string& action, const Plan& jobs, const fs::path& out, const string& head,
               const fs::path& verifier, bool dry) {

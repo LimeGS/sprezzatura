@@ -1,4 +1,4 @@
-"""Exercise the historical storage codec without the retired application."""
+"""Exercise archived storage restoration without the retired application."""
 
 import hashlib
 import json
@@ -6,7 +6,6 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import field_store
 import numpy as np
 from sprezzatura.migration import archive, rollback
 
@@ -30,8 +29,31 @@ class ArchivedGeneration(unittest.TestCase):
             "origin_xyz": grid["origin_xyz"],
             "spacing_xyz": grid["spacing_xyz"],
         }
-        with field_store.BlockStore(self.backup, shape, 4, identity) as store:
-            store.commit([0, 0, 0], np.arange(24.0).reshape(shape), {"sweep": 1})
+        self.backup.mkdir()
+        (self.backup / ".writer.lock").touch()
+        label = "0-0-0"
+        chunk = self.backup / f"{label}.g1234.npz"
+        np.savez(
+            chunk,
+            delta=np.zeros(shape, np.float32),
+            offset=np.float64(0),
+            observed=np.full(3, 255, np.uint8),
+        )
+        manifest = {
+            "identity": identity,
+            "shape": shape,
+            "chunk": 4,
+            "progress": {},
+            "chunks": {
+                label: {
+                    "path": chunk.name,
+                    "sha256": hashlib.sha256(chunk.read_bytes()).hexdigest(),
+                    "bytes": chunk.stat().st_size,
+                    "quantization_max": 0,
+                }
+            },
+        }
+        (self.backup / "CHECKPOINT.json").write_text(json.dumps(manifest))
         self.run = self.backup / "RUN.json"
         self.run.write_text(json.dumps(dict(identity=source, **source)))
         self.pin = hashlib.sha256(

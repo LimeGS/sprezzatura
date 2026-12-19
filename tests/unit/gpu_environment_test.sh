@@ -70,12 +70,13 @@ cuda = SimpleNamespace(
     get_device_properties=lambda i: SimpleNamespace(name="gpu", uuid=os.environ[f"ID{i}"]),
 )
 PY
-mkdir "$site/winding_field"
-cat > "$site/winding_field/tifxyz_runtime.py" <<'PY'
-import os
-def memory_report():
-    return dict(known=True, errors=[], effective_headroom_bytes=int(os.getenv("FREE", "1")))
-PY
+cgroup=$work/cgroup
+mkdir -p "$cgroup" "$work/limit"
+printf 'max\n' > "$cgroup/memory.max"
+printf '1\n' > "$cgroup/memory.current"
+printf '100\n' > "$work/limit/memory.max"
+printf '100\n' > "$work/limit/memory.current"
+export SPREZZATURA_CGROUP_ROOT="$cgroup"
 mock nvcc <<'SH'
 exit 92
 SH
@@ -87,7 +88,7 @@ echo GPU-00000000-0000-0000-0000-000000000002
 SH
 export ID0=00000000-0000-0000-0000-000000000001 ID1=00000000-0000-0000-0000-000000000002
 export CUDACXX=nvcc CXX=c++
-unset AVAILABLE COUNT MINOR FREE
+unset AVAILABLE COUNT MINOR
 probe=("${check[@]}" "$work/out" --devices)
 expect 0 '' "${probe[@]}" 1
 diff -u <(echo 89) "$work/stdout"
@@ -101,7 +102,7 @@ expect 1 distinct env ID1="$ID0" "${probe[@]}" 2
 expect 1 'cannot confirm physical' env ID1="${ID1%2}3" "${probe[@]}" 2
 expect 1 '2 usable' env COUNT=1 "${probe[@]}" 2
 expect 1 '1 usable' env AVAILABLE=no "${probe[@]}" 1
-expect 1 headroom env FREE=0 "${probe[@]}" 1
+expect 1 headroom env SPREZZATURA_CGROUP_ROOT="$work/limit" "${probe[@]}" 1
 expect 1 'outside the checkout' "${check[@]}" "$ci"
 expect 1 'Usage:' "${probe[@]}" 3
 

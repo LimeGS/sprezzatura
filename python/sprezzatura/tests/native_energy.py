@@ -1,21 +1,17 @@
-"""Check host field decisions against Core, analytic cases and exact rational data."""
+"""Check host field decisions against analytic cases and exact rational data."""
 
-import json
 import tempfile
+import sys
 import unittest
 from fractions import Fraction
 from pathlib import Path
-from unittest.mock import patch
 
-import block_solver
-import field_block_verification as verification
 import numpy as np
-from constraint_templates import StencilConstraints
-from field_block_coarse import _current_residual, _exact_residual_squared
-from field_constraints import QuadraticConstraints
-from field_store import BlockStore
-from sprezzatura import EngineError
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle import Constraints, exact_residual_squared, field_residual
+from sprezzatura import EngineError, checkpoint
 from sprezzatura.energy import Verification, current_residual, finish_core
+from sprezzatura.restrict import StencilConstraints
 
 
 def job_for(values):
@@ -52,7 +48,7 @@ class Energy(unittest.TestCase):
         weights = 0.2 + rng.random(shape)
         field = rng.standard_normal(shape)
         mask = field > 1
-        rows = QuadraticConstraints(
+        rows = Constraints(
             np.eye(field.size)[[1, 7, 10, 14]],
             [2, 1.5, 0, 0.7],
             [1, 2, -1, 0],
@@ -61,7 +57,7 @@ class Energy(unittest.TestCase):
         args = (target, weights, [2, 1, 0.5], rows, field, mask, "cpu")
         result = current_residual(*args)
         np.testing.assert_allclose(
-            result, _current_residual(*args), atol=1e-13, rtol=1e-13
+            result, field_residual(*args), atol=1e-13, rtol=1e-13
         )
         self.assertFalse(result[mask].any())
         with self.assertRaisesRegex(ValueError, "boolean mask"):
@@ -103,9 +99,13 @@ class Energy(unittest.TestCase):
         self.assertGreater(result["guard"]["normal_change_upper"], 0)
         self.assertEqual(result["guard"]["lossless_change_upper"], 0)
         self.assertTrue(result["exact_mask"].all())
-        np.testing.assert_array_equal(
-            BlockStore.preview_core(result["core"], result["exact_mask"]), optimum
-        )
+        with tempfile.TemporaryDirectory() as folder:
+            writer = checkpoint.Writer(Path(folder) / "field", False, RuntimeError)
+            try:
+                preview = writer.preview(result["core"], result["exact_mask"])
+            finally:
+                writer.close()
+        np.testing.assert_array_equal(preview, optimum)
 
     def test_tie_and_indefinite_moves_cannot_pass(self):
         job = job_for(np.zeros((1, 1, 2)))
@@ -124,7 +124,7 @@ class Energy(unittest.TestCase):
 
     def test_custom_csr_guard_preserves_group_center_and_empty_row(self):
         job = job_for(np.zeros((1, 1, 2)))
-        rows = QuadraticConstraints([[0, 1], [0, 0]], [2, 2], [1, 0], [9, 9])
+        rows = Constraints([[0, 1], [0, 0]], [2, 2], [1, 0], [9, 9])
         result = finish(job, np.array([[[0.0, 0.5]]]), rows)
         guard = result["guard"]
         self.assertEqual(guard["scope"], "declared_conditional_rows")
@@ -142,7 +142,7 @@ class Energy(unittest.TestCase):
         # The exact exterior sum is one. A folded target can round to one
         # instead of zero, which would accept this higher-energy proposal.
         job["guard_rows"] = stencil
-        rows = QuadraticConstraints([[0, 1, 0, 0]], [100], [1])
+        rows = Constraints([[0, 1, 0, 0]], [100], [1])
         rows._source_rows = np.array([0])
         outside = np.array([5, 6, 7])
         rows._exterior = (np.zeros(3, int), outside, stencil._coeff[0, 1:])
@@ -200,10 +200,10 @@ class Energy(unittest.TestCase):
                     stencil.restrict(lo, hi, reference),
                     1e-8,
                 )
-            exact = _exact_residual_squared(
+            exact = exact_residual_squared(
                 target, weights, spacing, field, fixed, stencil
             )
-            exact_ref = _exact_residual_squared(
+            exact_ref = exact_residual_squared(
                 target, weights, spacing, ref, fixed, stencil
             )
             state = check.state
@@ -219,7 +219,7 @@ class Energy(unittest.TestCase):
         job = job_for(values)
         job["target"][..., 0] = 1
         job["fixed_values"].flat[0] = 0
-        rows = QuadraticConstraints([[1, 0, -1]], weights=0)
+        rows = Constraints([[1, 0, -1]], weights=0)
         stencil = StencilConstraints([[0, 2]], [[1, -1]], values.shape, weights=0)
 
         def unread(keys):
@@ -242,65 +242,6 @@ class Energy(unittest.TestCase):
         self.assertEqual(check.state.anchors, 1)
         self.assertLess(check.state.upper, 1e-10)
         self.assertGreater(check.state.lower, 0.99)
-
-    def test_native_block_pipeline_bypasses_reference_energy_and_rounded_gate(self):
-        shape = (2, 2, 4)
-        b = 2.0**54
-        gradient = np.zeros((*shape, 3), np.float32)
-        gradient[..., 0] = [0, 2, 2 * b, -2 * b]
-        anchors = np.full(shape, np.nan)
-        anchors[:, :, :2] = -b
-
-        def observations(lo, hi):
-            crop = tuple(slice(a, c) for a, c in zip(lo, hi))
-            return (
-                gradient[crop],
-                np.ones(tuple(hi - lo), np.float32),
-                np.ones(tuple(hi - lo), bool),
-                {},
-            )
-
-        with (
-            tempfile.TemporaryDirectory() as work,
-            patch.object(block_solver, "_EXACT_VERIFY_NODES", 0),
-            patch.object(block_solver, "_current_residual", side_effect=AssertionError),
-            patch.object(verification, "_current_residual", side_effect=AssertionError),
-            patch.object(verification, "flux_norm_bounds", side_effect=AssertionError),
-            patch.object(
-                block_solver, "decoded_energy_change_upper", side_effect=AssertionError
-            ),
-        ):
-            root = Path(work) / "field"
-            result = block_solver.solve_blocks(
-                root,
-                shape,
-                2,
-                {"case": "native-cancel"},
-                observations,
-                origin_xyz=[0, 0, 0],
-                spacing_xyz=[1, 1, 1],
-                order=[[0, 0, 0], [0, 0, 1]],
-                fixed=lambda lo, hi: anchors[
-                    tuple(slice(a, c) for a, c in zip(lo, hi))
-                ],
-                rtol=1e-12,
-                verify_final_residual=True,
-                local_step=True,
-                kernel="native",
-                device="cpu",
-                dtype="float64",
-                prepared_cache_bytes=0,
-            )
-            final = result["final_residual"]
-            self.assertFalse(result["global_converged"])
-            self.assertEqual(final["arithmetic"], "outward_enclosure")
-            self.assertGreaterEqual(final["residual_norm_upper"], 2)
-            self.assertLessEqual(final["reference_norm_lower"], 2)
-            guard = json.loads((root / "CHECKPOINT.json").read_text())["progress"][
-                "local_energy_guard"
-            ]
-            self.assertLessEqual(guard["change_upper"], 0)
-
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

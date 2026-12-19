@@ -47,7 +47,7 @@ The C++ overload `residual(x, center_weights)` replaces the weights
 in the mean for one evaluation. Pass one finite nonnegative value
 per row. A zero sum leaves the group residuals uncentered. The call
 leaves the stored weights and subsequent energy evaluations unchanged.
-The [installed fibre comparison](../guides/field/native-field-inputs.md#compare-against-installed-core) checks both
+The [installed fibre comparison](../guides/field/native-field-inputs.md#compare-with-the-installed-sdk) checks both
 residual forms against Core at the same field.
 
 Restriction uses the supplied local node order. Exterior contributions from
@@ -86,8 +86,8 @@ block = op.restrict([0], field)
 block_energy = block.energy([1])
 ```
 
-To reuse validated Core rows, pass a `QuadraticConstraints` instance to
-`ConsensusOperator.from_core(constraints, library=path)`. The SDK copies the
+To reuse validated constraint rows, pass an object with a CSR matrix to
+`ConsensusOperator.from_constraints(constraints, library=path)`. The SDK copies the
 CSR inputs once into an immutable native operator. Each product converts its
 own vector. A restricted operator owns its rows independently. The
 [C interface](../../engine/include/wf/consensus.h) uses caller-owned buffers
@@ -100,7 +100,7 @@ Do not free a handle while another thread uses it.
 ## Installed CPU comparison
 
 Build both `grid_test` and `wf_solver` in the same directory. Use the scientific
-environment with the matching SDK and Core installed.
+environment with the matching SDK installed.
 
 ```sh
 cmake -S . -B build/grid -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
@@ -109,8 +109,8 @@ cmake --build build/grid --target grid_test wf_solver --parallel 2
 ```
 
 The fixture compares sparse products, centered weights, the normal matrix,
-diagonal, right hand side and residuals against Core in FP64. An independent
-dense calculation expands each group into weighted pair differences. It checks
+diagonal, right hand side and residuals against an independent dense
+calculation in FP64. The dense calculation expands each group into weighted pair differences. It checks
 the energy, every matrix column and the right hand side before and after
 restriction. Two exterior fields exercise a group member with no local nodes.
 A zero-mass group, a singleton and an absolute observation share the same

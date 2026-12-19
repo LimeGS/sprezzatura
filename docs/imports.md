@@ -3,9 +3,9 @@
 Use the [repository rules](../AGENTS.md) for this checkout.
 Use the [component contracts](specs/imports.md) for the obligations that cross an import boundary.
 See [components/README.md](../components/README.md) for how the provenance-locked upstream copies are isolated from root CI.
-Keep the retained Core and Studio files intact. Git preserves the Python CLI
-and all historical Core Python files. See [reference setup](../components/README.md)
-before running Core tests or installing Core from the checkout.
+Keep the retained Core and Studio files intact. Git history preserves the
+retired Python CLI and historical Core Python files; the working tree omits
+Core Python and its restoration tooling. See [components/README.md](../components/README.md).
 Use the [current Studio architecture](guides/studio/architecture.md) and
 [native runbook](guides/studio/runbook.md). References below to CLI images,
 the parser and its installation apply only to historical comparisons.

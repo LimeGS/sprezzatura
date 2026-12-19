@@ -1,27 +1,30 @@
-"""Compare the installed C++ verifier with Core's independent Fraction oracle."""
+"""Compare the installed verifier with an independent Fraction oracle."""
 
 import math
+import sys
+from pathlib import Path
 import unittest
 from fractions import Fraction
 
 import numpy as np
-from constraint_templates import StencilConstraints
-from field_block_coarse import _exact_residual_squared, _sqrt_fraction
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle import exact_residual_squared, sqrt_fraction
 from sprezzatura import EngineError
 from sprezzatura.exact import verify
+from sprezzatura.restrict import StencilConstraints
 
 
 class Exact(unittest.TestCase):
     def compare(self, gradients, weights, spacing, saved, fixed, rows=None, rtol=1e-7):
         def squared(x):
-            return _exact_residual_squared(gradients, weights, spacing, x, fixed, rows)
+            return exact_residual_squared(gradients, weights, spacing, x, fixed, rows)
 
         actual = squared(saved)
         reference = squared(np.nan_to_num(fixed))
         expected = (
-            _sqrt_fraction(actual),
-            _sqrt_fraction(reference),
-            _sqrt_fraction(actual / reference) if reference else None,
+            sqrt_fraction(actual),
+            sqrt_fraction(reference),
+            sqrt_fraction(actual / reference) if reference else None,
             actual <= Fraction(float(rtol)) ** 2 * reference,
             reference == 0,
         )

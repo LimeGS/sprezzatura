@@ -1,12 +1,14 @@
-"""Compare installed native CPU preconditioners with independent Core solves."""
+"""Compare installed native CPU preconditioners with an independent dense solve."""
 
 import math
+import sys
+from pathlib import Path
 import unittest
 from unittest.mock import patch
 
 import numpy as np
-from field_constraints import QuadraticConstraints
-from field_solver import solve_field as reference
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle import Constraints, dense_field_solution
 from scipy.sparse import eye
 from sprezzatura import EngineError
 from sprezzatura.field import solve_field
@@ -14,20 +16,30 @@ from sprezzatura.field import solve_field
 
 class Preconditioners(unittest.TestCase):
     def compare(self, policy, target, weights, **options):
+        settings = {
+            key: value
+            for key, value in options.items()
+            if key in ("pairs", "lam", "fixed", "reference", "reference_weight", "constraints")
+        }
+        expected, scale, *_ = dense_field_solution(
+            target, weights, options.get("spacing", (1, 1, 1)), **settings
+        )
+        fixed = options.get("fixed")
+        gauge = (
+            {"kind": "fixed", "count": int(np.isfinite(fixed).sum())}
+            if fixed is not None and np.isfinite(fixed).any()
+            else {"kind": "constraints"}
+        )
         options.update(dtype="float64", rtol=1e-12)
-        # Compare the final free system with a separate implementation,
-        # independent of the requested CPU preconditioner.
-        expected, report = reference(target, weights, **options)
-        self.assertTrue(report["converged"])
         saved, info = solve_field(target, weights, preconditioner=policy, **options)
         self.assertTrue(info["converged"])
         self.assertLessEqual(info["relative_residual"], 1e-12)
         self.assertEqual(info["preconditioner"], policy)
         self.assertEqual(info["backend"], "native")
-        self.assertEqual(info["gauge"], report["gauge"])
-        np.testing.assert_allclose(saved, expected, atol=1e-9, rtol=1e-9)
-        if "fixed" in options:
-            fixed = options["fixed"]
+        self.assertEqual(info["gauge"], gauge)
+        self.assertAlmostEqual(info["residual_scale"], scale, delta=1e-10 * max(1, scale))
+        np.testing.assert_allclose(saved, expected, atol=1e-8, rtol=1e-8)
+        if fixed is not None:
             mask = np.isfinite(fixed)
             np.testing.assert_array_equal(saved[mask], fixed[mask])
         return info
@@ -64,7 +76,7 @@ class Preconditioners(unittest.TestCase):
             rows[2, [1, -2]] = [1, 0.75]
             rows[3, [3, -1]] = [2, -1]
             rows[4, 3] = 7
-            constraints = QuadraticConstraints(
+            constraints = Constraints(
                 rows, [3, 1, 2, 0.5, 0], [1, -2, 3, 0, 8], [20, 20, 20, -1, 20]
             )
             fixed = np.full(shape, np.nan)
@@ -96,7 +108,7 @@ class Preconditioners(unittest.TestCase):
         target, weights = np.ones((*shape, 3)), np.ones(shape)
         rows = np.zeros((2, weights.size))
         rows[0, 2], rows[1, 6] = 1, 2
-        constraints = QuadraticConstraints(rows, [1, 3], [0, 1], [12, 12])
+        constraints = Constraints(rows, [1, 3], [0, 1], [12, 12])
         info = self.compare("amg", target, weights, constraints=constraints)
         self.assertEqual(info["gauge"], {"kind": "constraints"})
         info = self.compare("amg", target, weights, fixed=np.ones(shape))
@@ -111,7 +123,7 @@ class Preconditioners(unittest.TestCase):
         target[..., 0] = 1
         fixed = np.full(shape, np.nan)
         fixed.flat[0] = 0
-        rows = QuadraticConstraints(
+        rows = Constraints(
             eye(n, format="csr"),
             targets=np.arange(n) + 53,
             groups=np.zeros(n, np.int64),

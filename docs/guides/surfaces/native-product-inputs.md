@@ -65,7 +65,7 @@ both endpoints. Supply the fourth argument to change this limit.
 The [AFV importer](../field/native-afv.md) uses a separate cell traversal that
 can retain parts of a single edge.
 
-The [fibre comparison](../field/native-field-inputs.md#compare-against-installed-core)
+The [fibre comparison](../field/native-field-inputs.md#compare-with-the-installed-sdk)
 checks samples, pair order, arclength and supported ranges. It also reads
 a CLI pair catalog built from SQLite curves. A single-edge norm uses
 fused multiply-add in XYZ order to match the reference Linux CPU dot

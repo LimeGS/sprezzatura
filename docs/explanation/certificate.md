@@ -1,27 +1,22 @@
 # Native exact-minimum witnesses
 
-Install the historical Core distribution in a separate virtual environment.
-Put its pinned Lean toolchain on `PATH`. Use a native executable that supports `seed`.
-Build the independent C++20 checker with Boost.Multiprecision headers for exact
-rationals, nlohmann/json, OpenSSL 3 and zlib. Run from the repository root.
+Use a native executable that supports `seed`. Build the independent C++20
+checker with Boost.Multiprecision headers for exact rationals, nlohmann/json,
+OpenSSL 3 and zlib. Run from the repository root.
 
 ```sh
-make -f tools/qualification/native_certificate.mk all test BINARY=/path/to/sprezzatura-native
-build/certificate/native_certificate /path/to/sprezzatura-native --historical-core /path/to/venv
+make -f tools/qualification/native_certificate.mk test BINARY=/path/to/sprezzatura-native
 ```
 
-The `test` target checks witness integrity. With `BINARY`, it also replays
-the native solver. Only the explicit `--historical-core` comparison runs the
-installed Python proof generator and Lean. The checker builds a temporary
-copy of the installed Lean project for each distribution.
+The `test` target checks witness integrity and rejects malformed bundles and
+altered Lean declarations. With `BINARY`, it also replays the native solver
+and validates the decoded fields, receipts and journals against the rational
+reference. The checker has no Python runtime dependency.
 
-The root `make verify-lean` campaign checks the wheel and source distribution
-independently. Each invocation requires ten accepted fields and ten rejected
-perturbations. The verifier reports `certified` for the accepted witnesses.
-For each perturbation, the harness increases the last value by one.
-It expects `inconclusive` and a failed owner check. The campaign emits a
-JSON summary and uses temporary proof ZIPs. Preserve the summary together
-with the distribution hashes. See the [witness contract](../specs/science.md#c-num-010-exact-minimum-witnesses).
+The root `make verify-lean` campaign runs the pinned Lake proof build, the
+native axiom audit, the native certificate checks and packaging without a
+Python Core environment. See the
+[witness contract](../specs/science.md#c-num-010-exact-minimum-witnesses).
 
 ## Fixed objectives and exact trajectories
 
@@ -77,9 +72,10 @@ from the same initial state. The harness requires identical journal bytes.
 It requires rejection of a changed objective or rewind without journal
 mutation. The negative cases require rejection of changed prepared inputs,
 reports, original grid operands or seed. They also cover a different
-objective, a stale request digest and incomplete support. For a unit
-perturbation of the last field value, check the expected failing proof owner. The checker validates the exact ZIP inventory, hashes, owner
-ranges and receipt.
+objective, a stale request digest and incomplete support. The checker
+validates the exact ZIP inventory, hashes, owner ranges and receipt. The
+separate `proofs` job builds the Lean library and the `axioms` job audits its
+transitive axioms.
 
 ## Proven proposition
 
@@ -99,5 +95,5 @@ The C++ harness checks the concrete translations, receipts and recovery
 histories. These examples do not prove C++ execution, general floating
 point recurrence, arbitrary checkpoint integrity, data provenance outside
 the fixtures or physical accuracy. AMG uses one coarse level here. See
-the [native and historical AMG checks](../ref/native.md#resident-smoothed-aggregation-pcg)
+the [native AMG checks](../ref/native.md#resident-smoothed-aggregation-pcg)
 for larger multilevel numerical comparisons.

@@ -12,19 +12,13 @@ int usage(int code) {
     stream << "Usage: bash tools/qualification/qualification.sh ACTION [--plan] [--output PATH]\n"
               "Actions:";
     for (const auto& action : actions) stream << " " << action;
-    stream << "\n       field-sdk | compare-gpus | check-matrix [DIR]\n";
+    stream << "\n       field-sdk | check-matrix [DIR]\n";
     return code;
 }
 
 int main(int argc, char** argv) try {
     if (argc < 3) return usage(2);
     const auto py = interpreter("PYTHON", "python3");
-    if (string(argv[2]) == "compare-gpus" && argc == 4) {
-        const auto work = fs::canonical(argv[3]);
-        fs::current_path(argv[1]);
-        std::cout << compare_gpus(py, work) << '\n';
-        return 0;
-    }
     string action;
     fs::path out;
     bool dry = false;

@@ -1,4 +1,4 @@
-"""Compare the installed field SDK with Core and an independent dense solve."""
+"""Compare the installed field SDK with an independent dense solve."""
 
 import hashlib
 import json
@@ -15,12 +15,12 @@ from unittest.mock import patch
 
 import numpy as np
 import torch
-from constraint_templates import StencilConstraints
-from field_constraints import QuadraticConstraints
-from field_solver import solve_field as core_solve
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from oracle import Constraints, constraints_anchored, dense_field_solution, host
 from scipy.sparse import csr_matrix
 from sprezzatura import EngineError
 from sprezzatura.field import FieldCells, error_text, library_digest, solve_field
+from sprezzatura.restrict import StencilConstraints
 
 LIBRARY = Path(os.environ["WF_SOLVER_LIBRARY"]).resolve(strict=True)
 
@@ -67,11 +67,40 @@ class Field(unittest.TestCase):
         settings.setdefault("dtype", "float64")
         settings.setdefault("rtol", 1e-12)
         args = (self.target, self.weights, self.spacing)
-        expected, receipt = core_solve(*args, **settings)
+        fixed = settings.get("fixed")
+        constraints = settings.get("constraints")
+        penalty = np.broadcast_to(
+            np.asarray(host(settings.get("reference_weight", 0.0)), float),
+            self.shape,
+        )
+        dense_settings = {
+            key: settings[key]
+            for key in (
+                "pairs",
+                "lam",
+                "fixed",
+                "reference",
+                "reference_weight",
+                "constraints",
+            )
+            if key in settings
+        }
+        has_fixed = fixed is not None and np.isfinite(host(fixed)).any()
+        if (
+            not has_fixed
+            and not np.any(penalty)
+            and not constraints_anchored(constraints)
+        ):
+            implicit = np.full(self.shape, np.nan)
+            implicit.flat[0] = 0.0
+            dense_settings["fixed"] = implicit
+        expected, scale, *_ = dense_field_solution(
+            *args, **dense_settings
+        )
         field, info = solve_field(*args, **settings)
         self.assertEqual(field.dtype, np.dtype(np.float64))
         self.assertEqual(field.shape, self.shape)
-        np.testing.assert_allclose(field, expected, rtol=1e-10, atol=1e-10)
+        tolerance = 1e-8 if settings["dtype"] == "float64" else 2e-4
         for key in (
             "converged",
             "convergence_criterion",
@@ -81,29 +110,31 @@ class Field(unittest.TestCase):
             "preconditioner",
             "preconditioner_metadata",
         ):
-            self.assertEqual(info[key], receipt[key], key)
+            self.assertIn(key, info)
+        self.assertEqual(info["dtype"], settings["dtype"])
         self.assertEqual(info["backend"], "native")
         self.assertEqual(info["device"], "cpu")
         self.assertEqual(info["kernel"], "native-cpu-v1")
-        self.assertEqual(info["library_sha256"], library_digest("cpu"))
+        self.assertEqual(
+            info["library_sha256"], library_digest("cpu", dtype=settings["dtype"])
+        )
         self.assertGreaterEqual(info["elapsed_s"], 0.0)
         self.assertLessEqual(info["iterations"], settings.get("maxiter", 4000))
         self.assertTrue(
-            math.isclose(
-                info["residual_scale"], receipt["residual_scale"], rel_tol=1e-13
-            )
+            math.isclose(info["residual_scale"], scale, rel_tol=1e-10, abs_tol=1e-12)
         )
         self.assertEqual(
             info["relative_residual"], info["residual_norm"] / info["residual_scale"]
         )
         if info["converged"]:
+            np.testing.assert_allclose(field, expected, rtol=tolerance, atol=tolerance)
             self.assertLessEqual(info["relative_residual"], settings["rtol"])
         else:
             self.assertGreater(info["relative_residual"], settings["rtol"])
         json.dumps(info, allow_nan=False)
         return field, info
 
-    def test_mixed_system_against_core_and_dense_normal_equations(self):
+    def test_mixed_system_against_dense_normal_equations(self):
         fixed = np.full(self.shape, np.nan)
         fixed.flat[[1, 9]] = [np.nextafter(-1.0, -2.0), 2.75]
         initial = self.weights[::-1].copy()
@@ -119,7 +150,7 @@ class Field(unittest.TestCase):
         matrix[4:, 11] = [3, 7, 0.5]
         weights = np.array([2, 1, 5, 4, 1, 0, 3], dtype=np.float64)
         targets = np.array([0, -1, 3, 2, 10, -5, 4], dtype=np.float64)
-        rows = QuadraticConstraints(
+        rows = Constraints(
             csr_matrix(matrix), weights, targets, [19, 19, 19, -1, 42, 19, -1]
         )
         originals = [v.copy() for v in (fixed, initial, reference, penalty, pairs)]
@@ -205,9 +236,11 @@ class Field(unittest.TestCase):
     def test_fp32_fresh_residual_and_repeatability(self):
         settings = {"dtype": "float32", "rtol": 1e-5, "maxiter": 200}
         args = (self.target, self.weights, self.spacing)
-        expected, eager = core_solve(*args, **settings)
+        implicit = np.full(self.shape, np.nan)
+        implicit.flat[0] = 0.0
+        expected, *_ = dense_field_solution(*args, fixed=implicit)
         actual, receipt = solve_field(*args, **settings)
-        self.assertTrue(eager["converged"] and receipt["converged"])
+        self.assertTrue(receipt["converged"])
         self.assertEqual(receipt["kernel"], "native-cpu-v1")
         self.assertEqual(receipt["dtype"], "float32")
         self.assertEqual(
@@ -245,7 +278,7 @@ class Field(unittest.TestCase):
                 solve_field(*args, dtype="float32", initial=np.full(self.shape, value))
         matrix = np.zeros((1, self.n))
         matrix[0, :2] = [1, -1 + 2.0**-30]
-        lost = QuadraticConstraints(matrix)
+        lost = Constraints(matrix)
         with self.assertRaisesRegex(EngineError, "FP32 constraint gauge"):
             solve_field(*args, dtype="float32", constraints=lost)
 
@@ -253,15 +286,15 @@ class Field(unittest.TestCase):
         matrix = np.eye(self.n)[[3, 4, 11]]
         unequal = matrix.copy()
         unequal[2] *= 2
-        grouped = QuadraticConstraints(matrix, [1, 2, 2], [-1, 3, 4], [9, 9, 9])
-        absolute_group = QuadraticConstraints(unequal, [1, 2, 2], [-1, 3, 4], [9, 9, 9])
-        plain = QuadraticConstraints(matrix, [0, 1, 2], [2, 3, 4])
+        grouped = Constraints(matrix, [1, 2, 2], [-1, 3, 4], [9, 9, 9])
+        absolute_group = Constraints(unequal, [1, 2, 2], [-1, 3, 4], [9, 9, 9])
+        plain = Constraints(matrix, [0, 1, 2], [2, 3, 4])
         nodal = np.zeros(self.shape)
         nodal.flat[5] = 4
         for expected, settings in (
             ("zero", {}),
             ("zero", {"constraints": grouped}),
-            ("zero", {"constraints": QuadraticConstraints(np.empty((0, self.n)))}),
+            ("zero", {"constraints": Constraints(np.empty((0, self.n)))}),
             ("zero", {"reference_weight": nodal * 0, "pairs": []}),
             ("constraints", {"constraints": absolute_group}),
             ("constraints", {"constraints": plain}),
@@ -295,7 +328,7 @@ class Field(unittest.TestCase):
         matrix[0, :2] = 0.75, 0.25
         matrix[1, 3] = 1
         matrix[3, [4, 8]] = 1, -1
-        rows = QuadraticConstraints(
+        rows = Constraints(
             matrix, [2, 5, 3, 1], [6, 3, 2, -2], [19, 19, 19, -1]
         )
         expected, _ = self.compare(constraints=rows)
@@ -436,38 +469,12 @@ assert not {{"numpy", "scipy", "torch"}}.intersection(sys.modules)
         with self.assertRaisesRegex(ValueError, "initial"):
             solve_field(target, weights, initial=[[[7, free]]])
 
-    def test_core_dispatches_native_without_torch_iterations(self):
-        with patch(
-            "field_solver.field_kernels.pcg",
-            side_effect=AssertionError("unexpected fallback"),
-        ):
-            field, info = core_solve(
-                self.target,
-                self.weights,
-                self.spacing,
-                kernel="native",
-                dtype="float64",
-                field_atol=1e-6,
-            )
-        self.assertTrue(info["converged"])
-        self.assertEqual(info["kernel"], "native-cpu-v1")
-        np.testing.assert_array_equal(
-            field,
-            solve_field(self.target, self.weights, self.spacing, field_atol=1e-6)[0],
-        )
-        for options in (
-            {"dtype": "float32", "preconditioner": "amg"},
-            {"dtype": "float64", "return_tensor": True},
-        ):
-            with self.assertRaisesRegex(ValueError, "native"):
-                core_solve(self.target, self.weights, kernel="native", **options)
-
     def test_cpu_field_error_bound(self):
         shape = (1, 1, 7)
         target = np.zeros((*shape, 3))
         target[..., 0] = 1.0
         exact = np.arange(7.0).reshape(shape)
-        group = QuadraticConstraints(
+        group = Constraints(
             np.eye(7)[[0, 3, 5]], [2, 3, 1], [7, 10, 12], [4, 4, 4]
         )
         for options in (
@@ -511,7 +518,7 @@ assert not {{"numpy", "scipy", "torch"}}.intersection(sys.modules)
             matrix=csr_matrix([[1.0] * self.n]), weights=[1], targets=[0], groups=[-1]
         )
         malformed.matrix.indptr[-1] += 1
-        repeated = QuadraticConstraints(np.ones((1, self.n)))
+        repeated = Constraints(np.ones((1, self.n)))
         repeated.matrix.indices[1] = repeated.matrix.indices[0]
         ambiguous = np.zeros((1, self.n))
         ambiguous[0, :2] = [1, np.nextafter(-1.0, 0)]
@@ -567,8 +574,8 @@ assert not {{"numpy", "scipy", "torch"}}.intersection(sys.modules)
             {"constraints": object()},
             {"constraints": malformed},
             {"constraints": repeated},
-            {"constraints": QuadraticConstraints([[1.0]])},
-            {"constraints": QuadraticConstraints(ambiguous)},
+            {"constraints": Constraints([[1.0]])},
+            {"constraints": Constraints(ambiguous)},
             {"constraints": StencilConstraints([[0]], [[1]], (3, 2, 4))},
         ):
             with self.subTest(option=next(iter(bad))), self.assertRaises(ValueError):

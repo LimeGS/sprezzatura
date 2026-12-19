@@ -7,9 +7,10 @@ solver receipt. The caller owns both outputs. The solver writes no
 checkpoints. For durable WFROWS1 sessions see
 [the prepared SDK](sdk.md).
 
-For restartable scientific checkpoints, use
-[Core's block interface](field-dispatch.md). For a resident field, choose
-the linear solve below or the [Schwarz and nonlinear solvers](#other-in-memory-cpu-solvers).
+For restartable scientific checkpoints, use the
+[native block workflow](../guides/field/native-sweeps.md). For a resident
+field, choose the linear solve below or the
+[Schwarz and nonlinear solvers](#other-in-memory-cpu-solvers).
 
 ## CPU example
 
@@ -189,7 +190,7 @@ successful probe per loaded library, device and precision.
 
 ## Verification
 
-In the installed science environment with Core, SciPy and Torch available,
+In the installed science environment with SciPy and Torch available,
 set `WF_SOLVER_LIBRARY` as above and run
 
 ```sh
@@ -199,7 +200,7 @@ OMP_NUM_THREADS=1 python -I python/sprezzatura/tests/native_schwarz.py
 OMP_NUM_THREADS=1 python -I python/sprezzatura/tests/native_relations.py
 ```
 
-The checks compare CPU results against Core and a dense normal-equation
-solve. They cover policy selection, rejected inputs, budget exhaustion,
+The checks compare CPU results against independent dense and exact rational
+calculations. They cover policy selection, rejected inputs, budget exhaustion,
 gauge handling, spectral masks, coarse spaces and nonlinear stationarity.
 See the [CUDA checks](field-cuda.md) for hardware qualification.

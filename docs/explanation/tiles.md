@@ -12,31 +12,11 @@ bash tools/oracles/run.sh tiles_oracle build/oracles/tile_probe
 See [the E2 experiment](#e2-experiment-with-tile-initialization)
 for local reconstruction and initialization of Schwarz from a merged field.
 
-## Historical stored tile comparison
+## Stored tile comparison
 
-This CPU check compares the retired CLI and Core against reference A on
-one synthetic scroll. It starts from finished tile checkpoints and covers
-the merge and its readers. Use the [pinned replay](oracle.md#historical-core-comparison).
-Set `SCIENCE_PYTHON` to the interpreter with the historical candidate CLI
-and Core wheels.
-Use a second interpreter with the original CLI-pinned Core and the same
-numerical libraries. Set `CLI` to the clean reference A CLI checkout from
-[the source lock](../../provenance/sources.lock.json). The reference interpreter
-takes the CLI from that checkout. Keep both interpreter paths inside their
-virtual environments. Run from the repository root.
-
-```sh
-# historical comparison removed
-  --reference-python "$REFERENCE_PYTHON" --reference-cli "$CLI"
-# historical comparison removed
-```
-
-`tiles_readers` runs the reader regression tests with NumPy.
-For `tiles_oracle`, the reference completes before the candidate imports the scientific stack.
-Each uses the ordinary single-worker merge in a separate temporary directory.
-The check requires no AFV export, CT data, model weights or GPU. It writes
-one JSON verdict to stdout on success and exits nonzero on failure.
-
+The historical stored tile comparison used the retired CLI and Core. Use the
+native tile probe and the fixture checks below; no Python Core runtime is
+required.
 ## Fixture and checks
 
 The field decreases by 1/16 turn per X node on a 9 × 9 × 128 grid with 2 µm

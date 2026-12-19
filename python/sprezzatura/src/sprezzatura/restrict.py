@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import ctypes as ct
 import math
-import sys
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, replace
 from functools import cache
@@ -222,9 +221,7 @@ def prepare_nodes(
         np.frombuffer(v.tobytes(), dtype=np.int64)
         for v in (starts[: chunks.value + 1], order, local)
     )
-    # A loaded historical store checks the concrete plan type on readback.
-    plan = getattr(sys.modules.get("field_store"), "NodeReadPlan", NodeReadPlan)
-    return plan(shape, chunk, indices.shape, groups, *arrays)
+    return NodeReadPlan(shape, chunk, indices.shape, groups, *arrays)
 
 
 def _doubles(array: NDArray[np.float64]):

@@ -292,8 +292,7 @@ session creation. The CLI rejects `--spill-rows`, `--block-size`,
 `--coarse-factor` and `--workers` with AMG. C++ callers select the same
 path with `Problem::use_amg()` before constructing a resident state.
 
-The setup follows Core's Torch hierarchy in the integration checkout
-# historical reference removed
+The setup follows a smoothed-aggregation hierarchy with the bounds below.
 Three passes of pairwise matching use six mutual-choice rounds per pass
 on strong negative edges with a relative threshold of 0.25. One damped
 Jacobi step smooths the tentative prolongator using a 20-step power
@@ -328,21 +327,8 @@ Run the independent C++ V-cycle check from the repository root:
 bash tools/oracles/run.sh amg_oracle "$exe"
 ```
 
-For the [historical comparison](../explanation/oracle.md#historical-core-comparison),
-set `SCIENCE_PYTHON` to the Python 3.12 interpreter with the pinned Core
-distribution, NumPy and CPU Torch. The checker verifies the installed
-Core version and AMG source against the archived files, compares
-the initial direction against the Core V-cycle with `max_coarse=64` and
-checks the resumed field against a known dyadic solution. It covers
-uniform and weighted problems with anchors and nonlocal pairs across
-one to four levels. The acceptance bounds on absolute error are 1e-10
-for the direction and 1e-8 for the field. This check is separate from
-the pure native CTest and introduces no runtime dependency.
-
-```sh
-OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 \
-    # historical comparison removed
-```
+The independent C++ V-cycle checker is the only AMG numerical comparison;
+it has no Python runtime dependency.
 
 ## Multiplicative Schwarz for prepared rows
 
@@ -509,7 +495,7 @@ build/benchmarks/spill_scale "$exe" /tmp/new-spill-check
 The fixture has 1,048,576 nodes, 2,097,153 observations and 4,194,306 terms.
 It streams a one-node-per-block schedule, then starts, resumes and verifies
 a 1,024-block solve. It compares the field, receipt, generation digest and
-checkpoint against a continuous run. In the historical Python run, the Linux x86-64 development build
+checkpoint against a continuous run. In the earlier Linux x86-64 development build,
 recovered every value exactly with zero residual under a 24 MiB virtual
 address limit per solver process. The largest child peak RSS from `wait4`
 was 6,844 KiB, including any inherited pages at launch. This measurement
@@ -595,22 +581,21 @@ can differ from freshly evaluated residuals and follow the original policy.
 
 ## Independent proof fixture
 
-With an installed Core distribution, its dependencies and Lean 4.19.0 on PATH,
-build the [independent checker](../explanation/certificate.md) and run
-`build/certificate/native_certificate "$exe" --historical-core "$VIRTUAL_ENV"`. The checker decodes the
+Build the [independent checker](../explanation/certificate.md) and run
+`make -f tools/qualification/native_certificate.mk test BINARY="$exe"`. The checker decodes the
 native checkpoint directly and binds the expected input, solver, cursor and
 four-node field to an independent exact integer specification. It checks a
-nonzero external anchor with one owner per node and requires perturbed fields
-to remain uncertified. Each installed artifact also checks a second, coupled
+nonzero external anchor with one owner per node and validates each proof
+bundle member, digest and owner range. Each fixture also checks a second, coupled
 three-node system with owner ranges [0, 2) and [2, 3). Its final observation
 couples the two free nodes to the anchor. The checker compares the recovered
 PCG generation with an uninterrupted solve and matches each commit event to
 its generation. It computes the energy and squared free residual separately
 using rational arithmetic. After one iteration these are 30 and 36. At the
-exact solution [1, 2, −1] they are 24 and 0. Perturbing node 2 must fail the
-first owner proof because node 1 depends on node 2.
+exact solution [1, 2, −1] they are 24 and 0. Perturbing node 2 changes the
+decoded field and fails model or receipt validation.
 
-The output retains the four-node cases and adds `coupled_recovery` with its
+The native replay covers the four-node cases and `coupled_recovery` with its
 own input digest, generation hashes, receipts and rejection diagnostics.
 The checker matches all declared integer rows and anchors to the prepared
 input before solving. Both fixtures reject a changed request digest, a

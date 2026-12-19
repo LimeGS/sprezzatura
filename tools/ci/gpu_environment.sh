@@ -69,7 +69,7 @@ architectures() {
     [[ $status =~ ^True\ ([0-9]+)$ ]] && ((BASH_REMATCH[1] >= devices)) ||
         fail "Require $devices usable CUDA device(s)"
     if [[ $devices == 2 ]]; then
-        "$py" -I -B "$root/python/sprezzatura/tests/compare_gpus.py" --inventory
+        "$py" -I -B "$root/python/sprezzatura/tests/gpu_probe.py" inventory
     fi
     caps=$("$py" -I -c 'import sys,torch; [print(*torch.cuda.get_device_capability(i)) for i in range(int(sys.argv[1]))]' "$devices")
     [[ $(wc -l <<< "$caps") == "$devices" ]] || fail "Invalid CUDA inventory"
@@ -100,9 +100,15 @@ if [[ ${BASH_SOURCE[0]} == "$0" ]]; then
     verify "$py" "$cuda"
     echo "Verified GPU package versions for PyTorch CUDA $cuda" >&2
     if [[ $# == 4 ]]; then
-        memory=$("$py" -I -c 'from winding_field.tifxyz_runtime import memory_report; m=memory_report(); print(m["known"],m["effective_headroom_bytes"]); print(m["errors"])')
-        [[ ${memory%%$'\n'*} =~ ^True\ [1-9][0-9]*$ ]] ||
-            fail "Require a readable memory cgroup with headroom: ${memory#*$'\n'}"
+        cgroup=${SPREZZATURA_CGROUP_ROOT:-/sys/fs/cgroup}
+        limit=$(cat "$cgroup/memory.max" 2>/dev/null) ||
+            fail "Require a readable memory cgroup with headroom"
+        used=$(cat "$cgroup/memory.current" 2>/dev/null) ||
+            fail "Require a readable memory cgroup with headroom"
+        if [[ $limit != max ]]; then
+            [[ $limit =~ ^[0-9]+$ && $used =~ ^[0-9]+$ && $used -lt $limit ]] ||
+                fail "Require a readable memory cgroup with headroom"
+        fi
         for program in cmake make "${CXX-c++}" "${CUDACXX-nvcc}"; do
             type -P -- "$program" >/dev/null || fail "Missing $program"
         done

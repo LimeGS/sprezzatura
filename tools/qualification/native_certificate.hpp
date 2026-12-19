@@ -87,5 +87,4 @@ void check_model(const string& raw, const Model& model, const Field& field);
 void check_bundle(const fs::path& path, const Json& receipt, size_t count, size_t block,
                   const Model* model = nullptr, const Field& field = {});
 Json prepare_witness(const fs::path& binary, const fs::path& root, const Fixture& test);
-Json check(const fs::path& binary, const fs::path& env);
 } // namespace certificate

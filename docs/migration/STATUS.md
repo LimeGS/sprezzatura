@@ -16,7 +16,7 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   comparison scripts, reference packages and their checks were removed.
   Enable `WF_FIBRE_QUALITY` and `WF_QUANT_OFFLINE` for the offline suites.
   The local installed Zarr differential passed 288 v2 and 384 v3 cases.
-  The `vc_reader` source archive matched the SHA-256 in the [CPU lock](../../tools/ci/locks/cli-cpu.txt).
+  The `vc_reader` source archive matched the checked-in CUDA lock pins.
   All 40 files under `src/vc_reader` matched the installed sources.
 - [Fast CI](ci-runner.md#operation) tests the solver, CT and CPU inference
   with a 15-minute job limit. After two pilot timeouts, fast CI builds the

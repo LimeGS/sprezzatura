@@ -37,18 +37,18 @@ failed=0
 run_check native-e2e bash tests/scripts/native-gpu.sh --build "$build" --output "$OUT/pipeline"
 run_check real-crop bash tests/scripts/native-real-crop.sh "$build" "$OUT/crop" "$count"
 
-# Install test-only reference oracles in the fresh runner-guard environment.
+# Install test-only SDK and hardware checks in a fresh environment for this job.
 py="$RUNNER_TEMP/ci-python/bin/python"
-uv="$RUNNER_TEMP/bootstrap/bin/uv"
-if [[ ! -x $uv ]]; then uv=$(command -v uv); fi
 if [[ ! -x $py ]]; then
-    "$uv" venv --python 3.12 "$RUNNER_TEMP/ci-python"
+    base=$(command -v python)
+    [[ -x $base ]] || { echo "Missing Python from runner guard" >&2; exit 1; }
+    "$base" -m venv "$RUNNER_TEMP/ci-python"
 fi
 wheel_list > "$OUT/accelerators.txt"
-"$uv" pip install --python "$py" --no-deps --only-binary :all: --require-hashes \
-    --torch-backend cu128 -r "$OUT/accelerators.txt"
-"$uv" pip install --python "$py" --only-binary :all: pytest==8.4.2
-"$uv" pip freeze --python "$py" > "$logs/versions.txt"
+"$py" -m pip install --no-cache-dir --no-deps --only-binary :all: --require-hashes \
+    --extra-index-url https://download.pytorch.org/whl/cu128 -r "$OUT/accelerators.txt"
+"$py" -m pip install --no-cache-dir --no-deps --only-binary :all: pytest==8.4.2
+"$py" -m pip freeze > "$logs/versions.txt"
 export PYTHONPATH="$PWD/python/sprezzatura/src"
 for ((i=0;i<count;i++)); do
     run_check "oracle-$i" "$py" python/sprezzatura/tests/cuda_field.py "$WF_CUDA_LIBRARY" --device "$i"
@@ -61,18 +61,5 @@ export LD_LIBRARY_PATH="$(IFS=:; echo "${libraries[*]}")"
 run_check slim bash tools/ci/ci_slim.sh "$build" "$prefix"
 
 # Fail before running the imported tests if Triton would use its CPU interpreter.
-"$py" -I - "$count" <<'PY'
-import sys
-import torch
-import triton
-if torch.version.cuda != "12.8" or torch.cuda.device_count() != int(sys.argv[1]):
-    raise SystemExit("CUDA version or device count mismatch")
-for i in range(torch.cuda.device_count()):
-    print(i, torch.cuda.get_device_name(i), torch.cuda.get_device_capability(i))
-    torch.ones(1, device=f"cuda:{i}").cpu()
-print("Triton", triton.__version__)
-PY
-if [[ $count == 2 ]]; then
-    run_check multi-sdk "$py" python/sprezzatura/tests/cuda_multi_field.py "$WF_CUDA_LIBRARY"
-fi
+"$py" -I python/sprezzatura/tests/gpu_probe.py session "$count"
 exit "$failed"

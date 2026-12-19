@@ -3,8 +3,6 @@
 For the current engine, start with the
 [single-GPU smoke test](../tutorials/native-gpu.md) and review the
 [qualification scope](qualification.md#current-gpu-checks).
-Keep the [historical CLI replay](#remaining-cpu-checks-on-a-host-with-memory-accounting)
-in a separate CPU environment.
 
 ## Prerequisites
 
@@ -19,10 +17,10 @@ in a separate CPU environment.
 
 For cu128, the [preparation script](#fresh-cu128-host) builds the science environment.
 For manual provisioning, use a dedicated Python 3.12 virtual environment
-outside the checkout. Install the reference Core and SDK wheels from the reviewed commit.
-Include the CLI test stack, CUDA-enabled PyTorch with device UUIDs, Triton
-and cuDSS. Match the CUDA version that PyTorch reports, independently of
-the host driver version.
+outside the checkout. Install the SDK wheel from the reviewed commit and the
+pinned CUDA test dependencies. Include CUDA-enabled PyTorch with device
+UUIDs, Triton and cuDSS. Match the CUDA version that PyTorch reports,
+independently of the host driver version.
 
 * For CUDA 12.8 use both [CLI](../../tools/ci/locks/cli-cu128.txt) and
   [SLIM](../../tools/ci/locks/slim-cu128.txt) locks with hash checking.
@@ -64,11 +62,9 @@ bash tools/ci/qualify_gpu.sh "$REVIEWED_SHA"
 ```
 
 Preparation checks the toolchain and memory controller before syncing
-both hashed cu128 locks. It builds the reference Core and SDK wheels in
-isolation, installs them offline into the new science environment and
-checks the installed files. The two upstream archive dependencies require
-GitHub access for a cold install. The standalone CLI application installer
-pins its historical Core. Avoid running that installer over this environment.
+both hashed cu128 locks. It builds the SDK wheel in isolation, installs it
+offline with the pinned CUDA dependencies into the new science environment
+and checks the installed files. The standalone CLI installer is not used.
 The separate Lasagna inference environment is outside the fixture campaign.
 Preparation alone produces no hardware qualification.
 

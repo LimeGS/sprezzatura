@@ -28,16 +28,18 @@ prepare_candidate() {
     # Fail on missing CUDA compiler, OpenSSL or memory controller before the large sync.
     mkdir -- "$work"
     cmake -S . -B "$work/probe" -DWF_CUDA=ON -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release
+    cgroup=${SPREZZATURA_CGROUP_ROOT:-/sys/fs/cgroup}
+    limit=$(cat "$cgroup/memory.max") || exit 1
+    used=$(cat "$cgroup/memory.current") || exit 1
+    if [[ $limit != max ]]; then
+        [[ $limit =~ ^[0-9]+$ && $used =~ ^[0-9]+$ ]] || {
+            echo 'Unreadable cgroup memory limit' >&2
+            exit 1
+        }
+        (( used < limit )) || { echo 'No cgroup memory headroom' >&2; exit 1; }
+    fi
     uv venv --python 3.12.12 "$work/builder"
     builder="$work/builder/bin/python"
-    "$builder" -I -B - <<'PY'
-from pathlib import Path
-root = Path("/sys/fs/cgroup")
-limit = (root / "memory.max").read_text().strip()
-used = int((root / "memory.current").read_text())
-if limit != "max" and int(limit) <= used:
-    raise SystemExit("No cgroup memory headroom")
-PY
     uv pip install --python "$builder" setuptools==84.2.1 wheel==0.48.0 build==1.6.1
     mkdir "$work/sdk-src"
     git archive HEAD:python/sprezzatura | tar -xf - -C "$work/sdk-src"

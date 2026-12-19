@@ -1,14 +1,10 @@
-"""Native scheduler tests with the installed Core and scientific SDK."""
+"""Native scheduler tests through the installed SDK."""
 
-import json
-import tempfile
 import unittest
-from pathlib import Path
 
 import numpy as np
-from block_solver import solve_blocks
-from constraint_templates import StencilConstraints
 from sprezzatura.plan import Plan
+from sprezzatura.restrict import StencilConstraints
 
 
 class Schedule(unittest.TestCase):
@@ -107,80 +103,6 @@ class Schedule(unittest.TestCase):
         self.assertLess(events.index(("commit", 1)), events.index(("refresh", 2)))
         self.assertLess(events.index(("done", 15)), events.index(("commit", 8)))
         self.assertEqual([i for name, i in events if name == "refresh"], [2])
-
-    def test_checkpoint_policy_worker_count_and_guarded_stencil_replay(self):
-        def observations(lo, hi):
-            shape = tuple(hi - lo)
-            target = np.zeros((*shape, 3), np.float32)
-            target[..., 0] = 0.125
-            return target, np.ones(shape, np.float32), np.ones(shape, bool), {}
-
-        shape = (2, 2, 30)
-        stencil = StencilConstraints(
-            [[7, 13], [4, 4], [10, 10]],
-            [[1, -1], [1, 0], [1, 0]],
-            shape,
-            targets=[-0.75, 0.5, 1.25],
-            groups=[-1, 1, 1],
-        )
-        settings = {
-            "shape": shape,
-            "chunk": 3,
-            "halo": 2,
-            "identity": {"case": "guarded"},
-            "load_observations": observations,
-            "origin_xyz": [0, 0, 0],
-            "spacing_xyz": [1, 1, 1],
-            "order": [[0, 0, i] for i in range(10)],
-            "constraints": stencil,
-            "kernel": "native",
-            "checkpoint": "sweep",
-            "colours": 8,
-            "sweeps": 2,
-            "local_step": True,
-            "rtol": 1e-8,
-        }
-        with tempfile.TemporaryDirectory() as folder:
-            serial, workers = Path(folder) / "serial", Path(folder) / "workers"
-            baseline = solve_blocks(serial, **settings)
-            stopped = solve_blocks(
-                workers, local_workers=3, on_sweep=lambda e: e.sweep == 1, **settings
-            )
-            self.assertEqual(stopped["status"], "CHECKPOINTED_STOP")
-            resumed = solve_blocks(workers, local_workers=3, resume=True, **settings)
-            self.assertEqual(resumed["completed_sweeps"], baseline["completed_sweeps"])
-
-            def hashes(root):
-                manifest = json.loads((root / "CHECKPOINT.json").read_bytes())
-                self.assertEqual(
-                    manifest["identity"]["coupled_colour_guard_revision"], 1
-                )
-                return {k: v["sha256"] for k, v in manifest["chunks"].items()}
-
-            self.assertEqual(hashes(serial), hashes(workers))
-
-    def test_callback_exceptions_propagate_and_stop_publication(self):
-        def broken(lo, hi):
-            raise LookupError("missing block source")
-
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder) / "field"
-            with self.assertRaisesRegex(LookupError, "missing block source"):
-                solve_blocks(
-                    root,
-                    [1, 1, 2],
-                    2,
-                    {"case": "exception"},
-                    broken,
-                    origin_xyz=[0, 0, 0],
-                    spacing_xyz=[1, 1, 1],
-                    order=[[0, 0, 0]],
-                    kernel="native",
-                )
-            manifest = json.loads((root / "CHECKPOINT.json").read_bytes())
-            self.assertEqual(manifest["chunks"], {})
-            self.assertEqual(manifest["progress"]["next_block"], 0)
-
 
 if __name__ == "__main__":
     unittest.main()

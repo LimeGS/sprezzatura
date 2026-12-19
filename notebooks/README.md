@@ -94,8 +94,6 @@ bash tests/integration/colab_workflow.sh "$SPREZZATURA_BIN"
 ```
 
 The integration check uses a private temporary directory under `build/`. It deletes that directory on exit.
-The [archived SDK comparison](../python/sprezzatura/tests/sdk_notebook.py) requires a separate historical environment.
-Set `SPREZZATURA_REFERENCE_CHECKOUT` to a clean reference checkout at `d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2` for that test.
 
 ## How to Run a Notebook in Google Colab
 

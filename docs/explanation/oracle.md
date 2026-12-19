@@ -15,28 +15,6 @@ For `oracle`, select one fixture with `--case ramp`, `--case coupled` or
 fixtures and reports `NOT_RUN` for solver execution. Any failed comparison
 exits nonzero.
 
-## Historical Core comparison
-
-The replay script reads the Python oracles
-and fixtures from Git commit `0bd9397f5c50de377e88e714e9d41ccfaec51acb`.
-Use a full checkout or set `ORACLE_HISTORY` to a local repository with
-the pinned objects. Set `CORE_PYTHON` to the absolute path of a Python 3.12
-interpreter with CPU PyTorch, NumPy and SciPy. Set `CORE` to a clean upstream
-checkout at tree `cf323dfb88c853c37ab8455d35453526a6cca561`. The eager
-result omits the kernel key in that tree.
-
-```sh
-# historical comparison removed
-# historical comparison removed
-```
-
-The historical `oracle` checks imported paths and reports the actual commit
-and versions. Omit `--native "$exe"` to check Core alone.
-
-The tool only reads the [fixture manifests and inputs](../../tests/fixtures/oracle).
-Review any modification independently against the original fixture commit.
-Never regenerate the fixtures after a discrepancy.
-
 ## Fixture domain
 
 Each full-support ZYX grid has shape 2 × 2 × 3. The XYZ spacing is

@@ -55,6 +55,15 @@ oracles, the native certificate checker and Lean proof plus axiom audit
 without Python Core. Historical comparison scripts and reference packaging
 were removed. The private matrix still reports 247 open requirements.
 
+At `09c5f5c` on `feat/remove-python-core`, a clean-tree local `make verify`
+passed all 35 jobs with Lean 4.19.0, native and field oracles, Lean witness
+certification, installed SDK profiles and isolated wheel checks, Studio tests
+and browser checks. The receipt has no failures, blocked jobs or
+inconclusive results (`result.json` SHA-256
+`f40326a00c02681f281b7170f4b1745564f1930c57924442310082e5adb4b912`).
+This is local verification evidence, not release qualification. The private
+matrix remains open.
+
 At `457ac5f`, the private matrix used the reviewed revision and all four
 component trees. It reported 247 open requirements: 240 operation checks,
 the Studio inventory, five campaign checks and P01. Of the 60 historical

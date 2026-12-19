@@ -56,74 +56,30 @@ memory admission, profiling and cross-backend comparisons separate.
 
 ## Pinned comparisons
 
-The replay script restores the requested
-checks from `b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd` in a disposable
-directory below `build`. Use a full clone. The CLI checks also read five
-comparison files from the pinned CLI tree `c03df1deaf3fe436728daadf190354bc36a50b81`.
-Supply the matching installed wheel for `installed`, `cuda` and `direct`.
-These commands never install the CLI. `unit` uses the Python standard library.
+The historical replay restored checks from
+`b2fd36dc8a1ecc0592647b7349c203a0ff1da8dd` and read comparison files from the
+pinned CLI tree `c03df1deaf3fe436728daadf190354bc36a50b81`. It used the
+matching installed wheel for `installed`, `cuda` and `direct`. Those Python
+comparison commands were removed. Use the native checks above and
+[slim.md](slim.md) for current procedures.
 
-```bash
-# historical comparison removed
-# historical comparison removed
-```
+### Host comparison
 
-Keep the existing Python profile until the native profile has paired device
-evidence. The profile hook runs both
-profilers in sequence with the same arguments. It writes two JSON lines,
-native first. Both must succeed. It needs NumPy and the pinned plugin.
-
-```bash
-# historical comparison removed
-  --candidate "$PLUGIN" --candidate-sha256 "$SHA"
-```
-
-### SciPy host comparison
-
-The existing CPU test runs directly against the C++ geometry and scalar
-kernels in this tree. It needs NumPy, SciPy and a C++20 compiler. From the
-# historical comparison removed
-This independent test still checks ABI rejection, shuffled topology and
-rejected line searches against the current native sources.
-Use the [native Studio checklist](native-studio.md) for current GPU checks.
+The native CPU host test built by
+`bash tools/ci/build_slim_checks.sh build/slim` runs directly against the C++
+geometry and scalar kernels in this tree. It compiles the
+[host test](../../tests/integration/cudss_host.cpp) and checks ABI rejection,
+shuffled topology and rejected line searches. It uses LP64 LAPACK and OpenSSL
+without Python, NumPy or SciPy. Use the
+[native Studio checklist](native-studio.md) for current GPU checks.
 
 ## Historical comparison with the retired Python solver
 
-The following instructions describe the archived experiment. Use the
-historical wheel and the current native solver in a clean checkout.
-
-The hardware experiment runs a complete FP64 symmetric Dirichlet SLIM loop
-on the current CUDA device. It compares the experimental C++ loop with the
-installed resident CuPy solver.
-The production backend, dependencies and export recipes remain unchanged.
-
-## Run the checks
-
-Use the [GPU campaign environment](gpu-runner.md) at the reviewed revision.
-Run from a clean checkout with matching installed wheels.
-Set `SCIENCE_PYTHON` to the absolute interpreter path.
-Keep the CUDA 12.8 and 12.9 profiles separate.
-Select an executable temporary directory. Unset `WINDING_SLIM_BACKEND`
-before checking the default backend. For a CPU rehearsal, run only the first command.
-
-```bash
-# historical comparison removed
-# historical comparison removed
-```
-
-The first command also runs in the CPU science environment. It compiles
-the [host test](../../tests/integration/cudss_host.cpp) with a C++20 compiler. The test
-runs the real C++ topology and iteration code, evaluates the same scalar
-kernel formulas on the CPU and injects a SciPy sparse solve. It exercises
-all seven meshes, the dense oracle, ABI rejection and altered receipts.
-The test executable contains no CUDA solver. Its timings and memory use
-have no bearing on GPU performance.
-
-The second command reproduces the historical `cuda-cudss-direct` comparison.
-It builds a disposable shared library against the installed CUDA 12 and
-cuDSS 1.0.0.35 wheel headers. NVRTC compiles the verified resident kernels
-and the additional deterministic reduction for the visible device.
-The command fails on missing native support.
+The archived hardware experiment compared a complete FP64 symmetric Dirichlet
+SLIM loop with the installed resident CuPy solver on the current CUDA device.
+The Python comparison command was removed. The production backend,
+dependencies and export recipes remain unchanged. Use the native checks above
+for current GPU validation.
 
 ## Cases and acceptance
 
@@ -160,21 +116,13 @@ count as a scroll crop cannot establish real-scroll parity.
 
 ## Pinned real mesh
 
-To append a private native OBJ replay, supply a trusted seed digest and an
-approved absolute UV bound in micrometres. Set `SEED` to the OBJ path,
-`SEED_SHA` to its trusted SHA-256 and `ATOL_UM` to that finite, nonnegative bound.
-Use an OBJ with one texture
-coordinate per vertex and the native face ordering. The check restores a
-common origin by subtracting the seed's coordinate minima before both runs.
-It uses 200 iterations and tolerance `1e-6`.
-
-```bash
-# historical comparison removed
-  --seed "$SEED" --seed-sha256 "$SEED_SHA" --atol-um "$ATOL_UM"
-```
-
-This compares C++ and CuPy on the same mesh. The independent
-[historical crop comparison](slim.md#replay-frozen-scroll-crops-without-the-historical-executable)
+The historical Python comparison appended a private native OBJ replay,
+restored a common origin by subtracting the seed's coordinate minima before
+both runs, and compared C++ with CuPy on the same mesh. That command was
+removed. The native `crop` mode above validates archived inputs, and the
+`profile` mode accepts an optional seed and digest for additional cases. The
+independent
+[frozen crop comparison](slim.md#replay-frozen-scroll-crops-without-the-historical-executable)
 still needs the archived FP64 UV reference and its verified digest.
 
 ## What the counters measure
@@ -215,7 +163,7 @@ a universal hardware limit.
 
 ### Conditional limits from the recorded L4 solves
 
-Use the [original observations](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda-observations.json)
+Use the [original observations](../../tests/fixtures/oracle/slim-cuda-observations.json)
 under `final.native_solve`. Each input has three warm CUDA runs on 18,432
 faces with CuPy and cuDSS 1.0.0.35. Let T be wall time, S setup time and
 I iteration time in the same run. If only phase P changes and takes
@@ -243,7 +191,7 @@ import json
 from pathlib import Path
 from statistics import median
 
-path = Path("components/cli/tools/flatboi-recovery/slim-cuda-observations.json")
+path = Path("tests/fixtures/oracle/slim-cuda-observations.json")
 for name, case in json.loads(path.read_text())["final"]["native_solve"].items():
     rows = [r for r in case["rows"] if r["backend"] == "cuda"]
     assert len(rows) == 3
@@ -321,7 +269,7 @@ paths and independently recorded SHA-256 values. Pass the same frozen
 OBJ as in the real mesh check above.
 
 ```bash
-# historical comparison removed
+build/slim/slim-check profile \
     --baseline "$OLD_PLUGIN" --baseline-sha256 "$OLD_SHA" \
     --candidate "$NEW_PLUGIN" --candidate-sha256 "$NEW_SHA" \
     --seed "$SEED" --seed-sha256 "$SEED_SHA"

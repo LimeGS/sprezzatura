@@ -39,45 +39,37 @@ adapter and cuDSS binding now distinguish device failures from numerical
 failures so a lost device aborts the job. The observations JSON has SHA-256
 `0c0373326eae4b34705feda1c935395321ca2ea997619179f491cdcc497cfc99`.
 
-See the [source observations](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda-observations.json)
-and [reproduction procedure](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda.md).
+See the [source observations](../../tests/fixtures/oracle/slim-cuda-observations.json)
+and the archived [reproduction procedure](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda.md).
 
-## Check the candidate on a GPU
+## Check the direct ABI on a GPU
 
-In a Linux x86-64 CUDA environment with the matching CLI wheel and dependencies
-installed, remove any explicit backend override and run from the monorepo root.
+Build the native direct checks with
+`bash tools/ci/build_slim_checks.sh build/slim` and use the
+[native checks for the direct ABI](slim-direct.md#native-checks-for-the-direct-abi).
+The former Python CLI wheel check is not part of this checkout.
 
-```sh
-# historical comparison removed
-```
-
-The command checks the installed solver sources against the
-[pinned CLI tree](slim-direct.md#pinned-comparisons),
-requires the resident FP64 runtime identity, calls `slim_cuda.solve` directly
-and checks a decoded triangle against its known
-minimum. A rigid planar embedding has energy 8 in the CLI's normalization.
-The test uses a stretched seed so returning its input cannot pass.
-Check for exit zero and JSON `status` equal to `PASS`.
-Retain the solver identity, decoded UV coordinates and `candidate_files_sha256`.
-If the installed files differ, rebuild the wheel from the reviewed revision. Full export qualification
-also requires the upstream real-mesh comparisons, original inputs and
-iteration limits. Use the archived outputs for comparison.
-Capture candidate measurements and GPU peak memory before deployment.
+A rigid planar embedding has energy 8 in the CLI normalization. The direct
+check uses a stretched seed so returning its input cannot pass. Retain the
+solver identity, decoded UV coordinates and `candidate_files_sha256`. Full
+export qualification also requires the upstream real-mesh comparisons,
+original inputs and iteration limits. Use archived outputs for comparison and
+capture candidate measurements and GPU peak memory before deployment.
 
 ## Validation order
 
-The CLI checks the selected recipe before opening a run. It defers the GPU
-probe until the native worker needs flattening. This preserves CT input
-change detection and the failure record for an empty volume on a CPU host.
-The worker verifies or records CUDA-SLIM.json before consuming a new GPU
-result. A mesh-only request leaves the runtime unbound. A failed CUDA
-probe cannot switch the run to the historical executable.
+The native CLI checks the selected recipe before opening a run. It defers the
+GPU probe until the worker needs flattening. This preserves CT input change
+detection and the failure record for an empty volume on a CPU host. The
+worker verifies or records CUDA-SLIM.json before consuming a new GPU result.
+A mesh-only request leaves the runtime unbound. A failed CUDA probe cannot
+switch the run to another solver.
 
 ## Replay frozen scroll crops without the historical executable
 
-Use a clean checkout and the installed scientific interpreter for that revision.
-The existing no-argument planar check remains unchanged. For the real crop
-comparison, obtain the original `1447`, `0306B`, `1447-native` and
+Use a clean checkout and build the native direct check as described in
+[slim-direct.md](slim-direct.md#native-checks-for-the-direct-abi). For the real
+crop comparison, obtain the original `1447`, `0306B`, `1447-native` and
 `0306B-native` OBJ seeds and the matching archived FP64
 `<case>-historical-<rep>.npy` UV outputs of the original benchmark. Preserve
 their trusted SHA-256 values and the approved absolute UV bound in micrometres
@@ -92,23 +84,25 @@ and `ATOL_UM` from the frozen campaign. Select an isolated GPU in
 `CUDA_VISIBLE_DEVICES`. Save stdout separately per case outside the checkout.
 
 ```bash
-# historical comparison removed
-  --case "$CASE" --seed "$SEED" --seed-sha256 "$SEED_SHA" \
-  --reference "$REFERENCE" --reference-sha256 "$REFERENCE_SHA" --atol-um "$ATOL_UM"
+build/slim/slim-check crop --case "$CASE" \
+  --seed "$SEED" --seed-sha256 "$SEED_SHA" \
+  --reference "$REFERENCE" --reference-sha256 "$REFERENCE_SHA" \
+  --atol-um "$ATOL_UM"
 ```
 
-Add `--preflight` to validate the inputs on CPU with NumPy. It reports
-`NOT_RUN` even on exit zero. For hardware acceptance, omit `--preflight`.
-Check exit zero, `status` equal to `PASS`, the candidate commit and both input hashes.
-The hardware path sends two fresh solves through the installed
-native CUDA solver with the original 200-step cap and 1e-6 tolerance. The
-historical rows supply the expected step count, stop reason and energies.
-The check reconstructs symmetric Dirichlet energy from XYZ and UV, rejects
-inversions, compares each coordinate to the reference and requires identical
-FP64 output bytes between both solves. The recorded energy relative tolerance
-is 1e-8, as in the planar check. A matched cap on 0306B-native is still
-unconverged. Synchronized timings are diagnostics. CuPy pool reservation
-excludes other GPU allocators and does not measure peak VRAM.
+Add `--preflight` to validate the inputs on CPU without CUDA. It reports
+`NOT_RUN` even on exit zero. For hardware acceptance, omit `--preflight`
+and add `--candidate "$PLUGIN" --candidate-sha256 "$SHA"` with the absolute
+plugin path and trusted digest. Check exit zero, `status` equal to `PASS`,
+the candidate commit and both input hashes. The hardware path sends two fresh
+solves through the native CUDA solver with the original 200-step cap and
+1e-6 tolerance. The historical rows supply the expected step count, stop
+reason and energies. The check reconstructs symmetric Dirichlet energy from
+XYZ and UV, rejects inversions, compares each coordinate to the reference and
+requires identical FP64 output bytes between both solves. The recorded
+energy relative tolerance is 1e-8, as in the planar check. A matched cap on
+0306B-native is still unconverged. Synchronized timings are diagnostics and
+do not measure peak VRAM.
 
 ## Compare interrupted and uninterrupted sheet exports
 

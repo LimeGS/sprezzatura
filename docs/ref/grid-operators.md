@@ -10,8 +10,8 @@ See the [grid contract](../specs/science.md#c-num-001-grid-operators-and-physica
 ## Weighted field
 
 `wf::GridOperator(shape, weights, pairs, lambda)` builds the unanchored
-operator from Core's `field_solver._FieldOperator`. It retains edge weights
-and nontrivial pairs. It borrows inputs for the duration of each call.
+operator from the historical Core field implementation. It retains edge
+weights and nontrivial pairs. It borrows inputs for the duration of each call.
 Output vectors are independent. The span returned by `edge_weights()`
 belongs to the operator. The working set is resident.
 
@@ -48,9 +48,8 @@ uses the native solver's overflow and underflow checks.
 
 ## Physical interpolation
 
-`wf::PhysicalGrid{shape, origin, spacing}` implements Core's
-`physical_grid.point_stencils` and `constraint_stencils` one XYZ point
-at a time. Each axis requires at least two nodes and a final index at most
+`wf::PhysicalGrid{shape, origin, spacing}` implements the historical
+point and constraint stencils one XYZ point at a time. Each axis requires at least two nodes and a final index at most
 `2^53`. A point outside the physical domain, a nonfinite point, or missing
 support for a nonzero corner gives `std::nullopt`. The optional boolean
 mask is flat ZYX. The last grid node uses the preceding cell. A physical
@@ -66,7 +65,7 @@ largest corner. This gives an exact unit sum for observation rows.
 ## Reproduction
 
 Run from the repository root. The CTest suite requires no Python. The
-last command needs the scientific environment with the installed Core and SDK.
+last command needs the SDK test environment with NumPy and SciPy.
 
 ```sh
 cmake -S . -B build/grid -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON
@@ -78,7 +77,8 @@ ctest --test-dir build/grid --output-on-failure --no-tests=error -R '^grid-opera
 The C++ tests cover the adjoint identity, hand-calculated pair and edge
 contributions, singleton dimensions, malformed inputs, mask support,
 translated boundaries and normalization. The differential test checks exact
-array equality against Core on a nonuniform anisotropic fixture.
-It also compares [consensus and two block restrictions](consensus.md)
-against Core and an independent pair formulation. These checks do not
-certify a full solver, mixed precision or a hardware backend.
+array equality against the independent dense oracle on a nonuniform
+anisotropic fixture. It also compares
+[consensus and two block restrictions](consensus.md) against the dense
+oracle and pair formulation. These checks do not certify a full solver,
+mixed precision or a hardware backend.

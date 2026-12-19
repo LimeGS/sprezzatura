@@ -1,6 +1,6 @@
 # Native Studio release checklist
 
-**Decision: hold production.** This candidate removes the bundled Python CLI. The scientific workflow is executed by the C++ worker. Python remains in the Studio control plane, scheduler, preview and data adapters, and in Core and SDK reference checks.
+**Decision: hold production.** This candidate removes the bundled Python CLI. The scientific workflow is executed by the C++ worker. Python remains in the Studio control plane, scheduler, preview, data adapters and SDK checks.
 
 ## Verified locally on Linux CPU
 
@@ -10,7 +10,7 @@
 - [x] Exercise the default Web entry point and native form at four viewport sizes. Reject an unauthorized CUDA ordinal, changed library, library inside the queue and a failed load. Verify that the worker never retries those requests on CPU. The CPU worker and direct resident solver agree on all 1,536 demo values.
 - [x] Inspect C++ SLIM topology through the host test harness. Run 14 CPU checks against dense and sparse references.
 - [x] Exercise the [scientific handles](../ref/sdk.md#native-scientific-workflows) through libsprezzatura without a CLI or installed science modules. Check CT, prepared observations, global sweeps, recipe mismatch and field corruption. Compare Zarr and NPY samples against a scalar reference, including a local HTTP server, offline replay and cache tampering.
-- [x] Check the Core and Studio wheels in separate environments. Run the installed SDK field, grid, AMG and Zarr checks.
+- [x] Check the SDK and Studio wheels in separate environments. Run the installed SDK field, grid, AMG and Zarr checks.
 - [x] Test the public rectified PHerc0139 crop on CPU with the pinned archive. The solver converged with a relative residual of 9.22e-11. The fixture produced 42,774 triangles and zero maximum XYZ deviation. Physical review is unassessed.
 - [x] Build the control, preview and CPU worker images. With networking disabled, check their executable digests, run the worker demo, load the Studio API as UID 10001 and confirm readiness fails when the worker is absent.
 

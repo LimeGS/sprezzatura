@@ -48,7 +48,7 @@ assert info["library_sha256"] == library_digest("cpu")
 
 ## Inputs and numerical contract
 
-The positional parameters follow Core's `field_solver.solve_field`. The
+The positional parameters follow the historical Core field API. The
 [SDK entry point](../specs/sdk.md) defaults to `dtype="float64"` and
 `preconditioner="jacobi"`.
 Jacobi accepts `dtype="float32"` on CPU and CUDA. The SDK returns an FP64
@@ -59,9 +59,8 @@ residual in FP64, including at zero budget. See [FP32 Jacobi](field-cpu.md#fp32-
 FP64 CPU solves also support [AMG, spectral, geometric and automatic selection](../explanation/field-preconditioners.md).
 CUDA accepts Jacobi and resident FP64 geometric solves. The SDK rejects other precisions, a prepared
 workspace, `return_tensor=True` and kernel overrides. It keeps the requested
-device and propagates failures. To call this implementation through Core,
-pass `kernel="native", dtype="float64"` to `field_solver.solve_field`.
-Core's reference defaults remain `eager` and `float32`.
+device and propagates failures. The former Core Python wrapper is not part of
+this checkout.
 
 - `target_xyz` has shape `(Z, Y, X, 3)`. The last axis gives the X, Y and Z
   components of a physical gradient. Use the same length unit for spacing
@@ -153,10 +152,8 @@ receipt. Budget for the whole field in memory. Both accept `field_atol`.
   when `info["inner_converged"]` is true. The error bound needs a persistent
   quadratic anchor or a translation-invariant objective.
 
-Core exposes `kernel="native"` on `field_schwarz.solve_schwarz`. For
-`field_solver.solve_field` and `field_constraints.solve_with_relations`, use
-`kernel="native", dtype="float64"`. Core keeps the Python reference path
-by default.
+The former Core Python wrappers are not part of this checkout. These SDK
+entry points use the native host engine directly.
 
 ## Optional CUDA backend
 

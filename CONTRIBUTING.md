@@ -12,8 +12,10 @@ Run `make spec-check` to validate the register. Run `make spec-trace` to inspect
 The [specification audit](docs/spec-audit.md) records the original review.
 To replay the evidence, use the [snapshot that includes the results](https://github.com/LimeGS/sprezzatura/tree/a1634952c60286c4e749bb408f80328902929dae).
 
-Before you replace a scientific function, check the Python and C++ inventory.
-For an interface change, [compare the operation routes](docs/migration/native-studio.md) and [test Studio on localhost](docs/guides/studio/runbook.md).
+Before you replace a scientific function, check the native inventory and
+compatibility routes. For an interface change,
+[compare the operation routes](docs/migration/native-studio.md) and
+[test Studio on localhost](docs/guides/studio/runbook.md).
 
 The repository rules cover boundaries, controlled English, verification and handoff.
 Never weaken a check to make it pass.
@@ -133,14 +135,14 @@ The wheel requires external contract and migration files. Keep this test separat
   Add `SOURCES=/absolute/path` to check six original Git identities in clean sibling clones.
   See [active sources](provenance/active.lock.json), [historical sources](provenance/sources.lock.json),
   [reviewed changes](provenance/import.json) and [rollback](docs/migration/rollback.md).
-- Run `make deps-audit` to check the static catalog.
-  Run `make history-check HOST=1 CLI=/path/to/winding-field-cli CORE=/path/to/winding-field` to compare the historical source parser with the snapshot.
-  Verify the deployed image separately.
-- With a frozen external Core checkout and CPU dependencies, run `make parity CORE=/path/to/winding-field CAMPAIGN=/new/external/path`.
-  Omit `CORE` to compare against the rational oracle alone.
-  Use `make baseline CORE=/path/to/winding-field CAMPAIGN=/different/new/path` to record the original API.
-  Never overwrite an earlier campaign. See the [measurement protocol](docs/migration/benchmarks.md) and ramp fixture.
-- To compare the stage throughput of two machines, run the [stage benchmark](docs/guides/operations/benchmark.md) on each.
+- Run `make parity BINARY=build/cpp/sprezzatura-native` to compare the native
+  executable with the independent rational oracles. Use
+  `make verify-pilot BINARY=build/cpp/sprezzatura-native` for the fast checks
+  and native oracles together. Verify the deployed image separately.
+- Never overwrite an earlier paired measurement campaign. See the
+  [measurement protocol](docs/migration/benchmarks.md) and ramp fixture.
+  To compare the stage throughput of two machines, run the
+  [stage benchmark](docs/guides/operations/benchmark.md) on each.
 - Review [migration checks](.github/workflows/migration.yml), [Lean proofs](.github/workflows/lean-pilot.yml) and [GPU checks](.github/workflows/gpu-qualification.yml).
   Follow the [private runner guide](docs/migration/ci-runner.md) to enable CI.
   Merge a pull request after its fast checks pass. Check the nightly Linux and Lean results before a release.

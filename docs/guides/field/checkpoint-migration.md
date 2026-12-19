@@ -54,17 +54,19 @@ native session. Keep the source until independent verification is complete.
 
 ## Historical procedure
 
-Use `sprezzatura migrate` to import a complete, stopped CPU sweep into a new
-native run. The operation preserves the decoded field, observation support and
-hard anchors. The solver starts a fresh trajectory at cursor zero. Historical
-sweeps, convergence claims and Krylov vectors belong to the old solver. Normal
-resume continues to enforce its exact implementation identity.
+The former Python migrator imported a complete, stopped CPU sweep into a new
+native run. The operation preserved the decoded field, observation support and
+hard anchors. The solver started a fresh trajectory at cursor zero. Historical
+sweeps, convergence claims and Krylov vectors belong to the old solver. The
+current SDK refuses this conversion before writing; only archive and rollback
+are available. Normal resume continues to enforce its exact implementation
+identity.
 
 ## Prepare the source and destination
 
 1. Stop the source writers and supervisors.
 2. Preserve the old environment, configuration, external arrays and hashes.
-3. Install matching CLI, Core and SDK wheels, the native executable and the CPU library.
+3. Install the matching SDK wheel, native executable and CPU library.
 4. Select the [SDK command](../../ref/sdk.md) for `migrate` and `rollback`.
 5. Use a private local filesystem with advisory locks and atomic rename.
 
@@ -83,10 +85,13 @@ an untrusted writer. Rollback requires the pin.
 ## Continue with the native scientific block solver
 
 ```sh
-sprezzatura migrate "$RECIPE" "$OLD" "$NEW" --checkpoint-sha256 "$PIN"
-python -m winding_field prepared resume --output "$NEW/field"
-python -m winding_field prepared verify --output "$NEW/field"
+sprezzatura-sdk migrate "$RECIPE" "$OLD" "$NEW" --checkpoint-sha256 "$PIN"
+sprezzatura prepared resume --output "$NEW/field"
+sprezzatura prepared verify --output "$NEW/field"
 ```
+
+The first command refuses the legacy conversion before writing. The last two
+show the native continuation for a compatible destination.
 
 The default target, `blocks`, preserves the recipe's chunk, halo, order, precision
 and initial sweep budget. It uses the native block writer with exact encoding
@@ -100,12 +105,10 @@ not imply convergence or physical acceptance.
 ## Continue with standalone WFROWS1
 
 ```sh
-sprezzatura --spill-rows migrate "$RECIPE" "$OLD" "$NEW_ROWS" \
+sprezzatura-sdk migrate "$RECIPE" "$OLD" "$NEW_ROWS" \
   --target prepared --checkpoint-sha256 "$PIN"
-python -m winding_field prepared resume --engine native --native-spill-rows \
-  --config "$NEW_ROWS/recipe.json" --output "$NEW_ROWS/field" --native-iterations 128
-python -m winding_field prepared verify --engine native --native-spill-rows \
-  --config "$NEW_ROWS/recipe.json" --output "$NEW_ROWS/field"
+sprezzatura-native --spill-rows solve "$NEW_ROWS/problem.rows" "$NEW_ROWS/field" 128
+sprezzatura-native --spill-rows verify "$NEW_ROWS/problem.rows" "$NEW_ROWS/field"
 ```
 
 This path requires an equivalent CPU float64 [prepared problem](../../ref/sdk.md).
@@ -160,7 +163,7 @@ To recover a disposable copy after either trajectory has advanced, use the
 original trusted checkpoint pin and a third new directory.
 
 ```sh
-sprezzatura rollback "$NEW" "$RESTORED" --checkpoint-sha256 "$PIN"
+sprezzatura-sdk rollback "$NEW" "$RESTORED" --checkpoint-sha256 "$PIN"
 ```
 
 If the pin differs or a referenced chunk fails verification, rollback rejects
@@ -169,10 +172,8 @@ check that a wrong pin leaves no destination. On success, the command
 restores the published manifest, RUN record and referenced chunks byte for byte. It creates an empty writer lock. Runtime
 logs, derived products and stale generations are outside this snapshot.
 Keep the original external arrays and recipe at their recorded paths.
-For a saved request tied to the old output name, use the original Python
-environment's `verify_field(RECIPE, RESTORED)` and
-`run_field(RECIPE, RESTORED, resume=True)` from
-`winding_field.field_workflow` on the copy.
+The former Python field workflow is not available. Use the SDK rollback
+command and native verification on supported native runs.
 
 The SDK entry points are `sprezzatura.migration.migrate(recipe, source,
 destination, target="blocks", checkpoint_sha256=pin)` and

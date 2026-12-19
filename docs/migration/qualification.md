@@ -294,8 +294,8 @@ A missing or unreadable inventory can stop the check before it prints a result.
 
 Run `make test-ct SCIENCE_PYTHON=/path/to/science/bin/python OUT=/new/output`
 to configure the C++20 CT target, exercise its ABI and compare the shared
-library against the installed scientific sampler. Use the same three wheels
-as the other installed jobs. The comparison requires successful package
+library against the installed scientific sampler. Use the same SDK wheel as
+the other installed jobs. The comparison requires successful package
 identity and CTest checks. CPU verification and release qualification also
 run this chain. See [local grid sampling](../guides/surfaces/native-ct.md).
 

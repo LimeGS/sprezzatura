@@ -87,46 +87,36 @@ automatic turn segmentation and seam repair are outside this projection.
 
 ## Compare synthetic CPU geometry
 
-Run the comparison with the installed
-[scientific packages](../../migration/qualification.md) and a standalone build.
-Leave `WF_GEOMETRY_LIBRARY` unset so the angular reference uses NumPy.
+The former Python comparison is no longer part of this checkout. The
+following table records the synthetic comparisons it performed. It used
+absolute differences with zero relative tolerance. The native checks above
+cover current projection behaviour.
 
-```sh
-# historical comparison removed
-```
-
-The harness runs each native command with an empty executable search path.
-The following synthetic comparisons use absolute differences with zero
-relative tolerance. The bounds are regression checks for these fixtures.
-
-| Input | Reference | Checked result |
+| Input | Reference | Historical checked result |
 | --- | --- | --- |
 | Two overlapping cylindrical strips | `spiral_raster.rasterise` | Four output windows at each of 13 smoothing widths. Exact support and XYZ within `1e-9` µm. |
 | Three open disks | CLI Dirichlet and mean value equations, libigl element ARAP | Parent indices, boundary, faces and metric decision agree. UV error stays within `1e-9` µm. |
 | Open turn with holes | `spiral_sheets.fill_small_holes` and `grid_mesh` | Exact masks, original supported points and face order. Repaired XYZ within `1e-12` µm. |
 | Anisotropic ramp | CLI Lewiner tile, `original.make_map`, `read_turn` and `sample_ct_stack` | Exact extent and oriented area. LSCM edge lengths and decoded XYZ within `1e-8` µm. Exact layer samples and masks. |
 
-The disk test uses the numerical routines on meshes that already have a disk topology.
-It does not exercise the historical memory admission checks or cut selection.
-The ramp uses the native triangulation for both LSCM solvers.
-The two extractors can return different faces. No general topology equivalence
-or physical acceptance follows.
+The disk test used the numerical routines on meshes that already had a disk
+topology. It did not exercise the historical memory admission checks or cut
+selection. The ramp used the native triangulation for both LSCM solvers. The
+two extractors could return different faces. No general topology equivalence
+or physical acceptance followed.
 
 ### Symmetric folds
 
-The default comparison now includes folds with nearly equal radial
-errors. Run the original 32-column diagnostic separately with this command. The command returns a failure for any node over the same
-`1e-9` µm bound as the ordinary fold comparison.
+The historical comparison also included folds with nearly equal radial
+errors. Its 32-column diagnostic returned a failure for any node over the
+same `1e-9` µm bound as the ordinary fold comparison. That command is no
+longer part of this checkout.
 
-```sh
-# historical comparison removed
-```
-
-Here the 110 µm sheet spans Z from 0 to 5 and the 180 µm sheet spans Z
+The 110 µm sheet spans Z from 0 to 5 and the 180 µm sheet spans Z
 from 3 to 6, in µm. At Z = 4 the smoothed estimate can land within a few
 floating point steps of the midpoint. A different winner moves the
-output by 70 µm. The following table records discrepancies before the
-correction of the Gaussian and FFT paths on Linux x86-64 with
+output by 70 µm. The following table records historical discrepancies
+before the correction of the Gaussian and FFT paths on Linux x86-64 with
 NumPy 2.4.6 and SciPy 1.18.1. Counts can vary with CPU math routines.
 
 | Smoothing width (µm) | Nodes differing out of 224 |

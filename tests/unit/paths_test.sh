@@ -8,6 +8,9 @@ shopt -s globstar nullglob dotglob
 
 fail() { echo "$*" >&2; exit 1; }
 
+unexpected=$(git ls-files '*.py' | grep -Ev '^(python/sprezzatura|studio)/' || :)
+[[ -z $unexpected ]] || fail "tracked Python outside SDK and Studio: $unexpected"
+
 bash tools/repo/check.sh commands | jq -er '
     to_entries[] | .key as $key | .value[] |
     select(test("^(tools|tests|engine|python|studio)/")) | [$key, .] | @tsv

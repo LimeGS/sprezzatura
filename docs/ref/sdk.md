@@ -13,8 +13,8 @@ python -m pip install --no-index --no-deps --require-hashes -r science.txt
 export WF_SOLVER_LIBRARY=/absolute/path/to/libwf_solver.so
 ```
 
-Use the host library built from the same revision. The comparison install
-below adds the historical reference.
+Use the host library built from the same revision. Historical Core
+comparison installs are no longer built.
 
 ## Native scientific workflows
 
@@ -83,7 +83,7 @@ The SDK rejects unsupported configurations without switching solvers.
 For the separate in-process field solver, use
 [`sprezzatura.field.solve_field`](field-sdk.md). It accepts NumPy arrays and
 a matching [CPU](field-cpu.md) or [CUDA](field-cuda.md) library. For volumes
-that need multiple blocks use [Core dispatch](field-dispatch.md) or the
+that need multiple blocks use [field dispatch](field-dispatch.md) or the
 [native sweep workflow](../guides/field/native-sweeps.md) to manage windows and persistent state.
 
 ## Install and check the standalone session
@@ -251,9 +251,9 @@ Use a device run to qualify CUDA. A CPU refusal only verifies admission control.
 > and checkpoint importer. For the candidate use the [native handles](#native-scientific-workflows).
 
 For a checkout, first install the CPU executable as in [native.md](native.md).
-Use a Python 3.12 comparison environment with the locked external requirements.
+Use a Python 3.12 test environment with NumPy and SciPy.
 Set `BUNDLE` to a new build directory. The SDK wheel installs without
-historical Core; use `science.txt` from `make test-packages`.
+a historical Core environment; use `science.txt` from `make test-packages`.
 
 ```sh
 make test-packages OUT="$BUNDLE/packages"
@@ -332,31 +332,20 @@ global convergence. It uses the published mask and geometry. Keep the
 mesh directory separate from the solver workspace. Geometry previews are
 optional. CT sampling requires the original scan in the same spatial frame.
 
-For the [native sheet route](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/FLATTENING.md), use
-Linux x86-64 with CUDA 12 and the matching CLI's `cuda-slim` dependencies.
-This example selects the UUID of GPU 0 and assumes an isotropic level-zero
-scan at 8.64 µm per voxel. Set `CT_ZARR` to its path and adjust both scales
-for your scan. Pass the entire indexed bundle, including `MESH.json` and
-`mesh.sqlite`. The bundle already identifies the mesh levels.
+For sheet export, use the native recipe and CLI described in the
+[native sheets guide](../guides/surfaces/native-sheets.md):
 
 ```sh
-(
-  set -eu
-  [ "$(uname -sm)" = "Linux x86_64" ] || exit 1
-  gpu=$(nvidia-smi -i 0 --query-gpu=uuid --format=csv,noheader)
-  CUDA_VISIBLE_DEVICES="${gpu:?missing GPU UUID}" WINDING_SLIM_BACKEND=cuda \
-    winding-field export-sheets --mesh-bundle mesh-run \
-      --source "${CT_ZARR:?set the original CT path}" --level 0 \
-      --voxel-um 8.64 --pitch-um 17.28 --output sheets-run
-)
+CUDA_VISIBLE_DEVICES="GPU-..." \
+  sprezzatura sheets --config sheets.json --output sheets-run
 ```
 
-Missing CUDA fails the export. There is no CPU solver fallback in this
-example. The sheet quality gate can retry individual pieces as charts.
-Check the exit code and `sheets-run/SHEETS.json` together. Exit 4 means
-a pause or insufficient coverage. Inspect each `level-*/LEVEL.json` and
-the component TIFXYZ files before use. Numerical convergence and a
-completed export leave physical acceptance open.
+The recipe selects the scan inputs, levels and CUDA SLIM settings. Missing
+CUDA fails a CUDA-configured export; the native workflow does not switch to
+another solver. Check the exit code and `sheets-run/SHEETS.json` together.
+Exit 4 means a pause or insufficient coverage. Inspect each
+`sheet-*/render/receipt.json` and the component TIFXYZ files before use.
+Numerical convergence and a completed export leave physical acceptance open.
 
 ### Prepared storage and concurrent reads
 

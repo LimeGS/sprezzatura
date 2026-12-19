@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Audit pinned Git sources or recover the optional historical Core reference.
+# Audit pinned Git sources and the frozen import.
 set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd -P)
 src=$root/tools/repo/sources.cpp

@@ -95,12 +95,9 @@ directory with unused output paths.
    from that checkout's root in place of the guide's inline JUnit check.
    Require all 242 tests to pass with no skips.
 3. Run the archived guide's SDK test with `--sheets`.
-4. Return to the current checkout for the portable comparison:
-
-```bash
-SCIENCE_PYTHON="${CPU_PYTHON:?Set the installed CPU interpreter}" \
-  # historical comparison removed
-```
+4. Return to the current checkout and use the native CPU checks in the
+   [qualification guide](qualification.md). The former portable comparison
+   was removed.
 
 ## Historical solver checks
 

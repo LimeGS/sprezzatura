@@ -51,9 +51,10 @@ IDs and digest against the host matrix. Studio repeats this comparison
 with the parser captured inside the selected immutable CUDA image before
 generating or verifying its runtime lock. The parser digest excludes the
 interpreter and package paths. Review a mismatch before freezing any
-new contract. Use `make history-check HOST=1 CLI="$CLI" CORE="$CORE"`
-with the scientific interpreter to compare the source capture. All four
-candidate results per operation still require deployment evidence.
+new contract. Use
+`python studio/tools/studio_matrix.py --host --cli "$CLI" --core "$CORE"`
+with the historical scientific interpreter to compare the source capture. All
+four candidate results per operation still require deployment evidence.
 
 ### Earlier comparisons
 

@@ -1,8 +1,7 @@
 # Weighted sparse constraints on CPU
 
-[ConsensusOperator](../../engine/include/wf/consensus.hpp) implements the quadratic
-# historical reference removed
-It owns the input rows. A row describes a sparse linear observation, its
+[ConsensusOperator](../../engine/include/wf/consensus.hpp) implements the
+quadratic consensus objective. It owns the input rows. A row describes a sparse linear observation, its
 nonnegative weight and a target. Supply a signed 64-bit group per row.
 A nonnegative identifier shares a fitted offset with all rows of that group.
 An omitted group vector or a group of -1 fixes the corresponding offset at zero.

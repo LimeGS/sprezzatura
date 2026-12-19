@@ -1,6 +1,6 @@
 # Local Studio worker image
 
-Build the CPU worker from the same committed revision as the API. Stage only tracked CMake, engine, worker and Dockerfile inputs. Staging checks the SDK wheel against its tree and pin. If supplied a comparison bundle, staging also checks the reference but excludes it from the build context. The C++ worker image contains no Python wheel.
+Build the CPU worker from the same committed revision as the API. Stage only tracked CMake, engine, worker and Dockerfile inputs. Staging checks the SDK wheel against its tree and pin and rejects retired CLI or Core artifacts. The C++ worker image contains no Python wheel.
 
 ```sh
 make test-packages OUT=/tmp/sprezzatura-dist
@@ -13,9 +13,8 @@ Each output directory must be new. Staging returns `NOT_RUN`. The local build ch
 Staging uses Bash, Git, jq, GNU command-line tools and `unzip` on Linux.
 The [wheel check](../../tools/packaging/wheel_record.sh) compares the indexed
 digest, distribution metadata and source files with the committed project.
-Use the default distribution to stage without Core history. A comparison
-distribution requires the [archived Core tree](../../components/README.md)
-and a matching `reference.txt`. Keep `science.txt` limited to the SDK.
+Use the default distribution to stage. Staging rejects a Core package or
+reference artifact. Keep `science.txt` limited to the SDK.
 
 The builder runs the staged [shell verifier](../../deploy/native/verify_native.sh)
 in the read-only worker. It compares the measured SHA-256 with the separate

@@ -1,4 +1,4 @@
-// C-SRC-001: audit the frozen import and recover the optional historical reference.
+// C-SRC-001: audit the frozen import and historical source snapshots.
 #include <nlohmann/json.hpp>
 #include <openssl/evp.h>
 

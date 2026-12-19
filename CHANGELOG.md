@@ -16,10 +16,13 @@ The imported components keep their own logs, for example the [Core changelog](co
   Check installed SDK import origins before running the CPU session.
 - Limit fast CI to 15 minutes. Test the solver, CT and CPU inference on
   changes. Run full Release CTest, instrumented builds, static analysis
-  and full Core, Studio and Lean suites nightly or on request.
+  and Studio and Lean suites nightly or on request.
 - Remove historical Python Core restoration, reference packages, CLI
   comparison scripts and their checks. Qualification uses independent
   native oracles, SDK/Studio Python and Lean proof plus axiom audit only.
+- Remove the remaining historical Python Core references from SDK checks,
+  qualification branches and GPU automation. Active field SDK tests use
+  independent NumPy/SciPy/Fraction references.
 
 ### Field construction
 
@@ -33,10 +36,10 @@ The imported components keep their own logs, for example the [Core changelog](co
 ### Development
 
 - Run the [native CPU oracles](tools/oracles/README.md) with `bash tools/oracles/run.sh`.
-  Use `bash tools/oracles/replay.sh` for explicit historical comparisons.
+  Historical replay scripts were removed; keep archived evidence separate.
 - Build the paired CPU and stage benchmarks with `make bench-build`.
-  Freeze new locks with the native harness. Keep the
-  historical Core comparison separate.
+  Freeze new locks with the native harness. Keep historical comparisons
+  separate.
 - Added eleven OpenCode commands, six scoped agents and templates for experiments, commit messages and session handoff.
 - Updated native worker, SDK and installation guides. Added current Studio instructions, a decision index and checks for documentation drift and generated links.
 

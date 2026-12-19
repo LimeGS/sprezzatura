@@ -47,17 +47,12 @@ The isolated source faces are 85 on the square and 14 and 105 on the
 grid with a hole. A disconnected triangle adds a seventh chart with face
 120. The check covers the source index at each corner and the receipt digests.
 
-For an independent comparison, run the historical wheels
-against the compiled executable.
-
-```sh
-# historical comparison removed
-```
-
-The comparison adds a disconnected island to the perforated grid. It also
-checks the three coordinate planes, a reflection and a curved grid.
-It compares the ordered face IDs, per-corner source IDs and XYZ positions
-exactly. It verifies the receipt digests against the published files.
-Repeated eigenvalues in three dimensions and arbitrary near-ties remain
-outside this evidence. A matching partition does not establish physical
-sheet identity or the absence of self-intersections.
+The historical independent comparison used archived Python wheels against a
+compiled executable. It is no longer part of this checkout. It added a
+disconnected island to the perforated grid and checked the three coordinate
+planes, a reflection and a curved grid. It compared the ordered face IDs,
+per-corner source IDs and XYZ positions exactly. It verified the receipt
+digests against the published files. Repeated eigenvalues in three
+dimensions and arbitrary near-ties remain outside this evidence. A matching
+partition does not establish physical sheet identity or the absence of
+self-intersections.

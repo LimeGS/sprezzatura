@@ -1,13 +1,14 @@
 # Check the installed CLI and Studio together
 
 **Historical procedure.** The current stack uses the
-[native queue](../guides/studio/runbook.md). The following steps require
-the former CLI installation.
+[native queue](../guides/studio/runbook.md). The former Python CLI and Core
+wheels are no longer built or restored. The following steps require an
+archived historical environment.
 
 The Linux `installed-science` job now checks the native worker. Run the historical checks separately.
 Use a fresh checkout, Python 3.12, uv, Node 22 and the Chromium system libraries.
 Set `SCIENCE_PYTHON` to the absolute path of the Python executable in the
-environment that contains the installed CLI and Core wheels.
+archived environment that contains the former CLI and Core wheels.
 
 From the repository root, run these commands.
 

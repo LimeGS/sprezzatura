@@ -158,28 +158,21 @@ The pinned scientific reference supplied the expected robust fit and
 interval values in `engine/tests/correction.cpp`. Floating-point results
 can differ between the iterative and direct solvers.
 
-## Compare the installed reference
+## Historical installed comparison
 
-Use the historical wheels
-with NumPy and SciPy.
-The comparison invokes the native executable with an empty search path.
-
-```sh
-# historical comparison removed
-# historical comparison removed
-```
-
-The first command tests affine and lattice correction on both helical and
-parallel fibres. The second command isolates the parallel comparisons.
-Each model has three held-out splits. The test compares the gain decision,
-training and holdout counts, lag diagnostics, bootstrap intervals, support,
-model values and publication behaviour. It checks the field correction
-within `1e-8` sheets with zero relative tolerance. On Linux x86-64, all
-six helical cases passed. The maximum absolute difference was `5.90e-13` sheets.
+The historical comparison used the pinned Python wheels with NumPy and SciPy
+and invoked the native executable with an empty search path. It is no longer
+part of this checkout. It tested affine and lattice correction on both helical
+and parallel fibres, including an isolated parallel-only comparison. Each
+model had three held-out splits. It compared the gain decision, training and
+holdout counts, lag diagnostics, bootstrap intervals, support, model values
+and publication behaviour. It checked the field correction within `1e-8`
+sheets with zero relative tolerance. On Linux x86-64, all six helical cases
+passed. The maximum absolute difference was `5.90e-13` sheets.
 
 ### Drift on synthetic fibres
 
-The [comparison fixture](https://github.com/LimeGS/sprezzatura/blob/84326c988fd036377ed957be0eeb34dad5f78ca8/tests/integration/correction_reference.py) runs two models
+The archived [comparison fixture](https://github.com/LimeGS/sprezzatura/blob/84326c988fd036377ed957be0eeb34dad5f78ca8/tests/integration/correction_reference.py) ran two models
 on helical and parallel chains. Even-numbered chains fit the correction. Odd-numbered
 chains measure the change. The table reports the median absolute change in the
 angle-adjusted field over a 1 µm distance, in sheets, before and after correction.

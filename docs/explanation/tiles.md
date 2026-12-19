@@ -46,8 +46,7 @@ The comparison requires identical canonical NPY payloads inside each chunk,
 decoded fields, geometry, signs, masks and seam reports. It excludes random
 generation names, ZIP metadata and timing. It checks levels and phase offset
 to 1e-7 turn. The comparison requires both global convergence and physical
-acceptance to remain false. This check does not replace the separate absolute or free-gauge route
-# historical reference removed
+acceptance to remain false. This check does not replace the separate absolute or free-gauge route.
 
 ## E2 experiment with tile initialization
 

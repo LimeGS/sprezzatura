@@ -29,7 +29,7 @@
     "auxiliary_python_before": 288,
     "auxiliary_python_after": 0,
     "python_roots": ["python/sprezzatura", "studio"],
-    "boundary": "tests/unit/core_boundary_test.sh",
+    "boundary": "tests/unit/paths_test.sh",
     "notebooks": {"colab_bash": 15, "bash_cells": 58, "sdk_examples": 2},
     "oracle_reference": "0bd9397f5c50de377e88e714e9d41ccfaec51acb",
     "offline_options": ["WF_FIBRE_QUALITY", "WF_QUANT_OFFLINE"],
@@ -103,13 +103,10 @@
     "modules": 39,
     "auxiliary_python_files": 106,
     "reference_root": "components/core",
-    "restore": "make core-reference PYTHON=python3.12",
-    "runtime": "The default distribution contains native artifacts and SDK and Studio wheels. Studio reads stored mesh chunks via the SDK and host library.",
-    "comparison": "make reference-packages OUT=<new-path> adds the historical Core and pins both wheels in reference.txt.",
+    "runtime": "Historical Python Core sources are removed. The default distribution contains native artifacts and SDK and Studio wheels. Studio reads stored mesh chunks via the SDK and host library.",
     "isolation_check": "python/sprezzatura/tests/sdk_without_core.py",
     "checkpoint_validation": "Archive and rollback use the writer's bound library across chunks. Studio reads partial support under a shared lease.",
-    "recovery_check": "python/sprezzatura/tests/native_blocks.py checks traversal membership and coarse resume against the reference solver.",
-    "scope": "Reference distribution preserved. Full numerical parity remains unqualified."
+    "scope": "Historical Core tree retained only for source provenance and Lean proofs. Full numerical parity remains unqualified."
   },
   "core_verification": {
     "candidate": "ec7698a520f42df906ff8bb22d114953c7b2d235",
@@ -126,7 +123,7 @@
     "core_multi_gpu": {
       "candidate": "f958a901850428f183ac33e328fdbbd215b33a95",
       "status": "PASS",
-      "scope": "The separate compare-gpus check rejected the earlier run on GPU 0 alone. Coordinating both workers preserved the checkpoint handoff and all three final FP64 fields.",
+      "scope": "The historical compare-gpus check rejected the earlier run on GPU 0 alone. Coordinating both workers preserved the checkpoint handoff and all three final FP64 fields.",
       "full_solves_by_device": [19, 17],
       "resumed_solves_by_device": [13, 11],
       "field_sha256": "5a2cb6c3f770fb5f24fec506235737e2ce5a1bc590ca59bae0bd6bf1d1fe9fdd",
@@ -140,7 +137,7 @@
     "implementation": "3a696a0",
     "qualified": false,
     "scope": "Native CT preparation, CPU grid PCG and local Schwarz. CUDA 13.0 build for sm_89.",
-    "benchmark": "benchmarks/fields.py",
+    "benchmark": "benchmarks/fields.cpp",
     "benchmark_base": "de252f176e718947b28cd4b0b7527355cf04dfa5",
     "fixture": "PHerc0139/w035, 17 x 80 x 80, numerical crop, no fibre rows",
     "cpu": "AMD EPYC 9V74, four vCPU quota, WF_FIELD_THREADS=4",
@@ -795,7 +792,7 @@
     "open_checks": [
       "make docs-check (Doxygen unavailable on this VM)",
       "python/sprezzatura/tests/cuda_field.py cell and identity checks on a GPU",
-      "python/sprezzatura/tests/native_relations.py with Core and PyTorch",
+      "python/sprezzatura/tests/native_relations.py with the independent oracle",
       "macOS export list"
     ],
     "qualified": false,
@@ -2412,7 +2409,7 @@
       "changed": 13,
       "deleted": 0,
       "tree_reconciliation": "PASS",
-      "command": "python tools/sources.py",
+      "command": "make sources-check",
       "upstream_hash_only": 7
     },
     "closed_scopes": {
@@ -3593,28 +3590,24 @@
   },
   "next_commands": [
     {
-      "where": "original CLI checkout on isolated Linux with readable memory cgroup, disk reserve and pinned Core",
-      "command": "python tools/verify.py --baseline ce32ca0981124f48cdaff64d4c01411054ab105e"
+      "where": "candidate root with Python 3.12, Lean 4.19.0, Studio and browser dependencies, and a fresh OUT outside the checkout",
+      "command": "SCIENCE_PYTHON=/path/to/science/bin/python PYTHON=/path/to/python make verify OUT=/path/to/new-output"
     },
     {
-      "where": "candidate root on that runner with REFERENCE_PYTHON set to the pinned interpreter and a fresh output path",
-      "command": "\"$REFERENCE_PYTHON\" tools/verify_cli_import.py --reference \"$CLI\" --output \"$OUT\" --steps review,flags,golden,e2e-demo,cross-version"
+      "where": "clean Linux GPU host after tools/ci/prepare_gpu.sh provisions the pinned environment, with one idle GPU and a fresh OUT",
+      "command": "SCIENCE_PYTHON=\"$WORK/science/bin/python\" OUT=\"$WORK/results\" bash tools/ci/qualify_gpu.sh \"$REVIEWED_SHA\" --single"
     },
     {
-      "where": "candidate root with separate interpreters and Lean as specified in docs/migration/qualification.md, fresh OUT",
-      "command": "make verify CORE=\"$CORE\" CLI=\"$CLI\" OUT=\"$OUT\""
+      "where": "the same provisioned GPU host with two distinct idle GPUs and a fresh OUT",
+      "command": "SCIENCE_PYTHON=\"$WORK/science/bin/python\" OUT=\"$WORK/results\" bash tools/ci/qualify_gpu.sh \"$REVIEWED_SHA\""
     },
     {
-      "where": "isolated Studio and candidate images after following docs/migration/image.md and studio/docs/RUNBOOK.md",
+      "where": "clean x86-64 Linux host with a Release build, locked Studio environment, Chromium, Docker Compose and private deployment inputs",
+      "command": "bash tools/qualification/private_pilot.sh /absolute/new/private-directory build/release"
+    },
+    {
+      "where": "isolated Studio and candidate images after following docs/migration/image.md, studio/docs/RUNBOOK.md and docs/migration/qualification.md",
       "command": "make runtime-check && make contract-check && make test-studio && make e2e"
-    },
-    {
-      "where": "candidate CLI on a provisioned NVIDIA runner",
-      "command": "WINDING_REQUIRE_CUDA=1 python -m pytest -q tests/test_slim_cuda.py"
-    },
-    {
-      "where": "candidate root, WINDING_SLIM_BACKEND unset, on a CUDA runner with candidate CLI installed",
-      "command": "make test-slim-cuda PYTHON=/path/to/cli/bin/python"
     }
   ],
   "rollback": "docs/migration/rollback.md",

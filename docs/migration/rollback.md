@@ -47,9 +47,10 @@ Review each phase before applying any changes in the disposable worktree.
 ## Select the recovery path
 
 For a complete prepared CPU block sweep, use the
-[verified checkpoint migration](../guides/field/checkpoint-migration.md) to start a
-new native trajectory and preserve a byte-exact rollback generation. Never
-point a standalone solver directly at a historical scientific directory.
+[checkpoint archive and rollback procedure](../guides/field/checkpoint-migration.md).
+Historical conversion to a new native trajectory is unavailable; preserve a
+byte-exact rollback generation with the SDK. Never point a standalone solver
+directly at a historical scientific directory.
 For a trusted, stopped pilot run make a private copy, retain the known-good
 generation ID and exact binary, and follow [native recovery](../ref/native.md).
 The tested procedure restored a paused CURRENT on a copy of a completed

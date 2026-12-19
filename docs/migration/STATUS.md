@@ -85,6 +85,18 @@ with SHA-256
 This is local verification evidence, not release qualification. The private
 matrix remains open.
 
+At `e382466` on `feat/remove-python-core`, a clean-tree local `make verify`
+passed all 37 jobs, including the restriction/gauge parity oracle
+(`field-restrict`, 8 tests; log SHA-256
+`e34e1871f4c67fd4f96d47dce96c402a3260cd5418bd001eaab29cf1be9bb2a5`) and the installed arrays SDK checks in a NumPy-only
+environment (10 tests; log SHA-256
+`d7251bfb0294181096cda6db422b5434155ba286f62cd2928f0ca1c205842f9a`). The receipt is recorded at
+[`records/evidence/native-verify-e382466.json`](../../records/evidence/native-verify-e382466.json)
+with SHA-256
+`5d841e899d7355aca830490122a359f2a7ac1ed8ee74fa88bab821032cf94a5d`.
+This is local verification evidence, not release qualification. The private
+matrix remains open.
+
 At `457ac5f`, the private matrix used the reviewed revision and all four
 component trees. It reported 247 open requirements: 240 operation checks,
 the Studio inventory, five campaign checks and P01. Of the 60 historical

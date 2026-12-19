@@ -304,6 +304,19 @@ string normalized(string value) {
     return end ? value.substr(start, end - start) : "";
 }
 
+bool host_observation(const Json& data) {
+    return data.value("scope", Json{}) == "route comparison only" ||
+           has(data, {"historical_path", "historical_check", "disposition"}) ||
+           data.contains("profile_checks_passed") || has(data, {"cli", "dispatch", "endpoint"}) ||
+           has(data, {"group", "rows", "inventory"}) || has(data, {"operation_id", "host_path", "status"}) ||
+           has(data, {"record_sha256", "workspace_sha256"});
+}
+
+bool contains_observation(const Json& data) {
+    if (data.is_object() && host_observation(data)) return true;
+    return data.is_structured() && std::ranges::any_of(data, contains_observation);
+}
+
 bool incomplete(const Json& data, bool receipt = false, bool results = false) {
     static const Names kinds = {"CHECKPOINT", "FILE_CHANGE", "RESPONSE", "ROUTE", "CLASSIFICATION"};
     static const Names statuses = {
@@ -319,9 +332,7 @@ bool incomplete(const Json& data, bool receipt = false, bool results = false) {
         return status.ends_with("_DIAGNOSTIC") || statuses.contains(status) || kinds.contains(status);
     }
     if (!data.is_object()) return false;
-    if (data.contains("profile_checks_passed") || has(data, {"cli", "dispatch", "endpoint"}) ||
-        has(data, {"group", "rows", "inventory"}) || has(data, {"operation_id", "host_path", "status"}) ||
-        has(data, {"record_sha256", "workspace_sha256"}) || kinds.contains(normalized(data.value("kind", ""))) ||
+    if (host_observation(data) || kinds.contains(normalized(data.value("kind", ""))) ||
         (data.contains("status") && (!data.at("status").is_string() || incomplete(data.at("status"), false, true))) ||
         data.value("skipped", Json(false)) != false || data.value("fallback", Json(false)) != false ||
         data.value("delivery_verified", Json(true)) != true ||
@@ -329,7 +340,10 @@ bool incomplete(const Json& data, bool receipt = false, bool results = false) {
         return true;
     // Current results can be indexed by operation ID at any depth. A restart may retain prior pauses.
     for (const auto& [key, child] : data.items()) {
-        if (key == "history") continue;
+        if (key == "history") {
+            if (contains_observation(child)) return true;
+            continue;
+        }
         if (receipt && key == "products") continue;  // Path-to-digest bindings are verified separately.
         if (key != "checks") {
             const bool indexed = key.starts_with("wf.") || key == "result" || key == "results" || key == "operations";

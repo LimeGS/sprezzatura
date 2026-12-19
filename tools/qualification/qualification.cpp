@@ -337,7 +337,9 @@ string junit_status(const fs::path& path, Json& skipped) {
         }
         if (!counts["tests"]) return "FAIL";
         for (const auto& [key, count] : counts) {
-            if (attribute(suite, key.c_str()) != std::to_string(count)) return "FAIL";
+            const auto value = attribute(suite, key.c_str());
+            // ctest omits the errors attribute because it records failures only.
+            if (!(key == "errors" && value.is_null()) && value != std::to_string(count)) return "FAIL";
             totals[key] += count;
         }
         skipped.insert(skipped.end(), reasons.begin(), reasons.end());

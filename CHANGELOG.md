@@ -8,6 +8,10 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+- Reject native route comparisons and their rows as operation products
+  during release qualification, including copies in restart history.
+- Accept ctest JUnit reports, which omit the errors attribute, during
+  verification without weakening test and failure counts.
 - Verify the worker executable and SDK image libraries with a shell script.
   Check installed SDK import origins before running the CPU session.
 - Limit fast CI to 15 minutes. Test the solver, CT and CPU inference on

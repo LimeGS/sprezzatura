@@ -1,4 +1,29 @@
 {
+  "native_qualification_457ac5f": {
+    "revision": "457ac5fed7941d6a3e1d31f88a0df98fe67c539e",
+    "qualified": false,
+    "phase": "P01",
+    "route_comparison": {
+      "same_path": 31,
+      "alternative": 17,
+      "unmapped": 8,
+      "retired": 4,
+      "sha256": "8b916773292baf40228eeffbe4dab3500590e13b6e6e6353b320c8f16841a2ca"
+    },
+    "private_matrix": {
+      "operation_checks_open": 240,
+      "global_checks_open": 7,
+      "state_sha256": "f2173136ffef64a736b7733a161f7e0038701c32dedd3e9a362a5780235229ac",
+      "report_sha256": "a02c51279ba68e0ebea80922ef7a4cf96482940147a165649b394f61ea63d549"
+    },
+    "sdk_profile": {
+      "tests_passed": 56,
+      "bare_runtime_case": "coupled",
+      "prebuilt_solver_sha256": "e309e1afc8b370f4ff3b2a0c50bf0a3d5839c9888d3d3e2fcb16efdc7a5e53ba",
+      "receipt_sha256": "b13c15c2aff04a7dd6877a0f26d6e9eef60a5003aeac6b5296dba01fd567208a"
+    },
+    "isolated_wheels_receipt_sha256": "d41cab57c9426cbfc0eb256339530d47441599ed5cc45ea35f9ddecd70b07dd7"
+  },
   "auxiliary_migration": {
     "baseline": "c5ec3d119280508e00774d982c7fabbbadad0b45",
     "auxiliary_python_before": 288,

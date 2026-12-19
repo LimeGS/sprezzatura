@@ -43,6 +43,106 @@ class Constraints:
         if not np.isfinite(self.group_sum).all():
             raise ValueError("nonfinite constraint group weight")
 
+    def constant_gauge(self, precision=np.float64):
+        dtype = np.dtype(precision)
+        if dtype == np.dtype(np.float32):
+            eps = float(np.finfo(np.float32).eps)
+            floor = math.sqrt(float(np.finfo(np.float32).smallest_subnormal))
+            fp32 = True
+        elif dtype == np.dtype(np.float64):
+            eps = float(np.finfo(np.float64).eps)
+            floor = math.sqrt(float(np.finfo(np.float64).smallest_subnormal))
+            fp32 = False
+        else:
+            raise ValueError("native gauge precision must be float32 or float64")
+        matrix = self.matrix
+        data = np.asarray(matrix.data, dtype=np.float64)
+        indptr = np.asarray(matrix.indptr, dtype=np.int64)
+        weights = np.asarray(self.weights, dtype=np.float64)
+        labels = np.asarray(self.groups, dtype=np.int64)
+        if not np.isfinite(weights).all() or np.any(weights < 0):
+            raise ValueError("invalid gauge weight or group")
+        if not np.isfinite(data).all():
+            raise ValueError("invalid gauge coefficient")
+        if fp32:
+            low, high = float(np.finfo(np.float32).tiny), float(np.finfo(np.float32).max)
+            for value in (*weights, *data):
+                if value and not low <= abs(float(value)) <= high:
+                    raise ValueError("gauge coefficient outside normal FP32 range")
+        rows = matrix.shape[0]
+        slices = [data[indptr[i] : indptr[i + 1]] for i in range(rows)]
+
+        def exact_same(a, b):
+            parts = []
+            for value in (*a, *(-np.asarray(b, dtype=np.float64))):
+                x = float(value)
+                if not math.isfinite(x):
+                    raise ValueError("invalid gauge coefficient")
+                remaining = []
+                for y in parts:
+                    if abs(x) < abs(y):
+                        x, y = y, x
+                    total = x + y
+                    if not math.isfinite(total):
+                        raise ValueError("constraint gauge exceeds binary64 range")
+                    low = y - (total - x)
+                    if low:
+                        remaining.append(low)
+                    x = total
+                if x:
+                    remaining.append(x)
+                parts = remaining
+            return not parts
+
+        bounds = {}
+        for i in range(rows):
+            weight = float(weights[i])
+            if not weight:
+                continue
+            total = 0.0
+            magnitude = 0.0
+            for value in slices[i]:
+                total += float(value)
+                magnitude += abs(float(value))
+                if not (math.isfinite(total) and math.isfinite(magnitude)):
+                    raise ValueError("constraint gauge exceeds binary64 range")
+            error = float(len(slices[i]) + 2) * eps * magnitude
+            label = int(labels[i])
+            if label < 0:
+                if math.sqrt(weight) * (abs(total) - error) >= floor:
+                    return True
+                continue
+            lower, upper, lower_weight, upper_weight = bounds.get(
+                label, (-math.inf, math.inf, 0.0, 0.0)
+            )
+            if total - error >= lower:
+                lower, lower_weight = total - error, weight
+            if total + error <= upper:
+                upper, upper_weight = total + error, weight
+            bounds[label] = lower, upper, lower_weight, upper_weight
+        for lower, upper, lower_weight, upper_weight in bounds.values():
+            mass = min(lower_weight, upper_weight)
+            if math.sqrt(mass) * ((lower - upper) / math.sqrt(2.0)) >= floor:
+                return True
+        first = {}
+        for i in range(rows):
+            if not weights[i]:
+                continue
+            row = slices[i]
+            label = int(labels[i])
+            reference = []
+            if label >= 0:
+                if label not in first:
+                    first[label] = row
+                    continue
+                reference = first[label]
+            if not exact_same(row, reference):
+                raise ValueError(
+                    "the absolute constraint gauge is not representable reliably "
+                    "in the selected dtype"
+                )
+        return False
+
     @property
     def digest(self):
         h = hashlib.sha256()

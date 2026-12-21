@@ -167,6 +167,11 @@ C-CLI-009 binds optional inference and online fetch to the administrator's queue
 The [worker checks](../tests/scripts/native-worker.sh) and [Studio checks](../studio/tests/integration/native_queue.py)
 cover admission and isolation. The CLI requirement rows retain their original acceptance criteria.
 
+The documentation audit against `b16108f` corrects the C-SDK-005 preconditions
+to match the [array SDK](ref/field-sdk.md) and its existing CUDA dispatch.
+SDK-014 through SDK-016 retain their statements and checks. Studio field
+admission still requires FP64 Jacobi PCG.
+
 ## Scientific scope
 
 Identify the domain, coordinates, orientation, spacing, arrays, boundary conditions and mathematical operation.

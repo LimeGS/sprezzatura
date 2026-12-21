@@ -83,13 +83,21 @@ Discover supported operations at `GET /v1/operations`. In native mode the servic
 
 | Tool | Use |
 | --- | --- |
-| `start_engine_run` | Submit a recipe and project revision IDs. Supply an `Idempotency-Key` to retry a submission safely. |
+| `start_engine_run` | Submit a recipe and project revision IDs. Supply an `Idempotency-Key` to retry a submission safely. Use `until`, `iterations` or `keep_sweeps` only when the operation supports them. |
 | `list_engine_runs` | Read pages of project jobs with a cursor. |
 | `get_engine_run` | Read state, digests and the verified result. |
-| `continue_engine_run` | Resume a checkpoint or verify a workflow. Set `chunk` for a streamed convergence audit when supported. |
+| `list_engine_attempts` | List the attempts for a run. |
+| `engine_attempt_events` | Read public progress for one attempt. Follow `next_cursor` for more events. |
+| `continue_engine_run` | Resume a checkpoint, verify a workflow or request a stop. Use `chunk` for streamed verification when supported. For `action="stop"`, supply the active `expected_attempt_id`. |
+| `list_engine_products` | List the products available for download. |
 | `download_engine_product` | Read a named product. MCP defaults to a 1 MiB range and returns base64 bytes. |
 
-Compose uses the CPU worker. A dedicated host can enable the [pinned CUDA field solver](../docs/ref/native-worker.md#optional-cuda-field-solver) for the `run` operation. In that case the Web form offers a CUDA example and MCP can submit the same resident solver settings. This configuration indicates authorization only. Check the GPU receipt before accepting hardware results. Deployment with real OIDC, data recovery, full scientific compatibility and hardware qualification are tracked on the [release checklist](../docs/migration/native-studio.md). Older CLI contract captures are retained as comparison data.
+Compose uses the CPU worker. A dedicated host can enable the [pinned CUDA field solver](../docs/ref/native-worker.md#optional-cuda-field-solver).
+The Web form offers the `run` example when `cuda_probe_matches` is true and the worker is `ONLINE`.
+For MCP, use `run` with explicit `mode: "resident"` and `device: "cuda:0"` and select FP64 Jacobi PCG.
+Studio rejects this CUDA recipe for `plan`. Check the GPU receipt before accepting hardware results.
+The [release checklist](../docs/migration/native-studio.md) tracks deployment with real OIDC, data recovery, full scientific compatibility and hardware qualification.
+Older CLI contract captures are retained as comparison data.
 
 ## Security and support
 

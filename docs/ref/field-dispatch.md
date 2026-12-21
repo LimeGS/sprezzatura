@@ -1,29 +1,26 @@
 # Native block sweeps and dispatch
 
 The native workflow schedules [global sweeps](../guides/field/native-sweeps.md)
-through the C++20 engine. `solver.chunk`, `solver.halo`, `solver.device` and
-`solver.sweeps` select the block partition and update order. The
+through the C++20 engine. `solver.chunk` sets the core width. `solver.halo`
+is one. `solver.device` selects the backend. `solver.maxiter` sets the
+absolute sweep target. Override it with `--sweeps` on `scroll solve`. The
 [SDK blocks binding](../../python/sprezzatura/src/sprezzatura/blocks.py)
 exposes the same low-level crop geometry to Python callers.
 
 ## What runs where
 
-- The [host scheduler](../../engine/include/wf/plan.h) validates traversal and
-  orders preparation, worker submission and commits. It checks whether
-  a constraint crosses an active batch and refreshes stale exterior reads.
+- The [sweep implementation](../../engine/src/workflow/sweeps.cpp) orders
+  window solves and commits. See [parallel windows](../guides/field/native-sweeps.md#parallel-windows-and-cuda)
+  for the restrictions on coupled rows.
 - C++ builds the halo and fixed masks, [restricts stencils](../../engine/include/wf/restrict.h)
   to local CSR and shifts targets using the current exterior field. It keeps
   all members of a touched group, including rows with no local columns.
-- Local PCG uses [CPU Jacobi or AMG](../explanation/field-preconditioners.md) or
-  [CUDA Jacobi](field-cuda.md). The optional [coarse correction](../../engine/include/wf/coarse.h)
-  runs on the host. C++ assembles the trilinear Galerkin operator, reduces
-  residuals in block order, solves by direct factorization or AMG-PCG and
-  prolongs the correction. Set `coarse_factor` to an integer of at least
-  two on a full domain to enable it.
-- The host evaluates energy safeguards and previews the decoded candidate
-  before a guarded commit. The [checkpoint writer](../../engine/include/wf/checkpoint.h)
-  handles the exclusive lease, chunk encoding, hashes, durable publication
-  and recovery of the last committed generation.
+- Local FP64 PCG accepts `jacobi`, `amg`, `geometric`, `spectral` or `auto`
+  on [CPU](../explanation/field-preconditioners.md), subject to window geometry.
+  [CUDA](field-cuda.md) accepts `jacobi` and, with resident window rows,
+  `geometric`. The disk sweep recipe rejects `coarse_factor` and `sweeps`.
+- The host reopens the FP64 field and measures the global residual for
+  each committed sweep. It seals the workspace on convergence.
 
 ## CPU example
 

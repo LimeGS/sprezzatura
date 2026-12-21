@@ -239,7 +239,14 @@ For `infer`, `infer-tiles`, `fibres` and `winding`, set
 and consumer. In the consumer, set `SPREZZATURA_PROVIDER` to its absolute
 path outside the worker root. Use a regular executable with no symbolic
 links or extra hard links. Set `STUDIO_ENGINE_CHECKPOINTS` to a JSON array
-of approved checkpoint digests. Leave `SPREZZATURA_NN_PRECISION_PROFILE`
+of approved checkpoint digests.
+
+Use an external provider that implements the selected protocol for `infer`
+or `infer-tiles`. The native `sprezzatura-nn` worker implements the
+`fibres` and `winding` streams. For that worker, also set
+`SPREZZATURA_NN_CHECKPOINT_SHA256` in the consumer environment to the
+single trusted checkpoint digest for that worker. The provider checks
+the file against this value on load. Leave `SPREZZATURA_NN_PRECISION_PROFILE`
 unset. The [request](workflow-sdk.md#project-operations) binds each model
 input to a project revision. To authorize CUDA inference, restrict the
 visible devices and set `STUDIO_ENGINE_INFERENCE_CUDA=1` on both services.

@@ -123,6 +123,12 @@ dist/bin/sprezzatura field --source scan/ct.npy --voxel-um 1 \
     --sheet-step 1 --frame fixture --calibration synthetic --output direct
 ```
 
+The short form accepts `--device`, `--dtype`, `--method`, `--mode`,
+`--preconditioner`, `--rtol` and `--maxiter`. Use `--iterations` only for
+an absolute CPU session budget. `field` stops at the field stage. To set
+an explicit stage limit, use `run --until`. Set `solver.profile` in a
+resident recipe.
+
 Use `--config` for anisotropy, nonzero origins, predictions, constraints
 or sampling a second source. The reader resolves relative inputs from
 the canonical recipe parent. Supply nonblank `frame` and `calibration`
@@ -230,10 +236,11 @@ several consecutive turns.
 
 For a solve, add `fixed` with NaNs at free nodes, integer `pairs` with
 `pair_weight`, or both `reference` and `reference_weight`. A `constraints`
-NPZ has exactly `nodes`, `coefficients`, `shape_zyx`, `weights`, `targets`
-and `groups`. The file interface uses rectangular stencils. The SDK
-also accepts CSR. For lower bounds use `lower` with `nodes`,
-`coefficients`, `weights` and `targets` under the relations method.
+NPZ requires `nodes`, `coefficients`, `shape_zyx`, `weights`, `targets`
+and `groups`. For lower bounds use `lower` with `nodes`, `coefficients`,
+`weights` and `targets` under the relations method. Native recipes accept
+an additional `indptr_v1` in either archive for [CSR stencils](../ref/native-solve.md#inputs).
+Omit it for rectangular stencils. Historical recipes require rectangular stencils.
 
 Instead of a constraint file, supply `fibres` with an [AFV v1](../guides/field/native-afv.md)
 path in `afv`, optional `geometry`, `source`, `max_pairs` and `weight`.
@@ -252,8 +259,8 @@ the workflow excludes rows with unsupported contributing corners. With
 
 * The default `solver.mode` is `resident`. [PCG](../ref/native-solve.md) runs
   in CPU FP64 with Jacobi, `rtol` 1e-8 and `maxiter` 4000 by default.
-  The CPU also supports FP32 Jacobi, FP64 AMG
-  and spectral preconditioning, Schwarz, robust grouped relations and
+  The CPU also supports FP32 Jacobi, FP64 AMG, geometric, spectral
+  and automatic preconditioning, Schwarz, robust grouped relations and
   an optional `field_atol` certificate. Method-specific restrictions are
   checked. A failed residual or certificate prevents field publication.
 * The `session` mode writes WFROWS1 and uses the checkpoint engine for
@@ -273,7 +280,7 @@ the workflow excludes rows with unsupported contributing corners. With
   halo and sweep metadata do not select a new CPU schedule. It selects
   spill storage when the node or grid edge count exceeds resident limits.
   Unsupported advice, cache and execution settings are rejected.
-* Use `--until prepare|field|mesh|flatten|render` to limit new work.
+* Use `--until prepare|field|mesh|flatten|render` with `run` or `resume` to limit new work.
   Select a stage from the plan. An earlier limit leaves later committed
   stages intact.
 
@@ -358,7 +365,8 @@ levels. The
 
 For the optional CUDA field plugin configure `-DWF_CUDA=ON`, set
 `WF_CUDA_LIBRARY` to the absolute canonical library path and request
-`solver.device` such as `cuda:0` with Jacobi and resident mode. cuDSS
+one `solver.device` such as `cuda:0` in resident mode. Use Jacobi in
+FP32 or FP64, or geometric preconditioning in FP64. cuDSS
 SLIM is a separate `-DWF_CUDSS=ON` build. Set `WF_SLIM_LIBRARY` to the
 canonical path and `surface.cudss` to the matching SHA-256. An explicit
 GPU request fails if the backend cannot run. GPU accuracy, memory and

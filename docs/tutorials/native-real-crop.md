@@ -71,3 +71,57 @@ The final `REAL_CROP_PASS` record applies to the selected mode.
 `physical_review` remains `unassessed`. Record the executable,
 backend hashes and device identities separately. Retain only numerical
 receipts in CI.
+
+## Prepare a separate Paris4 winding pilot
+
+Use a private directory outside Git. Keep CT, labels, coordinates, weights,
+plans and images there. Read the [Spiral data terms](https://dl.ash2txt.org/LICENSE.txt)
+and [ScrollPrize coordinate conventions](https://github.com/ScrollPrize/villa/blob/066e192acc50915847102196209f1b9a5c7d4d71/scrollprize.org/static/data/datasets/spiral-input-PHercParis4-README.md).
+Reserve PHerc0139 for later evaluation with frozen settings. The rectified
+patch above tests the pipeline only.
+
+1. Select the ESRF scan `20260411134726`. Its L2 spacing is 9.6 µm.
+   Keep winding points and the axis in XYZ L2 indices. Convert L0 fibre
+   samples with the [voxel centre rule](../guides/models/fibre-quality.md).
+   Keep files without an explicit frame separate. Do not mix acquisitions.
+2. Count absolute, relative and same-wrap points separately in 128³ cells.
+   Count each fibre once per cell. Rank 512³ crops on the cell lattice.
+   For the first crop, exclude a 24-sample border and maximize the product
+   of the three point counts. Require distinct labels within each relative
+   collection and distinct positions within each same-wrap collection.
+   Record collection counts as well. Dense samples from one curve are correlated.
+3. Assign whole regions and collections before solving. Exclude related
+   fibres, patches and ancestor products across partitions. Check model
+   training provenance before claiming an independent test.
+4. Keep the full L2 Zarr shape when using absolute window indices.
+   Inventory every required chunk by path, size and SHA-256. A missing
+   chunk can decode as zero. Stop if any required file is missing.
+5. Use the [WSM v3 pin](../guides/field/native-networks.md#winding-surface-v3)
+   with the [winding stream](../guides/field/native-winding.md). In the plan,
+   start 192³ windows at offsets 0, 160 and 320 from the crop start along
+   each ZYX axis. The 27 windows overlap by 32 samples. Use the level
+   origin in the plan. At ratio 4 the output grid is 128³ with 38.4 µm
+   spacing. Its XYZ origin is the level origin plus 9.6 µm times the XYZ
+   crop start. The last node is at sample offset 508 on each axis.
+6. Require `READY`. Repeat the command with the same inputs and require
+   27 retained windows and zero new predictions. Check the provider,
+   checkpoint, device, precision and normalization in `winding_receipt.json`.
+   Bind its `manifest_sha256` to the [field recipe](../guides/field/native-winding-import.md).
+   Start with resident CPU FP64 Jacobi PCG, `rtol` 1e-10 and a budget of
+   4,000 iterations. Keep `sheet_step` at one nominal turn for this pilot.
+
+```sh
+sprezzatura plan --config field.json
+sprezzatura field --config field.json --output solve
+sprezzatura verify --output solve --chunk 32
+```
+
+Require a complete field, solver and verification convergence,
+`streamed.global_converged`, positive observed support and zero anchor
+error. Keep the residual, right-hand-side norm, mask and overlap diagnostics.
+Treat each local solve as a separate gauge. Before assessing absolute
+turns, establish the sign and offset from independent calibration and
+connect the field to the evaluation region. Report coverage, signed
+relative errors, same-wrap drift by distance, seam jumps and CT alignment
+separately. Review folds and sheet contacts on registered CT sections.
+Keep physical review open if these measurements are unavailable.

@@ -110,7 +110,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Inputs** Supply `(Z,Y,X,3)` XYZ gradients, positive ZYX weights and positive XYZ spacing. Optional anchors use NaN for free nodes. The default uses FP64 Jacobi, `rtol=1e-5` and `maxiter=4000`.
 
-**Preconditions** Keep caller buffers unchanged until return. Use the [CPU](../ref/field-cpu.md) or [CUDA](../ref/field-cuda.md) numerical domain. CUDA accepts Jacobi only.
+**Preconditions** Keep caller buffers unchanged until return. Use the [CPU](../ref/field-cpu.md) or [CUDA](../ref/field-cuda.md) numerical domain. CUDA accepts Jacobi and resident FP64 geometric preconditioning. FP32 and compact cell rows require Jacobi.
 
 **Postconditions** The caller receives an independent FP64 field and a receipt. The receipt identifies the device, kernel, precision, library digest and stopping reason.
 

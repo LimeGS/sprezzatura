@@ -45,6 +45,36 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 - [OpenCode](../guides/development/opencode.md) supports independent review,
   experiment records, handoff and documentation audits.
 
+## Integration review and Paris4 preparation
+
+The local integration commit `6588bbf37ed1b2a9368c89ead948268c0b563957`
+consolidates the parity changes against `b16108f`. The independent static
+review **blocks integration**. The earlier results below apply to their
+individual batches. Reproduce these cases on the same candidate before
+changing the implementation:
+
+| Case | Observation | Acceptance check |
+| --- | --- | --- |
+| Studio run schema | The saved HTTP and MCP WSM states from `parity.ro4bz4JJ` include `checkpoint_sha256` and `inference_cuda`. The closed `ENGINE_RUN` schema omits them, `precision_profile_sha256` and `online`. | Validate queued and terminal CPU, CUDA, profiled and fetch responses against OpenAPI and MCP. Reject invalid digest and boolean types. |
+| Inline Schwarz | The queue checks zero halo before the inline CT reader has derived the shape. | Compare `plan` and `run` on a 6 × 8 × 32 CT in both forms. Accept one block of width 32. Reject width 16 with zero halo. |
+| Incompatible solver options | The queue checks `coarse_factor` and root fibre keys. Inline options use `coarse-factor`. Native recipes nest the inputs under `fibres`. | Reject factor 1 and incompatible Schwarz fibre inputs before an attempt is published. Check both representations. |
+| Prepared storage | The SDK-009 budget regression calls a private converter. | Test public `PreparedRun` with 191,488 edges. Distinguish explicit resident row limits from automatic historical spill and record when observation files are read. |
+
+The documentation pass covered selected SDK examples, dispatch, inference,
+Studio and the [real crop procedure](../tutorials/native-real-crop.md).
+The complete documentation audit, generated help review, site build and
+combined checks are pending. Both SSH routes to the temporary compute server
+refused connections. Work stops at preparation. Authorization for the
+existing runner covers automatic PR and merge workflows only.
+
+The private Paris4 inventory includes a density map, three development
+regions, one validation region, one reserve and an extra absolute control.
+Only the first CT crop is staged. The 60/20/20 split counts the five main
+regions. It does not establish independent ancestry or model training
+exclusion. The static geometry review covered a summary of the plan.
+No inference, field solve or physical assessment has run on these crops.
+PHerc0139 remains reserved for external evaluation.
+
 ## Verification and limits
 
 The parity audit at `b16108f` found five P0, 40 P1 and 18 P2 issues.

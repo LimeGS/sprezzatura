@@ -45,9 +45,9 @@ distances in the same unit.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `window` | 128 | Samples per window axis. A multiple of 64, from 64 to 512. |
-| `border` | 16 | Samples that each window discards on every face. An even number. |
+| `border` | 16 | Samples discarded on each face. Use an even number from 0 to 96, less than half the window. `ridge` requires at least 8. |
 | `batch` | 4 | Windows per request to one worker, from 1 to 64. |
-| `precision` | `bf16` | `bf16` runs the network under BF16 autocast. `fp32` does not. |
+| `precision` | `bf16` | Select BF16 or FP32 activation storage in the native worker with `bf16` or `fp32`. |
 | `engine` | `eager` | Stream protocol setting: `eager` or `compile`. |
 | `air` | 0 | A window whose samples are all at or below this value is not predicted. |
 | `readers` | a quarter of the CPU budget, 1 to 8 | Threads that decode CT and cut windows. |
@@ -219,8 +219,9 @@ The receipt records these times in seconds.
 * A window other than 128 changes the statistics that the model normalizes
   with. No measurement of the effect on fibres exists.
 * No measurement of BF16 against FP32 on sheet changes exists.
-* No GPU has run this command. The times in this guide come from CPU
-  checks with a synthetic network and are not production measurements.
+* The times in this guide come from CPU checks with a synthetic network.
+  See [Paris4 fibre measurements](../models/fibre-quality.md) for separate
+  hardware runs and their limits.
 * The command writes no AFV database and no field constraint rows.
 
 ## Checks

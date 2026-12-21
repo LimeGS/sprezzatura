@@ -99,8 +99,10 @@ Use `capabilities()` for the supported subset. The binding generator reads `queu
 and `queue_excluded_options` from the native catalog. Rebuild the worker after changes.
 
 For `hash`, `inspect` and `verify-tifxyz`, use a recipe with a single
-`source` name and bind that name to a project revision. `plan` uses the
-same recipe and bindings as `run`. `scroll plan` computes the layout from
+`source` name and bind that name to a project revision. `plan` accepts CPU
+recipes and bindings for `run`. Studio reserves CUDA field solves for
+`run` with explicit `mode: "resident"` and `device: "cuda:0"` using
+FP64 Jacobi PCG. `scroll plan` computes the layout from
 the recipe and accepts an empty binding object. These queries and the
 [consensus evaluation](consensus.md) produce one terminal result. Check
 `resume` and `verify` in `capabilities()` before submitting a continuation.
@@ -260,6 +262,11 @@ the accepted names and types. Supply `source`, `voxel-um`, `sheet-step`,
 `frame` and `calibration`. Bind `source`, `fibres` and `fibres-geometry`
 to project revisions when present. Keep `iterations` and `until` outside
 the recipe. The worker owns the output directory.
+
+For a single-block Schwarz solve with zero halo, use an expanded recipe
+with `grid.shape_zyx`. The queue cannot establish that the inline CT fits
+one block during admission. See the [integration review](../migration/STATUS.md#integration-review-and-paris4-preparation)
+for this limitation and the open inference and fetch response schema issues.
 
 ```json
 {

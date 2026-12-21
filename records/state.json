@@ -198,7 +198,29 @@
       "reviewed_candidate": "parity.ahvz5qah",
       "reviewed_evidence": ["results.c8UvbEal", "results.rBXx8Gat", "results.ZPo7QrEJ", "results.TXN5s3PZ"]
     },
-    "broader_review": "PENDING",
+    "broader_review": "BLOCKED",
+    "integration_review": {
+      "candidate": "6588bbf37ed1b2a9368c89ead948268c0b563957",
+      "scope": "Static review of integration sources and prior evidence",
+      "high": ["Studio inference and fetch result schema", "Inline Schwarz zero-halo admission"],
+      "medium": ["Schwarz coarse-factor and nested fibre admission", "SDK-009 public PreparedRun evidence"],
+      "reproduction": "PENDING",
+      "documentation_audit": "PARTIAL",
+      "merge": "PENDING"
+    },
+    "paris4_pilot": {
+      "status": "PREPARATION_ONLY",
+      "scan": "20260411134726",
+      "level": 2,
+      "voxel_um": 9.6,
+      "regions": {"development": 3, "validation": 1, "reserved": 1, "absolute_control": 1},
+      "ct_crops_staged": 1,
+      "independence_review": "PENDING",
+      "inference": "NOT_RUN",
+      "field": "NOT_RUN",
+      "physical_review": "unassessed",
+      "external_evaluation": "PHerc0139"
+    },
     "scoped_reviews": {"P0": 5, "P1": 40, "P2": 17, "open": ["HIS-1"]},
     "catalogue_producers_cpu_review": {
       "candidate": "parity.JNpVhQRC",

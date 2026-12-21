@@ -47,6 +47,264 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Verification and limits
 
+The parity audit at `b16108f` found five P0, 40 P1 and 18 P2 issues.
+Independent reviews cover all five P0, 40 P1 and 17 P2 issues within
+the scopes below. `HIS-1` remains open.
+`CAT-4` passed CPU review on `parity.JNpVhQRC/results.KgU969ke`.
+The comparison covered 269 cases and bound 72 fields in 19 cases to
+their producers. It rejected a common boolean-to-integer change, missing
+or altered worker PIDs and CRLF in `COMMITTED`. Historical response
+checks cover only the fields retained by the baseline.
+Independent CPU review passed the five P0 cases on the frozen change
+`edges-p0.diff`: Zarr decoding, Zarr edges, coarse norms, verification
+recovery and C++ argument validation. On CPU candidate `parity.Rw3RfxwN`,
+independent review also passed `NUM-1` through `NUM-7` and `ABI-2`.
+On `parity.aVpE7UTZ`, `ABI-3` passed CPU review. The C11, C++20 and
+ctypes layouts matched for 33 structures and 246 offsets. The C callback
+probe passed Memcheck with zero errors and zero suppressions.
+`SDK-7` passed CPU review on `parity.L24txcKK`. The field receipt has
+16 common keys and five certificate keys. A requested bound that cannot
+be represented is present with a null value.
+`OPS-1` passed pilot review across separate CPU, GPU, TLS and recovery
+candidates. Release qualification still requires a single frozen revision.
+The callback regression on `parity.jKVskSKS` passed review. A stop
+marker created by `before_publish` prevented delivery and left the
+inbox empty. A later concurrent stop remains outside this test.
+`WEB-5` passed 25 identifier cases and 15 isolation cases on SQLite
+(`parity.JQEwdplk`). `CAT-2` passed 180 discovery queries and installed
+signature checks on `parity.1TXI1j48` with curl enabled.
+On `parity.kx4cFRjr`, CPU review passed `SDK-6` for the five compatibility
+arguments and both Zarr sampling modes, `CAT-5` for 16 producer identity
+crossovers, and `STU-12` for 22 continuations and three refinement cases.
+The same candidate reproduced a confidence collision between a bridge
+and a measured point on a different chain in the same family.
+On `parity.wUTxn2h1`, `API-6` passed 44 SQLite cases per transport.
+Two incompatible concurrent geometry declarations returned 200 and 409
+and produced one audit event. For `CFG-5`, 12 AFV downloads from verified
+revisions matched 24 local exports across six inputs. `CAT-6` passed
+discovery and denial checks for local MCP and Studio MCP. Typed inventory
+access through the main catalogue remains open.
+`SDK-9` passed local CPU review on `parity.JNpVhQRC`. The 710 calls
+included 14 typed WFROWS calls and 181 negative cases with independently
+specified causes. The checks covered PCG iterations, Schwarz sweeps,
+events and recovery from a previous generation.
+`CFG-4` passed CPU review on `parity.VGGLCi5b` for 87 cases and six
+additional page checks. Of the 87 cases, 59 included Studio. All six
+interfaces distinguished invalid width, invalid height and a conflict
+between pixel dimensions and physical pitch.
+On `parity.e7bHNccz`, the package, documentation, fast and pilot checks
+passed after restoring the approved Ridge requirements. This candidate
+precedes the prediction and winding metadata checks.
+On `parity.JNpVhQRC`, `CAT-3` passed CPU review for 694 arguments,
+92 aliases, 19 paused cases and eight stage comparisons. On
+`parity.Yj86JBKW`, 87 archive, rollback and conversion cases passed.
+Additional tests exposed invalid cursors accepted without `--order`.
+`SDK-10` passed review for historical uncompressed generations on
+`parity.ahvz5qah`. The 36 cursor checks include both order modes.
+The native reader also accepts DEFLATE with zlib. BZIP2 and LZMA
+remain Python-only. Conversion to `blocks` or `prepared` remains closed.
+`parity.9RwJtBHF` passed the package, documentation, fast and pilot
+checks before the bridge angle and Studio response schema changes.
+`CFG-3` passed CPU review on `parity.vdePBESg` with the subsequent
+profile documentation. The 200 cases covered 800 calls through the
+CLI and the C, C++ and Python interfaces.
+On `parity.erN6wrjS`, review passed `STU-4` for the 100 historical
+control cases: 44 completions, 41 pauses and 15 rejections.
+On `parity.GJbAAfki`, review passed `STU-3` for five prepared resume
+stages from two starting positions.
+On `parity.VoTFbLP6`, review passed `SDK-3` for the eight prepare and
+submit combinations and `SDK-5` for the installed CPU residual, including
+four device rejections. The installed module and library hashes are in
+`results.OMybVXrq` and `results.cyKMJvwW`.
+On `parity.oSV8yoGR`, review passed `SDK-2` for resident execution,
+session continuation, block verification and rejection of recipe changes
+and cursor rollback before workspace mutation.
+`SDK-4` passed for retention across 125 generations. A zero retention
+request left the paused workspace unchanged before a valid continuation.
+The same CPU review batch passed `STU-2` for 41 option comparisons and
+four alternatives, `STU-5` for nine input representations and 157 file
+pairs, and `STU-7` for delivery and isolation across 22 attempts per
+transport. `parity.emgALyi6` resolves the two `observed.npy` paths in
+the integration test and records eight passing browser tests.
+On `parity.Y3mQxGBP`, `WEB-3` passed 32 HTTP and MCP checks for UTF-8
+request sizes, revision integrity, document digests and worker progress.
+On `parity.eexJwLUc`, `CFG-1` passed independent CPU review across 77
+preparation contexts. The 25 controls and 237 mutations preserved 47 valid
+follow-up solves and rejected all 17 previously deferred failures at preparation.
+On `parity.LJl7nRJ3`, `NN-1` passed synthetic CPU review for profile
+selection and isolation across six interfaces (`results.mkgSxWca`).
+`NN-2` passed synthetic CPU review for fibre maps
+at depths 5 and 3. `API-2` and `API-3` passed review on SQLite with
+development identities. The checks included 688 role combinations and
+432 additional requests to real handlers. PostgreSQL 16 also passed 59
+filter cases and 32 additional checks on `parity.VuIJysFG`. OIDC and
+inference with authorized weights remain pending.
+On `parity.GodFsAzO`, `CAT-1` passed CPU review for 462 command and
+option pairs and 49 retirements, including the nine additional geometry
+commands. `API-4` passed CPU review for import recovery after interruption,
+remote consent and revocation over HTTP and MCP.
+On `parity.VuIJysFG`, `WEB-2` and `WEB-4` passed review for 38 transfer
+cases, 242 historical GET requests and nine mesh bindings.
+`API-5` passed CPU review for restoration, retention and the 64 TiB
+reservation limit on SQLite with development identities.
+On `parity.LZpCn93G`, `CFG-2` passed CPU review for 17 JSON and
+Schwarz cases across the six interfaces.
+`API-1` passed review for the six log streams, UTF-8 boundaries,
+historical attempts and SSE reconnection in both Studio modes.
+`STU-8` passed CPU review on `parity.GodFsAzO` for repeated stop requests,
+checkpoint recovery, verification and the distinct audit failure exit code 4.
+The same candidate passed `HIS-2` for eight historical actions, administrative
+permissions and idempotency. `SDK-8` passed for 134 geometry and site cases
+across six interfaces, including repeated inputs.
+On `parity.qfmQjMWB`, `WEB-1` passed CPU review for 2,125 HTTP/MCP
+comparisons and 38 additional cases. `STU-10` passed review for local
+development transport across 89 tools. HTTPS and OIDC remain pending.
+On `parity.rVJSMFWv`, `STU-10` also passed review for multipart downloads
+through six interfaces and rejection of a truncated response.
+On `parity.pdit0fSK`, all 37 `STU-1` starts ran through six interfaces.
+Tests reused the portable recovery recipe and a private WFROWS session.
+All six interfaces also loaded a WFROWS seed, evaluated five inline plans
+and retrieved a pinned Zarr chunk from Vesuvius Challenge Open Data
+(PHerc0009B, CC BY-NC 4.0). HTTP and MCP returned the original bytes
+in ranges. Both rejected online access without administrative authorization.
+`parity.uoOwHvdC` linked 109 pairs and 420 fields to 1,693 cases.
+Earlier comparisons included private worker errors and partial MCP downloads.
+The public comparison in `parity.pkvJCDgC/results.NBH87pDI` combined
+1,402 cases from `parity.wUTxn2h1` with 291 from `parity.pkvJCDgC`.
+It checked 10,158 diagnostics and 14,458 downloads per transport.
+The response schema pilot on `parity.jJa8aYb0` compared 418 cases and
+reproduced 1,344 observations. It checked the absence of 69 retired
+observations. A separate queue test exposed an undeclared session cursor.
+`STU-11` passed CPU review after the fix. `parity.5oVmeSlW` repeated
+the matrix and `parity.6fABSLQ9` rejected string iteration counts at
+both cursor locations. `STU-1` recorded the 14 inferred options in
+`parity.pkvJCDgC/results.utZWFhIF`. A separate test showed that
+`audit-surface` admitted a recipe with `args`.
+`parity.pkvJCDgC/results.DKTMeodG` repeated the public comparison on
+one candidate with the same counts. After the admission fix,
+`parity.7z5RtwF4` checked 294 exact rejection causes per transport across
+all 37 operations. `parity.LGD4FRpB` checked 66 assignments, their products
+and cross-project session rejection. `parity.FKnPsfJX` verified UVW
+diagnostics for CT level and spacing. `parity.GckVDN4l` passed 28 SDK
+tests. `STU-1` passed CPU review for that worker and the frozen matrix.
+`parity.Jed5NFhg` reconstructed the 1,402 general recipes to check the
+admission change. It did not repeat their scientific execution.
+The historical Studio suite had 25 failures on `parity.q9FPGVLH`.
+On `parity.aUaE3RtH`, 24 affected tests passed with the complete native
+build and frozen sources. The remaining profile test passed with uv
+0.13.13 in `results.iSqgjOhv`. The subsequent JSON admission fix passed
+review on `parity.6M0lQ0jB` (two targeted tests and three queue tests).
+HTTP accepted a registered Winding manifest. HTTP and MCP rejected an
+extra document even when its name matched a frame identifier.
+The `HIS-1` inventory (`parity.vdePBESg/results.zR3gxOv4/his1.json`)
+lists 1,381 parameters from 60 historical operations. The original
+comparison identified 31 matching paths, 17 alternatives, eight unmatched
+operations and four retired Atlas operations. Parameter conversion and
+physical equivalence require separate evidence.
+The parser replay in `results.htTDlmLz` stopped at a missing `tifffile`
+import. The temporary server became unreachable before a retry. The
+available synthetic inputs cannot establish physical equivalence.
+`parity.2BMuvBD1` passed fast checks, pilot verification, distribution
+tests, documentation checks and qualification planning before the final
+UVW diagnostic and Studio admission edits. Full checks on the combined
+candidate remain pending.
+On `parity.G8wREwyG`, `STU-6` passed CPU review for AFV geometry,
+9,234 physical rows and the analytical solution. `STU-9` passed for
+attempt events, cursors and diagnostics. Studio exposes `status`,
+`report` and `monitor` through run state and filtered events.
+These decisions cover the frozen changes and their stated CPU cases.
+Later interface changes require separate review.
+
+On tree `a961b1aaa1c32569a3ecb723b89c1cd4090152e9`, the native field
+pilot on two RTX 5090 GPUs passed (`parity.wA0l9gFx`). One and two GPUs
+produced identical field hashes through 11 sweeps on 209,475 nodes.
+On `parity.olfnhyL8`, both devices passed the FP32 and FP64 field oracles.
+One device passed the SLIM volume, planar and direct checks with
+cuDSS 1.0.0.35 (`results.Kh85sTST`).
+The full CT crop converged on one GPU. The two-sweep split crop tested
+restart and device order; it did not converge on CPU or two GPUs.
+WSM v3 with published weights and synthetic CT produced identical archives
+and manifests on one and two GPUs. Both runs reused all eight windows.
+The extended campaign `parity.lgDOe3Al` stopped at the device occupancy
+check. Physical review and release qualification remain open.
+The extended `make test-multigpu` repeat (`parity.qlP0FgPD`) passed on
+`c72fe610efb1627bbff473f29cb62aa7c75f38d8`. Its final receipts include
+the native pipeline, real crop, both device oracles, SLIM and its profile.
+`parity.ncEhKmBZ` passed both device oracles and workers, the pipeline,
+real crop, heuristic WSM FP32 and BF16, CUDA quantization and SLIM.
+These builds precede the fix for coincident points on different chains.
+`parity.G5pAke4s` repeated both workers, both oracles, the pipeline,
+the crop, heuristic WSM, both CUDA tests and SLIM after that fix.
+It precedes the corrections for rounded reach and weak links next to bridges.
+`parity.XLwz8Ov9` passed the same GPU checks after both corrections.
+It precedes the angular and nearest-neighbour fixes. The CPU reproduction
+on `parity.pkvJCDgC` rejected a straight diagonal and chose a more distant
+neighbour when both squared distances rounded to one.
+`parity.curTic3H` passed the GPU checks after those fixes. Reversing the
+device order also gave identical WSM archives and manifests on one and
+two GPUs with heuristic selection in FP32 and BF16. This build precedes
+the bridge angle correction. On CPU, `parity.ahvz5qah/results.ISzCNffB`
+split a straight diagonal into two chains at a turn limit of 1e-7 degrees.
+`parity.Ht7bsp8i` passed the GPU checks after the diagonal fix. Subsequent
+CPU tests on `parity.UHq6JELz` and `parity.64HG2Tuv` showed that rounding
+could erase a turn or a gap increment above 1.5 samples.
+`NN-3` passed CPU review on `parity.d1zrtd8Z` with eight gap checks,
+67 tracing cases and six interfaces. The same diff on `parity.ro4bz4JJ`
+passed the two CUDA tests, both device oracles, pipeline and crop checks.
+Heuristic WSM FP32 and BF16 passed through HTTP on one GPU and MCP
+on two GPUs on that candidate.
+On `parity.olfnhyL8/results.lDGZ535c`, Studio completed WSM v3 inference
+over HTTP on one GPU and MCP on two. With measured BF16 algorithms,
+the two tiles had identical probabilities, normals and feather weights.
+Phase differed by up to 0.00007439 and gradient components by up to
+0.000000984 (`results.sPINuGgG`). This comparison varies both transport
+and device count. It does not isolate the source of the differences.
+
+On tree `2a24bccee39173bc76a6302af905fc482846e9cd` (`parity.rLJtjoxj`),
+the heuristic algorithm selection produced equal values for all five
+arrays in both tiles over HTTP on one GPU and MCP on two GPUs, in FP32
+and BF16. The input was synthetic CT with published WSM v3 weights.
+The reverse comparison used MCP on the second GPU and HTTP on both.
+It also passed in both precisions. With channels last, both routes
+passed on two GPUs. The CUDA BF16 and quantization tests passed.
+Each GPU separately passed the Studio field comparison over both routes
+on 1,536 nodes. The largest absolute difference from CPU was below
+1.217e-13. These checks do not establish equivalence for measured algorithms.
+
+On CPU, `parity.xdi9RfO9` reproduced a rejected Ridge link at a positive
+slope. The corrected comparison retains the slope, slack and displacement
+separately. The Ridge, AFV and fibre stream tests passed. Independent
+review accepted the slope correction within this scope.
+On `parity.aVpE7UTZ`, 67 instrumented CPU cases checked that 32 Ridge
+and 24 Qual settings reached the native calls. `parity.JQEwdplk`
+repeated those checks and passed review for independent confidence
+at coincident positions across families. A separate translation test
+exposed a missed neighbor during lateral thinning (`results.qIhOgaeG`).
+The GPU build of the same diff (`parity.3XSsBARX`) passed the WSM
+heuristic FP32 and BF16 comparisons, field checks on both devices,
+pipeline, real crop, quantization and SLIM volume, planar and direct tests.
+
+On `parity.v7AE7qOD`, 36 HTTP and MCP checks passed for Original CT
+exports and rejections. A separate standalone array named `0` under a
+directory named `0` failed with its own attributes. `parity.1TXI1j48`
+passed review for 48 cases including a container with distinct attributes.
+The event writer
+test failed in parallel and passed ten isolated runs. Its cause remains
+open. On `parity.L24txcKK`, the SDK rejected submission and recovery
+while the queue stop marker was present.
+
+On `parity.6TTAz0cq`, WFROWS seed and resume matched the CLI in both
+HTTP/MCP orders. Each route rejected an incompatible seed and preserved
+the parent session. Both routes rejected invalid online Zarr origins,
+budgets and hashes. The build without curl rejected both online starts
+on `parity.jqiFcCPn`. A separate local HTTPS pilot (`parity.8A2ih752`)
+used two ephemeral OIDC identities and a private CA. Project lists and
+details matched through REST and the native MCP client. On
+`parity.uoOwHvdC/results.PP5uIV20`, both the CLI and shared library
+matched four REST responses each. Both rejected a missing private CA,
+an invalid PEM file and a hostname mismatch with a trusted CA. Production
+identity, runtime lock and deployment checks remain pending.
+
 At `96e138a`, the qualification tooling rejects native route comparison
 reports and their rows, including copies in restart history, and reads ctest
 JUnit suites without the optional errors attribute. Fast checks and the

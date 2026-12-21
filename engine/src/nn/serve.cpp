@@ -94,7 +94,7 @@ public:
         const auto path = directory/("timing-"+std::to_string(::getpid())+".json");
         const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
         if (fd < 0) return;
-        std::string json = "{\"batches\":" + std::to_string(batches) + ",\"windows\":" + std::to_string(windows) +
+        std::string json = "{\"engine\":\"native\",\"batches\":" + std::to_string(batches) + ",\"windows\":" + std::to_string(windows) +
                            ",\"seconds\":{";
         char text[64];
         for (std::size_t i = 0; i < seconds.size(); ++i) {

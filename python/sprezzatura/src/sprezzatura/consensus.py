@@ -131,7 +131,9 @@ class ConsensusOperator:
         self._adopt(lib, address, error, nodes, rows)
 
     @classmethod
-    def from_constraints(cls, constraints, *, library: str | Path) -> "ConsensusOperator":
+    def from_constraints(
+        cls, constraints, *, library: str | Path
+    ) -> "ConsensusOperator":
         """Copy constraint rows that provide a CSR matrix without importing SciPy."""
         matrix = constraints.matrix
         if matrix.format != "csr" or matrix.shape[0] != len(constraints.weights):
@@ -202,8 +204,44 @@ class ConsensusOperator:
     def diagonal(self) -> tuple[float, ...]:
         return self._evaluate(_DIAGONAL, (), self._nodes)
 
-    def residual(self, field: Sequence[float]) -> tuple[float, ...]:
-        return self._evaluate(_RESIDUAL, field, self._rows)
+    def residual(
+        self, field: Sequence[float], center_weights: Sequence[float] | None = None
+    ) -> tuple[float, ...]:
+        """Center each group without changing the operator or its energy weights."""
+        if center_weights is None:
+            return self._evaluate(_RESIDUAL, field, self._rows)
+        try:
+            residual = self._lib.wf_consensus_residual_v1
+        except AttributeError as exc:
+            raise EngineError(
+                "rebuild the library for custom consensus centering"
+            ) from exc
+        residual.argtypes = [
+            _Ptr,
+            _Floats,
+            _Size,
+            _Floats,
+            _Size,
+            _Floats,
+            _Size,
+            _Error,
+        ]
+        residual.restype = ct.c_int
+        values, weights = _doubles(field), _doubles(center_weights)
+        out = (ct.c_double * self._rows)()
+        error = ct.create_string_buffer(256)
+        if residual(
+            self._handle,
+            values,
+            len(values),
+            weights,
+            len(weights),
+            out,
+            len(out),
+            error,
+        ):
+            raise EngineError(error.value.decode("utf-8", errors="replace"))
+        return tuple(out)
 
     def energy(self, field: Sequence[float]) -> float:
         return self._evaluate(_ENERGY, field, 1)[0]

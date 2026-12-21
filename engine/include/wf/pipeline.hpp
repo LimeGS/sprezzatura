@@ -143,6 +143,7 @@ struct Recipe {
     bool align_signs = true;  ///< Synchronize tile signs over overlaps (`merge.align_signs`).
     double coarse_sigma_mm = 0.5;  ///< Smoothing of the coarse join in millimetres (`merge.coarse_sigma_mm`).
     SolveOptions solver;  ///< Solver options (`solver`).
+    std::string solver_profile = "native-v1";  ///< Base defaults before resident overrides.
     ResourcePolicy resources;  ///< Execution resources.
     SurfaceRecipe surface;  ///< Surface options (`surface`).
     bool persistent = false;  ///< True for a prepared session (`solver.mode` = `session`).
@@ -183,7 +184,7 @@ struct RunOptions {
     std::string until;  ///< Last stage to run. Empty runs the full plan.
     std::optional<std::size_t> iterations;  ///< Absolute iteration target of a prepared CPU session.
     std::function<bool()> stop;  ///< Polled at supported boundaries. True requests a pause.
-    /// scroll solve: keep the field of only this many latest sweeps.
+    /// Only scroll solve and scroll run: retain this positive number of latest sweep fields.
     std::optional<std::size_t> keep_sweeps;
 };
 

@@ -194,17 +194,50 @@ int main(int argc, char** argv) {
 
     // SDK-100: ABI version, identity and the doctor result of the library.
     expect(sz_abi_version_v1() == SZ_ABI_VERSION, "abi version");
+    double rows[48]{};
+    rows[6]=rows[15]=1;
+    int8_t codes[]{42,42};
+    expect(sz_classify_predicates_v1(3,2,rows,codes)==SZ_INVALID &&
+           sz_classify_predicates_v1(0,65537,rows,codes)==SZ_INVALID &&
+           sz_classify_predicates_v1(0,1,nullptr,codes)==SZ_INVALID &&
+           sz_classify_predicates_v1(0,1,rows,nullptr)==SZ_INVALID &&
+           codes[0]==42 && codes[1]==42, "invalid predicate call wrote a result");
+    expect(sz_classify_predicates_v1(0,2,rows,codes)==0 && codes[0]==1 && codes[1]==-1, "predicate codes");
     expect(sz_identity_v1(nullptr) == -1, "null identity buffer refused");
     const auto identity = sprezzatura::identity();
     expect(is_sha256(identity), "identity is a SHA-256");
     auto doctor = sprezzatura::run({"doctor"});
     expect(doctor.ok() && doctor.error.empty(), "doctor succeeds");
+    const auto output = scratch / "salida ñ";
+    for (size_t field = 0; field < 3; ++field) {
+        const std::vector<std::string> original{"demo", "output", output.string()};
+        for (size_t offset : {size_t{0}, original[field].size() - 1, original[field].size()}) {
+            auto words = original;
+            words[field].insert(offset, 1, '\0');
+            for (bool mapped : {false, true}) {
+                try {
+                    if (mapped) (void)sprezzatura::run({words[0]}, {{words[1], words[2]}});
+                    else (void)sprezzatura::run({words[0], "--" + words[1], words[2]});
+                    expect(false, "embedded NUL accepted");
+                } catch (const sprezzatura::Error& e) {
+                    expect(e.status() == SZ_INVALID, "embedded NUL status");
+                }
+                expect(!fs::exists(output), "embedded NUL created output");
+            }
+        }
+    }
+    std::ofstream(output) << "test";
+    expect(sprezzatura::run({"hash"}, {{"source", output.string()}}).ok(), "spaces and UTF-8");
     expect(doctor.json.find("\"binary_sha256\":\"" + identity + "\"") != std::string::npos,
            "doctor binds the library digest");
 
     // SDK-101: every catalogue command reaches its own option parser.
     const auto commands = catalogue_commands(sprezzatura::catalogue());
     expect(commands.size() >= 60, "catalogue lists the commands");
+    expect(sprezzatura::remote_call("get_project", "[]").code == 1, "reject non-object MCP arguments");
+    expect(sprezzatura::remote_call("get_project", R"({"path":{},"path":{}})").code == 1,
+           "reject duplicate MCP arguments");
+    expect(sprezzatura::remote_list("\r\nInjected: yes").code == 1, "reject Studio header injection");
     std::set<std::string> seen;
     for (const auto& command : commands) {
         expect(seen.insert(command).second, "catalogue command is unique: " + command);

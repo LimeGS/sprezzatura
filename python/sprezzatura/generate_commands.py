@@ -9,6 +9,7 @@ from __future__ import annotations
 import hashlib
 import json
 import keyword
+import re
 import sys
 from pathlib import Path
 
@@ -47,7 +48,7 @@ def render() -> str:
         "from collections.abc import Mapping",
         "from typing import Any, Literal",
         "",
-        "from .workflow import Result",
+        "from .workflow import Result, _wfrows",
         "from .workflow import run as _run",
         "",
     ]
@@ -66,12 +67,45 @@ def render() -> str:
                 '    return _run(["wfrows", *words], check=check)',
                 "",
             ]
+            for action, args in entry["subcommands"].items():
+                name = "wfrows_" + ident(action)
+                names.append(name)
+                advance = "iterations" in args or "target" in args
+                lines += ["", f"def {name}("]
+                for arg in args:
+                    kind = "str | os.PathLike[str]"
+                    if arg in ("iterations", "target"):
+                        kind = "int"
+                    elif arg == "generation":
+                        kind = "str"
+                    lines.append(f"    {arg}: {kind},")
+                lines.append("    *,")
+                options = []
+                for key, kind in entry["prefix_options"].items():
+                    if key == "events" and not advance:
+                        continue
+                    param = ident(key)
+                    options.append(param)
+                    annotation = (
+                        "bool = False" if kind == "flag" else "int | None = None"
+                    )
+                    if action == "schedule" and key == "block-size":
+                        annotation = "int"
+                    lines.append(f"    {param}: {annotation},")
+                lines += ["    check: bool = True,", ") -> Result:"]
+                lines.append(f'    """Run `wfrows {action}`. See {entry["guide"]}."""')
+                lines += ["    return _wfrows(", f'        "{action}",']
+                lines.extend(f"        {arg}," for arg in args)
+                lines.extend(f"        {key}={key}," for key in options)
+                lines += ["        check=check,", "    )", ""]
             continue
         required, optional = [], []
         for option, spec in entry["options"].items():
             kind = TYPES[spec["type"]]
             if option == "config":
                 kind = f"{kind} | Mapping[str, Any]"
+            if name == "remote_call" and option == "arguments":
+                kind = "str | Mapping[str, Any]"
             if option == "device":
                 kind = f"{kind} | list[str]"
             if "enum" in spec:
@@ -119,10 +153,96 @@ def render() -> str:
     return text
 
 
+def studio_bindings(source: Path, destination: Path) -> None:
+    """Generate deployment-specific clients from an authenticated remote list."""
+    tools = json.loads(source.read_bytes())["tools"]
+    if not isinstance(tools, list) or not tools:
+        raise ValueError("expected Studio tools")
+    c = ["#pragma once", "#include <sprezzatura/sprezzatura.h>"]
+    cpp = [
+        "#pragma once",
+        "#include <sprezzatura/sdk.hpp>",
+        "namespace sprezzatura::studio {",
+    ]
+    py = [
+        "from typing import Any, NotRequired, TypedDict",
+        "from sprezzatura.commands import remote_call as _call",
+        "from sprezzatura.workflow import Result",
+    ]
+    seen = set()
+    for tool in tools:
+        original = tool["name"]
+        if not re.fullmatch("[A-Za-z0-9_-]{1,64}", original) or original in seen:
+            raise ValueError("invalid or duplicate Studio tool name")
+        seen.add(original)
+        # Reserve the escape prefix and keep C/C++ function and type names disjoint.
+        name = original
+        if (
+            not re.fullmatch("[a-z][a-z0-9_]*", name)
+            or "__" in name
+            or name.startswith("encoded_")
+            or name.endswith(("_", "_args"))
+        ):
+            name = "encoded_" + original.encode("ascii").hex()
+        schema = tool["inputSchema"]
+        fields = schema["properties"]
+        if set(fields) - {"path", "query", "headers", "body", "body_base64"}:
+            raise ValueError("unknown Studio argument group")
+        c.extend(
+            [
+                f"typedef struct {{ const char *json; const char *correlation; }} sz_{name}_args;",
+                f"static inline int sz_studio_{name}(sz_{name}_args args, char **out, char **err) {{",
+                f'    const char *words[] = {{"remote", "call", "--tool", "{original}", "--arguments",',
+                '                           args.json, "--correlation", args.correlation};',
+                "    return sz_run_v1(words, args.correlation && *args.correlation ? 8 : 6, out, err);",
+                "}",
+            ]
+        )
+        cpp.extend(
+            [
+                f"struct {name}_args {{ std::string json; std::string correlation; }};",
+                f"[[nodiscard]] inline Result call_{name}(const {name}_args& args) {{",
+                f'    return sprezzatura::remote_call("{original}", args.json, args.correlation);',
+                "}",
+            ]
+        )
+        py.extend(["", "", f"class Args_{name}(TypedDict):"])
+        for field in sorted(fields):
+            kind = "str" if field == "body_base64" else "dict[str, Any]"
+            if field == "body" and fields[field].get("type") != "object":
+                kind = "Any"
+            if field not in schema.get("required", []):
+                kind = f"NotRequired[{kind}]"
+            py.append(f"    {field}: {kind}")
+        if not fields:
+            py.append("    pass")
+        py.extend(
+            [
+                "",
+                "",
+                f"def call_{name}(arguments: Args_{name}, *, correlation: str | None = None,",
+                "              check: bool = True) -> Result:",
+                f'    return _call(tool="{original}", arguments=arguments, correlation=correlation, check=check)',
+            ]
+        )
+    cpp.append("}")
+    destination.mkdir()
+    for suffix, lines in (("h", c), ("hpp", cpp), ("py", py)):
+        (destination / f"studio_client.{suffix}").write_text("\n".join([*lines, ""]))
+
+
 def main() -> int:
+    if len(sys.argv) == 4 and sys.argv[1] == "--studio":
+        studio_bindings(Path(sys.argv[2]), Path(sys.argv[3]))
+        return 0
+    if sys.argv[1:] not in ([], ["--check"]):
+        raise SystemExit("expected [--check] or --studio TOOLS.json NEW_DIRECTORY")
     text = render()
     catalogue = json.loads(CATALOGUE.read_text())
     queue = catalogue["queue"]
+    project_files = catalogue["project_files"]
+    if any(queue[name] for name in project_files):
+        raise ValueError("A project file operation must be terminal")
     routes = set(queue).union(*(row.values() for row in queue.values()))
     commands = {" ".join(c["command"]): c for c in catalogue["commands"]}
     metadata = {
@@ -142,22 +262,31 @@ def main() -> int:
         "from typing import Literal",
         "",
         f'CATALOGUE_SHA256 = "{hashlib.sha256(CATALOGUE.read_bytes()).hexdigest()}"',
+        "INLINE_TYPES = {",
+        *(
+            f'    "{key}": "{value["type"]}",'
+            for key, value in commands["plan"]["options"].items()
+            if key != "config"
+        ),
+        "}",
         "Operation = Literal[",
         *(f"    {json.dumps(name)}," for name in queue),
         "]",
-        "ROUTES = {",
     ]
-    for name, record in metadata.items():
-        lines.append(f"    {json.dumps(name)}: {{")
-        for key, value in record.items():
-            if isinstance(value, list) and value:
-                lines.append(f"        {json.dumps(key)}: [")
-                lines.extend(f"            {json.dumps(item)}," for item in value)
-                lines.append("        ],")
-            else:
-                lines.append(f"        {json.dumps(key)}: {json.dumps(value)},")
-        lines.append("    },")
-    generated = "\n".join([*lines, "}", ""])
+    for variable, records in (("PROJECT_FILES", project_files), ("ROUTES", metadata)):
+        lines.append(f"{variable} = {{")
+        for name, record in records.items():
+            lines.append(f"    {json.dumps(name)}: {{")
+            for key, value in record.items():
+                if isinstance(value, list) and value:
+                    lines.append(f"        {json.dumps(key)}: [")
+                    lines.extend(f"            {json.dumps(item)}," for item in value)
+                    lines.append("        ],")
+                else:
+                    lines.append(f"        {json.dumps(key)}: {json.dumps(value)},")
+            lines.append("    },")
+        lines.append("}")
+    generated = "\n".join([*lines, ""])
     if sys.argv[1:] == ["--check"]:
         if MODULE.read_text() != text or target.read_text() != generated:
             print(

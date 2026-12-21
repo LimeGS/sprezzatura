@@ -21,6 +21,11 @@ auto solution = wf::flow::solve(observations, grid, solver_options, rows);
 
 The file can declare a selected-source voxel frame with `frame.source`.
 If the frame is absent, supply a local JSON geometry descriptor.
+An embedded frame MUST include its complete source calibration. The importer
+rejects a partial frame even with a descriptor. If declared, `root.coordinate_units`
+MUST be `voxel`. An embedded frame requires this declaration.
+If `root.source` is present, its scan identity MUST match the descriptor
+even when the caller omits `options.source`.
 The descriptor accepts up to 65,536 bytes and exactly these three keys.
 
 ```json
@@ -66,8 +71,10 @@ invalid block sizes, discontinuous segments and mismatched repeated endpoints.
 
 1. The reader visits fibres and blocks in sorted order. It converts source
    voxel coordinates to destination grid coordinates. It clips each segment
-   at the grid boundary.
+   at the grid boundary. Equal origins and spacings preserve the input
+   coordinate on that axis, including points on either outer face.
 2. With a mask, the reader splits each segment at integer cell boundaries.
+   The reader uses the exact integer coordinate on each crossing axis.
    Support requires all positive-weight trilinear corners at the midpoint
    of each interval. The reader merges consecutive supported intervals
    within the original edge. This test detects single-node holes between
@@ -140,9 +147,16 @@ region of at most 32 nodes per axis and write private stencil pages.
 A window can use a row through either endpoint. The solver reads the far
 endpoint from the global iterate. For dense CPU or CUDA windows, use
 [`solver.spill_rows`](native-sweeps.md#page-the-local-rows) to page the local matrix.
-Sweeps rebuild the pages on restart. They accept AFV v1 directly and do
-not read historical Python pair catalogs. Use a resident recipe for
-prediction-based winding cuts.
+Sweeps rebuild the pages on restart. They accept AFV v1 directly.
+With prediction-based cuts, [grid preparation](native-prepare-grid.md)
+stores the pinned `winding_manifest` or aligned `winding` arrays under
+`fibres`. The aligned inputs are `probability`, `phase` and optional
+`feather` and `embedding`. Both `run` and `scroll solve` accept these
+references with prepared observations and active cuts. Supply exactly
+one cut source. The observations remain the source of the gradient and
+mask. Each prediction tile must fit in memory.
+The sweep reader retains one decoded tile at a time. The sweep receipt counts
+each cut once, including when long pairs require a second pass.
 
 ## Evidence
 

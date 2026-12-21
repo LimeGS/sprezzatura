@@ -1,4 +1,307 @@
 {
+  "parity_b16108f": {
+    "baseline": "b16108f80dea160f6d28823ca16be6e94774fe1f",
+    "audit": {"P0": 5, "P1": 40, "P2": 18},
+    "p0_cpu_review": {
+      "diff_sha256": "d1e5f78ba047b901a577153b86f2150dedd91b79a82d4291d4f2fc6919646f38",
+      "passed": ["ZAR-1", "ZAR-2", "ABI-1", "REC-1", "SDK-1"],
+      "evidence": ["checks.ag2ksx", "recheck.eOVbKB"]
+    },
+    "numerical_cpu_review": {
+      "candidate": "parity.Rw3RfxwN",
+      "diff_sha256": "7ddcf31dd2d34b6d83b085a66f5220ceb9dfd5ff41cf74d7a78d4ab2bd3da4aa",
+      "passed": ["NUM-1", "NUM-2", "NUM-3", "NUM-4", "NUM-5", "NUM-6", "NUM-7", "ABI-2"],
+      "evidence": ["results.LAGGv8vN", "results.NsQlNdGK", "results.By7t2tNo", "results.3kLtroGn", "results.67OjzfXI", "results.nqZAcILT"]
+    },
+    "abi_layout_cpu_review": {
+      "candidate": "parity.aVpE7UTZ",
+      "passed": ["ABI-3"],
+      "evidence": ["results.xa68Trbk", "results.2TegzW4G", "results.yJyXOQDd"]
+    },
+    "control_cpu_review": {
+      "candidate": "parity.erN6wrjS",
+      "diff_sha256": "3de7cc3cf3e48eccd93bf8db435cf735cf0e84c174e6fd6346e2b776fe74de28",
+      "passed": ["STU-4"],
+      "evidence": ["results.vKDWIqrD"],
+      "historical_cases": {"succeeded": 44, "paused": 41, "rejected": 15}
+    },
+    "prepared_stages_cpu_review": {
+      "candidate": "parity.GJbAAfki",
+      "diff_sha256": "e28b7127a5ba187c6a05ce3b3534ebb508e0eb8cc73d6f5af1dbf6179f547db6",
+      "passed": ["STU-3"],
+      "evidence": ["results.igJ70ju8", "results.fJgGw1aD", "results.iMaiZuQ1"]
+    },
+    "sdk_controls_and_residual_cpu_review": {
+      "candidate": "parity.VoTFbLP6",
+      "diff_sha256": "369359a68885a262467259af0bef851df096e105d641c0174c047a8d0e59ba46",
+      "passed": ["SDK-3", "SDK-5"],
+      "evidence": ["results.PSx1vHya", "results.1pbLpIvw", "results.Klubwrmt", "results.OMybVXrq", "results.cyKMJvwW"]
+    },
+    "session_and_studio_cpu_review": {
+      "candidate": "parity.oSV8yoGR",
+      "diff_sha256": "dcabe6c2e58e5be03593927a0b3962fce09182647ea22e04f45e6138535c2602",
+      "passed": ["SDK-2", "SDK-4", "STU-2", "STU-5", "STU-7"],
+      "retention_evidence": ["results.J3H2JKNJ", "results.QMRLpyak", "results.o2OqFv02"],
+      "evidence": ["results.v9enPk4c", "results.IL1CgWYo", "results.3Ri4WVGp", "results.xz8ecN9M", "results.fvK97BJq", "results.tvas2j2l", "results.C7l6CYfb", "results.jkLwl4Hb", "results.eS1ujw3B", "results.hs7nDMo7", "results.wThM5VxQ", "parity.emgALyi6"]
+    },
+    "document_cpu_review": {
+      "candidate": "parity.Y3mQxGBP",
+      "diff_sha256": "7269f70fa5bf697fbe137f7f9a3a4f4859c5047cbdbed5df1f39920d21a5f0de",
+      "passed": ["WEB-3"],
+      "evidence": ["results.z3Y5Mvm2"]
+    },
+    "preparation_cpu_review": {
+      "candidate": "parity.eexJwLUc",
+      "diff_sha256": "e284d9c8cb2d02070b5400b129b33e27a88bd2acc414dc8db677e5c9547c26db",
+      "passed": ["CFG-1"],
+      "evidence": ["results.MANEK52q"]
+    },
+    "inference_and_api_cpu_review": {
+      "candidate": "parity.LJl7nRJ3",
+      "diff_sha256": "fa8dd68e4566ff52d033891d7885b4c6960d9cd12888d77e222986ad8a24e123",
+      "passed": ["NN-1", "NN-2", "API-2", "API-3"],
+      "evidence": ["results.mkgSxWca", "results.Nppr98pa", "results.ixYo6IUQ"],
+      "scope": "Synthetic CPU inference and Studio SQLite with development identities",
+      "postgresql_review": "API-2 parity.VuIJysFG/results.6oN3wPcv",
+      "pending": ["OIDC", "authorized weights"]
+    },
+    "catalogue_cpu_review": {
+      "candidate": "parity.GodFsAzO",
+      "passed": ["CAT-1"],
+      "evidence": ["results.gL0ZgJVN"],
+      "scope": "462 pairs and 49 retirements including the nine additional geometry commands"
+    },
+    "transfer_cpu_review": {
+      "candidate": "parity.VuIJysFG",
+      "passed": ["WEB-2", "WEB-4", "API-5"],
+      "evidence": ["results.1Tfmrqf2", "results.cvy2IPxw", "results.raRaqS8x"]
+    },
+    "lexical_cpu_review": {
+      "candidate": "parity.LZpCn93G",
+      "passed": ["CFG-2", "API-1"],
+      "evidence": ["results.GSulChzn", "results.b46OGA1s"]
+    },
+    "queue_and_geometry_cpu_review": {
+      "candidate": "parity.GodFsAzO",
+      "passed": ["STU-8", "API-4", "HIS-2", "SDK-8"],
+      "evidence": ["results.QmlYt8lX", "results.Mq2GzQDi", "results.H4yk2GtY", "results.hcHsjhJ1", "results.MIgHmwrT", "results.jJPQwTmX", "results.IlVpAxMI", "results.oUFkjLAT", "results.7l3TI981"]
+    },
+    "transport_cpu_review": {
+      "candidate": "parity.qfmQjMWB",
+      "passed": ["WEB-1", "STU-10"],
+      "evidence": ["results.GoNR2Us7", "results.vKUWeUeY", "results.WrtQK2bG", "results.PrLTHBFr", "results.MwuK1Gsu", "results.zseJoy4j", "results.OFopopwt", "results.MKsUjGpu"],
+      "scope": "CPU loopback with development identities before additional byte range checks"
+    },
+    "geometry_and_events_cpu_review": {
+      "candidate": "parity.G8wREwyG",
+      "passed": ["STU-6", "STU-9"],
+      "evidence": ["results.SwhbT1oi", "results.YknW5Qi5", "results.UGeyQyt3", "results.pZFFuKB7", "results.7YIAoNpB", "results.qiLE3QJZ", "results.9xQgwKEO", "results.j2fDgGAj", "results.tGCqfza1"]
+    },
+    "multipart_cpu_review": {
+      "candidate": "parity.rVJSMFWv",
+      "scope": "STU-10 extension: two ranges through six interfaces and truncated multipart rejection",
+      "status": "PASS",
+      "evidence": ["results.V4IiLVtA", "results.QodazXNw", "results.QcfO4fyo"]
+    },
+    "project_routes_cpu": {
+      "initial_candidate": "parity.pdit0fSK",
+      "scope": "STU-1: 37 starts, portable recovery, private WFROWS sessions, seed, inline plans and online Zarr retrieval",
+      "initial_evidence": ["results.H7bIdbgW", "results.geHAa3Ww", "results.bF9bzJt6", "results.HUHM9dmo", "results.wro0aFLa", "results.3d7Rhazo", "results.NtL28Lfy"],
+      "evidence": ["results.DKTMeodG", "results.tzElBdgw", "results.bEJfbKcb", "results.sEv2cmbi", "results.utZWFhIF", "results.nQb3QSzQ"],
+      "status": "PASS",
+      "candidate": "parity.pkvJCDgC",
+      "worker_sha256": "c6bc273e0dc71ce209ef457af043762d536818353b1dd1165f7689aca9df68ca",
+      "additional_checks": ["parity.Jed5NFhg", "parity.7z5RtwF4", "parity.LGD4FRpB", "parity.FKnPsfJX", "parity.GckVDN4l"]
+    },
+    "project_controls": {
+      "observed_arguments": "parity.pkvJCDgC/results.utZWFhIF",
+      "public_uvw": "parity.pkvJCDgC/results.VH5jAA3r",
+      "public_wfrows": "parity.pkvJCDgC/results.nQb3QSzQ",
+      "recipe_args_reproduction": "parity.pkvJCDgC/results.eqAWw45Q",
+      "public_matrix": "parity.pkvJCDgC/results.DKTMeodG",
+      "public_diagnostics": "parity.pkvJCDgC/results.tzElBdgw",
+      "general_variants": "parity.pkvJCDgC/results.bEJfbKcb",
+      "admission_rejections": "parity.zHP04iEy",
+      "sdk_regression": "parity.S1vrMnHT",
+      "special_variants": "parity.pkvJCDgC/results.sEv2cmbi",
+      "original_metadata_review": "parity.1TXI1j48/results.J23RqKS6",
+      "callback_stop_review": "parity.jKVskSKS",
+      "original_numeric_pyramids": "parity.v7AE7qOD/results.wJk2jCAj",
+      "original_standalone_collision_reproduction": "parity.v7AE7qOD/results.TiU1BEaw",
+      "tile_coverage": "parity.uoOwHvdC/results.4KKcBxqX",
+      "verification_recovery": "parity.XtM7pvf6",
+      "draining_reproduction": "parity.bP5BJjI8",
+      "draining_and_sdk_tests": "parity.L24txcKK",
+      "wfrows_seed_resume": "parity.6TTAz0cq/results.59HWhgqK",
+      "online_rejections": ["parity.6TTAz0cq/results.9Zt5AR3S", "parity.jqiFcCPn/results.GYMC719F"],
+      "https_oidc_test_environment": "parity.8A2ih752",
+      "https_oidc_cli_library": "parity.uoOwHvdC/results.PP5uIV20",
+      "cuda_admission_cpu_review": "parity.UJUb0PTO"
+    },
+    "field_info_cpu_review": {
+      "candidate": "parity.L24txcKK",
+      "passed": ["SDK-7"],
+      "evidence": ["tests.sha256", "sdk.log", "signature.log", "energy.log"]
+    },
+    "operations_pilot_review": {
+      "passed": ["OPS-1"],
+      "scope": "Separate CPU, CUDA, SLIM, inference, HTTPS and recovery pilots; multiple candidates",
+      "evidence": ["parity.L24txcKK", "parity.olfnhyL8/results.Kh85sTST", "parity.rLJtjoxj", "parity.uoOwHvdC/results.Fox7mY4p", "parity.pdit0fSK/results.NtL28Lfy"]
+    },
+    "discovery_and_identifiers_review": {
+      "passed": ["CAT-2", "WEB-5"],
+      "evidence": ["parity.1TXI1j48/results.9orsGwbQ", "parity.JQEwdplk/results.TJHeSVM4"]
+    },
+    "continuation_and_sampling_cpu_review": {
+      "candidate": "parity.kx4cFRjr",
+      "diff_sha256": "f3696b7784e35f1f84df1d02722198b9252b289dbff9a7dd2fec924cd78150b9",
+      "passed": ["SDK-6", "CAT-5", "STU-12"],
+      "evidence": ["results.bhiSoXjn", "results.vBZAOb6j", "results.CimT9sZC", "results.RP2j8zTP"],
+      "same_family_bridge_failure": "results.3BfN3a97"
+    },
+    "geometry_export_discovery_cpu_review": {
+      "candidate": "parity.wUTxn2h1",
+      "diff_sha256": "3fbe723de141cbb345fbfe01e820a1994dda41df205f803d740f63b281df8625",
+      "passed": ["API-6", "CFG-5", "CAT-6"],
+      "geometry_sqlite": "results.gZ1Xkhf9",
+      "export_afv_revision": ["results.UIgCUFt1", "results.i0CieA1q"],
+      "mcp_discovery_and_denials": "results.P3lXynHE"
+    },
+    "wfrows_cpu_review": {
+      "candidate": "parity.JNpVhQRC",
+      "diff_sha256": "9b5380d21dc3605e662a34c27ec9488465e25dffb8fc84d0fd86d5819e9f9969",
+      "passed": ["SDK-9", "CAT-3"],
+      "evidence": ["results.SeYi4xO2", "results.MM7ggCk0"]
+    },
+    "dimension_diagnostics_cpu_review": {
+      "candidate": "parity.VGGLCi5b",
+      "diff_sha256": "95857a724bba8b5a5d08ce6c66110062b7d8080b5fcf586a8b9ec78788c09bdb",
+      "passed": ["CFG-4"],
+      "evidence": ["results.qLvkFy5l"],
+      "ridge_failures": "results.TkoDu8rM",
+      "metadata_failures": "results.k6nk11J8"
+    },
+    "prediction_metadata_cpu_review": {
+      "candidate": "parity.vdePBESg",
+      "passed": ["CFG-3"],
+      "evidence": ["results.L9Y7vS0N"],
+      "cases": 200,
+      "calls": 800
+    },
+    "archive_cpu_pilot": {
+      "candidate": "parity.Yj86JBKW",
+      "original_cases": "results.ivEkwMVM",
+      "cursor_failure": "results.A3pHtTnF",
+      "codec_limits": "results.f6rzJASM",
+      "review": "PASS for historical uncompressed generations",
+      "passed": ["SDK-10"],
+      "reviewed_candidate": "parity.ahvz5qah",
+      "reviewed_evidence": ["results.c8UvbEal", "results.rBXx8Gat", "results.ZPo7QrEJ", "results.TXN5s3PZ"]
+    },
+    "broader_review": "PENDING",
+    "scoped_reviews": {"P0": 5, "P1": 40, "P2": 17, "open": ["HIS-1"]},
+    "catalogue_producers_cpu_review": {
+      "candidate": "parity.JNpVhQRC",
+      "evidence": ["results.KgU969ke"],
+      "passed": ["CAT-4"],
+      "cases": 269,
+      "producer_fields": 72,
+      "scope": "Historical retained response fields and selected products on CPU"
+    },
+    "studio_document_admission": {
+      "original_failures": "parity.q9FPGVLH/studio.log",
+      "affected": ["parity.aUaE3RtH/affected.log", "parity.aUaE3RtH/results.iSqgjOhv/profiles.log"],
+      "candidate": "parity.6M0lQ0jB",
+      "evidence": ["engine.log", "queue.log"],
+      "review": "PASS for HTTP manifest execution and HTTP/MCP rejection of undeclared JSON"
+    },
+    "combined_checks": {
+      "last_batch": "parity.2BMuvBD1",
+      "passed_before_final_edits": ["check-fast", "verify-pilot", "test-packages", "docs-check", "qualify PLAN=1"],
+      "final_tree": "PENDING"
+    },
+    "historical_parameter_inventory": {
+      "candidate": "parity.vdePBESg",
+      "table": "results.zR3gxOv4/his1.json",
+      "parameters": 1381,
+      "parser_replay": "results.htTDlmLz blocked on missing tifffile",
+      "physical_equivalence": "NOT_RUN"
+    },
+    "studio_response_pilot": {
+      "candidate": "parity.5oVmeSlW",
+      "evidence": ["results.JrlTF1Wn", "results.m95B3Ald"],
+      "compared": 418,
+      "observed": 1344,
+      "retired": 69,
+      "session_cursor_failure": "parity.jJa8aYb0/queue.log",
+      "cursor_tests": "parity.6fABSLQ9/queue.log",
+      "review": "PASS",
+      "scope": "STU-11 CPU response contracts"
+    },
+    "tracing_cpu_review": {
+      "scope": "NN-3 CPU",
+      "status": "PASS",
+      "candidate": "parity.d1zrtd8Z",
+      "evidence": ["results.BSQkSGh3", "results.CoHVJQUQ", "results.4cnYFUl2"],
+      "gap_reproduction": "parity.64HG2Tuv/results.fnEWg2O1",
+      "separate_gpu_pilot": "parity.ro4bz4JJ/results.FWkwnFOr",
+      "wsm_fp32": "parity.ro4bz4JJ/results.tqiM6Yn2",
+      "wsm_bf16": "parity.ro4bz4JJ/results.XuZczrIy"
+    },
+    "tracing_pilot": {
+      "diff_sha256": "f6023dd953ed9ce46409e9756411bd7e84cd6ff3d6275263ca332b545e0938b8",
+      "cpu": "parity.JQEwdplk",
+      "cpu_checks": ["results.Z5bIqZ0g", "results.r7ja34yh", "results.HjFFVmad"],
+      "translation_failure": "results.qIhOgaeG",
+      "gpu": "parity.3XSsBARX",
+      "gpu_checks": ["results.5MUsumNr", "results.FlKpZyav", "results.CAx6z3Sp", "results.ZGNYOch9", "results.TV7mUcte", "results.E34io6wj"]
+    },
+    "ridge_slope_cpu": {
+      "patches": "parity.HFSpWBMP",
+      "reproduction_and_regressions": "parity.xdi9RfO9",
+      "scoped_review": "PASS"
+    },
+    "gpu_studio_pilot": {
+      "tree": "2a24bccee39173bc76a6302af905fc482846e9cd",
+      "heuristic_fp32": "parity.rLJtjoxj/results.V5CzH0Og",
+      "heuristic_bf16": "parity.rLJtjoxj/results.uAG3f4td",
+      "heuristic_reverse": ["parity.rLJtjoxj/results.DDnZx2GF", "parity.rLJtjoxj/results.O2QkmXKF"],
+      "heuristic_dual_last": ["parity.rLJtjoxj/results.4LqjXKL2", "parity.rLJtjoxj/results.ObaTXXWC"],
+      "nn_bf16_quant": "parity.rLJtjoxj/results.qIt77hWf",
+      "field": ["parity.rLJtjoxj/results.wEiF0BYc", "parity.rLJtjoxj/results.dJZbntGP"],
+      "oracles_pipeline_crop": "parity.rLJtjoxj/results.Meb2uRwj",
+      "split_crop_converged": false
+    },
+    "gpu_pilot": {
+      "tree": "a961b1aaa1c32569a3ecb723b89c1cd4090152e9",
+      "devices": ["RTX 5090", "RTX 5090"],
+      "native_field": "parity.wA0l9gFx/gpu-dual/receipts",
+      "field_and_crop": "parity.olfnhyL8/results.RAitg89x",
+      "split_crop_converged": false,
+      "nn_bf16_quant": "parity.olfnhyL8/results.e542Xxdu",
+      "slim_volume_planar_direct": "parity.olfnhyL8/results.Kh85sTST",
+      "wsm_v3_synthetic_ct": "parity.olfnhyL8/results.f8896EXK",
+      "wsm_studio_bf16": "parity.olfnhyL8/results.lDGZ535c",
+      "wsm_studio_bf16_differences": "parity.olfnhyL8/results.sPINuGgG",
+      "extended_preflight_failure": "parity.lgDOe3Al",
+      "extended_multigpu": "parity.qlP0FgPD/final/multigpu/result.json",
+      "extended_receipts": "parity.qlP0FgPD/final/multigpu/gpu-multi/receipts",
+      "translation_candidate": "parity.ncEhKmBZ",
+      "coincident_chain_candidate": "parity.G5pAke4s",
+      "coincident_chain_checks": ["results.PlBQXa8a", "results.jXo29NlC", "results.Eg2WLmuZ", "results.HDQhXYWG", "results.afta3EPz", "results.IB1VBbDg"],
+      "reach_candidate": "parity.XLwz8Ov9",
+      "angular_candidate": "parity.curTic3H",
+      "bridge_candidate": "parity.Ht7bsp8i",
+      "bridge_checks": ["results.HgnMZk42", "results.4bJujrmG", "results.p8Iv1WbI", "results.PCxWOo2r", "results.gLhaFIsK", "results.kQNnCmtr"],
+      "angular_checks": ["results.LfoTNDUo", "results.9Gg6qF7O", "results.VzR7dryo", "results.KPTttUeI", "results.wW9JbBzS", "results.jFyv7vE2"],
+      "reverse_heuristic_checks": ["results.uYuWCISw", "results.QEzZG8tK"],
+      "reach_checks": ["results.uqxr1gzd", "results.VpnJBm6R", "results.rGyGmJP5", "results.qNjXuXZ4", "results.ryWnuA4Y", "results.Wsog8oDg"],
+      "translation_checks": ["results.j7MtGiTl", "results.sbBbWOK1", "results.PfyVgrs0", "results.byXLjSlj", "results.gx4EWCR2", "results.LMknFB9C"],
+      "physical_review": "unassessed"
+    },
+    "gpu_qualification": "PENDING",
+    "qualified": false
+  },
   "native_qualification_457ac5f": {
     "revision": "457ac5fed7941d6a3e1d31f88a0df98fe67c539e",
     "qualified": false,

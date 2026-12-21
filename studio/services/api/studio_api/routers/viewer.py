@@ -2,7 +2,7 @@
 
 from typing import Literal
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 
 from ..auth import DbSession
 from ..errors import ApiError
@@ -43,6 +43,7 @@ def get_mesh_model(run_id: str, model_id: str, context: ViewerProject, session: 
 
 @router.get("/projects/{project_id}/runs/{run_id}/mesh-models/{model_id}/components/{part}")
 def mesh_model_component(
+    request: Request,
     run_id: str,
     model_id: str,
     part: Literal["geometry", "texture", "original"],
@@ -50,4 +51,4 @@ def mesh_model_component(
     session: DbSession,
 ):
     run = authorized_run(session, context.project.id, run_id)
-    return mesh_viewer.component(session, run, model_id, part)
+    return mesh_viewer.component(session, run, model_id, part, ranged="range" in request.headers)

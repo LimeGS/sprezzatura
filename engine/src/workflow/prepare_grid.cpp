@@ -2,12 +2,14 @@
 #include "wf/arrays.hpp"
 #include "qual_pages.hpp"
 #include "fibre_pair_pages.hpp"
+#include "afv_recipe.hpp"
+#include "sweep_archive.hpp"
 #include "wf/winding_import.hpp"
 #include "wf/session.hpp"
 #include "arrays_detail.hpp"
 #include "prepare_detail.hpp"
 #include "winding_cut.hpp"
-#include "cuda_field.hpp"
+#include "stream_devices.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -254,6 +256,7 @@ struct Plan {
         Object paths;
         auto input=[&](const Json& parent,const std::string& key,bool grid=true,bool vector=false) {
             const auto& spec=parent.at(key);
+            check_afv_path(key,spec);
             if (!spec.is_string()) keys(spec,{"path","sha256"});
             const auto& name=(spec.is_string()?spec:spec.at("path")).str();
             check(!name.empty() && name.find('\0')==std::string::npos,"invalid input path");
@@ -271,7 +274,28 @@ struct Plan {
             paths[key]=pin(path,digest);
             return path;
         };
-        if (j.has("fibres") && !j.at("fibres").has("fibre_pairs")) {
+        if (j.has("fibres") && j.at("fibres").has("afv")) {
+            check(!j.has("constraints"),"choose explicit stencils or AFV fibres");
+            const auto& f=j.at("fibres");
+            keys(f,{"afv","geometry","source","weight","profile","max_pairs","lags_um","long_weight",
+                    "winding_cuts","cut_phase_turns","cut_min_cosine"});
+            parse_afv_terms(f,fibre_settings);
+            fibre_settings.shape=shape;
+            fibre_settings.geometry=geo;
+            fibre_settings.afv.path=input(f,"afv",false);
+            auto fibres=f.object();
+            fibres["afv"]=paths.at("afv");
+            if (f.has("geometry")) {
+                fibre_settings.afv_geometry.path=input(f,"geometry",false);
+                fibres["geometry"]=paths.at("geometry");
+            }
+            // Check calibration before publishing the resumable records file.
+            afv_detail::checkpointed(fibre_settings.afv.path);
+            auto db=afv_detail::open_database(fibre_settings.afv.path);
+            afv_detail::calibration(afv_detail::header(db.get()),
+                                    {fibre_settings.afv_geometry.path,fibre_settings.afv_source});
+            solve["fibres"]=Json(std::move(fibres));
+        } else if (j.has("fibres") && !j.at("fibres").has("fibre_pairs")) {
             check(!j.has("constraints"),"choose explicit stencils or Qual fibres");
             const auto& f=j.at("fibres");
             keys(f,{"qual","layout","weight","downsample","support"});
@@ -361,11 +385,30 @@ struct Plan {
             unobserved_weight=j.at("unobserved_weight").number();
             check(unobserved_weight>0 && unobserved_weight<=1,"invalid unobserved_weight");
         }
+        const bool has_emb=!winding_embedding.empty() ||
+            std::any_of(blobs.begin(),blobs.end(),[](const auto& p){return bool(p.embedding);});
+        if (fibre_settings.afv) {
+            parse_afv_cuts(j.at("fibres"),fibre_settings,sign!=0,has_emb);
+            if (fibre_settings.winding_cuts) {
+                auto fibres=solve.at("fibres").object();
+                if (!blobs.empty()) fibres["winding_manifest"]=paths.at("winding_manifest");
+                else {
+                    Object aligned;
+                    for (auto key:{"probability","phase","embedding","feather"})
+                        if (paths.contains(key)) aligned[key]=paths.at(key);
+                    fibres["winding"]=Json(std::move(aligned));
+                    auto& tile=fibre_settings.predictions.emplace_back();
+                    tile.probability.path=source;
+                    tile.phase.path=phase;
+                    tile.embedding.path=winding_embedding;
+                    tile.feather.path=winding_feather;
+                }
+                solve["fibres"]=Json(std::move(fibres));
+            }
+        }
         if (j.has("fibres") && j.at("fibres").has("fibre_pairs")) {
             check(!j.has("constraints"),"choose explicit stencils or fibre pairs");
             const auto& f=j.at("fibres");
-            const bool has_emb=!winding_embedding.empty() ||
-                std::any_of(blobs.begin(),blobs.end(),[](const auto& p){return bool(p.embedding);});
             parse_fibre_pairs(f,fibre_settings,sign!=0,has_emb);
             fibre_pairs_path=input(f,"fibre_pairs",false);
             check(fs::is_regular_file(fibre_pairs_path),"expected a fibre pair file");
@@ -375,23 +418,8 @@ struct Plan {
         }
         check(fibre_settings.winding_cuts || (winding_embedding.empty() && winding_feather.empty()),
               "winding cuts required for embedding and feather");
-        if (j.has("solver")) {
-            const auto& solver=j.at("solver");
-            keys(solver,{"method","device","workers","dtype","preconditioner","chunk","halo","rtol",
-                         "maxiter","local_rtol","local_maxiter","spill_rows","robust_delta","min_normal_rate"});
-            if (solver.has("spill_rows")) (void)solver.at("spill_rows").boolean();
-            if (solver.has("robust_delta")) {
-                const double delta=solver.at("robust_delta").number();
-                check(std::isfinite(delta) && delta>0,"invalid robust_delta");
-            }
-            if (solver.has("min_normal_rate")) {
-                const double rate=solver.at("min_normal_rate").number();
-                check(std::isfinite(rate) && rate>0 && rate<=0.9,"invalid min_normal_rate");
-            }
-            check(!solver.has("method") || solver.at("method").str()=="schwarz","expected Schwarz");
-            (void)device::sweep_devices(solver);
-            solve["solver"]=solver;
-        }
+        prep::validate_sweep_controls(j,shape);
+        if (j.has("solver")) solve["solver"]=j.at("solver");
         // Bind each external term to the same canonical path and digest in
         // both the restart manifest and the recipe consumed by scroll solve.
         auto forward=[&](const char* key,bool grid=false) {
@@ -410,21 +438,16 @@ struct Plan {
                 check(std::isfinite(value) && value>=0,"invalid scalar reference weight");
             } else check(axes==arrays::Dims(shape.begin(),shape.end()),"reference weight shape mismatch");
         }
-        if (j.has("pairs")) {
-            const auto path=forward("pairs");
-            const auto axes=array_shape(path);
-            check(axes.size()==2 && axes[1]==2,"expected [pairs,2]");
-            if (axes[0]) {
-                const auto row=load_crop(path,arrays::Dims{0,0},arrays::Dims{1,2});
-                check(row.dtype.find_first_of("iu")!=std::string::npos,"integer pair indices required");
-            }
-        }
+        if (j.has("pairs")) (void)arrays::pair_count(forward("pairs"));
         if (j.has("constraints")) {
             const auto path=forward("constraints");
+            fibre_settings.constraints.path=path;
+            fibre_settings.shape=shape;
             auto names=npz_keys(path);
             std::sort(names.begin(),names.end());
-            check(names==std::vector<std::string>{"coefficients","groups","nodes","shape_zyx","targets","weights"},
-                  "expected six constraint NPZ members");
+            check(names==std::vector<std::string>{"coefficients","groups","nodes","shape_zyx","targets","weights"} ||
+                  names==std::vector<std::string>{"coefficients","groups","indptr_v1","nodes","shape_zyx","targets","weights"},
+                  "invalid constraint NPZ members");
             // A grid descriptor contains exactly three integer values.
             const auto dims=arrays::bounded_npz(path,"shape_zyx",arrays::max_header+12+3*8);
             check(dims.dtype.find_first_of("iu")!=std::string::npos && dims.shape==arrays::Dims{3} &&
@@ -445,7 +468,7 @@ struct Plan {
     }
 
     void finalize_fibres(const Path& dir) {
-        if (!fibre_settings.winding_cuts) return;
+        if (fibre_pairs_path.empty() || !fibre_settings.winding_cuts) return;
         auto fibres=solve.at("fibres").object();
         fibres["fibre_pairs"]=pin("pairs.bin",file_hash(dir/"pairs.bin"));
         for (auto k:{"winding_cuts","cut_phase_turns","cut_min_cosine","soft_phase_turns","path_cuts"})
@@ -974,7 +997,7 @@ bool filter_fibre_pairs(const Plan& plan,const Path& dst,Stop stop) {
 
 std::string scroll_prepare(const Path& config,const RunOptions& options) {
     check(options.output.has_filename() && options.output.filename()!="." &&
-          options.output.filename()!=".." && options.until.empty() && !options.iterations,
+          options.output.filename()!=".." && options.until.empty() && !options.iterations && !options.keep_sweeps,
           "expected a preparation workspace without solver limits");
     const auto root=fs::canonical(fs::absolute(options.output).parent_path())/options.output.filename();
     const auto file=fs::canonical(config);
@@ -1082,7 +1105,14 @@ std::string scroll_prepare(const Path& config,const RunOptions& options) {
     })) return pause();
     plan.solve["observations"]=Json(Object{{"target",target.finish()},{"weights",weights.finish()},
                                           {"observed",mask.finish()}});
-    if (plan.fibre_settings.winding_cuts) {
+    if (plan.fibre_settings.afv || plan.fibre_settings.constraints) {
+        if (plan.fibre_settings.winding_cuts && !plan.blobs.empty())
+            plan.fibre_settings.predictions=std::move(plan.blobs);
+        disk::StencilStore rows;
+        rows.read(plan.fibre_settings,stage.dir/"observed.npy",plan.count,stage.dir);
+        rows.validate_loss(plan.solve.contains("solver") && plan.solve.at("solver").has("robust_delta"));
+    }
+    if (!plan.fibre_pairs_path.empty() && plan.fibre_settings.winding_cuts) {
         if (!filter_fibre_pairs(plan,stage.dir/"pairs.bin",stop)) return pause();
         plan.finalize_fibres(stage.dir);
     }

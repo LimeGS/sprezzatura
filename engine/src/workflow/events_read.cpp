@@ -212,6 +212,7 @@ std::string state(const Attempt& a, double at) {
     if (a.crashed) return "crashed";
     if (a.ended) {
         if (a.status == "ok") return a.result == "PAUSED" ? "paused" : "ok";
+        if (a.status == "incomplete" && a.exit_code == 3 && a.result == "PAUSED") return "paused";
         return a.status == "signal" ? "interrupted" : a.status == "error" ? "error" : "incomplete";
     }
     char host[256]{};

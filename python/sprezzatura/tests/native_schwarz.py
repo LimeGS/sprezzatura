@@ -3,12 +3,13 @@
 import json
 import os
 import sys
-from pathlib import Path
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
 from sprezzatura import EngineError
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from oracle import dense_field_solution
 from sprezzatura.schwarz import solve_schwarz
@@ -219,6 +220,35 @@ class Schwarz(unittest.TestCase):
         self.assertEqual(info["local"]["nonconverged"], info["tiles"])
 
     def test_callback_abort_and_no_fallback(self):
+        from sprezzatura.field import solver_profile
+
+        profile = solver_profile("native-v1", "schwarz")
+        self.assertEqual(profile["local_rtol"], 1e-3)
+        self.assertIsNone(profile["coarse_factor"])
+        self.assertEqual(solver_profile("python-v1", "relations")["rtol"], 1e-5)
+        with self.assertRaises(ValueError):
+            solver_profile("native-v1\0suffix", "pcg")
+        for target in (self.g, np.zeros_like(self.g)):
+            initial = []
+            _, info = solve_schwarz(
+                target, self.w, **{**profile, "maxiter": 0}, progress=initial.append
+            )
+            self.assertEqual([event["iteration"] for event in initial], [0])
+            self.assertEqual(
+                info["residual_history"], [initial[0]["relative_residual"]]
+            )
+            self.assertEqual(info["converged"], not target.any())
+        with self.assertRaisesRegex(EngineError, "callback aborted"):
+            solve_schwarz(self.g, self.w, **profile, progress=lambda event: 1)
+        iterations = []
+
+        def abort_positive(event):
+            iterations.append(event["iteration"])
+            return -1 if event["iteration"] else 0
+
+        with self.assertRaisesRegex(EngineError, "callback aborted"):
+            solve_schwarz(self.g, self.w, **profile, progress=abort_positive)
+        self.assertEqual(iterations, [0, 1])
         seen = []
 
         def stop(event):
@@ -229,6 +259,9 @@ class Schwarz(unittest.TestCase):
             solve_schwarz(self.g, self.w, chunk=4, halo=2, callback=stop)
         self.assertEqual(len(seen), 1)
         self.assertEqual(seen[0]["iteration"], 1)
+        with self.assertRaisesRegex(KeyboardInterrupt, "requested interruption"):
+            solve_schwarz(self.g, self.w, **profile, progress=stop)
+        self.assertEqual(seen[-1]["iteration"], 0)
         with (
             patch.dict(os.environ, WF_SOLVER_LIBRARY=""),
             self.assertRaises(EngineError),

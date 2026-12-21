@@ -19,7 +19,9 @@ export interface BookmarkCreate {
 }
 
 export interface ContinueEngine {
-  action: "resume" | "verify";
+  action: "resume" | "verify" | "stop";
+  expected_attempt_id?: string | null;
+  keep_sweeps?: number | null;
   iterations?: number | null;
   until?: "prepare" | "field" | "mesh" | "flatten" | "render" | null;
   chunk?: number | null;
@@ -28,6 +30,52 @@ export interface ContinueEngine {
 export interface CoverageRequest {
   parameters?: Record<string, unknown>;
   input_revisions?: Record<string, string>;
+}
+
+export interface EngineAttempt {
+  attempt_id: string;
+  command: string;
+  submitted_at: string;
+}
+
+export interface EngineAttempts {
+  attempts: Array<EngineAttempt>;
+  next_cursor: string | null;
+}
+
+export interface EngineEvent {
+  event: string;
+  seq?: number | null;
+  elapsed_s?: number | null;
+  stage?: string | null;
+  done?: number | null;
+  total?: number | null;
+  residual?: number | null;
+  exit_code?: number | null;
+}
+
+export interface EngineEvents {
+  attempt_id: string;
+  status: string;
+  terminal: boolean;
+  events: Array<EngineEvent>;
+  next_cursor: number | null;
+  diagnostic: Record<string, string> | null;
+}
+
+export interface EngineProduct {
+  name: string;
+  format: "npy" | "obj" | "tif" | "json" | "html" | "dzi" | "png" | "npz" | "afv" | "zarr" | "csv" | "tsv" | "bin" | "wfrows";
+  stage: string;
+  bytes: number;
+  sha256: string;
+}
+
+export interface EngineProducts {
+  attempt_id: string;
+  partial: boolean;
+  items: Array<EngineProduct>;
+  next_cursor: string | null;
 }
 
 export interface EvaluationCreate {
@@ -143,13 +191,19 @@ export interface ResourcePatch {
 }
 
 export interface RestoreCreate {
-  target_root?: string | null;
+  target_root?: "scratch";
 }
 
-export interface RetentionRequest {
-  dry_run?: boolean;
+export interface RetentionApply {
   grace_days?: number | null;
   include_cache?: boolean;
+  dry_run: false;
+}
+
+export interface RetentionPreview {
+  grace_days?: number | null;
+  include_cache?: boolean;
+  dry_run?: true;
 }
 
 export interface RunCreate {
@@ -173,10 +227,11 @@ export interface RuntimeProfileCreate {
 }
 
 export interface StartEngine {
-  operation?: "run" | "prepared build" | "sheets" | "scroll prepare" | "scroll solve" | "scroll run" | "scroll tiles" | "scroll merge";
+  operation?: "run" | "prepared build" | "sheets" | "scroll prepare" | "scroll solve" | "scroll run" | "scroll tiles" | "scroll merge" | "consensus" | "classify-predicates" | "orient-grid" | "micrometre-mesh" | "mesh-ct-chunks" | "choose-human-seed" | "save-cuts" | "materialize-predictions" | "mesh-store" | "stream-triangles" | "build-ranges" | "query-ranges" | "assemble-patches" | "scroll site" | "hash" | "inspect" | "verify-tifxyz" | "plan" | "scroll plan" | "doctor" | "wfrows" | "fetch-zarr" | "infer" | "infer-tiles" | "fibres" | "winding" | "demo" | "prepare-chart" | "split-charts" | "recover-chart" | "recover-tiles" | "recover-field" | "decimate-obj" | "cut-handles" | "build-pyramid" | "tifxyz-guide" | "field-topology" | "solve-arrival" | "query-uvw" | "export-uvw" | "export-lasagna" | "split-afv" | "export-afv" | "split-fibres" | "split-geometry" | "calibrate-spiral" | "correct-field" | "export-spiral-crossings" | "spiral-quality" | "splice-turns" | "audit-surface" | "extract-range" | "join-ranges" | "cut-range";
   recipe: Record<string, JsonValue>;
   inputs: Record<string, string>;
   source?: Record<string, JsonValue> | null;
+  keep_sweeps?: number | null;
   iterations?: number | null;
   until?: "prepare" | "field" | "mesh" | "flatten" | "render" | null;
 }
@@ -242,6 +297,9 @@ export const endpoints = {
   start_engine_run_v1_projects__project_id__engine_runs_post: { method: "post", path: "/v1/projects/{project_id}/engine/runs", body: "StartEngine", pathParams: ["project_id"], query: [] },
   get_engine_run_v1_projects__project_id__engine_runs__run_id__get: { method: "get", path: "/v1/projects/{project_id}/engine/runs/{run_id}", body: null, pathParams: ["project_id", "run_id"], query: [] },
   continue_engine_run_v1_projects__project_id__engine_runs__run_id__post: { method: "post", path: "/v1/projects/{project_id}/engine/runs/{run_id}", body: "ContinueEngine", pathParams: ["project_id", "run_id"], query: [] },
+  list_engine_attempts_v1_projects__project_id__engine_runs__run_id__attempts_get: { method: "get", path: "/v1/projects/{project_id}/engine/runs/{run_id}/attempts", body: null, pathParams: ["project_id", "run_id"], query: ["cursor", "limit"] },
+  engine_attempt_events_v1_projects__project_id__engine_runs__run_id__attempts__attempt_id__events_get: { method: "get", path: "/v1/projects/{project_id}/engine/runs/{run_id}/attempts/{attempt_id}/events", body: null, pathParams: ["attempt_id", "project_id", "run_id"], query: ["cursor", "limit"] },
+  list_engine_products_v1_projects__project_id__engine_runs__run_id__products_get: { method: "get", path: "/v1/projects/{project_id}/engine/runs/{run_id}/products", body: null, pathParams: ["project_id", "run_id"], query: ["cursor", "limit"] },
   download_engine_product_v1_projects__project_id__engine_runs__run_id__products__name__get: { method: "get", path: "/v1/projects/{project_id}/engine/runs/{run_id}/products/{name}", body: null, pathParams: ["name", "project_id", "run_id"], query: [] },
   list_experiments_v1_projects__project_id__experiments_get: { method: "get", path: "/v1/projects/{project_id}/experiments", body: null, pathParams: ["project_id"], query: [] },
   create_experiment_v1_projects__project_id__experiments_post: { method: "post", path: "/v1/projects/{project_id}/experiments", body: "ExperimentCreate", pathParams: ["project_id"], query: [] },
@@ -285,7 +343,7 @@ export const endpoints = {
   list_actions_v1_projects__project_id__runs__run_id__actions_get: { method: "get", path: "/v1/projects/{project_id}/runs/{run_id}/actions", body: null, pathParams: ["project_id", "run_id"], query: [] },
   run_action_v1_projects__project_id__runs__run_id__actions_post: { method: "post", path: "/v1/projects/{project_id}/runs/{run_id}/actions", body: "ActionCreate", pathParams: ["project_id", "run_id"], query: [] },
   run_events_v1_projects__project_id__runs__run_id__events_get: { method: "get", path: "/v1/projects/{project_id}/runs/{run_id}/events", body: null, pathParams: ["project_id", "run_id"], query: ["after", "limit"] },
-  run_logs_v1_projects__project_id__runs__run_id__logs_get: { method: "get", path: "/v1/projects/{project_id}/runs/{run_id}/logs", body: null, pathParams: ["project_id", "run_id"], query: ["attempt_id", "limit", "offset", "stream", "tail"] },
+  run_logs_v1_projects__project_id__runs__run_id__logs_get: { method: "get", path: "/v1/projects/{project_id}/runs/{run_id}/logs", body: null, pathParams: ["project_id", "run_id"], query: ["attempt_id", "cursor", "limit", "offset", "stream", "tail"] },
   list_mesh_models_v1_projects__project_id__runs__run_id__mesh_models_get: { method: "get", path: "/v1/projects/{project_id}/runs/{run_id}/mesh-models", body: null, pathParams: ["project_id", "run_id"], query: ["cursor", "limit", "mesh"] },
   get_mesh_model_v1_projects__project_id__runs__run_id__mesh_models__model_id__get: { method: "get", path: "/v1/projects/{project_id}/runs/{run_id}/mesh-models/{model_id}", body: null, pathParams: ["model_id", "project_id", "run_id"], query: [] },
   mesh_model_component_v1_projects__project_id__runs__run_id__mesh_models__model_id__components__part__get: { method: "get", path: "/v1/projects/{project_id}/runs/{run_id}/mesh-models/{model_id}/components/{part}", body: null, pathParams: ["model_id", "part", "project_id", "run_id"], query: [] },
@@ -299,8 +357,8 @@ export const endpoints = {
   reservations_v1_projects__project_id__storage_reservations_get: { method: "get", path: "/v1/projects/{project_id}/storage/reservations", body: null, pathParams: ["project_id"], query: [] },
   create_reservation_v1_projects__project_id__storage_reservations_post: { method: "post", path: "/v1/projects/{project_id}/storage/reservations", body: "ReservationCreate", pathParams: ["project_id"], query: [] },
   release_reservation_v1_projects__project_id__storage_reservations__reservation_id__delete: { method: "delete", path: "/v1/projects/{project_id}/storage/reservations/{reservation_id}", body: null, pathParams: ["project_id", "reservation_id"], query: [] },
-  retention_apply_v1_projects__project_id__storage_retention_apply_post: { method: "post", path: "/v1/projects/{project_id}/storage/retention/apply", body: "RetentionRequest", pathParams: ["project_id"], query: [] },
-  retention_preview_v1_projects__project_id__storage_retention_preview_post: { method: "post", path: "/v1/projects/{project_id}/storage/retention/preview", body: "RetentionRequest", pathParams: ["project_id"], query: [] },
+  retention_apply_v1_projects__project_id__storage_retention_apply_post: { method: "post", path: "/v1/projects/{project_id}/storage/retention/apply", body: "RetentionApply", pathParams: ["project_id"], query: [] },
+  retention_preview_v1_projects__project_id__storage_retention_preview_post: { method: "post", path: "/v1/projects/{project_id}/storage/retention/preview", body: "RetentionPreview", pathParams: ["project_id"], query: [] },
   roots_v1_projects__project_id__storage_roots_get: { method: "get", path: "/v1/projects/{project_id}/storage/roots", body: null, pathParams: ["project_id"], query: [] },
   begin_upload_v1_projects__project_id__uploads_post: { method: "post", path: "/v1/projects/{project_id}/uploads", body: "UploadInit", pathParams: ["project_id"], query: [] },
   get_upload_v1_projects__project_id__uploads__upload_id__get: { method: "get", path: "/v1/projects/{project_id}/uploads/{upload_id}", body: null, pathParams: ["project_id", "upload_id"], query: [] },

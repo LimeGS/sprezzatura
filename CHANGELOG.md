@@ -8,6 +8,19 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+- Expose project operations through Studio HTTP and MCP with revision
+  bindings, product lists, attempt events and cooperative stop requests.
+  Require explicit queue authorization for inference and online fetch.
+- Support prepared AFV cuts from aligned predictions and winding manifests.
+  Reject conflicting calibration and missing tile coverage.
+- Add explicit solver profiles, relation iteration histories and Schwarz
+  progress callbacks. Accept CSR constraint rows in native recipes.
+- Decode supported Zarr v2 filters and padded edge chunks in Studio previews.
+  Reject compact edges, truncated payloads and unsupported filters.
+- Keep the prior verified publication available after a failed read-only
+  verification when the original receipts and manifest still match.
+- Reject embedded NULs in C++ workflow arguments before dispatch. Clarify
+  the L2 units of coarse restriction and reduction in the C header.
 - Reject native route comparisons and their rows as operation products
   during release qualification, including copies in restart history.
 - Accept ctest JUnit reports, which omit the errors attribute, during

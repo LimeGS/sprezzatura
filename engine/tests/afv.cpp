@@ -2,6 +2,8 @@
 #include "wf/arrays.hpp"
 #include "wf/sweeps.hpp"
 #include "wf/stream_verify.hpp"
+#include "wf/prepare_grid.hpp"
+#include "../src/workflow/afv_recipe.hpp"
 
 #include <bit>
 #include <chrono>
@@ -61,6 +63,90 @@ void page_capacity(const Fixture& f) {
         for (Index i=0;i<n;++i,++total) expect_row(page,i,(3*8+2)*width+8192+total);
     });
     check(total==131073,"lost long-edge rows");
+}
+
+// The two YZ positions have the same low-corner weight and can give the
+// same anchored solution. Check every corner before assembly instead.
+void physical_rows(const Fixture& f) {
+    f.make();
+    f.exec("DELETE FROM blocks; DELETE FROM fibers;"
+           "WITH RECURSIVE ids(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM ids WHERE i<513)"
+           " INSERT INTO fibers SELECT i,2,'{}' FROM ids;"
+           "INSERT INTO blocks SELECT id,id,0,CASE WHEN id%2=1 THEN "+
+           Fixture::blob({{1,4,7},{11,4,7}})+" ELSE "+Fixture::blob({{1,3,8},{11,3,8}})+
+           " END FROM fibers;"
+           "UPDATE metadata SET value='513' WHERE key IN ('fiber_count','block_count');"
+           "UPDATE metadata SET value='1026' WHERE key='point_count';");
+    std::ofstream(f.frame)<<R"({"source":"s3://scan/data set","origin_xyz_um":[0,0,0],"spacing_xyz_um":[1,1,1]})";
+    Recipe r;
+    r.shape={2,2,9};
+    r.geometry={{2,3,5},{1,2,4}};
+    r.afv.path=f.path;
+    r.afv_geometry.path=f.frame;
+    r.fibre_weight=3;
+    r.long_weight=2;
+    r.lags_um={2,4};
+    r.max_pairs=9234;
+    Array support{{2,2,9},std::vector<double>(36,1)};
+    const auto resident=constraints_for(r,support);
+    Index total=0;
+    afv_recipe_pages(r,{},[&](Constraints&& page) {
+        const Index n=page.weights.data.size();
+        check(n==std::min<Index>(4096,9234-total),"physical row page size");
+        for (Index i=0;i<n;++i,++total) {
+            const bool lag=total>=513*8;
+            const auto row=lag ? total-513*8 : total;
+            const auto fibre=row/(lag ? 10 : 8), j=row%(lag ? 10 : 8);
+            const auto start=j<7 || !lag ? j : 2*(j-7);
+            const auto step=!lag ? 1 : j<7 ? 2 : 4;
+            check(page.weights.data[i]==(lag ? 2 : 3) && page.targets.data.at(i)==0 &&
+                  page.groups.data.at(i)==-1 && resident.weights.data.at(total)==page.weights.data[i] &&
+                  resident.targets.data.at(total)==0 && resident.groups.data.at(total)==-1,"AFV row settings");
+            for (Index k=0;k<16;++k) {
+                const auto x=start+(k>=8 ? step : 0);
+                const auto node=std::min<Index>(x,7)+(k/4)%2+9*((k/2)%2)+18*(k%2);
+                const double yz=fibre%2==0 ? .25 : (k&2) ? 0 : (k&1) ? .75 : .25;
+                const double value=(k<8 ? 1 : -1)*yz*(bool(k&4)==(x==8));
+                check(page.nodes.data.at(16*i+k)==node && resident.nodes.data.at(16*total+k)==node &&
+                      page.coefficients.data.at(16*i+k)==value && resident.coefficients.data.at(16*total+k)==value,
+                      "AFV physical node, coefficient or order");
+            }
+        }
+    });
+    check(total==9234 && resident.weights.data.size()==total,"AFV short/long row count");
+
+    // The free corner has three grid neighbours and 513 copies of each lag.
+    // Its exact equation is (3 + 513*(3+2+2))*x = (11 + 513*(9+18+162))/65536 - 1.
+    f.exec("UPDATE blocks SET points="+Fixture::blob({{1,3,5},{11,3,5}}));
+    Array fixed=support, target{{2,2,9,3},std::vector<double>(108)};
+    for (Index i=0;i<36;++i) {
+        fixed.data[i]=std::pow(3.,i%9)*(1+2*(i/9))/65536.;
+        target.data[3*i+2]=.25;
+    }
+    fixed.data[0]=NAN;
+    save_array(f.folder/"pins.npy",fixed);
+    save_array(f.folder/"gradient.npy",target);
+    save_array(f.folder/"support.npy",support);
+    auto doc=parse_json(R"({"schema":"sprezzatura-native-v1","frame":"physical","calibration":"synthetic",
+      "sheet_step":1,"grid":{"shape_zyx":[2,2,9],"origin_xyz":[2,3,5],"spacing_xyz":[1,2,4]},
+      "fixed":"pins.npy","observations":{"target":"gradient.npy","weights":"support.npy","observed":"support.npy"},
+      "fibres":{"afv":"sample ?#%23.afv","geometry":"geometry.json","lags_um":[2,4],"long_weight":2},
+      "solver":{"method":"schwarz","chunk":16,"rtol":1e-13,"local_rtol":1e-14}})").object();
+    const auto config=f.folder/"repeated.json";
+    for (bool spill:{false,true}) {
+        auto solver=doc.at("solver").object();
+        solver["spill_rows"]=Json(spill);
+        doc["solver"]=Json(solver);
+        std::ofstream(config)<<Json(doc).dump();
+        RunOptions request;
+        request.output=f.folder/(spill ? "repeated-paged" : "repeated-resident");
+        request.binary_sha256=std::string(64,'a');
+        auto result=parse_json(scroll_solve(config,request));
+        const auto field=load_array(request.output/result.at("field").str());
+        const double rhs=(11.+513*189)/65536-1;
+        check(result.at("global_converged").boolean() && result.at("stencil_rows").size_value()==9234 &&
+              std::abs(3594*field.data[0]-rhs)<=1e-14*rhs,"repeated AFV corner residual");
+    }
 }
 
 void long_pairs(const Fixture& f) {
@@ -133,7 +219,7 @@ void long_pairs(const Fixture& f) {
     f.make();
     f.single_edge({0,1,2},{2.75,2.75,1});
     std::ofstream(f.frame)<<
-        R"({"source":"scan","origin_xyz_um":[10,-2,4],"spacing_xyz_um":[1,2,0.5]})";
+        R"({"source":"s3://scan/data set","origin_xyz_um":[10,-2,4],"spacing_xyz_um":[1,2,0.5]})";
     o.geometry_path=f.frame;
     o.lags_um={1};
     const auto angled=afv_constraints(f.path,{4,5,7},{{10,-2,4},{1,2,.5}},2,o);
@@ -164,6 +250,103 @@ void paged_solve(const Fixture& f) {
     auto obs=observe(resident);
     auto rows=constraints_for(resident,obs.mask);
     check(rows.weights.data==std::vector<double>{3,3,3,3,7,7,7,7},"AFV resident recipe");
+    auto source=doc;
+    source.erase("observations");
+    source["ct"]=Json(std::string("ct.npy"));
+    auto ct=mask;
+    for (Index i=0;i<ct.data.size();++i) ct.data[i]=i%4<2 ? 255 : 0;
+    save_array(f.folder/"ct.npy",ct,"|u1");
+    auto grid_file=f.folder/"source.json";
+    RunOptions preparation;
+    preparation.output=f.folder/"prepared";
+    preparation.binary_sha256=std::string(64,'a');
+    auto fibres=source.at("fibres").object();
+    fibres.erase("weight");
+    fibres["profile"]=Json(std::string("afv-v1"));
+    source["fibres"]=Json(fibres);
+    auto direct=read_recipe(Json(source),f.folder);
+    check(direct.fibre_weight==afv_weight("afv-v1") && direct.fibre_weight==1 &&
+          afv_weight("recipe-v1")==3,"AFV import profile");
+    std::ofstream(grid_file)<<Json(source).dump();
+    f.make(false);
+    reject([&]{scroll_prepare(grid_file,preparation);});
+    check(!std::filesystem::exists(preparation.output),"unframed AFV published preparation records");
+    f.make(true);
+    check(parse_json(scroll_prepare(grid_file,preparation)).at("status").str()=="COMPLETE","AFV prepare");
+    auto forwarded=read_json(preparation.output/"complete/solve.json").at("fibres");
+    check(forwarded.at("afv").at("sha256").str()==file_hash(f.path) &&
+          forwarded.at("profile").str()=="afv-v1","lost AFV identity");
+    auto winding_source=source;
+    winding_source.erase("ct");
+    auto phase=mask;
+    // Keep support on both sides: the two segment deltas are 0.6 and 0.1 turns.
+    for (Index i=0;i<phase.data.size();++i) phase.data[i]=.05*double(i%8)+(i%8<3 ? 0 : .5);
+    save_array(f.folder/"phase.npy",phase);
+    winding_source["winding"]=parse_json(R"({"probability":"w.npy","normal":"g.npy","phase":"phase.npy"})");
+    auto cut=fibres;
+    cut["lags_um"]=parse_json("[36]");
+    winding_source["fibres"]=Json(cut);
+    auto winding_recipe=read_recipe(Json(winding_source),f.folder);
+    const auto observed=observe(winding_recipe);
+    check(observed.mask.data==mask.data,"missing AFV support in phase fixture");
+    const auto filtered=constraints_for(winding_recipe,observed.mask);
+    check(filtered.weights.data==std::vector<double>{1,1},"resident AFV crossed phase jump");
+    preparation.output=f.folder/"cut-afv";
+    std::ofstream(grid_file)<<Json(winding_source).dump();
+    auto prepared=scroll_prepare(grid_file,preparation);
+    check(prepared==scroll_prepare(grid_file,preparation),"changed winding preparation");
+    RunOptions sweep;
+    sweep.binary_sha256=preparation.binary_sha256;
+    sweep.output=f.folder/"cut-solve";
+    const auto cut_file=preparation.output/"complete/solve.json";
+    auto cut_doc=read_json(cut_file).object();
+    const auto prepared_recipe=read_recipe(Json(cut_doc),cut_file.parent_path());
+    const auto replayed=constraints_for(prepared_recipe,observe(prepared_recipe).mask);
+    check(replayed.weights.data==filtered.weights.data && replayed.nodes.data==filtered.nodes.data &&
+          replayed.coefficients.data==filtered.coefficients.data,"prepared AFV cut changed resident rows");
+    winding_source["fibres"]=cut_doc.at("fibres");
+    reject([&]{read_recipe(Json(winding_source),f.folder);});
+    auto inactive=cut_doc.at("fibres").object();
+    inactive["winding_cuts"]=Json(false);
+    cut_doc["fibres"]=Json(inactive);
+    reject([&]{read_recipe(Json(cut_doc),cut_file.parent_path());});
+    const auto result=parse_json(scroll_solve(cut_file,sweep));
+    check(result.at("stencil_rows").size_value()==2 && result.at("afv_cuts").size_value()==1 &&
+          result.at("global_converged").boolean(),"paged AFV crossed phase jump or counted a cut twice");
+    const auto cut_field=load_array(sweep.output/result.at("field").str());
+    check(verify_field(observed,winding_recipe.geometry,cut_field,winding_recipe.solver,filtered).converged,
+          "paged AFV differs from resident equations");
+    check(parse_json(scroll_solve(cut_file,sweep)).dump()==result.dump(),"cut AFV restart");
+    cut["cut_phase_turns"]=parse_json("0.75");
+    winding_source["fibres"]=Json(cut);
+    preparation.output=f.folder/"raised-cut";
+    std::ofstream(grid_file)<<Json(winding_source).dump();
+    scroll_prepare(grid_file,preparation);
+    sweep.output=f.folder/"raised-solve";
+    const auto raised=parse_json(scroll_solve(preparation.output/"complete/solve.json",sweep));
+    check(raised.at("stencil_rows").size_value()==5 && !raised.at("afv_cuts").size_value(),
+          "lost explicit AFV threshold");
+    cut["cut_min_cosine"]=parse_json("0.25");
+    winding_source["fibres"]=Json(cut);
+    preparation.output=f.folder/"bad-cosine";
+    std::ofstream(grid_file)<<Json(winding_source).dump();
+    reject([&]{scroll_prepare(grid_file,preparation);});
+    check(!std::filesystem::exists(preparation.output/"complete"),"published AFV cosine without embedding");
+    auto uncut=fibres;
+    uncut["winding_cuts"]=Json(false);
+    winding_source["fibres"]=Json(uncut);
+    preparation.output=f.folder/"explicit-uncut";
+    std::ofstream(grid_file)<<Json(winding_source).dump();
+    check(parse_json(scroll_prepare(grid_file,preparation)).at("status").str()=="COMPLETE","explicit uncut AFV");
+    sweep.output=f.folder/"uncut-solve";
+    check(parse_json(scroll_solve(preparation.output/"complete/solve.json",sweep)).at("stencil_rows").size_value()==8,
+          "explicit uncut AFV lost rows");
+    preparation.output=f.folder/"invalid-afv";
+    fibres["source"]=Json(std::string("another source"));
+    source["fibres"]=Json(fibres);
+    std::ofstream(grid_file)<<Json(source).dump();
+    reject([&]{scroll_prepare(grid_file,preparation);});
+    check(!std::filesystem::exists(preparation.output/"complete"),"published incompatible AFV");
     doc["solver"]=parse_json(R"({"method":"schwarz","chunk":2,"rtol":1e-10,"maxiter":300})");
     auto file=f.folder/"grid.json";
     std::ofstream(file)<<Json(doc).dump();
@@ -278,7 +461,7 @@ void fractional(const Fixture& f) {
     f.make();
     f.single_edge({0.5,2.25,3.5},{2.5,2.25,3.5});
     std::ofstream(f.frame) <<
-        R"({"source":"scan","origin_xyz_um":[100,200,300],"spacing_xyz_um":[2,3,1]})";
+        R"({"source":"s3://scan/data set","origin_xyz_um":[100,200,300],"spacing_xyz_um":[2,3,1]})";
     auto c = afv_constraints(f.path, shape, {grid.origin,{2,3,1}}, 1.5, {f.frame});
     check(c.nodes.shape == std::vector<Index>{4,16}, "anisotropic sampling changed");
     for (Index r = 0; r < 4; ++r) {
@@ -304,11 +487,11 @@ void clipping(const Fixture& f) {
     f.make();
     f.single_edge({0,2,3},{50,2,3});
     std::ofstream(f.frame) <<
-        R"({"source":"scan","origin_xyz_um":[10,200,300],"spacing_xyz_um":[9,9,9]})";
+        R"({"source":"https://scan.s3.amazonaws.com/data%20set/","origin_xyz_um":[10,200,300],"spacing_xyz_um":[9,9,9]})";
     Array support{{8,8,24}, std::vector<double>(8*8*24,1)};
     auto base = (3*8+2)*24;
     support.data[base + 12] = 0;
-    AfvOptions options{f.frame,"scan",&support};
+    AfvOptions options{f.frame,"s3://scan/data set",&support};
     auto c = afv_constraints(f.path, shape, grid, 2, options);
     check(c.nodes.shape == std::vector<Index>{21,16}, "gap bridged or clipped incorrectly");
     for (Index r = 0; r < 21; ++r) {
@@ -334,6 +517,147 @@ void clipping(const Fixture& f) {
     reject([&]{ afv_constraints(f.path, shape, grid, 2, options); });
     f.single_edge({1,2,3},{1,2,3});
     check(afv_constraints(f.path, shape, grid, 2, {f.frame}).nodes.data.empty(), "zero edge kept");
+}
+
+void boundary_samples(const Fixture& f) {
+    f.make();
+    std::ofstream(f.frame) <<
+        R"({"source":"s3://scan/data set","origin_xyz_um":[0,0,0],"spacing_xyz_um":[1,1,1]})";
+    AfvOptions o{f.frame};
+    o.support_at=[](Shape p){return p[2]!=8;};
+    o.max_pairs=23;
+    for (bool reverse:{false,true}) {
+        f.single_edge({reverse ? 25. : 0.,0,0},{reverse ? 0. : 25.,0,0});
+        const auto rows=afv_constraints(f.path,{2,2,26},{{},{1,1,1}},1,o);
+        check(rows.weights.data.size()==23,"rounded mask crossing changed the pair budget");
+        for (Index i=0;i<rows.nodes.data.size();++i)
+            check(!rows.coefficients.data[i] || Index(rows.nodes.data[i])%26!=8,"unsupported corner in AFV row");
+        const double inside=std::nextafter(7.,8.);
+        f.single_edge({reverse ? inside : 7.,0,0},{reverse ? 7. : inside,1,0});
+        check(afv_constraints(f.path,{2,2,26},{{},{1,1,1}},1,o).weights.data.empty(),
+              "rounded midpoint hid an unsupported AFV corner");
+    }
+    for (bool reverse:{false,true}) {
+        const double end=std::nextafter(9.,8.);
+        f.single_edge({reverse ? end : 25.,0,0},{reverse ? 25. : end,0,0});
+        o.max_pairs=16;
+        const auto rows=afv_constraints(f.path,{2,2,26},{{},{1,1,1}},1,o);
+        check(rows.weights.data.size()==16,"lost supported interval at the final AFV crossing");
+        for (Index i=0;i<rows.nodes.data.size();++i)
+            check(!rows.coefficients.data[i] || Index(rows.nodes.data[i])%26!=8,"AFV endpoint leaked into X8");
+        o.max_pairs=15;
+        reject([&]{afv_constraints(f.path,{2,2,26},{{},{1,1,1}},1,o);});
+    }
+    for (bool reverse:{false,true}) {
+        AfvOptions options{f.frame};
+        options.support_at=[](Shape p){return p!=Shape{0,2,0};};
+        const Vec a{4,4,0};
+        for (double y:{0.,0x1p-52,0x1p-100}) {
+            const Vec b{0,y,0};
+            f.single_edge(reverse ? b : a,reverse ? a : b);
+            options.max_pairs=7;
+            const auto rows=afv_constraints(f.path,{2,5,5},{{},{1,1,1}},1,options);
+            check(rows.weights.data.size()==(y ? 7u : 6u),"incorrect AFV crossing order at a corner");
+            for (Index i=0;i<rows.nodes.data.size();++i)
+                check(!rows.coefficients.data[i] || rows.nodes.data[i]!=10,"masked AFV corner in diagonal row");
+            if (y) {
+                options.max_pairs=6;
+                reject([&]{afv_constraints(f.path,{2,5,5},{{},{1,1,1}},1,options);});
+            }
+        }
+    }
+    Array prob{{2,2,3},std::vector<double>(12,1)}, turns{{2,2,3},std::vector<double>(12)};
+    turns.data[5]=.5;
+    AfvTile translated_tile[]{{prob,turns}};
+    for (double face:{1.,1.5}) {
+        const Geometry translated{{face-2,0,0},{1,1,1}};
+        for (double x:{std::nextafter(face,0.),face,std::nextafter(face,2.)}) for (bool reverse:{false,true}) {
+            f.single_edge({x,reverse ? 1. : 0.,0},{x,reverse ? 0. : 1.,0});
+            AfvOptions options{f.frame};
+            Index count=0;
+            options.cuts=&count;
+            const auto rows=afv_constraints(f.path,{2,2,3},translated,1,options);
+            check(rows.weights.data.size()==Index(x<=face) && !count,"incorrect translated AFV face");
+            options.winding=translated_tile;
+            check(afv_constraints(f.path,{2,2,3},translated,1,options).weights.data.empty() &&
+                  count==Index(x<=face),"incorrect cut at the translated AFV face");
+        }
+    }
+    std::ofstream(f.frame) <<
+        R"({"source":"s3://scan/data set","origin_xyz_um":[0,0,0],"spacing_xyz_um":[6.4,1,1]})";
+    const Geometry g{{},{6.4,1,1}};
+    f.single_edge({3,0,0},{3,1,0});
+    o.support_at={};
+    const auto rows=afv_constraints(f.path,{2,2,4},g,1,o);
+    check(rows.weights.data.size()==1,"lost AFV segment on the outer face");
+    Array probability{{2,2,4},std::vector<double>(16,1)}, phase{{2,2,4},std::vector<double>(16)};
+    phase.data[7]=.5;
+    AfvTile tile[]{{probability,phase}};
+    Index cuts=0;
+    o.cuts=&cuts;
+    o.winding=tile;
+    check(afv_constraints(f.path,{2,2,4},g,1,o).weights.data.empty() && cuts==1,"missed outer face cut");
+    f.single_edge({std::nextafter(3.,4.),0,0},{std::nextafter(3.,4.),1,0});
+    check(afv_constraints(f.path,{2,2,4},g,1,o).weights.data.empty() && !cuts,"extended the AFV domain");
+    const Geometry crop{{6.4,0,0},g.spacing};
+    o.winding={};
+    for (double x:{std::nextafter(6.,5.),6.,std::nextafter(6.,7.)}) {
+        f.single_edge({x,0,0},{x,1,0});
+        const auto edge=afv_constraints(f.path,{2,2,6},crop,1,o);
+        check(edge.weights.data.size()==Index(x<=6),"incorrect AFV support at a translated face");
+    }
+    f.single_edge({6,0,0},{6,1,0});
+    probability={{2,2,7},std::vector<double>(28,1)};
+    phase={{2,2,7},std::vector<double>(28)};
+    phase.data[13]=.5;
+    AfvTile full[]{{probability,phase}};
+    o.winding=full;
+    o.winding_grid=&g;
+    o.winding_shape={2,2,7};
+    check(afv_constraints(f.path,{2,2,6},crop,1,o).weights.data.empty() && cuts==1,
+          "missed winding cut after mapping the cropped face back to the source");
+    std::ofstream(f.frame) <<
+        R"({"source":"s3://scan/data set","origin_xyz_um":[-0.1,0,0],"spacing_xyz_um":[0.1,1,1]})";
+    const Geometry decimal{{},{.2,1,1}};
+    for (double x:{3.,std::nextafter(3.,2.),std::nextafter(3.,4.)}) for (bool reverse:{false,true}) {
+        f.single_edge({x,reverse ? 1. : 0.,0},{x,reverse ? 0. : 1.,0});
+        for (Index excluded:{2u,0u,3u}) {
+            AfvOptions options{f.frame};
+            options.support_at=[excluded](Shape p){return p[2]!=excluded;};
+            const Index expected=(excluded==2 && x>3) || (excluded==0 && x<3) ? 0 : 5;
+            const auto inspect=[&](const Constraints& page) {
+                if (x==3) for (Index j=0;j<page.nodes.data.size();++j)
+                    check(!page.coefficients.data[j] || Index(page.nodes.data[j])%3==1,"off-plane AFV coefficient");
+                return page.weights.data.size();
+            };
+            check(inspect(afv_constraints(f.path,{2,2,3},decimal,1,options))==expected,"decimal AFV support");
+            Index paged=0;
+            afv_pages(f.path,{2,2,3},decimal,1,options,[&](Constraints&& page){paged+=inspect(page);});
+            check(paged==expected,"decimal paged AFV support");
+        }
+    }
+    const Geometry shifted{{1,0,0},{1,1,1}};
+    for (bool outside:{false,true}) for (bool reverse:{false,true}) {
+        std::ofstream(f.frame) << R"({"source":"s3://scan/data set","origin_xyz_um":[)"
+            << (outside ? "5.551115123125783e-17" : "0") << R"(,0,0],"spacing_xyz_um":[1,1,1]})";
+        f.single_edge({3,reverse ? 1. : 0.,0},{3,reverse ? 0. : 1.,0});
+        AfvOptions options{f.frame};
+        const auto resident=afv_constraints(f.path,{2,2,3},shifted,1,options);
+        Index paged=0;
+        afv_pages(f.path,{2,2,3},shifted,1,options,[&](Constraints&& page){paged+=page.weights.data.size();});
+        check(resident.weights.data.size()==Index(!outside) && paged==Index(!outside),"false AFV grid alignment");
+    }
+    for (double origin:{0.,0x1p53}) for (bool reverse:{false,true}) {
+        const Geometry grid{{origin,0,0},{.5,1,1}};
+        std::ofstream(f.frame) << R"({"source":"s3://scan/data set","origin_xyz_um":[)"
+            << (origin ? "9007199254740992" : "0") << R"(,0,0],"spacing_xyz_um":[1,1,1]})";
+        f.single_edge({3,reverse ? 1. : 0.,0},{3,reverse ? 0. : 1.,0});
+        AfvOptions options{f.frame};
+        const auto resident=afv_constraints(f.path,{2,2,7},grid,1,options);
+        Index paged=0;
+        afv_pages(f.path,{2,2,7},grid,1,options,[&](Constraints&& page){paged+=page.weights.data.size();});
+        check(resident.weights.data.size()==2 && paged==2,"AFV support changed under common translation");
+    }
 }
 
 void winding_cuts(const Fixture& f) {
@@ -380,6 +704,14 @@ void winding_cuts(const Fixture& f) {
     options.cut_min_cosine = 0.25;
     embedding.shape[3] = 3;
     reject(rows);
+    // A chord along a one-column crop still samples distinct YZ nodes.
+    f.single_edge({8,2,3},{8,3,4});
+    Array thin{{2,2,1},{1,1,1,1}}, delta{{2,2,1},{0,0,0,1}};
+    AfvTile crop{thin,delta,{3,2,8}};
+    options.winding = {&crop,1};
+    check(rows()==0 && cuts==1,"one-column crop missed a phase cut");
+    delta.data.back()=0;
+    check(rows()==2 && !cuts,"one-column crop introduced a phase cut");
 }
 
 // A horizontal fibre penalizes four successive one-turn rises. Confirm that
@@ -401,10 +733,23 @@ void solve_with_fibre(const Fixture& f) {
 }
 
 void bad_inputs(const Fixture& f) {
+    for (const auto* sql : {
+        "UPDATE metadata SET value=replace(value,'voxel','um') WHERE key='root'",
+        R"(INSERT INTO metadata VALUES('frame','{"origin_xyz_um":[1,2,3]}'))"
+    }) {
+        f.make();
+        f.exec(sql);
+        reject([&]{ afv_constraints(f.path,shape,grid,1,{f.frame}); });
+    }
     f.make();
     auto read = [&]{ afv_constraints(f.path, shape, grid); };
     reject(read); // absent descriptor and no embedded calibration
     reject([&]{ afv_constraints(f.path, shape, grid, 1, {f.frame, "other-source"}); });
+    std::ofstream(f.frame) << R"({"source":"other-source","origin_xyz_um":[100,200,300],"spacing_xyz_um":[9,9,9]})";
+    reject([&]{ afv_constraints(f.path, shape, grid, 1, {f.frame}); });
+    reject([&]{ afv_constraints(f.path, shape, grid, 1, {f.frame, "other-source"}); });
+    std::ofstream(f.frame) << R"({"source":"s3://scan/data set","origin_xyz_um":[100,200,300]})";
+    reject([&]{ afv_constraints(f.path, shape, grid, 1, {f.frame}); });
     f.make(true);
     std::ofstream(f.frame) <<
         R"({"source":"s3://scan/data set","origin_xyz_um":[1,2,3],"spacing_xyz_um":[9,9,9]})";
@@ -458,6 +803,8 @@ int main(int argc,char** argv) {
     page_capacity(f);
     if (argc==2 && std::string_view(argv[1])=="--pages") return 0;
     chain_selection(f);
+    physical_rows(f);
+    boundary_samples(f);
     long_pairs(f);
     paged_solve(f);
     basic(f);

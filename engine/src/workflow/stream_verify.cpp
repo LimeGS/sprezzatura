@@ -111,20 +111,24 @@ struct ObservedFiles {
 
 std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chunk) {
     require(r.needs_solve(), "imported fields and tile merges have no solve to verify");
-    require(!r.lower && !r.winding_cuts && !r.solver.robust_delta &&
-            !r.solver.field_atol && (r.solver.method == "pcg" || r.solver.method == "schwarz"),
-            "streamed verification requires a quadratic grid without winding cuts or certificates");
+    if (r.lower || r.winding_cuts || r.solver.robust_delta || r.solver.field_atol ||
+        (r.solver.method != "pcg" && r.solver.method != "schwarz"))
+        throw VerificationRefused("streamed verification requires a quadratic grid without winding cuts or certificates");
+    auto whole=[](const Source& s){return s.key.empty() && s.lo.empty() && s.hi.empty();};
     if (r.qual) {
         // Mixed-grid fibres use source-space support and physical clipping.
         // The paged tracer checks observed corners on the solve grid.
-        auto whole=[](const Source& s){return s.key.empty() && s.lo.empty() && s.hi.empty();};
-        require(!r.map_shape && !r.constraints && !r.afv && whole(r.qual) && whole(r.qual_support) &&
-                (r.qual_layout=="2ZYX" || r.qual_layout=="ZYX2"),
-                "streamed Qual requires whole single-grid channels and support");
+        if (r.map_shape || r.constraints || r.afv || !whole(r.qual) || !whole(r.qual_support) ||
+            (r.qual_layout!="2ZYX" && r.qual_layout!="ZYX2"))
+            throw VerificationRefused("streamed Qual requires whole single-grid channels and support");
     }
     require(bool(r.reference) == bool(r.reference_weight), "incomplete streamed reference");
-    require(r.fixed.key.empty() && r.reference.key.empty() && r.reference_weight.key.empty(),
-            "streaming cannot decompress an NPZ member");
+    if (!r.fixed.key.empty() || !r.reference.key.empty() || !r.reference_weight.key.empty())
+        throw VerificationRefused("streaming cannot decompress an NPZ member");
+    if (r.fibre_pairs && (r.afv || r.qual || r.constraints || !whole(r.fibre_pairs)))
+        throw VerificationRefused("streamed fibre pairs require one whole SPZPAIR1 file");
+    if (r.pairs && !whole(r.pairs))
+        throw VerificationRefused("streamed pairs require a whole NPY or Zarr array");
 
     wf_global_v1 state{};
     state.chunk = chunk;
@@ -144,20 +148,12 @@ std::string measure(const Recipe& r, const ObservedFiles& files, std::size_t chu
     }
     const auto count = r.shape[0]*r.shape[1]*r.shape[2];
     disk::StencilStore archive;
-    if (r.fibre_pairs)
-        require(!r.afv && !r.qual && !r.constraints && r.fibre_pairs.key.empty() &&
-                r.fibre_pairs.lo.empty() && r.fibre_pairs.hi.empty(),
-                "streamed fibre pairs require one whole SPZPAIR1 file");
     if (r.constraints || r.afv || r.qual || r.fibre_pairs)
         archive.read(r,files.mask,count,std::filesystem::temp_directory_path());
     std::size_t pairs = 0;
     if (r.pairs) {
-        require(r.pairs.key.empty() && r.pairs.lo.empty() && r.pairs.hi.empty(),
-                "streamed pairs require a whole NPY or Zarr array");
-        const auto shape = array_shape(r.pairs.path);
-        require(shape.size() == 2 && shape[1] == 2, "expected [pairs,2]");
         require(std::isfinite(r.pair_weight) && r.pair_weight >= 0, "invalid pair weight");
-        pairs = shape[0];
+        pairs = arrays::pair_count(r.pairs.path);
     }
     const bool gauge = needs_gauge(state,fixed,penalty) && !archive.absolute(r.solver.dtype=="float32");
     const bool joined = files.mode == ObservedFiles::Mode::merge;

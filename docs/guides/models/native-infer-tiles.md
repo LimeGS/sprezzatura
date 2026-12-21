@@ -70,10 +70,13 @@ produces a boolean validity map.
 
 `complete/presence.npy` holds ZYX probabilities.
 
-### Historical fibre products
+### Fibre maps
 
-The former model is retired. The following describes archived products only.
-Qual additionally writes
+Use `--model fibre-maps` with a trusted batch provider that implements
+the Qual map protocol. This option applies to `infer-tiles` only. It uses
+128-sample windows with 48-sample cores. Only `invalid_value` is optional
+in `inference_tiles` for this model and `sd2`. The coordinator checks the
+checkpoint identity before reuse. Qual additionally writes
 `complete/qual.npy` with two trailing fibre channels in vertical and
 horizontal order. Native reconstruction uses the assembled presence map
 for surface observations and the Qual maps for fibre constraints. The

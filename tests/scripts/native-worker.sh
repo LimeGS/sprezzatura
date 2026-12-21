@@ -38,6 +38,36 @@ attempt() {
     fi
 }
 
+# Bind a single directory revision. Reject aliases even when they resolve inside the workspace.
+mkdir "$work/grids"
+cp "$work/ct.npy" "$work/grids/grid.npy"
+for grid in grids/../ct.npy grids//grid.npy grids/./grid.npy grids/grid.npy; do
+    cat > "$work/orient.json" <<EOF
+{"schema":"grid-orientation-v1","grid":"$grid","spiral_outward_sense":"CW",
+ "z_direction_is_top_to_bottom":false,"column_ranges":[[0,2],[2,8]]}
+EOF
+    make_job oriented '"sprezzatura","orient-grid","--config","orient.json"' \
+        ',"workspace_only":true,"config_sha256":"'"$(hash "$work/orient.json")"'"'
+    if [[ $grid != grids/grid.npy ]]; then
+        attempt 1
+        test ! -e "$work/oriented"
+    else
+        attempt 0 '"column_ranges":[[0,6],[6,8]]'
+    fi
+done
+grep -Fq '"products":{"grid.npy":"'"$(hash "$work/oriented/grid.npy")"'"}' "$root/out"
+invoke orient-grid --config "$work/orient.json" --output "$work/direct" > /dev/null
+cmp "$work/direct/grid.npy" "$work/oriented/grid.npy"
+cmp "$work/direct/EVALUATION.json" "$work/oriented/EVALUATION.json"
+sed 's|grids/grid.npy|oriented/grid.npy|;s|\[0,2\],\[2,8\]|[0,6],[6,8]|' "$work/orient.json" > "$work/restore.json"
+invoke orient-grid --config "$work/restore.json" --output "$work/restored" > "$root/restore"
+grep -Fq '"column_ranges":[[0,2],[2,8]]' "$root/restore"
+cmp "$work/ct.npy" "$work/restored/grid.npy"
+echo '{"source":"grids/grid.npy"}' > "$work/hash.json"
+make_job hashed '"sprezzatura","hash","--config","hash.json"' \
+    ',"workspace_only":true,"config_sha256":"'"$(hash "$work/hash.json")"'"'
+attempt 0 "$(hash "$work/ct.npy")"
+
 # Apply the same input checks to streamed fibre rows before preparing a grid.
 "$3" --reduced-fixture "$work/paired"
 ln "$work/paired/pairs.bin" "$root/second-link.bin"
@@ -47,6 +77,37 @@ attempt 1
 test ! -e "$work/paired-grid"
 rm "$root/second-link.bin"
 attempt 0 COMPLETE
+
+# Paged manifests bind the ordered signs, each page and each tile.
+"$3" --paged-fixture "$work/paged"
+make_job paged-grid '"sprezzatura","scroll","prepare","--config","paged/source.json"' \
+    ',"config_sha256":"'"$(hash "$work/paged/source.json")"'"'
+page=$work/paged/signed-tiles-0.json
+mv "$page" "$root/page"
+attempt 1
+ln -s "$root/page" "$page"
+attempt 1
+rm "$page"
+ln "$root/page" "$page"
+attempt 1
+rm "$page"
+cp "$root/page" "$page"
+echo >> "$page"
+attempt 1
+cp "$root/page" "$page"
+ln "$work/paged/tiles/left.npz" "$root/link"
+attempt 1
+rm "$root/link"
+manifest=$work/paged/winding_tiles.json
+mv "$manifest" "$root/manifest"
+sed 's/"count":2/"count":1/' "$root/manifest" > "$manifest"
+attempt 1
+mv "$root/manifest" "$manifest"
+test ! -e "$work/paged-grid"
+attempt 0 COMPLETE
+for name in target weights observed; do
+    cmp "$work/paired-grid/complete/$name.npy" "$work/paged-grid/complete/$name.npy"
+done
 
 # A trusted manifest must not bring an external hard-linked archive into the worker.
 "$3" --fixture "$work/frozen"
@@ -94,7 +155,9 @@ mv "$root/input.json" "$root/trusted.json"
 ln -s "$root/trusted.json" "$root/input.json"
 attempt 1
 rm "$root/input.json"
-make_job product "$run,"'"--iterations","0"' "$cfg"
+make_job product "$run,"'"--iterations","0","--native-iterations","0"' "$cfg"
+attempt 1
+make_job product "$run,"'"--native-iterations","0"' "$cfg"
 attempt 3 '"status":"PAUSED"'
 locked=',"manifest_sha256":"'"$(hash "$work/product/RUN.json")"'"'
 make_job product '"sprezzatura","cancel"' ',"manifest_sha256":"stale"'
@@ -244,3 +307,41 @@ test ! -e "$work/foreign"
 make_job foreign '"winding-field","prepared","build",'"$flags" "$prepared"
 attempt 1
 grep -F 'unexpected executable' "$root/err"
+
+# Isolated geometry assignments bind every nested tile before creating output.
+mv "$work" "$root/previous-job"
+mkdir -p "$work/parts"
+cat > "$work/parts/a.obj" <<'OBJ'
+v 0 0 0
+v 1 0 0
+v 0 1 0
+f 1 2 3
+OBJ
+cp "$work/parts/a.obj" "$root/peer/a.obj"
+for mesh in ../peer/a.obj parts/a.obj; do
+    cat > "$work/recipe.json" <<EOF
+{"schema":"mesh-store-v1","tiles":[{"mesh":"$mesh","keys":["a","b","c"]}]}
+EOF
+    make_job product '"sprezzatura","mesh-store","--config","recipe.json"' \
+        ',"workspace_only":true,"config_sha256":"'"$(hash "$work/recipe.json")"'"'
+    if [[ $mesh == ../* ]]; then
+        attempt 1
+        test ! -e "$work/product"
+    else
+        attempt 0 '"data/store/MESH.json"'
+    fi
+done
+invoke mesh-store --config "$work/recipe.json" --output "$work/cli-store" > /dev/null
+for file in MESH.json mesh.obj 0.npy; do
+    cmp "$work/cli-store/store/$file" "$work/product/data/store/$file"
+    grep -Fq '"data/store/'"$file"'":"'"$(hash "$work/cli-store/store/$file")"'"' "$root/out"
+done
+mv "$work/product" "$work/saved-store"
+cat > "$work/recipe.json" <<EOF
+{"schema":"stream-triangles-v1","store":"saved-store/data/store",
+ "receipt_sha256":"$(hash "$work/cli-store/store/MESH.json")","batch":1}
+EOF
+make_job product '"sprezzatura","stream-triangles","--config","recipe.json"' \
+    ',"workspace_only":true,"config_sha256":"'"$(hash "$work/recipe.json")"'"'
+attempt 0 '"data/batches/BATCHES.json"'
+cmp "$work/cli-store/store/0.npy" "$work/product/data/batches/0.npy"

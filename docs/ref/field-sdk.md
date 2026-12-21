@@ -62,6 +62,11 @@ workspace, `return_tensor=True` and kernel overrides. It keeps the requested
 device and propagates failures. The former Core Python wrapper is not part of
 this checkout.
 
+`workflow.catalogue()["python_compatibility_only"]` lists the only
+accepted values for compatibility arguments. Both `field.solve_field`
+and `relations.solve_with_relations` accept `prepared=None` and
+`return_tensor=False`. The field solver also accepts `kernel=None`.
+
 - `target_xyz` has shape `(Z, Y, X, 3)`. The last axis gives the X, Y and Z
   components of a physical gradient. Use the same length unit for spacing
   and the gradient denominator. For calibrated CT, use raw field units per
@@ -81,9 +86,22 @@ this checkout.
   label of -1 keeps the absolute row target. Every other group eliminates
   its own weighted mean, including members with no local coefficients.
   Pass complete groups when preparing local rows.
+- Resident solver inputs follow these dependencies:
+
+  | Method | `pairs` and `lam` (`pair_weight` in recipes) | `reference` and `reference_weight` |
+  | --- | --- | --- |
+  | PCG | Optional pairs, default weight 3 | Both or neither |
+  | Relations | Optional pairs, default weight 3 | Both or neither |
+  | Schwarz | Optional pairs, default weight 3 | Unsupported |
+
+  Python and recipe callers MUST supply `pairs` when setting a weight,
+  including zero. An empty pair array represents zero rows. In the C ABI
+  `pair_count` is explicit and the scalar weight applies to every row;
+  a count of zero gives no penalty. The same rule applies to an empty C++
+  pair array. Python treats `None` as omitted. Supply a finite ZYX reference
+  even for zero penalty. Python expands a scalar penalty to the nodal shape.
 - `fixed` is a ZYX array with finite values at hard anchors and NaN at
-  free nodes. A finite ZYX `reference` is required for positive
-  `reference_weight`, which can be a nonnegative scalar or a ZYX array.
+  free nodes. `reference_weight` can be a nonnegative scalar or a ZYX array.
   Hard anchors take precedence in the gauge receipt, then a positive
   reference penalty, then absolute constraints. All active terms remain
   in the objective. If none fixes the constant mode, flat node 0 is fixed
@@ -123,9 +141,11 @@ meets both the residual criterion and this bound. If the residual test
 passes but the bound fails, `info["reason"]` is `"field_accuracy"`.
 `info["field_error_bound"]` is `None` when no finite bound is available.
 
-The receipt also records `convergence_criterion`, `field_atol`,
-`max_anchor_error`, the nominal `field_residual_norm` and its outward
-bound `field_residual_upper`. These quantities concern the supplied
+`FieldInfo` has 16 required keys, including `convergence_criterion`.
+Without `field_atol`, the receipt omits all five certificate keys:
+`field_atol`, `field_error_bound`, `max_anchor_error`, the nominal
+`field_residual_norm` and its outward bound `field_residual_upper`.
+With `field_atol`, all five keys are present. These quantities concern the supplied
 discrete system. Physical accuracy still depends on the observations and
 calibration.
 
@@ -133,6 +153,9 @@ calibration.
 
 Both entry points use `WF_SOLVER_LIBRARY` and return a NumPy field and
 receipt. Budget for the whole field in memory. Both accept `field_atol`.
+All three solvers accept `[]` or an empty integer array of shape `(0,)`
+or `(0, 2)` for `pairs`. Floating-point and boolean arrays are invalid
+even with zero rows or zero weight.
 
 - `sprezzatura.schwarz.solve_schwarz` runs flexible CG with one eight-color
   Schwarz sweep per outer step. Set `chunk` and `halo` explicitly. A

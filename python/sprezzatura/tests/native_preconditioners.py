@@ -2,11 +2,12 @@
 
 import math
 import sys
-from pathlib import Path
 import unittest
+from pathlib import Path
 from unittest.mock import patch
 
 import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from oracle import Constraints, dense_field_solution
 from scipy.sparse import eye
@@ -19,7 +20,8 @@ class Preconditioners(unittest.TestCase):
         settings = {
             key: value
             for key, value in options.items()
-            if key in ("pairs", "lam", "fixed", "reference", "reference_weight", "constraints")
+            if key
+            in ("pairs", "lam", "fixed", "reference", "reference_weight", "constraints")
         }
         expected, scale, *_ = dense_field_solution(
             target, weights, options.get("spacing", (1, 1, 1)), **settings
@@ -37,7 +39,9 @@ class Preconditioners(unittest.TestCase):
         self.assertEqual(info["preconditioner"], policy)
         self.assertEqual(info["backend"], "native")
         self.assertEqual(info["gauge"], gauge)
-        self.assertAlmostEqual(info["residual_scale"], scale, delta=1e-10 * max(1, scale))
+        self.assertAlmostEqual(
+            info["residual_scale"], scale, delta=1e-10 * max(1, scale)
+        )
         np.testing.assert_allclose(saved, expected, atol=1e-9, rtol=1e-9)
         if fixed is not None:
             mask = np.isfinite(fixed)

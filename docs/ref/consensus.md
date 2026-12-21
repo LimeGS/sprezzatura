@@ -41,11 +41,33 @@ define the [quadratic consensus contract](../specs/science.md#c-num-002-quadrati
 | `energy(x)` | sum(w r²), without a factor of one half |
 
 The diagonal includes the contribution of shared nodes after grouping.
+The CPU adjoint uses compensated FP64 summation in row order. The paged
+solver carries the correction for each node across page boundaries.
+This requires one additional FP64 value per node in the active window.
 
-The C++ overload `residual(x, center_weights)` replaces the weights
+The C++ and Python call `residual(x, center_weights)` and the C function
+`wf_consensus_residual_v1` replace the weights
 in the mean for one evaluation. Pass one finite nonnegative value
 per row. A zero sum leaves the group residuals uncentered. The call
 leaves the stored weights and subsequent energy evaluations unchanged.
+
+## Evaluate a saved field
+
+Use `sprezzatura consensus --config sample.json --output new-result` or
+`commands.consensus(config="sample.json", output="new-result")`.
+The C and C++ SDKs accept the same command words. Studio accepts
+`operation: "consensus"` in `start_engine_run`. Bind each file name to
+one revision of the project. The recipe has this form:
+
+```json
+{"schema":"consensus-v1","field":"field.npy","constraints":"rows.npz","center_weights":"center.npy"}
+```
+
+Supply a numeric ZYX field and the [stencil archive](native-solve.md).
+The optional `center_weights` array has shape `[rows]`. The native worker
+writes the FP64 vector `residual.npy` in row order. The result reports
+`rows`, `residual_sha256` and the energy with the stored weights.
+Invalid inputs fail before publication. This evaluation has no continuation.
 The [installed fibre comparison](../guides/field/native-field-inputs.md#compare-with-the-installed-sdk) checks both
 residual forms against Core at the same field.
 

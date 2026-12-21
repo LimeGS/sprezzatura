@@ -10,7 +10,7 @@ import os
 import stat
 from pathlib import Path
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from studio_contracts.digests import digest
 
 from ..errors import ApiError
@@ -547,16 +547,36 @@ def declare_geometry(session, project_id, actor, source_id, value):
         raise ApiError(422, "MESH_GEOMETRY_NOT_DECLARABLE", "Only .npy field assets take a declared geometry.")
     if not isinstance(value, dict):
         raise ApiError(422, "MESH_GEOMETRY_REQUIRED", "Explicit field geometry is required.")
-    chosen = geometry({**value, "shape_zyx": source["shape_zyx"]}, source["shape_zyx"])
+    extra = value.keys() - {"frame", "voxel_um", "origin_xyz", "spacing_xyz", "shape_zyx", "sheet_step"}
+    if extra:
+        key = min(extra)
+        raise ApiError(422, "MESH_GEOMETRY_INVALID", f"Unknown geometry key: {key}", field_path=f"geometry.{key}")
+    shape = value.get("shape_zyx", source["shape_zyx"])
+    if shape != source["shape_zyx"] or not isinstance(shape, list) or any(type(n) is not int for n in shape):
+        raise ApiError(422, "MESH_GEOMETRY_INVALID", "shape_zyx must match the field.", field_path="geometry.shape_zyx")
+    chosen = geometry({**value, "shape_zyx": shape}, source["shape_zyx"])
     if source["geometry"] is not None:
         if source["geometry"] == chosen:
             return public_source(source)
         raise ApiError(409, "MESH_GEOMETRY_KNOWN", "This field already has its geometry.")
-    revision = session.get(ResourceRevision, source_id.split(":", 1)[1], with_for_update=True)
+    revision = session.get(ResourceRevision, source_id.split(":", 1)[1], populate_existing=True, with_for_update=True)
     meta = dict(revision.scientific_meta or {})
-    meta["declared_geometry"] = chosen
-    meta["declared_geometry_by"] = actor
-    revision.scientific_meta = meta
+    # SQLite ignores FOR UPDATE. Compare the observed metadata in the write itself.
+    if (
+        meta.get("declared_geometry") is not None
+        or not session.execute(
+            update(ResourceRevision)
+            .where(ResourceRevision.id == revision.id, ResourceRevision.scientific_meta == meta)
+            .values(scientific_meta={**meta, "declared_geometry": chosen, "declared_geometry_by": actor})
+            .execution_options(synchronize_session=False)
+        ).rowcount
+    ):
+        session.refresh(revision)
+        current = resolve_source(session, project_id, source_id)
+        if current["geometry"] == chosen:
+            return public_source(current)
+        raise ApiError(409, "MESH_GEOMETRY_KNOWN", "Field metadata changed during declaration.")
+    session.refresh(revision)
     audit(
         session,
         project_id=project_id,

@@ -100,16 +100,17 @@ class RowReplay final : public wf::detail::FieldReplay {
             for (Index i=0;i<groups.size();++i)
                 if (groups[i].mass) means[i]=divide(means[i],groups[i].mass);
         }
-        Vector out(nodes);
+        Vector out(nodes), correction(nodes);
         scan([&](const RowPage& p,Index i,Index a,Index b) {
             double value=weighted(p,i,a,b);
             if (p.groups[i]>=0 && groups[p.groups[i]].mass)
                 value=checked(value-multiply(p.weights[i],means[p.groups[i]]));
             for (Index j=a;j<b;++j) {
-                auto& total=out[p.columns[j]];
-                total=checked(total+multiply(p.coefficients[j],value));
+                const auto node=p.columns[j];
+                accumulate(out[node],correction[node],multiply(p.coefficients[j],value));
             }
         });
+        for (Index i=0;i<nodes;++i) out[i]=checked(out[i]+correction[i]);
         return out;
     }
 public:

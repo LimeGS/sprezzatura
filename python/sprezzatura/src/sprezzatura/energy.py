@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING, Any
 
 from . import EngineError
 from ._engine import library
-from .field import _bind_rows, _Doubles, _Groups, _Input, _real, _Size
+from .field import _bind_rows, _Doubles, _Groups, _Input, _ordinal, _real, _Size
 
 if TYPE_CHECKING:
     import numpy as np
@@ -223,9 +223,11 @@ def current_residual(
     mask: Any,
     device: Any,
 ) -> NDArray[np.float64]:
-    """Evaluate b - A x in host FP64 on both CPU and CUDA-backed sessions."""
+    """Evaluate b - A x on CPU in FP64. Pass device='cpu' for this host check."""
     import numpy as np
 
+    if _ordinal(device) != -1:
+        raise ValueError("current_residual requires device='cpu'")
     field = _request(values, None, target, weights, spacing, rows)
     pinned = np.require(mask, requirements=["C", "A"])
     if pinned.dtype != np.bool_ or pinned.shape != tuple(field.shape_zyx):

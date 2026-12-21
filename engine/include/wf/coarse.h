@@ -60,17 +60,19 @@ WF_NODISCARD int wf_coarse_prolong_v1(const wf_coarse_v1* space, const wf_coarse
                                       double* output, size_t count, char error[256]);
 
 /// Restrict the owned core to its compact coarse window. A worker needs just
-/// one window of scratch. Reference may be NULL. Reduce in original block order.
+/// one window of scratch. Reduce in original block order.
 WF_NODISCARD int wf_coarse_window_v1(const wf_coarse_v1* space, const wf_coarse_box_v1* core,
                                      size_t* count, char error[256]);
 /// Restrict the residual of one owned core into part, which has count
-/// entries from wf_coarse_window_v1. norms receives the partial squared norms.
+/// entries from wf_coarse_window_v1. norms receives the free-node L2 norms
+/// of residual and reference, in that order. A NULL reference gives zero.
 WF_NODISCARD int wf_coarse_restrict_v1(const wf_coarse_v1* space, const wf_coarse_box_v1* core,
                                        size_t nodes, const double* residual, const uint8_t* free_nodes,
                                        const double* reference, double* part, size_t count,
                                        double norms[2], char error[256]);
 /// Add one restricted part into the global coarse right-hand side rhs of
-/// size entries and accumulate norms into totals.
+/// size entries and update each totals[i] with hypot(totals[i], norms[i]).
+/// Start both totals at zero.
 WF_NODISCARD int wf_coarse_reduce_v1(const wf_coarse_v1* space, const wf_coarse_box_v1* core,
                                      const double* part, size_t count, const double norms[2],
                                      double* rhs, size_t size, double totals[2], char error[256]);

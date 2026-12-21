@@ -2,9 +2,17 @@
 
 from __future__ import annotations
 
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel as PydanticModel
+from pydantic import ConfigDict, Field, ValidationInfo, field_validator
+
+Tags = Annotated[list[Annotated[str, Field(max_length=80)]], Field(max_length=50)]
+MAX_RESERVATION_BYTES = 64 << 40
+
+
+class BaseModel(PydanticModel):
+    model_config = ConfigDict(strict=True, extra="forbid", allow_inf_nan=False)
 
 
 class ProjectCreate(BaseModel):
@@ -29,7 +37,7 @@ class ImportRootCreate(BaseModel):
 class ImportCreate(BaseModel):
     name: str = Field(min_length=1, max_length=300)
     kind_hint: str | None = None
-    tags: list[str] = Field(default_factory=list)
+    tags: Tags = Field(default_factory=list)
     mode: Literal["register", "copy", "remote", "upload", "lasagna_stream", "prepared_assets"] = "register"
     preparation_parameters: dict[str, Any] = Field(default_factory=dict)
     preparation_inputs: dict[str, str] = Field(default_factory=dict)
@@ -42,13 +50,6 @@ class ImportCreate(BaseModel):
     stream_scan: str | None = None
     confirm_ct_binding: bool = False
 
-    @field_validator("tags")
-    @classmethod
-    def _tag_limit(cls, value: list[str]) -> list[str]:
-        if len(value) > 50 or any(len(item) > 80 for item in value):
-            raise ValueError("too many or too long tags")
-        return value
-
 
 class UploadInit(BaseModel):
     filename: str = Field(min_length=1, max_length=300)
@@ -58,7 +59,7 @@ class UploadInit(BaseModel):
 
 class ResourcePatch(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=300)
-    tags: list[str] | None = None
+    tags: Tags | None = None
 
 
 class RecipeValidateRequest(BaseModel):
@@ -111,15 +112,29 @@ class PinCreate(BaseModel):
 
 
 class ReservationCreate(BaseModel):
-    bytes: int = Field(gt=0)
+    bytes: int = Field(gt=0, le=MAX_RESERVATION_BYTES)
     run_id: str | None = None
     ttl_seconds: int = Field(default=86400, ge=60, le=30 * 86400)
 
 
 class RetentionRequest(BaseModel):
-    dry_run: bool = True
     grace_days: int | None = Field(default=None, ge=0, le=3650)
     include_cache: bool = True
+
+    @field_validator("dry_run", mode="before", check_fields=False)
+    @classmethod
+    def require_boolean(cls, value):
+        if type(value) is not bool:
+            raise ValueError("dry_run must be a boolean")
+        return value
+
+
+class RetentionPreview(RetentionRequest):
+    dry_run: Literal[True] = True
+
+
+class RetentionApply(RetentionRequest):
+    dry_run: Literal[False]
 
 
 class ExperimentCreate(BaseModel):
@@ -147,6 +162,19 @@ class RuntimeProfileCreate(BaseModel):
     cuda: bool = False
     capabilities: dict[str, Any] = Field(default_factory=dict)
 
+    def model_post_init(self, context: Any) -> None:
+        if self.kind == "cuda" and "cuda" not in self.model_fields_set:
+            self.cuda = True
+
+    @field_validator("cuda")
+    @classmethod
+    def consistent_backend(cls, value: bool, info: ValidationInfo) -> bool:
+        if info.data.get("kind") == "cpu" and value:
+            raise ValueError("A CPU profile cannot select CUDA")
+        if info.data.get("kind") == "cuda" and not value:
+            raise ValueError("A CUDA profile requires CUDA")
+        return value
+
 
 class WorkerRegister(BaseModel):
     name: str = Field(min_length=1, max_length=160)
@@ -161,7 +189,7 @@ class ArchiveCreate(BaseModel):
 
 
 class RestoreCreate(BaseModel):
-    target_root: str | None = None
+    target_root: Literal["scratch"] = "scratch"
 
 
 class BookmarkCreate(BaseModel):

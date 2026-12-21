@@ -74,3 +74,9 @@ calibration, spacing, shape, model layout and array digests against the
 receipt. These hashes bind local artifacts. They do not authenticate
 provider identity or prove model accuracy. Provider failures stop the
 command without a fallback.
+
+The optional `device` in `PREDICTION.json` records the provider selection
+(`cpu` or `cuda:N` with a canonical nonnegative ordinal). Reloading the
+receipt leaves solver selection to the recipe. A winding manifest may
+include `sync`, an object of producer diagnostics. Its members are
+extensions. The signed tiles supply the signs used during reconstruction.

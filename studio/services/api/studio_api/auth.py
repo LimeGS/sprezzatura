@@ -90,6 +90,7 @@ def current_principal(
 
 def get_db(request: Request):
     session = SessionLocal()
+    session.info["correlation_id"] = getattr(request.state, "correlation_id", None)
     request.state.db_session = session
     try:
         yield session
@@ -133,15 +134,17 @@ def project_role(session: Session, principal: Principal, project_id: str) -> str
     return membership.role if membership else None
 
 
+def effective_project_role(principal: Principal, membership: str | None) -> str | None:
+    return "admin" if principal.is_admin and membership is None else membership
+
+
 def require_project(
     session: Session, principal: Principal, project_id: str, minimum: str = "viewer"
 ) -> tuple[Project, str]:
     project = session.get(Project, project_id)
     if project is None:
         raise ApiError(404, "PROJECT_NOT_FOUND", "project not found")
-    role = project_role(session, principal, project_id)
-    if principal.is_admin and role is None:
-        role = "admin"
+    role = effective_project_role(principal, project_role(session, principal, project_id))
     if role is None:
         raise ApiError(403, "FORBIDDEN", "not a member of this project")
     if ROLE_RANK.get(role, 0) < ROLE_RANK[minimum]:

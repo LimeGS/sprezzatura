@@ -513,7 +513,7 @@ def main(argv=None):
     parser.add_argument("--offline", action="store_true")
     parser.add_argument(
         "--native-crops",
-        action="store_true",
+        action=argparse.BooleanOptionalAction,
         help="use the C++ crop planner with the verified Zarr reader (default)",
     )
     parser.add_argument("--ct-support", type=Path)
@@ -522,16 +522,19 @@ def main(argv=None):
     parser.add_argument("--depth-offsets", nargs="+", type=float, required=True)
     args = parser.parse_args(argv)
     if args.zarr is not None:
-        args.native_crops = True
+        if args.native_crops is None:
+            args.native_crops = True
         if not args.zarr or args.cache is None or args.ct_support is not None:
             parser.error("--zarr requires --cache and cannot take --ct-support")
     elif (
         args.level is not None
         or args.cache is not None
         or args.offline
-        or args.native_crops
+        or args.native_crops is not None
     ):
-        parser.error("--level, --cache, --offline and --native-crops require --zarr")
+        parser.error(
+            "--level, --cache, --offline and --[no-]native-crops require --zarr"
+        )
     import numpy as np
 
     sources = [args.grid, args.ct_metadata]

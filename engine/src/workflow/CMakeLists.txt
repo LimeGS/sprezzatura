@@ -1,7 +1,7 @@
 # Self-contained scientific product. The optional provider is invoked only
 # through explicit inference commands. Keep the small WFROWS1 target available without zlib or a GPU.
 find_package(ZLIB REQUIRED)
-option(WF_CURL "Allow explicit HTTPS staging of pinned public Zarr chunks" OFF)
+option(WF_CURL "Allow explicit online Zarr staging and Studio MCP client requests" OFF)
 if(WF_CURL)
   find_package(CURL REQUIRED)
 endif()

@@ -1,10 +1,12 @@
 """Only authorized GETs may resolve mesh display data; originals stay untouched."""
 
+import base64
 import json
 from pathlib import Path
 
 from studio_api.db import SessionLocal
 from studio_api.models import Attempt, Membership, Run
+from test_mcp import call
 from test_run_lifecycle import claim, make_run
 
 from tests.unit.test_science_mesh import chart, original, sha
@@ -36,7 +38,34 @@ def test_models_offer_four_modes_and_verified_components_without_mutation(client
         response = client.get(f"{url}/{model['id']}/components/{part}", headers=headers)
         assert response.status_code == 200, response.text
         assert response.headers["x-studio-mesh-binding"] == model["binding"]
+        args = {"path": {"project_id": project_id, "run_id": run_id, "model_id": model["id"], "part": part}}
+        piece = call(client, "mesh_model_component", {**args, "headers": {"Range": "bytes=-5"}})["structuredContent"]
+        assert piece["status"] == 206
+        assert piece["headers"]["x-studio-mesh-binding"] == model["binding"]
+        assert base64.b64decode(piece["body_base64"]) == response.content[-5:]
     assert before == {p: sha(p) for p in before}
+
+
+def test_large_original_mcp_reassembles_by_binding(client, headers, project_id, worker):
+    run_id, root = output(client, headers, project_id, worker)
+    data = b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n".ljust(5_243_008, b" ")
+    (root / "large.obj").write_bytes(data)
+    url = f"/v1/projects/{project_id}/runs/{run_id}/mesh-models"
+    model = client.get(url, headers=headers).json()["models"][0]
+    args = {"path": {"project_id": project_id, "run_id": run_id, "model_id": model["id"], "part": "original"}}
+    received = bytearray()
+    etag = None
+    for start in range(0, len(data), 1 << 20):
+        if start:
+            assert etag is not None
+            args["headers"] = {"Range": f"bytes={start}-{start + 1048575}", "If-Range": etag}
+        response = call(client, "mesh_model_component", args)["structuredContent"]
+        assert response["status"] == 206 and response["headers"]["x-studio-mesh-binding"] == model["binding"]
+        if etag is None:
+            etag = response["headers"]["etag"]
+        assert response["headers"]["etag"] == etag
+        received.extend(base64.b64decode(response["body_base64"]))
+    assert received == data
 
 
 def test_raw_obj_and_map_models_paginate_and_link_exactly(client, headers, project_id, worker):

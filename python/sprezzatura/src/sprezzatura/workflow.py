@@ -18,19 +18,21 @@ import hashlib
 import json
 import os
 import threading
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from . import EngineError
+from ._native import number
 
 __all__ = [
     "Result",
     "WorkflowError",
     "cancel",
     "catalogue",
+    "classify_predicates",
     "identity",
     "library_path",
     "run",
@@ -117,6 +119,30 @@ def _load(path: Path) -> ct.CDLL:
 
 def _library() -> ct.CDLL:
     return _load(library_path())
+
+
+def classify_predicates(
+    mode: Literal["coverage", "orientation", "contact"], rows: Sequence[float]
+) -> list[int]:
+    """Filter a flat FP64 batch with 24 columns. Preserve unresolved rows as -1."""
+    modes = ("coverage", "orientation", "contact")
+    count, remainder = divmod(len(rows), 24)
+    if mode not in modes or remainder or not 1 <= count <= 65536:
+        raise ValueError("Expected a predicate mode and 1..65536 rows of 24 doubles")
+    values = (ct.c_double * (24 * count))(*(number(x) for x in rows))
+    codes = (ct.c_int8 * count)()
+    classify = _library().sz_classify_predicates_v1
+    classify.argtypes = [
+        ct.c_int,
+        ct.c_size_t,
+        ct.POINTER(ct.c_double),
+        ct.POINTER(ct.c_int8),
+    ]
+    classify.restype = ct.c_int
+    status = classify(modes.index(mode), count, values, codes)
+    if status:
+        raise EngineError(f"Native predicate filter failed with status {status}")
+    return list(codes)
 
 
 def catalogue() -> dict[str, Any]:
@@ -248,6 +274,26 @@ def _value(value: Any) -> str:
     return str(value)
 
 
+def _wfrows(action: str, *args: Any, check: bool, **options: Any) -> Result:
+    words = ["wfrows"]
+    for key, value in options.items():
+        flag = "--" + key.replace("_", "-")
+        if key in ("spill_rows", "amg", "events"):
+            if type(value) is not bool:
+                raise TypeError(f"{key} requires a boolean")
+            if value:
+                words.append(flag)
+        elif value is not None:
+            if type(value) is not int:
+                raise TypeError(f"{key} requires an integer")
+            words.extend((flag, str(value)))
+    if action in ("solve", "resume", "resume-to") and type(args[-1]) is not int:
+        raise TypeError("The WFROWS budget requires an integer")
+    words.append(action)
+    words.extend(str(v) if type(v) is int else os.fspath(v) for v in args)
+    return run_words(words, check=check)
+
+
 def run(
     command: str | list[str],
     /,
@@ -277,5 +323,11 @@ def run(
             continue
         if name == "config" and isinstance(value, Mapping):
             value = _config_file(value, label, config_dir)
+        if (
+            label == "remote call"
+            and name == "arguments"
+            and isinstance(value, Mapping)
+        ):
+            value = json.dumps(dict(value), allow_nan=False, separators=(",", ":"))
         words += [f"--{name}", _value(value)]
     return run_words(words, check=check)

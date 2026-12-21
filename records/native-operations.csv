@@ -45,7 +45,7 @@ wf.scroll_counted_density,scroll counted-density,,no,density product parity miss
 wf.scroll_merge,scroll merge,scroll merge,yes,compare parameters and products independently
 wf.scroll_plan,scroll plan,scroll plan,yes,compare parameters and products independently
 wf.scroll_render_ct,scroll render-ct,scroll run,no,standalone render parity missing
-wf.scroll_site,scroll site,,no,site publication parity missing
+wf.scroll_site,scroll site,scroll site,yes,compare the render inputs and published site independently
 wf.scroll_surface,scroll surface,scroll run,no,standalone surface parity missing
 wf.scroll_tiles,scroll tiles,scroll tiles,yes,compare parameters and products independently
 wf.sheet_atlas_build,sheet-atlas build,,no,retired Atlas operation

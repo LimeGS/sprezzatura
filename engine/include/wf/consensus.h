@@ -51,6 +51,14 @@ WF_NODISCARD wf_consensus* wf_consensus_restrict_v1(const wf_consensus* handle, 
 WF_NODISCARD int wf_consensus_eval_v1(const wf_consensus* handle, int op, const double* input,
                                       size_t length, double* output, size_t capacity, char* error);
 
+/// Compute an unweighted residual with caller-selected group means. Pass one
+/// field value per node and one finite nonnegative center weight per row.
+/// A zero-mass group keeps its raw differences. The energy weights do not
+/// change. Output holds at least rows doubles. Return zero on success.
+WF_NODISCARD int wf_consensus_residual_v1(const wf_consensus* handle, const double* field,
+                                          size_t nodes, const double* center_weights, size_t rows,
+                                          double* output, size_t capacity, char* error);
+
 /// Immutable handles may be shared. Free once after all outstanding calls return.
 void wf_consensus_free_v1(wf_consensus* handle);
 

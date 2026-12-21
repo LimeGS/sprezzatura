@@ -201,7 +201,7 @@ The tables identify approved obligations. The contract fields describe the opera
 
 **Postconditions** A normal return carries one `sprezzatura-completion-v1` record. [Codes 0, 3 and 4](../ref/native-worker.md#completion-and-service-boundaries) distinguish success, pause and a failed scroll audit.
 
-**Invariants** A stop request acknowledges intent only. The supervisor checks the actual process code after signals. The worker accepts no shell, environment override, inference or CUDA operation.
+**Invariants** A stop request acknowledges intent only. The supervisor checks the actual process code after signals. Direct assignments accept no shell, environment override, inference or download. An isolated resident CUDA field assignment requires a [pinned library](../ref/native-worker.md#optional-cuda-field-solver).
 
 **Failures** A direct rejection or engine failure returns 1 with a diagnostic. A failure after dispatch can leave committed work. Inspect the output before retrying.
 
@@ -229,7 +229,7 @@ The tables identify approved obligations. The contract fields describe the opera
 
 **Postconditions** A terminal directory contains an event and a result. The event binds the claim and result digests. A single poll reports one outcome. Continuous polling retains the outcomes.
 
-**Invariants** The queue retains original claims. IDs remain permanent. Supervisors keep queue history together. OBSERVED sorting uses the attempt ID without the extension.
+**Invariants** The queue retains original claims. IDs remain permanent. Supervisors keep queue history together. The [queue policy](../ref/native-worker.md#optional-project-operations) controls the inference provider, approved checkpoints, CUDA inference and online fetch. Jobs cannot supply provider paths or environment overrides. OBSERVED sorting uses the attempt ID without the extension.
 
 **Failures** A claimed job failure yields `FAILED`. An unusable inbox entry yields `REJECTED` and moves to `rejected/`. Integrity or publication errors stop the consumer. A missing terminal publication requires [reconciliation](../ref/native-worker.md#recover-an-interrupted-queue) before a new attempt.
 

@@ -5,6 +5,14 @@
 #include <charconv>
 #include <csignal>
 #include <filesystem>
+#include <fstream>
+#include <functional>
+#ifdef WF_EMBED_PREPARED
+#include "worker.hpp"
+#include "wf/events.hpp"
+#include "wf/json.hpp"
+#include <set>
+#endif
 #include <iomanip>
 #include <iostream>
 #include <locale>
@@ -80,7 +88,9 @@ std::size_t count(std::string_view text, std::size_t limit = wf::iteration_limit
 }
 }  // namespace
 
-static int run_prepared(int argc, char** argv, std::ostream& out, const std::atomic<int>& stop) {
+static int run_prepared(int argc, char** argv, std::ostream& out, const std::atomic<int>& stop,
+                        const std::function<bool()>& worker_stop = {},
+                        const std::filesystem::path& products = {}) {
     auto finish = [&](int status = 0) {
         if (!out.flush()) throw std::runtime_error("result output failed");
         return status;
@@ -122,7 +132,7 @@ static int run_prepared(int argc, char** argv, std::ostream& out, const std::ato
         "sprezzatura-native restart INPUT SOURCE GENERATION NEW_DIRECTORY\n"
         "sprezzatura-native verify|snapshot INPUT DIRECTORY\n";
     const std::string_view op = argc > 1 ? argv[1] : "";
-    if (op == "--help") {
+    if (op == "--help" || op == "-h") {
         out << usage;
         return finish();
     }
@@ -137,7 +147,7 @@ static int run_prepared(int argc, char** argv, std::ostream& out, const std::ato
     if (events && (info || read_only || transfer))
         throw std::invalid_argument("--events requires solve or resume");
 #ifndef SPREZZATURA_SDK
-    if (!info && !read_only && !transfer) {
+    if (!worker_stop && !info && !read_only && !transfer) {
         if (!install_signal(SIGINT, request_stop)
             || !install_signal(SIGTERM, request_stop)
             || (events && !install_signal(SIGPIPE, SIG_IGN)))
@@ -147,12 +157,28 @@ static int run_prepared(int argc, char** argv, std::ostream& out, const std::ato
     auto problem = wf::Problem::load_file(argv[2], spill);
     if (amg) problem.use_amg();
     if (width) problem.partition(width, workers ? workers : 1, factor);
+    const auto array = [&](const char* name, std::size_t n, auto value) {
+        // Keep the queue receipt bounded at the resident node limit, even with spilled rows.
+        std::ofstream file;
+        out << ",\"" << name;
+        if (!products.empty() && n > 65536) {
+            file.exceptions(std::ios::failbit | std::ios::badbit);
+            file.open(products / (std::string(name) + ".json"));
+            file.imbue(std::locale::classic());
+            file << std::setprecision(17);
+            out << "_product\":\"data~" << name << ".json\"";
+        } else out << "\":";
+        std::ostream& values = file.is_open() ? file : out;
+        values << '[';
+        for (std::size_t i = 0; i < n; ++i) values << (i ? "," : "") << value(i);
+        values << ']';
+        if (file.is_open()) file.close();
+        out << "}\n";
+    };
     if (op == "schedule") {
         if (!width) throw std::invalid_argument("schedule requires --block-size");
-        out << R"({"blocks":)" << problem.blocks() << R"(,"batch_ends":[)";
-        for (std::size_t i = 0; i < problem.batch_count(); ++i)
-            out << (i ? "," : "") << problem.batch_end(i);
-        out << "]}\n";
+        out << R"({"blocks":)" << problem.blocks();
+        array("batch_ends", problem.batch_count(), [&](std::size_t i) { return problem.batch_end(i); });
         return finish();
     }
     if (op == "canonical") {
@@ -222,6 +248,12 @@ static int run_prepared(int argc, char** argv, std::ostream& out, const std::ato
                 const auto generation = session.publish(problem, state);
                 published = state.iterations;
                 if (events) {
+#ifdef WF_EMBED_PREPARED
+                    if (worker_stop) {
+                        wf::flow::events::progress(width ? "SweepCommitted" : "IterationCommitted",published,0);
+                        return;
+                    }
+#endif
                     const char* event = width ? "SweepCommitted" : "IterationCommitted";
                     // Format on private storage. Imbuing a stream over the host's
                     // stderr buffer would also change that buffer's locale.
@@ -247,7 +279,7 @@ static int run_prepared(int argc, char** argv, std::ostream& out, const std::ato
             };
             s = problem.advance_until(std::move(s), budget, [&](const S& current) {
                 if (journal) commit(current);
-                return stop.load() != 0;
+                return stop.load() != 0 || (worker_stop && worker_stop());
             });
             commit(s);
         }
@@ -268,16 +300,83 @@ static int run_prepared(int argc, char** argv, std::ostream& out, const std::ato
             << R"(,"energy":)" << report.energy
             << R"(,"converged":)" << report.converged
             << R"(,"reason":")" << (report.converged ? "converged" : "maxiter")
-            << R"(","physical_review":"unassessed","field":[)";
-        for (std::size_t i = 0; i < problem.nodes(); ++i)
-            out << (i ? "," : "") << state.field[i];
-        out << "]}\n";
+            << R"(","physical_review":"unassessed")";
+        array("field", problem.nodes(), [&](std::size_t i) { return state.field[i]; });
         if (const auto number = stop.load()) return finish(128 + number);
         return finish(verify && !report.converged ? 2 : 0);
     };
     if (spill) return execute.operator()<wf::PagedState>();
     return execute.operator()<wf::State>();
 }
+
+#ifdef WF_EMBED_PREPARED
+std::string wf::flow::project_rows(const Json& request,const Path& base,const Path& output,
+                                   const std::function<bool()>& stop) {
+    namespace fs=std::filesystem;
+    const auto& action=request.at("action").str();
+    const bool advance=action=="solve" || action=="resume" || action=="resume-to";
+    const bool existing=action=="verify" || action=="snapshot" || action=="restart" ||
+                        action=="resume" || action=="resume-to";
+    if (request.at("schema").str()!="wfrows-v1" ||
+        (!advance && !existing && action!="seed" && action!="inspect" && action!="plan" &&
+         action!="schedule" && action!="canonical"))
+        throw std::invalid_argument("invalid wfrows action");
+    std::set<std::string> keys{"schema","input","action","amg","spill_rows","block_size","workers","coarse_factor"};
+    if (advance) { keys.insert("iterations"); keys.insert("events"); }
+    if (existing) keys.insert("session");
+    if (action=="restart") keys.insert("generation");
+    if (action=="seed") keys.insert("seed");
+    for (const auto& [key,value]:request.object())
+        if (!keys.contains(key)) throw std::invalid_argument("unexpected wfrows setting");
+    std::vector<std::string> args{"wfrows"};
+    for (const auto& [key,flag]:{std::pair{"amg","--amg"},{"spill_rows","--spill-rows"},{"events","--events"}})
+        if (request.has(key) && request.at(key).boolean()) args.emplace_back(flag);
+    for (const auto& [key,flag]:{std::pair{"block_size","--block-size"},{"workers","--workers"},{"coarse_factor","--coarse-factor"}})
+        if (request.has(key)) {
+            args.emplace_back(flag);
+            args.push_back(std::to_string(request.at(key).size_value()));
+        }
+    args.push_back(action);
+    args.push_back((base/request.at("input").str()).string());
+    fs::create_directory(output);
+    const auto dest=output/"session";
+    if (existing) {
+        const auto source=base/request.at("session").str();
+        if (!fs::is_directory(source)) throw std::invalid_argument("bind a complete prepared session");
+        if (advance) fs::copy(source,dest,fs::copy_options::recursive);
+        args.push_back((advance ? dest : source).string());
+    }
+    if (action=="restart") {
+        const auto& hash=request.at("generation").str();
+        if (hash.size()!=64 || hash.find_first_not_of("0123456789abcdef")!=hash.npos)
+            throw std::invalid_argument("invalid generation digest");
+        args.push_back(hash);
+    }
+    if (action=="restart" || action=="solve" || action=="seed") args.push_back(dest.string());
+    if (action=="seed") args.push_back((base/request.at("seed").str()).string());
+    if (advance) args.push_back(std::to_string(request.at("iterations").size_value()));
+    std::vector<char*> words;
+    for (auto& arg:args) words.push_back(arg.data());
+    std::ostringstream result;
+    result.imbue(std::locale::classic());
+    std::ofstream canonical;
+    if (action=="canonical") {
+        canonical.exceptions(std::ios::failbit|std::ios::badbit);
+        canonical.open(output/"canonical.wfrows");
+        canonical.imbue(std::locale::classic());
+    }
+    const std::atomic<int> signal{0};
+    const int code=run_prepared(static_cast<int>(words.size()),words.data(),
+                                canonical.is_open() ? static_cast<std::ostream&>(canonical) : result,signal,stop,output);
+    if ((code && !(code==2 && action=="verify")) || stop())
+        throw std::runtime_error("prepared job interrupted");
+    if (canonical.is_open()) {
+        canonical.close();
+        return R"({"status":"SUCCEEDED","product":"data/canonical.wfrows"})";
+    }
+    return result.str();
+}
+#endif
 
 #ifdef SPREZZATURA_SDK
 // Let the workflow SDK classify exceptions and own the result and stop flag.

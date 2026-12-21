@@ -161,6 +161,12 @@ The [sweep checks](../engine/tests/sweeps.cpp) distinguish pauses from validated
 OPS-093 covers the extracted source, CLI, SDK and external consumer.
 No historical operation ID, frozen reference or acceptance tolerance is retired.
 
+The requested interface parity changes retain C-CLI-008 and C-CLI-009 from `b16108f`.
+C-CLI-008 describes the existing isolated CUDA field option. Direct assignments still exclude inference and downloads.
+C-CLI-009 binds optional inference and online fetch to the administrator's queue policy.
+The [worker checks](../tests/scripts/native-worker.sh) and [Studio checks](../studio/tests/integration/native_queue.py)
+cover admission and isolation. The CLI requirement rows retain their original acceptance criteria.
+
 ## Scientific scope
 
 Identify the domain, coordinates, orientation, spacing, arrays, boundary conditions and mathematical operation.

@@ -50,6 +50,8 @@ struct Grid {
 /// These defaults apply to a resident solve. Recipe validation sets the
 /// effective tolerance for a prepared session.
 struct SolveOptions {
+    /// Select resident "native-v1" or "python-v1" defaults for a solve method.
+    static SolveOptions profile(const std::string& name, const std::string& method);
     std::string device = "cpu";              ///< `cpu` or a CUDA device.
     std::string preconditioner = "jacobi";   ///< `jacobi`, `amg`, `spectral`, `auto` or `geometric`.
     std::string dtype = "float64";           ///< Iteration precision.
@@ -78,5 +80,9 @@ struct Solution {
     bool converged{};           ///< True if the requested tests passed.
     /// Field-error bound of the certificate. NaN without a certificate.
     double field_error_bound = std::numeric_limits<double>::quiet_NaN();
+    std::size_t inner_iterations{};  ///< Iterations of the last frozen relation solve.
+    double local_rtol{};             ///< Effective local tolerance for Schwarz.
+    std::string reason{};            ///< Reason for stopping the resident solve.
+    std::vector<std::size_t> inner_history{}; ///< Inner iterations per outer relation update, in order.
 };
 } // namespace wf::flow

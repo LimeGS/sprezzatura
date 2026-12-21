@@ -92,6 +92,12 @@ Keep them with the original workspace. Use a fresh plan for native execution.
 The host checks the provider executable digest and the identity reply separately.
 A compiled worker declares support by retaining the schema string in its binary.
 The native worker reports its effective precision, layout, input scale and backend.
+The command summary separates `requested_engine` (`eager` or `compile`)
+from `effective_engine` (`native` for the native worker, `null` without
+an identity reply). The receipt retains the request in `identity.engine`
+and the implementation in `identity.runtime.devices[device].engine`.
+A device that echoes a different `requested_engine` or reports a precision
+profile digest without a selected profile stops inference.
 A script can declare `# sprezzatura-winding-identity-v1` in its
 first 512 bytes. The host runs that provider with `--winding-identity ENGINE DEVICE...`
 before any inference. It reads a little-endian uint32 byte count and up to 65536 bytes

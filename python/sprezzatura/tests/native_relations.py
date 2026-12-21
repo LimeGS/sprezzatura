@@ -2,15 +2,16 @@
 
 import json
 import sys
-from pathlib import Path
 import unittest
 from fractions import Fraction
-
-from scipy.optimize import minimize
+from pathlib import Path
 
 import numpy as np
+from scipy.optimize import minimize
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from oracle import Constraints as Rows, dense_field_operator
+from oracle import Constraints as Rows
+from oracle import dense_field_operator
 from sprezzatura import EngineError
 from sprezzatura.relations import robust_weights, solve_with_relations
 
@@ -18,9 +19,7 @@ from sprezzatura.relations import robust_weights, solve_with_relations
 def solve(weights, target=None, **options):
     if target is None:
         target = np.zeros((*weights.shape, 3))
-    result, info = solve_with_relations(
-        target, weights, dtype="float64", **options
-    )
+    result, info = solve_with_relations(target, weights, dtype="float64", **options)
     json.dumps(info, allow_nan=False)
     assert info["backend"] == "native"
     return result, info
@@ -69,6 +68,12 @@ class NativeRelations(unittest.TestCase):
         self.assertTrue(info["converged"])
         self.assertEqual(info["gauge"], {"kind": "fixed", "count": 4})
         self.assertGreater(len(info["outer_history"]), 1)
+        self.assertEqual(info["outer_iterations"], len(info["outer_history"]))
+        self.assertEqual(info["inner_iterations"], info["iterations"])
+        self.assertEqual(info["iterations_unit"], "last_inner_solve")
+        counts = [step["inner_iterations"] for step in info["outer_history"]]
+        self.assertEqual(counts, [1] * info["outer_iterations"])
+        self.assertEqual(sum(counts), info["total_inner_iterations"])
         self.assertIsNone(info["outer_history"][0]["stationary_relative_residual"])
         self.assertEqual(info["robust_factors"][:4], [1] * 4)
         self.assertLess(info["robust_factors"][4], 0.11)
@@ -247,9 +252,8 @@ class NativeRelations(unittest.TestCase):
             objective += 0.5 * float(
                 np.sum(lower_weights[active] * hinge_residual[active] ** 2)
             )
-            gradient += (
-                separation_matrix[active].T
-                @ (lower_weights[active] * hinge_residual[active])
+            gradient += separation_matrix[active].T @ (
+                lower_weights[active] * hinge_residual[active]
             )
             return objective, np.r_[gradient[free], center_gradient]
 
@@ -278,7 +282,9 @@ class NativeRelations(unittest.TestCase):
                 if baseline is None:
                     baseline = (result, info)
                 else:
-                    np.testing.assert_allclose(result, baseline[0], atol=5e-8, rtol=5e-8)
+                    np.testing.assert_allclose(
+                        result, baseline[0], atol=5e-8, rtol=5e-8
+                    )
                     np.testing.assert_allclose(
                         info["robust_factors"], baseline[1]["robust_factors"], atol=1e-7
                     )

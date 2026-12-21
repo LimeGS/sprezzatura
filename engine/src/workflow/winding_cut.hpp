@@ -28,7 +28,7 @@ struct TileView {
         require(dims.size() == 3 && dims == tile.phase.shape, "invalid AFV winding tile shape");
         Index n = 1;
         for (Index k = 0; k < 3; ++k) {
-            require(dims[k] >= 2 && dims[k] <= shape[k] &&
+            require(dims[k] >= 1 && dims[k] <= shape[k] &&
                     tile.offset_zyx[k] <= shape[k] - dims[k], "AFV winding tile outside grid");
             n *= dims[k];
             grid.shape[k] = dims[k];
@@ -58,6 +58,27 @@ struct TileView {
         for (Index k = 0; k < 3; ++k)
             if (!(p[k] >= lo_xyz[k] && p[k] <= hi_xyz[k])) return false;
         return true;
+    }
+
+    std::optional<Stencil> stencil(Vec p) const {
+        if (std::find(grid.shape.begin(), grid.shape.end(), 1) == grid.shape.end())
+            return grid.point_stencil(p);
+        // A clipped axis has a single plane. Both interpolation corners map to it.
+        if (!contains(p)) return {};
+        auto padded = grid;
+        for (auto& n : padded.shape) if (n == 1) n = 2;
+        auto terms = padded.point_stencil(p);
+        if (terms) for (auto& term : *terms) {
+            Index index = term.index;
+            term.index = 0;
+            Index stride = 1;
+            for (int d = 2; d >= 0; --d) {
+                if (grid.shape[d] > 1) term.index += (index % padded.shape[d]) * stride;
+                index /= padded.shape[d];
+                stride *= grid.shape[d];
+            }
+        }
+        return terms;
     }
 };
 
@@ -147,7 +168,7 @@ inline double eval_path_factor(const TileView& view, Vec a, Vec b, const Stencil
         else {
             Vec p{};
             for (Index k = 0; k < 3; ++k) p[k] = a[k] + t * (b[k] - a[k]);
-            s = view.grid.point_stencil(p);
+            s = view.stencil(p);
         }
         if (!s || sample(tile.probability, *s) < 0.3) continue;
         const double phase = sample(tile.phase, *s);
@@ -185,7 +206,7 @@ inline TileHit evaluate_tile(const TileView& view, Vec a, Vec b, double min_stre
                              double soft_phase_turns = 0.0, bool path_cuts = false) {
     if (!view.contains(a) || !view.contains(b)) return {};
     if (!view.tile.feather && 1.0 <= min_strength) return {};
-    const auto x = view.grid.point_stencil(a), y = view.grid.point_stencil(b);
+    const auto x = view.stencil(a), y = view.stencil(b);
     if (!x || !y) return {};
     const auto* f = view.tile.feather;
     const double strength = f ? std::min(sample(*f, *x), sample(*f, *y)) : 1.0;
@@ -204,7 +225,7 @@ inline double pair_factor(Vec a, Vec b, std::span<const TileView> tiles,
     Stencil left{}, right{};
     for (const auto& view : tiles) {
         if (!view.contains(a) || !view.contains(b)) continue;
-        const auto x = view.grid.point_stencil(a), y = view.grid.point_stencil(b);
+        const auto x = view.stencil(a), y = view.stencil(b);
         if (!x || !y) continue;
         const auto* f = view.tile.feather;
         const double strength = f ? std::min(sample(*f, *x), sample(*f, *y)) : 1.0;

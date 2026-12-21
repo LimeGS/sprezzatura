@@ -19,11 +19,32 @@ from typing import Iterable
 from urllib.parse import urlparse
 
 import numpy as np
+from fastapi.responses import FileResponse
 
 from .errors import ApiError
 
 MAX_WALK_FILES = 200_000
 MAX_METADATA_READ = 8 << 20
+
+
+class ProductResponse(FileResponse):
+    """Keep the verified file open across range handling and disconnects."""
+
+    def __init__(self, stream, **kwargs):
+        self.stream = stream
+        super().__init__(f"/dev/fd/{stream.fileno()}", stat_result=os.fstat(stream.fileno()), **kwargs)
+
+    async def __call__(self, scope, receive, send):
+        async def checked_send(message):
+            if message.get("body"):
+                current = os.fstat(self.stream.fileno())
+                if (current.st_size, current.st_mtime_ns) != (self.stat_result.st_size, self.stat_result.st_mtime_ns):
+                    raise ValueError("Original changed during download")
+            await send(message)
+
+        with self.stream:
+            # The descriptor must stay open until the last byte has been sent.
+            await super().__call__({**scope, "extensions": {}}, receive, checked_send)
 
 
 def _reject_parts(relative: str) -> None:

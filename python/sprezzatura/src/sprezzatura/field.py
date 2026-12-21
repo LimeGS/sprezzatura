@@ -9,7 +9,7 @@ import re
 import time
 from functools import cache
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, NamedTuple, NotRequired, TypedDict
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, TypedDict
 
 from . import EngineError, _sha
 from ._native import number
@@ -28,16 +28,19 @@ if TYPE_CHECKING:
 Precision = Literal["float64", "float32"]
 
 
-class FieldInfo(TypedDict):
+class _CertificateInfo(TypedDict, total=False):
+    field_atol: float
+    field_error_bound: float | None
+    field_residual_upper: float | None
+    field_residual_norm: float | None
+    max_anchor_error: float
+
+
+class FieldInfo(_CertificateInfo):
     """JSON-compatible receipt for a native PCG solve."""
 
     converged: bool
     convergence_criterion: Literal["residual", "residual_and_field_error_bound"]
-    field_atol: NotRequired[float]
-    field_error_bound: NotRequired[float | None]
-    field_residual_upper: NotRequired[float | None]
-    field_residual_norm: NotRequired[float | None]
-    max_anchor_error: NotRequired[float]
     iterations: int
     relative_residual: float | None
     residual_norm: float
@@ -158,6 +161,61 @@ class _Accuracy(ct.Structure):
 
 
 _POLICIES = {"jacobi": 0, "amg": 1, "spectral": 2, "geometric": 3, "auto": 4}
+
+
+def solver_profile(
+    name: Literal["native-v1", "python-v1"],
+    method: Literal["pcg", "relations", "schwarz"],
+) -> dict[str, Any]:
+    """Read resident defaults from the host SDK. Pass the result as solver keyword arguments."""
+    from ._engine import library
+    from .schwarz import _Settings
+
+    if name not in ("native-v1", "python-v1") or method not in (
+        "pcg",
+        "relations",
+        "schwarz",
+    ):
+        raise ValueError("invalid resident solver profile or method")
+    try:
+        select = library().wf_solver_profile_v1
+    except AttributeError as exc:
+        raise EngineError("host library lacks resident solver profiles") from exc
+    select.argtypes = [
+        ct.c_char_p,
+        ct.c_char_p,
+        ct.POINTER(_Input),
+        ct.POINTER(ct.c_int),
+        ct.POINTER(_Settings),
+    ]
+    select.restype = ct.c_int
+    field, policy, local = _Input(), ct.c_int(), _Settings()
+    if select(
+        name.encode(),
+        method.encode(),
+        ct.byref(field),
+        ct.byref(policy),
+        ct.byref(local),
+    ):
+        raise EngineError("host rejected solver profile")
+    result: dict[str, Any] = {"rtol": field.rtol, "maxiter": field.maxiter}
+    preconditioner = next(k for k, v in _POLICIES.items() if v == policy.value)
+    if method == "schwarz":
+        result.update(
+            local_preconditioner=preconditioner,
+            local_rtol=local.local_rtol,
+            local_maxiter=local.local_maxiter,
+            chunk=local.chunk,
+            halo=local.halo,
+            coarse_factor=local.coarse_factor or None,
+            coarse_kind="aggregation" if local.coarse_kind else "trilinear",
+            direct_coarse_limit=local.direct_coarse_limit,
+            restricted=bool(local.restricted),
+            reuse_local=bool(local.reuse_local),
+        )
+    else:
+        result["preconditioner"] = preconditioner
+    return result
 
 
 def _run(
@@ -658,15 +716,48 @@ def _bind_rows(
     return anchored, (offsets, columns, data, weights, targets, groups)
 
 
+def _bind_pairs(request: _Input, pairs: Any) -> None:
+    import numpy as np
+
+    if pairs is None or (isinstance(pairs, (list, tuple)) and not pairs):
+        return
+    raw = np.asarray(_host(pairs))
+    if raw.shape != (0,) and (raw.ndim != 2 or raw.shape[1] != 2):
+        raise ValueError("pairs must have shape (M, 2)")
+    edges = _indices(raw, "pairs", request.nodes)
+    if len(edges):
+        request.pair_count = len(edges)
+        request.pairs = edges.ctypes.data_as(_Indices)
+        request.pair_owner = edges
+
+
+def _pair_weight(pairs: Any, lam: float | None) -> float:
+    if lam is None:
+        return 3.0
+    if pairs is None:
+        raise ValueError("lam requires pairs")
+    return float(_real(lam, "lam", ()))
+
+
+def _reference_terms(reference: Any, weight: Any, shape: tuple[int, ...]):
+    if (reference is None) != (weight is None):
+        raise ValueError("reference and reference_weight must be supplied together")
+    ref = None if reference is None else _real(reference, "reference", shape)
+    penalty = _real(0.0 if weight is None else weight, "reference_weight")
+    if penalty.shape not in ((), shape) or (penalty < 0).any():
+        raise ValueError("reference_weight must be a nonnegative scalar or ZYX array")
+    return ref, penalty
+
+
 def solve_field(
     target_xyz: Operand,
     weights: Operand,
     spacing_xyz: Operand = (1, 1, 1),
     pairs: Operand | None = None,
-    lam: float = 3.0,
+    lam: float | None = None,
     fixed: Operand | None = None,
     reference: Operand | None = None,
-    reference_weight: Operand = 0.0,
+    reference_weight: Operand | None = None,
     initial: Operand | None = None,
     device: str | TorchDevice = "cpu",
     rtol: float = 1e-5,
@@ -738,7 +829,7 @@ def solve_field(
     ):
         raise ValueError("maxiter must be a nonnegative size_t")
     tolerance = float(_real(rtol, "rtol", ()))
-    strength = float(_real(lam, "lam", ()))
+    strength = _pair_weight(pairs, lam)
     if tolerance <= 0 or strength < 0:
         raise ValueError("rtol must be positive and lam nonnegative")
     target = _real(target_xyz, "target_xyz")
@@ -763,22 +854,10 @@ def solve_field(
     if initial is not None:
         guess = _real(initial, "initial", shape)
         request.initial = guess.ctypes.data_as(_Doubles)
-    if pairs is not None:
-        raw = np.asarray(_host(pairs))
-        if raw.shape not in ((0,), (0, 2)):
-            if raw.ndim != 2 or raw.shape[1] != 2:
-                raise ValueError("pairs must have shape (M, 2)")
-            edges = _indices(raw, "pairs", weight.size)
-            request.pair_count = len(edges)
-            request.pairs = edges.ctypes.data_as(_Indices)
-    ref = None if reference is None else _real(reference, "reference", shape)
-    penalty = _real(reference_weight, "reference_weight")
-    if penalty.shape not in ((), shape) or (penalty < 0).any():
-        raise ValueError("reference_weight must be a nonnegative scalar or ZYX array")
+    _bind_pairs(request, pairs)
+    ref, penalty = _reference_terms(reference, reference_weight, shape)
     positive = int(np.count_nonzero(penalty))
     if positive:
-        if ref is None:
-            raise ValueError("positive reference_weight requires reference")
         nodal = penalty if penalty.ndim else np.full(shape, float(penalty))
         request.reference = ref.ctypes.data_as(_Doubles)
         request.reference_weight = nodal.ctypes.data_as(_Doubles)

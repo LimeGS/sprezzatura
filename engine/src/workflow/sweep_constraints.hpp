@@ -64,7 +64,7 @@ struct Archive {
         for (auto i:c.nodes.data) nodes.push_back(static_cast<Label>(node(i,count)));
         for (Index i=0;i<rows;++i) {
             const auto label=qual ? -1. : c.groups.data[i];
-            check(label>=-1 && label<=0x1p53 && label==std::trunc(label),"invalid group");
+            check(label>=-1 && label<0x1p63 && label==std::trunc(label),"invalid group");
             check(std::isfinite(weights[i]) && weights[i]>=0 && std::isfinite(targets[i]),
                   "invalid stencil weight or target");
             groups.push_back(static_cast<Label>(label));

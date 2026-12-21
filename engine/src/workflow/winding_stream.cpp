@@ -240,9 +240,9 @@ class Worker : public stream::Worker {
 public:
     Worker(const Path& executable, const Path& checkpoint, const std::string& device,
            const Path& stage, const Settings& s, const Json& implementation,
-           std::function<bool()> interrupted, bool tune)
+           std::function<bool()> interrupted, bool tune, const Path& profile)
         : stream::Worker(command(executable, checkpoint, device, stage, s, implementation), std::move(interrupted),
-                         "winding worker",tune) {}
+                         "winding worker",tune,profile) {}
     // Sends the windows with their air flags; returns one tile archive per window.
     std::vector<std::vector<U8>> reduce(const std::vector<const Window*>& windows,
                                         const std::vector<std::vector<U8>>& ct,
@@ -301,11 +301,11 @@ bool advertises_identity(const Path& provider) {
 }
 
 Json runtime(const Path& provider, const std::set<std::string>& devices,
-             const std::string& engine, const std::function<bool()>& stop, bool tune) {
+             const std::string& engine, const std::function<bool()>& stop, bool tune, const Path& selected) {
     if (!advertises_identity(provider)) return Json();
     std::vector<std::string> args{provider.string(), "--winding-identity", engine};
     args.insert(args.end(), devices.begin(), devices.end());
-    stream::Worker probe(std::move(args), stop, "winding provider identity",tune);
+    stream::Worker probe(std::move(args), stop, "winding provider identity",tune,selected);
     U8 head[4];
     probe.receive(head, 4);
     Index size = 0;
@@ -322,6 +322,8 @@ Json runtime(const Path& provider, const std::set<std::string>& devices,
         const auto& profile = info.at("devices").at(name);
         require(!profile.at("precision").str().empty() && !profile.at("engine").str().empty(),
                 "missing winding provider precision or engine");
+        require(!profile.has("requested_engine") || profile.at("requested_engine").str() == engine,
+                "winding provider reported a different engine request");
         if (profile.has("profile_sha256"))
             require(valid_sha(profile.at("profile_sha256").str()), "invalid winding profile digest");
     }
@@ -660,7 +662,8 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
 } // namespace
 
 std::string winding_stream(const Path& config, const Path& provider, const Path& checkpoint,
-                           const std::string& selection, const RunOptions& options) {
+                           const std::string& selection, const RunOptions& options, const Path& precision_profile) {
+    require(!options.keep_sweeps,"winding inference has no sweep retention");
     const bool tune = selection=="auto";
     const auto devices = tune ? host::automatic(host::discover(),true) : selection;
     require(provider.is_absolute() && !access(provider.c_str(), X_OK),
@@ -691,6 +694,8 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
     if (!sealed) fs::create_directories(tiles);
     require(fs::is_directory(fs::symlink_status(tiles)), "invalid winding tile directory");
     const auto weights = file_hash(checkpoint), launcher = file_hash(provider);
+    const auto profile = stream::precision_profile(precision_profile);
+    const auto profile_hash = profile.empty() ? std::string{} : file_hash(profile);
     const auto begin = Clock::now();
     const auto stop = [&] { return bool(options.stop && options.stop()); };
     const auto pause = [&](Index completed) {
@@ -704,21 +709,29 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
     for (const auto& name : profiles) devices_used.emplace_back(name);
     Json implementation;
     try {
-        implementation = runtime(provider, profiles, s.engine, stop,tune);
+        implementation = runtime(provider, profiles, s.engine, stop,tune,profile);
     } catch (...) {
         if (stop()) return pause(0);
         throw;
     }
     const bool reusable = !implementation.is_null();
-    if (reusable && profiles.size() > 1) {
+    require(profile.empty() || reusable, "a precision profile requires provider identity");
+    result["requested_engine"] = Json(s.engine);
+    result["effective_engine"] = Json();
+    if (reusable) {
         const auto& info = implementation.at("devices");
         const auto& first = info.at(*profiles.begin());
         for (const auto& name : profiles) {
             const auto& other = info.at(name);
+            require(profile.empty() ? !other.has("precision_profile_sha256") :
+                    other.has("profile_sha256") && other.has("precision_profile_sha256") &&
+                    other.at("precision_profile_sha256").str() == profile_hash, "winding precision profile differs");
             require(other.at("precision").str() == first.at("precision").str() &&
                     other.at("engine").str() == first.at("engine").str(),
                     "winding workers disagree on precision or engine; select a common profile");
         }
+        result["effective_engine"] = first.at("engine");
+        result["precision"] = first.at("precision");
     }
     const Json identity(Json::Object{
         {"schema", Json(std::string("sprezzatura-winding-run-v2"))},
@@ -736,7 +749,8 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
                 winding_pages::visit(plan,folder,true,[](const auto&,const auto&,const auto&){});
         }
         require(file_hash(folder/"PLAN.json") == plan_hash && file_hash(config) == config_hash &&
-                file_hash(provider) == launcher && file_hash(checkpoint) == weights,
+                file_hash(provider) == launcher && file_hash(checkpoint) == weights &&
+                (profile.empty() || file_hash(profile) == profile_hash),
                 "winding inputs changed during inference");
     };
 
@@ -767,7 +781,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         fs::create_directories(stage);
         std::vector<std::unique_ptr<Worker>> workers;
         for (const auto& name : names)
-            workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, implementation, stop,tune));
+            workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, implementation, stop,tune,profile));
         const auto paused = [&] { return pause(kept+done); };
         try {
             for (auto& worker : workers) worker->ready();

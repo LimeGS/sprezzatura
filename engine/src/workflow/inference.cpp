@@ -55,13 +55,7 @@ void launch(const Path& exe,const Path& checkpoint,const std::string& model,
 }
 } // namespace
 
-Json prepare_predictions(const Path& config,const Path& provider,const Path& checkpoint,
-                         const std::string& model,const std::string& device,
-                         const RunOptions& options,const Path& dir) {
-    if (!provider.is_absolute() || !fs::is_regular_file(provider) || access(provider.c_str(),X_OK))
-        throw Error("supply a trusted, executable absolute --provider path");
-    if (model!="winding-surface" && model!="sd2")
-        throw Error("expected winding-surface or sd2");
+void detail::check_inference_device(const std::string& device) {
     if (device!="cpu") {
         if (!device.starts_with("cuda:") || device.size()<6) throw Error("expected cpu or cuda:N");
         int index;
@@ -70,6 +64,16 @@ Json prepare_predictions(const Path& config,const Path& provider,const Path& che
         if (parsed.ec!=std::errc{} || parsed.ptr!=end || index<0 || device!="cuda:"+std::to_string(index))
             throw Error("invalid CUDA device");
     }
+}
+
+Json prepare_predictions(const Path& config,const Path& provider,const Path& checkpoint,
+                         const std::string& model,const std::string& device,
+                         const RunOptions& options,const Path& dir) {
+    if (!provider.is_absolute() || !fs::is_regular_file(provider) || access(provider.c_str(),X_OK))
+        throw Error("supply a trusted, executable absolute --provider path");
+    if (model!="winding-surface" && model!="sd2")
+        throw Error("expected winding-surface or sd2");
+    detail::check_inference_device(device);
     const auto exe=fs::canonical(provider), weights=fs::canonical(checkpoint);
     const auto provider_hash=file_hash(exe), weight_hash=file_hash(weights);
     const auto path=fs::canonical(config);

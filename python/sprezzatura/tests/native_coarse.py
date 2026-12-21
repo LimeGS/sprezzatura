@@ -4,24 +4,34 @@ import hashlib
 import itertools
 import json
 import math
-import os
 import sys
 import tempfile
 import threading
-from pathlib import Path
 import unittest
+from pathlib import Path
 
 import numpy as np
 import scipy.sparse as sp
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from oracle import assemble_free_operator, trilinear_prolongation
-from sprezzatura import EngineError
 from sprezzatura import EngineError, PreparedRun
 from sprezzatura.coarse import CoarseSpace
 from sprezzatura.restrict import StencilConstraints, prepare
 
 
 class NativeCoarse(unittest.TestCase):
+    def test_free_node_norm_units(self):
+        shape = (2, 2, 2)
+        space = CoarseSpace(shape, 2)
+        residual = np.array([3, -4, 100, 0, 0, 0, 0, 0], dtype=float).reshape(shape)
+        reference = np.array([-5, 12, 100, 0, 0, 0, 0, 0], dtype=float).reshape(shape)
+        args = ((0, 0, 0), shape, residual, (np.arange(8) < 2).reshape(shape))
+        item = space.restrict(*args, reference)
+        self.assertEqual(list(item[2]), [5, 13])
+        self.assertEqual(space.reduce(np.zeros(space.size), 12, 84, item), (13, 85))
+        self.assertEqual(list(space.restrict(*args)[2]), [5, 0])
+
     def test_transfers_and_grouped_galerkin_across_crops(self):
         rng = np.random.default_rng(442)
         for shape, factor in [((9, 7, 10), 3), ((1, 5, 9), 4), ((1, 1, 17), 3)]:
@@ -278,9 +288,7 @@ class NativeCoarse(unittest.TestCase):
                     "origin_xyz": [0, 0, 0],
                     "spacing_xyz": [1, 1, 1],
                 },
-                "observations": {
-                    name: artifact(path) for name, path in paths.items()
-                },
+                "observations": {name: artifact(path) for name, path in paths.items()},
                 "solver": {
                     "rtol": 1e-12,
                     "block_size": 3,
@@ -294,8 +302,7 @@ class NativeCoarse(unittest.TestCase):
             def snapshot(run):
                 state = Path(run.workspace) / "state"
                 return {
-                    entry.name: entry.read_bytes()
-                    for entry in sorted(state.iterdir())
+                    entry.name: entry.read_bytes() for entry in sorted(state.iterdir())
                 }
 
             def execute(name, workers, restart):
@@ -313,15 +320,20 @@ class NativeCoarse(unittest.TestCase):
                 self.assertEqual(result["result"]["iterations"], 2)
                 return result, snapshot(run)
 
-            straight = {workers: execute(f"straight-{workers}", workers, False) for workers in (1, 3)}
-            restarted = {workers: execute(f"restart-{workers}", workers, True) for workers in (1, 3)}
+            straight = {
+                workers: execute(f"straight-{workers}", workers, False)
+                for workers in (1, 3)
+            }
+            restarted = {
+                workers: execute(f"restart-{workers}", workers, True)
+                for workers in (1, 3)
+            }
             for workers in (1, 3):
                 self.assertEqual(straight[workers][1], restarted[workers][1])
                 self.assertEqual(straight[workers][0], restarted[workers][0])
             self.assertEqual(straight[1][1], straight[3][1])
-            self.assertEqual(
-                straight[1][0]["result"], straight[3][0]["result"]
-            )
+            self.assertEqual(straight[1][0]["result"], straight[3][0]["result"])
+
 
 if __name__ == "__main__":
     unittest.main()

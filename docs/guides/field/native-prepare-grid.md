@@ -69,7 +69,20 @@ resumption.
 * `pairs` is an integer array with two columns of flattened node indices.
   A numerical `pair_weight` requires pairs.
 * `constraints` is the grouped NPZ archive with `nodes`, `coefficients`,
-  `shape_zyx`, `weights`, `targets` and `groups`.
+  `shape_zyx`, `weights`, `targets` and `groups`. Add `indptr_v1` for
+  [compressed sparse rows](../../ref/native-solve.md).
+* `fibres.afv` selects an AFV database. Supply `geometry` when the file
+  lacks a frame. `source`, `max_pairs`, `lags_um` and `long_weight`
+  follow the resident AFV reader. Preparation checks the frame, support
+  and pair budget before publishing the solve recipe. It pins the database
+  and any separate geometry file by digest. Set `fibres.profile` to
+  `afv-v1` for short-pair weight 1 or `recipe-v1` for weight 3 (default).
+  An explicit positive `weight` takes precedence. With `winding` or
+  `winding_manifest`, AFV cuts are on by default. Use `cut_phase_turns`
+  and `cut_min_cosine` as in the [AFV reader](native-afv.md). Preparation
+  pins the cut inputs under `fibres` in `complete/solve.json`. Each solve
+  rebuilds the same rows and reports `afv_cuts`. Set `winding_cuts` to
+  `false` only to keep pairs through phase jumps.
 * `fibres.fibre_pairs` selects [same-fibre rows](native-fibre-pairs.md)
   from a `SPZPAIR1` stream. Supply the physical XYZ spacing and origin
   of the source samples. When `winding_cuts` is enabled, preparation
@@ -88,6 +101,8 @@ resumption.
 Preparation forwards optional `solver.spill_rows` and positive
 `solver.robust_delta` into `complete/solve.json` for
 [paged rows](native-sweeps.md#page-the-local-rows) and Huber IRLS sweeps.
+For Huber sweeps each `groups` entry MUST be `-1`. Preparation rejects
+grouped rows before publishing `complete/`.
 Preparation also forwards `solver.min_normal_rate` in (0, 0.9] for
 [monotonicity rows](native-sweeps.md).
 The top-level boolean `winding_robust_sync` (requires `winding_manifest`)

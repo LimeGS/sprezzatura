@@ -5,6 +5,19 @@ Include `wf/predicates.hpp` and link `wf_workflow`. Call
 Use 1 to 65,536 rows with 24 columns. Initialize unused positions to zero.
 The column ranges below are inclusive and start at zero.
 
+`sz_classify_predicates_v1` uses mode 0 for coverage, 1 for orientation
+and 2 for contact. Python `workflow.classify_predicates(mode, rows)` takes
+the mode name and a flat sequence. For a saved array of shape `[N,24]`,
+use `sprezzatura classify-predicates --config batch.json --output result`
+or `commands.classify_predicates(config=..., output=...)`. For example:
+
+```json
+{"schema":"predicates-v1","mode":"coverage","rows":"batch.npy"}
+```
+
+In Studio, bind `batch.npy` to a revision and start `classify-predicates`.
+Read `codes.npy` in input order. Check the `codes_sha256` digest.
+
 | Mode | Input columns |
 | --- | --- |
 | `Predicate::coverage` | 0–2 point XYZ, 3–5 origin, 6 coordinate scale, 7–9 box minimum, 10–12 box maximum, 13–14 interval for squared half extent, 15 radius |

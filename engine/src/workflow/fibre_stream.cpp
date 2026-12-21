@@ -24,6 +24,7 @@
 #include <fcntl.h>
 #include <fstream>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -33,7 +34,6 @@
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <thread>
-#include <unordered_map>
 #include <unistd.h>
 #include <zlib.h>
 
@@ -66,13 +66,120 @@ struct Settings {
     bool ridge = true;
     RidgeOptions links;
     // Distance between neighbouring sheets in micrometres, for the ridge consensus cut.
-    double sheet_spacing = 105.6;
+    RidgeConsensus consensus{.spacing = 105.6, .passes = 3};
+    double kink_flank = 69.12, kink_degrees = 50.;
+    Json tracing;
     // Arc lengths in micrometres of the same-fibre pairs that the ridge tracer writes.
     std::vector<double> pair_lags{250, 500, 1000, 2000};
     SheetLock lock;
     std::string precision_profile_sha256;
     std::string digest; // SHA-256 of the recipe as read
 };
+
+// Read each active option once and record exactly the values passed to the tracer.
+Json tracing_profile(const Json& recipe, Settings& s) {
+    Json::Object effective{{"schema", Json(std::string("tracing-v1"))}};
+    const Json profile = recipe.has("tracing") ? recipe.at("tracing") : Json(effective);
+    require(profile.at("schema").str() == "tracing-v1", "invalid tracing schema");
+    const auto flag = [&](const char* name, bool& value) {
+        if (profile.has(name)) value = profile.at(name).boolean();
+        effective.emplace(name, Json(value));
+    };
+    const auto count = [&](const char* name, int& value, int maximum = 65536) {
+        if (profile.has(name)) {
+            const auto n = profile.at(name).size_value();
+            require(n <= Index(maximum), std::string("invalid tracing count: ")+name);
+            value = int(n);
+        }
+        effective.emplace(name, Json(Json::Number{std::to_string(value)}));
+    };
+    const auto real = [&](const char* name, double& value, double low = 0, double high = 1e6) {
+        if (profile.has(name)) value = profile.at(name).number();
+        require(value >= low && value <= high, std::string("invalid tracing value: ")+name);
+        char text[64];
+        const auto end = std::to_chars(text, text+sizeof text, value);
+        effective.emplace(name, Json(Json::Number{std::string(text, end.ptr)}));
+    };
+    auto& o = s.lock;
+    if (o.enabled) flag("consensus", o.consensus);
+    if (s.ridge) {
+        auto& l = s.links;
+        real("thin", l.thin);
+        real("reach", l.reach, 1e-6);
+        real("lateral", l.lateral);
+        real("off_plane", l.off_plane);
+        real("slack", l.slack);
+        real("turn_degrees", l.turn_degrees);
+        real("normal_degrees", l.normal_degrees);
+        flag("greedy", l.greedy);
+        real("thin_lateral", l.thin_lateral);
+        real("dedup", l.dedup);
+        real("bridge_reach", l.bridge_reach);
+        require(l.dedup == 0 || l.dedup >= 1e-6, "invalid dedup cell size");
+        if (l.bridge_reach > 0) {
+            require(l.bridge_reach >= 1e-6, "invalid bridge cell size");
+            real("bridge_turn_degrees", l.bridge_turn_degrees);
+            real("bridge_lateral", l.bridge_lateral);
+            real("bridge_off_plane", l.bridge_off_plane);
+            real("bridge_slack", l.bridge_slack);
+            real("bridge_tail", l.bridge_tail);
+            real("bridge_normal_degrees", l.bridge_normal_degrees);
+            real("bridge_kink_degrees", l.bridge_kink_degrees);
+        }
+        real("min_length_um", o.min_length);
+        real("kink_flank_um", s.kink_flank);
+        real("kink_degrees", s.kink_degrees);
+        std::vector<QualCurve> empty;
+        ridge_chains({}, l);
+        ridge_kink_cut(empty, s.kink_flank, s.kink_degrees);
+        if (o.enabled && o.consensus) {
+            auto& c = s.consensus;
+            count("passes", c.passes, 64);
+            if (c.passes) {
+                real("radius", c.radius, 1e-6);
+                real("window", c.window);
+                real("step", c.step, 1e-6);
+                real("threshold", c.threshold);
+                real("sustain", c.sustain);
+                real("cross_degrees", c.cross_degrees);
+                count("min_common", c.min_common);
+                real("drop", c.drop);
+                real("cut_min_length_um", c.min_length);
+                ridge_consensus_cut(empty, c);
+            }
+        }
+    } else if (o.enabled) {
+        real("slab_sigma", o.slab_sigma, 1e-6, 640);
+        real("signed_sigma", o.signed_sigma, 1e-6, 640);
+        real("agree_degrees", o.agree_degrees);
+        real("slab_ratio", o.slab_ratio);
+        real("cross_min", o.cross_min);
+        real("family_weight", o.family_weight);
+        count("normal_step", o.normal_step);
+        real("off_plane_degrees", o.off_plane_degrees);
+        real("drift_limit", o.drift_limit);
+        count("drift_window", o.drift_window);
+        count("drop", o.drop);
+        count("min_points", o.min_points);
+        flag("seed_normal", o.seed_normal);
+        if (o.consensus) {
+            real("radius_um", o.radius, 1e-6);
+            real("layer_um", o.layer);
+            real("shift_um", o.shift);
+            real("drop_length_um", o.drop_length);
+            real("sample_um", o.sample, .01);
+            real("min_length_um", o.min_length);
+            real("agreement", o.agreement);
+            real("window_0_um", o.windows[0]);
+            real("window_1_um", o.windows[1]);
+            count("min_neighbours", o.min_neighbours);
+        }
+        sheet_neighbour_cut({}, {}, o);
+    }
+    for (const auto& [key, value] : profile.object())
+        require(effective.contains(key), "unknown or inactive tracing option: "+key);
+    return Json(std::move(effective));
+}
 
 Dims triple(const Json& j) {
     const auto& a = j.array();
@@ -87,7 +194,7 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
         (void)value;
         static constexpr std::string_view known[]{"schema","ct","spacing_xyz","window","border",
             "batch","precision","engine","air","readers","tracers","trace_block","trace_halo",
-            "sheet_lock","source_check","tracer","pair_lags_um","sheet_spacing_um"};
+            "sheet_lock","source_check","tracer","pair_lags_um","sheet_spacing_um","tracing"};
         require(std::find(std::begin(known), std::end(known), key) != std::end(known),
                 "unknown fibre stream key: " + key);
     }
@@ -171,8 +278,8 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
         l.bridge_normal_degrees = 55;
         l.bridge_kink_degrees = 40;
         if (j.has("sheet_spacing_um")) {
-            s.sheet_spacing = j.at("sheet_spacing_um").number();
-            require(std::isfinite(s.sheet_spacing) && s.sheet_spacing >= 4*high && s.sheet_spacing <= 2000,
+            s.consensus.spacing = j.at("sheet_spacing_um").number();
+            require(std::isfinite(s.consensus.spacing) && s.consensus.spacing >= 4*high && s.consensus.spacing <= 2000,
                     "sheet spacing must lie between four samples and 2 mm");
         }
         if (j.has("pair_lags_um")) {
@@ -197,6 +304,7 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
     require(s.engine == "eager" || s.engine == "compile", "engine must be eager or compile");
     s.lock.enabled = !j.has("sheet_lock") || j.at("sheet_lock").boolean();
     s.source_check = !j.has("source_check") || j.at("source_check").boolean();
+    s.tracing = tracing_profile(j, s);
     return s;
 }
 
@@ -236,10 +344,12 @@ class Worker : public stream::Worker {
         return args;
     }
 public:
+    const Path timing;
     Worker(const Path& executable, const Path& checkpoint, const std::string& device,
-           const Path& stage, const Settings& s, std::function<bool()> interrupted, bool tune)
+           const Path& stage, const Settings& s, std::function<bool()> interrupted, bool tune, const Path& profile)
         : stream::Worker(command(executable, checkpoint, device, stage, s), std::move(interrupted),
-                         "presence worker",tune) {}
+                         "presence worker",tune,profile),
+          timing(stage/("timing-"+std::to_string(process_id())+".json")) {}
     void predict(const U8* windows, Index count, Index window_bytes, U8* cores, Index core_bytes) {
         request(count);
         transmit(windows, count*window_bytes);
@@ -657,28 +767,24 @@ class Stream {
             return physical_pos(p);
         };
         std::vector<QualCurve> curves;
-        // The least link confidence of each chain point, by its position.
-        struct Hash {
-            std::size_t operator()(const Vec& q) const {
-                std::uint64_t h = 1469598103934665603ull, bits = 0;
-                for (double v : q) {
-                    std::memcpy(&bits, &v, 8);
-                    h = (h^bits)*1099511628211ull;
-                    h ^= h >> 29;
-                }
-                return std::size_t(h);
-            }
+        // A bridge and an observed node can coincide even within one family.
+        std::vector<std::size_t> offsets;
+        struct PointTrust {
+            float confidence;
+            double survival;
+            float bridge_min;
+            U8 bridged;
         };
-        std::unordered_map<Vec, float, Hash> confidence, bridge_min;
-        std::unordered_map<Vec, double, Hash> survival;
-        std::unordered_map<Vec, U8, Hash> bridge_flag;
+        std::vector<PointTrust> points;
         std::vector<std::vector<float>> trust;
         const double cos_lim = std::cos(35.0 * 3.14159265358979323846 / 180.0);
         const double sin_lim = std::sqrt(1.0 - cos_lim * cos_lim);
         for (int f = 0; f < 2; ++f) {
-            const auto chains = ridge_chains(nodes[f], s.links, &trust);
+            std::vector<detail::RidgeBridge> bridges;
+            const auto chains = detail::ridge_chains(nodes[f], s.links, &trust, &bridges);
             for (std::size_t c = 0; c < chains.size(); ++c) {
                 const auto& chain = chains[c];
+                offsets.push_back(points.size());
                 QualCurve curve;
                 curve.family = f;
                 for (std::size_t k = 0; k < chain.size(); ++k) {
@@ -690,7 +796,7 @@ class Stream {
                         for (int dim = 0; dim < 3; ++dim)
                             d[dim] = double(cur_n.position[dim]) - double(prev_n.position[dim]);
                         const double gap = std::hypot(d[0], d[1], d[2]);
-                        if (gap > s.links.reach) {
+                        if (bridges[i].other == chain[k-1]) {
                             const auto dir_fallback = [&](const float* raw_t) {
                                 std::array<double, 3> out{double(raw_t[0]), double(raw_t[1]), double(raw_t[2])};
                                 const double norm = std::hypot(out[0], out[1], out[2]);
@@ -711,7 +817,7 @@ class Stream {
                                 const double step_d = std::hypot(double(p1.position[0]) - double(p0.position[0]),
                                                                  double(p1.position[1]) - double(p0.position[1]),
                                                                  double(p1.position[2]) - double(p0.position[2]));
-                                if (step_d > s.links.reach) break;
+                                if (bridges[chain[idx_back]].other == chain[idx_back-1]) break;
                                 arc_back += step_d;
                                 --idx_back;
                             }
@@ -736,7 +842,7 @@ class Stream {
                                 const double step_d = std::hypot(double(p1.position[0]) - double(p0.position[0]),
                                                                  double(p1.position[1]) - double(p0.position[1]),
                                                                  double(p1.position[2]) - double(p0.position[2]));
-                                if (step_d > s.links.reach) break;
+                                if (bridges[chain[idx_fwd]].other == chain[idx_fwd+1]) break;
                                 arc_fwd += step_d;
                                 ++idx_fwd;
                             }
@@ -804,7 +910,7 @@ class Stream {
                             const auto ta = align_tan(raw_ta);
                             const auto tb = align_tan(raw_tb);
                             const int steps = std::max(2, int(std::ceil(gap / 2.0)));
-                            const float bridge_w = std::min(trust[c][k - 1], trust[c][k]);
+                            const float bridge_w = bridges[i].confidence;
                             const float clamped_bw = std::clamp(bridge_w, 0.0f, 1.0f);
                             const double step_surv = std::pow(double(clamped_bw), 1.0 / double(steps - 1));
                             std::vector<Vec> mid;
@@ -829,33 +935,23 @@ class Stream {
                             if (swap_end) std::reverse(mid.begin(), mid.end());
                             for (const Vec& mp : mid) {
                                 curve.points.push_back(mp);
-                                confidence[mp] = bridge_w;
-                                survival[mp] = step_surv;
-                                bridge_min[mp] = clamped_bw;
-                                bridge_flag[mp] = 1;
+                                points.push_back({bridge_w, step_surv, clamped_bw, 1});
                             }
                         }
                     }
                     const Vec pt = physical(nodes[f][i]);
                     curve.points.push_back(pt);
-                    confidence[pt] = trust[c][k];
-                    survival[pt] = 1.0;
-                    bridge_min[pt] = 1.0f;
-                    bridge_flag[pt] = 0;
+                    points.push_back({trust[c][k], 1.0, 1.0f, 0});
                 }
                 if (curve.points.size() >= 2) curves.push_back(std::move(curve));
             }
         }
-        // A kink of more than 50 degrees over 69.12 micrometres on each side splits a fibre.
-        local.kinks = ridge_kink_cut(curves, 69.12, 50.);
-        if (s.lock.enabled && s.lock.consensus && !curves.empty()) {
-            RidgeConsensus consensus;
-            consensus.spacing = s.sheet_spacing;
-            consensus.passes = 3;
-            local.consensus = ridge_consensus_cut(curves, consensus);
-        }
+        local.kinks = detail::ridge_kink_cut(curves, s.kink_flank, s.kink_degrees, 0, offsets);
+        if (s.lock.enabled && s.lock.consensus && !curves.empty())
+            local.consensus = detail::ridge_consensus_cut(curves, s.consensus, offsets);
         // Each run of owned points is a fragment. A link to a point of another block opens its end.
-        for (const auto& curve : curves) {
+        for (std::size_t c = 0; c < curves.size(); ++c) {
+            const auto& curve = curves[c];
             const auto count = curve.points.size();
             for (Index i = 0; i < count;) {
                 if (!owned(b, curve.points[i])) {
@@ -870,14 +966,11 @@ class Stream {
                 }
                 for (; i < count && owned(b, curve.points[i]); ++i) {
                     fragment.points.push_back(curve.points[i]);
-                    const auto found = confidence.find(curve.points[i]);
-                    fragment.trust.push_back(found == confidence.end() ? 0 : found->second);
-                    const auto found_surv = survival.find(curve.points[i]);
-                    fragment.surv.push_back(found_surv == survival.end() ? 1.0 : found_surv->second);
-                    const auto found_floor = bridge_min.find(curve.points[i]);
-                    fragment.bridge_floor.push_back(found_floor == bridge_min.end() ? 1.0f : found_floor->second);
-                    const auto found_flag = bridge_flag.find(curve.points[i]);
-                    fragment.bridged.push_back(found_flag == bridge_flag.end() ? 0 : found_flag->second);
+                    const auto& point = points.at(offsets.at(c)+i);
+                    fragment.trust.push_back(point.confidence);
+                    fragment.surv.push_back(point.survival);
+                    fragment.bridge_floor.push_back(point.bridge_min);
+                    fragment.bridged.push_back(point.bridged);
                 }
                 if (i < count) {
                     fragment.open[1] = true;
@@ -1448,15 +1541,16 @@ public:
 } // namespace
 
 std::string fibre_stream(const Path& config, const Path& provider, const Path& checkpoint,
-                         const std::string& selection, const RunOptions& options) {
+                         const std::string& selection, const RunOptions& options, const Path& precision_profile) {
+    require(!options.keep_sweeps,"fibre inference has no sweep retention");
     const bool tune = selection=="auto";
     const auto devices = tune ? host::automatic(host::discover(),true) : selection;
     require(provider.is_absolute(), "the provider path must be absolute");
     const ArrayReader* reader = nullptr;
     std::unique_ptr<ArrayReader> owner;
     auto s = parse(config, reader, owner);
-    if (const char* profile = std::getenv("SPREZZATURA_NN_PRECISION_PROFILE"); profile && *profile)
-        s.precision_profile_sha256 = file_hash(profile);
+    const auto profile = stream::precision_profile(precision_profile);
+    if (!profile.empty()) s.precision_profile_sha256 = file_hash(profile);
     std::vector<std::string> names;
     for (std::size_t at = 0; at <= devices.size();) {
         const auto end = std::min(devices.find(',', at), devices.size());
@@ -1467,7 +1561,7 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     const auto out = fs::absolute(options.output);
     require(!out.empty() && !fs::exists(fs::symlink_status(out)), "choose a new output directory");
     // The digests describe the inputs as they were before the run.
-    const auto weights = file_hash(checkpoint);
+    const auto weights = file_hash(checkpoint), launcher = file_hash(provider);
     wf::sys::require_io(fs::create_directory(out), "cannot create the output directory", out);
     const auto stage = out/"stage";
     wf::sys::require_io(fs::create_directory(stage), "cannot create the worker directory", stage);
@@ -1482,8 +1576,11 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     const auto begin = Clock::now();
     const auto stop = [&] { return bool(options.stop && options.stop()); };
     std::vector<std::unique_ptr<Worker>> workers;
-    for (const auto& name : names)
-        workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, stop,tune));
+    for (const auto& name : names) {
+        const auto folder = stage/std::to_string(workers.size());
+        wf::sys::require_io(fs::create_directory(folder), "cannot create the worker directory", folder);
+        workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, folder, s, stop,tune,profile));
+    }
     try {
         for (auto& worker : workers) worker->ready();
     } catch (...) {
@@ -1505,31 +1602,48 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     for (auto& worker : workers)
         try { worker->finish(); } catch (const std::exception&) { clean = false; }
     std::error_code ec;
+    report["effective_engine"] = Json();
     // A worker may leave its seconds per stage. They are a report: a missing or
     // malformed file leaves the receipt without them.
     {
         std::map<std::string, double> stages;
         std::uint64_t batches = 0, files = 0;
+        bool native = true;
         try {
-            for (const auto& entry : fs::directory_iterator(stage)) {
-                const auto name = entry.path().filename().string();
-                if (name.rfind("timing-", 0) != 0 || entry.path().extension() != ".json") continue;
-                const auto record = read_json(entry.path());
-                batches += record.at("batches").size_value();
+            for (const auto& worker : workers) {
+                const auto& path = worker->timing;
+                require(fs::is_directory(fs::symlink_status(path.parent_path())) &&
+                        fs::is_regular_file(fs::symlink_status(path)) && fs::hard_link_count(path) == 1,
+                        "missing or linked worker report");
+                const auto record = read_json(path);
+                const bool confirmed = record.has("engine") && record.at("engine").str() == "native";
+                native = native && confirmed;
+                const auto count = record.at("batches").size_value();
+                require(count <= std::numeric_limits<std::uint64_t>::max() - batches,
+                        "worker batch count overflow");
+                batches += count;
                 for (const auto& [key, value] : record.at("seconds").object()) {
                     const double seconds = value.number();
                     require(std::isfinite(seconds) && seconds >= 0, "invalid worker stage time");
-                    stages[key] += seconds;
+                    auto& total = stages[key];
+                    total += seconds;
+                    require(std::isfinite(total), "worker stage time overflow");
                 }
                 ++files;
             }
         } catch (const std::exception&) { files = 0; }
-        if (files) {
+        if (files == workers.size()) {
+            if (native && clean)
+                report["effective_engine"] = Json(std::string("native"));
             Json::Object times;
             for (const auto& [key, seconds] : stages) {
-                char value[64]{};
-                (void)std::snprintf(value, sizeof value, "%.3f", seconds);
-                times[key] = Json(Json::Number{value});
+                char value[64];
+                // Use scientific notation before the fixed representation exceeds the JSON token limit.
+                const auto [end, ec] = seconds >= 1e16
+                    ? std::to_chars(value, value + sizeof value, seconds, std::chars_format::scientific)
+                    : std::to_chars(value, value + sizeof value, seconds, std::chars_format::fixed, 3);
+                require(ec == std::errc{}, "cannot encode worker duration");
+                times[key] = Json(Json::Number{std::string(value, end)});
             }
             Json::Object summary;
             summary["workers"] = whole(files);
@@ -1538,6 +1652,8 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
             report["worker_stages"] = Json(summary);
         }
     }
+    require(file_hash(checkpoint) == weights && file_hash(provider) == launcher && file_hash(config) == s.digest &&
+            (profile.empty() || file_hash(profile) == s.precision_profile_sha256), "fibre inputs changed during inference");
     fs::remove_all(stage, ec);
     fs::rename(out/"fibres.partial", out/"fibres.bin");
     const bool with_pairs = fs::exists(out/"pairs.partial");
@@ -1549,6 +1665,7 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     report["status"] = Json(std::string("TRACED"));
     report["config_sha256"] = Json(s.digest);
     report["checkpoint_sha256"] = Json(weights);
+    report["provider_sha256"] = Json(launcher);
     report["binary_sha256"] = Json(options.binary_sha256);
     report["ct"] = Json(s.ct.string());
     report["lo_zyx"] = list({s.lo[0], s.lo[1], s.lo[2]});
@@ -1569,6 +1686,7 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     if (!s.precision_profile_sha256.empty())
         report["precision_profile_sha256"] = Json(s.precision_profile_sha256);
     report["engine"] = Json(s.engine);
+    report["requested_engine"] = Json(s.engine);
     report["air"] = whole(std::uint64_t(s.air));
     report["devices"] = whole(names.size());
     report["readers"] = whole(s.readers);
@@ -1578,6 +1696,12 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     report["sheet_lock"] = Json(s.lock.enabled);
     report["source_check"] = Json(!s.ridge && s.source_check);
     report["tracer"] = Json(s.tracer);
+    report["tracing"] = s.tracing;
+    if (s.ridge && s.lock.enabled && s.lock.consensus && s.consensus.passes) {
+        char value[64];
+        const auto end = std::to_chars(value, value+sizeof value, s.consensus.spacing);
+        report["sheet_spacing_um"] = Json(Json::Number{std::string(value, end.ptr)});
+    }
     report["absent_chunk_reads"] = whole(reader->absent_chunk_reads());
     report["worker_exit"] = Json(std::string(clean ? "clean" : "failed after the last reply"));
     // Peak resident memory of the coordinator; the workers are not included.
@@ -1597,6 +1721,8 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     result["fibres"] = Json((out/"fibres.bin").string());
     if (with_pairs) result["pairs"] = Json((out/"pairs.bin").string());
     result["receipt"] = Json((out/"fibres.json").string());
+    result["requested_engine"] = report.at("requested_engine");
+    result["effective_engine"] = report.at("effective_engine");
     result["windows"] = report.at("windows");
     result["timing"] = report.at("timing");
     result["fibre_totals"] = report.at("fibre_totals");

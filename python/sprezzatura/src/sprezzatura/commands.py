@@ -12,8 +12,373 @@ import os
 from collections.abc import Mapping
 from typing import Any, Literal
 
-from .workflow import Result
+from .workflow import Result, _wfrows
 from .workflow import run as _run
+
+
+def micrometre_mesh(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura micrometre-mesh`: Scale mesh positions, the physical frame and umbilicus to micrometres.
+    Configuration: micrometre-mesh-v1.
+    Guide: docs/ref/native-orientation.md.
+
+    config: --config. Mesh conversion recipe JSON. Required.
+    output: --output. New mesh directory. Required.
+    """
+    return _run(
+        "micrometre-mesh",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
+
+
+def mesh_ct_chunks(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura mesh-ct-chunks`: List sorted CT chunk indices for triangle bounds.
+    Configuration: mesh-ct-chunks-v1.
+    Guide: docs/ref/native-orientation.md.
+
+    config: --config. CT coverage recipe JSON. Required.
+    output: --output. New chunk list directory. Required.
+    """
+    return _run(
+        "mesh-ct-chunks",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
+
+
+def choose_human_seed(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura choose-human-seed`: Select an interior human seed and write its exclusion mask.
+    Configuration: choose-human-seed-v1.
+    Guide: docs/ref/native-orientation.md.
+
+    config: --config. Seed selection recipe JSON. Required.
+    output: --output. New seed directory. Required.
+    """
+    return _run(
+        "choose-human-seed",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
+
+
+def save_cuts(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura save-cuts`: Record chart cuts from face ownership.
+    Configuration: save-cuts-v1.
+    Guide: docs/ref/native-orientation.md.
+
+    config: --config. Chart ownership recipe JSON. Required.
+    output: --output. New cuts directory. Required.
+    """
+    return _run(
+        "save-cuts",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
+
+
+def materialize_predictions(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura materialize-predictions`: Assemble supported probability tiles in V,H order.
+    Configuration: materialize-predictions-v1.
+    Guide: docs/ref/native-orientation.md.
+
+    config: --config. Prediction tiles recipe JSON. Required.
+    output: --output. New prediction directory. Required.
+    """
+    return _run(
+        "materialize-predictions",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
+
+
+def mesh_store(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura mesh-store`: Join keyed mesh tiles and publish a verified triangle store.
+    Configuration: mesh-store-v1.
+    Guide: docs/ref/native-orientation.md.
+
+    config: --config. Mesh tiles recipe JSON. Required.
+    output: --output. New mesh store directory. Required.
+    """
+    return _run(
+        "mesh-store",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
+
+
+def stream_triangles(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura stream-triangles`: Export ordered XYZ batches from a verified mesh store.
+    Configuration: stream-triangles-v1.
+    Guide: docs/ref/native-orientation.md.
+
+    config: --config. Triangle batch recipe JSON. Required.
+    output: --output. New batch directory. Required.
+    """
+    return _run(
+        "stream-triangles",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
+
+
+def build_ranges(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura build-ranges`: Index supported extrema of field chunks.
+    Configuration: build-ranges-v1.
+    Guide: docs/ref/native-orientation.md.
+
+    config: --config. Field index recipe JSON. Required.
+    output: --output. New index directory. Required.
+    """
+    return _run(
+        "build-ranges",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
+
+
+def query_ranges(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura query-ranges`: Verify a field index and return the bounds of chunks intersecting a crop.
+    Configuration: query-ranges-v1.
+    Guide: docs/ref/native-orientation.md.
+
+    config: --config. Indexed crop recipe JSON. Required.
+    output: --output. New query directory. Required.
+    """
+    return _run(
+        "query-ranges",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
+
+
+def remote_list(
+    *,
+    correlation: str | None = None,
+    check: bool = True,
+) -> Result:
+    """`sprezzatura remote list`: List authenticated Studio MCP tools and their input schemas (WF_CURL).
+    Guide: docs/ref/workflow-sdk.md.
+
+    correlation: --correlation. X-Correlation-ID for this request.
+    """
+    return _run(
+        "remote list",
+        correlation=correlation,
+        check=check,
+    )
+
+
+def remote_call(
+    *,
+    tool: str,
+    arguments: str | Mapping[str, Any] | None = None,
+    file: str | os.PathLike[str] | None = None,
+    correlation: str | None = None,
+    check: bool = True,
+) -> Result:
+    """`sprezzatura remote call`: Call one Studio MCP tool using SPREZZATURA_STUDIO_URL and the configured identity.
+    Guide: docs/ref/workflow-sdk.md.
+
+    tool: --tool. Tool name from remote list. Required.
+    arguments: --arguments. MCP arguments as a JSON object. Omit for an empty object.
+    file: --file. Read arguments from this JSON file instead of --arguments.
+    correlation: --correlation. X-Correlation-ID for this request.
+    """
+    return _run(
+        "remote call",
+        tool=tool,
+        arguments=arguments,
+        file=file,
+        correlation=correlation,
+        check=check,
+    )
+
+
+def orient_grid(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura orient-grid`: Reorder a surface grid and its column ranges for display.
+    Configuration: grid-orientation-v1.
+    Guide: docs/ref/native-orientation.md.
+
+    config: --config. Grid orientation recipe JSON. Required.
+    output: --output. New grid directory. Required.
+    """
+    return _run(
+        "orient-grid",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
+
+
+def classify_predicates(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura classify-predicates`: Classify CPU geometry predicates and retain unresolved rows.
+    Configuration: predicates-v1.
+    Guide: docs/ref/native-predicates.md.
+
+    config: --config. Predicate batch recipe JSON. Required.
+    output: --output. New result directory. Required.
+    """
+    return _run(
+        "classify-predicates",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
+
+
+def assemble_patches(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura assemble-patches`: Register chart seams and place the welded UV coordinates.
+    Configuration: patch-assembly-v1.
+    Guide: docs/guides/surfaces/native-patches.md.
+
+    config: --config. Patch assembly recipe JSON. Required.
+    output: --output. New chart directory. Required.
+    """
+    return _run(
+        "assemble-patches",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
+
+
+def scroll_site(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura scroll site`: Publish a viewer site from a directory of rendered levels.
+    Configuration: scroll-site-v1.
+    Guide: docs/ref/native-orientation.md.
+
+    config: --config. Scroll site recipe JSON. Required.
+    output: --output. New site directory. Required.
+    """
+    return _run(
+        "scroll site",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
+
+
+def consensus(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura consensus`: Evaluate sparse consensus residuals and energy at a supplied field.
+    Configuration: consensus-v1.
+    Guide: docs/ref/consensus.md.
+
+    config: --config. Consensus recipe JSON. Required.
+    output: --output. New result directory. Required.
+    """
+    return _run(
+        "consensus",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
 
 
 def doctor(
@@ -999,7 +1364,7 @@ def infer_tiles(
     config: str | os.PathLike[str] | Mapping[str, Any],
     provider: str | os.PathLike[str],
     checkpoint: str | os.PathLike[str],
-    model: Literal["winding-surface", "sd2"],
+    model: Literal["winding-surface", "sd2", "fibre-maps"],
     output: str | os.PathLike[str],
     device: str | list[str] | None = None,
     check: bool = True,
@@ -1034,6 +1399,7 @@ def fibres(
     config: str | os.PathLike[str] | Mapping[str, Any],
     checkpoint: str | os.PathLike[str],
     output: str | os.PathLike[str],
+    precision_profile: str | os.PathLike[str] | None = None,
     provider: str | os.PathLike[str] | None = None,
     device: str | list[str] | None = None,
     check: bool = True,
@@ -1043,6 +1409,7 @@ def fibres(
     Configuration: fibre-stream.
     Guide: docs/guides/field/native-fibres.md.
 
+    precision_profile: --precision-profile. Validated precision profile for this invocation.
     config: --config. Configuration JSON (fibre stream). Required.
     provider: --provider. Absolute provider path. The default is the native worker sprezzatura-nn beside the program, or SPREZZATURA_PROVIDER.
     checkpoint: --checkpoint. Model checkpoint. Required.
@@ -1051,6 +1418,7 @@ def fibres(
     """
     return _run(
         "fibres",
+        precision_profile=precision_profile,
         config=config,
         provider=provider,
         checkpoint=checkpoint,
@@ -1066,6 +1434,7 @@ def winding(
     config: str | os.PathLike[str] | Mapping[str, Any],
     checkpoint: str | os.PathLike[str],
     output: str | os.PathLike[str],
+    precision_profile: str | os.PathLike[str] | None = None,
     provider: str | os.PathLike[str] | None = None,
     device: str | list[str] | None = None,
     check: bool = True,
@@ -1075,6 +1444,7 @@ def winding(
     Configuration: winding-stream.
     Guide: docs/guides/field/native-winding.md.
 
+    precision_profile: --precision-profile. Validated precision profile for this invocation.
     config: --config. Configuration JSON (winding stream). Required.
     provider: --provider. Absolute provider path. The default is the native worker sprezzatura-nn beside the program, or SPREZZATURA_PROVIDER.
     checkpoint: --checkpoint. Model checkpoint. Required.
@@ -1083,6 +1453,7 @@ def winding(
     """
     return _run(
         "winding",
+        precision_profile=precision_profile,
         config=config,
         provider=provider,
         checkpoint=checkpoint,
@@ -1141,6 +1512,7 @@ def scroll_run(
     config: str | os.PathLike[str] | Mapping[str, Any],
     output: str | os.PathLike[str],
     sweeps: int | None = None,
+    keep_sweeps: int | None = None,
     check: bool = True,
     config_dir: str | os.PathLike[str] | None = None,
 ) -> Result:
@@ -1151,12 +1523,14 @@ def scroll_run(
     config: --config. Configuration JSON (volume). Required.
     output: --output. Existing output directory. Required.
     sweeps: --sweeps. Sweeps.
+    keep_sweeps: --keep-sweeps. Sweeps to keep, at least 1.
     """
     return _run(
         "scroll run",
         config=config,
         output=output,
         sweeps=sweeps,
+        keep_sweeps=keep_sweeps,
         check=check,
         config_dir=config_dir,
     )
@@ -1245,33 +1619,8 @@ def scroll_verify(
 
 def scroll_merge(
     *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
     output: str | os.PathLike[str],
-    config: str | os.PathLike[str] | Mapping[str, Any] | None = None,
-    source: str | os.PathLike[str] | None = None,
-    voxel_um: float | None = None,
-    frame: str | None = None,
-    sheet_step: float | None = None,
-    calibration: str | None = None,
-    threshold: float | None = None,
-    level: float | None = None,
-    pitch_um: float | None = None,
-    flattening: str | None = None,
-    fibres: str | os.PathLike[str] | None = None,
-    fibres_geometry: str | os.PathLike[str] | None = None,
-    device: str | list[str] | None = None,
-    preconditioner: str | None = None,
-    dtype: str | None = None,
-    method: str | None = None,
-    mode: str | None = None,
-    rtol: float | None = None,
-    maxiter: int | None = None,
-    workers: int | None = None,
-    chunk: int | None = None,
-    halo: int | None = None,
-    block_size: int | None = None,
-    coarse_factor: int | None = None,
-    reserve_bytes: int | None = None,
-    iterations: int | None = None,
     check: bool = True,
     config_dir: str | os.PathLike[str] | None = None,
 ) -> Result:
@@ -1279,63 +1628,13 @@ def scroll_merge(
     Configuration: sprezzatura-native-v1.
     Guide: docs/guides/field/native-scroll.md.
 
-    config: --config. Configuration JSON (sprezzatura-native-v1 recipe).
-    source: --source. Rank-3 ZYX CT array; inline recipe instead of --config.
-    voxel_um: --voxel-um. Isotropic voxel size in micrometres (inline recipe).
-    frame: --frame. Frame name (inline recipe).
-    sheet_step: --sheet-step. Sheet step (inline recipe).
-    calibration: --calibration. Calibration text (inline recipe).
-    threshold: --threshold. CT threshold (inline recipe).
-    level: --level. Surface level (inline recipe).
-    pitch_um: --pitch-um. Surface pitch in micrometres (inline recipe, needs --level).
-    flattening: --flattening. Surface flattening route (inline recipe, needs --level).
-    fibres: --fibres. AFV fibre file (inline recipe).
-    fibres_geometry: --fibres-geometry. Fibre geometry JSON (inline recipe, needs --fibres).
-    device: --device. Solver device (inline recipe).
-    preconditioner: --preconditioner. Solver preconditioner (inline recipe).
-    dtype: --dtype. Solver precision (inline recipe).
-    method: --method. Solver method (inline recipe).
-    mode: --mode. Solver mode session|resident (inline recipe).
-    rtol: --rtol. Solver relative tolerance (inline recipe).
-    maxiter: --maxiter. Solver iteration limit (inline recipe).
-    workers: --workers. Solver workers (inline recipe).
-    chunk: --chunk. Solver chunk (inline recipe).
-    halo: --halo. Solver halo (inline recipe).
-    block_size: --block-size. Schwarz block size (inline recipe).
-    coarse_factor: --coarse-factor. Coarse factor (inline recipe).
-    reserve_bytes: --reserve-bytes. Reserved bytes (inline recipe).
+    config: --config. Native recipe with tiles. Required.
     output: --output. New output directory. Required.
-    iterations: --iterations. Iteration budget.
     """
     return _run(
         "scroll merge",
         config=config,
-        source=source,
-        voxel_um=voxel_um,
-        frame=frame,
-        sheet_step=sheet_step,
-        calibration=calibration,
-        threshold=threshold,
-        level=level,
-        pitch_um=pitch_um,
-        flattening=flattening,
-        fibres=fibres,
-        fibres_geometry=fibres_geometry,
-        device=device,
-        preconditioner=preconditioner,
-        dtype=dtype,
-        method=method,
-        mode=mode,
-        rtol=rtol,
-        maxiter=maxiter,
-        workers=workers,
-        chunk=chunk,
-        halo=halo,
-        block_size=block_size,
-        coarse_factor=coarse_factor,
-        reserve_bytes=reserve_bytes,
         output=output,
-        iterations=iterations,
         check=check,
         config_dir=config_dir,
     )
@@ -1343,32 +1642,8 @@ def scroll_merge(
 
 def prepared_build(
     *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
     output: str | os.PathLike[str],
-    config: str | os.PathLike[str] | Mapping[str, Any] | None = None,
-    source: str | os.PathLike[str] | None = None,
-    voxel_um: float | None = None,
-    frame: str | None = None,
-    sheet_step: float | None = None,
-    calibration: str | None = None,
-    threshold: float | None = None,
-    level: float | None = None,
-    pitch_um: float | None = None,
-    flattening: str | None = None,
-    fibres: str | os.PathLike[str] | None = None,
-    fibres_geometry: str | os.PathLike[str] | None = None,
-    device: str | list[str] | None = None,
-    preconditioner: str | None = None,
-    dtype: str | None = None,
-    method: str | None = None,
-    mode: str | None = None,
-    rtol: float | None = None,
-    maxiter: int | None = None,
-    workers: int | None = None,
-    chunk: int | None = None,
-    halo: int | None = None,
-    block_size: int | None = None,
-    coarse_factor: int | None = None,
-    reserve_bytes: int | None = None,
     iterations: int | None = None,
     check: bool = True,
     config_dir: str | os.PathLike[str] | None = None,
@@ -1377,61 +1652,13 @@ def prepared_build(
     Configuration: sprezzatura-native-v1.
     Guide: docs/ref/native.md.
 
-    config: --config. Configuration JSON (sprezzatura-native-v1 recipe).
-    source: --source. Rank-3 ZYX CT array; inline recipe instead of --config.
-    voxel_um: --voxel-um. Isotropic voxel size in micrometres (inline recipe).
-    frame: --frame. Frame name (inline recipe).
-    sheet_step: --sheet-step. Sheet step (inline recipe).
-    calibration: --calibration. Calibration text (inline recipe).
-    threshold: --threshold. CT threshold (inline recipe).
-    level: --level. Surface level (inline recipe).
-    pitch_um: --pitch-um. Surface pitch in micrometres (inline recipe, needs --level).
-    flattening: --flattening. Surface flattening route (inline recipe, needs --level).
-    fibres: --fibres. AFV fibre file (inline recipe).
-    fibres_geometry: --fibres-geometry. Fibre geometry JSON (inline recipe, needs --fibres).
-    device: --device. Solver device (inline recipe).
-    preconditioner: --preconditioner. Solver preconditioner (inline recipe).
-    dtype: --dtype. Solver precision (inline recipe).
-    method: --method. Solver method (inline recipe).
-    mode: --mode. Solver mode session|resident (inline recipe).
-    rtol: --rtol. Solver relative tolerance (inline recipe).
-    maxiter: --maxiter. Solver iteration limit (inline recipe).
-    workers: --workers. Solver workers (inline recipe).
-    chunk: --chunk. Solver chunk (inline recipe).
-    halo: --halo. Solver halo (inline recipe).
-    block_size: --block-size. Schwarz block size (inline recipe).
-    coarse_factor: --coarse-factor. Coarse factor (inline recipe).
-    reserve_bytes: --reserve-bytes. Reserved bytes (inline recipe).
+    config: --config. Native recipe with observations. Required.
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget (alias --native-iterations).
     """
     return _run(
         "prepared build",
         config=config,
-        source=source,
-        voxel_um=voxel_um,
-        frame=frame,
-        sheet_step=sheet_step,
-        calibration=calibration,
-        threshold=threshold,
-        level=level,
-        pitch_um=pitch_um,
-        flattening=flattening,
-        fibres=fibres,
-        fibres_geometry=fibres_geometry,
-        device=device,
-        preconditioner=preconditioner,
-        dtype=dtype,
-        method=method,
-        mode=mode,
-        rtol=rtol,
-        maxiter=maxiter,
-        workers=workers,
-        chunk=chunk,
-        halo=halo,
-        block_size=block_size,
-        coarse_factor=coarse_factor,
-        reserve_bytes=reserve_bytes,
         output=output,
         iterations=iterations,
         check=check,
@@ -2505,10 +2732,300 @@ def wfrows(*words: str, check: bool = True) -> Result:
     return _run(["wfrows", *words], check=check)
 
 
+def wfrows_inspect(
+    input: str | os.PathLike[str],
+    *,
+    spill_rows: bool = False,
+    amg: bool = False,
+    block_size: int | None = None,
+    workers: int | None = None,
+    coarse_factor: int | None = None,
+    check: bool = True,
+) -> Result:
+    """Run `wfrows inspect`. See docs/ref/native.md."""
+    return _wfrows(
+        "inspect",
+        input,
+        spill_rows=spill_rows,
+        amg=amg,
+        block_size=block_size,
+        workers=workers,
+        coarse_factor=coarse_factor,
+        check=check,
+    )
+
+
+def wfrows_plan(
+    input: str | os.PathLike[str],
+    *,
+    spill_rows: bool = False,
+    amg: bool = False,
+    block_size: int | None = None,
+    workers: int | None = None,
+    coarse_factor: int | None = None,
+    check: bool = True,
+) -> Result:
+    """Run `wfrows plan`. See docs/ref/native.md."""
+    return _wfrows(
+        "plan",
+        input,
+        spill_rows=spill_rows,
+        amg=amg,
+        block_size=block_size,
+        workers=workers,
+        coarse_factor=coarse_factor,
+        check=check,
+    )
+
+
+def wfrows_canonical(
+    input: str | os.PathLike[str],
+    *,
+    spill_rows: bool = False,
+    amg: bool = False,
+    block_size: int | None = None,
+    workers: int | None = None,
+    coarse_factor: int | None = None,
+    check: bool = True,
+) -> Result:
+    """Run `wfrows canonical`. See docs/ref/native.md."""
+    return _wfrows(
+        "canonical",
+        input,
+        spill_rows=spill_rows,
+        amg=amg,
+        block_size=block_size,
+        workers=workers,
+        coarse_factor=coarse_factor,
+        check=check,
+    )
+
+
+def wfrows_schedule(
+    input: str | os.PathLike[str],
+    *,
+    spill_rows: bool = False,
+    amg: bool = False,
+    block_size: int,
+    workers: int | None = None,
+    coarse_factor: int | None = None,
+    check: bool = True,
+) -> Result:
+    """Run `wfrows schedule`. See docs/ref/native.md."""
+    return _wfrows(
+        "schedule",
+        input,
+        spill_rows=spill_rows,
+        amg=amg,
+        block_size=block_size,
+        workers=workers,
+        coarse_factor=coarse_factor,
+        check=check,
+    )
+
+
+def wfrows_solve(
+    input: str | os.PathLike[str],
+    directory: str | os.PathLike[str],
+    iterations: int,
+    *,
+    spill_rows: bool = False,
+    amg: bool = False,
+    block_size: int | None = None,
+    workers: int | None = None,
+    coarse_factor: int | None = None,
+    events: bool = False,
+    check: bool = True,
+) -> Result:
+    """Run `wfrows solve`. See docs/ref/native.md."""
+    return _wfrows(
+        "solve",
+        input,
+        directory,
+        iterations,
+        spill_rows=spill_rows,
+        amg=amg,
+        block_size=block_size,
+        workers=workers,
+        coarse_factor=coarse_factor,
+        events=events,
+        check=check,
+    )
+
+
+def wfrows_resume(
+    input: str | os.PathLike[str],
+    directory: str | os.PathLike[str],
+    iterations: int,
+    *,
+    spill_rows: bool = False,
+    amg: bool = False,
+    block_size: int | None = None,
+    workers: int | None = None,
+    coarse_factor: int | None = None,
+    events: bool = False,
+    check: bool = True,
+) -> Result:
+    """Run `wfrows resume`. See docs/ref/native.md."""
+    return _wfrows(
+        "resume",
+        input,
+        directory,
+        iterations,
+        spill_rows=spill_rows,
+        amg=amg,
+        block_size=block_size,
+        workers=workers,
+        coarse_factor=coarse_factor,
+        events=events,
+        check=check,
+    )
+
+
+def wfrows_resume_to(
+    input: str | os.PathLike[str],
+    directory: str | os.PathLike[str],
+    target: int,
+    *,
+    spill_rows: bool = False,
+    amg: bool = False,
+    block_size: int | None = None,
+    workers: int | None = None,
+    coarse_factor: int | None = None,
+    events: bool = False,
+    check: bool = True,
+) -> Result:
+    """Run `wfrows resume-to`. See docs/ref/native.md."""
+    return _wfrows(
+        "resume-to",
+        input,
+        directory,
+        target,
+        spill_rows=spill_rows,
+        amg=amg,
+        block_size=block_size,
+        workers=workers,
+        coarse_factor=coarse_factor,
+        events=events,
+        check=check,
+    )
+
+
+def wfrows_verify(
+    input: str | os.PathLike[str],
+    directory: str | os.PathLike[str],
+    *,
+    spill_rows: bool = False,
+    amg: bool = False,
+    block_size: int | None = None,
+    workers: int | None = None,
+    coarse_factor: int | None = None,
+    check: bool = True,
+) -> Result:
+    """Run `wfrows verify`. See docs/ref/native.md."""
+    return _wfrows(
+        "verify",
+        input,
+        directory,
+        spill_rows=spill_rows,
+        amg=amg,
+        block_size=block_size,
+        workers=workers,
+        coarse_factor=coarse_factor,
+        check=check,
+    )
+
+
+def wfrows_snapshot(
+    input: str | os.PathLike[str],
+    directory: str | os.PathLike[str],
+    *,
+    spill_rows: bool = False,
+    amg: bool = False,
+    block_size: int | None = None,
+    workers: int | None = None,
+    coarse_factor: int | None = None,
+    check: bool = True,
+) -> Result:
+    """Run `wfrows snapshot`. See docs/ref/native.md."""
+    return _wfrows(
+        "snapshot",
+        input,
+        directory,
+        spill_rows=spill_rows,
+        amg=amg,
+        block_size=block_size,
+        workers=workers,
+        coarse_factor=coarse_factor,
+        check=check,
+    )
+
+
+def wfrows_seed(
+    input: str | os.PathLike[str],
+    directory: str | os.PathLike[str],
+    seed: str | os.PathLike[str],
+    *,
+    spill_rows: bool = False,
+    amg: bool = False,
+    block_size: int | None = None,
+    workers: int | None = None,
+    coarse_factor: int | None = None,
+    check: bool = True,
+) -> Result:
+    """Run `wfrows seed`. See docs/ref/native.md."""
+    return _wfrows(
+        "seed",
+        input,
+        directory,
+        seed,
+        spill_rows=spill_rows,
+        amg=amg,
+        block_size=block_size,
+        workers=workers,
+        coarse_factor=coarse_factor,
+        check=check,
+    )
+
+
+def wfrows_restart(
+    input: str | os.PathLike[str],
+    source: str | os.PathLike[str],
+    generation: str,
+    directory: str | os.PathLike[str],
+    *,
+    spill_rows: bool = False,
+    amg: bool = False,
+    block_size: int | None = None,
+    workers: int | None = None,
+    coarse_factor: int | None = None,
+    check: bool = True,
+) -> Result:
+    """Run `wfrows restart`. See docs/ref/native.md."""
+    return _wfrows(
+        "restart",
+        input,
+        source,
+        generation,
+        directory,
+        spill_rows=spill_rows,
+        amg=amg,
+        block_size=block_size,
+        workers=workers,
+        coarse_factor=coarse_factor,
+        check=check,
+    )
+
+
 __all__ = [
+    "assemble_patches",
     "audit_surface",
     "build_pyramid",
+    "build_ranges",
     "calibrate_spiral",
+    "choose_human_seed",
+    "classify_predicates",
+    "consensus",
     "correct_field",
     "cut_handles",
     "cut_range",
@@ -2531,8 +3048,13 @@ __all__ = [
     "infer_tiles",
     "inspect",
     "join_ranges",
+    "materialize_predictions",
     "mesh",
+    "mesh_ct_chunks",
+    "mesh_store",
+    "micrometre_mesh",
     "monitor",
+    "orient_grid",
     "plan",
     "prepare",
     "prepare_chart",
@@ -2542,18 +3064,23 @@ __all__ = [
     "prepared_resume",
     "prepared_surfaces",
     "prepared_verify",
+    "query_ranges",
     "query_uvw",
     "recover_chart",
     "recover_field",
     "recover_tiles",
+    "remote_call",
+    "remote_list",
     "render",
     "report",
     "resume",
     "run",
+    "save_cuts",
     "scroll_merge",
     "scroll_plan",
     "scroll_prepare",
     "scroll_run",
+    "scroll_site",
     "scroll_solve",
     "scroll_tiles",
     "scroll_verify",
@@ -2566,10 +3093,22 @@ __all__ = [
     "split_fibres",
     "split_geometry",
     "status",
+    "stream_triangles",
     "tifxyz_guide",
     "verify",
     "verify_tifxyz",
     "wfrows",
+    "wfrows_canonical",
+    "wfrows_inspect",
+    "wfrows_plan",
+    "wfrows_restart",
+    "wfrows_resume",
+    "wfrows_resume_to",
+    "wfrows_schedule",
+    "wfrows_seed",
+    "wfrows_snapshot",
+    "wfrows_solve",
+    "wfrows_verify",
     "winding",
     "worker",
 ]

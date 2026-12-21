@@ -147,9 +147,10 @@ std::string prepare(const Recipe& r,const Path& dir) {
     save_array(dir/"observed.npy",obs.mask,"|b1");
     std::string kind=r.target ? "prepared" : r.grad_mag ? "lasagna" : r.presence ? "presence" :
                        r.predictions.empty() ? "classical" : "winding-surface";
+    const auto rows=c.indptr.data.empty() ? (c.nodes.shape.empty()?0:c.nodes.shape[0]) : c.indptr.data.size()-1;
     auto summary=R"({"source":)" + quote_json(kind) + R"(,"observed":)"
         + std::to_string(std::count(obs.mask.data.begin(),obs.mask.data.end(),1.0))
-        + R"(,"stencil_rows":)" + std::to_string(c.nodes.shape.empty()?0:c.nodes.shape[0]) + "}";
+        + R"(,"stencil_rows":)" + std::to_string(rows) + "}";
     carried_rows.reset();
     if (!r.persistent && !paged_grid(r)) carried_rows=CarriedRows{r.digest,std::move(c)};
     return summary;
@@ -247,7 +248,10 @@ Solution advance(const Recipe& r,const RunOptions& o,std::string& generation,wf:
             }
             return checkpoint;
         });
-        if (state.iterations!=last) session.publish(p,state);
+        if (state.iterations!=last) {
+            session.publish(p,state);
+            events::progress("field",state.iterations,budget);
+        }
         auto saved=reload();
         auto report=p.verify(saved);
         Solution answer;
@@ -306,7 +310,19 @@ std::string solve_stage(const Recipe& r,const RunOptions& o,const Path& dir,bool
         require(lib && r.cuda_library==Path(lib) && file_hash(r.cuda_library)==r.inputs.at(r.cuda_library),
                 "CUDA field library changed");
     }
-    auto solution=r.persistent ? advance(r,o,generation,paged ? &pending : nullptr) : solve(obs,r.geometry,r.solver,c);
+    Solution solution;
+    if (r.persistent) solution=advance(r,o,generation,paged ? &pending : nullptr);
+    else if (r.solver.method=="schwarz") {
+        auto solved=solve_schwarz(obs,r.geometry,r.solver,c,[&](std::size_t iteration,double residual) {
+            events::progress("field",iteration,r.solver.maxiter,residual);
+            return stop(o);
+        });
+        if (!solved) {
+            paused=true;
+            return "null";
+        }
+        solution=std::move(*solved);
+    } else solution=solve(obs,r.geometry,r.solver,c);
     const auto check=paged ? session_grid::verify(prepared,dir,r.shape,r.geometry,r.solver,&pending,r.fixed.path,
                                                   r.reference.path,r.reference_weight.path)
                            : verify_field(obs,r.geometry,solution.field,r.solver,c);
@@ -322,9 +338,37 @@ std::string solve_stage(const Recipe& r,const RunOptions& o,const Path& dir,bool
           << R"(,"spill_rows":)" << std::boolalpha << r.resources.spill_rows
           << R"(,"dtype":)" << quote_json(r.solver.dtype)
            << R"(,"iterations":)" << solution.iterations << R"(,"converged":)" << ok
+           << R"(,"maxiter":)" << o.iterations.value_or(r.solver.maxiter)
+           << R"(,"solver_converged":)" << solution.converged
+           << R"(,"verification_converged":)" << check.converged
            << R"(,"residual":)" << check.residual << R"(,"scale":)" << check.scale
            << R"(,"max_anchor_error":)" << check.max_anchor_error;
     if (r.persistent) result << R"(,"generation_sha256":)" << quote_json(generation);
+    else {
+        result << R"(,"profile":)" << quote_json(r.solver_profile)
+               << R"(,"solver_reason":)" << quote_json(solution.reason);
+        if (r.solver.method=="relations") {
+            std::uint64_t total=0;
+            for (auto n:solution.inner_history) total+=n;
+            result << R"(,"iterations_unit":"outer","outer_iterations":)" << solution.iterations
+                   << R"(,"inner_iterations":)" << solution.inner_iterations
+                   << R"(,"total_inner_iterations":)" << total;
+            if (solution.iterations<=4096) {
+                result << R"(,"inner_history":[)";
+                for (std::size_t i=0;i<solution.iterations;++i)
+                    result << (i ? "," : "") << solution.inner_history[i];
+                result << ']';
+            } else if (ok) {
+                // Bound the JSON receipt even at the maximum outer budget.
+                Array counts{{solution.iterations},{}};
+                for (auto n:solution.inner_history) counts.data.push_back(static_cast<double>(n));
+                save_array(dir/"inner_history.npy",counts,"<i8");
+                result << R"(,"inner_history_file":"inner_history.npy")";
+            }
+        }
+        if (r.solver.method=="schwarz")
+            result << R"(,"local_rtol":)" << solution.local_rtol;
+    }
     if (std::isfinite(check.field_error_bound))
         result << R"(,"field_error_bound":)" << check.field_error_bound;
     if (!r.persistent && !solution.converged && !check.converged && !r.solver.field_atol &&
@@ -573,8 +617,8 @@ std::string render_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
 
 std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size_t chunk=0) {
     std::string streamed;
-    if (chunk) require(read_only && r.needs_solve() && chunk<=65536,
-                       "streamed verification needs a solved grid and chunk in 1..65536");
+    if (chunk && (!read_only || !r.needs_solve() || chunk>65536))
+        throw VerificationRefused("streamed verification needs a solved grid and chunk in 1..65536");
     auto list=stages(r);
     struct ResetCarried {
         ResetCarried() { carried_rows.reset(); carried_mesh.reset(); }
@@ -584,6 +628,7 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
     } reset_carried; // rows/meshes never pass from one invocation to the next
     auto parent=file_hash(o.output/"RUN.json");
     std::string latest,summary="null",status="COMPLETE",reason="finished";
+    std::optional<std::size_t> cursor;
     // Validate a contiguous history before creating anything. A gap must
     // never be silently repaired, even when it would reproduce the old bytes.
     bool gap=false;
@@ -608,8 +653,12 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
                 if (name=="field" && has_state) {
                     auto p=problem(r,o,chunk);
                     wf::Session stored(state.c_str(),false,true);
-                    if (p.paged()) (void)p.verify(stored.load_paged(p));
-                    else (void)p.verify(stored.load(p));
+                    const auto verify_cursor=[&](const auto& saved) {
+                        (void)p.verify(saved);
+                        cursor=saved.iterations;
+                    };
+                    if (p.paged()) verify_cursor(stored.load_paged(p));
+                    else verify_cursor(stored.load(p));
                 }
                 status="PAUSED";
                 reason=read_only?"incomplete":stopped?"stop":"stage_limit";
@@ -627,9 +676,10 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
             else if (name=="flatten") summary=flatten_stage(r,o,data);
             else if (name=="render") summary=render_stage(r,o,data);
             if (paused) {
+                if (r.persistent) cursor=parse_json(summary).at("iterations").size_value();
                 watched.done("paused");
                 status="PAUSED";
-                reason=stop(o)?"stop":"iteration_limit";
+                reason=!r.persistent || stop(o)?"stop":"iteration_limit";
                 break;
             }
             if (name=="prepare" || name=="render" || name=="field" || r.mesh || r.surface.slab_cells) confirm_sources(r);
@@ -638,6 +688,12 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
                 + R"(,"payload_sha256":)" + quote_json(artifact_hash(data)) + R"(,"result":)" + summary + "}";
             save_json(txn.path()/"receipt.json",receipt);
             save_json(txn.path()/"COMMITTED",quote_json(file_hash(txn.path()/"receipt.json")));
+            if (name=="field" && !r.persistent && stop(o)) {
+                watched.done("paused");
+                status="PAUSED";
+                reason="stop";
+                break;
+            }
             txn.publish(dir);
             watched.done();
         }
@@ -651,11 +707,14 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
     }
     return R"({"status":)" + quote_json(status) + R"(,"last_stage":)" + quote_json(latest)
         + R"(,"reason":)" + quote_json(reason) + R"(,"result":)" + summary
+        + (cursor ? R"(,"session_cursor":{"iterations":)" + std::to_string(*cursor)
+                    + R"(,"default_iterations":)" + std::to_string(r.solver.maxiter) + "}" : "")
         + (streamed.empty()?std::string{}:R"(,"streamed":)"+parse_json(streamed).dump())
         + R"(,"physical_review":"unassessed","receipt_sha256":)" + quote_json(parent) + "}";
 }
 
 void validate_request(const Recipe& r,const RunOptions& o) {
+    require(!o.keep_sweeps,"sweep retention requires scroll solve or scroll run");
     const auto selected=stages(r);
     if (!o.until.empty())
         require(std::find(selected.begin(),selected.end(),o.until)!=selected.end(),"stage is not in selected route");
@@ -676,7 +735,7 @@ std::string plan(const Recipe& r) {
         s << quote_json(step);
     }
     s << R"(],"solver":)";
-    if (r.needs_solve())
+    if (r.needs_solve()) {
         s << R"({"mode":)" << quote_json(r.persistent?"session":"resident")
           << R"(,"device":)" << quote_json(r.solver.device)
           << R"(,"rtol":)" << std::setprecision(17) << (r.persistent?wf::tolerance:r.solver.rtol)
@@ -684,8 +743,22 @@ std::string plan(const Recipe& r) {
           << R"(,"spill_rows":)" << std::boolalpha << r.resources.spill_rows
           << R"(,"dtype":)" << quote_json(r.solver.dtype)
           << R"(,"method":)" << quote_json(r.resources.block_size?"multiplicative-schwarz":r.solver.method)
-          << R"(,"preconditioner":)" << quote_json(r.solver.preconditioner) << '}';
-    else s << "null";
+          << R"(,"preconditioner":)" << quote_json(r.solver.preconditioner)
+          << R"(,"maxiter":)" << r.solver.maxiter;
+        if (!r.persistent) s << R"(,"profile":)" << quote_json(r.solver_profile);
+        if (r.solver.field_atol) s << R"(,"field_atol":)" << r.solver.field_atol;
+        if (r.solver.method=="relations")
+            s << R"(,"outer_iterations":)" << r.solver.outer_iterations
+              << R"(,"robust_delta":)" << r.solver.robust_delta;
+        if (r.solver.method=="schwarz")
+            s << R"(,"chunk":)" << r.solver.chunk << R"(,"halo":)" << r.solver.halo
+              << R"(,"local_rtol":)" << r.solver.local_rtol << R"(,"local_maxiter":)" << r.solver.local_maxiter
+              << R"(,"coarse_factor":)" << r.solver.coarse_factor
+              << R"(,"coarse_kind":)" << quote_json(r.solver.coarse_kind)
+              << R"(,"direct_coarse_limit":)" << r.solver.direct_coarse_limit
+              << R"(,"restricted":)" << r.solver.restricted << R"(,"reuse_local":)" << r.solver.reuse_local;
+        s << '}';
+    } else s << "null";
     s << R"(,"physical_review":"unassessed"})";
     return s.str();
 }
@@ -721,6 +794,7 @@ Json prepare_predictions(const Path&,const Path&,const Path&,const std::string&,
                          const std::string&,const RunOptions&,const Path&);
 std::string infer(const Path& config,const Path& provider,const Path& checkpoint,
                   const std::string& model,const std::string& device,const RunOptions& o) {
+    require(!o.keep_sweeps,"inference has no sweep retention");
     require(o.output.has_filename() && o.output.filename()!="." && o.output.filename()!=".." &&
             !fs::exists(fs::symlink_status(o.output)),"choose a new prediction directory");
     const auto out=fs::canonical(fs::absolute(o.output).parent_path())/o.output.filename();
@@ -740,14 +814,15 @@ std::string infer(const Path& config,const Path& provider,const Path& checkpoint
 
 std::string resume(const RunOptions& o) {
     Lease lease(o.output,false);
+    auto r=recover(o);
+    validate_request(r,o);
     // A stage killed before publication leaves only a hidden staging copy.
     if (const auto n=transaction::remove_stale(o.output,".flow-"))
         events::warning("stale_staging","removed "+std::to_string(n)+" unpublished stage copies");
-    auto r=recover(o);
-    validate_request(r,o);
     return process(r,o,false);
 }
 std::string verify(const RunOptions& o,std::size_t chunk) {
+    require(!o.keep_sweeps,"verification has no sweep retention");
     Lease lease(o.output,true);
     auto r=recover(o);
     return process(r,o,true,chunk);

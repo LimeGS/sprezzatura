@@ -190,11 +190,15 @@ class Constraints:
         return result
 
     def residual(self, field, center_weights=None):
-        result = np.asarray(self.matrix @ np.asarray(field).ravel()).ravel() - self.targets
+        result = (
+            np.asarray(self.matrix @ np.asarray(field).ravel()).ravel() - self.targets
+        )
         use = self.groups >= 0
         if use.any():
-            weights = self.weights if center_weights is None else np.asarray(
-                center_weights, dtype=np.float64
+            weights = (
+                self.weights
+                if center_weights is None
+                else np.asarray(center_weights, dtype=np.float64)
             )
             total = np.bincount(
                 self.groups[use],
@@ -216,7 +220,9 @@ class Constraints:
         return result
 
     def matvec(self, field):
-        return self.matrix.T @ self.center_weight(self.matrix @ np.asarray(field).ravel())
+        return self.matrix.T @ self.center_weight(
+            self.matrix @ np.asarray(field).ravel()
+        )
 
     def rhs(self):
         return self.matrix.T @ self.center_weight(self.targets)
@@ -265,8 +271,6 @@ def _matrix_rows(constraints):
         ),
         shape=tuple(matrix.shape),
     )
-
-
 
 
 def host(value):
@@ -431,7 +435,9 @@ def dense_field_solution(
     return result.reshape(shape), scale, normal, rhs, free
 
 
-def field_residual(target, weights, spacing, constraints, values, fixed_mask, device=None):
+def field_residual(
+    target, weights, spacing, constraints, values, fixed_mask, device=None
+):
     normal, rhs = dense_field_operator(
         target, weights, spacing, constraints=constraints
     )
@@ -476,19 +482,13 @@ def exact_residual_squared(target, weight, spacing, values, prescribed, constrai
             if group >= 0:
                 mass, moment = groups.get(group, (0, 0))
                 groups[group] = mass + w, moment + w * misfit
-        centers = {
-            group: moment / mass for group, (mass, moment) in groups.items()
-        }
+        centers = {group: moment / mass for group, (mass, moment) in groups.items()}
         for terms, w, misfit, group in factors:
             flux = w * (misfit - centers.get(group, 0))
             for i, c in terms:
                 residual[i] += c * flux
     return sum(
-        (
-            r * r
-            for r, anchor in zip(residual, prescribed.flat)
-            if np.isnan(anchor)
-        ),
+        (r * r for r, anchor in zip(residual, prescribed.flat) if np.isnan(anchor)),
         Fraction(0),
     )
 

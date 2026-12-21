@@ -256,6 +256,15 @@ def test_field_reports_intrinsic_bounds_without_claiming_ct_binding(client, head
     assert response.json()["state"] == "INVALID"
 
 
+@pytest.mark.parametrize("section", ["parameters", "input_revisions"])
+def test_unknown_coverage_key(client, headers, project_id, section):
+    response = client.post(
+        f"/v1/projects/{project_id}/input-coverage", headers=headers, json={section: {"extra": "unused"}}
+    )
+    assert response.status_code == 422, response.text
+    assert f"{section}.extra" in response.text
+
+
 def test_coverage_query_does_not_accept_another_projects_revision(client, headers, project_id, ct):
     _, revision = ct
     other = client.post("/v1/projects", headers=headers, json={"name": "Other", "slug": "other"}).json()

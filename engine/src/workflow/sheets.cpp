@@ -187,6 +187,7 @@ double projection::validate_stitch(const Recipe& checked,const Json& input,const
 }
 
 std::string run_sheets(const Path& config, const RunOptions& options) {
+    require(!options.keep_sweeps,"sheet runs have no sweep retention");
     require(options.until.empty() && options.binary_sha256.size() == 64,
             "expected a full run and an executable identity");
     require(options.output.has_filename() && options.output.filename() != "." &&
@@ -201,7 +202,7 @@ std::string run_sheets(const Path& config, const RunOptions& options) {
     require(input.at("grid").has("origin_xyz") && input.at("grid").has("spacing_xyz"),
             "explicit field origin and spacing required");
     const auto& surface = input.at("surface");
-    require(!surface.has("level"), "supply surface.levels only");
+    require(!surface.has("level"), "surface.level conflicts with surface.levels");
     const auto& levels = surface.at("levels").array();
     projection::validate_levels(levels);
 

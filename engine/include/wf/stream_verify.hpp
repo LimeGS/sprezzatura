@@ -5,8 +5,15 @@
 /// Guide: docs/guides/field/native-stream-verify.md
 
 #include "wf/pipeline.hpp"
+#include <stdexcept>
 
 namespace wf::flow {
+
+/// A read-only verification request was refused before a numerical audit.
+/// The caller must recheck workspace identity before using any prior result.
+struct VerificationRefused : std::invalid_argument {
+    using std::invalid_argument::invalid_argument;
+};
 
 /// Check a committed solve using bounded windows and return an audit report.
 /// Throws on unsupported inputs, bad data, or a failing residual. The caller

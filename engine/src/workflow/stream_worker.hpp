@@ -18,6 +18,7 @@
 #include <spawn.h>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -26,6 +27,17 @@
 extern char** environ;
 
 namespace wf::flow::stream {
+
+inline Path precision_profile(Path path) {
+    if (path.empty()) {
+        const char* inherited = std::getenv("SPREZZATURA_NN_PRECISION_PROFILE");
+        if (!inherited || !*inherited) return {};
+        path = inherited;
+    }
+    arrays::require(path.native().find('\0') == std::string::npos && std::filesystem::is_regular_file(path) &&
+                    std::filesystem::file_size(path) <= (16U << 20), "expected a precision profile file up to 16 MiB");
+    return std::filesystem::absolute(path);
+}
 
 // A bounded queue. abort() wakes every waiter with an error; close() ends pops.
 template<class T> class Channel {
@@ -86,10 +98,11 @@ class Worker {
     std::function<bool()> stop;
     std::string name;
 protected:
+    pid_t process_id() const { return pid; }
     void fail(bool ok, const char* what) const { arrays::require(ok, name + " " + what); }
 public:
     Worker(std::vector<std::string> argv, std::function<bool()> interrupted, std::string what,
-           bool tune = false)
+           bool tune = false, const Path& profile = {})
         : stop(std::move(interrupted)), name(std::move(what)) {
         std::vector<char*> args;
         for (auto& text : argv) args.push_back(text.data());
@@ -112,9 +125,16 @@ public:
         // Set a default only in the child, never in the embedding process.
         std::vector<char*> environment;
         char adaptive[] = "SPREZZATURA_NN_ADAPTIVE=1";
-        if (tune && !std::getenv("SPREZZATURA_NN_ADAPTIVE")) {
-            for (auto p=environ; p && *p; ++p) environment.push_back(*p);
-            environment.push_back(adaptive);
+        const bool set_adaptive = tune && !std::getenv("SPREZZATURA_NN_ADAPTIVE");
+        std::string selected = "SPREZZATURA_NN_PRECISION_PROFILE=";
+        if (set_adaptive || !profile.empty()) {
+            for (auto p=environ; p && *p; ++p)
+                if (profile.empty() || !std::string_view(*p).starts_with(selected)) environment.push_back(*p);
+            if (set_adaptive) environment.push_back(adaptive);
+            if (!profile.empty()) {
+                selected += profile.string();
+                environment.push_back(selected.data());
+            }
             environment.push_back(nullptr);
         }
         posix_spawn_file_actions_t actions;

@@ -1,4 +1,5 @@
 #include "wf/ridge.hpp"
+#include "product_sum.hpp"
 
 #include <algorithm>
 #include <array>
@@ -141,8 +142,175 @@ public:
 };
 
 double dot(const double* a, const float* b) { return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]; }
-double dot(const float* a, const float* b) {
-    return double(a[0])*b[0] + double(a[1])*b[1] + double(a[2])*b[2];
+
+double angular_limit(double degrees) {
+    const double s = std::sin(degrees * (std::numbers::pi / 360.0));
+    return 2*s*s;
+}
+
+// Compute 1 - |cos(angle)| without cancellation or assuming exact unit FP32 vectors.
+template<class T>
+double angular_share(const T* a, const T* b, double limit) {
+    const double x = double(a[1])*b[2] - double(a[2])*b[1];
+    const double y = double(a[2])*b[0] - double(a[0])*b[2];
+    const double z = double(a[0])*b[1] - double(a[1])*b[0];
+    const double cross2 = x*x + y*y + z*z;
+    const double d = std::abs(double(a[0])*b[0] + double(a[1])*b[1] + double(a[2])*b[2]);
+    if (cross2 == 0) return d > 0 ? 1 : -1;
+    const double norm = std::sqrt(d*d + cross2);
+    const double loss = cross2 / (norm * (norm + d));
+    return loss > limit ? -1 : 1 - loss / limit;
+}
+
+// For tiny bridge limits, even subtracting two FP32 coordinates in FP64 can erase the turn.
+// Form both directed tangents, the chord and the reflected tangent as exact integers.
+double bridge_angle_share(const double* p, const float* start, const double* q, const float* finish,
+                          double turn, double kink, bool long_gap) {
+    auto* ctx = product_context();
+    BN_CTX_start(ctx);
+    std::unique_ptr<BN_CTX,decltype(&BN_CTX_end)> frame(ctx,BN_CTX_end);
+    using Vec = std::array<BIGNUM*,3>;
+    auto get = [&] {
+        auto* v = BN_CTX_get(ctx);
+        if (!v) throw std::bad_alloc();
+        return v;
+    };
+    auto difference = [&](const auto* a, const auto* b) {
+        Vec v;
+        for (int i=0;i<3;++i) {
+            const std::pair<double,double> terms[]{{a[i],1},{b[i],-1}};
+            v[i] = get();
+            scaled_sum(ctx,v[i],terms);
+            // All input coordinates are multiples of 2^-149.
+            if (!BN_rshift(v[i],v[i],2252-149)) throw std::bad_alloc();
+        }
+        return v;
+    };
+    auto* tmp = get();
+    auto inner = [&](const Vec& a, const Vec& b) {
+        auto* sum = get();
+        for (int i=0;i<3;++i)
+            if (!BN_mul(tmp,a[i],b[i],ctx) || !BN_add(sum,sum,tmp)) throw std::bad_alloc();
+        return sum;
+    };
+    auto angle = [&](const Vec& a, const Vec& b, double limit) {
+        auto* dot = inner(a,b);
+        if (BN_is_negative(dot) || BN_is_zero(dot)) return -1.;
+        const int scale = BN_num_bits(dot);
+        auto scaled = [&](const BIGNUM* n) {
+            const int shift = std::max(0,BN_num_bits(n)-53);
+            if (!BN_rshift(tmp,n,shift)) throw std::bad_alloc();
+            return std::ldexp(double(BN_get_word(tmp)),shift-scale);
+        };
+        double cross[3];
+        auto* c = get();
+        for (int i=0;i<3;++i) {
+            const int j = (i+1)%3;
+            if (!BN_mul(c,a[i],b[j],ctx) || !BN_mul(tmp,a[j],b[i],ctx) || !BN_sub(c,c,tmp))
+                throw std::bad_alloc();
+            cross[i] = scaled(c);
+        }
+        const double sine = std::sin(.5*std::atan2(std::hypot(cross[0],cross[1],cross[2]),scaled(dot)));
+        if (!sine) return 1.;
+        const double bound = std::sin(limit*(std::numbers::pi/360));
+        if (sine > bound) return -1.;
+        return (bound-sine)/bound * (1+sine/bound);
+    };
+    const auto a = difference(p,start), b = difference(finish,q);
+    double share = angle(a,b,turn);
+    if (!long_gap || share < 0) return share;
+    const auto d = difference(q,p);
+    share = std::min({share,angle(a,d,kink),angle(b,d,kink)});
+    if (share < 0) return share;
+    auto* along = inner(a,d);
+    auto* square = inner(d,d);
+    Vec reflected;
+    for (int i=0;i<3;++i) {
+        auto* r = reflected[i] = get();
+        if (!BN_mul(r,along,d[i],ctx) || !BN_lshift1(r,r) || !BN_mul(tmp,square,a[i],ctx) ||
+            !BN_sub(r,r,tmp)) throw std::bad_alloc();
+    }
+    return std::min(share,angle(reflected,b,turn));
+}
+
+// Project onto the binormal without subtracting nearly equal squared lengths.
+template<class T>
+double lateral_offset(const double* d, const T* t, const float* n, double fallback_square) {
+    const double x = double(t[1])*n[2] - double(t[2])*n[1];
+    const double y = double(t[2])*n[0] - double(t[0])*n[2];
+    const double z = double(t[0])*n[1] - double(t[1])*n[0];
+    const double length = std::hypot(x, y, z);
+    return length > 1e-6 ? std::abs(d[0]*x + d[1]*y + d[2]*z) / length
+                         : std::sqrt(std::max(0.0, fallback_square));
+}
+
+// A link uses the absolute projection onto the fibre. A bridge uses the full gap.
+template<class T>
+double exact_offset_share(Products terms, std::span<const Products> axis, const T* p, const T* q,
+                          double slope, double slack, const T* direction = nullptr) {
+    std::pair<double,double> d[6];
+    for (int i = 0; i < 3; ++i) {
+        const double factor = direction ? direction[i] : 1;
+        d[2*i] = {q[i],factor};
+        d[2*i+1] = {-p[i],factor};
+    }
+    if (direction) {
+        const Products advance[]{d};
+        return projection_share(terms,axis,advance,slope,slack);
+    }
+    const Products gap[]{{d,2},{d+2,2},{d+4,2}};
+    return projection_share(terms,axis,gap,slope,slack);
+}
+
+// Products of two binary32 components fit exactly in binary64. Keep the endpoints separate.
+template<class T>
+double exact_lateral_share(const T* p, const T* q, const T* t, const float* n, double slope,
+                           double slack, const float* tail = nullptr) {
+    // (q-p) dot ((t-tail) cross n), before normalizing the bridge tangent.
+    std::pair<double,double> terms[24];
+    std::pair<double,double> axis[3][4]{};
+    auto* next = terms;
+    const auto add = [&](const auto* v, double sign) {
+        for (int i = 0; i < 3; ++i) {
+            const int j = (i+1)%3, k = (i+2)%3;
+            const double a = sign*v[j]*n[k], b = sign*v[k]*n[j];
+            const int offset = sign > 0 ? 0 : 2;
+            axis[i][offset] = {1,a};
+            axis[i][offset+1] = {1,-b};
+            *next++ = {q[i],a};
+            *next++ = {q[i],-b};
+            *next++ = {p[i],-a};
+            *next++ = {p[i],b};
+        }
+    };
+    add(t, 1);
+    if (tail) add(tail, -1);
+    const Products components[]{axis[0],axis[1],axis[2]};
+    return exact_offset_share(std::span(terms,next),components,p,q,slope,slack,tail ? nullptr : t);
+}
+
+// Recompute when cancellation can affect the binary32 confidence or the admission decision.
+bool ambiguous(double value, double limit, double gap) {
+    constexpr double error = 64 * std::numeric_limits<double>::epsilon() / std::numeric_limits<float>::epsilon();
+    return std::abs(std::abs(value)-limit) <= error * gap;
+}
+
+// Near the boundary compare the original coordinates before rounding their differences.
+template<class T>
+bool beyond(const T* a, const T* b, double square, double reach) {
+    const double limit = reach*reach;
+    if (std::abs(square-limit) > 16*std::numeric_limits<double>::epsilon()*limit)
+        return square > limit;
+    return exact_product_sum_sign({
+        {a[0],a[0]}, {-2.*a[0],b[0]}, {b[0],b[0]},
+        {a[1],a[1]}, {-2.*a[1],b[1]}, {b[1],b[1]},
+        {a[2],a[2]}, {-2.*a[2],b[2]}, {b[2],b[2]}, {-reach,reach}
+    }) > 0;
+}
+
+double offset_share(double value, double limit) {
+    if (std::abs(value) > limit) return -1.0;
+    return limit > 0 ? 1.0 - std::abs(value) / limit : 1.0;
 }
 
 int cmp_pos(const float* a, const float* b) {
@@ -157,11 +325,13 @@ int cmp_pos(const float* a, const float* b) {
 // ends must admit the bridge. A greedy matching takes the cheapest bridges first
 // and writes the bridge confidence into `node_trust`.
 std::vector<std::vector<Index>> bridge(std::span<const RidgeNode> nodes, std::vector<std::vector<Index>> chains,
-                                       const RidgeOptions& o, std::vector<float>& node_trust) {
+                                       const RidgeOptions& o, std::vector<float>& node_trust,
+                                       std::vector<detail::RidgeBridge>* bridges) {
     struct End {
         double p[3]{};
         double t[3]{};
         const float* n = nullptr;
+        const float* tail = nullptr;
     };
     const std::size_t count = chains.size();
     std::vector<End> ends(2 * count);
@@ -183,6 +353,7 @@ std::vector<std::vector<Index>> bridge(std::span<const RidgeNode> nodes, std::ve
                 arc += std::sqrt(step);
                 if (arc >= o.bridge_tail) break;
             }
+            end.tail = at(k);
             double size = 0.0;
             for (int d = 0; d < 3; ++d) {
                 end.t[d] = end.p[d] - double(at(k)[d]);
@@ -197,11 +368,12 @@ std::vector<std::vector<Index>> bridge(std::span<const RidgeNode> nodes, std::ve
         p = {ends[idx].p[0], ends[idx].p[1], ends[idx].p[2]};
         return true;
     });
-    const double turn = std::cos(o.bridge_turn_degrees * std::numbers::pi / 180.0);
-    const double tilt = std::cos(o.bridge_normal_degrees * std::numbers::pi / 180.0);
-    const double kink = std::cos(o.bridge_kink_degrees * std::numbers::pi / 180.0);
+    const double turn = angular_limit(o.bridge_turn_degrees);
+    const double tilt = angular_limit(o.bridge_normal_degrees);
+    const double kink = angular_limit(o.bridge_kink_degrees);
+    const bool tiny = std::min(turn,kink) < std::numeric_limits<double>::epsilon();
     // One side of a bridge: the gap seen from end a towards q in the bisector sheet frame.
-    const auto side = [&](const End& a, const double* q, const double* sheet_n, double& share) {
+    const auto side = [&](const End& a, const double* q, bool long_gap, double off, double off_share, double& share) {
         double d[3]{};
         double square = 0.0;
         for (int k = 0; k < 3; ++k) {
@@ -209,25 +381,19 @@ std::vector<std::vector<Index>> bridge(std::span<const RidgeNode> nodes, std::ve
             square += d[k] * d[k];
         }
         const double gap = std::sqrt(square);
-        double along = 0.0, off = 0.0;
+        double along = 0.0;
         for (int k = 0; k < 3; ++k) {
             along += d[k] * a.t[k];
-            off += d[k] * sheet_n[k];
         }
-        if (along <= 0.0 || (gap > 1.5 && along < kink * gap)) return false;
-        const double bx = a.t[1] * double(a.n[2]) - a.t[2] * double(a.n[1]);
-        const double by = a.t[2] * double(a.n[0]) - a.t[0] * double(a.n[2]);
-        const double bz = a.t[0] * double(a.n[1]) - a.t[1] * double(a.n[0]);
-        const double b_sz = std::hypot(bx, by, bz);
-        const double lateral = b_sz > 1e-6
-            ? std::abs(d[0] * bx + d[1] * by + d[2] * bz) / b_sz
-            : std::sqrt(std::max(0.0, square - along * along - off * off));
-        const double off_limit = o.bridge_off_plane * gap + o.bridge_slack;
+        if (along <= 0.0) return false;
+        const double kink_share = !tiny && long_gap ? angular_share(d,a.t,kink) : 1.0;
+        if (kink_share < 0) return false;
+        const double lateral = lateral_offset(d, a.t, a.n, square - along * along - off * off);
         const double lateral_limit = o.bridge_lateral * gap + o.bridge_slack;
-        if (std::abs(off) > off_limit || lateral > lateral_limit) return false;
-        const double off_share = off_limit > 0.0 ? 1.0 - std::abs(off) / off_limit : 1.0;
-        const double lat_share = lateral_limit > 0.0 ? 1.0 - lateral / lateral_limit : 1.0;
-        const double kink_share = (gap > 1.5 && kink < 1.0) ? (along / gap - kink) / (1.0 - kink) : 1.0;
+        const double lat_share = ambiguous(lateral,lateral_limit,gap)
+            ? exact_lateral_share(a.p,q,a.p,a.n,o.bridge_lateral,o.bridge_slack,a.tail)
+            : offset_share(lateral,lateral_limit);
+        if (lat_share < 0) return false;
         share = std::min({off_share, lat_share, kink_share});
         return true;
     };
@@ -250,38 +416,66 @@ std::vector<std::vector<Index>> bridge(std::span<const RidgeNode> nodes, std::ve
                 facing -= x.t[k] * y.t[k];
                 normals += double(x.n[k]) * double(y.n[k]);
             }
-            if (square > o.bridge_reach * o.bridge_reach || facing < turn || std::abs(normals) < tilt) return;
+            if (beyond(x.p,y.p,square,o.bridge_reach) || facing <= 0) return;
+            const bool long_gap = beyond(x.p,y.p,square,1.5);
+            const double facing_share = tiny
+                ? bridge_angle_share(x.p,x.tail,y.p,y.tail,o.bridge_turn_degrees,o.bridge_kink_degrees,long_gap)
+                : angular_share(x.t,y.t,turn);
+            if (facing_share < 0) return;
+            const double normal_share = angular_share(x.n,y.n,tilt);
+            if (normal_share < 0) return;
             const double gap = std::sqrt(square);
-            const double inv_gap = 1.0 / std::max(gap, 1e-12);
-            double cu_x = 0.0, cu_y = 0.0;
-            for (int k = 0; k < 3; ++k) {
-                const double uk = (y.p[k] - x.p[k]) * inv_gap;
-                cu_x += x.t[k] * uk;
-                cu_y -= y.t[k] * uk;
+            double arc_share = 1;
+            if (!tiny && long_gap) {
+                // Squared mismatch after reflection in the chord: axial sum and transverse difference.
+                double d[3], delta[3], axial = 0;
+                for (int k = 0; k < 3; ++k) {
+                    d[k] = y.p[k] - x.p[k];
+                    delta[k] = x.t[k] - y.t[k];
+                    axial += (x.t[k] + y.t[k])*d[k];
+                }
+                double mismatch = axial*axial;
+                for (int k = 0; k < 3; ++k) {
+                    const int j = (k+1)%3;
+                    const double cross = delta[k]*d[j] - delta[j]*d[k];
+                    mismatch += cross*cross;
+                }
+                const double loss = mismatch / (2*square);
+                if (loss > turn) return;
+                if (loss > 0) arc_share = 1 - loss/turn;
             }
-            const double arc_match = 2.0 * cu_x * cu_y - facing;
-            if (gap > 1.5 && arc_match < turn) return;
             const double n_sign = normals >= 0.0 ? 1.0 : -1.0;
-            double n_mid[3]{
-                double(x.n[0]) + n_sign * double(y.n[0]),
-                double(x.n[1]) + n_sign * double(y.n[1]),
-                double(x.n[2]) + n_sign * double(y.n[2]),
-            };
+            double off = 0;
+            double n_mid[3]{};
+            for (int i = 0; i < 3; ++i) {
+                n_mid[i] = double(x.n[i]) + n_sign*y.n[i];
+                off += (y.p[i]-x.p[i])*n_mid[i];
+            }
             const double n_mid_sz = std::hypot(n_mid[0], n_mid[1], n_mid[2]);
-            if (n_mid_sz > 1e-9) {
-                for (double& v : n_mid) v /= n_mid_sz;
-            } else {
-                for (int k = 0; k < 3; ++k) n_mid[k] = double(x.n[k]);
+            if (n_mid_sz <= 1e-9) return;
+            off /= n_mid_sz;
+            const double limit = o.bridge_off_plane*gap+o.bridge_slack;
+            double off_share = offset_share(off,limit);
+            if (ambiguous(off,limit,gap)) {
+                // Test the unnormalized bisector before rounding either difference.
+                std::pair<double,double> terms[12];
+                std::pair<double,double> axis[3][2];
+                for (int i = 0; i < 3; ++i) {
+                    axis[i][0] = {1,x.n[i]};
+                    axis[i][1] = {1,n_sign*y.n[i]};
+                    terms[4*i]   = {y.p[i], x.n[i]};
+                    terms[4*i+1] = {-x.p[i], x.n[i]};
+                    terms[4*i+2] = {y.p[i], n_sign*y.n[i]};
+                    terms[4*i+3] = {-x.p[i], n_sign*y.n[i]};
+                }
+                const Products components[]{axis[0],axis[1],axis[2]};
+                off_share = exact_offset_share(terms,components,x.p,y.p,o.bridge_off_plane,o.bridge_slack);
+                off = std::min(std::abs(off),limit);
             }
             double sa = 0.0, sb = 0.0;
-            if (!side(x, y.p, n_mid, sa) || !side(y, x.p, n_mid, sb)) return;
-            const double share = std::min({
-                sa,
-                sb,
-                turn < 1.0 ? (facing - turn) / (1.0 - turn) : 1.0,
-                (gap > 1.5 && turn < 1.0) ? (arc_match - turn) / (1.0 - turn) : 1.0,
-            });
-            const double normal_share = tilt < 1.0 ? (std::abs(normals) - tilt) / (1.0 - tilt) : 1.0;
+            if (off_share < 0 || !side(x, y.p, long_gap, off, off_share, sa) ||
+                !side(y, x.p, long_gap, -off, off_share, sb)) return;
+            const double share = std::min({sa,sb,facing_share,arc_share});
             const float link_trust =
                 float(std::clamp(std::min({share, normal_share, 1.0 - 0.5 * gap / o.bridge_reach}), 0.0, 1.0));
             links.push_back({gap * (2.0 - share), a, b, link_trust});
@@ -324,6 +518,19 @@ std::vector<std::vector<Index>> bridge(std::span<const RidgeNode> nodes, std::ve
         const Index nb = (l.b % 2) ? cb.back() : cb.front();
         node_trust[na] = std::min(node_trust[na], l.trust);
         node_trust[nb] = std::min(node_trust[nb], l.trust);
+        if (bridges) {
+            const auto* a = nodes[na].position;
+            const auto* b = nodes[nb].position;
+            double square = 0;
+            for (int k=0; k<3; ++k) {
+                const double d = double(a[k])-b[k];
+                square += d*d;
+            }
+            if (beyond(a,b,square,o.reach)) {
+                (*bridges)[na] = {nb,l.trust};
+                (*bridges)[nb] = {na,l.trust};
+            }
+        }
     }
     std::vector<char> used(count, 0);
     std::vector<std::vector<Index>> out;
@@ -359,7 +566,7 @@ std::vector<std::vector<Index>> bridge(std::span<const RidgeNode> nodes, std::ve
 std::vector<std::vector<Index>> dedup(std::span<const RidgeNode> nodes, std::vector<std::vector<Index>> chains,
                                       const RidgeOptions& o) {
     const double radius = o.dedup;
-    const double cos_turn = std::cos(o.turn_degrees * std::numbers::pi / 180.0);
+    const double turn = angular_limit(o.turn_degrees);
     const double max_norm_off = std::min(1.0, 0.55 * radius);
     std::vector<double> length(chains.size(), 0.0);
     std::size_t total_nodes = 0;
@@ -448,7 +655,7 @@ std::vector<std::vector<Index>> dedup(std::span<const RidgeNode> nodes, std::vec
                             square += d[dim] * d[dim];
                         }
                         if (square > radius * radius) continue;
-                        if (std::abs(dot(nodes[i].direction, nodes[j].direction)) < cos_turn) continue;
+                        if (angular_share(nodes[i].direction, nodes[j].direction, turn) < 0) continue;
                         if (std::abs(dot(d, nodes[j].normal)) > max_norm_off ||
                             std::abs(dot(d, nodes[i].normal)) > max_norm_off)
                             continue;
@@ -517,6 +724,11 @@ std::vector<std::vector<Index>> dedup(std::span<const RidgeNode> nodes, std::vec
 std::vector<std::vector<std::uint32_t>> ridge_chains(std::span<const RidgeNode> nodes,
                                                      const RidgeOptions& o,
                                                      std::vector<std::vector<float>>* trust) {
+    return detail::ridge_chains(nodes,o,trust,nullptr);
+}
+
+std::vector<std::vector<std::uint32_t>> detail::ridge_chains(std::span<const RidgeNode> nodes,
+    const RidgeOptions& o, std::vector<std::vector<float>>* trust, std::vector<RidgeBridge>* bridges) {
     if (nodes.size() >= none) throw std::invalid_argument("too many ridge nodes");
     if (!(o.thin >= 0 && o.reach > 0 && o.thin < o.reach && o.lateral >= 0 && o.off_plane >= 0 &&
           o.slack >= 0 && o.turn_degrees > 0 && o.turn_degrees < 90 && o.normal_degrees > 0 &&
@@ -556,8 +768,9 @@ std::vector<std::vector<std::uint32_t>> ridge_chains(std::span<const RidgeNode> 
     }
     if (o.thin_lateral > 0) {
         // Lateral thinning keeps the strongest of parallel nodes across one fibre.
-        const NodeGrid all(nodes, kept, std::max(o.reach, o.thin_lateral));
-        const double parallel = std::cos(o.turn_degrees * std::numbers::pi / 180.0);
+        // The lateral allowance and half-sample advance can occur together.
+        const NodeGrid all(nodes, kept, std::max(o.reach, std::hypot(o.thin_lateral, .5)));
+        const double parallel = angular_limit(o.turn_degrees);
         std::vector<char> next = kept;
         for (Index i = 0; i < count; ++i) {
             if (!kept[i]) continue;
@@ -569,32 +782,49 @@ std::vector<std::vector<std::uint32_t>> ridge_chains(std::span<const RidgeNode> 
                 const double along = dot(d, nodes[i].direction);
                 if (std::abs(along) > .5) return;
                 const double lateral = std::sqrt(std::max(0.0, d[0] * d[0] + d[1] * d[1] + d[2] * d[2] - along * along));
-                if (lateral > o.thin_lateral || std::abs(dot(nodes[i].direction, nodes[j].direction)) < parallel) return;
+                if (lateral > o.thin_lateral || angular_share(nodes[i].direction, nodes[j].direction, parallel) < 0) return;
                 next[i] = 0;
             });
         }
         kept.swap(next);
     }
     const NodeGrid grid(nodes, kept, o.reach);
-    const double turn = std::cos(o.turn_degrees * std::numbers::pi / 180.0);
-    const double tilt = std::cos(o.normal_degrees * std::numbers::pi / 180.0);
+    const double turn = angular_limit(o.turn_degrees);
+    const double tilt = angular_limit(o.normal_degrees);
     // Whether node a admits a link to b: the side of a and the remaining share of the limits.
     const auto admit = [&](const RidgeNode& a, const RidgeNode& b, int& side, float& share) {
         double d[3]{};
         for (int k = 0; k < 3; ++k) d[k] = double(b.position[k]) - double(a.position[k]);
         const double square = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
-        if (square > o.reach * o.reach) return false;
-        const double along = dot(d, a.direction), off = dot(d, a.normal), advance = std::abs(along);
-        const double lateral = std::sqrt(std::max(0.0, square - along * along - off * off));
-        if (advance < .3 || std::abs(off) > o.off_plane * advance + o.slack ||
-            lateral > o.lateral * advance + o.slack ||
-            std::abs(dot(a.direction, b.direction)) < turn || std::abs(dot(a.normal, b.normal)) < tilt)
-            return false;
+        if (beyond(a.position,b.position,square,o.reach)) return false;
+        const double along = dot(d, a.direction), advance = std::abs(along);
+        const double off = dot(d, a.normal);
+        const double lateral = lateral_offset(d, a.direction, a.normal, square - along * along - off * off);
+        const double off_limit = o.off_plane * advance + o.slack;
+        const double lateral_limit = o.lateral * advance + o.slack;
+        if (advance < .3) return false;
+        const double turn_share = angular_share(a.direction,b.direction,turn);
+        const double tilt_share = angular_share(a.normal,b.normal,tilt);
+        if (turn_share < 0 || tilt_share < 0) return false;
+        const auto* p = a.position;
+        const auto* q = b.position;
+        const auto* n = a.normal;
+        const double gap = std::sqrt(square);
+        double off_share = offset_share(off,off_limit);
+        if (ambiguous(off,off_limit,gap)) {
+            const std::pair<double,double> terms[]{{q[0],n[0]},{q[1],n[1]},{q[2],n[2]},
+                                                   {-p[0],n[0]},{-p[1],n[1]},{-p[2],n[2]}};
+            const std::pair<double,double> bound[]{{1,1}};
+            const Products components[]{bound};
+            off_share = exact_offset_share(terms,components,p,q,o.off_plane,o.slack,a.direction);
+        }
+        if (off_share < 0) return false;
+        const double lat_share = ambiguous(lateral,lateral_limit,gap)
+            ? exact_lateral_share(p,q,a.direction,n,o.lateral,o.slack)
+            : offset_share(lateral,lateral_limit);
+        if (lat_share < 0) return false;
         side = along > 0;
-        const double left = std::min({1.0 - std::abs(off) / (o.off_plane * advance + o.slack),
-                                      1.0 - lateral / (o.lateral * advance + o.slack),
-                                      (std::abs(dot(a.direction, b.direction)) - turn) / (1.0 - turn),
-                                      (std::abs(dot(a.normal, b.normal)) - tilt) / (1.0 - tilt)});
+        const double left = std::min({off_share, lat_share, turn_share, tilt_share});
         share = float(std::clamp(left, 0.0, 1.0));
         return true;
     };
@@ -669,8 +899,16 @@ std::vector<std::vector<std::uint32_t>> ridge_chains(std::span<const RidgeNode> 
                 }
                 auto& chosen = pick[2 * std::size_t(i) + std::size_t(side)];
                 bool closer = square < best[side];
-                if (!closer && square == best[side] && chosen != none) {
-                    const int c = cmp_pos(nodes[j].position, nodes[chosen].position);
+                if (chosen != none && std::abs(square-best[side]) <=
+                    16*std::numeric_limits<double>::epsilon()*best[side]) {
+                    const auto* p = a.position;
+                    const auto* x = nodes[j].position;
+                    const auto* y = nodes[chosen].position;
+                    int c = exact_product_sum_sign({
+                        {x[0],x[0]}, {-y[0],y[0]}, {-2.*p[0],x[0]}, {2.*p[0],y[0]},
+                        {x[1],x[1]}, {-y[1],y[1]}, {-2.*p[1],x[1]}, {2.*p[1],y[1]},
+                        {x[2],x[2]}, {-y[2],y[2]}, {-2.*p[2],x[2]}, {2.*p[2],y[2]}});
+                    if (!c) c = cmp_pos(x,y);
                     closer = c != 0 ? c < 0 : j < chosen;
                 }
                 if (closer) {
@@ -755,7 +993,8 @@ std::vector<std::vector<std::uint32_t>> ridge_chains(std::span<const RidgeNode> 
         }
     }
     if (o.dedup > 0 && out.size() > 1) out = dedup(nodes, std::move(out), o);
-    if (o.bridge_reach > 0 && out.size() > 1) out = bridge(nodes, std::move(out), o, node_trust);
+    if (bridges) bridges->assign(count, {none,1.f});
+    if (o.bridge_reach > 0 && out.size() > 1) out = bridge(nodes, std::move(out), o, node_trust, bridges);
     if (trust) {
         trust->clear();
         for (const auto& chain : out) {
@@ -767,24 +1006,37 @@ std::vector<std::vector<std::uint32_t>> ridge_chains(std::span<const RidgeNode> 
 }
 
 std::size_t ridge_kink_cut(std::vector<QualCurve>& curves, double flank, double degrees, double min_length) {
+    std::vector<std::size_t> offsets(curves.size());
+    return detail::ridge_kink_cut(curves, flank, degrees, min_length, offsets);
+}
+
+std::size_t detail::ridge_kink_cut(std::vector<QualCurve>& curves, double flank, double degrees, double min_length,
+                                   std::vector<std::size_t>& offsets) {
     if (!(flank > 0 && degrees > 0 && degrees < 180)) throw std::invalid_argument("invalid kink options");
     const double limit = std::cos(degrees*std::numbers::pi/180);
     std::vector<QualCurve> out;
     std::size_t cuts = 0;
-    const auto keep = [&](QualCurve piece) {
+    std::vector<std::size_t> starts;
+    const auto keep = [&](QualCurve piece, std::size_t start) {
         double length = 0;
         for (std::size_t i = 1; i < piece.points.size(); ++i)
             length += std::hypot(piece.points[i][0]-piece.points[i-1][0], piece.points[i][1]-piece.points[i-1][1],
                                  piece.points[i][2]-piece.points[i-1][2]);
-        if (piece.points.size() >= 2 && length >= min_length) out.push_back(std::move(piece));
+        if (piece.points.size() >= 2 && length >= min_length) {
+            out.push_back(std::move(piece));
+            starts.push_back(start);
+        }
     };
-    for (auto& curve : curves) {
+    for (std::size_t c = 0; c < curves.size(); ++c) {
+        auto& curve = curves[c];
+        const auto start = offsets.at(c);
         const auto& q = curve.points;
         const std::size_t n = q.size();
         std::vector<double> arc(n, 0.);
         for (std::size_t i = 1; i < n; ++i)
             arc[i] = arc[i-1]+std::hypot(q[i][0]-q[i-1][0], q[i][1]-q[i-1][1], q[i][2]-q[i-1][2]);
         if (n < 3 || arc.back() < 2*flank) {
+            starts.push_back(start);
             out.push_back(std::move(curve));
             continue;
         }
@@ -826,6 +1078,7 @@ std::size_t ridge_kink_cut(std::vector<QualCurve>& curves, double flank, double 
             i = j+1;
         }
         if (cut.empty()) {
+            starts.push_back(start);
             out.push_back(std::move(curve));
             continue;
         }
@@ -833,12 +1086,13 @@ std::size_t ridge_kink_cut(std::vector<QualCurve>& curves, double flank, double 
         std::size_t begin = 0;
         for (const auto k : cut) {
             QualCurve piece{curve.family, std::vector<Vec>(q.begin()+std::ptrdiff_t(begin), q.begin()+std::ptrdiff_t(k))};
-            keep(std::move(piece));
+            keep(std::move(piece), start+begin);
             begin = k+1;
         }
-        keep(QualCurve{curve.family, std::vector<Vec>(q.begin()+std::ptrdiff_t(begin), q.end())});
+        keep(QualCurve{curve.family, std::vector<Vec>(q.begin()+std::ptrdiff_t(begin), q.end())}, start+begin);
     }
     curves = std::move(out);
+    offsets = std::move(starts);
     return cuts;
 }
 
@@ -912,6 +1166,12 @@ std::array<double, 3> principal_axis3(const double m[6]) {
 } // namespace
 
 std::size_t ridge_consensus_cut(std::vector<QualCurve>& curves, const RidgeConsensus& o) {
+    std::vector<std::size_t> offsets(curves.size());
+    return detail::ridge_consensus_cut(curves, o, offsets);
+}
+
+std::size_t detail::ridge_consensus_cut(std::vector<QualCurve>& curves, const RidgeConsensus& o,
+                                        std::vector<std::size_t>& offsets) {
     if (!(o.spacing > 0)) return 0;
     if (!(o.radius > 0 && o.window > 0 && o.step > 0 && o.threshold > 0 && o.sustain >= 0 &&
           o.cross_degrees > 0 && o.cross_degrees < 90 && o.min_common >= 1 && o.passes >= 0 && o.drop >= 0))
@@ -1261,9 +1521,11 @@ std::size_t ridge_consensus_cut(std::vector<QualCurve>& curves, const RidgeConse
         }
 
         std::vector<QualCurve> out;
+        std::vector<std::size_t> starts;
         std::size_t made = 0;
         for (std::size_t c = 0; c < curves.size(); ++c) {
             if (cuts[c].empty()) {
+                starts.push_back(offsets.at(c));
                 out.push_back(std::move(curves[c]));
                 continue;
             }
@@ -1290,19 +1552,24 @@ std::size_t ridge_consensus_cut(std::vector<QualCurve>& curves, const RidgeConse
                 if (!removed[seg] && !removed[seg + 1]) split_after[seg] = 1;
             }
             QualCurve piece{curves[c].family, {}};
+            std::size_t start = 0;
             const auto flush = [&] {
                 double length = 0.0;
                 for (std::size_t i = 1; i < piece.points.size(); ++i)
                     length += std::hypot(piece.points[i][0] - piece.points[i - 1][0],
                                          piece.points[i][1] - piece.points[i - 1][1],
                                          piece.points[i][2] - piece.points[i - 1][2]);
-                if (piece.points.size() >= 2 && length >= o.min_length) out.push_back(piece);
+                if (piece.points.size() >= 2 && length >= o.min_length) {
+                    out.push_back(piece);
+                    starts.push_back(offsets.at(c)+start);
+                }
                 piece.points.clear();
             };
             for (std::size_t i = 0; i < qn; ++i) {
                 if (removed[i]) {
                     flush();
                 } else {
+                    if (piece.points.empty()) start = i;
                     piece.points.push_back(q[i]);
                     if (split_after[i]) flush();
                 }
@@ -1310,6 +1577,7 @@ std::size_t ridge_consensus_cut(std::vector<QualCurve>& curves, const RidgeConse
             flush();
         }
         curves = std::move(out);
+        offsets = std::move(starts);
         total += made;
         if (!made) break;
     }

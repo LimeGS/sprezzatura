@@ -173,6 +173,24 @@ def upload_dict(upload: UploadSession) -> dict:
 # ---------------------------------------------------------------- job creation
 
 
+def _check_import_policy(mode: str, source_url: str | None, confirmed: bool, config: Settings) -> None:
+    if mode == "prepared_assets" and config.native_only:
+        raise ApiError(422, "PREPARATION_UNAVAILABLE", "This import requires the historical preparation worker")
+    if mode == "remote":
+        if not source_url:
+            raise ApiError(422, "SOURCE_REQUIRED", "remote requires source_url", field_path="source_url")
+        if not config.allow_remote_imports:
+            raise ApiError(403, "REMOTE_IMPORTS_DISABLED", "remote imports are disabled by policy")
+        if confirmed is not True:
+            raise ApiError(
+                422,
+                "METADATA_CONFIRMATION_REQUIRED",
+                "Confirm that only remote metadata will be stored",
+                field_path="acknowledge_metadata_only",
+            )
+        validate_remote_url(source_url, config.remote_allowlist)
+
+
 def create_import_job(
     session: Session,
     *,
@@ -185,6 +203,7 @@ def create_import_job(
     mode = payload.mode
     source_path = payload.source_path
     source_url = payload.source_url
+    _check_import_policy(mode, source_url, payload.acknowledge_metadata_only, config)
     if mode in {"register", "copy"}:
         if not source_path:
             raise ApiError(422, "SOURCE_REQUIRED", f"{mode} requires source_path", field_path="source_path")
@@ -201,12 +220,6 @@ def create_import_job(
         from .lasagna_stream import validate_url
 
         validate_url(source_url or "")
-    elif mode == "remote":
-        if not source_url:
-            raise ApiError(422, "SOURCE_REQUIRED", "remote requires source_url", field_path="source_url")
-        if not config.allow_remote_imports:
-            raise ApiError(403, "REMOTE_IMPORTS_DISABLED", "remote imports are disabled by policy")
-        validate_remote_url(source_url, config.remote_allowlist)
     elif mode == "upload":
         upload = session.get(UploadSession, payload.upload_id) if payload.upload_id else None
         if upload is None or upload.project_id != project_id:
@@ -218,7 +231,7 @@ def create_import_job(
         )
         if not claimed.rowcount:
             raise ApiError(409, "UPLOAD_INCOMPLETE", "upload has not completed")
-    else:
+    elif mode != "remote":
         raise ApiError(422, "INVALID_MODE", "unsupported import mode")
 
     job = ImportJob(
@@ -387,7 +400,6 @@ def _tree_digest(root: Path, *, max_bytes: int) -> tuple[str, int, list[dict]]:
     from .job_progress import begin, report
 
     begin("Hashing source tree", unit="files")
-    hasher = hashlib.sha256()
     total = 0
     entries: list[dict] = []
     for path, relative, size in _tree_files(root, max_bytes=max_bytes):
@@ -395,12 +407,18 @@ def _tree_digest(root: Path, *, max_bytes: int) -> tuple[str, int, list[dict]]:
         entries.append({"path": relative, "sha256": sha, "bytes": size})
         total += size
         report(len(entries), verified_bytes=total)
+    return tree_identity(entries), total, entries
+
+
+def tree_identity(entries: list[dict]) -> str:
+    """Hash members in the deterministic traversal order used at import."""
+    hasher = hashlib.sha256()
     for entry in entries:
         hasher.update(entry["path"].encode())
         hasher.update(b"\0")
         hasher.update(entry["sha256"].encode())
         hasher.update(b"\n")
-    return hasher.hexdigest(), total, entries
+    return hasher.hexdigest()
 
 
 def _sync_managed_parents(target: Path) -> None:
@@ -576,6 +594,7 @@ def process_import_job(session: Session, job: ImportJob, config: Settings, *, co
 
 
 def _process_import_job(session: Session, job: ImportJob, config: Settings, *, correlation_id: str) -> Resource:
+    _check_import_policy(job.source_kind, job.source_path, (job.request or {}).get("acknowledge_metadata_only"), config)
     if job.source_kind == "prepared_assets":
         from .prepared_assets import process
 
@@ -645,6 +664,7 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
             _finish(session, job, resource, revision, correlation_id)
             return resource
         if mode == "remote":
+            resource.status = "REMOTE_UNVERIFIED"
             resource.kind = (job.request or {}).get("kind_hint") or "remote_reference"
             inspection = {"kind": "remote", "url": job.source_path}
             revision = _record_revision(
@@ -738,6 +758,7 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
             if source.is_file():
                 target = base / (upload_name or source.name)
                 sha, size, member_entries = _copy_file_safe(source, target, max_bytes=config.max_import_bytes)
+                scope = "FULL_FILE_SHA256"
                 if mode == "upload":
                     if size != upload.expected_bytes or sha != upload.expected_sha256:
                         raise ApiError(422, "UPLOAD_HASH_MISMATCH", "completed upload changed before import")
@@ -745,10 +766,10 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
             else:
                 target = base
                 sha, size, member_entries = _copy_tree_safe(source, target, max_bytes=config.max_import_bytes)
+                scope = "FULL_TREE_SHA256"
             location_path = str(target.resolve())
             is_managed = True
             scheme = "managed"
-            scope = "FULL_TREE_SHA256"
             if resource.kind == "bundle_manifest":
                 ok, results = _verify_bundle_manifest(
                     target if target.is_file() else target / source.name,
@@ -1133,6 +1154,21 @@ def import_job_dict(session: Session, job: ImportJob) -> dict:
 # ---------------------------------------------------------------- resolution
 
 
+def revision_scope(revision: ResourceRevision, path: Path | None) -> str | None:
+    meta = revision.scientific_meta or {}
+    scope = meta.get("verification_scope")
+    # Older managed imports labelled files as trees. Their stored location includes the filename below r1.
+    if (
+        scope == "FULL_TREE_SHA256"
+        and meta.get("source_kind") in {"upload", "copy"}
+        and path is not None
+        and path.parent.name == "r1"
+        and path.parent.parent.name == revision.resource_id
+    ):
+        return "FULL_FILE_SHA256"
+    return scope
+
+
 def _check_registered_payload(
     revision: ResourceRevision, location: ResourceLocation, session: Session, project_id: str, *, rehash: bool
 ) -> None:
@@ -1166,6 +1202,8 @@ def _check_registered_payload(
                 continue
             if not path.exists():
                 raise ApiError(409, "PAYLOAD_UNAVAILABLE", "registered payload or dependency is no longer present")
+            if rehash and record is records[0] and path.is_dir() != (scope == "FULL_TREE_SHA256"):
+                raise ApiError(409, "REGISTERED_PAYLOAD_CHANGED", "registered file or directory type changed")
             if path.is_file():
                 if rehash:
                     actual, size = payload_sha(path, limit=remaining)
@@ -1187,6 +1225,10 @@ def _check_registered_payload(
             raise ApiError(409, "PAYLOAD_UNAVAILABLE", "registered payload cannot be read") from error
 
 
+def _linked_path(path: Path) -> bool:
+    return any(part.is_symlink() for part in (*reversed(path.parents), path))
+
+
 def resolve_revision_path(session: Session, project_id: str, revision_id: str) -> Path:
     revision = session.get(ResourceRevision, revision_id)
     if revision is None:
@@ -1206,6 +1248,8 @@ def resolve_revision_path(session: Session, project_id: str, revision_id: str) -
             "a remote reference must be mirrored locally before it can be an execution input",
         )
     path = Path(location.path)
+    if location.is_managed and _linked_path(path):
+        raise ApiError(422, "SYMLINK_REJECTED", "managed revisions cannot use symbolic links")
     if not path.exists():
         raise ApiError(409, "PAYLOAD_UNAVAILABLE", "payload location is no longer present")
     if ((revision.scientific_meta or {}).get("inspection") or {}).get("local_lasagna_binding"):
@@ -1236,15 +1280,17 @@ def verify_revision(session: Session, revision: ResourceRevision, actor: str, co
 
 
 def _verify_revision(session: Session, revision: ResourceRevision, actor: str, correlation_id: str) -> Verification:
-    scope = (revision.scientific_meta or {}).get("verification_scope")
     location = session.scalar(select(ResourceLocation).where(ResourceLocation.revision_id == revision.id))
+    scope = revision_scope(revision, Path(location.path) if location else None)
     status = "UNVERIFIED"
     raw: dict[str, Any] = {"scope": scope}
     if location and location.scheme == "remote":
         status = "REMOTE_UNVERIFIED"
     elif location:
         path = Path(location.path)
-        if not location.is_managed or ((revision.scientific_meta or {}).get("inspection") or {}).get(
+        if location.is_managed and _linked_path(path):
+            status = "MISMATCH"
+        elif not location.is_managed or ((revision.scientific_meta or {}).get("inspection") or {}).get(
             "local_lasagna_binding"
         ):
             try:
@@ -1262,11 +1308,13 @@ def _verify_revision(session: Session, revision: ResourceRevision, actor: str, c
                 raw["error"] = error.code
         elif not path.exists():
             status = "MISSING"
+        elif scope in {"FULL_FILE_SHA256", "FULL_TREE_SHA256"} and path.is_dir() != (scope == "FULL_TREE_SHA256"):
+            status = "MISMATCH"
         elif path.is_file() and path.stat().st_size <= HASH_FULL_LIMIT:
             sha, size = payload_sha(path)
             status = "VERIFIED" if sha == revision.content_sha256 else "MISMATCH"
             raw.update({"sha256": sha, "bytes": size})
-        elif path.is_dir() and (revision.scientific_meta or {}).get("verification_scope") == "FULL_TREE_SHA256":
+        elif path.is_dir() and scope == "FULL_TREE_SHA256":
             sha, size, _ = _tree_digest(path, max_bytes=1 << 40)
             status = "VERIFIED" if sha == revision.content_sha256 else "MISMATCH"
             raw.update({"sha256": sha, "bytes": size})

@@ -1,23 +1,23 @@
 """Independent checks of the native sparse restriction and gauge paths."""
 
 import pickle
-import tempfile
 import sys
-from pathlib import Path
 import unittest
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 
 import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from oracle import Constraints
 from sprezzatura.restrict import (
+    StencilConstraints,
     combine,
     constant_gauge,
     prepare,
     prepare_nodes,
     restrict,
 )
-from sprezzatura.restrict import StencilConstraints
 
 
 def reference_gather(shape, chunk, indices):
@@ -29,8 +29,7 @@ def reference_gather(shape, chunk, indices):
     if not indices.size:
         starts = np.array([0], np.int64)
     keys = tuple(
-        tuple(np.unravel_index(labels[order[a]], grid_shape))
-        for a in starts[:-1]
+        tuple(np.unravel_index(labels[order[a]], grid_shape)) for a in starts[:-1]
     )
     local = np.empty(len(order), np.int64)
     for key, a, b in zip(keys, starts[:-1], starts[1:]):
@@ -126,7 +125,10 @@ class Restriction(unittest.TestCase):
             shape,
             groups=[7, 7, -1],
         )
-        got = combine(first.restrict(lo, hi, values.__getitem__), second.restrict(lo, hi, values.__getitem__))
+        got = combine(
+            first.restrict(lo, hi, values.__getitem__),
+            second.restrict(lo, hi, values.__getitem__),
+        )
         self.assertEqual(got.matrix.shape, (5, 12))
         for name, expected in (
             ("groups", [0, 0, 1, 1, -1]),
@@ -138,9 +140,7 @@ class Restriction(unittest.TestCase):
         np.testing.assert_array_equal(got.matrix.indptr, [0, 1, 1, 2, 2, 3])
         np.testing.assert_array_equal(got._exterior[0], [0, 1, 2, 3, 4])
         np.testing.assert_array_equal(got._exterior[1], [8, 0, 31, 0, 17])
-        np.testing.assert_array_equal(
-            got._exterior_values, values[got._exterior[1]]
-        )
+        np.testing.assert_array_equal(got._exterior_values, values[got._exterior[1]])
 
     def test_global_fp32_gauge_precedes_local_dirichlet_anchors(self):
         shape = (1, 1, 8)
@@ -255,17 +255,15 @@ class Restriction(unittest.TestCase):
         )
         for matrix, weight, groups, precision, expected, message in fixtures:
             rows = Constraints(matrix, weights=weight, groups=groups)
-            with self.subTest(
-                matrix=matrix, weight=weight, precision=precision
-            ):
+            with self.subTest(matrix=matrix, weight=weight, precision=precision):
                 native_error = oracle_error = None
                 try:
                     native = constant_gauge(rows, precision)
-                except Exception as error:
+                except ValueError as error:
                     native_error = error
                 try:
                     oracle = rows.constant_gauge(precision)
-                except Exception as error:
+                except ValueError as error:
                     oracle_error = error
                 if message is None:
                     self.assertIsNone(native_error)

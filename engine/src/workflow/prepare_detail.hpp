@@ -1,10 +1,13 @@
 #pragma once
 
 #include "wf/observations.hpp"
+#include "wf/json.hpp"
 #include <functional>
 #include <span>
 
 namespace wf::flow::prep {
+
+void validate_sweep_controls(const Json& recipe,Shape grid);
 
 // Physical normals and density for CT, or normalized unsigned normals,
 // probability, raw gradients and confidence score for winding maps.

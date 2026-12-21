@@ -13,7 +13,7 @@ from numpy.typing import ArrayLike, NDArray
 
 from . import EngineError
 from ._engine import library
-from .field import _POLICIES, _Doubles, _host, _Indices, _indices, _Input, _real
+from .field import _POLICIES, _bind_pairs, _Doubles, _Input, _pair_weight, _real
 
 _Size = ct.c_size_t
 _Callback = ct.CFUNCTYPE(ct.c_int, ct.c_void_p, _Size, ct.c_double)
@@ -66,11 +66,13 @@ def _run(
     settings: _Settings,
     field: NDArray[np.float64],
     callback: Callable[[dict[str, Any]], None] | None,
+    progress: Callable[[dict[str, Any]], int | None] | None,
 ) -> tuple[_Report, list[float]]:
+    watch = callback is not None or progress is not None
     try:
         solve = (
             library().wf_schwarz_solve_history_v1
-            if callback is None
+            if not watch
             else library().wf_schwarz_solve_v1
         )
     except AttributeError as exc:
@@ -81,7 +83,7 @@ def _run(
         _Doubles,
         _Size,
         ct.POINTER(_Report),
-        _History if callback is None else _Callback,
+        _Callback if watch else _History,
         ct.c_void_p,
         ct.POINTER(ct.c_char),
     ]
@@ -104,8 +106,14 @@ def _run(
     def report(_: Any, iteration: int, relative: float) -> int:
         try:
             history.append(relative)
+            event = {"iteration": iteration, "relative_residual": relative}
+            if progress is not None:
+                decision = progress(event)
+                if decision is not None and not isinstance(decision, int):
+                    raise TypeError("progress must return an integer or None")
+                return int(bool(decision))
             if callback is not None and iteration:
-                callback({"iteration": iteration, "relative_residual": relative})
+                callback(event)
         except BaseException as exc:  # noqa: BLE001 - re-raise after crossing the C ABI
             failures.append(exc)
             return 1
@@ -119,7 +127,7 @@ def _run(
         field.ctypes.data_as(_Doubles),
         problem.nodes,
         ct.byref(state),
-        receive if callback is None else report,
+        report if watch else receive,
         None,
         error,
     )
@@ -150,7 +158,7 @@ def solve_schwarz(
     weights: ArrayLike,
     spacing_xyz: ArrayLike = (1, 1, 1),
     pairs: ArrayLike | None = None,
-    lam: float = 3.0,
+    lam: float | None = None,
     fixed: ArrayLike | None = None,
     *,
     chunk: int,
@@ -169,11 +177,14 @@ def solve_schwarz(
     restricted: bool = False,
     reuse_local: bool = True,
     callback: Callable[[dict[str, Any]], None] | None = None,
+    progress: Callable[[dict[str, Any]], int | None] | None = None,
 ) -> tuple[NDArray[np.float64], dict[str, Any]]:
     """Solve a resident field using one eight-colour sweep per flexible CG step.
 
     The host engine builds the local preconditioners and the optional
     Galerkin coarse space. A callback receives completed outer iterations.
+    Alternatively, progress receives iteration zero and each completed step.
+    Return a nonzero integer to abort the in-memory solve without a result.
     """
     start = time.perf_counter()
     if str(device) != "cpu":
@@ -192,6 +203,8 @@ def solve_schwarz(
         raise ValueError("restricted and reuse_local must be boolean")
     if callback is not None and not callable(callback):
         raise ValueError("callback must be callable")
+    if progress is not None and (not callable(progress) or callback is not None):
+        raise ValueError("provide only one callable: progress or callback")
     if coarse_kind not in ("trilinear", "aggregation") or local_preconditioner not in (
         "jacobi",
         "amg",
@@ -200,7 +213,7 @@ def solve_schwarz(
     ):
         raise ValueError("invalid Schwarz coarse space or local preconditioner")
     rtol = float(_real(rtol, "rtol", ()))
-    lam = float(_real(lam, "lam", ()))
+    lam = _pair_weight(pairs, lam)
     if field_atol is not None:
         field_atol = float(_real(field_atol, "field_atol", ()))
     local_rtol = (
@@ -240,7 +253,7 @@ def solve_schwarz(
     count = int(np.count_nonzero(np.isfinite(anchors)))
     gauge: dict[str, Any]
     if count:
-        if callback is not None:
+        if callback is not None or progress is not None:
             anchors = anchors.copy()  # Used again for the SDK postcondition.
         gauge = {"kind": "fixed", "count": count}
     else:
@@ -263,14 +276,7 @@ def solve_schwarz(
     if initial is not None:
         guess = _real(initial, "initial", shape)
         problem.initial = guess.ctypes.data_as(_Doubles)
-    if pairs is not None:
-        raw = np.asarray(_host(pairs))
-        if raw.shape not in ((0,), (0, 2)):
-            if raw.ndim != 2 or raw.shape[1] != 2:
-                raise ValueError("pairs must have shape (M, 2)")
-            edges = _indices(raw, "pairs", weight.size)
-            problem.pair_count = len(edges)
-            problem.pairs = edges.ctypes.data_as(_Indices)
+    _bind_pairs(problem, pairs)
     settings = _Settings(
         chunk,
         halo,
@@ -285,7 +291,7 @@ def solve_schwarz(
         reuse_local,
     )
     field = np.full(shape, np.nan)
-    state, history = _run(problem, settings, field, callback)
+    state, history = _run(problem, settings, field, callback, progress)
     if not np.all(np.isnan(anchors) | (field == anchors)):
         raise EngineError("native Schwarz result violates a fixed value")
     gate = field_atol is not None
@@ -293,6 +299,9 @@ def solve_schwarz(
         "backend": "native",
         "kernel": "native-cpu-v1",
         "device": "cpu",
+        "dtype": "float64",
+        "rtol": rtol,
+        "maxiter": maxiter,
         "converged": state.reason == 0,
         "reason": _REASONS[state.reason],
         "convergence_criterion": "residual_and_field_error_bound"
@@ -330,6 +339,7 @@ def solve_schwarz(
             "nonconverged": state.nonconverged,
             "preconditioner": local_preconditioner,
             "rtol": state.local_rtol,
+            "maxiter": local_maxiter,
         },
         "elapsed_s": time.perf_counter() - start,
     }

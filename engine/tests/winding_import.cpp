@@ -1,7 +1,10 @@
 #include "wf/prepare_grid.hpp"
+#include "../src/workflow/winding_pages.hpp"
 #include "wf/winding_import.hpp"
 #include "wf/volume.hpp"
+#include "wf/sweeps.hpp"
 #include "wf/arrays.hpp"
+#include "afv_fixture.hpp"
 #include <zlib.h>
 
 #include <algorithm>
@@ -14,10 +17,6 @@
 namespace {
 using namespace wf::flow;
 namespace fs=std::filesystem;
-void check(bool ok, const char* why) {
-    if (!ok) throw std::runtime_error(why);
-}
-
 void write(const Path& p, const std::string& contents) {
     std::ofstream out(p,std::ios::binary);
     out.exceptions(std::ios::failbit|std::ios::badbit);
@@ -143,13 +142,21 @@ void validate(const Path& dir, bool legacy) {
 }
 
 void streamed(const Path& dir, bool global=false) {
+    Fixture f;
     auto doc=read_json(dir/"recipe.json").object();
     doc.erase("surface");
     doc.erase("solver");
     doc.erase("ct");
     const auto config=dir/"prepare.json";
     // The right reduced tile contributes just one column to this crop.
-    if (global) doc["grid"]=parse_json(R"({"shape_zyx":[6,8,9],"origin_xyz":[10,20,30],"spacing_xyz":[2,3,4]})");
+    if (global) {
+        doc["grid"]=parse_json(R"({"shape_zyx":[6,8,9],"origin_xyz":[10,20,30],"spacing_xyz":[2,3,4]})");
+        f.make();
+        f.single_edge({3,2,3},{6,2,3});
+        write(f.frame,R"({"source":"s3://scan/data set","origin_xyz_um":[10,20,30],"spacing_xyz_um":[2,3,4]})");
+        doc["fibres"]=Json(Json::Object{{"afv",Json(f.path.string())},{"geometry",Json(f.frame.string())},
+                                       {"winding_cuts",Json(true)}});
+    }
     write(config,Json(doc).dump());
     RunOptions request;
     request.output=dir/"observations";
@@ -171,6 +178,43 @@ void streamed(const Path& dir, bool global=false) {
     if (global) {
         check(measured.target.data.at(0)==-.125 && measured.target.data.at(3*8)==-.21875,
               "stored gradient, feather or sign lost on thin crop");
+        auto solve=request;
+        solve.output=dir/"thin-solve";
+        check(parse_json(scroll_solve(saved/"solve.json",solve)).at("afv_cuts").size_value()==1,
+              "thin crop prevented an AFV cut");
+        const auto original=read_json(dir/"winding_tiles.json");
+        const auto tile_path=dir/"tiles/right.npz";
+        std::map<std::string,Array> members;
+        for (const auto& key:npz_keys(tile_path)) members.emplace(key,load_npz(tile_path,key));
+        for (const auto* key:{"normal_xyz","grad_phi_xyz"}) {
+            auto bad=members;
+            bad.at(key).shape[2]=15;
+            bad.at(key).data.resize(6*8*15*3);
+            const auto damaged=dir/"tiles/bad.npz";
+            archive(damaged,bad);
+            auto manifest=original.object();
+            auto tiles=manifest.at("tiles").array();
+            auto right=tiles.back().object();
+            right["path"]=Json(std::string("tiles/bad.npz"));
+            right["sha256"]=Json(file_hash(damaged));
+            tiles.back()=Json(std::move(right));
+            manifest["tiles"]=Json(std::move(tiles));
+            write(dir/"bad-manifest.json",Json(std::move(manifest)).dump());
+            auto replay=read_json(saved/"solve.json").object();
+            auto fibres=replay.at("fibres").object();
+            fibres["winding_manifest"]=Json((dir/"bad-manifest.json").string());
+            replay["fibres"]=Json(std::move(fibres));
+            write(saved/"bad.json",Json(std::move(replay)).dump());
+            solve.output=dir/key;
+            try { (void)scroll_solve(saved/"bad.json",solve); }
+            catch (const std::exception& e) {
+                check(std::string(e.what()).find(key)!=std::string::npos && !fs::exists(solve.output),
+                      "invalid winding vector must fail before publishing");
+                continue;
+            }
+            throw std::runtime_error("accepted malformed winding vector");
+        }
+        fs::remove(saved/"bad.json");
     }
     std::ofstream(request.output/"aligned-1/tile.npy",std::ios::app)<<"broken";
     try { launch(); }
@@ -267,7 +311,46 @@ void sensitivity(const Path& root) {
     }
 }
 
+void afv_manifest() {
+    Fixture f;
+    f.make();
+    f.single_edge({9,2,3},{12,2,3});
+    write(f.frame,R"({"source":"s3://scan/data set","origin_xyz_um":[10,20,30],"spacing_xyz_um":[2,3,4]})");
+    const auto dir=f.folder/"manifest";
+    fixture(dir);
+    auto source=read_json(dir/"recipe.json").object();
+    for (auto key:{"ct","solver","surface"}) source.erase(key);
+    source["fibres"]=parse_json(R"({"afv":"../sample ?#%23.afv","geometry":"../geometry.json","cut_min_cosine":0.25})");
+    const auto resident=read_recipe(Json(source),dir);
+    check(constraints_for(resident,observe(resident).mask).weights.data.empty(),"expected cut in overlapping tiles");
+    write(dir/"source.json",Json(source).dump());
+    RunOptions options;
+    options.output=dir/"prepare";
+    options.binary_sha256=std::string(64,'c');
+    scroll_prepare(dir/"source.json",options);
+    auto solve=options.output/"complete/solve.json";
+    options.output=dir/"solve";
+    const auto result=parse_json(scroll_solve(solve,options));
+    check(result.at("stencil_rows").size_value()==0 && result.at("afv_cuts").size_value()==1,
+          "paged winding manifest missed a phase cut");
+    write(dir/"tiles/right.npz","changed");
+    reject([&]{scroll_solve(solve,options);});
+}
+
 void tests(const Path& dir) {
+    for (const std::string key:{"count","pages","pages[0]"}) {
+        auto root=parse_json(R"({"count":1,"pages":[]})").object();
+        if (key=="pages[0]") root["pages"]=Json(Json::List{Json{}});
+        else root[key]=Json{};
+        try {
+            winding_pages::visit(Json(root),dir,false,[](const auto&...){});
+        } catch (const std::invalid_argument& e) {
+            check(std::string(e.what()).find(key)!=std::string::npos,"wrong winding field");
+            continue;
+        }
+        throw std::runtime_error("invalid winding field accepted");
+    }
+    afv_manifest();
     auto manifest=fixture(dir);
     validate(dir,false);
     streamed(dir);
@@ -295,10 +378,16 @@ void tests(const Path& dir) {
         catch (const std::exception&) { return; }
         throw std::runtime_error("accepted invalid tile manifest change to "+after);
     };
+    reject("{",R"({"sync":null,)");
+    reject("{",R"({"sync":1,)");
     reject("synthetic/planar","different");
     reject("[2,3,4]","[2,3,5]");
     reject("[26,20,30]","[27,20,30]");
     reject("[26,20,30]","[24,20,30]");
+    auto incomplete=recipe;
+    incomplete.predictions.clear();
+    incomplete.inputs.clear();
+    ::reject([&]{index_winding(incomplete,dir/"winding_tiles.json");});
     reject("[26,20,30]","[28,20,30]");
     reject("[6,8,16]","[6,8,15]");
     reject("\"right\"","\"left\"");
@@ -328,7 +417,27 @@ int main(int argc, char** argv) try {
         reduced(argv[2],true,false);
         return 0;
     }
-    check(argc==1,"usage: workflow_winding_import_test [--fixture NEW_DIR | --reduced-fixture NEW_DIR]");
+    if (argc==3 && std::string(argv[1])=="--paged-fixture") {
+        const Path dir=argv[2];
+        reduced(dir,true,false);
+        const auto path=dir/"winding_tiles.json";
+        auto root=read_json(path).object();
+        const auto& tiles=root.at("tiles").array();
+        const auto& signs=root.at("tile_signs").array();
+        Json::List entries;
+        for (std::size_t i=0;i<tiles.size();++i)
+            entries.emplace_back(Json::List{tiles[i],signs.at(i)});
+        const auto page=dir/"signed-tiles-0.json";
+        write(page,Json(entries).dump());
+        root.erase("tiles");
+        root.erase("tile_signs");
+        root["schema"]=Json(std::string("winding-tiles-paged-v1"));
+        root["count"]=parse_json(std::to_string(entries.size()));
+        root["pages"]=Json(Json::List{Json(file_hash(page))});
+        write(path,Json(root).dump());
+        return 0;
+    }
+    check(argc==1,"usage: workflow_winding_import_test [--fixture | --reduced-fixture | --paged-fixture] NEW_DIR");
     auto tmp=(fs::temp_directory_path()/"winding-test-XXXXXX").string();
     check(mkdtemp(tmp.data()),"mkdtemp");
     try { tests(Path(tmp)/"case"); }

@@ -47,14 +47,15 @@ Json record(const Path& dir,const char* name) {
             fs::hard_link_count(p)==1,"volume receipt missing or linked");
     return read_json(p);
 }
-std::string pause(const char* stage,bool sealed) {
+std::string pause(const char* stage,bool sealed,const Json* solved=nullptr) {
     require(!sealed,"sealed volume contains an incomplete child");
-    return R"({"status":"PAUSED","stage":)"+quote_json(stage)+"}";
+    return R"({"status":"PAUSED","stage":)"+quote_json(stage)
+        +(solved ? R"(,"solve_sweeps":)"+solved->at("sweeps").dump() : "")+"}";
 }
 void check_input_paths(const Json& j,const Path& base,const Path& root,Object& inputs) {
     static const std::set<std::string> sources{
-        "ct","qual","support","target","weights","observed","validity","normal","probability","phase",
-        "fixed","initial","pairs","fibre_pairs","reference","reference_weight","constraints","prediction_receipt","winding_manifest"
+        "ct","qual","support","target","weights","observed","validity","normal","probability","phase","embedding","feather",
+        "fixed","initial","pairs","fibre_pairs","afv","geometry","reference","reference_weight","constraints","prediction_receipt","winding_manifest"
     };
     for (const auto& [key,v]:j.object()) {
         if (sources.contains(key) && !v.is_number()) {
@@ -66,6 +67,7 @@ void check_input_paths(const Json& j,const Path& base,const Path& root,Object& i
 } // namespace
 
 std::string scroll_run(const Path& config,const RunOptions& options) {
+    require(!options.keep_sweeps || *options.keep_sweeps>0,"must keep at least one sweep");
     require(options.output.has_filename() && options.output.filename()!="." &&
             options.output.filename()!=".." && options.binary_sha256.size()==64 && options.until.empty(),
             "expected a named volume directory and executable identity");
@@ -105,8 +107,9 @@ std::string scroll_run(const Path& config,const RunOptions& options) {
         preview_doc["surface"]=Json(std::move(surf));
     }
     auto preview=projection::preview(request,Json(std::move(preview_doc)),ct.at("path").str(),shared);
-    if (request.has("winding_manifest")) {
-        const auto& spec=request.at("winding_manifest");
+    const auto& winding=request.has("observations") && request.has("fibres") ? request.at("fibres") : request;
+    if (winding.has("winding_manifest")) {
+        const auto& spec=winding.at("winding_manifest");
         const auto manifest=separate(root,source.parent_path(),spec.is_string()?spec.str():spec.at("path").str());
         index_winding(preview,manifest);
     }
@@ -139,6 +142,7 @@ std::string scroll_run(const Path& config,const RunOptions& options) {
     if (sealed || present(inputs)) require(present(solver/"complete"),"missing global solution");
     if (!prepared && (sealed || present(solver))) require(present(prep/"complete"),"missing observation grid");
     auto child=options;
+    child.keep_sweeps.reset();
     child.stop=[&]{return (options.stop && options.stop()) || present(root/"STOP");};
     auto solve_config=source;
     Json prep_digest;
@@ -155,8 +159,10 @@ std::string scroll_run(const Path& config,const RunOptions& options) {
     const auto solve_hash=file_hash(solve_config);
     child.output=solver;
     child.iterations=options.iterations;
+    child.keep_sweeps=options.keep_sweeps;
     const auto solved=parse_json(scroll_solve(solve_config,child));
-    if (solved.at("status").str()!="COMPLETE") return pause("solve",sealed);
+    child.keep_sweeps.reset();
+    if (solved.at("status").str()!="COMPLETE") return pause("solve",sealed,&solved);
     require(solved.at("global_converged").boolean(),"volume requires global convergence");
     const auto solution_hash=file_hash(solver/"complete/receipt.json");
     const auto field=solver/solved.at("field").str();
@@ -207,7 +213,7 @@ std::string scroll_run(const Path& config,const RunOptions& options) {
             result=parse_json(sealed ? verify(child) : resume(child));
         }
     }
-    if (result.at("status").str()!="COMPLETE") return pause("products",sealed);
+    if (result.at("status").str()!="COMPLETE") return pause("products",sealed,&solved);
     for (const auto& [name,digest]:sources)
         require(artifact_hash(name)==digest.str(),"volume source changed");
     require(file_hash(path)==hash && file_hash(source)==src_hash && file_hash(solve_config)==solve_hash &&
@@ -230,6 +236,8 @@ std::string scroll_run(const Path& config,const RunOptions& options) {
     });
     if (sealed) require(saved.dump()==report.dump(),"volume receipt mismatch");
     else publish(final,"receipt.json",report);
-    return report.dump();
+    auto summary=report.object();
+    summary["solve_sweeps"]=solved.at("sweeps");
+    return Json(std::move(summary)).dump();
 }
 } // namespace wf::flow

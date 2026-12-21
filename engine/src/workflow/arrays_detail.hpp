@@ -34,6 +34,14 @@ inline void require(bool valid, const std::string& message) {
     if (!valid) throw std::runtime_error(message);
 }
 
+inline std::size_t pair_count(const Path& path) {
+    const auto shape=array_shape(path);
+    require(shape==Dims{0} || (shape.size()==2 && shape[1]==2),"expected [pairs,2]");
+    const auto first=shape.front() ? load_crop(path,Dims{0,0},Dims{1,2}) : load_array(path);
+    require(first.dtype.find_first_of("iu")!=std::string::npos,"integer pair indices required");
+    return shape.front();
+}
+
 class File {
 public:
     explicit File(const Path& path);

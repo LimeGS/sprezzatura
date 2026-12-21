@@ -72,7 +72,7 @@ void compare(const Path& output,const Observations& expected) {
 }
 
 // Small stored NPZ with two linked rows and an absolute observation.
-void grouped(const Path& root,double width,double target=1.5) {
+void grouped(const Path& root,double width,double target=1.5,bool csr=false,double group=6) {
     auto le=[](std::size_t value,int bytes) {
         std::string out;
         for (int i=0;i<bytes;++i,value>>=8) out+=static_cast<char>(value&255);
@@ -93,14 +93,17 @@ void grouped(const Path& root,double width,double target=1.5) {
         directory+=le(0x02014b50,4)+le(20,2)+fields+le(0,10)+le(body.size(),4)+name;
         body+=le(0x04034b50,4)+fields+name+data;
     };
-    add("nodes",{{3,1},{0,973,128}},true);
-    add("coefficients",{{3,1},{1,1,1}});
-    add("groups",{{3},{6,6,-1}},true);
+    std::vector<std::size_t> shape{3};
+    if (csr) add("indptr_v1",{{4},{0,1,2,3}},true);
+    else shape.push_back(1);
+    add("nodes",{shape,{0,973,128}},true);
+    add("coefficients",{shape,{1,1,1}});
+    add("groups",{{3},{group,group,-1}},true);
     add("shape_zyx",{{3},{3,5,width}},true);
     add("weights",{{3},{1,2,3}});
     add("targets",{{3},{0,-1,target}});
     std::ofstream(root/"rows.npz",std::ios::binary)
-        <<body<<directory<<le(0x06054b50,4)<<le(0,4)<<le(6,2)<<le(6,2)
+        <<body<<directory<<le(0x06054b50,4)<<le(0,4)<<le(csr?7:6,2)<<le(csr?7:6,2)
         <<le(directory.size(),4)<<le(body.size(),4)<<le(0,2);
 }
 
@@ -115,6 +118,17 @@ void external(const Path& root,RunOptions op) {
     save_array(root/"negative.npy",{{},{-1}});
     save_array(root/"pairs.npy",{{2,2},{0,974,65,127}},"<i8");
     save_array(root/"float_pairs.npy",{{1,2},{0,1}});
+    const auto robust=recipe(root,"robust",R"("ct":"ct.npy","constraints":"rows.npz")");
+    auto document=read_json(robust).object();
+    document["solver"]=parse_json(R"({"robust_delta":1})");
+    std::ofstream(robust)<<Json(document).dump();
+    grouped(root,nx,1.5,true,0);
+    op.output=root/"robust-grouped";
+    reject([&]{scroll_prepare(robust,op);});
+    check(!fs::exists(op.output/"complete"),"published grouped Huber recipe");
+    grouped(root,nx,1.5,true,-1);
+    op.output=root/"robust-absolute";
+    check(parse_json(scroll_prepare(robust,op)).at("status").str()=="COMPLETE","rejected absolute Huber rows");
     grouped(root,nx);
     const std::string spec=R"("ct":"ct.npy","fixed":"fixed.npy","initial":"initial.npy",
         "pairs":"pairs.npy","pair_weight":1.75,"constraints":"rows.npz","reference":"prior.npy",
@@ -332,7 +346,12 @@ void exercise(const Path& root) {
     const auto wf=recipe(root,"winding",spec);
     op.output=root/"winding";
     auto run_w=[&]{return parse_json(scroll_prepare(wf,op));};
-    check(run_w().at("status").str()=="COMPLETE","empty winding");
+    const auto winding_receipt=run_w();
+    check(winding_receipt.at("status").str()=="COMPLETE","empty winding");
+    const auto forwarded=op.output/"complete/solve.json";
+    check(winding_receipt.at("solve_sha256").str()==file_hash(forwarded) &&
+          read_json(forwarded).at("solver").dump()==read_json(wf).at("solver").dump(),
+          "prepared solver controls or recipe digest changed");
     compare(op.output,winding(prob,normal,phase,geo,2,-1));
 
     // Continuous confidence weights: disk scroll_prepare must match resident winding() and winding_tiles().
@@ -419,24 +438,28 @@ void exercise(const Path& root) {
     auto pinned=read_json(op.output/"complete/solve.json").at("initial");
     check(pinned.at("path").str()==fs::canonical(root/"phase.npy").string() &&
           pinned.at("sha256").str()==file_hash(root/"phase.npy"),"external term changed");
+    op.output=root/"rejected";
+    auto document=read_json(wf).object();
+    auto reject_solver=[&](const Json& settings) {
+        document["solver"]=settings;
+        std::ofstream(root/"bad.json")<<Json(document).dump();
+        reject([&]{scroll_prepare(root/"bad.json",op);});
+        check(!fs::exists(op.output),"invalid solver left preparation output");
+    };
+    for (auto bad:{R"({"device":["cuda:1","cuda:1"]})",R"({"workers":0})",
+                   R"({"device":"cuda:0","workers":2})",R"({"robust_delta":0})",
+                   R"({"dtype":"float32"})",R"({"halo":2})",R"({"local_rtol":0})",
+                   R"({"preconditioner":"x"})",R"({"rtol":2})"})
+        reject_solver(parse_json(bad));
+    for (auto key:{"dtype","halo","chunk","local_maxiter","local_rtol","maxiter","preconditioner","rtol"})
+        for (auto value:{"null","false"})
+            reject_solver(parse_json("{"+quote_json(key)+":"+value+"}"));
     for (const auto& extra:{R"(,"ct":"ct.npy")",R"(,"surprise":1)",R"(,"threshold":1)",
-                           R"(,"solver":{"device":["cuda:1","cuda:1"]})",
-                           R"(,"solver":{"workers":0})",R"(,"solver":{"device":"cuda:0","workers":2})",
                            R"(,"pair_weight":3)",R"(,"reference":"phase.npy")",
-                           R"(,"winding_confidence_weights":true,"winding":{"probability":"prob.npy","normal":"normal.npy","phase":"phase.npy","confidence_weights":true})",
-                           R"(,"solver":{"robust_delta":0}})"}) {
-        op.output=root/"rejected";
+                           R"(,"winding_confidence_weights":true,"winding":{"probability":"prob.npy","normal":"normal.npy","phase":"phase.npy","confidence_weights":true})"}) {
         auto spec_body = std::string_view(extra).find("\"winding\"") != std::string_view::npos
             ? std::string(extra + 1)
-            : (std::string_view(extra) == R"(,"solver":{"robust_delta":0}})"
-                ? spec + R"(,"solver_bad":1)"
-                : spec + extra);
-        if (std::string_view(extra) == R"(,"solver":{"robust_delta":0}})") {
-            std::ofstream(root/"bad.json")<<R"({"schema":"sprezzatura-native-v1","frame":"synthetic","sheet_step":2,"calibration":"anisotropic","grid":{"shape_zyx":[3,5,65],"origin_xyz":[10,20,-5],"spacing_xyz":[2,3,4]},"solver":{"robust_delta":0},)"<<spec<<"}";
-            reject([&]{scroll_prepare(root/"bad.json",op);});
-            check(!fs::exists(op.output),"invalid recipe left output");
-            continue;
-        }
+            : spec + extra;
         auto path=recipe(root,"bad",spec_body);
         reject([&]{scroll_prepare(path,op);});
         check(!fs::exists(op.output),"invalid recipe left output");

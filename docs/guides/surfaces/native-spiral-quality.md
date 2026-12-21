@@ -59,6 +59,10 @@ preceding radius grid in memory. Keep the report below 16 MiB.
 
 ## Read SPIRAL-QUALITY.json
 
+Studio publishes `data~SPIRAL-QUALITY.json`. Its `sources` keys use
+paths relative to the project job workspace. Each value retains the
+digest of the corresponding input.
+
 * `per_turn[].qc` records fill, 8-connected pieces, largest piece share,
   median radius, stretch percentiles and the share of reversed quadrilaterals.
   The first and last columns do not touch. Stretch compares an edge with

@@ -12,7 +12,7 @@ from studio_adapters.registry import registry
 from studio_contracts.snapshot import load_contract
 
 from ..audit import audit
-from ..auth import CurrentPrincipal, DbSession, upsert_user
+from ..auth import CurrentPrincipal, DbSession, effective_project_role, upsert_user
 from ..errors import ApiError
 from ..models import Membership, Project
 from ..schemas import MembershipCreate, MembershipUpdate, ProjectCreate
@@ -54,18 +54,33 @@ def native_catalog():
         "contract_digest": digest(encode({"operations": operations, "schema": schema})),
         "operations": operations,
         "request_schema": schema,
-        "runtime_identity": {"binary_sha256": settings().engine_sha256, "cuda_sha256": settings().engine_cuda_sha256},
+        "runtime_identity": {
+            "binary_sha256": settings().engine_sha256,
+            "cuda_sha256": settings().engine_cuda_sha256,
+            "provider_sha256": settings().engine_provider_sha256,
+        },
     }
 
 
 @router.get("/capabilities")
 def capabilities(session: DbSession, principal: CurrentPrincipal) -> dict:
     if settings().native_only:
+        from sprezzatura.worker import QueueError
+
+        from ..services.engine import queue
+        from .admin import native_worker_status
+
         catalog = native_catalog()
+        try:
+            worker = queue()
+            runtime = worker.check_runtime()
+            runtime["worker_status"] = native_worker_status(worker.root / "pending")
+        except (ApiError, QueueError, OSError):
+            runtime = {"worker_status": "UNKNOWN", "release_qualified": False}
         return {
             "contract_digest": catalog["contract_digest"],
             "runtime_identity": catalog["runtime_identity"],
-            "engine": {"operation_count": len(catalog["operations"]), "queue": "native"},
+            "engine": {"operation_count": len(catalog["operations"]), "queue": "native", **runtime},
             "operation_categories": ["native"],
             "recipe_count": len(catalog["operations"]),
         }
@@ -133,17 +148,20 @@ def recipe_detail(recipe_id: str) -> dict:
 @router.get("/projects")
 def list_projects(session: DbSession, principal: CurrentPrincipal) -> dict:
     upsert_user(session, principal)
-    if principal.is_admin:
-        projects = list(session.scalars(select(Project).order_by(Project.name)))
-        return {"projects": [project_dict(project, "admin") for project in projects]}
-    memberships = list(session.scalars(select(Membership).where(Membership.subject == principal.subject)))
-    projects = []
-    for membership in memberships:
-        project = session.get(Project, membership.project_id)
-        if project is not None:
-            projects.append(project_dict(project, membership.role))
-    projects.sort(key=lambda item: item["name"])
-    return {"projects": projects}
+    rows = (
+        select(Project, Membership.role)
+        .join(
+            Membership,
+            (Project.id == Membership.project_id) & (Membership.subject == principal.subject),
+            isouter=principal.is_admin,
+        )
+        .order_by(Project.name, Project.id)
+    )
+    return {
+        "projects": [
+            project_dict(project, effective_project_role(principal, role)) for project, role in session.execute(rows)
+        ]
+    }
 
 
 @router.post("/projects", status_code=status.HTTP_201_CREATED)

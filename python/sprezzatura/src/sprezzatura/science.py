@@ -37,14 +37,35 @@ def _directory(path: PathLike) -> Path:
     return base
 
 
-def _confirm(config: Path, workspace: Path) -> None:
+def _confirm(config: Path, workspace: Path) -> Receipt:
+    from . import commands
+
     state = json.loads((workspace / "RUN.json").read_bytes())
-    if (
-        state.get("schema") != "sprezzatura-workspace-v1"
-        or state.get("base") != str(config.parent)
-        or state.get("recipe") != json.loads(config.read_bytes())
+    if state.get("schema") != "sprezzatura-workspace-v1" or state.get("base") != str(
+        config.parent
     ):
         raise ValueError("Workspace belongs to a different recipe")
+    # Python object equality conflates JSON booleans and numbers.
+    plan = _receipt(commands.plan(config=config))
+    if state.get("recipe_sha256") != plan["recipe_sha256"]:
+        raise ValueError("Workspace belongs to a different recipe")
+    return plan
+
+
+def _check_cursor(workspace: Path, iterations: int | None, until: str | None) -> None:
+    from . import commands
+
+    if (
+        until == "prepare"
+        or not (workspace / "state").exists()
+        or (workspace / "field").exists()
+    ):
+        return
+    # Ask the native reader before resume opens the log or clears staging.
+    cursor = _receipt(commands.verify(output=workspace))["session_cursor"]
+    target = cursor["default_iterations"] if iterations is None else iterations
+    if target < cursor["iterations"]:
+        raise ValueError("Cannot rewind a committed session")
 
 
 class Reconstruction:
@@ -100,6 +121,7 @@ class Reconstruction:
         if resume:
             if self._source is not None:
                 _confirm(self._source, self.workspace)
+            _check_cursor(self.workspace, iterations, until)
             return _receipt(
                 commands.resume(
                     output=self.workspace, until=until, iterations=iterations
@@ -134,7 +156,11 @@ class GlobalField:
     workspace: PathLike
 
     def solve(
-        self, observations: PathLike, *, max_sweeps: int | None = None
+        self,
+        observations: PathLike,
+        *,
+        max_sweeps: int | None = None,
+        keep_sweeps: int | None = None,
     ) -> Receipt:
         from . import commands
 
@@ -143,6 +169,7 @@ class GlobalField:
                 config=Path(observations).resolve(strict=True),
                 output=_directory(self.workspace),
                 sweeps=max_sweeps,
+                keep_sweeps=keep_sweeps,
             )
         )
 
@@ -153,8 +180,12 @@ class GlobalField:
             raise ValueError("Expected a native global sweep workspace")
         return Path(saved["config"]).resolve(strict=True)
 
-    def resume(self, *, max_sweeps: int | None = None) -> Receipt:
-        return self.solve(self._original(), max_sweeps=max_sweeps)
+    def resume(
+        self, *, max_sweeps: int | None = None, keep_sweeps: int | None = None
+    ) -> Receipt:
+        return self.solve(
+            self._original(), max_sweeps=max_sweeps, keep_sweeps=keep_sweeps
+        )
 
     def verify(self) -> Receipt:
         from . import commands

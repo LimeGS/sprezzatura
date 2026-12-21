@@ -105,6 +105,7 @@ def test_upload_is_imported_verified_and_listed(client, headers, project_id):
     assert detail["status"] == "AVAILABLE"
     revision = detail["latest_revision"]
     assert revision["content_sha256"] == hashlib.sha256(payload).hexdigest()
+    assert revision["scientific_metadata"]["verification_scope"] == "FULL_FILE_SHA256"
     assert revision["geometry"]["shape_zyx"] == [3, 4, 5]
 
     verification = client.post(f"/v1/projects/{project_id}/revisions/{revision['id']}/verify", headers=headers)
@@ -113,6 +114,45 @@ def test_upload_is_imported_verified_and_listed(client, headers, project_id):
     detail = client.get(f"/v1/projects/{project_id}/revisions/{revision['id']}", headers=headers).json()
     assert detail["verification_progress"]["status"] == "exited"
     assert finished["progress"]["status"] == "exited"
+
+    from studio_api.db import session_scope
+    from studio_api.models import ResourceRevision
+    from studio_api.services.resources import resolve_revision_path
+
+    with session_scope() as session:
+        record = session.get(ResourceRevision, revision["id"])
+        record.scientific_meta = {**record.scientific_meta, "verification_scope": "FULL_TREE_SHA256"}
+        location = resolve_revision_path(session, project_id, record.id)
+    verify = f"/v1/projects/{project_id}/revisions/{revision['id']}/verify"
+    assert client.post(verify, headers=headers).json()["status"] == "VERIFIED"
+    location.unlink()
+    location.mkdir()
+    assert client.post(verify, headers=headers).json()["status"] == "MISMATCH"
+
+
+def test_managed_tree_rejects_a_symlink_to_identical_content(client, headers, project_id, monkeypatch):
+    from studio_api.db import session_scope
+    from studio_api.services.resources import resolve_revision_path
+
+    source = settings().import_root_paths[-1] / "one-member"
+    source.mkdir()
+    (source / "x").write_bytes(b"1")
+    url = f"/v1/projects/{project_id}"
+    job = client.post(
+        url + "/imports", headers=headers, json={"name": "Tree", "mode": "copy", "source_path": str(source)}
+    )
+    assert job.status_code == 202
+    assert process_imports(settings()) >= 1
+    result = client.get(url + "/imports/" + job.json()["id"], headers=headers).json()
+    revision = result["resource"]["latest_revision_id"]
+    with session_scope() as session:
+        path = resolve_revision_path(session, project_id, revision)
+    verify = f"{url}/revisions/{revision}/verify"
+    assert client.post(verify, headers=headers).json()["status"] == "VERIFIED"
+    backup = path.rename(path.with_name("backup"))
+    path.symlink_to(backup, target_is_directory=True)
+    monkeypatch.setattr("studio_api.services.resources._tree_digest", lambda *_args, **_kwargs: pytest.fail("followed"))
+    assert client.post(verify, headers=headers).json()["status"] == "MISMATCH"
 
 
 def test_field_plan_freezes_the_surface_config_and_starts_a_run(client, headers, project_id, worker):
@@ -235,6 +275,78 @@ def test_remote_import_is_disabled_by_default(client, headers, project_id):
     )
     assert response.status_code == 403
     assert response.json()["error"]["code"] == "REMOTE_IMPORTS_DISABLED"
+
+
+def test_remote_requires_explicit_metadata_consent(client, headers, project_id, monkeypatch):
+    monkeypatch.setattr(settings(), "allow_remote_imports", True)
+    monkeypatch.setattr(settings(), "remote_import_allowlist", "example.org")
+    url = f"/v1/projects/{project_id}/imports"
+    body = {"name": "remote", "mode": "remote", "source_url": "https://example.org/data.zarr"}
+    for extra in ({}, {"acknowledge_metadata_only": False}, {"acknowledge_metadata_only": "true"}):
+        assert client.post(url, headers=headers, json={**body, **extra}).status_code == 422
+    assert process_imports(settings()) == 0
+    response = client.post(url, headers=headers, json={**body, "acknowledge_metadata_only": True})
+    assert response.status_code == 202, response.text
+    assert process_imports(settings()) == 1
+    job = client.get(url, headers=headers).json()["imports"][0]
+    assert job["state"] == "COMPLETED" and job["producer_run_id"] is None
+    resource = client.get(f"/v1/projects/{project_id}/resources/{job['resource_id']}", headers=headers).json()
+    assert resource["status"] == "REMOTE_UNVERIFIED"
+    revision = resource["latest_revision"]
+    assert revision["bytes"] == 0 and revision["locations"][0]["scheme"] == "remote"
+    assert revision["scientific_metadata"]["verification_scope"] == "REMOTE_UNVERIFIED"
+    assert revision["scientific_metadata"]["payload_verified"] is False
+
+
+def test_native_scheduler_rechecks_pending_imports(client, headers, project_id, monkeypatch):
+    from studio_api.db import session_scope
+    from studio_api.models import ImportJob
+
+    monkeypatch.setattr(settings(), "native_only", True)
+    url = f"/v1/projects/{project_id}/imports"
+    rejected = client.post(url, headers=headers, json={"name": "pair", "mode": "prepared_assets"})
+    assert rejected.status_code == 422 and rejected.json()["error"]["code"] == "PREPARATION_UNAVAILABLE"
+    assert client.get(url, headers=headers).json()["total"] == 0
+    with session_scope() as session:
+        for mode, state in (("prepared_assets", "QUEUED"), ("prepared_assets", "PREPARING"), ("remote", "QUEUED")):
+            session.add(
+                ImportJob(
+                    project_id=project_id,
+                    source_kind=mode,
+                    source_path="https://example.org/data.zarr",
+                    state=state,
+                    created_by="dev",
+                )
+            )
+    process_imports(settings())
+    assert process_imports(settings()) == 0
+    jobs = client.get(url, headers=headers).json()["imports"]
+    assert len(jobs) == 3
+    for job in jobs:
+        assert job["state"] == "FAILED" and job["resource_id"] is None and job["producer_run_id"] is None
+        assert ("historical preparation worker" if job["mode"] == "prepared_assets" else "disabled") in job["error"]
+    assert client.get(f"/v1/projects/{project_id}/runs", headers=headers).json()["total"] == 0
+
+
+def test_exact_tag_membership_and_shared_limits(client, headers, project_id):
+    source = settings().import_root_paths[-1] / "tagged.npy"
+    source.write_bytes(npy_bytes(np.ones((2, 2, 2), dtype="u1")))
+    base = f"/v1/projects/{project_id}"
+    body = {"name": "tagged", "mode": "register", "source_path": str(source)}
+    tags = ["alphabet", "A%_ña", "x" * 80] + [str(i) for i in range(47)]
+    created = client.post(base + "/imports", headers=headers, json={**body, "tags": tags})
+    assert created.status_code == 202
+    assert process_imports(settings()) == 1
+    url = base + "/resources"
+    row = client.get(url, headers=headers, params={"tag": "A%_ña"}).json()["resources"][0]
+    assert row["tags"] == tags
+    for tag in ("alpha", "A%_", "a%_ña"):
+        assert client.get(url, headers=headers, params={"tag": tag}).json()["resources"] == []
+    detail = f"{url}/{row['id']}"
+    for invalid in (tags + ["extra"], ["x" * 81]):
+        assert client.post(base + "/imports", headers=headers, json={**body, "tags": invalid}).status_code == 422
+        assert client.patch(detail, headers=headers, json={"tags": invalid}).status_code == 422
+    assert client.patch(detail, headers=headers, json={"tags": tags[::-1]}).json()["tags"] == tags[::-1]
 
 
 def test_register_import_does_not_copy_payload(client, headers, project_id):

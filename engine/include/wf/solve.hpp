@@ -5,6 +5,8 @@
 /// Guide: docs/ref/native-solve.md
 
 #include "wf/workflow.hpp"
+#include <functional>
+#include <optional>
 
 namespace wf::flow {
 
@@ -52,10 +54,18 @@ struct Verification {
 Solution solve(const Observations&, const Geometry&, const SolveOptions&, const Constraints& = {});
 /// Two-level Schwarz solve with options.chunk, halo and coarse settings.
 Solution solve_schwarz(const Observations&, const Geometry&, SolveOptions, const Constraints& = {});
+/// Report the relative residual from iteration zero. A nonzero callback
+/// return aborts the solve and returns nullopt. Callback exceptions propagate.
+std::optional<Solution> solve_schwarz(const Observations&, const Geometry&, SolveOptions, const Constraints&,
+                                      const std::function<int(std::size_t,double)>& progress);
 /// Robust relations solve (Huber rows and lower bounds).
 Solution solve_relations(const Observations&, const Geometry&, SolveOptions, const Constraints& = {});
 /// Solve and require the field-error certificate of options.field_atol.
 Solution solve_certified(const Observations&, const Geometry&, const SolveOptions&, const Constraints& = {});
+
+/// Evaluate consensus-v1 rows at a ZYX field. Publish residual.npy and the
+/// energy receipt in a new directory. Center weights affect only residuals.
+std::string evaluate_consensus(const Path& config, const Path& output);
 
 /// Evaluate the original grid, references, pairs and unexpanded consensus
 /// equations at the supplied field. This check does not invoke a solver.

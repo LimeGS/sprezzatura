@@ -6,16 +6,16 @@ import hashlib
 import json
 import os
 import stat
+import tempfile
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi.responses import Response, StreamingResponse
+from fastapi.responses import Response
 from sqlalchemy import select
-from starlette.background import BackgroundTask
 
 from ..errors import ApiError
 from ..models import Attempt
-from ..storage import secure_join
+from ..storage import ProductResponse, secure_join
 from . import science
 from .paths import data_root, mesh_output_path
 
@@ -170,13 +170,15 @@ def resolve_model(session, run, model_id: str) -> dict:
     raise ApiError(404, "MESH_MODEL_NOT_FOUND", "Mesh model not found in this run")
 
 
-def component(session, run, model_id: str, part: str) -> Response:
+def component(session, run, model_id: str, part: str, *, ranged: bool = False) -> Response:
     try:
         model = resolve_model(session, run, model_id)
         if part != "original" and not model["modes"]["3d"]["available"]:
             raise ValueError(model["modes"]["3d"]["reason"])
         headers = {
             "X-Studio-Mesh-Binding": model["binding"],
+            "ETag": f'"{model["binding"]}-{part}"',
+            "Accept-Ranges": "bytes",
             "X-Content-Type-Options": "nosniff",
             "Cache-Control": "no-store",
         }
@@ -189,20 +191,8 @@ def component(session, run, model_id: str, part: str) -> Response:
             headers["Content-Length"] = str(info.st_size)
             headers["Content-Disposition"] = "attachment; filename*=utf-8''" + quote(model["_path"].name)
 
-            def chunks():
-                with stream:
-                    while block := stream.read(1 << 20):
-                        if signature(os.fstat(stream.fileno()))[:-1] != model["_signature"][:-1]:
-                            raise ValueError("Original changed during download")
-                        yield block
-
-            return StreamingResponse(
-                chunks(),
-                media_type="application/octet-stream",
-                headers=headers,
-                background=BackgroundTask(stream.close),
-            )
-        if part == "original" or model["_family"] == "obj" and part == "geometry":
+            return ProductResponse(stream, media_type="application/octet-stream", headers=headers)
+        if model["_family"] == "obj" and part == "geometry":
             raw = _read(model["_path"])
             media = "text/plain" if model["_path"].suffix == ".obj" else "application/octet-stream"
             headers["Content-Disposition"] = 'attachment; filename="mesh' + model["_path"].suffix + '"'
@@ -218,6 +208,15 @@ def component(session, run, model_id: str, part: str) -> Response:
             )
         if resolve_model(session, run, model_id)["binding"] != model["binding"]:
             raise ValueError("Display source changed while reading")
+        if ranged:
+            stream = tempfile.TemporaryFile()
+            try:
+                stream.write(raw)
+                stream.seek(0)
+                return ProductResponse(stream, media_type=media, headers=headers)
+            except BaseException:
+                stream.close()
+                raise
         return Response(raw, media_type=media, headers=headers)
     except (ValueError, OSError, KeyError, TypeError, IndexError) as error:
         raise ApiError(409, "MESH_DISPLAY_UNAVAILABLE", str(error)[:250]) from error

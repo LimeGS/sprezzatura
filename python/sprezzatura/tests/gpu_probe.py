@@ -5,7 +5,6 @@ from __future__ import annotations
 import hashlib
 import subprocess
 import sys
-from pathlib import Path
 from uuid import UUID
 
 
@@ -16,9 +15,7 @@ def gpu_inventory(torch):
     physical = subprocess.check_output(
         ["nvidia-smi", "--query-gpu=uuid", "--format=csv,noheader"], text=True
     )
-    boards = {
-        UUID(line.strip().removeprefix("GPU-")) for line in physical.splitlines()
-    }
+    boards = {UUID(line.strip().removeprefix("GPU-")) for line in physical.splitlines()}
     devices = {}
     for index in (0, 1):
         props = torch.cuda.get_device_properties(index)
@@ -58,9 +55,7 @@ def main(argv: list[str]) -> None:
     elif len(argv) == 2 and argv[0] == "session":
         session(int(argv[1]))
     else:
-        raise SystemExit(
-            "usage: gpu_probe.py inventory | session COUNT"
-        )
+        raise SystemExit("usage: gpu_probe.py inventory | session COUNT")
 
 
 if __name__ == "__main__":

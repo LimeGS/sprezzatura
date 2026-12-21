@@ -38,6 +38,12 @@ def test_admin_registries_return_ids(client, headers):
     runtime = client.post("/v1/admin/runtimes", headers=headers, json={"name": "test cpu", "kind": "cpu"})
     assert runtime.status_code == 201, runtime.text
     assert runtime.json()["id"]
+    assert runtime.json()["status"] == "UNQUALIFIED"
+    for kind, cuda in (("cpu", True), ("cuda", False)):
+        denied = client.post("/v1/admin/runtimes", headers=headers, json={"name": kind, "kind": kind, "cuda": cuda})
+        assert denied.status_code == 422
+    gpu = client.post("/v1/admin/runtimes", headers=headers, json={"name": "test cuda", "kind": "cuda"})
+    assert gpu.status_code == 201 and gpu.json()["cuda"] and gpu.json()["status"] == "UNQUALIFIED"
     tool = client.post(
         "/v1/admin/model-tools", headers=headers, json={"name": "test tool", "kind": "tool", "version": "1"}
     )
@@ -62,6 +68,16 @@ def test_evaluation_returns_id(client, headers, project_id):
     )
     assert evaluation.status_code == 201, evaluation.text
     assert evaluation.json()["id"] and evaluation.json()["created_at"]
+
+
+def test_storage_boundaries(client, headers, project_id):
+    base = f"/v1/projects/{project_id}/storage"
+    for delta in (-1, 0, 1):
+        amount = (64 << 40) + delta
+        response = client.post(base + "/reservations", headers=headers, json={"bytes": amount})
+        assert response.status_code == (422 if delta > 0 else 201)
+    for action, body in (("preview", {"dry_run": False}), ("apply", {}), ("apply", {"dry_run": 0})):
+        assert client.post(f"{base}/retention/{action}", headers=headers, json=body).status_code == 422
 
 
 def test_archive_and_restore_return_ids(client, headers, project_id):

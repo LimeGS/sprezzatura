@@ -62,6 +62,23 @@ of `STUDIO_MAX_IMPORT_BYTES` and available disk space for expanded files.
 
 ## Direct API and MCP
 
+`GET /openapi.json` publishes each operation's result contract under `responses`.
+The operation and the corresponding MCP `outputSchema` carry `x-studio-result-version` (`1.0.0`).
+Resolve HTTP schema references against the OpenAPI document. Each MCP schema contains its own definitions.
+The schemas describe the serialized responses; Studio does not filter results through these schemas.
+
+For delegated calls, validate `structuredContent` as an object containing `status`, `headers` and exactly one
+of `body` or `body_base64`. JSON results and Studio errors use `body`. A text range error uses a string;
+an empty response uses `null`. A nonempty download uses `body_base64`, including OBJ text and partial responses.
+HTTP 204 has no content. MCP requests finite JSON events; HTTP also supports `text/event-stream`.
+An MCP transport rejection before HTTP dispatch can return a text error without `structuredContent`.
+
+The run history response schema accepts records from both historical and native deployments.
+In native mode `allowed_actions` and `stage_operations` are empty arrays, and `stage_parameters`
+and `resume_parameters` are empty objects. Clients must use the values returned by the active
+deployment to enable controls. The shared history schema preserves the types of older records;
+it does not grant permission to invoke an action.
+
 Discover supported operations at `GET /v1/operations`. In native mode the service exposes these tools at `/mcp`.
 
 | Tool | Use |

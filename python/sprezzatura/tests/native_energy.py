@@ -1,12 +1,13 @@
 """Check host field decisions against analytic cases and exact rational data."""
 
-import tempfile
 import sys
+import tempfile
 import unittest
 from fractions import Fraction
 from pathlib import Path
 
 import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from oracle import Constraints, exact_residual_squared, field_residual
 from sprezzatura import EngineError, checkpoint
@@ -41,6 +42,28 @@ def finish(job, proposal, rows=None, damp=False, guard=True, shape=None):
 
 
 class Energy(unittest.TestCase):
+    def test_field_receipt_schema_matches_both_criteria(self):
+        from typing import get_type_hints
+
+        from sprezzatura.field import FieldInfo, solve_field
+
+        target = np.zeros((1, 1, 7, 3))
+        target[..., 0] = 1.0
+        weights = np.ones(target.shape[:3])
+        _, plain = solve_field(target, weights)
+        _, certified = solve_field(target, weights, field_atol=1e-8)
+        self.assertEqual(plain.keys(), FieldInfo.__required_keys__)
+        self.assertEqual(certified.keys(), get_type_hints(FieldInfo).keys())
+        self.assertEqual(certified.keys() - plain.keys(), FieldInfo.__optional_keys__)
+        self.assertEqual(certified["field_atol"], 1e-8)
+        self.assertLessEqual(certified["field_error_bound"], 1e-8)
+        self.assertNotIn("field_error_bound", plain)
+        weights[..., 2:4] = 1e-250
+        _, unbounded = solve_field(target * 1e100, weights, field_atol=1e-8, maxiter=0)
+        self.assertEqual(unbounded.keys(), certified.keys())
+        self.assertIsNone(unbounded["field_error_bound"])
+        self.assertFalse(unbounded["converged"])
+
     def test_nominal_residual_matches_grouped_core_and_masks_fixed_equations(self):
         rng = np.random.default_rng(99)
         shape = (2, 3, 4)
@@ -60,6 +83,9 @@ class Energy(unittest.TestCase):
             result, field_residual(*args), atol=1e-13, rtol=1e-13
         )
         self.assertFalse(result[mask].any())
+        for device in ("other", None, "cuda", "cuda:0"):
+            with self.assertRaisesRegex(ValueError, "device"):
+                current_residual(*args[:-1], device)
         with self.assertRaisesRegex(ValueError, "boolean mask"):
             current_residual(*args[:-2], mask[..., :-1], "cpu")
 
@@ -242,6 +268,7 @@ class Energy(unittest.TestCase):
         self.assertEqual(check.state.anchors, 1)
         self.assertLess(check.state.upper, 1e-10)
         self.assertGreater(check.state.lower, 0.99)
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

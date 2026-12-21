@@ -485,10 +485,36 @@ def test_mesh_retry_output_cannot_escape_run_workspace(client, headers, project_
             mesh_output_path(run, str(Path(run.frozen_request["output"]).parents[1] / "other-run/cli-output"))
 
 
+def test_concurrent_geometry_declarations(client, headers, project_id):
+    from concurrent.futures import ThreadPoolExecutor
+    from threading import Barrier
+
+    source, _ = asset(project_id)
+    url = f"/v1/projects/{project_id}/mesh-sources"
+    gate = Barrier(2, timeout=10)
+
+    def submit(frame):
+        gate.wait()
+        body = {"source_id": source, "geometry": {**GEOMETRY, "frame": frame}}
+        return client.put(url + "/geometry", headers=headers, json=body)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(submit, ["one", "two"]))
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    winner = next(r.json()["geometry"] for r in responses if r.status_code == 200)
+    listed = client.get(url, headers=headers).json()["sources"]
+    assert next(s for s in listed if s["id"] == source)["geometry"] == winner
+
+
 def test_bare_npy_geometry_is_declared_once_and_prefilled(client, headers, project_id):
     source, _ = asset(project_id)
     url = f"/v1/projects/{project_id}/mesh-sources/geometry"
     declared = {k: v for k, v in GEOMETRY.items() if k != "shape_zyx"}
+    for extra in ({"shape_zyx": [2, 2, 2]}, {"shape_zyx": [5.0, 6, 7]}, {"extra": 2}):
+        response = client.put(url, headers=headers, json={"source_id": source, "geometry": declared | extra})
+        assert response.status_code == 422, response.text
+        listed = client.get(f"/v1/projects/{project_id}/mesh-sources", headers=headers).json()["sources"]
+        assert next(s for s in listed if s["id"] == source)["geometry"] is None
     response = client.put(url, headers=headers, json={"source_id": source, "geometry": declared})
     assert response.status_code == 200, response.text
     assert response.json()["geometry"] == GEOMETRY

@@ -1,6 +1,7 @@
 #pragma once
 
 #include "wf/afv.hpp"
+#include "product_sum.hpp"
 
 #include "wf/grid.hpp"
 #include "wf/json.hpp"
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <dlfcn.h>
 #include <fstream>
+#include <initializer_list>
 #include <memory>
 #include <openssl/evp.h>
 #include <optional>
@@ -291,22 +293,22 @@ inline Shape shape3(const Json& value) {
 inline Geometry calibration(const Json& h, const AfvOptions& options) {
     std::optional<Geometry> result;
     std::string source;
-    if (h.has("frame") && h.at("frame").has("source")) {
+    const auto& root = h.at("root");
+    if (h.has("frame") || root.has("coordinate_units"))
+        require(root.at("coordinate_units").str() == "voxel", "AFV requires voxel coordinates");
+    if (h.has("frame")) {
         const auto& frame = h.at("frame");
         const auto& original = frame.at("source");
-        const auto& root = h.at("root");
         source = identity(original.at("source").str());
         auto level = original.at("level").size_value();
         result = Geometry{vector3(frame.at("origin_xyz_um")), vector3(frame.at("spacing_xyz_um"))};
         require(frame.at("coordinate_order").str() == "XYZ" &&
                 frame.at("units").str() == "selected-source voxels" &&
-                root.at("coordinate_units").str() == "voxel" &&
                 frame.at("level").size_value() == level &&
                 root.at("vc_open_data_source_coordinate_level").size_value() == level &&
                 shape3(root.at("coordinate_base_shape_zyx")) == shape3(original.at("shape")) &&
                 result->origin == vector3(original.at("origin_xyz")) &&
-                result->spacing == vector3(original.at("spacing_xyz")) &&
-                (!root.has("source") || identity(root.at("source").str()) == source),
+                result->spacing == vector3(original.at("spacing_xyz")),
                 "conflicting AFV embedded coordinate frame");
     }
     if (!options.geometry_path.empty()) {
@@ -324,6 +326,8 @@ inline Geometry calibration(const Json& h, const AfvOptions& options) {
         throw std::invalid_argument("ambiguous AFV geometry, supply --fibres-geometry");
     }
     const auto frame = result.value();
+    require(!root.has("source") || identity(root.at("source").str()) == source,
+            "conflicting AFV source metadata");
     require(options.source.empty() || source == identity(options.source), "AFV source mismatch");
     for (double s : frame.spacing) require(s > 0, "invalid AFV voxel spacing");
     return frame;
@@ -342,10 +346,48 @@ inline Vec point(std::span<const unsigned char> bytes) {
     return p;
 }
 
+inline int product_sum_sign(std::initializer_list<std::pair<double,double>> terms) {
+    // Common integer grids: eight products of at most 2^50 sum exactly in FP64.
+    if (terms.size()>8) return exact_product_sum_sign(terms);
+    double sum=0;
+    for (auto [x,y]:terms) {
+        if (std::abs(x)>0x1p25 || std::abs(y)>0x1p25 || x!=std::trunc(x) || y!=std::trunc(y))
+            return exact_product_sum_sign(terms);
+        sum+=x*y;
+    }
+    return (sum>0)-(sum<0);
+}
+
 inline Vec to_local(Vec p, const Geometry& src, const PhysicalGrid& grid) {
     for (Index i = 0; i < 3; ++i) {
-        double world = checked(src.origin[i] + src.spacing[i] * p[i]);
-        p[i] = checked((world - grid.origin[i]) / grid.spacing[i]);
+        // Translate aligned crops in voxel units so an exact face stays on its node.
+        if (src.spacing[i]==grid.spacing[i]) {
+            if (src.origin[i]==grid.origin[i]) continue;
+            const double shift=std::round((grid.origin[i]-src.origin[i])/src.spacing[i]);
+            if (std::isfinite(shift) &&
+                !product_sum_sign({{src.origin[i],1},{shift,src.spacing[i]},{-grid.origin[i],1}})) {
+                const double local=checked(p[i]-shift);
+                // Preserve the side of a node when translation rounds onto it.
+                const double source_node=local+shift;
+                if (local==std::trunc(local) && p[i]!=source_node) {
+                    constexpr double inf=std::numeric_limits<double>::infinity();
+                    p[i]=std::nextafter(local,p[i]>source_node ? inf : -inf);
+                } else p[i]=local;
+                continue;
+            }
+        }
+        // Subtract origins first. Keep the subtraction error when the voxel offset cancels the shift.
+        const double delta=checked(src.origin[i]-grid.origin[i]);
+        const double part=delta-src.origin[i];
+        const double error=(src.origin[i]-(delta-part))-(grid.origin[i]+part);
+        const double local=checked((std::fma(src.spacing[i],p[i],delta)+error)/grid.spacing[i]);
+        const double node=std::nearbyint(local);
+        // Preserve the exact side of a node even when the quotient rounds onto it.
+        const int side=product_sum_sign({{src.origin[i],1},{src.spacing[i],p[i]},
+                                         {-grid.origin[i],1},{-grid.spacing[i],node}});
+        if (!side) p[i]=node;
+        else if ((side>0 && local>node) || (side<0 && local<node)) p[i]=local;
+        else p[i]=std::nextafter(node,std::copysign(std::numeric_limits<double>::infinity(),side));
     }
     return p;
 }

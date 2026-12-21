@@ -88,6 +88,20 @@ extern "C" int wf_consensus_eval_v1(const wf_consensus* handle, int op, const do
     });
 }
 
+extern "C" int wf_consensus_residual_v1(const wf_consensus* handle, const double* field,
+                                         size_t nodes, const double* center_weights, size_t rows,
+                                         double* output, size_t capacity, char* error) {
+    return guarded(error, 1, [&] {
+        require(handle && (!nodes || field) && (!rows || center_weights) && (!capacity || output),
+                "missing consensus handle or buffer");
+        require(nodes == handle->value.nodes() && rows == handle->value.rows() && capacity >= rows,
+                "incorrect consensus buffer sizes");
+        const auto result = handle->value.residual({field, nodes}, {center_weights, rows});
+        if (!result.empty()) std::copy(result.begin(), result.end(), output);
+        return 0;
+    });
+}
+
 extern "C" void wf_consensus_free_v1(wf_consensus* handle) {
     delete handle;
 }

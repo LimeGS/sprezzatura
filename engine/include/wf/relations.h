@@ -61,8 +61,18 @@ WF_NODISCARD int wf_relations_solve_v1(const wf_field_input_v1* field, const wf_
                                        double delta, double field_atol, size_t outer_iterations,
                                        int policy, double* output, size_t capacity, double* factors,
                                        size_t factor_count, wf_relation_iteration_v1* history,
-                                       size_t history_count, wf_relation_report_v1* report,
-                                       char error[256]);
+                                        size_t history_count, wf_relation_report_v1* report,
+                                        char error[256]);
+
+/// As wf_relations_solve_v1, with one inner iteration count per outer update.
+/// Supply a disjoint inner_counts array sharing history_count capacity with
+/// history, or NULL to omit counts. Read only report->iterations entries.
+WF_NODISCARD int wf_relations_solve_history_v1(
+    const wf_field_input_v1* field, const wf_field_input_v1* lower,
+    double delta, double field_atol, size_t outer_iterations, int policy,
+    double* output, size_t capacity, double* factors, size_t factor_count,
+    wf_relation_iteration_v1* history, size_t* inner_counts, size_t history_count,
+    wf_relation_report_v1* report, char error[256]);
 
 #ifdef __cplusplus
 }

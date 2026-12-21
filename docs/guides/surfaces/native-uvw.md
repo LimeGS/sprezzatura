@@ -48,6 +48,13 @@ with one texture coordinate per vertex.
   the CT metadata digest and the grid. It reads the canvas, frame and W
   from the receipt. A metadata encoding that differs from the canonical
   digest can cause rejection.
+- In Studio, bind the complete Original directory and CT source as
+  verified project revisions. Keep the CT source directory name and
+  level layout. The worker checks the source name, level, grid, shape
+  and metadata against the ledger-bound receipt. It reads only the
+  staged CT. The writer's absolute path is never resolved. The revision
+  pins the supplied bytes; the historical metadata digest alone cannot
+  establish that the writer saw those same CT samples.
 - For a detached Original map, replace `mesh` with `map` and
   `map_sha256`. Give the path to `map.npz` and its trusted SHA-256.
   Keep the canvas, W and output frame in the recipe. The map stores

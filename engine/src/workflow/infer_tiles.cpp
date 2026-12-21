@@ -578,7 +578,7 @@ Json finish(const Plan& p,const Json& request,const Json& identity,
 std::string infer_tiles(const Path& config,const Path& provider,const Path& checkpoint,
                         const std::string& model,const std::string& device,const RunOptions& o) {
     require(o.output.has_filename() && o.output.filename()!="." && o.output.filename()!=".." &&
-            !o.iterations && o.until.empty(),"expected a batch output directory");
+            !o.iterations && o.until.empty() && !o.keep_sweeps,"expected a batch directory without solver controls");
     require(o.binary_sha256.size()==64 &&
             o.binary_sha256.find_first_not_of("0123456789abcdef")==std::string::npos,
             "invalid caller identity");

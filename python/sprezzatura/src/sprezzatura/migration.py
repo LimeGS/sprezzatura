@@ -229,10 +229,19 @@ def _check_inventory(manifest, order):
         for item in history
     ):
         raise ValueError("invalid checkpoint sweep history")
+    if "sweeps" in identity and (
+        type(identity["sweeps"]) is not int
+        or type(sweep) is not int
+        or sweep > identity["sweeps"]
+    ):
+        raise ValueError("checkpoint cursor exceeds run budget")
+    colours = identity.get("colours", 0)
+    if type(colours) is not int or colours not in (0, 8):
+        raise ValueError("invalid colour setting")
     if (
         order is not None
         or identity.get("order_scope") == "partial"
-        or (sweep == 1 and cursor and cursor != total)
+        or ((sweep == 1 or colours) and cursor and cursor != total)
     ):
         total = _check_order(manifest, grid, order)
     if (

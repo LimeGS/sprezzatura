@@ -5,7 +5,7 @@
 #include "sweep_scratch.hpp"
 #include "qual_pages.hpp"
 #include "fibre_pair_pages.hpp"
-#include "wf/afv.hpp"
+#include "afv_recipe.hpp"
 #include "../solvers/gauge.hpp"
 
 #include <memory>
@@ -65,6 +65,25 @@ class StencilStore {
         record(Page{rows,rows+n},shape); // Decode and validate all slots, including integral node IDs.
         rows+=n;
     }
+    // Expand one bounded CSR page for the existing fixed-width restriction kernel.
+    void csr_page(const Page& page,Constraints& c) const {
+        const auto ptr=members.at("indptr_v1").crop(Dims{page.first},Dims{page.end+1});
+        const auto first=static_cast<Index>(ptr.data.front()),last=static_cast<Index>(ptr.data.back());
+        const auto n=page.end-page.first;
+        const auto columns=members.at("nodes").crop(Dims{first},Dims{last});
+        const auto values=members.at("coefficients").crop(Dims{first},Dims{last});
+        c.nodes={{n,width},Values(n*width),columns.dtype};
+        c.coefficients={{n,width},Values(n*width),values.dtype};
+        for (Index i=0;i<n;++i) {
+            const auto begin=static_cast<Index>(ptr.data[i])-first;
+            const auto end=static_cast<Index>(ptr.data[i+1])-first;
+            for (Index k=begin;k<end;++k) {
+                check(k==begin || columns.data[k-1]<columns.data[k],"CSR columns must be sorted and distinct");
+                c.nodes.data[i*width+k-begin]=columns.data[k];
+                c.coefficients.data[i*width+k-begin]=values.data[k];
+            }
+        }
+    }
     Archive load(const Page& page) const {
         if (fibres) {
             const auto n=page.end-page.first;
@@ -80,8 +99,11 @@ class StencilStore {
         const Dims start{page.first},end{page.end};
         const Dims lower{page.first,0},upper{page.end,width};
         Constraints c;
-        c.nodes=members.at("nodes").crop(lower,upper);
-        c.coefficients=members.at("coefficients").crop(lower,upper);
+        if (members.contains("indptr_v1")) csr_page(page,c);
+        else {
+            c.nodes=members.at("nodes").crop(lower,upper);
+            c.coefficients=members.at("coefficients").crop(lower,upper);
+        }
         c.groups=members.at("groups").crop(start,end);
         const auto& weights=members.at("weights");
         const auto& targets=members.at("targets");
@@ -100,7 +122,7 @@ class StencilStore {
     // before requiring exact shift invariance. A label can recur in any page.
     // If too many groups are live, retry disjoint label ranges in file order.
     template<class Precision> bool scan_gauge(bool exact) const {
-        std::vector<std::pair<Label,Label>> ranges{{-1,1LL<<53}};
+        std::vector<std::pair<Label,Label>> ranges{{-1,INT64_MAX}};
         const Index limit=std::max<Index>(1,std::min<Index>(4096,65536/width));
         while (!ranges.empty()) {
             const auto [low,high]=ranges.back();
@@ -167,10 +189,12 @@ public:
     StencilStore(const StencilStore&)=delete;
     StencilStore& operator=(const StencilStore&)=delete;
     Index size() const { return rows; }
-    bool grouped() const {
-        if (pages.empty()) return std::any_of(resident.groups.begin(),resident.groups.end(),
-                                              [](Label label){return label>=0;});
-        return std::any_of(pages.begin(),pages.end(),[](const Page& p){return p.maximum>=0;});
+    void validate_loss(bool robust) const {
+        if (!robust) return;
+        const bool grouped=pages.empty() ?
+            std::any_of(resident.groups.begin(),resident.groups.end(),[](Label label){return label>=0;}) :
+            std::any_of(pages.begin(),pages.end(),[](const Page& p){return p.maximum>=0;});
+        check(!grouped,"robust sweeps do not support consensus groups");
     }
     bool absolute(bool fp32=false) const {
         if (pages.empty()) return resident.absolute(fp32);
@@ -188,7 +212,7 @@ public:
         return false;
     }
 
-    void read(const Recipe& r,const Path& observed,Index count,const Path& parent) {
+    void read(const Recipe& r,const Path& observed,Index count,const Path& parent,Index* cuts=nullptr) {
         if (r.afv || r.fibre_pairs || r.qual) {
             fibres=std::make_unique<Scratch>(parent);
             width=16;
@@ -224,13 +248,9 @@ public:
                 return;
             }
             AfvOptions options;
-            options.geometry_path=r.afv_geometry.path;
-            options.source=r.afv_source;
-            options.max_pairs=r.max_pairs;
-            options.lags_um=r.lags_um;
-            options.long_weight=r.long_weight;
             options.support_at=support_at;
-            afv_pages(r.afv.path,r.shape,r.geometry,r.fibre_weight,options,emit);
+            options.cuts=cuts;
+            afv_recipe_pages(r,options,emit);
             return;
         }
         if (r.qual) {
@@ -241,17 +261,41 @@ public:
             },parent);
             return;
         }
-        members=arrays::unpack_npz(r.constraints.path,parent,
-                           {"nodes","coefficients","groups","weights","targets","shape_zyx"});
+        const auto keys=npz_keys(r.constraints.path);
+        const bool csr=std::find(keys.begin(),keys.end(),"indptr_v1")!=keys.end();
+        members=csr ? arrays::unpack_npz(r.constraints.path,parent,
+                            {"nodes","coefficients","groups","weights","targets","shape_zyx","indptr_v1"})
+                    : arrays::unpack_npz(r.constraints.path,parent,
+                            {"nodes","coefficients","groups","weights","targets","shape_zyx"});
         check(members.at("shape_zyx").shape==Dims{3},"invalid constraint grid");
         const auto dims=members.at("shape_zyx").crop({},{});
         check(dims.dtype.find_first_of("iu")!=std::string::npos &&
               std::equal(dims.data.begin(),dims.data.end(),r.shape.begin()),"constraint grid differs");
         const auto extent=members.at("nodes").shape;
-        check(extent.size()==2 && extent[1] && members.at("coefficients").shape==extent,
-              "expected [rows,slots] node and coefficient arrays");
-        rows=extent[0];
-        width=extent[1];
+        check(members.at("coefficients").shape==extent,"coefficient/stencil shape mismatch");
+        if (csr) {
+            const auto& offsets=members.at("indptr_v1");
+            check(extent.size()==1 && offsets.shape.size()==1 && offsets.shape[0],"expected flat CSR arrays");
+            rows=offsets.shape[0]-1;
+            width=1;
+            Index previous=0;
+            for (Index i=0;i<=rows;i+=4096) {
+                const auto ptr=offsets.crop(Dims{i},Dims{std::min(i+4096,rows+1)});
+                check(ptr.dtype.find_first_of("iu")!=std::string::npos,"integer CSR offsets required");
+                check(i || ptr.data.front()==0,"invalid first CSR offset");
+                for (double v:ptr.data) {
+                    check(v>=previous && v<=extent[0] && std::trunc(v)==v,"invalid CSR offsets");
+                    const auto next=static_cast<Index>(v);
+                    width=std::max(width,next-previous);
+                    previous=next;
+                }
+            }
+            check(previous==extent[0] && width<=65536,"invalid CSR endpoint or oversize row");
+        } else {
+            check(extent.size()==2 && extent[1],"expected [rows,slots] node and coefficient arrays");
+            rows=extent[0];
+            width=extent[1];
+        }
         nodes=count;
         check(members.at("groups").shape==Dims{rows},"invalid group shape");
         auto scalar=[&](const Dims& shape) {

@@ -95,10 +95,11 @@ Vector ConsensusOperator::apply(std::span<const double> field) const {
 
 Vector ConsensusOperator::adjoint(std::span<const double> values) const {
     validate(values, rows());
-    Vector out(nodes());
+    Vector out(nodes()), correction(nodes());
     for (std::size_t i = 0; i < rows(); ++i)
         for (auto [node, a] : rows_[i].terms)
-            out[node] = checked(out[node] + multiply(a, values[i]));
+            accumulate(out[node], correction[node], multiply(a, values[i]));
+    for (std::size_t i = 0; i < nodes(); ++i) out[i] = checked(out[i] + correction[i]);
     return out;
 }
 

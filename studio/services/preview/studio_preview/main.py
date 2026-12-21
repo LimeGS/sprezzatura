@@ -111,20 +111,8 @@ def tile(payload: TileRequest, x_preview_token: Annotated[str | None, Header()] 
     path = Path(payload.path)
     if not path.is_dir() or not _inside(path):
         return JSONResponse(status_code=403, content={"detail": "tile source is outside managed roots"})
-    key = "|".join(
-        [
-            str(path),
-            payload.level,
-            payload.plane,
-            str(payload.index),
-            ",".join(map(str, payload.window)),
-            str(payload.vmin),
-            str(payload.vmax),
-        ]
-    )
-    cached = CACHE.get(key)
-    if cached is not None:
-        return Response(content=cached, media_type="image/png", headers={"X-Cache": "HIT"})
+    if not payload.level or Path(payload.level).name != payload.level or payload.level == "..":
+        return JSONResponse(status_code=422, content={"detail": "invalid array level"})
     if not SEMAPHORE.acquire(blocking=False):
         return JSONResponse(status_code=429, content={"detail": "preview pool is busy"}, headers={"Retry-After": "1"})
     try:
@@ -140,6 +128,11 @@ def tile(payload: TileRequest, x_preview_token: Annotated[str | None, Header()] 
             chunks *= int(np.ceil((hi - lo) / meta.chunks[axis])) + 1
             if chunks > MAX_CHUNKS:
                 return JSONResponse(status_code=413, content={"detail": "tile exceeds the chunk budget"})
+        version = zarr2.region_version(path / payload.level, meta, start, stop)
+        key = repr((payload.model_dump_json(), meta, version))
+        cached = CACHE.get(key)
+        if cached is not None:
+            return Response(content=cached, media_type="image/png", headers={"X-Cache": "HIT"})
         values, present = zarr2.read_region(path, start, stop, level=payload.level)
         plane_values = np.squeeze(values, axis=index_axis)
         plane_present = np.squeeze(present, axis=index_axis)

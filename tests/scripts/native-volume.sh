@@ -52,6 +52,11 @@ cat >"$t/scan/volume.json" <<'JSON'
 {"schema":"sprezzatura-volume-v1","source":"source.json",
  "surface":{"slab_cells":2,"level":2.15,"pitch_um":1,"offsets_um":[-1.5,0,1.5]}}
 JSON
+for bad in '"halo":2' '"preconditioner":"other"' '"dtype":"float32"' '"chunk":0' '"maxiter":1000001' '"rtol":1' '"local_rtol":0' '"local_maxiter":0'; do
+    sed "s/\"solver\":{.*}}/\"solver\":{$bad}}/" "$t/scan/source.json" >"$t/scan/invalid-solver.json"
+    reject scroll prepare --config "$t/scan/invalid-solver.json" --output "$t/invalid-solver"
+    test ! -e "$t/invalid-solver"
+done
 # Direct SLIM is opt-in. A pinned, deliberately unloadable file lets a CPU
 # host check preflight, resume identity and failure at the projection boundary.
 printf abc >"$t/invalid.so"
@@ -90,9 +95,12 @@ for invalid in '"levels":[]' '"levels":[2,2]' '"pitch_um":1' '"levels":[3,2,5]';
     test ! -e "$t/invalid"
 done
 volume=(scroll run --config "$t/scan/volume.json" --output "$t/v")
-invoke "${volume[@]}" --sweeps 0 | grep -q PAUSED
+reject "${volume[@]}" --keep-sweeps 0
+test ! -e "$t/v"
+invoke "${volume[@]}" --sweeps 0 --keep-sweeps 2 | grep -q PAUSED
 test ! -e "$t/v/products"
-invoke "${volume[@]}" | grep -q '"global_converged":true'
+invoke "${volume[@]}" --keep-sweeps 1 | grep -q '"global_converged":true'
+test -f "$t/v/solve/sweep-0/PRUNED" && test ! -e "$t/v/solve/sweep-0/field.npy"
 invoke "${volume[@]}" >"$t/verified"
 grep -q COMPLETE "$t/verified"
 invoke verify-tifxyz --source "$t/v/products/render/data/tifxyz" | grep -q PASS

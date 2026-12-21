@@ -378,9 +378,27 @@ void nonlinear() {
           history[report.iterations - 1].measured && factors[4] < 0.11 &&
           std::abs(b.field[2] - 5.0 / 19) <= report.bound && report.bound <= 1e-8,
           "profiled Huber result");
+    const auto outer=report.iterations;
+    size_t counts[100]{};
+    check(!wf_relations_solve_history_v1(&p, nullptr, 1, 1e-8, 100, WF_FIELD_JACOBI, b.field.data(),
+                                         5, factors, 5, history, counts, 100, &report, error), error);
+    check(report.iterations==outer && counts[outer-1]==report.inner.iterations, "inconsistent relation counts");
+    for (size_t i=0;i<outer;++i) check(counts[i]==1,"one free node requires one PCG update");
 }
 
 void schwarz() {
+    wf_field_input_v1 defaults{};
+    wf_schwarz_options_v1 local{};
+    int policy = -1;
+    check(!wf_solver_profile_v1("python-v1", "schwarz", &defaults, &policy, &local)
+          && defaults.rtol == 1e-6 && defaults.maxiter == 50 && policy == WF_FIELD_AMG
+          && local.local_rtol == 1e-8 && local.coarse_factor == 8, "Python Schwarz profile");
+    check(!wf_solver_profile_v1("native-v1", "pcg", &defaults, &policy, nullptr)
+          && defaults.rtol == 1e-8 && defaults.maxiter == 4000 && policy == WF_FIELD_JACOBI,
+          "native PCG profile");
+    check(wf_solver_profile_v1("other", "pcg", &defaults, &policy, nullptr)
+          && wf_solver_profile_v1("native-v1", "schwarz", &defaults, &policy, nullptr),
+          "invalid solver profile");
     Block b(12);
     b.fixed[0] = 2;
     for (size_t i = 0; i < b.field.size(); ++i) b.target[3 * i] = 1;
@@ -393,6 +411,7 @@ void schwarz() {
                                    &report, callback, nullptr, error);
     };
     check(solve([](void*, size_t, double) { return 1; }), "ignored cancellation");
+    check(solve([](void*, size_t i, double) { return i==1 ? -1 : 0; }), "ignored positive-iteration cancellation");
     check(!solve(nullptr), error);
     options.preconditioner=WF_FIELD_AUTO;
     check(!solve(nullptr), error);

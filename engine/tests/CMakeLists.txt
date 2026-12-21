@@ -128,10 +128,14 @@ if(TARGET sprezzatura_sdk)
       message(FATAL_ERROR "Incomplete Python workflow SDK test inputs")
     endif()
     find_package(Python3 REQUIRED COMPONENTS Interpreter)
+    add_test(NAME workflow-sdk-inference
+             COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/python/sprezzatura/tests/inference_parity.py"
+                     $<TARGET_FILE:sprezzatura> $<TARGET_FILE:workflow_infer_tiles_test>
+                     $<TARGET_FILE:workflow_fibre_stream_test> $<TARGET_FILE:workflow_winding_stream_test>)
     add_test(NAME workflow-sdk-python
              COMMAND Python3::Interpreter "${PROJECT_SOURCE_DIR}/python/sprezzatura/tests/workflow_sdk.py"
                      "${CMAKE_BINARY_DIR}/sdk-python-test")
-    set_tests_properties(workflow-sdk-python PROPERTIES ENVIRONMENT
+    set_tests_properties(workflow-sdk-python workflow-sdk-inference PROPERTIES ENVIRONMENT
       "SPREZZATURA_LIBRARY=$<TARGET_FILE:sprezzatura_sdk>;PYTHONPATH=${PROJECT_SOURCE_DIR}/python/sprezzatura/src")
     if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND EXISTS "${PROJECT_SOURCE_DIR}/.git")
       add_test(NAME workflow-sdk-package COMMAND bash "${PROJECT_SOURCE_DIR}/tests/scripts/check-cpp-package.sh"

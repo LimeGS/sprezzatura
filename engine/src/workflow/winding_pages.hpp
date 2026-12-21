@@ -12,13 +12,25 @@ inline constexpr std::size_t maximum=1U<<20;
 inline Path name(const Path& dir,bool input,std::size_t i) {
     return dir/((input ? "windows-" : "signed-tiles-")+std::to_string(i)+".json");
 }
+inline std::size_t page_count(const Json& root) {
+    std::size_t n;
+    try { n=root.at("count").size_value(); }
+    catch (const std::invalid_argument& e) { throw std::invalid_argument(std::string("count: ")+e.what()); }
+    if (!root.at("pages").is_array()) throw std::invalid_argument("expected pages array");
+    const auto& hashes=root.at("pages").array();
+    if (!n || n>maximum || hashes.size()!=(n+width-1)/width)
+        throw std::invalid_argument("invalid winding pages or count");
+    for (std::size_t i=0;i<hashes.size();++i)
+        if (!hashes[i].is_string())
+            throw std::invalid_argument("invalid winding pages["+std::to_string(i)+"]");
+    return hashes.size();
+}
 // The root fixes order and page boundaries. Never resolve user-supplied paths.
 template<class Visit>
 void visit(const Json& root,const Path& dir,bool input,Visit consume) {
+    page_count(root);
     const auto n=root.at("count").size_value();
     const auto& hashes=root.at("pages").array();
-    if (!n || n>maximum || hashes.size()!=(n+width-1)/width)
-        throw std::invalid_argument("invalid winding page count");
     for (std::size_t i=0;i<hashes.size();++i) {
         const auto path=name(dir,input,i);
         const auto& expected=hashes[i].str();

@@ -87,8 +87,10 @@ def list_imports(
     statement = select(ImportJob).where(ImportJob.project_id == context.project.id)
     if state:
         statement = statement.where(ImportJob.state == state)
-    total = session.scalar(select(func.count(ImportJob.id)).where(ImportJob.project_id == context.project.id))
-    jobs = list(session.scalars(statement.order_by(ImportJob.created_at.desc()).offset(offset).limit(limit + 1)))
+    total = session.scalar(statement.with_only_columns(func.count(ImportJob.id)))
+    jobs = list(
+        session.scalars(statement.order_by(ImportJob.created_at.desc(), ImportJob.id).offset(offset).limit(limit + 1))
+    )
     has_more = len(jobs) > limit
     jobs = jobs[:limit]
     return {
@@ -185,8 +187,10 @@ def list_resources(
                 func.lower(cast(Resource.tags, String)).like(pattern),
             )
         )
-    if tag:
-        statement = statement.where(Resource.tags.contains([tag]))
+    if tag is not None:
+        expand = func.json_each if session.get_bind().dialect.name == "sqlite" else func.jsonb_array_elements_text
+        values = expand(Resource.tags).table_valued("value")
+        statement = statement.where(select(1).select_from(values).where(values.c.value == tag).exists())
     rows = list(
         session.scalars(statement.order_by(Resource.created_at.desc(), Resource.id).offset(offset).limit(limit + 1))
     )

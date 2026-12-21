@@ -2,6 +2,7 @@
 #include "worker.hpp"
 #include "safe_io.hpp"
 #include "wf/pipeline.hpp"
+#include "wf/stream_verify.hpp"
 #include "transactions.hpp"
 
 #include <algorithm>
@@ -232,15 +233,16 @@ struct Attempt {
         return {record,code};
     }
 
-    Outcome failure(const std::string& status,int code,std::string message) const {
+    Outcome failure(const std::string& status,int code,std::string message,bool refused=false) const {
         message=printable(std::move(message),1024);
         auto error=event(id,digest,status);
+        if (refused) error["verification_refused"]=Json(true);
         error["error"]=Json(std::move(message));
         return publish(status,code,Json(std::move(error)).dump());
     }
 
     Outcome run(const Path& root,const Path& queue,const std::string& binary,
-                const std::function<bool()>& stop) const {
+                const std::function<bool()>& stop,const Json& policy) const {
         Outcome result;
         try {
             const auto job=read_json(claimed);
@@ -249,7 +251,9 @@ struct Attempt {
             const auto relative=workspace.lexically_relative(root);
             require(!relative.empty() && *relative.begin()!=".." && workspace!=root &&
                     *relative.begin()!=queue.filename(),"queue: choose a workspace outside queue");
-            result=workflow_worker(root,claimed,binary,stop);
+            result=workflow_worker(root,claimed,binary,stop,&policy);
+        } catch (const VerificationRefused& error) {
+            return failure("FAILED",1,error.what(),true);
         } catch (const std::exception& error) {
             return failure("FAILED",1,error.what());
         }
@@ -271,10 +275,15 @@ Outcome workflow_queue(const Path& root_arg,const Path& queue_arg,bool once,
     transaction::Lease owner(queue,false);
     for (const auto& name : {"inbox","claimed","events","results","rejected"}) private_directory(queue/name,true);
     // Publish the identity under the consumer lease, before accepting work.
+    const auto cuda=queue_cuda_probe(root);
+    const auto policy=queue_policy(root);
     const auto identity=Json(Object{
         {"schema",Json(std::string("sprezzatura-queue-runtime-v1"))},
         {"binary_sha256",Json(binary)},
-        {"catalogue_sha256",Json(std::string(WF_CATALOGUE_SHA256))}
+        {"catalogue_sha256",Json(std::string(WF_CATALOGUE_SHA256))},
+        {"online_fetch_compiled",Json(bool(WF_ONLINE_FETCH))},
+        {"policy",policy},
+        {"cuda_probe_sha256",cuda.empty() ? Json() : Json(cuda)}
     });
     {
         transaction::Staging stage(queue);
@@ -328,7 +337,7 @@ Outcome workflow_queue(const Path& root_arg,const Path& queue_arg,bool once,
             }
             const auto& attempt=*checked;
             attempt.claim();
-            auto result=attempt.run(root,queue,binary,stopping);
+            auto result=attempt.run(root,queue,binary,stopping,policy);
             if (once) return result;
         }
     }

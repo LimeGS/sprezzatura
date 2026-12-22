@@ -225,12 +225,31 @@ int main() try {
             check(pos[axis] == 4.125f, "raw peak belongs to the adjacent core");
         }
     }
-    for (const auto* pin : {RETIRED_FIBRE, RETIRED_WINDING, RETIRED_SURFACE}) {
+    for (const auto* pin : {RETIRED_WINDING, RETIRED_SURFACE}) {
         check(::setenv("SPREZZATURA_NN_CHECKPOINT_SHA256", pin, 1) == 0, "cannot set digest");
         bool denied = false;
         try { authenticate_checkpoint(pin); }
         catch (const std::runtime_error& e) { denied = std::string(e.what()) == "retired checkpoint"; }
         check(denied, "an explicit digest must not authorize retired weights");
+    }
+    ::unsetenv("SPREZZATURA_NN_CHECKPOINT_SHA256");
+    {
+        bool denied = false;
+        try { authenticate_checkpoint(QUAL_V2); }
+        catch (const std::runtime_error& e) {
+            denied = std::string(e.what()) == "checkpoint SHA-256 mismatch; refusing to load";
+        }
+        check(denied, "QUAL_V2 requires an explicit digest pin");
+        const std::string wrong(64, '0');
+        check(::setenv("SPREZZATURA_NN_CHECKPOINT_SHA256", wrong.c_str(), 1) == 0, "cannot set wrong digest");
+        denied = false;
+        try { authenticate_checkpoint(QUAL_V2); }
+        catch (const std::runtime_error& e) {
+            denied = std::string(e.what()) == "checkpoint SHA-256 mismatch; refusing to load";
+        }
+        check(denied, "QUAL_V2 rejects a mismatched digest pin");
+        check(::setenv("SPREZZATURA_NN_CHECKPOINT_SHA256", QUAL_V2, 1) == 0, "cannot set QUAL_V2 digest");
+        authenticate_checkpoint(QUAL_V2);
     }
     ::unsetenv("SPREZZATURA_NN_CHECKPOINT_SHA256");
     const auto dir = std::filesystem::temp_directory_path() / ("wf-nn-test-" + std::to_string(::getpid()));
@@ -254,6 +273,72 @@ int main() try {
 
     const auto some = read_checkpoint(file, [](const std::string& name) { return name == "model/b"; });
     check(some.tensors.size() == 1 && some.tensors.count("model/b"), "the filter selects tensors");
+    const auto fibre_pickle = [&](const std::vector<std::pair<std::string, std::vector<std::string>>>& groups) {
+        Bytes p("\x80\x02}(", 4);
+        for (const auto& [group, keys] : groups) {
+            text(p, group);
+            p += "}(";
+            for (const auto& key : keys) {
+                text(p, key);
+                p += "ctorch._utils\n_rebuild_tensor_v2\n((";
+                text(p, "storage");
+                p += "ctorch\nFloatStorage\n";
+                text(p, "0"); text(p, "cpu"); number(p, 6);
+                p += "tQ";
+                number(p, 0);
+                p.push_back('('); number(p, 2); number(p, 3); p.push_back('t');
+                p.push_back('('); number(p, 3); number(p, 1); p.push_back('t');
+                p += "\x89" "ccollections\nOrderedDict\n)RtR";
+            }
+            p.push_back('u');
+        }
+        p += "u.";
+        return p;
+    };
+    const auto pin_and_read = [&](const std::filesystem::path& path) {
+        const auto header = read_checkpoint(path, [](const std::string&) { return false; });
+        check(::setenv("SPREZZATURA_NN_CHECKPOINT_SHA256", header.sha256.c_str(), 1) == 0, "cannot pin fixture");
+        return read_fibre_checkpoint(path.string());
+    };
+    const auto fibre_file = dir / "fibre_unet.pth";
+    write(fibre_file, zip({{"tiny/data.pkl", fibre_pickle({{"fibre_unet", {"a.weight", "x.all_modules.0.weight"}}})},
+                           {"tiny/data/0", storage}, {"tiny/version", "3\n"}}));
+    {
+        const auto loaded = pin_and_read(fibre_file);
+        check(loaded.prefix == "fibre_unet/" && loaded.checkpoint.tensors.size() == 1 &&
+              loaded.checkpoint.tensors.count("fibre_unet/a.weight"), "fibre_unet group accepted");
+    }
+    const auto qual_file = dir / "network_weights.pth";
+    write(qual_file, zip({{"tiny/data.pkl", fibre_pickle({
+                              {"network_weights", {"a.weight", "x.all_modules.0.weight"}},
+                              {"auxiliary_weights", {"aux.weight"}}})},
+                          {"tiny/data/0", storage}, {"tiny/version", "3\n"}}));
+    {
+        const auto loaded = pin_and_read(qual_file);
+        check(loaded.prefix == "network_weights/" && loaded.checkpoint.tensors.size() == 1 &&
+              loaded.checkpoint.tensors.count("network_weights/a.weight"), "network_weights group accepted");
+    }
+    const auto both_file = dir / "ambiguous_fibre.pth";
+    write(both_file, zip({{"tiny/data.pkl", fibre_pickle({{"fibre_unet", {"a.weight"}},
+                                                           {"network_weights", {"b.weight"}}})},
+                          {"tiny/data/0", storage}, {"tiny/version", "3\n"}}));
+    {
+        bool denied = false;
+        try { (void)pin_and_read(both_file); }
+        catch (const std::runtime_error& e) {
+            denied = std::string(e.what()).find("ambiguous fibre checkpoint") != std::string::npos;
+        }
+        check(denied, "ambiguous fibre checkpoint rejected");
+    }
+    {
+        bool denied = false;
+        try { (void)pin_and_read(file); }
+        catch (const std::runtime_error& e) {
+            denied = std::string(e.what()) == "expected explicit fibre_unet or network_weights tensors";
+        }
+        check(denied, "missing fibre tensor group rejected");
+    }
+    ::unsetenv("SPREZZATURA_NN_CHECKPOINT_SHA256");
     bool changed = false;
     try {
         read_checkpoint(file, [](const std::string&) { return true; }, [&](const Checkpoint& header) {

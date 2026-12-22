@@ -98,7 +98,7 @@ struct Weights {
     }
 };
 
-inline void fibre_checkpoint(const Path& path, bool both = false) {
+inline void fibre_checkpoint(const Path& path, bool both = false, const std::string& group = "fibre_unet") {
     Weights w;
     auto unit = [&](const std::string& name, int inputs = 1) -> auto& {
         w.norm(name + ".norm", 1);
@@ -117,7 +117,7 @@ inline void fibre_checkpoint(const Path& path, bool both = false) {
         head[2] = -1;
         bias[2] = 4;
     }
-    w.save(path, "fibre_unet");
+    w.save(path, group);
 }
 
 inline void retired_atlas(Weights& w) {

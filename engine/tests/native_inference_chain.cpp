@@ -161,6 +161,68 @@ void check_stream(const Path& worker) {
     require(!::shutdown(host, SHUT_WR), "stream shutdown");
     process.finish(15);
     ::close(host);
+
+    // Qual V2 checkpoints store weights under network_weights/ and still require an explicit pin.
+    const auto qual_stage = fs::absolute("qual-stream-check");
+    fs::create_directory(qual_stage);
+    auto qual_stream = [&](const Path& file) -> Args {
+        return {worker, "fibre-unet", "cpu", file, qual_stage, "--stream", "64", "16", "2", "fp32", "eager", "both"};
+    };
+    const auto qual_path = fs::absolute("both-qual.pt");
+    fibre_checkpoint(qual_path, true, "network_weights");
+    const auto qual_out = run(qual_stream(qual_path), {}, {}, 15, "SHA-256 mismatch", qual_stage);
+    require(qual_out.empty() && fs::is_empty(qual_stage), "unexpected output on unpinned network_weights checkpoint");
+    const auto ambiguous_path = fs::absolute("ambiguous-fibre.pt");
+    {
+        // Write both fibre_unet/ and network_weights/ groups into one archive.
+        Members members;
+        Bytes pkl = "\x80\x02}(";
+        auto integer = [](int value) { return 'J' + pack(int32_t(value)); };
+        for (std::size_t idx = 0; idx < 2; ++idx) {
+            const std::string group = idx ? "network_weights" : "fibre_unet";
+            const auto id = std::to_string(idx);
+            pkl += text(group) + "}(" + text("a.weight") +
+                   "ctorch._utils\n_rebuild_tensor_v2\n((" + text("storage") +
+                   "ctorch\nFloatStorage\n" + text(id) + text("cpu") + integer(1) +
+                   "tQ" + integer(0) + "(" + integer(1) + "t(" + integer(1) + "t\x89"
+                   "ccollections\nOrderedDict\n)RtRu";
+            const float one = 1.0f;
+            members.emplace_back("tiny/data/" + id, Bytes(reinterpret_cast<const char*>(&one), sizeof(float)));
+        }
+        members.emplace_back("tiny/data.pkl", pkl + "u.");
+        members.emplace_back("tiny/version", "3\n");
+        write_file(ambiguous_path, zip(members, true));
+    }
+    const auto amb_out = run(qual_stream(ambiguous_path), digest(ambiguous_path), {}, 15,
+                             "ambiguous fibre checkpoint", qual_stage);
+    require(amb_out.empty() && fs::is_empty(qual_stage), "unexpected output on ambiguous fibre checkpoint");
+    {
+        int qpair[2];
+        require(!::socketpair(AF_UNIX, SOCK_STREAM, 0, qpair), "qual stream socketpair");
+        const int qhost = qpair[0];
+        for (auto mode : {SO_RCVTIMEO, SO_SNDTIMEO})
+            require(!::setsockopt(qhost, SOL_SOCKET, mode, &limit, sizeof limit), "qual stream timeout");
+        Child qprocess(qual_stream(qual_path), digest(qual_path), ".", qpair[1], qhost);
+        ::close(qpair[1]);
+        auto qreceive = [&](std::size_t n) {
+            Bytes data(n, '\0');
+            if (::recv(qhost, data.data(), n, MSG_WAITALL) != ssize_t(n))
+                throw std::runtime_error("short qual stream reply: " + read_file("stderr"));
+            return data;
+        };
+        require(qreceive(1) == "R", "qual stream startup");
+        Bytes data = 'B' + pack(uint32_t(1)) + volume(patterns[0], 1, 64);
+        for (std::size_t pos = 0; pos < data.size();) {
+            const auto sent = ::send(qhost, data.data() + pos, data.size() - pos, MSG_NOSIGNAL);
+            require(sent > 0, "cannot send qual stream batch");
+            pos += std::size_t(sent);
+        }
+        require(qreceive(1) == "Y", "qual batch reply");
+        require(delta(qreceive(expected[0].size()), expected[0]) <= 1, "qual stream window 0");
+        require(!::shutdown(qhost, SHUT_WR), "qual stream shutdown");
+        qprocess.finish(15);
+        ::close(qhost);
+    }
 }
 
 // SDK-082: distance to the nearest periodic lane and layer, including the reflected contact.

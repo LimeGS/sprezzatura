@@ -26,6 +26,11 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ### Field construction
 
+- Accept explicitly pinned Qual V2 (`network_weights/`) checkpoints in
+  `sprezzatura-nn` alongside `fibre_unet/` checkpoints. Reject archives that
+  contain both tensor groups. WSM v1 and v2 remain retired. See
+  [native-networks.md](docs/guides/field/native-networks.md#qual-v2) and
+  [native-fibres.md](docs/guides/field/native-fibres.md).
 - Support ScrollPrize WSM v3 in native winding inference and the winding
   notebooks. Use the [v3 pin](docs/guides/field/native-networks.md#winding-surface-v3)
   and leave the input scale unset. The worker preserves zero padding.

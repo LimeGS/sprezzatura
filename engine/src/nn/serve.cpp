@@ -142,10 +142,7 @@ int fibres(const std::vector<std::string>& a) {
             "invalid stream options");
     require(output == "pooled" || output == "both" || output == "nodes", "invalid stream output");
     require(output != "nodes" || border >= 8, "ridge nodes need a border of at least 8 samples");
-    const auto checkpoint = read_checkpoint(a[2], [](const std::string& name) {
-        return name.rfind("fibre_unet/", 0) == 0 && name.find(".all_modules.") == std::string::npos;
-    }, trust);
-    require(!checkpoint.tensors.empty(), "expected explicit fibre_unet tensors");
+    const auto [checkpoint, weight_prefix] = read_fibre_checkpoint(a[2]);
     auto backend = make_backend(a[1], precision, layout());
     const auto profile = quant::RuntimeProfile::load(digest);
     if (a.size() == 12) require(profile && profile.sha == a[11], "Qual precision profile changed");
@@ -154,7 +151,7 @@ int fibres(const std::vector<std::string>& a) {
         require(profile.json.at("adaptive").at("metric").str() == "ridge-margin-v1" && border >= 8,
                 "unsupported Qual risk metric or border");
     const QualNet net = [&] {
-        auto weights = below(checkpoint, "fibre_unet/");
+        auto weights = below(checkpoint, weight_prefix);
         if (profile) {
             require(!profile.json.has("output_adapter"), "Qual does not support Winding adapters");
             profile.check(precision, layout(), backend->describe());
@@ -210,7 +207,7 @@ int fibres(const std::vector<std::string>& a) {
             if (retry) {
                 if (!reference) {
                     reference = make_backend(a[1], precision, layout());
-                    reference_net = std::make_unique<QualNet>(*reference, below(checkpoint, "fibre_unet/"));
+                    reference_net = std::make_unique<QualNet>(*reference, below(checkpoint, weight_prefix));
                 }
                 auto input = reference->bytes({1, 1, window, window, window}, raw.data()+offset*size);
                 reference->standardise(input, 10);
@@ -714,6 +711,22 @@ int inspect(const std::vector<std::string>& a) {
 
 } // namespace
 
+FibreCheckpoint read_fibre_checkpoint(const std::string& path) {
+    auto checkpoint = read_checkpoint(path, [](const std::string& name) {
+        return (name.starts_with("fibre_unet/") || name.starts_with("network_weights/")) &&
+               name.find(".all_modules.") == std::string::npos;
+    }, trust);
+    bool has_fibre_unet = false, has_network_weights = false;
+    for (const auto& [name, _] : checkpoint.tensors) {
+        if (name.starts_with("fibre_unet/")) has_fibre_unet = true;
+        else if (name.starts_with("network_weights/")) has_network_weights = true;
+    }
+    require(has_fibre_unet != has_network_weights,
+            has_fibre_unet ? "ambiguous fibre checkpoint with both fibre_unet and network_weights tensors"
+                           : "expected explicit fibre_unet or network_weights tensors");
+    return {std::move(checkpoint), has_fibre_unet ? "fibre_unet/" : "network_weights/"};
+}
+
 SurfaceCheckpoint read_surface_checkpoint(const std::string& path) {
     auto checkpoint = read_checkpoint(path, [](const std::string& name) {
         return (name.starts_with("model/") || name.starts_with("ema_model/")) &&
@@ -746,7 +759,7 @@ SurfaceCheckpoint read_surface_checkpoint(const std::string& path) {
 }
 
 void authenticate_checkpoint(const std::string& sha256) {
-    require(sha256 != RETIRED_FIBRE && sha256 != RETIRED_WINDING && sha256 != RETIRED_SURFACE,
+    require(sha256 != RETIRED_WINDING && sha256 != RETIRED_SURFACE,
             "retired checkpoint");
     const char* named = std::getenv("SPREZZATURA_NN_CHECKPOINT_SHA256");
     require(named && *named && sha256 == named, "checkpoint SHA-256 mismatch; refusing to load");

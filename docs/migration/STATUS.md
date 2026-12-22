@@ -39,13 +39,29 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 - [Studio](../guides/studio/architecture.md) dispatches through the SDK and a
   private native worker queue. Use the [runbook](../guides/studio/runbook.md)
   for local checks.
-- [Native winding inference](../guides/field/native-networks.md#winding-surface-v3)
-  supports the pinned ScrollPrize WSM v3 checkpoint. The published Qual V2
-  and WSM v1 and v2 weights remain retired.
+- [Native inference](../guides/field/native-networks.md) supports the
+  explicitly pinned [Qual V2](../guides/field/native-networks.md#qual-v2)
+  and [ScrollPrize WSM v3](../guides/field/native-networks.md#winding-surface-v3)
+  checkpoints. WSM v1 and v2 weights remain retired.
 - [OpenCode](../guides/development/opencode.md) supports independent review,
   experiment records, handoff and documentation audits.
 
 ## Verification and limits
+
+On `feat/accept-qual-v2-checkpoint` (base `b16108f`), `sprezzatura-nn` accepts
+explicitly pinned Qual V2 (`network_weights/`) checkpoints alongside
+`fibre_unet/` checkpoints and rejects ambiguous archives containing both.
+WSM v1 and v2 remain retired, and Qual V2 has no production qualification.
+Verified on CPU: Release `-DWF_WERROR=ON` build (`sprezzatura`,
+`sprezzatura-nn`, `nn_test`, `native_inference_chain`), targeted CTest
+(`11/11`), `native_inference_chain` (including synthetic `network_weights/`
+stream, unpinned rejection, and ambiguous rejection), real unmodified
+`checkpoint_final.pth` smoke test (rejected without pin; `TRACED` with pin,
+`8/8` windows, `73` ridge nodes), `tools/ci/run_clang_tidy.sh` on
+`engine/src/nn/serve.cpp` (`0` diagnostics), `make docs-check`,
+`make docs-audit`, and independent read-only diff review (`APPROVED`, static
+only). Pending: CUDA runtime, macOS arm64, full real-scroll evaluation, and
+`make verify` release qualification.
 
 At `96e138a`, the qualification tooling rejects native route comparison
 reports and their rows, including copies in restart history, and reads ctest

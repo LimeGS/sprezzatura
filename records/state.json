@@ -3978,5 +3978,28 @@
       "macOS arm64 build and tests",
       "make verify release qualification"
     ]
+  },
+  "accept_qual_v2_checkpoint": {
+    "date": "2026-12-22",
+    "base": "b16108f80dea160f6d28823ca16be6e94774fe1f",
+    "branch": "feat/accept-qual-v2-checkpoint",
+    "qualified": false,
+    "scope": "Allow sprezzatura-nn fibre-unet to load explicitly pinned Qual V2 checkpoints (network_weights/) alongside fibre_unet/ checkpoints via read_fibre_checkpoint, rejecting archives with both or neither group and skipping .all_modules. entries. Removed RETIRED_FIBRE from authenticate_checkpoint while keeping RETIRED_WINDING, RETIRED_SURFACE, and mandatory SPREZZATURA_NN_CHECKPOINT_SHA256 pin checks intact.",
+    "checks": {
+      "release_werror_build_targets": "PASS (sprezzatura, sprezzatura-nn, nn_test, native_inference_chain)",
+      "targeted_ctest_nn_fibre_ridge": "11/11",
+      "native_inference_chain": "PASS",
+      "real_qual_v2_smoke_test": "PASS (rejected unpinned; TRACED pinned, 8/8 windows, 73 ridge nodes)",
+      "clang_tidy_serve_cpp": "PASS (0 diagnostics)",
+      "docs_check": "PASS",
+      "docs_audit": "PASS",
+      "independent_diff_review": "APPROVED (static read-only)"
+    },
+    "open_checks": [
+      "CUDA runtime execution (-DWF_CUDA=ON)",
+      "macOS arm64 build and tests",
+      "Full real-scroll evaluation",
+      "make verify release qualification"
+    ]
   }
 }

@@ -89,8 +89,13 @@ protected:
     void fail(bool ok, const char* what) const { arrays::require(ok, name + " " + what); }
 public:
     Worker(std::vector<std::string> argv, std::function<bool()> interrupted, std::string what,
-           bool tune = false)
+           bool tune = false, const std::string& checkpoint_sha256 = {})
         : stop(std::move(interrupted)), name(std::move(what)) {
+        const bool override_pin = !checkpoint_sha256.empty();
+        if (override_pin)
+            arrays::require(checkpoint_sha256.size() == 64 &&
+                            checkpoint_sha256.find_first_not_of("0123456789abcdef") == std::string::npos,
+                            "invalid checkpoint SHA-256 override");
         std::vector<char*> args;
         for (auto& text : argv) args.push_back(text.data());
         args.push_back(nullptr);
@@ -109,12 +114,22 @@ public:
         int yes = 1;
         fail(!setsockopt(parent.get(), SOL_SOCKET, SO_NOSIGPIPE, &yes, sizeof yes), "socket options failed");
 #endif
-        // Set a default only in the child, never in the embedding process.
+        // Set overrides only in the child, never in the embedding process.
         std::vector<char*> environment;
+        std::string pin_entry;
         char adaptive[] = "SPREZZATURA_NN_ADAPTIVE=1";
-        if (tune && !std::getenv("SPREZZATURA_NN_ADAPTIVE")) {
-            for (auto p=environ; p && *p; ++p) environment.push_back(*p);
-            environment.push_back(adaptive);
+        const bool set_adaptive = tune && !std::getenv("SPREZZATURA_NN_ADAPTIVE");
+        if (override_pin || set_adaptive) {
+            constexpr std::string_view pin_prefix = "SPREZZATURA_NN_CHECKPOINT_SHA256=";
+            for (auto p=environ; p && *p; ++p) {
+                if (override_pin && std::string_view(*p).starts_with(pin_prefix)) continue;
+                environment.push_back(*p);
+            }
+            if (override_pin) {
+                pin_entry = std::string(pin_prefix) + checkpoint_sha256;
+                environment.push_back(pin_entry.data());
+            }
+            if (set_adaptive) environment.push_back(adaptive);
             environment.push_back(nullptr);
         }
         posix_spawn_file_actions_t actions;

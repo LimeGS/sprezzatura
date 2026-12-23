@@ -1,0 +1,9 @@
+built z_slab=[0,5) ribbon_nodes=60720 live_rss_mb=149.016 peak_rss_mb=1356.69
+pcg iter=25 rel=8.85365e-05 live_rss_mb=171.34 peak_rss_mb=1356.69
+pcg iter=50 rel=8.1401e-06 live_rss_mb=171.34 peak_rss_mb=1356.69
+pcg iter=75 rel=8.14528e-07 live_rss_mb=171.34 peak_rss_mb=1356.69
+pcg iter=100 rel=8.26367e-08 live_rss_mb=171.34 peak_rss_mb=1356.69
+pcg iter=125 rel=7.72467e-09 live_rss_mb=171.34 peak_rss_mb=1356.69
+pcg iter=150 rel=7.03058e-10 live_rss_mb=171.34 peak_rss_mb=1356.69
+pcg iter=175 rel=6.44133e-11 live_rss_mb=171.34 peak_rss_mb=1356.69
+pcg iter=195 rel=9.7419e-12 live_rss_mb=171.34 peak_rss_mb=1356.69

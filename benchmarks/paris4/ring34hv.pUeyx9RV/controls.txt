@@ -1,0 +1,3 @@
+galerkin_and_diag_checks err_coarse=9.85458e-13 active_cells=1320
+control_360_gap d_perp_um=99.9631 base_rev=42/128 base_jump=0.28746 hv_rev=0/128 hv_jump=0.976671 rel_ind=2.41897e-12,2.53113e-12
+controls=PASS dpos=0.249977 dneg=0.25 dwrong=-0.249977

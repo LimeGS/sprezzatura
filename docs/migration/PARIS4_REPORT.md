@@ -280,10 +280,11 @@ Planning estimates (not measurements) for larger volumes:
 
 State records are mirrored in `records/state.json` under
 `parity_b16108f.fibre_turns.paris4_band` and in
-`docs/migration/STATUS.md`. Private experiment logs and the chronological
-index live outside Git under
-`/mnt/fast4/vesuvius-org/experiments/` and
-`sprezzatura-turns.0k5dA9cb/followup-index.md`.
+`docs/migration/STATUS.md`. Copies of the solver sources, headers, protocol
+notes, logs and manifests were added under `benchmarks/paris4/` together
+with `FOLLOWUP_INDEX.md`; compiled binaries and private input archives
+(`train.bin`, `held.bin`, `umbilicus.json`) remain outside Git in the
+private experiment workspace.
 
 ## 8. What is required before GO
 

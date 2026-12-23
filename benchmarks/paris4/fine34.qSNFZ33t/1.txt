@@ -1,0 +1,11 @@
+mode=1 spacing_um=34.56 lambda=0.0001
+H=59709 V=47147 vertices=34704221 knots=120178 split_edges=0 changed_decisions=0
+crop_xy=[50000,55000]x[30000,35000] slab_z=[82191.36,82467.84000000001] traces=355 verts=18037 shape=9x150x151 nodes=203850
+seen_coeffs=45621 frac=0.2237969094922737
+coherence_rows=53401
+solve_cholmod relative=4.240959389303999e-15 nnz=1691407
+train_H_range count=54 over_0.1=0 med=6.281074320484137e-06 p95=3.432690662965015e-05 max=4.162454146228178e-05
+train_V_range count=301 over_0.1=0 med=8.908026150056259e-07 p95=2.280846771396394e-06 max=3.424649836436533e-06
+train_H_advance_ratio(du>=0.02) count=32 min=0.9993261575764606 med=0.9997691961749933 max=1.000088924769303
+held_slab_diagnostic segs=0 pts=0 strict_supported_pts=0 reg_fill_pts=0 nonpos_steps=0/0
+held_reg_fill_range count=0

@@ -189,6 +189,7 @@ Why the methods and boundaries are the way they are.
 Decisions, audits and the current handoff. Read them for history, not for instructions.
 
 - [Sprezzatura integration · 20261212-main-01](migration/STATUS.md)
+- [Paris4 34.56 um winding-field campaign report](migration/PARIS4_REPORT.md)
 - [Historical integration notes](migration/december-2026.md)
 - P00 static inventory
 - P01 CLI CPU golden comparison

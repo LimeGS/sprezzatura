@@ -1,0 +1,15 @@
+pcg iter=20 rel=3.31633e-05 live_rss_mb=15985.2 peak_rss_mb=16092.5
+pcg iter=40 rel=1.08137e-05 live_rss_mb=15982.7 peak_rss_mb=16092.5
+pcg iter=60 rel=5.39905e-06 live_rss_mb=15679.3 peak_rss_mb=16092.5
+pcg iter=80 rel=1.2441e-06 live_rss_mb=15674.7 peak_rss_mb=16092.5
+pcg iter=100 rel=2.4699e-07 live_rss_mb=15652.4 peak_rss_mb=16092.5
+pcg iter=120 rel=9.25931e-08 live_rss_mb=15656.6 peak_rss_mb=16092.5
+pcg iter=140 rel=2.35706e-08 live_rss_mb=15656.8 peak_rss_mb=16092.5
+pcg iter=160 rel=2.72014e-09 live_rss_mb=15656.8 peak_rss_mb=16092.5
+pcg iter=180 rel=6.84226e-10 live_rss_mb=15656 peak_rss_mb=16092.5
+pcg iter=200 rel=1.91072e-10 live_rss_mb=15654 peak_rss_mb=16092.5
+pcg iter=220 rel=1.95653e-10 live_rss_mb=15654 peak_rss_mb=16092.5
+pcg iter=240 rel=7.65119e-11 live_rss_mb=15653.9 peak_rss_mb=16092.5
+pcg iter=260 rel=1.86917e-11 live_rss_mb=15652.7 peak_rss_mb=16092.5
+pcg iter=280 rel=1.69137e-11 live_rss_mb=15653.9 peak_rss_mb=16092.5
+pcg iter=286 rel=8.97832e-12 live_rss_mb=15653.9 peak_rss_mb=16092.5

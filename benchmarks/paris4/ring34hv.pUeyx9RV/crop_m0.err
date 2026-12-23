@@ -1,0 +1,6 @@
+pcg iter=25 rel=0.000271563 live_rss_mb=498.426 peak_rss_mb=2388.75
+pcg iter=50 rel=1.02909e-05 live_rss_mb=498.488 peak_rss_mb=2388.75
+pcg iter=75 rel=1.94158e-07 live_rss_mb=498.488 peak_rss_mb=2388.75
+pcg iter=100 rel=4.38657e-09 live_rss_mb=498.488 peak_rss_mb=2388.75
+pcg iter=125 rel=1.09455e-10 live_rss_mb=498.488 peak_rss_mb=2388.75
+pcg iter=144 rel=9.31717e-12 live_rss_mb=498.488 peak_rss_mb=2388.75

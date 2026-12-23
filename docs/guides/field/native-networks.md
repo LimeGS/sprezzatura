@@ -1,14 +1,15 @@
 # Native model worker
 
-`sprezzatura-nn` runs explicitly pinned fibre U-Net fixtures and WSM v3
+`sprezzatura-nn` runs explicitly pinned fibre U-Net checkpoints (including
+[Qual V2](#qual-v2)) and WSM v3
 without Python. It speaks the stream protocol of the
 [fibre stream](native-fibres.md) and the
 [winding stream](native-winding.md). It is the default worker of
 `sprezzatura fibres` and `sprezzatura winding`: without `--provider`
 they start the `sprezzatura-nn` beside the program, or the worker that
-`SPREZZATURA_PROVIDER` names. The bundled Python provider, Qual V2 and
-the published WSM v1 and v2 checkpoints are retired. WSM v3 has no
-production qualification.
+`SPREZZATURA_PROVIDER` names. The bundled Python provider and
+the published WSM v1 and v2 checkpoints remain retired. Neither Qual V2 nor
+WSM v3 has production qualification.
 
 One A100 ran the published Qual V2 and winding-surface v2 checkpoints
 through the CUDA backend and compared them with PyTorch. No GPU has run
@@ -116,6 +117,23 @@ patch embedding, ten attention blocks with rotary positions and
 normalised queries and keys, the decoder and the band, normal, phase and
 embedding heads. The worker reduces each window to field nodes on its
 device and replies with the uncompressed archive of the window.
+
+### Qual V2
+
+Use [Qualzz20/afv_fiber_9um_v2](https://huggingface.co/Qualzz20/afv_fiber_9um_v2/tree/2a8a26a70754a5d90aeca91f9ef8e7130e6e4f81).
+The published checkpoint and model code use the Apache-2.0 license.
+Keep the weights outside Git. In a new model directory, run:
+
+```sh
+FIBRE_PIN=b8519a4ce4044c93ed98af0c278628fdcdfdd8808275b3c8becd7211f38b7967
+curl -fL -O https://huggingface.co/Qualzz20/afv_fiber_9um_v2/resolve/2a8a26a70754a5d90aeca91f9ef8e7130e6e4f81/checkpoint_final.pth
+printf '%s  %s\n' "$FIBRE_PIN" checkpoint_final.pth | sha256sum -c -
+```
+
+Set `SPREZZATURA_NN_CHECKPOINT_SHA256` to that digest for inference.
+The worker accepts either the `fibre_unet` or `network_weights` tensor group
+and rejects archives that contain both. It skips `.all_modules.` duplicates
+and ignores `auxiliary_weights`. Qual V2 has no production qualification.
 
 ### Winding-surface v3
 

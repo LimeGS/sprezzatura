@@ -186,6 +186,8 @@ struct RunOptions {
     std::function<bool()> stop;  ///< Polled at supported boundaries. True requests a pause.
     /// Only scroll solve and scroll run: retain this positive number of latest sweep fields.
     std::optional<std::size_t> keep_sweeps;
+    /// Optional per-worker SPREZZATURA_NN_CHECKPOINT_SHA256 override.
+    std::string checkpoint_sha256;
 };
 
 /// Resolve relative paths from base. Keep the returned recipe unchanged.

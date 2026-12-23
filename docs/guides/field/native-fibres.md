@@ -14,9 +14,12 @@ SPREZZATURA_NN_CHECKPOINT_SHA256="${FIBRE_PIN:?supply the trusted digest}" \
     --checkpoint /absolute/path/to/fibre-unet.pt --output fibres
 ```
 
-The checkpoint must contain a `fibre_unet` tensor group. The published
-legacy weights are retired. No replacement has production qualification.
-Without `--provider`, the
+The checkpoint must contain either a `fibre_unet` or `network_weights` tensor
+group, and not both. The published
+[Qual V2 checkpoint](native-networks.md#qual-v2) (`checkpoint_final.pth`,
+SHA-256 `b8519a4ce4044c93ed98af0c278628fdcdfdd8808275b3c8becd7211f38b7967`) is
+accepted when pinned through `SPREZZATURA_NN_CHECKPOINT_SHA256`. It has no
+production qualification. Without `--provider`, the
 command uses `SPREZZATURA_PROVIDER` if set to a nonempty value. Otherwise
 it looks for the [native model worker](native-networks.md). If that worker
 is missing, the command fails.

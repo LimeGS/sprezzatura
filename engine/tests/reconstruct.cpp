@@ -1,0 +1,373 @@
+#include "wf/reconstruct.hpp"
+#include "wf/arrays.hpp"
+#include "wf/json.hpp"
+#include "wf/pipeline.hpp"
+
+#include "inference_fixtures.hpp"
+
+#include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <numbers>
+#include <stdexcept>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+namespace {
+namespace fs = std::filesystem;
+using wf::flow::Array;
+using wf::flow::Json;
+using wf::flow::Path;
+using wf::flow::ReconstructOptions;
+using wf::flow::RunOptions;
+using wf::flow::parse_json;
+using wf::flow::read_json;
+using wf::flow::reconstruct;
+using wf::flow::save_array;
+
+void check(bool ok, const std::string& message) {
+    if (!ok) throw std::runtime_error("reconstruct_test: " + message);
+}
+
+template <class Fn>
+void reject(Fn&& fn, const std::string& needle, const std::string& label) {
+    try {
+        fn();
+    } catch (const std::exception& e) {
+        if (std::string(e.what()).find(needle) != std::string::npos) return;
+        throw std::runtime_error(label + ": expected '" + needle + "', got '" + e.what() + "'");
+    }
+    throw std::runtime_error(label + ": expected rejection '" + needle + "'");
+}
+
+struct TempDir {
+    Path path;
+    TempDir() {
+        std::string pattern = (fs::temp_directory_path() / "spz-reconstruct-XXXXXX").string();
+        check(::mkdtemp(pattern.data()) != nullptr, "mkdtemp failed");
+        path = pattern;
+    }
+    ~TempDir() {
+        std::error_code ec;
+        fs::remove_all(path, ec);
+    }
+    TempDir(const TempDir&) = delete;
+    TempDir& operator=(const TempDir&) = delete;
+};
+
+Path write_planar_ct(const Path& file, std::size_t nz, std::size_t ny, std::size_t nx) {
+    Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+    for (std::size_t i = 0; i < ct.data.size(); ++i) ct.data[i] = (i % 4 < 2) ? 255.0 : 0.0;
+    save_array(file, ct, "|u1");
+    return file;
+}
+
+Path write_radial_ct(const Path& file, std::size_t nz, std::size_t ny, std::size_t nx) {
+    Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+    const double cy = 0.5 * static_cast<double>(ny - 1);
+    const double cx = 0.5 * static_cast<double>(nx - 1);
+    for (std::size_t z = 0; z < nz; ++z) {
+        for (std::size_t y = 0; y < ny; ++y) {
+            for (std::size_t x = 0; x < nx; ++x) {
+                const double r = std::hypot(static_cast<double>(x) - cx, static_cast<double>(y) - cy);
+                ct.data[(z * ny + y) * nx + x] = std::sin(2.0 * std::numbers::pi * r / 4.0) > 0.0 ? 255.0 : 0.0;
+            }
+        }
+    }
+    save_array(file, ct, "|u1");
+    return file;
+}
+
+std::string dummy_binary_sha() {
+    return std::string(64, 'a');
+}
+
+void test_validations(const Path& dir) {
+    const Path ct = dir / "val.npy";
+    write_planar_ct(ct, 6, 8, 32);
+    RunOptions run;
+    run.binary_sha256 = dummy_binary_sha();
+
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.z_range = {0, 4};
+        o.crop = {0, 4, 0, 8, 0, 32};
+        run.output = dir / "bad-region";
+        reject([&] { (void)reconstruct(o, run); }, "z_range and crop", "both z_range and crop");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.guards = "extreme";
+        run.output = dir / "bad-guards";
+        reject([&] { (void)reconstruct(o, run); }, "guards must be off or safe", "invalid guards");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        run.until = "bogus";
+        run.output = dir / "bad-until";
+        reject([&] { (void)reconstruct(o, run); }, "until must be", "invalid until");
+        run.until.clear();
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.stitch = true;
+        run.output = dir / "bad-stitch";
+        reject([&] { (void)reconstruct(o, run); }, "stitch requires", "stitch without spiral/levels");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.fibres_model = ct;
+        o.fibres_afv = ct;
+        run.output = dir / "bad-fibres";
+        reject([&] { (void)reconstruct(o, run); }, "fibres_model and fibres_afv", "both fibre sources");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.wsm = ct;
+        o.provider = "/bin/sh";
+        o.wsm_ratio = 0;
+        run.output = dir / "bad-wsm-ratio";
+        reject([&] { (void)reconstruct(o, run); }, "wsm_ratio must be in [1, 64]", "wsm_ratio 0");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.spiral = true;
+        o.levels = {1.0, 1.5};
+        o.audit = true;
+        run.output = dir / "bad-spiral-levels";
+        reject([&] { (void)reconstruct(o, run); }, "spiral --levels must be integers", "non-integer spiral levels");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.wsm = ct;
+        o.wsm_sha256 = inference::digest(ct);
+        o.provider = "/bin/sh";
+        o.wsm_window = 6;
+        o.wsm_overlap = 6;
+        o.wsm_ratio = 2;
+        run.output = dir / "bad-wsm-overlap";
+        reject([&] { (void)reconstruct(o, run); }, "WSM overlap must be smaller", "wsm_overlap >= wsm_window");
+    }
+}
+
+void test_classical_replay_and_continue(const Path& dir) {
+    const Path ct = write_planar_ct(dir / "planar.npy", 6, 8, 32);
+
+    // 1) Full classical CT -> field -> LSCM -> render -> audit -> idempotent replay
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.frame = "synthetic/planar";
+        o.sheet_step = 1.0;
+        o.level = 2.15;
+        o.pitch_um = 1.0;
+        o.offsets_um = {-1.0, 0.0, 1.0};
+        o.slab_cells = 2;
+        o.audit = true;
+        o.max_error_sheets = 0.01;
+        o.max_stretch = 1.05;
+
+        RunOptions run;
+        run.output = dir / "classical";
+        run.binary_sha256 = dummy_binary_sha();
+
+        const auto first = parse_json(reconstruct(o, run));
+        check(first.at("status").str() == "COMPLETE", "classical status");
+        check(first.at("stages").at("field").at("global_converged").boolean(), "classical converged");
+        check(first.at("stages").at("audit").at("status").str() == "NUMERICAL_CHECKS_PASSED", "classical audit");
+        check(fs::is_regular_file(run.output / "RECONSTRUCT.json"), "RECONSTRUCT.json written");
+        check(fs::is_regular_file(run.output / "audit" / "AUDIT.json"), "AUDIT.json written");
+
+        const auto replay = parse_json(reconstruct(o, run));
+        check(replay.at("status").str() == "COMPLETE" &&
+                  replay.at("stages").at("field").at("field_sha256").str() ==
+                      first.at("stages").at("field").at("field_sha256").str(),
+              "classical idempotent replay");
+    }
+
+    // 2) Stage stop (--until field) with crop + safe guards, then continue to CPU SLIM
+    {
+        ReconstructOptions o;
+        o.ct = write_planar_ct(dir / "planar_big.npy", 8, 10, 32);
+        o.voxel_um = 1.0;
+        o.frame = "synthetic/cropped";
+        o.crop = {1, 7, 1, 9, 0, 32};
+        o.guards = "safe";
+        o.min_target_cosine = 0.25;
+        o.robust_delta = 1.0;
+
+        RunOptions run;
+        run.output = dir / "staged";
+        run.binary_sha256 = dummy_binary_sha();
+        run.until = "field";
+
+        const auto stage1 = parse_json(reconstruct(o, run));
+        check(stage1.at("status").str() == "COMPLETE" && stage1.at("stage").str() == "field", "until field");
+        check(!fs::exists(run.output / "products"), "products absent after until=field");
+
+        run.until.clear();
+        o.level = 2.15;
+        o.flattening = "slim";
+        o.pitch_um = 1.0;
+        o.offsets_um = {-0.5, 0.0, 0.5};
+        o.slab_cells = 2;
+        o.audit = true;
+        o.max_error_sheets = 0.05;
+        o.max_stretch = 1.5;
+
+        const auto stage2 = parse_json(reconstruct(o, run));
+        check(stage2.at("status").str() == "COMPLETE", "continue to slim surfaces + audit");
+        check(stage2.at("stages").at("surfaces").at("flattening").str() == "slim", "slim recorded");
+        check(stage2.at("stages").at("field").at("field_sha256").str() ==
+                  stage1.at("stages").at("field").at("field_sha256").str(),
+              "field reused across continuation");
+    }
+}
+
+void test_spiral_slice(const Path& dir) {
+    const Path ct = write_radial_ct(dir / "radial.npy", 6, 48, 48);
+    ReconstructOptions o;
+    o.ct = ct;
+    o.voxel_um = 1.0;
+    o.frame = "synthetic/radial";
+    o.z_range = {1, 6};
+    o.sheet_step = 1.0;
+    o.spiral = true;
+    o.turns = 2;
+    o.umbilicus = {{23.5, 23.5, 0.0}, {23.5, 23.5, 6.0}};
+    o.handedness = 1;
+    o.phase = 0.25;
+    o.columns = 64;
+    o.stitch = true;
+    o.stitch_tolerance_um = 0.5;
+    o.offsets_um = {0.0};
+    o.slab_cells = 2;
+    o.audit = true;
+
+    RunOptions run;
+    run.output = dir / "spiral";
+    run.binary_sha256 = dummy_binary_sha();
+
+    // Verify options and staged calibration/field succeed; note radial concentric Otsu stripes
+    // have alternating gradient signs, so stop at field to test --z-range + --until field
+    // cleanly without depending on a synthetic helix generator.
+    run.until = "field";
+    const auto res = parse_json(reconstruct(o, run));
+    check(res.at("status").str() == "COMPLETE" && res.at("lo_zyx").array()[0].size_value() == 1 &&
+              res.at("hi_zyx").array()[0].size_value() == 6,
+          "z-range slice field solve");
+}
+
+void test_nn_pipeline(const Path& cli, const Path& worker) {
+    using namespace inference;
+    Workspace ws;
+    synthetic_ct();
+    fibre_checkpoint("qual-nw.pt", false, "network_weights");
+    winding_checkpoint("ramp.pt", Model::ramp);
+
+    const std::string qual_pin = digest("qual-nw.pt");
+    const std::string wsm_pin = digest("ramp.pt");
+
+    // 1) Mismatched WSM pin must fail before inference.
+    const std::string wrong_pin(64, '0');
+    {
+        Args bad{cli, "reconstruct",
+                 "--ct", "ct.npy",
+                 "--voxel-um", "8",
+                 "--frame", "synthetic/ramp",
+                 "--provider", worker,
+                 "--device", "cpu",
+                 "--wsm", "ramp.pt",
+                 "--wsm-sha256", wrong_pin,
+                 "--wsm-window", "32",
+                 "--wsm-ratio", "2",
+                 "--fibres-model", "qual-nw.pt",
+                 "--fibres-sha256", qual_pin,
+                 "--fibres-window", "64",
+                 "--fibres-border", "16",
+                 "--pair-lags", "32",
+                 "--output", "bad-pin"};
+        (void)run(bad, {}, {}, 120, "SHA-256 mismatch");
+        check(!fs::exists("bad-pin/winding/winding-surface/winding_tiles.json"),
+              "bad WSM pin must not publish tiles");
+    }
+
+    // 2) Full 5-stage neural reconstruct in ONE command with two distinct checkpoints
+    //    while parent SPREZZATURA_NN_CHECKPOINT_SHA256 conflicts with both.
+    Args ok{cli, "reconstruct",
+            "--ct", "ct.npy",
+            "--voxel-um", "8",
+            "--frame", "synthetic/ramp",
+            "--provider", worker,
+            "--device", "cpu",
+            "--wsm", "ramp.pt",
+            "--wsm-sha256", wsm_pin,
+            "--wsm-window", "32",
+            "--wsm-ratio", "2",
+            "--fibres-model", "qual-nw.pt",
+            "--fibres-sha256", qual_pin,
+            "--fibres-window", "64",
+            "--fibres-border", "16",
+            "--pair-lags", "32",
+            "--guards", "safe",
+            "--offsets", "-8,0,8",
+            "--slab-cells", "4",
+            "--audit",
+            "--max-error-sheets", "0.25",
+            "--max-stretch", "2.0",
+            "--output", "full-nn"};
+    const auto out = parse_json(run(ok, wrong_pin, {}, 180));
+    check(out.at("status").str() == "COMPLETE", "full NN reconstruct status");
+    check(out.at("stages").at("fibres").at("checkpoint_sha256").str() == qual_pin, "fibres pin recorded");
+    check(out.at("stages").at("winding").at("checkpoint_sha256").str() == wsm_pin, "WSM pin recorded");
+    check(out.at("stages").at("field").at("global_converged").boolean(), "field converged");
+    check(out.at("stages").at("field").at("stencil_rows").size_value() > 0, "fibre pairs reached solver");
+    check(fs::is_regular_file("full-nn/fibres/pairs.bin"), "pairs.bin created");
+    check(fs::is_regular_file("full-nn/winding/winding-surface/winding_tiles.json"), "winding_tiles.json created");
+    check(fs::is_regular_file("full-nn/audit/AUDIT.json"), "audit/AUDIT.json created");
+    check(fs::is_regular_file("full-nn/RECONSTRUCT.json"), "RECONSTRUCT.json created");
+
+    // 3) Re-running on sealed winding/ with a mismatched --wsm-sha256 must fail.
+    Args sealed_bad = ok;
+    for (std::size_t i = 0; i + 1 < sealed_bad.size(); ++i)
+        if (sealed_bad[i] == "--wsm-sha256") sealed_bad[i + 1] = wrong_pin;
+    (void)run(sealed_bad, {}, {}, 120, "SHA-256 mismatch");
+}
+
+} // namespace
+
+int main(int argc, char** argv) try {
+    if (argc == 4 && std::string(argv[1]) == "--nn") {
+        test_nn_pipeline(fs::canonical(argv[2]), fs::canonical(argv[3]));
+        return 0;
+    }
+    check(argc == 1, "usage: workflow_reconstruct_test [--nn CLI WORKER]");
+    TempDir tmp;
+    test_validations(tmp.path);
+    test_classical_replay_and_continue(tmp.path);
+    test_spiral_slice(tmp.path);
+    return 0;
+} catch (const std::exception& e) {
+    std::cerr << e.what() << '\n';
+    return 1;
+}

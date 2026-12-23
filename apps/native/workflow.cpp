@@ -35,6 +35,7 @@
 #include "wf/winding_stream.hpp"
 #include "wf/volume.hpp"
 #include "wf/prepare_grid.hpp"
+#include "wf/reconstruct.hpp"
 #include "worker.hpp"
 #include "worker_queue.hpp"
 
@@ -246,7 +247,8 @@ struct Args {
     Args(int argc,char** argv,int start) {
         for (int i=start; i<argc; ++i) {
             std::string key=argv[i], value;
-            if (key=="--online" || key=="--once") value="true";
+            if (key=="--online" || key=="--once" || key=="--spiral" ||
+                key=="--stitch" || key=="--spill-rows" || key=="--audit") value="true";
             else {
                 if (!key.starts_with("--")) throw Error("expected --key value, got "+key);
                 ++i;
@@ -293,6 +295,60 @@ std::string model_worker(Args& args) {
         for (const Path& worker : {home/"sprezzatura-nn", home.parent_path()/"bin"/"sprezzatura-nn"})
             if (fs::is_regular_file(worker,error)) return worker.string();
     throw Error("missing --provider: no sprezzatura-nn beside this program");
+}
+
+std::vector<std::string> split_tokens(const std::string& text,char sep) {
+    std::vector<std::string> parts;
+    std::size_t start=0;
+    for (;;) {
+        const auto pos=text.find(sep,start);
+        const auto token=text.substr(start,pos==std::string::npos?std::string::npos:pos-start);
+        if (token.empty()) throw Error("empty element in list: "+text);
+        parts.push_back(token);
+        if (pos==std::string::npos) break;
+        start=pos+1;
+    }
+    return parts;
+}
+
+std::size_t parse_index(const std::string& text) {
+    std::size_t value=0;
+    const auto* end=text.data()+text.size();
+    const auto [ptr,ec]=std::from_chars(text.data(),end,value);
+    if (ec!=std::errc{} || ptr!=end) throw Error("invalid nonnegative integer: "+text);
+    return value;
+}
+
+std::vector<double> parse_doubles(const std::string& text) {
+    std::vector<double> out;
+    for (const auto& token:split_tokens(text,',')) out.push_back(parse_json(token).number());
+    return out;
+}
+
+std::array<std::size_t,2> parse_range(const std::string& text) {
+    const auto parts=split_tokens(text,':');
+    if (parts.size()!=2) throw Error("expected range LO:HI, got "+text);
+    return {parse_index(parts[0]),parse_index(parts[1])};
+}
+
+std::array<std::size_t,6> parse_crop(const std::string& text) {
+    const auto axes=split_tokens(text,',');
+    if (axes.size()!=3) throw Error("expected crop Z0:Z1,Y0:Y1,X0:X1, got "+text);
+    const auto z=parse_range(axes[0]), y=parse_range(axes[1]), x=parse_range(axes[2]);
+    return {z[0],z[1],y[0],y[1],x[0],x[1]};
+}
+
+Vec parse_vec3(const std::string& text) {
+    const auto vals=parse_doubles(text);
+    if (vals.size()!=3) throw Error("expected X,Y,Z triple, got "+text);
+    return {vals[0],vals[1],vals[2]};
+}
+
+std::vector<Vec> parse_umbilicus(const std::string& text) {
+    std::vector<Vec> pts;
+    for (const auto& entry:split_tokens(text,';')) pts.push_back(parse_vec3(entry));
+    if (pts.size()<2) throw Error("umbilicus requires at least two X,Y,Z points");
+    return pts;
 }
 
 Json inline_document(Args& args,const Path& base) {
@@ -705,6 +761,82 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
     }
     o.binary_sha256=binary_hash();
     o.stop=[] { return stopped.load()!=0 || events::stop_requested(); };
+    if (command=="reconstruct") {
+        ReconstructOptions r;
+        r.ct=args.take("--ct");
+        r.voxel_um=parse_json(args.take("--voxel-um")).number();
+        if (args.has("--z-range")) r.z_range=parse_range(args.take("--z-range"));
+        if (args.has("--crop")) r.crop=parse_crop(args.take("--crop"));
+        if (args.has("--origin")) r.origin_xyz=parse_vec3(args.take("--origin"));
+        if (args.has("--frame")) r.frame=args.take("--frame");
+        if (args.has("--calibration")) r.calibration=args.take("--calibration");
+        if (args.has("--sheet-step")) r.sheet_step=parse_json(args.take("--sheet-step")).number();
+        if (args.has("--threshold")) r.threshold=parse_json(args.take("--threshold")).number();
+        if (args.has("--device")) r.device=args.take("--device");
+        if (args.has("--solver-device")) r.solver_device=args.take("--solver-device");
+        if (args.has("--wsm")) r.wsm=args.take("--wsm");
+        if (args.has("--wsm-sha256")) r.wsm_sha256=args.take("--wsm-sha256");
+        if (args.has("--wsm-window")) r.wsm_window=parse_index(args.take("--wsm-window"));
+        if (args.has("--wsm-overlap")) r.wsm_overlap=parse_index(args.take("--wsm-overlap"));
+        if (args.has("--wsm-batch")) r.wsm_batch=parse_index(args.take("--wsm-batch"));
+        if (args.has("--wsm-ratio")) r.wsm_ratio=parse_index(args.take("--wsm-ratio"));
+        if (args.has("--wsm-air-max")) r.wsm_air_max=parse_json(args.take("--wsm-air-max")).number();
+        if (args.has("--fibres-model")) r.fibres_model=args.take("--fibres-model");
+        if (args.has("--fibres-sha256")) r.fibres_sha256=args.take("--fibres-sha256");
+        if (args.has("--tracer")) r.tracer=args.take("--tracer");
+        if (args.has("--fibres-window")) r.fibres_window=parse_index(args.take("--fibres-window"));
+        if (args.has("--fibres-border")) r.fibres_border=parse_index(args.take("--fibres-border"));
+        if (args.has("--fibres-batch")) r.fibres_batch=parse_index(args.take("--fibres-batch"));
+        if (args.has("--fibres-precision")) r.fibres_precision=args.take("--fibres-precision");
+        if (args.has("--sheet-spacing-um")) r.sheet_spacing_um=parse_json(args.take("--sheet-spacing-um")).number();
+        if (args.has("--pair-lags")) r.pair_lags_um=parse_doubles(args.take("--pair-lags"));
+        if (args.has("--fibres-afv")) r.fibres_afv=args.take("--fibres-afv");
+        if (args.has("--fibres-geometry")) r.fibres_geometry=args.take("--fibres-geometry");
+        if (args.has("--field-spacing-um")) r.field_spacing_um=parse_json(args.take("--field-spacing-um")).number();
+        if (args.has("--chunk")) r.chunk=parse_index(args.take("--chunk"));
+        if (args.has("--halo")) r.halo=parse_index(args.take("--halo"));
+        if (args.has("--preconditioner")) r.preconditioner=args.take("--preconditioner");
+        if (args.has("--rtol")) r.rtol=parse_json(args.take("--rtol")).number();
+        if (args.has("--maxiter")) r.maxiter=parse_index(args.take("--maxiter"));
+        if (args.has("--local-rtol")) r.local_rtol=parse_json(args.take("--local-rtol")).number();
+        if (args.has("--local-maxiter")) r.local_maxiter=parse_index(args.take("--local-maxiter"));
+        if (args.has("--sweeps")) o.iterations=parse_index(args.take("--sweeps"));
+        if (args.has("--spill-rows")) { (void)args.take("--spill-rows"); r.spill_rows=true; }
+        if (args.has("--guards")) r.guards=args.take("--guards");
+        if (args.has("--robust-delta")) r.robust_delta=parse_json(args.take("--robust-delta")).number();
+        if (args.has("--min-normal-rate")) r.min_normal_rate=parse_json(args.take("--min-normal-rate")).number();
+        if (args.has("--unobserved-weight")) r.unobserved_weight=parse_json(args.take("--unobserved-weight")).number();
+        if (args.has("--jump-guard-turns")) r.jump_guard_turns=parse_json(args.take("--jump-guard-turns")).number();
+        if (args.has("--min-target-cosine")) r.min_target_cosine=parse_json(args.take("--min-target-cosine")).number();
+        if (args.has("--max-sheet-fraction")) r.max_sheet_fraction=parse_json(args.take("--max-sheet-fraction")).number();
+        if (args.has("--level")) r.level=parse_json(args.take("--level")).number();
+        if (args.has("--levels")) r.levels=parse_doubles(args.take("--levels"));
+        if (args.has("--spiral")) { (void)args.take("--spiral"); r.spiral=true; }
+        if (args.has("--turns")) r.turns=parse_index(args.take("--turns"));
+        if (args.has("--umbilicus")) r.umbilicus=parse_umbilicus(args.take("--umbilicus"));
+        if (args.has("--handedness")) {
+            const auto raw=args.take("--handedness");
+            if (raw=="+1" || raw=="1") r.handedness=1;
+            else if (raw=="-1") r.handedness=-1;
+            else throw Error("handedness must be +1 or -1");
+        }
+        if (args.has("--phase")) r.phase=parse_json(args.take("--phase")).number();
+        if (args.has("--columns")) r.columns=parse_index(args.take("--columns"));
+        if (args.has("--stitch")) { (void)args.take("--stitch"); r.stitch=true; }
+        if (args.has("--stitch-tolerance-um")) r.stitch_tolerance_um=parse_json(args.take("--stitch-tolerance-um")).number();
+        if (args.has("--flatten")) r.flattening=args.take("--flatten");
+        if (args.has("--cudss")) r.cudss=args.take("--cudss");
+        if (args.has("--pitch-um")) r.pitch_um=parse_json(args.take("--pitch-um")).number();
+        if (args.has("--offsets")) r.offsets_um=parse_doubles(args.take("--offsets"));
+        if (args.has("--slab-cells")) r.slab_cells=parse_index(args.take("--slab-cells"));
+        if (args.has("--audit")) { (void)args.take("--audit"); r.audit=true; }
+        if (args.has("--max-error-sheets")) r.max_error_sheets=parse_json(args.take("--max-error-sheets")).number();
+        if (args.has("--max-stretch")) r.max_stretch=parse_json(args.take("--max-stretch")).number();
+        if (args.has("--until")) o.until=args.take("--until");
+        if (!r.wsm.empty() || !r.fibres_model.empty()) r.provider=model_worker(args);
+        args.check();
+        return emit(reconstruct(r,o));
+    }
     if (scroll && command=="prepare") {
         auto config=args.take("--config");
         args.check();

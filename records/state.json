@@ -8954,5 +8954,53 @@
       "macOS arm64 build and tests",
       "make verify release qualification"
     ]
+  },
+  "accept_qual_v2_checkpoint": {
+    "date": "2026-12-22",
+    "base": "b16108f80dea160f6d28823ca16be6e94774fe1f",
+    "branch": "feat/accept-qual-v2-checkpoint",
+    "qualified": false,
+    "scope": "Allow sprezzatura-nn fibre-unet to load explicitly pinned Qual V2 checkpoints (network_weights/) alongside fibre_unet/ checkpoints via read_fibre_checkpoint, rejecting archives with both or neither group and skipping .all_modules. entries. Removed RETIRED_FIBRE from authenticate_checkpoint while keeping RETIRED_WINDING, RETIRED_SURFACE, and mandatory SPREZZATURA_NN_CHECKPOINT_SHA256 pin checks intact.",
+    "checks": {
+      "release_werror_build_targets": "PASS (sprezzatura, sprezzatura-nn, nn_test, native_inference_chain)",
+      "targeted_ctest_nn_fibre_ridge": "11/11",
+      "native_inference_chain": "PASS",
+      "real_qual_v2_smoke_test": "PASS (rejected unpinned; TRACED pinned, 8/8 windows, 73 ridge nodes)",
+      "clang_tidy_serve_cpp": "PASS (0 diagnostics)",
+      "docs_check": "PASS",
+      "docs_audit": "PASS",
+      "independent_diff_review": "APPROVED (static read-only)"
+    },
+    "open_checks": [
+      "CUDA runtime execution (-DWF_CUDA=ON)",
+      "macOS arm64 build and tests",
+      "Full real-scroll evaluation",
+      "make verify release qualification"
+    ]
+  },
+  "reconstruct_cli": {
+    "date": "2026-12-22",
+    "base": "8085fe1db9d885276057d48507751a97ceefb9ea",
+    "branch": "feat/reconstruct-cli",
+    "qualified": false,
+    "scope": "Added flag-driven sprezzatura reconstruct command and sprezzatura.commands.reconstruct wrapper spanning fibre tracing, WSM inference, field solve, spiral calibration, surface extraction, flattening, rendering, and audit, with immutable configs/, per-child SPREZZATURA_NN_CHECKPOINT_SHA256 overrides (no parent environ mutation), fibre-v2 and wsm-v3 default pins, --guards safe preset, RECONSTRUCT.json receipt (physical_review=unassessed), and workflow-reconstruct-nn registration in engine/src/nn/CMakeLists.txt.",
+    "checks": {
+      "release_werror_build_targets": "PASS (sprezzatura, sprezzatura_sdk, sprezzatura-nn, workflow_reconstruct_test, native_inference_chain)",
+      "workflow_reconstruct_ctest": "2/2 (workflow-reconstruct, workflow-reconstruct-nn)",
+      "targeted_stream_and_sdk_ctest": "PASS (workflow-fibre_stream, workflow-winding_stream, workflow-volume, workflow-sheets, workflow-sdk, workflow-sdk-python)",
+      "native_inference_chain": "PASS",
+      "python_sdk_unittest": "31/31",
+      "generate_commands_check": "PASS",
+      "clang_tidy_reconstruct_and_workflow": "PASS (0 diagnostics)",
+      "docs_check": "PASS",
+      "docs_audit": "PASS",
+      "independent_diff_review": "APPROVED (re-review after fixing 5 blockers)"
+    },
+    "open_checks": [
+      "CUDA runtime execution (-DWF_CUDA=ON)",
+      "macOS arm64 build and tests",
+      "Full real-scroll evaluation",
+      "make verify release qualification"
+    ]
   }
 }

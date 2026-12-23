@@ -240,9 +240,10 @@ class Worker : public stream::Worker {
 public:
     Worker(const Path& executable, const Path& checkpoint, const std::string& device,
            const Path& stage, const Settings& s, const Json& implementation,
-           std::function<bool()> interrupted, bool tune, const Path& profile)
+           std::function<bool()> interrupted, bool tune, const Path& profile,
+           const std::string& checkpoint_sha256 = {})
         : stream::Worker(command(executable, checkpoint, device, stage, s, implementation), std::move(interrupted),
-                         "winding worker",tune,profile) {}
+                         "winding worker", tune, profile, checkpoint_sha256) {}
     // Sends the windows with their air flags; returns one tile archive per window.
     std::vector<std::vector<U8>> reduce(const std::vector<const Window*>& windows,
                                         const std::vector<std::vector<U8>>& ct,
@@ -301,11 +302,12 @@ bool advertises_identity(const Path& provider) {
 }
 
 Json runtime(const Path& provider, const std::set<std::string>& devices,
-             const std::string& engine, const std::function<bool()>& stop, bool tune, const Path& selected) {
+             const std::string& engine, const std::function<bool()>& stop, bool tune,
+             const Path& selected, const std::string& checkpoint_sha256 = {}) {
     if (!advertises_identity(provider)) return Json();
     std::vector<std::string> args{provider.string(), "--winding-identity", engine};
     args.insert(args.end(), devices.begin(), devices.end());
-    stream::Worker probe(std::move(args), stop, "winding provider identity",tune,selected);
+    stream::Worker probe(std::move(args), stop, "winding provider identity", tune, selected, checkpoint_sha256);
     U8 head[4];
     probe.receive(head, 4);
     Index size = 0;
@@ -709,7 +711,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
     for (const auto& name : profiles) devices_used.emplace_back(name);
     Json implementation;
     try {
-        implementation = runtime(provider, profiles, s.engine, stop,tune,profile);
+        implementation = runtime(provider, profiles, s.engine, stop, tune, profile, options.checkpoint_sha256);
     } catch (...) {
         if (stop()) return pause(0);
         throw;
@@ -781,7 +783,8 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         fs::create_directories(stage);
         std::vector<std::unique_ptr<Worker>> workers;
         for (const auto& name : names)
-            workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, implementation, stop,tune,profile));
+            workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, implementation,
+                                                       stop, tune, profile, options.checkpoint_sha256));
         const auto paused = [&] { return pause(kept+done); };
         try {
             for (auto& worker : workers) worker->ready();

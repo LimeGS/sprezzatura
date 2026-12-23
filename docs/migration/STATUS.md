@@ -39,9 +39,10 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 - [Studio](../guides/studio/architecture.md) dispatches through the SDK and a
   private native worker queue. Use the [runbook](../guides/studio/runbook.md)
   for local checks.
-- [Native winding inference](../guides/field/native-networks.md#winding-surface-v3)
-  supports the pinned ScrollPrize WSM v3 checkpoint. The published Qual V2
-  and WSM v1 and v2 weights remain retired.
+- [Native inference](../guides/field/native-networks.md) supports the
+  explicitly pinned [Qual V2](../guides/field/native-networks.md#qual-v2)
+  and [ScrollPrize WSM v3](../guides/field/native-networks.md#winding-surface-v3)
+  checkpoints. WSM v1 and v2 weights remain retired.
 - [OpenCode](../guides/development/opencode.md) supports independent review,
   experiment records, handoff and documentation audits.
 
@@ -1682,6 +1683,41 @@ details matched through REST and the native MCP client. On
 matched four REST responses each. Both rejected a missing private CA,
 an invalid PEM file and a hostname mismatch with a trusted CA. Production
 identity, runtime lock and deployment checks remain pending.
+
+On `feat/reconstruct-cli` (base `8085fe1`), `sprezzatura reconstruct` and
+`sprezzatura.commands.reconstruct` orchestrate fibre tracing, WSM inference,
+field solving, spiral calibration, surface extraction, flattening, rendering,
+and audit purely from flags, generating immutable configs under `configs/`,
+storing stages in disjoint subdirectories, and publishing `RECONSTRUCT.json`
+with `physical_review: "unassessed"`. Worker subprocesses receive per-child
+`SPREZZATURA_NN_CHECKPOINT_SHA256` overrides without mutating parent `environ`,
+and omitted `--wsm-sha256` / `--fibres-sha256` default to the published WSM v3
+and `fibre-v2` (Qual V2) digests. Verified on CPU: Release `-DWF_WERROR=ON`
+build (`sprezzatura`, `sprezzatura_sdk`, `sprezzatura-nn`,
+`workflow_reconstruct_test`, `native_inference_chain`), targeted CTest
+(`workflow-fibre_stream`, `workflow-winding_stream`, `workflow-reconstruct`,
+`workflow-reconstruct-nn`, `workflow-volume`, `workflow-sheets`, `workflow-sdk`,
+`workflow-sdk-python`), `native_inference_chain`, Python SDK tests (`31/31`),
+`generate_commands.py --check`, `tools/ci/run_clang_tidy.sh` (`0` diagnostics
+on `reconstruct.cpp` and `workflow.cpp`), `make docs-check`, `make docs-audit`,
+and independent read-only diff re-review (`APPROVED` after fixing 5 blockers).
+Pending: CUDA runtime, macOS arm64, full real-scroll evaluation, and
+`make verify` release qualification.
+
+On `feat/accept-qual-v2-checkpoint` (base `b16108f`), `sprezzatura-nn` accepts
+explicitly pinned Qual V2 (`network_weights/`) checkpoints alongside
+`fibre_unet/` checkpoints and rejects ambiguous archives containing both.
+WSM v1 and v2 remain retired, and Qual V2 has no production qualification.
+Verified on CPU: Release `-DWF_WERROR=ON` build (`sprezzatura`,
+`sprezzatura-nn`, `nn_test`, `native_inference_chain`), targeted CTest
+(`11/11`), `native_inference_chain` (including synthetic `network_weights/`
+stream, unpinned rejection, and ambiguous rejection), real unmodified
+`checkpoint_final.pth` smoke test (rejected without pin; `TRACED` with pin,
+`8/8` windows, `73` ridge nodes), `tools/ci/run_clang_tidy.sh` on
+`engine/src/nn/serve.cpp` (`0` diagnostics), `make docs-check`,
+`make docs-audit`, and independent read-only diff review (`APPROVED`, static
+only). Pending: CUDA runtime, macOS arm64, full real-scroll evaluation, and
+`make verify` release qualification.
 
 At `96e138a`, the qualification tooling rejects native route comparison
 reports and their rows, including copies in restart history, and reads ctest

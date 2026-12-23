@@ -346,9 +346,10 @@ class Worker : public stream::Worker {
 public:
     const Path timing;
     Worker(const Path& executable, const Path& checkpoint, const std::string& device,
-           const Path& stage, const Settings& s, std::function<bool()> interrupted, bool tune, const Path& profile)
+           const Path& stage, const Settings& s, std::function<bool()> interrupted, bool tune,
+           const Path& profile, const std::string& checkpoint_sha256 = {})
         : stream::Worker(command(executable, checkpoint, device, stage, s), std::move(interrupted),
-                         "presence worker",tune,profile),
+                         "presence worker", tune, profile, checkpoint_sha256),
           timing(stage/("timing-"+std::to_string(process_id())+".json")) {}
     void predict(const U8* windows, Index count, Index window_bytes, U8* cores, Index core_bytes) {
         request(count);
@@ -1579,7 +1580,8 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     for (const auto& name : names) {
         const auto folder = stage/std::to_string(workers.size());
         wf::sys::require_io(fs::create_directory(folder), "cannot create the worker directory", folder);
-        workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, folder, s, stop,tune,profile));
+        workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, folder, s, stop, tune, profile,
+                                                   options.checkpoint_sha256));
     }
     try {
         for (auto& worker : workers) worker->ready();

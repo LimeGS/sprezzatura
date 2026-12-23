@@ -3017,6 +3017,221 @@ def wfrows_restart(
     )
 
 
+def reconstruct(
+    *,
+    ct: str | os.PathLike[str],
+    voxel_um: float,
+    output: str | os.PathLike[str],
+    z_range: str | None = None,
+    crop: str | None = None,
+    origin: str | None = None,
+    frame: str | None = None,
+    calibration: str | None = None,
+    sheet_step: float | None = None,
+    threshold: float | None = None,
+    provider: str | os.PathLike[str] | None = None,
+    device: str | list[str] | None = None,
+    solver_device: str | None = None,
+    wsm: str | os.PathLike[str] | None = None,
+    wsm_sha256: str | None = None,
+    wsm_window: int | None = None,
+    wsm_overlap: int | None = None,
+    wsm_batch: int | None = None,
+    wsm_ratio: int | None = None,
+    wsm_air_max: float | None = None,
+    fibres_model: str | os.PathLike[str] | None = None,
+    fibres_sha256: str | None = None,
+    tracer: Literal["ridge", "qual"] | None = None,
+    fibres_window: int | None = None,
+    fibres_border: int | None = None,
+    fibres_batch: int | None = None,
+    fibres_precision: Literal["fp32", "bf16"] | None = None,
+    sheet_spacing_um: float | None = None,
+    pair_lags: str | None = None,
+    fibres_afv: str | os.PathLike[str] | None = None,
+    fibres_geometry: str | os.PathLike[str] | None = None,
+    field_spacing_um: float | None = None,
+    chunk: int | None = None,
+    halo: int | None = None,
+    preconditioner: str | None = None,
+    rtol: float | None = None,
+    maxiter: int | None = None,
+    local_rtol: float | None = None,
+    local_maxiter: int | None = None,
+    sweeps: int | None = None,
+    spill_rows: bool = False,
+    guards: Literal["off", "safe"] | None = None,
+    robust_delta: float | None = None,
+    min_normal_rate: float | None = None,
+    unobserved_weight: float | None = None,
+    jump_guard_turns: float | None = None,
+    min_target_cosine: float | None = None,
+    max_sheet_fraction: float | None = None,
+    level: float | None = None,
+    levels: str | None = None,
+    spiral: bool = False,
+    turns: int | None = None,
+    umbilicus: str | None = None,
+    handedness: int | None = None,
+    phase: float | None = None,
+    columns: int | None = None,
+    stitch: bool = False,
+    stitch_tolerance_um: float | None = None,
+    flatten: Literal["lscm", "slim", "cuda-slim"] | None = None,
+    cudss: str | os.PathLike[str] | None = None,
+    pitch_um: float | None = None,
+    offsets: str | None = None,
+    slab_cells: int | None = None,
+    audit: bool = False,
+    max_error_sheets: float | None = None,
+    max_stretch: float | None = None,
+    until: Literal["fibres", "winding", "field", "calibrate", "surfaces", "audit"] | None = None,
+    check: bool = True,
+) -> Result:
+    """`sprezzatura reconstruct`: Run fibres, WSM, field solve, spiral calibration, surface extraction, flattening, render and audit from flags.
+    Guide: docs/guides/field/native-reconstruct.md.
+
+    ct: --ct. Input rank-3 ZYX CT volume (NPY or Zarr v2). Required.
+    voxel_um: --voxel-um. Isotropic CT voxel spacing in micrometres. Required.
+    output: --output. Output workspace directory. Required.
+    z_range: --z-range. Half-open Z slice as Z0:Z1.
+    crop: --crop. Half-open 3D box as Z0:Z1,Y0:Y1,X0:X1.
+    origin: --origin. Full-CT XYZ origin in micrometres as X,Y,Z. Default 0,0,0.
+    frame: --frame. Coordinate frame label. Default local/ct.
+    calibration: --calibration. Calibration description text.
+    sheet_step: --sheet-step. Field change per sheet. Default 1.
+    threshold: --threshold. Optional classical CT threshold (defaults to Otsu).
+    provider: --provider. Absolute path to model worker executable (defaults to sprezzatura-nn beside the CLI).
+    device: --device. Inference device list (cpu, auto, cuda:0[,cuda:1...]). Default cpu.
+    solver_device: --solver-device. Field solver device selection. Default cpu.
+    wsm: --wsm. WSM checkpoint path (enables WSM inference).
+    wsm_sha256: --wsm-sha256. WSM checkpoint SHA-256 or alias wsm-v3.
+    wsm_window: --wsm-window. Nominal WSM window side in CT voxels. Default 192.
+    wsm_overlap: --wsm-overlap. Nominal WSM window overlap in CT voxels. Default 32.
+    wsm_batch: --wsm-batch. WSM windows per batch. Default 1.
+    wsm_ratio: --wsm-ratio. CT voxels per field node when field-spacing-um is unset. Default 2.
+    wsm_air_max: --wsm-air-max. Optional air threshold for WSM windows.
+    fibres_model: --fibres-model. Qual V2 or fibre U-Net checkpoint path.
+    fibres_sha256: --fibres-sha256. Fibre checkpoint SHA-256 or alias fibre-v2.
+    tracer: --tracer. Fibre tracer selection. Default ridge.
+    fibres_window: --fibres-window. Fibre window side in voxels.
+    fibres_border: --fibres-border. Fibre window border in voxels. Default 16.
+    fibres_batch: --fibres-batch. Fibre windows per batch.
+    fibres_precision: --fibres-precision. Fibre inference precision.
+    sheet_spacing_um: --sheet-spacing-um. Sheet spacing in micrometres for ridge consensus cut.
+    pair_lags: --pair-lags. Comma-separated ridge pair lags in micrometres.
+    fibres_afv: --fibres-afv. Existing AFV fibre archive.
+    fibres_geometry: --fibres-geometry. Geometry JSON for fibres-afv.
+    field_spacing_um: --field-spacing-um. Field node spacing in micrometres (integer multiple of voxel-um).
+    chunk: --chunk. Schwarz chunk width in field nodes.
+    halo: --halo. Schwarz halo width in field nodes.
+    preconditioner: --preconditioner. Local solver preconditioner.
+    rtol: --rtol. Global relative tolerance. Default 1e-08.
+    maxiter: --maxiter. Global solver sweep budget.
+    local_rtol: --local-rtol. Local solve relative tolerance.
+    local_maxiter: --local-maxiter. Local solve iteration limit.
+    sweeps: --sweeps. Maximum Schwarz sweeps for this invocation.
+    spill_rows: --spill-rows. Page solver constraint rows to disk.
+    guards: --guards. Sheet-jump guard preset. Default off.
+    robust_delta: --robust-delta. Huber sweep delta override.
+    min_normal_rate: --min-normal-rate. Monotonicity floor override in (0, 0.9].
+    unobserved_weight: --unobserved-weight. Weight of unobserved winding nodes in (0, 1].
+    jump_guard_turns: --jump-guard-turns. Cell jump guard threshold in sheets.
+    min_target_cosine: --min-target-cosine. Minimum cosine between field gradient and target.
+    max_sheet_fraction: --max-sheet-fraction. Render offset clearance fraction.
+    level: --level. Single surface field level.
+    levels: --levels. Comma-separated list of surface levels.
+    spiral: --spiral. Enable spiral calibration and open-turn extraction.
+    turns: --turns. Number of consecutive integer spiral turns when levels is omitted. Default 2.
+    umbilicus: --umbilicus. Measured axis points in micrometres as X,Y,Z;X,Y,Z.
+    handedness: --handedness. Spiral handedness (+1 or -1).
+    phase: --phase. Spiral phase offset.
+    columns: --columns. Columns per spiral turn. Default 256.
+    stitch: --stitch. Stitch consecutive spiral turns or levels.
+    stitch_tolerance_um: --stitch-tolerance-um. Stitch cut tolerance in micrometres. Default 0.2.
+    flatten: --flatten. Flattening method. Default lscm.
+    cudss: --cudss. Trusted libwf_cudss.so library for cuda-slim.
+    pitch_um: --pitch-um. Output raster pitch in micrometres.
+    offsets: --offsets. Comma-separated CT render offsets along normal in micrometres. Default 0.
+    slab_cells: --slab-cells. Z slab depth in cells for surface extraction.
+    audit: --audit. Run surface audit or spiral quality checks.
+    max_error_sheets: --max-error-sheets. Surface audit error limit in sheets.
+    max_stretch: --max-stretch. Surface audit stretch limit.
+    until: --until. Stop after the named stage.
+    """
+    return _run(
+        "reconstruct",
+        ct=ct,
+        voxel_um=voxel_um,
+        output=output,
+        z_range=z_range,
+        crop=crop,
+        origin=origin,
+        frame=frame,
+        calibration=calibration,
+        sheet_step=sheet_step,
+        threshold=threshold,
+        provider=provider,
+        device=device,
+        solver_device=solver_device,
+        wsm=wsm,
+        wsm_sha256=wsm_sha256,
+        wsm_window=wsm_window,
+        wsm_overlap=wsm_overlap,
+        wsm_batch=wsm_batch,
+        wsm_ratio=wsm_ratio,
+        wsm_air_max=wsm_air_max,
+        fibres_model=fibres_model,
+        fibres_sha256=fibres_sha256,
+        tracer=tracer,
+        fibres_window=fibres_window,
+        fibres_border=fibres_border,
+        fibres_batch=fibres_batch,
+        fibres_precision=fibres_precision,
+        sheet_spacing_um=sheet_spacing_um,
+        pair_lags=pair_lags,
+        fibres_afv=fibres_afv,
+        fibres_geometry=fibres_geometry,
+        field_spacing_um=field_spacing_um,
+        chunk=chunk,
+        halo=halo,
+        preconditioner=preconditioner,
+        rtol=rtol,
+        maxiter=maxiter,
+        local_rtol=local_rtol,
+        local_maxiter=local_maxiter,
+        sweeps=sweeps,
+        spill_rows=spill_rows,
+        guards=guards,
+        robust_delta=robust_delta,
+        min_normal_rate=min_normal_rate,
+        unobserved_weight=unobserved_weight,
+        jump_guard_turns=jump_guard_turns,
+        min_target_cosine=min_target_cosine,
+        max_sheet_fraction=max_sheet_fraction,
+        level=level,
+        levels=levels,
+        spiral=spiral,
+        turns=turns,
+        umbilicus=umbilicus,
+        handedness=handedness,
+        phase=phase,
+        columns=columns,
+        stitch=stitch,
+        stitch_tolerance_um=stitch_tolerance_um,
+        flatten=flatten,
+        cudss=cudss,
+        pitch_um=pitch_um,
+        offsets=offsets,
+        slab_cells=slab_cells,
+        audit=audit,
+        max_error_sheets=max_error_sheets,
+        max_stretch=max_stretch,
+        until=until,
+        check=check,
+    )
+
+
 __all__ = [
     "assemble_patches",
     "audit_surface",
@@ -3066,6 +3281,7 @@ __all__ = [
     "prepared_verify",
     "query_ranges",
     "query_uvw",
+    "reconstruct",
     "recover_chart",
     "recover_field",
     "recover_tiles",

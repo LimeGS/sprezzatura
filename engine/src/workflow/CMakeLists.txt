@@ -52,7 +52,7 @@ set_target_properties(wf_wf_surfaces PROPERTIES POSITION_INDEPENDENT_CODE ON)
 wf_flags(wf_wf_surfaces)
 
 add_library(wf_wf_orchestration OBJECT
-  recipe.cpp pipeline.cpp sheets.cpp)
+  recipe.cpp pipeline.cpp sheets.cpp reconstruct.cpp)
 target_link_libraries(wf_wf_orchestration PRIVATE wf_cpu OpenSSL::Crypto ZLIB::ZLIB ${CMAKE_DL_LIBS})
 set_target_properties(wf_wf_orchestration PROPERTIES POSITION_INDEPENDENT_CODE ON)
 wf_flags(wf_wf_orchestration)

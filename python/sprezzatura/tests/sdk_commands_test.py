@@ -389,6 +389,16 @@ class GeneratedCommands(unittest.TestCase):
                 output="o",
             )
             commands.wfrows("--help")
+            commands.reconstruct(
+                ct="ct.npy",
+                voxel_um=9.6,
+                output="run",
+                guards="safe",
+                spiral=True,
+                stitch=True,
+                spill_rows=True,
+                audit=True,
+            )
         self.assertEqual(
             seen,
             [
@@ -420,6 +430,21 @@ class GeneratedCommands(unittest.TestCase):
                     "o",
                 ],
                 ["wfrows", "--help"],
+                [
+                    "reconstruct",
+                    "--ct",
+                    "ct.npy",
+                    "--voxel-um",
+                    "9.6",
+                    "--output",
+                    "run",
+                    "--spill-rows",
+                    "--guards",
+                    "safe",
+                    "--spiral",
+                    "--stitch",
+                    "--audit",
+                ],
             ],
         )
 

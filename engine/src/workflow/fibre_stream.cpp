@@ -237,9 +237,10 @@ class Worker : public stream::Worker {
     }
 public:
     Worker(const Path& executable, const Path& checkpoint, const std::string& device,
-           const Path& stage, const Settings& s, std::function<bool()> interrupted, bool tune)
+           const Path& stage, const Settings& s, std::function<bool()> interrupted, bool tune,
+           const std::string& checkpoint_sha256 = {})
         : stream::Worker(command(executable, checkpoint, device, stage, s), std::move(interrupted),
-                         "presence worker",tune) {}
+                         "presence worker", tune, checkpoint_sha256) {}
     void predict(const U8* windows, Index count, Index window_bytes, U8* cores, Index core_bytes) {
         request(count);
         transmit(windows, count*window_bytes);
@@ -1483,7 +1484,8 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     const auto stop = [&] { return bool(options.stop && options.stop()); };
     std::vector<std::unique_ptr<Worker>> workers;
     for (const auto& name : names)
-        workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, stop,tune));
+        workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, stop, tune,
+                                                   options.checkpoint_sha256));
     try {
         for (auto& worker : workers) worker->ready();
     } catch (...) {

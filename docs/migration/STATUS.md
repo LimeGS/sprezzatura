@@ -48,6 +48,26 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Verification and limits
 
+On `feat/reconstruct-cli` (base `8085fe1`), `sprezzatura reconstruct` and
+`sprezzatura.commands.reconstruct` orchestrate fibre tracing, WSM inference,
+field solving, spiral calibration, surface extraction, flattening, rendering,
+and audit purely from flags, generating immutable configs under `configs/`,
+storing stages in disjoint subdirectories, and publishing `RECONSTRUCT.json`
+with `physical_review: "unassessed"`. Worker subprocesses receive per-child
+`SPREZZATURA_NN_CHECKPOINT_SHA256` overrides without mutating parent `environ`,
+and omitted `--wsm-sha256` / `--fibres-sha256` default to the published WSM v3
+and `fibre-v2` (Qual V2) digests. Verified on CPU: Release `-DWF_WERROR=ON`
+build (`sprezzatura`, `sprezzatura_sdk`, `sprezzatura-nn`,
+`workflow_reconstruct_test`, `native_inference_chain`), targeted CTest
+(`workflow-fibre_stream`, `workflow-winding_stream`, `workflow-reconstruct`,
+`workflow-reconstruct-nn`, `workflow-volume`, `workflow-sheets`, `workflow-sdk`,
+`workflow-sdk-python`), `native_inference_chain`, Python SDK tests (`31/31`),
+`generate_commands.py --check`, `tools/ci/run_clang_tidy.sh` (`0` diagnostics
+on `reconstruct.cpp` and `workflow.cpp`), `make docs-check`, `make docs-audit`,
+and independent read-only diff re-review (`APPROVED` after fixing 5 blockers).
+Pending: CUDA runtime, macOS arm64, full real-scroll evaluation, and
+`make verify` release qualification.
+
 On `feat/accept-qual-v2-checkpoint` (base `b16108f`), `sprezzatura-nn` accepts
 explicitly pinned Qual V2 (`network_weights/`) checkpoints alongside
 `fibre_unet/` checkpoints and rejects ambiguous archives containing both.

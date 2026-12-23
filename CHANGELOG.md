@@ -26,6 +26,11 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ### Field construction
 
+- Add `sprezzatura reconstruct` (and `sprezzatura.commands.reconstruct`) to run
+  fibre tracing, WSM inference, field solving, spiral calibration, surface
+  extraction, flattening, rendering, and audit from CLI flags without hand-written
+  JSON recipes, using per-child checkpoint SHA-256 pinning for multi-model runs.
+  See [native-reconstruct.md](docs/guides/field/native-reconstruct.md).
 - Accept explicitly pinned Qual V2 (`network_weights/`) checkpoints in
   `sprezzatura-nn` alongside `fibre_unet/` checkpoints. Reject archives that
   contain both tensor groups. WSM v1 and v2 remain retired. See

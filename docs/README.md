@@ -31,6 +31,7 @@ Learning paths. Each one runs from start to finish on data that the repository p
 
 Tasks around the winding field.
 
+- [Unified flag-driven reconstruction](guides/field/native-reconstruct.md)
 - [Prepare field inputs in C++](guides/field/native-field-inputs.md)
 - [Staging a pinned Zarr crop](guides/field/native-fetch.md)
 - [Preparing a disk-backed observation grid](guides/field/native-prepare-grid.md)

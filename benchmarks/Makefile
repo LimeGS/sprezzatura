@@ -28,8 +28,8 @@ $(BIN)/bench: tools/repo/bench.cpp benchmarks/bench.hpp benchmarks/stages.hpp $(
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 "$<" $(WORKFLOW) $(LDLIBS) -lz -ldl -o "$@"
 
 $(BIN)/tiles_e2: benchmarks/tiles_e2.hpp
-$(BIN)/fields $(BIN)/tiles_e2: $(WORKFLOW)
-$(BIN)/fields $(BIN)/tiles_e2: LDLIBS := $(WORKFLOW) $(LDLIBS) -lz -ldl
+$(BIN)/fields $(BIN)/tiles_e2 $(BIN)/turns: $(WORKFLOW)
+$(BIN)/fields $(BIN)/tiles_e2 $(BIN)/turns: LDLIBS := $(WORKFLOW) $(LDLIBS) -lz -ldl
 
 $(BIN)/bench_paired_test: tests/unit/bench_paired_test.cpp benchmarks/paired.cpp benchmarks/paired.hpp benchmarks/bench.hpp | $(BIN)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 "$<" $(LDLIBS) -o "$@"

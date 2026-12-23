@@ -2257,3 +2257,60 @@ both modes, max `3.64-3.73` vs `3.08-3.13`). Both arms are retained as negatives
 the held-out outlier tail is not caused by 0.1-turn training residuals or
 unaided 3x3 B-spline width; it likely reflects regularization-nullspace
 (affine) excursions in unobserved gaps and requires physical CT validation.
+
+### Paris4 branch consolidation and pure-fibres Ribbon-Schwarz solver
+
+On branch `research/paris4-34um-report` (leaving `main` untouched at
+`8085fe1db9d885276057d48507751a97ceefb9ea` and `origin/main` at
+`457ca15041abd98e25c14312587749df28f77128`), `origin/main` was merged as
+`4d06d8808be3cd615a90f0893337e3e72209a50b` with no PR opened against `main`.
+All eight archived `benchmarks/paris4/*/` subdirectories remained unmodified
+(`git diff d732a3a -- 'benchmarks/paris4/*/'` empty); all eight `SHA256-FINAL`
+manifests passed (`137` checked, `9` intentionally omitted binaries skipped,
+`0` errors). The frozen `ring34z33.cpp` solver compiled with
+`-Wall -Wextra -Werror` and passed its synthetic controls
+(`err_coarse = 1.05039e-11`, `err_slab = 7.63207e-14`,
+`rel_ind = 7.43998e-13, 7.49694e-13, 7.43998e-13`).
+
+A consolidated opt-in pure-fibres 34.56 um solver was added at
+`benchmarks/paris4/ribbon_schwarz.cpp` (`paris4_ribbon_schwarz` in
+`benchmarks/Makefile`), reusing `ring34z33.Ym2tf6G7/arc.hpp` with CLI flags
+`--nz`, `--slab-z`, `--coarse-xy`, `--coarse-z`, `--gap-floor`,
+`--huber-delta`, `--irls-steps`, `--rtol` and `--maxiter`, cached L2
+Ribbon-Schwarz preconditioning, compact seen-node `long double` gradient
+accumulation in `prepare_huber_newton`, strict `std::from_chars` /
+`std::strtod` CLI parsing, and active-set Semismooth Newton continuation
+Huber (Core B3-R half-increment edge residuals `0.5 * (d_v - d_{v-1})`).
+Because `e_w / v_mass` is large at 20 um spacing and sub-`0.01` Huber can
+exceed its local breakdown load when stacked false bridges outnumber clean
+in-sheet traces on a plane, `--huber-delta` remains opt-in (default `0.0`).
+Compiled with `-O2 -Wall -Wextra -Werror`, all synthetic controls and CLI
+rejection checks passed (`controls=PASS`, `CLI_VALIDATION=PASS`):
+
+| Synthetic control | Result | `rel_ind` (`long double`) |
+| --- | --- | ---: |
+| `galerkin_checks` | `err_coarse = 1.05039e-11`, `err_slab = 7.63207e-14` | — |
+| `sign_control` | `dpos = 0.250648`, `dneg = 0.250648`, `dwrong = -0.250648` | `7.44e-13`–`7.50e-13` |
+| `gap_floor_control` (`1e-2`) | `max_unseen`: `1.97071 -> 0.886249` (-55.0%) | `9.30685e-13` |
+| `huber_control` (12 clean / 1 bridge) | `delta = 0.1`: `down = 0,0`, `drift = 0.147711`; `delta = 0.005`: `down = 0.654587,0.00344828`, `drift = 0.111294` (-24.7%, `outer_solves = 17`) | `4.54518e-14` |
+
+Verified checks on the merged branch include `generate_commands.py --check`,
+`make docs-check`, `make docs-audit`, Python SDK `unittest` (`47/47`),
+`native_inference_chain` (`CHAIN=PASS`), `benchmarks/turns`, and targeted
+Release CTests (`11/11`, including `workflow-sdk-inference`,
+`workflow-fibre_stream`, `workflow-winding_stream`, `workflow-reconstruct`,
+`workflow-reconstruct-nn`, `workflow-sdk`, `workflow-sdk-python`,
+`workflow-sdk-package`, `workflow-volume`, `workflow-sheets`, and `nn`).
+Pre-existing `clang-tidy` diagnostics inherited from `d732a3a` remain open
+outside this change (`apps/native/workflow.cpp:147`,
+`engine/src/workflow/read_pool.hpp:13`,
+`engine/src/workflow/winding_pages.hpp:16`, and
+`engine/src/workflow/winding_stream.cpp:530,586,899`);
+`engine/src/workflow/reconstruct.cpp` and
+`engine/src/workflow/fibre_stream.cpp` reported zero diagnostics. The
+independent read-only review found zero blockers; its major memory finding
+(full-grid `g_acc` and `Dense::Zero` in `prepare_huber_newton`) and CLI/README
+minor findings were resolved and re-verified. Status remains **NO-GO /
+unqualified**: running `paris4_ribbon_schwarz` on private `gpu-1` Paris4
+archives at `nz = 33..285` with `--gap-floor` / `--huber-delta`, physical CT
+validation, CUDA (`-DWF_CUDA=ON`), macOS arm64, and `make verify` remain open.

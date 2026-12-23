@@ -35,3 +35,47 @@ c++ -std=c++20 -O2 -ffp-contract=off -fopenmp -Wall -Wextra -Werror \
 
 See `docs/migration/PARIS4_REPORT.md` for the full scientific summary,
 numbers, limitations and evidence manifests.
+
+## Consolidated pure-fibres solver (`ribbon_schwarz.cpp`)
+
+`ribbon_schwarz.cpp` reuses the archived `ring34z33.Ym2tf6G7` headers
+(`arc.hpp` and its includes) without duplicating them and keeps the winning
+quadratic-XY / linear-Z B-spline order-2 Ribbon-Schwarz formulation. It adds
+command-line controls to test the post-`ring34z33` hypotheses without editing
+source code:
+
+- `--nz N`: Z plane count for `ring` mode (default `33`; use `65`, `129` or
+  `285` to reduce Z truncation and raise 360-degree percolation).
+- `--gap-floor G`: symmetric first-order damping `G * lambda` applied only on
+  grid edges whose two endpoints are unobserved, anchoring the order-2 affine
+  nullspace inside empty pockets (default `0.0` for exact `ring34z33` parity).
+- `--huber-delta D` and `--irls-steps K`: opt-in continuation Huber solver
+  stepping geometrically from `max(D, 0.05)` down to `D` via active-set
+  Semismooth Newton (`H_k dx = -grad J_delta(x_k)`) with backtracking line
+  search and cached L2 Ribbon-Schwarz preconditioning (default `D = 0.0` for
+  exact L2; recommended `D = 0.005` or `0.01` with `K >= 1`, e.g. `K = 4`).
+  Edge residuals follow the Core B3-R / `ring34rob` half-increment convention
+  (`0.5 * (d_v - d_{v-1})`), where `D = 0.1` misses 20 um-sampled 1-turn radial
+  bridges (`|r_half| < 0.1`). Keep `D = 0.0` as the default because
+  `e_w / v_mass` is large at 20 um spacing and sub-`0.01` Huber can exceed its
+  local breakdown load when stacked false bridges outnumber clean in-sheet
+  traces on a plane.
+- `--slab-z S`, `--coarse-xy CXY`, `--coarse-z CZ`, `--rtol R` and
+  `--maxiter M`: solver and preconditioner controls (defaults `S = 7`,
+  `CXY = 8` for `ring` / `4` for `crop`, `CZ` scaled by `nz`, `R = 1e-12`).
+
+Build and run the self-contained synthetic controls (requires Eigen3 and
+SuiteSparse CHOLMOD):
+
+```sh
+make -f benchmarks/Makefile BUILD=build/release CXXFLAGS="-O2 -Wall -Wextra -Werror" build/benchmarks/paris4_ribbon_schwarz
+OMP_NUM_THREADS=2 build/benchmarks/paris4_ribbon_schwarz
+```
+
+On a host with the private Paris4 archives (`umbilicus.json`, `train.bin`,
+`held.bin`), run:
+
+```sh
+OMP_NUM_THREADS=8 build/benchmarks/paris4_ribbon_schwarz umbilicus.json 0 ring --nz 65 --gap-floor 1e-2 --huber-delta 0.005 --irls-steps 4
+OMP_NUM_THREADS=8 build/benchmarks/paris4_ribbon_schwarz umbilicus.json 1 ring --nz 65 --gap-floor 1e-2 --huber-delta 0.005 --irls-steps 4
+```

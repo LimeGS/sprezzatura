@@ -9002,5 +9002,41 @@
       "Full real-scroll evaluation",
       "make verify release qualification"
     ]
+  },
+  "paris4_branch_consolidation": {
+    "date": "2026-12-23",
+    "base": "d732a3a8e2f6ddd73331f2301e9bbe5e986ef348",
+    "merged_origin_main": "457ca15041abd98e25c14312587749df28f77128",
+    "merge_commit": "4d06d8808be3cd615a90f0893337e3e72209a50b",
+    "branch": "research/paris4-34um-report",
+    "qualified": false,
+    "scope": "Merged origin/main into research/paris4-34um-report without modifying main or opening a PR to main. Kept all eight archived benchmarks/paris4/*/ directories untouched. Added opt-in pure-fibres 34.56 um Ribbon-Schwarz solver (benchmarks/paris4/ribbon_schwarz.cpp, benchmarks/Makefile target paris4_ribbon_schwarz, benchmarks/paris4/README.md) with --nz, --slab-z, --coarse-xy, --coarse-z, --gap-floor, --huber-delta, --irls-steps, --rtol, --maxiter, cached L2 Ribbon-Schwarz preconditioning, compact seen-node long-double gradient accumulation, strict CLI parsing, and active-set Semismooth Newton continuation Huber (Core B3-R half-increment edge residuals; --huber-delta remains opt-in default 0.0 due to local breakdown load when stacked bridges outnumber clean traces on a plane).",
+    "controls": {
+      "archived_sha256_final": "checked=137 skipped=9 errors=0",
+      "frozen_ring34z33": "PASS (err_coarse=1.05039e-11, err_slab=7.63207e-14, rel_ind=7.43998e-13..7.49694e-13)",
+      "paris4_ribbon_schwarz_galerkin": "err_coarse=1.05039e-11 err_slab=7.63207e-14",
+      "paris4_ribbon_schwarz_sign": "dpos=0.250648 dneg=0.250648 dwrong=-0.250648 rel_ind=7.43999e-13,7.49695e-13,7.43999e-13",
+      "paris4_ribbon_schwarz_gap_floor": "max_unseen_l2=1.97071 max_unseen_gap=0.886249 rel_ind=9.30685e-13",
+      "paris4_ribbon_schwarz_huber": "delta0.1_down=0,0 delta0.005_down=0.654587,0.00344828 drift_l2=0.147711 drift_h01=0.147711 drift_h005=0.111294 outer_solves=17 rel_ind=4.54518e-14",
+      "paris4_ribbon_schwarz_cli_validation": "PASS"
+    },
+    "checks": {
+      "release_build": "PASS",
+      "targeted_ctest": "11/11 PASS (incl. workflow-sdk-inference, workflow-fibre_stream, workflow-winding_stream, workflow-reconstruct, workflow-reconstruct-nn, workflow-sdk, workflow-sdk-python, workflow-sdk-package, workflow-volume, workflow-sheets, nn)",
+      "native_inference_chain": "PASS",
+      "python_sdk_unittest": "47/47 PASS",
+      "benchmarks_turns": "PASS",
+      "generate_commands_check": "PASS",
+      "docs_check_and_audit": "PASS",
+      "clang_tidy": "PRE-EXISTING failures inherited from d732a3a (apps/native/workflow.cpp:147, engine/src/workflow/read_pool.hpp:13, engine/src/workflow/winding_pages.hpp:16, engine/src/workflow/winding_stream.cpp:530,586,899); reconstruct.cpp and fibre_stream.cpp clean",
+      "independent_diff_review": "CHANGES_REQUESTED (0 blockers; major seen-node g_acc/Dense::Zero RAM and minor CLI/README/final_rel_grad findings fixed and re-verified)"
+    },
+    "open_checks": [
+      "Run paris4_ribbon_schwarz on private gpu-1 Paris4 archives (nz=33,65,129,285 with --gap-floor and opt-in --huber-delta)",
+      "Independent physical CT registration and validation",
+      "CUDA runtime execution (-DWF_CUDA=ON)",
+      "macOS arm64 build and tests",
+      "make verify release qualification"
+    ]
   }
 }

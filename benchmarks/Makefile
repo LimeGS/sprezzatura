@@ -60,3 +60,9 @@ $(BIN)/bench_fault.so: tests/unit/bench_fault.cpp engine/include/wf/field.h | $(
 
 check-workflow: all check-stages $(BIN)/bench_fault.so
 	bash tests/scripts/bench-workflow.sh "$(BIN)" "$(BUILD)"
+
+# Opt-in pure-fibres 34.56 um Paris4 Ribbon-Schwarz solver (requires Eigen3 and SuiteSparse CHOLMOD).
+EIGEN_INC ?= /usr/include/eigen3
+SUITESPARSE_INC ?= /usr/include/suitesparse
+$(BIN)/paris4_ribbon_schwarz: benchmarks/paris4/ribbon_schwarz.cpp $(WORKFLOW) | $(BIN)
+	$(CXX) $(CPPFLAGS) -Ibenchmarks/paris4/ring34z33.Ym2tf6G7 -isystem $(EIGEN_INC) -isystem $(SUITESPARSE_INC) $(CXXFLAGS) -std=c++20 -ffp-contract=off -fopenmp "$<" $(WORKFLOW) -lcholmod $(LDLIBS) -lz -ldl -o "$@"

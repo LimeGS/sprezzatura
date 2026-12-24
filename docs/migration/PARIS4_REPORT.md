@@ -381,6 +381,53 @@ were ported into `engine/` and passed `6/6` C++ workflow unit tests on `m:150485
 Status remains **`NO_GO / BLOCKED`** and `physical_registration = PENDING` pending full-Z scaling,
 mesh extraction audit, and release qualification.
 
+### 6.3 Azimuthal compression root cause & blind `ct_pitch` correction (`p10_winp_ablation`, local implementation)
+
+Follow-up diagnostics on `m:150485` (before teardown; logs outside Git at
+`/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m150485/runs/`)
+isolated the remaining ~`10-12%` radial slope deficit at `19.2 um`:
+
+- **Single-tile `g·n` projection + multi-tile blending (`qcoh = mag/raw_mag`):**
+  median `0.9970` (`mean = 0.9853`, single-tile `0.9977`, multi-tile `0.9957`) —
+  only `~1.5%` shrinkage.
+- **Line integral of `inpaint=32` `target.npy` at `19.2 um`:**
+  `cid=92 = 42.76/43.0` (`0.9945`, `med_wrap = 0.9502`, `1/43 > 0.50`),
+  `cid=93 = 32.17/30.0` (`1.0723`, `med_wrap = 0.9772`, `3/30 > 0.50`).
+- **Negative control `p10_winp_ablation` (`38.4 um`, raising weight of inpainted
+  unobserved nodes from `1e-4` to `0.05` / `0.20`):** converged in `30 / 34` iters
+  (`55.7 / 148.6 s`), but did not raise `cid=92` (`0.8631 / 0.8711` vs `0.8684`),
+  lowered `cid=93` (`0.8121 / 0.8258` vs `0.8649`), and worsened `SAME_WINDINGS`
+  (`max 0.2100 -> 0.3603 / 0.4419`, `6/24 > 0.25`).
+- **Actual root cause (compression-dependent WSM `||T||` bias across 360°):**
+  comparing true inter-sheet pitch against observed WSM `1 / ||T||` at `19.2 um`:
+
+| Sector | True pitch med | WSM `1 / ||T||` med | Ratio (`true / WSM`) |
+| --- | ---: | ---: | ---: |
+| `cid=93` (open) | `286.1 um` | `262.5 um` | `1.090` |
+| `cid=92` (open) | `247.2 um` | `239.8 um` | `1.031` |
+| `cid=94` (medium) | `222.8 um` | `245.5 um` | `0.908` |
+| `cid=97` (compressed) | `188.4 um` | `233.3 um` | `0.808` |
+| `cid=95` (compressed) | `151.7 um` | `194.0 um` | `0.782` |
+| `cid=96` (heavily compressed) | `89.4 um` | `126.4 um` | `0.708` |
+
+  Across 12 radial rays at 360° from the umbilicus (`z=22`), open rays integrated
+  `107-114` turns while compressed rays (`30°`, `210°`, `300°`) integrated `71-85`
+  turns (median `103.2`, std `13.5`). Because a scalar field enforces zero curl
+  around 360°, the global solve compromises near `~0.88-0.90`.
+
+- **Implemented opt-in blind fix (`ct_pitch`):** added
+  `correct_target_pitch_from_ct` (`engine/include/wf/observations.hpp`,
+  `engine/src/workflow/observations.cpp`) and recipe/streaming support in
+  `recipe.cpp` and `prepare_grid.cpp` (strictly before `inpaint_target_passes`,
+  disabled when omitted, pinned in `PREPARE.json`). It measures local 1D CT
+  autocorrelation along observed WSM normals on a coarse probe lattice (skipping
+  empty air blocks), applies a 3×3×3 median filter and damped log-scale
+  diffusion, and rescales observed target magnitudes while preserving unit
+  direction, mask and weights. Synthetic resident and streaming tests run locally
+  on `gpu-1`; **real Paris4 `19.2 um` evaluation with `ct_pitch` awaits a new GPU
+  instance** (`m:150485` is no longer available). Status remains **`NO_GO / BLOCKED`**
+  and `physical_registration = PENDING`.
+
 ## 7. Evidence registry
 
 | Evidence directory | Key result | Manifest SHA-256 | Independent review |

@@ -4,6 +4,7 @@
 ///
 /// Guide: docs/tutorials/native-workflow.md
 #include "wf/json.hpp"
+#include "wf/observations.hpp"
 #include "wf/solve.hpp"
 #include "wf/spiral.hpp"
 #include "wf/turn.hpp"
@@ -121,6 +122,10 @@ struct Recipe {
     bool winding_robust_sync = false;  ///< Use robust tile sign synchronisation (`winding_robust_sync`).
     double unobserved_weight = 1.e-3f;  ///< Winding weight of unsupported nodes in (0, 1] (`unobserved_weight`).
     std::size_t inpaint_target_passes = 0;  ///< Masked 6-neighbour harmonic target diffusion passes into unobserved gaps (0..64).
+    Source ct_pitch_ct;  ///< Optional CT volume for blind local pitch correction (`ct_pitch.ct`).
+    Geometry ct_pitch_geometry;  ///< Placement of `ct_pitch.ct` (`ct_pitch.ct_grid`, defaults to field `grid`).
+    bool ct_pitch_has_grid = false;  ///< True when `ct_pitch.ct_grid` was explicitly supplied.
+    CtPitchOptions ct_pitch_options;  ///< Tuning options for `ct_pitch`.
     Source presence;  ///< Presence probability map.
     Source validity;  ///< Validity mask of the prediction maps.
     Source grad_mag;  ///< Encoded gradient magnitude (`lasagna.grad_mag`).

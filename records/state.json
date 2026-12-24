@@ -9087,7 +9087,9 @@
       "p8_wsm38_inp16_only": "nodes=90.4M iters=198 true_rel=8.65e-9 271 s SAME_med=0.1018 p95=0.2019 max=0.2100(0/24>0.25) cid92=0.8684 cid93=0.8649 adj_err=0.1798(8/96>0.50) pair_err=1.471/5.548",
       "p8_wsm38_inp16_cut_lag01_w2_hp025": "nodes=90.4M irls=3 true_rel=9.58e-9 348 s down_pairs=999/188916 SAME_med=0.1097 p95=0.1997 max=0.2095(0/24>0.25) cid92=0.8518 cid93=0.8574 adj_err=0.1883(8/96>0.50)",
       "p9_wsm19_inp32_only": "nodes=331.6M iters=399 true_rel=9.76e-9 1727 s SAME_med=0.0677 p95=0.1143 max=0.1733(0/23>0.25,3>0.10) cid92=0.8833 cid93=0.8950 adj_err=0.1534(4/90>0.50) pair_err=1.2675/5.4165",
-      "p9_wsm19_inp32_cut_lag01_w2_hp025": "nodes=331.6M irls=3 true_rel=9.92e-9 4578 s down_pairs=83/75737 SAME_med=0.0707 p95=0.1174 max=0.1726(0/23>0.25,3>0.10) cid92=0.8744 cid93=0.8880 adj_err=0.1547(3/90>0.50) pair_err=1.3431/5.8278"
+      "p9_wsm19_inp32_cut_lag01_w2_hp025": "nodes=331.6M irls=3 true_rel=9.92e-9 4578 s down_pairs=83/75737 SAME_med=0.0707 p95=0.1174 max=0.1726(0/23>0.25,3>0.10) cid92=0.8744 cid93=0.8880 adj_err=0.1547(3/90>0.50) pair_err=1.3431/5.8278",
+      "p10_winp_ablation_38um": "negative: w_inpaint=0.05/0.20 converged in 30/34 iters (55.7/148.6 s) but cid92=0.8631/0.8711, cid93=0.8121/0.8258, SAME_max=0.3603/0.4419 (6/24>0.25)",
+      "p10_compression_bias_19um": "qcoh=mag/raw_mag med=0.9970 mean=0.9853; true/WSM pitch ratio: cid93(286um)=1.090 cid92(247um)=1.031 cid94(223um)=0.908 cid97(188um)=0.808 cid95(152um)=0.782 cid96(89um)=0.708; 12-ray 360deg integral med=103.2 min=71.2 max=113.8 std=13.5"
     },
     "checks": {
       "workflow_cpp_unit_tests_m150485": "6/6 PASS (workflow_fibre_pairs_test, workflow_observations_test, workflow_prepare_grid_test, workflow_sweeps_test, workflow_reconstruct_test, workflow_winding_import_test)",
@@ -9097,6 +9099,21 @@
       "Full-Z Paris4 scaling and mesh extraction audit",
       "Independent physical CT registration and validation (physical_registration = PENDING)",
       "macOS arm64 build and tests",
+      "make verify release qualification"
+    ]
+  },
+  "paris4_ct_pitch_correction": {
+    "date": "2026-12-24",
+    "base": "d0d48f1",
+    "branch": "research/paris4-34um-report",
+    "qualified": false,
+    "decision": "NO_GO / BLOCKED",
+    "physical_registration": "PENDING",
+    "scope": "Implemented opt-in blind CT-guided local sheet-pitch correction (ct_pitch / correct_target_pitch_from_ct) on research/paris4-34um-report to counter compression-dependent WSM v3 ||T|| bias before inpaint_target_passes. Uses coarse probe lattice 1D CT autocorrelation along observed WSM normals, bounded 3D crop fetching with air-block skip, 3x3x3 median filtering, damped log-scale diffusion, and bit-for-bit matching resident and streaming scroll prepare paths. Defaults unchanged (disabled when omitted; PREPARE.json omits ct_pitch when unset).",
+    "open_checks": [
+      "Run real Paris4 19.2 um scroll prepare + global solve with ct_pitch on new GPU server (m:150485 terminated)",
+      "Full-Z Paris4 scaling and mesh extraction audit",
+      "Independent physical CT registration and validation (physical_registration = PENDING)",
       "make verify release qualification"
     ]
   }

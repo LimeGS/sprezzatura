@@ -11,6 +11,7 @@
 #include "wf/inference.hpp"
 #include "wf/winding_import.hpp"
 #include "wf/observations.hpp"
+#include "prepare_detail.hpp"
 #include "wf/session.hpp"
 
 #include <openssl/evp.h>
@@ -634,7 +635,7 @@ Recipe read_recipe(const Json& input, const Path& base) {
     } else {
         if (schema!="sprezzatura-native-v1") throw Error("unsupported recipe schema");
         keys(input,{"schema","frame","grid","map_grid","ct","ct_grid","sheet_step","calibration","observations",
-                    "threshold","winding","winding_tiles","winding_manifest","winding_confidence_weights","winding_robust_sync","unobserved_weight","inpaint_target_passes","presence","lasagna","fixed","constraints","solver","pairs",
+                    "threshold","winding","winding_tiles","winding_manifest","winding_confidence_weights","winding_robust_sync","unobserved_weight","inpaint_target_passes","ct_pitch","presence","lasagna","fixed","constraints","solver","pairs",
                     "pair_weight","reference","reference_weight","initial","field","mask","merge","surface",
                     "mesh","tifxyz","lower","fibres","prediction_receipt"});
     }
@@ -760,6 +761,29 @@ Recipe read_recipe(const Json& input, const Path& base) {
             throw Error("inpaint_target_passes requires winding inputs");
         r.inpaint_target_passes = input.at("inpaint_target_passes").size_value();
         if (r.inpaint_target_passes > 64) throw Error("invalid inpaint_target_passes");
+    }
+    if (input.has("ct_pitch")) {
+        if (!input.has("winding") && !input.has("winding_tiles") && !input.has("winding_manifest"))
+            throw Error("ct_pitch requires winding inputs");
+        const auto& cp = input.at("ct_pitch");
+        r.ct_pitch_options = prep::parse_ct_pitch_options(cp);
+        r.ct_pitch_ct = source(r, cp, "ct", false);
+        if (!r.ct_pitch_ct) throw Error("ct_pitch requires ct");
+        const auto ct_dims = array_shape(r.ct_pitch_ct.path);
+        if (ct_dims.size() != 3 || ct_dims[0] < 2 || ct_dims[1] < 2 || ct_dims[2] < 2)
+            throw Error("ct_pitch.ct must be a 3D volume with extents >= 2");
+        if (cp.has("ct_grid")) {
+            keys(cp.at("ct_grid"), {"origin_xyz", "spacing_xyz"});
+            if (!cp.at("ct_grid").has("origin_xyz") || !cp.at("ct_grid").has("spacing_xyz"))
+                throw Error("ct_pitch.ct_grid requires origin_xyz and spacing_xyz");
+            r.ct_pitch_geometry = geometry(cp.at("ct_grid"));
+            r.ct_pitch_has_grid = true;
+        } else {
+            r.ct_pitch_geometry = r.source_geometry();
+            const auto& sh = r.source_shape();
+            if (!std::equal(ct_dims.begin(), ct_dims.end(), sh.begin()))
+                throw Error("ct_pitch.ct shape differs from grid; supply ct_pitch.ct_grid");
+        }
     }
     if (input.has("prediction_receipt")) {
         if (!r.presence && !r.grad_mag && r.predictions.empty())
@@ -933,6 +957,10 @@ Observations observe(const Recipe& r, Array* map_support) {
                         r.unobserved_weight);
         } else obs=winding_tiles(views,shape,m,r.sheet_step,nullptr,r.winding_confidence_weights,
                                  r.winding_robust_sync,r.unobserved_weight);
+        if (r.ct_pitch_ct) {
+            const Geometry& cg = r.ct_pitch_has_grid ? r.ct_pitch_geometry : m;
+            (void)correct_target_pitch_from_ct(obs, m, r.sheet_step, r.ct_pitch_ct.path, cg, r.ct_pitch_options);
+        }
         if (r.inpaint_target_passes) inpaint_target(obs, r.inpaint_target_passes);
     } else {
         auto ct=r.ct.read();

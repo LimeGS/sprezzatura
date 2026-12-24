@@ -373,6 +373,73 @@ void exercise(const Path& root) {
         inpaint_target(expected,4);
         compare(op.output,expected);
     }
+
+    // CT-guided local pitch correction + inpainting: streaming scroll_prepare must match resident bit-for-bit
+    // on a nontrivial X-oriented fixture where probes_valid > 0 and target actually changes.
+    {
+        check(!read_json(op.output/"PREPARE.json").has("ct_pitch"),
+              "PREPARE.json must omit ct_pitch when unset");
+        constexpr double tau=6.283185307179586476925286766559;
+        // Field grid [3,5,65] at origin (10,20,-5), spacing_xyz=(2,3,4) -> X spans [10, 138] um.
+        // X-only phase with dphase/dx = 0.04375 turns/um (0.70x of true CT pitch 16 um -> 0.0625 turns/um).
+        Array p_x=scalar(0.85), ph_x=scalar(0.0);
+        Array n_x{{3,5,nx,3},std::vector<double>(3*count,0.0)};
+        for (std::size_t z=0;z<3;++z)
+            for (std::size_t y=0;y<5;++y)
+                for (std::size_t x=0;x<nx;++x) {
+                    const std::size_t i=(z*5+y)*nx+x;
+                    ph_x.data[i]=0.04375*static_cast<double>(x)*2.0;
+                    n_x.data[3*i]=1.0;
+                    if (x>=30 && x<=34) p_x.data[i]=0.05; // interior gap to exercise inpaint after ct_pitch
+                }
+        save_array(root/"prob_x.npy",p_x);
+        save_array(root/"normal_x.npy",n_x);
+        save_array(root/"phase_x.npy",ph_x);
+
+        Array ct_fine{{6,10,130},std::vector<double>(6*10*130,0.)};
+        for (std::size_t z=0;z<6;++z)
+            for (std::size_t y=0;y<10;++y)
+                for (std::size_t x=0;x<130;++x) {
+                    const double px=10.0+static_cast<double>(x)*1.0;
+                    ct_fine.data[(z*10+y)*130+x]=128.0+100.0*std::cos(tau*px/16.0);
+                }
+        save_array(root/"ct_pitch_src.npy",ct_fine);
+        const Geometry ct_fine_geo{{10,20,-5},{1,1.5,2}};
+        const auto wf_cp=recipe(root,"winding_ct_pitch",
+            R"("winding":{"probability":"prob_x.npy","normal":"normal_x.npy","phase":"phase_x.npy","sign":1,"confidence_weights":true},)"
+            R"("ct_pitch":{"ct":"ct_pitch_src.npy","ct_grid":{"origin_xyz":[10,20,-5],"spacing_xyz":[1,1.5,2]},)"
+            R"("min_pitch_um":8,"max_pitch_um":30,"window_um":70,"probe_spacing_um":8,"smooth_passes":2},"inpaint_target_passes":4)");
+        op.output=root/"winding-ct-pitch";
+        check(parse_json(scroll_prepare(wf_cp,op)).at("status").str()=="COMPLETE","winding ct_pitch prepare");
+        const auto cp_pin=read_json(op.output/"PREPARE.json").at("ct_pitch").at("ct");
+        const auto cp_path=fs::canonical(root/"ct_pitch_src.npy");
+        check(cp_pin.at("path").str()==cp_path.string() && cp_pin.at("sha256").str()==file_hash(cp_path),
+              "ct_pitch CT not pinned in PREPARE.json");
+        CtPitchOptions cpo;
+        cpo.min_pitch_um=8;
+        cpo.max_pitch_um=30;
+        cpo.window_um=70;
+        cpo.probe_spacing_um=8;
+        cpo.smooth_passes=2;
+        auto unscaled=winding(p_x,n_x,ph_x,geo,2,1,true);
+        inpaint_target(unscaled,4);
+        auto expected=winding(p_x,n_x,ph_x,geo,2,1,true);
+        const auto rep=correct_target_pitch_from_ct(expected,geo,2,ct_fine,ct_fine_geo,cpo);
+        check(rep.probes_valid>0,"winding_ct_pitch streaming fixture produced zero valid probes");
+        check(std::abs(rep.median_pitch_um-16.0)<=0.5,"winding_ct_pitch pitch mismatch");
+        check(expected.target.data!=unscaled.target.data,"winding_ct_pitch did not modify target");
+        inpaint_target(expected,4);
+        check(expected.target.data!=unscaled.target.data,"winding_ct_pitch lost effect after inpaint");
+        compare(op.output,expected);
+
+        // Tamper with ct_pitch CT file and verify resume is rejected.
+        std::ofstream(root/"ct_pitch_src.npy",std::ios::app)<<"x";
+        reject([&]{scroll_prepare(wf_cp,op);});
+        fs::remove(root/"ct_pitch_src.npy");
+        fs::remove(root/"prob_x.npy");
+        fs::remove(root/"normal_x.npy");
+        fs::remove(root/"phase_x.npy");
+    }
     {
         // Overlapping 2-tile mosaic on the same [3,5,65] lattice with partial local cancellation.
         auto tile_dir=root/"tiles";
@@ -469,6 +536,8 @@ void exercise(const Path& root) {
     for (const auto& extra:{R"(,"ct":"ct.npy")",R"(,"surprise":1)",R"(,"threshold":1)",
                            R"(,"pair_weight":3)",R"(,"reference":"phase.npy")",
                            R"(,"inpaint_target_passes":65)",
+                           R"(,"ct_pitch":{"ct":"prob.npy","min_pitch_um":20,"max_pitch_um":10})",
+                           R"(,"ct_pitch":{"ct":"prob.npy","min_scale":1.2})",
                            R"(,"winding_confidence_weights":true,"winding":{"probability":"prob.npy","normal":"normal.npy","phase":"phase.npy","confidence_weights":true})"}) {
         auto spec_body = std::string_view(extra).find("\"winding\"") != std::string_view::npos
             ? std::string(extra + 1)
@@ -476,6 +545,13 @@ void exercise(const Path& root) {
         auto path=recipe(root,"bad",spec_body);
         reject([&]{scroll_prepare(path,op);});
         check(!fs::exists(op.output),"invalid recipe left output");
+    }
+    for (const auto& non_winding:{
+             R"("ct":"ct.npy","inpaint_target_passes":4)",
+             R"("ct":"ct.npy","ct_pitch":{"ct":"prob.npy"})"}) {
+        auto path=recipe(root,"bad_nw",non_winding);
+        reject([&]{scroll_prepare(path,op);});
+        check(!fs::exists(op.output),"non-winding recipe accepted winding-only option");
     }
     save_array(root/"zero.npy",scalar(0));
     const auto empty=recipe(root,"zeros",R"("winding":{"probability":"zero.npy",

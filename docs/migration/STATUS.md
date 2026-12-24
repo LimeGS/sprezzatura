@@ -2383,3 +2383,25 @@ Git at `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m15048
   `workflow_reconstruct_test`, `workflow_winding_import_test`) on `m:150485`.
 - Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`
   pending full-Z scaling, mesh extraction audit, and `make verify`.
+
+### Paris4 azimuthal compression diagnosis and blind `ct_pitch` implementation
+
+Follow-up diagnostics on `m:150485` (prior to host teardown) showed that the
+remaining ~`10-12%` radial slope deficit at `19.2 um` was **not** caused by
+multi-tile vector shrinkage (`qcoh = mag/raw_mag` median `0.9970`, mean
+`0.9853`) or by low weight on inpainted gaps (`p10_winp_ablation` at `38.4 um`
+with `w_inpaint = 0.05 / 0.20` did not improve `cid=92` and degraded
+`SAME_WINDINGS max 0.2100 -> 0.3603 / 0.4419`). Instead, WSM v3 `||T||`
+underestimates sheet density specifically in compressed sectors:
+`cid=93` (`286.1 um`) `1.090x`, `cid=92` (`247.2 um`) `1.031x`, `cid=94`
+(`222.8 um`) `0.908x`, `cid=97` (`188.4 um`) `0.808x`, `cid=95` (`151.7 um`)
+`0.782x`, `cid=96` (`89.4 um`) `0.708x`; 12 radial rays around 360° integrated
+`71-114` turns (median `103.2`).
+
+Implemented strictly opt-in blind CT-guided local pitch correction
+(`ct_pitch`, `correct_target_pitch_from_ct` + streaming `scroll prepare`
+path before `inpaint_target_passes`) in `engine/`, documented in
+`docs/guides/field/native-prepare-grid.md`, with synthetic resident and
+bit-for-bit streaming parity tests. Real Paris4 `19.2 um` evaluation with
+`ct_pitch` awaits a new GPU server (`m:150485` no longer exists).
+Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

@@ -76,7 +76,12 @@ unless you override them with explicit flags:
 - `--field-spacing-um` must be an integer multiple (1 to 64) of `--voxel-um`.
 - `--spiral` invokes `calibrate-spiral` automatically when `--umbilicus` or
   `--handedness` is omitted, and uses `sheets` with optional `--stitch` for
-  consecutive integer turns.
+  consecutive integer turns (setting `flattening: "spiral"` and omitting
+  `pitch_um`).
+- `--sheet-lock` enables opt-in Surface Nets extraction (`unmasked_guide: true`)
+  and bounded CT sheet locking. Combine with `--flatten fibre-slim` for
+  right-handed fibre-aligned flattening on non-spiral runs; see
+  [Sheet-locked, fibre-aligned extraction](../surfaces/native-sheet-extract.md).
 - `--audit` runs `audit-surface` for single-level outputs and `spiral-quality`
   for spiral runs. Numerical checks do not constitute physical review.
 - `RECONSTRUCT.json` reports `physical_review: "unassessed"`.

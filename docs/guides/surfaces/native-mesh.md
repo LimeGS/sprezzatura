@@ -24,6 +24,9 @@ The tetrahedral interpolant is a separate E2 option. It can introduce
 diagonal intersections and a different topology from Lewiner marching
 cubes. Do not reuse historical mesh or render receipts. Real-scroll
 geometry, coverage and physical alignment require independent evaluation.
+For opt-in dual Surface Nets extraction that bridges unobserved field gaps,
+locks onto CT/probability/fibre layers, and flattens along H/V fibres, see
+[Sheet-locked, fibre-aligned extraction](native-sheet-extract.md).
 
 ### Surface cell guards
 

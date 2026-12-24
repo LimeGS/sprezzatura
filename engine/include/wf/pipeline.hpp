@@ -5,6 +5,7 @@
 /// Guide: docs/tutorials/native-workflow.md
 #include "wf/json.hpp"
 #include "wf/observations.hpp"
+#include "wf/sheet_extract.hpp"
 #include "wf/solve.hpp"
 #include "wf/spiral.hpp"
 #include "wf/turn.hpp"
@@ -79,6 +80,11 @@ struct SurfaceRecipe {
     std::optional<double> min_target_cosine;  ///< Minimum cosine between grad field and target. Empty disables the guard.
     Source target;  ///< Optional target gradient [Z,Y,X,3] for standalone field surface guards.
     double max_sheet_fraction=0;  ///< Clear pixels whose offsets exceed this fraction of the local sheet spacing. Zero disables clearance.
+    std::string extractor = "tetra";  ///< Isosurface extractor: `tetra` or `surface-nets`.
+    bool unmasked_guide = false;  ///< Extract Surface Nets smoothly through unobserved gaps of the solved field.
+    bool sheet_lock = false;  ///< Enable bounded CT/probability sheet locking on the extracted mesh and raster.
+    SheetLockOptions sheet_lock_options{};  ///< Sheet-locking parameters when `sheet_lock` is true.
+    FibreAlignOptions fibre_align_options{};  ///< Fibre-aligned SLIM parameters when `flattening` is `fibre-slim`.
 };
 /// A validated recipe. read_recipe fills it from JSON (schema sprezzatura-native-v1 or winding-field-run-v1). See docs/native-workflow.md.
 struct Recipe {

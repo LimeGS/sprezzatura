@@ -65,6 +65,7 @@ Tasks that extract, flatten, check and export sheets.
 - [Check a constant-W sheet](guides/surfaces/native-sheet-checks.md)
 - [Bounded extraction along Z](guides/surfaces/native-slabs.md)
 - [CPU isosurfaces, charts and XYZ grids](guides/surfaces/native-mesh.md)
+- [Sheet-locked, fibre-aligned extraction](guides/surfaces/native-sheet-extract.md)
 - [Divide a mesh into connected charts](guides/surfaces/native-surface-charts.md)
 - [Prepare one chart from a triangle mesh](guides/surfaces/native-disk.md)
 - [Cut sheet handles before flattening](guides/surfaces/native-handles.md)

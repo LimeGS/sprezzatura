@@ -636,6 +636,259 @@ void test_control5_extract_sheet_cli(const Path& dir) {
               << " covered=" << receipt.at("covered_pixels").size_value() << '\n';
 }
 
+void assert_strict_manifold(const Mesh& m, const char* label) {
+    const std::size_t nv = m.vertices.size();
+    const std::size_t nf = m.faces.size();
+    check(nv > 0 && nf > 0, std::string(label) + ": empty mesh");
+    struct Rec { std::uint64_t key; std::size_t fi; int off; };
+    std::vector<Rec> recs;
+    recs.reserve(nf * 3);
+    for (std::size_t i = 0; i < nf; ++i) {
+        const auto& f = m.faces[i];
+        const Vec& a = m.vertices[f[0]];
+        const Vec& b = m.vertices[f[1]];
+        const Vec& c = m.vertices[f[2]];
+        const Vec ab{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+        const Vec ac{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+        const Vec cr{ab[1] * ac[2] - ab[2] * ac[1],
+                     ab[2] * ac[0] - ab[0] * ac[2],
+                     ab[0] * ac[1] - ab[1] * ac[0]};
+        check(std::hypot(cr[0], std::hypot(cr[1], cr[2])) > 0.0,
+              std::string(label) + ": degenerate triangle");
+        for (int j = 0; j < 3; ++j) {
+            check(f[j] < nv, std::string(label) + ": face index out of range");
+            const std::size_t u = std::min(f[j], f[(j + 1) % 3]);
+            const std::size_t v = std::max(f[j], f[(j + 1) % 3]);
+            recs.push_back({(std::uint64_t(u) << 32) | std::uint64_t(v), i, j});
+        }
+    }
+    std::sort(recs.begin(), recs.end(), [](const Rec& a, const Rec& b) {
+        return a.key < b.key || (a.key == b.key && a.fi < b.fi);
+    });
+    std::vector<std::size_t> parent(3 * nf);
+    for (std::size_t i = 0; i < parent.size(); ++i) parent[i] = i;
+    auto find = [&](std::size_t x) {
+        while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+        return x;
+    };
+    auto unite = [&](std::size_t a, std::size_t b) {
+        a = find(a); b = find(b);
+        if (a != b) parent[b] = a;
+    };
+    for (std::size_t p = 0; p < recs.size();) {
+        std::size_t q = p + 1;
+        while (q < recs.size() && recs[q].key == recs[p].key) ++q;
+        const std::size_t cnt = q - p;
+        check(cnt <= 2, std::string(label) + ": nonmanifold mesh edge (degree " + std::to_string(cnt) + ")");
+        if (cnt == 2) {
+            const auto& r0 = recs[p];
+            const auto& r1 = recs[p + 1];
+            const auto& f0 = m.faces[r0.fi];
+            const auto& f1 = m.faces[r1.fi];
+            check(f0[r0.off] == f1[(r1.off + 1) % 3], std::string(label) + ": inconsistent triangle winding");
+            check(f0[(r0.off + 2) % 3] != f1[(r1.off + 2) % 3], std::string(label) + ": duplicate triangle");
+            unite(3 * r0.fi + r0.off, 3 * r1.fi + (r1.off + 1) % 3);
+            unite(3 * r0.fi + (r0.off + 1) % 3, 3 * r1.fi + r1.off);
+        }
+        p = q;
+    }
+    const std::size_t absent = std::numeric_limits<std::size_t>::max();
+    std::vector<std::size_t> fan(nv, absent);
+    for (std::size_t i = 0; i < 3 * nf; ++i) {
+        const std::size_t v = m.faces[i / 3][i % 3];
+        const std::size_t r = find(i);
+        check(fan[v] == absent || fan[v] == r, std::string(label) + ": nonmanifold vertex fan");
+        fan[v] = r;
+    }
+    for (std::size_t v = 0; v < nv; ++v) {
+        check(fan[v] != absent, std::string(label) + ": unreferenced vertex");
+    }
+}
+
+void test_control6_saddle_manifold() {
+    const Geometry g{{0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}};
+    auto set = [](Array& a, std::size_t x, std::size_t y, std::size_t z, double val) {
+        a.data[(z * a.shape[1] + y) * a.shape[2] + x] = val;
+    };
+    SurfaceNetsOptions opt;
+    opt.require_mask = false;
+
+    // Case A: interior saddle face at z=2 shared by two cells that each merge both contour arcs
+    // (isolated diagonal +1 corners at z=2 with mode-A saddle pairing force degree-4 edge {v0, v1}).
+    Array fa{{5, 5, 5}, std::vector<double>(5 * 5 * 5, -1.0)};
+    set(fa, 1, 1, 2, 1.2); set(fa, 2, 2, 2, 0.9);
+    set(fa, 2, 1, 2, -0.8); set(fa, 1, 2, 2, -1.1);
+    auto ea = extract_surface_nets(fa, {}, g, 0.0, opt);
+    assert_strict_manifold(ea.mesh, "control6_interior_saddle");
+    const auto rep_a = flatten_fibre_aligned(ea.mesh, ea.normals);
+    check(rep_a.flipped_faces == 0, "control6 interior saddle flipped faces");
+    for (const auto& uv : ea.mesh.uv) {
+        check(std::isfinite(uv[0]) && std::isfinite(uv[1]), "control6 interior saddle nonfinite UV");
+    }
+
+    // Case B: boundary-clipped saddle (z=0..2) exposing both boundary splits and bowtie vertex fans.
+    Array fb{{3, 5, 5}, std::vector<double>(3 * 5 * 5, -1.0)};
+    set(fb, 1, 1, 1, 1.2); set(fb, 2, 2, 1, 0.9);
+    set(fb, 2, 1, 1, -0.8); set(fb, 1, 2, 1, -1.1);
+    set(fb, 1, 1, 0, 0.25); set(fb, 2, 2, 0, 0.15);
+    auto eb = extract_surface_nets(fb, {}, g, 0.0, opt);
+    assert_strict_manifold(eb.mesh, "control6_boundary_saddle");
+    const auto rep_b = flatten_fibre_aligned(eb.mesh, eb.normals);
+    check(rep_b.flipped_faces == 0, "control6 boundary saddle flipped faces");
+    for (const auto& uv : eb.mesh.uv) {
+        check(std::isfinite(uv[0]) && std::isfinite(uv[1]), "control6 boundary saddle nonfinite UV");
+    }
+
+    std::cout << "control6 PASS: a_verts=" << ea.mesh.vertices.size()
+              << " a_faces=" << ea.mesh.faces.size()
+              << " b_verts=" << eb.mesh.vertices.size()
+              << " b_faces=" << eb.mesh.faces.size() << '\n';
+}
+
+void test_control7_high_aspect_and_stiff_slim() {
+    // Case A: Closed pinched 3D bubble (18 verts, 32 faces, Euler=2) with ~100:1 pinched poles
+    // so cut+convex-lens Tutte produces tiny minor singular values and extreme SLIM stiffness.
+    {
+        Mesh bubble;
+        constexpr int kRings = 4;
+        constexpr int kSegs = 4;
+        const std::array<double, kRings> z_vals{-96.0, -25.0, 25.0, 96.0};
+        const std::array<double, kRings> r_vals{0.05, 1.0, 1.0, 0.05};
+        bubble.vertices.push_back({0.0, 0.0, -100.0});  // south pole (0)
+        for (int r = 0; r < kRings; ++r) {
+            for (int s = 0; s < kSegs; ++s) {
+                const double ang = kTau * static_cast<double>(s) / static_cast<double>(kSegs);
+                bubble.vertices.push_back({r_vals[r] * std::cos(ang),
+                                           r_vals[r] * std::sin(ang),
+                                           z_vals[r]});
+            }
+        }
+        bubble.vertices.push_back({0.0, 0.0, 100.0});  // north pole (17)
+        auto ring_v = [&](int r, int s) -> std::size_t {
+            return 1 + static_cast<std::size_t>(r * kSegs + (s % kSegs));
+        };
+        for (int s = 0; s < kSegs; ++s) {
+            bubble.faces.push_back({0, ring_v(0, s + 1), ring_v(0, s)});
+        }
+        for (int r = 0; r + 1 < kRings; ++r) {
+            for (int s = 0; s < kSegs; ++s) {
+                const std::size_t a = ring_v(r, s);
+                const std::size_t b = ring_v(r, s + 1);
+                const std::size_t c = ring_v(r + 1, s + 1);
+                const std::size_t d = ring_v(r + 1, s);
+                bubble.faces.push_back({a, b, c});
+                bubble.faces.push_back({a, c, d});
+            }
+        }
+        const std::size_t north = 1 + static_cast<std::size_t>(kRings * kSegs);
+        for (int s = 0; s < kSegs; ++s) {
+            bubble.faces.push_back({ring_v(kRings - 1, s), ring_v(kRings - 1, s + 1), north});
+        }
+        std::vector<Vec> normals(bubble.vertices.size(), {0.0, 0.0, 0.0});
+        for (const auto& f : bubble.faces) {
+            const Vec& p0 = bubble.vertices[f[0]];
+            const Vec& p1 = bubble.vertices[f[1]];
+            const Vec& p2 = bubble.vertices[f[2]];
+            const Vec e1{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+            const Vec e2{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+            const Vec fn{e1[1] * e2[2] - e1[2] * e2[1],
+                         e1[2] * e2[0] - e1[0] * e2[2],
+                         e1[0] * e2[1] - e1[1] * e2[0]};
+            for (int k = 0; k < 3; ++k) {
+                normals[f[k]][0] += fn[0];
+                normals[f[k]][1] += fn[1];
+                normals[f[k]][2] += fn[2];
+            }
+        }
+        for (auto& n : normals) {
+            const double len = std::hypot(n[0], std::hypot(n[1], n[2]));
+            if (len > 0.0) { n[0] /= len; n[1] /= len; n[2] /= len; }
+            else n = {0.0, 0.0, 1.0};
+        }
+        FibreAlignOptions fa;
+        fa.iterations = 40;
+        const auto rep = flatten_fibre_aligned(bubble, normals, fa);
+        check(rep.components == 1,
+              "control7 bubble expected 1 chart, got " + std::to_string(rep.components));
+        check(rep.flipped_faces == 0,
+              "control7 bubble flipped faces: " + std::to_string(rep.flipped_faces));
+        for (const auto& uv : bubble.uv) {
+            check(std::isfinite(uv[0]) && std::isfinite(uv[1]), "control7 bubble nonfinite UV");
+        }
+        std::cout << "control7a PASS: charts=" << rep.components
+                  << " stretch_p95=" << rep.stretch_p95 << '\n';
+    }
+
+    // Case B: High-aspect-ratio (~140:1) folded strip with a non-developable local overhang/crease
+    // causing Poisson flips and unit-circle conformal underflow.
+    {
+        const int nu = 281;
+        const int nv = 3;
+        const double step = 5.0;
+        Mesh strip;
+        for (int j = 0; j < nv; ++j) {
+            const double v = static_cast<double>(j) * step;
+            for (int i = 0; i < nu; ++i) {
+                const double u = static_cast<double>(i) * step;
+                const double du_mid = u - 700.0;
+                const double env = std::exp(-(du_mid * du_mid) / (2.0 * 18.0 * 18.0));
+                const double x = u - (j == 1 ? 26.0 : 4.0) * std::sin(du_mid / 12.0) * env;
+                const double y = (j == 1 ? 22.0 : 0.0) * env;
+                const double z = v + (j == 1 ? 3.5 : 0.0) * env;
+                strip.vertices.push_back({x, y, z});
+            }
+        }
+        for (int j = 0; j + 1 < nv; ++j) {
+            for (int i = 0; i + 1 < nu; ++i) {
+                const std::size_t a = static_cast<std::size_t>(j * nu + i);
+                const std::size_t b = a + 1;
+                const std::size_t c = a + static_cast<std::size_t>(nu) + 1;
+                const std::size_t d = a + static_cast<std::size_t>(nu);
+                strip.faces.push_back({a, b, c});
+                strip.faces.push_back({a, c, d});
+            }
+        }
+        std::vector<Vec> normals(strip.vertices.size(), {0.0, 0.0, 0.0});
+        for (const auto& f : strip.faces) {
+            const Vec& p0 = strip.vertices[f[0]];
+            const Vec& p1 = strip.vertices[f[1]];
+            const Vec& p2 = strip.vertices[f[2]];
+            const Vec e1{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+            const Vec e2{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+            const Vec fn{e1[1] * e2[2] - e1[2] * e2[1],
+                         e1[2] * e2[0] - e1[0] * e2[2],
+                         e1[0] * e2[1] - e1[1] * e2[0]};
+            for (int k = 0; k < 3; ++k) {
+                normals[f[k]][0] += fn[0];
+                normals[f[k]][1] += fn[1];
+                normals[f[k]][2] += fn[2];
+            }
+        }
+        for (auto& n : normals) {
+            const double len = std::hypot(n[0], std::hypot(n[1], n[2]));
+            if (len > 0.0) { n[0] /= len; n[1] /= len; n[2] /= len; }
+            else n = {0.0, 1.0, 0.0};
+        }
+        FibreAlignOptions fa;
+        fa.iterations = 80;
+        const auto rep = flatten_fibre_aligned(strip, normals, fa);
+        check(rep.components == 1,
+              "control7 strip expected 1 chart, got " + std::to_string(rep.components));
+        check(rep.used_poisson_seed,
+              "control7 strip expected Poisson seed");
+        check(rep.flipped_faces == 0,
+              "control7 strip flipped faces: " + std::to_string(rep.flipped_faces));
+        for (const auto& uv : strip.uv) {
+            check(std::isfinite(uv[0]) && std::isfinite(uv[1]), "control7 strip nonfinite UV");
+        }
+        check(rep.stretch_p95 < 0.25,
+              "control7 strip stretch_p95 too high: " + std::to_string(rep.stretch_p95));
+        std::cout << "control7b PASS: charts=" << rep.components
+                  << " stretch_p95=" << rep.stretch_p95
+                  << " used_poisson=" << rep.used_poisson_seed << '\n';
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -646,6 +899,8 @@ int main() {
         test_control3_sheet_lock(tmp.path);
         test_control4_fibre_aligned_slim();
         test_control5_extract_sheet_cli(tmp.path);
+        test_control6_saddle_manifold();
+        test_control7_high_aspect_and_stiff_slim();
         std::cout << "workflow-sheet_extract: PASS\n";
         return 0;
     } catch (const std::exception& e) {

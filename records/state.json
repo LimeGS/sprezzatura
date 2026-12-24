@@ -9221,7 +9221,76 @@
         "crop_lvl_38_s64_1566_2493": "run_rc=0 verts=8500 faces=15290 comps=25 area_mm2=0.5936 trilinear_med=3.75e-4 trilinear_max=0.01336 max_edge_um=31.98 obs8=0.916 audit=FAIL(surface distortion exceeds limit at 1.5; diag 10.0: inconsistent normal or folded UV cell)",
         "crop_lvl_18": "FAIL (18/18 cropped attempts: overlapping or touching nonlocal UV triangles or nonmanifold vertex fan)"
       },
-      "evidence_dir": "/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/"
+      "evidence_dir": "/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/",
+      "stage2d_extract_sheet_verified": {
+        "merge_commit": "476a384",
+        "origin_main_merged": "55ade43",
+        "fixes": [
+          "extract_surface_nets saddle-face edge subdivision + diagonal collision guard + split_bowtie_vertices + hardened is_topological_disk",
+          "flatten_fibre_aligned topological n_raw face normals + kDirectSolveLimit=1000000/kMaxDirectEntries=45000000 + convex-lens Tutte (ldexp power-of-2 scaling, flip-checked Kabsch) + adaptive geodesic dual-BFS bisection",
+          "SLIM sd_weight clamp=1e14 + TriSlots + per-vertex relative diagonal damping retries (1e-8..1e-2) with clean re-assembly + block-PCG fallback"
+        ],
+        "tests_local_and_remote": "workflow_sheet_extract_test control1-7 PASS (0 warnings -Werror -Wpedantic); workflow_reconstruct_test & workflow_prepare_grid_test PASS locally",
+        "diag_sn_fixed_all_3_levels": {
+          "lvl_-62": "nv=340548 nf=668101 degen=0 deg3_edges=0 bad_wind=0 dup_tri=0 nm_fans=0",
+          "lvl_-38": "nv=492139 nf=964128 degen=0 deg3_edges=0 bad_wind=0 dup_tri=0 nm_fans=0",
+          "lvl_-18": "nv=543736 nf=1064675 degen=0 deg3_edges=0 bad_wind=0 dup_tri=0 nm_fans=0"
+        },
+        "lvl_-62_lock": {
+          "status": "COMPLETE",
+          "wall_s": 117,
+          "vertices": 343469,
+          "faces": 668101,
+          "charts": 89,
+          "grid_shape": [68, 5640],
+          "covered_pixels": 234781,
+          "flipped_faces": 0,
+          "converged": false,
+          "mesh_stretch_med_p95_max": [0.011035, 0.059472, 110.24],
+          "grid_stretch_med_p95_max": [0.031444, 0.159081, 4.7110],
+          "ct_gain_mean": 30.4118,
+          "mesh_max_abs_delta_sheets": 0.349625,
+          "field_err_med_p95_rms_max_sheets": [0.156911, 0.369921, 0.205241, 0.580502],
+          "tifxyz_verified": true,
+          "audit_surface_0_05_1_5": "FAIL (projection error exceeds sheet tolerance)"
+        },
+        "lvl_-62_nolock_control": {
+          "status": "COMPLETE",
+          "vertices": 343106,
+          "faces": 668101,
+          "charts": 84,
+          "grid_shape": [65, 5495],
+          "covered_pixels": 229460,
+          "flipped_faces": 0,
+          "converged": false,
+          "mesh_stretch_med_p95_max": [0.006972, 0.043193, 283.05],
+          "grid_stretch_med_p95_max": [0.006700, 0.038180, 4.6250],
+          "field_err_med_p95_rms_max_sheets": [0.000554, 0.005167, 0.003140, 0.105885],
+          "tifxyz_verified": true,
+          "audit_surface_0_05_1_5": "FAIL (surface distortion exceeds limit)"
+        },
+        "lvl_-38_lock": {
+          "status": "COMPLETE",
+          "wall_s": 164,
+          "vertices": 504070,
+          "faces": 964128,
+          "charts": 807,
+          "grid_shape": [85, 12528],
+          "covered_pixels": 345983,
+          "flipped_faces": 0,
+          "converged": false,
+          "mesh_stretch_med_p95_max": [0.011344, 0.128991, 165.59],
+          "grid_stretch_med_p95_max": [0.033185, 0.190133, 18.228],
+          "ct_gain_mean": 30.0722,
+          "mesh_max_abs_delta_sheets": 0.347149,
+          "field_err_med_p95_rms_max_sheets": [0.137702, 0.341962, 0.185490, 0.564488],
+          "tifxyz_verified": true,
+          "audit_surface_0_05_1_5": "FAIL (projection error exceeds sheet tolerance)"
+        },
+        "lvl_-18_note": "sheet_lock=true skipped because /workspace/paris4_ct/2 lacks air chunk 68/13/43",
+        "stage2_pixel_lock_note": "refine_grid_to_sheet scans from already-shifted grid.xyz rather than W=level, allowing combined shift up to ~0.58 sheets",
+        "evidence_dir": "/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract/"
+      }
     }
   }
 }

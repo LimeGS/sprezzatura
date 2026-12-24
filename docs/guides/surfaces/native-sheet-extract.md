@@ -40,9 +40,13 @@ directory, reconfirms every input hash before publishing, and writes
    (`flatten_fibre_aligned`, `rasterize_smooth_grid`)**: constructs a local
    right-handed `(t_H, t_V)` frame aligned to the umbilicus tangent and nearby
    V/H fibre tangents (smoothed via `(cos 2a, sin 2a)` Jacobi passes), seeds
-   with a frame-aligned Poisson solve (falling back to oriented MVC if flips
-   occur), minimizes symmetric-Dirichlet SLIM plus quadratic frame alignment
-   with flip-free backtracking, packs components by translation only, and
+   with a frame-aligned Poisson solve (falling back to a centered convex-lens
+   Tutte embedding with bit-exact power-of-2 scaling and guarded Kabsch
+   rotation, and then adaptive geodesic dual-BFS bisection with bowtie fan
+   splitting if conformal underflow or flips persist), minimizes
+   symmetric-Dirichlet SLIM plus quadratic frame alignment with adaptive
+   per-vertex relative diagonal damping (plus block-PCG fallback) and
+   flip-free backtracking, packs components by translation only, and
    rasterizes smooth interpolated normals. Grids larger than `16,777,216`
    pixels are automatically tiled into `4096 x 4096` verified TIFXYZ tiles
    under `tiles/tile_rrrr_cccc/tifxyz/`.

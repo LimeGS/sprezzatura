@@ -514,6 +514,53 @@ Key findings from `m:11695`:
     `max_stretch = 10.0` reported `inconsistent normal or folded UV cell`).
     All `18` cropped `lvl_18` candidates failed with
     `overlapping or touching nonlocal UV triangles` or `nonmanifold vertex fan`.
+- **Stage 2D merged `extract-sheet` fixes and real Paris4 `19.2 um` verification (`476a384` + follow-up):**
+  Merged `origin/main` (`55ade43`, `feat/sheet-locked-mesh-extraction`) into
+  `feat/paris4-cuda-mg-pcg` (`476a384`) and resolved three real-data defects
+  in `engine/src/workflow/sheet_extract.cpp` (with regression tests
+  `control6_saddle_manifold` and `control7_high_aspect_and_stiff_slim` in
+  `engine/tests/sheet_extract.cpp`):
+  1. **Saddle-face manifoldness & bowtie vertex fans (`extract_surface_nets`):**
+     subdivided colliding parallel dual edges across saddle faces by
+     `(edge_key, arc_id)`, guarded quad diagonal collisions via `used_edges`
+     with a center-vertex fan fallback, extracted `split_bowtie_vertices()`,
+     and hardened `is_topological_disk()`. Across all three full-band Paris4
+     levels (`wsm19_cuda_p12_800.npy`, ~2.70M triangles total), `/tmp/diag_sn`
+     dropped to `0` defects (`degen=0`, `deg3_edges=0`, `bad_wind=0`,
+     `dup_tri=0`, `nm_fans=0`): `lvl_-62` (`340,548` verts / `668,101` faces),
+     `lvl_-38` (`492,139` / `964,128`), `lvl_-18` (`543,736` / `1,064,675`).
+  2. **High-aspect-ratio flattening & face-normal consistency (`flatten_fibre_aligned`):**
+     raised `kDirectSolveLimit` to `1,000,000` (guarded by
+     `kMaxDirectEntries = 45,000,000`), preserved topological `n_raw` face
+     normals in local `(tH, tV)` frame construction, replaced fixed-circle MVC
+     fallback with centered convex-lens Tutte (bit-exact `ldexp` power-of-2
+     scaling, flip-checked Kabsch, `min_s2` conditioning threshold), and added
+     adaptive geodesic dual-BFS bisection with `split_bowtie_vertices()`.
+  3. **Stiff closed-bubble SLIM Cholesky stability:** raised `sd_weight` clamp
+     to `1e14`, precomputed 6 triangle Cholesky slots (`TriSlots`), added
+     per-vertex relative diagonal damping (`kProx + mult * vdiag[i]`, retrying
+     `mult` in `{1e-8, 1e-6, 1e-4, 1e-2}` after clean re-assembly), and fell
+     back cleanly to Jacobi-preconditioned 2x2 block PCG if all retries fail.
+
+  Full-band `sprezzatura extract-sheet` results on `m:11695`
+  (`WF_MAX_ARRAY_VALUES=400000000`, `pitch_um = 19.2`, `offsets_um = [0.0]`,
+  `require_mask = false`; note `/workspace/paris4_ct/2` lacks air chunk
+  `68/13/43`, so `sheet_lock: true` was run on `-62` and `-38`, not `-18`):
+
+| Run | Wall | Raw / out verts | Faces | Charts | Grid (`HxW`) | Covered px | `flipped_faces` | Mesh stretch med / p95 / max | Grid stretch med / p95 / max | `ct_gain_mean` | Field `|W-level|` med / p95 / rms / max (sheets) | `VERIFIED.json` | `audit-surface` (`0.05`, `1.5`) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- |
+| `lvl_-62` (`sheet_lock=true`) | 117 s | 340,548 / 343,469 | 668,101 | 89 | 68x5640 | 234,781 | **0** | 0.0110 / 0.0595 / 110.2 | 0.0314 / 0.1591 / 4.71 | +30.41 | 0.157 / 0.370 / 0.205 / 0.581 | PASS | FAIL (`projection error`) |
+| `lvl_-62` (`sheet_lock=false`) | — | 340,548 / 343,106 | 668,101 | 84 | 65x5495 | 229,460 | **0** | 0.0070 / 0.0432 / 283.0 | 0.0067 / 0.0382 / 4.63 | 0.00 | 0.00055 / 0.0052 / 0.0031 / 0.106 | PASS | FAIL (`distortion > 1.5`) |
+| `lvl_-38` (`sheet_lock=true`) | 164 s | 492,139 / 504,070 | 964,128 | 807 | 85x12528 | 345,983 | **0** | 0.0113 / 0.1290 / 165.6 | 0.0332 / 0.1901 / 18.2 | +30.07 | 0.138 / 0.342 / 0.185 / 0.564 | PASS | FAIL (`projection error`) |
+
+  Follow-up observation: mesh-level `sheet_lock` strictly respected
+  `max_abs_delta_sheets <= 0.35` (`0.3496` on `-62`, `0.3471` on `-38`), while
+  Stage-2 `pixel_lock` (`refine_grid_to_sheet`) scanned from the already-shifted
+  `grid.xyz` instead of the original `W = level` surface, reaching
+  `err_max = 0.581` (`-62`) and `0.564` (`-38`) sheets. Also `converged = false`
+  at the 80-iteration SLIM cap (energies dropped `2.14e13 -> 7.00e8` on `-62`
+  and `1.76e14 -> 1.10e9` on `-38`), and `0.0065%-0.18%` of grid triangles
+  exceeded `1.5` distortion on small pinched bubbles/creases.
 
 Status remains **`NO_GO / BLOCKED`** and `physical_registration = PENDING`
 pending full-Z scaling, manifold single-sheet surface extraction/audit passing

@@ -2627,5 +2627,39 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
   (`med_32x64x64_6face`, `16` vs `267`), `2.973e-13`
   (`odd_13x17x31_int_fixed`, `34` vs `136`), and `1.926e-16`
   (`even_fixed_16x16x16`, `61` vs `61`).
+- **Stage 2D (`extract-sheet` merge `476a384` + manifold & flattening fixes):**
+  merged `origin/main` (`55ade43`, `feat/sheet-locked-mesh-extraction`) into
+  `feat/paris4-cuda-mg-pcg` and fixed saddle-face manifoldness, bowtie fan
+  splitting (`split_bowtie_vertices`), topological face-normal frames,
+  `kDirectSolveLimit` (`1,000,000`, `kMaxDirectEntries = 45,000,000`),
+  centered convex-lens Tutte fallback + adaptive geodesic dual-BFS bisection,
+  and relative diagonal damping + block-PCG retry in SLIM (`sheet_extract.cpp`,
+  regression tests `control6`–`control7`). Real Paris4 `19.2 um` verification
+  on `m:11695` (`wsm19_cuda_p12_800.npy`, `WF_MAX_ARRAY_VALUES=400000000`):
+  - Manifold check (`/tmp/diag_sn`): `0` defects across `-62`, `-38`, `-18`
+    (`~2.70M` triangles total; `degen=deg3=bad_wind=dup_tri=nm_fans=0`).
+  - `lvl_-62` (`sheet_lock=true`, `117 s`): `COMPLETE`, `343,469` verts,
+    `668,101` faces, `89` charts, `68x5640`, `234,781` covered px,
+    `flipped_faces = 0`, mesh stretch `med = 0.0110 / p95 = 0.0595`, grid
+    stretch `med = 0.0314 / p95 = 0.1591 / max = 4.71`, `ct_gain_mean = +30.41`,
+    mesh `max_abs_delta_sheets = 0.3496` (Stage-2 `pixel_lock` compounded to
+    `err_max = 0.581`), `VERIFIED.json = TIFXYZ_READBACK_VERIFIED`,
+    `audit-surface (0.05, 1.5)` failed (`projection error`).
+  - `lvl_-62` (`sheet_lock=false` control): `COMPLETE`, `343,106` verts, `84`
+    charts, `65x5495`, `229,460` covered px, `flipped_faces = 0`, mesh stretch
+    `med = 0.0070 / p95 = 0.0432`, grid stretch `med = 0.0067 / p95 = 0.0382 /
+    max = 4.63`, `err_med = 0.00055 / err_p95 = 0.0052 / err_max = 0.106`
+    sheets, `VERIFIED.json = TIFXYZ_READBACK_VERIFIED`,
+    `audit-surface (0.05, 1.5)` failed (`surface distortion exceeds limit`).
+  - `lvl_-38` (`sheet_lock=true`, `164 s`): `COMPLETE`, `504,070` verts,
+    `964,128` faces, `807` charts, `85x12528`, `345,983` covered px,
+    `flipped_faces = 0`, mesh stretch `med = 0.0113 / p95 = 0.1290`, grid
+    stretch `med = 0.0332 / p95 = 0.1901 / max = 18.2`, `ct_gain_mean = +30.07`,
+    mesh `max_abs_delta_sheets = 0.3471` (Stage-2 `err_max = 0.564`),
+    `VERIFIED.json = TIFXYZ_READBACK_VERIFIED`, `audit-surface (0.05, 1.5)`
+    failed (`projection error`).
+  - `lvl_-18` with `sheet_lock=true` was skipped because `/workspace/paris4_ct/2`
+    lacks air chunk `68/13/43`. Logs archived under
+    `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract/`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

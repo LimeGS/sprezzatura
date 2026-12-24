@@ -180,11 +180,11 @@ inline void apply_prob_peaks_inplace(
     const double ds = 0.5 * sp;
     const int half_steps = std::max(4, static_cast<int>(std::llround(500.0 / ds)));
     const int M = 2 * half_steps + 1;
-    const double ray_len_um = double(M) * ds;
     const size_t stride = std::max<size_t>(1, static_cast<size_t>(std::llround(192.0 / sp)));
     const int min_dist = std::max(1, static_cast<int>(std::llround(48.0 / ds)));
     const double min_h = 0.20, min_prom = 0.10, min_obs_frac = 0.15, min_coh = 0.85;
     const double min_scale = 0.60, max_scale = 1.80;
+    constexpr double kMaxSheetGapUm = 600.0;
 
     auto build_coords = [&](size_t dim) {
         std::vector<size_t> c;
@@ -202,10 +202,16 @@ inline void apply_prob_peaks_inplace(
     #pragma omp parallel
     {
         std::vector<double> prof(static_cast<size_t>(M));
+        std::vector<uint8_t> in_bounds(static_cast<size_t>(M), 0);
+        std::vector<uint8_t> ray_obs(static_cast<size_t>(M), 0);
+        std::vector<double> ray_coh(static_cast<size_t>(M), 0.0);
+        std::vector<double> ray_wrate(static_cast<size_t>(M), 0.0);
         std::vector<std::pair<int, double>> kept;
         std::vector<int> final_pks;
+        std::vector<double> pk_pos;
         kept.reserve(32);
         final_pks.reserve(32);
+        pk_pos.reserve(32);
 
         #pragma omp for schedule(dynamic, 1)
         for (size_t pz = 0; pz < pzn; ++pz) {
@@ -235,10 +241,10 @@ inline void apply_prob_peaks_inplace(
                     if (nm <= 1e-12) continue;
                     const double nx_u = tx / nm, ny_u = ty / nm, nz_u = tz / nm;
 
-                    bool inside = true;
-                    double sum_coh = 0.0, sum_wr = 0.0;
-                    int obs_cnt = 0;
                     for (int k = 0; k < M; ++k) {
+                        const size_t ku = static_cast<size_t>(k);
+                        in_bounds[ku] = 0;
+                        ray_obs[ku] = 0;
                         const double step_vox = (double(k - half_steps) * ds) / sp;
                         const double fx = double(fx0) + step_vox * nx_u;
                         const double fy = double(fy0) + step_vox * ny_u;
@@ -246,8 +252,7 @@ inline void apply_prob_peaks_inplace(
                         if (!(fx >= 0.0 && fx <= double(nx - 1) &&
                               fy >= 0.0 && fy <= double(ny - 1) &&
                               fz >= 0.0 && fz <= double(nz - 1))) {
-                            inside = false;
-                            break;
+                            continue;
                         }
                         const size_t x0 = (nx > 1) ? std::min(nx - 2, static_cast<size_t>(std::floor(fx))) : 0;
                         const size_t y0 = (ny > 1) ? std::min(ny - 2, static_cast<size_t>(std::floor(fy))) : 0;
@@ -272,7 +277,9 @@ inline void apply_prob_peaks_inplace(
                                 }
                             }
                         }
-                        prof[static_cast<size_t>(k)] = pv;
+                        if (!std::isfinite(pv)) continue;
+                        in_bounds[ku] = 1;
+                        prof[ku] = pv;
 
                         const size_t rx = std::min(nx - 1, static_cast<size_t>(std::llround(fx)));
                         const size_t ry = std::min(ny - 1, static_cast<size_t>(std::llround(fy)));
@@ -283,31 +290,32 @@ inline void apply_prob_peaks_inplace(
                             const double vm = std::sqrt(v0 * v0 + v1 * v1 + v2 * v2);
                             if (vm > 1e-12) {
                                 const double proj = v0 * nx_u + v1 * ny_u + v2 * nz_u;
-                                sum_coh += proj / vm;
-                                sum_wr += proj;
-                                ++obs_cnt;
+                                ray_obs[ku] = 1;
+                                ray_coh[ku] = proj / vm;
+                                ray_wrate[ku] = proj;
                             }
                         }
                     }
-                    if (!inside || obs_cnt == 0) continue;
-                    const double obs_frac = double(obs_cnt) / double(M);
-                    const double mean_coh = sum_coh / double(obs_cnt);
-                    const double wsm_rate = sum_wr / double(obs_cnt);
-                    if (obs_frac < min_obs_frac || mean_coh < min_coh || wsm_rate <= 1e-9) continue;
+                    if (!in_bounds[static_cast<size_t>(half_steps)]) continue;
+                    int k_beg = half_steps;
+                    while (k_beg > 0 && in_bounds[static_cast<size_t>(k_beg - 1)]) --k_beg;
+                    int k_end = half_steps + 1;
+                    while (k_end < M && in_bounds[static_cast<size_t>(k_end)]) ++k_end;
+                    if (k_end < k_beg + 5) continue;
 
                     kept.clear();
-                    for (int i = 1; i < M - 1; ++i) {
+                    for (int i = k_beg + 1; i < k_end - 1; ++i) {
                         const double val = prof[static_cast<size_t>(i)];
                         if (val >= prof[static_cast<size_t>(i - 1)] &&
                             val > prof[static_cast<size_t>(i + 1)] && val >= min_h) {
                             double lmin = val;
-                            for (int j = i - 1; j >= 0; --j) {
+                            for (int j = i - 1; j >= k_beg; --j) {
                                 const double pj = prof[static_cast<size_t>(j)];
                                 if (pj > val) break;
                                 if (pj < lmin) lmin = pj;
                             }
                             double rmin = val;
-                            for (int j = i + 1; j < M; ++j) {
+                            for (int j = i + 1; j < k_end; ++j) {
                                 const double pj = prof[static_cast<size_t>(j)];
                                 if (pj > val) break;
                                 if (pj < rmin) rmin = pj;
@@ -328,8 +336,44 @@ inline void apply_prob_peaks_inplace(
                         if (ok) final_pks.push_back(kv.first);
                     }
                     if (final_pks.size() < 2) continue;
-                    const double rate_prob = double(final_pks.size()) / ray_len_um;
-                    const double raw_scale = rate_prob / wsm_rate;
+                    std::sort(final_pks.begin(), final_pks.end());
+                    pk_pos.resize(final_pks.size());
+                    for (size_t m = 0; m < final_pks.size(); ++m) {
+                        const size_t pi = static_cast<size_t>(final_pks[m]);
+                        const double denom = prof[pi - 1] - 2.0 * prof[pi] + prof[pi + 1];
+                        const double delta = (denom < -1e-12)
+                                                 ? std::clamp(0.5 * (prof[pi - 1] - prof[pi + 1]) / denom, -0.5, 0.5)
+                                                 : 0.0;
+                        pk_pos[m] = (double(final_pks[m]) + delta) * ds;
+                    }
+                    double valid_sheets = 0.0;
+                    double valid_wsm_turns = 0.0;
+                    for (size_t m = 0; m + 1 < final_pks.size(); ++m) {
+                        const double gap_um = pk_pos[m + 1] - pk_pos[m];
+                        if (!(gap_um > 0.0 && gap_um <= kMaxSheetGapUm)) continue;
+                        const int p0 = final_pks[m];
+                        const int p1 = final_pks[m + 1];
+                        size_t iv_obs = 0;
+                        double iv_coh = 0.0, iv_wrate = 0.0;
+                        for (int k = p0; k <= p1; ++k) {
+                            const size_t ku = static_cast<size_t>(k);
+                            if (ray_obs[ku]) {
+                                ++iv_obs;
+                                iv_coh += ray_coh[ku];
+                                iv_wrate += ray_wrate[ku];
+                            }
+                        }
+                        if (iv_obs == 0) continue;
+                        const double iv_len = double(p1 - p0 + 1);
+                        const double iv_obs_d = double(iv_obs);
+                        if (iv_obs_d / iv_len < min_obs_frac ||
+                            iv_coh / iv_obs_d < min_coh ||
+                            iv_wrate / iv_obs_d <= 1e-9) continue;
+                        valid_sheets += 1.0;
+                        valid_wsm_turns += gap_um * (iv_wrate / iv_obs_d);
+                    }
+                    if (!(valid_sheets >= 1.0 && valid_wsm_turns > 1e-9)) continue;
+                    const double raw_scale = valid_sheets / valid_wsm_turns;
                     if (!std::isfinite(raw_scale) || raw_scale < min_scale || raw_scale > max_scale) continue;
                     const size_t pidx = (pz * pyn + py) * pxn + px;
                     valid[pidx] = 1;
@@ -388,7 +432,7 @@ inline void apply_prob_peaks_inplace(
     std::vector<uint8_t> seen = valid, seenn(pnodes, 0);
     for (size_t i = 0; i < pnodes; ++i) u[i] = valid[i] ? u0[i] : 0.0;
     const size_t pplane = pyn * pxn;
-    for (int pass = 0; pass < 6; ++pass) {
+    for (int pass = 0; pass < 12; ++pass) {
         #pragma omp parallel for schedule(static)
         for (size_t pz = 0; pz < pzn; ++pz) {
             for (size_t py = 0; py < pyn; ++py) {
@@ -397,7 +441,6 @@ inline void apply_prob_peaks_inplace(
                     double num = 0.0, den = 0.0;
                     bool has_nb = false;
                     if (valid[i]) { num += 2.0 * u0[i]; den += 2.0; }
-                    else den += 0.05;
                     auto acc = [&](size_t j) { if (seen[j]) { num += u[j]; den += 1.0; has_nb = true; } };
                     if (px > 0) acc(i - 1);
                     if (px + 1 < pxn) acc(i + 1);
@@ -803,7 +846,7 @@ inline void downsample_band_inplace(BandIngestResult& res, size_t ds) {
                 const size_t x0 = cx * ds;
                 double w_sum = 0.0, w_obs = 0.0;
                 double tx_sum = 0.0, ty_sum = 0.0, tz_sum = 0.0;
-                uint8_t obs_any = 0u;
+                size_t obs_cnt = 0;
                 for (size_t dz = 0; dz < ds; ++dz) {
                     const size_t zb = (z0 + dz) * fpl;
                     for (size_t dy = 0; dy < ds; ++dy) {
@@ -813,7 +856,7 @@ inline void downsample_band_inplace(BandIngestResult& res, size_t ds) {
                             const double w = double(res.W[fi]);
                             w_sum += w;
                             if (res.O[fi]) {
-                                obs_any = 1u;
+                                ++obs_cnt;
                                 w_obs += w;
                                 tx_sum += w * double(res.Tx[fi]);
                                 ty_sum += w * double(res.Ty[fi]);
@@ -823,8 +866,9 @@ inline void downsample_band_inplace(BandIngestResult& res, size_t ds) {
                     }
                 }
                 const size_t ci = cz * cpl + cy * cnx + cx;
-                cW[ci] = static_cast<float>(w_sum * inv_vol);
-                cO[ci] = (obs_any && w_obs > 0.0) ? 1u : 0u;
+                cO[ci] = (obs_cnt > 0 && w_obs > 0.0) ? 1u : 0u;
+                cW[ci] = cO[ci] ? static_cast<float>(w_obs / double(obs_cnt))
+                                : static_cast<float>(w_sum * inv_vol);
                 if (cO[ci]) {
                     const double inv_wo = 1.0 / w_obs;
                     cTx[ci] = static_cast<float>(tx_sum * inv_wo);
@@ -849,6 +893,199 @@ inline void downsample_band_inplace(BandIngestResult& res, size_t ds) {
     res.nz = cnz;
     res.ny = cny;
     res.nx = cnx;
+}
+
+// Query winding_tiles.json / winding-tiles-paged-v1 bounding box and voxel_um without decompressing NPZs.
+inline void query_winding_manifest_dims(
+    const std::string& manifest_path,
+    size_t& full_nz, size_t& full_ny, size_t& full_nx,
+    double& min_ox, double& min_oy, double& min_oz, double& voxel_um) {
+    const std::filesystem::path mpath(manifest_path);
+    const std::filesystem::path mdir = mpath.parent_path();
+    std::ifstream mf(manifest_path, std::ios::binary);
+    check(bool(mf), "open winding manifest failed: " + manifest_path);
+    std::ostringstream ms;
+    ms << mf.rdbuf();
+    const MiniJson j = parse_json(ms.str());
+    const std::string schema = j.at("schema").as_str();
+    check(schema == "winding-tiles-v1" || schema == "winding-tiles-paged-v1",
+          "unsupported winding manifest schema: " + schema);
+    voxel_um = j.at("voxel_um").as_num();
+    check(voxel_um > 0.0 && std::isfinite(voxel_um), "invalid voxel_um in winding manifest");
+
+    bool first = true;
+    double max_ex = 0.0, max_ey = 0.0, max_ez = 0.0;
+    auto visit_tile = [&](const MiniJson& tj) {
+        const auto& o = tj.at("origin_xyz").as_arr();
+        const auto& s = tj.at("shape_zyx").as_arr();
+        check(o.size() == 3 && s.size() == 3, "invalid tile origin/shape in manifest");
+        const double ox = o[0].as_num(), oy = o[1].as_num(), oz = o[2].as_num();
+        const size_t nz = s[0].as_sz(), ny = s[1].as_sz(), nx = s[2].as_sz();
+        if (first) {
+            min_ox = ox; min_oy = oy; min_oz = oz;
+            max_ex = ox + double(nx) * voxel_um;
+            max_ey = oy + double(ny) * voxel_um;
+            max_ez = oz + double(nz) * voxel_um;
+            first = false;
+        } else {
+            min_ox = std::min(min_ox, ox);
+            min_oy = std::min(min_oy, oy);
+            min_oz = std::min(min_oz, oz);
+            max_ex = std::max(max_ex, ox + double(nx) * voxel_um);
+            max_ey = std::max(max_ey, oy + double(ny) * voxel_um);
+            max_ez = std::max(max_ez, oz + double(nz) * voxel_um);
+        }
+    };
+    if (schema == "winding-tiles-v1") {
+        for (const auto& tj : j.at("tiles").as_arr()) visit_tile(tj);
+    } else {
+        const auto& pages = j.at("pages").as_arr();
+        for (size_t pi = 0; pi < pages.size(); ++pi) {
+            const std::string ppath = (mdir / ("signed-tiles-" + std::to_string(pi) + ".json")).string();
+            std::ifstream pf(ppath, std::ios::binary);
+            check(bool(pf), "open signed tile page failed: " + ppath);
+            std::ostringstream ps;
+            ps << pf.rdbuf();
+            const MiniJson pj = parse_json(ps.str());
+            for (const auto& pair : pj.as_arr()) {
+                const auto& pa = pair.as_arr();
+                check(pa.size() == 2, "invalid paged tile entry");
+                visit_tile(pa[0]);
+            }
+        }
+    }
+    check(!first, "empty winding manifest");
+    full_nz = static_cast<size_t>(std::llround((max_ez - min_oz) / voxel_um));
+    full_ny = static_cast<size_t>(std::llround((max_ey - min_oy) / voxel_um));
+    full_nx = static_cast<size_t>(std::llround((max_ex - min_ox) / voxel_um));
+}
+
+// Downsample fine Z-slice window [z_off, z_off + z_count) of src into dst coarse rows starting at cz_dst_off.
+// Preserves full observed node weight (w_obs / obs_cnt) rather than diluting against empty air.
+inline void downsample_slab_to_coarse(
+    const BandIngestResult& src,
+    size_t z_off, size_t z_count, size_t ds,
+    size_t cny, size_t cnx, size_t cz_dst_off,
+    BandIngestResult& dst) {
+    const size_t slab_cnz = (z_count + ds - 1) / ds;
+    const size_t fny = src.ny, fnx = src.nx, fpl = fny * fnx;
+    const size_t cpl = cny * cnx;
+    #pragma omp parallel for schedule(static)
+    for (size_t lcz = 0; lcz < slab_cnz; ++lcz) {
+        const size_t fz0 = z_off + lcz * ds;
+        const size_t fz1 = std::min(z_off + z_count, fz0 + ds);
+        const size_t dz_dst = cz_dst_off + lcz;
+        for (size_t cy = 0; cy < cny; ++cy) {
+            const size_t fy0 = cy * ds;
+            const size_t fy1 = std::min(fny, fy0 + ds);
+            for (size_t cx = 0; cx < cnx; ++cx) {
+                const size_t fx0 = cx * ds;
+                const size_t fx1 = std::min(fnx, fx0 + ds);
+                double w_sum = 0.0, w_obs = 0.0;
+                double tx_sum = 0.0, ty_sum = 0.0, tz_sum = 0.0;
+                size_t vol = 0, obs_cnt = 0;
+                for (size_t z = fz0; z < fz1; ++z) {
+                    const size_t zb = z * fpl;
+                    for (size_t y = fy0; y < fy1; ++y) {
+                        const size_t yb = zb + y * fnx;
+                        for (size_t x = fx0; x < fx1; ++x) {
+                            const size_t fi = yb + x;
+                            const double w = double(src.W[fi]);
+                            w_sum += w;
+                            ++vol;
+                            if (src.O[fi]) {
+                                ++obs_cnt;
+                                w_obs += w;
+                                tx_sum += w * double(src.Tx[fi]);
+                                ty_sum += w * double(src.Ty[fi]);
+                                tz_sum += w * double(src.Tz[fi]);
+                            }
+                        }
+                    }
+                }
+                const size_t ci = dz_dst * cpl + cy * cnx + cx;
+                dst.O[ci] = (obs_cnt > 0 && w_obs > 0.0) ? 1u : 0u;
+                dst.W[ci] = dst.O[ci] ? static_cast<float>(w_obs / double(obs_cnt))
+                                      : static_cast<float>(vol > 0 ? w_sum / double(vol) : 0.0);
+                if (dst.O[ci]) {
+                    const double inv_wo = 1.0 / w_obs;
+                    dst.Tx[ci] = static_cast<float>(tx_sum * inv_wo);
+                    dst.Ty[ci] = static_cast<float>(ty_sum * inv_wo);
+                    dst.Tz[ci] = static_cast<float>(tz_sum * inv_wo);
+                } else {
+                    dst.Tx[ci] = 0.0f; dst.Ty[ci] = 0.0f; dst.Tz[ci] = 0.0f;
+                }
+            }
+        }
+    }
+}
+
+// Streaming fine-slab global coarse ingestion for whole-scroll 2-Level Schwarz solves.
+// Runs apply_prob_peaks_inplace at full fine resolution on each slab+halo before coarsening.
+inline BandIngestResult ingest_winding_manifest_downsampled(
+    const std::string& manifest_path,
+    size_t z0, size_t z1, size_t ds,
+    bool confidence_weights = true,
+    double unobserved_weight = 1e-4,
+    double prob_threshold = 0.2,
+    bool apply_prob_peaks = false) {
+    check(ds >= 1 && ds <= 16, "downsample factor must be in [1, 16]");
+    if (ds == 1) {
+        auto res = ingest_winding_manifest_band(manifest_path, z0, z1, confidence_weights,
+                                                unobserved_weight, prob_threshold, apply_prob_peaks);
+        if (apply_prob_peaks) {
+            apply_prob_peaks_inplace(res.nz, res.ny, res.nx, res.sp, res.P, res.O, res.Tx, res.Ty, res.Tz);
+            res.P.clear();
+            res.P.shrink_to_fit();
+        }
+        return res;
+    }
+
+    size_t full_nz = 0, full_ny = 0, full_nx = 0;
+    double min_ox = 0.0, min_oy = 0.0, min_oz = 0.0, voxel_um = 0.0;
+    query_winding_manifest_dims(manifest_path, full_nz, full_ny, full_nx, min_ox, min_oy, min_oz, voxel_um);
+    check(z1 >= z0 + 2 && z1 <= full_nz, "invalid [z0, z1) for streaming coarse ingest");
+
+    const size_t cnz = (z1 - z0 + ds - 1) / ds;
+    const size_t cny = (full_ny + ds - 1) / ds;
+    const size_t cnx = (full_nx + ds - 1) / ds;
+    check(cnz >= 2 && cny >= 2 && cnx >= 2, "streaming coarse dimensions must all be >= 2");
+
+    BandIngestResult dst;
+    dst.nz = cnz; dst.ny = cny; dst.nx = cnx;
+    const double shift = 0.5 * double(ds - 1) * voxel_um;
+    dst.ox = min_ox + shift;
+    dst.oy = min_oy + shift;
+    dst.oz = min_oz + double(z0) * voxel_um + shift;
+    dst.sp = voxel_um * double(ds);
+    const size_t cnodes = cnz * cny * cnx;
+    dst.Tx.assign(cnodes, 0.0f);
+    dst.Ty.assign(cnodes, 0.0f);
+    dst.Tz.assign(cnodes, 0.0f);
+    dst.W.assign(cnodes, static_cast<float>(unobserved_weight));
+    dst.O.assign(cnodes, 0u);
+
+    const size_t halo_fz = apply_prob_peaks ? static_cast<size_t>(std::ceil(500.0 / voxel_um)) : 0;
+    const size_t slab_cz = std::max<size_t>(1, 32 / ds);
+    for (size_t cz0 = 0; cz0 < cnz; cz0 += slab_cz) {
+        const size_t cz1 = std::min(cnz, cz0 + slab_cz);
+        const size_t fz0 = z0 + cz0 * ds;
+        const size_t fz1 = std::min(z1, z0 + cz1 * ds);
+        const size_t hz0 = (fz0 > halo_fz) ? (fz0 - halo_fz) : 0;
+        const size_t hz1 = std::min(full_nz, fz1 + halo_fz);
+        auto slab = ingest_winding_manifest_band(manifest_path, hz0, hz1, confidence_weights,
+                                                 unobserved_weight, prob_threshold, apply_prob_peaks);
+        if (apply_prob_peaks) {
+            apply_prob_peaks_inplace(slab.nz, slab.ny, slab.nx, slab.sp,
+                                     slab.P, slab.O, slab.Tx, slab.Ty, slab.Tz);
+            slab.P.clear();
+            slab.P.shrink_to_fit();
+        }
+        downsample_slab_to_coarse(slab, fz0 - hz0, fz1 - fz0, ds, cny, cnx, cz0, dst);
+        dst.tiles_used += slab.tiles_used;
+        dst.tiles_skipped_air += slab.tiles_skipped_air;
+    }
+    return dst;
 }
 
 }  // namespace wsm_ridge

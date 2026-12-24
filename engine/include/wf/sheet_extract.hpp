@@ -80,6 +80,7 @@ struct SheetLockOptions {
     std::size_t pixel_iterations = 24;  ///< Number of Red-Black Gauss-Seidel Huber-IRLS sweeps.
     double anti_fold_min_cos = 0.35;  ///< Minimum cosine between displaced and pre-lock face normals (0 disables).
     double pixel_max_stretch = 1.45;  ///< Maximum allowed Stage-2 grid triangle stretch relative to pitch_um (0 disables; valid 0 or [1.05, 10.0]).
+    double mesh_max_stretch = 1.45;  ///< Maximum allowed Stage-1 relative triangle stretch during mesh locking (0 disables; valid 0 or [1.05, 10.0]).
 };
 
 /// Diagnostics produced by mesh- and pixel-level sheet locking.
@@ -106,6 +107,7 @@ struct FibreAlignOptions {
     double fibre_search_radius_um = 0.0;  ///< Search radius for fibre tangents (0 uses 3x median edge length).
     std::size_t frame_smooth_passes = 6;  ///< Dual-graph Jacobi smoothing passes for the (cos 2a, sin 2a) frame field.
     std::optional<double> max_p95_stretch;  ///< Optional upper bound gate on p95 Jacobian stretch.
+    std::string solver = "auto";  ///< Linear solver for flattening: "auto", "direct", or "amg".
 };
 
 /// Quality metrics produced by fibre-aligned flattening.

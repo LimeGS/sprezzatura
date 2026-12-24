@@ -2726,5 +2726,33 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     single-chart flattening hit the `kMaxDirectEntries = 45M` /
     `solve_block_pcg` serial fallback (`630 s` timeout). Evidence backed up at
     `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v3_z384/`.
+  Vast.ai instance `m:11695` (`67714404`) was destroyed (`0` active instances).
+- **Whole-scroll fixes implemented & verified locally (CPU + `2x GTX 1660`
+  `sm_75`; real Paris4 GPU re-run pending):**
+  - Unbiased `prob_peaks` (`smooth_passes = 12`, `prior_weight = 0.0`,
+    domain-clipped parabolic sub-sample adjacent-interval integration) and
+    `downsample_band_inplace` `cW` preservation: CUDA `sm_75` Control `[10]`
+    `165/165 p50=1.25 mean_scale=1.25 air_scale=1.24961 PASS` (eliminates
+    `-5.6%` synthetic bias); `workflow_observations_test` and
+    `workflow_prepare_grid_test` PASS.
+  - Stage-1 `mesh_max_stretch = 1.45` (48-pass guard) and Stage-2 `Low #5`
+    `pass >= 8` damping (`control3` untouched): `control8e PASS
+    stage1=4.33369->1.30784 (dz=9.30794) convex_maj=1.71805->1.4372`.
+  - Parallel Aggregation-MG PCG (`surface_amg.hpp`, `fibre_align.solver`),
+    overlapping Z-band extraction/stitching (`z_range`, `z_band_planes`,
+    `z_overlap_planes`), and streaming coarse + automated `--schwarz-bands`
+    multi-GPU Red-Black 2-Level Schwarz: `control9a PASS`, `control9b PASS
+    (bands=3 grid=56x31 seam_p95_um=3.68222e-11 max_st=1.00109)`, CPU
+    `paris4_wsm_ridge_global` built (`-Werror`), CUDA `sm_75` **12/12
+    `SELF_TEST=PASS`** (`[12] cW=0.8 ds_diff=0 seam_err=2.84346e-08
+    mono_err=4.96746e-08 res_err=0`).
+  - Blind 3-turn physical audit harness (standalone C++20
+    `benchmarks/paris4/validate_scroll_physical.cpp`,
+    `build/benchmarks/paris4_validate_scroll_physical`, `-Wall -Wextra -Werror`,
+    strict `surface_audit.cpp` `(0.05, 1.5)` untouched): `SELF_TEST=PASS
+    max_st=1.0001 le20=100.0% ref_max_um=0.0286 neg_cross=720 neg_spike_gt15=6`.
+  - Independent read-only diff review (`Whole-Scroll Fixes Diff Reviewer`):
+    `APPROVE_WITH_MINOR_NOTES` after resolving all 3 Medium and targeted Low
+    findings and rechecking the C++20 audit harness port.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

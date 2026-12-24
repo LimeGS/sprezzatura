@@ -128,8 +128,8 @@ struct ProbPeaksOptions {
     double min_obs_fraction = 0.15;     ///< Minimum observed fraction along ray.
     double min_scale = 0.60;            ///< Minimum accepted multiplicative scale (<= 1).
     double max_scale = 1.80;            ///< Maximum accepted multiplicative scale (>= 1).
-    std::size_t smooth_passes = 6;      ///< Damped log-scale diffusion passes on coarse probe grid (0..64).
-    double prior_weight = 0.05;         ///< Weak regularization weight toward scale=1 on unmeasured probes.
+    std::size_t smooth_passes = 12;     ///< Damped log-scale diffusion passes on coarse probe grid (0..64).
+    double prior_weight = 0.0;          ///< Regularization weight toward scale=1 on unmeasured probes (0 extrapolates).
 };
 
 /// Diagnostics returned by 1D surface_prob peak-density pitch correction.

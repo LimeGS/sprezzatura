@@ -76,3 +76,7 @@ NVCC ?= $(if $(wildcard /usr/local/cuda/bin/nvcc),/usr/local/cuda/bin/nvcc,nvcc)
 CUDA_ARCH ?= -arch=native
 $(BIN)/paris4_wsm_ridge_global_cuda: benchmarks/paris4/wsm_ridge_global_cuda.cu benchmarks/paris4/wsm_ridge_common.hpp benchmarks/paris4/wsm_ridge_bands.hpp benchmarks/paris4/wsm_ridge_ingest.hpp benchmarks/paris4/wsm_ridge_ext_cuda.cuh | $(BIN)
 	$(NVCC) -O3 -std=c++20 $(CUDA_ARCH) -Ibenchmarks/paris4 -Xcompiler "-Wall -Wextra -Werror -fopenmp" -lgomp -lpthread "$<" -o "$@"
+
+# Opt-in blind 3-turn physical validation and audit harness (C++20, zero Python).
+$(BIN)/paris4_validate_scroll_physical: benchmarks/paris4/validate_scroll_physical.cpp benchmarks/paris4/wsm_ridge_common.hpp $(WORKFLOW) | $(BIN)
+	$(CXX) $(CPPFLAGS) -Ibenchmarks/paris4 $(CXXFLAGS) -std=c++20 -fopenmp "$<" $(WORKFLOW) $(LDLIBS) -lz -ldl -o "$@"

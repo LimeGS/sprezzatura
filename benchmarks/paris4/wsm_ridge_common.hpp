@@ -383,6 +383,9 @@ struct SolverConfig {
     std::string z_hi_pin_path;
     size_t downsample = 1;
     bool persistent_bands = true;
+    bool schwarz_bands = false;
+    int schwarz_sweeps = 2;
+    size_t coarse_ds = 0;  // 0 = auto
 
     uint8_t pin_flags() const {
         return static_cast<uint8_t>((!z_lo_pin_path.empty() ? 1u : 0u) |
@@ -476,6 +479,9 @@ inline const char* cli_usage() {
            "  --z-lo-pin <2d.npy>      Dirichlet boundary plane for z == 0\n"
            "  --z-hi-pin <2d.npy>      Dirichlet boundary plane for z == nz - 1\n"
            "  --downsample <int>       W-weighted KxKxK coarsening factor in [1, 16] after --from-winding\n"
+           "  --schwarz-bands <odir>   automated streaming-coarse + multi-GPU Red-Black 2-Level Schwarz\n"
+           "  --schwarz-sweeps <int>   Red-Black fine Schwarz exchange sweeps in [0, 16] (default 2)\n"
+           "  --coarse-ds <int>        coarse downsampling factor in [0, 16] (default 0=auto)\n"
            "  --fork-bands             use fork/exec per band instead of persistent GPU workers\n"
            "  --check-every <int>      graph replay batch size (default 10)\n"
            "  --cuda-graph 0|1         enable CUDA Graph capture (default 1)\n"
@@ -583,6 +589,17 @@ inline SolverConfig parse_cli(int argc, char** argv) {
             const long long ds = parse_i64_strict(need_val(i, "--downsample"), "--downsample");
             check(ds >= 1 && ds <= 16, "--downsample must be in [1, 16]");
             cfg.downsample = static_cast<size_t>(ds);
+        } else if (arg == "--schwarz-bands") {
+            cfg.schwarz_bands = true;
+            cfg.run_out_root = need_val(i, "--schwarz-bands");
+        } else if (arg == "--schwarz-sweeps") {
+            const long long sw = parse_i64_strict(need_val(i, "--schwarz-sweeps"), "--schwarz-sweeps");
+            check(sw >= 0 && sw <= 16, "--schwarz-sweeps must be in [0, 16]");
+            cfg.schwarz_sweeps = static_cast<int>(sw);
+        } else if (arg == "--coarse-ds") {
+            const long long cds = parse_i64_strict(need_val(i, "--coarse-ds"), "--coarse-ds");
+            check(cds >= 0 && cds <= 16, "--coarse-ds must be in [0, 16]");
+            cfg.coarse_ds = static_cast<size_t>(cds);
         } else if (arg == "--fork-bands") {
             cfg.persistent_bands = false;
         } else if (arg == "--maxiter") {
@@ -695,14 +712,19 @@ inline SolverConfig parse_cli(int argc, char** argv) {
         }
     }
 
-    const int modes = int(cfg.self_test) + int(cfg.benchmark) + int(cfg.plan_bands) + int(cfg.run_bands);
-    check(modes <= 1, "cannot combine --self-test, --benchmark, --plan-bands, and --run-bands");
+    const int modes = int(cfg.self_test) + int(cfg.benchmark) + int(cfg.plan_bands) +
+                      int(cfg.run_bands) + int(cfg.schwarz_bands);
+    check(modes <= 1, "cannot combine --self-test, --benchmark, --plan-bands, --run-bands, and --schwarz-bands");
     check(!(cfg.prob_peaks && !cfg.ct_pitch_path.empty()), "cannot combine --prob-peaks and --ct-pitch");
     check(cfg.downsample == 1 || !cfg.from_winding_manifest.empty(),
           "--downsample > 1 requires --from-winding");
+    check(!cfg.schwarz_bands || !cfg.from_winding_manifest.empty(),
+          "--schwarz-bands requires --from-winding M Z0 Z1");
+    check(!cfg.schwarz_bands || cfg.coarsen != "galerkin",
+          "--schwarz-bands is incompatible with --coarsen galerkin (use arith or harmonic)");
     check(cfg.pin_flags() == 0u || cfg.coarsen != "galerkin",
           "--z-lo-pin/--z-hi-pin are incompatible with --coarsen galerkin (use arith or harmonic)");
-    check((!cfg.self_test && !cfg.benchmark && !cfg.plan_bands && !cfg.run_bands) ||
+    check((!cfg.self_test && !cfg.benchmark && !cfg.plan_bands && !cfg.run_bands && !cfg.schwarz_bands) ||
               (cfg.pin_flags() == 0u && cfg.downsample == 1),
           "--z-lo-pin/--z-hi-pin/--downsample are only supported for single-band solves");
 
@@ -711,7 +733,7 @@ inline SolverConfig parse_cli(int argc, char** argv) {
         return cfg;
     }
 
-    if (cfg.run_bands) {
+    if (cfg.run_bands || cfg.schwarz_bands) {
         check(pos.empty() || pos.size() == 4 || pos.size() == 5 || pos.size() == 6 ||
                   pos.size() == 7 || pos.size() == 11,
               "with --run-bands expected 0, 4, 5, 6, 7, or 11 positional solver arguments");

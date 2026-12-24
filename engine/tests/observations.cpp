@@ -501,7 +501,9 @@ void prob_peaks_correction() {
     const auto weights_before = obs.weights.data;
     const auto rep = correct_target_pitch_from_prob(obs, prob, geo, 1.0);
     check(rep.probes_valid > 0, "prob_peaks produced zero valid probes");
-    check(std::abs(rep.median_scale - 1.25) < 0.08, "prob_peaks median_scale mismatch");
+    if (!(std::abs(rep.median_scale - 1.25) < 0.015)) {
+        throw std::runtime_error("prob_peaks median_scale mismatch: " + std::to_string(rep.median_scale));
+    }
     check(obs.mask.data == mask_before, "prob_peaks modified mask");
     check(obs.weights.data == weights_before, "prob_peaks modified weights");
     for (std::size_t i = 0; i < n; ++i) {
@@ -527,6 +529,69 @@ void prob_peaks_correction() {
     invalid([&] { validate_prob_peaks_options(bad); });
 }
 
+void prob_peaks_bias_regressions() {
+    constexpr double tau = 6.283185307179586476925286766559;
+    const Geometry geo{{0, 0, 0}, {19.2, 19.2, 19.2}};
+    auto run_case = [&](double pitch_um, double true_scale, std::size_t nx, bool add_air, double tol) {
+        const Shape sh{16, 20, nx};
+        const std::size_t n = sh[0] * sh[1] * sh[2];
+        const double period_nodes = pitch_um / 19.2;
+        const double true_rate = 1.0 / pitch_um;
+        const double under_rate = true_rate / true_scale;
+        Array prob = volume(sh, 0.0);
+        Observations obs{
+            Array{{sh[0], sh[1], sh[2], 3}, std::vector<double>(n * 3, 0.0)},
+            volume(sh, 1.e-4),
+            volume(sh, 0.0),
+        };
+        for (std::size_t z = 0; z < sh[0]; ++z)
+            for (std::size_t y = 0; y < sh[1]; ++y)
+                for (std::size_t x = 0; x < sh[2]; ++x) {
+                    const std::size_t i = (z * sh[1] + y) * sh[2] + x;
+                    const double x_um = static_cast<double>(x) * 19.2;
+                    // Half-air end + interior 750 um air cavity when add_air is true.
+                    const bool is_air = add_air && ((x_um < 400.0) || (x_um >= 1000.0 && x_um < 1750.0));
+                    if (is_air) continue;
+                    const double wave = 0.5 + 0.5 * std::cos(tau * static_cast<double>(x) / period_nodes);
+                    const double p = 0.85 * std::pow(wave, 4.0);
+                    prob.data[i] = p;
+                    if (p >= 0.20) {
+                        obs.mask.data[i] = 1.0;
+                        obs.weights.data[i] = 0.6;
+                        obs.target.data[3 * i] = under_rate;
+                    }
+                }
+        const auto rep = correct_target_pitch_from_prob(obs, prob, geo, 1.0);
+        check(rep.probes_valid > 0, "prob_peaks regression produced zero valid probes");
+        if (!(std::abs(rep.median_scale - true_scale) < tol)) {
+            throw std::runtime_error("prob_peaks regression median_scale mismatch: got=" +
+                                     std::to_string(rep.median_scale) + " expected=" +
+                                     std::to_string(true_scale));
+        }
+        double sum_s = 0.0;
+        std::size_t cnt = 0;
+        for (std::size_t i = 0; i < n; ++i) {
+            if (obs.mask.data[i] == 1.0) {
+                sum_s += obs.target.data[3 * i] / under_rate;
+                ++cnt;
+            }
+        }
+        check(cnt > 0, "prob_peaks regression had no observed nodes");
+        const double mean_s = sum_s / static_cast<double>(cnt);
+        if (!(std::abs(mean_s - true_scale) < tol + 0.005)) {
+            throw std::runtime_error("prob_peaks regression mean realized scale mismatch: got=" +
+                                     std::to_string(mean_s) + " expected=" +
+                                     std::to_string(true_scale));
+        }
+    };
+    // Non-integer divisor pitch 180 um (9.375 voxels), scale 1.25.
+    run_case(180.0, 1.25, 112, false, 0.015);
+    // Tight compressed pitch 89.4 um (~4.66 voxels), scale 1.40.
+    run_case(89.4, 1.40, 96, false, 0.03);
+    // Half-air / half-papyrus plus 750 um interior air cavity, scale 1.25.
+    run_case(180.0, 1.25, 160, true, 0.02);
+}
+
 } // namespace
 
 int main() {
@@ -537,6 +602,7 @@ int main() {
     target_inpainting();
     ct_pitch_correction();
     prob_peaks_correction();
+    prob_peaks_bias_regressions();
     planar_ct();
     radial_ct();
 }

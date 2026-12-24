@@ -338,7 +338,7 @@ void parse_surface(Recipe& r, const Json& j) {
         } else {
             keys(sl,{"enabled","max_shift_sheets","max_shift_um","ct_sigma_um","smoothness","huber_um",
                      "surface_side","side_offset_um","pixel_lock","pixel_max_shift_um","pixel_smoothness",
-                     "pixel_iterations","pixel_max_stretch","anti_fold_min_cos"});
+                     "pixel_iterations","pixel_max_stretch","anti_fold_min_cos","mesh_max_stretch"});
             auto& o = s.sheet_lock_options;
             o.enabled = sl.has("enabled") ? sl.at("enabled").boolean() : true;
             if (sl.has("max_shift_sheets")) o.max_shift_sheets = positive(sl.at("max_shift_sheets").number());
@@ -365,6 +365,12 @@ void parse_surface(Recipe& r, const Json& j) {
                 if (!(o.anti_fold_min_cos >= 0.0 && o.anti_fold_min_cos <= 0.99))
                     throw Error("invalid surface.sheet_lock.anti_fold_min_cos");
             }
+            if (sl.has("mesh_max_stretch")) {
+                o.mesh_max_stretch = real(sl,"mesh_max_stretch",o.mesh_max_stretch);
+                if (!(o.mesh_max_stretch == 0.0 ||
+                      (o.mesh_max_stretch >= 1.05 && o.mesh_max_stretch <= 10.0)))
+                    throw Error("invalid surface.sheet_lock.mesh_max_stretch");
+            }
             s.sheet_lock = o.enabled;
         }
         if (s.sheet_lock && (!s.level || r.mesh || r.tifxyz))
@@ -374,13 +380,18 @@ void parse_surface(Recipe& r, const Json& j) {
         if (s.flattening != "fibre-slim")
             throw Error("surface.fibre_align requires surface.flattening=fibre-slim");
         const auto& fa = j.at("fibre_align");
-        keys(fa,{"align_weight","iterations","rtol","umbilicus","frame_smooth_passes","max_p95_stretch"});
+        keys(fa,{"align_weight","iterations","rtol","umbilicus","frame_smooth_passes","max_p95_stretch","solver"});
         auto& o = s.fibre_align_options;
         if (fa.has("align_weight")) o.align_weight = real(fa,"align_weight",o.align_weight);
         if (fa.has("iterations")) o.iterations = count(fa,"iterations",o.iterations);
         if (fa.has("rtol")) o.rtol = real(fa,"rtol",o.rtol);
         if (fa.has("frame_smooth_passes")) o.frame_smooth_passes = count(fa,"frame_smooth_passes",o.frame_smooth_passes);
         if (fa.has("max_p95_stretch")) o.max_p95_stretch = positive(fa.at("max_p95_stretch").number());
+        if (fa.has("solver")) {
+            o.solver = fa.at("solver").str();
+            if (o.solver != "auto" && o.solver != "direct" && o.solver != "amg")
+                throw Error("invalid surface.fibre_align.solver");
+        }
         if (fa.has("umbilicus")) {
             for (const auto& pt : fa.at("umbilicus").array()) o.umbilicus.push_back(point(pt));
         }

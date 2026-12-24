@@ -9563,6 +9563,44 @@
           ]
         },
         "evidence_dir": "/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v3_z384/"
+      },
+      "whole_scroll_fixes_local": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "feat/paris4-cuda-mg-pcg",
+        "verification_scope": "LOCAL_CPU_AND_GTX1660_SM75_SYNTHETIC_ONLY",
+        "m11695_status": "DESTROYED (contract 67714404, 0 active instances)",
+        "unbiased_prob_peaks_and_cw": {
+          "defaults": {
+            "smooth_passes": 12,
+            "prior_weight": 0.0,
+            "max_sheet_gap_um": 600.0
+          },
+          "unit_tests": "workflow_observations_test & workflow_prepare_grid_test PASS",
+          "cuda_control_10": "probes=165/165 p50=1.25 mean_scale=1.25 air_scale=1.24961 PASS"
+        },
+        "stage1_and_stage2_stretch_guards": {
+          "mesh_max_stretch_default": 1.45,
+          "control3": "untouched PASS (p95_err=0.596613 um)",
+          "control8e": "stage1=4.33369->1.30784 (dz=9.30794) convex_maj=1.71805->1.4372 PASS"
+        },
+        "amg_zband_and_auto_schwarz": {
+          "surface_amg": "engine/src/workflow/surface_amg.hpp (fibre_align.solver=auto|direct|amg)",
+          "control9a": "levels=4 sym_s=2.61116e-15 s_it=11 sym_b=1.08319e-15 b_it=10 amg_st95=2.59415e-13 dir_st95=2.57572e-13 PASS",
+          "control9b": "bands=3 grid=56x31 seam_p95_um=3.68222e-11 max_st=1.00109 PASS",
+          "cuda_self_test_sm75": "12/12 SELF_TEST=PASS",
+          "cuda_control_12": "cW=0.8 ds_diff=0 seam_err=2.84346e-08 mono_err=4.96746e-08 res_err=0 PASS",
+          "cpu_benchmark_build": "paris4_wsm_ridge_global (-Wall -Wextra -Werror) PASS"
+        },
+        "physical_audit_harness": {
+          "source": "benchmarks/paris4/validate_scroll_physical.cpp",
+          "target": "build/benchmarks/paris4_validate_scroll_physical",
+          "surface_audit_cpp_modified": false,
+          "self_test": "SELF_TEST=PASS max_st=1.0001 le20=100.0% ref_max_um=0.0286 neg_cross=720 neg_spike_gt15=6"
+        },
+        "independent_diff_review": "APPROVE_WITH_MINOR_NOTES (Whole-Scroll Fixes Diff Reviewer; 3 Medium + Low fixes and C++20 audit port rechecked)",
+        "real_paris4_gpu_validation": "PENDING"
       }
     }
   }

@@ -4227,6 +4227,11 @@ static double rand_unit(uint64_t& state) {
     return (double(splitmix64(state) >> 11) * (1.0 / 9007199254740992.0)) * 2.0 - 1.0;
 }
 
+static std::vector<double> extract_plane_from_npy_resampled(
+    const std::string& npy_path, double src_oz, double src_oy, double src_ox, double src_sp,
+    double target_z, double dst_oy, double dst_ox, double dst_sp,
+    size_t dst_ny, size_t dst_nx);
+
 static int run_self_tests(const SolverConfig& base_cfg) {
     CUDA_CHECK(cudaSetDevice(base_cfg.device));
     cudaDeviceProp prop{};
@@ -4945,15 +4950,38 @@ static int run_self_tests(const SolverConfig& base_cfg) {
         wsm_ridge::ProbPeaksStats pst{};
         wsm_ridge::apply_prob_peaks_inplace(nz, ny, nx, sp, h_P, h_O, h_Tx, h_Ty, h_Tz, &pst);
         check(pst.probes_valid > 0, "prob_peaks self-test produced zero valid probes");
-        check(std::abs(pst.mean_obs_scale - 1.25) < 0.08,
+        check(std::abs(pst.mean_obs_scale - 1.25) < 0.015,
               "prob_peaks mean_obs_scale mismatch: " + std::to_string(pst.mean_obs_scale));
         for (size_t i = 0; i < nodes; ++i) {
             if (!h_O[i]) check(h_Tx[i] == 0.0f && h_Ty[i] == 0.0f && h_Tz[i] == 0.0f,
                                "prob_peaks modified unobserved node");
             else check(h_Ty[i] == 0.0f && h_Tz[i] == 0.0f, "prob_peaks altered zero transverse components");
         }
+        // Non-integer divisor pitch 180 um + half-air/interior 750 um cavity (no air-dilution bias).
+        const size_t cnx = 160, cny = 20, cnz = 16, cpl = cny * cnx, cn = cnz * cpl;
+        const double pitch_um = 180.0;
+        const double p_nodes = pitch_um / sp;
+        const double u_rate = (1.0 / pitch_um) / 1.25;
+        std::vector<float> cP(cn, 0.0f), cTx(cn, 0.0f), cTy(cn, 0.0f), cTz(cn, 0.0f);
+        std::vector<uint8_t> cO(cn, 0);
+        for (size_t z = 0; z < cnz; ++z)
+            for (size_t y = 0; y < cny; ++y)
+                for (size_t x = 0; x < cnx; ++x) {
+                    const double x_um = double(x) * sp;
+                    if (x_um < 400.0 || (x_um >= 1000.0 && x_um < 1750.0)) continue;
+                    const size_t i = z * cpl + y * cnx + x;
+                    const double wave = 0.5 + 0.5 * std::cos(kTwoPi * double(x) / p_nodes);
+                    const float p = static_cast<float>(0.85 * std::pow(wave, 4.0));
+                    cP[i] = p;
+                    if (p >= 0.20f) { cO[i] = 1u; cTx[i] = static_cast<float>(u_rate); }
+                }
+        wsm_ridge::ProbPeaksStats pst_air{};
+        wsm_ridge::apply_prob_peaks_inplace(cnz, cny, cnx, sp, cP, cO, cTx, cTy, cTz, &pst_air);
+        check(pst_air.probes_valid > 0 && std::abs(pst_air.mean_obs_scale - 1.25) < 0.025,
+              "prob_peaks air-cavity scale mismatch: " + std::to_string(pst_air.mean_obs_scale));
         std::cout << "  [10] prob_peaks probes=" << pst.probes_valid << "/" << pst.probes_total
-                  << " p50=" << pst.p50 << " mean_scale=" << pst.mean_obs_scale << " PASS\n";
+                  << " p50=" << pst.p50 << " mean_scale=" << pst.mean_obs_scale
+                  << " air_scale=" << pst_air.mean_obs_scale << " PASS\n";
     }
 
     // Control 11: Exact Dirichlet Z-face pinning (11a symmetry/SPD, 11b subdomain identity, 11c 2-level Schwarz).
@@ -5203,6 +5231,198 @@ static int run_self_tests(const SolverConfig& base_cfg) {
         std::cout << "  [11] dirichlet_schwarz symA=" << max_symA << " symM=" << max_symM
                   << " sub_err=" << max_sub_err << " seam_err=" << seam_err
                   << " mono_err=" << mono_err << " PASS\n";
+    }
+
+    // Control 12: Fixed coarse cW preservation, streaming slab parity, and 3-band Red-Black 2-Level Schwarz.
+    {
+        const size_t fnz = 28, fny = 16, fnx = 16, fpl = fny * fnx, fnodes = fnz * fpl;
+        std::vector<float> fW(fnodes, 1e-4f), fTx(fnodes, 0.0f), fTy(fnodes, 0.0f), fTz(fnodes, 0.0f);
+        std::vector<uint8_t> fO(fnodes, 0u);
+        for (size_t z = 0; z < fnz; ++z) {
+            for (size_t y = 0; y < fny; ++y) {
+                for (size_t x = 0; x < fnx; ++x) {
+                    const size_t i = z * fpl + y * fnx + x;
+                    // Thin observed sheet (1/8 of 2x2x2 block) with weight 0.8 to verify cW is NOT diluted.
+                    const bool thin = (z % 2 == 0 && y % 2 == 0 && x % 2 == 0);
+                    if (thin) {
+                        fO[i] = 1u;
+                        fW[i] = 0.8f;
+                        const double dx = double(x) - 7.5;
+                        const double dy = double(y) - 7.5;
+                        const double dz = double(z) - 13.5;
+                        fTx[i] = static_cast<float>(0.08 + 0.004 * dy);
+                        fTy[i] = static_cast<float>(0.05 - 0.004 * dx + 0.002 * dz);
+                        fTz[i] = static_cast<float>(0.12 + 0.003 * dx);
+                    }
+                }
+            }
+        }
+        wsm_ridge::BandIngestResult full_ing;
+        full_ing.nz = fnz; full_ing.ny = fny; full_ing.nx = fnx; full_ing.sp = 1.0;
+        full_ing.W = fW; full_ing.Tx = fTx; full_ing.Ty = fTy; full_ing.Tz = fTz; full_ing.O = fO;
+        wsm_ridge::BandIngestResult full_ds = full_ing;
+        wsm_ridge::downsample_band_inplace(full_ds, 2);
+        check(full_ds.nz == 14 && full_ds.ny == 8 && full_ds.nx == 8, "Control 12 downsample dims mismatch");
+        check(std::abs(double(full_ds.W[0]) - 0.8) < 1e-5,
+              "Control 12 cW diluted against air: got=" + std::to_string(full_ds.W[0]));
+
+        // Streaming slab parity against single-pass downsample_band_inplace.
+        wsm_ridge::BandIngestResult stream_ds;
+        stream_ds.nz = 14; stream_ds.ny = 8; stream_ds.nx = 8; stream_ds.sp = 2.0;
+        const size_t cn = 14 * 8 * 8;
+        stream_ds.Tx.assign(cn, 0.0f); stream_ds.Ty.assign(cn, 0.0f); stream_ds.Tz.assign(cn, 0.0f);
+        stream_ds.W.assign(cn, 0.0f); stream_ds.O.assign(cn, 0u);
+        for (size_t cz0 = 0; cz0 < 14; cz0 += 6) {
+            const size_t cz_cnt = std::min<size_t>(6, 14 - cz0);
+            const size_t fz0 = cz0 * 2;
+            const size_t fz_cnt = cz_cnt * 2;
+            wsm_ridge::BandIngestResult sub;
+            sub.nz = fz_cnt; sub.ny = fny; sub.nx = fnx; sub.sp = 1.0;
+            const size_t off = fz0 * fpl, len = fz_cnt * fpl;
+            sub.W.assign(fW.begin() + off, fW.begin() + off + len);
+            sub.Tx.assign(fTx.begin() + off, fTx.begin() + off + len);
+            sub.Ty.assign(fTy.begin() + off, fTy.begin() + off + len);
+            sub.Tz.assign(fTz.begin() + off, fTz.begin() + off + len);
+            sub.O.assign(fO.begin() + off, fO.begin() + off + len);
+            wsm_ridge::downsample_slab_to_coarse(sub, 0, fz_cnt, 2, 8, 8, cz0, stream_ds);
+        }
+        double ds_diff = 0.0;
+        for (size_t i = 0; i < cn; ++i) {
+            ds_diff = std::max(ds_diff, std::abs(double(stream_ds.W[i] - full_ds.W[i])));
+            ds_diff = std::max(ds_diff, std::abs(double(stream_ds.Tx[i] - full_ds.Tx[i])));
+            ds_diff = std::max(ds_diff, std::abs(double(stream_ds.Ty[i] - full_ds.Ty[i])));
+            ds_diff = std::max(ds_diff, std::abs(double(stream_ds.Tz[i] - full_ds.Tz[i])));
+            check(stream_ds.O[i] == full_ds.O[i], "Control 12 stream O mismatch");
+        }
+        check(ds_diff < 1e-6, "Control 12 stream downsample parity failed: " + std::to_string(ds_diff));
+
+        // 3-band Red-Black 2-Level Schwarz: [0,12), [8,20), [16,28).
+        auto solve_s12 = [&](size_t z0, size_t z1, uint8_t pf,
+                             const std::vector<double>* p_lo, const std::vector<double>* p_hi,
+                             const std::vector<double>* init_v, double sp_v,
+                             const std::vector<float>& Wv, const std::vector<float>& Txv,
+                             const std::vector<float>& Tyv, const std::vector<float>& Tzv,
+                             size_t ny_v, size_t nx_v, double rtol_v) -> std::vector<double> {
+            const size_t snz = z1 - z0, pl_v = ny_v * nx_v, sn = snz * pl_v;
+            DevBuf<float> dW(sn), dTx(sn), dTy(sn), dTz(sn), dummy;
+            CUDA_CHECK(cudaMemcpyAsync(dW.ptr, Wv.data() + z0 * pl_v, sn * sizeof(float), cudaMemcpyHostToDevice, stream));
+            CUDA_CHECK(cudaMemcpyAsync(dTx.ptr, Txv.data() + z0 * pl_v, sn * sizeof(float), cudaMemcpyHostToDevice, stream));
+            CUDA_CHECK(cudaMemcpyAsync(dTy.ptr, Tyv.data() + z0 * pl_v, sn * sizeof(float), cudaMemcpyHostToDevice, stream));
+            CUDA_CHECK(cudaMemcpyAsync(dTz.ptr, Tzv.data() + z0 * pl_v, sn * sizeof(float), cudaMemcpyHostToDevice, stream));
+            DevBuf<double> drhs(sn), dsol(sn);
+            build_rhs_from_nodal_kernel<<<grid_planes(snz, ny_v, nx_v), dim3(BX, BY, 1), 0, stream>>>(
+                snz, ny_v, nx_v, pl_v, sp_v, dW.ptr, dTx.ptr, dTy.ptr, dTz.ptr, drhs.ptr, pf);
+            if (init_v) CUDA_CHECK(cudaMemcpyAsync(dsol.ptr, init_v->data(), sn * sizeof(double), cudaMemcpyHostToDevice, stream));
+            else dsol.zero(stream);
+            if (p_lo) CUDA_CHECK(cudaMemcpyAsync(dsol.ptr, p_lo->data(), pl_v * sizeof(double), cudaMemcpyHostToDevice, stream));
+            if (p_hi) CUDA_CHECK(cudaMemcpyAsync(dsol.ptr + (snz - 1) * pl_v, p_hi->data(), pl_v * sizeof(double), cudaMemcpyHostToDevice, stream));
+            SolverConfig tc = base_cfg;
+            tc.precision = "mixed"; tc.smoother = "rbgs"; tc.coarsen = "arith";
+            tc.sp = sp_v; tc.huber_wsm = 0.0; tc.huber_pairs = 0.0; tc.alpha_fib = 0.0;
+            tc.rtol = rtol_v; tc.maxiter = 400; tc.coarse_max = 512;
+            run_gpu_solve(tc, snz, ny_v, nx_v, dW, dummy, dummy, dummy, dummy, dummy, dummy,
+                          drhs, dsol, {}, {}, stream, true, init_v != nullptr, pf);
+            std::vector<double> out(sn);
+            CUDA_CHECK(cudaMemcpyAsync(out.data(), dsol.ptr, sn * sizeof(double), cudaMemcpyDeviceToHost, stream));
+            CUDA_CHECK(cudaStreamSynchronize(stream));
+            return out;
+        };
+        const auto u_mono = solve_s12(0, fnz, 0u, nullptr, nullptr, nullptr, 1.0, fW, fTx, fTy, fTz, fny, fnx, 1e-11);
+        const auto u_c = solve_s12(0, 14, 0u, nullptr, nullptr, nullptr, 2.0,
+                                   full_ds.W, full_ds.Tx, full_ds.Ty, full_ds.Tz, 8, 8, 1e-10);
+        auto sample_c = [&](size_t fz) -> std::vector<double> {
+            std::vector<double> pl(fpl, 0.0);
+            const double gz = std::clamp((double(fz) - 0.5) * 0.5, 0.0, 13.0);
+            const size_t z0 = std::min<size_t>(12, static_cast<size_t>(gz)), z1 = z0 + 1;
+            const double tz = gz - double(z0);
+            for (size_t y = 0; y < fny; ++y) {
+                const double gy = std::clamp((double(y) - 0.5) * 0.5, 0.0, 7.0);
+                const size_t y0 = std::min<size_t>(6, static_cast<size_t>(gy)), y1 = y0 + 1;
+                const double ty = gy - double(y0);
+                for (size_t x = 0; x < fnx; ++x) {
+                    const double gx = std::clamp((double(x) - 0.5) * 0.5, 0.0, 7.0);
+                    const size_t x0 = std::min<size_t>(6, static_cast<size_t>(gx)), x1 = x0 + 1;
+                    const double tx = gx - double(x0);
+                    auto gc = [&](size_t cz, size_t cy, size_t cx) { return u_c[(cz * 8 + cy) * 8 + cx]; };
+                    const double v00 = gc(z0, y0, x0) * (1.0 - tx) + gc(z0, y0, x1) * tx;
+                    const double v01 = gc(z0, y1, x0) * (1.0 - tx) + gc(z0, y1, x1) * tx;
+                    const double v10 = gc(z1, y0, x0) * (1.0 - tx) + gc(z1, y0, x1) * tx;
+                    const double v11 = gc(z1, y1, x0) * (1.0 - tx) + gc(z1, y1, x1) * tx;
+                    pl[y * fnx + x] = (v00 * (1.0 - ty) + v01 * ty) * (1.0 - tz) +
+                                      (v10 * (1.0 - ty) + v11 * ty) * tz;
+                }
+            }
+            return pl;
+        };
+        auto c11 = sample_c(11), c8 = sample_c(8), c19 = sample_c(19), c16 = sample_c(16);
+        auto b0 = solve_s12(0, 12, 2u, nullptr, &c11, nullptr, 1.0, fW, fTx, fTy, fTz, fny, fnx, 1e-10);
+        auto b1 = solve_s12(8, 20, 3u, &c8, &c19, nullptr, 1.0, fW, fTx, fTy, fTz, fny, fnx, 1e-10);
+        auto b2 = solve_s12(16, 28, 1u, &c16, nullptr, nullptr, 1.0, fW, fTx, fTy, fTz, fny, fnx, 1e-10);
+        for (int sw = 0; sw < 20; ++sw) {
+            std::vector<double> p0_hi(b1.begin() + 3 * fpl, b1.begin() + 4 * fpl);
+            std::vector<double> p2_lo(b1.begin() + 8 * fpl, b1.begin() + 9 * fpl);
+            b0 = solve_s12(0, 12, 2u, nullptr, &p0_hi, &b0, 1.0, fW, fTx, fTy, fTz, fny, fnx, 1e-10);
+            b2 = solve_s12(16, 28, 1u, &p2_lo, nullptr, &b2, 1.0, fW, fTx, fTy, fTz, fny, fnx, 1e-10);
+            std::vector<double> p1_lo(b0.begin() + 8 * fpl, b0.begin() + 9 * fpl);
+            std::vector<double> p1_hi(b2.begin() + 3 * fpl, b2.begin() + 4 * fpl);
+            b1 = solve_s12(8, 20, 3u, &p1_lo, &p1_hi, &b1, 1.0, fW, fTx, fTy, fTz, fny, fnx, 1e-10);
+        }
+        double seam_err = 0.0;
+        for (size_t z = 8; z < 12; ++z)
+            for (size_t i = 0; i < fpl; ++i)
+                seam_err = std::max(seam_err, std::abs(b0[z * fpl + i] - b1[(z - 8) * fpl + i]));
+        for (size_t z = 16; z < 20; ++z)
+            for (size_t i = 0; i < fpl; ++i)
+                seam_err = std::max(seam_err, std::abs(b1[(z - 8) * fpl + i] - b2[(z - 16) * fpl + i]));
+        std::vector<double> st(fnodes, 0.0);
+        for (size_t z = 0; z < 10; ++z)
+            for (size_t i = 0; i < fpl; ++i) st[z * fpl + i] = b0[z * fpl + i];
+        for (size_t z = 10; z < 18; ++z)
+            for (size_t i = 0; i < fpl; ++i) st[z * fpl + i] = b1[(z - 8) * fpl + i];
+        for (size_t z = 18; z < 28; ++z)
+            for (size_t i = 0; i < fpl; ++i) st[z * fpl + i] = b2[(z - 16) * fpl + i];
+        double mean_d = 0.0;
+        for (size_t i = 0; i < fnodes; ++i) mean_d += st[i] - u_mono[i];
+        mean_d /= double(fnodes);
+        double mono_err = 0.0;
+        for (size_t i = 0; i < fnodes; ++i)
+            mono_err = std::max(mono_err, std::abs((st[i] - mean_d) - u_mono[i]));
+        check(seam_err < 1e-4 && mono_err < 1e-4,
+              "Control 12 3-band Schwarz failed seam_err=" + std::to_string(seam_err) +
+                  " mono_err=" + std::to_string(mono_err));
+        // Also verify cell-centered coarse-to-fine plane resampling on ds=2,4 non-divisible dims.
+        double resample_err = 0.0;
+        for (size_t cds : {size_t(2), size_t(4)}) {
+            const size_t fz = 9, fy = 11, fx = 13;
+            const size_t cz = (fz + cds - 1) / cds, cy = (fy + cds - 1) / cds, cx = (fx + cds - 1) / cds;
+            const double c_sh = 0.5 * double(cds - 1);
+            std::vector<double> carr(cz * cy * cx);
+            for (size_t z = 0; z < cz; ++z)
+                for (size_t y = 0; y < cy; ++y)
+                    for (size_t x = 0; x < cx; ++x)
+                        carr[(z * cy + y) * cx + x] =
+                            3.0 * (c_sh + double(z * cds)) +
+                            7.0 * (c_sh + double(y * cds)) +
+                            11.0 * (c_sh + double(x * cds));
+            const std::string tmp_c = "/tmp/wsm_c12_res_ds" + std::to_string(cds) + ".npy";
+            wsm_ridge::save_npy_f64(tmp_c, {cz, cy, cx}, carr.data());
+            const double tz = double(fz / 2);
+            const auto pl = extract_plane_from_npy_resampled(
+                tmp_c, c_sh, c_sh, c_sh, double(cds), tz, 0.0, 0.0, 1.0, fy, fx);
+            std::remove(tmp_c.c_str());
+            const size_t y_lo = (cds + 1) / 2, y_hi = (cy - 1) * cds + (cds - 1) / 2;
+            const size_t x_lo = (cds + 1) / 2, x_hi = (cx - 1) * cds + (cds - 1) / 2;
+            for (size_t y = y_lo; y <= std::min(fy - 1, y_hi); ++y)
+                for (size_t x = x_lo; x <= std::min(fx - 1, x_hi); ++x) {
+                    const double expect = 3.0 * tz + 7.0 * double(y) + 11.0 * double(x);
+                    resample_err = std::max(resample_err, std::abs(pl[y * fx + x] - expect));
+                }
+        }
+        check(resample_err < 1e-12,
+              "Control 12 cell-centered resampling failed err=" + std::to_string(resample_err));
+        std::cout << "  [12] streaming_coarse_3band_schwarz cW=" << full_ds.W[0]
+                  << " ds_diff=" << ds_diff << " seam_err=" << seam_err
+                  << " mono_err=" << mono_err << " res_err=" << resample_err << " PASS\n";
     }
 
     CUDA_CHECK(cudaStreamDestroy(stream));
@@ -6156,6 +6376,301 @@ static int solve_single_band_inproc(const SolverConfig& cfg_in, bool quiet_logs)
     return 0;
 }
 
+static std::vector<double> extract_plane_from_npy_resampled(
+    const std::string& npy_path, double src_oz, double src_oy, double src_ox, double src_sp,
+    double target_z, double dst_oy, double dst_ox, double dst_sp,
+    size_t dst_ny, size_t dst_nx) {
+    MappedNpy arr(npy_path);
+    check(arr.shape().size() == 3, "expected 3D npy for plane extraction: " + npy_path);
+    const size_t sz = arr.shape()[0], sy = arr.shape()[1], sx = arr.shape()[2];
+    const size_t spl = sy * sx;
+    const double gz = std::clamp((target_z - src_oz) / src_sp, 0.0, double(sz - 1));
+    const size_t z0 = (sz > 1) ? std::min(sz - 2, static_cast<size_t>(gz)) : 0;
+    const size_t z1 = std::min(sz - 1, z0 + 1);
+    const double tz = (z0 == z1) ? 0.0 : (gz - double(z0));
+    std::vector<double> out(dst_ny * dst_nx, 0.0);
+    #pragma omp parallel for schedule(static)
+    for (size_t y = 0; y < dst_ny; ++y) {
+        const double py = dst_oy + double(y) * dst_sp;
+        const double gy = std::clamp((py - src_oy) / src_sp, 0.0, double(sy - 1));
+        const size_t y0 = (sy > 1) ? std::min(sy - 2, static_cast<size_t>(gy)) : 0;
+        const size_t y1 = std::min(sy - 1, y0 + 1);
+        const double ty = (y0 == y1) ? 0.0 : (gy - double(y0));
+        for (size_t x = 0; x < dst_nx; ++x) {
+            const double px = dst_ox + double(x) * dst_sp;
+            const double gx = std::clamp((px - src_ox) / src_sp, 0.0, double(sx - 1));
+            const size_t x0 = (sx > 1) ? std::min(sx - 2, static_cast<size_t>(gx)) : 0;
+            const size_t x1 = std::min(sx - 1, x0 + 1);
+            const double tx = (x0 == x1) ? 0.0 : (gx - double(x0));
+            auto g = [&](size_t cz, size_t cy, size_t cx) {
+                return arr.as_double(cz * spl + cy * sx + cx);
+            };
+            const double v00 = g(z0, y0, x0) * (1.0 - tx) + g(z0, y0, x1) * tx;
+            const double v01 = g(z0, y1, x0) * (1.0 - tx) + g(z0, y1, x1) * tx;
+            const double v10 = g(z1, y0, x0) * (1.0 - tx) + g(z1, y0, x1) * tx;
+            const double v11 = g(z1, y1, x0) * (1.0 - tx) + g(z1, y1, x1) * tx;
+            const double v0 = v00 * (1.0 - ty) + v01 * ty;
+            const double v1 = v10 * (1.0 - ty) + v11 * ty;
+            out[y * dst_nx + x] = v0 * (1.0 - tz) + v1 * tz;
+        }
+    }
+    return out;
+}
+
+static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
+    const auto t_run0 = std::chrono::steady_clock::now();
+    size_t full_nz = 0, full_ny = 0, full_nx = 0;
+    double min_ox = 0.0, min_oy = 0.0, min_oz = 0.0, voxel_um = 0.0;
+    wsm_ridge::query_winding_manifest_dims(cfg.from_winding_manifest, full_nz, full_ny, full_nx,
+                                           min_ox, min_oy, min_oz, voxel_um);
+    check(cfg.from_z1 >= cfg.from_z0 + 2 && cfg.from_z1 <= full_nz,
+          "--schwarz-bands --from-winding range exceeds manifest full_nz=" + std::to_string(full_nz));
+    const size_t total_nz = cfg.from_z1 - cfg.from_z0;
+    const auto gpus = query_gpus(cfg);
+    check(!gpus.empty(), "no GPU IDs available for --schwarz-bands");
+    const size_t vram_budget = static_cast<size_t>(double(gpus[0].free_bytes) * cfg.vram_util) >
+                                       cfg.vram_reserve_mb * (1ULL << 20)
+                                   ? static_cast<size_t>(double(gpus[0].free_bytes) * cfg.vram_util) -
+                                         cfg.vram_reserve_mb * (1ULL << 20)
+                                   : static_cast<size_t>(double(gpus[0].free_bytes) * cfg.vram_util);
+
+    size_t ds = cfg.coarse_ds;
+    if (ds == 0) {
+        ds = 8;
+        for (size_t cand : {size_t(1), size_t(2), size_t(4), size_t(8)}) {
+            const size_t cnz = (total_nz + cand - 1) / cand;
+            const size_t cny = (full_ny + cand - 1) / cand;
+            const size_t cnx = (full_nx + cand - 1) / cand;
+            if (cnz < 2 || cny < 2 || cnx < 2) continue;
+            const auto est = wsm_ridge::estimate_vram_bytes(
+                cnz, cny, cnx, cfg.precision, cfg.smoother, cfg.coarse_max,
+                cfg.huber_wsm, cfg.huber_pairs, cfg.inpaint_passes, 0, cfg.coarsen);
+            if (est.peak_bytes <= vram_budget) { ds = cand; break; }
+        }
+    }
+    std::filesystem::create_directories(cfg.run_out_root);
+    const std::string coarse_npy = cfg.run_out_root + "/coarse_ds" + std::to_string(ds) + ".npy";
+    const std::string coarse_rc = cfg.run_out_root + "/coarse_RECEIPT.json";
+    const double c_shift = 0.5 * double(ds - 1) * voxel_um;
+    const double c_oz = min_oz + double(cfg.from_z0) * voxel_um + c_shift;
+    const double c_oy = min_oy + c_shift;
+    const double c_ox = min_ox + c_shift;
+    const double c_sp = voxel_um * double(ds);
+    const std::string coarse_sig =
+        "\"manifest\":\"" + cfg.from_winding_manifest +
+        "\",\"z0\":" + std::to_string(cfg.from_z0) +
+        ",\"z1\":" + std::to_string(cfg.from_z1) +
+        ",\"coarse_ds\":" + std::to_string(ds) +
+        ",\"prob_peaks\":" + (cfg.prob_peaks ? "true" : "false");
+    bool reuse_coarse = false;
+    if (!cfg.force && std::filesystem::is_regular_file(coarse_npy) && std::filesystem::is_regular_file(coarse_rc)) {
+        std::ifstream rcf(coarse_rc);
+        std::string txt((std::istreambuf_iterator<char>(rcf)), std::istreambuf_iterator<char>());
+        if (txt.find(coarse_sig) != std::string::npos) reuse_coarse = true;
+    }
+
+    if (!reuse_coarse) {
+        std::cout << "[schwarz] solving global coarse ds=" << ds << " z=[" << cfg.from_z0 << "," << cfg.from_z1 << ")" << std::endl;
+        auto c_ing = wsm_ridge::ingest_winding_manifest_downsampled(
+            cfg.from_winding_manifest, cfg.from_z0, cfg.from_z1, ds,
+            cfg.confidence_weights, cfg.unobserved_weight, 0.2, cfg.prob_peaks);
+        SolverConfig ccfg = cfg;
+        ccfg.schwarz_bands = false;
+        ccfg.device = gpus[0].id;
+        ccfg.out_path = coarse_npy;
+        ccfg.fmg = true;
+        ccfg.ox = c_ing.ox; ccfg.oy = c_ing.oy; ccfg.oz = c_ing.oz; ccfg.sp = c_ing.sp;
+        ccfg.downsample = 1;
+        ccfg.z_lo_pin_path.clear(); ccfg.z_hi_pin_path.clear();
+        ccfg.from_winding_manifest.clear();
+        CUDA_CHECK(cudaSetDevice(ccfg.device));
+        cudaStream_t st = nullptr;
+        CUDA_CHECK(cudaStreamCreateWithFlags(&st, cudaStreamNonBlocking));
+        const size_t cn = c_ing.nz * c_ing.ny * c_ing.nx;
+        const size_t cpl = c_ing.ny * c_ing.nx;
+        DevBuf<float> dTx(cn), dTy(cn), dTz(cn), dW(cn);
+        DevBuf<uint8_t> dO(cn);
+        CUDA_CHECK(cudaMemcpyAsync(dTx.ptr, c_ing.Tx.data(), cn * sizeof(float), cudaMemcpyHostToDevice, st));
+        CUDA_CHECK(cudaMemcpyAsync(dTy.ptr, c_ing.Ty.data(), cn * sizeof(float), cudaMemcpyHostToDevice, st));
+        CUDA_CHECK(cudaMemcpyAsync(dTz.ptr, c_ing.Tz.data(), cn * sizeof(float), cudaMemcpyHostToDevice, st));
+        CUDA_CHECK(cudaMemcpyAsync(dW.ptr, c_ing.W.data(), cn * sizeof(float), cudaMemcpyHostToDevice, st));
+        CUDA_CHECK(cudaMemcpyAsync(dO.ptr, c_ing.O.data(), cn, cudaMemcpyHostToDevice, st));
+        if (ccfg.inpaint_passes > 0) {
+            double vf = 0.0;
+            run_gpu_inpaint(c_ing.nz, c_ing.ny, c_ing.nx, ccfg.inpaint_passes, dTx, dTy, dTz, dO, st, vf);
+        }
+        dO.reset();
+        DevBuf<float> dwx, dwy, dwz, dtxe, dtye, dtze;
+        DevBuf<double> drhs(cn), dsol(cn);
+        if (ccfg.huber_wsm > 0.0) {
+            dwx.alloc(cn); dwy.alloc(cn); dwz.alloc(cn);
+            dtxe.alloc(cn); dtye.alloc(cn); dtze.alloc(cn);
+            build_edge_targets_and_weights_kernel<<<grid_planes(c_ing.nz, c_ing.ny, c_ing.nx), dim3(BX, BY, 1), 0, st>>>(
+                c_ing.nz, c_ing.ny, c_ing.nx, cpl, ccfg.sp, dW.ptr, dTx.ptr, dTy.ptr, dTz.ptr,
+                dwx.ptr, dwy.ptr, dwz.ptr, dtxe.ptr, dtye.ptr, dtze.ptr);
+            build_rhs_from_edges_kernel<<<grid_planes(c_ing.nz, c_ing.ny, c_ing.nx), dim3(BX, BY, 1), 0, st>>>(
+                c_ing.nz, c_ing.ny, c_ing.nx, cpl, dwx.ptr, dwy.ptr, dwz.ptr, dtxe.ptr, dtye.ptr, dtze.ptr, drhs.ptr, 0u);
+        } else {
+            build_rhs_from_nodal_kernel<<<grid_planes(c_ing.nz, c_ing.ny, c_ing.nx), dim3(BX, BY, 1), 0, st>>>(
+                c_ing.nz, c_ing.ny, c_ing.nx, cpl, ccfg.sp, dW.ptr, dTx.ptr, dTy.ptr, dTz.ptr, drhs.ptr, 0u);
+        }
+        dsol.zero(st);
+        dTx.reset(); dTy.reset(); dTz.reset();
+        run_gpu_solve(ccfg, c_ing.nz, c_ing.ny, c_ing.nx, dW, dwx, dwy, dwz, dtxe, dtye, dtze,
+                      drhs, dsol, {}, {}, st, false, false, 0u);
+        std::vector<double> csol(cn);
+        CUDA_CHECK(cudaMemcpyAsync(csol.data(), dsol.ptr, cn * sizeof(double), cudaMemcpyDeviceToHost, st));
+        CUDA_CHECK(cudaStreamSynchronize(st));
+        wsm_ridge::save_npy_f64(coarse_npy, {c_ing.nz, c_ing.ny, c_ing.nx}, csol.data());
+        CUDA_CHECK(cudaStreamDestroy(st));
+        std::ofstream rf(coarse_rc, std::ios::trunc);
+        rf << "{\"status\":\"ok\"," << coarse_sig << ",\"shape\":["
+           << c_ing.nz << "," << c_ing.ny << "," << c_ing.nx << "]}\n";
+    }
+
+    wsm_ridge::BandPlanRequest req;
+    req.total_nz = total_nz; req.ny = full_ny; req.nx = full_nx;
+    req.z_begin = cfg.from_z0;
+    req.overlap_z = std::max<size_t>(cfg.overlap_z, 8);
+    req.align_z = cfg.align_z; req.min_band_z = cfg.min_band_z; req.max_band_z = cfg.max_band_z;
+    req.band_z_override = cfg.band_z; req.num_bands_override = cfg.num_bands;
+    req.vram_util = cfg.vram_util; req.reserve_mb = cfg.vram_reserve_mb;
+    req.est_pairs_per_band = cfg.est_pairs;
+    req.precision = cfg.precision; req.smoother = cfg.smoother; req.coarsen = cfg.coarsen;
+    req.coarse_max = cfg.coarse_max; req.huber_wsm = cfg.huber_wsm; req.huber_pairs = cfg.huber_pairs;
+    req.inpaint_passes = cfg.inpaint_passes; req.gpus = gpus;
+    const auto plan = wsm_ridge::compute_band_plan(req);
+    const size_t nb = plan.bands.size();
+    std::vector<std::string> band_npy(nb);
+    const std::string pins_dir = cfg.run_out_root + "/pins";
+    std::filesystem::create_directories(pins_dir);
+    for (size_t b = 0; b < nb; ++b) {
+        const std::string bdir = cfg.run_out_root + "/" + wsm_ridge::format_band_id(b);
+        std::filesystem::create_directories(bdir);
+        band_npy[b] = bdir + "/winding.npy";
+    }
+
+    auto run_group = [&](const std::vector<size_t>& idxs, int pass_idx, bool warm_self) {
+        std::atomic<size_t> next_i{0};
+        std::atomic<int> err_flag{0};
+        std::string first_err;
+        std::mutex mu;
+        const size_t nworkers = std::min(gpus.size(), idxs.size());
+        std::vector<std::thread> ths;
+        for (size_t wi = 0; wi < nworkers; ++wi) {
+            const int gid = gpus[wi].id;
+            ths.emplace_back([&, gid]() {
+                for (;;) {
+                    const size_t k = next_i.fetch_add(1);
+                    if (k >= idxs.size() || err_flag.load() != 0) break;
+                    const size_t b = idxs[k];
+                    const auto& spec = plan.bands[b];
+                    try {
+                        SolverConfig bcfg = cfg;
+                        bcfg.schwarz_bands = false;
+                        bcfg.device = gid;
+                        bcfg.from_z0 = spec.z0;
+                        bcfg.from_z1 = spec.z1;
+                        bcfg.out_path = band_npy[b];
+                        bcfg.init_sol_path = warm_self ? band_npy[b] : coarse_npy;
+                        bcfg.z_lo_pin_path.clear();
+                        bcfg.z_hi_pin_path.clear();
+                        if (b > 0) {
+                            const double tz = min_oz + double(spec.z0) * voxel_um;
+                            const std::string p_lo = pins_dir + "/p" + std::to_string(pass_idx) + "_b" + std::to_string(b) + "_lo.npy";
+                            std::vector<double> pl = (pass_idx == 1)
+                                ? extract_plane_from_npy_resampled(coarse_npy, c_oz, c_oy, c_ox, c_sp, tz,
+                                      min_oy, min_ox, voxel_um, full_ny, full_nx)
+                                : extract_plane_from_npy_resampled(band_npy[b - 1],
+                                      min_oz + double(plan.bands[b - 1].z0) * voxel_um, min_oy, min_ox, voxel_um,
+                                      tz, min_oy, min_ox, voxel_um, full_ny, full_nx);
+                            wsm_ridge::save_npy_f64(p_lo, {full_ny, full_nx}, pl.data());
+                            bcfg.z_lo_pin_path = p_lo;
+                        }
+                        if (b + 1 < nb) {
+                            const double tz = min_oz + double(spec.z1 - 1) * voxel_um;
+                            const std::string p_hi = pins_dir + "/p" + std::to_string(pass_idx) + "_b" + std::to_string(b) + "_hi.npy";
+                            std::vector<double> ph = (pass_idx == 1)
+                                ? extract_plane_from_npy_resampled(coarse_npy, c_oz, c_oy, c_ox, c_sp, tz,
+                                      min_oy, min_ox, voxel_um, full_ny, full_nx)
+                                : extract_plane_from_npy_resampled(band_npy[b + 1],
+                                      min_oz + double(plan.bands[b + 1].z0) * voxel_um, min_oy, min_ox, voxel_um,
+                                      tz, min_oy, min_ox, voxel_um, full_ny, full_nx);
+                            wsm_ridge::save_npy_f64(p_hi, {full_ny, full_nx}, ph.data());
+                            bcfg.z_hi_pin_path = p_hi;
+                        }
+                        {
+                            std::lock_guard<std::mutex> lk(mu);
+                            std::cout << "[schwarz] pass=" << pass_idx << " band=" << b
+                                      << " z=[" << spec.z0 << "," << spec.z1 << ") gpu=" << gid << std::endl;
+                        }
+                        (void)solve_single_band_inproc(bcfg, true);
+                    } catch (const std::exception& e) {
+                        std::lock_guard<std::mutex> lk(mu);
+                        if (err_flag.exchange(1) == 0) first_err = e.what();
+                    }
+                }
+            });
+        }
+        for (auto& t : ths) t.join();
+        check(err_flag.load() == 0, "schwarz pass failed: " + first_err);
+    };
+
+    // Pass 1: coarse-pinned bands.
+    std::vector<size_t> all_b(nb), even_b, odd_b;
+    for (size_t b = 0; b < nb; ++b) {
+        all_b[b] = b;
+        if (b % 2 == 0) even_b.push_back(b);
+        else odd_b.push_back(b);
+    }
+    run_group(all_b, 1, false);
+    for (int sw = 0; sw < cfg.schwarz_sweeps && nb > 1; ++sw) {
+        run_group(even_b, 2 + 2 * sw, true);
+        if (!odd_b.empty()) run_group(odd_b, 3 + 2 * sw, true);
+    }
+
+    // Measure raw delta=0 seam residuals and emit SCHWARZ_SUMMARY.json.
+    std::ostringstream js;
+    js << std::setprecision(12) << "{\n  \"schema\": \"wsm_schwarz_summary_v1\",\n"
+       << "  \"coarse_ds\": " << ds << ",\n  \"schwarz_sweeps\": " << cfg.schwarz_sweeps << ",\n"
+       << "  \"num_bands\": " << nb << ",\n  \"seams\": [\n";
+    for (size_t b = 0; b + 1 < nb; ++b) {
+        const auto& ba = plan.bands[b];
+        const auto& bb = plan.bands[b + 1];
+        const size_t ov0 = bb.z0;
+        const size_t ov1 = ba.z1;
+        std::vector<double> abs_res;
+        if (ov1 > ov0) {
+            const MappedNpy ma(band_npy[b]);
+            const MappedNpy mb(band_npy[b + 1]);
+            const size_t pl = full_ny * full_nx;
+            const size_t n_ov = (ov1 - ov0) * pl;
+            const size_t step = std::max<size_t>(1, n_ov / 500000);
+            abs_res.reserve(n_ov / step + 1);
+            for (size_t k = 0; k < n_ov; k += step) {
+                const size_t z = k / pl, rem = k % pl;
+                const double va = ma.as_double((ov0 - ba.z0 + z) * pl + rem);
+                const double vb = mb.as_double(z * pl + rem);
+                abs_res.push_back(std::abs(va - vb));
+            }
+            std::sort(abs_res.begin(), abs_res.end());
+        }
+        const double med = abs_res.empty() ? 0.0 : abs_res[abs_res.size() / 2];
+        const double p95 = abs_res.empty() ? 0.0 : abs_res[std::min(abs_res.size() - 1, (abs_res.size() * 95) / 100)];
+        const double mx = abs_res.empty() ? 0.0 : abs_res.back();
+        if (b > 0) js << ",\n";
+        js << "    {\"pair\": \"" << b << "-" << (b + 1) << "\", \"z\": [" << ov0 << ", " << ov1
+           << "], \"abs_med\": " << med << ", \"abs_p95\": " << p95 << ", \"abs_max\": " << mx << "}";
+    }
+    const double wall_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_run0).count();
+    js << "\n  ],\n  \"wall_s\": " << wall_s << "\n}\n";
+    std::ofstream sf(cfg.run_out_root + "/SCHWARZ_SUMMARY.json", std::ios::trunc);
+    sf << js.str();
+    std::cout << "SCHWARZ_BANDS=DONE bands=" << nb << " coarse_ds=" << ds
+              << " sweeps=" << cfg.schwarz_sweeps << " wall_s=" << wall_s << std::endl;
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) try {
@@ -6167,6 +6682,7 @@ int main(int argc, char** argv) try {
     if (cfg.self_test) return run_self_tests(cfg);
     if (cfg.plan_bands) return run_plan_bands(cfg);
     if (cfg.run_bands) return run_bands_multigpu(cfg, argv[0]);
+    if (cfg.schwarz_bands) return run_schwarz_bands_multigpu(cfg);
     if (cfg.benchmark) return run_benchmark(cfg);
     return solve_single_band_inproc(cfg, false);
 } catch (const std::exception& e) {

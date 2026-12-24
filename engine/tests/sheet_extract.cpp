@@ -2,6 +2,7 @@
 #include "wf/json.hpp"
 #include "wf/render.hpp"
 #include "wf/sheet_extract.hpp"
+#include "../src/workflow/surface_amg.hpp"
 
 #include <algorithm>
 #include <array>
@@ -1370,6 +1371,429 @@ void test_control8_whole_sheet_clean_lock(const Path& dir) {
                   << " capped_st=" << max_st
                   << " spike_dz=" << (spike_z - z_lvl) << '\n';
     }
+
+    // 8e) Stage-1 mesh_max_stretch guard + Stage-2 convex ridge s1_maj damping (Low #5).
+    {
+        // Part 1: Stage-1 flat mesh with sharp single-vertex +35 um CT spike.
+        const double sp = 10.0;
+        const std::size_t nz = 32, ny = 12, nx = 12;
+        const Geometry g{{0.0, 0.0, 0.0}, {sp, sp, sp}};
+        const double pitch = 100.0;
+        const double target_lvl = 1.5;
+        const double z_lvl = target_lvl * pitch;
+        Array field{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            const double z = static_cast<double>(iz) * sp;
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const std::size_t idx = (iz * ny + iy) * nx + ix;
+                    field.data[idx] = z / pitch;
+                    const bool spike = (iy == 6 && ix == 6);
+                    const double z_peak = spike ? (z_lvl + 35.0) : z_lvl;
+                    const double d = z - z_peak;
+                    ct.data[idx] = 200.0 * std::exp(-0.5 * (d / 8.0) * (d / 8.0));
+                }
+            }
+        }
+        auto run_stage1 = [&](double mesh_max_st) {
+            Mesh m;
+            std::vector<Vec> nrms;
+            for (std::size_t r = 0; r < ny; ++r) {
+                for (std::size_t c = 0; c < nx; ++c) {
+                    m.vertices.push_back({static_cast<double>(c) * sp, static_cast<double>(r) * sp, z_lvl});
+                    nrms.push_back({0.0, 0.0, 1.0});
+                }
+            }
+            for (std::size_t r = 1; r < ny; ++r) {
+                for (std::size_t c = 1; c < nx; ++c) {
+                    const std::size_t a = (r - 1) * nx + c - 1;
+                    const std::size_t b = (r - 1) * nx + c;
+                    const std::size_t cc = r * nx + c;
+                    const std::size_t d = r * nx + c - 1;
+                    m.faces.push_back({a, b, cc});
+                    m.faces.push_back({cc, d, a});
+                }
+            }
+            const std::vector<Vec> p0 = m.vertices;
+            SheetEvidence ev;
+            ev.ct = &ct;
+            ev.ct_geometry = g;
+            SheetLockOptions sl;
+            sl.max_shift_sheets = 0.45;
+            sl.max_shift_um = 60.0;
+            sl.ct_sigma_um = 8.0;
+            sl.smoothness = 0.05;
+            sl.pixel_lock = false;
+            sl.anti_fold_min_cos = 0.0;
+            sl.mesh_max_stretch = mesh_max_st;
+            (void)lock_mesh_to_sheet(m, nrms, field, g, 1.0, ev, sl, std::nullopt, target_lvl);
+            double max_rel = 1.0;
+            for (const auto& f : m.faces) {
+                const Vec q0 = p0[f[0]], q1 = p0[f[1]], q2 = p0[f[2]];
+                const Vec c0 = m.vertices[f[0]], c1 = m.vertices[f[1]], c2 = m.vertices[f[2]];
+                const Vec e1{q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2]};
+                const Vec e2{q2[0] - q0[0], q2[1] - q0[1], q2[2] - q0[2]};
+                const double x1 = std::hypot(e1[0], std::hypot(e1[1], e1[2]));
+                const Vec u0{e1[0] / x1, e1[1] / x1, e1[2] / x1};
+                const Vec qn{e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+                const double qnl = std::hypot(qn[0], std::hypot(qn[1], qn[2]));
+                const Vec n0{qn[0] / qnl, qn[1] / qnl, qn[2] / qnl};
+                const Vec v0{n0[1] * u0[2] - n0[2] * u0[1], n0[2] * u0[0] - n0[0] * u0[2], n0[0] * u0[1] - n0[1] * u0[0]};
+                const double x2 = e2[0] * u0[0] + e2[1] * u0[1] + e2[2] * u0[2];
+                const double y2 = e2[0] * v0[0] + e2[1] * v0[1] + e2[2] * v0[2];
+                const Vec d1{c1[0] - c0[0], c1[1] - c0[1], c1[2] - c0[2]};
+                const Vec d2{c2[0] - c0[0], c2[1] - c0[1], c2[2] - c0[2]};
+                const Vec gu{d1[0] / x1, d1[1] / x1, d1[2] / x1};
+                const Vec gv{(d2[0] - x2 * gu[0]) / y2, (d2[1] - x2 * gu[1]) / y2, (d2[2] - x2 * gu[2]) / y2};
+                const double g00 = gu[0] * gu[0] + gu[1] * gu[1] + gu[2] * gu[2];
+                const double g01 = gu[0] * gv[0] + gu[1] * gv[1] + gu[2] * gv[2];
+                const double g11 = gv[0] * gv[0] + gv[1] * gv[1] + gv[2] * gv[2];
+                const Vec cx{gu[1] * gv[2] - gu[2] * gv[1], gu[2] * gv[0] - gu[0] * gv[2], gu[0] * gv[1] - gu[1] * gv[0]};
+                const double det_g = std::hypot(cx[0], std::hypot(cx[1], cx[2]));
+                const double smaj = std::sqrt(std::max(0.0, 0.5 * (g00 + g11 + std::hypot(g00 - g11, 2.0 * g01))));
+                const double smin = smaj > 1e-30 ? det_g / smaj : 0.0;
+                const double st = std::max(smaj, smin > 1e-30 ? 1.0 / smin : 1e30);
+                max_rel = std::max(max_rel, st);
+            }
+            return std::pair<double, double>{max_rel, m.vertices[6 * nx + 6][2] - z_lvl};
+        };
+        const auto [m_unb, m_dz_unb] = run_stage1(0.0);
+        const auto [m_cap, m_dz_cap] = run_stage1(1.45);
+        check(m_unb > 1.45, "control8e stage1 expected unbounded > 1.45, got " + std::to_string(m_unb));
+        check(m_cap <= 1.45 + 1e-6, "control8e stage1 capped exceeded 1.45: " + std::to_string(m_cap));
+        check(m_dz_cap > 5.0 && m_dz_unb > m_dz_cap,
+              "control8e stage1 spike shift unexpected: unb=" + std::to_string(m_dz_unb) +
+              " cap=" + std::to_string(m_dz_cap));
+
+        // Part 2: Stage-2 convex curved cylinder (R=35 um) with uniform +25 um outward CT peak (Low #5).
+        const double R = 35.0;
+        const double csp = 10.0;
+        const std::size_t cnz = 12, cny = 20, cnx = 20;
+        const Geometry cg{{-100.0, -100.0, 0.0}, {csp, csp, csp}};
+        const double c_pitch = 100.0;
+        const double c_lvl = 0.0;
+        Array cfield{{cnz, cny, cnx}, std::vector<double>(cnz * cny * cnx)};
+        Array cct{{cnz, cny, cnx}, std::vector<double>(cnz * cny * cnx)};
+        for (std::size_t iz = 0; iz < cnz; ++iz) {
+            for (std::size_t iy = 0; iy < cny; ++iy) {
+                const double y = cg.origin[1] + static_cast<double>(iy) * csp;
+                for (std::size_t ix = 0; ix < cnx; ++ix) {
+                    const double x = cg.origin[0] + static_cast<double>(ix) * csp;
+                    const double rad = std::hypot(x, y);
+                    const std::size_t idx = (iz * cny + iy) * cnx + ix;
+                    cfield.data[idx] = (rad - R) / c_pitch;
+                    const double d = rad - (R + 25.0);
+                    cct.data[idx] = 200.0 * std::exp(-0.5 * (d / 8.0) * (d / 8.0));
+                }
+            }
+        }
+        auto run_convex = [&](double px_max_st) {
+            const std::size_t gh = 8, gw = 12;
+            Grid gr;
+            gr.xyz = {{gh, gw, 3}, std::vector<double>(gh * gw * 3, 0.0), "<f8"};
+            gr.normals = {{gh, gw, 3}, std::vector<double>(gh * gw * 3, 0.0), "<f8"};
+            gr.mask = {{gh, gw}, std::vector<double>(gh * gw, 1.0), "|b1"};
+            for (std::size_t r = 0; r < gh; ++r) {
+                for (std::size_t c = 0; c < gw; ++c) {
+                    const double th = -0.8 + static_cast<double>(c) * (csp / R);
+                    const double z = 20.0 + static_cast<double>(r) * csp;
+                    const std::size_t pid = r * gw + c;
+                    gr.xyz.data[pid * 3 + 0] = R * std::cos(th);
+                    gr.xyz.data[pid * 3 + 1] = R * std::sin(th);
+                    gr.xyz.data[pid * 3 + 2] = z;
+                    gr.normals.data[pid * 3 + 0] = std::cos(th);
+                    gr.normals.data[pid * 3 + 1] = std::sin(th);
+                    gr.normals.data[pid * 3 + 2] = 0.0;
+                }
+            }
+            SheetEvidence ev;
+            ev.ct = &cct;
+            ev.ct_geometry = cg;
+            SheetLockOptions sl;
+            sl.max_shift_sheets = 0.35;
+            sl.max_shift_um = 40.0;
+            sl.ct_sigma_um = 8.0;
+            sl.pixel_lock = true;
+            sl.pixel_max_shift_um = 30.0;
+            sl.pixel_smoothness = 0.05;
+            sl.pixel_iterations = 24;
+            sl.pixel_max_stretch = px_max_st;
+            sl.anti_fold_min_cos = 0.35;
+            SheetLockReport rep;
+            refine_grid_to_sheet(gr, cfield, cg, 1.0, ev, sl, rep, std::nullopt, c_lvl, csp);
+            double max_maj = 1.0, max_min_inv = 1.0, max_st = 1.0;
+            for (std::size_t r = 1; r < gh; ++r) {
+                for (std::size_t c = 1; c < gw; ++c) {
+                    const std::size_t a = (r - 1) * gw + c - 1;
+                    const std::size_t b = (r - 1) * gw + c;
+                    const std::size_t cc = r * gw + c;
+                    const std::size_t d = r * gw + c - 1;
+                    auto chk = [&](std::size_t i0, std::size_t i1, std::size_t i2) {
+                        const Vec p0{gr.xyz.data[i0 * 3 + 0], gr.xyz.data[i0 * 3 + 1], gr.xyz.data[i0 * 3 + 2]};
+                        const Vec p1{gr.xyz.data[i1 * 3 + 0], gr.xyz.data[i1 * 3 + 1], gr.xyz.data[i1 * 3 + 2]};
+                        const Vec p2{gr.xyz.data[i2 * 3 + 0], gr.xyz.data[i2 * 3 + 1], gr.xyz.data[i2 * 3 + 2]};
+                        const Vec u{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+                        const Vec v{p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]};
+                        const Vec fn{u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+                        const double jac = std::hypot(fn[0], std::hypot(fn[1], fn[2]));
+                        const double uu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+                        const double vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+                        const double uv = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+                        const double maj = std::sqrt(0.5 * (uu + vv + std::hypot(uu - vv, 2.0 * uv)));
+                        const double sm = maj / csp;
+                        const double si = csp * maj / jac;
+                        max_maj = std::max(max_maj, sm);
+                        max_min_inv = std::max(max_min_inv, si);
+                        max_st = std::max(max_st, std::max(sm, si));
+                    };
+                    chk(a, b, cc);
+                    chk(cc, d, a);
+                }
+            }
+            return std::array<double, 3>{max_maj, max_min_inv, max_st};
+        };
+        const auto cv_unb = run_convex(0.0);
+        const auto cv_cap = run_convex(1.45);
+        check(cv_unb[0] > 1.45 && cv_unb[1] <= 1.45,
+              "control8e convex expected pure s_maj > 1.45: maj=" + std::to_string(cv_unb[0]) +
+              " min_inv=" + std::to_string(cv_unb[1]));
+        check(cv_cap[2] <= 1.45 + 1e-6,
+              "control8e convex capped exceeded 1.45: " + std::to_string(cv_cap[2]));
+        std::cout << "control8e PASS: stage1=" << m_unb << "->" << m_cap
+                  << " (dz=" << m_dz_cap << ") convex_maj=" << cv_unb[0] << "->" << cv_cap[2] << '\n';
+    }
+}
+
+void test_control9_amg_and_z_bands(const Path& dir) {
+    // 9a) Parallel aggregation AMG symmetry, SPD, and direct-vs-AMG flattening parity.
+    {
+        const std::size_t rows = 24, cols = 60;
+        const std::size_t nv = rows * cols;
+        std::vector<std::array<std::size_t, 2>> edges;
+        for (std::size_t r = 0; r < rows; ++r) {
+            for (std::size_t c = 0; c < cols; ++c) {
+                const std::size_t id = r * cols + c;
+                if (c + 1 < cols) edges.push_back({id, id + 1});
+                if (r + 1 < rows) edges.push_back({id, id + cols});
+                if (r + 1 < rows && c + 1 < cols) edges.push_back({id, id + cols + 1});
+            }
+        }
+        detail::SurfaceAggHierarchy hier;
+        hier.build(nv, edges, 64);
+        check(hier.num_levels() >= 2, "control9a expected >= 2 AMG levels");
+
+        // Scalar SPD check + symmetry.
+        detail::ScalarSurfaceAmg samg;
+        samg.prepare(hier);
+        std::vector<double> sv(hier.l0_nnz(), 0.0);
+        for (std::size_t i = 0; i < nv; ++i) sv[hier.levels[0].diag_slot[i]] = 1.0;
+        for (const auto& e : edges) {
+            const double w = 2.0;
+            sv[hier.levels[0].diag_slot[e[0]]] += w;
+            sv[hier.levels[0].diag_slot[e[1]]] += w;
+            sv[hier.l0_slot(e[0], e[1])] -= w;
+            sv[hier.l0_slot(e[1], e[0])] -= w;
+        }
+        samg.update_values(sv);
+        std::vector<double> u(nv), v(nv), Mu(nv), Mv(nv), rhs(nv), x(nv);
+        for (std::size_t i = 0; i < nv; ++i) {
+            u[i] = std::sin(0.13 * static_cast<double>(i) + 0.5);
+            v[i] = std::cos(0.17 * static_cast<double>(i) - 0.3);
+            rhs[i] = std::sin(0.07 * static_cast<double>(i));
+        }
+        samg.apply_precond(u, Mu);
+        samg.apply_precond(v, Mv);
+        double uMv = 0.0, vMu = 0.0, uMu = 0.0;
+        for (std::size_t i = 0; i < nv; ++i) {
+            uMv += u[i] * Mv[i];
+            vMu += v[i] * Mu[i];
+            uMu += u[i] * Mu[i];
+        }
+        const double sym_s = std::abs(uMv - vMu) / std::max({std::abs(uMv), std::abs(vMu), 1.0});
+        check(sym_s < 1e-12 && uMu > 0.0, "control9a scalar AMG symmetry/SPD failed: " + std::to_string(sym_s));
+        const std::size_t s_iters = samg.solve(rhs, x, 1e-10, 400);
+        check(s_iters < 100, "control9a scalar AMG took too many iters: " + std::to_string(s_iters));
+
+        // Block 2x2 SPD check + symmetry.
+        detail::Block2x2SurfaceAmg bamg;
+        bamg.prepare(hier);
+        std::vector<detail::Sym2> bv(hier.l0_nnz());
+        for (std::size_t i = 0; i < nv; ++i) bv[hier.levels[0].diag_slot[i]] = {1.0, 0.1, 1.2};
+        for (const auto& e : edges) {
+            bv[hier.levels[0].diag_slot[e[0]]].xx += 2.0;
+            bv[hier.levels[0].diag_slot[e[0]]].xy += 0.25;
+            bv[hier.levels[0].diag_slot[e[0]]].yy += 2.5;
+            bv[hier.levels[0].diag_slot[e[1]]].xx += 2.0;
+            bv[hier.levels[0].diag_slot[e[1]]].xy += 0.25;
+            bv[hier.levels[0].diag_slot[e[1]]].yy += 2.5;
+            auto add_off = [&](std::size_t r, std::size_t c) {
+                const std::size_t s = hier.l0_slot(r, c);
+                bv[s].xx -= 2.0;
+                bv[s].xy -= 0.25;
+                bv[s].yy -= 2.5;
+            };
+            add_off(e[0], e[1]);
+            add_off(e[1], e[0]);
+        }
+        bamg.update_values(bv);
+        std::vector<std::array<double, 2>> bu(nv), bv2(nv), bMu(nv), bMv(nv), brhs(nv), bx(nv);
+        for (std::size_t i = 0; i < nv; ++i) {
+            bu[i] = {u[i], v[i]};
+            bv2[i] = {v[i], -u[i]};
+            brhs[i] = {rhs[i], u[i]};
+        }
+        bamg.apply_precond(bu, bMu);
+        bamg.apply_precond(bv2, bMv);
+        double buMv = 0.0, bvMu = 0.0, buMu = 0.0;
+        for (std::size_t i = 0; i < nv; ++i) {
+            buMv += bu[i][0] * bMv[i][0] + bu[i][1] * bMv[i][1];
+            bvMu += bv2[i][0] * bMu[i][0] + bv2[i][1] * bMu[i][1];
+            buMu += bu[i][0] * bMu[i][0] + bu[i][1] * bMu[i][1];
+        }
+        const double sym_b = std::abs(buMv - bvMu) / std::max({std::abs(buMv), std::abs(bvMu), 1.0});
+        check(sym_b < 1e-12 && buMu > 0.0, "control9a block AMG symmetry/SPD failed: " + std::to_string(sym_b));
+        const std::size_t b_iters = bamg.solve(brhs, bx, 1e-9, 400);
+        check(b_iters < 100, "control9a block AMG took too many iters: " + std::to_string(b_iters));
+
+        // Direct vs AMG flatten_fibre_aligned parity on a curved cylindrical patch.
+        auto make_cyl = [&]() {
+            Mesh m;
+            std::vector<Vec> ns;
+            const std::size_t nr = 18, nc = 28;
+            const double R = 160.0;
+            for (std::size_t r = 0; r < nr; ++r) {
+                for (std::size_t c = 0; c < nc; ++c) {
+                    const double th = -0.6 + 0.05 * static_cast<double>(c);
+                    const double z = static_cast<double>(r) * 8.0;
+                    m.vertices.push_back({R * std::cos(th), R * std::sin(th), z});
+                    ns.push_back({std::cos(th), std::sin(th), 0.0});
+                }
+            }
+            for (std::size_t r = 1; r < nr; ++r) {
+                for (std::size_t c = 1; c < nc; ++c) {
+                    const std::size_t a = (r - 1) * nc + c - 1;
+                    const std::size_t b = (r - 1) * nc + c;
+                    const std::size_t cc = r * nc + c;
+                    const std::size_t d = r * nc + c - 1;
+                    m.faces.push_back({a, b, cc});
+                    m.faces.push_back({cc, d, a});
+                }
+            }
+            return std::pair<Mesh, std::vector<Vec>>{std::move(m), std::move(ns)};
+        };
+        auto [md, nd] = make_cyl();
+        auto [ma, na] = make_cyl();
+        FibreAlignOptions fd; fd.solver = "direct";
+        FibreAlignOptions fa; fa.solver = "amg";
+        const auto rd = flatten_fibre_aligned(md, nd, fd);
+        const auto ra = flatten_fibre_aligned(ma, na, fa);
+        check(ra.flipped_faces == 0 && ra.converged, "control9a AMG flatten flipped or unconverged");
+        check(std::abs(ra.stretch_p95 - rd.stretch_p95) < 0.01,
+              "control9a AMG vs direct stretch_p95 mismatch: amg=" + std::to_string(ra.stretch_p95) +
+              " dir=" + std::to_string(rd.stretch_p95));
+        std::cout << "control9a PASS: levels=" << hier.num_levels()
+                  << " sym_s=" << sym_s << " s_it=" << s_iters
+                  << " sym_b=" << sym_b << " b_it=" << b_iters
+                  << " amg_st95=" << ra.stretch_p95 << " dir_st95=" << rd.stretch_p95 << '\n';
+    }
+
+    // 9b) Overlapping Z-band extraction and stitching via extract_sheet with z_range.
+    {
+        const Path sub = dir / "zbands_test";
+        fs::create_directories(sub);
+        const std::size_t nz = 64, ny = 36, nx = 36;
+        const double sp = 10.0;
+        const double R = 110.0;
+        Array field{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                const double y = -50.0 + static_cast<double>(iy) * sp;
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const double x = -50.0 + static_cast<double>(ix) * sp;
+                    const double rad = std::hypot(x, y);
+                    field.data[(iz * ny + iy) * nx + ix] = (rad - R) / 100.0;
+                }
+            }
+        }
+        save_array(sub / "field.npy", field);
+        const Path cfg_path = sub / "cfg.json";
+        std::ofstream(cfg_path) << R"({
+  "schema": "sprezzatura-sheet-extract-v1",
+  "field": "field.npy",
+  "grid": {"origin_xyz": [-50.0, -50.0, 0.0], "spacing_xyz": [10.0, 10.0, 10.0]},
+  "sheet_step": 1.0,
+  "level": 0.0,
+  "z_range": [4, 60],
+  "z_band_planes": 24,
+  "z_overlap_planes": 8,
+  "pitch_um": 10.0,
+  "sheet_lock": false
+})";
+        const Path out_dir = sub / "out";
+        const Json rec = parse_json(extract_sheet(cfg_path, out_dir));
+        check(rec.has("z_bands") && rec.at("z_bands").array().size() == 3,
+              "control9b expected 3 z_bands");
+        double max_seam_p95 = 0.0;
+        for (std::size_t bi = 0; bi < rec.at("z_bands").array().size(); ++bi) {
+            const auto& bo = rec.at("z_bands").array()[bi];
+            check(bo.at("converged").boolean(), "control9b band did not converge");
+            check(bo.at("flipped_faces").size_value() == 0, "control9b band had flipped faces");
+            if (bi > 0) {
+                const double sp95 = bo.at("seam_err_um_p95").number();
+                max_seam_p95 = std::max(max_seam_p95, sp95);
+                check(sp95 < 2.5, "control9b seam p95 too high: " + std::to_string(sp95));
+            }
+        }
+        const Array xyz = load_array(out_dir / "xyz.npy");
+        const Array nrm = load_array(out_dir / "normals.npy");
+        const Array msk = load_array(out_dir / "mask.npy");
+        const std::size_t h = msk.shape[0], w = msk.shape[1];
+        double max_st = 1.0;
+        std::size_t align_neg = 0;
+        int orient = 0;
+        for (std::size_t r = 1; r < h; ++r) {
+            for (std::size_t c = 1; c < w; ++c) {
+                const std::size_t a = (r - 1) * w + c - 1;
+                const std::size_t b = (r - 1) * w + c;
+                const std::size_t cc = r * w + c;
+                const std::size_t d = r * w + c - 1;
+                auto chk = [&](std::size_t i0, std::size_t i1, std::size_t i2) {
+                    const Vec p0{xyz.data[i0 * 3 + 0], xyz.data[i0 * 3 + 1], xyz.data[i0 * 3 + 2]};
+                    const Vec p1{xyz.data[i1 * 3 + 0], xyz.data[i1 * 3 + 1], xyz.data[i1 * 3 + 2]};
+                    const Vec p2{xyz.data[i2 * 3 + 0], xyz.data[i2 * 3 + 1], xyz.data[i2 * 3 + 2]};
+                    const Vec u{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+                    const Vec v{p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]};
+                    const Vec fn{u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+                    const double jac = std::hypot(fn[0], std::hypot(fn[1], fn[2]));
+                    check(jac > 0.0 && std::isfinite(jac), "control9b degenerate stitched tri");
+                    const double uu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+                    const double vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+                    const double uv = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+                    const double maj = std::sqrt(0.5 * (uu + vv + std::hypot(uu - vv, 2.0 * uv)));
+                    max_st = std::max(max_st, std::max(maj / sp, sp * maj / jac));
+                    for (std::size_t q : {i0, i1, i2}) {
+                        const double al = (nrm.data[q * 3 + 0] * fn[0] +
+                                           nrm.data[q * 3 + 1] * fn[1] +
+                                           nrm.data[q * 3 + 2] * fn[2]) / jac;
+                        if (!orient) orient = al > 0.0 ? 1 : -1;
+                        if (!(orient * al > 0.0)) ++align_neg;
+                    }
+                };
+                if (msk.data[a] > 0.0 && msk.data[cc] > 0.0) {
+                    if (msk.data[b] > 0.0) chk(a, b, cc);
+                    if (msk.data[d] > 0.0) chk(cc, d, a);
+                } else if (msk.data[b] > 0.0 && msk.data[d] > 0.0) {
+                    if (msk.data[a] > 0.0) chk(d, a, b);
+                    if (msk.data[cc] > 0.0) chk(b, cc, d);
+                }
+            }
+        }
+        check(align_neg == 0, "control9b stitched align_neg=" + std::to_string(align_neg));
+        check(max_st <= 1.45, "control9b stitched max_grid_stretch=" + std::to_string(max_st));
+        std::cout << "control9b PASS: bands=3 grid=" << h << "x" << w
+                  << " seam_p95_um=" << max_seam_p95 << " max_st=" << max_st << '\n';
+    }
 }
 
 }  // namespace
@@ -1385,6 +1809,7 @@ int main() {
         test_control6_saddle_manifold();
         test_control7_high_aspect_and_stiff_slim();
         test_control8_whole_sheet_clean_lock(tmp.path);
+        test_control9_amg_and_z_bands(tmp.path);
         std::cout << "workflow-sheet_extract: PASS\n";
         return 0;
     } catch (const std::exception& e) {

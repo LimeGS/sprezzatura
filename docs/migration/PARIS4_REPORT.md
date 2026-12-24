@@ -745,10 +745,73 @@ pending full-Z scaling, manifold single-sheet surface extraction/audit passing
     at `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v3_z384/`.
 
 Status remains **`NO_GO / BLOCKED`** and `physical_registration = PENDING`
-pending `Block2x2Cholesky`/PCG scaling beyond `2.5 mm` single-chart height,
-formal strict `audit-surface (0.05, 1.5)` passage, residual `~6-9%` radial
-compression, independent 3-turn physical registration, and release
-qualification.
+pending real Paris4 GPU verification of the whole-scroll fixes below,
+formal strict `audit-surface (0.05, 1.5)` passage, independent 3-turn physical
+registration, and release qualification.
+
+### 6.5 Whole-scroll fixes: unbiased `prob_peaks`, Stage-1+2 stretch guard, AMG/Z-band flattening, and automated Schwarz (local synthetic & `sm_75`)
+
+Vast.ai instance `m:11695` (`67714404`) was destroyed (`0` active instances)
+after archiving Milestone 1–3 evidence outside Git. The following three
+whole-scroll fixes were implemented on `feat/paris4-cuda-mg-pcg` and verified
+locally on CPU (`build/release`, 115/115 targets, 0 warnings) and local
+`2x GTX 1660` (`sm_75`):
+
+1. **Unbiased `prob_peaks` & coarse `cW` preservation (`#2`):**
+   `observations.{hpp,cpp}` and `benchmarks/paris4/wsm_ridge_ingest.hpp` now
+   default to `smooth_passes = 12` and `prior_weight = 0.0`, replacing
+   fixed-ray peak division with domain-clipped parabolic sub-sample
+   adjacent-interval integration (`valid_sheets / valid_wsm_turns`,
+   `kMaxSheetGapUm = 600.0`). `downsample_band_inplace` sets
+   `cO[ci] = (obs_cnt > 0 && w_obs > 0)` and preserves `cW[ci] = w_obs / obs_cnt`
+   on observed coarse cells.
+   - Local `workflow_observations_test` and `workflow_prepare_grid_test`: PASS
+     (including `180 um`, `89.4 um`, and half-air + `750 um` cavity cases).
+   - Local CUDA `sm_75` Control `[10]`: `probes=165/165 p50=1.25 mean_scale=1.25
+     air_scale=1.24961 PASS` (eliminating the `-5.6%` synthetic bias from
+     `60/165`, `p50=1.21429`, `mean_scale=1.18013`).
+2. **Stage-1+2 stretch guards (`#3B`):**
+   added `SheetLockOptions::mesh_max_stretch = 1.45` (48-pass 1-ring dilated
+   Stage-1 guard shrinking when `s_min_inv > mesh_max_stretch || pass >= 8`,
+   re-clamping against `target_base`), added `pass >= 8` to Stage-2 `Low #5`
+   shrink logic, and validated `mesh_max_stretch` in `recipe.cpp` and
+   `sheet_extract.cpp`. `control3` remains untouched (`p95_err=0.596613 um`).
+   - Local `control8e`: `PASS: stage1=4.33369->1.30784 (dz=9.30794)
+     convex_maj=1.71805->1.4372`.
+3. **Whole-scroll scaling (`#1`):**
+   added header-only parallel Aggregation-MG PCG (`engine/src/workflow/surface_amg.hpp`)
+   replacing serial `solve_block_pcg` / `pcg_csr_scalar` via `fibre_align.solver`
+   (`"auto"`, `"direct"`, `"amg"`); added `z_range`, `z_band_planes`, and
+   `z_overlap_planes` in `extract-sheet` using actual covered Z intersection,
+   local `(U, V)` tangent projection, 2-pass trimmed Kabsch, edge-safe bilinear
+   resampling, exact integer-offset copying, and cosine overlap blending; added
+   streaming coarse ingest (`ingest_winding_manifest_downsampled`) and automated
+   `--schwarz-bands` / `--schwarz-sweeps` / `--coarse-ds` multi-GPU Red-Black
+   2-Level Schwarz in `wsm_ridge_global_cuda.cu`.
+   - Local `control9a`: `PASS: levels=4 sym_s=2.61116e-15 s_it=11
+     sym_b=1.08319e-15 b_it=10 amg_st95=2.59415e-13 dir_st95=2.57572e-13`.
+   - Local `control9b`: `PASS: bands=3 grid=56x31 seam_p95_um=3.68222e-11
+     max_st=1.00109`.
+   - Local CUDA `sm_75` `--self-test`: **12/12 `SELF_TEST=PASS`** (`[12]
+     streaming_coarse_3band_schwarz cW=0.8 ds_diff=0 seam_err=2.84346e-08
+     mono_err=4.96746e-08 res_err=0 PASS` at 20 sweeps, including cell-centered
+     `ds=2,4` non-divisible `9x11x13` resampling).
+   - CPU `paris4_wsm_ridge_global` (`-Wall -Wextra -Werror`): built cleanly.
+4. **Blind 3-turn physical audit harness (`#3A`/`#3C` readiness):**
+   added standalone C++20 `benchmarks/paris4/validate_scroll_physical.cpp`
+   (built via `benchmarks/Makefile`, keeping tracked Python strictly inside
+   `python/sprezzatura/` and `studio/`) without modifying
+   `engine/src/workflow/surface_audit.cpp` `(0.05, 1.5)` or promoting
+   `NO_GO / BLOCKED` / `physical_registration = PENDING` /
+   `physical_acceptance = false`.
+   - Local `build/benchmarks/paris4_validate_scroll_physical --self-test`
+     (`-Wall -Wextra -Werror`, 0 warnings): `SELF_TEST=PASS max_st=1.0001
+     le20=100.0% ref_max_um=0.0286 neg_cross=720 neg_spike_gt15=6`.
+
+All results in Section 6.5 are local synthetic / `sm_75` verifications only.
+Real Paris4 `19.2 um` re-evaluation (radial slope, zero-stretch Stage-1+2,
+whole-scroll Schwarz bands, Z-band extraction, and blind 3-turn physical
+registration) awaits a new rented GPU host.
 
 ## 7. Evidence registry
 
@@ -766,6 +829,7 @@ qualification.
 | `m11695_cuda_integrated/` (outside Git) | `p12_cuda` (`35.6x`), `p13` (`air_max=0`, `1.82x` infer), `StructuredDeviceCycle` `sm_89`, Stage 2C mesh audit | Logs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/` | `PASS_WITH_NOTES` (`Scientific Diff Reviewer`) |
 | `m11695_cuda_integrated/sheet_extract_v2/` (outside Git) | Stage 2E whole-turn v2 `extract-sheet` (5/5 `components=1`, `diag035`/`diag045` `NUMERICAL_CHECKS_PASSED` on `nolock`) | JSON/log summaries archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v2/` | `PASS_WITH_NOTES` (`Whole Sheet Extract Diff Reviewer`; `/mnt` checked by parent) |
 | `m11695_cuda_integrated/sheet_extract_v3_z384/` (outside Git) | Milestones 1–3: Stage-2 `pixel_max_stretch` guard (`align_neg=0` on all 9 `p12` sheets), 3-turn CT validation, 2-Level Schwarz `3.686 mm` solve (`seams p95=0.044..0.050`, `same_windings 0.8124->0.1790`), `2.15 mm` all-3-seams & `1.61 mm` tall sheets + 3 PNG artifacts | JSON/logs/scripts/PNGs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v3_z384/` | `APPROVE_WITH_MINOR_NOTES` (`Stage2 Stretch & Z384 Diff Reviewer`; post-review fixes verified locally and on `m:11695`; Low #5 `s1_maj` behavior preserved; `/mnt` archive checked by parent) |
+| Local `build/release` + `GTX 1660` `sm_75` (Section 6.5) | Unbiased `prob_peaks` (`165/165`, `1.25`), Stage-1+2 `mesh_max_stretch` (`control8e`), `surface_amg.hpp` (`control9a`), Z-band stitching (`control9b`, `3.68e-11 um`), automated `--schwarz-bands` (`12/12` CUDA self-test, `res_err=0`), C++20 `validate_scroll_physical.cpp --self-test` | Local command outputs only; real Paris4 GPU run pending | `APPROVE_WITH_MINOR_NOTES` (`Whole-Scroll Fixes Diff Reviewer`; initial 3 Medium + Low fixes and C++20 audit port rechecked) |
 
 State records are mirrored in `records/state.json` under
 `parity_b16108f.fibre_turns.paris4_band` and in

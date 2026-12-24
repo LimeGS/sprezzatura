@@ -2,9 +2,11 @@
 
 Use `sprezzatura worker --root DIRECTORY --assignment FILE` to execute one
 staged scientific job. The worker calls the same C++ functions as the
-[CLI](../tutorials/native-workflow.md). It never launches a subprocess or an interpreter.
-It accepts CPU workflows and frozen model products. It exposes no shell,
-assignment environment overrides, downloads or inference.
+[CLI](../tutorials/native-workflow.md). Direct assignments accept CPU
+workflows and frozen model products. They cannot run inference or fetch data.
+The [private queue](#private-local-queue) supports separate administrative
+controls for these operations. Neither mode accepts shell commands or
+assignment environment overrides.
 
 ## Optional CUDA field solver
 
@@ -16,13 +18,21 @@ Set `STUDIO_ENGINE_CUDA_SHA256` to its reviewed lowercase SHA-256 in both
 the API and worker environments. Restrict device visibility to the reserved
 GPU before launching the worker.
 
+When the supervisor sets this pin, the queue consumer checks the path,
+file identity and FP64 solver with a two-node equation on device 0 at
+startup. It records `cuda_probe_sha256` on success and `null` otherwise.
+The SDK requires a matching probe before a CUDA field submission or
+continuation. An attempt that stops after preparation can stage inputs
+without running the field solver. The consumer rechecks the assigned
+digest on every attempt.
+
 Only isolated `run`, `resume` and `verify` assignments with
 `workspace_only: true` can carry `cuda_sha256`. The assignment, environment,
 file digest and successful completion identify the same library. The worker
 checks that digest before and after processing. Use a resident FP64 PCG
 solver with Jacobi and `device: "cuda:0"`. The first visible device is the
-only selectable device. CPU fallback, CUDA SLIM and external execution
-providers are disabled on this queue. Run the [hardware check](../tutorials/native-gpu.md)
+only selectable field device. CPU fallback and CUDA SLIM are disabled.
+Run the [hardware check](../tutorials/native-gpu.md)
 before using it with real data.
 
 ## First attempt
@@ -88,6 +98,14 @@ reopen their own outputs.
 
 For an existing output, use the manifest digest from the last trusted
 completion or pause record. The worker checks the manifest and executable.
+The SDK keeps the latest attempt separate from the previous completion for
+read-only verification. On a preflight refusal the worker records
+`verification_refused: true` and `status` stays `FAILED`.
+The client checks both assignments, receipts and the current manifest before
+returning the earlier manifest digest for a retry. `publication_attempt_id`
+identifies the earlier successful attempt that published the listed products.
+Downloads still check each product digest. No fallback applies after a failed
+write, an unclassified failure, an inconclusive reconciliation or a failed numerical audit.
 For resume, it checks the stored recipe and sources. A supplied prepared
 config must match the saved base and recipe. Repeating a completed batch
 checks its recorded results. For `--chunk`, use an integer from 1 to
@@ -98,7 +116,7 @@ checks its recorded results. For `--chunk`, use an integer from 1 to
 | `run` | `--config FILE`, optional `--iterations N` and `--until STAGE` | RUN.json |
 | `resume` | Optional `--iterations N` and `--until STAGE` | RUN.json |
 | `verify` | Optional `--chunk N` | RUN.json |
-| `prepared build`, `prepared resume`, `prepared verify` | `--engine native`, config required on build and checked if given on reopen. Use `--native-iterations N` on build or resume, `--chunk N` on verify | RUN.json |
+| `prepared build`, `prepared resume`, `prepared verify` | `--engine native`, config required on build and checked if given on reopen. Use `--native-iterations N` on build or resume, `--until STAGE` on resume and `--chunk N` on verify | RUN.json |
 | `sheets` | `--config FILE`, optional `--iterations N` | SHEETS.json |
 | `scroll tiles` | `--config FILE`, optional `--iterations N` | SCROLL.json |
 | `scroll verify` | Optional `--chunk N` | SCROLL.json |
@@ -106,10 +124,28 @@ checks its recorded results. For `--chunk`, use an integer from 1 to
 | `scroll merge` | `--config FILE` | RUN.json |
 | `scroll prepare` | `--config FILE` | PREPARE.json |
 | `scroll solve` | `--config FILE`, optional `--sweeps N` and `--keep-sweeps K` | receipt.json |
-| `scroll run` | `--config FILE`, optional `--sweeps N` | VOLUME.json |
+| `scroll run` | `--config FILE`, optional `--sweeps N` and `--keep-sweeps K` | VOLUME.json |
 | `cancel` | No other arguments | Any manifest above |
 
-To request a stop, issue a separate assignment with
+In Studio, post `{"action":"stop","expected_attempt_id":"<attempt ID>"}`
+to the run endpoint or use `continue_engine_run`. A repeated request targets
+only that attempt. Wait for `PAUSED` and its checkpoint before resuming.
+`stop_requested` alone does not confirm a pause.
+
+Use `list_engine_attempts` and `engine_attempt_events` to read progress.
+Pass `next_cursor` back as `cursor` for the same attempt until it is null.
+An isolated verification records its start and exit in the attempt log.
+Rejection before dispatch can leave the log empty. Check the terminal
+status and diagnostic even when the log is empty. For `manifest_mismatch`,
+restore the verified manifest before retrying.
+If streamed verification refuses the input format, omit `chunk`.
+For a rejected request, read `field_path` when present. For a failed
+attempt, read `diagnostic.field` and `diagnostic.hint`. Missing JSON
+members identify the absent key. Type errors that lack a native key
+identify the recipe and report the expected type. The service keeps
+unrecognized native messages private because they may contain host paths.
+
+To request a stop directly, issue a separate assignment with
 `["sprezzatura","cancel","--output","product"]` and the manifest digest.
 If the first attempt is still active, the supervisor can hash its
 published manifest or send SIGTERM directly to its process. Cancellation
@@ -165,11 +201,67 @@ The worker writes `runtime.json` under the queue lease. The
 `sprezzatura-queue-runtime-v1` record contains `binary_sha256` and
 `catalogue_sha256`. The SDK checks both before submission. A stopped
 consumer leaves its last identity on disk. Readiness also checks the lease.
+Submission between `--once` polls uses the last recorded identity and
+probe. An idle queue can accept work for the next poll. While `pending/STOP`
+exists, the SDK rejects new attempts and keeps interrupted submissions
+staged for recovery after the operator removes the marker.
+`online_fetch_compiled` reports the build option. In native mode
+`/v1/capabilities` reports the last
+probe match, authorization, worker status and build option separately.
+Creating a runtime profile records `UNQUALIFIED` until a separate review.
 The SDK rejects duplicate JSON members and nonfinite numbers in receipts.
 The SDK serializes submissions with an exclusive advisory lock on the
 run directory. It rechecks the current receipt before a continuation and
 publishes with exclusive rename. After a host crash, reconcile the
 current attempt with the queue before issuing another request.
+Reserve `STOP` for cancellation. Each binding must retain its recorded type
+(file or directory). When staging a directory revision, allow space for
+files rounded to filesystem blocks, directory growth (including the
+workspace and its parent) and the member inventory. The SDK checks the
+assignment digest and workspace before returning a completion or its
+products. The SDK checks the prepared recipe, `scroll run` source, weight and precision
+profile digests and the current inference or network authorization before
+publishing an assignment, including recovery of a staged assignment.
+
+### Optional project operations
+
+The queue rejects top-level recipe keys `args`, `argv`, `output` and
+`provider` before staging. It builds the argument list, assigns the output
+directory and selects the authorized provider.
+
+The queue disables model execution and network access by default.
+Use a dedicated worker account with a clean environment. Keep the worker,
+provider, libraries and their ancestors immutable to jobs. The provider
+runs with the worker's privileges. Use only a reviewed executable.
+
+For `infer`, `infer-tiles`, `fibres` and `winding`, set
+`STUDIO_ENGINE_PROVIDER_SHA256` to the same lowercase SHA-256 in the API
+and consumer. In the consumer, set `SPREZZATURA_PROVIDER` to its absolute
+path outside the worker root. Use a regular executable with no symbolic
+links or extra hard links. Set `STUDIO_ENGINE_CHECKPOINTS` to a JSON array
+of approved checkpoint digests.
+
+Use an external provider that implements the selected protocol for `infer`
+or `infer-tiles`. The native `sprezzatura-nn` worker implements the
+`fibres` and `winding` streams. For that worker, also set
+`SPREZZATURA_NN_CHECKPOINT_SHA256` in the consumer environment to the
+single trusted checkpoint digest for that worker. The provider checks
+the file against this value on load. Leave `SPREZZATURA_NN_PRECISION_PROFILE`
+unset. The [request](workflow-sdk.md#project-operations) binds each model
+input to a project revision. To authorize CUDA inference, restrict the
+visible devices and set `STUDIO_ENGINE_INFERENCE_CUDA=1` on both services.
+The worker reports `inference_cuda_count` for an authorized provider.
+The SDK rejects ordinals outside that count before publication and on
+recovery. Automatic selection requires 1 to 16 visible devices.
+Authorization alone gives no evidence of model precision or GPU execution.
+
+For `fetch-zarr`, a complete local cache requires no network permission.
+Online access requires a curl build, `STUDIO_ENGINE_ONLINE_FETCH=1`
+on both services and `online: true` in the request. The native fetcher
+restricts the source to the public Vesuvius bucket. It verifies the crop,
+byte budget, chunk inventory and digests before publication.
+
+### Publish one assignment
 
 Use these commands instead of the direct assignment in the first example.
 Start with an unused `product` path. The initial empty poll creates the

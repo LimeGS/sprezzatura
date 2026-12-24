@@ -323,7 +323,7 @@ double stationary_norm(const Field& p, bool pin, const double* x, const Rows& ro
 
 void solve(const Field& p, const Field* lower, double delta, double atol, Index budget, int policy,
            double* output, double* factors, wf_relation_iteration_v1* history,
-           wf_relation_report_v1& report) {
+           Index* inner_counts, wf_relation_report_v1& report) {
     require(p.nodes && p.nodes <= Vector().max_size() && p.fixed && p.device == -1 &&
             bool(p.reference) == bool(p.reference_weight), "invalid CPU relation field");
     require(checked(delta) >= 0 && checked(atol) >= 0 && budget && budget <= std::vector<wf_relation_iteration_v1>().max_size(),
@@ -381,6 +381,7 @@ void solve(const Field& p, const Field* lower, double delta, double atol, Index 
         item = {};
         report.iterations = i + 1;
         const auto& inner = report.inner;
+        if (inner_counts) inner_counts[i] = inner.iterations;
         if (!nonlinear) {
             report.norm = inner.residual_norm;
             report.scale = inner.residual_scale;
@@ -447,11 +448,20 @@ extern "C" int wf_relations_solve_v1(const Field* field, const Field* lower, dou
                                      Index outer_iterations, int policy, double* output, Index capacity,
                                      double* factors, Index factor_count, wf_relation_iteration_v1* history,
                                      Index history_count, wf_relation_report_v1* report, char* error) {
+    return wf_relations_solve_history_v1(field, lower, delta, field_atol, outer_iterations, policy, output,
+                                         capacity, factors, factor_count, history, nullptr, history_count, report, error);
+}
+
+extern "C" int wf_relations_solve_history_v1(
+    const Field* field, const Field* lower, double delta, double field_atol, Index outer_iterations,
+    int policy, double* output, Index capacity, double* factors, Index factor_count,
+    wf_relation_iteration_v1* history, Index* inner_counts, Index history_count,
+    wf_relation_report_v1* report, char* error) {
     return wf::detail::abi_call(error, "native relation solve failed", [&] {
         require(field && output && history && report && capacity >= field->nodes &&
                 (!field->rows || factors) && factor_count >= field->rows &&
                 history_count >= outer_iterations, "invalid relation output buffers");
         *report = {};
-        solve(*field, lower, delta, field_atol, outer_iterations, policy, output, factors, history, *report);
+        solve(*field, lower, delta, field_atol, outer_iterations, policy, output, factors, history, inner_counts, *report);
     });
 }

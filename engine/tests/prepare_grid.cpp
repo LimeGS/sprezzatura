@@ -72,7 +72,7 @@ void compare(const Path& output,const Observations& expected) {
 }
 
 // Small stored NPZ with two linked rows and an absolute observation.
-void grouped(const Path& root,double width,double target=1.5) {
+void grouped(const Path& root,double width,double target=1.5,bool csr=false,double group=6) {
     auto le=[](std::size_t value,int bytes) {
         std::string out;
         for (int i=0;i<bytes;++i,value>>=8) out+=static_cast<char>(value&255);
@@ -93,14 +93,17 @@ void grouped(const Path& root,double width,double target=1.5) {
         directory+=le(0x02014b50,4)+le(20,2)+fields+le(0,10)+le(body.size(),4)+name;
         body+=le(0x04034b50,4)+fields+name+data;
     };
-    add("nodes",{{3,1},{0,973,128}},true);
-    add("coefficients",{{3,1},{1,1,1}});
-    add("groups",{{3},{6,6,-1}},true);
+    std::vector<std::size_t> shape{3};
+    if (csr) add("indptr_v1",{{4},{0,1,2,3}},true);
+    else shape.push_back(1);
+    add("nodes",{shape,{0,973,128}},true);
+    add("coefficients",{shape,{1,1,1}});
+    add("groups",{{3},{group,group,-1}},true);
     add("shape_zyx",{{3},{3,5,width}},true);
     add("weights",{{3},{1,2,3}});
     add("targets",{{3},{0,-1,target}});
     std::ofstream(root/"rows.npz",std::ios::binary)
-        <<body<<directory<<le(0x06054b50,4)<<le(0,4)<<le(6,2)<<le(6,2)
+        <<body<<directory<<le(0x06054b50,4)<<le(0,4)<<le(csr?7:6,2)<<le(csr?7:6,2)
         <<le(directory.size(),4)<<le(body.size(),4)<<le(0,2);
 }
 
@@ -115,6 +118,17 @@ void external(const Path& root,RunOptions op) {
     save_array(root/"negative.npy",{{},{-1}});
     save_array(root/"pairs.npy",{{2,2},{0,974,65,127}},"<i8");
     save_array(root/"float_pairs.npy",{{1,2},{0,1}});
+    const auto robust=recipe(root,"robust",R"("ct":"ct.npy","constraints":"rows.npz")");
+    auto document=read_json(robust).object();
+    document["solver"]=parse_json(R"({"robust_delta":1})");
+    std::ofstream(robust)<<Json(document).dump();
+    grouped(root,nx,1.5,true,0);
+    op.output=root/"robust-grouped";
+    reject([&]{scroll_prepare(robust,op);});
+    check(!fs::exists(op.output/"complete"),"published grouped Huber recipe");
+    grouped(root,nx,1.5,true,-1);
+    op.output=root/"robust-absolute";
+    check(parse_json(scroll_prepare(robust,op)).at("status").str()=="COMPLETE","rejected absolute Huber rows");
     grouped(root,nx);
     const std::string spec=R"("ct":"ct.npy","fixed":"fixed.npy","initial":"initial.npy",
         "pairs":"pairs.npy","pair_weight":1.75,"constraints":"rows.npz","reference":"prior.npy",
@@ -332,7 +346,12 @@ void exercise(const Path& root) {
     const auto wf=recipe(root,"winding",spec);
     op.output=root/"winding";
     auto run_w=[&]{return parse_json(scroll_prepare(wf,op));};
-    check(run_w().at("status").str()=="COMPLETE","empty winding");
+    const auto winding_receipt=run_w();
+    check(winding_receipt.at("status").str()=="COMPLETE","empty winding");
+    const auto forwarded=op.output/"complete/solve.json";
+    check(winding_receipt.at("solve_sha256").str()==file_hash(forwarded) &&
+          read_json(forwarded).at("solver").dump()==read_json(wf).at("solver").dump(),
+          "prepared solver controls or recipe digest changed");
     compare(op.output,winding(prob,normal,phase,geo,2,-1));
 
     // Continuous confidence weights: disk scroll_prepare must match resident winding() and winding_tiles().
@@ -342,6 +361,85 @@ void exercise(const Path& root) {
     check(parse_json(scroll_prepare(wf_conf,op)).at("status").str()=="COMPLETE","winding confidence prepare");
     check(read_json(op.output/"PREPARE.json").at("confidence_weights").boolean(),"missing confidence_weights flag");
     compare(op.output,winding(prob,normal,phase,geo,2,-1,true));
+
+    // Masked harmonic target inpainting: streaming 3-plane diffusion must match resident inpaint_target() bit-for-bit.
+    op.output=root/"winding-inpaint";
+    const auto wf_inp=recipe(root,"winding_inpaint",
+        R"("winding":{"probability":"prob.npy","normal":"normal.npy","phase":"phase.npy","sign":-1,"confidence_weights":true},"inpaint_target_passes":4)");
+    check(parse_json(scroll_prepare(wf_inp,op)).at("status").str()=="COMPLETE","winding inpaint prepare");
+    check(read_json(op.output/"PREPARE.json").at("inpaint_target_passes").size_value()==4,"missing inpaint_target_passes");
+    {
+        auto expected=winding(prob,normal,phase,geo,2,-1,true);
+        inpaint_target(expected,4);
+        compare(op.output,expected);
+    }
+
+    // CT-guided local pitch correction + inpainting: streaming scroll_prepare must match resident bit-for-bit
+    // on a nontrivial X-oriented fixture where probes_valid > 0 and target actually changes.
+    {
+        check(!read_json(op.output/"PREPARE.json").has("ct_pitch"),
+              "PREPARE.json must omit ct_pitch when unset");
+        constexpr double tau=6.283185307179586476925286766559;
+        // Field grid [3,5,65] at origin (10,20,-5), spacing_xyz=(2,3,4) -> X spans [10, 138] um.
+        // X-only phase with dphase/dx = 0.04375 turns/um (0.70x of true CT pitch 16 um -> 0.0625 turns/um).
+        Array p_x=scalar(0.85), ph_x=scalar(0.0);
+        Array n_x{{3,5,nx,3},std::vector<double>(3*count,0.0)};
+        for (std::size_t z=0;z<3;++z)
+            for (std::size_t y=0;y<5;++y)
+                for (std::size_t x=0;x<nx;++x) {
+                    const std::size_t i=(z*5+y)*nx+x;
+                    ph_x.data[i]=0.04375*static_cast<double>(x)*2.0;
+                    n_x.data[3*i]=1.0;
+                    if (x>=30 && x<=34) p_x.data[i]=0.05; // interior gap to exercise inpaint after ct_pitch
+                }
+        save_array(root/"prob_x.npy",p_x);
+        save_array(root/"normal_x.npy",n_x);
+        save_array(root/"phase_x.npy",ph_x);
+
+        Array ct_fine{{6,10,130},std::vector<double>(6*10*130,0.)};
+        for (std::size_t z=0;z<6;++z)
+            for (std::size_t y=0;y<10;++y)
+                for (std::size_t x=0;x<130;++x) {
+                    const double px=10.0+static_cast<double>(x)*1.0;
+                    ct_fine.data[(z*10+y)*130+x]=128.0+100.0*std::cos(tau*px/16.0);
+                }
+        save_array(root/"ct_pitch_src.npy",ct_fine);
+        const Geometry ct_fine_geo{{10,20,-5},{1,1.5,2}};
+        const auto wf_cp=recipe(root,"winding_ct_pitch",
+            R"("winding":{"probability":"prob_x.npy","normal":"normal_x.npy","phase":"phase_x.npy","sign":1,"confidence_weights":true},)"
+            R"("ct_pitch":{"ct":"ct_pitch_src.npy","ct_grid":{"origin_xyz":[10,20,-5],"spacing_xyz":[1,1.5,2]},)"
+            R"("min_pitch_um":8,"max_pitch_um":30,"window_um":70,"probe_spacing_um":8,"smooth_passes":2},"inpaint_target_passes":4)");
+        op.output=root/"winding-ct-pitch";
+        check(parse_json(scroll_prepare(wf_cp,op)).at("status").str()=="COMPLETE","winding ct_pitch prepare");
+        const auto cp_pin=read_json(op.output/"PREPARE.json").at("ct_pitch").at("ct");
+        const auto cp_path=fs::canonical(root/"ct_pitch_src.npy");
+        check(cp_pin.at("path").str()==cp_path.string() && cp_pin.at("sha256").str()==file_hash(cp_path),
+              "ct_pitch CT not pinned in PREPARE.json");
+        CtPitchOptions cpo;
+        cpo.min_pitch_um=8;
+        cpo.max_pitch_um=30;
+        cpo.window_um=70;
+        cpo.probe_spacing_um=8;
+        cpo.smooth_passes=2;
+        auto unscaled=winding(p_x,n_x,ph_x,geo,2,1,true);
+        inpaint_target(unscaled,4);
+        auto expected=winding(p_x,n_x,ph_x,geo,2,1,true);
+        const auto rep=correct_target_pitch_from_ct(expected,geo,2,ct_fine,ct_fine_geo,cpo);
+        check(rep.probes_valid>0,"winding_ct_pitch streaming fixture produced zero valid probes");
+        check(std::abs(rep.median_pitch_um-16.0)<=0.5,"winding_ct_pitch pitch mismatch");
+        check(expected.target.data!=unscaled.target.data,"winding_ct_pitch did not modify target");
+        inpaint_target(expected,4);
+        check(expected.target.data!=unscaled.target.data,"winding_ct_pitch lost effect after inpaint");
+        compare(op.output,expected);
+
+        // Tamper with ct_pitch CT file and verify resume is rejected.
+        std::ofstream(root/"ct_pitch_src.npy",std::ios::app)<<"x";
+        reject([&]{scroll_prepare(wf_cp,op);});
+        fs::remove(root/"ct_pitch_src.npy");
+        fs::remove(root/"prob_x.npy");
+        fs::remove(root/"normal_x.npy");
+        fs::remove(root/"phase_x.npy");
+    }
     {
         // Overlapping 2-tile mosaic on the same [3,5,65] lattice with partial local cancellation.
         auto tile_dir=root/"tiles";
@@ -419,27 +517,41 @@ void exercise(const Path& root) {
     auto pinned=read_json(op.output/"complete/solve.json").at("initial");
     check(pinned.at("path").str()==fs::canonical(root/"phase.npy").string() &&
           pinned.at("sha256").str()==file_hash(root/"phase.npy"),"external term changed");
+    op.output=root/"rejected";
+    auto document=read_json(wf).object();
+    auto reject_solver=[&](const Json& settings) {
+        document["solver"]=settings;
+        std::ofstream(root/"bad.json")<<Json(document).dump();
+        reject([&]{scroll_prepare(root/"bad.json",op);});
+        check(!fs::exists(op.output),"invalid solver left preparation output");
+    };
+    for (auto bad:{R"({"device":["cuda:1","cuda:1"]})",R"({"workers":0})",
+                   R"({"device":"cuda:0","workers":2})",R"({"robust_delta":0})",
+                   R"({"dtype":"float32"})",R"({"halo":2})",R"({"local_rtol":0})",
+                   R"({"preconditioner":"x"})",R"({"rtol":2})"})
+        reject_solver(parse_json(bad));
+    for (auto key:{"dtype","halo","chunk","local_maxiter","local_rtol","maxiter","preconditioner","rtol"})
+        for (auto value:{"null","false"})
+            reject_solver(parse_json("{"+quote_json(key)+":"+value+"}"));
     for (const auto& extra:{R"(,"ct":"ct.npy")",R"(,"surprise":1)",R"(,"threshold":1)",
-                           R"(,"solver":{"device":["cuda:1","cuda:1"]})",
-                           R"(,"solver":{"workers":0})",R"(,"solver":{"device":"cuda:0","workers":2})",
                            R"(,"pair_weight":3)",R"(,"reference":"phase.npy")",
-                           R"(,"winding_confidence_weights":true,"winding":{"probability":"prob.npy","normal":"normal.npy","phase":"phase.npy","confidence_weights":true})",
-                           R"(,"solver":{"robust_delta":0}})"}) {
-        op.output=root/"rejected";
+                           R"(,"inpaint_target_passes":65)",
+                           R"(,"ct_pitch":{"ct":"prob.npy","min_pitch_um":20,"max_pitch_um":10})",
+                           R"(,"ct_pitch":{"ct":"prob.npy","min_scale":1.2})",
+                           R"(,"winding_confidence_weights":true,"winding":{"probability":"prob.npy","normal":"normal.npy","phase":"phase.npy","confidence_weights":true})"}) {
         auto spec_body = std::string_view(extra).find("\"winding\"") != std::string_view::npos
             ? std::string(extra + 1)
-            : (std::string_view(extra) == R"(,"solver":{"robust_delta":0}})"
-                ? spec + R"(,"solver_bad":1)"
-                : spec + extra);
-        if (std::string_view(extra) == R"(,"solver":{"robust_delta":0}})") {
-            std::ofstream(root/"bad.json")<<R"({"schema":"sprezzatura-native-v1","frame":"synthetic","sheet_step":2,"calibration":"anisotropic","grid":{"shape_zyx":[3,5,65],"origin_xyz":[10,20,-5],"spacing_xyz":[2,3,4]},"solver":{"robust_delta":0},)"<<spec<<"}";
-            reject([&]{scroll_prepare(root/"bad.json",op);});
-            check(!fs::exists(op.output),"invalid recipe left output");
-            continue;
-        }
+            : spec + extra;
         auto path=recipe(root,"bad",spec_body);
         reject([&]{scroll_prepare(path,op);});
         check(!fs::exists(op.output),"invalid recipe left output");
+    }
+    for (const auto& non_winding:{
+             R"("ct":"ct.npy","inpaint_target_passes":4)",
+             R"("ct":"ct.npy","ct_pitch":{"ct":"prob.npy"})"}) {
+        auto path=recipe(root,"bad_nw",non_winding);
+        reject([&]{scroll_prepare(path,op);});
+        check(!fs::exists(op.output),"non-winding recipe accepted winding-only option");
     }
     save_array(root/"zero.npy",scalar(0));
     const auto empty=recipe(root,"zeros",R"("winding":{"probability":"zero.npy",

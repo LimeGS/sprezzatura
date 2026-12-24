@@ -44,6 +44,8 @@ extern "C" {
 #define SZ_BUSY (-2)
 /// The library could not allocate the result. The command may have run.
 #define SZ_NO_MEMORY (-3)
+/// The geometry filter requires a supported floating point environment.
+#define SZ_FP_ENVIRONMENT (-4)
 
 /// Return SZ_ABI_VERSION.
 SZ_NODISCARD SZ_API uint32_t sz_abi_version_v1(void);
@@ -57,6 +59,13 @@ SZ_NODISCARD SZ_API const char* sz_catalogue_v1(void);
 /// terminating NUL into sha256. Return 0, or -1 when the library cannot be read.
 SZ_NODISCARD SZ_API int sz_identity_v1(char sha256[65]);
 
+/// Filter 1..65536 geometry rows. Mode 0: coverage, 1: orientation, 2: contact.
+/// Each row has 24 doubles. Supply disjoint, non-null caller-owned buffers.
+/// Write one signed byte per row (-1 unresolved, 0 false, 1 true). Thread-safe.
+/// Return 0, SZ_INVALID for a bad mode, count or pointer, or SZ_FP_ENVIRONMENT for an
+/// unsupported floating point environment. Failure leaves codes unchanged.
+SZ_NODISCARD SZ_API int sz_classify_predicates_v1(int mode, size_t count, const double* rows, int8_t* codes);
+
 /// Decode a half-open ZYX crop of a local three-dimensional NPY or Zarr
 /// array. The caller owns three size_t values in each bound and exactly
 /// count doubles in destination, in C order. Keep the source immutable.
@@ -67,6 +76,7 @@ SZ_NODISCARD SZ_API int sz_read_crop_f64_v1(const char* path, const size_t* lo,
 
 /// Run one command. args holds the words after the program name, exactly as
 /// on the command line, for example {"run", "--config", "r.json", "--output", "out"}.
+/// Each word is a NUL-terminated C string. Reject embedded NULs before conversion.
 /// Pass separate result and error slots. The word count must be below INT_MAX.
 /// On return *result holds the text the command printed, possibly empty, and
 /// *error holds "<class> error: <text>" after a failure or NULL. Release both
@@ -75,6 +85,9 @@ SZ_NODISCARD SZ_API int sz_read_crop_f64_v1(const char* path, const size_t* lo,
 /// tolerance, 5 warning, 6 failed run,
 /// 128 + signal after sz_cancel_v1), or SZ_INVALID, SZ_BUSY or SZ_NO_MEMORY.
 /// The call does not install signal handlers. The `mcp` server is refused.
+/// With WF_CURL, {"remote","list"} discovers Studio tools and
+/// {"remote","call","--tool",name,"--arguments",json} calls one tool.
+/// Inspect *result for Studio error details even when the command returns 1.
 SZ_NODISCARD SZ_API int sz_run_v1(const char* const* args, size_t count, char** result, char** error);
 
 /// Ask the active sz_run_v1 call to stop at its next checkpoint, as the first

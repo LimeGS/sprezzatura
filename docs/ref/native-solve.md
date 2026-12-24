@@ -53,7 +53,35 @@ mode, the quadratic workflow fixes node 0 at zero. The relations solver chooses 
 of each frozen system separately. Independent verification uses the gauge
 of the original objective.
 
+For a native recipe, add `indptr_v1` to a `constraints` or `lower` NPZ
+archive to select CSR. Supply integer vectors `nodes` and `indptr_v1` and
+a matching flat vector of `coefficients`. Offsets MUST start at zero,
+increase or stay equal and end at the length of `nodes`. Each row MUST
+contain at most 65,536 strictly increasing flat node indices. Empty rows
+are valid. Both archives require `weights` and `targets`. Only `constraints`
+requires `shape_zyx` and `groups`. Omit `indptr_v1` for rectangular slots.
+Lower bounds require the relations solver.
+Group labels in these archives MUST be signed 64-bit values from `-1`
+through `2^63-1` that convert to binary64 exactly. For example, `2^54`
+is valid. The reader rejects `2^54+1` before two labels can merge.
+
 ## Profiles
+
+For resident solves, select `native-v1` or `python-v1` through
+`wf_solver_profile_v1`, `SolveOptions::profile`, Python `field.solver_profile`
+or `solver.profile` in a recipe. Set explicit overrides after loading
+the profile. Omitting the profile retains each interface's legacy defaults.
+Persistent sessions reject resident profiles. A returned field can be an
+approximation. Inspect `converged` before accepting it. For relations,
+`outer_iterations` counts outer updates and `inner_iterations` counts the
+last inner solve. `iterations` retains its original unit in each adapter.
+Python uses `last_inner_solve`. The recipe and C++ use outer updates.
+The C function `wf_relations_solve_history_v1` can fill one count per
+outer update. C++ returns the counts in `Solution::inner_history`.
+Python exposes `outer_history[i]["inner_iterations"]`. Python and the
+recipe report their sum as `total_inner_iterations`. The recipe includes
+`inner_history` through 4096 updates. A longer successful solve writes
+the counts to `field/data/inner_history.npy` as signed 64-bit integers.
 
 The defaults in `wf/workflow.hpp` select CPU `float64` Jacobi PCG,
 `rtol=1e-8` and `maxiter=4000`. The relative tolerance is positive.
@@ -75,6 +103,12 @@ disable the coarse space or at least 2 to enable it. `coarse_kind` and
 supported hard-value mask. For relations, `iterations` counts outer
 iterations and `maxiter` limits each inner solve. `outer_iterations`
 sets the outer budget from 1 through 1,000,000. The default is 20.
+
+The five-argument C++ `solve_schwarz` overload reports the iteration
+and relative residual from iteration zero. Returning a nonzero integer
+stops the solve and returns `std::nullopt`. Exceptions propagate to the
+caller. A resident workflow that observes a stop during Schwarz retains
+the `prepare` stage. Resume restarts the field solve from its input.
 
 The default Schwarz settings use `chunk=32`, `halo=4`,
 `local_rtol=1e-3`, `local_maxiter=4000`, `restricted=false` and

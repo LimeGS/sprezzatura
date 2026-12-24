@@ -18,6 +18,8 @@ reject() {
 }
 invoke doctor | grep -q '"python_required":false'
 invoke wfrows --help >"$temp/help"
+invoke wfrows -h >"$temp/short-help"
+cmp "$temp/help" "$temp/short-help"
 # The terminal wrapper owns diagnostics and events. An unconverged
 # checkpoint remains readable and has the prepared solver's exit code 2.
 ramp=$(dirname "$0")/../../engine/tests/ramp.rows
@@ -99,6 +101,14 @@ invoke export-spiral-crossings --config "$d/crossings.json" --output "$d/crossin
 grep -q '"rays":64' "$temp/rays"
 grep -q '"crossings":384' "$temp/rays"
 invoke --help >"$temp/help"
+invoke -h | cmp - "$temp/help"
+invoke --version | grep -q sprezzatura-sdk-catalogue-v1
+invoke prepared resume --help | grep -q -- --until
+invoke scroll run -h | grep -q -- --keep-sweeps
+invoke scroll merge --help >"$temp/merge-help"
+if grep -Eq -- '--(source|iterations)' "$temp/merge-help"; then exit 1; fi
+reject scroll merge --config "$d/recipe.json" --output "$temp/bad-merge" --iterations 0
+test ! -e "$temp/bad-merge"
 for tool in export-uvw correct-field calibrate-spiral export-spiral-crossings; do
     grep -q "$tool" "$temp/help"
     reject "$tool" --config "$d/calibration.json" --output "$d/bad" --unknown 3
@@ -152,6 +162,14 @@ reject verify --output "$cursor"
 reject resume --output "$cursor"
 invoke field --source "$d/ct.npy" --voxel-um 1 --sheet-step 1 --frame test \
     --calibration synthetic --output "$temp/direct" | grep -q '"converged":true'
+cat >"$d/inline.json" <<'EOF'
+{"schema":"sprezzatura-inline-v1","source":"ct.npy","voxel-um":1,
+ "sheet-step":1,"frame":"test","calibration":"synthetic"}
+EOF
+invoke run --config "$d/inline.json" --output "$temp/inline" | grep -q '"converged":true'
+cmp "$temp/direct/field/data/field.npy" "$temp/inline/field/data/field.npy"
+sed 's/1,"frame"/1,"unrecognized":0,"frame"/' "$d/inline.json" > "$d/invalid.json"
+reject plan --config "$d/invalid.json"
 printf tampered >> "$d/ct.npy"
 reject verify --output "$original"
 reject resume --output "$original"

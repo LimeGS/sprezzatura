@@ -12,6 +12,7 @@ namespace wf::flow {
 /// and curves stay in memory. Only `fibres.bin` and `fibres.json` reach the
 /// new output directory. Give one device per worker, separated by commas.
 /// The JSON result reports TRACED or STOPPED. A stopped run cannot resume.
+/// A nonempty precision_profile overrides the inherited file for this call only.
 std::string fibre_stream(const Path& config,const Path& provider,const Path& checkpoint,
-                         const std::string& devices,const RunOptions&);
+                         const std::string& devices,const RunOptions&,const Path& precision_profile = {});
 } // namespace wf::flow

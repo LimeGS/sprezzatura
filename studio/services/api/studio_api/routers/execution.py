@@ -15,7 +15,7 @@ from studio_contracts.digests import digest
 from ..auth import CurrentPrincipal, DbSession
 from ..db import SessionLocal
 from ..errors import ApiError
-from ..models import ActionRequest, Artifact, Attempt, Run
+from ..models import ActionRequest, Artifact, Attempt, Experiment, ExperimentTrial, Run
 from ..schemas import ActionCreate, CoverageRequest, PlanCreate, RecipeValidateRequest, RunCreate
 from ..services import artifacts as artifacts_service
 from ..services import idempotency
@@ -63,6 +63,18 @@ def validate(payload: RecipeValidateRequest, context: ViewerProject, session: Db
 def input_coverage(payload: CoverageRequest, context: ViewerProject, session: DbSession) -> dict:
     from ..services.coverage import input_coverage as calculate
 
+    # Older clients send preview bounds. Only producer metadata determines coverage.
+    for section, unknown in (
+        (
+            "parameters",
+            payload.parameters.keys()
+            - {"scroll", "scan", "level", "voxel_um", "lasagna_input", "fibres", "shape_zyx", "coverage"},
+        ),
+        ("input_revisions", payload.input_revisions.keys() - {"field", "source", "lasagna_input", "fibres"}),
+    ):
+        if unknown:
+            key = f"{section}.{min(unknown)}"
+            raise ApiError(422, "COVERAGE_INPUT_INVALID", f"Unknown coverage key: {key}", field_path=key)
     result = calculate(session, context.project.id, payload.parameters, payload.input_revisions)
     return {key: value for key, value in result.items() if key != "ct_source"}
 
@@ -171,10 +183,17 @@ def list_runs(
         statement = statement.where(Run.state == state)
     if operation_id:
         statement = statement.where(Run.operation_id == operation_id)
+    if experiment_id is not None:
+        trials = (
+            select(ExperimentTrial.run_id)
+            .join(Experiment)
+            .where(Experiment.id == experiment_id, Experiment.project_id == context.project.id)
+        )
+        statement = statement.where(Run.id.in_(trials))
     if q:
         statement = statement.where(func.lower(Run.name).like(f"%{q.lower()}%"))
-    total = session.scalar(select(func.count(Run.id)).where(Run.project_id == context.project.id))
-    rows = list(session.scalars(statement.order_by(Run.created_at.desc()).offset(offset).limit(limit + 1)))
+    total = session.scalar(statement.with_only_columns(func.count(Run.id)))
+    rows = list(session.scalars(statement.order_by(Run.created_at.desc(), Run.id).offset(offset).limit(limit + 1)))
     has_more = len(rows) > limit
     rows = rows[:limit]
     return {
@@ -344,14 +363,16 @@ def run_events(
             if await request.is_disconnected():
                 break
             with SessionLocal() as live:
-                events = runs_service.list_events(live, run_id, cursor, limit)
                 current = live.get(Run, run_id)
+                events = runs_service.list_events(live, run_id, cursor, limit)
                 if events:
                     for event in events:
                         cursor = event["id"]
                         yield f"id: {event['id']}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n"
                 elif current is not None:
                     yield ": keepalive\n\n"
+                if len(events) == limit:
+                    continue
                 if current is not None and current.state in runs_service.TERMINAL_RUN_STATES:
                     yield (
                         "event: terminal\n"
@@ -373,7 +394,8 @@ def run_logs(
     context: ViewerProject,
     session: DbSession,
     stream: str = Query(default="stdout", pattern="^(stdout|stderr|both|lasagna|lasagna_bounded|fibres|surfaces)$"),
-    offset: int = Query(default=0, ge=0),
+    offset: int = Query(default=0, ge=0, le=(1 << 63) - 1),
+    cursor: str | None = Query(default=None, max_length=128),
     limit: int = Query(default=65536, ge=1, le=1 << 20),
     tail: bool = False,
     attempt_id: str | None = None,
@@ -393,6 +415,7 @@ def run_logs(
         attempt=attempt,
         tail=tail,
         historical=bool(attempt and latest and attempt.id != latest.id),
+        cursor=cursor,
     )
 
 

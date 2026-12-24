@@ -360,8 +360,12 @@ unchanged isolevel classification can coexist with a changed UV raster.
 ## Native streams
 
 Opt in for one invocation with the path to a validated JSON profile. The
-normal worker remains unchanged when the variable is unset. The CLI also
-accepts `--precision-profile FILE` on `fibres` and `winding`. For CPU Winding
+normal worker remains unchanged when the variable is unset. The CLI and
+command SDKs accept `--precision-profile FILE` on `fibres` and `winding`.
+Python uses `precision_profile=path`. The explicit file takes precedence
+over the inherited variable in the provider and its identity probe. The
+coordinator leaves the caller's environment unchanged. Winding requires
+the provider to attest the file digest for each device. For CPU Winding
 set `SPREZZATURA_NN_PRECISION=bf16` with either method.
 
 ```sh

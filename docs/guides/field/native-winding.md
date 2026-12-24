@@ -27,6 +27,7 @@ is missing, the command fails.
 | `readers` | half the CPU budget, 1 to 64 | CT read threads |
 | `writers` | a quarter of the CPU budget, 1 to 16 | archive write threads |
 | `engine` | plan `compile` | Stream protocol setting: `eager` or `compile` |
+| `robust_sync` | `false` | Use radial coherence when synchronising signs. |
 
 ## Flow
 
@@ -40,10 +41,10 @@ is missing, the command fails.
    (`sprezzatura-nn winding-surface DEVICE CHECKPOINT STAGE
    --stream RATIO SPACING INVALID BATCH ENGINE`) reduces each window to
    oriented normals, phase, unsmoothed phase
-   gradient, feather and embedding at every field node. Air windows get empty arrays
-   without the model. The reply is one uncompressed NPZ per window, the same archive the
-   Python scroll path writes. The [native model worker](native-networks.md) also serves
-   this protocol. WSM v3 and v2 fixtures have no embedding.
+   gradient, feather weights and optional embedding at each field node.
+   For air windows the [native model worker](native-networks.md) skips inference
+   and writes zero prediction maps with the planned node shape and feather weights.
+   The reply is one uncompressed NPZ per window. WSM v3 and v2 fixtures have no embedding.
    The native worker prefers the averaged `ema_model` weights of v2. It uses raw
    `model` weights only when the checkpoint contains no averaged tensors. If both
    groups are present, the worker checks matching parameter names and shapes in
@@ -55,12 +56,16 @@ is missing, the command fails.
    every tile omits the embedding. Otherwise AFV needs at least two channels.
    Synchronisation computes the signed agreement of every
    pair of neighbouring windows (the core's `compute_overlap_coupling`), solves the Z2
-   signs with the native spanning forest, spectral rounding and local flips, and turns the
-   whole grid so that the phase gradient points away from the scroll centre in XY (the
-   merge's `radial_xy` anchor). With that gauge a scroll merge flips no tile.
+   signs with the native spanning forest, spectral rounding and local flips.
+   With positive surface weight, the `radial_xy` rule selects one global
+   sign from the radial flux about the weighted XY centre of the samples.
+   With zero weight, `sync.outward.applied` is false and the reason is
+   `no surface`. An all-air grid gives no orientation. On a crop the
+   centre can be far from the scroll axis. Check orientation against
+   independent references.
 6. `winding_tiles.json` (`winding-tiles-v1`) lists the tiles, `tile_signs` and the audit.
-   Field tiles of the Python scroll plan and native resident grids import it with a box
-   filter.
+   The native resident and disk importers select tiles by their intersection
+   with the requested grid.
 
 ## Recovery and publication
 
@@ -92,6 +97,12 @@ Keep them with the original workspace. Use a fresh plan for native execution.
 The host checks the provider executable digest and the identity reply separately.
 A compiled worker declares support by retaining the schema string in its binary.
 The native worker reports its effective precision, layout, input scale and backend.
+The command summary separates `requested_engine` (`eager` or `compile`)
+from `effective_engine` (`native` for the native worker, `null` without
+an identity reply). The receipt retains the request in `identity.engine`
+and the implementation in `identity.runtime.devices[device].engine`.
+A device that echoes a different `requested_engine` or reports a precision
+profile digest without a selected profile stops inference.
 A script can declare `# sprezzatura-winding-identity-v1` in its
 first 512 bytes. The host runs that provider with `--winding-identity ENGINE DEVICE...`
 before any inference. It reads a little-endian uint32 byte count and up to 65536 bytes
@@ -122,7 +133,8 @@ transport and the bounded channel shared with `sprezzatura fibres`.
   but ignore the signs.
 - Several disconnected components are turned outward together, not one by one.
 - The CT must be a local uint8 copy; remote Zarr is not read.
-- No GPU run and no real scan back these statements yet.
+- See [verification and limits](../../migration/STATUS.md#verification-and-limits)
+  for the tested GPU profiles. Physical sheet identity requires a separate review.
 
 ## CT concurrency
 

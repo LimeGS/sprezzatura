@@ -841,8 +841,12 @@ Json import_original(const Json& request,const Path& base,std::map<Path,std::str
     return Json(normalized);
 }
 
-void validate_ct(const Json& identity,const Path& path,Geometry geom,std::map<Path,std::string>& inputs) {
-    auto source=fs::canonical(identity.at("source").str());
+std::string ct_metadata(const Path& source,const Path& path) {
+    const auto attrs=source/".zattrs";
+    return digest(Json(Json::List{fs::exists(attrs)?read_json(attrs):Json{},read_json(path/".zarray")}));
+}
+
+void validate_ct(const Json& identity,const Path& source,const Path& path,Geometry geom,std::map<Path,std::string>& inputs) {
     auto level=identity.at("level").size_value();
     auto expected=source/std::to_string(level);
     if(level==0 && !fs::exists(expected/".zarray")) expected=source;
@@ -854,12 +858,8 @@ void validate_ct(const Json& identity,const Path& path,Geometry geom,std::map<Pa
     for(std::size_t d=0;d<shape.size();d++)
         require(shape[d]==dims[d].size_value(),"Original CT dimensions changed");
     auto attrs=source/".zattrs";
-    Json a;
-    if(fs::exists(attrs)) {
-        inputs[attrs]=file_hash(attrs);
-        a=read_json(attrs);
-    }
-    require(digest(Json(Json::List{a,read_json(path/".zarray")}))==identity.at("metadata_sha256").str(),
+    if(fs::exists(attrs)) inputs[attrs]=file_hash(attrs);
+    require(ct_metadata(source,path)==identity.at("metadata_sha256").str(),
             "Original CT metadata changed");
 }
 
@@ -959,11 +959,18 @@ std::vector<uvw_detail::Result> uvw_detail::resolve(
     return results;
 }
 
-std::string export_uvw(const Path& config,const Path& output) {
+static std::string export_stack(const Path& config,const Path& output,bool project) {
     std::map<Path,std::string> inputs;
     auto request=read_json(config);
     bool original=request.at("reference").has("original");
     auto cfg=original?import_original(request,config.parent_path(),inputs):request;
+    if (project && original) {
+        auto normalized=cfg.object();
+        auto ref=cfg.at("reference").object();
+        ref["map"]=str(request.at("reference").at("original").str()+"/map.npz");
+        normalized["reference"]=Json(std::move(ref));
+        cfg=Json(std::move(normalized));
+    }
     keys(cfg,{"field","mask","ct","grid","ct_grid","levels","reference","output_frame","canvas_samples"});
     const auto& r=cfg.at("reference");
     keys(r,{"mesh","map","map_sha256","w","span_um","u0_um","v_top_um"});
@@ -989,7 +996,7 @@ std::string export_uvw(const Path& config,const Path& output) {
     Object digests;
     for(const auto& [path,hash]:inputs) {
         require(!inside(root,path) && !inside(path,root),"UVW reference/output overlap");
-        digests[path.string()]=str(hash);
+        digests[project ? path.lexically_relative(fs::canonical(config).parent_path()).string() : path.string()]=str(hash);
     }
     auto source=[&](const Json& object,const std::string& key) {
         auto& spec=object.at(key);
@@ -1017,9 +1024,24 @@ std::string export_uvw(const Path& config,const Path& output) {
     Volume ct(ct_path,cfg.has("ct_grid")?grid(cfg.at("ct_grid")):geometry);
     if(original) {
         auto id=read_json(sheet.parent_path()/"LEVEL.json").at("identity").at("ct");
-        for(const auto& parent:{sheet.parent_path().parent_path(),fs::canonical(id.at("source").str())})
+        // Never resolve an Original writer's host path in a worker.
+        const Path recorded=id.at("source").str();
+        Path source_root;
+        if (project) {
+            source_root=ct_path;
+            const auto parent=ct_path.parent_path();
+            const auto level=id.at("level").size_value();
+            // For 0/0 the receipt identifies which directory supplies the attributes.
+            if (recorded.filename()==parent.filename() && ct_path.filename()==std::to_string(level) &&
+                parent!=fs::canonical(config).parent_path() &&
+                (level!=0 || recorded.filename()!=ct_path.filename() ||
+                 ct_metadata(ct_path,ct_path)!=id.at("metadata_sha256").str()))
+                source_root=parent;
+            require(recorded.filename()==source_root.filename(),"Original CT source name mismatch");
+        } else source_root=fs::canonical(recorded);
+        for(const auto& parent:{sheet.parent_path().parent_path(),source_root})
             require(!inside(root,parent) && !inside(parent,root),"UVW publication root overlap");
-        validate_ct(id,ct_path,ct.geom,inputs);
+        validate_ct(id,source_root,ct_path,ct.geom,inputs);
     }
     auto mesh=r.has("mesh")?read_obj(sheet):from_map(sheet,frame);
     Index index(mesh);
@@ -1098,5 +1120,13 @@ std::string export_uvw(const Path& config,const Path& output) {
         {"global_invertibility_proven",Json(false)}});
     commit(root/"UVW.json",result,finalized);
     return result.dump();
+}
+
+std::string export_uvw(const Path& config,const Path& output) {
+    return export_stack(config,output,false);
+}
+
+std::string export_project_uvw(const Path& config,const Path& output) {
+    return export_stack(config,output,true);
 }
 } // namespace wf::flow

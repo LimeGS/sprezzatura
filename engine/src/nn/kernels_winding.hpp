@@ -96,6 +96,9 @@ struct FieldNode {
     float *probability, *aligned, *node_phase;
     double* node_gradient;
     std::uint16_t* node_embedding;
+    const double* fallback_sign_ptr = nullptr;  // optional device sign pointer (zero D2H)
+    const float* smooth_f32 = nullptr;          // optional FP32 smoothed gradient buffer
+    unsigned int* nonfinite_flag = nullptr;     // optional device atomic flag
 
     // The embedding of one grid cell, normalised over its channels.
     WF_NN_FN float cell(Size c, Size z, Size y, Size x, float* scale, bool* known) const {
@@ -115,21 +118,33 @@ struct FieldNode {
     WF_NN_FN void operator()(Size node) const {
         const Size v = win.d*win.h*win.w;
         const Size z = node/(nh*nw)*ratio, y = node/nw%nh*ratio, x = node%nw*ratio, i = (z*win.h+y)*win.w+x;
-        probability[node] = surface(band, band_map, win, i, ct, invalid);
-        node_phase[node] = phase.get(phase_map.at(win.n, 0, win.padded(i)));
+        const float prob = surface(band, band_map, win, i, ct, invalid);
+        const float ph = phase.get(phase_map.at(win.n, 0, win.padded(i)));
+        probability[node] = prob;
+        node_phase[node] = ph;
         double unit[3];
         unit_normal(normal, normal_map, win, i, unit);
-        const double dot = unit[0]*smooth[i] + unit[1]*smooth[v+i] + unit[2]*smooth[2*v+i];
-        const double sign = fabs(dot) > 1e-6 ? (dot >= 0 ? 1. : -1.) : fallback;
+        const double sx = smooth_f32 ? double(smooth_f32[i]) : smooth[i];
+        const double sy = smooth_f32 ? double(smooth_f32[v+i]) : smooth[v+i];
+        const double sz = smooth_f32 ? double(smooth_f32[2*v+i]) : smooth[2*v+i];
+        const double dot = unit[0]*sx + unit[1]*sy + unit[2]*sz;
+        const double fb = fallback_sign_ptr ? *fallback_sign_ptr : fallback;
+        const double sign = fabs(dot) > 1e-6 ? (dot >= 0 ? 1. : -1.) : fb;
         double again[3], norm = 0;
+        bool bad = !std::isfinite(prob) || !std::isfinite(ph);
         for (int c = 0; c < 3; ++c) {
             again[c] = double(float(unit[c]*sign));
             norm += again[c]*again[c];
-            node_gradient[3*node+Size(c)] = gradient[Size(c)*v+i];
+            const double gv = gradient[Size(c)*v+i];
+            node_gradient[3*node+Size(c)] = gv;
+            if (!std::isfinite(gv)) bad = true;
         }
         norm = sqrt(norm);
-        for (int c = 0; c < 3; ++c)
-            aligned[3*node+Size(c)] = norm > 1e-8 ? float(again[c]/(norm < 1e-12 ? 1e-12 : norm)) : 0.f;
+        for (int c = 0; c < 3; ++c) {
+            const float av = norm > 1e-8 ? float(again[c]/(norm < 1e-12 ? 1e-12 : norm)) : 0.f;
+            aligned[3*node+Size(c)] = av;
+            if (!std::isfinite(av)) bad = true;
+        }
         // Embedding: resized to the padded window when its head runs at a lower resolution.
         const Size channels = embedding_map.c;
         const bool direct = ed == pd && eh == win.ph && ew == win.pw;
@@ -143,24 +158,33 @@ struct FieldNode {
         float scales[8];
         bool known[8]{false, false, false, false, false, false, false, false};
         if (direct) {
-            for (Size c = 0; c < channels; ++c) node_embedding[node*channels+c] = to_half(cell(c, z, y, x, scales, known));
-            return;
+            for (Size c = 0; c < channels; ++c) {
+                const std::uint16_t h = to_half(cell(c, z, y, x, scales, known));
+                node_embedding[node*channels+c] = h;
+                if ((h & 0x7c00) == 0x7c00) bad = true;
+            }
+        } else {
+            const auto value = [&](Size c) {
+                const float low = (cell(c, z0, y0, x0, scales, known)*(1-fx) + cell(c, z0, y0, x1, scales+1, known+1)*fx)*(1-fy) +
+                                  (cell(c, z0, y1, x0, scales+2, known+2)*(1-fx) + cell(c, z0, y1, x1, scales+3, known+3)*fx)*fy;
+                const float high = (cell(c, z1, y0, x0, scales+4, known+4)*(1-fx) + cell(c, z1, y0, x1, scales+5, known+5)*fx)*(1-fy) +
+                                   (cell(c, z1, y1, x0, scales+6, known+6)*(1-fx) + cell(c, z1, y1, x1, scales+7, known+7)*fx)*fy;
+                return low*(1-fz) + high*fz;
+            };
+            float squares = 0;
+            for (Size c = 0; c < channels; ++c) {
+                const float e = value(c);
+                squares += e*e;
+            }
+            const float length = sqrtf(squares);
+            const float scale = 1/(length < 1e-6f ? 1e-6f : length);
+            for (Size c = 0; c < channels; ++c) {
+                const std::uint16_t h = to_half(value(c)*scale);
+                node_embedding[node*channels+c] = h;
+                if ((h & 0x7c00) == 0x7c00) bad = true;
+            }
         }
-        const auto value = [&](Size c) {
-            const float low = (cell(c, z0, y0, x0, scales, known)*(1-fx) + cell(c, z0, y0, x1, scales+1, known+1)*fx)*(1-fy) +
-                              (cell(c, z0, y1, x0, scales+2, known+2)*(1-fx) + cell(c, z0, y1, x1, scales+3, known+3)*fx)*fy;
-            const float high = (cell(c, z1, y0, x0, scales+4, known+4)*(1-fx) + cell(c, z1, y0, x1, scales+5, known+5)*fx)*(1-fy) +
-                               (cell(c, z1, y1, x0, scales+6, known+6)*(1-fx) + cell(c, z1, y1, x1, scales+7, known+7)*fx)*fy;
-            return low*(1-fz) + high*fz;
-        };
-        float squares = 0;
-        for (Size c = 0; c < channels; ++c) {
-            const float e = value(c);
-            squares += e*e;
-        }
-        const float length = sqrtf(squares);
-        const float scale = 1/(length < 1e-6f ? 1e-6f : length);
-        for (Size c = 0; c < channels; ++c) node_embedding[node*channels+c] = to_half(value(c)*scale);
+        if (bad && nonfinite_flag) *nonfinite_flag = 1u;
     }
 };
 

@@ -180,7 +180,8 @@ provide disk-backed iteration state.
 ## Two-device sweeps
 
 The native workflow accepts `solver.device` as a list such as
-`["cuda:0","cuda:1"]` for disk sweeps and resident solves. The GPU campaign
+`["cuda:0","cuda:1"]` for disk sweeps. A resident `field` solve takes a
+single device string such as `"cuda:0"`. The GPU campaign
 runs `workflow_sweeps_test --devices 2`, which compares one-device and
 two-device replays and requires identical fields and replay receipts. See
 [parallel windows and CUDA](../guides/field/native-sweeps.md#parallel-windows-and-cuda)

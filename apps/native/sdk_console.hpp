@@ -20,4 +20,5 @@ struct Options {
 
 int session(const Options& options, const std::string& program);
 Json probe(const Options& options, const std::string& program);
+Json transfer_generation(const Options& options);
 } // namespace sdk

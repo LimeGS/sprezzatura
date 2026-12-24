@@ -175,6 +175,31 @@ Array read_winding_member(const Source& source) {
 }
 
 namespace {
+// Between consecutive tile boundaries the set of covering boxes is constant.
+// Sweep those slabs without allocating a mask the size of the scroll.
+bool covers_grid(const std::vector<Predictions>& tiles, const Shape& shape,
+                 const std::set<std::size_t>& indices, int axis) {
+    struct Boundary { std::size_t at, index; bool start; };
+    std::vector<Boundary> bounds;
+    bounds.reserve(2*indices.size());
+    for (auto i:indices) {
+        const auto lo=tiles[i].offset[axis];
+        bounds.push_back({lo,i,true});
+        bounds.push_back({lo+tiles[i].probability.winding_shape[axis],i,false});
+    }
+    std::sort(bounds.begin(),bounds.end(),[](auto a,auto b){return a.at<b.at;});
+    std::set<std::size_t> active;
+    std::size_t previous=0;
+    for (auto [at,i,start]:bounds) {
+        if (at>previous && (active.empty() || (axis<2 && !covers_grid(tiles,shape,active,axis+1))))
+            return false;
+        if (start) active.insert(i);
+        else active.erase(i);
+        previous=at;
+    }
+    return previous==shape[axis];
+}
+
 void parse_winding(Recipe& r, const Path& manifest, bool resident) {
     if (!r.predictions.empty()) throw Error("multiple winding prediction sources");
     const auto path=fs::canonical(manifest);
@@ -209,6 +234,8 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
         !(j.at("voxel_um").number()>0)) throw Error("invalid winding manifest schema, frame or voxel size");
     spacing(j,r.source_geometry());
     if (j.has("model")) (void)j.at("model").str();
+    if (j.has("sync") && !j.at("sync").is_object())
+        throw Error("winding_manifest.sync: expected JSON object");
     for (auto name : {"checkpoint_sha256","ct_sha256"}) {
         if (!j.has(name)) continue;
         const auto& digest=j.at(name).str();
@@ -221,7 +248,6 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
             throw Error("invalid winding grid");
         count*=n;
     }
-    std::vector<bool> covered(resident ? count : 0);
     std::set<std::string> ids;
     std::vector<Predictions> predictions;
     const auto append=[&](const Json& tile,int global_sign) {
@@ -288,11 +314,6 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
         }
         p.sign=global_sign;
         if (global && !p.gradient) throw Error("globally signed winding tile without gradient: " + id);
-        if (resident) for (std::size_t z=0; z<shape[0]; ++z)
-            for (std::size_t y=0; y<shape[1]; ++y) {
-                const auto start=((z+p.offset[0])*r.source_shape()[1]+y+p.offset[1])*r.source_shape()[2]+p.offset[2];
-                std::fill_n(covered.begin()+start,shape[2],true);
-            }
         predictions.push_back(std::move(p));
     };
     if (paged) {
@@ -312,7 +333,9 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
         for (const auto& tile:j.at("tiles").array())
             append(tile,global ? global_signs[index++] : 0);
     }
-    if (predictions.empty() || std::find(covered.begin(),covered.end(),false)!=covered.end())
+    std::set<std::size_t> indices;
+    for (std::size_t i=0;i<predictions.size();++i) indices.emplace_hint(indices.end(),i);
+    if (!covers_grid(predictions,r.source_shape(),indices,0))
         throw Error("winding manifest does not cover the grid");
     r.predictions=std::move(predictions);
     r.inputs=std::move(inputs);

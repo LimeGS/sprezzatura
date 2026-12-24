@@ -1,5 +1,13 @@
-add_executable(sprezzatura-native main.cpp sdk_console.cpp sdk_session.cpp
+add_executable(sprezzatura-native main.cpp sdk_console.cpp sdk_session.cpp sdk_archive.cpp sdk_arrays.cpp
+  "${PROJECT_SOURCE_DIR}/engine/src/storage/checkpoint.cpp"
+  "${PROJECT_SOURCE_DIR}/engine/src/solvers/plan.cpp"
+  "${PROJECT_SOURCE_DIR}/engine/src/solvers/error.cpp"
   "${PROJECT_SOURCE_DIR}/engine/src/workflow/json.cpp")
+find_package(ZLIB QUIET)
+if(ZLIB_FOUND)
+  target_link_libraries(sprezzatura-native PRIVATE ZLIB::ZLIB)
+  target_compile_definitions(sprezzatura-native PRIVATE WF_SDK_ZLIB=1)
+endif()
 target_compile_definitions(sprezzatura-native PRIVATE WF_SDK_CONSOLE=1)
 target_link_libraries(sprezzatura-native PRIVATE wf_cpu OpenSSL::Crypto ${CMAKE_DL_LIBS})
 set_target_properties(sprezzatura-native PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
@@ -9,7 +17,7 @@ install(TARGETS sprezzatura-native RUNTIME DESTINATION bin COMPONENT cpp-solver)
 
 if(WF_WORKFLOW)
   add_executable(sprezzatura workflow.cpp mcp.cpp worker.cpp worker_queue.cpp main.cpp)
-  target_include_directories(sprezzatura PRIVATE "${PROJECT_SOURCE_DIR}/engine/src/workflow")
+  target_include_directories(sprezzatura PRIVATE "${PROJECT_SOURCE_DIR}/engine/src/workflow" "${CMAKE_CURRENT_BINARY_DIR}/sdk")
   target_compile_definitions(sprezzatura PRIVATE WF_EMBED_PREPARED=1)
   target_link_libraries(sprezzatura PRIVATE wf_workflow)
   set_target_properties(sprezzatura PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}")
@@ -44,6 +52,16 @@ if(WF_WORKFLOW)
   target_include_directories(sprezzatura_sdk PUBLIC
     "$<BUILD_INTERFACE:${PROJECT_SOURCE_DIR}/engine/include>" "$<INSTALL_INTERFACE:include>")
   target_compile_definitions(sprezzatura_sdk PRIVATE WF_EMBED_PREPARED=1 SPREZZATURA_SDK=1)
+  if(WF_CURL)
+    find_package(CURL REQUIRED)
+  endif()
+  foreach(target sprezzatura sprezzatura_sdk)
+    target_sources(${target} PRIVATE geometry.cpp remote.cpp)
+    if(WF_CURL)
+      target_link_libraries(${target} PRIVATE CURL::libcurl)
+    endif()
+    target_compile_definitions(${target} PRIVATE WF_ONLINE_FETCH=$<BOOL:${WF_CURL}>)
+  endforeach()
   # Keep every engine C function in the library, then export only sz_* and wf_*_v1.
   target_link_libraries(sprezzatura_sdk PRIVATE
     "$<$<PLATFORM_ID:Darwin>:-Wl,-force_load,$<TARGET_FILE:wf_workflow>>"

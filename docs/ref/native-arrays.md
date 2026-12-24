@@ -64,6 +64,14 @@ unchanged while the workflow runs.
   (default 4) that divides the padded chunk size. Allow one additional
   chunk buffer for unshuffling. The reader restores stored bytes before
   cropping or converting to C order. Other codecs and filters fail explicitly.
+  Studio previews use the same v2 filter order and padded shape for 2D and
+  3D arrays. Each level MUST have a single `.zarray` with explicit
+  `zarr_format`, `order`, `filters` and `compressor`. Use `null` for
+  disabled filters and compression. Duplicate members, mixed v2/v3
+  metadata and integers that lose precision in binary64 fail.
+  Compact or truncated edge chunks fail. A preview marks absent
+  chunks in red and excludes them from intensity statistics. This display
+  mask does not authorize filling a missing input for a numerical solve.
 * For Zarr v3, use one `zarr.json` array with a regular chunk grid.
   The `default` chunk keys start with `c`. The `v2` keys omit this prefix.
   Both accept slash or dot separators. Supply a `bytes` serializer.

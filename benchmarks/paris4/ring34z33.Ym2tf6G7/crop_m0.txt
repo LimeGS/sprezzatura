@@ -1,0 +1,25 @@
+domain=crop mode=0 order=2 spacing_um=34.56 lambda=0.0001 omp_threads=8
+H=59730 V=47141 vertices=34704546 knots=120301 split_edges=0 changed_decisions=0
+z_window_um=[82260.48000000001,82398.72000000002] train_ge1_H=0 train_max_H_turns=0
+shape=5x296x295 nodes=436600 train_traces=798 train_verts=22306 train_sectors_H=4/8 train_sectors_V=4/8
+seen_coeffs=60720 frac=0.1390746678882272 bspline_comps=525 giant_traces=41 (0.05137844611528822) traces_in_360_comps=0
+solve_zslab_ribbon z_slabs=1 ribbon_sum=60720 iters=195 rel_pcg=9.741852045084031e-12 rel_ind=9.741806283380642e-12 setup_sec=1.900144674 pcg_sec=12.874765108 verify_sec=0.26732239 seen_W_span=0.3714909595847147 [0.01129877395702962,0.3827897335417443] live_rss_mb=68.5625 peak_rss_mb=1356.6875
+val_counts H_pts=2072 H_sup=25 H_fill=2047 V_pts=3008 V_sup=57 V_fill=2951 sectors_H=3/8 sectors_V=4/8
+val_H_raw_jitter=0/2056 val_H_nonpos_on_advancing all=0/2056 strict_sup=0/20
+val_H_all count=16 over_0.1=0 med=4.375517950849783e-06 p95=0.0002218274258091457 max=0.0002218274258091457
+val_H_strict_sup count=4 over_0.1=0 med=1.127768043951427e-07 p95=1.537398126444378e-07 max=1.537398126444378e-07
+val_H_reg_fill count=16 over_0.1=0 med=4.375517950849783e-06 p95=0.0002218274258091457 max=0.0002218274258091457
+val_V_all count=207 over_0.1=0 med=1.131392962760991e-06 p95=9.952315036684811e-06 max=0.0001683245828048852
+val_V_strict_sup count=7 over_0.1=0 med=4.457201177587855e-08 p95=3.435078299723893e-07 max=3.435078299723893e-07
+val_V_reg_fill count=202 over_0.1=0 med=1.168956452163306e-06 p95=9.952315036684811e-06 max=0.0001683245828048852
+val_H_secant_ratio_strict_sup(du>=0.02) count=0
+val_H_secant_ratio_reg_fill(du>=0.02) count=7 nonpos=0/7 min=0.9998561849835671 p25=0.999938882517092 med=1.000059411104924 p75=1.003065142196273 max=1.009919535599423
+val_H_edge_slope_strict_sup count=20 nonpos=0/20 min=0.9999483617588036 p25=0.9999764670941295 med=0.9999940592079097 p75=1.000139600105992 max=1.000414706053925
+val_H_edge_slope_reg_fill count=1959 nonpos=0/1959 min=0.9978074792644128 p25=0.9997337592226396 med=0.9999899621557112 p75=1.000233661236541 max=1.038855323049358
+held_slab segs=0 pts=0 strict_sup=0 reg_fill=0 status=ABSTAIN_EMPTY all_nonpos=0/0 strict_sup_nonpos=0/0
+held_all_range count=0
+held_strict_sup_range count=0
+held_reg_fill_range count=0
+held_secant_ratio(du>=0.02) count=0
+held_edge_slope_strict_sup count=0
+held_edge_slope_reg_fill count=0

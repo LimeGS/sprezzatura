@@ -28,8 +28,8 @@ $(BIN)/bench: tools/repo/bench.cpp benchmarks/bench.hpp benchmarks/stages.hpp $(
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 "$<" $(WORKFLOW) $(LDLIBS) -lz -ldl -o "$@"
 
 $(BIN)/tiles_e2: benchmarks/tiles_e2.hpp
-$(BIN)/fields $(BIN)/tiles_e2: $(WORKFLOW)
-$(BIN)/fields $(BIN)/tiles_e2: LDLIBS := $(WORKFLOW) $(LDLIBS) -lz -ldl
+$(BIN)/fields $(BIN)/tiles_e2 $(BIN)/turns: $(WORKFLOW)
+$(BIN)/fields $(BIN)/tiles_e2 $(BIN)/turns: LDLIBS := $(WORKFLOW) $(LDLIBS) -lz -ldl
 
 $(BIN)/bench_paired_test: tests/unit/bench_paired_test.cpp benchmarks/paired.cpp benchmarks/paired.hpp benchmarks/bench.hpp | $(BIN)
 	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 "$<" $(LDLIBS) -o "$@"
@@ -60,3 +60,19 @@ $(BIN)/bench_fault.so: tests/unit/bench_fault.cpp engine/include/wf/field.h | $(
 
 check-workflow: all check-stages $(BIN)/bench_fault.so
 	bash tests/scripts/bench-workflow.sh "$(BIN)" "$(BUILD)"
+
+# Opt-in pure-fibres 34.56 um Paris4 Ribbon-Schwarz solver (requires Eigen3 and SuiteSparse CHOLMOD).
+EIGEN_INC ?= /usr/include/eigen3
+SUITESPARSE_INC ?= /usr/include/suitesparse
+$(BIN)/paris4_ribbon_schwarz: benchmarks/paris4/ribbon_schwarz.cpp $(WORKFLOW) | $(BIN)
+	$(CXX) $(CPPFLAGS) -Ibenchmarks/paris4/ring34z33.Ym2tf6G7 -isystem $(EIGEN_INC) -isystem $(SUITESPARSE_INC) $(CXXFLAGS) -std=c++20 -ffp-contract=off -fopenmp "$<" $(WORKFLOW) -lcholmod $(LDLIBS) -lz -ldl -o "$@"
+
+# Opt-in global 3D geometric multigrid PCG + Huber solver (CPU OpenMP reference).
+$(BIN)/paris4_wsm_ridge_global: benchmarks/paris4/wsm_ridge_global.cpp benchmarks/paris4/wsm_ridge_common.hpp | $(BIN)
+	$(CXX) -Ibenchmarks/paris4 -isystem $(EIGEN_INC) -isystem $(SUITESPARSE_INC) $(CXXFLAGS) -std=c++20 -fopenmp "$<" -lcholmod -o "$@"
+
+# Opt-in CUDA global 3D geometric multigrid PCG + Huber solver (libcudart only).
+NVCC ?= $(if $(wildcard /usr/local/cuda/bin/nvcc),/usr/local/cuda/bin/nvcc,nvcc)
+CUDA_ARCH ?= -arch=native
+$(BIN)/paris4_wsm_ridge_global_cuda: benchmarks/paris4/wsm_ridge_global_cuda.cu benchmarks/paris4/wsm_ridge_common.hpp benchmarks/paris4/wsm_ridge_bands.hpp benchmarks/paris4/wsm_ridge_ingest.hpp benchmarks/paris4/wsm_ridge_ext_cuda.cuh | $(BIN)
+	$(NVCC) -O3 -std=c++20 $(CUDA_ARCH) -Ibenchmarks/paris4 -Xcompiler "-Wall -Wextra -Werror -fopenmp" -lgomp -lpthread "$<" -o "$@"

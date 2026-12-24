@@ -5,6 +5,23 @@ from one source mesh. The C++ API accepts UV coordinates that you
 already computed. It does not run a flattening executable or open a
 historical checkpoint.
 
+Use `sprezzatura assemble-patches --config charts.json --output result`,
+`commands.assemble_patches` or the Studio operation `assemble-patches`.
+Supply up to 256 triangular OBJ files with one UV per vertex. In Studio,
+bind each mesh name to a revision. Supply one original vertex ID per local
+vertex in file order. For example:
+
+```json
+{"schema":"patch-assembly-v1","world_unit_um":1,"charts":[
+  {"mesh":"left.obj","source_ids":[0,1,3,4]},
+  {"mesh":"right.obj","source_ids":[1,2,4,5]}
+]}
+```
+
+Read `chart-0.obj`, `chart-1.obj` and `assembly.json`. The JSON file
+lists seam links, pose fits and translations. The result reports the
+component count and shared, unmatched and ambiguous edge counts.
+
 ## Prepare the charts
 
 Create one `wf::flow::PatchChart` for each chart. Supply a triangular

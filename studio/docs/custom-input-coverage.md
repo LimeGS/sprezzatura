@@ -4,6 +4,14 @@ Studio intersects declared acquisition domains with the selected native CT (leve
 
 The API independently recomputes coverage when planning and before starting a saved plan. Outside-coverage requests are blocked. The read-only, project-scoped `POST /v1/projects/{project_id}/input-coverage` takes `parameters` and `input_revisions`, like planning, but never accepts client-provided bounds as authoritative metadata.
 
+The query accepts `field` alone for intrinsic NPY bounds, or `source`,
+`lasagna_input` and `fibres` revision IDs for custom coverage. Parameters
+are `scroll` and `scan` for public CT selection, `level`, `voxel_um`,
+`lasagna_input` and `fibres`. Older clients may send `shape_zyx` and
+`coverage` as preview hints; both are ignored. Unknown keys return 422.
+When declaring bare NPY mesh geometry, omit `shape_zyx` or supply the
+exact integer dimensions from the field header.
+
 ## Lasagna
 
 Use a v2 JSON manifest with:

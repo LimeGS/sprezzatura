@@ -61,8 +61,9 @@ be one node thick. This import performs no interpolation across mismatched grids
 
 The [resident importer](../../../engine/include/wf/winding_import.hpp) checks
 coverage and decodes required members during import. The disk indexer
-binds metadata and hashes first. Disk preparation checks member data and
-coverage incrementally. A successful index alone cannot establish coverage.
+binds metadata and hashes and checks the union of the clipped tile extents
+before a sweep. Disk preparation also checks the member data and the summed
+feather weights. A successful index alone cannot establish positive weights.
 
 NPZ archives contain `surface_prob` (alias `band_p`), `phase` and
 `normal_xyz` (alias `normal`). Scalars use ZYX with an optional leading

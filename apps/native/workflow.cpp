@@ -36,6 +36,7 @@
 #include "wf/volume.hpp"
 #include "wf/prepare_grid.hpp"
 #include "wf/reconstruct.hpp"
+#include "wf/sheet_extract.hpp"
 #include "worker.hpp"
 #include "worker_queue.hpp"
 
@@ -62,6 +63,7 @@
 #endif
 #ifdef SPREZZATURA_SDK
 #include "sprezzatura/sprezzatura.h"
+#include "wf/predicates.hpp"
 #include <dlfcn.h>
 #include <cstdlib>
 #include <locale>
@@ -74,6 +76,7 @@ int prepared_main(int, char**);
 #endif
 namespace wf::flow {
 int workflow_mcp(const std::filesystem::path&,const std::string&);
+Json studio_request(const std::string&,const Json&,const std::string&,std::atomic<int>&);
 }
 namespace {
 using namespace wf::flow;
@@ -137,74 +140,80 @@ std::string error_text(const std::exception& e) {
     return text;
 }
 
-constexpr auto help=R"(Sprezzatura | native scientific workflows
-  sprezzatura doctor
-  sprezzatura resources inspect --json
-  sprezzatura mcp --root DIRECTORY
-  sprezzatura worker --root DIRECTORY --assignment JOB.json
-  sprezzatura worker --root DIRECTORY --queue SUBDIR [--once]
-  sprezzatura sheets --config RECIPE.json --output DIR [--iterations N]
-  sprezzatura demo --output NEW_DIR
-  sprezzatura reconstruct --ct CT --voxel-um X --output DIR [flags] (see reconstruct --help)
-  sprezzatura plan --config RECIPE.json
-  sprezzatura run --config RECIPE.json --output NEW_DIR [--until STAGE] [--iterations N]
-  sprezzatura run --source CT --voxel-um X --frame NAME --sheet-step X --calibration TEXT
-                  --output NEW_DIR [--level X] [--pitch-um X] [--fibres AFV] [--fibres-geometry JSON]
-  sprezzatura prepare|field|mesh|flatten|render --config RECIPE.json --output NEW_DIR
-  sprezzatura prepared build --config RECIPE.json --output NEW_DIR [--native-iterations N]
-  sprezzatura [prepared] resume --output DIR [--until STAGE] [--iterations N]
-  sprezzatura [prepared] verify --output DIR [--chunk N]
-  sprezzatura status --output DIR
-  sprezzatura monitor --output DIR | --log FILE [--once] [--interval SECONDS]
-  sprezzatura report --output DIR | --log FILE
-  sprezzatura infer|infer-tiles --config RECIPE.json --provider ABS_PATH --checkpoint FILE
-                     --model winding-surface|sd2 [--device cpu|cuda:N] --output NEW_DIR
-  sprezzatura fibres --config FIBRES.json [--provider ABS_PATH] --checkpoint FILE [--precision-profile FILE]
-                     [--device auto|cuda:0[,cuda:1...]] --output NEW_DIR
-  sprezzatura winding --config WINDING.json [--provider ABS_PATH] --checkpoint FILE [--precision-profile FILE]
-                      [--device auto|cuda:0[,cuda:1...]] --output SCROLL_PLAN_DIR
-  sprezzatura scroll plan --config FILE
-  sprezzatura scroll prepare --config FILE --output DIR
-  sprezzatura scroll run --config VOLUME.json --output DIR [--sweeps N]
-  sprezzatura scroll solve --config FILE --output DIR [--sweeps N] [--keep-sweeps K]
-  sprezzatura scroll tiles --config FILE --output DIR [--iterations N]
-  sprezzatura scroll verify --output MERGED_DIR [--chunk N]
-  sprezzatura scroll verify --config SOLVE.json --output SWEEP_DIR
-  sprezzatura scroll merge --config RECIPE.json --output NEW_DIR
-  sprezzatura prepare-chart --config FILE --output NEW_DIR
-  sprezzatura export-lasagna --config FILE --output NEW_DIR
-  sprezzatura tifxyz-guide --config FILE --output NEW_DIR
-  sprezzatura field-topology --config FILE --output NEW_DIR
-  sprezzatura split-charts --config FILE --output NEW_DIR
-  sprezzatura cut-handles --input FILE --output NEW_DIR [--collar F]
-  sprezzatura recover-chart --config FILE --output NEW_DIR
-  sprezzatura recover-tiles --config FILE --output NEW_DIR
-  sprezzatura build-pyramid --component DIR --output NEW_DIR
-  sprezzatura decimate-obj --input FILE --factor N --output NEW_DIR
-  sprezzatura solve-arrival --config FILE --output NEW_DIR
-  sprezzatura query-uvw --config FILE --output NEW_DIR
-  sprezzatura split-afv --config FILE --output NEW_DIR
-  sprezzatura export-afv --config FILE --output NEW_DIR
-  sprezzatura split-fibres --config FILE --output NEW_DIR
-  sprezzatura split-geometry --config FILE --output NEW_DIR
-  sprezzatura splice-turns --config FILE --output NEW_DIR
-  sprezzatura extract-range|join-ranges|cut-range --config FILE --output NEW_DIR
-  sprezzatura recover-field --config FILE --output NEW_DIR
-  sprezzatura spiral-quality|audit-surface --config FILE --output NEW_DIR
-  sprezzatura calibrate-spiral|correct-field --config FILE --output NEW_DIR
-  sprezzatura export-spiral-crossings|export-uvw --config FILE --output DIR
-  sprezzatura export-sheets --config RECIPE.json --output NEW_DIR
-  sprezzatura verify-tifxyz --source TIFXYZ_DIR
-  sprezzatura fetch-zarr --config MANIFEST.json --output CACHE [--online]
-  sprezzatura inspect --source ARRAY
-  sprezzatura hash --source FILE_OR_DIR
-  sprezzatura wfrows --help
+constexpr char sdk_catalogue[]=
+#include "sz_catalogue.inc"
+;
 
-All inputs are local unless explicit fetch is enabled. A run never falls back
+using Operation=std::string (*)(const Path&,const Path&);
+const std::map<std::string,Operation> operations{
+    {"consensus",evaluate_consensus},
+    {"calibrate-spiral",calibrate_spiral}, {"correct-field",correct_field},
+    {"export-spiral-crossings",export_spiral_crossings}, {"export-uvw",export_uvw},
+    {"spiral-quality",spiral_quality}, {"audit-surface",audit_surface},
+    {"extract-range",extract_range}, {"join-ranges",join_ranges}, {"cut-range",cut_range},
+    {"prepare-chart",prepare_chart}, {"export-lasagna",export_lasagna},
+    {"tifxyz-guide",project_guide}, {"field-topology",field_topology},
+    {"split-charts",split_charts}, {"recover-chart",import_checkpoint},
+    {"recover-tiles",continue_export}, {"solve-arrival",solve_arrival},
+    {"query-uvw",query_uvw}, {"split-afv",split_afv}, {"export-afv",export_afv},
+    {"split-fibres",split_fibres}, {"split-geometry",split_geometry}, {"splice-turns",splice_turns},
+    {"extract-sheet",extract_sheet},
+};
+
+void print_help(std::ostream& out,const std::string& selected) {
+    const auto catalogue=parse_json(sdk_catalogue);
+    out<<"Sprezzatura | native scientific workflows | online fetch: "<<(WF_ONLINE_FETCH?"yes":"no")<<'\n';
+    bool found=false;
+    for (const auto& entry:catalogue.at("commands").array()) {
+        std::string name;
+        for (const auto& word:entry.at("command").array()) {
+            if (!name.empty()) name+=' ';
+            name+=word.str();
+        }
+        if (!selected.empty() && name!=selected && !name.starts_with(selected+" ")) continue;
+        found=true;
+        const auto& options=entry.at("options").object();
+        out<<"  sprezzatura "<<name;
+        for (const auto& [key,option]:options) {
+            const bool required=option.at("required").boolean();
+            out<<(required?" --":" [--")<<key;
+            if (option.at("type").str()!="flag") out<<" <"<<option.at("type").str()<<'>';
+            if (!required) out<<']';
+        }
+        if (name=="wfrows") out<<" --help";
+        out<<'\n';
+        if (selected.empty()) continue;
+        out<<entry.at("summary").str()<<" See "<<entry.at("guide").str()<<".\n";
+        if (options.contains("config") && options.contains("source"))
+            out<<"Choose --config or inline --source --voxel-um --frame --sheet-step --calibration.\n";
+        if (name=="scroll verify") out<<"Use --config for a sweep, --chunk only for a merge.\n";
+        if (name=="worker") out<<"Choose --assignment or --queue. --once requires --queue.\n";
+        if (options.contains("iterations")) out<<"Alias: --native-iterations.\n";
+        for (const auto& [key,option]:options) {
+            out<<"    --"<<key<<": "<<option.at("description").str();
+            if (option.has("enum")) out<<" Choices: "<<option.at("enum").dump();
+            if (option.has("default")) out<<" Default: "<<option.at("default").dump();
+            out<<'\n';
+        }
+    }
+    if (selected.empty() || selected=="resources" || selected=="resources inspect") {
+        out<<"  sprezzatura resources inspect --json\n";
+        found=true;
+    }
+#ifndef SPREZZATURA_SDK
+    if (selected.empty() || selected=="mcp") {
+        out<<"  sprezzatura mcp --root DIRECTORY (executable only)\n";
+        found=true;
+    }
+#endif
+    if (!found) throw std::invalid_argument("unknown command: "+selected);
+    out<<R"(
+Only remote commands and explicit online fetch use the network. A run never falls back
 to another numerical backend. monitor and report read the local event log only.
 Exit 5 from monitor means an active warning and exit 6 a failed or lost run. Prepared session budgets are absolute. Exit 3
 from verify means paused. Exit 4 from scroll verify means a merged or refined field failed the global tolerance. Physical review always requires separate evidence.
 )";
+}
 
 #ifdef SPREZZATURA_SDK
 // The in-process SDK binds receipts to the shared library that holds this code.
@@ -236,11 +245,13 @@ std::string binary_hash() {
 using Error=std::invalid_argument;
 struct Args {
     std::map<std::string,std::string> values;
+    Args() = default;
     Args(int argc,char** argv,int start) {
         for (int i=start; i<argc; ++i) {
             std::string key=argv[i], value;
             if (key=="--online" || key=="--once" || key=="--spiral" ||
-                key=="--stitch" || key=="--spill-rows" || key=="--audit") value="true";
+                key=="--stitch" || key=="--spill-rows" || key=="--audit" ||
+                key=="--sheet-lock") value="true";
             else {
                 if (!key.starts_with("--")) throw Error("expected --key value, got "+key);
                 ++i;
@@ -267,17 +278,6 @@ struct Args {
 // native worker sprezzatura-nn beside this program, or in the bin directory beside its
 // directory. SPREZZATURA_PROVIDER names another worker.
 std::string model_worker(Args& args) {
-#ifndef SPREZZATURA_SDK
-    // CLI only. Never change process-wide variables in an SDK host.
-    if (args.has("--precision-profile")) {
-        const auto file = args.take("--precision-profile");
-        if (file.empty() || !std::filesystem::is_regular_file(file))
-            throw Error("expected a precision profile file");
-        const auto path = std::filesystem::absolute(file);
-        if (::setenv("SPREZZATURA_NN_PRECISION_PROFILE", path.c_str(), 1) != 0)
-            throw Error("cannot configure precision profile");
-    }
-#endif
     if (args.has("--provider")) return args.take("--provider");
     if (const char* named=std::getenv("SPREZZATURA_PROVIDER"); named && *named) return named;
     Path self;
@@ -299,38 +299,6 @@ std::string model_worker(Args& args) {
             if (fs::is_regular_file(worker,error)) return worker.string();
     throw Error("missing --provider: no sprezzatura-nn beside this program");
 }
-
-std::string inspect(const Path& path) {
-    const auto shape=array_shape(path);
-    std::string result=R"({"shape":[)";
-    for (std::size_t i=0; i<shape.size();++i) {
-        if (i) result+=',';
-        result+=std::to_string(shape[i]);
-    }
-    return result+"]}";
-}
-
-constexpr auto reconstruct_help=R"(sprezzatura reconstruct --ct CT --voxel-um X --output DIR [options]
-  Region:   --z-range Z0:Z1 | --crop Z0:Z1,Y0:Y1,X0:X1  --origin X,Y,Z
-            --frame NAME  --calibration TEXT  --sheet-step X  --threshold X
-  Models:   --wsm FILE [--wsm-sha256 HEX|wsm-v3] [--wsm-window N] [--wsm-overlap N]
-            [--wsm-batch N] [--wsm-ratio N] [--wsm-air-max X]
-            --fibres-model FILE [--fibres-sha256 HEX|fibre-v2] [--tracer ridge|qual]
-            [--fibres-window N] [--fibres-border N] [--fibres-batch N]
-            [--fibres-precision fp32|bf16] [--sheet-spacing-um X] [--pair-lags A,B,...]
-            --fibres-afv FILE [--fibres-geometry JSON]
-            --provider ABS_PATH  --device cpu|auto|cuda:0[,cuda:1...]  --solver-device DEV
-  Field:    --field-spacing-um X  --chunk N  --halo N  --preconditioner NAME
-            --rtol X  --maxiter N  --local-rtol X  --local-maxiter N  --sweeps N  --spill-rows
-  Guards:   --guards off|safe  --robust-delta X  --min-normal-rate X  --unobserved-weight X
-            --jump-guard-turns X  --min-target-cosine X  --max-sheet-fraction X
-  Surface:  --level X | --levels A,B,...  --slab-cells N  --pitch-um X  --offsets A,B,...
-            --flatten lscm|slim|cuda-slim [--cudss LIB]
-            --spiral [--turns N] [--umbilicus X,Y,Z;X,Y,Z] [--handedness 1|-1]
-            [--phase X] [--columns N] [--stitch] [--stitch-tolerance-um X]
-  Audit:    --audit [--max-error-sheets X] [--max-stretch X]
-  Control:  --until fibres|winding|field|calibrate|surfaces|audit
-)";
 
 std::vector<std::string> split_tokens(const std::string& text,char sep) {
     std::vector<std::string> parts;
@@ -386,17 +354,14 @@ std::vector<Vec> parse_umbilicus(const std::string& text) {
     return pts;
 }
 
-Recipe recipe(Args& args) {
-    if (args.has("--config")) {
-        Path path=fs::canonical(args.take("--config"));
-        return read_recipe(read_json(path),path.parent_path());
-    }
-    auto ct=fs::canonical(args.take("--source"));
-    auto shape=array_shape(ct);
+Json inline_document(Args& args,const Path& base) {
+    const Path ct=args.take("--source");
+    Json::List shape;
+    for (auto n:array_shape(base/ct)) shape.emplace_back(Json::Number{std::to_string(n)});
     if (shape.size()!=3) throw Error("expected a rank-3 ZYX CT");
     auto voxel=parse_json(args.take("--voxel-um"));
     Json::Object grid;
-    grid.emplace("shape_zyx",parse_json(inspect(ct)).at("shape"));
+    grid.emplace("shape_zyx",Json(std::move(shape)));
     grid.emplace("spacing_xyz",Json(Json::List{voxel,voxel,voxel}));
     Json::Object data;
     data.emplace("schema",Json(std::string("sprezzatura-native-v1")));
@@ -429,7 +394,18 @@ Recipe recipe(Args& args) {
             solver.emplace(k,std::move(value));
         }
     data.emplace("solver",Json(std::move(solver)));
-    return read_recipe(Json(std::move(data)),fs::current_path());
+    args.check();
+    return Json(std::move(data));
+}
+
+Recipe recipe(Args& args) {
+    if (args.has("--config")) {
+        Path path=fs::canonical(args.take("--config"));
+        const auto input=read_json(path);
+        return read_recipe(expand_inline(input,path.parent_path()),path.parent_path());
+    }
+    const auto base=fs::current_path();
+    return read_recipe(inline_document(args,base),base);
 }
 
 std::string demo(const Path& path) {
@@ -488,6 +464,68 @@ void start_log(const std::string& command,const Path& output) {
 int dispatch(int argc,char** argv,std::ostream& out,std::string& reported);
 } // namespace
 
+const wf::flow::Json& wf::flow::project_files() {
+    static const Json files=parse_json(sdk_catalogue).at("project_files");
+    return files;
+}
+
+std::string wf::flow::engine_identity(const std::string& binary) {
+    return R"({"engine":"C++20","python_required":false,"cuda_runtime":"NOT_RUN","binary_sha256":)"
+        +quote_json(binary)+"}";
+}
+
+std::string wf::flow::project_operation(const std::string& operation,const Json& request,
+                                        const Path& config,const Path& output,const std::string& binary) {
+    const auto expect=[&](std::size_t size) {
+        if (request.object().size()!=size) throw std::invalid_argument("unexpected project option");
+    };
+    if (operation=="doctor") {
+        expect(0);
+        fs::create_directory(output);
+        return engine_identity(binary);
+    }
+    if (operation=="demo") {
+        expect(0);
+        return demo(output);
+    }
+    if (operation=="build-pyramid") {
+        expect(1);
+        return build_pyramid(config.parent_path()/request.at("component").str(),output);
+    }
+    if (operation=="decimate-obj") {
+        expect(2);
+        return decimate_obj(config.parent_path()/request.at("input").str(),output,request.at("factor").size_value());
+    }
+    if (operation=="cut-handles") {
+        expect(request.has("collar") ? 2 : 1);
+        return prepare_handles(config.parent_path()/request.at("input").str(),output,
+                               request.has("collar") ? request.at("collar").number() : 0.25);
+    }
+    if (operation=="recover-field") return recover_field(config,output,binary);
+    if (operation=="export-uvw") return export_project_uvw(config,output);
+    return operations.at(operation)(config,output);
+}
+
+wf::flow::Json wf::flow::expand_inline(const Json& request,const Path& base) {
+    if (!request.has("schema") || request.at("schema").str()!="sprezzatura-inline-v1") return request;
+    Args args;
+    for (const auto& [key,value]:request.object()) {
+        if (key=="schema") continue;
+        static const std::set<std::string> strings{"source","calibration","frame","fibres","fibres-geometry",
+            "flattening","device","preconditioner","dtype","method","mode"};
+        if (strings.contains(key)) {
+            const auto& text=value.str();
+            if (text.empty() || text.starts_with("--") || text.find('\0')!=std::string::npos)
+                throw std::invalid_argument("invalid inline value: "+key);
+            args.values.emplace("--"+key,text);
+        } else {
+            if (!value.is_number()) throw std::invalid_argument("expected inline number: "+key);
+            args.values.emplace("--"+key,value.dump());
+        }
+    }
+    return inline_document(args,base);
+}
+
 #ifndef SPREZZATURA_SDK
 int main(int argc,char** argv) {
     std::string reported;
@@ -512,15 +550,23 @@ int main(int argc,char** argv) {
 
 namespace {
 int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
-    if (argc==1 || (argc==2 && std::string_view(argv[1])=="--help")) {
-        out << help;
+    if (argc==2 && std::string_view(argv[1])=="--version") {
+        out<<"sprezzatura "<<parse_json(sdk_catalogue).at("schema").str()<<'\n';
+        return 0;
+    }
+    const std::string_view last=argv[argc-1];
+    if (argc==1 || (argc<=4 && (last=="--help" || last=="-h") && std::string_view(argv[1])!="wfrows")) {
+        std::string selected;
+        for (int i=1;i<argc-1;++i) {
+            if (std::string_view(argv[i]).find(' ')!=std::string_view::npos)
+                throw std::invalid_argument("expected one command word");
+            if (i>1) selected+=' ';
+            selected+=argv[i];
+        }
+        print_help(out,selected);
         return 0;
     }
     std::string command=argv[1];
-    if (command=="reconstruct" && argc==3 && std::string_view(argv[2])=="--help") {
-        out << reconstruct_help;
-        return 0;
-    }
     if (command=="wfrows") {
 #ifdef SPREZZATURA_SDK
         return prepared_sdk(argc-1,argv+1,out,stopped);
@@ -546,6 +592,29 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
     if (!set_signal_handler(SIGINT,signal_stop) || !set_signal_handler(SIGTERM,signal_stop))
         throw std::runtime_error("cannot configure cancellation");
 #endif
+    if (command=="remote") {
+        if (argc<3) throw Error("expected remote list or remote call");
+        const std::string_view action=argv[2];
+        Args args(argc,argv,3);
+        const auto correlation=args.has("--correlation")?args.take("--correlation"):"";
+        std::string tool;
+        Json arguments(Json::Object{});
+        if (action=="call") {
+            tool=args.take("--tool");
+            if (args.has("--arguments") && args.has("--file")) throw Error("choose --arguments or --file");
+            if (args.has("--arguments")) arguments=parse_json(args.take("--arguments"));
+            if (args.has("--file")) arguments=read_json(args.take("--file"));
+            if (!arguments.is_object()) throw Error("expected an MCP arguments object");
+        } else if (action!="list") throw Error("expected remote list or remote call");
+        args.check();
+        const auto result=studio_request(tool,arguments,correlation,stopped);
+        if (const int signal=stopped.load()) return 128+signal;
+        const int code=emit(result.dump());
+        if (result.has("error") || result.has("isError") ||
+            (result.has("status") && (result.at("status").integer()>=300 || !result.has("headers"))))
+            throw Error("Studio request failed; inspect the JSON result before retrying");
+        return code;
+    }
     if (command=="worker") {
         Args args(argc,argv,2);
         const auto root=args.take("--root");
@@ -567,57 +636,33 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
     if (prepared || scroll) {
         if (argc<3) throw Error("missing subcommand");
         command=argv[2];
-        static const std::set<std::string> scroll_commands{"plan","prepare","solve","run","tiles","verify","merge"};
+        static const std::set<std::string> scroll_commands{"plan","prepare","solve","run","tiles","verify","merge","site"};
         if (scroll && !scroll_commands.contains(command))
-            throw Error("expected scroll plan, prepare, solve, run, tiles, verify or merge");
+            throw Error("expected scroll plan, prepare, solve, run, tiles, verify, merge or site");
         if (prepared && command!="build" && command!="verify" && command!="resume" &&
             command!="mesh" && command!="render" && command!="surfaces")
             throw Error("unsupported prepared command");
     }
     Args args(argc,argv,prepared||scroll?3:2);
-    using Operation=std::string (*)(const Path&,const Path&);
-    static const std::map<std::string,Operation> operations{
-        {"calibrate-spiral",calibrate_spiral}, {"correct-field",correct_field},
-        {"export-spiral-crossings",export_spiral_crossings}, {"export-uvw",export_uvw},
-        {"spiral-quality",spiral_quality}, {"audit-surface",audit_surface},
-        {"extract-range",extract_range}, {"join-ranges",join_ranges}, {"cut-range",cut_range},
-        {"prepare-chart",prepare_chart},
-        {"export-lasagna",export_lasagna},
-        {"tifxyz-guide",project_guide},
-        {"field-topology",field_topology},
-        {"split-charts",split_charts},
-        {"recover-chart",import_checkpoint},
-        {"recover-tiles",continue_export},
-        {"solve-arrival",solve_arrival},
-        {"query-uvw",query_uvw},
-        {"split-afv",split_afv},
-        {"export-afv",export_afv},
-        {"split-fibres",split_fibres},
-        {"split-geometry",split_geometry},
-        {"splice-turns",splice_turns},
-    };
+    const auto operation=scroll ? "scroll "+command : command;
     // Config operations are atomic. Keep the default interrupt action for
     // them and for commands that do not support a pause checkpoint.
     static const std::set<std::string> no_checkpoint{
         "build-pyramid","decimate-obj","cut-handles","recover-field","fetch-zarr",
         "hash","inspect","verify-tifxyz","doctor","plan","status"};
 #ifndef SPREZZATURA_SDK
-    if (!scroll && !prepared && (operations.contains(command) || no_checkpoint.contains(command)) &&
+    if ((geometry_operation(operation) || (!scroll && !prepared && (operations.contains(command) || no_checkpoint.contains(command)))) &&
         (!set_signal_handler(SIGINT,SIG_DFL) || !set_signal_handler(SIGTERM,SIG_DFL)))
         throw std::runtime_error("cannot configure cancellation");
 #endif
     if (command=="doctor") {
         args.check();
-        return emit(R"({"engine":"C++20","python_required":false,"cuda_runtime":"NOT_RUN","binary_sha256":)"
-                        +quote_json(binary_hash())+"}");
+        return emit(engine_identity(binary_hash()));
     }
     if (command=="hash" || command=="inspect" || command=="verify-tifxyz") {
         auto path=fs::canonical(args.take("--source"));
         args.check();
-        if (command=="hash") return emit(R"({"sha256":)" +quote_json(artifact_hash(path))+"}");
-        if (command=="inspect") return emit(inspect(path));
-        verify_tifxyz(path);
-        return emit(R"({"status":"PASS","physical_review":"unassessed"})");
+        return emit(inspect_source(command,path));
     }
     if (command=="monitor" || command=="report") {
         if (args.has("--log")==args.has("--output")) throw Error("expected exactly one of --output and --log");
@@ -675,6 +720,11 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
     // Read-only commands leave no record beside the workflow.
     if (command!="status" && command!="verify")
         start_log(scroll?"scroll "+command:prepared?"prepared "+command:command,o.output);
+    if (geometry_operation(operation)) {
+        const Path config=fs::absolute(args.take("--config"));
+        args.check();
+        return emit(evaluate_geometry(operation,read_json(config),config.parent_path(),o.output));
+    }
     if (command=="recover-field") {
         const auto config=args.take("--config");
         args.check();
@@ -778,6 +828,7 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
         if (args.has("--stitch")) { (void)args.take("--stitch"); r.stitch=true; }
         if (args.has("--stitch-tolerance-um")) r.stitch_tolerance_um=parse_json(args.take("--stitch-tolerance-um")).number();
         if (args.has("--flatten")) r.flattening=args.take("--flatten");
+        if (args.has("--sheet-lock")) { (void)args.take("--sheet-lock"); r.sheet_lock=true; }
         if (args.has("--cudss")) r.cudss=args.take("--cudss");
         if (args.has("--pitch-um")) r.pitch_um=parse_json(args.take("--pitch-um")).number();
         if (args.has("--offsets")) r.offsets_um=parse_doubles(args.take("--offsets"));
@@ -799,7 +850,6 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
         auto config=args.take("--config");
         if (args.has("--sweeps")) o.iterations=parse_json(args.take("--sweeps")).size_value();
         if (args.has("--keep-sweeps")) {
-            if (command!="solve") throw Error("--keep-sweeps applies to scroll solve");
             o.keep_sweeps=parse_json(args.take("--keep-sweeps")).size_value();
             if (!*o.keep_sweeps) throw Error("--keep-sweeps must keep at least one sweep");
         }
@@ -809,26 +859,24 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
     if (command=="infer" || command=="infer-tiles") {
         const auto provider=args.take("--provider"), config=args.take("--config");
         const auto weights=args.take("--checkpoint"), model=args.take("--model");
-        if (model!="sd2" && model!="winding-surface")
-            throw Error("expected winding-surface or sd2");
+        if (model!="sd2" && model!="winding-surface" && !(command=="infer-tiles" && model=="fibre-maps"))
+            throw Error("expected winding-surface, sd2 or (for infer-tiles) fibre-maps");
         const auto device=args.has("--device")?args.take("--device"):"cpu";
         args.check();
         auto execute=command=="infer" ? infer : infer_tiles;
         return emit(execute(config,provider,weights,model,device,o));
     }
-    if (command=="fibres") {
+    if (command=="fibres" || command=="winding") {
         const auto provider=model_worker(args), config=args.take("--config");
         const auto weights=args.take("--checkpoint");
         const auto device=args.has("--device")?args.take("--device"):"cpu";
+        Path profile;
+        if (args.has("--precision-profile")) {
+            profile=args.take("--precision-profile");
+            if (profile.empty()) throw Error("expected a precision profile file");
+        }
         args.check();
-        return emit(fibre_stream(config,provider,weights,device,o));
-    }
-    if (command=="winding") {
-        const auto provider=model_worker(args), config=args.take("--config");
-        const auto weights=args.take("--checkpoint");
-        const auto device=args.has("--device")?args.take("--device"):"cpu";
-        args.check();
-        return emit(winding_stream(config,provider,weights,device,o));
+        return emit((command=="fibres" ? fibre_stream : winding_stream)(config,provider,weights,device,o,profile));
     }
     if ((scroll && command=="tiles") || command=="sheets") {
         auto config=args.take("--config");
@@ -866,6 +914,9 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
     if (!prepared && !scroll && !supported.contains(command)) throw Error("unknown command: "+command);
     if (prepared && args.has("--engine") && args.take("--engine")!="native")
         throw Error("the C++ executable supports only the native engine");
+    if ((scroll || (prepared && command=="build")) && !args.has("--config"))
+        throw Error("observations or tiles require --config");
+    if (scroll && o.iterations) throw Error("scroll merge has no iteration budget");
     auto r=recipe(args);
     args.check();
     if (scroll && r.tiles.empty()) throw Error("scroll merge requires a merge recipe");
@@ -885,11 +936,6 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
 // the cancellation flag and the event log are shared.
 namespace {
 std::mutex sdk_lock;
-// Generated by CMake from apps/native/catalogue.json.
-constexpr char sdk_catalogue[]=
-#include "sz_catalogue.inc"
-;
-
 char* sdk_copy(const std::string& text) {
     auto* p=static_cast<char*>(std::malloc(text.size()+1));
     if (p) std::memcpy(p,text.c_str(),text.size()+1);
@@ -917,6 +963,12 @@ SZ_API int sz_identity_v1(char sha256[65]) {
         sha256[0]='\0';
         return -1;
     }
+}
+
+SZ_API int sz_classify_predicates_v1(int mode,size_t count,const double* rows,int8_t* codes) {
+    if (!count || count>65536) return SZ_INVALID;
+    const auto status=wf_cpu_filter(mode,static_cast<int>(count),rows,codes);
+    return status==-3 ? SZ_FP_ENVIRONMENT : status;
 }
 
 SZ_API int sz_read_crop_f64_v1(const char* path,const size_t* lo,const size_t* hi,

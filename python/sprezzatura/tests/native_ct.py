@@ -515,6 +515,12 @@ class Sampling(unittest.TestCase):
             native = json.loads((root / "native/receipt.json").read_text())
             self.assertEqual(native["backend"], "wf_ct_crop_stack_v1")
             self.assertEqual(list(native["zarr"]["chunks_sha256"]), ["0/0.0.0"])
+            candidate.main(["--no-native-crops", *args, str(root / "blocks")])
+            blocks = json.loads((root / "blocks/receipt.json").read_text())
+            self.assertEqual(blocks["backend"], "wf_ct_stack_v1")
+            self.assertEqual(
+                blocks["zarr"]["chunks_sha256"], native["zarr"]["chunks_sha256"]
+            )
             candidate.main([*args, str(root / "integer")])
             receipt = json.loads((root / "integer/receipt.json").read_text())
             self.assertEqual(receipt["backend"], "wf_ct_crop_stack_v1")

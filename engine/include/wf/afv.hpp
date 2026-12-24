@@ -53,6 +53,9 @@ struct AfvOptions {
     bool caller_confirms = false;
 };
 
+/// Select the AFV short-pair weight: "afv-v1" gives 1, "recipe-v1" gives 3.
+double afv_weight(const std::string& profile);
+
 /// Keep the AFV v1 database, masks, tiles and callbacks valid and unchanged
 /// until return. The reader opens the database read-only. Each consecutive
 /// pair of samples on a supported curve adds one 16-slot equality constraint.

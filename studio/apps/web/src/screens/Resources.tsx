@@ -1,9 +1,7 @@
 import { useState } from "react";
 import { Tabs } from "radix-ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { sha256 } from "@noble/hashes/sha2";
-import { bytesToHex } from "@noble/hashes/utils";
-import { api, ApiError, uploadChunk } from "../api/client";
+import { api, ApiError, digest, uploadChunk } from "../api/client";
 import { listResources } from "../api/resources";
 import { Link } from "../router";
 import { PUBLIC_SCANS, publicScanKey } from "../publicScans";
@@ -115,14 +113,6 @@ function componentKind(resource: Resource): string {
   );
 }
 
-async function digest(file: File): Promise<string> {
-  const hash = sha256.create();
-  for (let offset = 0; offset < file.size; offset += CHUNK) {
-    hash.update(new Uint8Array(await file.slice(offset, offset + CHUNK).arrayBuffer()));
-  }
-  return bytesToHex(hash.digest());
-}
-
 type Upload = { id: string; state: string; offset: number; expected_sha256: string };
 
 async function resumeUpload(project: string, file: File, progress: (message: string) => void) {
@@ -176,6 +166,10 @@ export function ResourcesScreen() {
   const simple = useStudioView() === "simple";
   const client = useQueryClient();
   const canOperate = role === "operator" || role === "admin";
+  const capabilities = useQuery({
+    queryKey: ["capabilities"],
+    queryFn: () => api<{ engine?: { queue: string } }>("capabilities_v1_capabilities_get"),
+  });
 
   const [selected, setSelected] = useState<string | null>(null);
   const [detailError, setDetailError] = useState<unknown>(null);
@@ -193,6 +187,7 @@ export function ResourcesScreen() {
   const [file, setFile] = useState<File | null>(null);
   const [sourcePath, setSourcePath] = useState("");
   const [sourceUrl, setSourceUrl] = useState("");
+  const [metadataOnly, setMetadataOnly] = useState(false);
   const [streamCt, setStreamCt] = useState("");
   const [confirmBinding, setConfirmBinding] = useState(false);
   const [bindLocalCt, setBindLocalCt] = useState(false);
@@ -344,6 +339,7 @@ export function ResourcesScreen() {
           mode,
           source_path: mode === "register" || mode === "copy" ? sourcePath.trim() || null : null,
           source_url: mode === "remote" || mode === "lasagna_stream" ? sourceUrl.trim() || null : null,
+          acknowledge_metadata_only: mode === "remote" && metadataOnly,
           stream_ct_revision_id: needsCtBinding && streamCt.startsWith("r:") ? streamCt.slice(2) : null,
           stream_scroll: needsCtBinding && streamCt.startsWith("p:") ? streamCt.split(":")[1] : null,
           stream_scan: needsCtBinding && streamCt.startsWith("p:") ? streamCt.split(":")[2] : null,
@@ -425,7 +421,9 @@ export function ResourcesScreen() {
                 <option value="copy">Copy existing path</option>
                 <option value="remote">Remote reference</option>
                 <option value="lasagna_stream">Lasagna URL · stream with vc_reader</option>
-                <option value="prepared_assets">Prepare AFV + Lasagna asset set</option>
+                {capabilities.data && capabilities.data.engine?.queue !== "native" ? (
+                  <option value="prepared_assets">Prepare AFV + Lasagna asset set</option>
+                ) : null}
               </Select>
             </Field>
             <Field label="Name" hint="defaults to filename">
@@ -582,10 +580,21 @@ export function ResourcesScreen() {
                 value={sourceUrl}
                 onChange={(event) => {
                   setSourceUrl(event.target.value);
+                  setMetadataOnly(false);
                   setConfirmBinding(false);
                 }}
                 placeholder="https://example.org/volume.zarr"
               />
+              {mode === "remote" ? (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={metadataOnly}
+                    onChange={(event) => setMetadataOnly(event.target.checked)}
+                  />
+                  Register metadata only. Studio will not download or verify the remote bytes.
+                </label>
+              ) : null}
             </Field>
           ) : null}
           {needsCtBinding ? (
@@ -651,6 +660,7 @@ export function ResourcesScreen() {
               variant="primary"
               disabled={
                 createImport.isPending ||
+                (mode === "remote" && (!metadataOnly || !sourceUrl.trim())) ||
                 (mode === "register" && !sourcePath.trim().startsWith("/")) ||
                 (mode === "lasagna_stream" && !sourceUrl.trim()) ||
                 (needsCtBinding && (!streamCt || !confirmBinding))

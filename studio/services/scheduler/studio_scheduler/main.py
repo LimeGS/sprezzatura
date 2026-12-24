@@ -11,6 +11,7 @@ from pathlib import Path
 
 from sqlalchemy import select
 from studio_api.db import SessionLocal, ensure_utc, init_db, session_scope
+from studio_api.errors import ApiError
 from studio_api.models import ImportJob, Resource, RestoreJob, Run, StorageReservation, UploadSession, Worker
 from studio_api.services import admin as admin_service
 from studio_api.services import engine as native_engine
@@ -18,6 +19,7 @@ from studio_api.services import resources as resources_service
 from studio_api.services import worker_service
 from studio_api.services.storage_admin import storage_roots_seed
 from studio_api.settings import Settings, settings
+from studio_api.storage import secure_join
 
 log = logging.getLogger("studio-scheduler")
 ACTIVE = {"QUEUED", "DISPATCHED", "RUNNING", "STOP_REQUESTED", "RECONCILIATION_REQUIRED"}
@@ -143,10 +145,10 @@ def _process_restores(limit: int) -> int:
                 with observe(job.project_id, "restores", job_id, "Restore transaction failed"):
                     finish("failed")
                 try:
-                    shutil.rmtree(settings().data_root / "scratch" / "restore" / job_id)
+                    shutil.rmtree(secure_join(settings().data_root, admin_service.restore_target(job)))
                 except FileNotFoundError:
                     pass
-                except OSError:
+                except (ApiError, OSError):
                     log.exception("cannot remove failed restore %s", job_id)
         processed += 1
     return processed

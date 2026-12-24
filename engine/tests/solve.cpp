@@ -447,6 +447,15 @@ void test_schwarz() {
     check(baseline.converged, "reference solve for Schwarz failed");
     SolveOptions options{.rtol = 1e-9, .field_atol = 1e-7, .local_rtol = 1e-12,
                          .chunk = 4, .halo = 1, .coarse_factor = 2};
+    std::vector<std::size_t> progress;
+    auto stopped=solve_schwarz(o,{},options,c,[&](std::size_t i,double) {
+        progress.push_back(i);
+        return i ? -1 : 0;
+    });
+    check(!stopped && progress==std::vector<std::size_t>{0,1},"Schwarz progress or abort");
+    rejects([&] {
+        solve_schwarz(o,{},options,c,[](std::size_t,double) -> int {throw std::runtime_error("observer exception");});
+    },"observer exception");
     for (bool aggregation : {false, true}) {
         options.coarse_kind = aggregation ? "aggregation" : "trilinear";
         options.preconditioner = aggregation ? "amg" : "jacobi";

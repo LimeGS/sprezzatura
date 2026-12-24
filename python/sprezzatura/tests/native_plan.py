@@ -144,7 +144,7 @@ class Schedule(unittest.TestCase):
                 coupled = plan.coupled(None) if guarded else 0
                 self.assertEqual(bool(coupled), guarded)
 
-                def run(workers):
+                def run(workers, plan=plan, coupled=coupled):
                     field = np.zeros(12, np.float64)
                     local = {}
                     scratch = np.empty(1, np.float64)
@@ -216,6 +216,7 @@ class Schedule(unittest.TestCase):
                 else:
                     self.assertEqual(parallel_refreshed, [])
                     np.testing.assert_array_equal(serial, np.ones(12))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -57,6 +57,14 @@ void ramp() {
     success(wf_coarse_window_v1(s, &box, &count, error));
     check(count == 4, "ramp window");
     double part[4], norms[2], rhs[4]{}, totals[2]{};
+    const double residual[]{99, 3, 4, 0, 0, 0, 0}, reference[]{99, 0, 0, 5, 12, 0, 0};
+    success(wf_coarse_restrict_v1(s, &box, 7, residual, free_nodes, reference, part, 4, norms, error));
+    check(norms[0] == 5 && norms[1] == 13, "restriction returns free-node L2 norms");
+    double previous[]{12, 84}, scratch[4]{};
+    success(wf_coarse_reduce_v1(s, &box, part, 4, norms, scratch, 4, previous, error));
+    check(previous[0] == 13 && previous[1] == 85, "reduction combines norms by hypot");
+    success(wf_coarse_restrict_v1(s, &box, 7, residual, free_nodes, nullptr, part, 4, norms, error));
+    check(norms[0] == 5 && norms[1] == 0, "null reference has zero norm");
     success(wf_coarse_restrict_v1(s, &box, 7, ones, free_nodes, ones, part, 4, norms, error));
     success(wf_coarse_reduce_v1(s, &box, part, 4, norms, rhs, 4, totals, error));
     for (double norm : totals) close(norm, std::sqrt(6.0));

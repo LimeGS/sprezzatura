@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext } from "@playwright/test";
+import { execFileSync } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
@@ -15,12 +16,26 @@ for (const width of [1586, 1424, 1024, 390]) {
   });
 }
 
-test("only a configured queue offers the CUDA field example", async ({ page }) => {
+test("only an online queue with a matching CUDA probe offers the field example", async ({ page }) => {
   await page.route("**/v1/operations", (route) =>
     route.fulfill({ json: { runtime_identity: { cuda_sha256: "a".repeat(64) } } }),
   );
-  await page.goto("/engine");
-  await page.getByRole("button", { name: "Load CUDA field example" }).click();
+  const button = page.getByRole("button", { name: "Load CUDA field example" });
+  for (const [worker_status, cuda_probe_matches] of [
+    ["ONLINE", false],
+    ["OFFLINE", true],
+    ["ONLINE", true],
+  ] as const) {
+    await page.route("**/v1/capabilities", (route) =>
+      route.fulfill({ json: { engine: { worker_status, cuda_probe_matches } } }),
+    );
+    const loaded = page.waitForResponse((response) => response.url().endsWith("/v1/capabilities"));
+    await page.goto("/engine");
+    await loaded;
+    if (worker_status !== "ONLINE" || !cuda_probe_matches) await expect(button).toHaveCount(0);
+    else await button.click();
+    await page.unroute("**/v1/capabilities");
+  }
   const recipe = JSON.parse(await page.getByLabel("Recipe JSON").inputValue());
   expect(recipe.solver).toMatchObject({
     device: "cuda:0",
@@ -77,6 +92,20 @@ test("submit registered CT, resume and verify through the C++ worker", async ({ 
   ).toBeVisible();
   await expect(page.getByRole("button", { name: "Load CUDA field example" })).toHaveCount(0);
   await page.getByLabel("Revision 1").selectOption({ label: name + " · v1" });
+  for (const text of [
+    '{"ct":0,"ct":"ct.npy"}',
+    '{"ct":-0}',
+    '{"ct":1e400}',
+    '{"ct":1e-999}',
+    `{"ct":1.${"0".repeat(255)}}`,
+  ]) {
+    await page.getByLabel("Recipe JSON").fill(text);
+    const submitted = page.waitForResponse((r) => r.request().method() === "POST" && r.url().endsWith("/engine/runs"));
+    await page.getByRole("button", { name: "Queue native run" }).click();
+    const response = await submitted;
+    expect(response.request().postData()).toContain(text);
+    expect(response.status()).toBe(422);
+  }
   await page.getByRole("button", { name: "Load synthetic CT example" }).click();
   await page.getByLabel("Absolute iteration").fill("0");
   await page.getByRole("button", { name: "Queue native run" }).click();
@@ -84,8 +113,53 @@ test("submit registered CT, resume and verify through the C++ worker", async ({ 
   await page.getByRole("button", { name: "Resume", exact: true }).click();
   await expect(page.getByText("SUCCEEDED", { exact: true })).toBeVisible();
   await expect(page.locator("pre")).toContainText('"last_stage": "render"');
+  await page.getByText("Attempt history", { exact: true }).click();
+  await page.getByRole("button", { name: /^run ·/ }).click();
+  await expect(page.getByText(/· PAUSED$/)).toBeVisible();
+  await expect(page.getByRole("listitem").filter({ hasText: "run.end" })).toBeVisible();
   await page.getByRole("button", { name: "Verify", exact: true }).click();
   await expect(page.getByRole("heading", { name: "verify ·" }).getByRole("status")).toHaveText("SUCCEEDED");
+});
+
+test("resume inline CT options and compare the field with direct options", async ({ page, request }) => {
+  const fixture = process.env.STUDIO_ENGINE_FIXTURE!;
+  const { name } = await register(request, join(fixture, "ct.npy"));
+  await page.goto("/engine");
+  await page.getByLabel("Revision 1").selectOption({ label: name + " · v1" });
+  await page.getByText("Inline CT options", { exact: true }).click();
+  await page.getByRole("button", { name: "Load inline CT example" }).click();
+  const { schema, ...options } = JSON.parse(await page.getByLabel("Recipe JSON").inputValue());
+  expect(schema).toBe("sprezzatura-inline-v1");
+  const output = join(fixture, randomUUID());
+  const words = Object.entries(options).flatMap(([key, value]) => ["--" + key, String(value)]);
+  execFileSync(process.env.STUDIO_TEST_ENGINE!, ["field", ...words, "--output", output], { cwd: fixture });
+  await page.getByLabel("Absolute iteration").fill("0");
+  await page.getByRole("button", { name: "Queue native run" }).click();
+  await expect(page.getByRole("heading").getByRole("status")).toHaveText("PAUSED");
+  await page.getByLabel("Stop after stage").selectOption("field");
+  const submitted = page.waitForResponse((r) => r.request().method() === "POST" && r.url().includes("/engine/runs/"));
+  await page.getByRole("button", { name: "Resume", exact: true }).click();
+  const response = await submitted;
+  expect(response.status()).toBe(202);
+  await expect(page.getByRole("heading").getByRole("status")).toHaveText("SUCCEEDED");
+  const field = await request.get(response.url() + "/products/field.npy", { headers: { "X-Studio-User": "dev" } });
+  expect(field.status()).toBe(200);
+  expect(await field.body()).toEqual(readFileSync(join(output, "field/data/field.npy")));
+  const download = page.getByRole("button", { name: "field.npy", exact: true });
+  const saved = page.waitForEvent("download");
+  await download.click();
+  const downloaded = await saved;
+  expect(readFileSync(await downloaded.path())).toEqual(await field.body());
+  await page.route("**/products/field.npy", (route) =>
+    route.fulfill({ status: 206, headers: { ...field.headers(), "content-length": "7" }, body: "partial" }),
+  );
+  await download.click();
+  await expect(page.getByText(/Download is incomplete/)).toBeVisible();
+  await page.route("**/products/field.npy", (route) =>
+    route.fulfill({ response: field, body: Buffer.alloc(Number(field.headers()["content-length"])) }),
+  );
+  await download.click();
+  await expect(page.getByText(/Downloaded bytes do not match/)).toBeVisible();
 });
 
 type PilotCase = {
@@ -94,6 +168,7 @@ type PilotCase = {
   recipe: object;
   source?: object;
   iterations?: number;
+  keep_sweeps?: number;
   status: string;
   hashes: Record<string, string>;
 };
@@ -122,6 +197,7 @@ test("compare all eight Web starts with direct CPU products", async ({ page, req
       await page.getByLabel("Recipe JSON").fill(JSON.stringify(item.recipe));
       if (item.source) await page.getByLabel("source.json", { exact: true }).fill(JSON.stringify(item.source));
       if (item.iterations !== undefined) await page.getByLabel("Absolute iteration").fill(String(item.iterations));
+      if (item.keep_sweeps !== undefined) await page.getByLabel("Latest sweep fields").fill(String(item.keep_sweeps));
       const submitted = page.waitForResponse(
         (r) => r.request().method() === "POST" && r.url().endsWith("/engine/runs"),
       );

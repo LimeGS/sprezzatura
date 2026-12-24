@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-import os
 import re
 from typing import Annotated, Literal
 
 from fastapi import APIRouter, Header, Query
 from fastapi.responses import FileResponse
-from pydantic import BaseModel, ConfigDict, Field, JsonValue
+from pydantic import Field, JsonValue
 from sprezzatura.worker import Operation, QueueError
 from sqlalchemy import select
 
 from ..auth import DbSession
 from ..models import AuditEvent
+from ..schemas import BaseModel
 from ..services.engine import project_dir, queue, reopen, start
+from ..storage import ProductResponse
 from .deps import OperatorProject, ViewerProject
 
 router = APIRouter(prefix="/projects/{project_id}/engine", tags=["engine"])
@@ -22,21 +23,23 @@ RequestKey = Annotated[str | None, Header(alias="Idempotency-Key", min_length=1,
 RunId = Annotated[str, Field(pattern=r"^[0-9a-f]{32}$")]
 Iterations = Annotated[int, Field(strict=True, ge=0, le=1_000_000)]
 Stage = Literal["prepare", "field", "mesh", "flatten", "render"]
+KeepSweeps = Annotated[int, Field(strict=True, ge=1, le=2**53 - 1)]
 
 
 class StartEngine(BaseModel):
-    model_config = ConfigDict(extra="forbid")
     operation: Operation = "run"
     recipe: dict[str, JsonValue]
-    inputs: dict[str, str] = Field(min_length=1, max_length=256)
+    inputs: dict[str, str] = Field(max_length=256)
     source: dict[str, JsonValue] | None = None
+    keep_sweeps: KeepSweeps | None = None
     iterations: Iterations | None = None
     until: Stage | None = None
 
 
 class ContinueEngine(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-    action: Literal["resume", "verify"]
+    action: Literal["resume", "verify", "stop"]
+    expected_attempt_id: RunId | None = None
+    keep_sweeps: KeepSweeps | None = None
     iterations: Iterations | None = None
     until: Stage | None = None
     chunk: Annotated[int, Field(strict=True, ge=1, le=65536)] | None = None
@@ -46,7 +49,12 @@ class ContinueEngine(BaseModel):
 def start_engine_run(
     payload: StartEngine, context: OperatorProject, session: DbSession, idempotency_key: RequestKey = None
 ) -> dict:
-    """Queue a native recipe. Bind local data filenames to registered project revision IDs."""
+    """Queue a native recipe. Bind local data filenames to project revision IDs.
+
+    Limit the compact UTF-8 body to 1048576 bytes. For recipe or source, use
+    {"schema":"sprezzatura-revision-v1","revision_id":"…"} to select a verified
+    project JSON file of at most 1048576 bytes.
+    """
     return start(payload, context, session, idempotency_key)
 
 
@@ -88,16 +96,121 @@ def list_engine_runs(
     return {"runs": items, "next_cursor": ids[limit - 1] if len(ids) > limit else None}
 
 
-class ProductResponse(FileResponse):
-    """Keep the verified file open across range handling and disconnects."""
+class EngineAttempt(BaseModel):
+    attempt_id: RunId
+    command: str
+    submitted_at: str
 
-    def __init__(self, stream, **kwargs):
-        self.stream = stream
-        super().__init__(f"/dev/fd/{stream.fileno()}", stat_result=os.fstat(stream.fileno()), **kwargs)
 
-    async def __call__(self, scope, receive, send):
-        with self.stream:
-            await super().__call__(scope, receive, send)
+class EngineAttempts(BaseModel):
+    attempts: list[EngineAttempt]
+    next_cursor: RunId | None
+
+
+def _submissions(project_id: str, run_id: str):
+    return select(AuditEvent).where(
+        AuditEvent.project_id == project_id,
+        AuditEvent.object_type == "engine_run",
+        AuditEvent.object_id == run_id,
+        AuditEvent.action == "engine.submit",
+    )
+
+
+@router.get("/runs/{run_id}/attempts")
+def list_engine_attempts(
+    run_id: RunId,
+    context: ViewerProject,
+    session: DbSession,
+    cursor: RunId | None = None,
+    limit: int = Query(25, ge=1, le=100),
+) -> EngineAttempts:
+    """Return newest submissions first. Use each attempt ID to read its events."""
+    query = _submissions(context.project.id, run_id)
+    if cursor:
+        previous = session.scalar(query.where(AuditEvent.detail["attempt_id"].as_string() == cursor))
+        if previous is None:
+            raise QueueError("ENGINE_INPUT", "Unknown attempt cursor for this run")
+        query = query.where(AuditEvent.id < previous.id)
+    rows = session.scalars(query.order_by(AuditEvent.id.desc()).limit(limit + 1)).all()
+    if not rows and cursor is None:
+        raise QueueError("ENGINE_NOT_FOUND", "Unknown native run")
+    items = [
+        EngineAttempt(
+            attempt_id=row.detail["attempt_id"], command=row.detail["command"], submitted_at=row.created_at.isoformat()
+        )
+        for row in rows[:limit]
+    ]
+    return EngineAttempts(attempts=items, next_cursor=items[-1].attempt_id if len(rows) > limit else None)
+
+
+class EngineEvent(BaseModel):
+    event: str
+    seq: int | None = None
+    elapsed_s: float | None = None
+    stage: str | None = None
+    done: int | None = None
+    total: int | None = None
+    residual: float | None = None
+    exit_code: int | None = None
+
+
+class EngineEvents(BaseModel):
+    attempt_id: RunId
+    status: str
+    terminal: bool
+    events: list[EngineEvent]
+    next_cursor: int | None
+    diagnostic: dict[str, str] | None
+
+
+@router.get("/runs/{run_id}/attempts/{attempt_id}/events")
+def engine_attempt_events(
+    run_id: RunId,
+    attempt_id: RunId,
+    context: ViewerProject,
+    session: DbSession,
+    cursor: int = Query(0, ge=0, lt=2**63),
+    limit: int = Query(50, ge=1, le=100),
+) -> EngineEvents:
+    """Read public progress for one attempt. Poll next_cursor until it is null."""
+    submission = session.scalar(
+        _submissions(context.project.id, run_id).where(AuditEvent.detail["attempt_id"].as_string() == attempt_id)
+    )
+    if submission is None:
+        raise QueueError("ENGINE_NOT_FOUND", "Unknown native attempt")
+    page = queue().attempt_events(
+        project_dir(context.project.id) / run_id, submission.detail, cursor=cursor, limit=limit
+    )
+    return EngineEvents(**page)
+
+
+class EngineProduct(BaseModel):
+    name: str
+    format: Literal[
+        "npy", "obj", "tif", "json", "html", "dzi", "png", "npz", "afv", "zarr", "csv", "tsv", "bin", "wfrows"
+    ]
+    stage: str
+    bytes: int
+    sha256: str
+
+
+class EngineProducts(BaseModel):
+    attempt_id: RunId
+    partial: bool
+    items: list[EngineProduct]
+    next_cursor: str | None
+
+
+@router.get("/runs/{run_id}/products")
+def list_engine_products(
+    run_id: RunId,
+    context: ViewerProject,
+    limit: int = Query(25, ge=1, le=100),
+    cursor: str | None = Query(None, max_length=256),
+) -> EngineProducts:
+    """List committed products by attempt. A partial publication does not establish convergence."""
+    page = queue().list_products(project_dir(context.project.id) / run_id, cursor=cursor, limit=limit)
+    return EngineProducts(**page)
 
 
 @router.get("/runs/{run_id}/products/{name}")
@@ -127,5 +240,5 @@ def continue_engine_run(
     session: DbSession,
     idempotency_key: RequestKey = None,
 ) -> dict:
-    """Resume or verify using the last signed-off workspace digest."""
+    """Resume or verify a workspace, or request a stop with expected_attempt_id."""
     return reopen(run_id, payload, context, session, idempotency_key)

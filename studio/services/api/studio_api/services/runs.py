@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import base64
+import codecs
 import json
 import math
 import re
+import struct
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -86,6 +89,7 @@ def run_dict(session: Session, run: Run) -> dict:
         session.scalars(select(Attempt).where(Attempt.run_id == run.id).order_by(Attempt.attempt_no.desc()))
     )
     latest = attempts[0] if attempts else None
+    native_only = settings().native_only
     return {
         "id": run.id,
         "project_id": run.project_id,
@@ -106,9 +110,9 @@ def run_dict(session: Session, run: Run) -> dict:
         "attempt_count": len(attempts),
         "latest_attempt": attempt_dict(latest) if latest else None,
         "allowed_actions": [],
-        "stage_operations": stage_operations(run.operation_id),
-        "stage_parameters": stage_parameter_schemas(run.operation_id),
-        "resume_parameters": resume_parameter_schemas(run),
+        "stage_operations": [] if native_only else stage_operations(run.operation_id),
+        "stage_parameters": {} if native_only else stage_parameter_schemas(run.operation_id),
+        "resume_parameters": {} if native_only else resume_parameter_schemas(run),
     }
 
 
@@ -448,7 +452,7 @@ _DISPATCH_ACTIONS = frozenset({"clone", "retry", "resume", "stage"})
 
 
 def allowed_actions_for(role: str, run: Run, adapter_supports_stop: bool | None = None) -> list[str]:
-    if role not in {"operator", "admin"}:
+    if settings().native_only or role not in {"operator", "admin"}:
         return []
     actions: list[str] = []
     state = run.state
@@ -787,21 +791,45 @@ def read_log(
     attempt: Attempt | None = None,
     tail: bool = False,
     historical: bool = False,
+    cursor: str | None = None,
 ) -> dict:
     from ..storage import secure_join
 
+    if cursor is not None and (stream != "both" or offset or tail):
+        raise ApiError(422, "INVALID_CURSOR", "Use a grouped log cursor without offset or tail")
     if stream == "both":
         names = ("stdout", "stderr", *RUNTIME_LOGS)
+        scope = digest([run.id, attempt.id if attempt else None, names])[:32].encode()
+        positions = struct.Struct(f"!{len(names)}Q")
+        offsets = (offset,) * len(names)
+        if cursor is not None:
+            try:
+                raw = base64.b64decode(cursor, altchars=b"-_", validate=True)
+                if not raw.startswith(scope):
+                    raise ValueError
+                offsets = positions.unpack(raw[len(scope) :])
+            except (ValueError, struct.error):
+                raise ApiError(422, "INVALID_CURSOR", "Invalid cursor for this run and attempt") from None
+        stride = max(1, limit // len(names))
         chunks = [
-            read_log(run, name, offset, max(1, limit // len(names)), attempt=attempt, tail=tail, historical=historical)
-            for name in names
+            read_log(run, name, pos, stride, attempt=attempt, tail=tail, historical=historical)
+            for name, pos in zip(names, offsets)
         ]
+        # Only files contribute bytes. Missing files retain their cursor for later reads.
+        files = [c for c in chunks if "size" in c]
+        for chunk in chunks:
+            if "size" not in chunk and chunk["data"]:
+                chunk.update(diagnostic=chunk["data"], data="", size=0)
+        packed = positions.pack(*(c["next_offset"] for c in chunks))
         return {
             "stream": "both",
             "data": "\n\n".join(f"--- {c['stream']} ---\n{c['data']}" for c in chunks if c["data"]),
-            "offset": 0,
-            "next_offset": sum(c["next_offset"] for c in chunks),
-            "size": sum(c.get("size", 0) for c in chunks),
+            "streams": {c["stream"]: c for c in chunks},
+            "next_cursor": base64.urlsafe_b64encode(scope + packed).decode(),
+            "attempt_id": attempt.id if attempt else None,
+            "offset": sum(c["offset"] for c in files),
+            "next_offset": sum(c["next_offset"] for c in files),
+            "size": sum(c["size"] for c in files),
             "ordering": "grouped-by-stream",
             "updated_at": max((c.get("updated_at") or 0 for c in chunks), default=0),
         }
@@ -868,8 +896,31 @@ def read_log(
                 }
         start = max(0, size - min(limit, 1 << 20)) if tail else min(max(offset, 0), size)
         start = max(start, base)
+        if tail and start > base:
+            handle.seek(max(base, start - 3))
+            prefix = handle.read(start - handle.tell() + 1)
+            while len(prefix) > 1 and prefix[-1] & 0xC0 == 0x80:
+                start -= 1
+                prefix = prefix[:-1]
         handle.seek(start)
-        data = handle.read(min(limit, 1 << 20))
+        data = handle.read(size - start if tail else min(limit, 1 << 20))
+        # Finish the last UTF-8 scalar even when the requested page is one byte.
+        decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        text = decoder.decode(data)
+        while decoder.getstate()[0]:
+            extra = handle.read(1)
+            if not extra:
+                if run.state in TERMINAL_RUN_STATES or historical:
+                    text += decoder.decode(b"", final=True)
+                else:
+                    # A writer may have flushed only the first bytes of a scalar.
+                    data = data[: -len(decoder.getstate()[0])]
+                break
+            if extra[0] & 0xC0 != 0x80:
+                text += decoder.decode(b"", final=True)
+                break
+            text += decoder.decode(extra)
+            data += extra
     return {
         "stream": stream,
         "offset": start,
@@ -877,5 +928,5 @@ def read_log(
         "size": size,
         "updated_at": info.st_mtime,
         "attempt_id": attempt.id if attempt else None,
-        "data": data.decode("utf-8", "replace"),
+        "data": text,
     }

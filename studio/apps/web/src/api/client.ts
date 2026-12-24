@@ -1,3 +1,5 @@
+import { sha256 } from "@noble/hashes/sha2";
+import { bytesToHex } from "@noble/hashes/utils";
 import { endpoints, type OperationName } from "./schema";
 
 export class ApiError extends Error {
@@ -52,7 +54,7 @@ export function apiUrl(name: OperationName, options: RequestOptions = {}): strin
   }
   const query = new URLSearchParams();
   for (const [key, value] of Object.entries(options.query ?? {})) {
-    if (value !== undefined && value !== null && value !== "") query.set(key, String(value));
+    if (value !== undefined && value !== null) query.set(key, String(value));
   }
   const suffix = query.size ? `?${query.toString()}` : "";
   return `${path}${suffix}`;
@@ -75,13 +77,21 @@ async function failure(response: Response): Promise<ApiError> {
 }
 
 export async function api<T>(name: OperationName, options: RequestOptions = {}): Promise<T> {
+  return apiJson(name, options, JSON.stringify(options.body));
+}
+
+export async function apiJson<T>(
+  name: OperationName,
+  options: Omit<RequestOptions, "body">,
+  body?: string,
+): Promise<T> {
   const endpoint = endpoints[name];
   const headers = new Headers(options.headers);
-  if (options.body !== undefined) headers.set("Content-Type", "application/json");
+  if (body !== undefined) headers.set("Content-Type", "application/json");
   const response = await studioFetch(apiUrl(name, options), {
     method: endpoint.method.toUpperCase(),
     headers,
-    body: options.body === undefined ? undefined : JSON.stringify(options.body),
+    body,
     signal: options.signal,
   });
   if (!response.ok) throw await failure(response);
@@ -121,6 +131,35 @@ export async function uploadChunk(
   );
   if (!response.ok) throw await failure(response);
   return (await response.json()) as { id: string; offset: number; state: string };
+}
+
+export async function digest(file: Blob): Promise<string> {
+  const hash = sha256.create();
+  const chunk = 8 * 1024 * 1024;
+  for (let offset = 0; offset < file.size; offset += chunk) {
+    hash.update(new Uint8Array(await file.slice(offset, offset + chunk).arrayBuffer()));
+  }
+  return bytesToHex(hash.digest());
+}
+
+export async function downloadBoundFile(
+  url: string,
+  filename: string,
+  binding: string,
+  native: boolean,
+  size?: number,
+) {
+  const response = await studioFetch(url);
+  if (
+    response.status !== 200 ||
+    response.headers.get("X-Studio-Mesh-Binding") !== binding ||
+    (native && response.headers.get("etag") !== `"${binding}"`)
+  )
+    throw new Error("Download is incomplete or the file changed. Refresh before downloading.");
+  const blob = await response.blob();
+  if ((size !== undefined && blob.size !== size) || (native && (await digest(blob)) !== binding))
+    throw new Error("Downloaded bytes do not match the selected file.");
+  downloadBlob(blob, filename);
 }
 
 export function downloadBlob(blob: Blob, filename: string): void {

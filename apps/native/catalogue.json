@@ -1,9 +1,10 @@
 {
  "schema": "sprezzatura-sdk-catalogue-v1",
- "queue_excluded_options": {
-  "scroll merge": ["iterations"],
-  "prepared resume": ["until"]
+ "python_compatibility_only": {
+  "field.solve_field": {"prepared":null,"return_tensor":false,"kernel":null},
+  "relations.solve_with_relations": {"prepared":null,"return_tensor":false}
  },
+ "queue_excluded_options": {},
  "queue": {
   "run": {"resume":"resume","verify":"verify"},
   "prepared build": {"resume":"prepared resume","verify":"prepared verify"},
@@ -12,7 +13,109 @@
   "scroll solve": {"resume":"scroll solve","verify":"scroll verify"},
   "scroll run": {"resume":"scroll run"},
   "scroll tiles": {"resume":"scroll tiles","verify":"scroll verify"},
-  "scroll merge": {"resume":"resume","verify":"verify"}
+  "scroll merge": {"resume":"resume","verify":"verify"},
+  "consensus": {},
+  "classify-predicates": {},
+  "orient-grid": {},
+  "micrometre-mesh": {},
+  "mesh-ct-chunks": {},
+  "choose-human-seed": {},
+  "save-cuts": {},
+  "materialize-predictions": {},
+  "mesh-store": {},
+  "stream-triangles": {},
+  "build-ranges": {},
+  "query-ranges": {},
+  "assemble-patches": {},
+  "scroll site": {},
+  "hash": {},
+  "inspect": {},
+  "verify-tifxyz": {},
+  "plan": {},
+  "scroll plan": {},
+  "doctor": {},
+  "wfrows": {},
+  "fetch-zarr": {},
+  "infer": {},
+  "infer-tiles": {},
+  "fibres": {},
+  "winding": {},
+  "demo": {},
+  "prepare-chart": {},
+  "split-charts": {},
+  "recover-chart": {},
+  "recover-tiles": {},
+  "recover-field": {},
+  "decimate-obj": {},
+  "cut-handles": {},
+  "build-pyramid": {},
+  "tifxyz-guide": {},
+  "field-topology": {},
+  "solve-arrival": {},
+  "query-uvw": {},
+  "export-uvw": {},
+  "export-lasagna": {},
+  "split-afv": {},
+  "export-afv": {},
+  "split-fibres": {},
+  "split-geometry": {},
+  "calibrate-spiral": {},
+  "correct-field": {},
+  "export-spiral-crossings": {},
+  "spiral-quality": {},
+  "splice-turns": {},
+  "audit-surface": {},
+  "extract-range": {},
+  "join-ranges": {},
+  "cut-range": {},
+  "extract-sheet": {}
+ },
+ "project_files": {
+  "micrometre-mesh": {"geometry":["mesh","origin_xyz","spacing_xyz","umbilicus","voxel_um"],"inputs":["mesh"],"products":"mesh\\.obj|geometry\\.json"},
+  "mesh-ct-chunks": {"geometry":["mesh","origin_xyz","spacing_xyz","shape_zyx","chunk_zyx","margin?"],"inputs":["mesh"],"products":"chunks\\.npy"},
+  "choose-human-seed": {"geometry":["xyz","origin_xyz","spacing_xyz","shape_zyx"],"inputs":["xyz"],"products":"excluded\\.npy"},
+  "save-cuts": {"geometry":["mesh","owners","directories"],"inputs":["mesh"],"products":"cuts/CUTS\\.json"},
+  "materialize-predictions": {"geometry":["shape_zyx","tiles"],"inputs":["probabilities","support"],"products":"maps/(probabilities\\.npy|PROBABILITIES\\.json)"},
+  "mesh-store": {"geometry":["tiles"],"inputs":["mesh"],"products":"store/(mesh\\.obj|MESH\\.json|[0-9]+\\.npy)"},
+  "stream-triangles": {"geometry":["store","receipt_sha256","batch"],"inputs":["store"],"products":"batches/([0-9]+\\.npy|BATCHES\\.json)"},
+  "build-ranges": {"geometry":["field","mask?","chunk_zyx"],"inputs":["field","mask"],"products":"index/(ranges\\.npy|RANGES\\.json)"},
+  "query-ranges": {"geometry":["index","receipt_sha256","field","mask?","lower_zyx","upper_zyx"],"inputs":["index","field","mask"],"products":""},
+  "doctor": {"inputs":[],"products":"(?!)"},
+   "wfrows": {"inputs":["input","session","seed"],"products":"canonical\\.wfrows|(field|batch_ends)\\.json"},
+  "fetch-zarr": {"inputs":["cache"],"products":"\\.zarray|[0-9]+[./][0-9]+[./][0-9]+"},
+  "infer": {"inputs":["checkpoint","ct","target"],"products":"(ct|surface_prob|normal_xyz|phase|presence)\\.npy|PREDICTION\\.json"},
+  "infer-tiles": {"inputs":["checkpoint","ct","target"],"products":"complete/((presence|qual|validity)\\.npy|winding_tiles\\.json|tiles/z[0-9]+_y[0-9]+_x[0-9]+/(tile\\.npz|(presence|qual|validity)\\.npy))"},
+  "fibres": {"inputs":["checkpoint","ct","precision_profile"],"products":"(fibres|pairs)\\.bin"},
+  "winding": {"inputs":["checkpoint","ct","precision_profile","plan"],"products":"winding-surface/(tiles/w[0-9]+_[0-9]+_[0-9]+\\.npz|(signed-tiles-[0-9]+|winding_tiles)\\.json)"},
+  "demo": {"inputs":[],"products":"ct\\.npy|run/(prepare/data/(observed|target|weights)\\.npy|field/data/(field|observed)\\.npy|mesh/data/mesh\\.obj|flatten/data/(uv\\.obj|(xyz|mask|normals|parent)\\.npy)|render/data/tifxyz/(((normal-)?[xyz]|mask|layers/[0-9]{4}(-mask)?)\\.tif|(meta|VERIFIED)\\.json))"},
+  "prepare-chart": {"inputs":["mesh"],"products":"mesh\\.obj|(parent|boundary)\\.npy"},
+  "split-charts": {"inputs":["mesh"],"products":"[0-9]+/(mesh\\.obj|(faces|vertices)\\.npy)"},
+  "recover-chart": {"inputs":["source","original"],"products":"mesh\\.obj"},
+  "recover-tiles": {"inputs":["levels"],"products":"map\\.npz|render/tile-[0-9]{9}-[0-9]{9}/(image\\.png|mask\\.png|mapping\\.npz)"},
+  "recover-field": {"inputs":["source","target","weights","observed","fixed","constraints"],"products":"(field|observed|target|weights)\\.npy|restart\\.json"},
+  "decimate-obj": {"inputs":["input"],"products":"mesh\\.obj"},
+  "cut-handles": {"inputs":["input"],"products":"mesh\\.obj|(parent|aside|lengths|edges|offsets)\\.npy"},
+  "build-pyramid": {"inputs":["component"],"products":"w\\.dzi|w_files/[0-9]+/[0-9]+_[0-9]+\\.png"},
+  "tifxyz-guide": {"inputs":["field","mask","ct"],"products":"guide\\.obj|(xyz|normals|mask|root_error_um)\\.npy|tifxyz/((normal-)?[xyz]|mask|layers/[0-9]{4}(-mask)?)\\.tif|tifxyz/(meta|VERIFIED)\\.json"},
+  "field-topology": {"inputs":["probability","directors","support","reference"],"products":"charts\\.npy"},
+  "solve-arrival": {"inputs":["directors","seeds","material","observed_air","verified_exterior","support","charts","c_parallel","c_perp"],"products":"arrival\\.npy"},
+  "query-uvw": {"inputs":["field","mask","mesh"],"products":"QUERIES\\.json"},
+  "export-uvw": {"inputs":["field","mask","ct","mesh","map","original"],"products":"(reference|quality)\\.json|level-[0-9]{4}/(quality\\.json|(image|geometry-mask|ct-mask|cause-mask|cell-mask)\\.png|tifxyz/([xyz]\\.tif|valid-mask\\.png|meta\\.json))"},
+  "export-lasagna": {"inputs":["normals","density","support","surface_phase","tangents","presence"],"products":"(surface_(nx|ny|presence|grad_mag|cos)|presence|nx|ny)\\.ome\\.zarr/(\\.zgroup|\\.zattrs|0/(\\.zarray|[0-9]+\\.[0-9]+\\.[0-9]+))"},
+  "split-afv": {"inputs":["afv","geometry"],"products":"[A-Za-z0-9_.-]{1,200}\\.afv"},
+  "export-afv": {"inputs":[],"products":"fibres\\.afv"},
+  "split-fibres": {"inputs":[],"products":"split\\.json"},
+  "split-geometry": {"inputs":[],"products":"split\\.json"},
+  "calibrate-spiral": {"inputs":["field","mask","corrected_field","chains","fibres_afv","fibres_geometry","ct"],"products":"(recipe|turn)\\.json"},
+  "correct-field": {"inputs":["field","mask","chains","fibres_afv","fibres_geometry","verified_patches"],"products":"(c|support|corrected)\\.npy|(SATISFACTION|CORRECTION)\\.json"},
+  "export-spiral-crossings": {"inputs":["field","mask","support_mask"],"products":"(REPORT|manifest)\\.json|shard_0/(ray_origin_zyx|ray_step_zyx|crossing_offsets|crossing_t|crossing_level|seed_winding)\\.npy|confidence/(seed_node_zyx|ray_confidence|cut_reason|median_gap_um)\\.npy"},
+  "spiral-quality": {"inputs":["tifxyz","xyz","mask","recovered"],"products":"SPIRAL-QUALITY\\.json"},
+  "splice-turns": {"inputs":["tifxyz","xyz","mask","recovered"],"products":"quality\\.json|turn_-?[0-9]+(\\.obj|_(filled|splice|xyz|valid|recovered)\\.npy)"},
+  "audit-surface": {"inputs":["tifxyz","ct","field","mask"],"products":"AUDIT\\.json"},
+  "extract-range": {"inputs":["field","mask"],"products":"RANGE\\.json|data/(mesh\\.obj|(vertices|cells)\\.csv|nodes/-?[0-9]+\\.tsv)"},
+  "join-ranges": {"inputs":["inputs"],"products":"RANGE\\.json|data/(mesh\\.obj|(vertices|cells)\\.csv|nodes/-?[0-9]+\\.tsv)"},
+  "cut-range": {"inputs":["input"],"products":"piece-[0-9]+/(mesh\\.obj|(vertices|cells)\\.csv)"},
+  "extract-sheet": {"inputs":["field","mask","ct","surface_prob","fibres"],"products":"mesh\\.obj|(xyz|normals|mask)\\.npy|SHEET-EXTRACT\\.json|(tiles/tile_[0-9]{4}_[0-9]{4}/)?tifxyz/(((normal-)?[xyz]|mask|layers/[0-9]{4}(-mask)?)\\.tif|(meta|VERIFIED)\\.json)"}
  },
  "note": "Every command reads its configuration strictly: unknown keys are refused. Each guide documents the keys.",
  "excluded": [
@@ -24,6 +127,167 @@
   }
  ],
  "commands": [
+  {
+   "command": ["micrometre-mesh"],
+   "summary": "Scale mesh positions, the physical frame and umbilicus to micrometres.",
+   "options": {
+    "config": {"type":"path","required":true,"description":"Mesh conversion recipe JSON."},
+    "output": {"type":"path","required":true,"description":"New mesh directory."}
+   },
+   "config": "micrometre-mesh-v1",
+   "guide": "docs/ref/native-orientation.md"
+  },
+  {
+   "command": ["mesh-ct-chunks"],
+   "summary": "List sorted CT chunk indices for triangle bounds.",
+   "options": {
+    "config": {"type":"path","required":true,"description":"CT coverage recipe JSON."},
+    "output": {"type":"path","required":true,"description":"New chunk list directory."}
+   },
+   "config": "mesh-ct-chunks-v1",
+   "guide": "docs/ref/native-orientation.md"
+  },
+  {
+   "command": ["choose-human-seed"],
+   "summary": "Select an interior human seed and write its exclusion mask.",
+   "options": {
+    "config": {"type":"path","required":true,"description":"Seed selection recipe JSON."},
+    "output": {"type":"path","required":true,"description":"New seed directory."}
+   },
+   "config": "choose-human-seed-v1",
+   "guide": "docs/ref/native-orientation.md"
+  },
+  {
+   "command": ["save-cuts"],
+   "summary": "Record chart cuts from face ownership.",
+   "options": {
+    "config": {"type":"path","required":true,"description":"Chart ownership recipe JSON."},
+    "output": {"type":"path","required":true,"description":"New cuts directory."}
+   },
+   "config": "save-cuts-v1",
+   "guide": "docs/ref/native-orientation.md"
+  },
+  {
+   "command": ["materialize-predictions"],
+   "summary": "Assemble supported probability tiles in V,H order.",
+   "options": {
+    "config": {"type":"path","required":true,"description":"Prediction tiles recipe JSON."},
+    "output": {"type":"path","required":true,"description":"New prediction directory."}
+   },
+   "config": "materialize-predictions-v1",
+   "guide": "docs/ref/native-orientation.md"
+  },
+  {
+   "command": ["mesh-store"],
+   "summary": "Join keyed mesh tiles and publish a verified triangle store.",
+   "options": {
+    "config": {"type":"path","required":true,"description":"Mesh tiles recipe JSON."},
+    "output": {"type":"path","required":true,"description":"New mesh store directory."}
+   },
+   "config": "mesh-store-v1",
+   "guide": "docs/ref/native-orientation.md"
+  },
+  {
+   "command": ["stream-triangles"],
+   "summary": "Export ordered XYZ batches from a verified mesh store.",
+   "options": {
+    "config": {"type":"path","required":true,"description":"Triangle batch recipe JSON."},
+    "output": {"type":"path","required":true,"description":"New batch directory."}
+   },
+   "config": "stream-triangles-v1",
+   "guide": "docs/ref/native-orientation.md"
+  },
+  {
+   "command": ["build-ranges"],
+   "summary": "Index supported extrema of field chunks.",
+   "options": {
+    "config": {"type":"path","required":true,"description":"Field index recipe JSON."},
+    "output": {"type":"path","required":true,"description":"New index directory."}
+   },
+   "config": "build-ranges-v1",
+   "guide": "docs/ref/native-orientation.md"
+  },
+  {
+   "command": ["query-ranges"],
+   "summary": "Verify a field index and return the bounds of chunks intersecting a crop.",
+   "options": {
+    "config": {"type":"path","required":true,"description":"Indexed crop recipe JSON."},
+    "output": {"type":"path","required":true,"description":"New query directory."}
+   },
+   "config": "query-ranges-v1",
+   "guide": "docs/ref/native-orientation.md"
+  },
+  {
+   "command": ["remote", "list"],
+   "summary": "List authenticated Studio MCP tools and their input schemas (WF_CURL).",
+   "options": {
+    "correlation": {"type":"string","required":false,"description":"X-Correlation-ID for this request."}
+   },
+   "config": null,
+   "guide": "docs/ref/workflow-sdk.md"
+  },
+  {
+   "command": ["remote", "call"],
+   "summary": "Call one Studio MCP tool using SPREZZATURA_STUDIO_URL and the configured identity.",
+   "options": {
+    "tool": {"type":"string","required":true,"description":"Tool name from remote list."},
+    "arguments": {"type":"string","required":false,"description":"MCP arguments as a JSON object. Omit for an empty object."},
+    "file": {"type":"path","required":false,"description":"Read arguments from this JSON file instead of --arguments."},
+    "correlation": {"type":"string","required":false,"description":"X-Correlation-ID for this request."}
+   },
+   "config": null,
+   "guide": "docs/ref/workflow-sdk.md"
+  },
+  {
+   "command": ["orient-grid"],
+   "summary": "Reorder a surface grid and its column ranges for display.",
+   "options": {
+    "config": {"type":"path","required":true,"description":"Grid orientation recipe JSON."},
+    "output": {"type":"path","required":true,"description":"New grid directory."}
+   },
+   "config": "grid-orientation-v1",
+   "guide": "docs/ref/native-orientation.md"
+  },
+  {
+   "command": ["classify-predicates"],
+   "summary": "Classify CPU geometry predicates and retain unresolved rows.",
+   "options": {
+    "config": {"type":"path","required":true,"description":"Predicate batch recipe JSON."},
+    "output": {"type":"path","required":true,"description":"New result directory."}
+   },
+   "config": "predicates-v1",
+   "guide": "docs/ref/native-predicates.md"
+  },
+  {
+   "command": ["assemble-patches"],
+   "summary": "Register chart seams and place the welded UV coordinates.",
+   "options": {
+    "config": {"type":"path","required":true,"description":"Patch assembly recipe JSON."},
+    "output": {"type":"path","required":true,"description":"New chart directory."}
+   },
+   "config": "patch-assembly-v1",
+   "guide": "docs/guides/surfaces/native-patches.md"
+  },
+  {
+   "command": ["scroll", "site"],
+   "summary": "Publish a viewer site from a directory of rendered levels.",
+   "options": {
+    "config": {"type":"path","required":true,"description":"Scroll site recipe JSON."},
+    "output": {"type":"path","required":true,"description":"New site directory."}
+   },
+   "config": "scroll-site-v1",
+   "guide": "docs/ref/native-orientation.md"
+  },
+  {
+   "command": ["consensus"],
+   "summary": "Evaluate sparse consensus residuals and energy at a supplied field.",
+   "options": {
+    "config": {"type":"path","required":true,"description":"Consensus recipe JSON."},
+    "output": {"type":"path","required":true,"description":"New result directory."}
+   },
+   "config": "consensus-v1",
+   "guide": "docs/ref/consensus.md"
+  },
   {
    "command": [
     "doctor"
@@ -1423,9 +1687,10 @@
      "type": "string",
      "required": true,
      "description": "Model.",
-     "enum": [
-      "winding-surface",
-      "sd2"
+      "enum": [
+       "winding-surface",
+       "sd2",
+       "fibre-maps"
      ]
     },
     "device": {
@@ -1447,8 +1712,9 @@
    "command": [
     "fibres"
    ],
-   "summary": "Streamed fibre presence and tracing.",
-   "options": {
+    "summary": "Streamed fibre presence and tracing.",
+    "options": {
+     "precision-profile": {"type":"path","required":false,"description":"Validated precision profile for this invocation."},
     "config": {
      "type": "path",
      "required": true,
@@ -1483,8 +1749,9 @@
    "command": [
     "winding"
    ],
-   "summary": "Streamed whole-scroll winding-surface inference.",
-   "options": {
+    "summary": "Streamed whole-scroll winding-surface inference.",
+    "options": {
+     "precision-profile": {"type":"path","required":false,"description":"Validated precision profile for this invocation."},
     "config": {
      "type": "path",
      "required": true,
@@ -1573,6 +1840,11 @@
      "type": "integer",
      "required": false,
      "description": "Sweeps."
+    },
+    "keep-sweeps": {
+     "type": "integer",
+     "required": false,
+     "description": "Sweeps to keep, at least 1."
     }
    },
    "config": "volume",
@@ -1671,138 +1943,13 @@
    "options": {
     "config": {
      "type": "path",
-     "required": false,
-     "description": "Configuration JSON (sprezzatura-native-v1 recipe)."
-    },
-    "source": {
-     "type": "path",
-     "required": false,
-     "description": "Rank-3 ZYX CT array; inline recipe instead of --config."
-    },
-    "voxel-um": {
-     "type": "number",
-     "required": false,
-     "description": "Isotropic voxel size in micrometres (inline recipe)."
-    },
-    "frame": {
-     "type": "string",
-     "required": false,
-     "description": "Frame name (inline recipe)."
-    },
-    "sheet-step": {
-     "type": "number",
-     "required": false,
-     "description": "Sheet step (inline recipe)."
-    },
-    "calibration": {
-     "type": "string",
-     "required": false,
-     "description": "Calibration text (inline recipe)."
-    },
-    "threshold": {
-     "type": "number",
-     "required": false,
-     "description": "CT threshold (inline recipe)."
-    },
-    "level": {
-     "type": "number",
-     "required": false,
-     "description": "Surface level (inline recipe)."
-    },
-    "pitch-um": {
-     "type": "number",
-     "required": false,
-     "description": "Surface pitch in micrometres (inline recipe, needs --level)."
-    },
-    "flattening": {
-     "type": "string",
-     "required": false,
-     "description": "Surface flattening route (inline recipe, needs --level)."
-    },
-    "fibres": {
-     "type": "path",
-     "required": false,
-     "description": "AFV fibre file (inline recipe)."
-    },
-    "fibres-geometry": {
-     "type": "path",
-     "required": false,
-     "description": "Fibre geometry JSON (inline recipe, needs --fibres)."
-    },
-    "device": {
-     "type": "string",
-     "required": false,
-     "description": "Solver device (inline recipe)."
-    },
-    "preconditioner": {
-     "type": "string",
-     "required": false,
-     "description": "Solver preconditioner (inline recipe)."
-    },
-    "dtype": {
-     "type": "string",
-     "required": false,
-     "description": "Solver precision (inline recipe)."
-    },
-    "method": {
-     "type": "string",
-     "required": false,
-     "description": "Solver method (inline recipe)."
-    },
-    "mode": {
-     "type": "string",
-     "required": false,
-     "description": "Solver mode session|resident (inline recipe)."
-    },
-    "rtol": {
-     "type": "number",
-     "required": false,
-     "description": "Solver relative tolerance (inline recipe)."
-    },
-    "maxiter": {
-     "type": "integer",
-     "required": false,
-     "description": "Solver iteration limit (inline recipe)."
-    },
-    "workers": {
-     "type": "integer",
-     "required": false,
-     "description": "Solver workers (inline recipe)."
-    },
-    "chunk": {
-     "type": "integer",
-     "required": false,
-     "description": "Solver chunk (inline recipe)."
-    },
-    "halo": {
-     "type": "integer",
-     "required": false,
-     "description": "Solver halo (inline recipe)."
-    },
-    "block-size": {
-     "type": "integer",
-     "required": false,
-     "description": "Schwarz block size (inline recipe)."
-    },
-    "coarse-factor": {
-     "type": "integer",
-     "required": false,
-     "description": "Coarse factor (inline recipe)."
-    },
-    "reserve-bytes": {
-     "type": "integer",
-     "required": false,
-     "description": "Reserved bytes (inline recipe)."
+     "required": true,
+     "description": "Native recipe with tiles."
     },
     "output": {
      "type": "path",
      "required": true,
      "description": "New output directory."
-    },
-    "iterations": {
-     "type": "integer",
-     "required": false,
-     "description": "Iteration budget."
     }
    },
    "config": "sprezzatura-native-v1",
@@ -1817,128 +1964,8 @@
    "options": {
     "config": {
      "type": "path",
-     "required": false,
-     "description": "Configuration JSON (sprezzatura-native-v1 recipe)."
-    },
-    "source": {
-     "type": "path",
-     "required": false,
-     "description": "Rank-3 ZYX CT array; inline recipe instead of --config."
-    },
-    "voxel-um": {
-     "type": "number",
-     "required": false,
-     "description": "Isotropic voxel size in micrometres (inline recipe)."
-    },
-    "frame": {
-     "type": "string",
-     "required": false,
-     "description": "Frame name (inline recipe)."
-    },
-    "sheet-step": {
-     "type": "number",
-     "required": false,
-     "description": "Sheet step (inline recipe)."
-    },
-    "calibration": {
-     "type": "string",
-     "required": false,
-     "description": "Calibration text (inline recipe)."
-    },
-    "threshold": {
-     "type": "number",
-     "required": false,
-     "description": "CT threshold (inline recipe)."
-    },
-    "level": {
-     "type": "number",
-     "required": false,
-     "description": "Surface level (inline recipe)."
-    },
-    "pitch-um": {
-     "type": "number",
-     "required": false,
-     "description": "Surface pitch in micrometres (inline recipe, needs --level)."
-    },
-    "flattening": {
-     "type": "string",
-     "required": false,
-     "description": "Surface flattening route (inline recipe, needs --level)."
-    },
-    "fibres": {
-     "type": "path",
-     "required": false,
-     "description": "AFV fibre file (inline recipe)."
-    },
-    "fibres-geometry": {
-     "type": "path",
-     "required": false,
-     "description": "Fibre geometry JSON (inline recipe, needs --fibres)."
-    },
-    "device": {
-     "type": "string",
-     "required": false,
-     "description": "Solver device (inline recipe)."
-    },
-    "preconditioner": {
-     "type": "string",
-     "required": false,
-     "description": "Solver preconditioner (inline recipe)."
-    },
-    "dtype": {
-     "type": "string",
-     "required": false,
-     "description": "Solver precision (inline recipe)."
-    },
-    "method": {
-     "type": "string",
-     "required": false,
-     "description": "Solver method (inline recipe)."
-    },
-    "mode": {
-     "type": "string",
-     "required": false,
-     "description": "Solver mode session|resident (inline recipe)."
-    },
-    "rtol": {
-     "type": "number",
-     "required": false,
-     "description": "Solver relative tolerance (inline recipe)."
-    },
-    "maxiter": {
-     "type": "integer",
-     "required": false,
-     "description": "Solver iteration limit (inline recipe)."
-    },
-    "workers": {
-     "type": "integer",
-     "required": false,
-     "description": "Solver workers (inline recipe)."
-    },
-    "chunk": {
-     "type": "integer",
-     "required": false,
-     "description": "Solver chunk (inline recipe)."
-    },
-    "halo": {
-     "type": "integer",
-     "required": false,
-     "description": "Solver halo (inline recipe)."
-    },
-    "block-size": {
-     "type": "integer",
-     "required": false,
-     "description": "Schwarz block size (inline recipe)."
-    },
-    "coarse-factor": {
-     "type": "integer",
-     "required": false,
-     "description": "Coarse factor (inline recipe)."
-    },
-    "reserve-bytes": {
-     "type": "integer",
-     "required": false,
-     "description": "Reserved bytes (inline recipe)."
+     "required": true,
+     "description": "Native recipe with observations."
     },
     "output": {
      "type": "path",
@@ -2505,6 +2532,26 @@
    },
    "config": "tifxyz-guide",
    "guide": "docs/guides/surfaces/native-guide.md"
+  },
+  {
+   "command": [
+    "extract-sheet"
+   ],
+   "summary": "Extract a sheet-locked, fibre-aligned surface mesh and CT raster.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (sprezzatura-sheet-extract-v1)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "extract-sheet",
+   "guide": "docs/guides/surfaces/native-sheet-extract.md"
   },
   {
    "command": [
@@ -3102,6 +3149,28 @@
     "wfrows"
    ],
    "summary": "Standalone WFROWS1 prepared solver; pass its own arguments after the word.",
+   "subcommands": {
+    "inspect": ["input"],
+    "plan": ["input"],
+    "canonical": ["input"],
+    "schedule": ["input"],
+    "solve": ["input", "directory", "iterations"],
+    "resume": ["input", "directory", "iterations"],
+    "resume-to": ["input", "directory", "target"],
+    "verify": ["input", "directory"],
+    "snapshot": ["input", "directory"],
+    "seed": ["input", "directory", "seed"],
+    "restart": ["input", "source", "generation", "directory"]
+   },
+   "prefix_options": {
+    "spill-rows": "flag",
+    "amg": "flag",
+    "block-size": "integer",
+    "workers": "integer",
+    "coarse-factor": "integer",
+    "events": "flag"
+   },
+   "budget": {"iterations":"additional","target":"absolute","pcg":"iterations","schwarz":"sweeps","maximum":1000000},
    "options": {},
    "config": null,
    "guide": "docs/ref/native.md"
@@ -3170,7 +3239,8 @@
     "columns": {"type": "integer", "required": false, "description": "Columns per spiral turn.", "default": 256},
     "stitch": {"type": "flag", "required": false, "description": "Stitch consecutive spiral turns or levels."},
     "stitch-tolerance-um": {"type": "number", "required": false, "description": "Stitch cut tolerance in micrometres.", "default": 0.2},
-    "flatten": {"type": "string", "required": false, "enum": ["lscm", "slim", "cuda-slim"], "description": "Flattening method.", "default": "lscm"},
+    "flatten": {"type": "string", "required": false, "enum": ["lscm", "slim", "cuda-slim", "fibre-slim"], "description": "Flattening method.", "default": "lscm"},
+    "sheet-lock": {"type": "flag", "required": false, "description": "Use Surface Nets extraction and bounded CT sheet locking."},
     "cudss": {"type": "path", "required": false, "description": "Trusted libwf_cudss.so library for cuda-slim."},
     "pitch-um": {"type": "number", "required": false, "description": "Output raster pitch in micrometres."},
     "offsets": {"type": "string", "required": false, "description": "Comma-separated CT render offsets along normal in micrometres.", "default": "0"},

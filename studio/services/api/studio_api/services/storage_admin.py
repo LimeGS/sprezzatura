@@ -14,6 +14,7 @@ from ..audit import audit, emit
 from ..db import ensure_utc
 from ..errors import ApiError
 from ..models import Pin, Resource, ResourceRevision, Run, StorageReservation, StorageRoot
+from ..schemas import MAX_RESERVATION_BYTES
 from ..settings import Settings
 from ..storage import usage
 from .paths import cache_root, managed_root, published_root, run_output_path
@@ -91,8 +92,8 @@ def reserve(session: Session, *, project_id: str, actor: str, payload, correlati
         run = session.get(Run, payload.run_id)
         if run is None or run.project_id != project_id:
             raise ApiError(404, "RUN_NOT_FOUND", "run not found")
-    if payload.bytes > (64 << 40):
-        raise ApiError(422, "RESERVATION_TOO_LARGE", "a single reservation may not exceed 64 GiB")
+    if payload.bytes > MAX_RESERVATION_BYTES:
+        raise ApiError(422, "RESERVATION_TOO_LARGE", f"a reservation may not exceed {MAX_RESERVATION_BYTES} bytes")
     record = StorageReservation(
         project_id=project_id,
         run_id=payload.run_id,

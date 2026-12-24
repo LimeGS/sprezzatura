@@ -6,9 +6,8 @@ from fastapi import APIRouter, Header, status
 from sqlalchemy import select
 
 from ..auth import CurrentPrincipal, DbSession
-from ..errors import ApiError
 from ..models import Pin, StorageReservation
-from ..schemas import PinCreate, ReservationCreate, RetentionRequest
+from ..schemas import PinCreate, ReservationCreate, RetentionApply, RetentionPreview
 from ..services import storage_admin
 from ..settings import settings
 from .deps import AdminProject, OperatorProject, ViewerProject
@@ -149,7 +148,7 @@ def delete_pin(
 
 
 @router.post("/projects/{project_id}/storage/retention/preview")
-def retention_preview(payload: RetentionRequest, context: ViewerProject, session: DbSession) -> dict:
+def retention_preview(payload: RetentionPreview, context: ViewerProject, session: DbSession) -> dict:
     grace = payload.grace_days if payload.grace_days is not None else settings().retention_grace_days
     return storage_admin.retention_preview(
         session, project_id=context.project.id, grace_days=grace, include_cache=payload.include_cache
@@ -158,14 +157,12 @@ def retention_preview(payload: RetentionRequest, context: ViewerProject, session
 
 @router.post("/projects/{project_id}/storage/retention/apply")
 def retention_apply(
-    payload: RetentionRequest,
+    payload: RetentionApply,
     context: AdminProject,
     session: DbSession,
     principal: CurrentPrincipal,
     x_correlation_id: str | None = Header(default=None),
 ) -> dict:
-    if payload.dry_run:
-        raise ApiError(422, "DRY_RUN_ONLY", "apply requires dry_run=false")
     grace = payload.grace_days if payload.grace_days is not None else settings().retention_grace_days
     return storage_admin.apply_retention(
         session,

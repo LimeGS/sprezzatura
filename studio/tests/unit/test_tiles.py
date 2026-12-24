@@ -22,6 +22,7 @@ def write_store(root: Path, shape=(4, 8, 6), chunks=(2, 4, 3)) -> Path:
                 "chunks": list(chunks),
                 "dtype": "<u2",
                 "compressor": None,
+                "filters": None,
                 "fill_value": 0,
                 "order": "C",
                 "dimension_separator": ".",

@@ -15,6 +15,7 @@ from unittest.mock import patch
 
 import numpy as np
 import torch
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from oracle import Constraints, constraints_anchored, dense_field_solution, host
 from scipy.sparse import csr_matrix
@@ -26,6 +27,27 @@ LIBRARY = Path(os.environ["WF_SOLVER_LIBRARY"]).resolve(strict=True)
 
 
 class Field(unittest.TestCase):
+    def test_field_signature(self):
+        from typing import get_args, get_type_hints
+
+        from numpy.typing import ArrayLike, NDArray
+        from sprezzatura.field import FieldInfo
+        from sprezzatura.restrict import QuadraticConstraints
+
+        hints = get_type_hints(
+            solve_field,
+            localns={
+                "Operand": ArrayLike | torch.Tensor,
+                "TorchDevice": torch.device,
+                "QuadraticConstraints": QuadraticConstraints,
+                "StencilConstraints": StencilConstraints,
+                "NDArray": NDArray,
+                "np": np,
+            },
+        )
+        self.assertIs(get_args(hints["return"])[1], FieldInfo)
+        self.assertEqual(hints["field_atol"], float | None)
+
     def setUp(self):
         self.shape = (2, 3, 4)
         self.n = math.prod(self.shape)
@@ -35,6 +57,39 @@ class Field(unittest.TestCase):
             [indices / 9, (3 - indices) / 8, indices % 5 - 1.5], axis=-1
         )
         self.spacing = (2.5, 0.125, 4.75)
+
+    def test_incomplete_terms(self):
+        from sprezzatura.relations import solve_with_relations
+        from sprezzatura.schwarz import solve_schwarz
+
+        for solve in (solve_field, solve_with_relations, solve_schwarz):
+            options = {"chunk": 32, "halo": 4} if solve is solve_schwarz else {}
+            with self.assertRaisesRegex(ValueError, "pairs"):
+                solve(self.target, self.weights, lam=5, **options)
+            for lam in (0, 5):
+                for shape in ((0,), (0, 2)):
+                    for dtype in (float, bool):
+                        with self.assertRaisesRegex(ValueError, "integer indices"):
+                            solve(
+                                self.target,
+                                self.weights,
+                                pairs=np.empty(shape, dtype),
+                                lam=lam,
+                                **options,
+                            )
+                    for pairs in ([], np.empty(shape, np.int64)):
+                        field, _ = solve(
+                            np.zeros_like(self.target),
+                            self.weights,
+                            pairs=pairs,
+                            lam=lam,
+                            **options,
+                        )
+                        np.testing.assert_array_equal(field, 0)
+        for solve in (solve_field, solve_with_relations):
+            for partial in ({"reference": self.weights}, {"reference_weight": 0}):
+                with self.assertRaisesRegex(ValueError, "reference"):
+                    solve(self.target, self.weights, **partial)
 
     def test_grid_optimization_and_geometric_cycle(self):
         shape = (23, 31, 53)
@@ -94,9 +149,7 @@ class Field(unittest.TestCase):
             implicit = np.full(self.shape, np.nan)
             implicit.flat[0] = 0.0
             dense_settings["fixed"] = implicit
-        expected, scale, *_ = dense_field_solution(
-            *args, **dense_settings
-        )
+        expected, scale, *_ = dense_field_solution(*args, **dense_settings)
         field, info = solve_field(*args, **settings)
         self.assertEqual(field.dtype, np.dtype(np.float64))
         self.assertEqual(field.shape, self.shape)
@@ -106,9 +159,7 @@ class Field(unittest.TestCase):
         )
         self.assertEqual(info["convergence_criterion"], "residual")
         fixed_values = (
-            None
-            if fixed is None
-            else int(np.count_nonzero(np.isfinite(host(fixed))))
+            None if fixed is None else int(np.count_nonzero(np.isfinite(host(fixed))))
         )
         if fixed_values:
             expected_gauge = {"kind": "fixed", "count": fixed_values}
@@ -320,7 +371,10 @@ class Field(unittest.TestCase):
             ("zero", {}),
             ("zero", {"constraints": grouped}),
             ("zero", {"constraints": Constraints(np.empty((0, self.n)))}),
-            ("zero", {"reference_weight": nodal * 0, "pairs": []}),
+            (
+                "zero",
+                {"reference": self.weights, "reference_weight": nodal * 0, "pairs": []},
+            ),
             ("constraints", {"constraints": absolute_group}),
             ("constraints", {"constraints": plain}),
             ("reference", {"reference": self.weights, "reference_weight": 2.0}),
@@ -353,9 +407,7 @@ class Field(unittest.TestCase):
         matrix[0, :2] = 0.75, 0.25
         matrix[1, 3] = 1
         matrix[3, [4, 8]] = 1, -1
-        rows = Constraints(
-            matrix, [2, 5, 3, 1], [6, 3, 2, -2], [19, 19, 19, -1]
-        )
+        rows = Constraints(matrix, [2, 5, 3, 1], [6, 3, 2, -2], [19, 19, 19, -1])
         expected, _ = self.compare(constraints=rows)
         field, info = solve_field(
             self.target,
@@ -499,9 +551,7 @@ assert not {{"numpy", "scipy", "torch"}}.intersection(sys.modules)
         target = np.zeros((*shape, 3))
         target[..., 0] = 1.0
         exact = np.arange(7.0).reshape(shape)
-        group = Constraints(
-            np.eye(7)[[0, 3, 5]], [2, 3, 1], [7, 10, 12], [4, 4, 4]
-        )
+        group = Constraints(np.eye(7)[[0, 3, 5]], [2, 3, 1], [7, 10, 12], [4, 4, 4])
         for options in (
             {},
             {"preconditioner": "spectral"},

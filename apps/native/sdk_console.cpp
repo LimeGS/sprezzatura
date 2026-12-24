@@ -214,7 +214,7 @@ bool parse(Options& args, int argc, char** argv) {
     return true;
 }
 
-[[noreturn]] void migration(const Options& args) {
+int migration(const Options& args) {
     if (args.amg) throw Error("checkpoint migration uses the recipe preconditioner");
     if (args.command == "migrate")
         throw Error("Unsupported winding-block-solve-v1 conversion: the source observation "
@@ -222,7 +222,8 @@ bool parse(Options& args, int argc, char** argv) {
                     "CHECKPOINT.json. Preserve the original run; no native session was created.");
     if (args.executable != "sprezzatura-native" || args.width || args.workers.value_or(1) != 1
         || args.factor || args.spill) throw Error(args.command + " takes no solver controls");
-    throw Error("use sprezzatura-sdk for this SDK operation");
+    std::cout << transfer_generation(args).dump() << '\n';
+    return 0;
 }
 
 int doctor(const Options& args, const std::string& program) {
@@ -259,7 +260,7 @@ int sdk_console(int argc, char** argv) {
         if (!sdk::parse(args, argc, argv)) return 0;
         if (args.command == "doctor") return sdk::doctor(args, argv[0]);
         if (args.command == "migrate" || args.command == "archive" || args.command == "rollback")
-            sdk::migration(args);
+            return sdk::migration(args);
         return sdk::session(args, argv[0]);
     } catch (const sdk::Syntax& error) {
         sdk::usage(std::cerr, args.command, false);

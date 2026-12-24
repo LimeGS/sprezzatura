@@ -371,6 +371,13 @@ void cases(const Path& root, const Path& self) {
            "unknown key");
     reject([&] { run(root, Path("relative"), "cpu", config); }, "relative provider");
     reject([&] { run(root, self, "fail", config); }, "worker failure");
+    std::ofstream(root/"precision.json") << "{}";
+    RunOptions profiled;
+    profiled.output = root/"plan";
+    profiled.binary_sha256 = std::string(64, '1');
+    for (const auto device : {"missing-profile", "wrong-profile", "wrong-engine"})
+        reject([&] { winding_stream(root/"winding.json", self, root/"weights.pt", device, profiled,
+                                    root/"precision.json"); }, "inconsistent provider identity");
 
     const auto folder = root/"plan"/"winding-surface";
     const Index total = starts(Z).size()*starts(Y).size()*starts(X).size();
@@ -637,12 +644,21 @@ int main(int argc, char** argv) try {
     if (argc == 4 && std::string(argv[1]) == "--winding-identity") {
         const bool changed = fs::exists(Path(argv[0]).parent_path()/"runtime-changed");
         const auto precision = std::getenv("WF_TEST_WINDING_PRECISION") ? "bf16" : "float";
+        const std::string mode = argv[3];
+        Json::Object device{{"precision", Json(std::string(precision))},
+                            {"engine", Json(std::string("native"))},
+                            {"requested_engine", Json(std::string(mode == "wrong-engine" ? "compile" : argv[2]))},
+                            {"profile_sha256", Json(std::string(64, 'd'))}};
+        if (const auto* profile = std::getenv("SPREZZATURA_NN_PRECISION_PROFILE"); profile && *profile) {
+            const auto sha = file_hash(profile);
+            device["profile_sha256"] = Json(sha);
+            if (mode != "missing-profile")
+                device["precision_profile_sha256"] = Json(mode == "wrong-profile" ? std::string(64, '0') : sha);
+        }
         const auto info = Json(Json::Object{
             {"schema", Json(std::string("sprezzatura-winding-identity-v1"))},
             {"implementation_sha256", Json(std::string(64, changed ? 'a' : 'b'))},
-            {"devices", Json(Json::Object{{argv[3], Json(Json::Object{
-                {"precision", Json(std::string(precision))}, {"engine", Json(std::string(argv[2]))},
-                {"profile_sha256", Json(std::string(64, 'd'))}})}})}}).dump();
+            {"devices", Json(Json::Object{{argv[3], Json(std::move(device))}})}}).dump();
         std::string reply;
         put(reply, info.size(), 4);
         reply += info;
@@ -650,9 +666,11 @@ int main(int argc, char** argv) try {
     }
     if (argc == 11 && std::string(argv[1]) == "winding-surface" &&
         Path(argv[0]).filename() == "provider.native") return provider(argv);
-    if (argc == 12 && std::string(argv[1]) == "winding-surface" && std::string(argv[5]) == "--stream" &&
-        std::string(argv[11]) == std::string(64, 'd'))
+    if (argc == 12 && std::string(argv[1]) == "winding-surface" && std::string(argv[5]) == "--stream") {
+        const auto* profile = std::getenv("SPREZZATURA_NN_PRECISION_PROFILE");
+        if (std::string(argv[11]) != (profile && *profile ? file_hash(profile) : std::string(64, 'd'))) return 1;
         return provider(argv);
+    }
     check(argc == 1, "unknown test arguments");
     Scratch root;
     resource_cases(root.dir);

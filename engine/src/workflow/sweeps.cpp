@@ -1,6 +1,7 @@
 #include "wf/error.h"
 #include "system_error.hpp"
 #include "wf/sweeps.hpp"
+#include "wf/winding_import.hpp"
 #include "wf/events.hpp"
 #include "wf/arrays.hpp"
 #include "qual_pages.hpp"
@@ -9,6 +10,7 @@
 #include "wf/session.hpp"
 #include "arrays_detail.hpp"
 #include "sweep_archive.hpp"
+#include "prepare_detail.hpp"
 #include "afv_recipe.hpp"
 #include "cuda_field.hpp"
 #include "../solvers/field_replay_cuda.hpp"
@@ -56,27 +58,89 @@ bool inside(const Path& a, const Path& b) {
     return !rel.empty() && *rel.begin()!="..";
 }
 
-struct Plan {
+struct SweepControls {
+    Index chunk=32, maxiter=32, local_maxiter=4000;
+    double rtol=1e-8, local_rtol=1e-12, robust_delta=0, min_normal_rate=0;
+    bool spill_rows=false;
+    int policy=WF_FIELD_JACOBI;
+    std::vector<int> devices{-1};
+
+    void read_controls(const Json& j,Shape grid) {
+        if (j.has("solver")) {
+            const auto& s=j.at("solver");
+            keys(s,{"method","device","workers","dtype","preconditioner","chunk","halo",
+                    "rtol","maxiter","local_rtol","local_maxiter","spill_rows","robust_delta",
+                    "min_normal_rate"});
+            auto expect=[&](const char* key,const char* value) {
+                if (s.has(key) && (!s.at(key).is_string() || s.at(key).str()!=value))
+                    throw std::invalid_argument(std::string("solver.")+key+" must be "+value);
+            };
+            expect("method","schwarz");
+            devices=device::sweep_devices(s);
+            if (s.has("spill_rows")) spill_rows=s.at("spill_rows").boolean();
+            if (s.has("robust_delta")) {
+                robust_delta=s.at("robust_delta").number();
+                require(std::isfinite(robust_delta) && robust_delta>0,"invalid robust_delta");
+            }
+            if (s.has("min_normal_rate")) {
+                min_normal_rate=s.at("min_normal_rate").number();
+                require(std::isfinite(min_normal_rate) && min_normal_rate>0 && min_normal_rate<=0.9,
+                        "invalid min_normal_rate");
+            }
+            expect("dtype","float64");
+            if (s.has("preconditioner")) {
+                const auto& name=s.at("preconditioner").str();
+                if (name=="amg") policy=WF_FIELD_AMG;
+                else if (name=="spectral") policy=WF_FIELD_SPECTRAL;
+                else if (name=="geometric") policy=WF_FIELD_GEOMETRIC;
+                else if (name=="auto") policy=WF_FIELD_AUTO;
+                else require(name=="jacobi","unknown local preconditioner");
+            }
+            require(devices.front()<0 || policy==WF_FIELD_JACOBI || policy==WF_FIELD_GEOMETRIC,
+                    "CUDA windows require Jacobi or geometric");
+            require(devices.front()<0 || policy!=WF_FIELD_GEOMETRIC || !spill_rows,
+                    "CUDA geometric requires resident window rows");
+            require(!s.has("halo") || s.at("halo").size_value()==1,"expected halo one");
+            if (s.has("chunk")) chunk=s.at("chunk").size_value();
+            const auto budget=[&](const std::string& key,Index& value) {
+                if (!s.has(key)) return;
+                try { value=s.at(key).size_value(); }
+                catch (const std::invalid_argument& e) { throw std::invalid_argument("solver."+key+": "+e.what()); }
+            };
+            budget("maxiter",maxiter);
+            budget("local_maxiter",local_maxiter);
+            if (s.has("rtol")) rtol=s.at("rtol").number();
+            if (s.has("local_rtol")) local_rtol=s.at("local_rtol").number();
+        }
+        require(maxiter<=wf::iteration_limit,"invalid solver.maxiter");
+        require(local_maxiter && local_maxiter<=wf::iteration_limit,"invalid solver.local_maxiter");
+        require(chunk && chunk<=arrays::max_values && rtol>0 && rtol<1 &&
+                local_rtol>0 && local_rtol<1,"invalid solver controls");
+        Shape extent{};
+        for (Index d=0; d<3; ++d) extent[d]=std::min(grid[d],chunk+2);
+        (void)arrays::product(extent,arrays::max_values/3);
+    }
+};
+
+struct Plan : SweepControls {
     Shape shape{};
     Vec spacing{};
-    Index chunk=32, maxiter=32, local_maxiter=4000, count=1;
-    double rtol=1e-8, local_rtol=1e-12, robust_delta=0, min_normal_rate=0;
+    Index count=1;
     Path target,weights,mask,pairs;
     Path scratch;
     Index pair_count=0,hard_count=0;
     double pair_weight=3;
-    bool gauge=true,spill_rows=false;
-    int policy=WF_FIELD_JACOBI;
+    bool gauge=true;
     decltype(&wf_field_solve_preconditioned_v1) preconditioned=wf_field_solve_preconditioned_v1;
     std::optional<ArrayReader> fixed,initial,reference,penalty;
     std::optional<double> scalar_penalty;
     Json::List hardware;
     bool cuda_graph=false;
-    std::vector<int> devices{-1};
     std::unique_ptr<void,device::CloseLibrary> cuda;
     device::Solver solve=wf_field_solve_v1;
     decltype(&wf_field_solve_replay_v1) cuda_replay=nullptr;
     disk::StencilStore archive;
+    std::optional<Index> afv_cuts;
     std::map<Path,std::string> inputs;
     std::string digest;
 
@@ -108,50 +172,7 @@ struct Plan {
                     "invalid or oversized grid");
             count*=shape[d];
         }
-        if (j.has("solver")) {
-            const auto& s=j.at("solver");
-            keys(s,{"method","device","workers","dtype","preconditioner","chunk","halo",
-                    "rtol","maxiter","local_rtol","local_maxiter","spill_rows","robust_delta",
-                    "min_normal_rate"});
-            auto expect=[&](const char* key,const char* value) {
-                require(!s.has(key) || s.at(key).str()==value,"unsupported solver profile");
-            };
-            expect("method","schwarz");
-            devices=device::sweep_devices(s);
-            if (s.has("spill_rows")) spill_rows=s.at("spill_rows").boolean();
-            if (s.has("robust_delta")) {
-                robust_delta=s.at("robust_delta").number();
-                require(std::isfinite(robust_delta) && robust_delta>0,"invalid robust_delta");
-            }
-            if (s.has("min_normal_rate")) {
-                min_normal_rate=s.at("min_normal_rate").number();
-                require(std::isfinite(min_normal_rate) && min_normal_rate>0 && min_normal_rate<=0.9,
-                        "invalid min_normal_rate");
-            }
-            expect("dtype","float64");
-            if (s.has("preconditioner")) {
-                const auto& name=s.at("preconditioner").str();
-                if (name=="amg") policy=WF_FIELD_AMG;
-                else if (name=="spectral") policy=WF_FIELD_SPECTRAL;
-                else if (name=="geometric") policy=WF_FIELD_GEOMETRIC;
-                else if (name=="auto") policy=WF_FIELD_AUTO;
-                else require(name=="jacobi","unknown local preconditioner");
-            }
-            require(devices.front()<0 || policy==WF_FIELD_JACOBI || policy==WF_FIELD_GEOMETRIC,
-                    "CUDA windows require Jacobi or geometric");
-            require(!s.has("halo") || s.at("halo").size_value()==1,"expected halo one");
-            if (s.has("chunk")) chunk=s.at("chunk").size_value();
-            if (s.has("maxiter")) maxiter=s.at("maxiter").size_value();
-            if (s.has("local_maxiter")) local_maxiter=s.at("local_maxiter").size_value();
-            if (s.has("rtol")) rtol=s.at("rtol").number();
-            if (s.has("local_rtol")) local_rtol=s.at("local_rtol").number();
-        }
-        require(chunk && chunk<=arrays::max_values && maxiter<=wf::iteration_limit &&
-                local_maxiter && local_maxiter<=wf::iteration_limit && rtol>0 && rtol<1 &&
-                local_rtol>0 && local_rtol<1,"invalid solver controls");
-        Shape extent{};
-        for (Index d=0; d<3; ++d) extent[d]=std::min(shape[d],chunk+2);
-        (void)arrays::product(extent,arrays::max_values/3);
+        read_controls(j,shape);
         const auto& obs=j.at("observations");
         keys(obs,{"target","weights","observed"});
         std::string identity="sprezzatura-sweeps-v1\n"+binary+quote_json(config.string());
@@ -196,9 +217,7 @@ struct Plan {
         }
         if (j.has("pairs")) {
             pairs=pin(j.at("pairs"));
-            const auto axes=array_shape(pairs);
-            require(axes.size()==2 && axes.back()==2,"expected [pairs,2]");
-            pair_count=axes[0];
+            pair_count=arrays::pair_count(pairs);
         }
         if (j.has("pair_weight")) {
             pair_weight=j.at("pair_weight").number();
@@ -220,12 +239,37 @@ struct Plan {
                     parse_fibre_pairs(f,r);
                     r.fibre_pairs.path=pin(f.at("fibre_pairs"));
                 } else if (f.has("afv")) {
-                    keys(f,{"afv","geometry","source","weight","max_pairs","lags_um","long_weight"});
+                    keys(f,{"afv","geometry","source","weight","profile","max_pairs","lags_um","long_weight",
+                            "winding","winding_manifest","winding_cuts","cut_phase_turns","cut_min_cosine"});
                     r.afv.path=pin(f.at("afv"));
                     if (f.has("geometry")) r.afv_geometry.path=pin(f.at("geometry"));
-                    if (f.has("source")) r.afv_source=f.at("source").str();
-                    if (f.has("max_pairs")) r.max_pairs=f.at("max_pairs").size_value();
-                    parse_afv_lags(f,r);
+                    parse_afv_terms(f,r);
+                    if (f.has("winding")) {
+                        const auto& w=f.at("winding");
+                        keys(w,{"probability","phase","embedding","feather"});
+                        auto& tile=r.predictions.emplace_back();
+                        tile.probability.path=pin(w.at("probability"));
+                        tile.phase.path=pin(w.at("phase"));
+                        if (w.has("embedding")) tile.embedding.path=pin(w.at("embedding"));
+                        if (w.has("feather")) tile.feather.path=pin(w.at("feather"));
+                    }
+                    if (f.has("winding_manifest")) {
+                        r.frame=j.at("frame").str();
+                        index_winding(r,pin(f.at("winding_manifest")));
+                        // AFV cuts read the scalar members. Validate the remaining vector fields once per tile.
+                        for (const auto& tile:r.predictions) {
+                            (void)read_winding_member(tile.normal);
+                            if (tile.gradient) (void)read_winding_member(tile.gradient);
+                        }
+                        for (const auto& [path,hash]:r.inputs) {
+                            require(!inside(path,root) && !inside(root,path),"winding source overlaps workspace");
+                            require(inputs.emplace(path,hash).first->second==hash,"changed winding source");
+                        }
+                    }
+                    parse_afv_cuts(f,r,!r.predictions.empty(),std::any_of(r.predictions.begin(),r.predictions.end(),
+                        [](const auto& p){return bool(p.embedding);}));
+                    require(r.winding_cuts || r.predictions.empty(),"unused AFV predictions");
+                    if (r.winding_cuts) afv_cuts=0;
                 } else {
                     keys(f,{"qual","layout","weight","downsample","support"});
                     if (f.has("layout")) r.qual_layout=f.at("layout").str();
@@ -238,9 +282,9 @@ struct Plan {
                     if (f.has("support")) r.qual_support.path=pin(f.at("support"));
                 }
             }
-            archive.read(r,mask,count,root.parent_path());
+            archive.read(r,mask,count,root.parent_path(),afv_cuts ? &*afv_cuts : nullptr);
         }
-        require(!(robust_delta>0 && archive.grouped()),"robust sweeps do not support consensus groups");
+        archive.validate_loss(robust_delta>0);
 
         // A single remote prior or hard point fixes the constant mode
         // everywhere. Scan bounded *cores* only, before any local solve.
@@ -290,7 +334,6 @@ struct Plan {
                     {"driver_api",number(card.driver_version)}});
             }
             if (policy==WF_FIELD_GEOMETRIC) {
-                require(!spill_rows,"CUDA geometric requires resident window rows");
                 preconditioned=device::cuda_preconditioned(cuda);
             }
             if (spill_rows) {
@@ -793,6 +836,7 @@ Json report(const Plan& p,const wf_global_v1& state,Index n,
         {"observed_nodes",number(state.total.observed_nodes)},{"rtol",number(p.rtol)},
         {"status",Json(std::string(state.converged ? "COMPLETE" : "PAUSED"))},
         {"global_converged",Json(bool(state.converged))},{"physical_review",Json(std::string("unassessed"))}};
+    if (p.afv_cuts) receipt["afv_cuts"]=number(*p.afv_cuts);
     if (p.spill_rows) receipt["spill_rows"]=Json(true);
     if (p.robust_delta>0) receipt["robust_delta"]=number(p.robust_delta);
     if (p.min_normal_rate>0) receipt["min_normal_rate"]=number(p.min_normal_rate);
@@ -886,6 +930,10 @@ History check_history(const Path& root,const Plan& p,const Json& identity) {
 }
 
 } // namespace
+
+void prep::validate_sweep_controls(const Json& recipe,Shape grid) {
+    SweepControls{}.read_controls(recipe,grid);
+}
 
 std::string verify_sweeps(const Path& config,const Path& output,const std::string& binary_sha256) {
     const auto root=workspace(output);

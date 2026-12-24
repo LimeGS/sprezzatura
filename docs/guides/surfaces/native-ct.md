@@ -158,7 +158,8 @@ can change between requests.
 
 Zarr sampling uses the C++ crop planner by default. The command also
 accepts `--native-crops`. The receipt identifies `wf_ct_crop_stack_v1`.
-The Python API with `native_crops=False` and the dense NPY route use
+The command with `--no-native-crops`, the Python API with
+`native_crops=False` and the dense NPY route use
 `wf_ct_stack_v1`. Both implementations use the same interpolation and
 coverage rules. No speedup on physical volumes is assumed.
 

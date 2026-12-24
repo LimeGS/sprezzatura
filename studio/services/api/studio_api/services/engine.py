@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import hashlib
 import json
@@ -9,18 +10,33 @@ import logging
 import os
 import re
 import shutil
+import stat
 import uuid
+from contextlib import contextmanager
 from pathlib import Path
 
-from sprezzatura.worker import Controls, QueueError, WorkerQueue, digest, encode, private, validate
+from sprezzatura.worker import (
+    Controls,
+    QueueError,
+    WorkerQueue,
+    decode_json,
+    digest,
+    encode,
+    private,
+    project_inputs,
+    sync_dir,
+    validate,
+    write,
+)
 from sqlalchemy import delete, select
 
 from ..audit import audit
 from ..errors import ApiError
 from ..models import IdempotencyRecord, ResourceRevision, StorageReservation
 from ..services import idempotency
-from ..services.resources import resolve_revision_path
+from ..services.resources import _tree_files, resolve_revision_path, revision_scope, tree_identity
 from ..settings import settings
+from ..storage import MAX_WALK_FILES
 
 
 def invalid(message: str):
@@ -40,47 +56,211 @@ def project_dir(project_id: str) -> Path:
     return private(folder)
 
 
-def stage_inputs(session, project_id, work, bindings):
+@contextmanager
+def _revision_file(path: Path, expected: int):
+    with os.fdopen(os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK), "rb") as source:
+        info = os.fstat(source.fileno())
+        if not stat.S_ISREG(info.st_mode) or info.st_nlink != 1 or info.st_size != expected:
+            raise invalid("Expected a single-link file of the recorded size")
+        yield source
+
+
+def _stage_file(path: Path, destination: Path, expected: int) -> str:
+    sha = hashlib.sha256()
+    with _revision_file(path, expected) as source:
+        with destination.open("xb") as target:
+            size = 0
+            while block := source.read(1 << 20):
+                size += len(block)
+                if size > expected:
+                    raise invalid("Revision size changed")
+                sha.update(block)
+                target.write(block)
+            if size != expected:
+                raise invalid("Revision size changed")
+            target.flush()
+            os.fsync(target.fileno())
+    return sha.hexdigest()
+
+
+def _document_names(recipe):
+    if not isinstance(recipe, dict):
+        return
+    fibres = recipe.get("fibres")
+    for obj, fields in (
+        (recipe, ("winding_manifest", "prediction_receipt")),
+        (fibres, ("winding_manifest", "geometry")),
+    ):
+        if isinstance(obj, dict):
+            for field in fields:
+                value = obj.get(field)
+                if isinstance(value, dict):
+                    value = value.get("path")
+                if isinstance(value, str):
+                    yield value
+
+
+def stage_inputs(session, project_id, work, bindings, rows_session=None):
     from .runs import lock_storage_admission
 
     lock_storage_admission(session)
     held = sum(session.scalars(select(StorageReservation.bytes).where(StorageReservation.state == "HELD")))
     available = shutil.disk_usage(work).free - held
+    block = os.statvfs(work).f_frsize
+
+    def charge(size):
+        nonlocal available
+        available -= ((size + block - 1) // block) * block
+        if available < 0:
+            raise ApiError(409, "INSUFFICIENT_STORAGE", "Insufficient unreserved space for native inputs")
+
+    def allocated(directory):
+        info = directory.stat()
+        return max(info.st_size, info.st_blocks * 512)
+
+    # Allow for the inode, record length, type and alignment of each directory entry.
+    directories = {path: (allocated(path), 0, 0) for path in (work, work.parent)}
+
+    def reserve_entry(path, size):
+        parent = path.parent
+        initial, names, reserved = directories[parent]
+        names += 24 + len(os.fsencode(path.name))
+        required = max(names, allocated(parent) - initial)
+        blocks = max(reserved, (required + block - 1) // block)
+        charge((blocks - reserved) * block + size)
+        directories[parent] = initial, names, blocks
+
+    def make_directory(path):
+        reserve_entry(path, block)
+        path.mkdir(mode=0o700)
+        directories[path] = 0, 0, 1
+
     inputs = []
     total = 0
     for name, revision_id in bindings.items():
-        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,126}\.(npy|npz|bin|tif|tiff|obj|ply)", name):
-            raise invalid("Bind a simple local data filename to each revision")
-        path = resolve_revision_path(session, project_id, revision_id)
-        revision = session.get(ResourceRevision, revision_id)
-        total += revision.bytes
-        if total > settings().max_import_bytes or path.is_symlink() or not path.is_file():
-            raise invalid("Expected bounded regular files")
+        if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,131}", name) or name.lower() in {
+            "product",
+            "recipe.json",
+            "source.json",
+            "product.events.jsonl",
+            "stop",
+        }:
+            raise invalid("Bind a distinct local data name to each revision")
+        prior = name == rows_session and re.fullmatch(r"wfrows:[0-9a-f]{32}", revision_id)
+        if prior:
+            parent = project_dir(project_id) / revision_id[7:]
+            state = queue().status(parent)
+            if state["operation"] != "wfrows" or state["status"] != "SUCCEEDED" or not state.get("session_sha256"):
+                raise invalid("Expected a completed WFROWS session")
+            path = parent / "work/product/data/session"
+            if path.resolve() != path or not path.is_dir():
+                raise invalid("Missing or linked WFROWS session")
+            tree = True
+            expected = state["session_sha256"]
+            size = sum(n for _, _, n in _tree_files(path, max_bytes=settings().max_import_bytes))
+        else:
+            path = resolve_revision_path(session, project_id, revision_id)
+            revision = session.get(ResourceRevision, revision_id)
+            tree = path.is_dir()
+            if revision_scope(revision, path) != ("FULL_TREE_SHA256" if tree else "FULL_FILE_SHA256"):
+                raise invalid("Revision type differs from the recorded file or directory")
+            expected, size = revision.content_sha256, revision.bytes
+        if not tree and (
+            not path.is_file()
+            or not re.fullmatch(
+                r".+\.(npy|npz|bin|tif|tiff|obj|ply|json|afv|sqlite|db|rows|wfrows|wfseed|safetensors|pt|pth|ckpt)",
+                name,
+            )
+        ):
+            raise invalid("Expected a supported local data file")
+        total += size
+        if total > settings().max_import_bytes or path.resolve() != path:
+            raise invalid("Expected bounded local revisions without links")
         if total > available:
             raise ApiError(409, "INSUFFICIENT_STORAGE", "Insufficient unreserved space for native inputs")
-        inputs.append((name, path, revision))
-    for name, path, revision in inputs:
-        sha = hashlib.sha256()
-        with path.open("rb") as source, (work / name).open("xb") as target:
-            size = 0
-            while block := source.read(1 << 20):
-                size += len(block)
-                if size > revision.bytes:
-                    raise invalid("Revision size changed")
-                sha.update(block)
-                target.write(block)
-            if size != revision.bytes or sha.hexdigest() != revision.content_sha256:
-                raise invalid("Revision checksum changed")
-            target.flush()
-            os.fsync(target.fileno())
+        inputs.append((name, path, expected, size, tree, prior))
+    remaining = MAX_WALK_FILES
+    for name, path, expected, length, tree, prior in inputs:
+        destination = work / name
+        if tree:
+            make_directory(destination)
+            entries = []
+            for member, relative, size in _tree_files(path, max_bytes=length):
+                if len(entries) >= remaining or member.resolve() != member:
+                    raise invalid("Exceeded the native file limit or found an unsafe member")
+                target = destination / relative
+                parent = destination
+                for part in target.relative_to(destination).parts[:-1]:
+                    parent /= part
+                    if not parent.exists():
+                        make_directory(parent)
+                reserve_entry(target, size)
+                sha = _stage_file(member, target, size)
+                entries.append({"path": relative, "bytes": size, "sha256": sha})
+            if not entries or sum(entry["bytes"] for entry in entries) != length:
+                raise invalid("Expected a nonempty directory of the recorded size")
+            remaining -= len(entries)
+            if prior:
+                # Match the native artifact_hash of the sealed session, including every generation.
+                hasher = hashlib.sha256(b"sprezzatura-directory-v1\n")
+                for entry in sorted(entries, key=lambda item: item["path"]):
+                    hasher.update(encode(entry["path"]))
+                    hasher.update(entry["sha256"].encode())
+                actual = hasher.hexdigest()
+            else:
+                actual = tree_identity(entries)
+            inventory = json.dumps(entries, separators=(",", ":")).encode()
+            index = work.parent / f"{name}.members.json"
+            reserve_entry(index, len(inventory))
+            write(index, inventory)
+        else:
+            if not remaining:
+                raise invalid("Exceeded the native file limit")
+            remaining -= 1
+            reserve_entry(destination, length)
+            actual = _stage_file(path, destination, length)
+        if actual != expected:
+            raise invalid("Revision checksum changed")
+    for directory in reversed(directories):
+        sync_dir(directory)
+        initial, _, reserved = directories[directory]
+        charge(max(0, allocated(directory) - initial - reserved * block))
+
+
+def _document(session, project_id, doc):
+    revision_id = doc.get("revision_id")
+    if set(doc) != {"schema", "revision_id"} or not isinstance(revision_id, str) or not revision_id:
+        raise invalid("Specify one project revision_id for the JSON document")
+    path = resolve_revision_path(session, project_id, revision_id)
+    revision = session.get(ResourceRevision, revision_id)
+    if revision_scope(revision, path) != "FULL_FILE_SHA256" or path.resolve() != path or not path.is_file():
+        raise invalid("Expected a verified JSON file revision")
+    limit = min(1 << 20, settings().max_import_bytes)
+    if revision.bytes > limit:
+        raise ApiError(413, "RECEIPT_TOO_LARGE", "Native document exceeds the read budget")
+    with _revision_file(path, revision.bytes) as stream:
+        raw = stream.read(revision.bytes + 1)
+    if len(raw) != revision.bytes or digest(raw) != revision.content_sha256:
+        raise invalid("Revision checksum changed")
+    try:
+        value = decode_json(raw)
+    except (ValueError, RecursionError) as error:
+        raise invalid("Invalid or ambiguous UTF-8 JSON revision") from error
+    if not isinstance(value, dict) or value.get("schema") == "sprezzatura-revision-v1":
+        raise invalid("Expected one JSON document without a nested revision")
+    return value, raw
 
 
 def begin_request(session, context, payload, key, run_id="start"):
     scope = f"engine:{context.project.id}:{run_id}"
+    # Charge only the submitted fields. Defaults still participate in idempotency.
+    encode(payload.model_dump(exclude_unset=True))
+    if not key:
+        return None
     data = payload.model_dump()
-    original = digest(encode(data))
+    original = digest(json.dumps(data, allow_nan=False, ensure_ascii=False, separators=(",", ":")).encode())
     canonical = intent_digest(data)
-    if key and original != canonical:
+    if original != canonical:
         previous = session.scalar(
             select(IdempotencyRecord).where(IdempotencyRecord.scope == scope, IdempotencyRecord.key == key)
         )
@@ -90,7 +270,15 @@ def begin_request(session, context, payload, key, run_id="start"):
 
 
 def queue():
-    return WorkerQueue(root_dir(), settings().engine_sha256, settings().engine_cuda_sha256)
+    cfg = settings()
+    return WorkerQueue(
+        root_dir(),
+        cfg.engine_sha256,
+        cfg.engine_cuda_sha256,
+        provider_sha256=cfg.engine_provider_sha256,
+        inference_cuda=cfg.engine_inference_cuda,
+        online_fetch=cfg.engine_online_fetch,
+    )
 
 
 OUTBOX = "native-publication-v1"
@@ -169,40 +357,90 @@ def dispatch(session, context, folder, request_record, client, metadata, control
 
 
 def start(payload, context, session, idempotency_key):
-    controls = Controls(payload.iterations, payload.until)
-    validate(payload.operation, payload.recipe, payload.source, controls)
     record = begin_request(session, context, payload, idempotency_key)
     if record and record.response:
         reconcile(session, context.project.id, record.resource_id)
         return record.response
+    revisions = {}
+    recipe_bytes = None
+    for key in ("recipe", "source"):
+        doc = getattr(payload, key)
+        if doc and doc.get("schema") == "sprezzatura-revision-v1":
+            value, raw = _document(session, context.project.id, doc)
+            payload = payload.model_copy(update={key: value})
+            if key == "recipe" and payload.operation == "export-afv":
+                recipe_bytes = raw
+            revisions[key] = doc["revision_id"]
+    controls = Controls(payload.iterations, payload.until, keep_sweeps=payload.keep_sweeps)
+    validate(payload.operation, payload.recipe, payload.source, controls)
+    names = project_inputs(payload.operation, payload.recipe)
+    if names is None and not payload.inputs:
+        raise invalid("Bind at least one project revision")
+    if names is None:
+        documents = {name for name in payload.inputs if name.lower().endswith(".json")}
+        if documents.difference(_document_names(payload.recipe), _document_names(payload.source)):
+            raise invalid("Bind only JSON documents named in the recipe or source")
+    if names is not None and names != set(payload.inputs):
+        raise invalid("Bind exactly the named input revisions")
     folder = project_dir(context.project.id) / uuid.uuid4().hex
-    folder.mkdir(mode=0o700)
     work = folder / "work"
-    work.mkdir(mode=0o700)
+    created = False
     try:
-        stage_inputs(session, context.project.id, work, payload.inputs)
+        folder.mkdir(mode=0o700)
+        created = True
+        work.mkdir(mode=0o700)
+        rows_session = payload.recipe.get("session") if payload.operation == "wfrows" else None
+        stage_inputs(session, context.project.id, work, payload.inputs, rows_session)
         client = queue()
-        meta = client.prepare(folder, payload.operation, payload.recipe, payload.source, controls)
+        meta = client.prepare(
+            folder, payload.operation, payload.recipe, payload.source, controls, recipe_bytes=recipe_bytes
+        )
         meta["inputs"] = payload.inputs
-    except Exception:
-        shutil.rmtree(folder)
+        if revisions:
+            meta["document_revisions"] = revisions
+    except Exception as error:
+        if created:
+            shutil.rmtree(folder)
+        if isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise ApiError(409, "INSUFFICIENT_STORAGE", "Insufficient space for native inputs") from error
         raise
     return dispatch(session, context, folder, record, client, meta, controls)
 
 
 def reopen(run_id, payload, context, session, idempotency_key):
-    reconcile(session, context.project.id, run_id)
-    record = begin_request(session, context, payload, idempotency_key, run_id)
-    if record and record.response:
-        # The first lookup can precede a concurrent producer's commit.
-        reconcile(session, context.project.id, run_id)
-        return record.response
+    if payload.action == "stop":
+        if not payload.expected_attempt_id or payload.model_fields_set - {"action", "expected_attempt_id"}:
+            raise invalid("Stop requires only the current expected_attempt_id")
+    elif payload.expected_attempt_id is not None:
+        raise invalid("expected_attempt_id applies only to stop")
     folder = project_dir(context.project.id) / run_id
     if not folder.exists():
         raise ApiError(404, "ENGINE_NOT_FOUND", "Unknown native run")
-    with (private(folder) / ".lock").open("a") as lock:
+    # Acquire the workspace before reserving a key: the lock holder needs the SQLite writer to finish publication.
+    lock = os.open(private(folder) / "work", os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
         fcntl.flock(lock, fcntl.LOCK_EX)
+        reconcile(session, context.project.id, run_id)
+        record = begin_request(session, context, payload, idempotency_key, run_id)
+        if record and record.response:
+            reconcile(session, context.project.id, run_id)
+            return record.response
         client = queue()
+        if payload.action == "stop":
+            response = client.request_stop(folder, payload.expected_attempt_id)
+            audit(
+                session,
+                project_id=context.project.id,
+                actor=context.principal.subject,
+                action="engine.stop",
+                object_type="engine_run",
+                object_id=run_id,
+                detail={"attempt_id": payload.expected_attempt_id, "status": response["status"]},
+            )
+            idempotency.store(
+                session, record, response_code=202, response=response, resource_type="engine_run", resource_id=run_id
+            )
+            return response
         return dispatch(
             session,
             context,
@@ -210,6 +448,8 @@ def reopen(run_id, payload, context, session, idempotency_key):
             record,
             client,
             client.status(folder),
-            Controls(payload.iterations, payload.until, payload.chunk),
+            Controls(payload.iterations, payload.until, payload.chunk, payload.keep_sweeps),
             action=payload.action,
         )
+    finally:
+        os.close(lock)

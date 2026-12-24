@@ -216,8 +216,9 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     require(std::isfinite(o.sheet_step) && o.sheet_step > 0, "sheet_step must be positive and finite");
     require(o.guards == "off" || o.guards == "safe", "guards must be off or safe");
     require(o.tracer == "ridge" || o.tracer == "qual", "tracer must be ridge or qual");
-    require(o.flattening == "lscm" || o.flattening == "slim" || o.flattening == "cuda-slim",
-            "flattening must be lscm, slim or cuda-slim");
+    require(o.flattening == "lscm" || o.flattening == "slim" || o.flattening == "cuda-slim" ||
+                o.flattening == "fibre-slim",
+            "flattening must be lscm, slim, cuda-slim or fibre-slim");
     require(!(o.z_range && o.crop), "specify at most one of z_range and crop");
     require(!(!o.fibres_model.empty() && !o.fibres_afv.empty()),
             "specify at most one of fibres_model and fibres_afv");
@@ -225,6 +226,9 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
             "fibres_geometry requires fibres_afv");
     require(!(o.level && !o.levels.empty()), "specify at most one of level and levels");
     require(!(o.level && o.spiral), "cannot combine level with spiral");
+    require(!(o.spiral && o.pitch_um), "spiral projection does not accept --pitch-um");
+    require(!(o.spiral && o.flattening == "cuda-slim"), "spiral projection does not use --cudss");
+    require(!(o.spiral && o.flattening == "fibre-slim"), "spiral projection cannot be combined with fibre-slim");
     require(!o.handedness || (*o.handedness == 1 || *o.handedness == -1),
             "handedness must be +1 or -1");
     require(o.columns >= 20, "columns must be at least 20");
@@ -692,15 +696,24 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     } else {
         surf_obj["level"] = num(*eff_level);
     }
-    const std::size_t default_slab = std::min<std::size_t>(field_shape[0] - 1, 32);
-    surf_obj["slab_cells"] = whole(o.slab_cells.value_or(default_slab));
-    surf_obj["flattening"] = Json(o.flattening);
-    if (o.flattening == "cuda-slim") {
+    if (!o.sheet_lock || o.slab_cells) {
+        const std::size_t default_slab = std::min<std::size_t>(field_shape[0] - 1, 32);
+        surf_obj["slab_cells"] = whole(o.slab_cells.value_or(default_slab));
+    }
+    if (o.sheet_lock) {
+        surf_obj["extractor"] = Json(std::string("surface-nets"));
+        surf_obj["unmasked_guide"] = Json(true);
+        surf_obj["sheet_lock"] = Json(true);
+    }
+    const std::string eff_flattening = o.spiral ? std::string("spiral") : o.flattening;
+    surf_obj["flattening"] = Json(eff_flattening);
+    if (eff_flattening == "cuda-slim") {
         const std::string cudss_sha = file_hash(cudss_abs);
         surf_obj["cudss"] = Json(cudss_sha);
     }
-    const double eff_pitch = o.pitch_um.value_or(field_spacing);
-    if (o.pitch_um || o.audit || run.until == "audit") surf_obj["pitch_um"] = num(eff_pitch);
+    const double eff_pitch = o.pitch_um.value_or(o.sheet_lock ? o.voxel_um : field_spacing);
+    if (!o.spiral && (o.pitch_um || o.sheet_lock || o.audit || run.until == "audit"))
+        surf_obj["pitch_um"] = num(eff_pitch);
     {
         List offs;
         for (double d : o.offsets_um) offs.push_back(num(d));
@@ -786,7 +799,7 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     }
     stages_summary["surfaces"] = Json(Object{
         {"status", Json(std::string("COMPLETE"))},
-        {"flattening", Json(o.flattening)},
+        {"flattening", Json(eff_flattening)},
         {"output", Json(products_dir.string())},
         {"tifxyz", Json(tifxyz_dir.string())},
     });

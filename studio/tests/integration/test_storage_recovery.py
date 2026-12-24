@@ -161,14 +161,34 @@ def test_restore(client, headers, project_id, monkeypatch, case):
         with tarfile.open(path) as archive:
             monkeypatch.setattr(settings(), "max_import_bytes", sum(m.size for m in archive) - 1)
     archive = client.post(base + "/archives", headers=headers, json={"path": str(path)}).json()
-    job = client.post(f"{base}/archives/{archive['id']}/restore", headers=headers, json={}).json()
+    route = f"{base}/archives/{archive['id']}/restore"
+    assert client.post(route, headers=headers, json={"target_root": "/tmp"}).status_code == 422
+    job = client.post(route, headers=headers, json={"target_root": "scratch"}).json()
+    assert job["target"] == f"scratch/restore/{job['id']}"
     assert process_restores() == 1
     result = client.get(f"{base}/restores/{job['id']}", headers=headers).json()
     assert result["state"] == ("COMPLETED" if case == "valid" else "FAILED"), result
     target = settings().data_root / "scratch" / "restore" / job["id"]
     assert target.exists() == (case == "valid")
+    if case == "valid":
+        assert (target / "payload/0").read_bytes() == b"x"
+        assert (target / "database/studio.sql").read_bytes() == b"x"
+        assert result["result"]["target"] == str(target)
+        assert result["result"]["manifest_verified"] is True
     assert not (target.parent / "escape").exists()
     assert process_restores() == 0
+
+
+def test_restore_rejects_redirected_scratch_directory(client, headers, project_id, tmp_path):
+    base = f"/v1/projects/{project_id}"
+    path = published_root(project_id) / "backup.tar.gz"
+    snapshot(path, "valid")
+    archive = client.post(base + "/archives", headers=headers, json={"path": str(path)}).json()
+    job = client.post(f"{base}/archives/{archive['id']}/restore", headers=headers, json={}).json()
+    (settings().data_root / "scratch" / "restore").symlink_to(tmp_path, target_is_directory=True)
+    assert process_restores() == 1
+    result = client.get(f"{base}/restores/{job['id']}", headers=headers).json()
+    assert result["state"] == "FAILED" and not (tmp_path / job["id"]).exists()
 
 
 @pytest.mark.parametrize("first", ["invalid", "commit"])

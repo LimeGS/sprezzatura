@@ -41,6 +41,14 @@ typedef struct {
     int reuse_local;             ///< 1 keeps local tile setups between iterations.
 } wf_schwarz_options_v1;
 
+/// Select resident defaults before applying overrides. name is "native-v1" or
+/// "python-v1"; method is "pcg", "relations" or "schwarz". Set only field's
+/// rtol and maxiter, the policy and (for Schwarz) all local options. Names
+/// are NUL-terminated. local is required only for Schwarz. Return zero on
+/// success; invalid arguments return one without modifying the outputs.
+WF_NODISCARD int wf_solver_profile_v1(const char* name, const char* method, wf_field_input_v1* field,
+                                      int* policy, wf_schwarz_options_v1* local);
+
 /// Report of wf_schwarz_solve_v1.
 typedef struct {
     size_t iterations;            ///< Outer iterations.

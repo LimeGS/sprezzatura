@@ -8,6 +8,7 @@
 #include "wf/ridge.hpp"
 
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -129,6 +130,8 @@ public:
     virtual void add(Tensor& a, const Tensor& b, const Buffer& scale, Act act, float slope = 0) = 0;
     virtual Tensor average_pool(const Tensor& x, std::array<int, 3> stride) = 0;
     virtual Tensor concatenate(const std::vector<Tensor>& parts) = 0;
+    /// Independent copy of `x` (avoids concat overhead for single tensors).
+    virtual Tensor clone(const Tensor& x) { return concatenate({x}); }
     /// [n, c, d, h, w] to tokens [n, c, 1, 1, prefix + d*h*w]; `prefix` holds [prefix tokens, c].
     virtual Tensor tokens(const Tensor& x, const Buffer& prefix, std::size_t count) = 0;
     /// Drops `prefix` tokens and restores the grid.
@@ -148,6 +151,27 @@ public:
     virtual std::vector<float> means(const Tensor& x) = 0;
     /// Subtracts one value per sample (n values) or per sample and channel (n*c values).
     virtual void shift(Tensor& x, const std::vector<float>& values) = 0;
+    /// Subtract per-sample/per-channel mean in place without host round-trip when supported.
+    virtual void center_mean(Tensor& x) {
+        auto m = means(x);
+        shift(x, m);
+    }
+    /// Circularly align `full_phase` and `coarse_phase` using `band` ridge weights without host round-trip.
+    virtual void align_phase_circular(Tensor& full_phase, Tensor& coarse_phase, const Tensor& band) {
+        const auto sums = phase_sums(full_phase, band);
+        std::vector<float> offset(full_phase.shape.n, 0.f);
+        for (std::size_t n = 0; n < full_phase.shape.n; ++n)
+            if (sums[n][2] > 1e-4) offset[n] = float(std::atan2(sums[n][0], sums[n][1])/6.283185307179586);
+        shift(full_phase, offset);
+        shift(coarse_phase, offset);
+    }
+    /// Build [n, 20 + 3*cues, g, g, g] refinement input on device; returns empty tensor on host fallback.
+    virtual Tensor build_refinement_input(const Tensor&, const Tensor&, const Tensor&, const Tensor&,
+                                          const Tensor&, const Tensor&, std::size_t, const Buffer&,
+                                          const Buffer&, std::size_t) { return {}; }
+    /// Apply turns*tanh, 3-pass cubic B-spline and two-stage resize on device; returns empty tensor on host fallback.
+    virtual Tensor refine_knots_bspline(const Tensor&, float, std::array<std::size_t, 3>,
+                                        std::array<std::size_t, 3>) { return {}; }
     /// Mean over the boxes of adaptive average pooling, as [n, c, size] on the host.
     virtual std::vector<float> area_pool(const Tensor& x, std::array<std::size_t, 3> size) = 0;
 
@@ -169,6 +193,13 @@ public:
                                        const Tensor& embedding, std::size_t sample,
                                        std::array<std::size_t, 3> shape, const std::uint8_t* ct, std::size_t ratio,
                                        double spacing, int invalid) = 0;
+    /// Optional overload reusing an already-resident CT batch tensor when unpadded.
+    virtual WindingNodes winding_nodes_resident(const Tensor& band, const Tensor& normal, const Tensor& phase,
+                                                const Tensor& embedding, std::size_t sample,
+                                                std::array<std::size_t, 3> shape, const std::uint8_t* ct,
+                                                const Tensor*, std::size_t ratio, double spacing, int invalid) {
+        return winding_nodes(band, normal, phase, embedding, sample, shape, ct, ratio, spacing, invalid);
+    }
 
     // Surface model outputs (winding-surface v2).
     /// For each sample the sums of w sin(2 pi phase), w cos(2 pi phase) and w,

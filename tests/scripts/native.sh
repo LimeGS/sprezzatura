@@ -7,12 +7,14 @@ if [ "$#" -eq 2 ]; then
     exe=$2
 else
     exe=$build/sprezzatura-native
-    link=(-lcrypto)
+    link=(-lcrypto -lz)
     if [[ $(uname) == Linux ]]; then link+=(-ldl); fi
     "${CXX:-g++}" -std=c++20 -pthread -O2 -Wall -Wextra -Werror -pedantic -fno-fast-math \
-        -ffp-contract=off -DWF_SDK_CONSOLE=1 -I"$root/engine/include" \
+        -ffp-contract=off -DWF_SDK_CONSOLE=1 -DWF_SDK_ZLIB=1 -I"$root/engine/include" \
         "$root/engine/src/solvers/prepared.cpp" "$root/engine/src/solvers/amg.cpp" \
         "$root/engine/src/storage/session.cpp" "$root/engine/src/workflow/json.cpp" \
+        "$root/engine/src/storage/checkpoint.cpp" "$root/engine/src/solvers/"{plan,error}.cpp \
+        "$root/apps/native/"{sdk_archive,sdk_arrays}.cpp \
         "$root/apps/native/main.cpp" "$root/apps/native/sdk_console.cpp" \
         "$root/apps/native/sdk_session.cpp" "${link[@]}" -o "$exe"
 fi
@@ -39,6 +41,51 @@ reject() {
         exit 1
     fi
 }
+digest_file() {
+    if command -v sha256sum >/dev/null; then
+        sha256sum < "$1" | cut -c1-64
+    else
+        shasum -a 256 < "$1" | cut -c1-64
+    fi
+}
+src="$tmp/stopped"
+mkdir "$src"
+touch "$src/.writer.lock" "$src/uncommitted"
+identity='{"grid":{"shape_zyx":[1,1,1],"origin_xyz":[0,0,0],"spacing_xyz":[1,1,1]},"frame":"sample","voxel_um":1,"sheet_step":2}'
+printf '{"identity":%s}' "$identity" > "$src/RUN.json"
+printf 'operator' > "$src/COARSE_OPERATOR.npz"
+printf 'correction' > "$src/COARSE_CORRECTION.npy"
+cat > "$src/CHECKPOINT.json" <<EOF
+{"identity":{"schema":"winding-block-solve-v1","source_identity":$identity,"shape":[1,1,1],"chunk":1},
+"shape":[1,1,1],"chunk":1,"chunks":{},"progress":{
+"coarse_operator":{"sha256":"$(digest_file "$src/COARSE_OPERATOR.npz")"},
+"coarse":{"correction_sha256":"$(digest_file "$src/COARSE_CORRECTION.npy")"}}}
+EOF
+pin=$(digest_file "$src/CHECKPOINT.json")
+run_pin=$(digest_file "$src/RUN.json")
+pins=(--checkpoint-sha256 "$pin" --run-sha256 "$run_pin")
+reject sdk archive "$src" "$tmp/archive" --checkpoint-sha256 "$run_pin" --run-sha256 "$run_pin"
+test ! -e "$tmp/archive"
+"$exe" sdk archive "$src" "$tmp/archive" "${pins[@]}" > "$tmp/report"
+grep -Fq '"mode":"archive-only"' "$tmp/report"
+reject sdk rollback "$tmp/archive" "$tmp/restored" --checkpoint-sha256 "$pin" --trust-legacy-report
+reject sdk rollback "$tmp/archive" "$tmp/restored" --checkpoint-sha256 "$run_pin" --run-sha256 "$run_pin"
+test ! -e "$tmp/restored"
+"$exe" sdk rollback "$tmp/archive" "$tmp/restored" "${pins[@]}" > "$tmp/report"
+for member in CHECKPOINT.json RUN.json .writer.lock COARSE_OPERATOR.npz COARSE_CORRECTION.npy; do
+    cmp "$src/$member" "$tmp/restored/$member"
+done
+test ! -e "$tmp/restored/uncommitted"
+reject sdk rollback "$tmp/archive" "$tmp/restored" "${pins[@]}"
+printf '{"schema":"sprezzatura-block-migration-v1","source":{"checkpoint_sha256":"%s","run_sha256":"%s"}}' \
+    "$pin" "$run_pin" > "$tmp/archive/MIGRATION.json"
+"$exe" sdk rollback "$tmp/archive" "$tmp/legacy" --checkpoint-sha256 "$pin" --trust-legacy-report > "$tmp/report"
+cmp "$src/CHECKPOINT.json" "$tmp/legacy/CHECKPOINT.json"
+printf 'changed' > "$tmp/archive/rollback/COARSE_CORRECTION.npy"
+reject sdk rollback "$tmp/archive" "$tmp/damaged" "${pins[@]}"
+test ! -e "$tmp/damaged"
+reject sdk migrate unused "$src" "$tmp/converted"
+test ! -e "$tmp/converted"
 ramp=$root/engine/tests/ramp.rows
 reject --coarse-factor 2 inspect "$ramp"
 reject --block-size 1 --coarse-factor 1 inspect "$ramp"

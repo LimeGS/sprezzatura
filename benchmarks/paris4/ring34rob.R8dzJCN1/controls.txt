@@ -1,0 +1,8 @@
+affine_checks basis=bspline,trilinear PASS
+galerkin_checks basis=bspline err_coarse=7.73793e-12 err_slab=7.37851e-14
+galerkin_checks basis=trilinear err_coarse=4.9279e-12 err_slab=1.26351e-13
+control basis=bspline z_slabs=3 iters=276,276,276 rel_ind=8.69432e-13,9.10865e-13,8.69432e-13 dpos=0.250648 dneg=0.250648 dwrong=-0.250648
+control basis=trilinear z_slabs=3 iters=267,267,267 rel_ind=7.59133e-13,6.48154e-13,7.59133e-13 dpos=0.25063 dneg=0.25063 dwrong=-0.25063
+huber_control basis=bspline l2_clean_max_range=0.00879506 huber_clean_max_range=0.00751554 l2_stationary=9.37145e-13 huber_stationary=8.48334e-13 l2_iters=312 hub_iters=734 hub_outer=12 hub_wchange=1.93187e-11
+huber_control basis=trilinear l2_clean_max_range=0.00809518 huber_clean_max_range=0.00736748 l2_stationary=8.65949e-13 huber_stationary=9.68234e-13 l2_iters=332 hub_iters=805 hub_outer=12 hub_wchange=7.46536e-12
+controls=PASS

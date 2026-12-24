@@ -27,7 +27,7 @@ def audit(
         object_type=object_type,
         object_id=object_id,
         detail=detail or {},
-        correlation_id=correlation_id or uuid.uuid4().hex,
+        correlation_id=correlation_id or session.info.get("correlation_id") or uuid.uuid4().hex,
     )
     session.add(record)
     return record

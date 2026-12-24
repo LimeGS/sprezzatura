@@ -26,6 +26,7 @@ def make_store(name: str, shape=(2, 8, 8), chunks=(1, 4, 4), write_chunks=True) 
                 "chunks": list(chunks),
                 "dtype": "<u2",
                 "compressor": None,
+                "filters": None,
                 "fill_value": 0,
                 "order": "C",
                 "dimension_separator": ".",
@@ -78,6 +79,10 @@ def test_valid_tile_is_png_and_cacheable(preview):
     assert first.content.startswith(b"\x89PNG")
     second = preview.post("/tile", json=body, headers=TOKEN)
     assert second.headers["x-cache"] == "HIT"
+    (store / "0/0.0.0").write_bytes(b"bad")
+    assert preview.post("/tile", json=body, headers=TOKEN).status_code == 422
+    (store / "0/zarr.json").write_text("{}")
+    assert preview.post("/tile", json=body, headers=TOKEN).status_code == 422
 
 
 def test_planes_are_transposed_for_xz_and_yz(preview):

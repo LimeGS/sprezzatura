@@ -88,6 +88,10 @@ void rows(const Path& folder) {
     o.support = &mask;
     check(fibre_pair_constraints(path, shape, grid, 250, o, &counts).weights.data ==
           std::vector<double>{250,250} && counts.unsupported == 1, "fibre pair support");
+    o.require_support = false;
+    check(fibre_pair_constraints(path, shape, grid, 250, o, &counts).weights.data ==
+          std::vector<double>{250,250,125} && counts.unsupported == 0, "fibre pair require_support=false");
+    o.require_support = true;
     o.support = nullptr;
     o.max_pairs = 2;
     reject([&] { fibre_pair_constraints(path, shape, grid, 250, o); });

@@ -69,7 +69,20 @@ resumption.
 * `pairs` is an integer array with two columns of flattened node indices.
   A numerical `pair_weight` requires pairs.
 * `constraints` is the grouped NPZ archive with `nodes`, `coefficients`,
-  `shape_zyx`, `weights`, `targets` and `groups`.
+  `shape_zyx`, `weights`, `targets` and `groups`. Add `indptr_v1` for
+  [compressed sparse rows](../../ref/native-solve.md).
+* `fibres.afv` selects an AFV database. Supply `geometry` when the file
+  lacks a frame. `source`, `max_pairs`, `lags_um` and `long_weight`
+  follow the resident AFV reader. Preparation checks the frame, support
+  and pair budget before publishing the solve recipe. It pins the database
+  and any separate geometry file by digest. Set `fibres.profile` to
+  `afv-v1` for short-pair weight 1 or `recipe-v1` for weight 3 (default).
+  An explicit positive `weight` takes precedence. With `winding` or
+  `winding_manifest`, AFV cuts are on by default. Use `cut_phase_turns`
+  and `cut_min_cosine` as in the [AFV reader](native-afv.md). Preparation
+  pins the cut inputs under `fibres` in `complete/solve.json`. Each solve
+  rebuilds the same rows and reports `afv_cuts`. Set `winding_cuts` to
+  `false` only to keep pairs through phase jumps.
 * `fibres.fibre_pairs` selects [same-fibre rows](native-fibre-pairs.md)
   from a `SPZPAIR1` stream. Supply the physical XYZ spacing and origin
   of the source samples. When `winding_cuts` is enabled, preparation
@@ -88,6 +101,8 @@ resumption.
 Preparation forwards optional `solver.spill_rows` and positive
 `solver.robust_delta` into `complete/solve.json` for
 [paged rows](native-sweeps.md#page-the-local-rows) and Huber IRLS sweeps.
+For Huber sweeps each `groups` entry MUST be `-1`. Preparation rejects
+grouped rows before publishing `complete/`.
 Preparation also forwards `solver.min_normal_rate` in (0, 0.9] for
 [monotonicity rows](native-sweeps.md).
 The top-level boolean `winding_robust_sync` (requires `winding_manifest`)
@@ -99,8 +114,30 @@ coherence is at least 0.6 in magnitude. This assumes a scroll axis along Z.
 The top-level `unobserved_weight` in (0, 1] (requires `winding` or
 `winding_manifest`) replaces the default weight `1e-3` of unobserved nodes.
 A smaller value decouples air and damaged regions from the observed sheets.
-`PREPARE.json` records `confidence_weights`, `robust_sync` and
-`unobserved_weight` only when they are set.
+The top-level `inpaint_target_passes` in `[0, 64]` (default `0`; requires
+`winding` or `winding_manifest`) runs that many streaming 3-plane passes of
+masked 6-neighbour harmonic diffusion on `target.npy` strictly over
+unobserved nodes (`observed == 0`), leaving every observed node bit-for-bit
+unchanged. This prevents zero-target air gaps between adjacent sheets from
+attenuating observed winding gradients across `obs-gap` and `gap-gap` edges.
+The optional top-level `ct_pitch` object (requires `winding` or
+`winding_manifest`) rescales observed target magnitudes strictly on
+`observed == 1` nodes before `inpaint_target_passes` using blind 1D CT
+autocorrelation along observed winding normals on a coarse probe lattice.
+Supply `ct` (NPY or Zarr v2/v3 path or pinned descriptor) and optional
+`ct_grid` (`origin_xyz` and `spacing_xyz` in micrometres when `ct` uses a
+finer or shifted lattice than `grid`). Optional numeric fields default to
+`min_pitch_um: 60`, `max_pitch_um: 400`, `window_um: 1200`,
+`probe_spacing_um: 192`, `min_prominence: 0.2`, `min_coherence: 0.85`,
+`min_obs_fraction: 0.15`, `min_scale: 0.6`, `max_scale: 1.8`,
+`smooth_passes: 6` (in `[0, 64]`), and `prior_weight: 0.05`.
+Preparation evaluates the coarse lattice using bounded 3D crops, skips empty
+air blocks without reading CT, filters outliers with a 3×3×3 median,
+applies damped log-scale diffusion, streams the rescaled `target.npy` before
+inpainting, and re-pins the `target.npy` digest.
+`PREPARE.json` records `confidence_weights`, `robust_sync`,
+`unobserved_weight`, `inpaint_target_passes` and `ct_pitch` only when they
+are set.
 Preparation checks registration and array shapes. The global solver
 validates numerical contents, individual rows and solver controls.
 

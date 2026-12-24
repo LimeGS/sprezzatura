@@ -40,10 +40,14 @@ private:
 };
 
 /// Run the command words exactly as on the command line, without the program name.
+/// Both overloads throw Error(SZ_INVALID) before dispatch for an embedded NUL.
 [[nodiscard]] inline Result run(const std::vector<std::string>& words) {
     std::vector<const char*> args;
     args.reserve(words.size());
-    for (const auto& w : words) args.push_back(w.c_str());
+    for (const auto& w : words) {
+        if (w.find('\0') != std::string::npos) throw Error(SZ_INVALID, "command words cannot contain NUL");
+        args.push_back(w.c_str());
+    }
     char* out = nullptr;
     char* err = nullptr;
     const int code = sz_run_v1(args.data(), args.size(), &out, &err);
@@ -63,6 +67,21 @@ private:
         if (key != "online" && key != "once") words.push_back(value);
         else if (value != "true") throw Error(SZ_INVALID, "--" + key + " takes no value");
     }
+    return run(words);
+}
+
+/// Discover the configured Studio server's authenticated tools and schemas.
+[[nodiscard]] inline Result remote_list(const std::string& correlation = {}) {
+    std::vector<std::string> words{"remote", "list"};
+    if (!correlation.empty()) words.insert(words.end(), {"--correlation", correlation});
+    return run(words);
+}
+
+/// Call one Studio tool with a JSON argument object. Inspect json even on failure.
+[[nodiscard]] inline Result remote_call(const std::string& tool, const std::string& arguments = "{}",
+                                        const std::string& correlation = {}) {
+    std::vector<std::string> words{"remote", "call", "--tool", tool, "--arguments", arguments};
+    if (!correlation.empty()) words.insert(words.end(), {"--correlation", correlation});
     return run(words);
 }
 

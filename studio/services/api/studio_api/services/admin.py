@@ -18,7 +18,8 @@ from ..audit import audit
 from ..errors import ApiError
 from ..models import Archive, AuditEvent, ModelTool, RestoreJob, RuntimeProfile, Worker, uid
 from ..settings import Settings
-from .paths import managed_root, published_root
+from ..storage import secure_join
+from .paths import published_root
 
 
 def _utcnow() -> datetime:
@@ -36,7 +37,7 @@ def create_runtime_profile(session: Session, *, actor: str, payload, correlation
         python_executable=payload.python_executable,
         cli_executable=payload.cli_executable,
         cuda=payload.cuda,
-        status="AVAILABLE" if payload.kind == "cpu" else "UNQUALIFIED",
+        status="UNQUALIFIED",
         capabilities=payload.capabilities,
         created_by=actor,
     )
@@ -235,6 +236,10 @@ def process_restore_job(session: Session, job: RestoreJob, config: Settings) -> 
             finish("failed")
 
 
+def restore_target(job: RestoreJob) -> str:
+    return f"scratch/restore/{job.id}"
+
+
 def _process_restore_job(session: Session, job: RestoreJob, config: Settings) -> None:
     from .job_progress import begin, report
 
@@ -242,7 +247,9 @@ def _process_restore_job(session: Session, job: RestoreJob, config: Settings) ->
     if archive is None or archive.project_id != job.project_id:
         raise ValueError("missing project archive")
     source = _archive_path(job.project_id, archive.path)
-    target = managed_root("scratch") / "restore" / job.id
+    if (job.request or {}).get("target_root") not in (None, "scratch"):
+        raise ValueError("unsupported restore destination")
+    target = secure_join(config.data_root, restore_target(job))
     target.parent.mkdir(parents=True, exist_ok=True)
     with source.open("rb") as stream, tempfile.TemporaryDirectory(dir=target.parent) as temporary:
         if hashlib.file_digest(stream, "sha256").hexdigest() != archive.sha256:
@@ -269,6 +276,7 @@ def restore_dict(job: RestoreJob) -> dict:
     return {
         "id": job.id,
         "archive_id": job.archive_id,
+        "target": restore_target(job),
         "project_id": job.project_id,
         "state": job.state,
         "progress": read_progress(job.project_id, "restores", job.id),

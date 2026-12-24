@@ -1,28 +1,37 @@
 #include "npz.hpp"
 
+#include <zlib.h>
+
+#include <algorithm>
 #include <array>
+#include <cstring>
+#include <limits>
 #include <stdexcept>
 
 namespace wf::nn {
 namespace {
 
-std::uint32_t crc32(const std::uint8_t* data, std::size_t count) {
-    static const auto table = [] {
-        std::array<std::uint32_t, 256> t{};
-        for (std::uint32_t i = 0; i < 256; ++i) {
-            std::uint32_t c = i;
-            for (int k = 0; k < 8; ++k) c = c & 1 ? 0xedb88320u ^ c >> 1 : c >> 1;
-            t[i] = c;
-        }
-        return t;
-    }();
-    std::uint32_t c = 0xffffffffu;
-    for (std::size_t i = 0; i < count; ++i) c = table[(c ^ data[i]) & 255] ^ c >> 8;
-    return c ^ 0xffffffffu;
+std::uint32_t crc32_update(std::uint32_t crc, const std::uint8_t* data, std::size_t count) {
+    constexpr std::size_t chunk = 1u << 30;
+    unsigned long state = crc;
+    while (count > 0) {
+        const std::size_t n = std::min(count, chunk);
+        state = ::crc32(state, data, static_cast<uInt>(n));
+        data += n;
+        count -= n;
+    }
+    return static_cast<std::uint32_t>(state);
 }
 
 void put(std::vector<std::uint8_t>& out, std::uint64_t value, int width) {
     for (int i = 0; i < width; ++i) out.push_back(std::uint8_t(value >> (8*i)));
+}
+
+void append_bytes(std::vector<std::uint8_t>& out, const void* data, std::size_t count) {
+    if (!count) return;
+    const std::size_t pos = out.size();
+    out.resize(pos + count);
+    std::memcpy(out.data() + pos, data, count);
 }
 
 } // namespace
@@ -34,16 +43,28 @@ void Npz::add(const std::string& key, const char* descr, const std::vector<std::
     header += "), }";
     while ((10+header.size()+1)%64) header += ' ';
     header += '\n';
-    std::vector<std::uint8_t> body{0x93, 'N', 'U', 'M', 'P', 'Y', 1, 0};
-    put(body, header.size(), 2);
-    body.insert(body.end(), header.begin(), header.end());
-    const auto* raw = static_cast<const std::uint8_t*>(data);
-    body.insert(body.end(), raw, raw+byte_count);
-    if (header.size() > 0xffffu || body.size() > 0xfffffff0u || bytes.size() > 0xfffffff0u-body.size())
+    if (header.size() > 0xffffu) throw std::runtime_error("NPZ member header too large");
+    const std::size_t prefix_len = 10 + header.size();
+    if (byte_count > 0xfffffff0u - prefix_len)
         throw std::runtime_error("NPZ member too large");
+    const std::size_t body_size = prefix_len + byte_count;
     const std::string name = key + ".npy";
     if (name.size() > 0xffffu) throw std::runtime_error("NPZ member name too large");
-    Member member{name, crc32(body.data(), body.size()), std::uint32_t(body.size()), std::uint32_t(bytes.size())};
+    const std::size_t local_total = 30 + name.size() + body_size;
+    if (bytes.size() > 0xfffffff0u - local_total)
+        throw std::runtime_error("NPZ member too large");
+
+    const std::uint8_t npy_prefix[10]{0x93, 'N', 'U', 'M', 'P', 'Y', 1, 0,
+                                      std::uint8_t(header.size() & 0xffu),
+                                      std::uint8_t((header.size() >> 8) & 0xffu)};
+    const auto* raw = static_cast<const std::uint8_t*>(data);
+    std::uint32_t crc = crc32_update(0u, npy_prefix, sizeof npy_prefix);
+    crc = crc32_update(crc, reinterpret_cast<const std::uint8_t*>(header.data()), header.size());
+    crc = crc32_update(crc, raw, byte_count);
+
+    Member member{name, crc, std::uint32_t(body_size), std::uint32_t(bytes.size())};
+    if (bytes.capacity() < bytes.size() + local_total + 128)
+        bytes.reserve(bytes.size() + local_total + 128);
     put(bytes, 0x04034b50, 4);
     put(bytes, 20, 2);
     put(bytes, 0, 2);
@@ -55,8 +76,10 @@ void Npz::add(const std::string& key, const char* descr, const std::vector<std::
     put(bytes, member.size, 4);
     put(bytes, name.size(), 2);
     put(bytes, 0, 2);
-    bytes.insert(bytes.end(), name.begin(), name.end());
-    bytes.insert(bytes.end(), body.begin(), body.end());
+    append_bytes(bytes, name.data(), name.size());
+    append_bytes(bytes, npy_prefix, sizeof npy_prefix);
+    append_bytes(bytes, header.data(), header.size());
+    append_bytes(bytes, raw, byte_count);
     members.push_back(std::move(member));
 }
 

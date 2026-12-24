@@ -23,6 +23,15 @@ inline double checked(double x) {
     return x;
 }
 
+// Neumaier summation keeps small row contributions when many stencils share a node.
+inline void accumulate(double& sum, double& correction, double value) {
+    const double next = checked(sum + value);
+    const double remainder = std::abs(sum) >= std::abs(value)
+        ? (sum - next) + value : (value - next) + sum;
+    correction = checked(correction + checked(remainder));
+    sum = next;
+}
+
 // A zero rounded flux can look identical to an exactly satisfied equation.
 // Reject underflow even when both operands are normal.
 inline double multiply(double a, double b) {

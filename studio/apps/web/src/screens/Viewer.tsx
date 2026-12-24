@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, apiUrl, downloadBlob, sessionHeaders, studioFetch } from "../api/client";
+import { api, apiUrl, downloadBoundFile, sessionHeaders, studioFetch } from "../api/client";
 import type { Run } from "../api/types";
 import { MeshCanvas } from "../mesh/MeshCanvas";
 import type { MeshGeometry, MeshModel, ViewMode } from "../mesh/geometry";
@@ -283,12 +283,13 @@ export function ModelView({
   }, [ct, textureUrl, model, geometry]);
   const download = async () => {
     try {
-      const response = await studioFetch(
+      await downloadBoundFile(
         nativeUrl ?? apiUrl(componentOperation, { path: { ...path, part: "original" } }),
+        model.path.split("/").pop() ?? "mesh.obj",
+        model.binding,
+        Boolean(nativeUrl),
+        nativeUrl ? undefined : model.bytes,
       );
-      if (!response.ok || response.headers.get("X-Studio-Mesh-Binding") !== model.binding)
-        throw new Error("Original mesh changed or is unavailable. Refresh models before downloading.");
-      downloadBlob(await response.blob(), model.path.split("/").pop() ?? "mesh.obj");
     } catch (reason) {
       setError(reason);
     }

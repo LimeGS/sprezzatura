@@ -104,6 +104,9 @@ void check_stream(const Path& worker) {
     auto stream = [&](const Path& file) -> Args {
         return {worker, "fibre-unet", "cpu", file, stage, "--stream", "64", "16", "2", "fp32", "eager", "both"};
     };
+    auto unbound = stream(fs::absolute("both.pt"));
+    unbound.push_back(std::string(64, '0'));
+    run(unbound, digest("both.pt"), {}, 15, "Qual precision profile changed", stage);
     for (bool tampered : {false, true}) {
         if (tampered) write_file(invalid, "invalid zip");
         for (bool fibre : {true, false}) {
@@ -509,7 +512,9 @@ void exercise(const Path& binary, const Path& provider) {
         "schema":"sprezzatura-fibres-v1","ct":"ct.npy","spacing_xyz":[8,8,8],
         "window":64,"border":16,"batch":1,"readers":1,"tracers":1,
         "precision":"fp32","pair_lags_um":[32]})");
-    cli({"fibres", "--config", "fibres.json", "--output", "fibres"}, "qual.pt");
+    const auto traced = cli({"fibres", "--config", "fibres.json", "--output", "fibres"}, "qual.pt");
+    require(traced.at("requested_engine").str() == "eager" && traced.at("effective_engine").str() == "native",
+            traced.dump());
     const auto count = check_pairs();
 
     for (Path dir : {"plan", "v2", "bad"}) {
@@ -537,6 +542,7 @@ void exercise(const Path& binary, const Path& provider) {
     const auto winding = infer("plan", "ramp.pt");
     const auto identity = read_json("plan/winding-surface/winding_receipt.json").at("identity");
     require(winding.at("status").str() == "READY" && winding.at("windows_inferred").integer() == 1 &&
+            winding.at("requested_engine").str() == "eager" && winding.at("effective_engine").str() == "native" &&
             identity.at("runtime").at("devices").at("cpu").at("engine").str() == "native" &&
             identity.at("checkpoint_sha256").str() == digest("ramp.pt") &&
             identity.at("provider_sha256").str() == digest(worker), identity.dump());
@@ -574,7 +580,7 @@ void exercise(const Path& binary, const Path& provider) {
     auto pause = scroll;
     pause.insert(pause.end(), {"--sweeps", "0"});
     const auto paused = cli(pause);
-    require(paused.dump() == R"({"stage":"solve","status":"PAUSED"})", paused.dump());
+    require(paused.dump() == R"({"solve_sweeps":0,"stage":"solve","status":"PAUSED"})", paused.dump());
     const auto volume = cli(scroll);
     const auto solve = read_json("out/solve/complete/receipt.json");
     require(volume.at("status").str() == "COMPLETE" && volume.at("global_converged").boolean() &&

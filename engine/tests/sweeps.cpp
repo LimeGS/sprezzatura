@@ -1,4 +1,5 @@
 #include "wf/sweeps.hpp"
+#include "../src/workflow/prepare_detail.hpp"
 #include "../src/workflow/cuda_field.hpp"
 #include "../src/workflow/row_replay.hpp"
 #include "../src/solvers/field_replay_cuda.hpp"
@@ -154,7 +155,9 @@ std::string little(std::uint64_t n,int bytes) {
 }
 template<class F> void archive_file(const Path& dir,bool compressed,F members) {
     std::string local,central;
+    std::size_t count=0;
     auto add=[&](const std::string& key,const Array& member,bool integer) {
+        ++count;
         auto filename=key+".npy";
         const auto tmp=dir/("member-"+filename);
         save_array(tmp,member,integer ? "<i8" : "<f8");
@@ -177,7 +180,7 @@ template<class F> void archive_file(const Path& dir,bool compressed,F members) {
         local+=little(0x04034b50,4)+fields+filename+data;
     };
     members(add);
-    write(dir/"rows.npz",local+central+little(0x06054b50,4)+little(0,4)+little(6,2)+little(6,2)
+    write(dir/"rows.npz",local+central+little(0x06054b50,4)+little(0,4)+little(count,2)+little(count,2)
                          +little(central.size(),4)+little(local.size(),4)+little(0,2));
 }
 
@@ -229,16 +232,25 @@ bool check_scratch(const Path& dir) {
     return false;
 }
 
-void paged_archive(const Path& dir,double last,double last_node) {
+void paged_archive(const Path& dir,double last,double last_node,bool csr=false) {
     archive_file(dir,true,[&](auto add) {
         constexpr std::size_t n=8193;
-        Array table{{n,2},std::vector<double>(2*n)};
-        table.data[0]=0;
-        table.data[2*n-2]=last_node;
-        add("nodes",table,true);
-        table.data[0]=1;
-        table.data[2*n-2]=last;
-        add("coefficients",table,false);
+        if (csr) {
+            // The middle page consists entirely of empty rows.
+            Array offsets{{n+1},std::vector<double>(n+1,1)};
+            offsets.data.front()=0;
+            offsets.data.back()=2;
+            add("indptr_v1",offsets,true);
+            add("nodes",{{2},{0,last_node}},true);
+            add("coefficients",{{2},{1,last}},false);
+        } else {
+            Array table{{n,2},std::vector<double>(2*n)};
+            table.data[2*n-2]=last_node;
+            add("nodes",table,true);
+            table.data[0]=1;
+            table.data[2*n-2]=last;
+            add("coefficients",table,false);
+        }
         add("shape_zyx",{{3},{2,3,5}},true);
         Array vector{{n},std::vector<double>(n)};
         vector.data.back()=3;
@@ -324,6 +336,22 @@ void paged(const Path& dir) {
         check(audit.at("implicit_gauge").boolean()==(last==1) &&
               std::abs(audit.at("rhs_norm").number()-reference.rhs_norm)<1e-11,
               "streamed audit differs from resident");
+        paged_archive(dir,last,29,true);
+        const auto compressed=read_recipe(Json(data),dir);
+        const auto sparse=solve(observed,r.geometry,r.solver,constraints_for(compressed,observed.mask));
+        check(sparse.converged && sparse.field.data==solution.field.data,"resident CSR changed the solution");
+        const auto saved_output=options.output;
+        options.output+="-csr";
+        const auto csr=run();
+        for (const auto* key:{"implicit_gauge","stencil_rows","residual","rhs_norm","field_sha256","global_converged"})
+            check(csr.at(key).dump()==result.at(key).dump(),"paged CSR changed the sweep");
+        check(csr.dump()==run().dump(),"paged CSR restart differs");
+        options.output=saved_output;
+        auto sparse_audit=compressed;
+        sparse_audit.resources.spill_rows=true;
+        const auto verified=parse_json(verify_streamed(sparse_audit,options.output,1));
+        for (const auto* key:{"implicit_gauge","rhs_norm","residual","global_converged"})
+            check(verified.at(key).dump()==audit.at(key).dump(),"paged CSR changed verification");
     }
     // FP64 resolves this group offset. The FP32 gauge envelope cannot.
     generate(1.+1e-10,29);
@@ -672,6 +700,18 @@ void row_replay(const Path& dir,std::size_t n,bool capacity=false) {
     const auto audit=parse_json(verify_streamed(recipe,dir,5));
     check(audit.at("paged_windows").size_value()==1 &&
           audit.at("residual").number()==actual.second,"dense pair audit differs from solver");
+}
+
+void cancellation_across_pages(const Path& dir) {
+    const wf::Vector values{0x1p53,1,-0x1p53};
+    const std::vector<wf::Row> rows(3,wf::Row{1,0,{{0,1}}});
+    check(wf::ConsensusOperator(1,rows).adjoint(values)==wf::Vector{1},"lost resident adjoint term");
+    disk::RowReplay replay(dir,1);
+    disk::RowPage first{{0,1,2},{0,0},{1,1},{1,1},{values[0],values[1]},{0,0},{-1,-1}};
+    disk::RowPage last{{0,1},{0},{1},{1},{values[2]},{0},{-1}};
+    replay.append(first);
+    replay.append(last);
+    check(replay.rhs(false)==wf::Vector{1},"lost adjoint correction across pages");
 }
 
 // Three visits per label span several disk pages. Shared columns and an
@@ -1935,6 +1975,15 @@ int main(int argc,char** argv) try {
         return 0;
     }
     check(argc==1,"invalid fixture command");
+    for (const std::string key:{"dtype","maxiter","local_maxiter"}) {
+        try {
+            prep::validate_sweep_controls(parse_json("{\"solver\":{\""+key+"\":null}}"),{2,3,5});
+        } catch (const std::invalid_argument& e) {
+            check(std::string(e.what()).find("solver."+key)!=std::string::npos,"wrong solver field");
+            continue;
+        }
+        throw std::runtime_error("invalid solver control accepted");
+    }
     Scratch tmp;
     parallel_replay(tmp.dir/"parallel",0,1);
     parallel_replay(tmp.dir/"ragged",0,2);
@@ -1945,6 +1994,7 @@ int main(int argc,char** argv) try {
     for (int i=0;i<6;++i) constrained(tmp.dir/("constraints-"+std::to_string(i)),i);
     fibres(tmp.dir/"qual");
     dense_pairs(tmp.dir/"dense");
+    cancellation_across_pages(tmp.dir);
     grouped_replay(tmp.dir);
     preconditioned(tmp.dir/"policies");
     row_replay(tmp.dir/"replay",16385);

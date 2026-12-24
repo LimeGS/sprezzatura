@@ -11,7 +11,24 @@
 #include <cstdio>
 #include <memory>
 #include <numeric>
+#include <string_view>
 #include <utility>
+
+extern "C" int wf_solver_profile_v1(const char* name, const char* method, wf_field_input_v1* field,
+                                     int* policy, wf_schwarz_options_v1* local) {
+    if (!name || !method || !field || !policy) return 1;
+    const std::string_view profile(name), solver(method);
+    const bool python = profile == "python-v1", schwarz = solver == "schwarz";
+    if ((!python && profile != "native-v1") ||
+        (schwarz ? !local : solver != "pcg" && solver != "relations")) return 1;
+    field->rtol = python ? (schwarz ? 1e-6 : 1e-5) : 1e-8;
+    field->maxiter = python && schwarz ? 50 : 4000;
+    *policy = python && schwarz ? WF_FIELD_AMG : WF_FIELD_JACOBI;
+    if (schwarz)
+        *local = {32, 4, python ? 8U : 0U, 200000, 4000, python ? 1e-8 : 1e-3,
+                  0, WF_SCHWARZ_TRILINEAR, *policy, 0, 1};
+    return 0;
+}
 
 namespace {
 using namespace wf::arithmetic;

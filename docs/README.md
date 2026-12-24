@@ -65,6 +65,7 @@ Tasks that extract, flatten, check and export sheets.
 - [Check a constant-W sheet](guides/surfaces/native-sheet-checks.md)
 - [Bounded extraction along Z](guides/surfaces/native-slabs.md)
 - [CPU isosurfaces, charts and XYZ grids](guides/surfaces/native-mesh.md)
+- [Sheet-locked, fibre-aligned extraction](guides/surfaces/native-sheet-extract.md)
 - [Divide a mesh into connected charts](guides/surfaces/native-surface-charts.md)
 - [Prepare one chart from a triangle mesh](guides/surfaces/native-disk.md)
 - [Cut sheet handles before flattening](guides/surfaces/native-handles.md)
@@ -190,6 +191,7 @@ Why the methods and boundaries are the way they are.
 Decisions, audits and the current handoff. Read them for history, not for instructions.
 
 - [Sprezzatura integration · 20261212-main-01](migration/STATUS.md)
+- [Paris4 34.56 um winding-field campaign report](migration/PARIS4_REPORT.md)
 - [Historical integration notes](migration/december-2026.md)
 - P00 static inventory
 - P01 CLI CPU golden comparison

@@ -43,6 +43,7 @@ private:
     ResBlock bottom1, bottom2, block48, block96, block192, e0, e1, u0;
     Projection band, orientation, phi24, delta48, delta96, knots;
     std::vector<float> cue_weight, cue_bias;  // projection of the decoder features to the learned cues
+    Buffer cue_weight_dev, cue_bias_dev;
     std::size_t grid, cues = 0;
     float turns;
 

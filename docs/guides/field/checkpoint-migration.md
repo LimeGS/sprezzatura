@@ -11,6 +11,11 @@ Install the [arrays SDK](../../ref/sdk.md) with NumPy. Set `WF_SOLVER_LIBRARY`
 to the matching native host library. Stop the writers and obtain the
 SHA-256 values for `CHECKPOINT.json` and `RUN.json` from trusted records.
 Use separate, new paths for the archive and restored generation.
+The native console accepts `sprezzatura-native sdk archive` and
+`sprezzatura-native sdk rollback` with the same arguments. The historical
+writer uses uncompressed NPZ. The native console also accepts DEFLATE
+with zlib and rejects BZIP2 and LZMA. The native reader limits JSON
+documents to 16 MiB.
 
 ```sh
 sprezzatura-sdk archive "$OLD" "$ARCHIVE" --checkpoint-sha256 "$PIN" --run-sha256 "$RUN_PIN"
@@ -26,6 +31,8 @@ historical software separately. Keep both pins outside the archive and
 always supply them on restore. The checkpoint digest alone cannot detect
 a coordinated change to the run record and the archive report.
 
+The SDK checks the declared sweep budget even when the caller omits
+`--order`. A coloured sweep may stop only at a batch boundary.
 For an interrupted first sweep, the SDK verifies the committed coordinates
 against the native block plan. It recognizes sequential ZYX order and its
 reverse by SHA-256. For other traversals or partial domains, pass the original

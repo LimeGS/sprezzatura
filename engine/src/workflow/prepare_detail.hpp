@@ -1,10 +1,13 @@
 #pragma once
 
 #include "wf/observations.hpp"
+#include "wf/json.hpp"
 #include <functional>
 #include <span>
 
 namespace wf::flow::prep {
+
+void validate_sweep_controls(const Json& recipe,Shape grid);
 
 // Physical normals and density for CT, or normalized unsigned normals,
 // probability, raw gradients and confidence score for winding maps.
@@ -61,5 +64,24 @@ std::vector<double> outward_coherence(std::span<const Radial> tiles);
 // times its coherence. Each component keeps its smallest tile index positive.
 std::vector<int> sync_tiles(std::size_t count,std::vector<Edge> edges,
                             std::span<const double> outward = {});
+
+/// Coarse trilinear scale field built by CT-guided local pitch estimation.
+struct CtPitchField {
+    std::array<std::vector<std::size_t>, 3> coords{};
+    std::array<std::size_t, 3> stride{};
+    Shape p_shape{};
+    std::vector<double> scale;
+    CtPitchReport report;
+    bool stopped = false;
+
+    double sample(std::size_t z, std::size_t y, std::size_t x) const;
+};
+
+CtPitchOptions parse_ct_pitch_options(const Json& obj);
+CtPitchField build_ct_pitch_field_disk(const Path& target_path, const Path& observed_path,
+                                       Shape shape, const Geometry& geo, double sheet_step,
+                                       const Path& ct_path, const Geometry& ct_geo,
+                                       const CtPitchOptions& opt,
+                                       const std::function<bool()>& stop);
 
 } // namespace wf::flow::prep

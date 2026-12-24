@@ -57,7 +57,7 @@ def test_restore_failure_is_not_successful_progress(tmp_path, monkeypatch):
     record = SimpleNamespace(
         project_id="project", path=str(source), sha256=hashlib.sha256(source.read_bytes()).hexdigest()
     )
-    job = SimpleNamespace(id="restore-fail", project_id="project", archive_id="archive", state="QUEUED")
+    job = SimpleNamespace(id="restore-fail", project_id="project", archive_id="archive", state="QUEUED", request={})
     session = SimpleNamespace(get=lambda *args: record, flush=lambda: None)
     process_restore_job(session, job, settings())
     from studio_api.services.job_progress import read_progress

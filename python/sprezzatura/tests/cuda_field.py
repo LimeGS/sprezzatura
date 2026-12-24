@@ -3,11 +3,13 @@
 import argparse
 import hashlib
 import os
+import sys
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
 import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from oracle import Constraints
 from scipy.sparse import csr_matrix

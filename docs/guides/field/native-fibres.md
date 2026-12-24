@@ -48,9 +48,9 @@ distances in the same unit.
 | Key | Default | Meaning |
 | --- | --- | --- |
 | `window` | 128 | Samples per window axis. A multiple of 64, from 64 to 512. |
-| `border` | 16 | Samples that each window discards on every face. An even number. |
+| `border` | 16 | Samples discarded on each face. Use an even number from 0 to 96, less than half the window. `ridge` requires at least 8. |
 | `batch` | 4 | Windows per request to one worker, from 1 to 64. |
-| `precision` | `bf16` | `bf16` runs the network under BF16 autocast. `fp32` does not. |
+| `precision` | `bf16` | Select BF16 or FP32 activation storage in the native worker with `bf16` or `fp32`. |
 | `engine` | `eager` | Stream protocol setting: `eager` or `compile`. |
 | `air` | 0 | A window whose samples are all at or below this value is not predicted. |
 | `readers` | a quarter of the CPU budget, 1 to 8 | Threads that decode CT and cut windows. |
@@ -62,6 +62,7 @@ distances in the same unit.
 | `sheet_lock` | `true` | Applies the sheet lock with its default options. With `ridge` it applies the ridge consensus cut only. |
 | `source_check` | `true` | With `qual`: checks the fibre family of each segment on the unpooled probabilities also. |
 | `sheet_spacing_um` | 105.6 | With `ridge`: distance between neighbouring sheets for the [consensus cut](native-ridge.md#trace-a-block). |
+| `tracing` | Stream defaults | Optional `tracing-v1` object. The receipt records its active values. |
 
 Each window keeps its core, `window - 2 * border` samples per axis. The
 cores start at the first selected sample and step by one core. The last
@@ -73,6 +74,49 @@ the same padding. With the defaults a window is 128 samples wide and
 keeps 96. One tracing cell holds two samples per axis.
 
 The sum of `trace_block` and twice `trace_halo` is at most 640 cells.
+
+## Configure the tracer
+
+Copy `tracing` from the receipt to repeat the settings with the same tracer
+and lock. For example, `{"schema":"tracing-v1","reach":2.6,"bridge_reach":0}`
+changes the ridge link radius and disables bridging. Unknown and inactive
+options in this object fail before the provider starts.
+
+- `ridge` accepts the members of `RidgeOptions` in `wf/ridge.hpp`. Lengths
+  are acquisition samples. A zero `bridge_reach` excludes the other
+  `bridge_` keys. A zero offset limit requires an exact match. Such a
+  match contributes full confidence for that limit; the other limits
+  still apply. Near an offset boundary, Ridge compares the squared
+  projection with the squared limit before rounding the displacement.
+  The limit is `slope × distance + slack`. For links, distance is the
+  absolute displacement projected on the fibre direction. For bridges,
+  it is the Euclidean gap. The boundary comparison uses the represented
+  endpoints and coefficients without first rounding the distance or
+  limit to binary64. Equality is allowed.
+  `kink_flank_um`, `kink_degrees` and `min_length_um`
+  default to 69.12, 50 and 150. With the lock enabled, `consensus` defaults
+  to true. `passes` defaults to 3 (0 to 64). Positive passes enable
+  `radius`, `window`, `step`, `threshold` and `sustain` in sheet spacings,
+  `cross_degrees`, `min_common`, `drop` in sample steps and `cut_min_length_um`.
+- With `qual` and the lock enabled, use the `SheetLock` names in `wf/qual.hpp`
+  for the normal and path rules. Lengths are tracing cells. `consensus` enables
+  `radius_um`, `layer_um`, `shift_um`, `drop_length_um`, `sample_um`,
+  `min_length_um`, `window_0_um`, `window_1_um`, `agreement` and `min_neighbours`.
+- The stream limits counts to 65536 and real values to [0, 1000000].
+  Active ridge cell widths, the consensus step and Qual normal filter
+  widths must be at least 0.000001. Normal filter widths are at most 640
+  cells. Qual consensus sampling requires at least 0.01 micrometres.
+  The native tracer also checks each option's range.
+
+`engine` and `requested_engine` record the protocol request. The native
+provider uses the same implementation for `eager` and `compile`. The
+receipt reports `effective_engine: "native"` when all workers confirm it
+and exit cleanly. The coordinator gives each worker a separate stage
+directory and reads only `timing-<pid>.json` for the process it launched.
+Repeated device names still require separate reports. An extra file cannot
+replace a missing report. A missing, linked or malformed report suppresses
+`worker_stages` and gives `effective_engine: null`. A valid timing report
+without an engine declaration also leaves `effective_engine` unknown.
 
 ## How the stream runs
 
@@ -178,14 +222,23 @@ The receipt records these times in seconds.
 * A window other than 128 changes the statistics that the model normalizes
   with. No measurement of the effect on fibres exists.
 * No measurement of BF16 against FP32 on sheet changes exists.
-* No GPU has run this command. The times in this guide come from CPU
-  checks with a synthetic network and are not production measurements.
+* The times in this guide come from CPU checks with a synthetic network.
+  See [Paris4 fibre measurements](../models/fibre-quality.md) for separate
+  hardware runs and their limits.
 * The command writes no AFV database and no field constraint rows.
 
 ## Checks
 
 `engine/tests/fibre_stream.cpp` runs the coordinator with a stand-in
-worker. The [synthetic integration fixture](../../../engine/tests/native_inference_chain.cpp)
+worker. It checks separate worker reports, including one duplicate report
+and one silent worker. A 45-degree bend tests lateral link limits, kink
+cuts and pair weights against the static ridge functions. A track that
+changes sheets tests whether consensus removes the pair across the cut.
+The Qual fixture makes the acquisition and pooled maps disagree on one
+family and compares all four `sheet_lock` and `source_check` combinations
+with `qual_lattice_curves`.
+
+The [synthetic integration fixture](../../../engine/tests/native_inference_chain.cpp)
 checks the native stream. Published model comparisons remain historical.
 [Contract C-SDK-019](../../specs/sdk.md#c-sdk-019-streamed-fibre-presence-and-tracing)
 lists the requirements.

@@ -5,6 +5,7 @@ import sys
 from pathlib import Path
 
 import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from oracle import Constraints
 from sprezzatura import EngineError
@@ -13,6 +14,25 @@ from sprezzatura.grid import GridOperator, PhysicalGrid
 
 
 def check_consensus(library):
+    op = ConsensusOperator(
+        2, [0, 1, 2], [0, 1], [1, 1], [2, 1], [0, 0], [0, 0], library=library
+    )
+    for center_weights, expected in (
+        (None, (-1, 2)),
+        ([1, 1], (-1.5, 1.5)),
+        ([0, 0], (1, 4)),
+    ):
+        assert op.residual([1, 4], center_weights) == expected
+        assert op.energy([1, 4]) == 6
+    for field, weights in (
+        ([1], [1, 1]),
+        ([1, 4], []),
+        ([1, 4], [1, -1]),
+        ([1, 4], [float("inf"), 1]),
+    ):
+        with np.testing.assert_raises((EngineError, ValueError)):
+            op.residual(field, weights)
+
     # Dyadic data and power-of-two group masses keep the entire comparison exact.
     matrix = np.array(
         [
@@ -153,7 +173,9 @@ def _physical_stencils(shape, origin, spacing, point):
         if point[axis] == world:
             grid = nearest
         elif grid == nearest:
-            grid = float(np.nextafter(nearest, -np.inf if point[axis] < world else np.inf))
+            grid = float(
+                np.nextafter(nearest, -np.inf if point[axis] < world else np.inf)
+            )
         grid = float(np.clip(grid, 0.0, last))
         base[axis] = min(int(grid), extent - 2)
         fraction[axis] = grid - base[axis]

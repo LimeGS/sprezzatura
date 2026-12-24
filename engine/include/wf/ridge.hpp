@@ -89,4 +89,16 @@ struct RidgeConsensus {
 /// within the window. Returns the number of cuts.
 std::size_t ridge_consensus_cut(std::vector<QualCurve>& curves, const RidgeConsensus& options);
 
+namespace detail {
+struct RidgeBridge {
+    std::uint32_t other;
+    float confidence;
+};
+std::vector<std::vector<std::uint32_t>> ridge_chains(std::span<const RidgeNode>, const RidgeOptions&,
+    std::vector<std::vector<float>>*, std::vector<RidgeBridge>*);
+// Cuts retain contiguous point ranges. Track their original offsets for the stream.
+std::size_t ridge_kink_cut(std::vector<QualCurve>&, double, double, double, std::vector<std::size_t>&);
+std::size_t ridge_consensus_cut(std::vector<QualCurve>&, const RidgeConsensus&, std::vector<std::size_t>&);
+}
+
 } // namespace wf::flow

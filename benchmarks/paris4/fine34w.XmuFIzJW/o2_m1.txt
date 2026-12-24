@@ -1,0 +1,24 @@
+mode=1 order=2 spacing_um=34.56 lambda=0.0001
+H=59709 V=47147 vertices=34704221 knots=120178 split_edges=0 changed_decisions=0
+shape=5x296x295 nodes=436600 train_traces=797 train_verts=22445
+seen_coeffs=61229 frac=0.1402404947320202
+solve_cholmod rel_matrix=1.226244077614515e-14 rel_ind=1.141745400728783e-14 nnz=3811857
+val_counts H_pts=1977 H_sup=37 H_fill=1940 V_pts=3021 V_sup=55 V_fill=2966
+val_H_raw_jitter=0/1963 val_H_nonpos_on_advancing all=0/1963 strict_sup=0/31
+val_H_all count=14 over_0.1=0 med=3.757436309662077e-06 p95=0.0001993613871620128 max=0.0001993613871620128
+val_H_strict_sup count=4 over_0.1=0 med=1.873694312412577e-07 p95=2.49008760555558e-07 max=2.49008760555558e-07
+val_H_reg_fill count=14 over_0.1=0 med=3.757436309662077e-06 p95=0.0001993613871620128 max=0.0001993613871620128
+val_V_all count=207 over_0.1=0 med=1.200728631856052e-06 p95=8.455595493478407e-06 max=0.0001323218654792901
+val_V_strict_sup count=7 over_0.1=0 med=3.462672887311058e-08 p95=4.146566382062788e-07 max=4.146566382062788e-07
+val_V_reg_fill count=203 over_0.1=0 med=1.227344504667327e-06 p95=8.455595493478407e-06 max=0.0001323218654792901
+val_H_secant_ratio_strict_sup(du>=0.02) count=0
+val_H_secant_ratio_reg_fill(du>=0.02) count=6 min=0.9998636925208684 p25=0.9999313476394486 med=1.00001217584033 p75=1.000227764020462 max=1.002777776176867
+val_H_edge_slope_strict_sup count=31 min=0.9998402917291968 p25=0.9999626058296297 med=1.000011301287051 p75=1.000080176299423 max=1.000430634536023
+val_H_edge_slope_reg_fill count=1864 min=0.9980273949840742 p25=0.9997227430065568 med=0.9999765558085657 p75=1.000201948425336 max=1.036317292719662
+held_slab segs=0 pts=0 strict_sup=0 reg_fill=0 status=ABSTAIN_REG_FILL_ONLY all_nonpos=0/0 strict_sup_nonpos=0/0
+held_all_range count=0
+held_strict_sup_range count=0
+held_reg_fill_range count=0
+held_secant_ratio(du>=0.02) count=0
+held_edge_slope_strict_sup count=0
+held_edge_slope_reg_fill count=0

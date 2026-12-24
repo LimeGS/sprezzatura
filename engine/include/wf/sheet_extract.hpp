@@ -1,0 +1,166 @@
+#pragma once
+/// @file
+/// @brief Sheet-locked Surface Nets extraction and fibre-aligned flattening.
+///
+/// Guide: docs/guides/surfaces/native-sheet-extract.md
+
+#include "wf/turn.hpp"
+#include "wf/workflow.hpp"
+
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace wf::flow {
+
+/// Options controlling dual Surface Nets extraction from a ZYX winding field.
+struct SurfaceNetsOptions {
+    bool require_mask = false;  ///< When true, skip cells lacking full corner mask support.
+    std::optional<TurnOptions> turn;  ///< Optional spiral turn parameterization.
+    std::optional<double> turn_end;  ///< Inclusive final integer turn when multi_turn is true.
+    bool multi_turn = false;  ///< Extract a continuous branch-cut-free multi-turn spiral sheet.
+    double core_radius_cells = 1.5;  ///< Excluded umbilicus core radius in XY field cells.
+    std::size_t newton_steps = 4;  ///< Damped trilinear Newton projection steps per dual vertex.
+    std::size_t normal_smooth_passes = 2;  ///< Number of 1-ring vertex normal smoothing passes.
+    std::size_t max_vertices = 16'000'000;  ///< Maximum emitted vertex count.
+    std::size_t max_faces = 32'000'000;  ///< Maximum emitted triangle count.
+};
+
+/// Surface mesh together with smooth unit normals and field mask support.
+struct ExtractedSurface {
+    Mesh mesh;  ///< Extracted triangle mesh in physical XYZ micrometres.
+    std::vector<Vec> normals;  ///< Smooth unit normals aligned with +grad W, one per vertex.
+    std::vector<double> observed_support;  ///< Trilinear mask support fraction in [0, 1] per vertex.
+};
+
+/// One traced fibre polyline in physical XYZ micrometres.
+struct FibrePolyline {
+    std::uint8_t family = 0;  ///< Fibre family: 0 for V (vertical), 1 for H (horizontal).
+    std::vector<Vec> points_um;  ///< Ordered polyline samples in physical XYZ micrometres.
+};
+
+/// Physical evidence used to lock an extracted sheet onto the real papyrus layer.
+struct SheetEvidence {
+    const Array* ct = nullptr;  ///< Optional resident rank-3 ZYX CT volume.
+    Path ct_path;  ///< Optional disk CT path (NPY or Zarr v2) used when ct is null.
+    Geometry ct_geometry;  ///< Physical XYZ origin and spacing of the CT volume.
+    const Array* surface_prob = nullptr;  ///< Optional resident rank-3 ZYX surface probability volume.
+    Path surface_prob_path;  ///< Optional disk surface probability path used when surface_prob is null.
+    Geometry surface_prob_geometry;  ///< Physical XYZ origin and spacing of surface_prob.
+    std::vector<FibrePolyline> fibres;  ///< Optional traced V/H fibre polylines in physical micrometres.
+};
+
+/// Parameters controlling bounded sheet locking at mesh and pixel resolution.
+struct SheetLockOptions {
+    bool enabled = true;  ///< Enable sheet locking.
+    double max_shift_sheets = 0.35;  ///< Hard maximum shift in winding sheets around the initial surface.
+    double max_shift_um = 120.0;  ///< Hard maximum shift magnitude in micrometres.
+    double min_pitch_um = 40.0;  ///< Lower clamp on estimated local sheet pitch in micrometres.
+    double max_pitch_um = 600.0;  ///< Upper clamp on estimated local sheet pitch in micrometres.
+    double ct_sigma_um = 14.0;  ///< Gaussian matched-filter sigma for CT peak localization in micrometres.
+    double sample_step_um = 0.0;  ///< Normal scan spacing in micrometres (0 uses half the minimum CT spacing).
+    double ct_weight = 1.0;  ///< Relative weight of the CT matched-filter peak.
+    double prob_weight = 1.0;  ///< Relative weight of the surface probability peak.
+    double fibre_weight = 2.0;  ///< Relative weight of local V/H fibre depth medians.
+    double smoothness = 4.0;  ///< Scale-invariant mesh Laplacian smoothing weight.
+    double huber_um = 15.0;  ///< Huber transition threshold in micrometres for IRLS smoothing.
+    std::size_t irls_iterations = 4;  ///< Number of outer Huber-IRLS passes.
+    double anchor_weight = 1e-3;  ///< Weak anchor toward zero shift for unsupported regions.
+    std::string surface_side = "mid";  ///< Target sheet layer: "mid", "recto" (V) or "verso" (H).
+    double side_offset_um = 0.0;  ///< Constant signed normal offset added after locking, in micrometres.
+    double fibre_lateral_radius_um = 0.0;  ///< Spatial search radius for fibres (0 uses 2.5x min field spacing).
+    bool pixel_lock = true;  ///< Run Stage-2 pixel-level refinement after rasterization.
+    double pixel_max_shift_um = 25.0;  ///< Maximum per-pixel refinement shift in micrometres.
+    double pixel_smoothness = 2.0;  ///< Red-Black Gauss-Seidel smoothness weight during pixel refinement.
+    std::size_t pixel_iterations = 24;  ///< Number of Red-Black Gauss-Seidel Huber-IRLS sweeps.
+};
+
+/// Diagnostics produced by mesh- and pixel-level sheet locking.
+struct SheetLockReport {
+    std::size_t vertices_total = 0;  ///< Total mesh vertices visited.
+    std::size_t vertices_ct_locked = 0;  ///< Vertices with valid CT or probability peak contrast.
+    std::size_t vertices_fibre_locked = 0;  ///< Vertices matched to nearby fibre samples.
+    std::size_t vertices_clamped = 0;  ///< Vertices clamped to the contiguous sheet-shift bound.
+    double shift_um_median = 0.0;  ///< Median absolute vertex shift in micrometres.
+    double shift_um_p95 = 0.0;  ///< 95th-percentile absolute vertex shift in micrometres.
+    double shift_um_max = 0.0;  ///< Maximum absolute vertex shift in micrometres.
+    double max_abs_delta_sheets = 0.0;  ///< Maximum realized winding change in sheets.
+    double ct_gain_mean = 0.0;  ///< Mean change in sampled CT intensity after mesh locking.
+    std::size_t pixels_refined = 0;  ///< Covered raster pixels refined in Stage 2.
+    double pixel_shift_um_p95 = 0.0;  ///< 95th-percentile absolute Stage-2 pixel shift in micrometres.
+};
+
+/// Options controlling fibre-aligned, right-handed SLIM flattening.
+struct FibreAlignOptions {
+    double align_weight = 0.25;  ///< Quadratic weight pulling the UV Jacobian toward the local (H, V) frame.
+    std::size_t iterations = 80;  ///< Maximum SLIM local-global iterations per component.
+    double rtol = 1e-6;  ///< Relative energy decrease stopping tolerance.
+    std::vector<Vec> umbilicus;  ///< Optional axis samples in XYZ micrometres defining the +V direction.
+    double fibre_search_radius_um = 0.0;  ///< Search radius for fibre tangents (0 uses 3x median edge length).
+    std::size_t frame_smooth_passes = 6;  ///< Dual-graph Jacobi smoothing passes for the (cos 2a, sin 2a) frame field.
+    std::optional<double> max_p95_stretch;  ///< Optional upper bound gate on p95 Jacobian stretch.
+};
+
+/// Quality metrics produced by fibre-aligned flattening.
+struct FibreAlignReport {
+    std::size_t components = 0;  ///< Connected components flattened.
+    std::size_t iterations = 0;  ///< Total SLIM iterations across components (maximum per component).
+    std::size_t flipped_faces = 0;  ///< Number of faces with nonpositive UV Jacobian determinant.
+    bool used_poisson_seed = false;  ///< True when every component used the flip-free Poisson seed.
+    double initial_energy = 0.0;  ///< Sum of initial component energies.
+    double final_energy = 0.0;  ///< Sum of final component energies.
+    double stretch_median = 0.0;  ///< Median per-face max(|sigma_1 - 1|, |sigma_2 - 1|).
+    double stretch_p95 = 0.0;  ///< 95th-percentile per-face stretch.
+    double stretch_max = 0.0;  ///< Maximum per-face stretch.
+    double ortho_error_deg_p95 = 0.0;  ///< 95th-percentile departure of mapped (H, V) axes from 90 degrees.
+    double aspect_error_p95 = 0.0;  ///< 95th-percentile |(|J e_H| / |J e_V|) - 1|.
+    double frame_angle_deg_p95 = 0.0;  ///< 95th-percentile alignment error of mapped (H, V) axes to (+U, +V), in degrees.
+    bool converged = false;  ///< True when every component met the convergence tolerance or zero-step minimum.
+};
+
+/// Read a binary SPZFIBR1 fibre file and convert voxel XYZ coordinates to micrometres.
+/// family filters by "V" (0), "H" (1), or "HV" (both).
+std::vector<FibrePolyline> read_spzfibr1(const Path& path, const Geometry& ct_geometry,
+                                         const std::string& family = "HV",
+                                         std::size_t max_fibres = 200000);
+
+/// Extract a manifold dual Surface Nets mesh from a ZYX winding field.
+/// When require_mask is false, extraction continues smoothly across unobserved gaps
+/// where the solved field is finite and records mask coverage in observed_support.
+ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
+                                      const Geometry& geometry, double level,
+                                      const SurfaceNetsOptions& opt = {});
+
+/// Lock mesh vertices onto the local papyrus sheet along their smooth normals
+/// using bounded CT, surface probability, and V/H fibre evidence.
+SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
+                                   const Array& field, const Geometry& field_geometry,
+                                   double sheet_step, const SheetEvidence& evidence,
+                                   const SheetLockOptions& opt = {},
+                                   const std::optional<TurnOptions>& turn = std::nullopt);
+
+/// Flatten every connected component with a right-handed (H -> +U, V -> +V)
+/// fibre-aligned SLIM solve and translation-only packing.
+FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& normals,
+                                       const FibreAlignOptions& opt = {},
+                                       const std::vector<FibrePolyline>& fibres = {});
+
+/// Rasterize a UV-parameterized mesh in parallel row strips while interpolating
+/// and renormalizing smooth per-vertex normals.
+Grid rasterize_smooth_grid(const Mesh& mesh, const std::vector<Vec>& normals,
+                           double pitch_um, std::size_t max_pixels = 67'108'864);
+
+/// Perform Stage-2 bounded pixel-level sheet refinement and Red-Black Gauss-Seidel
+/// Huber-IRLS smoothing on a rasterized surface grid.
+void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_geometry,
+                          double sheet_step, const SheetEvidence& evidence,
+                          const SheetLockOptions& opt, SheetLockReport& report,
+                          const std::optional<TurnOptions>& turn = std::nullopt);
+
+/// Run the transactional extract-sheet workflow configured by a
+/// sprezzatura-sheet-extract-v1 JSON file and publish outputs into output.
+std::string extract_sheet(const Path& config, const Path& output);
+
+}  // namespace wf::flow

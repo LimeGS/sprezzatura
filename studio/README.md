@@ -62,17 +62,42 @@ of `STUDIO_MAX_IMPORT_BYTES` and available disk space for expanded files.
 
 ## Direct API and MCP
 
+`GET /openapi.json` publishes each operation's result contract under `responses`.
+The operation and the corresponding MCP `outputSchema` carry `x-studio-result-version` (`1.0.0`).
+Resolve HTTP schema references against the OpenAPI document. Each MCP schema contains its own definitions.
+The schemas describe the serialized responses; Studio does not filter results through these schemas.
+
+For delegated calls, validate `structuredContent` as an object containing `status`, `headers` and exactly one
+of `body` or `body_base64`. JSON results and Studio errors use `body`. A text range error uses a string;
+an empty response uses `null`. A nonempty download uses `body_base64`, including OBJ text and partial responses.
+HTTP 204 has no content. MCP requests finite JSON events; HTTP also supports `text/event-stream`.
+An MCP transport rejection before HTTP dispatch can return a text error without `structuredContent`.
+
+The run history response schema accepts records from both historical and native deployments.
+In native mode `allowed_actions` and `stage_operations` are empty arrays, and `stage_parameters`
+and `resume_parameters` are empty objects. Clients must use the values returned by the active
+deployment to enable controls. The shared history schema preserves the types of older records;
+it does not grant permission to invoke an action.
+
 Discover supported operations at `GET /v1/operations`. In native mode the service exposes these tools at `/mcp`.
 
 | Tool | Use |
 | --- | --- |
-| `start_engine_run` | Submit a recipe and project revision IDs. Supply an `Idempotency-Key` to retry a submission safely. |
+| `start_engine_run` | Submit a recipe and project revision IDs. Supply an `Idempotency-Key` to retry a submission safely. Use `until`, `iterations` or `keep_sweeps` only when the operation supports them. |
 | `list_engine_runs` | Read pages of project jobs with a cursor. |
 | `get_engine_run` | Read state, digests and the verified result. |
-| `continue_engine_run` | Resume a checkpoint or verify a workflow. Set `chunk` for a streamed convergence audit when supported. |
+| `list_engine_attempts` | List the attempts for a run. |
+| `engine_attempt_events` | Read public progress for one attempt. Follow `next_cursor` for more events. |
+| `continue_engine_run` | Resume a checkpoint, verify a workflow or request a stop. Use `chunk` for streamed verification when supported. For `action="stop"`, supply the active `expected_attempt_id`. |
+| `list_engine_products` | List the products available for download. |
 | `download_engine_product` | Read a named product. MCP defaults to a 1 MiB range and returns base64 bytes. |
 
-Compose uses the CPU worker. A dedicated host can enable the [pinned CUDA field solver](../docs/ref/native-worker.md#optional-cuda-field-solver) for the `run` operation. In that case the Web form offers a CUDA example and MCP can submit the same resident solver settings. This configuration indicates authorization only. Check the GPU receipt before accepting hardware results. Deployment with real OIDC, data recovery, full scientific compatibility and hardware qualification are tracked on the [release checklist](../docs/migration/native-studio.md). Older CLI contract captures are retained as comparison data.
+Compose uses the CPU worker. A dedicated host can enable the [pinned CUDA field solver](../docs/ref/native-worker.md#optional-cuda-field-solver).
+The Web form offers the `run` example when `cuda_probe_matches` is true and the worker is `ONLINE`.
+For MCP, use `run` with explicit `mode: "resident"` and `device: "cuda:0"` and select FP64 Jacobi PCG.
+Studio rejects this CUDA recipe for `plan`. Check the GPU receipt before accepting hardware results.
+The [release checklist](../docs/migration/native-studio.md) tracks deployment with real OIDC, data recovery, full scientific compatibility and hardware qualification.
+Older CLI contract captures are retained as comparison data.
 
 ## Security and support
 

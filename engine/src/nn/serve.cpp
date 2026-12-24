@@ -22,9 +22,11 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iostream>
 #include <iomanip>
 #include <limits>
+#include <mutex>
 #include <stdexcept>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -94,7 +96,7 @@ public:
         const auto path = directory/("timing-"+std::to_string(::getpid())+".json");
         const int fd = ::open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0644);
         if (fd < 0) return;
-        std::string json = "{\"batches\":" + std::to_string(batches) + ",\"windows\":" + std::to_string(windows) +
+        std::string json = "{\"engine\":\"native\",\"batches\":" + std::to_string(batches) + ",\"windows\":" + std::to_string(windows) +
                            ",\"seconds\":{";
         char text[64];
         for (std::size_t i = 0; i < seconds.size(); ++i) {
@@ -261,20 +263,38 @@ int fibres(const std::vector<std::string>& a) {
 }
 
 // Separable interior border ramp in (0, 1] of a window, at every `ratio`-th voxel.
-std::vector<float> feather(std::array<std::size_t, 3> shape, std::size_t ratio) {
+// Cached per (shape, ratio) because scroll windows repeat identical geometry.
+const std::vector<float>& feather(std::array<std::size_t, 3> shape, std::size_t ratio) {
+    static std::mutex cache_mutex;
+    static std::map<std::array<std::size_t, 4>, std::vector<float>> cache;
+    const std::array<std::size_t, 4> key{shape[0], shape[1], shape[2], ratio};
+    std::lock_guard lock(cache_mutex);
+    if (const auto it = cache.find(key); it != cache.end()) return it->second;
     std::vector<double> factors[3];
+    std::size_t total = 1;
     for (int a = 0; a < 3; ++a) {
         const double n = double(shape[std::size_t(a)]), ramp = std::min(16., std::max(1., n/4));
+        factors[a].reserve((shape[std::size_t(a)] + ratio - 1) / ratio);
         for (std::size_t i = 0; i < shape[std::size_t(a)]; i += ratio) {
             const double edge = std::min(double(i)+.5, n-.5-double(i));
             factors[a].push_back(std::clamp(edge/ramp, 1e-3, 1.));
         }
+        total *= factors[a].size();
     }
     std::vector<float> out;
+    out.reserve(total);
     for (const double z : factors[0])
         for (const double y : factors[1])
             for (const double x : factors[2]) out.push_back(float(z*y*x));
-    return out;
+    return cache.emplace(key, std::move(out)).first->second;
+}
+
+bool grad_fp32_enabled() {
+    static const bool enabled = [] {
+        const char* v = std::getenv("SPREZZATURA_NN_GRAD_FP32");
+        return v && v[0] == '1' && !v[1];
+    }();
+    return enabled;
 }
 
 std::vector<std::uint8_t> archive(const WindingNodes& w, const std::vector<float>& weights) {
@@ -282,11 +302,22 @@ std::vector<std::uint8_t> archive(const WindingNodes& w, const std::vector<float
     auto vectors = grid, channels = grid;
     vectors.push_back(3);
     channels.push_back(w.channels);
+    const bool grad32 = grad_fp32_enabled();
+    const std::size_t grad_bytes = w.grad_phi_xyz.size() * (grad32 ? 4u : 8u);
+    const std::size_t expected = w.surface_prob.size()*4 + w.normal_xyz.size()*4 + w.phase.size()*4 +
+                                 grad_bytes + weights.size()*4 + w.embedding.size()*2 + 4096;
     Npz npz;
+    npz.reserve(expected);
     npz.add("surface_prob", "<f4", grid, w.surface_prob.data(), w.surface_prob.size()*4);
     npz.add("normal_xyz", "<f4", vectors, w.normal_xyz.data(), w.normal_xyz.size()*4);
     npz.add("phase", "<f4", grid, w.phase.data(), w.phase.size()*4);
-    npz.add("grad_phi_xyz", "<f8", vectors, w.grad_phi_xyz.data(), w.grad_phi_xyz.size()*8);
+    if (grad32) {
+        std::vector<float> gf(w.grad_phi_xyz.size());
+        for (std::size_t i = 0; i < w.grad_phi_xyz.size(); ++i) gf[i] = float(w.grad_phi_xyz[i]);
+        npz.add("grad_phi_xyz", "<f4", vectors, gf.data(), gf.size()*4);
+    } else {
+        npz.add("grad_phi_xyz", "<f8", vectors, w.grad_phi_xyz.data(), w.grad_phi_xyz.size()*8);
+    }
     npz.add("feather", "<f4", grid, weights.data(), weights.size()*4);
     // The surface model has no embedding: its archives leave the array out.
     if (w.channels) npz.add("embedding", "<f2", channels, w.embedding.data(), w.embedding.size()*2);
@@ -373,6 +404,7 @@ struct WindingBackend {
                     "incompatible Winding precision profile");
             fields.emplace("precision_profile_sha256", Json(quantization.sha));
         }
+        if (grad_fp32_enabled()) fields.emplace("grad_fp32", Json(true));
         fields.emplace("profile_sha256", Json(digest(Json(fields).dump())));
         return Json(std::move(fields));
     }
@@ -514,10 +546,31 @@ int winding(const std::vector<std::string>& a) {
     std::map<std::array<std::size_t,3>,BatchControl> controls;
     std::unique_ptr<Winding> reference;
     require(!model.quantization || batch == 1, "profiled Winding requires batch one");
-    const auto weights = [&](const std::array<std::size_t, 3>& shape) {
+    const auto weights = [&](const std::array<std::size_t, 3>& shape) -> const std::vector<float>& {
+        if (model.quantization.overlap_power == 1) return feather(shape, ratio);
+        static std::mutex tapered_mutex;
+        static std::map<std::array<std::size_t, 5>, std::vector<float>> tapered_cache;
+        const std::array<std::size_t, 5> key{shape[0], shape[1], shape[2], ratio, model.quantization.overlap_power};
+        std::lock_guard lock(tapered_mutex);
+        if (const auto it = tapered_cache.find(key); it != tapered_cache.end()) return it->second;
         auto result = feather(shape, ratio);
         model.quantization.taper(result);
-        return result;
+        return tapered_cache.emplace(key, std::move(result)).first->second;
+    };
+    std::map<std::array<std::size_t, 5>, std::vector<std::uint8_t>> air_cache;
+    const auto air_archive = [&](const std::array<std::size_t, 3>& shape) -> const std::vector<std::uint8_t>& {
+        const std::array<std::size_t, 5> key{shape[0], shape[1], shape[2], ratio, model.channels};
+        if (const auto it = air_cache.find(key); it != air_cache.end()) return it->second;
+        WindingNodes empty;
+        std::size_t nodes = 1;
+        for (std::size_t k = 0; k < 3; ++k) nodes *= empty.nodes[k] = (shape[k]+ratio-1)/ratio;
+        empty.channels = model.channels;
+        empty.surface_prob.assign(nodes, 0);
+        empty.phase.assign(nodes, 0);
+        empty.normal_xyz.assign(3*nodes, 0);
+        empty.grad_phi_xyz.assign(3*nodes, 0);
+        empty.embedding.assign(nodes*empty.channels, 0);
+        return air_cache.emplace(key, archive(empty, weights(shape))).first->second;
     };
     Host host;
     Stages stages(*backend, {"receive", "network", "reduce", "reply"});
@@ -554,18 +607,7 @@ int winding(const std::vector<std::string>& a) {
         stages.mark("receive");
         std::vector<std::vector<std::uint8_t>> replies(count);
         for (std::size_t i = 0; i < count; ++i)
-            if (windows[i].air) {
-                WindingNodes empty;
-                std::size_t nodes = 1;
-                for (std::size_t k = 0; k < 3; ++k) nodes *= empty.nodes[k] = (windows[i].shape[k]+ratio-1)/ratio;
-                empty.channels = model.channels;
-                empty.surface_prob.assign(nodes, 0);
-                empty.phase.assign(nodes, 0);
-                empty.normal_xyz.assign(3*nodes, 0);
-                empty.grad_phi_xyz.assign(3*nodes, 0);
-                empty.embedding.assign(nodes*empty.channels, 0);
-                replies[i] = archive(empty, weights(windows[i].shape));
-            }
+            if (windows[i].air) replies[i] = air_archive(windows[i].shape);
         // Windows with one network input size run as one batch.
         std::vector<bool> done(count, false);
         for (std::size_t first = 0; first < count; ++first) {
@@ -584,7 +626,8 @@ int winding(const std::vector<std::string>& a) {
                     model.pad(windows[group[offset+g]].ct.data(), windows[group[offset+g]].shape, padded, bytes.data() + g*voxels);
                 require(!model.quantization || padded[0] == model.quantization.side,
                         "Winding padded side differs from precision profile");
-                auto maps = model.maps(backend->bytes({length, 1, padded[0], padded[1], padded[2]}, bytes.data()));
+                auto ct_dev = backend->bytes({length, 1, padded[0], padded[1], padded[2]}, bytes.data());
+                auto maps = model.maps(ct_dev);
                 const auto& policy = model.quantization;
                 WindingMaps clean;
                 const auto ensure_clean = [&] {
@@ -618,13 +661,27 @@ int winding(const std::vector<std::string>& a) {
                     std::cerr << "Winding adaptive BF16 retry\n";
                 }
                 stages.mark("network");
+                // Overlap CPU NPZ encoding of window g with GPU winding_nodes of window g+1.
+                std::future<void> pack_prev;
                 for (std::size_t g = 0; g < length; ++g) {
                     const auto& window = windows[group[offset+g]];
-                    const auto nodes = backend->winding_nodes(maps.band, maps.normal, maps.phase, maps.embedding, g,
-                                                              window.shape, window.ct.data(), ratio, spacing, invalid);
+                    const Tensor* resident_ct = (padded == window.shape) ? &ct_dev : nullptr;
+                    auto nodes = backend->winding_nodes_resident(maps.band, maps.normal, maps.phase, maps.embedding, g,
+                                                                 window.shape, window.ct.data(), resident_ct, ratio, spacing, invalid);
                     require(nodes.finite, "winding-surface returned nonfinite predictions");
-                    replies[group[offset+g]] = archive(nodes, weights(window.shape));
+                    if (pack_prev.valid()) pack_prev.get();
+                    const std::size_t dst_idx = group[offset+g];
+                    const auto& w_ref = weights(window.shape);
+                    if (g + 1 < length) {
+                        pack_prev = std::async(std::launch::async,
+                            [&replies, dst_idx, n = std::move(nodes), &w_ref]() mutable {
+                                replies[dst_idx] = archive(n, w_ref);
+                            });
+                    } else {
+                        replies[dst_idx] = archive(nodes, w_ref);
+                    }
                 }
+                if (pack_prev.valid()) pack_prev.get();
                 stages.mark("reduce");
             };
             if (tune) controls[padded].process(group.size(),batch,predict,device_memory);

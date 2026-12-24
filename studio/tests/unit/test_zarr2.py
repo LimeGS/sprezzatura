@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 
+import numcodecs
 import numpy as np
 import pytest
 from studio_contracts import zarr2
@@ -60,6 +61,178 @@ def test_missing_chunks_stay_marked_instead_of_measuring_air(tmp_path):
     assert not present[2:4, 2:4, :].any()
     assert present[0:2, 0:2, :].all()
     assert (values[2:4, 2:4, :] == 0).all()
+
+
+@pytest.mark.parametrize("order", ["C", "F"])
+def test_zstd_without_frame_content_size(tmp_path, order):
+    data = np.arange(12, dtype="u1").reshape(3, 4)
+    write_array(tmp_path, data[:2, :3], data.shape)
+    path = tmp_path / "0/.zarray"
+    meta = json.loads(path.read_bytes())
+    meta.update(order=order, compressor={"id": "zstd"})
+    path.write_text(json.dumps(meta))
+    # RFC 8878: no content size, 1 KiB window, one last raw block of 12 bytes.
+    key = tmp_path / "0/0.0"
+    key.write_bytes(bytes.fromhex("28 b5 2f fd 00 00 61 00 00") + data.tobytes(order=order))
+    actual, present = zarr2.read_region(tmp_path, (0, 0), (2, 3))
+    assert present.all() and np.array_equal(actual, data[:2, :3])
+    key.write_bytes(key.read_bytes() * 2)
+    with pytest.raises(zarr2.ZarrError):
+        zarr2.read_region(tmp_path, (0, 0), (2, 3))
+
+
+@pytest.mark.parametrize("descriptor", ["<u1", ">u1", "u1", "|u1"])
+def test_delta_byte_aliases(tmp_path, descriptor):
+    data = np.array([[254, 1, 2], [3, 4, 5]], dtype="u1")
+    write_array(tmp_path, data[:, :2], data.shape)
+    path = tmp_path / "0/.zarray"
+    meta = json.loads(path.read_bytes())
+    meta["filters"] = [{"id": "delta", "dtype": descriptor, "astype": "u1"}]
+    path.write_text(json.dumps(meta))
+    (tmp_path / "0/0.0").write_bytes(numcodecs.Delta(dtype="u1").encode(data).tobytes())
+    actual, present = zarr2.read_region(tmp_path, (0, 0), (2, 2))
+    assert present.all() and np.array_equal(actual, data[:, :2])
+
+
+@pytest.mark.parametrize("reverse", [True, False])
+def test_reject_duplicate_filters(tmp_path, reverse):
+    data = np.array([[1, 3], [7, 11]], dtype="u1")
+    write_array(tmp_path, data, data.shape)
+    path = tmp_path / "0/.zarray"
+    fields = ['"filters":null', '"filters":[{"id":"delta","dtype":"|u1"}]']
+    meta = json.loads(path.read_bytes())
+    del meta["filters"]
+    path.write_text(json.dumps(meta)[:-1] + "," + ",".join(reversed(fields) if reverse else fields) + "}")
+    (tmp_path / "0/0.0").write_bytes(numcodecs.Delta(dtype="u1").encode(data).tobytes())
+    with pytest.raises(zarr2.ZarrError, match="duplicate"):
+        zarr2.read_region(tmp_path, (0, 0), (2, 2))
+
+
+@pytest.mark.parametrize("number", ["NaN", "Infinity", "-Infinity", "1e999", "1e-999", "0." + "1" * 255])
+def test_invalid_json_numbers(tmp_path, number):
+    data = np.array([[1, 3], [7, 11]], dtype="<f8")
+    write_array(tmp_path, data, data.shape)
+    path = tmp_path / "0/.zarray"
+    valid = json.dumps({**json.loads(path.read_bytes()), "fill_value": "NaN"})
+    path.write_text(valid)
+    assert np.array_equal(zarr2.read_region(tmp_path, (0, 0), data.shape)[0], data)
+    path.write_text(valid.replace('"NaN"', number))
+    with pytest.raises(zarr2.ZarrError, match="number"):
+        zarr2.read_region(tmp_path, (0, 0), data.shape)
+
+
+@pytest.mark.parametrize("key", ["zarr_format", "order", "filters", "compressor", "zarr.json"])
+def test_required_v2_metadata(tmp_path, key):
+    data = np.array([[1, 3], [7, 11]], dtype="u1")
+    write_array(tmp_path, data, data.shape)
+    path = tmp_path / "0/.zarray"
+    meta = json.loads(path.read_bytes())
+    codec = numcodecs.Delta(dtype="u1")
+    meta["filters"] = [codec.get_config()]
+    path.write_text(json.dumps(meta))
+    (tmp_path / "0/0.0").write_bytes(codec.encode(data).tobytes())
+    assert np.array_equal(zarr2.read_region(tmp_path, (0, 0), data.shape)[0], data)
+    if key == "zarr.json":
+        (path.parent / key).write_text("{}")
+    else:
+        del meta[key]
+        path.write_text(json.dumps(meta))
+    with pytest.raises(zarr2.ZarrError):
+        zarr2.read_region(tmp_path, (0, 0), data.shape)
+
+
+@pytest.mark.parametrize("dtype", ["<u8", ">i8"])
+@pytest.mark.parametrize("delta", [False, True])
+def test_precise_integer_preview(tmp_path, dtype, delta):
+    data = np.array([[2**53, 2**53 + 2, 2**53 + 4]], dtype=dtype)
+    write_array(tmp_path, data, data.shape)
+    path = tmp_path / "0/.zarray"
+    codec = numcodecs.Delta(dtype=dtype)
+    if delta:
+        meta = json.loads(path.read_bytes())
+        meta["filters"] = [codec.get_config()]
+        path.write_text(json.dumps(meta))
+    chunk = tmp_path / "0/0.0"
+    chunk.write_bytes((codec.encode(data) if delta else data).tobytes())
+    assert np.array_equal(zarr2.read_region(tmp_path, (0, 0), data.shape)[0], data)
+    data[0, 1] = 2**53 + 1
+    chunk.write_bytes((codec.encode(data) if delta else data).tobytes())
+    with pytest.raises(zarr2.ZarrError, match="precision"):
+        zarr2.read_region(tmp_path, (0, 0), data.shape)
+
+
+def test_invalid_chunk_parent_is_not_missing(tmp_path):
+    write_array(tmp_path, np.ones((2, 2), dtype="u1"), (2, 2))
+    path = tmp_path / "0/.zarray"
+    path.write_text(json.dumps({**json.loads(path.read_bytes()), "dimension_separator": "/"}))
+    (tmp_path / "0/0").write_bytes(b"invalid")
+    with pytest.raises(zarr2.ZarrError):
+        zarr2.read_region(tmp_path, (0, 0), (2, 2))
+
+
+@pytest.mark.parametrize("order", ["C", "F"])
+@pytest.mark.parametrize("filters", [(), ("delta",), ("shuffle",), ("delta", "shuffle")])
+def test_filtered_padded_edge(tmp_path, order, filters):
+    data = (np.arange(24) * 2971).astype(">u2").reshape(2, 3, 4)
+    write_array(tmp_path, data[:, :2, :3], data.shape)
+    directory = tmp_path / "0"
+    codecs = {"delta": numcodecs.Delta(dtype=data.dtype), "shuffle": numcodecs.Shuffle(elementsize=2)}
+    chain = [codecs[name] for name in filters]
+    compressor = numcodecs.Zlib()
+    path = directory / ".zarray"
+    meta = json.loads(path.read_bytes())
+    meta.update(order=order, filters=[c.get_config() for c in chain], compressor=compressor.get_config())
+    path.write_text(json.dumps(meta))
+    raw = data.ravel(order=order)
+    for codec in chain:
+        raw = codec.encode(raw)
+    key = directory / "0.0.0"
+    key.write_bytes(compressor.encode(raw))
+    values, present = zarr2.read_region(tmp_path, (0, 1, 1), (2, 2, 3))
+    assert present.all() and np.array_equal(values, data[:, 1:2, 1:3])
+    for size in (12, 23, 25):
+        key.write_bytes(compressor.encode(bytes(size * 2)))
+        with pytest.raises(zarr2.ZarrError):
+            zarr2.read_region(tmp_path, (0, 0, 0), (2, 2, 3))
+    key.unlink()
+    _, present = zarr2.read_region(tmp_path, (0, 0, 0), (2, 2, 3))
+    assert not present.any()
+
+
+@pytest.mark.parametrize(
+    "filters",
+    [
+        [{"id": "unknown"}],
+        [{"id": "shuffle", "elementsize": 0}],
+        [{"id": "delta", "dtype": "<i2"}],
+        [{"id": "shuffle"}, {"id": "delta", "dtype": "<u2"}],
+        [{"id": "shuffle"}] * 2,
+    ],
+)
+def test_unsupported_filters_never_render(tmp_path, filters):
+    write_array(tmp_path, np.ones((2, 2), dtype="<u2"), (2, 2))
+    path = tmp_path / "0/.zarray"
+    path.write_text(json.dumps({**json.loads(path.read_bytes()), "filters": filters}))
+    with pytest.raises(zarr2.ZarrError):
+        zarr2.read_region(tmp_path, (0, 0), (2, 2))
+
+
+@pytest.mark.parametrize(
+    "codec", [numcodecs.Zlib(), numcodecs.GZip(), numcodecs.Blosc(), numcodecs.LZ4(), numcodecs.Zstd()]
+)
+def test_compressor_requires_exact_chunk_size(tmp_path, codec):
+    data = np.arange(8, dtype="<u2").reshape(2, 4)
+    write_array(tmp_path, data, data.shape)
+    path = tmp_path / "0/.zarray"
+    path.write_text(json.dumps({**json.loads(path.read_bytes()), "compressor": codec.get_config()}))
+    key = tmp_path / "0/0.0"
+    encoded = codec.encode(data)
+    key.write_bytes(encoded)
+    assert np.array_equal(zarr2.read_region(tmp_path, (0, 0), data.shape)[0], data)
+    for invalid in (encoded[:-1], codec.encode(bytes(15)), codec.encode(bytes(17)), codec.encode(bytes(4096))):
+        key.write_bytes(invalid)
+        with pytest.raises(zarr2.ZarrError):
+            zarr2.read_region(tmp_path, (0, 0), data.shape)
 
 
 def test_region_outside_shape_is_rejected(tmp_path):

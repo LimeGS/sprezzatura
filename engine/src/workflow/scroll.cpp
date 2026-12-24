@@ -561,6 +561,7 @@ std::string scroll_plan(const Path& config) {
 }
 
 static std::string scroll_tiles_impl(const Path& config,const RunOptions& options,bool verify_only) {
+    require(!options.keep_sweeps,"tile runs have no sweep retention");
     require(options.until.empty() && options.output.has_filename() &&
             options.output.filename()!="." && options.output.filename()!="..",
             "expected a batch output directory with no stage limit");

@@ -125,6 +125,13 @@ def test_corrupt_bundle_is_quarantined_not_published(client, headers, project_id
 
 
 def test_retention_requires_an_explicit_non_dry_run_and_admin(client, headers, project_id):
+    from studio_api.services.paths import cache_root
+
+    candidate = cache_root() / "temporary"
+    candidate.write_bytes(b"test")
+    base = f"/v1/projects/{project_id}"
+    added = client.post(base + "/memberships", headers=headers, json={"subject": "staff", "role": "operator"})
+    assert added.status_code == 201
     response = client.post(
         f"/v1/projects/{project_id}/storage/retention/preview",
         headers=headers,
@@ -132,6 +139,15 @@ def test_retention_requires_an_explicit_non_dry_run_and_admin(client, headers, p
     )
     assert response.status_code == 200, response.text
     assert response.json()["dry_run"] is True
+    assert response.json()["candidate_bytes"] >= 4 and candidate.read_bytes() == b"test"
+    url = base + "/storage/retention/apply"
+    for body in ({}, {"dry_run": True}, {"dry_run": 0}):
+        assert client.post(url, headers=headers, json=body).status_code == 422
+    assert client.post(url, headers={"X-Studio-User": "staff"}, json={"dry_run": False}).status_code == 403
+    assert candidate.read_bytes() == b"test"
+    applied = client.post(url, headers=headers, json={"dry_run": False})
+    assert applied.status_code == 200 and applied.json()["dry_run"] is False
+    assert not candidate.exists()
 
 
 def test_zip_bomb_npz_is_rejected(client, headers, project_id):

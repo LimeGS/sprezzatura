@@ -8,8 +8,8 @@ using namespace routes;
 
 void inventory(const Json& report) {
     require(report.at("scope") == "route comparison only", "report scope");
-    require(report.at("counts") == Json{{"retired", 4}, {"unmapped", 8},
-                                        {"alternative", 17}, {"same_path", 31}}, "route counts");
+    require(report.at("counts") == Json{{"retired", 4}, {"unmapped", 7},
+                                        {"alternative", 17}, {"same_path", 32}}, "route counts");
     const auto& rows = report.at("operations");
     std::set<string> checks;
     int starts = 0;
@@ -18,7 +18,9 @@ void inventory(const Json& report) {
         checks.insert(row.at("historical_check").get<string>());
     }
     require(rows.size() == 60 && checks.size() == 60, "independent historical checks");
-    require(starts == 7, "queue starts");
+    require(starts == 27, "historical rows with queue starts");
+    require(rows.at("wf.scroll_site").at("queue_start") == true &&
+            rows.at("wf.scroll_site").at("candidate") == "scroll site", "standalone site publication");
     const auto& verify = rows.at("wf.prepared_verify");
     require(verify.at("queue_start") == false &&
             std::ranges::find(verify.at("continuations"), Json{"prepared build", "verify"}) !=

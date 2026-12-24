@@ -25,14 +25,17 @@ class Settings(BaseSettings):
     engine_sha256: str | None = None
 
     engine_cuda_sha256: str | None = None
+    engine_provider_sha256: str | None = None
+    engine_inference_cuda: bool = False
+    engine_online_fetch: bool = False
 
-    @field_validator("engine_sha256", "engine_cuda_sha256")
+    @field_validator("engine_sha256", "engine_cuda_sha256", "engine_provider_sha256")
     @classmethod
     def _engine_digest(cls, value):
         import re
 
         if value is not None and not re.fullmatch("[a-f0-9]{64}", value):
-            raise ValueError("Expected a lowercase SHA-256 digest for the native executable or CUDA plugin")
+            raise ValueError("Expected a lowercase SHA-256 digest for the engine, provider or CUDA plugin")
         return value
 
     managed_roots: str = ""

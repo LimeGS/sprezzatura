@@ -289,6 +289,186 @@ void winding_robust_sync() {
     check(robust == std::vector<int>{1,-1}, "robust sync did not orient disconnected components outward");
 }
 
+void target_inpainting() {
+    // Two observed sheet planes at x=1 and x=5 (target_x = 0.004 turns/um) flanking a
+    // 3-voxel unobserved gap (x=2,3,4, target=0). Masked harmonic diffusion must preserve
+    // observed nodes bit-for-bit and propagate 0.004 into the gap.
+    const Shape sh{2, 2, 7};
+    Observations obs{
+        Array{{2, 2, 7, 3}, std::vector<double>(2 * 2 * 7 * 3, 0.)},
+        volume(sh, 1.e-4),
+        volume(sh, 0.),
+    };
+    for (std::size_t z = 0; z < 2; ++z)
+        for (std::size_t y = 0; y < 2; ++y)
+            for (std::size_t x : {1u, 5u}) {
+                const std::size_t i = (z * 2 + y) * 7 + x;
+                obs.mask.data[i] = 1.;
+                obs.weights.data[i] = 0.5;
+                obs.target.data[3 * i] = 0.004;
+            }
+    const auto before = obs.target.data;
+    inpaint_target(obs, 0);
+    check(obs.target.data == before, "inpaint_target(0) modified target");
+    inpaint_target(obs, 4);
+    for (std::size_t z = 0; z < 2; ++z)
+        for (std::size_t y = 0; y < 2; ++y) {
+            for (std::size_t x : {1u, 5u}) {
+                const std::size_t i = (z * 2 + y) * 7 + x;
+                check(obs.target.data[3 * i] == 0.004 && obs.target.data[3 * i + 1] == 0. &&
+                      obs.target.data[3 * i + 2] == 0., "observed node modified by inpaint_target");
+            }
+            for (std::size_t x : {2u, 3u, 4u}) {
+                const std::size_t i = (z * 2 + y) * 7 + x;
+                close(obs.target.data[3 * i], 0.004, 1.e-12);
+                close(obs.target.data[3 * i + 1], 0., 1.e-12);
+                close(obs.target.data[3 * i + 2], 0., 1.e-12);
+            }
+        }
+}
+
+void ct_pitch_correction() {
+    constexpr double tau = 6.283185307179586476925286766559;
+
+    // Test A: compressed-sheet recovery with 2x finer mismatched CT grid.
+    {
+        const Shape ct_sh{6, 64, 64};
+        const Geometry ct_geo{{0, 0, 0}, {10, 10, 10}};
+        Array ct = volume(ct_sh, 0.);
+        for (std::size_t z = 0; z < ct_sh[0]; ++z)
+            for (std::size_t y = 0; y < ct_sh[1]; ++y)
+                for (std::size_t x = 0; x < ct_sh[2]; ++x) {
+                    const double px = static_cast<double>(x) * 10.0;
+                    ct.data[(z * ct_sh[1] + y) * ct_sh[2] + x] = 128.0 + 100.0 * std::cos(tau * px / 100.0);
+                }
+
+        const Shape sh{3, 32, 32};
+        const Geometry geo{{0, 0, 0}, {20, 20, 20}};
+        const std::size_t n = sh[0] * sh[1] * sh[2];
+        Observations obs{
+            Array{{sh[0], sh[1], sh[2], 3}, std::vector<double>(n * 3, 0.)},
+            volume(sh, 0.5),
+            volume(sh, 1.),
+        };
+        for (std::size_t i = 0; i < n; ++i) obs.target.data[3 * i] = 0.0070;
+        const auto mask_before = obs.mask.data;
+        const auto weights_before = obs.weights.data;
+
+        CtPitchOptions opt;
+        opt.min_pitch_um = 60.0;
+        opt.max_pitch_um = 180.0;
+        opt.window_um = 400.0;
+        opt.probe_spacing_um = 60.0;
+        opt.smooth_passes = 4;
+        const auto rep = correct_target_pitch_from_ct(obs, geo, 1.0, ct, ct_geo, opt);
+        check(rep.probes_valid > 0, "ct_pitch Test A found no valid probes");
+        check(std::abs(rep.median_pitch_um - 100.0) <= 2.0, "ct_pitch Test A pitch mismatch");
+        check(std::abs(rep.median_scale - (1.0 / 0.70)) <= 0.03, "ct_pitch Test A scale mismatch");
+        const std::size_t center = (1 * sh[1] + 16) * sh[2] + 16;
+        close(obs.target.data[3 * center], 0.0100, 0.0003);
+        close(obs.target.data[3 * center + 1], 0.0, 1.e-12);
+        close(obs.target.data[3 * center + 2], 0.0, 1.e-12);
+        check(obs.mask.data == mask_before, "ct_pitch modified mask");
+        check(obs.weights.data == weights_before, "ct_pitch modified weights");
+
+        // Partial mask preservation: unobserved node must remain untouched.
+        Observations obs_pm{
+            Array{{sh[0], sh[1], sh[2], 3}, std::vector<double>(n * 3, 0.)},
+            volume(sh, 0.5),
+            volume(sh, 1.),
+        };
+        for (std::size_t i = 0; i < n; ++i) obs_pm.target.data[3 * i] = 0.0070;
+        obs_pm.mask.data[center] = 0.0;
+        obs_pm.target.data[3 * center] = 0.00123;
+        opt.smooth_passes = 0;
+        const auto rep_pm = correct_target_pitch_from_ct(obs_pm, geo, 1.0, ct, ct_geo, opt);
+        check(rep_pm.probes_valid > 0, "ct_pitch partial-mask test found no valid probes");
+        check(obs_pm.target.data[3 * center] == 0.00123, "ct_pitch modified unobserved node");
+    }
+
+    // Test B: spatially varying open (200 um, unbiased) vs compressed (100 um, 0.70x biased) sectors.
+    {
+        const Shape sh{4, 16, 160};
+        const Geometry geo{{0, 0, 0}, {10, 10, 10}};
+        const std::size_t n = sh[0] * sh[1] * sh[2];
+        Array ct = volume(sh, 0.);
+        Observations obs{
+            Array{{sh[0], sh[1], sh[2], 3}, std::vector<double>(n * 3, 0.)},
+            volume(sh, 0.5),
+            volume(sh, 1.),
+        };
+        for (std::size_t z = 0; z < sh[0]; ++z)
+            for (std::size_t y = 0; y < sh[1]; ++y)
+                for (std::size_t x = 0; x < sh[2]; ++x) {
+                    const std::size_t i = (z * sh[1] + y) * sh[2] + x;
+                    const double px = static_cast<double>(x) * 10.0;
+                    if (px < 800.0) {
+                        ct.data[i] = 128.0 + 100.0 * std::cos(tau * px / 200.0);
+                        obs.target.data[3 * i] = 0.0050;
+                    } else {
+                        ct.data[i] = 128.0 + 100.0 * std::cos(tau * (px - 800.0) / 100.0);
+                        obs.target.data[3 * i] = 0.0070;
+                    }
+                }
+        CtPitchOptions opt;
+        opt.min_pitch_um = 60.0;
+        opt.max_pitch_um = 240.0;
+        opt.window_um = 500.0;
+        opt.probe_spacing_um = 80.0;
+        opt.smooth_passes = 2;
+        const auto rep = correct_target_pitch_from_ct(obs, geo, 1.0, ct, geo, opt);
+        check(rep.probes_valid > 0, "ct_pitch Test B found no valid probes");
+        const std::size_t left_i = (2 * sh[1] + 8) * sh[2] + 35;
+        const std::size_t right_i = (2 * sh[1] + 8) * sh[2] + 125;
+        close(obs.target.data[3 * left_i], 0.0050, 0.0004);
+        check(obs.target.data[3 * right_i] >= 0.0092, "ct_pitch Test B did not recover compressed sector");
+    }
+
+    // Test C: null & invalid-option controls.
+    {
+        const Shape sh{4, 16, 64};
+        const Geometry geo{{0, 0, 0}, {10, 10, 10}};
+        const std::size_t n = sh[0] * sh[1] * sh[2];
+        Array ct_const = volume(sh, 100.0);
+        Observations obs{
+            Array{{sh[0], sh[1], sh[2], 3}, std::vector<double>(n * 3, 0.)},
+            volume(sh, 0.5),
+            volume(sh, 1.),
+        };
+        for (std::size_t i = 0; i < n; ++i) obs.target.data[3 * i] = 0.0070;
+        const auto before = obs.target.data;
+        CtPitchOptions opt;
+        opt.min_pitch_um = 60.0;
+        opt.max_pitch_um = 180.0;
+        opt.window_um = 400.0;
+        opt.probe_spacing_um = 60.0;
+        const auto rep_const = correct_target_pitch_from_ct(obs, geo, 1.0, ct_const, geo, opt);
+        check(rep_const.probes_valid == 0 && obs.target.data == before, "constant CT modified target");
+
+        Array ct_per = volume(sh, 0.);
+        for (std::size_t z = 0; z < sh[0]; ++z)
+            for (std::size_t y = 0; y < sh[1]; ++y)
+                for (std::size_t x = 0; x < sh[2]; ++x)
+                    ct_per.data[(z * sh[1] + y) * sh[2] + x] = 128.0 + 100.0 * std::cos(tau * static_cast<double>(x) * 10.0 / 100.0);
+        for (std::size_t i = 0; i < n; ++i) obs.target.data[3 * i] = 0.0020; // 5x underestimate > max_scale 1.8
+        const auto before_bias = obs.target.data;
+        const auto rep_bias = correct_target_pitch_from_ct(obs, geo, 1.0, ct_per, geo, opt);
+        check(rep_bias.probes_valid == 0 && obs.target.data == before_bias, "out-of-range bias modified target");
+
+        CtPitchOptions bad;
+        bad.min_pitch_um = 200.0; bad.max_pitch_um = 100.0;
+        invalid([&] { validate_ct_pitch_options(bad); });
+        bad = {}; bad.max_pitch_um = 300.0; bad.window_um = 500.0;
+        invalid([&] { validate_ct_pitch_options(bad); });
+        bad = {}; bad.min_scale = 1.2;
+        invalid([&] { validate_ct_pitch_options(bad); });
+        bad = {}; bad.max_scale = 0.9;
+        invalid([&] { validate_ct_pitch_options(bad); });
+        bad = {}; bad.smooth_passes = 65;
+        invalid([&] { validate_ct_pitch_options(bad); });
+    }
+}
+
 } // namespace
 
 int main() {
@@ -296,6 +476,8 @@ int main() {
     winding_overlap();
     winding_confidence();
     winding_robust_sync();
+    target_inpainting();
+    ct_pitch_correction();
     planar_ct();
     radial_ct();
 }

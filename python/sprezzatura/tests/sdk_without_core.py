@@ -17,6 +17,7 @@ from unittest.mock import patch
 
 import numpy as np
 from sprezzatura import (
+    EngineError,
     PreparedRun,
     _constraint_spill,
     checkpoint,
@@ -198,9 +199,7 @@ class Standalone(unittest.TestCase):
         expected = [(5, "0.5 3 5 1 1 7 3 0 -1 2 -2 5 -5")]
         self.assertEqual(list(prepared._stencils(rows, 2)), expected)
         with patch.object(prepared, "_MAX_STENCIL_TERMS", 5):
-            self.assertEqual(
-                list(prepared._stencils(rows, 2, spill=True)), expected
-            )
+            self.assertEqual(list(prepared._stencils(rows, 2, spill=True)), expected)
         with (
             patch.object(prepared, "_MAX_STENCIL_TERMS", 4),
             self.assertRaisesRegex(ValueError, "unsupported constraint width"),
@@ -253,7 +252,6 @@ class Standalone(unittest.TestCase):
             list(prepared._stencils(paged, 1024, spill=True)),
         )
 
-
     def test_spill_verifier_windows_match_original_normals(self):
         from sprezzatura import _constraint_spill as spill
 
@@ -284,7 +282,9 @@ class Standalone(unittest.TestCase):
         field = rng.normal(size=shape)
         pins = np.full(shape, np.nan)
         pins.flat[::11] = field.flat[::11]
-        anchors = [(int(i), float(pins.flat[i])) for i in np.flatnonzero(np.isfinite(pins))]
+        anchors = [
+            (int(i), float(pins.flat[i])) for i in np.flatnonzero(np.isfinite(pins))
+        ]
         normal = paged.verifier(field, anchors, 2)
         dense = np.zeros((n, int(np.prod(shape))), dtype=np.float64)
         for row in range(n):
@@ -302,9 +302,7 @@ class Standalone(unittest.TestCase):
             member = labels == group
             mass = weights[member].sum()
             if mass:
-                residual[member] -= (
-                    weights[member] @ residual[member]
-                ) / mass
+                residual[member] -= (weights[member] @ residual[member]) / mass
         full = dense.T @ (weights * residual)
         for core in ((0, 0, 0), (0, 0, 2), (0, 2, 4), (2, 2, 4)):
             core = np.asarray(core, dtype=np.int64)
@@ -435,6 +433,82 @@ class Standalone(unittest.TestCase):
         for name in ("RUN.json", "CHECKPOINT.json", chunks["0-0-1"]["path"]):
             self.assertEqual((copy / name).read_bytes(), (src / name).read_bytes())
 
+        native = Path(os.environ["WF_SOLVER_LIBRARY"]).with_name("sprezzatura-native")
+        native_env = dict(
+            env, WF_SOLVER_LIBRARY="/missing", SPREZZATURA_LIBRARY="/missing"
+        )
+        native_archive = self.root / "native archive"
+        restored = self.root / "native restore"
+        np.save(order, keys.astype(">u2"))
+
+        def transfer(action, source, target, *extra, success=False):
+            result = subprocess.run(
+                [
+                    native,
+                    "sdk",
+                    action,
+                    source,
+                    target,
+                    "--checkpoint-sha256",
+                    pin(manifest),
+                    "--run-sha256",
+                    pin(run),
+                    *extra,
+                ],
+                env=native_env,
+                capture_output=True,
+                check=False,
+            )
+            if success:
+                self.assertEqual(result.returncode, 0, result.stderr)
+                return json.loads(result.stdout)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertFalse(target.exists())
+            return result.stderr
+
+        for action, source, target in (
+            ("archive", src, native_archive),
+            ("rollback", native_archive, restored),
+        ):
+            self.assertIn(
+                b"requires the original order", transfer(action, source, target)
+            )
+            locked = src if action == "archive" else source / "rollback"
+            with (locked / ".writer.lock").open("rb") as lock:
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                self.assertIn(
+                    b"in use", transfer(action, source, target, "--order", order)
+                )
+            receipt = transfer(action, source, target, "--order", order, success=True)
+            self.assertEqual(receipt.get("source", receipt), pins)
+        self.assertEqual(
+            (native_archive / "MIGRATION.json").read_bytes(),
+            (backup / "MIGRATION.json").read_bytes(),
+        )
+        for path in copy.iterdir():
+            self.assertEqual(path.read_bytes(), (restored / path.name).read_bytes())
+
+        compressed = self.root / "compressed archive"
+        np.save(order, keys.astype("f8"))
+        transfer("archive", src, compressed, "--order", order)
+        np.save(order, keys)
+        entry = data["chunks"]["0-0-1"]
+        member = src / entry["path"]
+        for padding in (1, 0):
+            np.savez_compressed(
+                member,
+                delta=np.ones((2, 3, 1), "f4", order="F"),
+                offset=np.float64(2),
+                observed=np.array([padding], "u1"),
+            )
+            entry.update(sha256=pin(member), bytes=member.stat().st_size)
+            manifest.write_text(json.dumps(data))
+            if padding:
+                self.assertIn(
+                    b"padding", transfer("archive", src, compressed, "--order", order)
+                )
+            else:
+                transfer("archive", src, compressed, "--order", order, success=True)
 
     def test_prepared_cross_frontend_fixture(self):
         root = self.root / "prepared"
@@ -444,9 +518,7 @@ class Standalone(unittest.TestCase):
         target[..., 0] = 0.125 + np.arange(6) / 32
         mask = np.ones(shape, bool)
         mask[0, 0, 0] = False
-        x = np.broadcast_to(
-            1.125 + np.arange(6) * 0.25 + np.arange(6) ** 2 / 32, shape
-        )
+        x = np.broadcast_to(1.125 + np.arange(6) * 0.25 + np.arange(6) ** 2 / 32, shape)
         pins = np.full(shape, np.nan)
         pins.flat[0] = x.flat[0]
         pins.flat[-1] = x.flat[-1]
@@ -515,9 +587,7 @@ class Standalone(unittest.TestCase):
         self.assertLessEqual(resumed["result"]["iterations"], 128)
         self.assertEqual(session.execute("verify"), resumed)
         field = np.load(workspace / "field/data/field.npy", allow_pickle=False)
-        observed = np.load(
-            workspace / "field/data/observed.npy", allow_pickle=False
-        )
+        observed = np.load(workspace / "field/data/observed.npy", allow_pickle=False)
         np.testing.assert_array_equal(observed, mask)
         self.assertEqual(int(observed.sum()), 71)
         self.assertGreater(float(target[0, 0, 0, 0]), 0.0)
@@ -594,9 +664,7 @@ class Standalone(unittest.TestCase):
                 "origin_xyz": [0, 0, 0],
                 "spacing_xyz": [1, 1, 1],
             },
-            "observations": {
-                name: artifact(path) for name, path in paths.items()
-            },
+            "observations": {name: artifact(path) for name, path in paths.items()},
             "solver": {"rtol": 1e-12, "mode": "session"},
         }
         recipe = root / "recipe.json"
@@ -612,13 +680,11 @@ class Standalone(unittest.TestCase):
             outcome = []
             started = threading.Event()
 
-            def verify():
+            def verify(started=started, outcome=outcome):
                 started.set()
                 try:
-                    outcome.append(
-                        commands.prepared_verify(output=workspace, chunk=1)
-                    )
-                except Exception as error:  # retry only lease collisions
+                    outcome.append(commands.prepared_verify(output=workspace, chunk=1))
+                except EngineError as error:  # retry only lease collisions
                     outcome.append(error)
 
             thread = threading.Thread(target=verify)
@@ -649,6 +715,7 @@ class Standalone(unittest.TestCase):
             if not isinstance(value, Exception):
                 self.assertTrue(value.ok)
         self.assertTrue(observed)
+
 
 if __name__ == "__main__":
     unittest.main()

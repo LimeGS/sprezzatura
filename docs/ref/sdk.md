@@ -281,15 +281,16 @@ request when limits are exceeded. See [storage limits](../explanation/prepared-s
 for term, byte and temporary space requirements.
 
 ```python
+from pathlib import Path
 from sprezzatura import PreparedRun
 
 run = PreparedRun("field.json", "native-run")
 initial = run.execute("build", iterations=1)
-if not initial["converged"]:
+if initial["status"] == "PAUSED":
     run.execute("resume", iterations=128)
-receipt = run.execute("verify")
-if receipt["converged"]:
-    surface_input = {key: receipt[key] for key in ("field", "geometry")}
+receipt = run.execute("verify", chunk=32)
+if receipt["status"] == "COMPLETE" and receipt["streamed"]["global_converged"]:
+    field_path = Path(run.workspace) / "field/data/field.npy"
 ```
 
 The new iteration limit is absolute, with one unit per PCG iteration or
@@ -429,6 +430,7 @@ The current scientific handles consume a C++ recipe. Start with the small
 native demo recipe and let `Reconstruction` publish the preparation stage:
 
 ```python
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -445,9 +447,19 @@ with TemporaryDirectory() as directory:
     assert saved.run(resume=True)["status"] == "COMPLETE"
     assert saved.verify(chunk=4)["streamed"]["global_converged"]
 
+    config = job.config.copy()
+    del config["ct"], config["surface"]
+    config["observations"] = {
+        key: str(job.workspace / "prepare/data" / f"{key}.npy")
+        for key in ("target", "observed", "weights")
+    }
+    config["grid"]["origin_xyz"] = [0, 0, 0]
+    config["solver"] = {"method": "schwarz", "maxiter": 1000}
+    observations = root / "observations.json"
+    observations.write_text(json.dumps(config))
     field = GlobalField(root / "global")
-    assert field.solve(job, max_sweeps=0)["status"] == "PAUSED"
-    assert field.resume(max_sweeps=1)["status"] == "COMPLETE"
+    assert field.solve(observations, max_sweeps=0)["status"] == "PAUSED"
+    assert field.resume(max_sweeps=1, keep_sweeps=1)["status"] == "COMPLETE"
     assert field.verify()["global_converged"]
 ```
 

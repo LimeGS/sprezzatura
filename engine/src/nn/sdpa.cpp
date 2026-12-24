@@ -23,21 +23,21 @@ struct Fused {
 
 } // namespace
 
-// softmax(scale * Q K^T) V for float16 operands [batch, heads, tokens, width] in that order of
+// softmax(scale * Q K^T) V for float16 or bfloat16 operands [batch, heads, tokens, width] in that order of
 // memory. Returns false and a reason if cuDNN refuses the graph on this device.
 bool fused_attention(cudnnHandle_t handle, const void* q, const void* k, const void* v, void* out,
                      std::size_t batch, std::size_t heads, std::size_t tokens, std::size_t width, float scale,
-                     std::string& reason) {
+                     bool bf16, std::string& reason) {
     static std::mutex plans_mutex;
-    static std::map<std::tuple<cudnnHandle_t, std::size_t, std::size_t, std::size_t, std::size_t, float>, Fused> plans;
+    static std::map<std::tuple<cudnnHandle_t, std::size_t, std::size_t, std::size_t, std::size_t, float, bool>, Fused> plans;
     std::lock_guard lock(plans_mutex);
-    const auto key = std::make_tuple(handle, batch, heads, tokens, width, scale);
+    const auto key = std::make_tuple(handle, batch, heads, tokens, width, scale, bf16);
     auto found = plans.find(key);
     if (found == plans.end()) {
         const int64_t b = int64_t(batch), h = int64_t(heads), s = int64_t(tokens), d = int64_t(width);
         Fused fused;
         fused.graph = std::make_shared<fe::graph::Graph>();
-        fused.graph->set_io_data_type(fe::DataType_t::HALF)
+        fused.graph->set_io_data_type(bf16 ? fe::DataType_t::BFLOAT16 : fe::DataType_t::HALF)
             .set_intermediate_data_type(fe::DataType_t::FLOAT)
             .set_compute_data_type(fe::DataType_t::FLOAT);
         const auto operand = [&](const char* name, int64_t uid) {

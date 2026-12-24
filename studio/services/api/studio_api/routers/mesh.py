@@ -3,10 +3,11 @@
 from typing import Literal
 
 from fastapi import APIRouter, Header, Query, status
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import Field
 from studio_contracts.digests import digest
 
 from ..auth import CurrentPrincipal, DbSession
+from ..schemas import BaseModel
 from ..services import flattening, idempotency, mesh_extraction
 from ..settings import settings
 from .deps import OperatorProject, ViewerProject, next_cursor, page_params
@@ -15,7 +16,6 @@ router = APIRouter(tags=["mesh"])
 
 
 class MeshFlattenCreate(BaseModel):
-    model_config = ConfigDict(extra="forbid")
     run_id: str = Field(min_length=1, max_length=200)
     # native: the CLI's default sheet route (render-ct); slim/lscm: experimental matrix lane.
     solver: Literal["native", "slim", "lscm"] = "native"
@@ -23,7 +23,6 @@ class MeshFlattenCreate(BaseModel):
 
 
 class MeshGeometryDeclare(BaseModel):
-    model_config = ConfigDict(extra="forbid")
     source_id: str = Field(min_length=1, max_length=400)
     geometry: dict
 

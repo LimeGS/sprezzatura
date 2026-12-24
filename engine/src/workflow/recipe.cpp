@@ -8,8 +8,10 @@
 #include "afv_recipe.hpp"
 #include "wf/qual.hpp"
 #include "wf/prediction.hpp"
+#include "wf/inference.hpp"
 #include "wf/winding_import.hpp"
 #include "wf/observations.hpp"
+#include "prepare_detail.hpp"
 #include "wf/session.hpp"
 
 #include <openssl/evp.h>
@@ -99,6 +101,7 @@ Geometry geometry(const Json& j) {
 Source source(Recipe& r, const Json& j, const std::string& key, bool array=true) {
     if (!j.has(key)) return {};
     const auto& spec = j.at(key);
+    check_afv_path(key,spec);
     if (!spec.is_string()) {
         if (array && !r.legacy) keys(spec, {"path","key","sha256","lo","hi"});
         else keys(spec, {"path","sha256"});
@@ -164,14 +167,16 @@ void parse_solve(Recipe& r, const Json& input) {
             || string(e,"status_policy","all") != "all")
             throw Error("cannot honor historical resource or advice settings");
     } else {
-        keys(j,{"device","dtype","rtol","maxiter","preconditioner","mode","workers",
+        keys(j,{"device","dtype","rtol","maxiter","preconditioner","mode","workers","profile",
                 "block_size","coarse_factor","spill_rows","reserve_bytes","method","field_atol","robust_delta",
                 "chunk","halo","local_rtol","local_maxiter","outer_iterations",
                 "direct_coarse_limit","restricted","reuse_local","coarse_kind"});
     }
     s.method = string(j,"method","pcg");
     if (s.method!="pcg" && s.method!="schwarz" && s.method!="relations")
-        throw Error("expected pcg, schwarz or relations method");
+        throw Error("solver.method: expected pcg, schwarz or relations method");
+    r.solver_profile=string(j,"profile","native-v1");
+    s=SolveOptions::profile(r.solver_profile,s.method);
     if (j.has("field_atol")) s.field_atol=positive(j.at("field_atol").number());
     if (j.has("robust_delta")) s.robust_delta=positive(j.at("robust_delta").number());
     if (s.method!="relations" && (r.lower || s.robust_delta || j.has("outer_iterations")))
@@ -183,7 +188,7 @@ void parse_solve(Recipe& r, const Json& input) {
     if (!s.outer_iterations || s.outer_iterations>wf::iteration_limit) throw Error("invalid outer iteration budget");
     s.chunk=count(j,"chunk",32);
     s.halo=count(j,"halo",4);
-    s.local_rtol=positive(real(j,"local_rtol",1e-3));
+    s.local_rtol=positive(real(j,"local_rtol",s.local_rtol));
     s.local_maxiter=count(j,"local_maxiter",4000);
     s.direct_coarse_limit=count(j,"direct_coarse_limit",200000);
     if (j.has("restricted")) s.restricted=j.at("restricted").boolean();
@@ -191,19 +196,20 @@ void parse_solve(Recipe& r, const Json& input) {
     s.coarse_kind=string(j,"coarse_kind","trilinear");
     s.device = string(j,"device","cpu");
     s.dtype = string(j,"dtype","float64");
-    s.rtol = positive(real(j,"rtol", r.legacy ? 1e-5 : 1e-8));
-    s.maxiter = count(j,"maxiter",4000);
-    s.preconditioner = string(j,"preconditioner","jacobi");
+    s.rtol = positive(real(j,"rtol", r.legacy ? 1e-5 : s.rtol));
+    s.maxiter = count(j,"maxiter",s.maxiter);
+    s.preconditioner = string(j,"preconditioner",s.preconditioner);
     auto mode = string(j,"mode", r.legacy ? "session" : "resident");
     if (mode != "session" && mode != "resident") throw Error("unknown solver mode");
     r.persistent = mode == "session";
     if (r.persistent) {
+        if (j.has("profile")) throw Error("solver.profile requires resident mode");
         if (!r.legacy && j.has("rtol") && s.rtol!=wf::tolerance)
             throw Error("WFROWS1 session requires rtol 1e-12, use resident for custom tolerances");
         if (s.rtol < wf::tolerance) throw Error("requested tolerance below the WFROWS1 session limit");
         if (!r.legacy) s.rtol=wf::tolerance;
     }
-    if (s.method=="schwarz") s.coarse_factor=count(j,"coarse_factor",0);
+    if (s.method=="schwarz") s.coarse_factor=count(j,"coarse_factor",s.coarse_factor);
     if (s.method=="schwarz" && ((!s.halo && *std::max_element(r.shape.begin(),r.shape.end())>s.chunk) ||
         s.preconditioner=="spectral" || r.constraints || r.reference ||
         r.afv || r.qual || r.fibre_pairs || !s.chunk || s.coarse_factor==1 ||
@@ -252,7 +258,8 @@ void parse_solve(Recipe& r, const Json& input) {
 }
 void parse_surface(Recipe& r, const Json& j) {
     keys(j,{"level","pitch_um","width","height","offsets_um","flattening","seed","iterations","rtol","cudss","spiral","turn","recover_cut","slab_cells",
-            "jump_guard_turns","min_target_cosine","target","max_sheet_fraction"});
+            "jump_guard_turns","min_target_cosine","target","max_sheet_fraction",
+            "extractor","unmasked_guide","sheet_lock","fibre_align"});
     auto& s = r.surface;
     if (j.has("level")) s.level = j.at("level").number();
     if (j.has("slab_cells")) {
@@ -266,6 +273,8 @@ void parse_surface(Recipe& r, const Json& j) {
             throw Error("slab exceeds input limits");
     }
     if (j.has("jump_guard_turns")) {
+        if (!j.at("jump_guard_turns").is_number() || !(j.at("jump_guard_turns").number()>0))
+            throw Error("expected positive surface.jump_guard_turns");
         s.jump_guard_turns=positive(j.at("jump_guard_turns").number());
         if (!s.level || r.mesh || r.tifxyz)
             throw Error("jump_guard_turns requires a field surface");
@@ -285,6 +294,7 @@ void parse_surface(Recipe& r, const Json& j) {
             throw Error("slabs require standalone target array");
     }
     if (j.has("max_sheet_fraction")) {
+        if (!j.at("max_sheet_fraction").is_number()) throw Error("expected numeric surface.max_sheet_fraction");
         s.max_sheet_fraction=j.at("max_sheet_fraction").number();
         if (!(s.max_sheet_fraction>0 && s.max_sheet_fraction<=1) || !s.level || r.mesh || r.tifxyz)
             throw Error("max_sheet_fraction must be in (0, 1] for a field surface");
@@ -305,15 +315,74 @@ void parse_surface(Recipe& r, const Json& j) {
     }
     s.flattening=string(j,"flattening",j.has("spiral")?"spiral":"lscm");
     if (s.flattening!="lscm" && s.flattening!="slim" && s.flattening!="cuda-slim" &&
-        s.flattening!="spiral" && s.flattening!="existing")
+        s.flattening!="fibre-slim" && s.flattening!="spiral" && s.flattening!="existing")
         throw Error("invalid flattening mode");
     const bool slim=s.flattening=="slim" || s.flattening=="cuda-slim";
+    if (j.has("extractor")) {
+        s.extractor = j.at("extractor").str();
+        if (s.extractor != "tetra" && s.extractor != "surface-nets")
+            throw Error("surface.extractor must be tetra or surface-nets");
+        if (!s.level || r.mesh || r.tifxyz)
+            throw Error("surface.extractor requires a field surface");
+    }
+    if (j.has("unmasked_guide")) {
+        s.unmasked_guide = j.at("unmasked_guide").boolean();
+        if (s.unmasked_guide && s.extractor != "surface-nets")
+            throw Error("surface.unmasked_guide requires surface.extractor=surface-nets");
+    }
+    if (j.has("sheet_lock")) {
+        const auto& sl = j.at("sheet_lock");
+        if (sl.is_bool()) {
+            s.sheet_lock = sl.boolean();
+            s.sheet_lock_options.enabled = s.sheet_lock;
+        } else {
+            keys(sl,{"enabled","max_shift_sheets","max_shift_um","ct_sigma_um","smoothness","huber_um",
+                     "surface_side","side_offset_um","pixel_lock","pixel_max_shift_um","pixel_smoothness",
+                     "pixel_iterations"});
+            auto& o = s.sheet_lock_options;
+            o.enabled = sl.has("enabled") ? sl.at("enabled").boolean() : true;
+            if (sl.has("max_shift_sheets")) o.max_shift_sheets = positive(sl.at("max_shift_sheets").number());
+            if (sl.has("max_shift_um")) o.max_shift_um = positive(sl.at("max_shift_um").number());
+            if (sl.has("ct_sigma_um")) o.ct_sigma_um = positive(sl.at("ct_sigma_um").number());
+            if (sl.has("smoothness")) o.smoothness = real(sl,"smoothness",o.smoothness);
+            if (sl.has("huber_um")) o.huber_um = positive(sl.at("huber_um").number());
+            if (sl.has("surface_side")) o.surface_side = sl.at("surface_side").str();
+            if (o.surface_side!="mid" && o.surface_side!="recto" && o.surface_side!="verso")
+                throw Error("invalid surface.sheet_lock.surface_side");
+            if (sl.has("side_offset_um")) o.side_offset_um = sl.at("side_offset_um").number();
+            if (sl.has("pixel_lock")) o.pixel_lock = sl.at("pixel_lock").boolean();
+            if (sl.has("pixel_max_shift_um")) o.pixel_max_shift_um = positive(sl.at("pixel_max_shift_um").number());
+            if (sl.has("pixel_smoothness")) o.pixel_smoothness = real(sl,"pixel_smoothness",o.pixel_smoothness);
+            if (sl.has("pixel_iterations")) o.pixel_iterations = count(sl,"pixel_iterations",o.pixel_iterations);
+            s.sheet_lock = o.enabled;
+        }
+        if (s.sheet_lock && (!s.level || r.mesh || r.tifxyz))
+            throw Error("surface.sheet_lock requires a field surface");
+    }
+    if (j.has("fibre_align")) {
+        if (s.flattening != "fibre-slim")
+            throw Error("surface.fibre_align requires surface.flattening=fibre-slim");
+        const auto& fa = j.at("fibre_align");
+        keys(fa,{"align_weight","iterations","rtol","umbilicus","frame_smooth_passes","max_p95_stretch"});
+        auto& o = s.fibre_align_options;
+        if (fa.has("align_weight")) o.align_weight = real(fa,"align_weight",o.align_weight);
+        if (fa.has("iterations")) o.iterations = count(fa,"iterations",o.iterations);
+        if (fa.has("rtol")) o.rtol = real(fa,"rtol",o.rtol);
+        if (fa.has("frame_smooth_passes")) o.frame_smooth_passes = count(fa,"frame_smooth_passes",o.frame_smooth_passes);
+        if (fa.has("max_p95_stretch")) o.max_p95_stretch = positive(fa.at("max_p95_stretch").number());
+        if (fa.has("umbilicus")) {
+            for (const auto& pt : fa.at("umbilicus").array()) o.umbilicus.push_back(point(pt));
+        }
+    }
+    if (s.flattening == "fibre-slim" && j.has("spiral"))
+        throw Error("incompatible surface settings");
     s.seed=string(j,"seed","lscm");
     if ((!slim && j.has("seed")) || (s.seed=="existing" && !r.mesh) ||
         (s.seed!="lscm" && s.seed!="existing" && s.seed!="mvc" && s.seed!="tutte" && s.seed!="pca" && s.seed!="arap"))
         throw Error("invalid SLIM seed");
+    if ((s.flattening=="cuda-slim") != j.has("cudss"))
+        throw Error("surface.cudss is required exactly when surface.flattening is cuda-slim");
     if ((!slim && (j.has("iterations") || j.has("rtol"))) ||
-        ((s.flattening=="cuda-slim") != j.has("cudss")) ||
         ((s.flattening=="spiral") != j.has("spiral")) || (s.flattening=="existing" && !r.mesh) ||
         (r.tifxyz && (j.has("flattening") || j.has("spiral"))) ||
         (!r.ct && j.has("offsets_um"))) throw Error("incompatible surface settings");
@@ -321,13 +390,17 @@ void parse_surface(Recipe& r, const Json& j) {
     s.rtol=real(j,"rtol",1e-6);
     if (!s.iterations || s.iterations>10000 || s.rtol<0 || s.rtol>=1) throw Error("invalid SLIM budget");
     if (s.flattening=="cuda-slim") {
+        const auto& pin=j.at("cudss");
+        if (!pin.is_string() || pin.str().size()!=64 ||
+            pin.str().find_first_not_of("0123456789abcdef")!=std::string::npos)
+            throw Error("surface.cudss: expected a lowercase SHA-256 digest");
         // Recipe data cannot choose arbitrary libraries for execution.
         const auto* lib=std::getenv("WF_SLIM_LIBRARY");
         if (!lib || !*lib) throw Error("CUDA SLIM requires trusted WF_SLIM_LIBRARY");
         s.cudss=fs::canonical(lib);
         if (s.cudss!=Path(lib)) throw Error("WF_SLIM_LIBRARY must be a canonical absolute path");
         auto digest=file_hash(s.cudss);
-        if (j.at("cudss").str()!=digest) throw Error("CUDA SLIM library hash mismatch");
+        if (pin.str()!=digest) throw Error("surface.cudss: CUDA SLIM library hash mismatch");
         r.inputs.emplace(s.cudss,digest);
     }
     if (j.has("spiral")) {
@@ -353,10 +426,17 @@ void parse_surface(Recipe& r, const Json& j) {
     }
     if (j.has("pitch_um")) s.pitch_um = positive(j.at("pitch_um").number());
     if (j.has("width") || j.has("height")) {
-        s.width = j.at("width").size_value();
-        s.height = j.at("height").size_value();
-        if (s.pitch_um || s.width<2 || s.height<2 || s.height > arrays::max_values/3/s.width)
-            throw Error("invalid raster size or mixed pitch and pixel dimensions");
+        const auto dimension=[&](const std::string& key) {
+            try { return j.at(key).size_value(); }
+            catch (const Error& e) { throw Error("surface."+key+": "+e.what()); }
+        };
+        s.width = dimension("width");
+        s.height = dimension("height");
+        if (s.width<2) throw Error("surface.width must be at least 2");
+        if (s.height<2) throw Error("surface.height must be at least 2");
+        if (s.pitch_um) throw Error("surface.pitch_um conflicts with pixel dimensions");
+        if (s.height > arrays::max_values/3/s.width)
+            throw Error("surface.width times surface.height exceeds raster limit");
     }
     if (j.has("offsets_um")) {
         s.offsets_um.clear();
@@ -551,7 +631,7 @@ Recipe projection::preview(const Json& source,const Json& volume,const Path& ct,
 
 void parse_fibre_pairs(const Json& f, Recipe& r, bool has_winding, bool has_embedding) {
     keys(f,{"fibre_pairs","spacing_um","origin_um","weight","min_weight","lags","lag_scales","max_pairs",
-            "winding_cuts","cut_phase_turns","cut_min_cosine","soft_phase_turns","path_cuts"});
+            "winding_cuts","cut_phase_turns","cut_min_cosine","soft_phase_turns","path_cuts","require_support"});
     auto vec=[&](const char* key, Vec& out) {
         const auto& values=f.at(key).array();
         if (values.size()!=3) throw Error("expected three fibre pair values");
@@ -593,6 +673,7 @@ void parse_fibre_pairs(const Json& f, Recipe& r, bool has_winding, bool has_embe
         (r.soft_phase_turns>0 && r.soft_phase_turns>=r.cut_phase_turns))
         throw Error("invalid soft fibre pair phase threshold");
     r.path_cuts = f.has("path_cuts") && f.at("path_cuts").boolean();
+    r.fibre_pair_require_support = !f.has("require_support") || f.at("require_support").boolean();
     r.max_pairs=count(f,"max_pairs",std::size_t(1)<<26);
     r.fibre_weight=positive(real(f,"weight",250));
     if (!r.max_pairs || r.max_pairs>std::vector<double>().max_size()/16)
@@ -613,7 +694,7 @@ Recipe read_recipe(const Json& input, const Path& base) {
     } else {
         if (schema!="sprezzatura-native-v1") throw Error("unsupported recipe schema");
         keys(input,{"schema","frame","grid","map_grid","ct","ct_grid","sheet_step","calibration","observations",
-                    "threshold","winding","winding_tiles","winding_manifest","winding_confidence_weights","winding_robust_sync","unobserved_weight","presence","lasagna","fixed","constraints","solver","pairs",
+                    "threshold","winding","winding_tiles","winding_manifest","winding_confidence_weights","winding_robust_sync","unobserved_weight","inpaint_target_passes","ct_pitch","presence","lasagna","fixed","constraints","solver","pairs",
                     "pair_weight","reference","reference_weight","initial","field","mask","merge","surface",
                     "mesh","tifxyz","lower","fibres","prediction_receipt"});
     }
@@ -626,7 +707,8 @@ Recipe read_recipe(const Json& input, const Path& base) {
     r.sheet_step = positive(input.at("sheet_step").number());
     r.ct = source(r,input,"ct");
     r.mesh = source(r,input,"mesh",false);
-    r.tifxyz = source(r,input,"tifxyz",false);
+    try { r.tifxyz = source(r,input,"tifxyz",false); }
+    catch (const Error& e) { throw Error(std::string("tifxyz: ")+e.what()); }
     r.field = source(r,input,"field");
     r.mask = source(r,input,"mask");
     if (r.mask && !r.field) throw Error("top-level mask requires field");
@@ -733,11 +815,44 @@ Recipe read_recipe(const Json& input, const Path& base) {
         r.unobserved_weight = input.at("unobserved_weight").number();
         if (!(r.unobserved_weight > 0 && r.unobserved_weight <= 1)) throw Error("invalid unobserved_weight");
     }
+    if (input.has("inpaint_target_passes")) {
+        if (!input.has("winding") && !input.has("winding_tiles") && !input.has("winding_manifest"))
+            throw Error("inpaint_target_passes requires winding inputs");
+        r.inpaint_target_passes = input.at("inpaint_target_passes").size_value();
+        if (r.inpaint_target_passes > 64) throw Error("invalid inpaint_target_passes");
+    }
+    if (input.has("ct_pitch")) {
+        if (!input.has("winding") && !input.has("winding_tiles") && !input.has("winding_manifest"))
+            throw Error("ct_pitch requires winding inputs");
+        const auto& cp = input.at("ct_pitch");
+        r.ct_pitch_options = prep::parse_ct_pitch_options(cp);
+        r.ct_pitch_ct = source(r, cp, "ct", false);
+        if (!r.ct_pitch_ct) throw Error("ct_pitch requires ct");
+        const auto ct_dims = array_shape(r.ct_pitch_ct.path);
+        if (ct_dims.size() != 3 || ct_dims[0] < 2 || ct_dims[1] < 2 || ct_dims[2] < 2)
+            throw Error("ct_pitch.ct must be a 3D volume with extents >= 2");
+        if (cp.has("ct_grid")) {
+            keys(cp.at("ct_grid"), {"origin_xyz", "spacing_xyz"});
+            if (!cp.at("ct_grid").has("origin_xyz") || !cp.at("ct_grid").has("spacing_xyz"))
+                throw Error("ct_pitch.ct_grid requires origin_xyz and spacing_xyz");
+            r.ct_pitch_geometry = geometry(cp.at("ct_grid"));
+            r.ct_pitch_has_grid = true;
+        } else {
+            r.ct_pitch_geometry = r.source_geometry();
+            const auto& sh = r.source_shape();
+            if (!std::equal(ct_dims.begin(), ct_dims.end(), sh.begin()))
+                throw Error("ct_pitch.ct shape differs from grid; supply ct_pitch.ct_grid");
+        }
+    }
     if (input.has("prediction_receipt")) {
         if (!r.presence && !r.grad_mag && r.predictions.empty())
             throw Error("prediction receipt without predictions");
         if (!input.at("prediction_receipt").has("sha256")) throw Error("pin the prediction receipt");
         const auto receipt=read_json(source(r,input,"prediction_receipt",false).path);
+        if (receipt.has("device")) {
+            try { detail::check_inference_device(receipt.at("device").str()); }
+            catch (const Error& e) { throw Error(std::string("prediction_receipt.device: ")+e.what()); }
+        }
         if (receipt.at("schema").str()!="sprezzatura-predictions-v1" ||
             receipt.at("frame").str()!=r.frame || receipt.at("calibration").str()!=r.calibration ||
             receipt.at("sheet_step").number()!=r.sheet_step || receipt.at("grid").dump()!=(r.map_shape?input.at("map_grid"):g).dump())
@@ -777,23 +892,32 @@ Recipe read_recipe(const Json& input, const Path& base) {
             if (r.constraints) throw Error("choose explicit stencils or fibres");
             const auto& f=input.at("fibres");
             if (f.has("afv")) {
-                keys(f,{"afv","geometry","weight","source","max_pairs","winding_cuts",
-                        "cut_phase_turns","cut_min_cosine","lags_um","long_weight"});
-                r.winding_cuts=f.has("winding_cuts") ? f.at("winding_cuts").boolean() : !r.predictions.empty();
-                if (f.has("cut_min_cosine") &&
-                    std::none_of(r.predictions.begin(),r.predictions.end(),[](const auto& p){return bool(p.embedding);}))
-                    throw Error("cut_min_cosine requires at least one embedding");
-                if ((r.winding_cuts && r.predictions.empty()) ||
-                    (!r.winding_cuts && (f.has("cut_phase_turns") || f.has("cut_min_cosine"))))
-                    throw Error("winding cuts require AFV and aligned predictions");
-                r.cut_phase_turns=positive(real(f,"cut_phase_turns",0.45));
-                r.cut_min_cosine=real(f,"cut_min_cosine",0.25);
-                if (std::abs(r.cut_min_cosine)>1) throw Error("invalid cut cosine");
+                keys(f,{"afv","geometry","weight","profile","source","max_pairs","winding_cuts",
+                        "cut_phase_turns","cut_min_cosine","lags_um","long_weight","winding","winding_manifest"});
+                // Prepared observations retain predictions solely for AFV cuts.
+                if (f.has("winding") || f.has("winding_manifest")) {
+                    if (!r.target || (f.has("winding") && f.has("winding_manifest")) ||
+                        (f.has("winding_cuts") && !f.at("winding_cuts").boolean()))
+                        throw Error("expected a single AFV cut source with prepared observations");
+                    if (f.has("winding_manifest")) {
+                        r.winding_manifest=source(r,f,"winding_manifest",false);
+                        import_winding(r,r.winding_manifest.path);
+                    } else {
+                        const auto& w=f.at("winding");
+                        keys(w,{"probability","phase","embedding","feather"});
+                        auto& tile=r.predictions.emplace_back();
+                        tile.probability=source(r,w,"probability",false);
+                        tile.phase=source(r,w,"phase",false);
+                        tile.embedding=source(r,w,"embedding",false);
+                        tile.feather=source(r,w,"feather",false);
+                        if (!tile.probability || !tile.phase) throw Error("incomplete AFV cut source");
+                    }
+                }
+                parse_afv_cuts(f,r,!r.predictions.empty(),
+                    std::any_of(r.predictions.begin(),r.predictions.end(),[](const auto& p){return bool(p.embedding);}));
                 r.afv=source(r,f,"afv",false);
                 r.afv_geometry=source(r,f,"geometry",false);
-                r.afv_source=string(f,"source","");
-                parse_afv_lags(f,r);
-                r.max_pairs=count(f,"max_pairs",1U<<20);
+                parse_afv_terms(f,r);
             } else if (f.has("fibre_pairs")) {
                 const bool has_emb=std::any_of(r.predictions.begin(),r.predictions.end(),
                                                [](const auto& p){return bool(p.embedding);});
@@ -809,7 +933,7 @@ Recipe read_recipe(const Json& input, const Path& base) {
                 if (!r.qual || (factor!=2 && factor!=4)) throw Error("expected Qual and downsample 2 or 4");
                 r.downsample=static_cast<int>(factor);
             }
-            if (!r.fibre_pairs) r.fibre_weight=positive(real(f,"weight",3));
+            if (r.qual) r.fibre_weight=positive(real(f,"weight",3));
         }
         if (!r.winding_cuts && !r.winding_manifest)
             for (const auto& tile:r.predictions)
@@ -892,6 +1016,11 @@ Observations observe(const Recipe& r, Array* map_support) {
                         r.unobserved_weight);
         } else obs=winding_tiles(views,shape,m,r.sheet_step,nullptr,r.winding_confidence_weights,
                                  r.winding_robust_sync,r.unobserved_weight);
+        if (r.ct_pitch_ct) {
+            const Geometry& cg = r.ct_pitch_has_grid ? r.ct_pitch_geometry : m;
+            (void)correct_target_pitch_from_ct(obs, m, r.sheet_step, r.ct_pitch_ct.path, cg, r.ct_pitch_options);
+        }
+        if (r.inpaint_target_passes) inpaint_target(obs, r.inpaint_target_passes);
     } else {
         auto ct=r.ct.read();
         require_shape(ct,shape);
@@ -927,6 +1056,7 @@ Constraints constraints_for(const Recipe& r, const Array& support, const Array* 
             held.push_back({tile.probability.read(),tile.phase.read(),
                             archived ? Array{} : tile.embedding.read(),tile.feather.read()});
             const auto& a=held.back();
+            if (r.target && !r.winding_manifest) require_shape(a[0],r.shape);
             tiles.push_back({a[0],a[1],tile.offset,tile.embedding && !archived ? &a[2] : nullptr,
                              tile.feather?&a[3]:nullptr});
             if (archived) tiles.back().embedding_at=winding_embedding(tile.embedding);
@@ -1034,12 +1164,23 @@ Constraints constraints_for(const Recipe& r, const Array& support, const Array* 
         throw Error("pair indices must use an integer dtype");
     c.pair_weight=r.pair_weight;
     c.initial=r.initial.read();
+    auto offsets=[&](const Path& path, std::set<std::string> required, Array& ptr) {
+        const auto keys=npz_keys(path);
+        const std::set<std::string> names(keys.begin(),keys.end());
+        if (names.contains("indptr_v1") && !r.legacy) required.insert("indptr_v1");
+        if (keys.size()!=required.size() || names!=required)
+            throw Error("invalid stencil NPZ members");
+        if (names.contains("indptr_v1")) {
+            ptr=load_npz(path,"indptr_v1");
+            if (ptr.dtype.find_first_of("iu")==std::string::npos || ptr.shape.size()!=1 || ptr.data.empty())
+                throw Error("expected a nonempty integer CSR offset vector");
+            for (std::size_t i=1;i<ptr.data.size();++i)
+                if (ptr.data[i]-ptr.data[i-1]>65536) throw Error("CSR row exceeds 65536 columns");
+        }
+    };
     if (r.constraints) {
         const auto& path=r.constraints.path;
-        const auto keys=npz_keys(path);
-        const std::set<std::string> required{"nodes","coefficients","shape_zyx","weights","targets","groups"};
-        if (keys.size()!=required.size() || std::set<std::string>(keys.begin(),keys.end())!=required)
-            throw Error("expected six constraint NPZ members");
+        offsets(path,{"nodes","coefficients","shape_zyx","weights","targets","groups"},c.indptr);
         const auto dims=load_npz(path,"shape_zyx");
         if (dims.shape!=std::vector<std::size_t>{3} ||
             !std::equal(dims.data.begin(),dims.data.end(),r.shape.begin()))
@@ -1057,10 +1198,7 @@ Constraints constraints_for(const Recipe& r, const Array& support, const Array* 
     }
     if (r.lower) {
         const auto& path=r.lower.path;
-        const auto names=npz_keys(path);
-        const std::set<std::string> required{"nodes","coefficients","weights","targets"};
-        if (names.size()!=required.size() || std::set<std::string>(names.begin(),names.end())!=required)
-            throw Error("invalid lower-bound NPZ");
+        offsets(path,{"nodes","coefficients","weights","targets"},c.lower_indptr);
         c.lower_nodes=load_npz(path,"nodes");
         c.lower_coefficients=load_npz(path,"coefficients");
         c.lower_weights=load_npz(path,"weights");

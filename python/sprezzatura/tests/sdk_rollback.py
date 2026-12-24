@@ -181,6 +181,26 @@ class ArchivedGeneration(unittest.TestCase):
             )
         self.assertFalse(self.target.exists())
 
+    def test_cursor_exceeds_budget_without_order(self):
+        checkpoint = self.backup / "CHECKPOINT.json"
+        data = json.loads(checkpoint.read_bytes())
+        data["identity"]["sweeps"] = 1
+        data["progress"].update(
+            sweep=2, next_block=0, completed_sweeps=[{"sweep": 1, "cores": 1}]
+        )
+        checkpoint.write_text(json.dumps(data))
+        self.pin = hashlib.sha256(checkpoint.read_bytes()).hexdigest()
+        self.bind_run()
+        for operation, source in ((archive, self.backup), (rollback, self.root)):
+            with self.assertRaisesRegex(ValueError, "cursor exceeds run budget"):
+                operation(
+                    source,
+                    self.target,
+                    checkpoint_sha256=self.pin,
+                    run_sha256=hashlib.sha256(self.run.read_bytes()).hexdigest(),
+                )
+            self.assertFalse(self.target.exists())
+
     def test_incomplete_committed_sweep(self):
         checkpoint = self.backup / "CHECKPOINT.json"
         data = json.loads(checkpoint.read_bytes())

@@ -56,6 +56,22 @@ invoke "${request[@]}" | grep -q PREDICTED
 reject "${request[@]}"
 sed 's/synthetic\/planar/synthetic\/other/' "$t/frozen/recipe.json" >"$t/frozen/bad.json"
 reject plan --config "$t/frozen/bad.json"
+receipt=$t/frozen/PREDICTION.json
+cp "$receipt" "$t/original.json"
+original=$(sha256sum "$receipt" | cut -d' ' -f1)
+for device in null 1 '"cuda:01"' '"cuda:0"'; do
+    sed "s/\"device\":\"cpu\"/\"device\":$device/" "$t/original.json" >"$receipt"
+    pin=$(sha256sum "$receipt" | cut -d' ' -f1)
+    test "$pin" != "$original"
+    sed "s/$original/$pin/" "$t/frozen/recipe.json" >"$t/frozen/repinned.json"
+    if [[ $device == '"cuda:0"' ]]; then
+        invoke plan --config "$t/frozen/repinned.json" >/dev/null
+    else
+        reject plan --config "$t/frozen/repinned.json"
+        grep -q 'prediction_receipt.device:' "$t/rejected"
+    fi
+done
+cp "$t/original.json" "$receipt"
 rm "$t/provider with spaces" "$t/weights"
 invoke run --config "$t/frozen/recipe.json" --output "$t/offline" | grep -q COMPLETE
 invoke verify --output "$t/offline" --chunk 4 | grep -q global_converged

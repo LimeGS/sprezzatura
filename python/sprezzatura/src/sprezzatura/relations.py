@@ -6,21 +6,21 @@ import ctypes as ct
 import math
 import time
 from functools import cache
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, Literal
 
 from . import EngineError
 from ._engine import library
 from .energy import _request
 from .field import (
     _POLICIES,
+    _bind_pairs,
     _bind_rows,
     _Doubles,
-    _host,
-    _Indices,
-    _indices,
     _Input,
+    _pair_weight,
     _Preconditioner,
     _real,
+    _reference_terms,
     _Report,
     _Size,
     error_text,
@@ -59,9 +59,9 @@ class _Result(ct.Structure):
 @cache
 def _bind(lib: ct.CDLL) -> Any:
     try:
-        fn = lib.wf_relations_solve_v1
+        fn = lib.wf_relations_solve_history_v1
     except AttributeError as exc:
-        raise EngineError("host library lacks native relation solver v1") from exc
+        raise EngineError("host library lacks native relation history v1") from exc
     fn.argtypes = [
         ct.POINTER(_Input),
         ct.POINTER(_Input),
@@ -74,6 +74,7 @@ def _bind(lib: ct.CDLL) -> Any:
         _Doubles,
         _Size,
         ct.POINTER(_Iteration),
+        ct.POINTER(_Size),
         _Size,
         ct.POINTER(_Result),
         ct.POINTER(ct.c_char),
@@ -98,32 +99,19 @@ def _grid_terms(
     shape: tuple[int, ...],
     pins: Any,
     pairs: Any,
-    lam: float,
+    lam: float | None,
     reference: Any,
     reference_weight: Any,
 ) -> dict[str, Any]:
     import numpy as np
 
-    request.pair_weight = float(_real(lam, "lam", ()))
+    request.pair_weight = _pair_weight(pairs, lam)
     if request.pair_weight < 0:
         raise ValueError("lam must be nonnegative")
-    if pairs is not None:
-        raw = np.asarray(_host(pairs))
-        if raw.shape not in ((0,), (0, 2)):
-            if raw.ndim != 2 or raw.shape[1] != 2:
-                raise ValueError("pairs must have shape (M, 2)")
-            edge = _indices(raw, "pairs", request.nodes)
-            request.pair_count = len(edge)
-            request.pairs = edge.ctypes.data_as(_Indices)
-            request.owners.append(edge)
-    ref = None if reference is None else _real(reference, "reference", shape)
-    penalty = _real(reference_weight, "reference_weight")
-    if penalty.shape not in ((), shape) or (penalty < 0).any():
-        raise ValueError("reference_weight must be a nonnegative scalar or ZYX array")
+    _bind_pairs(request, pairs)
+    ref, penalty = _reference_terms(reference, reference_weight, shape)
     positive = int(np.count_nonzero(penalty))
     if positive:
-        if ref is None:
-            raise ValueError("positive reference_weight requires reference")
         nodal = penalty if penalty.ndim else np.full(shape, float(penalty))
         request.reference = ref.ctypes.data_as(_Doubles)
         request.reference_weight = nodal.ctypes.data_as(_Doubles)
@@ -150,17 +138,17 @@ def solve_with_relations(
     outer_iterations: int = 20,
     *,
     pairs: Any = None,
-    lam: float = 3.0,
+    lam: float | None = None,
     fixed: Any = None,
     reference: Any = None,
-    reference_weight: Any = 0.0,
+    reference_weight: Any = None,
     initial: Any = None,
     device: Any = "cpu",
     rtol: float = 1e-5,
     maxiter: int = 4000,
     dtype: str = "float64",
-    prepared: Any = None,
-    return_tensor: bool = False,
+    prepared: None = None,
+    return_tensor: Literal[False] = False,
     preconditioner: str = "jacobi",
     field_atol: float | None = None,
 ) -> tuple[NDArray[np.float64], dict[str, Any]]:
@@ -224,6 +212,7 @@ def solve_with_relations(
     factors = np.full(request.rows, np.nan)
     report = _Result()
     history = (_Iteration * outer_iterations)()
+    inner_counts = (_Size * outer_iterations)()
     error = ct.create_string_buffer(256)
     digest = library_digest("cpu", probe=False)
     if _bind(library())(
@@ -238,6 +227,7 @@ def solve_with_relations(
         factors.ctypes.data_as(_Doubles),
         factors.size,
         history,
+        inner_counts,
         len(history),
         ct.byref(report),
         error,
@@ -251,6 +241,8 @@ def solve_with_relations(
     if (
         not 1 <= report.iterations <= outer_iterations
         or not history[report.iterations - 1].measured
+        or inner_counts[report.iterations - 1] != inner.iterations
+        or any(inner_counts[i] > maxiter for i in range(report.iterations))
         or inner.iterations > maxiter
         or not math.isfinite(inner.residual_scale)
         or inner.residual_scale <= 0
@@ -266,6 +258,7 @@ def solve_with_relations(
     steps = [
         {
             "iteration": i + 1,
+            "inner_iterations": inner_counts[i],
             "weight_change": item.weight_change,
             "active_separation": item.active,
             "stationary_relative_residual": _finite(item.relative_residual)
@@ -308,8 +301,15 @@ def solve_with_relations(
         metadata.update(kind=kinds[pc.spectral_kind], alpha=pc.alpha)
     info: dict[str, Any] = {
         "converged": accepted,
+        "rtol": tolerance,
+        "maxiter": int(maxiter),
+        "outer_budget": outer_iterations,
         "reason": reason,
         "iterations": inner.iterations,
+        "iterations_unit": "last_inner_solve",
+        "outer_iterations": report.iterations,
+        "inner_iterations": inner.iterations,
+        "total_inner_iterations": sum(step["inner_iterations"] for step in steps),
         "gauge": gauge,
         "residual_norm": report.norm,
         "residual_scale": report.scale,

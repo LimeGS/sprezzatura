@@ -631,28 +631,55 @@ class PreparedRun:
     config: str | Path
     workspace: str | Path
 
-    def execute(self, action: str, iterations: int | None = None) -> dict:
+    def execute(
+        self,
+        action: str,
+        iterations: int | None = None,
+        *,
+        until: str | None = None,
+        chunk: int | None = None,
+    ) -> dict:
         from . import commands
-        from .science import _confirm, _directory, _receipt
+        from .science import _check_cursor, _confirm, _directory, _receipt
 
         if action not in ("build", "resume", "verify"):
             raise ValueError("unknown prepared action")
-        if action == "verify":
-            if iterations is not None:
-                raise ValueError("verification takes no budget")
-        elif type(iterations) is not int or not 0 <= iterations <= 1_000_000:
+        if until is not None and (
+            action != "resume"
+            or until not in ("prepare", "field", "mesh", "flatten", "render")
+        ):
+            raise ValueError("until requires a valid resume stage")
+        if chunk is not None and (
+            action != "verify" or type(chunk) is not int or not 1 <= chunk <= 65536
+        ):
+            raise ValueError("chunk requires verification and a size in [1,65536]")
+        if action == "verify" and iterations is not None:
+            raise ValueError("verification takes no budget")
+        if iterations is not None and (
+            type(iterations) is not int or not 0 <= iterations <= 1_000_000
+        ):
             raise ValueError("provide an absolute iteration budget in [0,1000000]")
         workspace = _directory(self.workspace)
         config = Path(self.config).expanduser().resolve(strict=True)
+        if action != "build":
+            plan = _confirm(config, workspace)
+        elif iterations is not None:
+            plan = _receipt(commands.plan(config=config))
+        if iterations is not None and (plan["solver"] or {}).get("mode") != "session":
+            raise ValueError("Absolute iteration budget requires a CPU session")
+        if until is not None and until not in plan["stages"]:
+            raise ValueError("Stage is not in the selected route")
         if action == "build":
             return _receipt(
                 commands.prepared_build(
                     config=config, output=workspace, iterations=iterations
                 )
             )
-        _confirm(config, workspace)
         if action == "resume":
+            _check_cursor(workspace, iterations, until)
             return _receipt(
-                commands.prepared_resume(output=workspace, iterations=iterations)
+                commands.prepared_resume(
+                    output=workspace, iterations=iterations, until=until
+                )
             )
-        return _receipt(commands.prepared_verify(output=workspace))
+        return _receipt(commands.prepared_verify(output=workspace, chunk=chunk))

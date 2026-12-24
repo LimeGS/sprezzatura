@@ -1,5 +1,7 @@
 #include "host_budget.hpp"
 #include "afv_detail.hpp"
+#include "afv_recipe.hpp"
+#include "wf/winding_import.hpp"
 #include "edge_samples.hpp"
 #include "../solvers/stencil_fold.hpp"
 #include "winding_cut.hpp"
@@ -12,6 +14,12 @@
 #include <utility>
 
 namespace wf::flow {
+double afv_weight(const std::string& profile) {
+    if (profile=="afv-v1") return 1;
+    if (profile=="recipe-v1") return 3;
+    throw std::invalid_argument("unknown AFV weight profile");
+}
+
 namespace {
 using namespace afv_detail;
 using winding_cut_detail::TileView;
@@ -39,18 +47,26 @@ bool clip(Vec& a, Vec& b, Vec upper) {
 
 using Support = std::function<bool(Shape)>;
 
-bool supported(const Support& mask, Vec left, Vec right) {
-    Shape lo, hi;
-    for (Index k = 0; k < 3; ++k) {
-        double mid = 0.5 * (left[k] + right[k]);
-        lo[k] = Index(std::floor(mid));
-        hi[k] = Index(std::ceil(mid));
-    }
+bool supported(const Support& mask, Shape lo, Shape hi) {
     for (Index z = lo[2]; z <= hi[2]; ++z)
         for (Index y = lo[1]; y <= hi[1]; ++y)
             for (Index x = lo[0]; x <= hi[0]; ++x)
                 if (!mask({z,y,x})) return false;
     return true;
+}
+
+// Compare (boundary-a)/(b-a) before rounding either difference. Interior
+// crossings are normal and positive: boundaries are integers in [1,2^51].
+int crossing_order(const Vec& a,const Vec& b,const Vec& boundary,const Vec& next,Index i,Index j) {
+    // Two subtractions and a division incur <4 unit roundoffs per ratio.
+    // Beyond eight representable steps their order is certain.
+    const auto x=std::bit_cast<std::uint64_t>(next[i]), y=std::bit_cast<std::uint64_t>(next[j]);
+    if (x+8<y) return -1;
+    if (y+8<x) return 1;
+    if (a[i]==a[j] && b[i]==b[j] && boundary[i]==boundary[j]) return 0;
+    const int sign=product_sum_sign({{boundary[i],b[j]},{-boundary[i],a[j]},{-a[i],b[j]},
+                                     {-boundary[j],b[i]},{boundary[j],a[i]},{a[j],b[i]}});
+    return (b[i]>a[i])==(b[j]>a[j]) ? sign : -sign;
 }
 
 // A sparse segment can cross a hole even if both endpoints have support.
@@ -61,36 +77,60 @@ void fragments(Vec a, Vec b, Vec upper, const Support& mask, Fragment&& emit) {
     if (!clip(a, b, upper)) return;
     if (!mask) { emit(a, b); return; }
     Vec delta, boundary, next;
+    Shape lo,hi;
+    auto crossing = [&](Index i) {
+        // An interior crossing can round to t=1. Keep the endpoint as a separate event.
+        if ((delta[i] > 0 && boundary[i] < b[i]) || (delta[i] < 0 && boundary[i] > b[i]))
+            return (boundary[i] - a[i]) / delta[i];
+        return std::numeric_limits<double>::infinity();
+    };
     for (Index i = 0; i < 3; ++i) {
         delta[i] = b[i] - a[i];
         boundary[i] = delta[i] > 0 ? std::floor(a[i]) + 1 : std::ceil(a[i]) - 1;
-        next[i] = delta[i] ? (boundary[i] - a[i]) / delta[i] : 1;
+        next[i] = crossing(i);
+        lo[i]=Index(delta[i]<0 ? boundary[i] : std::floor(a[i]));
+        hi[i]=delta[i] ? lo[i]+1 : Index(std::ceil(a[i]));
     }
     std::optional<Vec> start;
     Vec left = a;
-    double previous = 0;
     for (;;) {
-        auto t = std::min(1.0, *std::min_element(next.begin(), next.end()));
-        if (t > previous) {
-            Vec right;
-            for (Index i = 0; i < 3; ++i)
-                right[i] = t == 1 ? b[i] : std::clamp(a[i] + t * delta[i], 0.0, upper[i]);
-            if (supported(mask, left, right)) {
-                if (!start) start = left;
-            } else if (start) {
-                emit(*start, left);
-                start.reset();
-            }
-            previous = t;
-            left = right;
+        // Even an interval with identical rounded endpoints occupies a cell.
+        if (supported(mask,lo,hi)) {
+            if (!start) start=left;
+        } else if (start) {
+            if (*start!=left) emit(*start,left);
+            start.reset();
         }
-        if (t == 1) break;
-        for (Index i = 0; i < 3; ++i) if (next[i] == t) {
+        Index first=3;
+        unsigned axes=0;
+        for (Index i=0;i<3;++i) if (std::isfinite(next[i])) {
+            const int order=first==3 ? -1 : crossing_order(a,b,boundary,next,i,first);
+            if (order<0) {
+                first=i;
+                axes=1u<<i;
+            } else if (!order) axes|=1u<<i;
+        }
+        if (!axes) break;
+        const double t=next[first];
+        for (Index i=0;i<3;++i) {
+            if (!(axes & (1u<<i))) {
+                // A moving, non-crossing coordinate is strictly inside this cell.
+                if (delta[i]) {
+                    const double value=a[i]+t*delta[i];
+                    if (value<=double(lo[i])) left[i]=std::nextafter(double(lo[i]),double(hi[i]));
+                    else if (value>=double(hi[i])) left[i]=std::nextafter(double(hi[i]),double(lo[i]));
+                    else left[i]=value;
+                }
+                continue;
+            }
+            left[i]=boundary[i];
             boundary[i] += delta[i] > 0 ? 1 : -1;
-            next[i] = (boundary[i] - a[i]) / delta[i];
+            next[i] = crossing(i);
+            lo[i]=Index(delta[i]>0 ? left[i] : boundary[i]);
+            hi[i]=lo[i]+1;
         }
     }
-    if (start) emit(*start, b);
+    if (start && *start!=b) emit(*start, b);
 }
 
 class Sampler {
@@ -368,7 +408,8 @@ std::vector<FibreChain> read_fibre_chains(const Path& file, const Path& geometry
 
 static Constraints collect(const Path& file, Shape shape, const Geometry& geometry,
                            double weight, const AfvOptions& options,
-                           const std::function<void(Constraints&&)>& sink) {
+                           const std::function<void(Constraints&&)>& sink,
+                           std::span<const Predictions> predictions={}) {
     require_constraint_arithmetic();
     require(options.lags_um.size()<=64 && options.long_weight>0 &&
             std::isfinite(options.long_weight),"invalid AFV lag options");
@@ -408,14 +449,49 @@ static Constraints collect(const Path& file, Shape shape, const Geometry& geomet
     std::vector<TileView> tiles;
     const auto& map_shape=options.winding_grid ? options.winding_shape : shape;
     for (const auto& tile : options.winding) tiles.emplace_back(tile, map_shape);
-    auto map_point=[&](Vec point) {
-        if (const auto* g=options.winding_grid) {
-            for (Index a=0;a<3;++a) {
-                require(g->spacing[a]>0 && std::isfinite(g->spacing[a]),"invalid winding map spacing");
-                point[a]=checked(((geometry.origin[a]-g->origin[a])+geometry.spacing[a]*point[a])/g->spacing[a]);
-            }
+    // Keep only one decoded tile while traversing the AFV in source order.
+    struct CachedTile {
+        const Predictions& source;
+        Array probability,phase,embedding,feather;
+        AfvTile tile;
+        TileView view;
+        CachedTile(const Predictions& p,Shape grid)
+            : source(p),probability(p.probability.read()),phase(p.phase.read()),
+              embedding(p.embedding.winding_shape[0] ? Array{} : p.embedding.read()),feather(p.feather.read()),
+              tile{probability,phase,p.offset,p.embedding && !p.embedding.winding_shape[0] ? &embedding : nullptr,
+                   p.feather ? &feather : nullptr,p.embedding.winding_shape[0] ? winding_embedding(p.embedding) : nullptr},
+              view(tile,grid) {}
+    };
+    std::optional<CachedTile> cached;
+    for (const auto& p:predictions) {
+        cached.emplace(p,map_shape);
+        require(p.probability.winding_shape[0] || cached->view.grid.shape==map_shape,
+                "unaligned AFV prediction");
+    }
+    auto jump=[&](Vec a,Vec b) {
+        if (predictions.empty())
+            return winding_cut_detail::jump(a,b,tiles,options.cut_phase_turns,options.cut_min_cosine);
+        winding_cut_detail::TileHit best;
+        for (const auto& p:predictions) {
+            auto covers=[&](Vec x) {
+                const auto& dims=p.probability.winding_shape;
+                for (Index d=0;d<3;++d)
+                    if (dims[d] && (x[2-d]<p.offset[d] || x[2-d]>p.offset[d]+dims[d]-1)) return false;
+                return true;
+            };
+            if (!covers(a) || !covers(b)) continue;
+            if (&cached->source!=&p) cached.emplace(p,map_shape);
+            const auto hit=winding_cut_detail::evaluate_tile(cached->view,a,b,best.strength,
+                                                            options.cut_phase_turns,options.cut_min_cosine);
+            if (hit.covered) best=hit;
         }
-        return point;
+        return best.factor==0;
+    };
+    const auto* map=options.winding_grid;
+    if (map) for (double spacing:map->spacing)
+        require(spacing>0 && std::isfinite(spacing),"invalid winding map spacing");
+    auto map_point=[&](Vec point) {
+        return map ? to_local(point,geometry,{map_shape,map->origin,map->spacing}) : point;
     };
     Index cuts = 0;
     PhysicalGrid grid{shape, geometry.origin, geometry.spacing};
@@ -446,8 +522,7 @@ static Constraints collect(const Path& file, Shape shape, const Geometry& geomet
             if (a==b) return;
             bool reaches_end=false;
             fragments(a, b, upper, support, [&](Vec left, Vec right) {
-                if (!tiles.empty() && winding_cut_detail::jump(map_point(left), map_point(right), tiles,
-                                                                 options.cut_phase_turns, options.cut_min_cosine)) {
+                if ((!tiles.empty() || !predictions.empty()) && jump(map_point(left),map_point(right))) {
                     if (!pass) ++cuts;
                     flush();
                 } else if (!pass) {
@@ -487,5 +562,18 @@ void afv_pages(const Path& file, Shape shape, const Geometry& geometry, double w
                const AfvOptions& options, const std::function<void(Constraints&&)>& emit) {
     require(bool(emit),"missing AFV page sink");
     collect(file,shape,geometry,weight,options,emit);
+}
+
+void afv_recipe_pages(const Recipe& r, AfvOptions options, const std::function<void(Constraints&&)>& emit) {
+    options.geometry_path=r.afv_geometry.path;
+    options.source=r.afv_source;
+    options.max_pairs=r.max_pairs;
+    options.lags_um=r.lags_um;
+    options.long_weight=r.long_weight;
+    options.cut_phase_turns=r.cut_phase_turns;
+    options.cut_min_cosine=r.cut_min_cosine;
+    require(!r.winding_cuts || !r.predictions.empty(),"missing AFV predictions");
+    collect(r.afv.path,r.shape,r.geometry,r.fibre_weight,options,emit,
+            r.winding_cuts ? std::span<const Predictions>(r.predictions) : std::span<const Predictions>{});
 }
 } // namespace wf::flow

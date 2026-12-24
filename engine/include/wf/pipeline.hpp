@@ -4,6 +4,8 @@
 ///
 /// Guide: docs/tutorials/native-workflow.md
 #include "wf/json.hpp"
+#include "wf/observations.hpp"
+#include "wf/sheet_extract.hpp"
 #include "wf/solve.hpp"
 #include "wf/spiral.hpp"
 #include "wf/turn.hpp"
@@ -78,6 +80,11 @@ struct SurfaceRecipe {
     std::optional<double> min_target_cosine;  ///< Minimum cosine between grad field and target. Empty disables the guard.
     Source target;  ///< Optional target gradient [Z,Y,X,3] for standalone field surface guards.
     double max_sheet_fraction=0;  ///< Clear pixels whose offsets exceed this fraction of the local sheet spacing. Zero disables clearance.
+    std::string extractor = "tetra";  ///< Isosurface extractor: `tetra` or `surface-nets`.
+    bool unmasked_guide = false;  ///< Extract Surface Nets smoothly through unobserved gaps of the solved field.
+    bool sheet_lock = false;  ///< Enable bounded CT/probability sheet locking on the extracted mesh and raster.
+    SheetLockOptions sheet_lock_options{};  ///< Sheet-locking parameters when `sheet_lock` is true.
+    FibreAlignOptions fibre_align_options{};  ///< Fibre-aligned SLIM parameters when `flattening` is `fibre-slim`.
 };
 /// A validated recipe. read_recipe fills it from JSON (schema sprezzatura-native-v1 or winding-field-run-v1). See docs/native-workflow.md.
 struct Recipe {
@@ -115,10 +122,16 @@ struct Recipe {
     double fibre_pair_floor = 0.2;  ///< Least weight of a kept fibre-stream pair, 0 to 1 (`min_weight`).
     std::vector<unsigned> fibre_pair_lags;  ///< Lag indices to use (`lags`); empty uses all.
     std::vector<double> fibre_pair_lag_scales;  ///< Optional weight multipliers per lag (`lag_scales`).
+    bool fibre_pair_require_support = true;  ///< Require all trilinear stencil corners observed (`require_support`).
     Source winding_manifest;  ///< Historical winding_tiles.json (`winding_manifest`).
     bool winding_confidence_weights = false;  ///< Use continuous confidence weights for winding observations.
     bool winding_robust_sync = false;  ///< Use robust tile sign synchronisation (`winding_robust_sync`).
     double unobserved_weight = 1.e-3f;  ///< Winding weight of unsupported nodes in (0, 1] (`unobserved_weight`).
+    std::size_t inpaint_target_passes = 0;  ///< Masked 6-neighbour harmonic target diffusion passes into unobserved gaps (0..64).
+    Source ct_pitch_ct;  ///< Optional CT volume for blind local pitch correction (`ct_pitch.ct`).
+    Geometry ct_pitch_geometry;  ///< Placement of `ct_pitch.ct` (`ct_pitch.ct_grid`, defaults to field `grid`).
+    bool ct_pitch_has_grid = false;  ///< True when `ct_pitch.ct_grid` was explicitly supplied.
+    CtPitchOptions ct_pitch_options;  ///< Tuning options for `ct_pitch`.
     Source presence;  ///< Presence probability map.
     Source validity;  ///< Validity mask of the prediction maps.
     Source grad_mag;  ///< Encoded gradient magnitude (`lasagna.grad_mag`).
@@ -143,6 +156,7 @@ struct Recipe {
     bool align_signs = true;  ///< Synchronize tile signs over overlaps (`merge.align_signs`).
     double coarse_sigma_mm = 0.5;  ///< Smoothing of the coarse join in millimetres (`merge.coarse_sigma_mm`).
     SolveOptions solver;  ///< Solver options (`solver`).
+    std::string solver_profile = "native-v1";  ///< Base defaults before resident overrides.
     ResourcePolicy resources;  ///< Execution resources.
     SurfaceRecipe surface;  ///< Surface options (`surface`).
     bool persistent = false;  ///< True for a prepared session (`solver.mode` = `session`).
@@ -183,7 +197,7 @@ struct RunOptions {
     std::string until;  ///< Last stage to run. Empty runs the full plan.
     std::optional<std::size_t> iterations;  ///< Absolute iteration target of a prepared CPU session.
     std::function<bool()> stop;  ///< Polled at supported boundaries. True requests a pause.
-    /// scroll solve: keep the field of only this many latest sweeps.
+    /// Only scroll solve and scroll run: retain this positive number of latest sweep fields.
     std::optional<std::size_t> keep_sweeps;
     /// Optional per-worker SPREZZATURA_NN_CHECKPOINT_SHA256 override.
     std::string checkpoint_sha256;

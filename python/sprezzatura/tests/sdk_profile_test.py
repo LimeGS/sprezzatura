@@ -35,9 +35,7 @@ class Profiles(unittest.TestCase):
         extras = sdk["optional-dependencies"]
         self.assertEqual(extras["solver"], [])
         self.assertEqual(extras["arrays"], ["numpy>=1.26,<3"])
-        self.assertCountEqual(
-            extras["sparse"], ["numpy>=1.26,<3", "scipy>=1.11,<2"]
-        )
+        self.assertCountEqual(extras["sparse"], ["numpy>=1.26,<3", "scipy>=1.11,<2"])
 
     def setUp(self):
         temp = tempfile.TemporaryDirectory()

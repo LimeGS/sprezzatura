@@ -14,6 +14,7 @@
 #include "wf/slabs.hpp"
 #include "wf/render.hpp"
 #include "wf/session.hpp"
+#include "wf/sheet_extract.hpp"
 #include "wf/slim_cpu.hpp"
 #include "wf/tile_merge.hpp"
 
@@ -117,7 +118,7 @@ bool paged_grid(const Recipe& r);
 // sources, which the stage loop confirms unchanged after each stage.
 struct CarriedRows { std::string recipe; Constraints rows; };
 thread_local std::optional<CarriedRows> carried_rows;
-struct CarriedMesh { std::string recipe; Path obj_path; Mesh mesh; };
+struct CarriedMesh { std::string recipe; Path obj_path; Mesh mesh; std::vector<Vec> normals; };
 thread_local std::optional<CarriedMesh> carried_mesh;
 
 std::string prepare(const Recipe& r,const Path& dir) {
@@ -147,9 +148,10 @@ std::string prepare(const Recipe& r,const Path& dir) {
     save_array(dir/"observed.npy",obs.mask,"|b1");
     std::string kind=r.target ? "prepared" : r.grad_mag ? "lasagna" : r.presence ? "presence" :
                        r.predictions.empty() ? "classical" : "winding-surface";
+    const auto rows=c.indptr.data.empty() ? (c.nodes.shape.empty()?0:c.nodes.shape[0]) : c.indptr.data.size()-1;
     auto summary=R"({"source":)" + quote_json(kind) + R"(,"observed":)"
         + std::to_string(std::count(obs.mask.data.begin(),obs.mask.data.end(),1.0))
-        + R"(,"stencil_rows":)" + std::to_string(c.nodes.shape.empty()?0:c.nodes.shape[0]) + "}";
+        + R"(,"stencil_rows":)" + std::to_string(rows) + "}";
     carried_rows.reset();
     if (!r.persistent && !paged_grid(r)) carried_rows=CarriedRows{r.digest,std::move(c)};
     return summary;
@@ -247,7 +249,10 @@ Solution advance(const Recipe& r,const RunOptions& o,std::string& generation,wf:
             }
             return checkpoint;
         });
-        if (state.iterations!=last) session.publish(p,state);
+        if (state.iterations!=last) {
+            session.publish(p,state);
+            events::progress("field",state.iterations,budget);
+        }
         auto saved=reload();
         auto report=p.verify(saved);
         Solution answer;
@@ -306,7 +311,19 @@ std::string solve_stage(const Recipe& r,const RunOptions& o,const Path& dir,bool
         require(lib && r.cuda_library==Path(lib) && file_hash(r.cuda_library)==r.inputs.at(r.cuda_library),
                 "CUDA field library changed");
     }
-    auto solution=r.persistent ? advance(r,o,generation,paged ? &pending : nullptr) : solve(obs,r.geometry,r.solver,c);
+    Solution solution;
+    if (r.persistent) solution=advance(r,o,generation,paged ? &pending : nullptr);
+    else if (r.solver.method=="schwarz") {
+        auto solved=solve_schwarz(obs,r.geometry,r.solver,c,[&](std::size_t iteration,double residual) {
+            events::progress("field",iteration,r.solver.maxiter,residual);
+            return stop(o);
+        });
+        if (!solved) {
+            paused=true;
+            return "null";
+        }
+        solution=std::move(*solved);
+    } else solution=solve(obs,r.geometry,r.solver,c);
     const auto check=paged ? session_grid::verify(prepared,dir,r.shape,r.geometry,r.solver,&pending,r.fixed.path,
                                                   r.reference.path,r.reference_weight.path)
                            : verify_field(obs,r.geometry,solution.field,r.solver,c);
@@ -322,9 +339,37 @@ std::string solve_stage(const Recipe& r,const RunOptions& o,const Path& dir,bool
           << R"(,"spill_rows":)" << std::boolalpha << r.resources.spill_rows
           << R"(,"dtype":)" << quote_json(r.solver.dtype)
            << R"(,"iterations":)" << solution.iterations << R"(,"converged":)" << ok
+           << R"(,"maxiter":)" << o.iterations.value_or(r.solver.maxiter)
+           << R"(,"solver_converged":)" << solution.converged
+           << R"(,"verification_converged":)" << check.converged
            << R"(,"residual":)" << check.residual << R"(,"scale":)" << check.scale
            << R"(,"max_anchor_error":)" << check.max_anchor_error;
     if (r.persistent) result << R"(,"generation_sha256":)" << quote_json(generation);
+    else {
+        result << R"(,"profile":)" << quote_json(r.solver_profile)
+               << R"(,"solver_reason":)" << quote_json(solution.reason);
+        if (r.solver.method=="relations") {
+            std::uint64_t total=0;
+            for (auto n:solution.inner_history) total+=n;
+            result << R"(,"iterations_unit":"outer","outer_iterations":)" << solution.iterations
+                   << R"(,"inner_iterations":)" << solution.inner_iterations
+                   << R"(,"total_inner_iterations":)" << total;
+            if (solution.iterations<=4096) {
+                result << R"(,"inner_history":[)";
+                for (std::size_t i=0;i<solution.iterations;++i)
+                    result << (i ? "," : "") << solution.inner_history[i];
+                result << ']';
+            } else if (ok) {
+                // Bound the JSON receipt even at the maximum outer budget.
+                Array counts{{solution.iterations},{}};
+                for (auto n:solution.inner_history) counts.data.push_back(static_cast<double>(n));
+                save_array(dir/"inner_history.npy",counts,"<i8");
+                result << R"(,"inner_history_file":"inner_history.npy")";
+            }
+        }
+        if (r.solver.method=="schwarz")
+            result << R"(,"local_rtol":)" << solution.local_rtol;
+    }
     if (std::isfinite(check.field_error_bound))
         result << R"(,"field_error_bound":)" << check.field_error_bound;
     if (!r.persistent && !solution.converged && !check.converged && !r.solver.field_atol &&
@@ -400,7 +445,9 @@ std::string verify_solve(const Recipe& r,const RunOptions& o,const Path& dir,std
 std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
     carried_mesh.reset();
     Mesh mesh;
+    std::vector<Vec> mesh_normals;
     std::optional<std::size_t> excised;
+    std::optional<SheetLockReport> lock_report;
     const auto& s=r.surface;
     const auto target_path = [&]() -> Path {
         if (!s.min_target_cosine) return {};
@@ -410,11 +457,49 @@ std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
         if (!s.min_target_cosine) return {};
         return s.target ? s.target.read() : load_array(target_path());
     };
+    const bool use_surface_nets = (s.extractor == "surface-nets") || s.sheet_lock;
     if (r.mesh) mesh=read_obj(r.mesh.path);
     else {
         if (!s.level) throw std::invalid_argument("missing surface level");
         const double level_val=*s.level;
-        if (s.slab_cells) {
+        if (use_surface_nets) {
+            const auto field_path = (r.field && s.slab_cells) ? r.field.path : (o.output/"field/data/field.npy");
+            const auto mask_path = (r.field && s.slab_cells) ? r.mask.path : (o.output/"field/data/observed.npy");
+            auto field = load_array(field_path);
+            auto mask = mask_path.empty() ? Array{} : load_array(mask_path);
+            if (s.jump_guard_turns>0 || s.min_target_cosine) {
+                std::size_t cut=0;
+                mask=guard_surface_cells(field,mask,r.geometry,s.jump_guard_turns*std::abs(r.sheet_step),
+                                         read_target(),s.min_target_cosine,&cut);
+                excised=cut;
+            }
+            SurfaceNetsOptions sn_opt;
+            sn_opt.require_mask = !s.unmasked_guide;
+            sn_opt.turn = s.turn;
+            Array scaled_field;
+            const Array* extract_ptr = &field;
+            if (s.turn && std::abs(r.sheet_step - 1.0) > 1e-12) {
+                scaled_field = field;
+                for (double& x : scaled_field.data) x /= r.sheet_step;
+                extract_ptr = &scaled_field;
+            }
+            auto extracted = extract_surface_nets(*extract_ptr, mask, r.geometry, level_val, sn_opt);
+            mesh = std::move(extracted.mesh);
+            mesh_normals = std::move(extracted.normals);
+            if (s.sheet_lock && r.ct) {
+                SheetEvidence ev;
+                Array ct_resident;
+                if (r.ct.key.empty() && r.ct.lo.empty()) {
+                    ev.ct_path = r.ct.path;
+                } else {
+                    ct_resident = r.ct.read();
+                    ev.ct = &ct_resident;
+                }
+                ev.ct_geometry = r.ct_geometry;
+                lock_report = lock_mesh_to_sheet(mesh, mesh_normals, field, r.geometry,
+                                                 r.sheet_step, ev, s.sheet_lock_options, s.turn);
+            }
+        } else if (s.slab_cells) {
             const auto field=r.field ? r.field.path : o.output/"field/data/field.npy";
             const auto mask=r.field ? r.mask.path : o.output/"field/data/observed.npy";
             const SlabGuardOptions guard{s.jump_guard_turns*std::abs(r.sheet_step),
@@ -441,19 +526,28 @@ std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
         }
     }
     detail::write_validated_obj(dir/"mesh.obj",mesh);
+    Text extra;
+    extra << std::setprecision(17);
+    if (lock_report) {
+        extra << R"(,"sheet_lock_shift_p95_um":)" << lock_report->shift_um_p95
+              << R"(,"sheet_lock_max_delta_sheets":)" << lock_report->max_abs_delta_sheets;
+    }
     const std::string summary = R"({"vertices":)" + std::to_string(mesh.vertices.size())
         + R"(,"faces":)" + std::to_string(mesh.faces.size())
-        + (excised ? R"(,"excised_nodes":)" + std::to_string(*excised) : std::string()) + "}";
+        + (excised ? R"(,"excised_nodes":)" + std::to_string(*excised) : std::string())
+        + extra.str() + "}";
     if (!detail::surface_address_constrained()) {
-        carried_mesh = CarriedMesh{r.digest, o.output/"mesh/data/mesh.obj", std::move(mesh)};
+        carried_mesh = CarriedMesh{r.digest, o.output/"mesh/data/mesh.obj", std::move(mesh), std::move(mesh_normals)};
     }
     return summary;
 }
 std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
     Mesh mesh;
+    std::vector<Vec> mesh_normals;
     const auto mesh_obj_path = o.output/"mesh/data/mesh.obj";
     if (carried_mesh && carried_mesh->recipe==r.digest && carried_mesh->obj_path==mesh_obj_path) {
         mesh=std::move(carried_mesh->mesh);
+        mesh_normals=std::move(carried_mesh->normals);
     } else {
         mesh=read_obj(mesh_obj_path);
     }
@@ -462,7 +556,76 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
     const auto& s=r.surface;
     Text report;
     report << std::setprecision(17) << std::boolalpha << R"({"projection":)" << quote_json(s.flattening);
-    if (s.spiral) {
+    if (s.flattening == "fibre-slim") {
+        if (mesh_normals.size() != mesh.vertices.size()) {
+            mesh_normals.assign(mesh.vertices.size(), {0.0, 0.0, 0.0});
+            for (const auto& f : mesh.faces) {
+                const Vec a{mesh.vertices[f[1]][0]-mesh.vertices[f[0]][0],
+                            mesh.vertices[f[1]][1]-mesh.vertices[f[0]][1],
+                            mesh.vertices[f[1]][2]-mesh.vertices[f[0]][2]};
+                const Vec b{mesh.vertices[f[2]][0]-mesh.vertices[f[0]][0],
+                            mesh.vertices[f[2]][1]-mesh.vertices[f[0]][1],
+                            mesh.vertices[f[2]][2]-mesh.vertices[f[0]][2]};
+                const Vec fn{a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]};
+                for (int k = 0; k < 3; ++k)
+                    for (int d = 0; d < 3; ++d) mesh_normals[f[k]][d] += fn[d];
+            }
+            for (auto& n : mesh_normals) {
+                const double len = std::hypot(n[0], n[1], n[2]);
+                if (len > 1e-30) { n[0]/=len; n[1]/=len; n[2]/=len; }
+                else n = {0.0, 0.0, 1.0};
+            }
+        }
+        auto fa_opt = s.fibre_align_options;
+        if (fa_opt.umbilicus.empty() && s.turn) fa_opt.umbilicus = s.turn->umbilicus;
+        const auto metrics = flatten_fibre_aligned(mesh, mesh_normals, fa_opt);
+        if (metrics.components > 1 || mesh_normals.size() != mesh.vertices.size()) {
+            mesh_normals.assign(mesh.vertices.size(), {0.0, 0.0, 0.0});
+            for (const auto& f : mesh.faces) {
+                const Vec a{mesh.vertices[f[1]][0]-mesh.vertices[f[0]][0],
+                            mesh.vertices[f[1]][1]-mesh.vertices[f[0]][1],
+                            mesh.vertices[f[1]][2]-mesh.vertices[f[0]][2]};
+                const Vec b{mesh.vertices[f[2]][0]-mesh.vertices[f[0]][0],
+                            mesh.vertices[f[2]][1]-mesh.vertices[f[0]][1],
+                            mesh.vertices[f[2]][2]-mesh.vertices[f[0]][2]};
+                const Vec fn{a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]};
+                for (int k = 0; k < 3; ++k)
+                    for (int d = 0; d < 3; ++d) mesh_normals[f[k]][d] += fn[d];
+            }
+            for (auto& n : mesh_normals) {
+                const double len = std::hypot(n[0], n[1], n[2]);
+                if (len > 1e-30) { n[0]/=len; n[1]/=len; n[2]/=len; }
+                else n = {0.0, 0.0, 1.0};
+            }
+        }
+        double pitch = s.pitch_um > 0 ? s.pitch_um : *std::min_element(r.ct_geometry.spacing.begin(),
+                                                                        r.ct_geometry.spacing.end());
+        grid = rasterize_smooth_grid(mesh, mesh_normals, pitch);
+        if (s.sheet_lock && s.sheet_lock_options.pixel_lock && r.ct) {
+            const auto field_path = (r.field && s.slab_cells) ? r.field.path : (o.output/"field/data/field.npy");
+            auto field = load_array(field_path);
+            SheetEvidence ev;
+            Array ct_resident;
+            if (r.ct.key.empty() && r.ct.lo.empty()) ev.ct_path = r.ct.path;
+            else { ct_resident = r.ct.read(); ev.ct = &ct_resident; }
+            ev.ct_geometry = r.ct_geometry;
+            SheetLockReport px_report;
+            refine_grid_to_sheet(grid, field, r.geometry, r.sheet_step, ev,
+                                 s.sheet_lock_options, px_report, s.turn);
+            report << R"(,"pixels_refined":)" << px_report.pixels_refined
+                   << R"(,"pixel_shift_p95_um":)" << px_report.pixel_shift_um_p95;
+        }
+        detail::write_validated_obj(dir/"uv.obj",mesh);
+        report << R"(,"components":)" << metrics.components
+               << R"(,"iterations":)" << metrics.iterations
+               << R"(,"flipped_faces":)" << metrics.flipped_faces
+               << R"(,"used_poisson_seed":)" << metrics.used_poisson_seed
+               << R"(,"stretch_p95":)" << metrics.stretch_p95
+               << R"(,"ortho_error_deg_p95":)" << metrics.ortho_error_deg_p95
+               << R"(,"aspect_error_p95":)" << metrics.aspect_error_p95
+               << R"(,"frame_angle_deg_p95":)" << metrics.frame_angle_deg_p95
+               << R"(,"converged":)" << metrics.converged;
+    } else if (s.spiral) {
         grid=spiral_grid(mesh,*s.spiral);
         if (s.cut_tolerance>0) {
             if (!s.level || !s.turn) throw std::invalid_argument("missing turn recovery options");
@@ -573,8 +736,8 @@ std::string render_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
 
 std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size_t chunk=0) {
     std::string streamed;
-    if (chunk) require(read_only && r.needs_solve() && chunk<=65536,
-                       "streamed verification needs a solved grid and chunk in 1..65536");
+    if (chunk && (!read_only || !r.needs_solve() || chunk>65536))
+        throw VerificationRefused("streamed verification needs a solved grid and chunk in 1..65536");
     auto list=stages(r);
     struct ResetCarried {
         ResetCarried() { carried_rows.reset(); carried_mesh.reset(); }
@@ -584,6 +747,7 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
     } reset_carried; // rows/meshes never pass from one invocation to the next
     auto parent=file_hash(o.output/"RUN.json");
     std::string latest,summary="null",status="COMPLETE",reason="finished";
+    std::optional<std::size_t> cursor;
     // Validate a contiguous history before creating anything. A gap must
     // never be silently repaired, even when it would reproduce the old bytes.
     bool gap=false;
@@ -608,8 +772,12 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
                 if (name=="field" && has_state) {
                     auto p=problem(r,o,chunk);
                     wf::Session stored(state.c_str(),false,true);
-                    if (p.paged()) (void)p.verify(stored.load_paged(p));
-                    else (void)p.verify(stored.load(p));
+                    const auto verify_cursor=[&](const auto& saved) {
+                        (void)p.verify(saved);
+                        cursor=saved.iterations;
+                    };
+                    if (p.paged()) verify_cursor(stored.load_paged(p));
+                    else verify_cursor(stored.load(p));
                 }
                 status="PAUSED";
                 reason=read_only?"incomplete":stopped?"stop":"stage_limit";
@@ -627,9 +795,10 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
             else if (name=="flatten") summary=flatten_stage(r,o,data);
             else if (name=="render") summary=render_stage(r,o,data);
             if (paused) {
+                if (r.persistent) cursor=parse_json(summary).at("iterations").size_value();
                 watched.done("paused");
                 status="PAUSED";
-                reason=stop(o)?"stop":"iteration_limit";
+                reason=!r.persistent || stop(o)?"stop":"iteration_limit";
                 break;
             }
             if (name=="prepare" || name=="render" || name=="field" || r.mesh || r.surface.slab_cells) confirm_sources(r);
@@ -638,6 +807,12 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
                 + R"(,"payload_sha256":)" + quote_json(artifact_hash(data)) + R"(,"result":)" + summary + "}";
             save_json(txn.path()/"receipt.json",receipt);
             save_json(txn.path()/"COMMITTED",quote_json(file_hash(txn.path()/"receipt.json")));
+            if (name=="field" && !r.persistent && stop(o)) {
+                watched.done("paused");
+                status="PAUSED";
+                reason="stop";
+                break;
+            }
             txn.publish(dir);
             watched.done();
         }
@@ -651,11 +826,14 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
     }
     return R"({"status":)" + quote_json(status) + R"(,"last_stage":)" + quote_json(latest)
         + R"(,"reason":)" + quote_json(reason) + R"(,"result":)" + summary
+        + (cursor ? R"(,"session_cursor":{"iterations":)" + std::to_string(*cursor)
+                    + R"(,"default_iterations":)" + std::to_string(r.solver.maxiter) + "}" : "")
         + (streamed.empty()?std::string{}:R"(,"streamed":)"+parse_json(streamed).dump())
         + R"(,"physical_review":"unassessed","receipt_sha256":)" + quote_json(parent) + "}";
 }
 
 void validate_request(const Recipe& r,const RunOptions& o) {
+    require(!o.keep_sweeps,"sweep retention requires scroll solve or scroll run");
     const auto selected=stages(r);
     if (!o.until.empty())
         require(std::find(selected.begin(),selected.end(),o.until)!=selected.end(),"stage is not in selected route");
@@ -676,7 +854,7 @@ std::string plan(const Recipe& r) {
         s << quote_json(step);
     }
     s << R"(],"solver":)";
-    if (r.needs_solve())
+    if (r.needs_solve()) {
         s << R"({"mode":)" << quote_json(r.persistent?"session":"resident")
           << R"(,"device":)" << quote_json(r.solver.device)
           << R"(,"rtol":)" << std::setprecision(17) << (r.persistent?wf::tolerance:r.solver.rtol)
@@ -684,8 +862,22 @@ std::string plan(const Recipe& r) {
           << R"(,"spill_rows":)" << std::boolalpha << r.resources.spill_rows
           << R"(,"dtype":)" << quote_json(r.solver.dtype)
           << R"(,"method":)" << quote_json(r.resources.block_size?"multiplicative-schwarz":r.solver.method)
-          << R"(,"preconditioner":)" << quote_json(r.solver.preconditioner) << '}';
-    else s << "null";
+          << R"(,"preconditioner":)" << quote_json(r.solver.preconditioner)
+          << R"(,"maxiter":)" << r.solver.maxiter;
+        if (!r.persistent) s << R"(,"profile":)" << quote_json(r.solver_profile);
+        if (r.solver.field_atol) s << R"(,"field_atol":)" << r.solver.field_atol;
+        if (r.solver.method=="relations")
+            s << R"(,"outer_iterations":)" << r.solver.outer_iterations
+              << R"(,"robust_delta":)" << r.solver.robust_delta;
+        if (r.solver.method=="schwarz")
+            s << R"(,"chunk":)" << r.solver.chunk << R"(,"halo":)" << r.solver.halo
+              << R"(,"local_rtol":)" << r.solver.local_rtol << R"(,"local_maxiter":)" << r.solver.local_maxiter
+              << R"(,"coarse_factor":)" << r.solver.coarse_factor
+              << R"(,"coarse_kind":)" << quote_json(r.solver.coarse_kind)
+              << R"(,"direct_coarse_limit":)" << r.solver.direct_coarse_limit
+              << R"(,"restricted":)" << r.solver.restricted << R"(,"reuse_local":)" << r.solver.reuse_local;
+        s << '}';
+    } else s << "null";
     s << R"(,"physical_review":"unassessed"})";
     return s.str();
 }
@@ -721,6 +913,7 @@ Json prepare_predictions(const Path&,const Path&,const Path&,const std::string&,
                          const std::string&,const RunOptions&,const Path&);
 std::string infer(const Path& config,const Path& provider,const Path& checkpoint,
                   const std::string& model,const std::string& device,const RunOptions& o) {
+    require(!o.keep_sweeps,"inference has no sweep retention");
     require(o.output.has_filename() && o.output.filename()!="." && o.output.filename()!=".." &&
             !fs::exists(fs::symlink_status(o.output)),"choose a new prediction directory");
     const auto out=fs::canonical(fs::absolute(o.output).parent_path())/o.output.filename();
@@ -740,14 +933,15 @@ std::string infer(const Path& config,const Path& provider,const Path& checkpoint
 
 std::string resume(const RunOptions& o) {
     Lease lease(o.output,false);
+    auto r=recover(o);
+    validate_request(r,o);
     // A stage killed before publication leaves only a hidden staging copy.
     if (const auto n=transaction::remove_stale(o.output,".flow-"))
         events::warning("stale_staging","removed "+std::to_string(n)+" unpublished stage copies");
-    auto r=recover(o);
-    validate_request(r,o);
     return process(r,o,false);
 }
 std::string verify(const RunOptions& o,std::size_t chunk) {
+    require(!o.keep_sweeps,"verification has no sweep retention");
     Lease lease(o.output,true);
     auto r=recover(o);
     return process(r,o,true,chunk);

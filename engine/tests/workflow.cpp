@@ -66,11 +66,67 @@ void run_cases(const Path& base) {
     auto legacy=read_recipe(parse_json(R"({"schema":"winding-field-run-v1",)"+common+
         R"(,"voxel_um":1,"execution":{"chunk":8,"halo":0,"sweeps":1}})"),base);
     auto held=recipe(R"(,"solver":{"mode":"session","spill_rows":true})");
+    for (auto settings:{R"({"mode":"resident","mode":"session","maxiter":1000})",
+                        R"({"mode":"session","maxiter":1e3})",
+                        R"({"mode":"session","maxiter":1000.0})",
+                        R"({"mode":"session","maxiter":-0})"})
+        rejects([&]{recipe(std::string(R"(,"solver":)")+settings);});
+    check(recipe(R"(,"solver":{"mode":"session","maxiter":1000})").solver.maxiter==1000,
+          "session integer budget changed");
+    auto bad_field=[&](const std::string& extra,const std::string& field) {
+        try { (void)recipe(extra); }
+        catch (const std::invalid_argument& e) {
+            check(std::string(e.what()).find(field)!=std::string::npos,field.c_str());
+            return;
+        }
+        throw std::runtime_error("invalid field accepted: "+field);
+    };
+    for (const std::string key:{"jump_guard_turns","max_sheet_fraction","width","height"})
+        bad_field(",\"surface\":{\"level\":1,\""+key+"\":null"+
+                  (key=="height" ? ",\"width\":2}" : "}"),key);
+    bad_field(R"(,"surface":{"level":1,"flattening":"cuda-slim","cudss":null})","cudss");
+    bad_field(R"(,"surface":{"level":1,"width":1,"height":20})","surface.width must be at least 2");
+    bad_field(R"(,"surface":{"level":1,"width":20,"height":1})","surface.height must be at least 2");
+    bad_field(R"(,"surface":{"level":1,"width":20,"height":20,"pitch_um":1})",
+              "surface.pitch_um conflicts with pixel dimensions");
+    bad_field(R"(,"tifxyz":{"invalid":0})","tifxyz");
     auto direct=recipe(R"(,"solver":{"rtol":1e-11})");
+    auto schwarz=recipe(R"(,"solver":{"method":"schwarz","local_rtol":1e-12})");
+    RunOptions interrupted;
+    interrupted.output=base/"resident-stop";
+    interrupted.binary_sha256=std::string(64,'a');
+    for (auto keep:{0,1}) {
+        interrupted.keep_sweeps=keep;
+        rejects([&]{ run(schwarz,interrupted); });
+        check(!fs::exists(interrupted.output),"retention outside a sweep created a workspace");
+    }
+    interrupted.keep_sweeps.reset();
+    unsigned polls=0;
+    // Poll once at the field boundary, once at zero, then at iteration one.
+    interrupted.stop=[&] {return fs::exists(interrupted.output/"prepare") && ++polls>=3;};
+    const auto paused=parse_json(run(schwarz,interrupted));
+    check(paused.at("status").str()=="PAUSED" && paused.at("reason").str()=="stop" &&
+          paused.at("last_stage").str()=="prepare" && !fs::exists(interrupted.output/"field"),
+          "resident Schwarz published after stop");
+    interrupted.stop={};
+    interrupted.keep_sweeps=1;
+    rejects([&]{ resume(interrupted); });
+    rejects([&]{ verify(interrupted); });
+    interrupted.keep_sweeps.reset();
+    check(parse_json(resume(interrupted)).at("status").str()=="COMPLETE","resident restart failed");
+    auto python=recipe(R"(,"solver":{"profile":"python-v1","method":"schwarz","maxiter":5})");
+    auto settings=parse_json(plan(python)).at("solver");
+    check(settings.at("profile").str()=="python-v1" && settings.at("maxiter").size_value()==5 &&
+          settings.at("rtol").number()==1e-6 && settings.at("local_rtol").number()==1e-8 &&
+          settings.at("coarse_factor").size_value()==8 && settings.at("preconditioner").str()=="amg",
+          "Schwarz profile or override lost");
+    rejects([&]{ recipe(R"(,"solver":{"profile":"unknown"})"); });
+    rejects([&]{ recipe(R"(,"solver":{"profile":"native-v1","mode":"session"})"); });
     auto session=recipe(R"(,"solver":{"mode":"session"})");
     auto blocks=recipe(R"(,"solver":{"mode":"session","block_size":17})");
     auto amg=recipe(R"(,"solver":{"mode":"session","preconditioner":"amg"})");
-    std::vector<Recipe> requests{legacy,held,direct,session,blocks,amg};
+    auto relations=recipe(R"(,"solver":{"profile":"native-v1","method":"relations","rtol":1e-11})");
+    std::vector<Recipe> requests{legacy,held,direct,session,blocks,amg,relations};
     std::size_t index=0;
     for (const auto& r:requests) {
         RunOptions opt;
@@ -88,7 +144,13 @@ void run_cases(const Path& base) {
             // The small AMG problem can converge on its first step.
             if (r.solver.preconditioner!="amg") {
                 opt.iterations=3;
-                check(parse_json(resume(opt)).at("status").str()=="PAUSED","premature convergence");
+                const auto pause=parse_json(resume(opt));
+                check(pause.at("status").str()=="PAUSED","premature convergence");
+                const auto cursor=pause.at("session_cursor");
+                check(cursor.at("iterations").size_value()==3 &&
+                      cursor.at("default_iterations").size_value()==r.solver.maxiter &&
+                      parse_json(verify(opt)).at("session_cursor").dump()==cursor.dump(),
+                      "lost committed session cursor");
                 opt.iterations=1;
                 rejects([&]{ resume(opt); });
             }
@@ -96,6 +158,16 @@ void run_cases(const Path& base) {
             result=parse_json(resume(opt));
         }
         check(result.at("status").str()=="COMPLETE","unfinished field");
+        if (r.solver.method=="relations") {
+            auto report=read_json(opt.output/"field/receipt.json").at("result");
+            check(report.at("outer_iterations").size_value()==1 && report.at("iterations").size_value()==1 &&
+                  report.at("inner_iterations").size_value()>1 && report.at("iterations_unit").str()=="outer",
+                  "ambiguous relation iterations");
+            check(report.at("inner_history").array().size()==1 &&
+                  report.at("inner_history").array().front().size_value()==report.at("inner_iterations").size_value() &&
+                  report.at("total_inner_iterations").size_value()==report.at("inner_iterations").size_value(),
+                  "incorrect relation history");
+        }
         check(parse_json(verify(opt)).at("receipt_sha256").str()==result.at("receipt_sha256").str(),
               "receipt changed");
         if (r.persistent)

@@ -2,11 +2,12 @@
 
 import math
 import sys
-from pathlib import Path
 import unittest
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
+
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from oracle import exact_residual_squared, sqrt_fraction
 from sprezzatura import EngineError

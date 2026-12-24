@@ -70,10 +70,13 @@ produces a boolean validity map.
 
 `complete/presence.npy` holds ZYX probabilities.
 
-### Historical fibre products
+### Fibre maps
 
-The former model is retired. The following describes archived products only.
-Qual additionally writes
+Use `--model fibre-maps` with a trusted batch provider that implements
+the Qual map protocol. This option applies to `infer-tiles` only. It uses
+128-sample windows with 48-sample cores. Only `invalid_value` is optional
+in `inference_tiles` for this model and `sd2`. The coordinator checks the
+checkpoint identity before reuse. Qual additionally writes
 `complete/qual.npy` with two trailing fibre channels in vertical and
 horizontal order. Native reconstruction uses the assembled presence map
 for surface observations and the Qual maps for fibre constraints. The
@@ -127,9 +130,10 @@ Keep the CT in place for surface sampling.
 
 Every completed batch produces `complete/prepare.json` with the grid and frozen
 prediction descriptors, including any Qual fibre channels.
-The additional `complete/recipe.json` is produced for grids up to
-22,369,621 nodes and can preserve CPU solver and surface settings.
-For larger grids, omit `solver` and `surface` in this command.
+The additional `complete/recipe.json` can preserve CPU solver and surface
+settings. It requires at most 22,369,621 nodes. For `fibre-maps`, the
+limit is 16,777,216 nodes with at least four samples on each axis.
+Outside the applicable range, omit `solver` and `surface` in this command.
 Pass `complete/prepare.json` to `scroll prepare` for bounded preparation.
 Select a solver within its documented grid and memory limits. Prediction batches
 are limited to 16,384 windows. The host retains one model window at a

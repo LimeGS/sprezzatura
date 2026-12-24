@@ -1,0 +1,3 @@
+galerkin_checks err_coarse=6.94385e-12 err_slab=5.85119e-14
+control order=2 z_slabs=3 iters=266,267,266 rel_ind=7.98153e-13,7.23229e-13,7.98153e-13 dpos=0.250648 dneg=0.250648 dwrong=-0.250648
+controls=PASS

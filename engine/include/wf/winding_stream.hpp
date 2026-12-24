@@ -18,6 +18,7 @@ namespace wf::flow {
 /// RunOptions::binary_sha256 and one device per worker, separated by commas.
 /// Keep all inputs immutable. A mismatch on a published grid throws without
 /// replacing it. The JSON result reports READY or PAUSED.
+/// A nonempty precision_profile overrides the inherited file for this call only.
 std::string winding_stream(const Path& config,const Path& provider,const Path& checkpoint,
-                           const std::string& devices,const RunOptions&);
+                           const std::string& devices,const RunOptions&,const Path& precision_profile = {});
 } // namespace wf::flow

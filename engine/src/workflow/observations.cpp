@@ -1,4 +1,5 @@
 #include "../solvers/field_team.hpp"
+#include "wf/arrays.hpp"
 #include "wf/observations.hpp"
 #include "wf/prediction.hpp"
 #include "prepare_detail.hpp"
@@ -9,6 +10,7 @@
 #include <functional>
 #include <numbers>
 #include <numeric>
+#include <optional>
 #include <stdexcept>
 #include <utility>
 
@@ -1181,6 +1183,726 @@ Observations winding_tiles(std::span<const WindingTile> input, Shape shape, cons
     auto out = assemble(tiles, synced, shape, step, confidence_weights, unobserved_weight);
     if (signs) *signs = std::move(synced);
     return out;
+}
+
+void inpaint_target(Observations& obs, std::size_t passes) {
+    if (!passes) return;
+    require(passes <= 64, "inpaint_target passes must be in [0, 64]");
+    const auto shape = scalar_shape(obs.mask);
+    const std::size_t nz = shape[0], ny = shape[1], nx = shape[2];
+    const std::size_t plane = ny * nx, nodes = nz * plane;
+    require(obs.target.shape == std::vector<std::size_t>{nz, ny, nx, 3} &&
+            obs.target.data.size() == nodes * 3, "inpaint_target shape mismatch");
+    std::vector<unsigned char> valid(nodes, 0), valid_next(nodes, 0);
+    for (std::size_t i = 0; i < nodes; ++i) {
+        const double m = obs.mask.data[i];
+        require(m == 0. || m == 1., "inpaint_target mask must be binary");
+        valid[i] = (m != 0.) ? 1 : 0;
+    }
+    std::vector<double> cur = obs.target.data, next(nodes * 3, 0.);
+    for (std::size_t pass = 0; pass < passes; ++pass) {
+        for (std::size_t z = 0; z < nz; ++z) {
+            for (std::size_t y = 0; y < ny; ++y) {
+                const std::size_t rb = z * plane + y * nx;
+                for (std::size_t x = 0; x < nx; ++x) {
+                    const std::size_t i = rb + x;
+                    if (obs.mask.data[i] != 0.) {
+                        next[3*i] = cur[3*i];
+                        next[3*i+1] = cur[3*i+1];
+                        next[3*i+2] = cur[3*i+2];
+                        valid_next[i] = 1;
+                        continue;
+                    }
+                    double s0 = 0., s1 = 0., s2 = 0.;
+                    int cnt = 0;
+                    auto acc = [&](std::size_t j) {
+                        if (valid[j]) {
+                            s0 += cur[3*j]; s1 += cur[3*j+1]; s2 += cur[3*j+2];
+                            ++cnt;
+                        }
+                    };
+                    if (x > 0) acc(i - 1);
+                    if (x + 1 < nx) acc(i + 1);
+                    if (y > 0) acc(i - nx);
+                    if (y + 1 < ny) acc(i + nx);
+                    if (z > 0) acc(i - plane);
+                    if (z + 1 < nz) acc(i + plane);
+                    if (cnt > 0) {
+                        const double inv = 1. / double(cnt);
+                        next[3*i] = s0 * inv;
+                        next[3*i+1] = s1 * inv;
+                        next[3*i+2] = s2 * inv;
+                        valid_next[i] = 1;
+                    } else {
+                        next[3*i] = 0.; next[3*i+1] = 0.; next[3*i+2] = 0.;
+                        valid_next[i] = 0;
+                    }
+                }
+            }
+        }
+        cur.swap(next);
+        valid.swap(valid_next);
+    }
+    obs.target.data = std::move(cur);
+}
+
+void validate_ct_pitch_options(const CtPitchOptions& o) {
+    auto fin = [](double v) { return std::isfinite(v); };
+    require(fin(o.min_pitch_um) && fin(o.max_pitch_um) && fin(o.window_um) &&
+            fin(o.probe_spacing_um) && fin(o.min_prominence) && fin(o.min_coherence) &&
+            fin(o.min_obs_fraction) && fin(o.min_scale) && fin(o.max_scale) &&
+            fin(o.prior_weight), "ct_pitch options must be finite");
+    require(o.min_pitch_um > 0.0, "ct_pitch min_pitch_um must be positive");
+    require(o.max_pitch_um > o.min_pitch_um, "ct_pitch max_pitch_um must exceed min_pitch_um");
+    require(o.window_um >= 2.0 * o.max_pitch_um, "ct_pitch window_um must be at least 2 * max_pitch_um");
+    require(o.probe_spacing_um > 0.0, "ct_pitch probe_spacing_um must be positive");
+    require(o.min_prominence > 0.0 && o.min_prominence <= 1.0, "ct_pitch min_prominence must be in (0, 1]");
+    require(o.min_coherence > 0.0 && o.min_coherence <= 1.0, "ct_pitch min_coherence must be in (0, 1]");
+    require(o.min_obs_fraction > 0.0 && o.min_obs_fraction <= 1.0, "ct_pitch min_obs_fraction must be in (0, 1]");
+    require(o.min_scale > 0.0 && o.min_scale <= 1.0 && o.max_scale >= 1.0 && o.max_scale >= o.min_scale,
+            "ct_pitch requires 0 < min_scale <= 1 <= max_scale");
+    require(o.smooth_passes <= 64, "ct_pitch smooth_passes must be in [0, 64]");
+    require(o.prior_weight >= 0.0, "ct_pitch prior_weight must be nonnegative");
+}
+
+double prep::CtPitchField::sample(std::size_t z, std::size_t y, std::size_t x) const {
+    const std::size_t idx[3]{z, y, x};
+    std::size_t i0[3]{}, i1[3]{};
+    double t[3]{};
+    for (std::size_t a = 0; a < 3; ++a) {
+        if (p_shape[a] <= 1) {
+            i0[a] = i1[a] = 0;
+            t[a] = 0.0;
+        } else {
+            const std::size_t k = std::min(idx[a] / stride[a], p_shape[a] - 2);
+            const std::size_t c0 = coords[a][k];
+            const std::size_t c1 = coords[a][k + 1];
+            i0[a] = k;
+            i1[a] = k + 1;
+            t[a] = c1 > c0 ? static_cast<double>(idx[a] - c0) / static_cast<double>(c1 - c0) : 0.0;
+        }
+    }
+    const std::size_t py = p_shape[1], px = p_shape[2];
+    double value = 0.0;
+    for (std::size_t dz = 0; dz < 2; ++dz) {
+        const std::size_t iz = dz ? i1[0] : i0[0];
+        const double wz = dz ? t[0] : (1.0 - t[0]);
+        for (std::size_t dy = 0; dy < 2; ++dy) {
+            const std::size_t iy = dy ? i1[1] : i0[1];
+            const double wy = wz * (dy ? t[1] : (1.0 - t[1]));
+            for (std::size_t dx = 0; dx < 2; ++dx) {
+                const std::size_t ix = dx ? i1[2] : i0[2];
+                const double wx = wy * (dx ? t[2] : (1.0 - t[2]));
+                value += wx * scale[(iz * py + iy) * px + ix];
+            }
+        }
+    }
+    return value;
+}
+
+namespace {
+
+struct PitchHit {
+    double pitch_um = 0.0;
+    double prominence = 0.0;
+};
+
+double quantile_sorted(const Doubles& sorted, double q) {
+    if (sorted.empty()) return 0.0;
+    const double pos = static_cast<double>(sorted.size() - 1) * q;
+    const std::size_t i = static_cast<std::size_t>(pos);
+    const std::size_t j = std::min(i + 1, sorted.size() - 1);
+    return std::lerp(sorted[i], sorted[j], pos - static_cast<double>(i));
+}
+
+double median_copy(Doubles values) {
+    if (values.empty()) return 0.0;
+    std::sort(values.begin(), values.end());
+    return quantile_sorted(values, 0.5);
+}
+
+std::optional<PitchHit> estimate_ct_pitch_1d(const Doubles& y, double ds,
+                                             double min_pitch_um, double max_pitch_um,
+                                             double min_prominence) {
+    const std::size_t n = y.size();
+    if (n < 8) return std::nullopt;
+    double sum = 0.0;
+    for (double v : y) sum += v;
+    const double mean_y = sum / static_cast<double>(n);
+    double var_y = 0.0;
+    for (double v : y) {
+        const double d = v - mean_y;
+        var_y += d * d;
+    }
+    if (std::sqrt(var_y / static_cast<double>(n)) <= 1.e-6) return std::nullopt;
+
+    const double width_ratio = max_pitch_um / ds;
+    const std::size_t width = (width_ratio >= static_cast<double>(n))
+        ? n
+        : std::clamp<std::size_t>(static_cast<std::size_t>(std::llround(width_ratio)), 3, n);
+    const std::size_t half_w = width / 2;
+    auto clamped = [&](std::size_t i) -> double {
+        const std::size_t clamped_i = std::clamp<std::size_t>(i, half_w, n - 1 + half_w) - half_w;
+        return y[clamped_i];
+    };
+    Doubles x(n, 0.0);
+    double run = 0.0;
+    for (std::size_t i = 0; i < width; ++i) run += clamped(i);
+    double mean_x = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        x[i] = y[i] - run / static_cast<double>(width);
+        mean_x += x[i];
+        run += clamped(i + width) - clamped(i);
+    }
+    mean_x /= static_cast<double>(n);
+    for (double& v : x) v -= mean_x;
+
+    const std::size_t lo = std::max<std::size_t>(2, static_cast<std::size_t>(std::ceil(min_pitch_um / ds)));
+    const std::size_t hi = std::min<std::size_t>(
+        n / 2, static_cast<std::size_t>(std::floor(max_pitch_um / ds)) + 1);
+    if (hi <= lo + 1) return std::nullopt;
+
+    Doubles corr(hi + 1, 0.0);
+    corr[0] = 1.0;
+    for (std::size_t lag = 1; lag <= hi; ++lag) {
+        double num = 0.0, ea = 0.0, eb = 0.0;
+        const std::size_t count = n - lag;
+        for (std::size_t i = 0; i < count; ++i) {
+            const double a = x[i];
+            const double b = x[i + lag];
+            num += a * b;
+            ea += a * a;
+            eb += b * b;
+        }
+        corr[lag] = (ea > 1.e-18 && eb > 1.e-18) ? num / std::sqrt(ea * eb) : 0.0;
+    }
+
+    struct Peak {
+        std::size_t lag = 0;
+        double value = 0.0;
+        double prominence = 0.0;
+    };
+    std::vector<Peak> peaks;
+    double trough = corr[1];
+    double best_corr = -1.0;
+    for (std::size_t k = 2; k < hi; ++k) {
+        const double prom = corr[k] - trough;
+        if (k >= lo && corr[k] > corr[k - 1] && corr[k] >= corr[k + 1] &&
+            corr[k] > 0.0 && prom >= min_prominence) {
+            peaks.push_back({k, corr[k], prom});
+            best_corr = std::max(best_corr, corr[k]);
+        }
+        trough = std::min(trough, corr[k]);
+    }
+    if (peaks.empty()) return std::nullopt;
+    for (const Peak& p : peaks) {
+        if (p.value >= 0.75 * best_corr) {
+            const double a = corr[p.lag - 1];
+            const double b = corr[p.lag];
+            const double c = corr[p.lag + 1];
+            const double denom = a - 2.0 * b + c;
+            const double delta = (std::abs(denom) > 1.e-12)
+                ? std::clamp(0.5 * (a - c) / denom, -0.5, 0.5)
+                : 0.0;
+            return PitchHit{ds * (static_cast<double>(p.lag) + delta), p.prominence};
+        }
+    }
+    return std::nullopt;
+}
+
+template<class T>
+void init_coarse_lattice(Shape shape, const Geometry& geo, const CtPitchOptions& opt, T& field) {
+    for (std::size_t a = 0; a < 3; ++a) {
+        const double sp = geo.spacing[2 - a];
+        const double ratio = opt.probe_spacing_um / sp;
+        const std::size_t st = (ratio >= static_cast<double>(shape[a]))
+            ? shape[a]
+            : std::max<std::size_t>(1, static_cast<std::size_t>(std::llround(ratio)));
+        field.stride[a] = st;
+        auto& coords = field.coords[a];
+        coords.clear();
+        if (shape[a] <= 1) {
+            coords.push_back(0);
+        } else {
+            for (std::size_t c = 0; c < shape[a] - 1; c += st) coords.push_back(c);
+            coords.push_back(shape[a] - 1);
+        }
+        field.p_shape[a] = coords.size();
+    }
+}
+
+struct FieldTileView {
+    const double* target = nullptr;
+    const double* mask = nullptr;
+    Shape lo{};
+    Shape hi{};
+};
+
+struct CtTileView {
+    const double* data = nullptr;
+    Shape lo{};
+    Shape hi{};
+};
+
+template<class FetchField, class FetchCt>
+prep::CtPitchField compute_coarse_scale_field(Shape shape, const Geometry& geo, double sheet_step,
+                                              Shape ct_shape, const Geometry& ct_geo,
+                                              const CtPitchOptions& opt,
+                                              FetchField&& fetch_field, FetchCt&& fetch_ct,
+                                              const std::function<bool()>& stop) {
+    validate(geo, sheet_step);
+    validate(ct_geo, sheet_step);
+    validate_ct_pitch_options(opt);
+    for (std::size_t a = 0; a < 3; ++a) {
+        require(shape[a] >= 2, "ct_pitch requires field grid extents >= 2");
+        require(ct_shape[a] >= 2, "ct_pitch requires CT grid extents >= 2");
+    }
+
+    prep::CtPitchField field;
+    init_coarse_lattice(shape, geo, opt, field);
+    const std::size_t pz_n = field.p_shape[0], py_n = field.p_shape[1], px_n = field.p_shape[2];
+    const std::size_t p_nodes = pz_n * py_n * px_n;
+    field.scale.assign(p_nodes, 1.0);
+    field.report.probes_total = p_nodes;
+
+    std::vector<unsigned char> valid(p_nodes, 0);
+    Doubles u0(p_nodes, 0.0), w0(p_nodes, 0.0);
+    Doubles raw_scales, raw_pitches;
+
+    const double ds = std::min({ct_geo.spacing[0], ct_geo.spacing[1], ct_geo.spacing[2]});
+    auto safe_steps = [](double ratio, std::size_t lo_v, std::size_t hi_v) -> std::size_t {
+        if (!(ratio > static_cast<double>(lo_v))) return lo_v;
+        if (ratio >= static_cast<double>(hi_v)) return hi_v;
+        return std::clamp<std::size_t>(static_cast<std::size_t>(std::llround(ratio)), lo_v, hi_v);
+    };
+    const std::size_t half_steps = safe_steps(0.5 * opt.window_um / ds, 4, std::size_t{1} << 20);
+    const std::size_t sample_count = 2 * half_steps + 1;
+    const double half_reach_um = static_cast<double>(half_steps) * ds;
+    Doubles ct_profile(sample_count, 0.0);
+
+    // Keep each temporary CT crop comfortably below arrays::max_values (~64M doubles).
+    const double max_crop_um = std::min(2048.0, 240.0 * ds);
+    const double block_um = std::max(opt.probe_spacing_um, max_crop_um);
+    std::size_t pb[3]{};
+    for (std::size_t a = 0; a < 3; ++a)
+        pb[a] = safe_steps(block_um / opt.probe_spacing_um, 1, 64);
+
+    auto clamp_lo = [](double val, std::size_t dim) -> std::size_t {
+        if (val <= 0.0) return 0;
+        const double max_v = static_cast<double>(dim - 1);
+        return val >= max_v ? dim - 1 : static_cast<std::size_t>(std::floor(val));
+    };
+    auto clamp_hi = [](double val, std::size_t dim) -> std::size_t {
+        if (val <= 0.0) return 1;
+        const double max_v = static_cast<double>(dim);
+        const double c = std::ceil(val) + 1.0;
+        return c >= max_v ? dim : static_cast<std::size_t>(c);
+    };
+
+    struct PendingProbe {
+        std::size_t pidx = 0;
+        Vec p0{};
+        Vec n_probe{};
+    };
+    std::vector<PendingProbe> pending;
+
+    for (std::size_t bz = 0; bz < pz_n; bz += pb[0]) {
+        const std::size_t bz_hi = std::min(pz_n, bz + pb[0]);
+        for (std::size_t by = 0; by < py_n; by += pb[1]) {
+            const std::size_t by_hi = std::min(py_n, by + pb[1]);
+            for (std::size_t bx = 0; bx < px_n; bx += pb[2]) {
+                if (stop && stop()) {
+                    field.stopped = true;
+                    return field;
+                }
+                const std::size_t bx_hi = std::min(px_n, bx + pb[2]);
+
+                Shape f_lo{}, f_hi{}, c_lo{}, c_hi{};
+                const std::size_t p_lo_arr[3]{bz, by, bx};
+                const std::size_t p_hi_arr[3]{bz_hi, by_hi, bx_hi};
+                for (std::size_t a = 0; a < 3; ++a) {
+                    const std::size_t xyz_a = 2 - a;
+                    const double phys_lo = geo.origin[xyz_a] +
+                        static_cast<double>(field.coords[a][p_lo_arr[a]]) * geo.spacing[xyz_a] - half_reach_um;
+                    const double phys_hi = geo.origin[xyz_a] +
+                        static_cast<double>(field.coords[a][p_hi_arr[a] - 1]) * geo.spacing[xyz_a] + half_reach_um;
+                    const double f_u0 = (phys_lo - geo.origin[xyz_a]) / geo.spacing[xyz_a] - 2.0;
+                    const double f_u1 = (phys_hi - geo.origin[xyz_a]) / geo.spacing[xyz_a] + 2.0;
+                    f_lo[a] = clamp_lo(f_u0, shape[a]);
+                    f_hi[a] = std::max(f_lo[a] + 1, clamp_hi(f_u1, shape[a]));
+
+                    const double c_u0 = (phys_lo - ct_geo.origin[xyz_a]) / ct_geo.spacing[xyz_a] - 2.0;
+                    const double c_u1 = (phys_hi - ct_geo.origin[xyz_a]) / ct_geo.spacing[xyz_a] + 2.0;
+                    c_lo[a] = clamp_lo(c_u0, ct_shape[a]);
+                    c_hi[a] = std::max(c_lo[a] + 1, clamp_hi(c_u1, ct_shape[a]));
+                }
+
+                const FieldTileView ft = fetch_field(f_lo, f_hi);
+                const std::size_t f_sy = ft.hi[1] - ft.lo[1];
+                const std::size_t f_sx = ft.hi[2] - ft.lo[2];
+                pending.clear();
+
+                for (std::size_t pz = bz; pz < bz_hi; ++pz) {
+                    const std::size_t fz = field.coords[0][pz];
+                    const std::size_t fz0 = fz > 0 ? fz - 1 : 0;
+                    const std::size_t fz1 = std::min(shape[0] - 1, fz + 1);
+                    for (std::size_t py = by; py < by_hi; ++py) {
+                        const std::size_t fy = field.coords[1][py];
+                        const std::size_t fy0 = fy > 0 ? fy - 1 : 0;
+                        const std::size_t fy1 = std::min(shape[1] - 1, fy + 1);
+                        for (std::size_t px = bx; px < bx_hi; ++px) {
+                            const std::size_t fx = field.coords[2][px];
+                            const std::size_t fx0 = fx > 0 ? fx - 1 : 0;
+                            const std::size_t fx1 = std::min(shape[2] - 1, fx + 1);
+                            double tx = 0.0, ty = 0.0, tz = 0.0;
+                            for (std::size_t zz = fz0; zz <= fz1; ++zz) {
+                                for (std::size_t yy = fy0; yy <= fy1; ++yy) {
+                                    for (std::size_t xx = fx0; xx <= fx1; ++xx) {
+                                        const std::size_t li = ((zz - ft.lo[0]) * f_sy + (yy - ft.lo[1])) * f_sx +
+                                                               (xx - ft.lo[2]);
+                                        if (ft.mask[li] != 0.0) {
+                                            tx += ft.target[3 * li];
+                                            ty += ft.target[3 * li + 1];
+                                            tz += ft.target[3 * li + 2];
+                                        }
+                                    }
+                                }
+                            }
+                            const double tnorm = std::sqrt(tx * tx + ty * ty + tz * tz);
+                            if (tnorm <= 1.e-12) continue;
+                            const std::size_t pidx = (pz * py_n + py) * px_n + px;
+                            const Vec p0{
+                                geo.origin[0] + static_cast<double>(fx) * geo.spacing[0],
+                                geo.origin[1] + static_cast<double>(fy) * geo.spacing[1],
+                                geo.origin[2] + static_cast<double>(fz) * geo.spacing[2]
+                            };
+                            pending.push_back({pidx, p0, {tx / tnorm, ty / tnorm, tz / tnorm}});
+                        }
+                    }
+                }
+                if (pending.empty()) continue;
+
+                const CtTileView ct = fetch_ct(c_lo, c_hi);
+                const std::size_t c_sy = ct.hi[1] - ct.lo[1];
+                const std::size_t c_sx = ct.hi[2] - ct.lo[2];
+
+                for (const PendingProbe& pr : pending) {
+                    bool inside = true;
+                    double sum_coh = 0.0, sum_wsm_rate = 0.0;
+                    std::size_t obs_cnt = 0;
+
+                    for (std::size_t k = 0; k < sample_count; ++k) {
+                        const double step_um = (static_cast<double>(k) - static_cast<double>(half_steps)) * ds;
+                        const double px_um = pr.p0[0] + step_um * pr.n_probe[0];
+                        const double py_um = pr.p0[1] + step_um * pr.n_probe[1];
+                        const double pz_um = pr.p0[2] + step_um * pr.n_probe[2];
+
+                        const double cx_f = (px_um - ct_geo.origin[0]) / ct_geo.spacing[0];
+                        const double cy_f = (py_um - ct_geo.origin[1]) / ct_geo.spacing[1];
+                        const double cz_f = (pz_um - ct_geo.origin[2]) / ct_geo.spacing[2];
+                        const double fx_f = (px_um - geo.origin[0]) / geo.spacing[0];
+                        const double fy_f = (py_um - geo.origin[1]) / geo.spacing[1];
+                        const double fz_f = (pz_um - geo.origin[2]) / geo.spacing[2];
+
+                        if (!(cx_f >= 0.0 && cx_f <= static_cast<double>(ct_shape[2] - 1) &&
+                              cy_f >= 0.0 && cy_f <= static_cast<double>(ct_shape[1] - 1) &&
+                              cz_f >= 0.0 && cz_f <= static_cast<double>(ct_shape[0] - 1) &&
+                              fx_f >= 0.0 && fx_f <= static_cast<double>(shape[2] - 1) &&
+                              fy_f >= 0.0 && fy_f <= static_cast<double>(shape[1] - 1) &&
+                              fz_f >= 0.0 && fz_f <= static_cast<double>(shape[0] - 1))) {
+                            inside = false;
+                            break;
+                        }
+
+                        const std::size_t cx0 = std::min(ct_shape[2] - 2, static_cast<std::size_t>(std::floor(cx_f)));
+                        const std::size_t cy0 = std::min(ct_shape[1] - 2, static_cast<std::size_t>(std::floor(cy_f)));
+                        const std::size_t cz0 = std::min(ct_shape[0] - 2, static_cast<std::size_t>(std::floor(cz_f)));
+                        const double tx = cx_f - static_cast<double>(cx0);
+                        const double ty = cy_f - static_cast<double>(cy0);
+                        const double tz = cz_f - static_cast<double>(cz0);
+                        double cval = 0.0;
+                        for (std::size_t dz = 0; dz < 2; ++dz) {
+                            const std::size_t lz = cz0 + dz - ct.lo[0];
+                            const double wz = dz ? tz : (1.0 - tz);
+                            for (std::size_t dy = 0; dy < 2; ++dy) {
+                                const std::size_t ly = cy0 + dy - ct.lo[1];
+                                const double wy = wz * (dy ? ty : (1.0 - ty));
+                                for (std::size_t dx = 0; dx < 2; ++dx) {
+                                    const std::size_t lx = cx0 + dx - ct.lo[2];
+                                    const double wx = wy * (dx ? tx : (1.0 - tx));
+                                    cval += wx * ct.data[(lz * c_sy + ly) * c_sx + lx];
+                                }
+                            }
+                        }
+                        if (!std::isfinite(cval)) {
+                            inside = false;
+                            break;
+                        }
+                        ct_profile[k] = cval;
+
+                        const std::size_t fnx = std::min(shape[2] - 1, static_cast<std::size_t>(std::llround(fx_f)));
+                        const std::size_t fny = std::min(shape[1] - 1, static_cast<std::size_t>(std::llround(fy_f)));
+                        const std::size_t fnz = std::min(shape[0] - 1, static_cast<std::size_t>(std::llround(fz_f)));
+                        const std::size_t fli = ((fnz - ft.lo[0]) * f_sy + (fny - ft.lo[1])) * f_sx + (fnx - ft.lo[2]);
+                        if (ft.mask[fli] != 0.0) {
+                            const double v0 = ft.target[3 * fli];
+                            const double v1 = ft.target[3 * fli + 1];
+                            const double v2 = ft.target[3 * fli + 2];
+                            const double vm = std::sqrt(v0 * v0 + v1 * v1 + v2 * v2);
+                            if (vm > 1.e-12) {
+                                const double proj = v0 * pr.n_probe[0] + v1 * pr.n_probe[1] + v2 * pr.n_probe[2];
+                                sum_coh += proj / vm;
+                                sum_wsm_rate += proj / sheet_step;
+                                ++obs_cnt;
+                            }
+                        }
+                    }
+
+                    if (!inside || obs_cnt == 0) continue;
+                    const double obs_frac = static_cast<double>(obs_cnt) / static_cast<double>(sample_count);
+                    const double mean_coh = sum_coh / static_cast<double>(obs_cnt);
+                    const double wsm_rate = sum_wsm_rate / static_cast<double>(obs_cnt);
+                    if (obs_frac < opt.min_obs_fraction || mean_coh < opt.min_coherence || wsm_rate <= 1.e-9)
+                        continue;
+
+                    const auto hit = estimate_ct_pitch_1d(
+                        ct_profile, ds, opt.min_pitch_um, opt.max_pitch_um, opt.min_prominence);
+                    if (!hit) continue;
+                    const double raw_scale = (1.0 / hit->pitch_um) / wsm_rate;
+                    if (!std::isfinite(raw_scale) || raw_scale < opt.min_scale || raw_scale > opt.max_scale)
+                        continue;
+
+                    valid[pr.pidx] = 1;
+                    u0[pr.pidx] = std::log(raw_scale);
+                    w0[pr.pidx] = hit->prominence;
+                    raw_scales.push_back(raw_scale);
+                    raw_pitches.push_back(hit->pitch_um);
+                }
+            }
+        }
+    }
+
+    field.report.probes_valid = raw_scales.size();
+    if (raw_scales.empty()) return field;
+
+    Doubles u_filt = u0;
+    Doubles nb_vals;
+    nb_vals.reserve(27);
+    for (std::size_t pz = 0; pz < pz_n; ++pz) {
+        const std::size_t z0 = pz > 0 ? pz - 1 : 0;
+        const std::size_t z1 = std::min(pz_n - 1, pz + 1);
+        for (std::size_t py = 0; py < py_n; ++py) {
+            const std::size_t y0 = py > 0 ? py - 1 : 0;
+            const std::size_t y1 = std::min(py_n - 1, py + 1);
+            for (std::size_t px = 0; px < px_n; ++px) {
+                const std::size_t pidx = (pz * py_n + py) * px_n + px;
+                if (!valid[pidx]) continue;
+                const std::size_t x0 = px > 0 ? px - 1 : 0;
+                const std::size_t x1 = std::min(px_n - 1, px + 1);
+                nb_vals.clear();
+                for (std::size_t zz = z0; zz <= z1; ++zz)
+                    for (std::size_t yy = y0; yy <= y1; ++yy)
+                        for (std::size_t xx = x0; xx <= x1; ++xx) {
+                            const std::size_t j = (zz * py_n + yy) * px_n + xx;
+                            if (valid[j]) nb_vals.push_back(u0[j]);
+                        }
+                if (nb_vals.size() >= 3) u_filt[pidx] = median_copy(nb_vals);
+            }
+        }
+    }
+    u0 = std::move(u_filt);
+
+    Doubles u(p_nodes, 0.0), u_next(p_nodes, 0.0);
+    std::vector<unsigned char> seen = valid, seen_next(p_nodes, 0);
+    for (std::size_t i = 0; i < p_nodes; ++i) u[i] = valid[i] ? u0[i] : 0.0;
+    const std::size_t plane = py_n * px_n;
+    for (std::size_t pass = 0; pass < opt.smooth_passes; ++pass) {
+        for (std::size_t pz = 0; pz < pz_n; ++pz) {
+            for (std::size_t py = 0; py < py_n; ++py) {
+                for (std::size_t px = 0; px < px_n; ++px) {
+                    const std::size_t i = (pz * py_n + py) * px_n + px;
+                    double num = 0.0, den = 0.0;
+                    bool has_nb = false;
+                    if (valid[i]) {
+                        const double dw = 2.0 * w0[i];
+                        num += dw * u0[i];
+                        den += dw;
+                    } else {
+                        den += opt.prior_weight;
+                    }
+                    auto acc = [&](std::size_t j) {
+                        if (seen[j]) {
+                            num += u[j];
+                            den += 1.0;
+                            has_nb = true;
+                        }
+                    };
+                    if (px > 0) acc(i - 1);
+                    if (px + 1 < px_n) acc(i + 1);
+                    if (py > 0) acc(i - px_n);
+                    if (py + 1 < py_n) acc(i + px_n);
+                    if (pz > 0) acc(i - plane);
+                    if (pz + 1 < pz_n) acc(i + plane);
+                    if ((valid[i] || has_nb) && den > 0.0) {
+                        u_next[i] = num / den;
+                        seen_next[i] = 1;
+                    } else {
+                        u_next[i] = 0.0;
+                        seen_next[i] = 0;
+                    }
+                }
+            }
+        }
+        u.swap(u_next);
+        seen.swap(seen_next);
+    }
+
+    for (std::size_t i = 0; i < p_nodes; ++i)
+        field.scale[i] = std::clamp(std::exp(u[i]), opt.min_scale, opt.max_scale);
+
+    std::sort(raw_scales.begin(), raw_scales.end());
+    std::sort(raw_pitches.begin(), raw_pitches.end());
+    field.report.median_scale = quantile_sorted(raw_scales, 0.5);
+    field.report.p10_scale = quantile_sorted(raw_scales, 0.1);
+    field.report.p90_scale = quantile_sorted(raw_scales, 0.9);
+    field.report.median_pitch_um = quantile_sorted(raw_pitches, 0.5);
+    return field;
+}
+
+void apply_ct_pitch_field_resident(Observations& obs, Shape shape, const prep::CtPitchField& field) {
+    if (field.report.probes_valid == 0) return;
+    const std::size_t nz = shape[0], ny = shape[1], nx = shape[2];
+    for (std::size_t z = 0; z < nz; ++z) {
+        for (std::size_t y = 0; y < ny; ++y) {
+            const std::size_t rb = (z * ny + y) * nx;
+            for (std::size_t x = 0; x < nx; ++x) {
+                const std::size_t i = rb + x;
+                if (obs.mask.data[i] != 0.0) {
+                    const double s = field.sample(z, y, x);
+                    obs.target.data[3 * i] *= s;
+                    obs.target.data[3 * i + 1] *= s;
+                    obs.target.data[3 * i + 2] *= s;
+                }
+            }
+        }
+    }
+}
+
+Shape validate_obs_for_ct_pitch(const Observations& obs) {
+    const Shape shape = scalar_shape(obs.mask);
+    const std::size_t nodes = shape[0] * shape[1] * shape[2];
+    require(obs.target.shape == std::vector<std::size_t>{shape[0], shape[1], shape[2], 3} &&
+            obs.target.data.size() == nodes * 3, "ct_pitch target shape mismatch");
+    finite(obs.target);
+    for (double m : obs.mask.data) require(m == 0.0 || m == 1.0, "ct_pitch mask must be binary");
+    return shape;
+}
+
+} // namespace
+
+CtPitchReport correct_target_pitch_from_ct(Observations& obs, const Geometry& geometry,
+                                           double sheet_step, const Array& ct,
+                                           const Geometry& ct_geometry,
+                                           const CtPitchOptions& options) {
+    const Shape shape = validate_obs_for_ct_pitch(obs);
+    const Shape ct_shape = scalar_shape(ct);
+    auto fetch_field = [&](Shape lo, Shape hi) -> FieldTileView {
+        (void)lo;
+        (void)hi;
+        return {obs.target.data.data(), obs.mask.data.data(), {0, 0, 0}, shape};
+    };
+    auto fetch_ct = [&](Shape lo, Shape hi) -> CtTileView {
+        (void)lo;
+        (void)hi;
+        return {ct.data.data(), {0, 0, 0}, ct_shape};
+    };
+    const auto field = compute_coarse_scale_field(
+        shape, geometry, sheet_step, ct_shape, ct_geometry, options, fetch_field, fetch_ct, {});
+    apply_ct_pitch_field_resident(obs, shape, field);
+    return field.report;
+}
+
+CtPitchReport correct_target_pitch_from_ct(Observations& obs, const Geometry& geometry,
+                                           double sheet_step, const Path& ct_path,
+                                           const Geometry& ct_geometry,
+                                           const CtPitchOptions& options) {
+    const Shape shape = validate_obs_for_ct_pitch(obs);
+    ArrayReader ct_reader(ct_path);
+    const auto& dims = ct_reader.shape();
+    require(dims.size() == 3, "ct_pitch CT must be a 3D array");
+    const Shape ct_shape{dims[0], dims[1], dims[2]};
+    Array ct_buf;
+    auto fetch_field = [&](Shape lo, Shape hi) -> FieldTileView {
+        (void)lo;
+        (void)hi;
+        return {obs.target.data.data(), obs.mask.data.data(), {0, 0, 0}, shape};
+    };
+    auto fetch_ct = [&](Shape lo, Shape hi) -> CtTileView {
+        ct_buf = ct_reader.crop(lo, hi);
+        return {ct_buf.data.data(), lo, hi};
+    };
+    const auto field = compute_coarse_scale_field(
+        shape, geometry, sheet_step, ct_shape, ct_geometry, options, fetch_field, fetch_ct, {});
+    apply_ct_pitch_field_resident(obs, shape, field);
+    return field.report;
+}
+
+CtPitchOptions prep::parse_ct_pitch_options(const Json& obj) {
+    const auto& map = obj.object();
+    static constexpr std::string_view allowed[]{
+        "ct", "ct_grid", "min_pitch_um", "max_pitch_um", "window_um", "probe_spacing_um",
+        "min_prominence", "min_coherence", "min_obs_fraction", "min_scale", "max_scale",
+        "smooth_passes", "prior_weight"
+    };
+    for (const auto& [k, v] : map) {
+        (void)v;
+        require(std::find(std::begin(allowed), std::end(allowed), k) != std::end(allowed),
+                "unknown ct_pitch option");
+    }
+    CtPitchOptions opt;
+    auto set_d = [&](const char* k, double& dst) {
+        if (obj.has(k)) dst = obj.at(k).number();
+    };
+    set_d("min_pitch_um", opt.min_pitch_um);
+    set_d("max_pitch_um", opt.max_pitch_um);
+    set_d("window_um", opt.window_um);
+    set_d("probe_spacing_um", opt.probe_spacing_um);
+    set_d("min_prominence", opt.min_prominence);
+    set_d("min_coherence", opt.min_coherence);
+    set_d("min_obs_fraction", opt.min_obs_fraction);
+    set_d("min_scale", opt.min_scale);
+    set_d("max_scale", opt.max_scale);
+    set_d("prior_weight", opt.prior_weight);
+    if (obj.has("smooth_passes")) opt.smooth_passes = obj.at("smooth_passes").size_value();
+    validate_ct_pitch_options(opt);
+    return opt;
+}
+
+prep::CtPitchField prep::build_ct_pitch_field_disk(const Path& target_path, const Path& observed_path,
+                                                   Shape shape, const Geometry& geo, double sheet_step,
+                                                   const Path& ct_path, const Geometry& ct_geo,
+                                                   const CtPitchOptions& opt,
+                                                   const std::function<bool()>& stop) {
+    ArrayReader target_r(target_path);
+    ArrayReader mask_r(observed_path);
+    ArrayReader ct_r(ct_path);
+    const auto& cd = ct_r.shape();
+    require(cd.size() == 3, "ct_pitch CT must be a 3D array");
+    const Shape ct_shape{cd[0], cd[1], cd[2]};
+    Array t_buf, m_buf, c_buf;
+    auto fetch_field = [&](Shape lo, Shape hi) -> FieldTileView {
+        const std::size_t t_lo[4]{lo[0], lo[1], lo[2], 0};
+        const std::size_t t_hi[4]{hi[0], hi[1], hi[2], 3};
+        t_buf = target_r.crop(std::span<const std::size_t>(t_lo, 4), std::span<const std::size_t>(t_hi, 4));
+        m_buf = mask_r.crop(lo, hi);
+        return {t_buf.data.data(), m_buf.data.data(), lo, hi};
+    };
+    auto fetch_ct = [&](Shape lo, Shape hi) -> CtTileView {
+        c_buf = ct_r.crop(lo, hi);
+        return {c_buf.data.data(), lo, hi};
+    };
+    return compute_coarse_scale_field(
+        shape, geo, sheet_step, ct_shape, ct_geo, opt, fetch_field, fetch_ct, stop);
 }
 
 } // namespace wf::flow

@@ -82,6 +82,7 @@ int provider(char** argv) {
                         qual.data[2*i+1]=0;
                     }
                 }
+                if (mode=="bad-layout") qual.shape={2,size,size,size};
                 save_array(dir/"qual.npy",qual,"<f4");
             }
         }
@@ -141,7 +142,7 @@ void winding_case(const Path& root,const Path& exe,bool keep=false) {
     }
 }
 
-void presence_case(const Path& root,const Path& exe) {
+void presence_case(const Path& root,const Path& exe,bool keep=false) {
     Array ct{{6,8,56},std::vector<double>(6*8*56)};
     for (std::size_t i=0;i<ct.data.size();++i) ct.data[i]=i%56;
     save_array(root/"scan.npy",ct,"|u1");
@@ -175,6 +176,7 @@ void presence_case(const Path& root,const Path& exe) {
             }
         }
     }
+    if (keep) fs::copy_file(config,root/"wide.json");
     // This selection has only three native samples in Z. Preserve inference
     // and require explicit opt-in for any presence-only reconstruction.
     std::ofstream(config)<<R"({"schema":"sprezzatura-native-v1","frame":"test",
@@ -201,8 +203,13 @@ void presence_case(const Path& root,const Path& exe) {
     check(receipt.at("outputs").at("prepare-presence-only.json").str()==
           file_hash(dir/"prepare-presence-only.json"),"unbound presence opt-in");
     check(tiles().dump()==report.dump(),"rechecking narrow inference");
+    if (keep) return;
     std::ofstream(dir/"prepare-presence-only.json")<<"{}";
     reject(tiles);
+    options.output=root/"bad-layout";
+    std::ofstream(weights)<<"bad-layout";
+    reject(tiles);
+    check(!fs::exists(options.output/"complete"),"published channel-first Qual maps");
 }
 
 void qual_case(const Path& root,const Path& exe,bool keep=false) {
@@ -243,6 +250,12 @@ void qual_case(const Path& root,const Path& exe,bool keep=false) {
 int main(int argc,char** argv) try {
     if (argc==6 && std::string(argv[5])=="--tiles") return provider(argv);
     auto exe=fs::canonical(argv[0]);
+    if (argc==3 && std::string(argv[1])=="--parity-fixture") {
+        check(fs::create_directory(argv[2]),"choose a new fixture directory");
+        winding_case(argv[2],exe,true);
+        presence_case(argv[2],exe,true);
+        return 0;
+    }
     if (argc==3 && std::string(argv[1])=="--fixture") {
         check(fs::create_directory(argv[2]),"choose a new fixture directory");
         winding_case(argv[2],exe,true);

@@ -1,6 +1,9 @@
 #include "wf/error.h"
 #include "wf/solve.hpp"
 #include "wf/arrays.hpp"
+#include "wf/pipeline.hpp"
+#include "wf/consensus.hpp"
+#include "transactions.hpp"
 #include "session_grid.hpp"
 
 #include "wf/field.hpp"
@@ -20,13 +23,16 @@
 #include <cstdlib>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include "cuda_field.hpp"
 #include "../solvers/field_cells.hpp"
 #include <fcntl.h>
+#include <iomanip>
 #include <map>
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <sstream>
 #include <stdexcept>
 #include <string_view>
 #include <system_error>
@@ -209,10 +215,13 @@ struct Input {
         request.fixed = fixed.data();
     }
 
-    Input(Index n, const Constraints& c) {
+    Input(Index n, const Stencils& rows) {
         request.nodes = n;
-        stencils({c.lower_nodes, c.lower_coefficients, c.lower_weights, c.lower_targets, {}, c.lower_indptr});
+        stencils(rows);
     }
+
+    Input(Index n, const Constraints& c)
+        : Input(n, Stencils{c.lower_nodes, c.lower_coefficients, c.lower_weights, c.lower_targets, {}, c.lower_indptr}) {}
 
     Input(const Input&) = delete;
     Input& operator=(const Input&) = delete;
@@ -261,7 +270,7 @@ struct Input {
         for (Index i = 0; i < rows; ++i) {
             require(weights[i] >= 0, "negative stencil weight");
             const double g = absent(c.groups) ? -1 : c.groups.data[i];
-            require(g >= -1 && g <= 0x1p53 && std::trunc(g) == g, "invalid stencil group");
+            require(g >= -1 && g < 0x1p63 && std::trunc(g) == g, "invalid stencil group");
             groups.push_back(static_cast<Label>(g));
             if (g >= 0 && weights[i]) members[groups.back()].push_back(i);
             slots.clear();
@@ -712,8 +721,72 @@ template<class Emit> void extra_rows(const Input& in, Emit emit) {
 }
 }  // namespace
 
-Solution solve(const Observations& observations, const Geometry& geometry,
-               const SolveOptions& options, const Constraints& constraints) {
+std::string evaluate_consensus(const Path& config, const Path& output) {
+    const auto j = read_json(config);
+    require(j.at("schema").str() == "consensus-v1" &&
+            j.object().size() == (j.has("center_weights") ? 4U : 3U), "invalid consensus recipe");
+    Recipe r;
+    const auto input = [&](const char* key) {
+        const auto path = config.parent_path() / j.at(key).str();
+        require(std::filesystem::is_regular_file(path), "expected a consensus input file");
+        r.inputs.emplace(path, file_hash(path));
+        return path;
+    };
+    const auto field = load_array(input("field"));
+    require(field.shape.size() == 3 && !field.data.empty() && !field.dtype.ends_with("b1"),
+            "expected a numeric ZYX field");
+    std::copy(field.shape.begin(), field.shape.end(), r.shape.begin());
+    r.constraints.path = input("constraints");
+    const auto c = constraints_for(r, {});
+    const Input in(field.data.size(), Stencils{c.nodes, c.coefficients, c.weights, c.targets, c.groups, c.indptr});
+    std::vector<Row> rows;
+    for (Index i = 0; i < in.request.rows; ++i) {
+        auto& row = rows.emplace_back(Row{in.weights[i], in.targets[i], {}});
+        for (Index k = in.indptr[i]; k < in.indptr[i + 1]; ++k)
+            row.terms.push_back({in.indices[k], in.data[k]});
+    }
+    const ConsensusOperator op(field.data.size(), rows, in.groups);
+    Array residual{{rows.size()}, {}};
+    if (j.has("center_weights")) {
+        const auto center = load_array(input("center_weights"));
+        require(center.shape == residual.shape && !center.dtype.ends_with("b1"), "expected one center weight per row");
+        residual.data = op.residual(field.data, center.data);
+    } else residual.data = op.residual(field.data);
+    confirm_sources(r);
+    transaction::Staging stage(std::filesystem::absolute(output).parent_path());
+    const auto product = stage.path() / "residual.npy";
+    save_array(product, residual);
+    std::ostringstream result;
+    result.imbue(std::locale::classic());
+    result << R"({"schema":"consensus-result-v1","energy":)" << std::setprecision(17) << op.energy(field.data)
+           << R"(,"rows":)" << rows.size() << R"(,"residual_sha256":)" << quote_json(file_hash(product)) << '}';
+    transaction::save_json(stage.path() / "EVALUATION.json", result.str());
+    stage.publish(output);
+    return result.str();
+}
+
+SolveOptions SolveOptions::profile(const std::string& name, const std::string& method) {
+    wf_field_input_v1 input{};
+    wf_schwarz_options_v1 local{};
+    int policy{};
+    if (name.find('\0') != std::string::npos || method.find('\0') != std::string::npos ||
+        wf_solver_profile_v1(name.c_str(), method.c_str(), &input, &policy, &local))
+        throw std::invalid_argument("invalid resident solver profile or method");
+    SolveOptions options;
+    options.method = method;
+    options.rtol = input.rtol;
+    options.maxiter = input.maxiter;
+    options.preconditioner = policy == WF_FIELD_AMG ? "amg" : "jacobi";
+    if (method == "schwarz") {
+        options.local_rtol = local.local_rtol;
+        options.coarse_factor = local.coarse_factor;
+    }
+    return options;
+}
+
+static std::optional<Solution> solve_impl(const Observations& observations, const Geometry& geometry,
+               const SolveOptions& options, const Constraints& constraints,
+               const std::function<int(Index,double)>& progress) {
     const Profile profile(options, constraints);
     // A resident FP64 CUDA solve uses cell rows unless WF_CUDA_CELL_ROWS=0 selects CSR rows.
     // FP32 uses them only on request.
@@ -741,12 +814,34 @@ Solution solve(const Observations& observations, const Geometry& geometry,
             options.coarse_kind == "trilinear" ? WF_SCHWARZ_TRILINEAR : WF_SCHWARZ_AGGREGATION,
             profile.policy, options.restricted, options.reuse_local};
         wf_schwarz_report_v1 report{};
-        if (wf_schwarz_solve_v1(&in.request, &settings, x, n, &report, nullptr, nullptr, error))
+        struct Monitor {
+            const std::function<int(Index,double)>& notify;
+            std::exception_ptr exception{};
+            bool stopped=false;
+        } monitor{progress};
+        const wf_schwarz_callback_v1 callback=[](void* context, Index iteration, double residual) noexcept -> int {
+            auto& state=*static_cast<Monitor*>(context);
+            try {
+                state.stopped=state.notify(iteration,residual)!=0;
+                return state.stopped;
+            } catch (...) {
+                state.exception=std::current_exception();
+                return 1;
+            }
+        };
+        if (wf_schwarz_solve_v1(&in.request, &settings, x, n, &report, progress ? callback : nullptr, &monitor, error)) {
+            if (monitor.exception) std::rethrow_exception(monitor.exception);
+            if (monitor.stopped) return std::nullopt;
             throw std::runtime_error(wf::error_text(error));
+        }
         result.iterations = report.iterations;
         result.residual = report.residual_norm;
         result.scale = report.residual_scale;
         result.converged = report.reason == WF_SCHWARZ_CONVERGED;
+        result.local_rtol = report.local_rtol;
+        constexpr const char* reasons[]{"converged", "iteration_limit", "breakdown", "field_accuracy"};
+        require(report.reason >= 0 && report.reason <= WF_SCHWARZ_FIELD_ACCURACY, "invalid Schwarz reason");
+        result.reason = reasons[report.reason];
         if (options.field_atol) result.field_error_bound = report.field_error_bound;
     } else if (profile.relations) {
         // The nonlinear solver owns its gauges. A bound that switches off
@@ -755,13 +850,22 @@ Solution solve(const Observations& observations, const Geometry& geometry,
         wf_relation_report_v1 report{};
         Vector factors(in.request.rows);
         std::vector<wf_relation_iteration_v1> history(options.outer_iterations);
-        if (wf_relations_solve_v1(&in.request, lower.request.rows ? &lower.request : nullptr,
+        result.inner_history.resize(options.outer_iterations);
+        if (wf_relations_solve_history_v1(&in.request, lower.request.rows ? &lower.request : nullptr,
                                   options.robust_delta, options.field_atol, options.outer_iterations,
                                   profile.policy, x, n, factors.data(), factors.size(),
-                                  history.data(), history.size(), &report, error))
+                                  history.data(), result.inner_history.data(), history.size(), &report, error))
             throw std::runtime_error(wf::error_text(error));
+        require(report.iterations && report.iterations <= history.size() &&
+                result.inner_history[report.iterations-1] == report.inner.iterations, "invalid relation history");
+        result.inner_history.resize(report.iterations);
         result.iterations = report.iterations;
         result.residual = report.norm;
+        result.inner_iterations = report.inner.iterations;
+        if (!report.converged)
+            result.reason = !report.inner.converged ? "iteration_limit" :
+                options.field_atol && report.norm <= options.rtol * report.scale ?
+                "field_accuracy" : "outer_iteration_limit";
         result.scale = report.scale;
         result.converged = report.converged;
         if (options.field_atol) result.field_error_bound = report.bound;
@@ -804,7 +908,9 @@ Solution solve(const Observations& observations, const Geometry& geometry,
         result.residual = report.residual_norm;
         result.scale = report.residual_scale;
         result.converged = report.converged && (!options.field_atol || accuracy.accepted);
+        if (!result.converged) result.reason = report.converged ? "field_accuracy" : "iteration_limit";
     }
+    if (result.converged) result.reason = "converged";
     require(result.iterations <= (profile.relations ? options.outer_iterations : options.maxiter) &&
             checked(result.residual) >= 0 && checked(result.scale) > 0 &&
             (!options.field_atol || (result.field_error_bound >= 0 &&
@@ -812,6 +918,16 @@ Solution solve(const Observations& observations, const Geometry& geometry,
             "invalid field solver receipt");
     require(!anchor_error(in, result.field), "solver did not preserve hard anchors");
     return result;
+}
+
+Solution solve(const Observations& o, const Geometry& g, const SolveOptions& options, const Constraints& c) {
+    return solve_impl(o,g,options,c,{}).value();
+}
+
+std::optional<Solution> solve_schwarz(const Observations& o, const Geometry& g, SolveOptions options,
+                                      const Constraints& c, const std::function<int(Index,double)>& progress) {
+    options.method = "schwarz";
+    return solve_impl(o,g,options,c,progress);
 }
 
 Solution solve_schwarz(const Observations& o, const Geometry& g, SolveOptions options, const Constraints& c) {

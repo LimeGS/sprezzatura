@@ -85,7 +85,10 @@ void concurrent_attempts(const Path& root) {
                 events::open(file, "test", std::string(64, 'a'), root / "shared", quiet());
                 events::close("ok", 0);
                 ::_exit(0);
-            } catch (...) { ::_exit(1); }
+            } catch (const std::exception& e) {
+                std::cerr << "event writer " << ::getpid() << ": " << e.what() << '\n';
+                ::_exit(1);
+            } catch (...) { ::_exit(3); }
         }
     }
     ::close(gate[0]);
@@ -234,6 +237,13 @@ void lifecycle(const Path& root) {
     events::close("ok", 0, "PAUSED");
     check(parse_json(events::snapshot(file)).at("state").str() == "paused" &&
           events::exit_code(events::snapshot(file)) == 3, "paused run must exit 3");
+    events::open(suffix, "worker run", "", root / "run", quiet());
+    events::close("incomplete", 3, "PAUSED");
+    check(events::exit_code(events::snapshot(suffix)) == 3 &&
+          parse_json(events::report(suffix)).at("state").str() == "paused", "worker pause reported as failure");
+    events::open(suffix, "worker verify", "", root / "run", quiet());
+    events::close("incomplete", 3);
+    check(events::exit_code(events::snapshot(suffix)) == 6, "exit 3 alone cannot confirm a pause");
     // Readers skip damaged lines and count them.
     {
         std::ofstream damage(file, std::ios::app);

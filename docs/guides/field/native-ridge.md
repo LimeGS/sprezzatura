@@ -113,6 +113,11 @@ stream sets them to the values in the right column.
 
 Both ends must admit a bridge. The bridges are a greedy matching, cheapest
 first, and a bridge never closes a loop.
+The turn limit applies to the two end directions at every gap. The kink
+and circular-arc checks apply only when the Euclidean gap exceeds 1.5
+samples. The comparison uses the original coordinates near that boundary.
+For the arc check, reflect the incoming direction about the chord and
+compare it with the outgoing direction.
 
 The chains depend on the nodes and the geometry only (ties break
 lexicographically by 3D position). They do not depend on the sign of a
@@ -121,7 +126,9 @@ direction or of a normal.
 `ridge_chains` can also return a confidence for each chain node. Each of
 the limits of a link or bridge leaves a share between 0, at the limit,
 and 1, for a straight link in the sheet plane. The confidence of a node
-is the least confidence of its incident links and bridges.
+is the least confidence of its incident links and bridges. Nodes from
+different families retain separate confidence and bridge data even
+when their XYZ coordinates coincide.
 
 ## Trace a block
 
@@ -184,8 +191,17 @@ arc length of the recipe key `pair_lags_um`. The default lags are 250,
 stream walks each fibre from its first point and closes a pair at the
 first point that is at least one lag away along the fibre. The next pair
 of that lag starts at that point, so the pairs of one lag do not overlap.
-The weight of a pair is the least node confidence between its two
-points. It lies between 0 and 1.
+The initial weight is the minimum point confidence on the closed pair
+interval. A bridge with confidence `b` and `n` interpolated points assigns
+each of those points a survival factor `b^(1/n)`. When the pair spans
+at least two runs of interpolated points, multiply the initial weight by
+the product of survival factors after the first endpoint through the last
+endpoint, divided by the smallest bridge confidence in that range. Cap
+the multiplier at 1 and use zero for a zero denominator. Two complete
+bridges of confidence 0.5 with otherwise perfect links yield weight 0.25.
+An adjacent ordinary link with confidence 0.25 lowers the initial weight
+to 0.25. The two bridge confidences remain 0.5, yielding weight 0.125.
+Confidence belongs to each occurrence of a point on its own chain.
 
 `pairs.bin` starts with the eight bytes `SPZPAIR1`. Each record holds 32
 bytes: two XYZ points as little-endian FP32 in source sample coordinates,
@@ -196,8 +212,8 @@ The next byte is the index of the lag in `pairs.lags_um` of the receipt.
 
 * The sample pitch of the three axes must agree within 5 percent.
 * The window border must hold at least 8 samples.
-* The measuring options are constants of the provider. The recipe does
-  not set them or the link options.
+* The provider fixes the measuring options. The recipe's `tracing-v1`
+  profile controls links, bridges and cuts.
 * The pair weight combines link and bridge margin shares and has no
   calibration against real sheet changes.
 * [`fibre_pairs`](../../../engine/src/workflow/fibre_pairs.cpp) reads

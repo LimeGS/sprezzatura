@@ -61,4 +61,53 @@ Observations winding_tiles(std::span<const WindingTile> tiles, Shape output_shap
                            bool robust_sync = false,
                            double unobserved_weight = 1.e-3f);
 
+/// Propagate observed target gradients into unobserved gaps (`mask == 0`) via
+/// `passes` iterations of masked 6-neighbour harmonic averaging. Observed nodes
+/// (`mask != 0`) stay bit-for-bit unchanged. `passes == 0` is a no-op.
+void inpaint_target(Observations& obs, std::size_t passes);
+
+/// Options for blind CT-guided local pitch correction of winding targets.
+struct CtPitchOptions {
+    double min_pitch_um = 60.0;       ///< Minimum physical sheet pitch in micrometres.
+    double max_pitch_um = 400.0;      ///< Maximum physical sheet pitch in micrometres.
+    double window_um = 1200.0;        ///< Total 1D CT autocorrelation window length in micrometres.
+    double probe_spacing_um = 192.0;  ///< Coarse probe lattice spacing in micrometres.
+    double min_prominence = 0.20;     ///< Minimum autocorrelation peak prominence above prior trough.
+    double min_coherence = 0.85;      ///< Minimum mean signed alignment (n_i . n_probe) along window.
+    double min_obs_fraction = 0.15;   ///< Minimum observed WSM fraction along window.
+    double min_scale = 0.60;          ///< Minimum accepted multiplicative scale (<= 1; out-of-range probes rejected).
+    double max_scale = 1.80;          ///< Maximum accepted multiplicative scale (>= 1; out-of-range probes rejected).
+    std::size_t smooth_passes = 6;    ///< Damped log-scale diffusion passes on coarse probe grid (0..64).
+    double prior_weight = 0.05;       ///< Weak regularization weight toward scale=1 on unmeasured probes.
+};
+
+/// Diagnostics returned by CT-guided local pitch correction.
+struct CtPitchReport {
+    std::size_t probes_total = 0;
+    std::size_t probes_valid = 0;
+    double median_scale = 1.0;
+    double p10_scale = 1.0;
+    double p90_scale = 1.0;
+    double median_pitch_um = 0.0;
+};
+
+/// Validate CtPitchOptions; throws std::invalid_argument on invalid values.
+void validate_ct_pitch_options(const CtPitchOptions& options);
+
+/// Rescale observed target magnitudes (preserving unit direction, mask and weights)
+/// using local 1D CT periodicity measured along observed WSM normals on a coarse
+/// probe lattice. Runs strictly on observed nodes (`mask != 0`); unobserved nodes
+/// stay unchanged. Call BEFORE `inpaint_target()`.
+CtPitchReport correct_target_pitch_from_ct(Observations& obs, const Geometry& geometry,
+                                           double sheet_step, const Array& ct,
+                                           const Geometry& ct_geometry,
+                                           const CtPitchOptions& options = {});
+
+/// Same algorithm backed by an ArrayReader CT source (NPY / Zarr v2 / Zarr v3),
+/// reading bounded 3D CT crops on demand (works when CT is finer than `obs`).
+CtPitchReport correct_target_pitch_from_ct(Observations& obs, const Geometry& geometry,
+                                           double sheet_step, const Path& ct_path,
+                                           const Geometry& ct_geometry,
+                                           const CtPitchOptions& options = {});
+
 } // namespace wf::flow

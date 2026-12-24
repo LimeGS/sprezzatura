@@ -9116,5 +9116,48 @@
       "Independent physical CT registration and validation (physical_registration = PENDING)",
       "make verify release qualification"
     ]
+  },
+  "paris4_cuda_mg_pcg": {
+    "date": "2026-12-24",
+    "base": "980f454",
+    "branch": "feat/paris4-cuda-mg-pcg",
+    "qualified": false,
+    "decision": "NO_GO / BLOCKED",
+    "physical_registration": "PENDING",
+    "scope": "Ported global 3D geometric multigrid PCG + Huber IRLS solver (solve_wsm_ridge_global) into opt-in benchmarks/paris4/{wsm_ridge_common.hpp,wsm_ridge_global.cpp,wsm_ridge_global_cuda.cu} and wired into benchmarks/Makefile without modifying engine/ or CPU-only builds. Zero external CUDA deps beyond libcudart, no --use_fast_math. Features mixed-precision MG-PCG with exact FP64 outer defect correction, FP64 audit mode, nodal L0 W (38.9 B/node), default --coarsen arith (harmonic opt-in), atomic-free separable shared-memory residual_restrict_kernel (64 regs, 0 B spill), Schur-delta rbgs_prolong_black_delta_kernel with 3-slice s_xc ring buffer (64 regs, 0 B spill in float), fused jacobi_post_kernel (64 regs, 0 B spill in float), fused L0 dot(r,z), GPU inpaint_target, GPU Huber reweighting, single-block FP64 Cholesky coarsest solve, CUDA Graph capture, and STREAM-calibrated --benchmark --profile.",
+    "hardware_verified": {
+      "cpu": "Intel i7-6700K (8 threads, 23 GB RAM)",
+      "gpu": "NVIDIA GeForce GTX 1660 (sm_75, 6 GB, 162.9 GB/s measured STREAM copy, CUDA 13.5)"
+    },
+    "controls": {
+      "werror_build_cpu_and_sm75": "PASS (0 warnings)",
+      "multiarch_compile": "PASS (sm_75, sm_86, sm_89, sm_120, compute_120 PTX; 0 warnings)",
+      "ptxas_hot_fp32_kernels": "PASS (matvec_dot 57-62 regs, rbgs_sweep 48-64 regs, residual_restrict 64 regs, rbgs_prolong_black_delta 64 regs, jacobi_post 62-64 regs; residual_restrict fp64 64 regs; all 0 bytes spill)",
+      "self_test": "SELF_TEST=PASS (8/8 sym_M=2.65e-16..2.01e-15, analytic mixed 24 it max_err=2.41e-12 & fp64 20 it max_err=6.16e-12, inpaint_32 max_diff=0, huber_irls graph=0/1 576/577 it down_edges=3077 down_pairs=2 rel_l2=6.27e-6, thin_z_44x256x288 572 it true_rel=4.17e-9 pcg_s=2.457 s)"
+    },
+    "benchmarks": {
+      "case1_wsm_only_44x512x512_cpu": "iters=346 true_rel=9.906e-9 pcg_s=227.059 outer_s=234.281 elapsed_s=245.946 span=48.821237",
+      "case1_wsm_only_44x512x512_cuda_mix_rbgs": "iters=497 true_rel=7.548e-9 pcg_s=6.990 solve_s=7.020 wall_s=7.726 speedup_pcg=32.5x speedup_wall=31.8x vram_gb=0.450 b_per_node=39.04 rel_l2_vs_cpu=1.144e-6 rel_l2_vs_fp64=2.276e-7",
+      "case1_wsm_only_44x512x512_cuda_mix_jacobi": "iters=581 true_rel=5.268e-9 pcg_s=6.652 solve_s=6.686 wall_s=7.434 speedup_pcg=34.1x speedup_wall=33.1x vram_gb=0.556 b_per_node=48.19 rel_l2_vs_cpu=1.305e-6",
+      "case1_wsm_only_44x512x512_cuda_fp64_rbgs": "iters=467 true_rel=9.574e-9 pcg_s=24.939 solve_s=24.978 wall_s=25.673 speedup_pcg=9.1x vram_gb=0.556 b_per_node=48.19 rel_l2_vs_cpu=1.335e-6",
+      "case2_pairs_huber_irls3_cpu": "outer2_iters=234 true_rel=9.147e-9 down_pairs=2/40000 elapsed_s=284.644 span=29.640029",
+      "case2_pairs_huber_irls3_cuda_mix_rbgs": "outer2_iters=393 true_rel=2.452e-9 down_pairs=2/40000 solve_s=28.885 wall_s=29.593 speedup_wall=9.62x vram_gb=0.551 b_per_node=47.79 rel_l2_vs_cpu=6.699e-5 (fixed outer_budget=120 smoother difference in outer=0/1)",
+      "case2_pairs_l2_irls1_mix_vs_fp64": "mix_514it_22.929s_true_rel=7.032e-9 vs fp64_487it_40.454s_true_rel=9.901e-9 rel_l2=6.457e-7 max_abs=3.360e-5 span=29.6089",
+      "case3_44x1024x1024_mix_rbgs": "pcg_s=2.112 ms_per_iter=52.80 vram_gb=1.795 b_per_node=38.91 stream_gbps=162.94 est_eff_gbps=122.34 (75.1% STREAM) profile=[matvec=4.75,axpy=6.70,pre=10.17,rr=6.07,coarse=6.49,prolong_post=13.11,p_upd=3.34]",
+      "case3_44x1024x1024_mix_jacobi": "pcg_s=1.724 ms_per_iter=43.10 vram_gb=2.217 b_per_node=48.05 stream_gbps=162.92 est_eff_gbps=141.32 (86.7% STREAM) profile=[matvec=4.75,axpy=6.70,pre=3.31,rr=6.50,coarse=4.89,prolong_post=11.77,p_upd=3.34]",
+      "case3_44x1024x1024_fp64_rbgs": "pcg_s=8.243 ms_per_iter=206.08 vram_gb=2.217 b_per_node=48.05 stream_gbps=162.93 est_eff_gbps=57.76 (mixed rbgs 3.90x faster/iter)"
+    },
+    "projections_pending_target_hw": {
+      "nodes_19um_band": 331612160,
+      "est_vram_gb_mix_rbgs": 12.9,
+      "rtx_5090_1455gbps_est_pcg_s": "17-23 s (400-550 iters @ ~42.5 ms/it, unverified projection)",
+      "rtx_pro_6000_1400gbps_est_pcg_s": "18-24 s (400-550 iters @ ~44.2 ms/it, unverified projection)"
+    },
+    "open_checks": [
+      "Verify real 331.6M-node Paris4 19.2 um band solve on RTX 5090 (32 GB) or RTX PRO 6000 (96 GB)",
+      "Verify full-Z Paris4 scaling and mesh extraction audit",
+      "Independent physical CT registration and validation (physical_registration = PENDING)",
+      "make verify release qualification"
+    ]
   }
 }

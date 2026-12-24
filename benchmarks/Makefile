@@ -66,3 +66,13 @@ EIGEN_INC ?= /usr/include/eigen3
 SUITESPARSE_INC ?= /usr/include/suitesparse
 $(BIN)/paris4_ribbon_schwarz: benchmarks/paris4/ribbon_schwarz.cpp $(WORKFLOW) | $(BIN)
 	$(CXX) $(CPPFLAGS) -Ibenchmarks/paris4/ring34z33.Ym2tf6G7 -isystem $(EIGEN_INC) -isystem $(SUITESPARSE_INC) $(CXXFLAGS) -std=c++20 -ffp-contract=off -fopenmp "$<" $(WORKFLOW) -lcholmod $(LDLIBS) -lz -ldl -o "$@"
+
+# Opt-in global 3D geometric multigrid PCG + Huber solver (CPU OpenMP reference).
+$(BIN)/paris4_wsm_ridge_global: benchmarks/paris4/wsm_ridge_global.cpp benchmarks/paris4/wsm_ridge_common.hpp | $(BIN)
+	$(CXX) -Ibenchmarks/paris4 -isystem $(EIGEN_INC) -isystem $(SUITESPARSE_INC) $(CXXFLAGS) -std=c++20 -fopenmp "$<" -lcholmod -o "$@"
+
+# Opt-in CUDA global 3D geometric multigrid PCG + Huber solver (libcudart only).
+NVCC ?= $(if $(wildcard /usr/local/cuda/bin/nvcc),/usr/local/cuda/bin/nvcc,nvcc)
+CUDA_ARCH ?= -arch=native
+$(BIN)/paris4_wsm_ridge_global_cuda: benchmarks/paris4/wsm_ridge_global_cuda.cu benchmarks/paris4/wsm_ridge_common.hpp | $(BIN)
+	$(NVCC) -O3 -std=c++20 $(CUDA_ARCH) -Ibenchmarks/paris4 -Xcompiler "-Wall -Wextra -Werror" "$<" -o "$@"

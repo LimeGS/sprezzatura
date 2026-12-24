@@ -137,3 +137,73 @@ OMP_NUM_THREADS=64 OMP_PROC_BIND=spread OMP_PLACES=cores \
 Add `--huber-delta 0.005 --irls-steps 4` (or `0.01`) only after validating
 on `nz = 33` / `65` that it reduces false bridges without degrading
 `val_H_strict_sup` or `seen_W_span`.
+
+## Global 3D MG-PCG + Huber solver (`wsm_ridge_global.cpp`, `wsm_ridge_global_cuda.cu`)
+
+These opt-in solvers share `wsm_ridge_common.hpp` (`mmap`-backed NumPy reader,
+chunked `<f8` writer, `SPZPAIR1` pair loader, 64-bit trilinear stencils, and
+strict CLI parser) and keep `engine/` and CPU-only builds unaffected:
+
+- `wsm_ridge_global.cpp`: OpenMP CPU reference solver (Eigen3 + SuiteSparse
+  CHOLMOD).
+- `wsm_ridge_global_cuda.cu`: CUDA solver with zero external dependencies
+  beyond `libcudart` and C++20. Features mixed-precision MG-PCG
+  (`--precision mixed`: `FP32` inner V-cycle/PCG + `FP64` reductions/scalars +
+  exact `FP64` outer defect correction) plus `--precision fp64` audit mode,
+  on-the-fly nodal edge weights at L0 when `huber_wsm == 0` (`~38.9 B/node`),
+  symmetric Red-Black Gauss-Seidel (`rbgs`) and damped Jacobi (`jacobi`)
+  smoothers, atomic-free separable shared-memory restriction, Schur-delta
+  coarse-tile prolongation (`rbgs_prolong_black_delta_kernel`), fused
+  `jacobi_post_kernel`, fused L0 `dot(r, z)` when `np == 0`, GPU
+  `inpaint_target`, GPU anisotropic semi-coarsening (`--coarsen arith`
+  default; `harmonic` opt-in), GPU Huber edge/pair reweighting, single-block
+  `FP64` Cholesky coarsest solve (`<= 4096` nodes), and CUDA Graph capture per
+  PCG iteration. `--use_fast_math` is intentionally not enabled.
+
+Build and run the self-contained CUDA verification suite (`sm_75` shown; pass
+multiple `-gencode` flags for deployment):
+
+```sh
+make -f benchmarks/Makefile CXXFLAGS="-O3 -march=native -Wall -Wextra -Werror" \
+  build/benchmarks/paris4_wsm_ridge_global
+make -f benchmarks/Makefile CUDA_ARCH="-arch=sm_75" \
+  build/benchmarks/paris4_wsm_ridge_global_cuda
+
+# Multi-architecture build (Turing, Ampere, Ada, Blackwell + PTX)
+make -f benchmarks/Makefile \
+  CUDA_ARCH="-gencode arch=compute_75,code=sm_75 -gencode arch=compute_86,code=sm_86 -gencode arch=compute_89,code=sm_89 -gencode arch=compute_120,code=sm_120 -gencode arch=compute_120,code=compute_120" \
+  build/benchmarks/paris4_wsm_ridge_global_cuda
+
+build/benchmarks/paris4_wsm_ridge_global_cuda --device 0 --self-test
+build/benchmarks/paris4_wsm_ridge_global_cuda --device 0 --benchmark 44 1024 1024 --profile --maxiter 40 --rtol 1e-12
+```
+
+Key CLI flags:
+
+- Positional: `<dir> <pairs.bin> <out.npy> <alpha_fib> <min_w> <huber_wsm> <irls_steps> [inpaint_passes] [max_lag] [huber_pairs] [ox oy oz sp]`.
+- `--device <int>`: CUDA device ordinal (default `0`).
+- `--precision mixed|fp64`: inner solver precision (default `mixed`).
+- `--smoother rbgs|jacobi`: MG smoother (default `rbgs`).
+- `--coarsen arith|harmonic`: coarse-weight homogenization (default `arith`).
+- `--vcycle-sweeps <int>`, `--coarse-max <int>`, `--rtol <double>`,
+  `--maxiter <int>`, `--check-every <int>`, `--cuda-graph 0|1`,
+  `--src-sp <double>`.
+- `--self-test`: 5-control numerical suite (operator and V-cycle symmetry/SPD
+  with fused `dot(r, z)`, analytic ramp + sinusoid recovery, GPU vs CPU
+  `inpaint_32`, Huber IRLS + CUDA Graph parity, and thin-Z semi-coarsening).
+- `--benchmark [nz ny nx]` and `--profile`: synthetic STREAM-calibrated
+  bandwidth, VRAM estimate, and per-phase CUDA event timing.
+
+### VRAM budget and target GPU runbook (`19.2 um` Paris4 band)
+
+At `331.6M` nodes (`mixed rbgs`, nodal `W`, `huber_wsm == 0`, `np == 0`),
+measured memory density (`38.91 B/node` at `46.1M` nodes) projects to
+`~12.9 GB` VRAM (`~15.9 GB` at `48.05 B/node` for `mixed jacobi` or
+`fp64 rbgs`), fitting within an RTX 5090 (`32 GB`) or RTX PRO 6000 (`96 GB`).
+Target-hardware runs on RTX 5090 and RTX PRO 6000 remain pending:
+
+```sh
+build/benchmarks/paris4_wsm_ridge_global_cuda \
+  <band_dir> none <out.npy> 0 0.2 0 1 32 1 0 17203.2 11059.2 82944.0 19.2 \
+  --device 0 --precision mixed --smoother rbgs --rtol 1e-8 --maxiter 600
+```

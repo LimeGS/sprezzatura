@@ -2405,3 +2405,58 @@ path before `inpaint_target_passes`) in `engine/`, documented in
 bit-for-bit streaming parity tests. Real Paris4 `19.2 um` evaluation with
 `ct_pitch` awaits a new GPU server (`m:150485` no longer exists).
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.
+
+### CUDA global 3D MG-PCG + Huber solver (`feat/paris4-cuda-mg-pcg`)
+
+Added opt-in `benchmarks/paris4/wsm_ridge_common.hpp`, OpenMP CPU reference
+`benchmarks/paris4/wsm_ridge_global.cpp`, and CUDA solver
+`benchmarks/paris4/wsm_ridge_global_cuda.cu` (zero dependencies beyond
+`libcudart`, no `--use_fast_math`, CPU-only builds and `engine/` unchanged),
+wired into `benchmarks/Makefile`. Key implementation choices: mixed-precision
+MG-PCG (`--precision mixed` default with exact `FP64` outer defect correction,
+plus `--precision fp64`), on-the-fly nodal `W` at L0 when `huber_wsm == 0`,
+`--coarsen arith` default (`harmonic` opt-in), atomic-free separable
+shared-memory `residual_restrict_kernel` (`64` regs, `0 B` spill in `float`
+and `double`), Schur-delta `rbgs_prolong_black_delta_kernel` with 3-slice
+`s_xc` ring buffer (`64` regs, `0 B` spill in `float`), fused
+`jacobi_post_kernel` (`64` regs, `0 B` spill in `float`), fused L0
+`dot(r, z)` for both smoothers, GPU `inpaint_target`, GPU Huber reweighting,
+single-block `FP64` Cholesky coarsest solve, and CUDA Graph capture.
+
+Verified on local Intel i7-6700K (8 threads) and idle GTX 1660 (`sm_75`,
+`162.9 GB/s` measured STREAM copy, CUDA 13.5, `-Wall -Wextra -Werror`):
+
+- Multi-architecture compile (`sm_75`, `sm_86`, `sm_89`, `sm_120`, and
+  `compute_120` PTX): pass with zero warnings.
+- `--self-test`: `SELF_TEST=PASS` (8/8 operator and V-cycle symmetry/SPD with
+  `sym_M = 2.65e-16..2.01e-15`, analytic recovery `mixed` `24` iters
+  `max_err = 2.41e-12` and `fp64` `20` iters `6.16e-12`, `inpaint_32`
+  `max_diff = 0`, Huber IRLS + CUDA Graph `rel_l2 = 6.27e-6`,
+  `thin_z_44x256x288` `572` iters `true_rel = 4.17e-9` `pcg_s = 2.46 s`).
+- Case 1 (`44x512x512`, `11.53M` nodes, `inpaint=32`, WSM-only, `rtol=1e-8`):
+  CPU `346` iters `pcg_s = 227.06 s` (`wall_s = 245.95 s`); CUDA `mixed rbgs`
+  `497` iters `pcg_s = 6.99 s` (`32.5x`), `wall_s = 7.73 s` (`31.8x`),
+  `39.04 B/node` (`0.450 GB`), `rel_l2 = 1.14e-6` vs CPU (`2.28e-7` vs CUDA
+  `fp64`); CUDA `mixed jacobi` `581` iters `pcg_s = 6.65 s` (`34.1x`),
+  `wall_s = 7.43 s` (`33.1x`), `48.19 B/node`, `rel_l2 = 1.31e-6` vs CPU;
+  CUDA `fp64 rbgs` `467` iters `pcg_s = 24.94 s` (`9.1x`), `rel_l2 = 1.34e-6`
+  vs CPU.
+- Case 2 (`44x512x512`, `40,000` `SPZPAIR1` pairs, `irls=3`, Huber `0.25`):
+  CPU `elapsed_s = 284.64 s` (`down_pairs = 2/40000`, `span = 29.640029`);
+  CUDA `mixed rbgs` `wall_s = 29.59 s` (`9.62x`, `solve_s = 28.89 s`,
+  `down_pairs = 2/40000`, `span = 29.641596`, `rel_l2 = 6.70e-5` due to
+  fixed `outer_budget=120` in `outer=0/1` stopping at different residuals
+  before Huber reweighting). Pair-operator `irls=1` (`huber_pairs=0`) CUDA
+  `mixed rbgs` vs `fp64 rbgs`: `rel_l2 = 6.46e-7`, `span = 29.6089`.
+- Case 3 (`44x1024x1024`, `46.14M` nodes, `--profile`, `40` iters):
+  `mixed rbgs` `2.112 s` (`52.80 ms/it`, `1.795 GB`, `38.91 B/node`,
+  `est_eff_gbps = 122.34`, `75.1%` STREAM), `mixed jacobi` `1.724 s`
+  (`43.10 ms/it`, `2.217 GB`, `48.05 B/node`, `est_eff_gbps = 141.32`,
+  `86.7%` STREAM), `fp64 rbgs` `8.243 s` (`206.08 ms/it`, `3.90x` slower than
+  `mixed rbgs`).
+
+Roofline projections to `331.6M` nodes (`19.2 um` band; `~12.9 GB` VRAM in
+`mixed rbgs`) suggest `~17–23 s` pure PCG on RTX 5090 (`1,455 GB/s`, `32 GB`)
+or RTX PRO 6000 (`1,400 GB/s`, `96 GB`), but those target-GPU runs remain
+**pending**. Decision remains **NO-GO / BLOCKED** and
+`physical_registration = PENDING`.

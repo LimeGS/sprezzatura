@@ -112,6 +112,24 @@ void test_validations(const Path& dir) {
         ReconstructOptions o;
         o.ct = ct;
         o.voxel_um = 1.0;
+        o.spiral = true;
+        o.pitch_um = 2.0;
+        run.output = dir / "bad-spiral-pitch";
+        reject([&] { (void)reconstruct(o, run); }, "pitch-um", "spiral with pitch_um");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.spiral = true;
+        o.flattening = "fibre-slim";
+        run.output = dir / "bad-spiral-fibre-slim";
+        reject([&] { (void)reconstruct(o, run); }, "fibre-slim", "spiral with fibre-slim");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
         run.until = "bogus";
         run.output = dir / "bad-until";
         reject([&] { (void)reconstruct(o, run); }, "until must be", "invalid until");
@@ -268,14 +286,79 @@ void test_spiral_slice(const Path& dir) {
     run.output = dir / "spiral";
     run.binary_sha256 = dummy_binary_sha();
 
-    // Verify options and staged calibration/field succeed; note radial concentric Otsu stripes
-    // have alternating gradient signs, so stop at field to test --z-range + --until field
-    // cleanly without depending on a synthetic helix generator.
-    run.until = "field";
+    // Run --spiral past field through surfaces + spiral-quality audit using a smooth
+    // radial ramp CT (so Otsu/gradient orientation is consistent radially outward).
+    {
+        const std::size_t nz = 6, ny = 48, nx = 48;
+        Array ramp{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        const double cy = 0.5 * static_cast<double>(ny - 1);
+        const double cx = 0.5 * static_cast<double>(nx - 1);
+        for (std::size_t z = 0; z < nz; ++z) {
+            for (std::size_t y = 0; y < ny; ++y) {
+                for (std::size_t x = 0; x < nx; ++x) {
+                    const double r = std::hypot(static_cast<double>(x) - cx, static_cast<double>(y) - cy);
+                    ramp.data[(z * ny + y) * nx + x] = std::round(std::clamp(r * 8.0, 0.0, 255.0));
+                }
+            }
+        }
+        const Path ramp_ct = dir / "radial_ramp.npy";
+        save_array(ramp_ct, ramp, "|u1");
+
+        ReconstructOptions sp = o;
+        sp.ct = ramp_ct;
+        sp.z_range = {1, 5};
+        sp.sheet_step = 1.0;
+        sp.levels = {-1.0};
+        sp.phase = 0.25;
+        sp.columns = 64;
+        sp.stitch = false;
+        sp.slab_cells.reset();
+        sp.audit = true;
+        RunOptions sp_run;
+        sp_run.output = dir / "spiral_full";
+        sp_run.binary_sha256 = dummy_binary_sha();
+
+        const auto sp_res = parse_json(reconstruct(sp, sp_run));
+        check(sp_res.at("status").str() == "COMPLETE", "spiral full surfaces + audit");
+        const auto surf_cfg = read_json(sp_run.output / "configs" / "surfaces.json");
+        check(surf_cfg.at("surface").at("flattening").str() == "spiral",
+              "spiral surfaces.json must set flattening=spiral");
+        check(!surf_cfg.at("surface").has("pitch_um"),
+              "spiral surfaces.json must omit pitch_um");
+        check(sp_res.at("stages").at("surfaces").at("flattening").str() == "spiral",
+              "spiral receipt must record flattening=spiral");
+        check(fs::is_regular_file(sp_run.output / "spiral_quality" / "SPIRAL-QUALITY.json"),
+              "spiral-quality receipt created");
+    }
+}
+
+void test_sheet_lock_fibre_slim(const Path& dir) {
+    ReconstructOptions o;
+    o.ct = write_planar_ct(dir / "planar_sl.npy", 6, 8, 32);
+    o.voxel_um = 1.0;
+    o.frame = "synthetic/sheet-lock";
+    o.level = 2.15;
+    o.flattening = "fibre-slim";
+    o.sheet_lock = true;
+    o.offsets_um = {-0.5, 0.0, 0.5};
+
+    RunOptions run;
+    run.output = dir / "sheet_lock_run";
+    run.binary_sha256 = dummy_binary_sha();
+
     const auto res = parse_json(reconstruct(o, run));
-    check(res.at("status").str() == "COMPLETE" && res.at("lo_zyx").array()[0].size_value() == 1 &&
-              res.at("hi_zyx").array()[0].size_value() == 6,
-          "z-range slice field solve");
+    check(res.at("status").str() == "COMPLETE", "sheet-lock fibre-slim reconstruct status");
+    check(res.at("stages").at("surfaces").at("flattening").str() == "fibre-slim",
+          "fibre-slim flattening recorded");
+    const auto surf_cfg = read_json(run.output / "configs" / "surfaces.json");
+    check(surf_cfg.at("surface").at("extractor").str() == "surface-nets",
+          "sheet-lock must emit extractor=surface-nets");
+    check(surf_cfg.at("surface").at("unmasked_guide").boolean() == true,
+          "sheet-lock must emit unmasked_guide=true");
+    check(surf_cfg.at("surface").at("sheet_lock").boolean() == true,
+          "sheet-lock must emit sheet_lock=true");
+    check(fs::is_regular_file(run.output / "products" / "render" / "data" / "tifxyz" / "VERIFIED.json"),
+          "verified tifxyz created for sheet-lock fibre-slim");
 }
 
 void test_nn_pipeline(const Path& cli, const Path& worker) {
@@ -458,6 +541,7 @@ int main(int argc, char** argv) try {
     test_validations(tmp.path);
     test_classical_replay_and_continue(tmp.path);
     test_spiral_slice(tmp.path);
+    test_sheet_lock_fibre_slim(tmp.path);
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

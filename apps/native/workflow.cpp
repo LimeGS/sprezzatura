@@ -36,6 +36,7 @@
 #include "wf/volume.hpp"
 #include "wf/prepare_grid.hpp"
 #include "wf/reconstruct.hpp"
+#include "wf/sheet_extract.hpp"
 #include "worker.hpp"
 #include "worker_queue.hpp"
 
@@ -156,6 +157,7 @@ const std::map<std::string,Operation> operations{
     {"recover-tiles",continue_export}, {"solve-arrival",solve_arrival},
     {"query-uvw",query_uvw}, {"split-afv",split_afv}, {"export-afv",export_afv},
     {"split-fibres",split_fibres}, {"split-geometry",split_geometry}, {"splice-turns",splice_turns},
+    {"extract-sheet",extract_sheet},
 };
 
 void print_help(std::ostream& out,const std::string& selected) {
@@ -248,7 +250,8 @@ struct Args {
         for (int i=start; i<argc; ++i) {
             std::string key=argv[i], value;
             if (key=="--online" || key=="--once" || key=="--spiral" ||
-                key=="--stitch" || key=="--spill-rows" || key=="--audit") value="true";
+                key=="--stitch" || key=="--spill-rows" || key=="--audit" ||
+                key=="--sheet-lock") value="true";
             else {
                 if (!key.starts_with("--")) throw Error("expected --key value, got "+key);
                 ++i;
@@ -825,6 +828,7 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
         if (args.has("--stitch")) { (void)args.take("--stitch"); r.stitch=true; }
         if (args.has("--stitch-tolerance-um")) r.stitch_tolerance_um=parse_json(args.take("--stitch-tolerance-um")).number();
         if (args.has("--flatten")) r.flattening=args.take("--flatten");
+        if (args.has("--sheet-lock")) { (void)args.take("--sheet-lock"); r.sheet_lock=true; }
         if (args.has("--cudss")) r.cudss=args.take("--cudss");
         if (args.has("--pitch-um")) r.pitch_um=parse_json(args.take("--pitch-um")).number();
         if (args.has("--offsets")) r.offsets_um=parse_doubles(args.take("--offsets"));

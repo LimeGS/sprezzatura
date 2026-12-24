@@ -14,6 +14,7 @@
 #include "wf/slabs.hpp"
 #include "wf/render.hpp"
 #include "wf/session.hpp"
+#include "wf/sheet_extract.hpp"
 #include "wf/slim_cpu.hpp"
 #include "wf/tile_merge.hpp"
 
@@ -117,7 +118,7 @@ bool paged_grid(const Recipe& r);
 // sources, which the stage loop confirms unchanged after each stage.
 struct CarriedRows { std::string recipe; Constraints rows; };
 thread_local std::optional<CarriedRows> carried_rows;
-struct CarriedMesh { std::string recipe; Path obj_path; Mesh mesh; };
+struct CarriedMesh { std::string recipe; Path obj_path; Mesh mesh; std::vector<Vec> normals; };
 thread_local std::optional<CarriedMesh> carried_mesh;
 
 std::string prepare(const Recipe& r,const Path& dir) {
@@ -444,7 +445,9 @@ std::string verify_solve(const Recipe& r,const RunOptions& o,const Path& dir,std
 std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
     carried_mesh.reset();
     Mesh mesh;
+    std::vector<Vec> mesh_normals;
     std::optional<std::size_t> excised;
+    std::optional<SheetLockReport> lock_report;
     const auto& s=r.surface;
     const auto target_path = [&]() -> Path {
         if (!s.min_target_cosine) return {};
@@ -454,11 +457,49 @@ std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
         if (!s.min_target_cosine) return {};
         return s.target ? s.target.read() : load_array(target_path());
     };
+    const bool use_surface_nets = (s.extractor == "surface-nets") || s.sheet_lock;
     if (r.mesh) mesh=read_obj(r.mesh.path);
     else {
         if (!s.level) throw std::invalid_argument("missing surface level");
         const double level_val=*s.level;
-        if (s.slab_cells) {
+        if (use_surface_nets) {
+            const auto field_path = (r.field && s.slab_cells) ? r.field.path : (o.output/"field/data/field.npy");
+            const auto mask_path = (r.field && s.slab_cells) ? r.mask.path : (o.output/"field/data/observed.npy");
+            auto field = load_array(field_path);
+            auto mask = mask_path.empty() ? Array{} : load_array(mask_path);
+            if (s.jump_guard_turns>0 || s.min_target_cosine) {
+                std::size_t cut=0;
+                mask=guard_surface_cells(field,mask,r.geometry,s.jump_guard_turns*std::abs(r.sheet_step),
+                                         read_target(),s.min_target_cosine,&cut);
+                excised=cut;
+            }
+            SurfaceNetsOptions sn_opt;
+            sn_opt.require_mask = !s.unmasked_guide;
+            sn_opt.turn = s.turn;
+            Array scaled_field;
+            const Array* extract_ptr = &field;
+            if (s.turn && std::abs(r.sheet_step - 1.0) > 1e-12) {
+                scaled_field = field;
+                for (double& x : scaled_field.data) x /= r.sheet_step;
+                extract_ptr = &scaled_field;
+            }
+            auto extracted = extract_surface_nets(*extract_ptr, mask, r.geometry, level_val, sn_opt);
+            mesh = std::move(extracted.mesh);
+            mesh_normals = std::move(extracted.normals);
+            if (s.sheet_lock && r.ct) {
+                SheetEvidence ev;
+                Array ct_resident;
+                if (r.ct.key.empty() && r.ct.lo.empty()) {
+                    ev.ct_path = r.ct.path;
+                } else {
+                    ct_resident = r.ct.read();
+                    ev.ct = &ct_resident;
+                }
+                ev.ct_geometry = r.ct_geometry;
+                lock_report = lock_mesh_to_sheet(mesh, mesh_normals, field, r.geometry,
+                                                 r.sheet_step, ev, s.sheet_lock_options, s.turn);
+            }
+        } else if (s.slab_cells) {
             const auto field=r.field ? r.field.path : o.output/"field/data/field.npy";
             const auto mask=r.field ? r.mask.path : o.output/"field/data/observed.npy";
             const SlabGuardOptions guard{s.jump_guard_turns*std::abs(r.sheet_step),
@@ -485,19 +526,28 @@ std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
         }
     }
     detail::write_validated_obj(dir/"mesh.obj",mesh);
+    Text extra;
+    extra << std::setprecision(17);
+    if (lock_report) {
+        extra << R"(,"sheet_lock_shift_p95_um":)" << lock_report->shift_um_p95
+              << R"(,"sheet_lock_max_delta_sheets":)" << lock_report->max_abs_delta_sheets;
+    }
     const std::string summary = R"({"vertices":)" + std::to_string(mesh.vertices.size())
         + R"(,"faces":)" + std::to_string(mesh.faces.size())
-        + (excised ? R"(,"excised_nodes":)" + std::to_string(*excised) : std::string()) + "}";
+        + (excised ? R"(,"excised_nodes":)" + std::to_string(*excised) : std::string())
+        + extra.str() + "}";
     if (!detail::surface_address_constrained()) {
-        carried_mesh = CarriedMesh{r.digest, o.output/"mesh/data/mesh.obj", std::move(mesh)};
+        carried_mesh = CarriedMesh{r.digest, o.output/"mesh/data/mesh.obj", std::move(mesh), std::move(mesh_normals)};
     }
     return summary;
 }
 std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
     Mesh mesh;
+    std::vector<Vec> mesh_normals;
     const auto mesh_obj_path = o.output/"mesh/data/mesh.obj";
     if (carried_mesh && carried_mesh->recipe==r.digest && carried_mesh->obj_path==mesh_obj_path) {
         mesh=std::move(carried_mesh->mesh);
+        mesh_normals=std::move(carried_mesh->normals);
     } else {
         mesh=read_obj(mesh_obj_path);
     }
@@ -506,7 +556,76 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
     const auto& s=r.surface;
     Text report;
     report << std::setprecision(17) << std::boolalpha << R"({"projection":)" << quote_json(s.flattening);
-    if (s.spiral) {
+    if (s.flattening == "fibre-slim") {
+        if (mesh_normals.size() != mesh.vertices.size()) {
+            mesh_normals.assign(mesh.vertices.size(), {0.0, 0.0, 0.0});
+            for (const auto& f : mesh.faces) {
+                const Vec a{mesh.vertices[f[1]][0]-mesh.vertices[f[0]][0],
+                            mesh.vertices[f[1]][1]-mesh.vertices[f[0]][1],
+                            mesh.vertices[f[1]][2]-mesh.vertices[f[0]][2]};
+                const Vec b{mesh.vertices[f[2]][0]-mesh.vertices[f[0]][0],
+                            mesh.vertices[f[2]][1]-mesh.vertices[f[0]][1],
+                            mesh.vertices[f[2]][2]-mesh.vertices[f[0]][2]};
+                const Vec fn{a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]};
+                for (int k = 0; k < 3; ++k)
+                    for (int d = 0; d < 3; ++d) mesh_normals[f[k]][d] += fn[d];
+            }
+            for (auto& n : mesh_normals) {
+                const double len = std::hypot(n[0], n[1], n[2]);
+                if (len > 1e-30) { n[0]/=len; n[1]/=len; n[2]/=len; }
+                else n = {0.0, 0.0, 1.0};
+            }
+        }
+        auto fa_opt = s.fibre_align_options;
+        if (fa_opt.umbilicus.empty() && s.turn) fa_opt.umbilicus = s.turn->umbilicus;
+        const auto metrics = flatten_fibre_aligned(mesh, mesh_normals, fa_opt);
+        if (metrics.components > 1 || mesh_normals.size() != mesh.vertices.size()) {
+            mesh_normals.assign(mesh.vertices.size(), {0.0, 0.0, 0.0});
+            for (const auto& f : mesh.faces) {
+                const Vec a{mesh.vertices[f[1]][0]-mesh.vertices[f[0]][0],
+                            mesh.vertices[f[1]][1]-mesh.vertices[f[0]][1],
+                            mesh.vertices[f[1]][2]-mesh.vertices[f[0]][2]};
+                const Vec b{mesh.vertices[f[2]][0]-mesh.vertices[f[0]][0],
+                            mesh.vertices[f[2]][1]-mesh.vertices[f[0]][1],
+                            mesh.vertices[f[2]][2]-mesh.vertices[f[0]][2]};
+                const Vec fn{a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]};
+                for (int k = 0; k < 3; ++k)
+                    for (int d = 0; d < 3; ++d) mesh_normals[f[k]][d] += fn[d];
+            }
+            for (auto& n : mesh_normals) {
+                const double len = std::hypot(n[0], n[1], n[2]);
+                if (len > 1e-30) { n[0]/=len; n[1]/=len; n[2]/=len; }
+                else n = {0.0, 0.0, 1.0};
+            }
+        }
+        double pitch = s.pitch_um > 0 ? s.pitch_um : *std::min_element(r.ct_geometry.spacing.begin(),
+                                                                        r.ct_geometry.spacing.end());
+        grid = rasterize_smooth_grid(mesh, mesh_normals, pitch);
+        if (s.sheet_lock && s.sheet_lock_options.pixel_lock && r.ct) {
+            const auto field_path = (r.field && s.slab_cells) ? r.field.path : (o.output/"field/data/field.npy");
+            auto field = load_array(field_path);
+            SheetEvidence ev;
+            Array ct_resident;
+            if (r.ct.key.empty() && r.ct.lo.empty()) ev.ct_path = r.ct.path;
+            else { ct_resident = r.ct.read(); ev.ct = &ct_resident; }
+            ev.ct_geometry = r.ct_geometry;
+            SheetLockReport px_report;
+            refine_grid_to_sheet(grid, field, r.geometry, r.sheet_step, ev,
+                                 s.sheet_lock_options, px_report, s.turn);
+            report << R"(,"pixels_refined":)" << px_report.pixels_refined
+                   << R"(,"pixel_shift_p95_um":)" << px_report.pixel_shift_um_p95;
+        }
+        detail::write_validated_obj(dir/"uv.obj",mesh);
+        report << R"(,"components":)" << metrics.components
+               << R"(,"iterations":)" << metrics.iterations
+               << R"(,"flipped_faces":)" << metrics.flipped_faces
+               << R"(,"used_poisson_seed":)" << metrics.used_poisson_seed
+               << R"(,"stretch_p95":)" << metrics.stretch_p95
+               << R"(,"ortho_error_deg_p95":)" << metrics.ortho_error_deg_p95
+               << R"(,"aspect_error_p95":)" << metrics.aspect_error_p95
+               << R"(,"frame_angle_deg_p95":)" << metrics.frame_angle_deg_p95
+               << R"(,"converged":)" << metrics.converged;
+    } else if (s.spiral) {
         grid=spiral_grid(mesh,*s.spiral);
         if (s.cut_tolerance>0) {
             if (!s.level || !s.turn) throw std::invalid_argument("missing turn recovery options");

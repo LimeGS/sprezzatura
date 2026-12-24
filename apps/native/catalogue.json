@@ -67,7 +67,8 @@
   "audit-surface": {},
   "extract-range": {},
   "join-ranges": {},
-  "cut-range": {}
+  "cut-range": {},
+  "extract-sheet": {}
  },
  "project_files": {
   "micrometre-mesh": {"geometry":["mesh","origin_xyz","spacing_xyz","umbilicus","voxel_um"],"inputs":["mesh"],"products":"mesh\\.obj|geometry\\.json"},
@@ -113,7 +114,8 @@
   "audit-surface": {"inputs":["tifxyz","ct","field","mask"],"products":"AUDIT\\.json"},
   "extract-range": {"inputs":["field","mask"],"products":"RANGE\\.json|data/(mesh\\.obj|(vertices|cells)\\.csv|nodes/-?[0-9]+\\.tsv)"},
   "join-ranges": {"inputs":["inputs"],"products":"RANGE\\.json|data/(mesh\\.obj|(vertices|cells)\\.csv|nodes/-?[0-9]+\\.tsv)"},
-  "cut-range": {"inputs":["input"],"products":"piece-[0-9]+/(mesh\\.obj|(vertices|cells)\\.csv)"}
+  "cut-range": {"inputs":["input"],"products":"piece-[0-9]+/(mesh\\.obj|(vertices|cells)\\.csv)"},
+  "extract-sheet": {"inputs":["field","mask","ct","surface_prob","fibres"],"products":"mesh\\.obj|(xyz|normals|mask)\\.npy|SHEET-EXTRACT\\.json|(tiles/tile_[0-9]{4}_[0-9]{4}/)?tifxyz/(((normal-)?[xyz]|mask|layers/[0-9]{4}(-mask)?)\\.tif|(meta|VERIFIED)\\.json)"}
  },
  "note": "Every command reads its configuration strictly: unknown keys are refused. Each guide documents the keys.",
  "excluded": [
@@ -2533,6 +2535,26 @@
   },
   {
    "command": [
+    "extract-sheet"
+   ],
+   "summary": "Extract a sheet-locked, fibre-aligned surface mesh and CT raster.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (sprezzatura-sheet-extract-v1)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "extract-sheet",
+   "guide": "docs/guides/surfaces/native-sheet-extract.md"
+  },
+  {
+   "command": [
     "field-topology"
    ],
    "summary": "Field topology.",
@@ -3217,7 +3239,8 @@
     "columns": {"type": "integer", "required": false, "description": "Columns per spiral turn.", "default": 256},
     "stitch": {"type": "flag", "required": false, "description": "Stitch consecutive spiral turns or levels."},
     "stitch-tolerance-um": {"type": "number", "required": false, "description": "Stitch cut tolerance in micrometres.", "default": 0.2},
-    "flatten": {"type": "string", "required": false, "enum": ["lscm", "slim", "cuda-slim"], "description": "Flattening method.", "default": "lscm"},
+    "flatten": {"type": "string", "required": false, "enum": ["lscm", "slim", "cuda-slim", "fibre-slim"], "description": "Flattening method.", "default": "lscm"},
+    "sheet-lock": {"type": "flag", "required": false, "description": "Use Surface Nets extraction and bounded CT sheet locking."},
     "cudss": {"type": "path", "required": false, "description": "Trusted libwf_cudss.so library for cuda-slim."},
     "pitch-um": {"type": "number", "required": false, "description": "Output raster pitch in micrometres."},
     "offsets": {"type": "string", "required": false, "description": "Comma-separated CT render offsets along normal in micrometres.", "default": "0"},

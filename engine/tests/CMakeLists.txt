@@ -65,7 +65,7 @@ if(WF_WORKFLOW)
       splice spiral_quality surface_audit recovery range arrays events error_text
       fetch observations solve tile_merge afv fibre_pairs qual mesh slim_cpu spiral render workflow
       prediction winding_import scroll sweeps stream_verify turn stitch
-      prepare_grid slabs resample infer_tiles fibre_stream winding_stream ridge calibration correction crossings uvw reconstruct)
+      prepare_grid slabs resample infer_tiles fibre_stream winding_stream ridge calibration correction crossings uvw reconstruct sheet_extract)
     add_executable(workflow_${unit}_test ${unit}.cpp)
     target_link_libraries(workflow_${unit}_test PRIVATE wf_workflow)
     wf_flags(workflow_${unit}_test)

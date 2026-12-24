@@ -80,7 +80,8 @@ struct ReconstructOptions {
     std::size_t columns = 256;  ///< Columns per spiral turn.
     bool stitch = false;  ///< Stitch consecutive turns or levels.
     double stitch_tolerance_um = 0.2;  ///< Stitch cut tolerance in micrometres.
-    std::string flattening = "lscm";  ///< Flattening method: "lscm", "slim" or "cuda-slim".
+    std::string flattening = "lscm";  ///< Flattening method: "lscm", "slim", "cuda-slim" or "fibre-slim".
+    bool sheet_lock = false;  ///< Use Surface Nets extraction and bounded CT sheet locking.
     Path cudss;  ///< Optional cuDSS library for cuda-slim.
     std::optional<double> pitch_um;  ///< Optional output raster pitch in micrometres.
     std::vector<double> offsets_um{0.0};  ///< CT render offsets along normal in micrometres.

@@ -258,7 +258,8 @@ void parse_solve(Recipe& r, const Json& input) {
 }
 void parse_surface(Recipe& r, const Json& j) {
     keys(j,{"level","pitch_um","width","height","offsets_um","flattening","seed","iterations","rtol","cudss","spiral","turn","recover_cut","slab_cells",
-            "jump_guard_turns","min_target_cosine","target","max_sheet_fraction"});
+            "jump_guard_turns","min_target_cosine","target","max_sheet_fraction",
+            "extractor","unmasked_guide","sheet_lock","fibre_align"});
     auto& s = r.surface;
     if (j.has("level")) s.level = j.at("level").number();
     if (j.has("slab_cells")) {
@@ -314,9 +315,67 @@ void parse_surface(Recipe& r, const Json& j) {
     }
     s.flattening=string(j,"flattening",j.has("spiral")?"spiral":"lscm");
     if (s.flattening!="lscm" && s.flattening!="slim" && s.flattening!="cuda-slim" &&
-        s.flattening!="spiral" && s.flattening!="existing")
+        s.flattening!="fibre-slim" && s.flattening!="spiral" && s.flattening!="existing")
         throw Error("invalid flattening mode");
     const bool slim=s.flattening=="slim" || s.flattening=="cuda-slim";
+    if (j.has("extractor")) {
+        s.extractor = j.at("extractor").str();
+        if (s.extractor != "tetra" && s.extractor != "surface-nets")
+            throw Error("surface.extractor must be tetra or surface-nets");
+        if (!s.level || r.mesh || r.tifxyz)
+            throw Error("surface.extractor requires a field surface");
+    }
+    if (j.has("unmasked_guide")) {
+        s.unmasked_guide = j.at("unmasked_guide").boolean();
+        if (s.unmasked_guide && s.extractor != "surface-nets")
+            throw Error("surface.unmasked_guide requires surface.extractor=surface-nets");
+    }
+    if (j.has("sheet_lock")) {
+        const auto& sl = j.at("sheet_lock");
+        if (sl.is_bool()) {
+            s.sheet_lock = sl.boolean();
+            s.sheet_lock_options.enabled = s.sheet_lock;
+        } else {
+            keys(sl,{"enabled","max_shift_sheets","max_shift_um","ct_sigma_um","smoothness","huber_um",
+                     "surface_side","side_offset_um","pixel_lock","pixel_max_shift_um","pixel_smoothness",
+                     "pixel_iterations"});
+            auto& o = s.sheet_lock_options;
+            o.enabled = sl.has("enabled") ? sl.at("enabled").boolean() : true;
+            if (sl.has("max_shift_sheets")) o.max_shift_sheets = positive(sl.at("max_shift_sheets").number());
+            if (sl.has("max_shift_um")) o.max_shift_um = positive(sl.at("max_shift_um").number());
+            if (sl.has("ct_sigma_um")) o.ct_sigma_um = positive(sl.at("ct_sigma_um").number());
+            if (sl.has("smoothness")) o.smoothness = real(sl,"smoothness",o.smoothness);
+            if (sl.has("huber_um")) o.huber_um = positive(sl.at("huber_um").number());
+            if (sl.has("surface_side")) o.surface_side = sl.at("surface_side").str();
+            if (o.surface_side!="mid" && o.surface_side!="recto" && o.surface_side!="verso")
+                throw Error("invalid surface.sheet_lock.surface_side");
+            if (sl.has("side_offset_um")) o.side_offset_um = sl.at("side_offset_um").number();
+            if (sl.has("pixel_lock")) o.pixel_lock = sl.at("pixel_lock").boolean();
+            if (sl.has("pixel_max_shift_um")) o.pixel_max_shift_um = positive(sl.at("pixel_max_shift_um").number());
+            if (sl.has("pixel_smoothness")) o.pixel_smoothness = real(sl,"pixel_smoothness",o.pixel_smoothness);
+            if (sl.has("pixel_iterations")) o.pixel_iterations = count(sl,"pixel_iterations",o.pixel_iterations);
+            s.sheet_lock = o.enabled;
+        }
+        if (s.sheet_lock && (!s.level || r.mesh || r.tifxyz))
+            throw Error("surface.sheet_lock requires a field surface");
+    }
+    if (j.has("fibre_align")) {
+        if (s.flattening != "fibre-slim")
+            throw Error("surface.fibre_align requires surface.flattening=fibre-slim");
+        const auto& fa = j.at("fibre_align");
+        keys(fa,{"align_weight","iterations","rtol","umbilicus","frame_smooth_passes","max_p95_stretch"});
+        auto& o = s.fibre_align_options;
+        if (fa.has("align_weight")) o.align_weight = real(fa,"align_weight",o.align_weight);
+        if (fa.has("iterations")) o.iterations = count(fa,"iterations",o.iterations);
+        if (fa.has("rtol")) o.rtol = real(fa,"rtol",o.rtol);
+        if (fa.has("frame_smooth_passes")) o.frame_smooth_passes = count(fa,"frame_smooth_passes",o.frame_smooth_passes);
+        if (fa.has("max_p95_stretch")) o.max_p95_stretch = positive(fa.at("max_p95_stretch").number());
+        if (fa.has("umbilicus")) {
+            for (const auto& pt : fa.at("umbilicus").array()) o.umbilicus.push_back(point(pt));
+        }
+    }
+    if (s.flattening == "fibre-slim" && j.has("spiral"))
+        throw Error("incompatible surface settings");
     s.seed=string(j,"seed","lscm");
     if ((!slim && j.has("seed")) || (s.seed=="existing" && !r.mesh) ||
         (s.seed!="lscm" && s.seed!="existing" && s.seed!="mvc" && s.seed!="tutte" && s.seed!="pca" && s.seed!="arap"))

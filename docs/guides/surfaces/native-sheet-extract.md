@@ -1,0 +1,86 @@
+# Sheet-locked, fibre-aligned extraction and CT render
+
+`sprezzatura extract-sheet` replaces rigid constant-`W` tetrahedral extraction
+with a three-stage native pipeline designed to stay inside real papyrus sheets
+and keep orthogonal H/V fibres aligned with the flattened `(+U, +V)` grid.
+
+All existing commands, recipes, and receipts remain unchanged unless you call
+`extract-sheet` or opt in through `surface.extractor`, `surface.sheet_lock`,
+`surface.flattening: "fibre-slim"`, or `reconstruct --sheet-lock`.
+
+## Command
+
+```sh
+sprezzatura extract-sheet --config extract.json --output sheet_out
+```
+
+The command reads a strict `sprezzatura-sheet-extract-v1` JSON configuration,
+hashes all inputs, runs extraction transactionally into a private staging
+directory, reconfirms every input hash before publishing, and writes
+`SHEET-EXTRACT.json` with `physical_acceptance: false` and
+`physical_review: "unassessed"`.
+
+## Pipeline stages
+
+1. **Dual Surface Nets (`extract_surface_nets`)**: extracts a manifold dual
+   isosurface using 12-edge Union-Find with the asymptotic decider on saddle
+   faces and damped trilinear Newton projection. With `require_mask: false`
+   (the default), extraction bridges unobserved gaps across the smooth solved
+   field instead of cutting holes, while recording trilinear mask coverage.
+   With `multi_turn: true` and a `turn` specification, consecutive turns stitch
+   across the `+X` ray without a seam cut.
+2. **Bounded sheet locking (`lock_mesh_to_sheet` and `refine_grid_to_sheet`)**:
+   scans each vertex (Stage 1) and raster pixel (Stage 2) along its smooth
+   normal inside the contiguous interval where `|delta W| / sheet_step <=
+   max_shift_sheets`. Combines Gaussian matched-filter CT peaks, optional
+   `surface_prob` peaks, and local V/H `SPZFIBR1` fibre depth medians with
+   global Huber-IRLS Laplacian smoothing (`recto` targets V fibres, `verso`
+   targets H fibres, `mid` blends both with CT/probability).
+3. **Fibre-aligned SLIM flattening and smooth rasterization
+   (`flatten_fibre_aligned`, `rasterize_smooth_grid`)**: constructs a local
+   right-handed `(t_H, t_V)` frame aligned to the umbilicus tangent and nearby
+   V/H fibre tangents (smoothed via `(cos 2a, sin 2a)` Jacobi passes), seeds
+   with a frame-aligned Poisson solve (falling back to oriented MVC if flips
+   occur), minimizes symmetric-Dirichlet SLIM plus quadratic frame alignment
+   with flip-free backtracking, packs components by translation only, and
+   rasterizes smooth interpolated normals. Grids larger than `16,777,216`
+   pixels are automatically tiled into `4096 x 4096` verified TIFXYZ tiles
+   under `tiles/tile_rrrr_cccc/tifxyz/`.
+
+## Configuration keys (`sprezzatura-sheet-extract-v1`)
+
+| Key | Required | Description |
+| --- | --- | --- |
+| `schema` | yes | Must be `"sprezzatura-sheet-extract-v1"`. |
+| `field` | yes | Winding field path (or `{path, sha256}`). |
+| `mask` | no | Optional binary support mask path (or `{path, sha256}`). |
+| `grid` | yes | Field placement (`origin_xyz`, `spacing_xyz`). |
+| `sheet_step` | yes | Positive field change per sheet. |
+| `level` | yes | Target isosurface level (or starting integer turn). |
+| `turn` | no | Spiral turn specification (`umbilicus`, `h`, `phase`). |
+| `turn_end` | no | Inclusive final integer turn when `multi_turn` is `true`. |
+| `multi_turn` | no | Enable branch-cut-free multi-turn stitching (default `false`). |
+| `require_mask` | no | Skip cells without full corner mask support (default `false`). |
+| `ct`, `ct_grid` | no | CT volume for sheet locking and TIFXYZ rendering. |
+| `offsets_um` | no | Normal sampling offsets in micrometres (default `[0]`). |
+| `surface_prob`, `surface_prob_grid` | no | Optional WSM surface probability volume. |
+| `fibres` | no | Optional binary `SPZFIBR1` polyline file. |
+| `fibre_family` | no | Fibre filter: `"V"`, `"H"`, or `"HV"` (default `"HV"`). |
+| `pitch_um` | no | Output raster pixel pitch in micrometres. |
+| `sheet_lock` | no | Boolean or options object (`max_shift_sheets`, `max_shift_um`, `ct_sigma_um`, `smoothness`, `huber_um`, `surface_side`, `side_offset_um`, `pixel_lock`, `pixel_max_shift_um`, `pixel_smoothness`, `pixel_iterations`, etc.). |
+| `fibre_align` | no | Options object (`align_weight`, `iterations`, `rtol`, `umbilicus`, `fibre_search_radius_um`, `frame_smooth_passes`, `max_p95_stretch`). |
+
+## Opt-in integration in recipes and `reconstruct`
+
+Standard workflow recipes (`sprezzatura-native-v1`) accept these optional keys
+inside `surface`:
+
+- `extractor`: `"tetra"` (default) or `"surface-nets"`.
+- `unmasked_guide`: boolean (requires `extractor: "surface-nets"`).
+- `sheet_lock`: boolean or tuning object.
+- `flattening`: `"fibre-slim"` (optional `fibre_align` object).
+
+In `sprezzatura reconstruct`, pass `--sheet-lock` and optionally
+`--flatten fibre-slim` (non-spiral runs). Physical alignment on real scrolls
+always requires independent visual/physical review; automated receipts always
+report `physical_acceptance: false` and `physical_review: "unassessed"`.

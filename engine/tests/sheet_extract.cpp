@@ -1256,6 +1256,120 @@ void test_control8_whole_sheet_clean_lock(const Path& dir) {
                   << " stretch_p95=" << rep.stretch_p95
                   << " iters=" << rep.iterations << '\n';
     }
+
+    // 8d) Stage-2 pixel_lock sharp-spike stretch & corner-alignment guard.
+    {
+        const double sp = 10.0;
+        const std::size_t nz = 32, ny = 16, nx = 16;
+        const Geometry g{{0.0, 0.0, 0.0}, {sp, sp, sp}};
+        const double pitch = 100.0;
+        const double target_lvl = 1.5;
+        const double z_lvl = target_lvl * pitch;
+        Array field{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            const double z = static_cast<double>(iz) * sp;
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const std::size_t idx = (iz * ny + iy) * nx + ix;
+                    field.data[idx] = z / pitch;
+                    const bool spike = (iy == 8 && ix == 8);
+                    const double z_peak = spike ? (z_lvl + 28.0) : z_lvl;
+                    const double d = z - z_peak;
+                    ct.data[idx] = 200.0 * std::exp(-0.5 * (d / 8.0) * (d / 8.0));
+                }
+            }
+        }
+        auto run_spike = [&](double max_stretch) {
+            Grid grid;
+            grid.xyz = {{ny, nx, 3}, std::vector<double>(ny * nx * 3, 0.0), "<f8"};
+            grid.normals = {{ny, nx, 3}, std::vector<double>(ny * nx * 3, 0.0), "<f8"};
+            grid.mask = {{ny, nx}, std::vector<double>(ny * nx, 1.0), "|b1"};
+            for (std::size_t r = 0; r < ny; ++r) {
+                for (std::size_t c = 0; c < nx; ++c) {
+                    const std::size_t pid = r * nx + c;
+                    grid.xyz.data[pid * 3 + 0] = static_cast<double>(c) * sp;
+                    grid.xyz.data[pid * 3 + 1] = static_cast<double>(r) * sp;
+                    grid.xyz.data[pid * 3 + 2] = z_lvl;
+                    // Test opposite initial normal orientation to guard against pass_sign inversion.
+                    grid.normals.data[pid * 3 + 2] = -1.0;
+                }
+            }
+            SheetEvidence ev;
+            ev.ct = &ct;
+            ev.ct_geometry = g;
+            SheetLockOptions sl;
+            sl.max_shift_sheets = 0.35;
+            sl.ct_sigma_um = 8.0;
+            sl.pixel_lock = true;
+            sl.pixel_max_shift_um = 30.0;
+            sl.pixel_smoothness = 0.05;
+            sl.pixel_iterations = 24;
+            sl.pixel_max_stretch = max_stretch;
+            sl.anti_fold_min_cos = 0.35;
+            SheetLockReport rep;
+            refine_grid_to_sheet(grid, field, g, 1.0, ev, sl, rep, std::nullopt, target_lvl, sp);
+            return grid;
+        };
+
+        auto measure_grid = [&](const Grid& grid, bool check_limits) {
+            double max_st = 1.0;
+            int orient = 0;
+            for (std::size_t r = 1; r < ny; ++r) {
+                for (std::size_t c = 1; c < nx; ++c) {
+                    const std::size_t a = (r - 1) * nx + c - 1;
+                    const std::size_t b = (r - 1) * nx + c;
+                    const std::size_t cc = r * nx + c;
+                    const std::size_t d = r * nx + c - 1;
+                    auto chk = [&](std::size_t i0, std::size_t i1, std::size_t i2) {
+                        const Vec p0{grid.xyz.data[i0 * 3 + 0], grid.xyz.data[i0 * 3 + 1], grid.xyz.data[i0 * 3 + 2]};
+                        const Vec p1{grid.xyz.data[i1 * 3 + 0], grid.xyz.data[i1 * 3 + 1], grid.xyz.data[i1 * 3 + 2]};
+                        const Vec p2{grid.xyz.data[i2 * 3 + 0], grid.xyz.data[i2 * 3 + 1], grid.xyz.data[i2 * 3 + 2]};
+                        const Vec u{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+                        const Vec v{p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]};
+                        const Vec fn{u[1] * v[2] - u[2] * v[1],
+                                     u[2] * v[0] - u[0] * v[2],
+                                     u[0] * v[1] - u[1] * v[0]};
+                        const double jac = std::hypot(fn[0], std::hypot(fn[1], fn[2]));
+                        check(jac > 0.0 && std::isfinite(jac), "control8d degenerate triangle");
+                        const double uu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+                        const double vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+                        const double uv = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+                        const double major = std::sqrt(0.5 * (uu + vv + std::hypot(uu - vv, 2.0 * uv)));
+                        const double st = std::max(major / sp, sp * major / jac);
+                        max_st = std::max(max_st, st);
+                        if (check_limits) {
+                            check(st <= 1.45 + 1e-6, "control8d grid stretch exceeded 1.45: " + std::to_string(st));
+                            for (std::size_t q : {i0, i1, i2}) {
+                                const double al = (grid.normals.data[q * 3 + 0] * fn[0] +
+                                                   grid.normals.data[q * 3 + 1] * fn[1] +
+                                                   grid.normals.data[q * 3 + 2] * fn[2]) / jac;
+                                if (!orient) orient = al > 0.0 ? 1 : -1;
+                                check(std::isfinite(al) && orient * al > 0.0,
+                                      "control8d inconsistent normal sign: " + std::to_string(al));
+                            }
+                        }
+                    };
+                    chk(a, b, cc);
+                    chk(cc, d, a);
+                }
+            }
+            return max_st;
+        };
+
+        const Grid grid_unbounded = run_spike(0.0);
+        const double max_st_unbounded = measure_grid(grid_unbounded, false);
+        check(max_st_unbounded > 1.45,
+              "control8d expected unbounded stretch > 1.45, got " + std::to_string(max_st_unbounded));
+        const Grid grid = run_spike(1.45);
+        const double max_st = measure_grid(grid, true);
+        const double spike_z = grid.xyz.data[(8 * nx + 8) * 3 + 2];
+        check(spike_z > z_lvl + 5.0,
+              "control8d spike shift wiped out under opposite normals: dz=" + std::to_string(spike_z - z_lvl));
+        std::cout << "control8d PASS: unbounded_st=" << max_st_unbounded
+                  << " capped_st=" << max_st
+                  << " spike_dz=" << (spike_z - z_lvl) << '\n';
+    }
 }
 
 }  // namespace

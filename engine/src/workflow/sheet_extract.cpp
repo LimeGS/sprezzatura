@@ -3757,12 +3757,19 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
                           double sheet_step, const SheetEvidence& evidence,
                           const SheetLockOptions& opt, SheetLockReport& report,
                           const std::optional<TurnOptions>& turn,
-                          std::optional<double> target_level) {
+                          std::optional<double> target_level,
+                          double pitch_um) {
     if (!opt.enabled || !opt.pixel_lock) return;
     validate_field_array(field, {}, field_geometry);
     require_arg(std::isfinite(opt.anti_fold_min_cos) && opt.anti_fold_min_cos >= 0.0 &&
                     opt.anti_fold_min_cos <= 0.99,
                 "anti_fold_min_cos must be in [0, 0.99]");
+    require_arg(opt.pixel_max_stretch == 0.0 ||
+                    (std::isfinite(opt.pixel_max_stretch) && opt.pixel_max_stretch >= 1.05 &&
+                     opt.pixel_max_stretch <= 10.0),
+                "pixel_max_stretch must be 0 or in [1.05, 10.0]");
+    require_arg(std::isfinite(pitch_um) && pitch_um >= 0.0,
+                "pitch_um must be nonnegative and finite");
     if (turn) validate_turn_opts(*turn);
     if (target_level) require_arg(std::isfinite(*target_level), "target_level must be finite");
     const std::optional<double> target_base =
@@ -3921,25 +3928,46 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
                 grid.xyz.data[pid * 3 + 2]};
     };
 
-    // Anti-foldover normal guard matching surface_audit.cpp's active quad triangulation.
-    if (opt.anti_fold_min_cos > 0.0 && h >= 2 && w >= 2) {
-        std::vector<std::uint8_t> bad_px(pixels, 0);
-        std::vector<double> s_next(pixels, 0.0);
-        for (int pass = 0; pass < 24; ++pass) {
-            std::fill(bad_px.begin(), bad_px.end(), std::uint8_t{0});
-            std::size_t n_bad = 0;
-            auto test_tri = [&](std::size_t i0, std::size_t i1, std::size_t i2) {
-                const Vec n0 = cross(sub(p0_all[i1], p0_all[i0]), sub(p0_all[i2], p0_all[i0]));
-                const double n0_2 = norm2(n0);
-                if (!(n0_2 > 1e-24)) return;
-                const Vec p10 = get_xyz_pid(i0);
-                const Vec n1 = cross(sub(get_xyz_pid(i1), p10), sub(get_xyz_pid(i2), p10));
-                const double n1_2 = norm2(n1);
-                if (!(n1_2 > 1e-24) || dot(n1, n0) < opt.anti_fold_min_cos * std::sqrt(n1_2 * n0_2)) {
-                    ++n_bad;
-                    bad_px[i0] = bad_px[i1] = bad_px[i2] = 1;
+    // Stage-2 anti-fold, stretch, and corner-alignment guard matching surface_audit.cpp.
+    if ((opt.anti_fold_min_cos > 0.0 || opt.pixel_max_stretch > 0.0) && h >= 2 && w >= 2) {
+        double eff_pitch = pitch_um;
+        if (!(eff_pitch > 0.0)) {
+            std::vector<double> edge_lens;
+            edge_lens.reserve(pixels * 2);
+            for (std::size_t r = 0; r < h; ++r) {
+                for (std::size_t c = 0; c < w; ++c) {
+                    const std::size_t pid = r * w + c;
+                    if (!(grid.mask.data[pid] > 0.0)) continue;
+                    if (c + 1 < w && grid.mask.data[pid + 1] > 0.0) {
+                        const double el = norm(sub(p0_all[pid + 1], p0_all[pid]));
+                        if (el > 1e-12 && std::isfinite(el)) edge_lens.push_back(el);
+                    }
+                    if (r + 1 < h && grid.mask.data[pid + w] > 0.0) {
+                        const double el = norm(sub(p0_all[pid + w], p0_all[pid]));
+                        if (el > 1e-12 && std::isfinite(el)) edge_lens.push_back(el);
+                    }
                 }
-            };
+            }
+            eff_pitch = edge_lens.empty() ? 1.0 : std::max(median_inplace(edge_lens), 1e-6);
+        }
+        auto tri_stretch_parts = [&](const Vec& p, const Vec& q, const Vec& r,
+                                     double& s_maj, double& s_min_inv) noexcept -> double {
+            const Vec u = sub(q, p);
+            const Vec v = sub(r, q);
+            const Vec fn = cross(u, v);
+            const double jac = norm(fn);
+            if (!(jac > 1e-24 && std::isfinite(jac))) {
+                s_maj = std::numeric_limits<double>::infinity();
+                s_min_inv = std::numeric_limits<double>::infinity();
+                return std::numeric_limits<double>::infinity();
+            }
+            const double uu = dot(u, u), vv = dot(v, v), uv = dot(u, v);
+            const double major = std::sqrt(0.5 * (uu + vv + std::hypot(uu - vv, 2.0 * uv)));
+            s_maj = major / eff_pitch;
+            s_min_inv = eff_pitch * major / jac;
+            return std::max(s_maj, s_min_inv);
+        };
+        auto for_each_active_tri = [&](auto&& fn) {
             for (std::size_t r = 1; r < h; ++r) {
                 for (std::size_t c = 1; c < w; ++c) {
                     const std::size_t a = (r - 1) * w + c - 1;
@@ -3951,39 +3979,123 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
                     const bool mc = grid.mask.data[cc] > 0.0;
                     const bool md = grid.mask.data[d] > 0.0;
                     if (ma && mc) {
-                        if (mb) test_tri(a, b, cc);
-                        if (md) test_tri(cc, d, a);
+                        if (mb) fn(a, b, cc);
+                        if (md) fn(cc, d, a);
                     } else if (mb && md) {
-                        if (ma) test_tri(d, a, b);
-                        if (mc) test_tri(b, cc, d);
+                        if (ma) fn(d, a, b);
+                        if (mc) fn(b, cc, d);
                     }
                 }
             }
+        };
+
+        std::vector<std::uint8_t> bad_px(pixels, 0), shrink_px(pixels, 0), smooth_px(pixels, 0);
+        std::vector<double> s_next(pixels, 0.0);
+        std::vector<Vec> pass_nrm(pixels, {0.0, 0.0, 0.0});
+        for (int pass = 0; pass < 48; ++pass) {
+            std::fill(bad_px.begin(), bad_px.end(), std::uint8_t{0});
+            std::fill(shrink_px.begin(), shrink_px.end(), std::uint8_t{0});
+            std::fill(pass_nrm.begin(), pass_nrm.end(), Vec{0.0, 0.0, 0.0});
+            for_each_active_tri([&](std::size_t i0, std::size_t i1, std::size_t i2) {
+                const Vec c0 = get_xyz_pid(i0);
+                const Vec c1 = get_xyz_pid(i1);
+                const Vec c2 = get_xyz_pid(i2);
+                const Vec fn = cross(sub(c1, c0), sub(c2, c1));
+                pass_nrm[i0] = add(pass_nrm[i0], fn);
+                pass_nrm[i1] = add(pass_nrm[i1], fn);
+                pass_nrm[i2] = add(pass_nrm[i2], fn);
+            });
+            std::size_t n_bad = 0;
+            for_each_active_tri([&](std::size_t i0, std::size_t i1, std::size_t i2) {
+                const Vec& q0 = p0_all[i0];
+                const Vec& q1 = p0_all[i1];
+                const Vec& q2 = p0_all[i2];
+                const Vec n0 = cross(sub(q1, q0), sub(q2, q1));
+                const double n0_2 = norm2(n0);
+                const Vec c0 = get_xyz_pid(i0);
+                const Vec c1 = get_xyz_pid(i1);
+                const Vec c2 = get_xyz_pid(i2);
+                const Vec n1 = cross(sub(c1, c0), sub(c2, c1));
+                const double n1_2 = norm2(n1);
+                bool tri_bad = false;
+                bool tri_shrink = false;
+                if (opt.anti_fold_min_cos > 0.0 && n0_2 > 1e-24 &&
+                    (!(n1_2 > 1e-24) || dot(n1, n0) < opt.anti_fold_min_cos * std::sqrt(n1_2 * n0_2))) {
+                    tri_bad = true;
+                    tri_shrink = true;
+                }
+                if (opt.pixel_max_stretch > 0.0) {
+                    double s0_maj = 0.0, s0_min = 0.0, s1_maj = 0.0, s1_min = 0.0;
+                    const double st0 = tri_stretch_parts(q0, q1, q2, s0_maj, s0_min);
+                    const double st1 = tri_stretch_parts(c0, c1, c2, s1_maj, s1_min);
+                    const double st_lim = std::max(opt.pixel_max_stretch,
+                                                   std::isfinite(st0) ? st0 + 1e-6 : opt.pixel_max_stretch);
+                    if (!std::isfinite(st1) || st1 > st_lim) {
+                        tri_bad = true;
+                        if (!std::isfinite(st1) || s1_min > st_lim) tri_shrink = true;
+                    }
+                }
+                if (n0_2 > 1e-24 && n1_2 > 1e-24) {
+                    const double n1_len = std::sqrt(n1_2);
+                    for (std::size_t q : {i0, i1, i2}) {
+                        const double pn2 = norm2(pass_nrm[q]);
+                        if (pn2 > 1e-24 && dot(pass_nrm[q], n1) < 0.05 * std::sqrt(pn2) * n1_len) {
+                            tri_bad = true;
+                            tri_shrink = true;
+                            break;
+                        }
+                    }
+                }
+                if (target_base) {
+                    const Vec ctr0 = scale(add(add(q0, q1), q2), 1.0 / 3.0);
+                    const Vec ctr1 = scale(add(add(c0, c1), c2), 1.0 / 3.0);
+                    const double d0_ctr = std::abs(target_sheet_deviation(field, field_geometry, sheet_step,
+                                                                          ctr0, *target_base, turn));
+                    const double d1_ctr = std::abs(target_sheet_deviation(field, field_geometry, sheet_step,
+                                                                          ctr1, *target_base, turn));
+                    const double ctr_lim = std::max(opt.max_shift_sheets,
+                                                    std::isfinite(d0_ctr) ? d0_ctr + 1e-6 : opt.max_shift_sheets);
+                    if (!std::isfinite(d1_ctr) || d1_ctr > ctr_lim) {
+                        tri_bad = true;
+                        tri_shrink = true;
+                    }
+                }
+                if (tri_bad) {
+                    ++n_bad;
+                    bad_px[i0] = bad_px[i1] = bad_px[i2] = 1;
+                    if (tri_shrink) shrink_px[i0] = shrink_px[i1] = shrink_px[i2] = 1;
+                }
+            });
             if (n_bad == 0) break;
+            // Dilate smoothing zone by 1 covered 4-neighbor to diffuse steep cliffs without creating new ones.
+            smooth_px = bad_px;
+            for (std::size_t r = 0; r < h; ++r) {
+                for (std::size_t c = 0; c < w; ++c) {
+                    const std::size_t pid = r * w + c;
+                    if (!bad_px[pid]) continue;
+                    if (c > 0 && grid.mask.data[pid - 1] > 0.0) smooth_px[pid - 1] = 1;
+                    if (c + 1 < w && grid.mask.data[pid + 1] > 0.0) smooth_px[pid + 1] = 1;
+                    if (r > 0 && grid.mask.data[pid - w] > 0.0) smooth_px[pid - w] = 1;
+                    if (r + 1 < h && grid.mask.data[pid + w] > 0.0) smooth_px[pid + w] = 1;
+                }
+            }
             s_next = s_applied;
             for (std::size_t r = 0; r < h; ++r) {
                 for (std::size_t c = 0; c < w; ++c) {
                     const std::size_t pid = r * w + c;
-                    if (!bad_px[pid] || !(grid.mask.data[pid] > 0.0)) continue;
-                    double s_cand = 0.0;
-                    if (pass < 12) {
-                        double sum_nbr = 0.0;
-                        int cnt_nbr = 0;
-                        if (c > 0 && grid.mask.data[pid - 1] > 0.0) { sum_nbr += s_applied[pid - 1]; ++cnt_nbr; }
-                        if (c + 1 < w && grid.mask.data[pid + 1] > 0.0) { sum_nbr += s_applied[pid + 1]; ++cnt_nbr; }
-                        if (r > 0 && grid.mask.data[pid - w] > 0.0) { sum_nbr += s_applied[pid - w]; ++cnt_nbr; }
-                        if (r + 1 < h && grid.mask.data[pid + w] > 0.0) { sum_nbr += s_applied[pid + w]; ++cnt_nbr; }
-                        if (cnt_nbr > 0) {
-                            const double nbr_avg = sum_nbr / static_cast<double>(cnt_nbr);
-                            s_cand = 0.5 * (0.5 * s_applied[pid] + 0.5 * nbr_avg);
-                        } else {
-                            s_cand = 0.5 * s_applied[pid];
-                        }
-                    } else {
-                        s_cand = 0.5 * s_applied[pid];
-                    }
+                    if (!smooth_px[pid] || !(grid.mask.data[pid] > 0.0)) continue;
+                    double sum_nbr = 0.0;
+                    int cnt_nbr = 0;
+                    if (c > 0 && grid.mask.data[pid - 1] > 0.0) { sum_nbr += s_applied[pid - 1]; ++cnt_nbr; }
+                    if (c + 1 < w && grid.mask.data[pid + 1] > 0.0) { sum_nbr += s_applied[pid + 1]; ++cnt_nbr; }
+                    if (r > 0 && grid.mask.data[pid - w] > 0.0) { sum_nbr += s_applied[pid - w]; ++cnt_nbr; }
+                    if (r + 1 < h && grid.mask.data[pid + w] > 0.0) { sum_nbr += s_applied[pid + w]; ++cnt_nbr; }
+                    double s_cand = cnt_nbr > 0
+                                        ? (0.5 * s_applied[pid] + 0.5 * (sum_nbr / static_cast<double>(cnt_nbr)))
+                                        : s_applied[pid];
+                    if (shrink_px[pid]) s_cand *= 0.85;
                     s_cand = std::clamp(s_cand, s_lo[pid], s_hi[pid]);
-                    if (has_w0[pid]) {
+                    if (s_cand != 0.0 && has_w0[pid]) {
                         bool unused = false;
                         s_cand = clamp_shift_continuous(field, field_geometry, sheet_step,
                                                         p0_all[pid], prev_normals[pid], w0_all[pid],
@@ -3995,7 +4107,7 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
             }
             s_applied.swap(s_next);
             for (std::size_t pid = 0; pid < pixels; ++pid) {
-                if (!bad_px[pid] || !(grid.mask.data[pid] > 0.0)) continue;
+                if (!smooth_px[pid] || !(grid.mask.data[pid] > 0.0)) continue;
                 const Vec p1 = add(p0_all[pid], scale(prev_normals[pid], s_applied[pid]));
                 grid.xyz.data[pid * 3 + 0] = p1[0];
                 grid.xyz.data[pid * 3 + 1] = p1[1];
@@ -4139,7 +4251,7 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
                         "smoothness", "huber_um", "irls_iterations", "anchor_weight",
                         "surface_side", "side_offset_um", "fibre_lateral_radius_um",
                         "pixel_lock", "pixel_max_shift_um", "pixel_smoothness", "pixel_iterations",
-                        "anti_fold_min_cos"},
+                        "pixel_max_stretch", "anti_fold_min_cos"},
                        "sheet_lock");
             sl_opt.enabled = read_bool(sl, "enabled", sl_opt.enabled);
             sl_opt.max_shift_sheets = read_number(sl, "max_shift_sheets", sl_opt.max_shift_sheets);
@@ -4162,6 +4274,11 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
             sl_opt.pixel_max_shift_um = read_number(sl, "pixel_max_shift_um", sl_opt.pixel_max_shift_um);
             sl_opt.pixel_smoothness = read_number(sl, "pixel_smoothness", sl_opt.pixel_smoothness);
             sl_opt.pixel_iterations = read_size(sl, "pixel_iterations", sl_opt.pixel_iterations);
+            sl_opt.pixel_max_stretch = read_number(sl, "pixel_max_stretch", sl_opt.pixel_max_stretch);
+            require_arg(sl_opt.pixel_max_stretch == 0.0 ||
+                            (std::isfinite(sl_opt.pixel_max_stretch) && sl_opt.pixel_max_stretch >= 1.05 &&
+                             sl_opt.pixel_max_stretch <= 10.0),
+                        "sheet_lock.pixel_max_stretch must be 0 or in [1.05, 10.0]");
             sl_opt.anti_fold_min_cos = read_number(sl, "anti_fold_min_cos", sl_opt.anti_fold_min_cos);
         }
     }
@@ -4237,7 +4354,7 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
     }
 
     Grid grid = rasterize_smooth_grid(extracted.mesh, extracted.normals, pitch_um);
-    refine_grid_to_sheet(grid, field, field_geo, sheet_step, evidence, sl_opt, lock_report, sn_opt.turn, lock_level);
+    refine_grid_to_sheet(grid, field, field_geo, sheet_step, evidence, sl_opt, lock_report, sn_opt.turn, lock_level, pitch_um);
 
     const std::size_t h = grid.mask.shape[0];
     const std::size_t w = grid.mask.shape[1];

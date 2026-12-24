@@ -193,14 +193,37 @@ Key CLI flags:
   `--prob-peaks` (1D `surface_prob` peak-density pitch scaling; cannot be
   combined with `--ct-pitch`), `--prob-npy <path.npy>` (required with
   `--prob-peaks` when omitting `--from-winding`),
-  `--ct-pitch <ct.npy>`, `--fork-bands` (uses fork/exec instead of default
-  persistent thread-per-GPU workers), `--maxiter <int>`, `--check-every <int>`,
-  `--cuda-graph 0|1`, `--src-sp <double>`.
-- `--self-test`: 10-control numerical suite (controls `[1]`–`[6]` plus `[7]`
+  `--ct-pitch <ct.npy>`, `--z-lo-pin <2d.npy>` (Dirichlet boundary plane at
+  `z == 0`), `--z-hi-pin <2d.npy>` (Dirichlet boundary plane at `z == nz - 1`;
+  incompatible with `--coarsen galerkin`), `--downsample <int>` (in `[1, 16]`,
+  `W`-weighted cell-centered coarsening after `--from-winding`),
+  `--fork-bands` (uses fork/exec instead of default persistent thread-per-GPU
+  workers), `--maxiter <int>`, `--check-every <int>`, `--cuda-graph 0|1`,
+  `--src-sp <double>`.
+- `--self-test`: 11-control numerical suite (controls `[1]`–`[6]` plus `[7]`
   Galerkin 27-pt symmetry and spiral convergence vs `arith`, `[8]` `bf16` FPCG
   convergence and `fp64` parity, `[9]` FMG Galerkin warm-start + GPU
-  `ct_pitch_scale_kernel` sanity check, and `[10]` 1D `surface_prob`
-  peak-density pitch scaling).
+  `ct_pitch_scale_kernel` sanity check, `[10]` 1D `surface_prob` peak-density
+  pitch scaling, and `[11]` exact Dirichlet Z-face pinning symmetry/SPD,
+  monolithic subdomain identity, and 2-Level Schwarz alternating convergence).
+  Fixes a pre-existing `normalize_f64_to_f32_kernel` aliasing race where
+  zeroing `x_in` overlapped `d_r64` reads in `d_work[0..2N)` (now cleared via
+  `cudaMemsetAsync` immediately after normalization).
+
+### 2-Level Schwarz multi-band coupling
+
+Independent Neumann Z bands integrate different low-frequency WSM curl modes
+and produce `+/-0.4`-sheet XY seam dipoles across wide scrolls. To couple Z
+bands without seams on 24 GB GPUs:
+
+1. Solve a global coarse field with `--from-winding <manifest> 0 <full_nz>
+   --prob-peaks --downsample 2 --fmg 1` (`96 x 1280 x 1472`, `7.03 GB` VRAM,
+   `9.35 s` GPU solve on RTX 4090).
+2. Run fine `19.2 um` bands in parallel (`Pass 1`), pinning interior Z faces
+   with `--z-lo-pin` / `--z-hi-pin` sampled trilinearly from the coarse solve.
+3. Run 1 Red-Black alternating fine exchange (`Pass 2`), warm-starting each
+   band via `--init-sol` and updating Dirichlet Z-face pins from neighboring
+   bands' interior planes, then cosine-blend overlaps with zero scalar shift.
 - `--benchmark [nz ny nx]` and `--profile`: synthetic STREAM-calibrated
   bandwidth, VRAM estimate, and per-phase CUDA event timing.
 - `--skip-vram-check`: bypass the pre-allocation `cudaMemGetInfo` guard.

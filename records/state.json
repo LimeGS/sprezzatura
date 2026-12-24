@@ -9428,6 +9428,141 @@
           }
         },
         "evidence_dir": "/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v2/"
+      },
+      "sheet_extract_v3_z384": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "feat/paris4-cuda-mg-pcg",
+        "milestone_1_stage2_stretch_guard": {
+          "pixel_max_stretch_default": 1.45,
+          "unit_test": "control8d (anti_fold_min_cos=0.35, opposite normals: unbounded_st=1.57269, capped_st=1.17358<=1.45, spike_dz=7.4515)",
+          "align_neg_all_9_p12_sheets": 0,
+          "lvl_62_lock_gt15": "6 (0.0013%, max=1.740)",
+          "lvl_62_lock_nopx_gt15": "4 (0.0009%, max=1.619)",
+          "lvl_38_lock_gt15": "30 (0.0047%, max=2.162)",
+          "lvl_39_and_37_lock_gt15": 0
+        },
+        "milestone_2_p12_physical_validation": {
+          "triplet_63_62_61_polar_cross": "0/720 both pairs",
+          "triplet_39_38_37_3d_neg_sep": "0/15947 and 1/16234",
+          "lvl_62_le20um_nolock_nopx_lock": [67.8, 83.7, 89.4],
+          "lvl_38_le20um_nolock_lock": [77.4, 93.1],
+          "artifacts": [
+            "paris4_ct_3turns_overlay.png",
+            "paris4_flattened_ct_compare.png"
+          ]
+        },
+        "milestone_3_z384_two_level_schwarz": {
+          "cuda_self_test": "SELF_TEST=PASS (11/11 on RTX 4090 sm_89)",
+          "control11_dirichlet_schwarz": {
+            "symA": 9.7568e-15,
+            "symM": 1.52744e-14,
+            "sub_err": 1.85775e-10,
+            "seam_err": 3.59982e-07,
+            "mono_err": 3.34345e-07
+          },
+          "aliasing_race_fix": "normalize_f64_to_f32_kernel x_in zero moved to cudaMemsetAsync (Control 5 iters 744->571)",
+          "coarse_38_4um": {
+            "shape": [96, 1280, 1472],
+            "vram_gb": 7.03,
+            "gpu_solve_s": 9.35,
+            "wall_s": 125,
+            "true_rel": 2.49e-09,
+            "same_windings_cross_med": 0.2026,
+            "relative_windings_med_slope": 0.9101
+          },
+          "naive_uncoupled": {
+            "seam_abs_res_p95": [1.1461, 0.7396, 0.9780],
+            "same_windings_cross_med": 0.8124,
+            "same_windings_gt050": "21/23",
+            "relative_windings_med_slope": 0.9381
+          },
+          "coupled_pass2_zero_shift_cosine": {
+            "shape": [192, 2560, 2944],
+            "seam_0_1_med_p95": [0.005691, 0.049895],
+            "seam_1_2_med_p95": [0.005080, 0.044023],
+            "seam_2_3_med_p95": [0.005890, 0.046753],
+            "same_windings_all_med_p95_max": [0.1750, 0.3370, 0.5803],
+            "same_windings_cross_med_gt050": [0.1790, "1/23"],
+            "same_windings_z8704_8792_med": 0.0675,
+            "relative_windings_med_slope": 0.9073,
+            "relative_windings_adj_med": 0.1548,
+            "matched_levels_papyrus_ring": {
+              "lvl_88_eq": -92,
+              "lvl_62_eq": -65,
+              "lvl_38_eq": -40
+            }
+          },
+          "tall_sheets": {
+            "lvl_88_eq_lock": {
+              "level": -92.0,
+              "z_nodes": [40, 151],
+              "height_mm": 2.15,
+              "seams_crossed": ["0-1", "1-2", "2-3"],
+              "wall_s": 234,
+              "vertices": 490403,
+              "grid_shape": [136, 2960],
+              "components": 1,
+              "converged": true,
+              "flipped_faces": 0,
+              "st_gt15": "7 (0.0010%, max=1.799)",
+              "align_neg": 0,
+              "ct_gain_mean": 36.17,
+              "z_seam_step_med_um": [4.96, 3.46, 4.02],
+              "z_interior_step_med_um": 4.18,
+              "ct_z8750_le20um_pct": 80.7,
+              "ct_z8860_le20um_pct": 85.7,
+              "same_windings_col21_perp_med_p95_max_um": [69.02, 85.35, 93.89],
+              "audit_strict": "FAIL (projection error)",
+              "audit_diag035_045": "FAIL (surface distortion exceeds limit)"
+            },
+            "lvl_62_eq_nolock": {
+              "level": -65.0,
+              "z_nodes": [44, 127],
+              "height_mm": 1.61,
+              "seams_crossed": ["0-1", "1-2"],
+              "wall_s": 215,
+              "vertices": 654772,
+              "grid_shape": [134, 5091],
+              "components": 1,
+              "converged": true,
+              "flipped_faces": 0,
+              "st_gt15": "7 (0.0008%, max=1.596)",
+              "align_neg": 0,
+              "z_seam_step_med_um": [5.04, 4.00],
+              "z_interior_step_med_um": 4.57,
+              "ct_z8750_le20um_pct": 70.8,
+              "ct_z8750_contrast_med": 41.2,
+              "ct_z8750_jumps": 138
+            },
+            "lvl_62_eq_lock": {
+              "level": -65.0,
+              "z_nodes": [44, 127],
+              "height_mm": 1.61,
+              "seams_crossed": ["0-1", "1-2"],
+              "wall_s": 265,
+              "vertices": 654772,
+              "grid_shape": [139, 5124],
+              "components": 1,
+              "converged": true,
+              "flipped_faces": 0,
+              "st_gt15": "16 (0.0018%, max=3.898)",
+              "align_neg": 0,
+              "ct_gain_mean": 28.30,
+              "z_seam_step_med_um": [5.87, 5.24],
+              "z_interior_step_med_um": 5.39,
+              "ct_z8750_le20um_pct": 88.4,
+              "ct_z8750_contrast_med": 69.8,
+              "ct_z8750_jumps": 67
+            }
+          },
+          "scaling_limit_note": "Full 192-plane -92 (~848k verts) and 112-plane -65 (~860k verts) exceeded kMaxDirectEntries=45M and fell back to serial solve_block_pcg (450 s timeout for -65 on 112 planes and 630 s timeout for -92 on 192 planes).",
+          "artifacts": [
+            "paris4_z384_tall_sheet_ct.png"
+          ]
+        },
+        "evidence_dir": "/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v3_z384/"
       }
     }
   }

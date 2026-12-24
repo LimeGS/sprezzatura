@@ -78,7 +78,7 @@ directory, reconfirms every input hash before publishing, and writes
 | `fibres` | no | Optional binary `SPZFIBR1` polyline file. |
 | `fibre_family` | no | Fibre filter: `"V"`, `"H"`, or `"HV"` (default `"HV"`). |
 | `pitch_um` | no | Output raster pixel pitch in micrometres. |
-| `sheet_lock` | no | Boolean or options object (`max_shift_sheets`, `max_shift_um`, `ct_sigma_um`, `smoothness`, `huber_um`, `surface_side`, `side_offset_um`, `pixel_lock`, `pixel_max_shift_um`, `pixel_smoothness`, `pixel_iterations`, `anti_fold_min_cos`, etc.). |
+| `sheet_lock` | no | Boolean or options object (`max_shift_sheets`, `max_shift_um`, `ct_sigma_um`, `smoothness`, `huber_um`, `surface_side`, `side_offset_um`, `pixel_lock`, `pixel_max_shift_um`, `pixel_smoothness`, `pixel_iterations`, `pixel_max_stretch`, `anti_fold_min_cos`, etc.). |
 | `fibre_align` | no | Options object (`align_weight`, `iterations`, `rtol`, `umbilicus`, `fibre_search_radius_um`, `frame_smooth_passes`, `max_p95_stretch`). |
 
 ## Opt-in integration in recipes and `reconstruct`

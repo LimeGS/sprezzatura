@@ -613,7 +613,7 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
             SheetLockReport px_report;
             refine_grid_to_sheet(grid, field, r.geometry, r.sheet_step, ev,
                                  s.sheet_lock_options, px_report, s.turn,
-                                 s.level);
+                                 s.level, pitch);
             report << R"(,"pixels_refined":)" << px_report.pixels_refined
                    << R"(,"pixel_shift_p95_um":)" << px_report.pixel_shift_um_p95;
         }

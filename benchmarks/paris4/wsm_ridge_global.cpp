@@ -521,6 +521,8 @@ int main(int argc, char** argv) try {
         return 0;
     }
     check(!cfg.self_test, "--self-test is provided by the CUDA binary");
+    check(cfg.pin_flags() == 0u && cfg.downsample == 1,
+          "--z-lo-pin/--z-hi-pin/--downsample are provided by the CUDA binary");
 
     const auto t0 = std::chrono::steady_clock::now();
     if (cfg.benchmark) {

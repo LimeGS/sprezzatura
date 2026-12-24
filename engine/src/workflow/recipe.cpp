@@ -338,7 +338,7 @@ void parse_surface(Recipe& r, const Json& j) {
         } else {
             keys(sl,{"enabled","max_shift_sheets","max_shift_um","ct_sigma_um","smoothness","huber_um",
                      "surface_side","side_offset_um","pixel_lock","pixel_max_shift_um","pixel_smoothness",
-                     "pixel_iterations","anti_fold_min_cos"});
+                     "pixel_iterations","pixel_max_stretch","anti_fold_min_cos"});
             auto& o = s.sheet_lock_options;
             o.enabled = sl.has("enabled") ? sl.at("enabled").boolean() : true;
             if (sl.has("max_shift_sheets")) o.max_shift_sheets = positive(sl.at("max_shift_sheets").number());
@@ -354,6 +354,12 @@ void parse_surface(Recipe& r, const Json& j) {
             if (sl.has("pixel_max_shift_um")) o.pixel_max_shift_um = positive(sl.at("pixel_max_shift_um").number());
             if (sl.has("pixel_smoothness")) o.pixel_smoothness = real(sl,"pixel_smoothness",o.pixel_smoothness);
             if (sl.has("pixel_iterations")) o.pixel_iterations = count(sl,"pixel_iterations",o.pixel_iterations);
+            if (sl.has("pixel_max_stretch")) {
+                o.pixel_max_stretch = real(sl,"pixel_max_stretch",o.pixel_max_stretch);
+                if (!(o.pixel_max_stretch == 0.0 ||
+                      (o.pixel_max_stretch >= 1.05 && o.pixel_max_stretch <= 10.0)))
+                    throw Error("invalid surface.sheet_lock.pixel_max_stretch");
+            }
             if (sl.has("anti_fold_min_cos")) {
                 o.anti_fold_min_cos = real(sl,"anti_fold_min_cos",o.anti_fold_min_cos);
                 if (!(o.anti_fold_min_cos >= 0.0 && o.anti_fold_min_cos <= 0.99))

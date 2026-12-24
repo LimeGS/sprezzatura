@@ -2696,5 +2696,35 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
   - Formal strict `audit-surface (0.05, 1.5)` failed (`projection error`) on
     all four CT-backed runs. Evidence summaries backed up outside Git at
     `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v2/`.
+- **Milestones 1–3 (Stage-2 `pixel_max_stretch` guard, 3-turn CT validation, and
+  2-Level Schwarz `3.686 mm` multi-band coupling):**
+  - Milestone 1: added `pixel_max_stretch = 1.45` and trailing `pitch_um = 0.0`
+    in `refine_grid_to_sheet()` with 48-pass discrete-maximum-principle
+    diffusion and unit test `control8d`; achieved `align_neg = 0` across all 9
+    `p12` sheets (~14M corners) and reduced `grid_st>1.5` to `6` (`0.0013%`) on
+    `lvl_62_lock` and `30` (`0.0047%`) on `lvl_38_lock` (`0` on `-39/-37`).
+  - Milestone 2: 3-turn CT check (`z_L2 = 8750`) showed `polar_cross = 0/720`
+    on `-63/-62/-61` and `0/15,947` 3D negative sep on `-39/-38` hairpin fold;
+    `<=20 um` ridge adherence rose `67.8% -> 83.7% -> 89.4%` (`-62`) and
+    `77.4% -> 93.1%` (`-38`), confirmed visually in
+    `paris4_ct_3turns_overlay.png` and `paris4_flattened_ct_compare.png`.
+  - Milestone 3: added exact Dirichlet Z-face pinning (`--z-lo-pin`,
+    `--z-hi-pin`), `W`-weighted `--downsample`, and Control 11 in
+    `benchmarks/paris4/wsm_ridge_*.{hpp,cu,cpp}`, and fixed the
+    `normalize_f64_to_f32_kernel` `d_r64`/`x_in` aliasing race (`SELF_TEST=PASS`
+    11/11 on RTX 4090 `sm_89`). On `p14_z384` (`3.686 mm`, `192` planes),
+    2-Level Schwarz (`9.35 s` global coarse `38.4 um` + Pass 1/2 `19.2 um`
+    bands) collapsed raw `delta=0` seam `|res| p95` from `0.740..1.146` to
+    `0.044..0.050` (`med = 0.0051..0.0059`), cross-seam `same_windings`
+    (`n=23`, `468` pts) from `0.8124` to `0.1790` (`z=[8704,8792)`: `0.0675`
+    vs `p12 0.0699`), and `relative_windings` `med_slope = 0.9073`. Tall
+    whole-turn sheets (`lvl_88_eq_lock`: `2.15 mm`, all 3 seams;
+    `lvl_62_eq_{nolock,lock}`: `1.61 mm`, seams `0-1` & `1-2`) reached
+    `comps=1`, `conv=true`, `flips=0`, `align_neg=0`, and Z-seam step
+    indistinguishable from interior (`3.46..5.87` vs `4.18..5.39 um`), with
+    `col 21` `69.02 um` med perpendicular distance on `-92`. Full `192`-plane
+    single-chart flattening hit the `kMaxDirectEntries = 45M` /
+    `solve_block_pcg` serial fallback (`630 s` timeout). Evidence backed up at
+    `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v3_z384/`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

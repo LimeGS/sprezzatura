@@ -79,6 +79,7 @@ struct SheetLockOptions {
     double pixel_smoothness = 2.0;  ///< Red-Black Gauss-Seidel smoothness weight during pixel refinement.
     std::size_t pixel_iterations = 24;  ///< Number of Red-Black Gauss-Seidel Huber-IRLS sweeps.
     double anti_fold_min_cos = 0.35;  ///< Minimum cosine between displaced and pre-lock face normals (0 disables).
+    double pixel_max_stretch = 1.45;  ///< Maximum allowed Stage-2 grid triangle stretch relative to pitch_um (0 disables; valid 0 or [1.05, 10.0]).
 };
 
 /// Diagnostics produced by mesh- and pixel-level sheet locking.
@@ -163,7 +164,8 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
                           double sheet_step, const SheetEvidence& evidence,
                           const SheetLockOptions& opt, SheetLockReport& report,
                           const std::optional<TurnOptions>& turn = std::nullopt,
-                          std::optional<double> target_level = std::nullopt);
+                          std::optional<double> target_level = std::nullopt,
+                          double pitch_um = 0.0);
 
 /// Run the transactional extract-sheet workflow configured by a
 /// sprezzatura-sheet-extract-v1 JSON file and publish outputs into output.

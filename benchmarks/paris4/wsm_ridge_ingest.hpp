@@ -686,7 +686,8 @@ inline BandIngestResult ingest_winding_manifest_band(
 }
 
 // Load initial solution from .npy (exact shape OR trilinear prolongation from coarser grid).
-inline std::vector<double> load_init_sol_resampled(const std::string& path, size_t nz, size_t ny, size_t nx) {
+inline std::vector<double> load_init_sol_resampled(const std::string& path, size_t nz, size_t ny, size_t nx,
+                                                   bool zero_origin_pin = true) {
     MappedNpy arr(path);
     check(arr.shape().size() == 3, "--init-sol must be a 3D array");
     const size_t sz = arr.shape()[0], sy = arr.shape()[1], sx = arr.shape()[2];
@@ -695,7 +696,7 @@ inline std::vector<double> load_init_sol_resampled(const std::string& path, size
     if (sz == nz && sy == ny && sx == nx) {
         #pragma omp parallel for schedule(static)
         for (size_t i = 0; i < nodes; ++i) out[i] = arr.as_double(i);
-        out[0] = 0.0;
+        if (zero_origin_pin) out[0] = 0.0;
         return out;
     }
     const size_t spl = sy * sx, pl = ny * nx;
@@ -731,8 +732,123 @@ inline std::vector<double> load_init_sol_resampled(const std::string& path, size
             }
         }
     }
-    out[0] = 0.0;
+    if (zero_origin_pin) out[0] = 0.0;
     return out;
+}
+
+// Load 2D Dirichlet boundary plane from .npy (exact shape OR bilinearly resampled).
+inline std::vector<double> load_pin_plane_2d(const std::string& path, size_t ny, size_t nx) {
+    MappedNpy arr(path);
+    check(arr.shape().size() == 2, "pin plane must be a 2D array: " + path);
+    check(arr.descr() == "<f8" || arr.descr() == "<f4",
+          "pin plane dtype must be <f8 or <f4: " + path);
+    const size_t sy = arr.shape()[0], sx = arr.shape()[1];
+    check(sy >= 1 && sx >= 1 && ny >= 1 && nx >= 1, "invalid pin plane dims: " + path);
+    std::vector<double> out(ny * nx, 0.0);
+    if (sy == ny && sx == nx) {
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < ny * nx; ++i) out[i] = arr.as_double(i);
+    } else {
+        const double ry = (ny > 1) ? double(sy - 1) / double(ny - 1) : 0.0;
+        const double rx = (nx > 1) ? double(sx - 1) / double(nx - 1) : 0.0;
+        #pragma omp parallel for schedule(static)
+        for (size_t y = 0; y < ny; ++y) {
+            const double gy = double(y) * ry;
+            const size_t y0 = (sy > 1) ? std::min(sy - 2, static_cast<size_t>(gy)) : 0;
+            const size_t y1 = std::min(sy - 1, y0 + 1);
+            const double ty = (y0 == y1) ? 0.0 : (gy - double(y0));
+            for (size_t x = 0; x < nx; ++x) {
+                const double gx = double(x) * rx;
+                const size_t x0 = (sx > 1) ? std::min(sx - 2, static_cast<size_t>(gx)) : 0;
+                const size_t x1 = std::min(sx - 1, x0 + 1);
+                const double tx = (x0 == x1) ? 0.0 : (gx - double(x0));
+                const double v00 = arr.as_double(y0 * sx + x0);
+                const double v01 = arr.as_double(y0 * sx + x1);
+                const double v10 = arr.as_double(y1 * sx + x0);
+                const double v11 = arr.as_double(y1 * sx + x1);
+                const double v0 = v00 * (1.0 - tx) + v01 * tx;
+                const double v1 = v10 * (1.0 - tx) + v11 * tx;
+                out[y * nx + x] = v0 * (1.0 - ty) + v1 * ty;
+            }
+        }
+    }
+    for (size_t i = 0; i < ny * nx; ++i) {
+        check(std::isfinite(out[i]), "pin plane contains non-finite value: " + path);
+    }
+    return out;
+}
+
+// W-weighted cell-centered KxKxK coarsening of ingested band buffers.
+// Preserves target gradient slope against air voxels via weight-weighted averaging.
+inline void downsample_band_inplace(BandIngestResult& res, size_t ds) {
+    if (ds <= 1) return;
+    check(res.nz % ds == 0 && res.ny % ds == 0 && res.nx % ds == 0,
+          "downsample factor must divide nz, ny, and nx evenly");
+    const size_t cnz = res.nz / ds;
+    const size_t cny = res.ny / ds;
+    const size_t cnx = res.nx / ds;
+    check(cnz >= 2 && cny >= 2 && cnx >= 2,
+          "downsampled grid dimensions must all be >= 2");
+    const size_t fny = res.ny, fnx = res.nx, fpl = fny * fnx;
+    const size_t cpl = cny * cnx, cnodes = cnz * cpl;
+    const double inv_vol = 1.0 / double(ds * ds * ds);
+    std::vector<float> cTx(cnodes, 0.0f), cTy(cnodes, 0.0f), cTz(cnodes, 0.0f), cW(cnodes, 0.0f);
+    std::vector<uint8_t> cO(cnodes, 0u);
+    #pragma omp parallel for schedule(static)
+    for (size_t cz = 0; cz < cnz; ++cz) {
+        const size_t z0 = cz * ds;
+        for (size_t cy = 0; cy < cny; ++cy) {
+            const size_t y0 = cy * ds;
+            for (size_t cx = 0; cx < cnx; ++cx) {
+                const size_t x0 = cx * ds;
+                double w_sum = 0.0, w_obs = 0.0;
+                double tx_sum = 0.0, ty_sum = 0.0, tz_sum = 0.0;
+                uint8_t obs_any = 0u;
+                for (size_t dz = 0; dz < ds; ++dz) {
+                    const size_t zb = (z0 + dz) * fpl;
+                    for (size_t dy = 0; dy < ds; ++dy) {
+                        const size_t yb = zb + (y0 + dy) * fnx + x0;
+                        for (size_t dx = 0; dx < ds; ++dx) {
+                            const size_t fi = yb + dx;
+                            const double w = double(res.W[fi]);
+                            w_sum += w;
+                            if (res.O[fi]) {
+                                obs_any = 1u;
+                                w_obs += w;
+                                tx_sum += w * double(res.Tx[fi]);
+                                ty_sum += w * double(res.Ty[fi]);
+                                tz_sum += w * double(res.Tz[fi]);
+                            }
+                        }
+                    }
+                }
+                const size_t ci = cz * cpl + cy * cnx + cx;
+                cW[ci] = static_cast<float>(w_sum * inv_vol);
+                cO[ci] = (obs_any && w_obs > 0.0) ? 1u : 0u;
+                if (cO[ci]) {
+                    const double inv_wo = 1.0 / w_obs;
+                    cTx[ci] = static_cast<float>(tx_sum * inv_wo);
+                    cTy[ci] = static_cast<float>(ty_sum * inv_wo);
+                    cTz[ci] = static_cast<float>(tz_sum * inv_wo);
+                }
+            }
+        }
+    }
+    res.Tx.swap(cTx);
+    res.Ty.swap(cTy);
+    res.Tz.swap(cTz);
+    res.W.swap(cW);
+    res.O.swap(cO);
+    res.P.clear();
+    res.P.shrink_to_fit();
+    const double shift = 0.5 * double(ds - 1) * res.sp;
+    res.ox += shift;
+    res.oy += shift;
+    res.oz += shift;
+    res.sp *= double(ds);
+    res.nz = cnz;
+    res.ny = cny;
+    res.nx = cnx;
 }
 
 }  // namespace wsm_ridge

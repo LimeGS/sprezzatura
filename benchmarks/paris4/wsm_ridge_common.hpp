@@ -379,7 +379,15 @@ struct SolverConfig {
     bool prob_peaks = false;
     std::string prob_npy_path;
     std::string ct_pitch_path;
+    std::string z_lo_pin_path;
+    std::string z_hi_pin_path;
+    size_t downsample = 1;
     bool persistent_bands = true;
+
+    uint8_t pin_flags() const {
+        return static_cast<uint8_t>((!z_lo_pin_path.empty() ? 1u : 0u) |
+                                    (!z_hi_pin_path.empty() ? 2u : 0u));
+    }
     bool self_test = false;
     bool benchmark = false;
     bool profile = false;
@@ -465,6 +473,9 @@ inline const char* cli_usage() {
            "  --prob-peaks             apply 1D surface_prob peak-density pitch scaling\n"
            "  --prob-npy <path.npy>    surface_prob volume for --prob-peaks without --from-winding\n"
            "  --ct-pitch <ct.npy>      GPU blind CT-guided local pitch scaling before inpaint\n"
+           "  --z-lo-pin <2d.npy>      Dirichlet boundary plane for z == 0\n"
+           "  --z-hi-pin <2d.npy>      Dirichlet boundary plane for z == nz - 1\n"
+           "  --downsample <int>       W-weighted KxKxK coarsening factor in [1, 16] after --from-winding\n"
            "  --fork-bands             use fork/exec per band instead of persistent GPU workers\n"
            "  --check-every <int>      graph replay batch size (default 10)\n"
            "  --cuda-graph 0|1         enable CUDA Graph capture (default 1)\n"
@@ -564,6 +575,14 @@ inline SolverConfig parse_cli(int argc, char** argv) {
             cfg.prob_npy_path = need_val(i, "--prob-npy");
         } else if (arg == "--ct-pitch") {
             cfg.ct_pitch_path = need_val(i, "--ct-pitch");
+        } else if (arg == "--z-lo-pin") {
+            cfg.z_lo_pin_path = need_val(i, "--z-lo-pin");
+        } else if (arg == "--z-hi-pin") {
+            cfg.z_hi_pin_path = need_val(i, "--z-hi-pin");
+        } else if (arg == "--downsample") {
+            const long long ds = parse_i64_strict(need_val(i, "--downsample"), "--downsample");
+            check(ds >= 1 && ds <= 16, "--downsample must be in [1, 16]");
+            cfg.downsample = static_cast<size_t>(ds);
         } else if (arg == "--fork-bands") {
             cfg.persistent_bands = false;
         } else if (arg == "--maxiter") {
@@ -679,6 +698,13 @@ inline SolverConfig parse_cli(int argc, char** argv) {
     const int modes = int(cfg.self_test) + int(cfg.benchmark) + int(cfg.plan_bands) + int(cfg.run_bands);
     check(modes <= 1, "cannot combine --self-test, --benchmark, --plan-bands, and --run-bands");
     check(!(cfg.prob_peaks && !cfg.ct_pitch_path.empty()), "cannot combine --prob-peaks and --ct-pitch");
+    check(cfg.downsample == 1 || !cfg.from_winding_manifest.empty(),
+          "--downsample > 1 requires --from-winding");
+    check(cfg.pin_flags() == 0u || cfg.coarsen != "galerkin",
+          "--z-lo-pin/--z-hi-pin are incompatible with --coarsen galerkin (use arith or harmonic)");
+    check((!cfg.self_test && !cfg.benchmark && !cfg.plan_bands && !cfg.run_bands) ||
+              (cfg.pin_flags() == 0u && cfg.downsample == 1),
+          "--z-lo-pin/--z-hi-pin/--downsample are only supported for single-band solves");
 
     if (cfg.self_test || cfg.benchmark || cfg.plan_bands) {
         check(pos.empty(), "unexpected positional arguments with --self-test/--benchmark/--plan-bands");

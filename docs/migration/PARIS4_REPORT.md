@@ -635,6 +635,121 @@ Status remains **`NO_GO / BLOCKED`** and `physical_registration = PENDING`
 pending full-Z scaling, manifold single-sheet surface extraction/audit passing
 `AUDIT.json`, independent physical registration, and release qualification.
 
+### Milestones 1–3: Stage-2 `pixel_max_stretch` guard, 3-turn CT validation, and 2-Level Schwarz `3.686 mm` scaling
+
+- **Milestone 1 (Stage-2 `pixel_max_stretch` guard, frozen in `engine/`):**
+  added `SheetLockOptions::pixel_max_stretch = 1.45` and trailing
+  `pitch_um = 0.0` in `refine_grid_to_sheet()` with a 48-pass
+  1-pixel-dilated discrete-maximum-principle diffusion guard checking
+  `anti_fold_min_cos`, triangle stretch (`s_maj` / `s_min_inv`), corner normal
+  alignment (`>= 0.05`), and triangle-center `target_sheet_deviation`.
+  Added unit test `control8d` (sharp `+28 um` Stage-2 spike with
+  `anti_fold_min_cos = 0.35` and opposite initial normals:
+  `unbounded_st = 1.57269` -> `capped_st = 1.17358 <= 1.45`,
+  `spike_dz = 7.4515`). On real Paris4 `p12` (`m:11695`, ~14M corners across 9
+  sheets), **`align_neg` dropped to `0` on every sheet**:
+  - `lvl_62_lock` (Stage-1+2): `grid_st>1.5 = 6 (0.0013%, max=1.740)` (down
+    from `59`), `align_neg = 0 (min=+0.259)`, `ct_gain = +31.24`.
+  - `lvl_62_lock_nopx` (Stage-1 only control): `grid_st>1.5 = 4 (0.0009%,
+    max=1.619)`, `align_neg = 0 (min=+0.394)`.
+  - `lvl_38_lock` (Stage-1+2): `grid_st>1.5 = 30 (0.0047%, max=2.162)` (down
+    from `103`), `align_neg = 0 (min=+0.133)`, `ct_gain = +32.97`.
+  - `lvl_39_lock` and `lvl_37_lock`: `grid_st>1.5 = 0 (0.0000%, max=1.448)`,
+    `align_neg = 0`.
+  - Residual Stage-1 stretch accounts for `4/6` triangles on `lvl_62_lock`;
+    code was frozen after confirming Stage-2 raises `-62` `<=20 um` CT ridge
+    adherence from `83.7%` (Stage-1 only) to `89.4%` (`nolock`: `67.8%`).
+
+- **Milestone 2 (Real CT & 3-turn physical validation on `p12`, `z_L2 = 8750`):**
+  all six locked consecutive turns (`-63/-62/-61`, `-39/-38/-37`) reached
+  `components = 1`, `converged = true`, `flipped_faces = 0`, `align_neg = 0`,
+  and `ct_gain = +25.50..+32.97`:
+  - `triplet_63_62_61`: `polar_cross = 0/720` both pairs (spacing
+    `26.8/137.7/368.1` and `26.6/131.7/373.1 um`); 3D signed separation
+    `neg = 3/11,371` and `13/11,517`.
+  - `triplet_39_38_37`: `polar_cross = 2/720` at `34.0-35.0 deg` (real
+    non-star-shaped hairpin fold confirmed visually); 3D signed separation
+    `neg = 0/15,947 (min=+1.0, med=97.0 um)` and `1/16,234 (med=97.2 um)`.
+  - 360° CT ridge adherence (`s_near`, `z_L2 = 8750`): `-62` improved
+    `nolock -> lock_nopx -> lock` (`ct0`: `79.8 -> 96.5 -> 103.9`, contrast:
+    `39.7 -> 56.4 -> 63.7`, `<=20 um`: `67.8% -> 83.7% -> 89.4%`, jumps:
+    `108 -> 66 -> 47`); `-38` improved `nolock -> lock` (`ct0`: `98.4 -> 120.9`,
+    contrast: `49.9 -> 72.7`, `<=20 um`: `77.4% -> 93.1%`, jumps: `106 -> 38`).
+  - Visual inspection of `paris4_ct_3turns_overlay.png` and
+    `paris4_flattened_ct_compare.png` confirmed clean hairpin tracking on
+    `-39/-38/-37`, a localized delamination/drift cross on `-63/-62/-61` in
+    Zoom W, and continuous orthogonal H/V papyrus fibre recovery under locking.
+  - Official `same_windings.json` (`W = -106.5..-73.9`) and
+    `relative_windings.json` (`cid=92, 93, 96`) lie outside `-63..-37`,
+    motivating `-92` extraction in Milestone 3.
+
+- **Milestone 3 (2-Level Schwarz `3.686 mm` coupled solve & tall sheets):**
+  - WSM v3 inference (`p14_z384_wsm`, `z_L2 = [8576, 8960)`, `192` planes at
+    `19.2 um` = `3.686 mm`): `3,552` windows (`1,110` air skipped), `761 s`.
+  - Naive independent Neumann bands (`[0,60)`, `[44,104)`, `[88,148)`,
+    `[132,192)`) produced `+/-0.4`-sheet XY dipoles at every seam (`|res| p95 =
+    0.740..1.146`), driving cross-seam `same_windings` (`n=23`, `468` pts) to
+    `med = 0.8124 (21/23 > 0.50)`.
+  - Implemented exact Dirichlet Z-face pinning (`--z-lo-pin`, `--z-hi-pin`) and
+    `W`-weighted `--downsample` in `benchmarks/paris4/wsm_ridge_*.{hpp,cu,cpp}`,
+    fixed a pre-existing `normalize_f64_to_f32_kernel` aliasing race between
+    `d_r64` and `x_in` inside `d_work[0..2N)` (cutting Control 5
+    `thin_z_44x256x288` iterations `744 -> 571`), and passed all `11/11` CUDA
+    self-test controls on RTX 4090 `sm_89` (`[11] dirichlet_schwarz`:
+    `symA = 9.76e-15`, `symM = 1.53e-14`, `sub_err = 1.86e-10`,
+    `seam_err = 3.60e-07`, `mono_err = 3.34e-07`).
+  - Global coarse `38.4 um` solve (`96 x 1280 x 1472`, `7.03 GB` VRAM,
+    `--fmg 1`): **`9.35 s` GPU solve** (`wall = 125 s`, `true_rel = 2.49e-9`),
+    dropping cross-seam `same_windings` to `med = 0.2026 (1/23 > 0.50)`.
+  - Coupled 2-Level Schwarz Pass 1 (`22-25 s` GPU/band) + Pass 2 Red-Black
+    warm-started fine exchange (`15-19 s` GPU/band, `17.6 GB` VRAM) +
+    zero-shift cosine stitch (`wsm19_z384_stitched.npy`, `span = 129.38`):
+
+| Seam / Ref (3.686 mm `p14_z384`) | Naive uncoupled | Global coarse `38.4 um` | 2-Level Schwarz Pass 2 (raw `delta=0`) |
+| --- | --- | --- | --- |
+| `seam 0-1` `z=[46,58)` `\|res\|` med / p95 | `0.3328 / 1.1461` | — | **`0.0057 / 0.0499`** (center `+0.00029`) |
+| `seam 1-2` `z=[90,102)` `\|res\|` med / p95 | `0.3049 / 0.7396` | — | **`0.0051 / 0.0440`** (center `-0.00094`) |
+| `seam 2-3` `z=[134,146)` `\|res\|` med / p95 | `0.2466 / 0.9780` | — | **`0.0059 / 0.0468`** (center `+0.00241`) |
+| `same_windings` cross-seam (`n=23`, `468` pts) | `0.8124` (`21/23 > 0.50`) | `0.2026` (`1/23 > 0.50`) | **`0.1790`** (`p95=0.3434`, `1/23 > 0.50`) |
+| `same_windings` inside `z=[8704,8792)` (`n=23`) | — (`p12`: `0.0699`) | — | **`0.0675`** |
+| `relative_windings` (`n=21` cols, `z=8621/8750/8879`) | `med_slope=0.9381`, `adj=0.1254` | `med_slope=0.9101`, `adj=0.1500` | `med_slope=0.9073` (`cid=92: 0.9073` vs `p12 0.9320`), `adj=0.1548` |
+
+  - Single-chart flattening scaling limit observed: on full `192` planes
+    (`3.69 mm`), active Surface Nets vertices (`~848k` at `-92`, `~1.52M` at
+    `-65`, `~2.06M` at `-40`) exceed `Block2x2Cholesky` caps
+    (`kDirectSolveLimit = 1M`, `kMaxDirectEntries = 45M`) and fall back to
+    single-threaded `solve_block_pcg` (timed out at `630 s` for `-92` on `192`
+    planes and `450 s` for `-65` on `112` planes). Extracting continuous
+    `2.15 mm` (`112` planes, all 3 seams) at `-92` and `1.61 mm` (`84` planes,
+    seams `0-1` + `1-2`) at `-65` stayed inside the direct Cholesky budget:
+
+| Tall sheet (`19.2 um`, papyrus-ring matched `lvl`) | Height (seams) | Wall | Verts / Grid | `comps/conv/flips` | `st>1.5` (max) | `align_neg` (`min`) | Z-seam step med/p95 vs interior (um) | CT `z=8750` `<=20 um` / `ctr` / jumps | `audit-surface` strict / diag |
+| --- | --- | ---: | --- | :---: | --- | --- | --- | --- | --- |
+| `lvl_88_eq_lock` (`-92`) | `2.15 mm` (`0-1, 1-2, 2-3`) | 234 s | 490,403 / `136x2960` | `1 / true / 0` | `7` (`0.0010%`, `1.799`) | **`0`** (`+0.448`) | `4.96/18.16`, `3.46/15.77`, `4.02/17.36` vs `4.18/17.66` | `80.7%` / `60.2` / `108` (`z=8860`: `85.7%`) | strict FAIL (proj); diag035/045 FAIL (dist) |
+| `lvl_62_eq_nolock` (`-65`) | `1.61 mm` (`0-1, 1-2`) | 215 s | 654,772 / `134x5091` | `1 / true / 0` | `7` (`0.0008%`, `1.596`) | **`0`** (`+0.556`) | `5.04/31.61`, `4.00/24.42` vs `4.57/26.75` | `70.8%` / `41.2` / `138` | strict FAIL (proj); diag035/045 FAIL (dist) |
+| `lvl_62_eq_lock` (`-65`) | `1.61 mm` (`0-1, 1-2`) | 265 s | 654,772 / `139x5124` | `1 / true / 0` | `16` (`0.0018%`, `3.898`) | **`0`** (`+0.035`) | `5.87/32.56`, `5.24/27.16` vs `5.39/27.29` | **`88.4%`** / **`69.8`** / **`67`** | strict/diag035 FAIL (proj); diag045 FAIL (dist) |
+
+  - Direct official `same_windings` surface check on `lvl_88_eq_lock` (`-92`):
+    `col 21` (`n=13`, `med_W = -91.675`, `0.325` sheets away) gave
+    `abs_perp_dist = 69.02 um` med / `85.35 um` p95 / `93.89 um` max (no
+    vertical drift across all 3 seams); `col 22` (`med_W = -90.754`, `1.246`
+    sheets away) gave `300.53 um` med.
+  - Visual inspection of `paris4_z384_tall_sheet_ct.png` confirmed continuous
+    full-height `3.69 mm` coupled-field isocontours (`-92/-65/-40`) and
+    extracted sheet curves with zero visible seam kinks across all 3 cyan
+    dashed overlap bands, sharp continuous orthogonal H/V papyrus fibres on
+    `lvl_62_eq_lock` and `lvl_88_eq_lock` across the seam lines, localized
+    delamination on the far right (`X ~ 58-64k um`, `-40`), and a localized
+    dark void/crack patch at the top-left of `lvl_88_eq_lock` (`U ~ 0-480 px`).
+  - Backed up outside Git (JSON/logs/scripts/PNGs only, no `.npy`/`.bin`/`.obj`/`.tif`)
+    at `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v3_z384/`.
+
+Status remains **`NO_GO / BLOCKED`** and `physical_registration = PENDING`
+pending `Block2x2Cholesky`/PCG scaling beyond `2.5 mm` single-chart height,
+formal strict `audit-surface (0.05, 1.5)` passage, residual `~6-9%` radial
+compression, independent 3-turn physical registration, and release
+qualification.
+
 ## 7. Evidence registry
 
 | Evidence directory | Key result | Manifest SHA-256 | Independent review |
@@ -650,6 +765,7 @@ pending full-Z scaling, manifold single-sheet surface extraction/audit passing
 | `m11695_prob_peaks/` (outside Git) | `p11` (`guards=off`) & `p12` (`guards=safe`) CPU `19.2 um` `prob_peaks` | Logs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_prob_peaks/` | — |
 | `m11695_cuda_integrated/` (outside Git) | `p12_cuda` (`35.6x`), `p13` (`air_max=0`, `1.82x` infer), `StructuredDeviceCycle` `sm_89`, Stage 2C mesh audit | Logs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/` | `PASS_WITH_NOTES` (`Scientific Diff Reviewer`) |
 | `m11695_cuda_integrated/sheet_extract_v2/` (outside Git) | Stage 2E whole-turn v2 `extract-sheet` (5/5 `components=1`, `diag035`/`diag045` `NUMERICAL_CHECKS_PASSED` on `nolock`) | JSON/log summaries archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v2/` | `PASS_WITH_NOTES` (`Whole Sheet Extract Diff Reviewer`; `/mnt` checked by parent) |
+| `m11695_cuda_integrated/sheet_extract_v3_z384/` (outside Git) | Milestones 1–3: Stage-2 `pixel_max_stretch` guard (`align_neg=0` on all 9 `p12` sheets), 3-turn CT validation, 2-Level Schwarz `3.686 mm` solve (`seams p95=0.044..0.050`, `same_windings 0.8124->0.1790`), `2.15 mm` all-3-seams & `1.61 mm` tall sheets + 3 PNG artifacts | JSON/logs/scripts/PNGs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v3_z384/` | `APPROVE_WITH_MINOR_NOTES` (`Stage2 Stretch & Z384 Diff Reviewer`; post-review fixes verified locally and on `m:11695`; Low #5 `s1_maj` behavior preserved; `/mnt` archive checked by parent) |
 
 State records are mirrored in `records/state.json` under
 `parity_b16108f.fibre_turns.paris4_band` and in

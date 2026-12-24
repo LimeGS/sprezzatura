@@ -2460,3 +2460,30 @@ Roofline projections to `331.6M` nodes (`19.2 um` band; `~12.9 GB` VRAM in
 or RTX PRO 6000 (`1,400 GB/s`, `96 GB`), but those target-GPU runs remain
 **pending**. Decision remains **NO-GO / BLOCKED** and
 `physical_registration = PENDING`.
+
+#### Dynamic VRAM-aware band planner, pre-alloc guard, and multi-GPU runner
+
+Added `benchmarks/paris4/wsm_ridge_bands.hpp` and wired pre-allocation
+`cudaMemGetInfo` checking, `--plan-bands`, `--run-bands`, and `--self-test`
+Control `[6]` into `wsm_ridge_global_cuda.cu`, `wsm_ridge_common.hpp`, and
+`benchmarks/Makefile` (`sm_80` added to multi-arch verification).
+
+Verified locally on dual GTX 1660 (`sm_75`):
+
+- `--self-test`: `SELF_TEST=PASS` (all 6 controls, including `[6]`
+  `vram_est_and_band_planner max_rel=0` across `mixed rbgs`, `mixed jacobi`,
+  `fp64 rbgs`, explicit Huber, and pairs, plus JSON round-trip and oversized
+  `--band-z` / `overlap_z` rejection).
+- Pre-alloc VRAM guard rejected `--benchmark 400 1024 1024` cleanly
+  (`est_gb=16.298 > free_gb=5.966`, reporting `Max feasible nz=143`).
+- `--plan-bands` simulation on `4400 x 2560 x 2944` (`19.2 um`): `8x32 GB`
+  WSM-only -> `band_z=80, num_bands=64 (23.43 GB)`; `8x32 GB` WSM+`80k` pairs
+  -> `band_z=72, num_bands=72 (23.71 GB)`; `4x96 GB` WSM-only -> `band_z=232,
+  num_bands=20 (67.94 GB)`. Live local query (`--devices 0,1`) planned
+  `200x512x512` into `2 x 104`-plane bands (`1.06 GB`).
+- End-to-end `--run-bands` smoke test on synthetic `2 x 16x64x64` bands ran
+  both bands concurrently on GPU 0 and GPU 1 (`0.547 s`), emitted atomic
+  `RECEIPT.json` and `RUN_SUMMARY.json`, and skipped `2/2` on resume.
+
+Target-hardware RTX 5090 / RTX PRO 6000 runs remain pending. Decision remains
+**NO-GO / BLOCKED** and `physical_registration = PENDING`.

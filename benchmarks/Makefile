@@ -74,5 +74,5 @@ $(BIN)/paris4_wsm_ridge_global: benchmarks/paris4/wsm_ridge_global.cpp benchmark
 # Opt-in CUDA global 3D geometric multigrid PCG + Huber solver (libcudart only).
 NVCC ?= $(if $(wildcard /usr/local/cuda/bin/nvcc),/usr/local/cuda/bin/nvcc,nvcc)
 CUDA_ARCH ?= -arch=native
-$(BIN)/paris4_wsm_ridge_global_cuda: benchmarks/paris4/wsm_ridge_global_cuda.cu benchmarks/paris4/wsm_ridge_common.hpp | $(BIN)
+$(BIN)/paris4_wsm_ridge_global_cuda: benchmarks/paris4/wsm_ridge_global_cuda.cu benchmarks/paris4/wsm_ridge_common.hpp benchmarks/paris4/wsm_ridge_bands.hpp | $(BIN)
 	$(NVCC) -O3 -std=c++20 $(CUDA_ARCH) -Ibenchmarks/paris4 -Xcompiler "-Wall -Wextra -Werror" "$<" -o "$@"

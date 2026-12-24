@@ -373,6 +373,33 @@ struct SolverConfig {
     size_t bench_nz = 44;
     size_t bench_ny = 1024;
     size_t bench_nx = 1024;
+
+    bool plan_bands = false;
+    size_t plan_nz = 0;
+    size_t plan_ny = 0;
+    size_t plan_nx = 0;
+    std::string plan_out_path;
+    bool output_json = false;
+    bool run_bands = false;
+    std::string run_plan_path;
+    std::string run_bands_root;
+    std::string run_out_root;
+    std::string devices_csv;
+    std::string sim_gpus_spec;
+    std::string pairs_file = "pairs.bin";
+    size_t z_begin = 0;
+    size_t overlap_z = 8;
+    size_t align_z = 8;
+    size_t min_band_z = 44;
+    size_t max_band_z = 0;
+    size_t band_z = 0;
+    size_t num_bands = 0;
+    size_t est_pairs = 0;
+    size_t vram_reserve_mb = 1024;
+    double vram_util = 0.78;
+    bool force = false;
+    bool dry_run = false;
+    bool skip_vram_check = false;
     bool show_help = false;
 };
 
@@ -421,7 +448,30 @@ inline const char* cli_usage() {
            "  --src-sp <double>        source spacing in um for pairs (default 9.6)\n"
            "  --self-test              run built-in numerical verification suite\n"
            "  --benchmark [nz ny nx]   run synthetic performance benchmark\n"
-           "  --profile                print per-phase CUDA timings and GPU STREAM bandwidth in --benchmark\n";
+           "  --profile                print per-phase CUDA timings and GPU STREAM bandwidth in --benchmark\n"
+           "  --skip-vram-check        disable pre-allocation cudaMemGetInfo guard\n"
+           "  --plan-bands NZ NY NX    plan dynamic Z bands from GPU VRAM & count\n"
+           "  --run-bands PLAN BDIR ODIR  run planned bands across GPUs with resume receipts\n"
+           "  --plan-out <path>        write band plan JSON manifest atomically\n"
+           "  --json                   print band plan as JSON\n"
+           "  --devices <csv>          GPU ordinals for planning/execution (e.g. 0,1)\n"
+           "  --sim-gpus G:GB          simulate G GPUs with GB VRAM each in --plan-bands\n"
+           "  --z-begin <int>          global starting Z index (default 0)\n"
+           "  --overlap-z <int>        minimum overlap between adjacent bands (default 8)\n"
+           "  --align-z <int>          stride alignment for Z bands (default 8)\n"
+           "  --min-band-z <int>       preferred minimum band height in Z (default 44)\n"
+           "  --max-band-z <int>       optional cap on band height in Z (default 0=none)\n"
+           "  --band-z <int>           explicit band height override\n"
+           "  --num-bands <int>        explicit band count override\n"
+           "  --vram-util <double>     target fraction of free VRAM in (0.1, 0.95] (default 0.78)\n"
+           "  --reserve-mb <int>       extra VRAM headroom in MiB (default 1024)\n"
+           "  --est-pairs <int>        estimated active SPZPAIR1 pairs/band for planning\n"
+           "  --huber-wsm <double>     named huber_wsm for --plan-bands VRAM budget\n"
+           "  --huber-pairs <double>   named huber_pairs for --plan-bands VRAM budget\n"
+           "  --inpaint-passes <int>   named inpaint_passes for --plan-bands VRAM budget\n"
+           "  --pairs-file <name|path> pairs file per band dir, shared path, or none (default pairs.bin)\n"
+           "  --force                  re-run bands even if RECEIPT.json says ok\n"
+           "  --dry-run                print --run-bands commands without launching\n";
 }
 
 inline SolverConfig parse_cli(int argc, char** argv) {
@@ -477,6 +527,82 @@ inline SolverConfig parse_cli(int argc, char** argv) {
             cfg.self_test = true;
         } else if (arg == "--profile") {
             cfg.profile = true;
+        } else if (arg == "--skip-vram-check") {
+            cfg.skip_vram_check = true;
+        } else if (arg == "--json") {
+            cfg.output_json = true;
+        } else if (arg == "--force") {
+            cfg.force = true;
+        } else if (arg == "--dry-run") {
+            cfg.dry_run = true;
+        } else if (arg == "--plan-out") {
+            cfg.plan_out_path = need_val(i, "--plan-out");
+        } else if (arg == "--devices") {
+            cfg.devices_csv = need_val(i, "--devices");
+        } else if (arg == "--sim-gpus") {
+            cfg.sim_gpus_spec = need_val(i, "--sim-gpus");
+        } else if (arg == "--pairs-file") {
+            cfg.pairs_file = need_val(i, "--pairs-file");
+        } else if (arg == "--z-begin") {
+            const long long v = parse_i64_strict(need_val(i, "--z-begin"), "--z-begin");
+            check(v >= 0, "--z-begin must be >= 0");
+            cfg.z_begin = static_cast<size_t>(v);
+        } else if (arg == "--overlap-z") {
+            const long long v = parse_i64_strict(need_val(i, "--overlap-z"), "--overlap-z");
+            check(v >= 0, "--overlap-z must be >= 0");
+            cfg.overlap_z = static_cast<size_t>(v);
+        } else if (arg == "--align-z") {
+            const long long v = parse_i64_strict(need_val(i, "--align-z"), "--align-z");
+            check(v >= 1, "--align-z must be >= 1");
+            cfg.align_z = static_cast<size_t>(v);
+        } else if (arg == "--min-band-z") {
+            const long long v = parse_i64_strict(need_val(i, "--min-band-z"), "--min-band-z");
+            check(v >= 2, "--min-band-z must be >= 2");
+            cfg.min_band_z = static_cast<size_t>(v);
+        } else if (arg == "--max-band-z") {
+            const long long v = parse_i64_strict(need_val(i, "--max-band-z"), "--max-band-z");
+            check(v >= 0, "--max-band-z must be >= 0");
+            cfg.max_band_z = static_cast<size_t>(v);
+        } else if (arg == "--band-z") {
+            const long long v = parse_i64_strict(need_val(i, "--band-z"), "--band-z");
+            check(v >= 2, "--band-z must be >= 2");
+            cfg.band_z = static_cast<size_t>(v);
+        } else if (arg == "--num-bands") {
+            const long long v = parse_i64_strict(need_val(i, "--num-bands"), "--num-bands");
+            check(v >= 1, "--num-bands must be >= 1");
+            cfg.num_bands = static_cast<size_t>(v);
+        } else if (arg == "--est-pairs") {
+            const long long v = parse_i64_strict(need_val(i, "--est-pairs"), "--est-pairs");
+            check(v >= 0, "--est-pairs must be >= 0");
+            cfg.est_pairs = static_cast<size_t>(v);
+        } else if (arg == "--reserve-mb") {
+            const long long v = parse_i64_strict(need_val(i, "--reserve-mb"), "--reserve-mb");
+            check(v >= 0, "--reserve-mb must be >= 0");
+            cfg.vram_reserve_mb = static_cast<size_t>(v);
+        } else if (arg == "--vram-util") {
+            cfg.vram_util = parse_double_strict(need_val(i, "--vram-util"), "--vram-util");
+            check(cfg.vram_util > 0.1 && cfg.vram_util <= 0.95, "--vram-util must be in (0.1, 0.95]");
+        } else if (arg == "--huber-wsm") {
+            cfg.huber_wsm = parse_double_strict(need_val(i, "--huber-wsm"), "--huber-wsm");
+            check(cfg.huber_wsm >= 0.0, "--huber-wsm must be >= 0");
+        } else if (arg == "--huber-pairs") {
+            cfg.huber_pairs = parse_double_strict(need_val(i, "--huber-pairs"), "--huber-pairs");
+            check(cfg.huber_pairs >= 0.0, "--huber-pairs must be >= 0");
+        } else if (arg == "--inpaint-passes") {
+            cfg.inpaint_passes = static_cast<int>(parse_i64_strict(need_val(i, "--inpaint-passes"), "--inpaint-passes"));
+            check(cfg.inpaint_passes >= 0, "--inpaint-passes must be >= 0");
+        } else if (arg == "--plan-bands") {
+            cfg.plan_bands = true;
+            cfg.plan_nz = static_cast<size_t>(parse_i64_strict(need_val(i, "--plan-bands"), "plan_nz"));
+            cfg.plan_ny = static_cast<size_t>(parse_i64_strict(need_val(i, "--plan-bands"), "plan_ny"));
+            cfg.plan_nx = static_cast<size_t>(parse_i64_strict(need_val(i, "--plan-bands"), "plan_nx"));
+            check(cfg.plan_nz >= 2 && cfg.plan_ny >= 2 && cfg.plan_nx >= 2,
+                  "--plan-bands dims must be >= 2");
+        } else if (arg == "--run-bands") {
+            cfg.run_bands = true;
+            cfg.run_plan_path = need_val(i, "--run-bands");
+            cfg.run_bands_root = need_val(i, "--run-bands");
+            cfg.run_out_root = need_val(i, "--run-bands");
         } else if (arg == "--benchmark") {
             cfg.benchmark = true;
             if (i + 3 < argc && is_nonneg_int_token(argv[i + 1]) &&
@@ -494,8 +620,45 @@ inline SolverConfig parse_cli(int argc, char** argv) {
         }
     }
 
-    if (cfg.self_test || cfg.benchmark) {
-        check(pos.empty(), "unexpected positional arguments with --self-test/--benchmark");
+    const int modes = int(cfg.self_test) + int(cfg.benchmark) + int(cfg.plan_bands) + int(cfg.run_bands);
+    check(modes <= 1, "cannot combine --self-test, --benchmark, --plan-bands, and --run-bands");
+
+    if (cfg.self_test || cfg.benchmark || cfg.plan_bands) {
+        check(pos.empty(), "unexpected positional arguments with --self-test/--benchmark/--plan-bands");
+        return cfg;
+    }
+
+    if (cfg.run_bands) {
+        check(pos.empty() || pos.size() == 4 || pos.size() == 5 || pos.size() == 6 ||
+                  pos.size() == 7 || pos.size() == 11,
+              "with --run-bands expected 0, 4, 5, 6, 7, or 11 positional solver arguments");
+        if (pos.size() >= 4) {
+            cfg.alpha_fib = parse_double_strict(pos[0], "alpha_fib");
+            cfg.min_w = parse_double_strict(pos[1], "min_w");
+            cfg.huber_wsm = parse_double_strict(pos[2], "huber_wsm");
+            cfg.irls_steps = static_cast<int>(parse_i64_strict(pos[3], "irls_steps"));
+            check(cfg.alpha_fib >= 0.0 && cfg.huber_wsm >= 0.0 && cfg.irls_steps >= 1,
+                  "invalid negative alpha_fib/huber_wsm or irls_steps < 1");
+        }
+        if (pos.size() >= 5) {
+            cfg.inpaint_passes = static_cast<int>(parse_i64_strict(pos[4], "inpaint_passes"));
+            check(cfg.inpaint_passes >= 0, "inpaint_passes must be >= 0");
+        }
+        if (pos.size() >= 6) {
+            cfg.max_lag = static_cast<int>(parse_i64_strict(pos[5], "max_lag"));
+            check(cfg.max_lag >= 0 && cfg.max_lag <= 255, "max_lag must be in [0, 255]");
+        }
+        if (pos.size() >= 7) {
+            cfg.huber_pairs = parse_double_strict(pos[6], "huber_pairs");
+            check(cfg.huber_pairs >= 0.0, "huber_pairs must be >= 0");
+        }
+        if (pos.size() == 11) {
+            cfg.ox = parse_double_strict(pos[7], "ox");
+            cfg.oy = parse_double_strict(pos[8], "oy");
+            cfg.oz = parse_double_strict(pos[9], "oz");
+            cfg.sp = parse_double_strict(pos[10], "sp");
+            check(cfg.sp > 0.0, "sp must be > 0");
+        }
         return cfg;
     }
 

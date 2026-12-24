@@ -9147,6 +9147,18 @@
       "case3_44x1024x1024_mix_jacobi": "pcg_s=1.724 ms_per_iter=43.10 vram_gb=2.217 b_per_node=48.05 stream_gbps=162.92 est_eff_gbps=141.32 (86.7% STREAM) profile=[matvec=4.75,axpy=6.70,pre=3.31,rr=6.50,coarse=4.89,prolong_post=11.77,p_upd=3.34]",
       "case3_44x1024x1024_fp64_rbgs": "pcg_s=8.243 ms_per_iter=206.08 vram_gb=2.217 b_per_node=48.05 stream_gbps=162.93 est_eff_gbps=57.76 (mixed rbgs 3.90x faster/iter)"
     },
+    "dynamic_band_planner": {
+      "header": "benchmarks/paris4/wsm_ridge_bands.hpp",
+      "control_6": "PASS (max_rel=0 across mixed rbgs/jacobi, fp64 rbgs, explicit Huber, pairs; 1:32/8:32/4:96/1:12/1:6 invariants + JSON round-trip)",
+      "vram_guard_test": "PASS (--benchmark 400 1024 1024 rejected cleanly: est_gb=16.298 > free_gb=5.966, max feasible nz=143)",
+      "sim_plans_4400x2560x2944": {
+        "8x32gb_wsm": "band_z=80 num_bands=64 est_vram_gb=23.43 b_per_node=38.86",
+        "8x32gb_wsm_80k_pairs": "band_z=72 num_bands=72 est_vram_gb=23.71 b_per_node=43.70",
+        "4x96gb_wsm": "band_z=232 num_bands=20 est_vram_gb=67.94 b_per_node=38.86"
+      },
+      "live_plan_200x512x512_2x_gtx1660": "band_z=104 num_bands=2 est_vram_gb=1.06 budget_gb=2.24",
+      "run_bands_smoke_test": "PASS (2x 16x64x64 concurrent on GPU 0+1 in 0.547 s, atomic RECEIPT.json + RUN_SUMMARY.json, resume skipped 2/2)"
+    },
     "projections_pending_target_hw": {
       "nodes_19um_band": 331612160,
       "est_vram_gb_mix_rbgs": 12.9,

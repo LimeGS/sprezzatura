@@ -169,9 +169,9 @@ make -f benchmarks/Makefile CXXFLAGS="-O3 -march=native -Wall -Wextra -Werror" \
 make -f benchmarks/Makefile CUDA_ARCH="-arch=sm_75" \
   build/benchmarks/paris4_wsm_ridge_global_cuda
 
-# Multi-architecture build (Turing, Ampere, Ada, Blackwell + PTX)
+# Multi-architecture build (Turing, Ampere A100/GA100, RTX 30xx, Ada, Blackwell + PTX)
 make -f benchmarks/Makefile \
-  CUDA_ARCH="-gencode arch=compute_75,code=sm_75 -gencode arch=compute_86,code=sm_86 -gencode arch=compute_89,code=sm_89 -gencode arch=compute_120,code=sm_120 -gencode arch=compute_120,code=compute_120" \
+  CUDA_ARCH="-gencode arch=compute_75,code=sm_75 -gencode arch=compute_80,code=sm_80 -gencode arch=compute_86,code=sm_86 -gencode arch=compute_89,code=sm_89 -gencode arch=compute_120,code=sm_120 -gencode arch=compute_120,code=compute_120" \
   build/benchmarks/paris4_wsm_ridge_global_cuda
 
 build/benchmarks/paris4_wsm_ridge_global_cuda --device 0 --self-test
@@ -188,22 +188,50 @@ Key CLI flags:
 - `--vcycle-sweeps <int>`, `--coarse-max <int>`, `--rtol <double>`,
   `--maxiter <int>`, `--check-every <int>`, `--cuda-graph 0|1`,
   `--src-sp <double>`.
-- `--self-test`: 5-control numerical suite (operator and V-cycle symmetry/SPD
+- `--self-test`: 6-control numerical suite (operator and V-cycle symmetry/SPD
   with fused `dot(r, z)`, analytic ramp + sinusoid recovery, GPU vs CPU
-  `inpaint_32`, Huber IRLS + CUDA Graph parity, and thin-Z semi-coarsening).
+  `inpaint_32`, Huber IRLS + CUDA Graph parity, thin-Z semi-coarsening, and
+  VRAM estimator + band planner invariants + JSON round-trip).
 - `--benchmark [nz ny nx]` and `--profile`: synthetic STREAM-calibrated
   bandwidth, VRAM estimate, and per-phase CUDA event timing.
+- `--skip-vram-check`: bypass the pre-allocation `cudaMemGetInfo` guard.
+- `--plan-bands <total_nz> <ny> <nx>`: dynamically compute balanced,
+  VRAM-safe Z bands across detected (`--devices`) or simulated
+  (`--sim-gpus G:GB`) GPUs, honoring `--z-begin`, `--overlap-z`, `--align-z`,
+  `--min-band-z`, `--max-band-z`, `--band-z`, `--num-bands`, `--vram-util`,
+  `--reserve-mb`, `--est-pairs`, `--huber-wsm`, `--huber-pairs`,
+  `--inpaint-passes`, `--plan-out <plan.json>`, and `--json`.
+- `--run-bands <plan.json> <bands_root> <out_root> [solver positional args]`:
+  execute planned bands concurrently across `--devices` (one process per GPU,
+  dynamic work queue, shifted per-band `oz`, per-band `solve.log`, atomic
+  `RECEIPT.json`, and `RUN_SUMMARY.json`). Re-running skips completed bands
+  unless `--force` is passed; `--dry-run` prints commands without launching.
 
-### VRAM budget and target GPU runbook (`19.2 um` Paris4 band)
+### VRAM budget, dynamic band planning, and target GPU runbook (`19.2 um` Paris4)
 
-At `331.6M` nodes (`mixed rbgs`, nodal `W`, `huber_wsm == 0`, `np == 0`),
-measured memory density (`38.91 B/node` at `46.1M` nodes) projects to
-`~12.9 GB` VRAM (`~15.9 GB` at `48.05 B/node` for `mixed jacobi` or
-`fp64 rbgs`), fitting within an RTX 5090 (`32 GB`) or RTX PRO 6000 (`96 GB`).
+Before allocating Phase 1 GPU buffers, the solver queries `cudaMemGetInfo` and
+rejects grids whose estimated peak exceeds free VRAM minus headroom (printing
+the maximum feasible `nz`). Measured memory density (`38.91 B/node` at `46.1M`
+nodes) projects `~12.9 GB` for a `44`-plane (`331.6M`-node) `mixed rbgs`
+band. With dynamic planning (`--vram-util 0.78 --reserve-mb 1024 --align-z 8
+--overlap-z 8`) over a `4400 x 2560 x 2944` volume:
+
+- `8x 32 GB` (RTX 5090, WSM-only): `band_z = 80`, `64` bands (`23.43 GB`/GPU).
+- `8x 32 GB` (RTX 5090, WSM + `80k` pairs): `band_z = 72`, `72` bands (`23.71 GB`/GPU).
+- `4x 96 GB` (RTX PRO 6000, WSM-only): `band_z = 232`, `20` bands (`67.94 GB`/GPU).
+
 Target-hardware runs on RTX 5090 and RTX PRO 6000 remain pending:
 
 ```sh
+# 1. Plan and persist exact band boundaries for reproducible resume
 build/benchmarks/paris4_wsm_ridge_global_cuda \
-  <band_dir> none <out.npy> 0 0.2 0 1 32 1 0 17203.2 11059.2 82944.0 19.2 \
-  --device 0 --precision mixed --smoother rbgs --rtol 1e-8 --maxiter 600
+  --plan-bands 4400 2560 2944 --devices 0,1,2,3,4,5,6,7 \
+  --precision mixed --smoother rbgs --inpaint-passes 32 \
+  --plan-out <out_root>/plan.json
+
+# 2. Execute bands across GPUs (re-run safely skips completed RECEIPT.json bands)
+build/benchmarks/paris4_wsm_ridge_global_cuda \
+  --run-bands <out_root>/plan.json <bands_root> <out_root> \
+  0 0.2 0 1 32 1 0 17203.2 11059.2 82944.0 19.2 \
+  --devices 0,1,2,3,4,5,6,7 --precision mixed --smoother rbgs --rtol 1e-8 --maxiter 600
 ```

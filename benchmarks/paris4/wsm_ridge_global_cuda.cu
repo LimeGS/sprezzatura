@@ -13,9 +13,13 @@
 //   - Self-contained GPU single-block FP64 Cholesky coarsest solver (zero PCIe sync).
 //   - Device-side scalars + CUDA Graph capture per PCG iteration.
 
+#include "wsm_ridge_bands.hpp"
 #include "wsm_ridge_common.hpp"
 
 #include <cuda_runtime.h>
+#include <fcntl.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <array>
@@ -24,10 +28,13 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <iomanip>
 #include <iostream>
 #include <limits>
+#include <map>
 #include <memory>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 #include <type_traits>
@@ -3900,6 +3907,126 @@ static int run_self_tests(const SolverConfig& base_cfg) {
                   << " pcg_s=" << st.pcg_s << " PASS\n";
     }
 
+    // Control 6: Dynamic VRAM estimator accuracy, band planner invariants, and JSON round-trip.
+    {
+        const size_t nz = 16, ny = 48, nx = 48, plane = ny * nx, nodes = nz * plane;
+        std::vector<float> h_W(nodes, 1.0f), h_ze(nodes, 0.0f);
+        std::vector<double> h_rhs(nodes, 0.0);
+        for (size_t z = 0; z < nz; ++z)
+            for (size_t y = 0; y < ny; ++y)
+                for (size_t x = 0; x < nx; ++x) {
+                    const size_t i = z * plane + y * nx + x;
+                    if (i != 0 && x + 1 < nx) h_rhs[i] = 1e-3 * ((i & 1) ? 1.0 : -1.0);
+                }
+        std::vector<PairRec> raw_pairs;
+        std::vector<PairStencil64> l0_st;
+        for (int p = 0; p < 40; ++p) {
+            PairRec rec{};
+            rec.a[0] = float(2 + (p % 20)); rec.a[1] = float(2 + (p % 15)); rec.a[2] = float(2 + (p % 10));
+            rec.b[0] = rec.a[0] + 1.5f; rec.b[1] = rec.a[1] + 0.5f; rec.b[2] = rec.a[2] + 0.2f;
+            rec.w = 1.0f;
+            raw_pairs.push_back(rec);
+            PairStencil64 ps{};
+            if (wsm_ridge::build_trilin_pair(rec, 1.0, 0, 0, 0, 1, 1, 1, nz, ny, nx, 1.0, ps)) l0_st.push_back(ps);
+        }
+        struct VramCase { const char* prec; const char* sm; double hw; double hp; bool use_p; };
+        const VramCase cases[] = {
+            {"mixed", "rbgs", 0.0, 0.0, false},
+            {"mixed", "jacobi", 0.0, 0.0, false},
+            {"fp64", "rbgs", 0.0, 0.0, false},
+            {"mixed", "rbgs", 0.2, 0.0, false},
+            {"mixed", "rbgs", 0.0, 0.25, true},
+        };
+        double max_rel = 0.0;
+        for (const auto& vc : cases) {
+            DevBuf<float> d_W(nodes), d_wx, d_wy, d_wz, d_txe, d_tye, d_tze;
+            DevBuf<double> d_rhs(nodes), d_sol(nodes);
+            CUDA_CHECK(cudaMemcpyAsync(d_W.ptr, h_W.data(), nodes * sizeof(float), cudaMemcpyHostToDevice, stream));
+            CUDA_CHECK(cudaMemcpyAsync(d_rhs.ptr, h_rhs.data(), nodes * sizeof(double), cudaMemcpyHostToDevice, stream));
+            if (vc.hw > 0.0) {
+                d_wx.alloc(nodes); d_wy.alloc(nodes); d_wz.alloc(nodes);
+                d_txe.alloc(nodes); d_tye.alloc(nodes); d_tze.alloc(nodes);
+                CUDA_CHECK(cudaMemcpyAsync(d_wx.ptr, h_W.data(), nodes * sizeof(float), cudaMemcpyHostToDevice, stream));
+                CUDA_CHECK(cudaMemcpyAsync(d_wy.ptr, h_W.data(), nodes * sizeof(float), cudaMemcpyHostToDevice, stream));
+                CUDA_CHECK(cudaMemcpyAsync(d_wz.ptr, h_W.data(), nodes * sizeof(float), cudaMemcpyHostToDevice, stream));
+                CUDA_CHECK(cudaMemcpyAsync(d_txe.ptr, h_ze.data(), nodes * sizeof(float), cudaMemcpyHostToDevice, stream));
+                CUDA_CHECK(cudaMemcpyAsync(d_tye.ptr, h_ze.data(), nodes * sizeof(float), cudaMemcpyHostToDevice, stream));
+                CUDA_CHECK(cudaMemcpyAsync(d_tze.ptr, h_ze.data(), nodes * sizeof(float), cudaMemcpyHostToDevice, stream));
+            }
+            d_sol.zero(stream);
+            SolverConfig tc = base_cfg;
+            tc.precision = vc.prec; tc.smoother = vc.sm; tc.huber_wsm = vc.hw; tc.huber_pairs = vc.hp;
+            tc.alpha_fib = vc.use_p ? 1.0 : 0.0; tc.irls_steps = 1;
+            tc.sp = 1.0; tc.src_sp = 1.0; tc.ox = 0.0; tc.oy = 0.0; tc.oz = 0.0;
+            tc.rtol = 1e-2; tc.maxiter = 1; tc.coarse_max = 256; tc.cuda_graph = false;
+            auto st = run_gpu_solve(tc, nz, ny, nx, d_W, d_wx, d_wy, d_wz, d_txe, d_tye, d_tze,
+                                    d_rhs, d_sol, vc.use_p ? raw_pairs : std::vector<PairRec>{},
+                                    vc.use_p ? l0_st : std::vector<PairStencil64>{}, stream, true);
+            const auto est = wsm_ridge::estimate_vram_bytes(
+                nz, ny, nx, vc.prec, vc.sm, tc.coarse_max, vc.hw, vc.hp, 0, vc.use_p ? l0_st.size() : 0);
+            const double rel = std::abs(double(est.phase2_bytes) - double(st.peak_vram_est_bytes)) /
+                               std::max(1.0, double(st.peak_vram_est_bytes));
+            max_rel = std::max(max_rel, rel);
+            check(rel < 0.02, std::string("VRAM estimate mismatch rel=") + std::to_string(rel));
+        }
+
+        auto verify_plan = [&](const wsm_ridge::BandPlan& p, const wsm_ridge::BandPlanRequest& req) {
+            check(!p.bands.empty() && p.bands.size() == p.num_bands, "bad band count");
+            check(p.bands.front().z0 == req.z_begin, "plan z_begin mismatch");
+            check(p.bands.back().z1 == req.z_begin + req.total_nz, "plan z_end mismatch");
+            for (size_t i = 0; i < p.bands.size(); ++i) {
+                const auto& b = p.bands[i];
+                check(b.z1 - b.z0 == b.nz && b.nz == p.chosen_band_z, "band nz mismatch");
+                check(b.est_vram_bytes <= p.vram_budget_bytes, "band exceeds VRAM budget");
+                if (i > 0) {
+                    check(p.bands[i - 1].z1 >= b.z0, "gap between bands");
+                    check(p.bands[i - 1].z1 - b.z0 >= req.overlap_z, "insufficient overlap");
+                }
+            }
+            const auto rt = wsm_ridge::parse_band_plan_json(wsm_ridge::format_band_plan_json(p));
+            check(rt.num_bands == p.num_bands && rt.chosen_band_z == p.chosen_band_z &&
+                      rt.bands.front().z0 == p.bands.front().z0 &&
+                      rt.bands.back().z1 == p.bands.back().z1,
+                  "band plan JSON round-trip mismatch");
+        };
+
+        for (const char* sim : {"1:32", "8:32", "4:96", "1:12"}) {
+            wsm_ridge::BandPlanRequest req;
+            req.total_nz = 4400; req.ny = 2560; req.nx = 2944; req.z_begin = 128;
+            req.overlap_z = 8; req.align_z = 8; req.min_band_z = 44; req.inpaint_passes = 32;
+            req.gpus = wsm_ridge::parse_sim_gpus(sim);
+            const auto p = wsm_ridge::compute_band_plan(req);
+            verify_plan(p, req);
+            if (std::string(sim) == "1:12") {
+                check(std::find(p.warnings.begin(), p.warnings.end(), "vram_below_min_band_z") != p.warnings.end(),
+                      "expected vram_below_min_band_z warning on 1:12");
+            }
+        }
+        {
+            wsm_ridge::BandPlanRequest req;
+            req.total_nz = 4400; req.ny = 2560; req.nx = 2944; req.overlap_z = 8;
+            req.gpus = wsm_ridge::parse_sim_gpus("1:6");
+            bool threw_ov = false;
+            try { (void)wsm_ridge::compute_band_plan(req); } catch (const std::exception&) { threw_ov = true; }
+            check(threw_ov, "expected overlap_z > nz_cap/2 rejection on 1:6");
+        }
+        {
+            wsm_ridge::BandPlanRequest req;
+            req.total_nz = 200; req.ny = 512; req.nx = 512; req.overlap_z = 8;
+            req.gpus = wsm_ridge::parse_sim_gpus("2:32");
+            req.band_z_override = 64;
+            verify_plan(wsm_ridge::compute_band_plan(req), req);
+            req.band_z_override = 0; req.num_bands_override = 4;
+            verify_plan(wsm_ridge::compute_band_plan(req), req);
+            req.num_bands_override = 0; req.band_z_override = 180;
+            req.gpus = wsm_ridge::parse_sim_gpus("1:0.5");
+            bool threw = false;
+            try { (void)wsm_ridge::compute_band_plan(req); } catch (const std::exception&) { threw = true; }
+            check(threw, "expected oversized --band-z override to throw");
+        }
+        std::cout << "  [6] vram_est_and_band_planner max_rel=" << max_rel << " PASS\n";
+    }
+
     CUDA_CHECK(cudaStreamDestroy(stream));
     std::cout << "SELF_TEST=PASS\n";
     return 0;
@@ -4074,12 +4201,313 @@ static void profile_pcg_phases(
               << " sum_ms=" << tot << std::endl;
 }
 
+static std::vector<wsm_ridge::GpuInfo> query_gpus(const SolverConfig& cfg) {
+    if (!cfg.sim_gpus_spec.empty()) {
+        return wsm_ridge::parse_sim_gpus(cfg.sim_gpus_spec);
+    }
+    int count = 0;
+    CUDA_CHECK(cudaGetDeviceCount(&count));
+    check(count > 0, "no CUDA devices detected");
+    std::vector<int> ids;
+    if (!cfg.devices_csv.empty()) {
+        ids = wsm_ridge::parse_devices_csv(cfg.devices_csv);
+    } else {
+        ids.reserve(static_cast<size_t>(count));
+        for (int i = 0; i < count; ++i) ids.push_back(i);
+    }
+    std::vector<wsm_ridge::GpuInfo> out;
+    out.reserve(ids.size());
+    for (int id : ids) {
+        check(id >= 0 && id < count, "CUDA device ordinal out of range: " + std::to_string(id));
+        CUDA_CHECK(cudaSetDevice(id));
+        cudaDeviceProp prop{};
+        CUDA_CHECK(cudaGetDeviceProperties(&prop, id));
+        size_t free_b = 0, total_b = 0;
+        CUDA_CHECK(cudaMemGetInfo(&free_b, &total_b));
+        wsm_ridge::GpuInfo g;
+        g.id = id;
+        g.name = prop.name;
+        g.free_bytes = free_b;
+        g.total_bytes = total_b;
+        g.sm_major = prop.major;
+        g.sm_minor = prop.minor;
+        out.push_back(std::move(g));
+    }
+    return out;
+}
+
+static void check_device_vram_or_throw(
+    const SolverConfig& cfg,
+    size_t nz, size_t ny, size_t nx,
+    int inpaint_passes, size_t active_pairs) {
+    size_t free_b = 0, total_b = 0;
+    CUDA_CHECK(cudaMemGetInfo(&free_b, &total_b));
+    const auto est = wsm_ridge::estimate_vram_bytes(
+        nz, ny, nx, cfg.precision, cfg.smoother, cfg.coarse_max,
+        cfg.huber_wsm, cfg.huber_pairs, inpaint_passes, active_pairs);
+    const size_t headroom = std::min<size_t>(128ULL << 20, free_b / 8);
+    std::cout << std::fixed << std::setprecision(3)
+              << "vram_check est_gb=" << (double(est.peak_bytes) / 1e9)
+              << " free_gb=" << (double(free_b) / 1e9)
+              << " total_gb=" << (double(total_b) / 1e9)
+              << " b_per_node=" << est.bytes_per_node
+              << " levels=" << est.num_levels
+              << std::defaultfloat << std::endl;
+    if (!cfg.skip_vram_check && est.peak_bytes + headroom > free_b) {
+        const size_t budget = (free_b > headroom) ? (free_b - headroom) : 0;
+        const size_t nz_max = wsm_ridge::find_max_feasible_nz(
+            ny, nx, nz, budget, cfg.precision, cfg.smoother, cfg.coarse_max,
+            cfg.huber_wsm, cfg.huber_pairs, inpaint_passes, active_pairs);
+        std::ostringstream msg;
+        msg << std::fixed << std::setprecision(2)
+            << "insufficient free VRAM on device " << cfg.device
+            << ": estimated peak " << (double(est.peak_bytes) / 1e9) << " GB ("
+            << est.bytes_per_node << " B/node) + headroom exceeds free "
+            << (double(free_b) / 1e9) << " GB. Max feasible nz=" << nz_max
+            << " for " << ny << "x" << nx
+            << "; use --plan-bands to split Z or try --precision mixed --smoother rbgs";
+        throw std::runtime_error(msg.str());
+    }
+}
+
+static int run_plan_bands(const SolverConfig& cfg) {
+    wsm_ridge::BandPlanRequest req;
+    req.total_nz = cfg.plan_nz;
+    req.ny = cfg.plan_ny;
+    req.nx = cfg.plan_nx;
+    req.z_begin = cfg.z_begin;
+    req.overlap_z = cfg.overlap_z;
+    req.align_z = cfg.align_z;
+    req.min_band_z = cfg.min_band_z;
+    req.max_band_z = cfg.max_band_z;
+    req.band_z_override = cfg.band_z;
+    req.num_bands_override = cfg.num_bands;
+    req.vram_util = cfg.vram_util;
+    req.reserve_mb = cfg.vram_reserve_mb;
+    req.est_pairs_per_band = cfg.est_pairs;
+    req.precision = cfg.precision;
+    req.smoother = cfg.smoother;
+    req.coarse_max = cfg.coarse_max;
+    req.huber_wsm = cfg.huber_wsm;
+    req.huber_pairs = cfg.huber_pairs;
+    req.inpaint_passes = cfg.inpaint_passes;
+    req.gpus = query_gpus(cfg);
+
+    const auto plan = wsm_ridge::compute_band_plan(req);
+    if (!cfg.plan_out_path.empty()) {
+        wsm_ridge::write_band_plan_json(cfg.plan_out_path, plan);
+    }
+    if (cfg.output_json) {
+        std::cout << wsm_ridge::format_band_plan_json(plan);
+    } else {
+        std::cout << wsm_ridge::format_band_plan_table(plan);
+    }
+    return 0;
+}
+
+static std::string fmt_double_exact(double v) {
+    std::ostringstream os;
+    os << std::setprecision(17) << v;
+    return os.str();
+}
+
+static int run_bands_multigpu(const SolverConfig& cfg, const char* argv0) {
+    const auto plan = wsm_ridge::load_band_plan_json(cfg.run_plan_path);
+    std::vector<int> gpu_ids;
+    if (!cfg.devices_csv.empty()) {
+        gpu_ids = wsm_ridge::parse_devices_csv(cfg.devices_csv);
+    } else {
+        for (const auto& g : plan.gpus) gpu_ids.push_back(g.id);
+    }
+    check(!gpu_ids.empty(), "no GPU IDs available for --run-bands");
+    if (!cfg.dry_run) {
+        int count = 0;
+        CUDA_CHECK(cudaGetDeviceCount(&count));
+        for (int id : gpu_ids) {
+            check(id >= 0 && id < count, "CUDA device ordinal out of range: " + std::to_string(id));
+        }
+    }
+
+    std::string self_exe = argv0 ? std::string(argv0) : std::string();
+    std::error_code ec;
+    const auto self_canon = std::filesystem::canonical("/proc/self/exe", ec);
+    if (!ec) self_exe = self_canon.string();
+    check(!self_exe.empty(), "cannot resolve solver executable path");
+
+    struct Job {
+        wsm_ridge::BandSpec band;
+        std::string band_dir;
+        std::string out_dir;
+        std::string out_npy;
+        std::string log_path;
+        std::string receipt_path;
+        std::string pairs_arg;
+        double oz_band = 0.0;
+    };
+
+    std::vector<Job> pending;
+    size_t skipped = 0;
+    for (const auto& b : plan.bands) {
+        const std::string bid = wsm_ridge::format_band_id(b.band_id);
+        Job job;
+        job.band = b;
+        job.band_dir = cfg.run_bands_root + "/" + bid;
+        job.out_dir = cfg.run_out_root + "/" + bid;
+        job.out_npy = job.out_dir + "/winding.npy";
+        job.log_path = job.out_dir + "/solve.log";
+        job.receipt_path = job.out_dir + "/RECEIPT.json";
+        job.oz_band = cfg.oz + double(b.z0 - plan.z_begin) * cfg.sp;
+        if (cfg.alpha_fib == 0.0 || cfg.pairs_file == "none") {
+            job.pairs_arg = "none";
+        } else {
+            const std::string per_band = job.band_dir + "/" + cfg.pairs_file;
+            if (std::filesystem::exists(per_band)) job.pairs_arg = per_band;
+            else if (std::filesystem::exists(cfg.pairs_file)) job.pairs_arg = cfg.pairs_file;
+            else if (cfg.dry_run) job.pairs_arg = per_band;
+            else throw std::runtime_error("missing pairs file for " + bid + ": " + per_band);
+        }
+        if (!cfg.force && wsm_ridge::receipt_is_done(job.receipt_path, b, job.out_npy)) {
+            ++skipped;
+            std::cout << "[skip] " << bid << " z=[" << b.z0 << "," << b.z1 << ")" << std::endl;
+            continue;
+        }
+        if (!cfg.dry_run) {
+            check(std::filesystem::is_directory(job.band_dir), "missing band directory: " + job.band_dir);
+        }
+        pending.push_back(std::move(job));
+    }
+
+    auto build_argv = [&](const Job& job, int gpu_id) -> std::vector<std::string> {
+        return {
+            self_exe,
+            job.band_dir, job.pairs_arg, job.out_npy,
+            fmt_double_exact(cfg.alpha_fib), fmt_double_exact(cfg.min_w),
+            fmt_double_exact(cfg.huber_wsm), std::to_string(cfg.irls_steps),
+            std::to_string(cfg.inpaint_passes), std::to_string(cfg.max_lag),
+            fmt_double_exact(cfg.huber_pairs),
+            fmt_double_exact(cfg.ox), fmt_double_exact(cfg.oy),
+            fmt_double_exact(job.oz_band), fmt_double_exact(cfg.sp),
+            "--device", std::to_string(gpu_id),
+            "--precision", cfg.precision,
+            "--smoother", cfg.smoother,
+            "--coarsen", cfg.coarsen,
+            "--vcycle-sweeps", std::to_string(cfg.vcycle_sweeps),
+            "--coarse-max", std::to_string(cfg.coarse_max),
+            "--rtol", fmt_double_exact(cfg.rtol),
+            "--maxiter", std::to_string(cfg.maxiter),
+            "--check-every", std::to_string(cfg.check_every),
+            "--cuda-graph", cfg.cuda_graph ? "1" : "0",
+            "--src-sp", fmt_double_exact(cfg.src_sp)
+        };
+    };
+
+    if (cfg.dry_run) {
+        for (size_t idx = 0; idx < pending.size(); ++idx) {
+            const int gid = gpu_ids[idx % gpu_ids.size()];
+            const auto args = build_argv(pending[idx], gid);
+            std::cout << "[dry-run]";
+            for (const auto& a : args) std::cout << " " << a;
+            std::cout << "\n";
+        }
+        std::cout << "RUN_BANDS dry_run=1 total=" << plan.bands.size()
+                  << " pending=" << pending.size() << " skipped=" << skipped << std::endl;
+        return 0;
+    }
+
+    std::filesystem::create_directories(cfg.run_out_root);
+    const auto t_run0 = std::chrono::steady_clock::now();
+    struct ActiveChild {
+        Job job;
+        int gpu_id = 0;
+        std::chrono::steady_clock::time_point t0;
+    };
+    std::vector<int> free_gpus = gpu_ids;
+    std::map<pid_t, ActiveChild> active;
+    size_t next_idx = 0;
+    size_t completed = 0;
+    size_t failed = 0;
+
+    while (next_idx < pending.size() || !active.empty()) {
+        while (next_idx < pending.size() && !free_gpus.empty()) {
+            const int gid = free_gpus.back();
+            free_gpus.pop_back();
+            Job job = pending[next_idx++];
+            std::filesystem::create_directories(job.out_dir);
+            const auto args = build_argv(job, gid);
+            std::vector<char*> cargs;
+            cargs.reserve(args.size() + 1);
+            for (const auto& a : args) cargs.push_back(const_cast<char*>(a.c_str()));
+            cargs.push_back(nullptr);
+
+            const auto tc0 = std::chrono::steady_clock::now();
+            const pid_t pid = ::fork();
+            check(pid >= 0, "fork() failed in --run-bands");
+            if (pid == 0) {
+                const int fd = ::open(job.log_path.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
+                if (fd >= 0) {
+                    ::dup2(fd, STDOUT_FILENO);
+                    ::dup2(fd, STDERR_FILENO);
+                    ::close(fd);
+                }
+                ::execv(self_exe.c_str(), cargs.data());
+                _exit(127);
+            }
+            std::cout << "[start] " << wsm_ridge::format_band_id(job.band.band_id)
+                      << " z=[" << job.band.z0 << "," << job.band.z1 << ")"
+                      << " gpu=" << gid << " pid=" << pid << std::endl;
+            active.emplace(pid, ActiveChild{std::move(job), gid, tc0});
+        }
+
+        if (!active.empty()) {
+            int status = 0;
+            const pid_t done_pid = ::waitpid(-1, &status, 0);
+            check(done_pid > 0, "waitpid() failed in --run-bands");
+            const auto it = active.find(done_pid);
+            if (it == active.end()) continue;
+            const ActiveChild ac = std::move(it->second);
+            active.erase(it);
+            free_gpus.push_back(ac.gpu_id);
+            const double dt = std::chrono::duration<double>(std::chrono::steady_clock::now() - ac.t0).count();
+            const bool ok = WIFEXITED(status) && (WEXITSTATUS(status) == 0);
+            const std::string bid = wsm_ridge::format_band_id(ac.job.band.band_id);
+            if (ok) {
+                wsm_ridge::write_receipt_json_atomic(ac.job.receipt_path, ac.job.band, ac.gpu_id, dt, ac.job.out_npy, "ok");
+                ++completed;
+                std::cout << "[done] " << bid << " gpu=" << ac.gpu_id << " wall_s=" << dt << std::endl;
+            } else {
+                ++failed;
+                std::cerr << "[fail] " << bid << " gpu=" << ac.gpu_id << " wall_s=" << dt
+                          << " log=" << ac.job.log_path << std::endl;
+            }
+        }
+    }
+
+    const double total_wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_run0).count();
+    std::ostringstream sum;
+    sum << std::setprecision(6)
+        << "{\n"
+        << "  \"schema\": \"wsm_band_run_summary_v1\",\n"
+        << "  \"plan_path\": \"" << wsm_ridge::json_escape(cfg.run_plan_path) << "\",\n"
+        << "  \"total_bands\": " << plan.bands.size() << ",\n"
+        << "  \"completed\": " << completed << ",\n"
+        << "  \"skipped\": " << skipped << ",\n"
+        << "  \"failed\": " << failed << ",\n"
+        << "  \"wall_s\": " << total_wall << "\n"
+        << "}\n";
+    wsm_ridge::write_text_file_atomic(cfg.run_out_root + "/RUN_SUMMARY.json", sum.str());
+    std::cout << "RUN_BANDS total=" << plan.bands.size()
+              << " completed=" << completed << " skipped=" << skipped
+              << " failed=" << failed << " wall_s=" << total_wall << std::endl;
+    return (failed == 0) ? 0 : 1;
+}
+
 static int run_benchmark(const SolverConfig& cfg) {
     CUDA_CHECK(cudaSetDevice(cfg.device));
     cudaDeviceProp prop{};
     CUDA_CHECK(cudaGetDeviceProperties(&prop, cfg.device));
     const size_t nz = cfg.bench_nz, ny = cfg.bench_ny, nx = cfg.bench_nx;
     const size_t plane = ny * nx, nodes = nz * plane;
+    check_device_vram_or_throw(cfg, nz, ny, nx, 0, 0);
     cudaStream_t stream = nullptr;
     CUDA_CHECK(cudaStreamCreateWithFlags(&stream, cudaStreamNonBlocking));
 
@@ -4228,6 +4656,8 @@ int main(int argc, char** argv) try {
         return 0;
     }
     if (cfg.self_test) return run_self_tests(cfg);
+    if (cfg.plan_bands) return run_plan_bands(cfg);
+    if (cfg.run_bands) return run_bands_multigpu(cfg, argv[0]);
     if (cfg.benchmark) return run_benchmark(cfg);
 
     const auto t0 = std::chrono::steady_clock::now();
@@ -4246,6 +4676,22 @@ int main(int argc, char** argv) try {
               O_arr.shape()[0] == nz && O_arr.shape()[1] == ny && O_arr.shape()[2] == nx,
           "shape mismatch between target/weights/observed");
     const size_t plane = ny * nx, nodes = nz * plane;
+
+    // Load SPZPAIR1 pairs on CPU before Phase 1 GPU allocs so exact active_pairs enters VRAM guard.
+    std::vector<PairRec> raw_pairs;
+    std::vector<PairStencil64> l0_stencils;
+    if (cfg.alpha_fib > 0.0 && cfg.pairs_path != "none") {
+        raw_pairs = wsm_ridge::load_pairs_bin(cfg.pairs_path, cfg.min_w, cfg.max_lag);
+        l0_stencils.reserve(raw_pairs.size());
+        for (const auto& rec : raw_pairs) {
+            PairStencil64 ps{};
+            if (wsm_ridge::build_trilin_pair(rec, cfg.src_sp, cfg.ox, cfg.oy, cfg.oz,
+                                             cfg.sp, cfg.sp, cfg.sp, nz, ny, nx, cfg.alpha_fib, ps)) {
+                l0_stencils.push_back(ps);
+            }
+        }
+    }
+    check_device_vram_or_throw(cfg, nz, ny, nx, cfg.inpaint_passes, l0_stencils.size());
 
     // Phase 1: upload T (SoA), W, O, run GPU inpaint, build RHS, then release Phase 1 buffers.
     DevBuf<float> d_Tx, d_Ty, d_Tz, d_W;
@@ -4282,20 +4728,6 @@ int main(int argc, char** argv) try {
     d_Ty.reset();
     d_Tz.reset();
     d_sol.zero(stream);
-
-    std::vector<PairRec> raw_pairs;
-    std::vector<PairStencil64> l0_stencils;
-    if (cfg.alpha_fib > 0.0 && cfg.pairs_path != "none") {
-        raw_pairs = wsm_ridge::load_pairs_bin(cfg.pairs_path, cfg.min_w, cfg.max_lag);
-        l0_stencils.reserve(raw_pairs.size());
-        for (const auto& rec : raw_pairs) {
-            PairStencil64 ps{};
-            if (wsm_ridge::build_trilin_pair(rec, cfg.src_sp, cfg.ox, cfg.oy, cfg.oz,
-                                             cfg.sp, cfg.sp, cfg.sp, nz, ny, nx, cfg.alpha_fib, ps)) {
-                l0_stencils.push_back(ps);
-            }
-        }
-    }
 
     std::cout << "loaded nodes=" << nodes << " raw_pairs=" << raw_pairs.size()
               << " active_pairs=" << l0_stencils.size() << " alpha_fib=" << cfg.alpha_fib

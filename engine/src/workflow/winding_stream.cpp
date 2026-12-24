@@ -95,20 +95,20 @@ Dims dims(const Json& j) {
 
 // The record commits an archive. The manifest commits the entire signed grid.
 // Hold the directory lease throughout, including the last rename.
-void write_atomic(const Path& path, const void* data, Index size) {
+void write_atomic(const Path& path, const void* data, Index size, bool do_sync = true) {
     const auto partial = path.parent_path()/("."+path.filename().string()+".partial");
     fs::remove(partial);
     std::ofstream file(partial, std::ios::binary|std::ios::trunc);
     file.exceptions(std::ios::failbit|std::ios::badbit);
     file.write(static_cast<const char*>(data), std::streamsize(size));
     file.close();
-    transaction::sync_path(partial);
+    if (do_sync) transaction::sync_path(partial);
     fs::rename(partial, path);
-    transaction::sync_path(path.parent_path());
+    if (do_sync) transaction::sync_path(path.parent_path());
 }
 
-void write_text(const Path& path, const std::string& text) {
-    write_atomic(path, text.data(), text.size());
+void write_text(const Path& path, const std::string& text, bool do_sync = true) {
+    write_atomic(path, text.data(), text.size(), do_sync);
 }
 
 struct Window {
@@ -121,6 +121,8 @@ struct Settings {
     Index batch = 2, readers = 4, writers = 2;
     std::string engine = "eager";
     bool robust_sync = false;  // Robust tile sign synchronisation.
+    bool fast_fsync = false;   // Opt-in: defer fsync until manifest publication.
+    bool sparse_air = false;   // Opt-in: skip worker IPC for air windows (writes manifest air flag).
     Index ratio = 1;
     double voxel = 1;               // CT micrometres
     std::array<double,3> origin{};  // XYZ micrometres
@@ -135,7 +137,7 @@ Settings parse(const Path& file, const Path& root) {
     const auto j = read_json(file);
     for (const auto& [key, value] : j.object()) {
         (void)value;
-        static constexpr std::string_view known[]{"schema","ct","batch","readers","writers","engine","robust_sync"};
+        static constexpr std::string_view known[]{"schema","ct","batch","readers","writers","engine","robust_sync","fast_fsync","sparse_air"};
         require(std::find(std::begin(known), std::end(known), key) != std::end(known),
                 "unknown winding stream key: " + key);
     }
@@ -215,6 +217,8 @@ Settings parse(const Path& file, const Path& root) {
     if (j.has("engine")) s.engine = j.at("engine").str();
     require(s.engine == "eager" || s.engine == "compile", "engine must be eager or compile");
     if (j.has("robust_sync")) s.robust_sync = j.at("robust_sync").boolean();
+    if (j.has("fast_fsync")) s.fast_fsync = j.at("fast_fsync").boolean();
+    if (j.has("sparse_air")) s.sparse_air = j.at("sparse_air").boolean();
     return s;
 }
 
@@ -347,8 +351,21 @@ Json window_record(const Window& w, const std::string& identity, const std::stri
 }
 
 bool retained(const Path& tiles, const Window& w, const ArrayReader& reader,
-              const std::string& identity, const std::set<std::string>& devices) {
+              const std::string& identity, const std::set<std::string>& devices, bool sparse_air) {
     const auto record = tiles/(w.id+".json"), archive = tiles/(w.id+".npz");
+    if (sparse_air && fs::is_regular_file(fs::symlink_status(record)) && !fs::exists(fs::symlink_status(archive))) {
+        Json saved;
+        try {
+            saved = read_json(record);
+            if (saved.at("run_sha256").str() != identity ||
+                !devices.contains(saved.at("device").str()) ||
+                !saved.has("air") || !saved.at("air").boolean()) return false;
+        } catch (const std::exception&) {
+            return false;
+        }
+        const auto bytes = window_bytes(reader, w);
+        return saved.at("ct_sha256").str() == sha256(bytes.data(), bytes.size());
+    }
     if (!fs::is_regular_file(fs::symlink_status(record)) ||
         !fs::is_regular_file(fs::symlink_status(archive))) return false;
     Json saved;
@@ -529,12 +546,34 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
             try {
                 for (Index k; (k = next.fetch_add(1)) < members.size();) {
                     const auto& w = s.windows[members[k]];
+                    const auto arch_path = tiles/(w.id+".npz");
+                    const auto rec_path = tiles/(w.id+".json");
+                    if (s.sparse_air && !fs::exists(fs::symlink_status(arch_path)) &&
+                        fs::is_regular_file(fs::symlink_status(rec_path))) {
+                        const auto rec = read_json(rec_path);
+                        if (rec.has("air") && rec.at("air").boolean()) {
+                            Reduced empty;
+                            for (int d = 0; d < 3; ++d) {
+                                empty.nodes[d] = (w.shape[d]+s.ratio-1)/s.ratio;
+                                empty.lo[d] = (w.lo[d]-base[d])/s.ratio;
+                            }
+                            const Index cnt = empty.nodes[0]*empty.nodes[1]*empty.nodes[2];
+                            empty.probability.assign(cnt, 0.f);
+                            empty.feather.assign(cnt, 0.f);
+                            empty.phase.assign(cnt, 0.f);
+                            empty.normal.assign(cnt, {0.f, 0.f, 0.f});
+                            empty.gradient.assign(cnt, {0., 0., 0.});
+                            fresh[k] = std::make_unique<Reduced>(std::move(empty));
+                            sums[members[k]] = Outward{};
+                            continue;
+                        }
+                    }
                     try {
-                        fresh[k] = std::make_unique<Reduced>(load_reduced(tiles/(w.id+".npz"), w, s.ratio, base));
+                        fresh[k] = std::make_unique<Reduced>(load_reduced(arch_path, w, s.ratio, base));
                     } catch (const std::runtime_error& e) {
                         // A malformed provider reply still has a matching SHA.
                         // Do not reuse that reply forever on an interrupted run.
-                        if (!sealed) fs::remove(tiles/(w.id+".json"));
+                        if (!sealed) fs::remove(rec_path);
                         throw std::runtime_error("invalid winding tile " + w.id + ": " + e.what());
                     }
                     sums[members[k]] = outward_sums(*fresh[k], s, base);
@@ -759,7 +798,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
     std::vector<const Window*> todo;
     for (const auto& w : s.windows) {
         if (stop()) return pause(0);
-        if (!reusable || !retained(tiles, w, reader, run_hash, profiles)) {
+        if (!reusable || !retained(tiles, w, reader, run_hash, profiles, s.sparse_air)) {
             require(!sealed, "incompatible or damaged published winding grid, use a new plan directory");
             todo.push_back(&w);
         }
@@ -777,6 +816,12 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
     }
 
     std::atomic<Index> done{0}, air{0}, read_ns{0}, write_ns{0};
+    struct WrittenHashes {
+        std::string archive_sha256;
+        std::string record_sha256;
+    };
+    std::mutex written_meta_guard;
+    std::map<std::string, WrittenHashes> written_meta;
     double load = 0;
     if (!batches.empty()) {
         const auto stage = folder/"stage";
@@ -869,11 +914,43 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
                     try {
                         Batch b;
                         while (ready.pop(b)) {
-                            auto archives = w->reduce(b.windows, b.ct, b.air);
-                            for (Index k = 0; k < b.windows.size(); ++k) {
-                                if (b.air[k]) ++air;
-                                written.push({b.windows[k], std::move(archives[k]),
-                                              sha256(b.ct[k].data(), b.ct[k].size()), device});
+                            if (s.sparse_air) {
+                                std::vector<const Window*> live_w;
+                                std::vector<std::vector<U8>> live_ct;
+                                std::vector<U8> live_air;
+                                std::vector<Index> live_pos;
+                                for (Index k = 0; k < b.windows.size(); ++k) {
+                                    if (!b.air[k]) {
+                                        live_w.push_back(b.windows[k]);
+                                        live_ct.push_back(std::move(b.ct[k]));
+                                        live_air.push_back(0);
+                                        live_pos.push_back(k);
+                                    }
+                                }
+                                std::vector<std::vector<U8>> archives(b.windows.size());
+                                if (!live_w.empty()) {
+                                    auto live_arch = w->reduce(live_w, live_ct, live_air);
+                                    for (Index j = 0; j < live_pos.size(); ++j) {
+                                        archives[live_pos[j]] = std::move(live_arch[j]);
+                                        b.ct[live_pos[j]] = std::move(live_ct[j]);
+                                    }
+                                }
+                                for (Index k = 0; k < b.windows.size(); ++k) {
+                                    if (b.air[k]) {
+                                        ++air;
+                                        written.push({b.windows[k], {}, sha256(b.ct[k].data(), b.ct[k].size()), device});
+                                    } else {
+                                        written.push({b.windows[k], std::move(archives[k]),
+                                                      sha256(b.ct[k].data(), b.ct[k].size()), device});
+                                    }
+                                }
+                            } else {
+                                auto archives = w->reduce(b.windows, b.ct, b.air);
+                                for (Index k = 0; k < b.windows.size(); ++k) {
+                                    if (b.air[k]) ++air;
+                                    written.push({b.windows[k], std::move(archives[k]),
+                                                  sha256(b.ct[k].data(), b.ct[k].size()), device});
+                                }
                             }
                         }
                     } catch (...) { fail(); }
@@ -886,11 +963,27 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
                         while (written.pop(r)) {
                             const auto t0 = Clock::now();
                             const auto& w = *r.window;
-                            const auto archive = tiles/(w.id+".npz");
-                            write_atomic(archive, r.archive.data(), r.archive.size());
-                            const auto record = window_record(w, run_hash, r.device, r.ct_sha256,
-                                                              sha256(r.archive.data(), r.archive.size()));
-                            write_text(tiles/(w.id+".json"), record.dump() + "\n");
+                            const bool do_sync = !s.fast_fsync;
+                            if (s.sparse_air && r.archive.empty()) {
+                                auto rec_obj = Json::Object{
+                                    {"schema", Json(std::string("sprezzatura-winding-window-v2"))},
+                                    {"id", Json(w.id)}, {"lo_zyx", triple(w.lo)}, {"shape_zyx", triple(w.shape)},
+                                    {"device", Json(r.device)}, {"run_sha256", Json(run_hash)},
+                                    {"ct_sha256", Json(r.ct_sha256)}, {"air", Json(true)}, {"sha256", Json(std::string())}};
+                                const std::string rec_text = Json(std::move(rec_obj)).dump() + "\n";
+                                write_text(tiles/(w.id+".json"), rec_text, do_sync);
+                                std::lock_guard lock(written_meta_guard);
+                                written_meta.emplace(w.id, WrittenHashes{std::string(), digest(rec_text)});
+                            } else {
+                                const auto archive = tiles/(w.id+".npz");
+                                const auto arch_hash = sha256(r.archive.data(), r.archive.size());
+                                write_atomic(archive, r.archive.data(), r.archive.size(), do_sync);
+                                const auto record = window_record(w, run_hash, r.device, r.ct_sha256, arch_hash);
+                                const std::string rec_text = record.dump() + "\n";
+                                write_text(tiles/(w.id+".json"), rec_text, do_sync);
+                                std::lock_guard lock(written_meta_guard);
+                                written_meta.emplace(w.id, WrittenHashes{arch_hash, digest(rec_text)});
+                            }
                             write_ns += Index(seconds(t0)*1e9);
                             const auto count = ++done;
                             std::lock_guard lock(report_guard);
@@ -916,6 +1009,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         result["read_ahead_peak"] = whole(lookahead.peak);
         result["read_ahead_changes"] = whole(lookahead.changes);
         for (auto& worker : workers) worker->finish();
+        if (s.fast_fsync && !sealed) transaction::sync_path(tiles);
         std::error_code ec;
         fs::remove_all(stage, ec);
         if (done != todo.size()) return paused();
@@ -934,13 +1028,22 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         Json::Object item;
         item["id"] = Json(w.id);
         item["path"] = Json("tiles/"+w.id+".npz");
-        const auto record_path = tiles/(w.id+".json");
-        const auto archive_hash = file_hash(tiles/(w.id+".npz"));
-        const auto record = read_json(record_path);
-        require(record.at("sha256").str() == archive_hash && record.at("run_sha256").str() == run_hash,
-                "winding tile changed during synchronisation");
-        record_hashes += file_hash(record_path);
+        std::string archive_hash, rec_file_hash;
+        const auto cached = written_meta.find(w.id);
+        if (!sealed && cached != written_meta.end()) {
+            archive_hash = cached->second.archive_sha256;
+            rec_file_hash = cached->second.record_sha256;
+        } else {
+            const auto record_path = tiles/(w.id+".json");
+            archive_hash = file_hash(tiles/(w.id+".npz"));
+            const auto record = read_json(record_path);
+            require(record.at("sha256").str() == archive_hash && record.at("run_sha256").str() == run_hash,
+                    "winding tile changed during synchronisation");
+            rec_file_hash = file_hash(record_path);
+        }
+        record_hashes += rec_file_hash;
         item["sha256"] = Json(archive_hash);
+        if (s.sparse_air && archive_hash.empty()) item["air"] = Json(true);
         item["origin_xyz"] = Json(Json::List{real(s.origin[0]+double(w.lo[2])*s.voxel),
                                              real(s.origin[1]+double(w.lo[1])*s.voxel),
                                              real(s.origin[2]+double(w.lo[0])*s.voxel)});

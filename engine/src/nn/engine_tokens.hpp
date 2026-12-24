@@ -83,6 +83,10 @@ template<class Exec> Tensor Engine<Exec>::gated(const Tensor& x) {
 template<class Exec>
 Tensor Engine<Exec>::attention(const Tensor& qkv, const Buffer& q_weight, const Buffer& k_weight, float eps,
                                const Rotary& r) {
+    const float* rope_cs = nullptr;
+    if constexpr (requires { exec.rope_table(r.frequencies.data.get(), Size{}, Size{}, Size{}, Size{}, Size{}); }) {
+        rope_cs = exec.rope_table(r.frequencies.data.get(), r.heads, r.pairs, r.grid[0], r.grid[1], r.grid[2]);
+    }
     if (half && fused) {
         const auto& s = qkv.shape;
         const Size tokens = s.w, heads = r.heads, width = 2*r.pairs, rows = s.n*heads*tokens;
@@ -93,10 +97,26 @@ Tensor Engine<Exec>::attention(const Tensor& qkv, const Buffer& q_weight, const 
         if (times.on) { exec.wait(); times.lap(-1); }
         auto q = exec.allocate(rows*width*2), k = exec.allocate(rows*width*2), v = exec.allocate(rows*width*2);
         auto out = exec.allocate(rows*width*2);
+        if constexpr (requires { exec.split_heads_bf16(op::Span{}, op::Map{}, Size{}, Size{}, Size{}, Size{}, Size{}, Size{}, static_cast<const float*>(nullptr), static_cast<const float*>(nullptr), static_cast<const float*>(nullptr), static_cast<const float*>(nullptr), float{}, static_cast<void*>(nullptr), static_cast<void*>(nullptr), static_cast<void*>(nullptr)); }) {
+            if (fused_bf16) {
+                exec.split_heads_bf16(span(qkv), map(qkv), heads, width, r.prefix, r.grid[0], r.grid[1], r.grid[2],
+                                      raw<float>(q_weight.data), raw<float>(k_weight.data),
+                                      raw<float>(r.frequencies.data), rope_cs, eps, q.get(), k.get(), v.get());
+                if (times.on) { exec.wait(); times.lap(0); }
+                if (exec.attend_bf16(q.get(), k.get(), v.get(), out.get(), s.n, heads, tokens, width,
+                                     1/std::sqrt(float(width)))) {
+                    auto y = make({s.n, heads*width, 1, 1, tokens});
+                    exec.join_fused_bf16(out.get(), span(y), map(y), heads, width, rows*width);
+                    if (times.on) { exec.wait(); times.lap(6); ++times.fused; }
+                    return y;
+                }
+                fused_bf16 = false;
+            }
+        }
         exec.run(rows, op::SplitHeads{span(qkv), map(qkv), heads, width, r.prefix, r.grid[0], r.grid[1], r.grid[2],
                                       raw<float>(q_weight.data), raw<float>(k_weight.data),
                                       raw<float>(r.frequencies.data), eps, {q.get(), true}, {k.get(), true},
-                                      {v.get(), true}, width});
+                                      {v.get(), true}, width, rope_cs});
         if (times.on) { exec.wait(); times.lap(0); }
         if (exec.attend(q.get(), k.get(), v.get(), out.get(), s.n, heads, tokens, width, 1/std::sqrt(float(width)))) {
             auto y = make({s.n, heads*width, 1, 1, tokens});
@@ -126,6 +146,10 @@ Tensor Engine<Exec>::attend(const Tensor& qkv, const Buffer& q_weight, const Buf
     need(s.d == 1 && s.h == 1 && heads && r.pairs && s.c == 3*heads*width && q_weight.count == width &&
          k_weight.count == width && r.frequencies.count == heads*r.pairs*3 &&
          tokens == r.prefix + r.grid[0]*r.grid[1]*r.grid[2], "attention shapes differ");
+    const float* rope_cs = nullptr;
+    if constexpr (requires { exec.rope_table(r.frequencies.data.get(), Size{}, Size{}, Size{}, Size{}, Size{}); }) {
+        rope_cs = exec.rope_table(r.frequencies.data.get(), r.heads, r.pairs, r.grid[0], r.grid[1], r.grid[2]);
+    }
     const Size rows = s.n*heads*tokens;
     auto q = exec.allocate(rows*width*bytes), k = exec.allocate(rows*width*bytes);
     auto v = exec.allocate(rows*(width+1)*bytes);
@@ -134,7 +158,7 @@ Tensor Engine<Exec>::attend(const Tensor& qkv, const Buffer& q_weight, const Buf
     lap(-1);
     exec.run(rows, op::SplitHeads{span(qkv), map(qkv), heads, width, r.prefix, r.grid[0], r.grid[1], r.grid[2],
                                   raw<float>(q_weight.data), raw<float>(k_weight.data), raw<float>(r.frequencies.data),
-                                  eps, {q.get(), narrow}, {k.get(), narrow}, {v.get(), narrow}, width+1});
+                                  eps, {q.get(), narrow}, {k.get(), narrow}, {v.get(), narrow}, width+1, rope_cs});
     lap(0);
     auto y = make({s.n, heads*width, 1, 1, tokens});
     // Query rows of all heads in chunks that bound the bytes of the scores.

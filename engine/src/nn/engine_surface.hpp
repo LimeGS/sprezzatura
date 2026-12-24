@@ -25,9 +25,56 @@ template<class Exec> Tensor Engine<Exec>::project(const Tensor& x, const Buffer&
     const Size out = weight.count/s.c;
     need(!bias.count || bias.count == out, "projection bias differs");
     Tensor y{{s.n, out, s.d, s.h, s.w}, exec.allocate(s.n*out*s.voxels()*4), false, false};
+    if constexpr (requires { exec.project_gemm(x, static_cast<const float*>(nullptr), static_cast<const float*>(nullptr), out, y); }) {
+        if (exec.project_gemm(x, raw<float>(weight.data), bias.count ? raw<float>(bias.data) : nullptr, out, y))
+            return y;
+    }
     exec.run(y.shape.count(), op::Project{span(x), map(x), raw<float>(weight.data),
                                           bias.count ? raw<float>(bias.data) : nullptr, out, raw<float>(y.data)});
     return y;
+}
+
+template<class Exec> void Engine<Exec>::center_mean(Tensor& x) {
+    const auto& s = x.shape;
+    const auto [mean, scale] = deviation(x, s.c, 0, 0, false);
+    (void)scale;
+    exec.run(s.count(), op::Shift{span(x), map(x), raw<float>(mean.data), true});
+}
+
+template<class Exec> void Engine<Exec>::align_phase_circular(Tensor& full_phase, Tensor& coarse_phase, const Tensor& band) {
+    if constexpr (requires { exec.align_phase_gpu(full_phase, coarse_phase, band); }) {
+        exec.align_phase_gpu(full_phase, coarse_phase, band);
+        return;
+    }
+    const auto sums = phase_sums(full_phase, band);
+    std::vector<float> offset(full_phase.shape.n, 0.f);
+    for (Size n = 0; n < full_phase.shape.n; ++n)
+        if (sums[n][2] > 1e-4) offset[n] = float(std::atan2(sums[n][0], sums[n][1])/6.283185307179586);
+    shift(full_phase, offset);
+    shift(coarse_phase, offset);
+}
+
+template<class Exec>
+Tensor Engine<Exec>::build_refinement_input(const Tensor& features, const Tensor& ct, const Tensor& raw_ct,
+                                            const Tensor& base, const Tensor& band, const Tensor& coarse,
+                                            Size grid, const Buffer& cue_weight, const Buffer& cue_bias,
+                                            Size cues) {
+    if constexpr (requires { exec.refinement_input_gpu(features, ct, raw_ct, base, band, coarse, grid, cue_weight, cue_bias, cues); }) {
+        return exec.refinement_input_gpu(features, ct, raw_ct, base, band, coarse, grid, cue_weight, cue_bias, cues);
+    }
+    (void)features; (void)ct; (void)raw_ct; (void)base; (void)band; (void)coarse;
+    (void)grid; (void)cue_weight; (void)cue_bias; (void)cues;
+    return {};
+}
+
+template<class Exec>
+Tensor Engine<Exec>::refine_knots_bspline(const Tensor& raw_knots, float turns, std::array<Size, 3> half_sz,
+                                          std::array<Size, 3> full_sz) {
+    if constexpr (requires { exec.refine_knots_gpu(raw_knots, turns, half_sz, full_sz); }) {
+        return exec.refine_knots_gpu(raw_knots, turns, half_sz, full_sz);
+    }
+    (void)raw_knots; (void)turns; (void)half_sz; (void)full_sz;
+    return {};
 }
 
 template<class Exec> std::vector<float> Engine<Exec>::means(const Tensor& x) {

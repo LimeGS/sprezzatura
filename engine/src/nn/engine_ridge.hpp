@@ -52,43 +52,59 @@ std::array<std::vector<flow::RidgeNode>, 2> Engine<Exec>::ridge_nodes(const Tens
     for (int f = 0; f < 2; ++f) {
         auto mask = buffer<std::uint8_t>(v);
         exec.run(v, op::Candidate{family[f], width, border, o.min_strength, raw<std::uint8_t>(mask.data)});
-        const auto marked = fetch<std::uint8_t>(mask, v);
-        std::vector<std::uint32_t> at;
-        for (Size i = 0; i < v; ++i)
-            if (marked[i]) at.push_back(std::uint32_t(i));
-        if (at.empty()) continue;
+        Buffer candidates;
+        Size n_at = 0;
+        if constexpr (requires { exec.compact_u8(static_cast<const std::uint8_t*>(nullptr), v, candidates, n_at); }) {
+            exec.compact_u8(raw<std::uint8_t>(mask.data), v, candidates, n_at);
+            if (n_at == 0) continue;
+        } else {
+            const auto marked = fetch<std::uint8_t>(mask, v);
+            std::vector<std::uint32_t> at;
+            for (Size i = 0; i < v; ++i)
+                if (marked[i]) at.push_back(std::uint32_t(i));
+            if (at.empty()) continue;
+            n_at = at.size();
+            candidates = store(at);
+        }
         const auto tangent = products(family[f], o.tangent_sigma, 4);
-        const auto candidates = store(at);
-        auto records = buffer<float>(13*at.size());
-        auto keep = buffer<std::uint8_t>(at.size());
+        auto records = buffer<float>(13*n_at);
+        auto keep = buffer<std::uint8_t>(n_at);
         Buffer margins;
-        if (o.margin_risk) margins = buffer<float>(at.size());
-        exec.run(at.size(), op::MeasureRidge{probability+Size(f)*v, border, family[f], family[1-f], raw<float>(tangent.data), raw<float>(slab.data),
-                                             raw<std::uint32_t>(candidates.data), width, o.slab_ratio, o.contact,
-                                             o.bump, raw<float>(records.data), raw<std::uint8_t>(keep.data),
-                                             raw<float>(margins.data)});
+        if (o.margin_risk) margins = buffer<float>(n_at);
+        exec.run(n_at, op::MeasureRidge{probability+Size(f)*v, border, family[f], family[1-f], raw<float>(tangent.data), raw<float>(slab.data),
+                                        raw<std::uint32_t>(candidates.data), width, o.slab_ratio, o.contact,
+                                        o.bump, raw<float>(records.data), raw<std::uint8_t>(keep.data),
+                                        raw<float>(margins.data)});
         if (o.margin_risk) {
             // A near tie has unit weight. A gap of 0.0001 has half weight.
             // This is a ranking statistic, never an epsilon in peak selection.
-            for (const float gap : fetch<float>(margins, at.size())) {
+            for (const float gap : fetch<float>(margins, n_at)) {
                 if (gap == 2.f) continue;
                 const double distance = double(gap)*1e4;
                 exposure[f] += 1./(1.+distance*distance);
             }
         }
-        const auto kept_flags = fetch<std::uint8_t>(keep, at.size());
-        std::vector<std::uint32_t> kept;
-        for (Size i = 0; i < at.size(); ++i)
-            if (kept_flags[i]) kept.push_back(std::uint32_t(i));
-        if (kept.empty()) continue;
-        const auto index = store(kept);
-        auto gathered = buffer<float>(13*kept.size());
-        exec.run(kept.size(), op::GatherRecords{raw<float>(records.data), raw<std::uint32_t>(index.data), 13,
-                                                raw<float>(gathered.data)});
-        const auto nodes = fetch<float>(gathered, 13*kept.size());
+        Buffer index;
+        Size n_kept = 0;
+        if constexpr (requires { exec.compact_u8(static_cast<const std::uint8_t*>(nullptr), n_at, index, n_kept); }) {
+            exec.compact_u8(raw<std::uint8_t>(keep.data), n_at, index, n_kept);
+            if (n_kept == 0) continue;
+        } else {
+            const auto kept_flags = fetch<std::uint8_t>(keep, n_at);
+            std::vector<std::uint32_t> kept;
+            for (Size i = 0; i < n_at; ++i)
+                if (kept_flags[i]) kept.push_back(std::uint32_t(i));
+            if (kept.empty()) continue;
+            n_kept = kept.size();
+            index = store(kept);
+        }
+        auto gathered = buffer<float>(13*n_kept);
+        exec.run(n_kept, op::GatherRecords{raw<float>(records.data), raw<std::uint32_t>(index.data), 13,
+                                           raw<float>(gathered.data)});
+        const auto nodes = fetch<float>(gathered, 13*n_kept);
         // The usual width is the lower median over the nodes without a contact or weak normal.
         std::vector<float> clear;
-        for (Size i = 0; i < kept.size(); ++i)
+        for (Size i = 0; i < n_kept; ++i)
             if (!(int(nodes[13*i+11]) & 9)) clear.push_back(nodes[13*i+10]);
         float reference = 0;
         if (!clear.empty()) {
@@ -96,7 +112,7 @@ std::array<std::vector<flow::RidgeNode>, 2> Engine<Exec>::ridge_nodes(const Tens
             std::nth_element(clear.begin(), middle, clear.end());
             reference = *middle;
         }
-        for (Size i = 0; i < kept.size(); ++i) {
+        for (Size i = 0; i < n_kept; ++i) {
             const float* r = &nodes[13*i];
             const int code = int(r[11]) + (r[10] > o.fused*reference ? 4 : 0);
             // A weak normal (flag 8) is kept when weak_normal is set and regularised below.

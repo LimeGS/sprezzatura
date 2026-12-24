@@ -12,16 +12,19 @@
 #include "stream_devices.hpp"
 
 #include <algorithm>
+#include <atomic>
 #include <cerrno>
 #include <charconv>
 #include <cmath>
 #include <cstdlib>
 #include <fcntl.h>
 #include <fstream>
+#include <mutex>
 #include <numeric>
 #include <stdexcept>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <thread>
 #include <unistd.h>
 
 namespace wf::flow {
@@ -191,7 +194,7 @@ struct Plan {
     Index count=1,blocks=1;
     double step=1,cut=0;
     int sign=0;
-    bool presence=false,confidence_weights=false,robust_sync=false;
+    bool presence=false,confidence_weights=false,robust_sync=false,fast_fsync=false;
     double unobserved_weight=1.e-3f;
     Index inpaint_target_passes=0;
     Path ct_pitch_path;
@@ -236,7 +239,7 @@ struct Plan {
         terms[file]=file_hash(file);
         const auto j=read_json(file);
         keys(j,{"schema","frame","calibration","sheet_step","grid","solver",
-                "ct","threshold","winding","winding_manifest","winding_confidence_weights","winding_robust_sync","unobserved_weight","inpaint_target_passes","ct_pitch","presence","fixed","initial","pairs","pair_weight",
+                "ct","threshold","winding","winding_manifest","winding_confidence_weights","winding_robust_sync","fast_fsync","unobserved_weight","inpaint_target_passes","ct_pitch","presence","fixed","initial","pairs","pair_weight",
                 "reference","reference_weight","constraints","fibres"});
         for (auto field:{"schema","frame","calibration","sheet_step","grid"})
             solve[field]=j.at(field);
@@ -385,6 +388,7 @@ struct Plan {
             check(j.has("winding_manifest"),"winding_robust_sync requires a winding manifest");
             robust_sync=j.at("winding_robust_sync").boolean();
         }
+        if (j.has("fast_fsync")) fast_fsync=j.at("fast_fsync").boolean();
         if (j.has("unobserved_weight")) {
             check(j.has("winding") || j.has("winding_manifest"),"unobserved_weight requires winding inputs");
             unobserved_weight=j.at("unobserved_weight").number();
@@ -678,7 +682,7 @@ public:
 
     // For a committed block reread and hash its exact bytes. An interrupted
     // write has no receipt and is always replaced in its entirety on resume.
-    std::string block(const Region& box,const prep::Records& values={}) const {
+    std::string block(const Region& box,const prep::Records& values={},bool do_sync=true) const {
         const bool write=!values.empty();
         check(!write || values.size()==box.count,"incorrect block size");
         arrays::Bytes bytes(box.count*width);
@@ -693,9 +697,10 @@ public:
                 transfer(node*width,bytes.data()+position,box.extent[2]*width,write);
                 position+=box.extent[2]*width;
             }
-        if (write) check(!fsync(fd),"block sync failed");
+        if (write && do_sync) check(!fsync(fd),"block sync failed");
         return wf::sha256({reinterpret_cast<const char*>(bytes.data()),bytes.size()});
     }
+    void sync_all() const { check(!fsync(fd),"staging sync failed"); }
 
     template<class Stop,class Action>
     bool scan(Index count,Stop stop,Action action) const {
@@ -766,41 +771,84 @@ Json stored(const Path& path) {
 // Rolling receipts bind the sign solution to exactly these tile bytes.
 template<class Stop>
 bool align_manifest(Plan& plan,const Path& root,std::string& chain,bool must_exist,Stop stop) {
-    for (Index i=0;i<plan.blobs.size();++i) {
+    const Index n_tiles=plan.blobs.size();
+    const Index workers=std::clamp<Index>(host::inspect().threads,1,16);
+    for (Index wave=0;wave<n_tiles;wave+=workers) {
         if (stop()) return false;
-        const auto& p=plan.blobs[i];
-        const auto dir=root/("aligned-"+std::to_string(i));
-        const auto shape=p.phase.winding_shape;
-        auto receipt=[&](Json file) {
-            return Json(Object{{"input_sha256",Json(p.phase.digest)},{"tile",number(i)},
-                               {"previous_sha256",Json(chain)},{"data",std::move(file)}});
-        };
-        const auto path=dir/"tile.npy";
-        if (present(dir)) {
-            check(fs::is_directory(fs::symlink_status(dir)) &&
-                  stored(dir/"receipt.json").dump()==receipt(pin("tile.npy",file_hash(path))).dump(),
-                  "altered winding tile cache");
-        } else {
-            check(!must_exist,"missing aligned tile");
-            Stage txn(root);
-            const bool reduced=bool(p.gradient);
-            Product output(txn.dir,"tile.npy","<f8",shape,reduced ? 9 : 8);
-            const auto gradient=reduced ? read_winding_member(p.gradient) : Array{};
-            const auto feather=p.feather && !p.feather.key.empty() ? read_winding_member(p.feather) : Array{};
-            Index node=0;
-            prep::cache_tile({read_winding_member(p.probability),read_winding_member(p.normal),
-                              read_winding_member(p.phase),{},reduced ? &gradient : nullptr,
-                              reduced ? &feather : nullptr},plan.geo,[&](const prep::Record& r){
-                for (double v:r) output.append(v);
-                if (reduced) output.append(feather.data.at(node++));
-            });
-            save(txn.dir/"receipt.json",receipt(output.finish()));
-            txn.publish(dir);
+        const Index end=std::min(n_tiles,wave+workers);
+        // Prepare missing tiles in parallel across the wave, then commit receipts in strict order.
+        std::vector<Index> to_build;
+        for (Index i=wave;i<end;++i) {
+            const auto dir=root/("aligned-"+std::to_string(i));
+            if (!present(dir)) {
+                check(!must_exist,"missing aligned tile");
+                to_build.push_back(i);
+            }
         }
-        chain=file_hash(dir/"receipt.json");
-        Shape hi{};
-        for (Index d=0;d<3;++d) hi[d]=p.offset[d]+shape[d];
-        plan.tiles.push_back({path,p.offset,hi,shape,bool(p.gradient)});
+        std::vector<std::unique_ptr<Stage>> staged(to_build.size());
+        std::vector<Json> files(to_build.size());
+        if (!to_build.empty()) {
+            std::atomic<Index> next{0};
+            std::exception_ptr err;
+            std::mutex err_mu;
+            auto worker_fn=[&] {
+                try {
+                    for (Index k;(k=next.fetch_add(1))<to_build.size();) {
+                        const Index i=to_build[k];
+                        const auto& p=plan.blobs[i];
+                        const auto shape=p.phase.winding_shape;
+                        auto txn=std::make_unique<Stage>(root);
+                        const bool reduced=bool(p.gradient);
+                        Product output(txn->dir,"tile.npy","<f8",shape,reduced ? 9 : 8);
+                        const auto gradient=reduced ? read_winding_member(p.gradient) : Array{};
+                        const auto feather=p.feather && !p.feather.key.empty() ? read_winding_member(p.feather) : Array{};
+                        Index node=0;
+                        prep::cache_tile({read_winding_member(p.probability),read_winding_member(p.normal),
+                                          read_winding_member(p.phase),{},reduced ? &gradient : nullptr,
+                                          reduced ? &feather : nullptr},plan.geo,[&](const prep::Record& r){
+                            for (double v:r) output.append(v);
+                            if (reduced) output.append(feather.data.at(node++));
+                        });
+                        files[k]=output.finish();
+                        staged[k]=std::move(txn);
+                    }
+                } catch (...) {
+                    std::lock_guard lk(err_mu);
+                    if (!err) err=std::current_exception();
+                    next=to_build.size();
+                }
+            };
+            std::vector<std::thread> pool;
+            for (Index t=1;t<std::min(workers,to_build.size());++t) pool.emplace_back(worker_fn);
+            worker_fn();
+            for (auto& th:pool) th.join();
+            if (err) std::rethrow_exception(err);
+        }
+        Index build_pos=0;
+        for (Index i=wave;i<end;++i) {
+            const auto& p=plan.blobs[i];
+            const auto dir=root/("aligned-"+std::to_string(i));
+            const auto shape=p.phase.winding_shape;
+            auto receipt=[&](Json file) {
+                return Json(Object{{"input_sha256",Json(p.phase.digest)},{"tile",number(i)},
+                                   {"previous_sha256",Json(chain)},{"data",std::move(file)}});
+            };
+            const auto path=dir/"tile.npy";
+            if (present(dir)) {
+                check(fs::is_directory(fs::symlink_status(dir)) &&
+                      stored(dir/"receipt.json").dump()==receipt(pin("tile.npy",file_hash(path))).dump(),
+                      "altered winding tile cache");
+            } else {
+                auto& txn=*staged[build_pos];
+                save(txn.dir/"receipt.json",receipt(std::move(files[build_pos])));
+                txn.publish(dir);
+                ++build_pos;
+            }
+            chain=file_hash(dir/"receipt.json");
+            Shape hi{};
+            for (Index d=0;d<3;++d) hi[d]=p.offset[d]+shape[d];
+            plan.tiles.push_back({path,p.offset,hi,shape,bool(p.gradient)});
+        }
     }
     if (plan.blobs.empty()) return true;
     const auto dir=root/"alignment";
@@ -1104,28 +1152,63 @@ std::string scroll_prepare(const Path& config,const RunOptions& options) {
             }
         return result;
     };
+    std::vector<Shape> block_starts;
     for (Index z=0;z<plan.shape[0];z+=edge)
         for (Index y=0;y<plan.shape[1];y+=edge)
-            for (Index x=0;x<plan.shape[2];x+=edge) {
-                if (stop()) return pause();
-                const auto dir=root/("block-"+std::to_string(done));
-                const auto receipt=dir/"receipt.json";
-                const bool resume=done<existing;
-                check(resume ? fs::is_directory(fs::symlink_status(dir)) : !present(dir),
-                      "non-contiguous preparation history");
-                const Region region({z,y,x},plan.shape,plan.sign?5:40);
-                const auto hash=resume ? raw.block(region) : raw.block(region,compute(region));
-                const Json record(Object{{"block",number(done)},{"records_sha256",Json(hash)},
-                                         {"previous_sha256",Json(chain)}});
-                if (resume) check(stored(receipt).dump()==record.dump(),"invalid prepared block");
-                else {
-                    Stage txn(root);
-                    save(txn.dir/"receipt.json",record);
-                    txn.publish(dir);
+            for (Index x=0;x<plan.shape[2];x+=edge)
+                block_starts.push_back({z,y,x});
+    const Index bworkers=std::clamp<Index>(host::inspect().threads,1,16);
+    const bool use_par_blocks=(!plan.blobs.empty() && bworkers>1 && block_starts.size()>existing);
+    for (Index wave=0;wave<block_starts.size();) {
+        if (stop()) return pause();
+        const Index step_w=(use_par_blocks && wave>=existing) ? std::min(bworkers,block_starts.size()-wave) : 1;
+        std::vector<prep::Records> wave_recs(step_w);
+        if (step_w>1) {
+            std::atomic<Index> next{0};
+            std::exception_ptr err;
+            std::mutex err_mu;
+            auto bfn=[&] {
+                try {
+                    for (Index k;(k=next.fetch_add(1))<step_w;) {
+                        const Region region(block_starts[wave+k],plan.shape,plan.sign?5:40);
+                        wave_recs[k]=compute(region);
+                    }
+                } catch (...) {
+                    std::lock_guard lk(err_mu);
+                    if (!err) err=std::current_exception();
+                    next=step_w;
                 }
-                chain=file_hash(receipt);
-                ++done;
+            };
+            std::vector<std::thread> pool;
+            for (Index t=1;t<step_w;++t) pool.emplace_back(bfn);
+            bfn();
+            for (auto& th:pool) th.join();
+            if (err) std::rethrow_exception(err);
+        }
+        for (Index k=0;k<step_w;++k) {
+            if (stop()) return pause();
+            const auto dir=root/("block-"+std::to_string(done));
+            const auto receipt=dir/"receipt.json";
+            const bool resume=done<existing;
+            check(resume ? fs::is_directory(fs::symlink_status(dir)) : !present(dir),
+                  "non-contiguous preparation history");
+            const Region region(block_starts[wave+k],plan.shape,plan.sign?5:40);
+            const auto hash=resume ? raw.block(region)
+                                   : raw.block(region,step_w>1 ? wave_recs[k] : compute(region),!plan.fast_fsync);
+            const Json record(Object{{"block",number(done)},{"records_sha256",Json(hash)},
+                                     {"previous_sha256",Json(chain)}});
+            if (resume) check(stored(receipt).dump()==record.dump(),"invalid prepared block");
+            else {
+                Stage txn(root);
+                save(txn.dir/"receipt.json",record);
+                txn.publish(dir);
             }
+            chain=file_hash(receipt);
+            ++done;
+        }
+        wave+=step_w;
+    }
+    if (plan.fast_fsync && existing<plan.blocks) raw.sync_all();
     if (sealed) {
         check(fs::is_directory(fs::symlink_status(output)),"missing preparation outputs");
         const auto receipt=stored(output/"receipt.json");

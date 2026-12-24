@@ -52,18 +52,21 @@ inline VramEstimate estimate_vram_bytes(
     double huber_wsm,
     double huber_pairs,
     int inpaint_passes,
-    size_t active_pairs) {
+    size_t active_pairs,
+    const std::string& coarsen = "arith") {
     check(nz >= 2 && ny >= 2 && nx >= 2, "grid dims must be >= 2 for VRAM estimate");
-    check(precision == "mixed" || precision == "fp64", "invalid precision for VRAM estimate");
+    check(precision == "mixed" || precision == "fp64" || precision == "bf16", "invalid precision for VRAM estimate");
     check(smoother == "rbgs" || smoother == "jacobi", "invalid smoother for VRAM estimate");
     check(coarse_max >= 8 && coarse_max <= 4096, "coarse_max must be in [8, 4096]");
 
     const size_t plane = checked_mul_sz(ny, nx, "plane");
     const size_t nodes = checked_mul_sz(nz, plane, "nodes");
     const bool mixed = (precision == "mixed");
+    const bool bf16 = (precision == "bf16");
     const bool use_jacobi = (smoother == "jacobi");
     const bool explicit_edges = (huber_wsm > 0.0);
-    const size_t real_sz = mixed ? 4 : 8;
+    const bool galerkin = (coarsen == "galerkin");
+    const size_t real_sz = bf16 ? 2 : (mixed ? 4 : 8);
 
     // Phase 1: upload T (SoA f32x3), W (f32), O (u8), optional inpaint double-buffer, RHS+sol.
     const size_t inpaint_b = checked_mul_sz(nodes, (inpaint_passes > 0) ? 31 : 17, "phase1_inpaint");
@@ -72,7 +75,8 @@ inline VramEstimate estimate_vram_bytes(
 
     // Phase 2: L0 arrays + optional edges/Jacobi/pairs + coarse hierarchy + coarsest S.
     size_t p2 = 0;
-    p2 = checked_add_sz(p2, checked_mul_sz(nodes, mixed ? 36 : 44, "l0_core"), "p2");
+    const size_t l0_per_node = bf16 ? 40 : (mixed ? 36 : 44); // bf16 keeps FP32 FPCG x,p,r,z,r_prev + 2B W_bf16
+    p2 = checked_add_sz(p2, checked_mul_sz(nodes, l0_per_node, "l0_core"), "p2");
     if (explicit_edges) p2 = checked_add_sz(p2, checked_mul_sz(nodes, 24, "l0_edges"), "p2");
     if (use_jacobi) p2 = checked_add_sz(p2, checked_mul_sz(nodes, 2 * real_sz, "l0_jacobi"), "p2");
     if (active_pairs > 0) {
@@ -86,15 +90,16 @@ inline VramEstimate estimate_vram_bytes(
     size_t cz = nz, cy = ny, cx = nx, cnodes = nodes;
     size_t levels = 1;
     while (cnodes > static_cast<size_t>(coarse_max)) {
-        const size_t nz_n = std::max<size_t>(2, (cz + 1) / 2);
-        const size_t ny_n = std::max<size_t>(2, (cy + 1) / 2);
-        const size_t nx_n = std::max<size_t>(2, (cx + 1) / 2);
+        const size_t nz_n = galerkin ? ((cz > 2) ? (cz / 2 + 1) : 2) : std::max<size_t>(2, (cz + 1) / 2);
+        const size_t ny_n = galerkin ? ((cy > 2) ? (cy / 2 + 1) : 2) : std::max<size_t>(2, (cy + 1) / 2);
+        const size_t nx_n = galerkin ? ((cx > 2) ? (cx / 2 + 1) : 2) : std::max<size_t>(2, (cx + 1) / 2);
         if (nz_n == cz && ny_n == cy && nx_n == cx) break;
         cz = nz_n; cy = ny_n; cx = nx_n;
         cnodes = checked_mul_sz(cz, checked_mul_sz(cy, cx, "cplane"), "cnodes");
         ++levels;
 
-        const size_t lbytes = checked_mul_sz(cnodes, 12 + (use_jacobi ? 4 : 2) * real_sz, "coarse_lvl");
+        const size_t mat_b = galerkin ? (14 * (bf16 ? 2 : 4)) : 12;
+        const size_t lbytes = checked_mul_sz(cnodes, mat_b + (use_jacobi ? 4 : 2) * real_sz, "coarse_lvl");
         p2 = checked_add_sz(p2, lbytes, "p2");
         if (active_pairs > 0) {
             size_t cp = checked_mul_sz(active_pairs, 16 * 8 + 16 * 4 + 4 + real_sz, "coarse_pairs");
@@ -123,16 +128,17 @@ inline size_t find_max_feasible_nz(
     size_t ny, size_t nx, size_t upper_nz, size_t budget_bytes,
     const std::string& precision, const std::string& smoother,
     int coarse_max, double huber_wsm, double huber_pairs,
-    int inpaint_passes, size_t active_pairs) {
+    int inpaint_passes, size_t active_pairs,
+    const std::string& coarsen = "arith") {
     if (upper_nz < 2) return 0;
     const auto e2 = estimate_vram_bytes(2, ny, nx, precision, smoother, coarse_max,
-                                        huber_wsm, huber_pairs, inpaint_passes, active_pairs);
+                                        huber_wsm, huber_pairs, inpaint_passes, active_pairs, coarsen);
     if (e2.peak_bytes > budget_bytes) return 0;
     size_t lo = 2, hi = upper_nz, best = 2;
     while (lo <= hi) {
         const size_t mid = lo + (hi - lo) / 2;
         const auto em = estimate_vram_bytes(mid, ny, nx, precision, smoother, coarse_max,
-                                            huber_wsm, huber_pairs, inpaint_passes, active_pairs);
+                                            huber_wsm, huber_pairs, inpaint_passes, active_pairs, coarsen);
         if (em.peak_bytes <= budget_bytes) {
             best = mid;
             lo = mid + 1;
@@ -181,6 +187,7 @@ struct BandPlanRequest {
     size_t est_pairs_per_band = 0;
     std::string precision = "mixed";
     std::string smoother = "rbgs";
+    std::string coarsen = "arith";
     int coarse_max = 512;
     double huber_wsm = 0.0;
     double huber_pairs = 0.0;
@@ -203,6 +210,7 @@ struct BandPlan {
     size_t est_pairs_per_band = 0;
     std::string precision = "mixed";
     std::string smoother = "rbgs";
+    std::string coarsen = "arith";
     int coarse_max = 512;
     double huber_wsm = 0.0;
     double huber_pairs = 0.0;
@@ -269,7 +277,7 @@ inline BandPlan compute_band_plan(const BandPlanRequest& req) {
     check(req.vram_util > 0.1 && req.vram_util <= 0.95, "--vram-util must be in (0.1, 0.95]");
     check(req.align_z >= 1, "--align-z must be >= 1");
     check(req.min_band_z >= 2, "--min-band-z must be >= 2");
-    check(req.precision == "mixed" || req.precision == "fp64", "invalid precision");
+    check(req.precision == "mixed" || req.precision == "fp64" || req.precision == "bf16", "invalid precision");
     check(req.smoother == "rbgs" || req.smoother == "jacobi", "invalid smoother");
     check(req.band_z_override == 0 || req.num_bands_override == 0,
           "cannot combine --band-z and --num-bands");
@@ -284,7 +292,7 @@ inline BandPlan compute_band_plan(const BandPlanRequest& req) {
     const size_t nz_vram_max = find_max_feasible_nz(
         req.ny, req.nx, req.total_nz, v_budget,
         req.precision, req.smoother, req.coarse_max,
-        req.huber_wsm, req.huber_pairs, req.inpaint_passes, req.est_pairs_per_band);
+        req.huber_wsm, req.huber_pairs, req.inpaint_passes, req.est_pairs_per_band, req.coarsen);
     check(nz_vram_max >= 2,
           "insufficient VRAM budget even for nz=2 (budget_gb=" +
               std::to_string(double(v_budget) / 1e9) + ")");
@@ -389,7 +397,7 @@ inline BandPlan compute_band_plan(const BandPlanRequest& req) {
     const auto est = estimate_vram_bytes(chosen_nz, req.ny, req.nx,
                                          req.precision, req.smoother, req.coarse_max,
                                          req.huber_wsm, req.huber_pairs, req.inpaint_passes,
-                                         req.est_pairs_per_band);
+                                         req.est_pairs_per_band, req.coarsen);
     if (K == 1) {
         BandSpec b;
         b.band_id = 0;
@@ -419,8 +427,10 @@ inline BandPlan compute_band_plan(const BandPlanRequest& req) {
                 starts[i] = std::min(span, s);
             }
         }
-        // Enforce non-decreasing starts and max_step <= chosen_nz - overlap_z from both ends.
-        for (size_t i = 1; i < K; ++i) {
+        // Enforce non-decreasing starts and max_step <= chosen_nz - overlap_z while preserving starts[K-1] = span.
+        starts[0] = 0;
+        starts[K - 1] = span;
+        for (size_t i = 1; i + 1 < K; ++i) {
             if (starts[i] < starts[i - 1]) starts[i] = starts[i - 1];
             if (starts[i] - starts[i - 1] > max_step) starts[i] = starts[i - 1] + max_step;
             if (starts[i] > span) starts[i] = span;

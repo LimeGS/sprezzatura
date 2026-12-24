@@ -60,6 +60,8 @@ SurfaceNet::SurfaceNet(const Loader& load, Backend& exact, const std::map<std::s
     cue_bias = load.get(p + "ev_proj.bias").data;
     check(cue_bias.size() == cues && e0.first.conv.in == 20+3*cues && e1.first.conv.in == e0.second.conv.out &&
           u0.first.conv.in == e1.second.conv.out+e0.second.conv.out, "phasor widths differ");
+    cue_weight_dev = b.floats(cue_weight);
+    cue_bias_dev = b.floats(cue_bias);
     const auto [weight, bias] = exact_load.projection(p + "out_proj", u0.second.conv.out, 1);
     knots = {weight, bias};
 }
@@ -117,7 +119,7 @@ SurfaceMaps SurfaceNet::forward(const Tensor& ct) const {
         throw std::runtime_error("winding-surface input must be a cube with a side that is a multiple of " +
                                  std::to_string(multiple()) + " and at least " + std::to_string(least()));
     const std::array<std::size_t, 3> full{s.d, s.h, s.w}, half{s.d/2, s.h/2, s.w/2}, quarter{s.d/4, s.h/4, s.w/4};
-    auto x = b.concatenate({ct});
+    auto x = b.clone(ct);
     if (scale == quant::SurfaceInput::zscore_nonzero) b.zscore_nonzero(x);
     else b.standardise(x, quant::input_floor(scale));
     auto features = backbone.forward(x);
@@ -146,42 +148,44 @@ SurfaceMaps SurfaceNet::forward(const Tensor& ct) const {
     phase48 = {};
     b.add(phase96, b.project(y96, delta96.weight, delta96.bias), {}, Act::none);
     y96 = {};
-    b.shift(phase96, b.means(phase96));
+    b.center_mean(phase96);
     // Circular alignment of each cube on its sheets: the band-weighted mean phase becomes an integer.
     auto base = b.resize(phase96, full);
-    const auto sums = b.phase_sums(base, out.band);
-    std::vector<float> offset(s.n, 0);
-    for (std::size_t n = 0; n < s.n; ++n)
-        if (sums[n][2] > 1e-4) offset[n] = float(std::atan2(sums[n][0], sums[n][1])/6.283185307179586);
-    b.shift(base, offset);
-    b.shift(phase96, offset);
+    b.align_phase_circular(base, phase96, out.band);
     // Refinement: phasors of the cues against the base phase, pooled on a coarse lattice, give a
     // smooth correction through a small network and a cubic B-spline.
     const std::size_t g = grid, cells = g*g*g;
-    const auto input = refinement_input(b.phasor_pool(feat, x, ct, base, out.band, g), b.area_pool(phase96, {g, g, g}),
-                                        s.n, feat.shape.c);
+    auto refined_in = b.build_refinement_input(feat, x, ct, base, out.band, phase96, g,
+                                               cue_weight_dev, cue_bias_dev, cues);
+    if (!refined_in.data) {
+        const auto input = refinement_input(b.phasor_pool(feat, x, ct, base, out.band, g),
+                                            b.area_pool(phase96, {g, g, g}), s.n, feat.shape.c);
+        refined_in = fine.upload({s.n, 20+3*cues, g, g, g}, input.data());
+    }
     feat = {};
     x = {};
-    auto h0 = residual(fine, e0, fine.upload({s.n, 20+3*cues, g, g, g}, input.data()));
+    auto h0 = residual(fine, e0, refined_in);
     auto h1 = residual(fine, e1, fine.average_pool(h0, {2, 2, 2}));
-    auto mean = fine.means(h1);
-    for (auto& value : mean) value = -value;
-    fine.shift(h1, mean);  // every cell sees the mean of the lattice
+    fine.center_mean(h1);  // every cell sees the mean of the lattice
     const auto u = residual(fine, u0, fine.concatenate({fine.resize(h1, {g, g, g}), h0}));
-    auto values = fine.download(fine.project(u, knots.weight, knots.bias));
-    for (auto& value : values) value = turns*std::tanh(value);
-    // Cardinal cubic B-spline at the lattice sites, with the end values repeated.
-    std::vector<float> smooth(values.size());
-    const std::size_t strides[3]{g*g, g, 1};
-    for (std::size_t a = 0; a < 3; ++a) {
-        for (std::size_t i = 0; i < values.size(); ++i) {
-            const std::size_t k = i%cells/strides[a]%g;
-            const float low = values[k ? i-strides[a] : i], high = values[k+1 < g ? i+strides[a] : i];
-            smooth[i] = (low + 4*values[i] + high)/6;
+    const auto raw_knots = fine.project(u, knots.weight, knots.bias);
+    auto delta = fine.refine_knots_bspline(raw_knots, turns, half, full);
+    if (!delta.data) {
+        auto values = fine.download(raw_knots);
+        for (auto& value : values) value = turns*std::tanh(value);
+        // Cardinal cubic B-spline at the lattice sites, with the end values repeated.
+        std::vector<float> smooth(values.size());
+        const std::size_t strides[3]{g*g, g, 1};
+        for (std::size_t a = 0; a < 3; ++a) {
+            for (std::size_t i = 0; i < values.size(); ++i) {
+                const std::size_t k = i%cells/strides[a]%g;
+                const float low = values[k ? i-strides[a] : i], high = values[k+1 < g ? i+strides[a] : i];
+                smooth[i] = (low + 4*values[i] + high)/6;
+            }
+            values.swap(smooth);
         }
-        values.swap(smooth);
+        delta = fine.resize(fine.resize(fine.exact({s.n, 1, g, g, g}, values.data()), half), full);
     }
-    auto delta = fine.resize(fine.resize(fine.exact({s.n, 1, g, g, g}, values.data()), half), full);
     b.add(base, delta, {}, Act::none);
     out.phase = std::move(base);
     out.coarse = std::move(phase96);

@@ -358,15 +358,24 @@ struct SolverConfig {
     double src_sp = 9.6;
 
     int device = 0;
-    std::string precision = "mixed";  // mixed | fp64
+    std::string precision = "mixed";  // mixed | fp64 | bf16
     std::string smoother = "rbgs";      // rbgs | jacobi
-    std::string coarsen = "arith";      // arith | harmonic
+    std::string coarsen = "arith";      // arith | harmonic | galerkin
     int vcycle_sweeps = 1;
     int coarse_max = 512;
     double rtol = 1e-8;
+    double irls_rtol = 1e-5;
+    int irls_maxiter = 120;
     int maxiter = 400;
     int check_every = 10;
     bool cuda_graph = true;
+    bool fmg = false;
+    std::string init_sol_path;
+    std::string from_winding_manifest;
+    size_t from_z0 = 0;
+    size_t from_z1 = 0;
+    std::string ct_pitch_path;
+    bool persistent_bands = true;
     bool self_test = false;
     bool benchmark = false;
     bool profile = false;
@@ -436,13 +445,19 @@ inline const char* cli_usage() {
            "[inpaint_passes] [max_lag] [huber_pairs] [ox oy oz sp] [options]\n"
            "options:\n"
            "  --device <int>           CUDA device ordinal (default 0)\n"
-           "  --precision mixed|fp64   inner precision (default mixed)\n"
+           "  --precision mixed|fp64|bf16 inner precision (default mixed; bf16 uses FPCG)\n"
            "  --smoother rbgs|jacobi   MG smoother (default rbgs)\n"
-           "  --coarsen harmonic|arith coarse-weight homogenization (default arith)\n"
+           "  --coarsen arith|harmonic|galerkin coarse-weight homogenization (default arith)\n"
            "  --vcycle-sweeps <int>    fine pre/post sweeps (default 1)\n"
            "  --coarse-max <int>       max coarsest nodes (default 512, max 4096)\n"
            "  --rtol <double>          relative residual tolerance (default 1e-8)\n"
-           "  --maxiter <int>          max PCG iterations per outer step (default 400)\n"
+           "  --irls-rtol <double>     early IRLS outer rtol (default 1e-5)\n"
+           "  --irls-maxiter <int>     early IRLS outer max PCG iters (default 120)\n"
+           "  --fmg 0|1                enable Full Multigrid warm-start (default 0)\n"
+           "  --init-sol <path.npy>    warm-start initial solution (same or coarser shape)\n"
+           "  --from-winding M Z0 Z1   ingest winding_tiles.json directly for Z in [Z0, Z1)\n"
+           "  --ct-pitch <ct.npy>      GPU blind CT-guided local pitch scaling before inpaint\n"
+           "  --fork-bands             use fork/exec per band instead of persistent GPU workers\n"
            "  --check-every <int>      graph replay batch size (default 10)\n"
            "  --cuda-graph 0|1         enable CUDA Graph capture (default 1)\n"
            "  --src-sp <double>        source spacing in um for pairs (default 9.6)\n"
@@ -491,16 +506,16 @@ inline SolverConfig parse_cli(int argc, char** argv) {
             cfg.device = static_cast<int>(parse_i64_strict(need_val(i, "--device"), "--device"));
         } else if (arg == "--precision") {
             cfg.precision = need_val(i, "--precision");
-            check(cfg.precision == "mixed" || cfg.precision == "fp64",
-                  "invalid --precision (expected mixed|fp64): " + cfg.precision);
+            check(cfg.precision == "mixed" || cfg.precision == "fp64" || cfg.precision == "bf16",
+                  "invalid --precision (expected mixed|fp64|bf16): " + cfg.precision);
         } else if (arg == "--smoother") {
             cfg.smoother = need_val(i, "--smoother");
             check(cfg.smoother == "rbgs" || cfg.smoother == "jacobi",
                   "invalid --smoother (expected rbgs|jacobi): " + cfg.smoother);
         } else if (arg == "--coarsen") {
             cfg.coarsen = need_val(i, "--coarsen");
-            check(cfg.coarsen == "harmonic" || cfg.coarsen == "arith",
-                  "invalid --coarsen (expected harmonic|arith): " + cfg.coarsen);
+            check(cfg.coarsen == "harmonic" || cfg.coarsen == "arith" || cfg.coarsen == "galerkin",
+                  "invalid --coarsen (expected harmonic|arith|galerkin): " + cfg.coarsen);
         } else if (arg == "--vcycle-sweeps") {
             cfg.vcycle_sweeps = static_cast<int>(parse_i64_strict(need_val(i, "--vcycle-sweeps"), "--vcycle-sweeps"));
             check(cfg.vcycle_sweeps >= 1 && cfg.vcycle_sweeps <= 16, "--vcycle-sweeps must be in [1, 16]");
@@ -510,6 +525,27 @@ inline SolverConfig parse_cli(int argc, char** argv) {
         } else if (arg == "--rtol") {
             cfg.rtol = parse_double_strict(need_val(i, "--rtol"), "--rtol");
             check(cfg.rtol > 0.0 && cfg.rtol < 1.0, "--rtol must be in (0, 1)");
+        } else if (arg == "--irls-rtol") {
+            cfg.irls_rtol = parse_double_strict(need_val(i, "--irls-rtol"), "--irls-rtol");
+            check(cfg.irls_rtol > 0.0 && cfg.irls_rtol < 1.0, "--irls-rtol must be in (0, 1)");
+        } else if (arg == "--irls-maxiter") {
+            cfg.irls_maxiter = static_cast<int>(parse_i64_strict(need_val(i, "--irls-maxiter"), "--irls-maxiter"));
+            check(cfg.irls_maxiter >= 1, "--irls-maxiter must be >= 1");
+        } else if (arg == "--fmg") {
+            const long long f = parse_i64_strict(need_val(i, "--fmg"), "--fmg");
+            check(f == 0 || f == 1, "--fmg must be 0 or 1");
+            cfg.fmg = (f != 0);
+        } else if (arg == "--init-sol") {
+            cfg.init_sol_path = need_val(i, "--init-sol");
+        } else if (arg == "--from-winding") {
+            cfg.from_winding_manifest = need_val(i, "--from-winding");
+            cfg.from_z0 = static_cast<size_t>(parse_i64_strict(need_val(i, "--from-winding"), "from_z0"));
+            cfg.from_z1 = static_cast<size_t>(parse_i64_strict(need_val(i, "--from-winding"), "from_z1"));
+            check(cfg.from_z1 >= cfg.from_z0 + 2, "--from-winding requires Z1 >= Z0 + 2");
+        } else if (arg == "--ct-pitch") {
+            cfg.ct_pitch_path = need_val(i, "--ct-pitch");
+        } else if (arg == "--fork-bands") {
+            cfg.persistent_bands = false;
         } else if (arg == "--maxiter") {
             cfg.maxiter = static_cast<int>(parse_i64_strict(need_val(i, "--maxiter"), "--maxiter"));
             check(cfg.maxiter >= 1, "--maxiter must be >= 1");

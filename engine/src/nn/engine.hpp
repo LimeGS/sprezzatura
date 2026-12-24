@@ -18,6 +18,7 @@ protected:
     Exec exec;
     bool half, last;
     bool fused = true;          // fused attention in bfloat16 storage, until the device has none
+    bool fused_bf16 = true;     // native bfloat16 SDPA, until refused
     bool narrow_scores = true;  // float16 attention scores in bfloat16 storage, until the device refuses them
     using Size = std::size_t;
 
@@ -232,6 +233,16 @@ public:
         }
         return y;
     }
+    Tensor clone(const Tensor& x) override {
+        if (x.half != half || x.last != last) return concatenate({x});
+        auto y = make(x.shape);
+        if constexpr (requires { exec.copy_device(y.data.get(), x.data.get(), Size{}); }) {
+            exec.copy_device(y.data.get(), x.data.get(), x.shape.count() * (x.half ? 2 : 4));
+        } else {
+            exec.run(x.shape.count(), op::CopyChannels{span(x), span(y), map(x), map(y), 0});
+        }
+        return y;
+    }
 
     Tensor fibre_probabilities(const Tensor& logits) override {
         const auto& s = logits.shape;
@@ -281,9 +292,21 @@ public:
     Tensor orientation_normal(const Tensor& q) override;
     std::array<std::vector<flow::RidgeNode>, 2> ridge_nodes(const Tensor& probabilities, Size sample, Size border,
                                                             const RidgeMeasure& options) override;
+    void center_mean(Tensor& x) override;
+    void align_phase_circular(Tensor& full_phase, Tensor& coarse_phase, const Tensor& band) override;
+    Tensor build_refinement_input(const Tensor& features, const Tensor& ct, const Tensor& raw,
+                                  const Tensor& base, const Tensor& band, const Tensor& coarse,
+                                  Size grid, const Buffer& cue_weight, const Buffer& cue_bias,
+                                  Size cues) override;
+    Tensor refine_knots_bspline(const Tensor& raw_knots, float turns, std::array<Size, 3> half,
+                                std::array<Size, 3> full) override;
     WindingNodes winding_nodes(const Tensor& band, const Tensor& normal, const Tensor& phase, const Tensor& embedding,
                                Size sample, std::array<Size, 3> shape, const std::uint8_t* ct, Size ratio,
                                double spacing, int invalid) override;
+    WindingNodes winding_nodes_resident(const Tensor& band, const Tensor& normal, const Tensor& phase,
+                                        const Tensor& embedding, Size sample, std::array<Size, 3> shape,
+                                        const std::uint8_t* ct, const Tensor* ct_dev, Size ratio,
+                                        double spacing, int invalid) override;
 };
 
 } // namespace wf::nn

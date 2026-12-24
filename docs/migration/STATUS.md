@@ -2487,3 +2487,82 @@ Verified locally on dual GTX 1660 (`sm_75`):
 
 Target-hardware RTX 5090 / RTX PRO 6000 runs remain pending. Decision remains
 **NO-GO / BLOCKED** and `physical_registration = PENDING`.
+
+#### Pillar A/B/C end-to-end optimizations (verified locally on GTX 1660 / CPU)
+
+- **Pillar A (Inference & winding stream)**: linked zlib `::crc32()` +
+  zero-copy reserved `Npz` buffer (`engine/src/nn/npz.{hpp,cpp}`), mutex-cached
+  feather/air archives + async `std::async` archive overlap + resident `ct_dev`
+  reuse + opt-in `SPREZZATURA_NN_GRAD_FP32=1` (`engine/src/nn/serve.cpp`),
+  cached written SHA-256 + opt-in `fast_fsync`/`sparse_air`
+  (`engine/src/workflow/winding_stream.cpp`), cuDNN 9 Conv3D+Bias graph API
+  (`WF_NN_CUDNN9_GRAPH`), cuBLASLt epilogue, `project_gemm`, warp-cooperative
+  norms, RoPE table cache, shared-memory separable 3D Gaussian blur, zero-sync
+  `SurfaceNet` GPU ops, deterministic ascending-order 3-kernel GPU compaction
+  (`compact_u8`), and GPU `winding_nodes_gpu` (`engine/src/nn/cuda.cu`). Fixed
+  `std::isfinite` in `kernels_winding.hpp` and typed null/default `requires`
+  probes in `engine_surface.hpp`, `engine_tokens.hpp`, and `engine_ridge.hpp`
+  for `nvcc` 13.5.
+  - `build/cuda-opt` (`WF_CUDA=ON WF_NN=ON WF_WORKFLOW=ON WF_WERROR=ON`,
+    cuDNN 9.28.1 graph on, `WF_NN_SDPA` off without `cudnn_frontend.h`):
+    335/335 targets built with 0 warnings.
+  - `sprezzatura-nn selftest`: 33/33 ops PASS on `cpu fp32/bf16 first/last` and
+    `cuda:0 fp32 first` (`862.9 ms`) / `last` (`790.1 ms`, `ridge nodes`
+    max diff `1.91e-6`).
+  - Targeted `ctest` (17 tests): 15 passed, 2 skipped on `sm_75`
+    (`nn-cuda-bf16`, `nn-quant-cuda`), 0 failed.
+  - Synthetic `134.2 MB` NPZ encode micro-benchmark: `1219.8 ms` (`0.11 GB/s`)
+    scalar CRC32 + copy -> `157.5 ms` (`0.85 GB/s`, `7.74x`) zlib CRC32 +
+    reserved buffer; `98.5 ms` (`1.02 GB/s`, `12.4x`, `-25%` size) with
+    `grad_phi_xyz` FP32.
+- **Pillar B (Prepare glue & zero-copy ingest)**: opt-in `fast_fsync` and
+  bounded parallel alignment / `64^3` block waves in `prepare_grid.cpp`;
+  zero-copy `MappedNpz` + OpenMP `ingest_winding_manifest_band` (`--from-winding`)
+  and trilinear `--init-sol` in `benchmarks/paris4/wsm_ridge_ingest.hpp`.
+  - `--from-winding` parity vs disk-prepared arrays (`16x64x64`, 2 signed tiles
+    + 1 skipped `"air": true` tile): `max_abs = 3.08e-7`, `rel_l2 = 7.39e-8`.
+- **Pillar C (Solver CSR pairs, 27-pt Galerkin MG, BF16 FPCG, FMG, persistent pool)**:
+  added `benchmarks/paris4/wsm_ridge_ext_cuda.cuh` (`PairTransposedCsr`
+  atomic-free kernels, exact 27-pt dyadic `P^T A P` Galerkin levels with `Real`
+  compute and 8-color symmetric GS, BF16 V-cycle + Polak-Ribière FPCG, GPU
+  `ct_pitch_scale_kernel`), FMG warm-start (`--fmg 1`), `--irls-rtol`/
+  `--irls-maxiter`, double-buffered OpenMP pinned uploads, persistent
+  thread-per-GPU `--run-bands` pool (`--fork-bands` retained), and fixed
+  `wsm_ridge_bands.hpp` (`req.coarsen` passed to final VRAM estimate; forward
+  clamp preserves `starts[K-1] = span`).
+  - Builds & checks: `sm_75` (`-Wall -Wextra -Werror`, `0` spills across all
+    kernels via `-Xptxas -v`), multi-arch (`sm_75`, `sm_80`, `sm_86`, `sm_89`,
+    `sm_120`, `compute_120` PTX, no `--use_fast_math`) passed with 0 warnings.
+  - `--self-test`: `SELF_TEST=PASS` (all 9 controls: `[7] galerkin_27pt`
+    `sym_M = 1.28e-14`, `81` vs `146` iters; `[8] bf16_fpcg` `28` vs `18` iters,
+    `rel = 1.71e-9`, `rel_diff = 3.53e-9`; `[9] fmg_galerkin_it = 10`,
+    `rel = 2.33e-9`, `ct_pitch_tx = 0.08`).
+  - Idle GTX 1660 `44x512x512` discontinuous spiral (`span=57.9`, `inpaint=32`,
+    `rtol=1e-8`): `mixed rbgs arith` `570` iters `8.08 s` pcg (`8.86 s` wall,
+    `14.2 ms/it`, matching `5a06ee1` `14.1 ms/it`); `mixed rbgs galerkin` `321`
+    iters `7.32 s` pcg (`8.08 s` wall, `rel_l2 = 2.39e-7`);
+    `mixed rbgs galerkin --fmg 1` `227` iters (`2.51x` fewer) `5.34 s` pcg
+    (`6.10 s` wall, `1.51x` faster pcg / `1.45x` faster wall,
+    `rel_l2 = 2.47e-6`); `mixed rbgs arith --fmg 1` `593` iters `8.39 s` pcg;
+    `bf16 rbgs arith` hit `maxiter=600` at `3.53e-5` (`18.6 s`, `56.2 B/node`,
+    software-emulated BF16 on `sm_75`).
+  - Idle GTX 1660 `44x512x512` + `40k` synthetic `SPZPAIR1` (Huber `0.25`,
+    `irls=3`, fresh fixture with `679` downweighted pairs): CSR default
+    (`--irls-rtol 1e-5 --irls-maxiter 120`) `22.9 s` solve (`23.9 s` wall,
+    `true_rel = 4.02e-9`); tuned (`--irls-rtol 1e-3 --irls-maxiter 40`)
+    `20.1 s` solve (`20.8 s` wall, `true_rel = 2.42e-9`, `rel_l2 = 1.02e-2` vs
+    default active set).
+  - Idle GTX 1660 `--benchmark 44 1024 1024` (`40` iters, `163 GB/s` STREAM):
+    `mixed rbgs arith` `2.12 s` (`50.9 ms/it`, `38.9 B/node`, `122 GB/s`,
+    `true_rel = 3.33e-3`); `mixed rbgs galerkin` `3.49 s` (`87.3 ms/it`,
+    `45.7 B/node`, `true_rel = 7.04e-4`, `4.73x` lower residual at 40 iters);
+    `bf16 rbgs arith` `5.01 s` (`56.0 B/node`, `true_rel = 4.25e-3`).
+  - `--plan-bands 4400 2560 2944 --sim-gpus 8:32 --coarsen galerkin`:
+    `band_z=69, num_bands=72, est_vram_gb=23.58 <= 23.89, b_per_node=45.35`,
+    final band `z=[4331,4400)`.
+  - Persistent multi-GPU `--run-bands` smoke (`2 x 16x64x64`, GPU 0+1):
+    `0.293 s` (vs `0.547 s` fork/exec), resume skipped `2/2` in `1.29 ms`.
+
+Target-hardware RTX 5090 / RTX PRO 6000 runs (including native BF16 tensor/SDPA
+paths and real `331.6M`-node Paris4 bands) remain pending. Decision remains
+**NO-GO / BLOCKED** and `physical_registration = PENDING`.

@@ -182,16 +182,19 @@ Key CLI flags:
 
 - Positional: `<dir> <pairs.bin> <out.npy> <alpha_fib> <min_w> <huber_wsm> <irls_steps> [inpaint_passes] [max_lag] [huber_pairs] [ox oy oz sp]`.
 - `--device <int>`: CUDA device ordinal (default `0`).
-- `--precision mixed|fp64`: inner solver precision (default `mixed`).
+- `--precision mixed|fp64|bf16`: inner solver precision (default `mixed`; `bf16` runs Polak-Ribière FPCG with exact `FP64` outer defect correction).
 - `--smoother rbgs|jacobi`: MG smoother (default `rbgs`).
-- `--coarsen arith|harmonic`: coarse-weight homogenization (default `arith`).
+- `--coarsen arith|harmonic|galerkin`: coarse-weight homogenization (default `arith`; `galerkin` builds exact 27-pt `P^T A P` coarse levels with 8-color symmetric GS for WSM-only solves).
 - `--vcycle-sweeps <int>`, `--coarse-max <int>`, `--rtol <double>`,
-  `--maxiter <int>`, `--check-every <int>`, `--cuda-graph 0|1`,
-  `--src-sp <double>`.
-- `--self-test`: 6-control numerical suite (operator and V-cycle symmetry/SPD
-  with fused `dot(r, z)`, analytic ramp + sinusoid recovery, GPU vs CPU
-  `inpaint_32`, Huber IRLS + CUDA Graph parity, thin-Z semi-coarsening, and
-  VRAM estimator + band planner invariants + JSON round-trip).
+  `--irls-rtol <double>` (default `1e-5`), `--irls-maxiter <int>` (default `120`),
+  `--fmg 0|1`, `--init-sol <path.npy>`, `--from-winding <manifest> <Z0> <Z1>`,
+  `--ct-pitch <ct.npy>`, `--fork-bands` (uses fork/exec instead of default
+  persistent thread-per-GPU workers), `--maxiter <int>`, `--check-every <int>`,
+  `--cuda-graph 0|1`, `--src-sp <double>`.
+- `--self-test`: 9-control numerical suite (controls `[1]`–`[6]` plus `[7]`
+  Galerkin 27-pt symmetry and spiral convergence vs `arith`, `[8]` `bf16` FPCG
+  convergence and `fp64` parity, and `[9]` FMG Galerkin warm-start + GPU
+  `ct_pitch_scale_kernel` sanity check).
 - `--benchmark [nz ny nx]` and `--profile`: synthetic STREAM-calibrated
   bandwidth, VRAM estimate, and per-phase CUDA event timing.
 - `--skip-vram-check`: bypass the pre-allocation `cudaMemGetInfo` guard.

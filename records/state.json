@@ -9170,6 +9170,33 @@
       "Verify full-Z Paris4 scaling and mesh extraction audit",
       "Independent physical CT registration and validation (physical_registration = PENDING)",
       "make verify release qualification"
-    ]
+    ],
+    "pillars_abc_local_verified": {
+      "cuda_opt_build": "PASS (335/335 targets, WF_CUDA=ON WF_NN=ON WF_WORKFLOW=ON WF_WERROR=ON, cuDNN 9.28.1 graph on, WF_NN_SDPA off locally)",
+      "nn_selftest": "PASS (33/33 cpu fp32/bf16 first/last; 33/33 cuda:0 fp32 first 862.93 ms / last 790.08 ms; ridge nodes max_diff=1.91e-6 via 3-kernel ordered compact_u8)",
+      "ctest_targeted_17": "PASS (15 passed, 2 skipped on sm_75, 0 failed)",
+      "npz_134mb_microbench": "scalar_crc_copy=1219.82ms(0.11GB/s) -> zlib_crc32_zerocopy=157.51ms(0.85GB/s,7.74x); grad_fp32_100.7mb=98.48ms(1.02GB/s,12.4x,-25%_size)",
+      "from_winding_parity_16x64x64": "PASS (tiles_used=2 air_skipped=1 max_abs=3.079e-7 rel_l2=7.387e-8)",
+      "solver_checks": "PASS (sm_75 -Wall -Wextra -Werror, 0 spills across all kernels via -Xptxas -v; multiarch sm_75/80/86/89/120+compute_120 PTX 0 warnings; SELF_TEST=PASS 9/9)",
+      "solver_self_test_new": "[7] galerkin_27pt sym_M=1.28e-14 gal_it=81 arith_it=146; [8] bf16_fpcg iters=28 fp64_it=18 rel=1.71e-9 rel_diff=3.53e-9; [9] fmg_galerkin_it=10 rel=2.33e-9 ct_pitch_tx=0.08",
+      "idle_gtx1660_44x512x512_spiral_span57_9": {
+        "mixed_rbgs_arith": "570it pcg_s=8.08 wall_s=8.86 true_rel=5.40e-9 b_per_node=39.0 (14.2ms/it)",
+        "mixed_rbgs_galerkin": "321it pcg_s=7.32 wall_s=8.08 true_rel=4.53e-9 b_per_node=45.7 rel_l2=2.39e-7",
+        "mixed_rbgs_galerkin_fmg1": "227it pcg_s=5.34 wall_s=6.10 true_rel=9.65e-9 b_per_node=45.7 rel_l2=2.47e-6 (2.51x fewer iters, 1.51x faster pcg)",
+        "mixed_rbgs_arith_fmg1": "593it pcg_s=8.39 wall_s=9.03 true_rel=2.57e-9",
+        "bf16_rbgs_arith": "600it(cap) pcg_s=18.6 wall_s=19.2 true_rel=3.53e-5 b_per_node=56.2 (sm_75 emulated BF16)"
+      },
+      "idle_gtx1660_44x512x512_40k_pairs_huber025_irls3_fresh_fixture": {
+        "csr_default_rtol1e5_max120": "solve_s=22.9 wall_s=23.9 true_rel=4.02e-9 down_pairs=679/40000 b_per_node=52.6",
+        "csr_tuned_rtol1e3_max40": "solve_s=20.1 wall_s=20.8 true_rel=2.42e-9 down_pairs=666/40000 rel_l2_vs_def=1.02e-2"
+      },
+      "idle_gtx1660_44x1024x1024_bench40": {
+        "mixed_rbgs_arith": "pcg_s=2.12 50.9ms/it b_per_node=38.9 stream=163GB/s eff=122GB/s true_rel=3.33e-3",
+        "mixed_rbgs_galerkin": "pcg_s=3.49 87.3ms/it b_per_node=45.7 true_rel=7.04e-4 (4.73x lower residual at 40 it)",
+        "bf16_rbgs_arith": "pcg_s=5.01 b_per_node=56.0 true_rel=4.25e-3"
+      },
+      "plan_bands_galerkin_8x32gb": "band_z=69 num_bands=72 est_vram_gb=23.58 budget_gb=23.89 b_per_node=45.35 last=[4331,4400)",
+      "persistent_run_bands_smoke": "PASS (2x 16x64x64 GPU 0+1 in 0.293 s vs 0.547 s fork/exec; resume skipped 2/2 in 1.29 ms)"
+    }
   }
 }

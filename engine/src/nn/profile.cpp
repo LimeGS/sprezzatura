@@ -99,6 +99,38 @@ public:
     Tensor concatenate(const std::vector<Tensor>& parts) override {
         return timed("concatenate", [&] { return inner_->concatenate(parts); });
     }
+    Tensor clone(const Tensor& x) override {
+        return timed("clone", [&] { return inner_->clone(x); });
+    }
+    void center_mean(Tensor& x) override {
+        timed("center mean", [&] { inner_->center_mean(x); return 0; });
+    }
+    void align_phase_circular(Tensor& full_phase, Tensor& coarse_phase, const Tensor& band) override {
+        timed("align phase", [&] { inner_->align_phase_circular(full_phase, coarse_phase, band); return 0; });
+    }
+    Tensor build_refinement_input(const Tensor& features, const Tensor& ct, const Tensor& raw,
+                                  const Tensor& base, const Tensor& band, const Tensor& coarse,
+                                  std::size_t grid, const Buffer& cue_weight, const Buffer& cue_bias,
+                                  std::size_t cues) override {
+        return timed("refinement input", [&] {
+            return inner_->build_refinement_input(features, ct, raw, base, band, coarse, grid,
+                                                  cue_weight, cue_bias, cues);
+        });
+    }
+    Tensor refine_knots_bspline(const Tensor& raw_knots, float turns, std::array<std::size_t, 3> half,
+                                std::array<std::size_t, 3> full) override {
+        return timed("refine knots", [&] { return inner_->refine_knots_bspline(raw_knots, turns, half, full); });
+    }
+    WindingNodes winding_nodes_resident(const Tensor& band, const Tensor& normal, const Tensor& phase,
+                                        const Tensor& embedding, std::size_t sample,
+                                        std::array<std::size_t, 3> shape, const std::uint8_t* ct,
+                                        const Tensor* ct_dev, std::size_t ratio, double spacing,
+                                        int invalid) override {
+        return timed("winding nodes", [&] {
+            return inner_->winding_nodes_resident(band, normal, phase, embedding, sample, shape, ct,
+                                                  ct_dev, ratio, spacing, invalid);
+        });
+    }
     Tensor tokens(const Tensor& x, const Buffer& prefix, std::size_t count) override {
         return timed("tokens", [&] { return inner_->tokens(x, prefix, count); });
     }

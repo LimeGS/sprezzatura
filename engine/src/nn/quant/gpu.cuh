@@ -294,32 +294,34 @@ Tensor apply(const std::shared_ptr<void>& packed, const Layer& layer, const Tens
     Tensor y{shape,alloc(shape.count()*2),true,x.last};
     Input input{{x.data.get(),true},{layer.in,x.shape.voxels(),x.last},static_cast<float*>(p.smooth.get())};
     const auto blocks = [](Size n) { return unsigned(std::min<Size>(65535,(n+255)/256)); };
-    cuda(cudaMemset(peak.get(),0,4),"clear input scale");
-    maximum<<<blocks(x.shape.count()),256>>>(input,x.shape.count(),static_cast<unsigned*>(peak.get()));
+    const cudaStream_t st = active_nn_stream;
+    cuda(cudaMemsetAsync(peak.get(),0,4,st),"clear input scale");
+    maximum<<<blocks(x.shape.count()),256,0,st>>>(input,x.shape.count(),static_cast<unsigned*>(peak.get()));
     cuda(cudaGetLastError(),"measure activation peak");
-    if (p.four) cuda(cudaMemset(sf.get(),0,sf_bytes(tile,p.k)),"clear padded scale factors");
+    if (p.four) cuda(cudaMemsetAsync(sf.get(),0,sf_bytes(tile,p.k),st),"clear padded scale factors");
     const auto* max_value = static_cast<const float*>(peak.get());
     for (Size offset = 0; offset < count; offset += tile) {
         const Size rows = std::min(tile,count-offset);
         if (p.four)
-            pack4<<<blocks(tile*p.k/16),256>>>(input,offset,rows,p.k,tile,max_value,p.clip,
+            pack4<<<blocks(tile*p.k/16),256,0,st>>>(input,offset,rows,p.k,tile,max_value,p.clip,
                                                 static_cast<Byte*>(codes.get()),static_cast<Byte*>(sf.get()));
         else
-            pack8<<<blocks(tile*p.k),256>>>(input,g,offset,rows,p.k,tile,max_value,p.clip,
+            pack8<<<blocks(tile*p.k),256,0,st>>>(input,g,offset,rows,p.k,tile,max_value,p.clip,
                                             static_cast<Byte*>(codes.get()));
         cuda(cudaGetLastError(),"pack activation tiles");
         const float alpha = 1.f, beta = 0.f;
         auto status = cublasLtMatmul(product.handle,product.op,&alpha,p.codes.get(),product.a,
                                     codes.get(),product.b,&beta,result.get(),product.d,result.get(),product.d,
-                                    &product.plan.algo,work.get(),workspace_limit,nullptr);
+                                    &product.plan.algo,work.get(),workspace_limit,st);
         if (status == CUBLAS_STATUS_NOT_SUPPORTED) return {};
         blas(status,"quantized matrix multiplication");
-        scatter<<<blocks(rows*p.m),256>>>(static_cast<const std::uint16_t*>(result.get()),
+        scatter<<<blocks(rows*p.m),256,0,st>>>(static_cast<const std::uint16_t*>(result.get()),
                                            {y.data.get(),true},{p.m,g.voxels,y.last},offset,rows,max_value,
                                            p.clip,p.four,static_cast<const float*>(p.factor.get()),
                                            static_cast<const float*>(conv.bias.get()));
         cuda(cudaGetLastError(),"restore quantized product scales");
     }
+    if (st) cuda(cudaStreamSynchronize(st), "synchronize quantized layer");
     conv.offload(p.m*p.k);
     return y;
 }

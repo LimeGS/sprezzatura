@@ -48,11 +48,12 @@ struct SplitHeads {
     float eps;
     Real q, k, v;
     Size v_width;  // width, or width + 1 for the column of ones
+    const float* rope_cs = nullptr;  // optional precomputed [gd*gh*gw, heads, width/2, 2] (cos, sin)
     WF_NN_FN void operator()(Size i) const {
         const Size t = i%map.v, head = i/map.v%heads, n = i/(map.v*heads), pairs = width/2;
         float coords[3]{0, 0, 0};
         const bool rotate = t >= prefix;
-        if (rotate) {
+        if (rotate && !rope_cs) {
             const Size cell = t-prefix;
             const Size gx = cell%gw, gy = (cell/gw)%gh, gz = cell/(gh*gw);
             coords[0] = 2*((float(gz)+.5f)/float(gd))-1;
@@ -78,9 +79,17 @@ struct SplitHeads {
                     out.set(at+pairs+j, b);
                     continue;
                 }
-                const float* f = frequencies + (head*pairs+j)*3;
-                const float phase = 6.283185307179586f*(coords[0]*f[0]+coords[1]*f[1]+coords[2]*f[2]);
-                const float sine = sinf(phase), cosine = cosf(phase);
+                float sine = 0.f, cosine = 1.f;
+                if (rope_cs) {
+                    const Size idx = (((t-prefix)*heads+head)*pairs+j)*2;
+                    cosine = rope_cs[idx];
+                    sine = rope_cs[idx+1];
+                } else {
+                    const float* f = frequencies + (head*pairs+j)*3;
+                    const float phase = 6.283185307179586f*(coords[0]*f[0]+coords[1]*f[1]+coords[2]*f[2]);
+                    sine = sinf(phase);
+                    cosine = cosf(phase);
+                }
                 out.set(at+j, a*cosine - b*sine);
                 out.set(at+pairs+j, b*cosine + a*sine);
             }

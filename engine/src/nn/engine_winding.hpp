@@ -7,6 +7,14 @@ template<class Exec>
 WindingNodes Engine<Exec>::winding_nodes(const Tensor& band, const Tensor& normal, const Tensor& phase,
                                          const Tensor& embedding, Size sample, std::array<Size, 3> shape,
                                          const std::uint8_t* ct, Size ratio, double spacing, int invalid) {
+    return winding_nodes_resident(band, normal, phase, embedding, sample, shape, ct, nullptr, ratio, spacing, invalid);
+}
+
+template<class Exec>
+WindingNodes Engine<Exec>::winding_nodes_resident(const Tensor& band, const Tensor& normal, const Tensor& phase,
+                                                  const Tensor& embedding, Size sample, std::array<Size, 3> shape,
+                                                  const std::uint8_t* ct, const Tensor* ct_dev, Size ratio,
+                                                  double spacing, int invalid) {
     const auto& p = band.shape;
     need(band.shape.c == 1 && normal.shape.c == 3 && phase.shape.c == 1 && sample < p.n && ratio >= 1 &&
          normal.shape.n == p.n && phase.shape.n == p.n && embedding.shape.n == p.n &&
@@ -15,6 +23,9 @@ WindingNodes Engine<Exec>::winding_nodes(const Tensor& band, const Tensor& norma
          "invalid winding maps");
     const Size v = shape[0]*shape[1]*shape[2];
     const op::Window win{sample, shape[0], shape[1], shape[2], p.h, p.w};
+    if constexpr (requires { exec.winding_nodes_gpu(band, normal, phase, embedding, sample, shape, ct, ct_dev, ratio, spacing, invalid); }) {
+        return exec.winding_nodes_gpu(band, normal, phase, embedding, sample, shape, ct, ct_dev, ratio, spacing, invalid);
+    }
     Buffer bytes;
     const bool masked = invalid >= 0 && ct;
     if (masked) {

@@ -142,17 +142,341 @@ struct BandIngestResult {
     double ox = 0.0, oy = 0.0, oz = 0.0, sp = 1.0;
     size_t tiles_used = 0;
     size_t tiles_skipped_air = 0;
-    std::vector<float> Tx, Ty, Tz, W;
+    std::vector<float> Tx, Ty, Tz, W, P;
     std::vector<uint8_t> O;
 };
+
+struct ProbPeaksStats {
+    size_t probes_total = 0;
+    size_t probes_valid = 0;
+    size_t n_obs = 0;
+    double p10 = 1.0;
+    double p50 = 1.0;
+    double p90 = 1.0;
+    double mean_obs_scale = 1.0;
+};
+
+inline double pp_quantile_sorted(const std::vector<double>& s, double q) {
+    if (s.empty()) return 1.0;
+    const double pos = double(s.size() - 1) * q;
+    const size_t i = static_cast<size_t>(pos);
+    const size_t j = std::min(i + 1, s.size() - 1);
+    return s[i] + (s[j] - s[i]) * (pos - double(i));
+}
+
+// 1D surface_prob peak-density pitch scaling matching verified Paris4 p12 apply_prob_peaks.
+inline void apply_prob_peaks_inplace(
+    size_t nz, size_t ny, size_t nx, double sp,
+    const std::vector<float>& P, const std::vector<uint8_t>& O,
+    std::vector<float>& Tx, std::vector<float>& Ty, std::vector<float>& Tz,
+    ProbPeaksStats* stats = nullptr) {
+    const size_t plane = ny * nx;
+    const size_t nodes = nz * plane;
+    check(P.size() == nodes && O.size() == nodes &&
+          Tx.size() == nodes && Ty.size() == nodes && Tz.size() == nodes,
+          "apply_prob_peaks_inplace buffer size mismatch");
+    check(sp > 0.0 && std::isfinite(sp), "apply_prob_peaks_inplace invalid spacing");
+
+    const double ds = 0.5 * sp;
+    const int half_steps = std::max(4, static_cast<int>(std::llround(500.0 / ds)));
+    const int M = 2 * half_steps + 1;
+    const double ray_len_um = double(M) * ds;
+    const size_t stride = std::max<size_t>(1, static_cast<size_t>(std::llround(192.0 / sp)));
+    const int min_dist = std::max(1, static_cast<int>(std::llround(48.0 / ds)));
+    const double min_h = 0.20, min_prom = 0.10, min_obs_frac = 0.15, min_coh = 0.85;
+    const double min_scale = 0.60, max_scale = 1.80;
+
+    auto build_coords = [&](size_t dim) {
+        std::vector<size_t> c;
+        if (dim <= 1) { c.push_back(0); return c; }
+        for (size_t v = 0; v < dim - 1; v += stride) c.push_back(v);
+        if (c.empty() || c.back() != dim - 1) c.push_back(dim - 1);
+        return c;
+    };
+    const auto cz = build_coords(nz), cy = build_coords(ny), cx = build_coords(nx);
+    const size_t pzn = cz.size(), pyn = cy.size(), pxn = cx.size();
+    const size_t pnodes = pzn * pyn * pxn;
+    std::vector<uint8_t> valid(pnodes, 0);
+    std::vector<double> u0(pnodes, 0.0);
+
+    #pragma omp parallel
+    {
+        std::vector<double> prof(static_cast<size_t>(M));
+        std::vector<std::pair<int, double>> kept;
+        std::vector<int> final_pks;
+        kept.reserve(32);
+        final_pks.reserve(32);
+
+        #pragma omp for schedule(dynamic, 1)
+        for (size_t pz = 0; pz < pzn; ++pz) {
+            const size_t fz0 = cz[pz];
+            const size_t z_lo = fz0 > 0 ? fz0 - 1 : 0;
+            const size_t z_hi = std::min(nz - 1, fz0 + 1);
+            for (size_t py = 0; py < pyn; ++py) {
+                const size_t fy0 = cy[py];
+                const size_t y_lo = fy0 > 0 ? fy0 - 1 : 0;
+                const size_t y_hi = std::min(ny - 1, fy0 + 1);
+                for (size_t px = 0; px < pxn; ++px) {
+                    const size_t fx0 = cx[px];
+                    const size_t x_lo = fx0 > 0 ? fx0 - 1 : 0;
+                    const size_t x_hi = std::min(nx - 1, fx0 + 1);
+                    double tx = 0.0, ty = 0.0, tz = 0.0;
+                    for (size_t zz = z_lo; zz <= z_hi; ++zz)
+                        for (size_t yy = y_lo; yy <= y_hi; ++yy)
+                            for (size_t xx = x_lo; xx <= x_hi; ++xx) {
+                                const size_t gi = (zz * ny + yy) * nx + xx;
+                                if (O[gi]) {
+                                    tx += double(Tx[gi]);
+                                    ty += double(Ty[gi]);
+                                    tz += double(Tz[gi]);
+                                }
+                            }
+                    const double nm = std::sqrt(tx * tx + ty * ty + tz * tz);
+                    if (nm <= 1e-12) continue;
+                    const double nx_u = tx / nm, ny_u = ty / nm, nz_u = tz / nm;
+
+                    bool inside = true;
+                    double sum_coh = 0.0, sum_wr = 0.0;
+                    int obs_cnt = 0;
+                    for (int k = 0; k < M; ++k) {
+                        const double step_vox = (double(k - half_steps) * ds) / sp;
+                        const double fx = double(fx0) + step_vox * nx_u;
+                        const double fy = double(fy0) + step_vox * ny_u;
+                        const double fz = double(fz0) + step_vox * nz_u;
+                        if (!(fx >= 0.0 && fx <= double(nx - 1) &&
+                              fy >= 0.0 && fy <= double(ny - 1) &&
+                              fz >= 0.0 && fz <= double(nz - 1))) {
+                            inside = false;
+                            break;
+                        }
+                        const size_t x0 = (nx > 1) ? std::min(nx - 2, static_cast<size_t>(std::floor(fx))) : 0;
+                        const size_t y0 = (ny > 1) ? std::min(ny - 2, static_cast<size_t>(std::floor(fy))) : 0;
+                        const size_t z0 = (nz > 1) ? std::min(nz - 2, static_cast<size_t>(std::floor(fz))) : 0;
+                        const size_t x1 = std::min(nx - 1, x0 + 1);
+                        const size_t y1 = std::min(ny - 1, y0 + 1);
+                        const size_t z1 = std::min(nz - 1, z0 + 1);
+                        const double ax = (x1 > x0) ? (fx - double(x0)) : 0.0;
+                        const double ay = (y1 > y0) ? (fy - double(y0)) : 0.0;
+                        const double az = (z1 > z0) ? (fz - double(z0)) : 0.0;
+                        double pv = 0.0;
+                        for (size_t dz = 0; dz < 2; ++dz) {
+                            const size_t iz = dz ? z1 : z0;
+                            const double wz = dz ? az : (1.0 - az);
+                            for (size_t dy = 0; dy < 2; ++dy) {
+                                const size_t iy = dy ? y1 : y0;
+                                const double wy = wz * (dy ? ay : (1.0 - ay));
+                                for (size_t dx = 0; dx < 2; ++dx) {
+                                    const size_t ix = dx ? x1 : x0;
+                                    const double wx = wy * (dx ? ax : (1.0 - ax));
+                                    pv += wx * double(P[(iz * ny + iy) * nx + ix]);
+                                }
+                            }
+                        }
+                        prof[static_cast<size_t>(k)] = pv;
+
+                        const size_t rx = std::min(nx - 1, static_cast<size_t>(std::llround(fx)));
+                        const size_t ry = std::min(ny - 1, static_cast<size_t>(std::llround(fy)));
+                        const size_t rz = std::min(nz - 1, static_cast<size_t>(std::llround(fz)));
+                        const size_t gi = (rz * ny + ry) * nx + rx;
+                        if (O[gi]) {
+                            const double v0 = double(Tx[gi]), v1 = double(Ty[gi]), v2 = double(Tz[gi]);
+                            const double vm = std::sqrt(v0 * v0 + v1 * v1 + v2 * v2);
+                            if (vm > 1e-12) {
+                                const double proj = v0 * nx_u + v1 * ny_u + v2 * nz_u;
+                                sum_coh += proj / vm;
+                                sum_wr += proj;
+                                ++obs_cnt;
+                            }
+                        }
+                    }
+                    if (!inside || obs_cnt == 0) continue;
+                    const double obs_frac = double(obs_cnt) / double(M);
+                    const double mean_coh = sum_coh / double(obs_cnt);
+                    const double wsm_rate = sum_wr / double(obs_cnt);
+                    if (obs_frac < min_obs_frac || mean_coh < min_coh || wsm_rate <= 1e-9) continue;
+
+                    kept.clear();
+                    for (int i = 1; i < M - 1; ++i) {
+                        const double val = prof[static_cast<size_t>(i)];
+                        if (val >= prof[static_cast<size_t>(i - 1)] &&
+                            val > prof[static_cast<size_t>(i + 1)] && val >= min_h) {
+                            double lmin = val;
+                            for (int j = i - 1; j >= 0; --j) {
+                                const double pj = prof[static_cast<size_t>(j)];
+                                if (pj > val) break;
+                                if (pj < lmin) lmin = pj;
+                            }
+                            double rmin = val;
+                            for (int j = i + 1; j < M; ++j) {
+                                const double pj = prof[static_cast<size_t>(j)];
+                                if (pj > val) break;
+                                if (pj < rmin) rmin = pj;
+                            }
+                            if (val - std::max(lmin, rmin) >= min_prom) kept.emplace_back(i, val);
+                        }
+                    }
+                    if (kept.size() < 2) continue;
+                    std::sort(kept.begin(), kept.end(), [](const auto& a, const auto& b) {
+                        return a.second > b.second;
+                    });
+                    final_pks.clear();
+                    for (const auto& kv : kept) {
+                        bool ok = true;
+                        for (int fp : final_pks) {
+                            if (std::abs(kv.first - fp) < min_dist) { ok = false; break; }
+                        }
+                        if (ok) final_pks.push_back(kv.first);
+                    }
+                    if (final_pks.size() < 2) continue;
+                    const double rate_prob = double(final_pks.size()) / ray_len_um;
+                    const double raw_scale = rate_prob / wsm_rate;
+                    if (!std::isfinite(raw_scale) || raw_scale < min_scale || raw_scale > max_scale) continue;
+                    const size_t pidx = (pz * pyn + py) * pxn + px;
+                    valid[pidx] = 1;
+                    u0[pidx] = std::log(raw_scale);
+                }
+            }
+        }
+    }
+
+    std::vector<double> raw_scales;
+    for (size_t i = 0; i < pnodes; ++i) {
+        if (valid[i]) raw_scales.push_back(std::exp(u0[i]));
+    }
+    std::sort(raw_scales.begin(), raw_scales.end());
+
+    ProbPeaksStats st;
+    st.probes_total = pnodes;
+    st.probes_valid = raw_scales.size();
+    st.p10 = pp_quantile_sorted(raw_scales, 0.1);
+    st.p50 = pp_quantile_sorted(raw_scales, 0.5);
+    st.p90 = pp_quantile_sorted(raw_scales, 0.9);
+    if (raw_scales.empty()) {
+        if (stats) *stats = st;
+        return;
+    }
+
+    std::vector<double> u_filt = u0;
+    #pragma omp parallel for schedule(static)
+    for (size_t pz = 0; pz < pzn; ++pz) {
+        std::vector<double> nb;
+        nb.reserve(27);
+        const size_t z0 = pz > 0 ? pz - 1 : 0, z1 = std::min(pzn - 1, pz + 1);
+        for (size_t py = 0; py < pyn; ++py) {
+            const size_t y0 = py > 0 ? py - 1 : 0, y1 = std::min(pyn - 1, py + 1);
+            for (size_t px = 0; px < pxn; ++px) {
+                const size_t idx = (pz * pyn + py) * pxn + px;
+                if (!valid[idx]) continue;
+                const size_t x0 = px > 0 ? px - 1 : 0, x1 = std::min(pxn - 1, px + 1);
+                nb.clear();
+                for (size_t zz = z0; zz <= z1; ++zz)
+                    for (size_t yy = y0; yy <= y1; ++yy)
+                        for (size_t xx = x0; xx <= x1; ++xx) {
+                            const size_t j = (zz * pyn + yy) * pxn + xx;
+                            if (valid[j]) nb.push_back(u0[j]);
+                        }
+                if (nb.size() >= 3) {
+                    std::sort(nb.begin(), nb.end());
+                    u_filt[idx] = pp_quantile_sorted(nb, 0.5);
+                }
+            }
+        }
+    }
+    u0.swap(u_filt);
+
+    std::vector<double> u(pnodes, 0.0), un(pnodes, 0.0);
+    std::vector<uint8_t> seen = valid, seenn(pnodes, 0);
+    for (size_t i = 0; i < pnodes; ++i) u[i] = valid[i] ? u0[i] : 0.0;
+    const size_t pplane = pyn * pxn;
+    for (int pass = 0; pass < 6; ++pass) {
+        #pragma omp parallel for schedule(static)
+        for (size_t pz = 0; pz < pzn; ++pz) {
+            for (size_t py = 0; py < pyn; ++py) {
+                for (size_t px = 0; px < pxn; ++px) {
+                    const size_t i = (pz * pyn + py) * pxn + px;
+                    double num = 0.0, den = 0.0;
+                    bool has_nb = false;
+                    if (valid[i]) { num += 2.0 * u0[i]; den += 2.0; }
+                    else den += 0.05;
+                    auto acc = [&](size_t j) { if (seen[j]) { num += u[j]; den += 1.0; has_nb = true; } };
+                    if (px > 0) acc(i - 1);
+                    if (px + 1 < pxn) acc(i + 1);
+                    if (py > 0) acc(i - pxn);
+                    if (py + 1 < pyn) acc(i + pxn);
+                    if (pz > 0) acc(i - pplane);
+                    if (pz + 1 < pzn) acc(i + pplane);
+                    if ((valid[i] || has_nb) && den > 0.0) { un[i] = num / den; seenn[i] = 1; }
+                    else { un[i] = 0.0; seenn[i] = 0; }
+                }
+            }
+        }
+        u.swap(un);
+        seen.swap(seenn);
+    }
+
+    std::vector<double> sc_grid(pnodes, 1.0);
+    for (size_t i = 0; i < pnodes; ++i) sc_grid[i] = std::clamp(std::exp(u[i]), min_scale, max_scale);
+
+    auto sample_sc = [&](size_t z, size_t y, size_t x) -> double {
+        const size_t kz0 = (pzn > 1) ? std::min(z / stride, pzn - 2) : 0;
+        const size_t ky0 = (pyn > 1) ? std::min(y / stride, pyn - 2) : 0;
+        const size_t kx0 = (pxn > 1) ? std::min(x / stride, pxn - 2) : 0;
+        const size_t kz1 = std::min(pzn - 1, kz0 + 1);
+        const size_t ky1 = std::min(pyn - 1, ky0 + 1);
+        const size_t kx1 = std::min(pxn - 1, kx0 + 1);
+        const double tz = (kz1 > kz0) ? double(z - cz[kz0]) / double(cz[kz1] - cz[kz0]) : 0.0;
+        const double ty = (ky1 > ky0) ? double(y - cy[ky0]) / double(cy[ky1] - cy[ky0]) : 0.0;
+        const double tx = (kx1 > kx0) ? double(x - cx[kx0]) / double(cx[kx1] - cx[kx0]) : 0.0;
+        double v = 0.0;
+        for (size_t dz = 0; dz < 2; ++dz) {
+            const size_t iz = dz ? kz1 : kz0;
+            const double wz = dz ? tz : (1.0 - tz);
+            for (size_t dy = 0; dy < 2; ++dy) {
+                const size_t iy = dy ? ky1 : ky0;
+                const double wy = wz * (dy ? ty : (1.0 - ty));
+                for (size_t dx = 0; dx < 2; ++dx) {
+                    const size_t ix = dx ? kx1 : kx0;
+                    const double wx = wy * (dx ? tx : (1.0 - tx));
+                    v += wx * sc_grid[(iz * pyn + iy) * pxn + ix];
+                }
+            }
+        }
+        return v;
+    };
+
+    double sum_s = 0.0;
+    size_t n_obs = 0;
+    #pragma omp parallel for reduction(+:sum_s,n_obs) schedule(static)
+    for (size_t z = 0; z < nz; ++z) {
+        for (size_t y = 0; y < ny; ++y) {
+            const size_t rb = (z * ny + y) * nx;
+            for (size_t x = 0; x < nx; ++x) {
+                const size_t i = rb + x;
+                if (O[i]) {
+                    const double s = sample_sc(z, y, x);
+                    Tx[i] = static_cast<float>(double(Tx[i]) * s);
+                    Ty[i] = static_cast<float>(double(Ty[i]) * s);
+                    Tz[i] = static_cast<float>(double(Tz[i]) * s);
+                    sum_s += s;
+                    ++n_obs;
+                }
+            }
+        }
+    }
+    st.n_obs = n_obs;
+    st.mean_obs_scale = n_obs ? (sum_s / double(n_obs)) : 1.0;
+    if (stats) *stats = st;
+}
 
 // Direct parallel in-memory feathered blend of winding_tiles.json for Z-node slab [z0, z1).
 // Eliminates scroll prepare's aligned-i/tile.npy, records.bin, and target/weights/observed.npy disk cascade.
 inline BandIngestResult ingest_winding_manifest_band(
     const std::string& manifest_path,
     size_t z0, size_t z1,
-    double unobserved_weight = 1e-3,
-    double prob_threshold = 0.2) {
+    bool confidence_weights = true,
+    double unobserved_weight = 1e-4,
+    double prob_threshold = 0.2,
+    bool keep_prob = false) {
     check(z1 >= z0 + 2, "ingest_winding_manifest_band requires z1 >= z0 + 2");
     const std::filesystem::path mpath(manifest_path);
     const std::filesystem::path mdir = mpath.parent_path();
@@ -245,6 +569,7 @@ inline BandIngestResult ingest_winding_manifest_band(
     // Accumulate in double for exact parity with scroll prepare.
     std::vector<double> acc_tx(nodes, 0.0), acc_ty(nodes, 0.0), acc_tz(nodes, 0.0);
     std::vector<double> acc_p(nodes, 0.0), acc_w(nodes, 0.0);
+    std::vector<double> acc_raw_mag(confidence_weights ? nodes : 0, 0.0);
 
     std::vector<size_t> active;
     for (size_t i = 0; i < all_tiles.size(); ++i) {
@@ -307,6 +632,9 @@ inline BandIngestResult ingest_winding_manifest_band(
                     acc_tz[di] += sw * ((1.0 - p) * gzv + p * proj * nzv);
                     acc_p[di] += w * p;
                     acc_w[di] += w;
+                    if (confidence_weights) {
+                        acc_raw_mag[di] += w * std::sqrt(gxv * gxv + gyv * gyv + gzv * gzv);
+                    }
                 }
             }
         }
@@ -317,20 +645,39 @@ inline BandIngestResult ingest_winding_manifest_band(
     res.Tz.resize(nodes);
     res.W.resize(nodes);
     res.O.resize(nodes);
+    if (keep_prob) res.P.resize(nodes, 0.0f);
     #pragma omp parallel for schedule(static)
     for (size_t i = 0; i < nodes; ++i) {
         const double wsum = acc_w[i];
         if (wsum > 1e-12) {
             const double inv = 1.0 / wsum;
-            const double prob = acc_p[i] * inv;
-            res.Tx[i] = static_cast<float>(acc_tx[i] * inv);
-            res.Ty[i] = static_cast<float>(acc_ty[i] * inv);
-            res.Tz[i] = static_cast<float>(acc_tz[i] * inv);
-            const bool obs = (prob >= prob_threshold);
+            const float prob = static_cast<float>(acc_p[i] * inv);
+            const double raw_mag = confidence_weights ? double(static_cast<float>(acc_raw_mag[i] * inv)) : 0.0;
+            const float gx = static_cast<float>(acc_tx[i] * inv);
+            const float gy = static_cast<float>(acc_ty[i] * inv);
+            const float gz = static_cast<float>(acc_tz[i] * inv);
+            const double mag = std::sqrt(double(gx) * double(gx) + double(gy) * double(gy) + double(gz) * double(gz));
+            const bool obs = (prob >= static_cast<float>(prob_threshold) && mag > 1e-7);
+            if (keep_prob) res.P[i] = prob;
             res.O[i] = obs ? 1u : 0u;
-            res.W[i] = static_cast<float>(obs ? prob : unobserved_weight);
+            double node_weight = obs ? 1.0 : unobserved_weight;
+            if (obs && confidence_weights) {
+                const double qp = std::pow(std::clamp((double(prob) - 0.2) / 0.8, 0.0, 1.0), 1.5);
+                const double qcoh = raw_mag > 1e-12 ? std::clamp(mag / raw_mag, 0.0, 1.0) : 0.0;
+                node_weight = 0.05 + 0.95 * qp * qcoh;
+            }
+            res.W[i] = static_cast<float>(node_weight);
+            if (obs) {
+                const float mag_f = static_cast<float>(mag);
+                res.Tx[i] = static_cast<float>(double(static_cast<float>(double(gx) / mag)) * double(mag_f));
+                res.Ty[i] = static_cast<float>(double(static_cast<float>(double(gy) / mag)) * double(mag_f));
+                res.Tz[i] = static_cast<float>(double(static_cast<float>(double(gz) / mag)) * double(mag_f));
+            } else {
+                res.Tx[i] = 0.0f; res.Ty[i] = 0.0f; res.Tz[i] = 0.0f;
+            }
         } else {
             res.Tx[i] = 0.0f; res.Ty[i] = 0.0f; res.Tz[i] = 0.0f;
+            if (keep_prob) res.P[i] = 0.0f;
             res.O[i] = 0u;
             res.W[i] = static_cast<float>(unobserved_weight);
         }

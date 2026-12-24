@@ -2566,3 +2566,66 @@ Target-hardware RTX 5090 / RTX PRO 6000 runs remain pending. Decision remains
 Target-hardware RTX 5090 / RTX PRO 6000 runs (including native BF16 tensor/SDPA
 paths and real `331.6M`-node Paris4 bands) remain pending. Decision remains
 **NO-GO / BLOCKED** and `physical_registration = PENDING`.
+
+#### Stage 1–3 integration, `m:11695` (`2x RTX 4090`) validation, and mesh audit
+
+Consolidated on `feat/paris4-cuda-mg-pcg` (logs outside Git under
+`/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_prob_peaks/`
+and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/`):
+
+- **Stage 1 fixes & benchmark parity:** fixed reduced-lattice overlap bbox /
+  spatial hash and two `sparse_air` reopen/channel bugs in
+  `winding_stream.cpp`, emitted contiguous `make_format_id(iz, iy, ix)` tile
+  IDs, defaulted `ReconstructOptions::wsm_air_max` to `0.0` (negative
+  disables), aligned `wsm_ridge_ingest.hpp` with `scroll prepare`
+  (`--confidence-weights 1`, `--unobserved-weight 1e-4`), added `--prob-peaks` /
+  `--prob-npy` (mutually exclusive with `--ct-pitch`) plus Control `[10]`, and
+  guarded `gal_parent_1d(f, fn, cn)` identity semi-coarsening. Local `sm_75`
+  `paris4_wsm_ridge_global_cuda --self-test` passed `10/10` controls.
+- **Stage 2 (`m:11695`, `sm_89`, `331.6M` nodes at `19.2 um`):**
+  - `p12_cuda` (`arith`, `fmg=1`, `rtol=1e-8`, `maxiter=800`, `12.9 GB` VRAM,
+    `38.9 B/node`): `656` iters, `true_rel = 5.18e-9`, `pcg_s = 35.5 s`,
+    `wall_s = 56.0 s` (`35.6x` faster wall than CPU `p12` `1,995.2 s`).
+    Observed parity (`88,809,009` nodes): `rel_l2 = 7.859e-8`,
+    `med_abs = 7.273e-7`, `p95_abs = 4.145e-6`, `max_abs = 2.660e-5`.
+    `eval_npy_refs.py` matched `p12` CPU (`SAME med = 0.0699 max = 0.1617`,
+    `REL med_slope = 0.9418`, `adj med = 0.1104`, `gt0.50 = 2`).
+  - `p13` (Pillar A + default `wsm_air_max = 0`): skipped `376/1184` air
+    windows, `infer = 236.3 s` (vs `429.7 s`, `1.82x` faster; `p13` wall
+    `260.4 s`), frustrated edges fell in count by `75.6%` (`221` -> `54`) and
+    in fraction by `64.5%` (`221/4405 = 5.02%` -> `54/3033 = 1.78%`). CUDA solve (`730` iters, `true_rel = 5.58e-9`,
+    `pcg_s = 39.7 s`, `wall_s = 60.2 s`, `320.6 s` total end-to-end):
+    `SAME med = 0.0635 max = 0.1576`, `REL med_slope = 0.9327`,
+    `adj med = 0.1279`, `gt0.50 = 2`.
+  - Limitation: `--coarsen galerkin --fmg 1` fails on `331.6M` nodes
+    (`ERROR: 27pt coarsest matrix is not SPD in Cholesky`) even with the
+    `gal_parent_1d` fix (`float32` `atomicAdd` rounding across 9 levels; no
+    FP64 Galerkin control run at `331.6M` nodes yet);
+    keep `arith` as default.
+  - Stage 2C mesh audit (`p12_cuda_800`, `slab_cells: 16`, `lscm`): full-slab
+    runs at `-62`, `-38`, `-18` failed with `nonmanifold vertex fan`. Cropped
+    `44x64x64` runs succeeded at `lvl_62` (`1,892` verts, `109` comps,
+    `trilinear med = 4.26e-5 / max = 0.01066` sheets; `audit-surface` failed:
+    `covered pixel outside the triangulation`) and `lvl_38` (`8,500` verts,
+    `25` comps, `trilinear med = 3.75e-4 / max = 0.01336` sheets;
+    `audit-surface` failed: `surface distortion exceeds limit` at `1.5`,
+    diagnostic `10.0`: `inconsistent normal or folded UV cell`); `18` cropped
+    `lvl_18` attempts failed (`nonmanifold vertex fan` / nonlocal UV overlap).
+- **Stage 3 (`engine/` production integration):** added `prob_peaks`
+  (`observations.{hpp,cpp}`, `prepare_detail.hpp`, `prepare_grid.cpp`,
+  `recipe.cpp`), `sparse_air` import (`pipeline.hpp`, `winding_import.cpp`,
+  `recipe.cpp`, `prepare_grid.cpp`, `sweeps.cpp`), and matrix-free FP64
+  `StructuredDeviceCycle` (`engine/backends/cuda/structured_mg.cuh`, `field.cu`,
+  with free-even-knot injection `coarse_dim = (n + 1) / 2`, diagonal fallback,
+  and `projected_groups = 1`).
+  `build/release` (`63/63` targets, `-Werror -Wconversion -Wsign-conversion`)
+  and `7/7` C++ workflow tests passed locally (including cropped and
+  1-node-thick `sparse_air` parity). Remote 6-case `sm_89` parity
+  (`STRUCTURED_MG_CUDA=PASS`, all `proj = 1`): `rel_err = 6.354e-14`
+  (`tiny_1pt`, `1` vs `55`), `1.765e-13` (`tiny_6face`, `1` vs `19`),
+  `7.103e-14` (`med_32x64x64_1pt`, `19` vs `670`), `5.964e-13`
+  (`med_32x64x64_6face`, `16` vs `267`), `2.973e-13`
+  (`odd_13x17x31_int_fixed`, `34` vs `136`), and `1.926e-16`
+  (`even_fixed_16x16x16`, `61` vs `61`).
+
+Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

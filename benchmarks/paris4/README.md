@@ -184,17 +184,23 @@ Key CLI flags:
 - `--device <int>`: CUDA device ordinal (default `0`).
 - `--precision mixed|fp64|bf16`: inner solver precision (default `mixed`; `bf16` runs Polak-Ribière FPCG with exact `FP64` outer defect correction).
 - `--smoother rbgs|jacobi`: MG smoother (default `rbgs`).
-- `--coarsen arith|harmonic|galerkin`: coarse-weight homogenization (default `arith`; `galerkin` builds exact 27-pt `P^T A P` coarse levels with 8-color symmetric GS for WSM-only solves).
+- `--coarsen arith|harmonic|galerkin`: coarse-weight homogenization (default `arith`; `galerkin` builds exact 27-pt `P^T A P` coarse levels with 8-color symmetric GS for WSM-only solves; on the real `331.6M`-node Paris4 band, `galerkin` loses SPD in the coarsest Cholesky factor under `float32` `atomicAdd` accumulation across 9 dyadic levels, so keep `arith` as default).
 - `--vcycle-sweeps <int>`, `--coarse-max <int>`, `--rtol <double>`,
   `--irls-rtol <double>` (default `1e-5`), `--irls-maxiter <int>` (default `120`),
   `--fmg 0|1`, `--init-sol <path.npy>`, `--from-winding <manifest> <Z0> <Z1>`,
+  `--confidence-weights 0|1` (default `1`, matching `scroll prepare`),
+  `--unobserved-weight <d>` (default `1e-4`, in `(0, 1]`),
+  `--prob-peaks` (1D `surface_prob` peak-density pitch scaling; cannot be
+  combined with `--ct-pitch`), `--prob-npy <path.npy>` (required with
+  `--prob-peaks` when omitting `--from-winding`),
   `--ct-pitch <ct.npy>`, `--fork-bands` (uses fork/exec instead of default
   persistent thread-per-GPU workers), `--maxiter <int>`, `--check-every <int>`,
   `--cuda-graph 0|1`, `--src-sp <double>`.
-- `--self-test`: 9-control numerical suite (controls `[1]`–`[6]` plus `[7]`
+- `--self-test`: 10-control numerical suite (controls `[1]`–`[6]` plus `[7]`
   Galerkin 27-pt symmetry and spiral convergence vs `arith`, `[8]` `bf16` FPCG
-  convergence and `fp64` parity, and `[9]` FMG Galerkin warm-start + GPU
-  `ct_pitch_scale_kernel` sanity check).
+  convergence and `fp64` parity, `[9]` FMG Galerkin warm-start + GPU
+  `ct_pitch_scale_kernel` sanity check, and `[10]` 1D `surface_prob`
+  peak-density pitch scaling).
 - `--benchmark [nz ny nx]` and `--profile`: synthetic STREAM-calibrated
   bandwidth, VRAM estimate, and per-phase CUDA event timing.
 - `--skip-vram-check`: bypass the pre-allocation `cudaMemGetInfo` guard.

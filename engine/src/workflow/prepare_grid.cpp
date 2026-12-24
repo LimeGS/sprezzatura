@@ -201,6 +201,8 @@ struct Plan {
     Geometry ct_pitch_geo{};
     CtPitchOptions ct_pitch_options{};
     bool ct_pitch_has_grid=false;
+    bool use_prob_peaks=false;
+    ProbPeaksOptions prob_peaks_options{};
     Path source,validity,normal,phase,winding_embedding,winding_feather,fibre_pairs_path;
     Recipe fibre_settings;
     std::map<Path,std::string> terms;
@@ -239,7 +241,7 @@ struct Plan {
         terms[file]=file_hash(file);
         const auto j=read_json(file);
         keys(j,{"schema","frame","calibration","sheet_step","grid","solver",
-                "ct","threshold","winding","winding_manifest","winding_confidence_weights","winding_robust_sync","fast_fsync","unobserved_weight","inpaint_target_passes","ct_pitch","presence","fixed","initial","pairs","pair_weight",
+                "ct","threshold","winding","winding_manifest","winding_confidence_weights","winding_robust_sync","fast_fsync","unobserved_weight","inpaint_target_passes","ct_pitch","prob_peaks","presence","fixed","initial","pairs","pair_weight",
                 "reference","reference_weight","constraints","fibres"});
         for (auto field:{"schema","frame","calibration","sheet_step","grid"})
             solve[field]=j.at(field);
@@ -425,6 +427,12 @@ struct Plan {
                       "expected aligned ct_pitch CT grid");
             }
         }
+        if (j.has("prob_peaks")) {
+            check(j.has("winding") || j.has("winding_manifest"),"prob_peaks requires winding inputs");
+            check(!j.has("ct_pitch"),"choose either prob_peaks or ct_pitch, not both");
+            prob_peaks_options=prep::parse_prob_peaks_options(j.at("prob_peaks"));
+            use_prob_peaks=true;
+        }
         const bool has_emb=!winding_embedding.empty() ||
             std::any_of(blobs.begin(),blobs.end(),[](const auto& p){return bool(p.embedding);});
         if (fibre_settings.afv) {
@@ -522,6 +530,22 @@ struct Plan {
             cpm["smooth_passes"]=number(ct_pitch_options.smooth_passes);
             cpm["prior_weight"]=number(ct_pitch_options.prior_weight);
             meta["ct_pitch"]=Json(std::move(cpm));
+        }
+        if (use_prob_peaks) {
+            Object ppm;
+            ppm["window_um"]=number(prob_peaks_options.window_um);
+            ppm["sample_step_um"]=number(prob_peaks_options.sample_step_um);
+            ppm["probe_spacing_um"]=number(prob_peaks_options.probe_spacing_um);
+            ppm["min_height"]=number(prob_peaks_options.min_height);
+            ppm["min_prominence"]=number(prob_peaks_options.min_prominence);
+            ppm["min_peak_distance_um"]=number(prob_peaks_options.min_peak_distance_um);
+            ppm["min_coherence"]=number(prob_peaks_options.min_coherence);
+            ppm["min_obs_fraction"]=number(prob_peaks_options.min_obs_fraction);
+            ppm["min_scale"]=number(prob_peaks_options.min_scale);
+            ppm["max_scale"]=number(prob_peaks_options.max_scale);
+            ppm["smooth_passes"]=number(prob_peaks_options.smooth_passes);
+            ppm["prior_weight"]=number(prob_peaks_options.prior_weight);
+            meta["prob_peaks"]=Json(std::move(ppm));
         }
         manifest=Json(std::move(meta));
     }
@@ -798,17 +822,26 @@ bool align_manifest(Plan& plan,const Path& root,std::string& chain,bool must_exi
                         const auto& p=plan.blobs[i];
                         const auto shape=p.phase.winding_shape;
                         auto txn=std::make_unique<Stage>(root);
-                        const bool reduced=bool(p.gradient);
+                        const bool reduced=bool(p.gradient) || p.air;
                         Product output(txn->dir,"tile.npy","<f8",shape,reduced ? 9 : 8);
-                        const auto gradient=reduced ? read_winding_member(p.gradient) : Array{};
-                        const auto feather=p.feather && !p.feather.key.empty() ? read_winding_member(p.feather) : Array{};
-                        Index node=0;
-                        prep::cache_tile({read_winding_member(p.probability),read_winding_member(p.normal),
-                                          read_winding_member(p.phase),{},reduced ? &gradient : nullptr,
-                                          reduced ? &feather : nullptr},plan.geo,[&](const prep::Record& r){
-                            for (double v:r) output.append(v);
-                            if (reduced) output.append(feather.data.at(node++));
-                        });
+                        if (p.air) {
+                            const auto feather=read_winding_member(p.feather);
+                            const Index total_nodes=shape[0]*shape[1]*shape[2];
+                            for (Index node=0;node<total_nodes;++node) {
+                                for (int ch=0;ch<8;++ch) output.append(0.0);
+                                if (reduced) output.append(feather.data.at(node));
+                            }
+                        } else {
+                            const auto gradient=reduced ? read_winding_member(p.gradient) : Array{};
+                            const auto feather=p.feather && !p.feather.key.empty() ? read_winding_member(p.feather) : Array{};
+                            Index node=0;
+                            prep::cache_tile({read_winding_member(p.probability),read_winding_member(p.normal),
+                                              read_winding_member(p.phase),{},reduced ? &gradient : nullptr,
+                                              reduced ? &feather : nullptr},plan.geo,[&](const prep::Record& r){
+                                for (double v:r) output.append(v);
+                                if (reduced) output.append(feather.data.at(node++));
+                            });
+                        }
                         files[k]=output.finish();
                         staged[k]=std::move(txn);
                     }
@@ -847,7 +880,7 @@ bool align_manifest(Plan& plan,const Path& root,std::string& chain,bool must_exi
             chain=file_hash(dir/"receipt.json");
             Shape hi{};
             for (Index d=0;d<3;++d) hi[d]=p.offset[d]+shape[d];
-            plan.tiles.push_back({path,p.offset,hi,shape,bool(p.gradient)});
+            plan.tiles.push_back({path,p.offset,hi,shape,bool(p.gradient) || p.air});
         }
     }
     if (plan.blobs.empty()) return true;
@@ -1047,6 +1080,17 @@ bool filter_fibre_pairs(const Plan& plan,const Path& dst,Stop stop) {
 
     if (plan.blobs.size()==1) {
         const auto& blob=plan.blobs.front();
+        if (blob.air) {
+            auto out=open_out();
+            if (size>8) {
+                in.clear();
+                in.seekg(8,std::ios::beg);
+                out<<in.rdbuf();
+            }
+            out.close();
+            sync_path(dst);
+            return true;
+        }
         const Array prob=read_winding_member(blob.probability);
         const Array ph=read_winding_member(blob.phase);
         const Array feather=blob.feather ? read_winding_member(blob.feather) : Array{};
@@ -1062,6 +1106,7 @@ bool filter_fibre_pairs(const Plan& plan,const Path& dst,Stop stop) {
 
     std::vector<double> best_strength(total,-1.0),best_factor(total,1.0);
     for (const auto& blob:plan.blobs) {
+        if (blob.air) continue;
         if (stop()) return false;
         const Array prob=read_winding_member(blob.probability);
         const Array ph=read_winding_member(blob.phase);
@@ -1244,7 +1289,48 @@ std::string scroll_prepare(const Path& config,const RunOptions& options) {
     Json target_pin=target.finish();
     Json weights_pin=weights.finish();
     Json mask_pin=mask.finish();
-    if (!plan.ct_pitch_path.empty()) {
+    if (plan.use_prob_peaks) {
+        const Path t_path=stage.dir/"target.npy";
+        const Path o_path=stage.dir/"observed.npy";
+        const auto field=prep::build_prob_peaks_field_disk(
+            t_path,o_path,root/"records.bin",plan.sign==prep::mosaic,
+            plan.shape,plan.geo,plan.step,plan.prob_peaks_options,stop);
+        if (field.stopped) return pause();
+        if (field.report.probes_valid>0) {
+            const Path t_tmp_path=stage.dir/".prob_peaks_t1.npy";
+            const Index nz=plan.shape[0], ny=plan.shape[1], nx=plan.shape[2];
+            {
+                ArrayReader tr(t_path);
+                ArrayReader mr(o_path);
+                Product tout(stage.dir,".prob_peaks_t1.npy","<f8",plan.shape,3);
+                for (Index z=0;z<nz;++z) {
+                    if (stop()) return pause();
+                    const auto tp=tr.crop(arrays::Dims{z,0,0,0},arrays::Dims{z+1,ny,nx,3});
+                    const auto op=mr.crop({z,0,0},{z+1,ny,nx});
+                    for (Index y=0;y<ny;++y) {
+                        const Index rb=y*nx;
+                        for (Index x=0;x<nx;++x) {
+                            const Index i=rb+x;
+                            if (op.data[i]!=0.) {
+                                const double s=field.sample(z,y,x);
+                                tout.append(tp.data[3*i]*s);
+                                tout.append(tp.data[3*i+1]*s);
+                                tout.append(tp.data[3*i+2]*s);
+                            } else {
+                                tout.append(tp.data[3*i]);
+                                tout.append(tp.data[3*i+1]);
+                                tout.append(tp.data[3*i+2]);
+                            }
+                        }
+                    }
+                }
+                (void)tout.finish();
+            }
+            fs::rename(t_tmp_path,t_path);
+            sync_path(t_path);
+            target_pin=pin(t_path.filename(),file_hash(t_path));
+        }
+    } else if (!plan.ct_pitch_path.empty()) {
         const Path t_path=stage.dir/"target.npy";
         const Path o_path=stage.dir/"observed.npy";
         const auto field=prep::build_ct_pitch_field_disk(

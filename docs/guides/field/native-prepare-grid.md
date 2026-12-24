@@ -57,7 +57,11 @@ misaligned inputs.
   memory during alignment. Reduced tiles supply `grad_phi_xyz` and
   `feather` in addition to probability, normal and phase. When the
   manifest supplies `tile_signs`, preparation preserves them even on
-  cropped tiles. It skips tiles outside the grid.
+  cropped tiles. It skips tiles outside the grid. Globally signed or paged
+  manifests also accept sparse air tiles (`"air": true` with empty
+  `"sha256"`): alignment synthesizes zero prediction maps with analytical
+  `feather` weights without reading an NPZ archive, and AFV cut checks and
+  tile validation skip air tiles.
 
 Optional solver terms are top-level fields. Preparation records each
 term file's canonical absolute path and SHA-256 in both `PREPARE.json`
@@ -135,9 +139,20 @@ Preparation evaluates the coarse lattice using bounded 3D crops, skips empty
 air blocks without reading CT, filters outliers with a 3×3×3 median,
 applies damped log-scale diffusion, streams the rescaled `target.npy` before
 inpainting, and re-pins the `target.npy` digest.
+The optional top-level `prob_peaks` key (`true` or an options object;
+requires `winding` or `winding_manifest`; rejects `false` and cannot be
+combined with `ct_pitch`) rescales observed target magnitudes strictly on
+`observed == 1` nodes before `inpaint_target_passes` by counting prominent
+1D peaks in `surface_prob` along local observed winding normals on a coarse
+probe lattice. Optional numeric fields default to `window_um: 1000`,
+`sample_step_um: 0` (half of the minimum field spacing),
+`probe_spacing_um: 192`, `min_height: 0.2`, `min_prominence: 0.1`,
+`min_peak_distance_um: 48`, `min_coherence: 0.85`,
+`min_obs_fraction: 0.15`, `min_scale: 0.6`, `max_scale: 1.8`,
+`smooth_passes: 6` (in `[0, 64]`), and `prior_weight: 0.05`.
 `PREPARE.json` records `confidence_weights`, `robust_sync`,
-`unobserved_weight`, `inpaint_target_passes` and `ct_pitch` only when they
-are set.
+`unobserved_weight`, `inpaint_target_passes`, `ct_pitch` and `prob_peaks`
+only when they are set.
 Preparation checks registration and array shapes. The global solver
 validates numerical contents, individual rows and solver controls.
 

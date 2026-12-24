@@ -359,7 +359,8 @@ bool retained(const Path& tiles, const Window& w, const ArrayReader& reader,
             saved = read_json(record);
             if (saved.at("run_sha256").str() != identity ||
                 !devices.contains(saved.at("device").str()) ||
-                !saved.has("air") || !saved.at("air").boolean()) return false;
+                !saved.has("air") || !saved.at("air").boolean() ||
+                !saved.at("sha256").str().empty()) return false;
         } catch (const std::exception&) {
             return false;
         }
@@ -391,6 +392,7 @@ struct Reply {
     const Window* window = nullptr;
     std::vector<U8> archive;
     std::string ct_sha256, device;
+    bool air = false;
 };
 
 // --- sign synchronisation over the window grid ---------------------------------------
@@ -398,6 +400,7 @@ struct Reply {
 struct Reduced {
     Dims nodes{}, lo{}; // lattice nodes and lattice offset
     Index embedding_channels = 0;
+    bool is_air = false;
     std::vector<float> probability, feather, phase;
     std::vector<std::array<float,3>> normal;
     std::vector<std::array<double,3>> gradient;
@@ -521,24 +524,44 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
         base[d] = s.windows[0].lo[d];
         for (const auto& w : s.windows) base[d] = std::min(base[d], w.lo[d]);
     }
-    // Windows by grid layer. Only neighbouring keys can share nodes.
+    // Windows grouped by their reduced-lattice Z start. Overlap discovery uses
+    // exact reduced-lattice bounding boxes rather than parsed window IDs.
+    std::vector<Dims> node_lo(n), node_hi(n);
+    Index cell_y = 1, cell_x = 1;
     std::map<Index, std::vector<Index>> layers;
-    std::map<Dims, Index> by_key;
     for (Index i = 0; i < n; ++i) {
-        layers[s.windows[i].key[0]].push_back(i);
-        by_key[s.windows[i].key] = i;
+        const auto& w = s.windows[i];
+        for (int d = 0; d < 3; ++d) {
+            const Index sz = (w.shape[d] + s.ratio - 1) / s.ratio;
+            node_lo[i][d] = (w.lo[d] - base[d]) / s.ratio;
+            node_hi[i][d] = node_lo[i][d] + sz;
+        }
+        cell_y = std::max(cell_y, node_hi[i][1] - node_lo[i][1]);
+        cell_x = std::max(cell_x, node_hi[i][2] - node_lo[i][2]);
+        layers[node_lo[i][0]].push_back(i);
     }
     std::vector<prep::Edge> edges;
     std::vector<Outward> sums(n);
     std::map<Index, std::unique_ptr<Reduced>> loaded;
+    std::map<std::pair<Index, Index>, std::vector<Index>> grid;
     std::optional<Index> embedding_channels;
     std::mutex guard;
-    Index previous = Index(-1);
     for (const auto& [z, members] : layers) {
-        // Keep only this layer and the one below it in memory.
-        for (auto it = loaded.begin(); it != loaded.end();)
-            if (s.windows[it->first].key[0]+1 < z) it = loaded.erase(it);
-            else ++it;
+        // Evict loaded windows that cannot share a >1-node Z overlap with this or later layers.
+        for (auto it = loaded.begin(); it != loaded.end();) {
+            const Index idx = it->first;
+            if (node_hi[idx][0] <= z + 1) {
+                const auto cell = std::make_pair(node_lo[idx][1] / cell_y, node_lo[idx][2] / cell_x);
+                if (const auto git = grid.find(cell); git != grid.end()) {
+                    auto& vec = git->second;
+                    vec.erase(std::remove(vec.begin(), vec.end(), idx), vec.end());
+                    if (vec.empty()) grid.erase(git);
+                }
+                it = loaded.erase(it);
+            } else {
+                ++it;
+            }
+        }
         std::vector<std::unique_ptr<Reduced>> fresh(members.size());
         std::atomic<Index> next{0};
         std::exception_ptr error;
@@ -553,6 +576,7 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
                         const auto rec = read_json(rec_path);
                         if (rec.has("air") && rec.at("air").boolean()) {
                             Reduced empty;
+                            empty.is_air = true;
                             for (int d = 0; d < 3; ++d) {
                                 empty.nodes[d] = (w.shape[d]+s.ratio-1)/s.ratio;
                                 empty.lo[d] = (w.lo[d]-base[d])/s.ratio;
@@ -592,32 +616,46 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
         }
         if (error) std::rethrow_exception(error);
         for (Index k = 0; k < members.size(); ++k) {
-            const auto channels = fresh[k]->embedding_channels;
-            if (embedding_channels && *embedding_channels != channels) {
-                // No tile can establish which layout was correct. Keep the
-                // archives for inspection, but retry the whole unsealed grid.
-                if (!sealed) for (const auto& w : s.windows) fs::remove(tiles/(w.id+".json"));
-                throw std::runtime_error("inconsistent winding embedding channels at " + s.windows[members[k]].id);
+            if (!fresh[k]->is_air) {
+                const auto channels = fresh[k]->embedding_channels;
+                if (embedding_channels && *embedding_channels != channels) {
+                    // No tile can establish which layout was correct. Keep the
+                    // archives for inspection, but retry the whole unsealed grid.
+                    if (!sealed) for (const auto& w : s.windows) fs::remove(tiles/(w.id+".json"));
+                    throw std::runtime_error("inconsistent winding embedding channels at " + s.windows[members[k]].id);
+                }
+                embedding_channels = channels;
             }
-            embedding_channels = channels;
-            loaded[members[k]] = std::move(fresh[k]);
+            const Index idx = members[k];
+            loaded[idx] = std::move(fresh[k]);
+            grid[{node_lo[idx][1] / cell_y, node_lo[idx][2] / cell_x}].push_back(idx);
         }
-        // Pairs with a partner in this layer or the layer below, each pair once.
-        std::vector<std::pair<Index,Index>> pairs;
+        // Pairs with an overlapping partner in this layer or an active earlier layer, each pair once.
+        std::vector<std::pair<Index, Index>> pairs;
         for (const auto i : members) {
-            const auto& key = s.windows[i].key;
-            for (int dz = -1; dz <= 0; ++dz)
-                for (int dy = -1; dy <= 1; ++dy)
-                    for (int dx = -1; dx <= 1; ++dx) {
-                        if (dz == 0 && (dy < 0 || (dy == 0 && dx <= 0))) continue;
-                        if ((dz < 0 && (key[0] == 0 || previous != key[0]-1)) ||
-                            (dy < 0 && key[1] == 0) || (dx < 0 && key[2] == 0)) continue;
-                        const Dims other{key[0]+Index(dz), key[1]+Index(dy), key[2]+Index(dx)};
-                        const auto found = by_key.find(other);
-                        if (found == by_key.end() || !loaded.count(found->second)) continue;
-                        pairs.emplace_back(std::min(i, found->second), std::max(i, found->second));
+            const Index by_lo = (node_lo[i][1] / cell_y > 0) ? (node_lo[i][1] / cell_y - 1) : 0;
+            const Index by_hi = (node_hi[i][1] - 1) / cell_y;
+            const Index bx_lo = (node_lo[i][2] / cell_x > 0) ? (node_lo[i][2] / cell_x - 1) : 0;
+            const Index bx_hi = (node_hi[i][2] - 1) / cell_x;
+            for (Index by = by_lo; by <= by_hi; ++by) {
+                for (Index bx = bx_lo; bx <= bx_hi; ++bx) {
+                    const auto it = grid.find({by, bx});
+                    if (it == grid.end()) continue;
+                    for (const Index j : it->second) {
+                        if (node_lo[j][0] == z && j <= i) continue;
+                        bool overlaps = true;
+                        for (int d = 0; d < 3; ++d) {
+                            const Index lo = std::max(node_lo[i][d], node_lo[j][d]);
+                            const Index hi = std::min(node_hi[i][d], node_hi[j][d]);
+                            if (hi <= lo + 1) { overlaps = false; break; }
+                        }
+                        if (overlaps) pairs.emplace_back(std::min(i, j), std::max(i, j));
                     }
+                }
+            }
         }
+        std::sort(pairs.begin(), pairs.end());
+        pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
         std::vector<double> weights(pairs.size());
         next = 0;
         const auto couple = [&] {
@@ -639,7 +677,6 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
         if (error) std::rethrow_exception(error);
         for (Index k = 0; k < pairs.size(); ++k)
             if (weights[k] != 0) edges.push_back({pairs[k].first, pairs[k].second, weights[k]});
-        previous = z;
     }
     // The solver orders ties by manifest index, as the Python spanning forest does.
     std::sort(edges.begin(), edges.end(), [](const prep::Edge& a, const prep::Edge& b) {
@@ -688,7 +725,7 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
     Json::Object audit;
     audit["mode"] = Json(std::string("native_window_grid"));
     audit["tile_count"] = whole(n);
-    audit["embedding_channels"] = whole(*embedding_channels);
+    audit["embedding_channels"] = whole(embedding_channels.value_or(0));
     audit["overlap_edges"] = whole(pair_count);
     audit["frustrated_edges"] = whole(frustrated);
     audit["frustrated_edge_fraction"] = real(pair_count ? double(frustrated)/double(pair_count) : 0.);
@@ -938,10 +975,10 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
                                 for (Index k = 0; k < b.windows.size(); ++k) {
                                     if (b.air[k]) {
                                         ++air;
-                                        written.push({b.windows[k], {}, sha256(b.ct[k].data(), b.ct[k].size()), device});
+                                        written.push({b.windows[k], {}, sha256(b.ct[k].data(), b.ct[k].size()), device, true});
                                     } else {
                                         written.push({b.windows[k], std::move(archives[k]),
-                                                      sha256(b.ct[k].data(), b.ct[k].size()), device});
+                                                      sha256(b.ct[k].data(), b.ct[k].size()), device, false});
                                     }
                                 }
                             } else {
@@ -949,7 +986,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
                                 for (Index k = 0; k < b.windows.size(); ++k) {
                                     if (b.air[k]) ++air;
                                     written.push({b.windows[k], std::move(archives[k]),
-                                                  sha256(b.ct[k].data(), b.ct[k].size()), device});
+                                                  sha256(b.ct[k].data(), b.ct[k].size()), device, b.air[k] != 0});
                                 }
                             }
                         }
@@ -964,7 +1001,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
                             const auto t0 = Clock::now();
                             const auto& w = *r.window;
                             const bool do_sync = !s.fast_fsync;
-                            if (s.sparse_air && r.archive.empty()) {
+                            if (s.sparse_air && r.air) {
                                 auto rec_obj = Json::Object{
                                     {"schema", Json(std::string("sprezzatura-winding-window-v2"))},
                                     {"id", Json(w.id)}, {"lo_zyx", triple(w.lo)}, {"shape_zyx", triple(w.shape)},
@@ -975,6 +1012,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
                                 std::lock_guard lock(written_meta_guard);
                                 written_meta.emplace(w.id, WrittenHashes{std::string(), digest(rec_text)});
                             } else {
+                                require(!r.archive.empty(), "empty winding tile archive");
                                 const auto archive = tiles/(w.id+".npz");
                                 const auto arch_hash = sha256(r.archive.data(), r.archive.size());
                                 write_atomic(archive, r.archive.data(), r.archive.size(), do_sync);
@@ -1035,10 +1073,16 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
             rec_file_hash = cached->second.record_sha256;
         } else {
             const auto record_path = tiles/(w.id+".json");
-            archive_hash = file_hash(tiles/(w.id+".npz"));
             const auto record = read_json(record_path);
-            require(record.at("sha256").str() == archive_hash && record.at("run_sha256").str() == run_hash,
-                    "winding tile changed during synchronisation");
+            if (s.sparse_air && record.has("air") && record.at("air").boolean()) {
+                require(record.at("sha256").str().empty() && record.at("run_sha256").str() == run_hash,
+                        "winding air record changed during synchronisation");
+                archive_hash.clear();
+            } else {
+                archive_hash = file_hash(tiles/(w.id+".npz"));
+                require(record.at("sha256").str() == archive_hash && record.at("run_sha256").str() == run_hash,
+                        "winding tile changed during synchronisation");
+            }
             rec_file_hash = file_hash(record_path);
         }
         record_hashes += rec_file_hash;

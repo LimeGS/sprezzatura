@@ -405,14 +405,18 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
         const auto ay = tile_axis(lo[1], hi[1], o.wsm_window, o.wsm_overlap, ratio);
         const auto ax = tile_axis(lo[2], hi[2], o.wsm_window, o.wsm_overlap, ratio);
         List windows;
-        for (const auto& [wz, dz] : az)
-            for (const auto& [wy, dy] : ay)
-                for (const auto& [wx, dx] : ax)
+        for (std::size_t iz = 0; iz < az.size(); ++iz)
+            for (std::size_t iy = 0; iy < ay.size(); ++iy)
+                for (std::size_t ix = 0; ix < ax.size(); ++ix) {
+                    const auto [wz, dz] = az[iz];
+                    const auto [wy, dy] = ay[iy];
+                    const auto [wx, dx] = ax[ix];
                     windows.push_back(Json(Object{
-                        {"id", Json(make_format_id(wz, wy, wx))},
+                        {"id", Json(make_format_id(iz, iy, ix))},
                         {"lo_zyx", triple({wz, wy, wx})},
                         {"shape_zyx", triple({dz, dy, dx})},
                     }));
+                }
         Object plan_doc{
             {"schema", Json(std::string("winding-surface-scroll-v1"))},
             {"recipe", Json(std::string("atlas-winding-scroll-reduced-v1"))},
@@ -423,7 +427,10 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
             {"frame", Json(o.frame)},
             {"windows", Json(std::move(windows))},
         };
-        if (o.wsm_air_max) plan_doc["air_max"] = num(*o.wsm_air_max);
+        if (o.wsm_air_max) {
+            require(std::isfinite(*o.wsm_air_max), "wsm_air_max must be finite");
+            if (*o.wsm_air_max >= 0.0) plan_doc["air_max"] = num(*o.wsm_air_max);
+        }
         const Path winding_dir = root / "winding";
         const Path plan_dir = winding_dir / "winding-surface";
         fs::create_directories(plan_dir);

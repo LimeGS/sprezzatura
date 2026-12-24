@@ -3178,7 +3178,7 @@
     "wsm-overlap": {"type": "integer", "required": false, "description": "Nominal WSM window overlap in CT voxels.", "default": 32},
     "wsm-batch": {"type": "integer", "required": false, "description": "WSM windows per batch.", "default": 1},
     "wsm-ratio": {"type": "integer", "required": false, "description": "CT voxels per field node when field-spacing-um is unset.", "default": 2},
-    "wsm-air-max": {"type": "number", "required": false, "description": "Optional air threshold for WSM windows."},
+    "wsm-air-max": {"type": "number", "required": false, "description": "Air threshold for WSM windows (negative disables air skipping).", "default": 0},
     "fibres-model": {"type": "path", "required": false, "description": "Qual V2 or fibre U-Net checkpoint path."},
     "fibres-sha256": {"type": "string", "required": false, "description": "Fibre checkpoint SHA-256 or alias fibre-v2."},
     "tracer": {"type": "string", "required": false, "enum": ["ridge", "qual"], "description": "Fibre tracer selection.", "default": "ridge"},

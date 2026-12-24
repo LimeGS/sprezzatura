@@ -361,7 +361,113 @@ void resource_cases(const Path& root) {
     check(pool.submit([]{return 5;}).get()==5,"pool recovery");
 }
 
+void voxel_offset_ids_case(const Path& root, const Path& self) {
+    const Path sub = root / "voxel-ids";
+    fs::create_directories(sub / "plan" / "winding-surface");
+    write_ct(sub);
+    const auto zs = starts(Z), ys = starts(Y), xs = starts(X);
+    std::string windows;
+    for (Index a = 0; a < zs.size(); ++a)
+        for (Index b = 0; b < ys.size(); ++b)
+            for (Index c = 0; c < xs.size(); ++c) {
+                char id[64];
+                std::snprintf(id, sizeof id, "w%05zu_%05zu_%05zu", zs[a], ys[b], xs[c]);
+                if (!windows.empty()) windows += ",";
+                windows += std::string(R"({"id":")") + id + R"(","lo_zyx":[)" + std::to_string(zs[a]) +
+                           "," + std::to_string(ys[b]) + "," + std::to_string(xs[c]) +
+                           R"(],"shape_zyx":[32,32,32]})";
+            }
+    std::ofstream(sub / "plan" / "winding-surface" / "PLAN.json")
+        << R"({"schema":"winding-surface-scroll-v1","recipe":"atlas-winding-scroll-reduced-v1",)"
+        << R"("ratio":2,"window":32,"overlap":8,"batch":3,"compile":false,"invalid_value":0,)"
+        << R"("air_max":null,"model_path":null,"voxel_spacing_um":8.0,"origin_xyz":[0,0,0],)"
+        << R"("frame":"synthetic","windows":[)" << windows << "]}";
+    const std::string config = R"({"schema":"sprezzatura-winding-v1","ct":"ct.npy","readers":2,"batch":4})";
+    const auto res = run(sub, self, "flip,flip", config);
+    check(res.at("status").str() == "READY", "voxel-ids run not ready");
+    const auto folder = sub / "plan" / "winding-surface";
+    const auto manifest = read_json(folder / "winding_tiles.json");
+    const auto& sync = manifest.at("sync");
+    check(sync.at("overlap_edges").size_value() > 0, "voxel-ids overlap_edges must be positive");
+    check(sync.at("frustrated_edges").size_value() == 0, "voxel-ids frustrated_edges must be zero");
+    const auto& tiles = manifest.at("tiles").array();
+    const auto& signs = manifest.at("tile_signs").array();
+    const Index total = zs.size() * ys.size() * xs.size();
+    const Index air = ys.size() * xs.size();
+    check(tiles.size() == total && signs.size() == total, "voxel-ids tile count");
+    Index checked = 0, flipped = 0;
+    for (Index i = 0; i < total; ++i) {
+        const auto archive = folder / tiles[i].at("path").str();
+        const auto prob = load_npz(archive, "surface_prob");
+        const auto phase = load_npz(archive, "phase");
+        double weighted = 0;
+        for (Index k = 0; k < prob.data.size(); ++k) weighted += prob.data[k] * phase.data[k];
+        if (weighted == 0) continue;
+        const int want = weighted > 0 ? 1 : -1;
+        check(int(signs[i].number()) == want, "voxel-ids sign mismatch for " + tiles[i].at("id").str());
+        ++checked;
+        flipped += want < 0;
+    }
+    check(checked == total - air, "voxel-ids checked count");
+    check(flipped > 0 && flipped < checked, "voxel-ids flipped tile count");
+}
+
+void sparse_air_case(const Path& root, const Path& self) {
+    const Path sub = root / "sparse-air";
+    fs::create_directories(sub / "plan" / "winding-surface");
+    write_ct(sub);
+    const auto zs = starts(Z), ys = starts(Y), xs = starts(X);
+    std::string windows;
+    for (Index a = 0; a < zs.size(); ++a)
+        for (Index b = 0; b < ys.size(); ++b)
+            for (Index c = 0; c < xs.size(); ++c) {
+                char id[64];
+                std::snprintf(id, sizeof id, "w%04zu_%04zu_%04zu", a, b, c);
+                if (!windows.empty()) windows += ",";
+                windows += std::string(R"({"id":")") + id + R"(","lo_zyx":[)" + std::to_string(zs[a]) +
+                           "," + std::to_string(ys[b]) + "," + std::to_string(xs[c]) +
+                           R"(],"shape_zyx":[32,32,32]})";
+            }
+    std::ofstream(sub / "plan" / "winding-surface" / "PLAN.json")
+        << R"({"schema":"winding-surface-scroll-v1","recipe":"atlas-winding-scroll-reduced-v1",)"
+        << R"("ratio":2,"window":32,"overlap":8,"batch":3,"compile":false,"invalid_value":0,)"
+        << R"("air_max":0,"model_path":null,"voxel_spacing_um":8.0,"origin_xyz":[0,0,0],)"
+        << R"("frame":"synthetic","windows":[)" << windows << "]}";
+    const std::string config = R"({"schema":"sprezzatura-winding-v1","ct":"ct.npy","readers":2,"batch":4,"sparse_air":true})";
+    const auto res = run(sub, self, "flip,flip", config);
+    check(res.at("status").str() == "READY", "sparse-air run not ready");
+    const auto folder = sub / "plan" / "winding-surface";
+    const auto manifest = read_json(folder / "winding_tiles.json");
+    const auto& sync = manifest.at("sync");
+    check(sync.at("overlap_edges").size_value() > 0, "sparse-air overlap_edges must be positive");
+    check(sync.at("frustrated_edges").size_value() == 0, "sparse-air frustrated_edges must be zero");
+    check(sync.at("embedding_channels").size_value() == 2, "sparse-air embedding channels must come from live tiles");
+    const auto& tiles = manifest.at("tiles").array();
+    const Index air_expected = ys.size() * xs.size();
+    Index air_seen = 0;
+    for (const auto& t : tiles) {
+        const auto id = t.at("id").str();
+        const auto arch = folder / t.at("path").str();
+        if (t.has("air") && t.at("air").boolean()) {
+            check(t.at("sha256").str().empty(), "sparse-air sha256 must be empty for " + id);
+            check(!fs::exists(arch), "sparse-air must not write npz for " + id);
+            ++air_seen;
+        } else {
+            check(fs::is_regular_file(arch), "sparse-air missing npz for live tile " + id);
+        }
+    }
+    check(air_seen == air_expected, "sparse-air tile count mismatch");
+    // Reopening a sealed sparse_air manifest must succeed without reading missing air NPZs.
+    std::ofstream(sub / "deny-start") << "1";
+    const auto reopen = run(sub, self, "flip,flip", config);
+    check(reopen.at("status").str() == "READY" && reopen.at("windows_inferred").size_value() == 0,
+          "sparse-air sealed reopen failed");
+    fs::remove(sub / "deny-start");
+}
+
 void cases(const Path& root, const Path& self) {
+    voxel_offset_ids_case(root, self);
+    sparse_air_case(root, self);
     write_ct(root);
     write_plan(root);
     // Batch four crosses the boundary at window 27 between live CT and pure air.

@@ -374,6 +374,10 @@ struct SolverConfig {
     std::string from_winding_manifest;
     size_t from_z0 = 0;
     size_t from_z1 = 0;
+    bool confidence_weights = true;
+    double unobserved_weight = 1e-4;
+    bool prob_peaks = false;
+    std::string prob_npy_path;
     std::string ct_pitch_path;
     bool persistent_bands = true;
     bool self_test = false;
@@ -456,6 +460,10 @@ inline const char* cli_usage() {
            "  --fmg 0|1                enable Full Multigrid warm-start (default 0)\n"
            "  --init-sol <path.npy>    warm-start initial solution (same or coarser shape)\n"
            "  --from-winding M Z0 Z1   ingest winding_tiles.json directly for Z in [Z0, Z1)\n"
+           "  --confidence-weights 0|1 match scroll prepare confidence weights (default 1)\n"
+           "  --unobserved-weight <d>  weight of unobserved nodes in (0, 1] (default 1e-4)\n"
+           "  --prob-peaks             apply 1D surface_prob peak-density pitch scaling\n"
+           "  --prob-npy <path.npy>    surface_prob volume for --prob-peaks without --from-winding\n"
            "  --ct-pitch <ct.npy>      GPU blind CT-guided local pitch scaling before inpaint\n"
            "  --fork-bands             use fork/exec per band instead of persistent GPU workers\n"
            "  --check-every <int>      graph replay batch size (default 10)\n"
@@ -542,6 +550,18 @@ inline SolverConfig parse_cli(int argc, char** argv) {
             cfg.from_z0 = static_cast<size_t>(parse_i64_strict(need_val(i, "--from-winding"), "from_z0"));
             cfg.from_z1 = static_cast<size_t>(parse_i64_strict(need_val(i, "--from-winding"), "from_z1"));
             check(cfg.from_z1 >= cfg.from_z0 + 2, "--from-winding requires Z1 >= Z0 + 2");
+        } else if (arg == "--confidence-weights") {
+            const long long cw = parse_i64_strict(need_val(i, "--confidence-weights"), "--confidence-weights");
+            check(cw == 0 || cw == 1, "--confidence-weights must be 0 or 1");
+            cfg.confidence_weights = (cw != 0);
+        } else if (arg == "--unobserved-weight") {
+            cfg.unobserved_weight = parse_double_strict(need_val(i, "--unobserved-weight"), "--unobserved-weight");
+            check(cfg.unobserved_weight > 0.0 && cfg.unobserved_weight <= 1.0,
+                  "--unobserved-weight must be in (0, 1]");
+        } else if (arg == "--prob-peaks") {
+            cfg.prob_peaks = true;
+        } else if (arg == "--prob-npy") {
+            cfg.prob_npy_path = need_val(i, "--prob-npy");
         } else if (arg == "--ct-pitch") {
             cfg.ct_pitch_path = need_val(i, "--ct-pitch");
         } else if (arg == "--fork-bands") {
@@ -658,6 +678,7 @@ inline SolverConfig parse_cli(int argc, char** argv) {
 
     const int modes = int(cfg.self_test) + int(cfg.benchmark) + int(cfg.plan_bands) + int(cfg.run_bands);
     check(modes <= 1, "cannot combine --self-test, --benchmark, --plan-bands, and --run-bands");
+    check(!(cfg.prob_peaks && !cfg.ct_pitch_path.empty()), "cannot combine --prob-peaks and --ct-pitch");
 
     if (cfg.self_test || cfg.benchmark || cfg.plan_bands) {
         check(pos.empty(), "unexpected positional arguments with --self-test/--benchmark/--plan-bands");

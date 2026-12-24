@@ -428,6 +428,97 @@ isolated the remaining ~`10-12%` radial slope deficit at `19.2 um`:
   instance** (`m:150485` is no longer available). Status remains **`NO_GO / BLOCKED`**
   and `physical_registration = PENDING`.
 
+### 6.4 Integrated `prob_peaks`, `sparse_air`, default `wsm_air_max=0`, CUDA solver and mesh audit (`m:11695`, `2x RTX 4090`)
+
+The remaining Stage 1–3 integration work landed on `feat/paris4-cuda-mg-pcg`
+and was validated on `m:11695` (`2x RTX 4090`, `sm_89`; logs outside Git at
+`/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_prob_peaks/`
+and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/`).
+Stage 1 fixed the `overlap_edges = 0` reduced-lattice bbox/spatial-hash bug
+and two `sparse_air` reopen/channel bugs in `winding_stream.cpp`, emitted
+contiguous `make_format_id(iz, iy, ix)` tile IDs, defaulted
+`ReconstructOptions::wsm_air_max` to `0.0` (negative disables), aligned
+`wsm_ridge_ingest.hpp` with `scroll prepare` (`--confidence-weights 1`,
+`--unobserved-weight 1e-4`), added `--prob-peaks` / `--prob-npy` (plus Control
+`[10]` in `--self-test`), and guarded `gal_parent_1d(f, fn, cn)` identity
+semi-coarsening. Local `sm_75` verification passed `10/10` controls
+(`SELF_TEST=PASS`, `[10] prob_peaks probes=60/165 p50=1.21429 mean_scale=1.18013`).
+
+Real Paris4 `19.2 um` (`44x2560x2944`, `331.6M` nodes, crop `8640:8832,1152:6272,1792:7680`,
+Z nodes `[32, 76)`, `inpaint=32`, `prob_peaks` 1D peak-density scaling) results:
+
+| Run | Air skipped / Sync frustrated | `n_obs` / `mean_scale` | Solver / wall | `true_rel` | `SAME` (n=23) med / max (`>0.25`) | `RELATIVE` med slope (`92/93/94/95/96/97`) | `adj_err` (n=90) med (`>0.50`) | `pair_err` (n=1462) med / max |
+| --- | --- | --- | --- | ---: | --- | --- | --- | --- |
+| `p11` (`guards=off`, CPU) | `0/1184` (no robust sync) | `88.81M` / `1.06727` | `400` it / `2,004.8 s` | `1.07e-8` | `0.0699 / 0.1615` (`0`) | `0.8210` (`0.936/0.956/0.730/0.125/0.912/0.469`) | `0.1429` (`8`) | `0.5535 / 3.8516` |
+| `p12` (`guards=safe`, CPU) | `0/1184`, `221/4405` (`5.02%`) | `88.81M` / `1.06694` | `400` it / `1,995.2 s` | `1.10e-8` | `0.0699 / 0.1617` (`0`) | `0.9418` (`0.932/0.952/0.774/1.064/0.900/0.988`) | `0.1104` (`2`) | `0.6578 / 3.0346` |
+| `p12_cuda` (`arith`, `maxiter=400`) | reused `p12` | `88.81M` / `1.06694` | `21.6 s` pcg / `42.1 s` wall | `1.44e-5` | — | — | — | — |
+| `p12_cuda` (`arith`, `maxiter=800`) | reused `p12` | `88.81M` / `1.06694` | `656` it / `35.5 s` pcg (`56.0 s` wall) | `5.18e-9` | `0.0699 / 0.1617` (`0`) | `0.9418` (`0.932/0.952/0.774/1.064/0.900/0.988`) | `0.1104` (`2`) | `0.6578 / 3.0346` |
+| `p13` (Pillar A + `air_max=0`, CUDA) | `376/1184`, `54/3033` (`1.78%`) | `88.70M` / `1.07975` | `730` it / `39.7 s` pcg (`60.2 s` wall) | `5.58e-9` | `0.0635 / 0.1576` (`0`) | `0.9327` (`0.930/0.953/0.801/1.080/0.890/0.936`) | `0.1279` (`2`) | `0.6528 / 3.0146` |
+
+Key findings from `m:11695`:
+
+- **CUDA speedup & parity (`p12_cuda` vs `p12` CPU):** `p12_cuda` (`12.9 GB`
+  VRAM, `38.9 B/node`, `--coarsen arith --fmg 1 --rtol 1e-8 --maxiter 800`)
+  reached `true_rel = 5.18e-9` in `35.5 s` pcg / `56.0 s` wall (`35.6x` faster
+  wall than CPU `1,995.2 s`). Across all `88,809,009` observed nodes:
+  `rel_l2 = 7.859e-8`, `med_abs = 7.273e-7`, `p95_abs = 4.145e-6`,
+  `max_abs = 2.660e-5`, `gpu_span = 124.263855` vs `cpu_span = 124.263861`.
+- **Pillar A + default `wsm_air_max=0` (`p13` vs `p12`):** `PLAN.json`
+  automatically set `air_max: 0`, skipping `376/1184` air windows. Inference
+  time dropped from `429.7 s` to `236.3 s` (`1.82x` faster; `p13` reconstruct
+  wall `260.4 s`, total end-to-end with CUDA solve `320.6 s` / `5.3 min`).
+  Frustrated overlap edges fell in count by `75.6%` (`221` -> `54`) and in
+  fraction by `64.5%` (`221/4405 = 5.02%` -> `54/3033 = 1.78%`; satisfied
+  affinity weight `99.9693%` -> `99.9668%`).
+- **`galerkin` limitation at `331.6M` nodes:** `--coarsen galerkin --fmg 1`
+  failed both before and after the `gal_parent_1d` identity fix with
+  `ERROR: 27pt coarsest matrix is not SPD in Cholesky` (attributed to `float32`
+  `atomicAdd` rounding across 9 dyadic levels; an FP64 Galerkin control run at
+  `331.6M` nodes has not yet been performed). Keep `--coarsen arith` as
+  default; no artificial diagonal shift was added.
+- **Production `engine/` Stage 3 integration:** ported `prob_peaks`
+  (`observations.hpp/.cpp`, `prepare_detail.hpp`, `prepare_grid.cpp`,
+  `recipe.cpp`), `sparse_air` import (`pipeline.hpp`, `winding_import.cpp`,
+  `recipe.cpp`, `prepare_grid.cpp`, `sweeps.cpp`), and matrix-free FP64
+  `StructuredDeviceCycle` (`engine/backends/cuda/structured_mg.cuh`, wired in
+  `field.cu` for `WF_FIELD_GEOMETRIC` without extra rows or reference
+  weights; free-even-knot injection with `coarse_dim = (n + 1) / 2`, diagonal
+  fallback for pathological masks, `projected_groups = 1`).
+  All `63/63` `build/release` targets and `7/7` local C++ workflow tests
+  passed (including cropped and 1-node-thick `sparse_air` parity).
+  Standalone 6-case `sm_89` parity on `m:11695` (`STRUCTURED_MG_CUDA=PASS`,
+  all `proj = 1`): `tiny_4x5x6_1pt` (`1` vs `55` Jacobi iters,
+  `rel_err = 6.354e-14`), `tiny_4x5x6_6face` (`1` vs `19`,
+  `rel_err = 1.765e-13`), `med_32x64x64_1pt` (`19` vs `670`,
+  `rel_err = 7.103e-14`), `med_32x64x64_6face` (`16` vs `267`,
+  `rel_err = 5.964e-13`), `odd_13x17x31_int_fixed` (`34` vs `136`,
+  `rel_err = 2.973e-13`), and `even_fixed_16x16x16` (`61` vs `61`,
+  `rel_err = 1.926e-16`).
+- **Stage 2C mesh extraction & audit (`p12_cuda_800`, `slab_cells: 16`, `lscm`):**
+  - Full-slab crossing stats at levels `-62`, `-38`, `-18`: `339,858`
+    (`22.4%` 8/8 obs, `73.2%` >=1 obs, `~79.8 mm^2`), `487,074` (`26.5%` /
+    `81.3%`, `~113.8 mm^2`), and `541,432` (`21.6%` / `71.9%`, `~138.3 mm^2`).
+    Full-slab `sprezzatura run` failed on all three levels with
+    `nonmanifold vertex fan`.
+  - Cropped `44x64x64` runs: `lvl_62_s64_516_1007` (`obs_frac = 0.622`,
+    `run_rc = 0`) produced `1,892` vertices, `2,178` faces, `109` components
+    (`largest = 325`), `0.0737 mm^2`, trilinear field residual
+    `med = 4.26e-5 / p95 = 0.00320 / max = 0.01066` sheets (`max_edge = 27.98 um`,
+    `obs8 = 66.0%`), but `audit-surface` failed with
+    `covered pixel outside the triangulation`. `lvl_38_s64_1566_2493`
+    (`obs_frac = 0.698`, `run_rc = 0`) produced `8,500` vertices, `15,290`
+    faces, `25` components (`largest = 4,718`), `0.5936 mm^2`, trilinear residual
+    `med = 0.000375 / p95 = 0.00489 / max = 0.01336` sheets (`max_edge = 31.98 um`,
+    `obs8 = 91.6%`), but `audit-surface` failed with
+    `surface distortion exceeds limit` at `max_stretch = 1.5` (diagnostic
+    `max_stretch = 10.0` reported `inconsistent normal or folded UV cell`).
+    All `18` cropped `lvl_18` candidates failed with
+    `overlapping or touching nonlocal UV triangles` or `nonmanifold vertex fan`.
+
+Status remains **`NO_GO / BLOCKED`** and `physical_registration = PENDING`
+pending full-Z scaling, manifold single-sheet surface extraction/audit passing
+`AUDIT.json`, independent physical registration, and release qualification.
+
 ## 7. Evidence registry
 
 | Evidence directory | Key result | Manifest SHA-256 | Independent review |
@@ -440,6 +531,8 @@ isolated the remaining ~`10-12%` radial slope deficit at `19.2 um`:
 | `build/evidence/ring34z17.mkZYvlzW` | 17-plane 34.56 um 3D solve | `de67e6bb3ce7b18bb5dadc8a15c171c0f2f5ea02a3806b667ee43184e6c12279` | PASS |
 | `build/evidence/ring34z33.Ym2tf6G7` | 33-plane 34.56 um 3D solve | `9eb462d5791abf76aecdb6aee7ac4d753383aaa35f3b2d778fea68ce3a48e822` | PASS |
 | `build/evidence/ring34rob.R8dzJCN1` | Huber delta=0.1 inactive + trilinear negative | `9a367318ab1a766151f13f92a86f72b390296291c59e9480942bb743334caed7` | PASS |
+| `m11695_prob_peaks/` (outside Git) | `p11` (`guards=off`) & `p12` (`guards=safe`) CPU `19.2 um` `prob_peaks` | Logs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_prob_peaks/` | — |
+| `m11695_cuda_integrated/` (outside Git) | `p12_cuda` (`35.6x`), `p13` (`air_max=0`, `1.82x` infer), `StructuredDeviceCycle` `sm_89`, Stage 2C mesh audit | Logs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/` | `PASS_WITH_NOTES` (`Scientific Diff Reviewer`) |
 
 State records are mirrored in `records/state.json` under
 `parity_b16108f.fibre_turns.paris4_band` and in

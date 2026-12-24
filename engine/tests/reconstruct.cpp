@@ -352,6 +352,98 @@ void test_nn_pipeline(const Path& cli, const Path& worker) {
     for (std::size_t i = 0; i + 1 < sealed_bad.size(); ++i)
         if (sealed_bad[i] == "--wsm-sha256") sealed_bad[i + 1] = wrong_pin;
     (void)run(sealed_bad, {}, {}, 120, "SHA-256 mismatch");
+
+    // 4) Multi-window winding reconstruct emits contiguous grid IDs and real overlap edges.
+    {
+        Array ct_multi{{32, 32, 48}, std::vector<double>(32 * 32 * 48)};
+        for (std::size_t z = 0; z < 32; ++z)
+            for (std::size_t y = 0; y < 32; ++y)
+                for (std::size_t x = 0; x < 48; ++x)
+                    ct_multi.data[(z * 32 + y) * 48 + x] =
+                        ((x == 23 || x == 39) && std::abs(static_cast<int>(y) - 16) <= 4)
+                            ? 240.0
+                            : static_cast<double>(10 + 3 * x + z);
+        save_array("ct_multi.npy", ct_multi, "|u1");
+        Args multi{cli, "reconstruct",
+                   "--ct", "ct_multi.npy",
+                   "--voxel-um", "8",
+                   "--frame", "synthetic/ramp-multi",
+                   "--provider", worker,
+                   "--device", "cpu",
+                   "--wsm", "ramp.pt",
+                   "--wsm-sha256", wsm_pin,
+                   "--wsm-window", "32",
+                   "--wsm-overlap", "8",
+                   "--wsm-ratio", "2",
+                   "--until", "winding",
+                   "--output", "multi-wsm"};
+        const auto mout = parse_json(run(multi, {}, {}, 180));
+        check(mout.at("status").str() == "COMPLETE", "multi-wsm status");
+        check(mout.at("stages").at("winding").at("windows").size_value() == 2, "multi-wsm window count");
+        const auto plan = read_json("multi-wsm/winding/winding-surface/PLAN.json");
+        const auto& wins = plan.at("windows").array();
+        check(wins.size() == 2 &&
+                  wins[0].at("id").str() == "w00000_00000_00000" &&
+                  wins[1].at("id").str() == "w00000_00000_00001",
+              "multi-wsm contiguous grid IDs");
+        const auto tiles = read_json("multi-wsm/winding/winding-surface/winding_tiles.json");
+        check(tiles.at("sync").at("overlap_edges").size_value() == 1, "multi-wsm overlap_edges == 1");
+        check(tiles.at("sync").at("frustrated_edges").size_value() == 0, "multi-wsm frustrated_edges == 0");
+    }
+
+    // 5) Default wsm_air_max == 0 skips all-zero uint8 windows; negative disables air skipping.
+    {
+        Array ct_air{{32, 32, 64}, std::vector<double>(32 * 32 * 64, 0.0)};
+        for (std::size_t z = 0; z < 32; ++z)
+            for (std::size_t y = 0; y < 32; ++y)
+                for (std::size_t x = 0; x < 32; ++x)
+                    ct_air.data[(z * 32 + y) * 64 + x] =
+                        (x == 23 && std::abs(static_cast<int>(y) - 16) <= 4)
+                            ? 240.0
+                            : static_cast<double>(10 + 3 * x + z);
+        save_array("ct_air.npy", ct_air, "|u1");
+
+        Args def_air{cli, "reconstruct",
+                     "--ct", "ct_air.npy",
+                     "--voxel-um", "8",
+                     "--frame", "synthetic/air-default",
+                     "--provider", worker,
+                     "--device", "cpu",
+                     "--wsm", "ramp.pt",
+                     "--wsm-sha256", wsm_pin,
+                     "--wsm-window", "32",
+                     "--wsm-overlap", "8",
+                     "--wsm-ratio", "2",
+                     "--until", "winding",
+                     "--output", "air-default"};
+        const auto dout = parse_json(run(def_air, {}, {}, 180));
+        check(dout.at("status").str() == "COMPLETE", "air-default status");
+        const auto dplan = read_json("air-default/winding/winding-surface/PLAN.json");
+        check(dplan.has("air_max") && dplan.at("air_max").number() == 0.0, "air-default PLAN air_max == 0");
+        const auto dtiles = read_json("air-default/winding/winding-surface/winding_tiles.json");
+        check(dtiles.at("sync").at("overlap_edges").size_value() > 0, "air-default overlap_edges > 0");
+        const auto& dwins = dplan.at("windows").array();
+        check(dwins.size() == 3, "air-default expected 3 windows");
+        const auto dprob_air = wf::flow::load_npz(
+            "air-default/winding/winding-surface/tiles/w00000_00000_00002.npz", "surface_prob");
+        double dmax_air = 0.0;
+        for (double v : dprob_air.data) dmax_air = std::max(dmax_air, std::abs(v));
+        check(dmax_air == 0.0, "air-default trailing zero window must be skipped as air");
+
+        Args no_air = def_air;
+        no_air.back() = "air-disabled";
+        no_air.push_back("--wsm-air-max");
+        no_air.push_back("-1");
+        const auto nout = parse_json(run(no_air, {}, {}, 180));
+        check(nout.at("status").str() == "COMPLETE", "air-disabled status");
+        const auto nplan = read_json("air-disabled/winding/winding-surface/PLAN.json");
+        check(!nplan.has("air_max"), "air-disabled PLAN must omit air_max");
+        const auto nprob_air = wf::flow::load_npz(
+            "air-disabled/winding/winding-surface/tiles/w00000_00000_00002.npz", "surface_prob");
+        double nmax_air = 0.0;
+        for (double v : nprob_air.data) nmax_air = std::max(nmax_air, std::abs(v));
+        check(nmax_air > 0.0, "air-disabled trailing zero window must be inferred");
+    }
 }
 
 } // namespace

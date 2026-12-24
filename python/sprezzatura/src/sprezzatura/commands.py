@@ -3110,7 +3110,7 @@ def reconstruct(
     wsm_overlap: --wsm-overlap. Nominal WSM window overlap in CT voxels. Default 32.
     wsm_batch: --wsm-batch. WSM windows per batch. Default 1.
     wsm_ratio: --wsm-ratio. CT voxels per field node when field-spacing-um is unset. Default 2.
-    wsm_air_max: --wsm-air-max. Optional air threshold for WSM windows.
+    wsm_air_max: --wsm-air-max. Air threshold for WSM windows (negative disables air skipping). Default 0.
     fibres_model: --fibres-model. Qual V2 or fibre U-Net checkpoint path.
     fibres_sha256: --fibres-sha256. Fibre checkpoint SHA-256 or alias fibre-v2.
     tracer: --tracer. Fibre tracer selection. Default ridge.

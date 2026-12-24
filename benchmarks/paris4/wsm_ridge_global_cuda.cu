@@ -4859,6 +4859,42 @@ static int run_self_tests(const SolverConfig& base_cfg) {
                   << " ct_pitch_tx=" << h_tx[plane + nx + 8] << " PASS\n";
     }
 
+    // Control 10: 1D surface_prob peak-density pitch scaling (compressed target -> 1.25x).
+    {
+        const size_t nz = 20, ny = 32, nx = 96, plane = ny * nx, nodes = nz * plane;
+        const double sp = 19.2;
+        const double period_nodes = 6.0;
+        const double true_rate = 1.0 / (period_nodes * sp);
+        const double under_rate = 0.80 * true_rate;
+        std::vector<float> h_P(nodes, 0.0f), h_Tx(nodes, 0.0f), h_Ty(nodes, 0.0f), h_Tz(nodes, 0.0f);
+        std::vector<uint8_t> h_O(nodes, 0);
+        constexpr double kTwoPi = 6.28318530717958647692;
+        for (size_t z = 0; z < nz; ++z)
+            for (size_t y = 0; y < ny; ++y)
+                for (size_t x = 0; x < nx; ++x) {
+                    const size_t i = z * plane + y * nx + x;
+                    const double wave = 0.5 + 0.5 * std::cos(kTwoPi * double(x) / period_nodes);
+                    const float p = static_cast<float>(0.85 * std::pow(wave, 4.0));
+                    h_P[i] = p;
+                    if (p >= 0.20f) {
+                        h_O[i] = 1u;
+                        h_Tx[i] = static_cast<float>(under_rate);
+                    }
+                }
+        wsm_ridge::ProbPeaksStats pst{};
+        wsm_ridge::apply_prob_peaks_inplace(nz, ny, nx, sp, h_P, h_O, h_Tx, h_Ty, h_Tz, &pst);
+        check(pst.probes_valid > 0, "prob_peaks self-test produced zero valid probes");
+        check(std::abs(pst.mean_obs_scale - 1.25) < 0.08,
+              "prob_peaks mean_obs_scale mismatch: " + std::to_string(pst.mean_obs_scale));
+        for (size_t i = 0; i < nodes; ++i) {
+            if (!h_O[i]) check(h_Tx[i] == 0.0f && h_Ty[i] == 0.0f && h_Tz[i] == 0.0f,
+                               "prob_peaks modified unobserved node");
+            else check(h_Ty[i] == 0.0f && h_Tz[i] == 0.0f, "prob_peaks altered zero transverse components");
+        }
+        std::cout << "  [10] prob_peaks probes=" << pst.probes_valid << "/" << pst.probes_total
+                  << " p50=" << pst.p50 << " mean_scale=" << pst.mean_obs_scale << " PASS\n";
+    }
+
     CUDA_CHECK(cudaStreamDestroy(stream));
     std::cout << "SELF_TEST=PASS\n";
     return 0;
@@ -5594,15 +5630,29 @@ static int solve_single_band_inproc(const SolverConfig& cfg_in, bool quiet_logs)
     std::vector<PairStencil64> l0_stencils;
 
     if (!cfg.from_winding_manifest.empty()) {
-        const auto ing = wsm_ridge::ingest_winding_manifest_band(
-            cfg.from_winding_manifest, cfg.from_z0, cfg.from_z1);
+        auto ing = wsm_ridge::ingest_winding_manifest_band(
+            cfg.from_winding_manifest, cfg.from_z0, cfg.from_z1,
+            cfg.confidence_weights, cfg.unobserved_weight, 0.2, cfg.prob_peaks);
         nz = ing.nz; ny = ing.ny; nx = ing.nx;
         cfg.ox = ing.ox; cfg.oy = ing.oy; cfg.oz = ing.oz; cfg.sp = ing.sp;
         const size_t nodes = nz * ny * nx;
         if (!quiet_logs) {
             std::cout << "from_winding tiles_used=" << ing.tiles_used
                       << " air_skipped=" << ing.tiles_skipped_air
+                      << " conf_w=" << (cfg.confidence_weights ? 1 : 0)
+                      << " unobs_w=" << cfg.unobserved_weight
                       << " dims=" << nz << "x" << ny << "x" << nx << " sp=" << cfg.sp << std::endl;
+        }
+        if (cfg.prob_peaks) {
+            wsm_ridge::ProbPeaksStats pst{};
+            wsm_ridge::apply_prob_peaks_inplace(nz, ny, nx, cfg.sp, ing.P, ing.O, ing.Tx, ing.Ty, ing.Tz, &pst);
+            ing.P.clear();
+            ing.P.shrink_to_fit();
+            if (!quiet_logs) {
+                std::cout << "prob_peaks probes_valid=" << pst.probes_valid << "/" << pst.probes_total
+                          << " raw_p10=" << pst.p10 << " p50=" << pst.p50 << " p90=" << pst.p90
+                          << " mean_obs_scale=" << pst.mean_obs_scale << " n_obs=" << pst.n_obs << std::endl;
+            }
         }
         if (cfg.alpha_fib > 0.0 && cfg.pairs_path != "none") {
             raw_pairs = wsm_ridge::load_pairs_bin(cfg.pairs_path, cfg.min_w, cfg.max_lag);
@@ -5647,7 +5697,43 @@ static int solve_single_band_inproc(const SolverConfig& cfg_in, bool quiet_logs)
             }
         }
         check_device_vram_or_throw(cfg, nz, ny, nx, cfg.inpaint_passes, l0_stencils.size());
-        upload_target_soa_from_npy(T_arr, nodes, d_Tx, d_Ty, d_Tz, stream);
+        if (cfg.prob_peaks) {
+            check(!cfg.prob_npy_path.empty(), "--prob-peaks without --from-winding requires --prob-npy");
+            const MappedNpy P_arr(cfg.prob_npy_path);
+            check(P_arr.shape().size() == 3 && P_arr.shape()[0] == nz &&
+                  P_arr.shape()[1] == ny && P_arr.shape()[2] == nx, "--prob-npy shape mismatch");
+            std::vector<float> h_Tx(nodes), h_Ty(nodes), h_Tz(nodes), h_P(nodes);
+            std::vector<uint8_t> h_O(nodes);
+            const bool t_f8 = (T_arr.descr() == "<f8");
+            const bool p_f8 = (P_arr.descr() == "<f8");
+            #pragma omp parallel for schedule(static)
+            for (size_t i = 0; i < nodes; ++i) {
+                if (t_f8) {
+                    const double* td = T_arr.data<double>() + 3 * i;
+                    h_Tx[i] = static_cast<float>(td[0]);
+                    h_Ty[i] = static_cast<float>(td[1]);
+                    h_Tz[i] = static_cast<float>(td[2]);
+                } else {
+                    const float* tf = T_arr.data<float>() + 3 * i;
+                    h_Tx[i] = tf[0]; h_Ty[i] = tf[1]; h_Tz[i] = tf[2];
+                }
+                h_P[i] = p_f8 ? static_cast<float>(P_arr.data<double>()[i]) : P_arr.data<float>()[i];
+                h_O[i] = O_arr.data<uint8_t>()[i];
+            }
+            wsm_ridge::ProbPeaksStats pst{};
+            wsm_ridge::apply_prob_peaks_inplace(nz, ny, nx, cfg.sp, h_P, h_O, h_Tx, h_Ty, h_Tz, &pst);
+            if (!quiet_logs) {
+                std::cout << "prob_peaks probes_valid=" << pst.probes_valid << "/" << pst.probes_total
+                          << " raw_p10=" << pst.p10 << " p50=" << pst.p50 << " p90=" << pst.p90
+                          << " mean_obs_scale=" << pst.mean_obs_scale << " n_obs=" << pst.n_obs << std::endl;
+            }
+            d_Tx.alloc(nodes); d_Ty.alloc(nodes); d_Tz.alloc(nodes);
+            CUDA_CHECK(cudaMemcpyAsync(d_Tx.ptr, h_Tx.data(), nodes * sizeof(float), cudaMemcpyHostToDevice, stream));
+            CUDA_CHECK(cudaMemcpyAsync(d_Ty.ptr, h_Ty.data(), nodes * sizeof(float), cudaMemcpyHostToDevice, stream));
+            CUDA_CHECK(cudaMemcpyAsync(d_Tz.ptr, h_Tz.data(), nodes * sizeof(float), cudaMemcpyHostToDevice, stream));
+        } else {
+            upload_target_soa_from_npy(T_arr, nodes, d_Tx, d_Ty, d_Tz, stream);
+        }
         upload_f32_from_npy(W_arr, nodes, d_W, stream);
         upload_u8_from_npy(O_arr, nodes, d_O, stream);
     }

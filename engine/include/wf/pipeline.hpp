@@ -42,6 +42,7 @@ struct Predictions {
     Source feather;  ///< Optional feather weights for winding cuts.
     Source gradient;  ///< Stored phase gradient of a reduced whole-scroll tile.
     int sign = 0;  ///< Global sign (+1 or -1) of a reduced whole-scroll tile, or 0.
+    bool air = false;  ///< True for sparse-air manifest tiles without an NPZ archive.
 };
 /// One tile of a merge recipe.
 struct TileInput {
@@ -126,6 +127,8 @@ struct Recipe {
     Geometry ct_pitch_geometry;  ///< Placement of `ct_pitch.ct` (`ct_pitch.ct_grid`, defaults to field `grid`).
     bool ct_pitch_has_grid = false;  ///< True when `ct_pitch.ct_grid` was explicitly supplied.
     CtPitchOptions ct_pitch_options;  ///< Tuning options for `ct_pitch`.
+    bool use_prob_peaks = false;  ///< Enable blind 1D surface_prob peak-density pitch scaling (`prob_peaks`).
+    ProbPeaksOptions prob_peaks_options;  ///< Tuning options for `prob_peaks`.
     Source presence;  ///< Presence probability map.
     Source validity;  ///< Validity mask of the prediction maps.
     Source grad_mag;  ///< Encoded gradient magnitude (`lasagna.grad_mag`).

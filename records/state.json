@@ -9197,6 +9197,31 @@
       },
       "plan_bands_galerkin_8x32gb": "band_z=69 num_bands=72 est_vram_gb=23.58 budget_gb=23.89 b_per_node=45.35 last=[4331,4400)",
       "persistent_run_bands_smoke": "PASS (2x 16x64x64 GPU 0+1 in 0.293 s vs 0.547 s fork/exec; resume skipped 2/2 in 1.29 ms)"
+    },
+    "stage1_to_3_m11695_integration": {
+      "branch": "feat/paris4-cuda-mg-pcg",
+      "host": "m:11695 (2x RTX 4090, sm_89)",
+      "decision": "NO_GO",
+      "physical_registration": "PENDING",
+      "stage1_cuda_selftest_sm75": "PASS (10/10 controls, [10] prob_peaks probes=60/165 p50=1.21429 mean_scale=1.18013)",
+      "stage1_cuda_selftest_sm89": "PASS (10/10 controls)",
+      "wsm_air_max_default": 0.0,
+      "p11_cpu_guards_off": "400it elapsed_s=2004.75 true_rel=1.067e-8 obs=88809009 mean_scale=1.06727 SAME_med=0.0699_max=0.1615 REL_med_slope=0.8210 adj_med=0.1429_gt050=8 pair_med=0.5535_max=3.8516",
+      "p12_cpu_guards_safe": "infer_s=429.7 air=0/1184 sync_frustrated=221/4405(5.02%) 400it elapsed_s=1995.18 true_rel=1.095e-8 obs=88809009 mean_scale=1.06694 SAME_med=0.0699_max=0.1617 REL_med_slope=0.9418 adj_med=0.1104_gt050=2 pair_med=0.6578_max=3.0346",
+      "p12_cuda_arith_400": "iters=400 true_rel=1.44e-5 pcg_s=21.6 wall_s=42.1 vram_gb=12.9 b_per_node=38.9",
+      "p12_cuda_arith_800": "iters=656 true_rel=5.18e-9 pcg_s=35.5 solve_s=35.6 wall_s=56.0 speedup_vs_cpu_wall=35.6x vram_gb=12.9 b_per_node=38.9 rel_l2=7.859e-8 med_abs=7.273e-7 p95_abs=4.145e-6 max_abs=2.660e-5 gpu_span=124.263855 cpu_span=124.263861",
+      "p12_cuda_galerkin_limitation": "FAIL_NOT_SPD_CHOLESKY_AT_331.6M_NODES (float32 atomicAdd across 9 dyadic levels even after gal_parent_1d fix; keep arith default)",
+      "p13_pillar_a_air_max_0": "air_skipped=376/1184 infer_s=236.3(1.82x_vs_p12) reconstruct_wall_s=260.409 sync_frustrated=54/3033(1.78%,count-75.6%,frac-64.5%) n_obs=88696865 mean_scale=1.07975 iters=730 true_rel=5.58e-9 pcg_s=39.7 solve_s=39.8 wall_s=60.2 end_to_end_s=320.6 SAME_med=0.0635_max=0.1576 REL_med_slope=0.9327 adj_med=0.1279_gt050=2 pair_med=0.6528_max=3.0146",
+      "stage3_structured_mg_cuda_sm89": "PASS (6/6, proj=1: tiny_1pt geo=1/jac=55 rel_err=6.354e-14; tiny_6face geo=1/jac=19 rel_err=1.765e-13; med_32x64x64_1pt geo=19/jac=670 rel_err=7.103e-14; med_32x64x64_6face geo=16/jac=267 rel_err=5.964e-13; odd_13x17x31_int_fixed geo=34/jac=136 rel_err=2.973e-13; even_fixed_16x16x16 geo=61/jac=61 rel_err=1.926e-16)",
+      "stage2c_mesh_audit_p12_cuda_800": {
+        "full_slab_runs": "FAIL on levels -62, -38, -18 (nonmanifold vertex fan)",
+        "full_slab_crossing_cells": {"lvl_62": 339858, "lvl_38": 487074, "lvl_18": 541432},
+        "full_slab_est_area_mm2": {"lvl_62": 79.83, "lvl_38": 113.84, "lvl_18": 138.27},
+        "crop_lvl_62_s64_516_1007": "run_rc=0 verts=1892 faces=2178 comps=109 area_mm2=0.0737 trilinear_med=4.26e-5 trilinear_max=0.01066 max_edge_um=27.98 obs8=0.660 audit=FAIL(covered pixel outside the triangulation)",
+        "crop_lvl_38_s64_1566_2493": "run_rc=0 verts=8500 faces=15290 comps=25 area_mm2=0.5936 trilinear_med=3.75e-4 trilinear_max=0.01336 max_edge_um=31.98 obs8=0.916 audit=FAIL(surface distortion exceeds limit at 1.5; diag 10.0: inconsistent normal or folded UV cell)",
+        "crop_lvl_18": "FAIL (18/18 cropped attempts: overlapping or touching nonlocal UV triangles or nonmanifold vertex fan)"
+      },
+      "evidence_dir": "/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/"
     }
   }
 }

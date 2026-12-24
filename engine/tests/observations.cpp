@@ -469,6 +469,64 @@ void ct_pitch_correction() {
     }
 }
 
+void prob_peaks_correction() {
+    constexpr double tau = 6.283185307179586476925286766559;
+    const Shape sh{20, 32, 96};
+    const Geometry geo{{0, 0, 0}, {19.2, 19.2, 19.2}};
+    const std::size_t n = sh[0] * sh[1] * sh[2];
+    const double period_nodes = 6.0;
+    const double true_rate = 1.0 / (period_nodes * 19.2);
+    const double under_rate = 0.80 * true_rate;
+
+    Array prob = volume(sh, 0.0);
+    Observations obs{
+        Array{{sh[0], sh[1], sh[2], 3}, std::vector<double>(n * 3, 0.0)},
+        volume(sh, 1.e-4),
+        volume(sh, 0.0),
+    };
+    for (std::size_t z = 0; z < sh[0]; ++z)
+        for (std::size_t y = 0; y < sh[1]; ++y)
+            for (std::size_t x = 0; x < sh[2]; ++x) {
+                const std::size_t i = (z * sh[1] + y) * sh[2] + x;
+                const double wave = 0.5 + 0.5 * std::cos(tau * static_cast<double>(x) / period_nodes);
+                const double p = 0.85 * std::pow(wave, 4.0);
+                prob.data[i] = p;
+                if (p >= 0.20) {
+                    obs.mask.data[i] = 1.0;
+                    obs.weights.data[i] = 0.5;
+                    obs.target.data[3 * i] = under_rate;
+                }
+            }
+    const auto mask_before = obs.mask.data;
+    const auto weights_before = obs.weights.data;
+    const auto rep = correct_target_pitch_from_prob(obs, prob, geo, 1.0);
+    check(rep.probes_valid > 0, "prob_peaks produced zero valid probes");
+    check(std::abs(rep.median_scale - 1.25) < 0.08, "prob_peaks median_scale mismatch");
+    check(obs.mask.data == mask_before, "prob_peaks modified mask");
+    check(obs.weights.data == weights_before, "prob_peaks modified weights");
+    for (std::size_t i = 0; i < n; ++i) {
+        if (obs.mask.data[i] == 0.0) {
+            check(obs.target.data[3 * i] == 0.0 && obs.target.data[3 * i + 1] == 0.0 &&
+                      obs.target.data[3 * i + 2] == 0.0, "prob_peaks modified unobserved node");
+        } else {
+            check(obs.target.data[3 * i] > under_rate &&
+                      obs.target.data[3 * i + 1] == 0.0 &&
+                      obs.target.data[3 * i + 2] == 0.0, "prob_peaks altered target direction");
+        }
+    }
+    ProbPeaksOptions bad;
+    bad.window_um = 0.0;
+    invalid([&] { validate_prob_peaks_options(bad); });
+    bad = {}; bad.min_height = 1.2;
+    invalid([&] { validate_prob_peaks_options(bad); });
+    bad = {}; bad.min_scale = 1.2;
+    invalid([&] { validate_prob_peaks_options(bad); });
+    bad = {}; bad.max_scale = 0.8;
+    invalid([&] { validate_prob_peaks_options(bad); });
+    bad = {}; bad.smooth_passes = 65;
+    invalid([&] { validate_prob_peaks_options(bad); });
+}
+
 } // namespace
 
 int main() {
@@ -478,6 +536,7 @@ int main() {
     winding_robust_sync();
     target_inpainting();
     ct_pitch_correction();
+    prob_peaks_correction();
     planar_ct();
     radial_ct();
 }

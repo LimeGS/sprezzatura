@@ -1221,6 +1221,7 @@ class GeneratedCommands(unittest.TestCase):
                 guards="safe",
                 spiral=True,
                 stitch=True,
+                sheet_lock=True,
                 spill_rows=True,
                 audit=True,
             )
@@ -1268,6 +1269,7 @@ class GeneratedCommands(unittest.TestCase):
                     "safe",
                     "--spiral",
                     "--stitch",
+                    "--sheet-lock",
                     "--audit",
                 ],
             ],

@@ -247,7 +247,7 @@ bool sample_field_only(const Array& field, const Geometry& g, const Vec& p, doub
     return sample_field_grad(field, g, p, out_val, grad);
 }
 
-// Compute smooth vertex normals aligned with field gradient (when provided).
+// Compute smooth vertex normals with component-consistent field gradient orientation.
 std::vector<Vec> compute_smooth_normals(const Mesh& mesh, std::size_t smooth_passes,
                                         const Array* field = nullptr,
                                         const Geometry* field_geo = nullptr) {
@@ -260,17 +260,39 @@ std::vector<Vec> compute_smooth_normals(const Mesh& mesh, std::size_t smooth_pas
             normals[f[k]] = add(normals[f[k]], fn);
         }
     }
-    std::vector<Vec> grad_ref;
-    if (field && field_geo) grad_ref.assign(nv, {0.0, 0.0, 0.0});
     for (std::size_t i = 0; i < nv; ++i) {
         normals[i] = normalize_or(normals[i], {0.0, 0.0, 1.0});
-        if (field && field_geo) {
+    }
+    if (field && field_geo && nv > 0) {
+        std::vector<std::size_t> parent(nv);
+        std::iota(parent.begin(), parent.end(), std::size_t{0});
+        auto find_root = [&](std::size_t x) {
+            while (parent[x] != x) {
+                parent[x] = parent[parent[x]];
+                x = parent[x];
+            }
+            return x;
+        };
+        auto unite = [&](std::size_t a, std::size_t b) {
+            a = find_root(a);
+            b = find_root(b);
+            if (a != b) parent[b] = a;
+        };
+        for (const auto& f : mesh.faces) {
+            unite(f[0], f[1]);
+            unite(f[0], f[2]);
+        }
+        std::vector<double> comp_vote(nv, 0.0);
+        for (std::size_t i = 0; i < nv; ++i) {
             double val = 0.0;
             Vec g{};
             if (sample_field_grad(*field, *field_geo, mesh.vertices[i], val, g) && norm2(g) > 1e-24) {
-                grad_ref[i] = normalize_or(g, normals[i]);
-                if (dot(normals[i], grad_ref[i]) < 0.0) normals[i] = scale(normals[i], -1.0);
+                const Vec gu = normalize_or(g, normals[i]);
+                comp_vote[find_root(i)] += dot(normals[i], gu);
             }
+        }
+        for (std::size_t i = 0; i < nv; ++i) {
+            if (comp_vote[find_root(i)] < 0.0) normals[i] = scale(normals[i], -1.0);
         }
     }
     if (smooth_passes == 0 || nv == 0) return normals;
@@ -302,11 +324,7 @@ std::vector<Vec> compute_smooth_normals(const Mesh& mesh, std::size_t smooth_pas
                 const Vec& nb = normals[nbr_idx[p]];
                 if (dot(nb, normals[i]) > 0.0) sum = add(sum, nb);
             }
-            Vec n_new = normalize_or(sum, normals[i]);
-            if (field && field_geo && norm2(grad_ref[i]) > 0.5 && dot(n_new, grad_ref[i]) < 0.0) {
-                n_new = scale(n_new, -1.0);
-            }
-            next[i] = n_new;
+            next[i] = normalize_or(sum, normals[i]);
         }
         normals.swap(next);
     }
@@ -1345,19 +1363,22 @@ bool solve_convex_lens_tutte(const Disk& d, std::vector<UV>& uv) {
 
     std::vector<std::uint8_t> fixed(nv, 0);
     uv.assign(nv, {0.0, 0.0});
-    const double len_l = static_cast<double>(std::max(n_bot, n_top));
-    const double len_h = std::max(1.0, static_cast<double>(nv) / std::max(1.0, len_l));
+    const double alpha = kPi / 3.0;
+    const double ca = std::cos(alpha);
+    const double R = static_cast<double>(std::max(n_bot, n_top));
     for (std::size_t k = 0; k < n_bot; ++k) {
         const double t = static_cast<double>(k) / static_cast<double>(n_bot);
+        const double ang = (2.0 * t - 1.0) * alpha;
         const std::size_t vi = ring[(b0 + k) % b_cnt];
         fixed[vi] = 1;
-        uv[vi] = {(t - 0.5) * len_l, -len_h * std::sin(kPi * t)};
+        uv[vi] = {R * std::sin(ang), -R * (std::cos(ang) - ca)};
     }
     for (std::size_t k = 0; k < n_top; ++k) {
         const double t = static_cast<double>(k) / static_cast<double>(n_top);
+        const double ang = (1.0 - 2.0 * t) * alpha;
         const std::size_t vi = ring[(b1 + k) % b_cnt];
         fixed[vi] = 1;
-        uv[vi] = {(0.5 - t) * len_l, len_h * std::sin(kPi * t)};
+        uv[vi] = {R * std::sin(ang), R * (std::cos(ang) - ca)};
     }
 
     std::vector<std::size_t> fid(nv, kAbsentSz);
@@ -1472,6 +1493,175 @@ double field_delta_sheets(const Array& field, const Geometry& field_geo, double 
     return delta;
 }
 
+double target_sheet_deviation(const Array& field, const Geometry& field_geo, double sheet_step,
+                              const Vec& p, double target_base,
+                              const std::optional<TurnOptions>& turn) noexcept {
+    double w1 = 0.0;
+    if (!sample_field_only(field, field_geo, p, w1)) {
+        return std::numeric_limits<double>::infinity();
+    }
+    if (!turn) return (w1 - target_base) / sheet_step;
+    const double th = turn_angle_raw(p, turn->umbilicus);
+    return (w1 / sheet_step) - static_cast<double>(turn->h) * (th / kTau) - target_base;
+}
+
+bool shift_within_bounds(const Array& field, const Geometry& field_geo, double sheet_step,
+                         double w0, double theta0, const Vec& p1, double max_shift_sheets,
+                         const std::optional<TurnOptions>& turn,
+                         const std::optional<double>& target_base,
+                         double target_bound) noexcept {
+    const double d = field_delta_sheets(field, field_geo, sheet_step, w0, theta0, p1, turn);
+    if (!std::isfinite(d) || std::abs(d) > max_shift_sheets) return false;
+    if (target_base) {
+        const double dt = target_sheet_deviation(field, field_geo, sheet_step, p1, *target_base, turn);
+        if (!std::isfinite(dt) || std::abs(dt) > target_bound) return false;
+    }
+    return true;
+}
+
+double clamp_shift_continuous(const Array& field, const Geometry& field_geo, double sheet_step,
+                              const Vec& p0, const Vec& n, double w0, double theta0,
+                              double s, double max_shift_sheets,
+                              const std::optional<TurnOptions>& turn,
+                              const std::optional<double>& target_base,
+                              double target_bound, bool& was_clamped) noexcept {
+    if (!std::isfinite(s) || s == 0.0) {
+        was_clamped = !std::isfinite(s);
+        return 0.0;
+    }
+    if (shift_within_bounds(field, field_geo, sheet_step, w0, theta0,
+                            add(p0, scale(n, s)), max_shift_sheets, turn, target_base, target_bound)) {
+        was_clamped = false;
+        return s;
+    }
+    was_clamped = true;
+    double lo_t = 0.0;
+    double hi_t = 1.0;
+    for (int it = 0; it < 10; ++it) {
+        const double mid_t = 0.5 * (lo_t + hi_t);
+        if (shift_within_bounds(field, field_geo, sheet_step, w0, theta0,
+                                add(p0, scale(n, mid_t * s)), max_shift_sheets, turn, target_base, target_bound)) {
+            lo_t = mid_t;
+        } else {
+            hi_t = mid_t;
+        }
+    }
+    return lo_t * s;
+}
+
+// Cache-friendly parallel separable 3D Gaussian blur (x innermost in Y and Z passes).
+Array gaussian_blur_3d(const Array& src, double sigma) {
+    if (!(sigma > 0.0)) return src;
+    const std::size_t nz = src.shape[0];
+    const std::size_t ny = src.shape[1];
+    const std::size_t nx = src.shape[2];
+    const std::size_t slab = ny * nx;
+    const int rad = std::max(1, static_cast<int>(std::ceil(3.0 * sigma)));
+    std::vector<double> k(static_cast<std::size_t>(2 * rad + 1));
+    double ksum = 0.0;
+    for (int d = -rad; d <= rad; ++d) {
+        const double v = std::exp(-0.5 * (static_cast<double>(d) * static_cast<double>(d)) / (sigma * sigma));
+        k[static_cast<std::size_t>(d + rad)] = v;
+        ksum += v;
+    }
+    for (double& v : k) v /= ksum;
+
+    Array a = src;
+    std::vector<double> tmp(a.data.size());
+
+    // X pass (row-local).
+    detail::parallel_chunks(nz, 1, [&](std::size_t, std::size_t, std::size_t zb, std::size_t ze) {
+        for (std::size_t z = zb; z < ze; ++z) {
+            for (std::size_t y = 0; y < ny; ++y) {
+                const double* in_row = a.data.data() + z * slab + y * nx;
+                double* out_row = tmp.data() + z * slab + y * nx;
+                for (std::size_t x = 0; x < nx; ++x) {
+                    double acc = 0.0;
+                    double wsum = 0.0;
+                    for (int d = -rad; d <= rad; ++d) {
+                        const long xx = std::clamp<long>(static_cast<long>(x) + d, 0L, static_cast<long>(nx) - 1L);
+                        const double v = in_row[static_cast<std::size_t>(xx)];
+                        if (std::isfinite(v)) {
+                            const double kd = k[static_cast<std::size_t>(d + rad)];
+                            acc += kd * v;
+                            wsum += kd;
+                        }
+                    }
+                    out_row[x] = wsum > 0.0 ? acc / wsum : in_row[x];
+                }
+            }
+        }
+    });
+    a.data.swap(tmp);
+
+    // Y pass (x innermost for unit-stride L1 streaming).
+    detail::parallel_chunks(nz, 1, [&](std::size_t, std::size_t, std::size_t zb, std::size_t ze) {
+        std::vector<double> acc(nx), wsum(nx);
+        for (std::size_t z = zb; z < ze; ++z) {
+            const std::size_t zbase = z * slab;
+            for (std::size_t y = 0; y < ny; ++y) {
+                std::fill(acc.begin(), acc.end(), 0.0);
+                std::fill(wsum.begin(), wsum.end(), 0.0);
+                for (int d = -rad; d <= rad; ++d) {
+                    const long yy = std::clamp<long>(static_cast<long>(y) + d, 0L, static_cast<long>(ny) - 1L);
+                    const double kd = k[static_cast<std::size_t>(d + rad)];
+                    const double* in_row = a.data.data() + zbase + static_cast<std::size_t>(yy) * nx;
+                    for (std::size_t x = 0; x < nx; ++x) {
+                        const double v = in_row[x];
+                        if (std::isfinite(v)) {
+                            acc[x] += kd * v;
+                            wsum[x] += kd;
+                        }
+                    }
+                }
+                const double* orig_row = a.data.data() + zbase + y * nx;
+                double* out_row = tmp.data() + zbase + y * nx;
+                for (std::size_t x = 0; x < nx; ++x) {
+                    out_row[x] = wsum[x] > 0.0 ? acc[x] / wsum[x] : orig_row[x];
+                }
+            }
+        }
+    });
+    a.data.swap(tmp);
+
+    // Z pass (x innermost for unit-stride L1 streaming).
+    detail::parallel_chunks(ny, 8, [&](std::size_t, std::size_t, std::size_t yb, std::size_t ye) {
+        std::vector<double> acc(nx), wsum(nx);
+        for (std::size_t y = yb; y < ye; ++y) {
+            const std::size_t yoff = y * nx;
+            for (std::size_t z = 0; z < nz; ++z) {
+                std::fill(acc.begin(), acc.end(), 0.0);
+                std::fill(wsum.begin(), wsum.end(), 0.0);
+                for (int d = -rad; d <= rad; ++d) {
+                    const long zz = std::clamp<long>(static_cast<long>(z) + d, 0L, static_cast<long>(nz) - 1L);
+                    const double kd = k[static_cast<std::size_t>(d + rad)];
+                    const double* in_row = a.data.data() + static_cast<std::size_t>(zz) * slab + yoff;
+                    for (std::size_t x = 0; x < nx; ++x) {
+                        const double v = in_row[x];
+                        if (std::isfinite(v)) {
+                            acc[x] += kd * v;
+                            wsum[x] += kd;
+                        }
+                    }
+                }
+                const double* orig_row = a.data.data() + z * slab + yoff;
+                double* out_row = tmp.data() + z * slab + yoff;
+                for (std::size_t x = 0; x < nx; ++x) {
+                    out_row[x] = wsum[x] > 0.0 ? acc[x] / wsum[x] : orig_row[x];
+                }
+            }
+        }
+    });
+    a.data.swap(tmp);
+    // Preserve non-finite voxels from src so NaN holes/borders are not smeared into finite regions.
+    detail::parallel_chunks(src.data.size(), 65536, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+        for (std::size_t i = beg; i < end; ++i) {
+            if (!std::isfinite(src.data[i])) a.data[i] = src.data[i];
+        }
+    });
+    return a;
+}
+
 struct PeakEstimate {
     bool valid = false;
     double shift_um = 0.0;
@@ -1483,25 +1673,34 @@ struct PeakEstimate {
 void find_contiguous_bounds(const Array& field, const Geometry& field_geo, double sheet_step,
                             const Vec& p0, const Vec& n, double s_max, double ds,
                             double max_shift_sheets, const std::optional<TurnOptions>& turn,
+                            const std::optional<double>& target_base,
                             double& s_lo, double& s_hi) noexcept {
     s_lo = 0.0;
     s_hi = 0.0;
     double w0 = 0.0;
     if (!sample_field_only(field, field_geo, p0, w0)) return;
     const double theta0 = turn ? turn_angle_raw(p0, turn->umbilicus) : 0.0;
+    const double d0_target = target_base
+                                 ? target_sheet_deviation(field, field_geo, sheet_step, p0, *target_base, turn)
+                                 : 0.0;
+    const double target_bound = std::isfinite(d0_target)
+                                    ? std::max(max_shift_sheets, std::abs(d0_target))
+                                    : max_shift_sheets;
     const int n_steps = std::max(1, static_cast<int>(std::floor(s_max / ds)));
     for (int k = 1; k <= n_steps; ++k) {
         const double s = std::min(s_max, static_cast<double>(k) * ds);
-        const double d = field_delta_sheets(field, field_geo, sheet_step, w0, theta0,
-                                            add(p0, scale(n, s)), turn);
-        if (!std::isfinite(d) || std::abs(d) > max_shift_sheets) break;
+        if (!shift_within_bounds(field, field_geo, sheet_step, w0, theta0,
+                                 add(p0, scale(n, s)), max_shift_sheets, turn, target_base, target_bound)) {
+            break;
+        }
         s_hi = s;
     }
     for (int k = 1; k <= n_steps; ++k) {
         const double s = -std::min(s_max, static_cast<double>(k) * ds);
-        const double d = field_delta_sheets(field, field_geo, sheet_step, w0, theta0,
-                                            add(p0, scale(n, s)), turn);
-        if (!std::isfinite(d) || std::abs(d) > max_shift_sheets) break;
+        if (!shift_within_bounds(field, field_geo, sheet_step, w0, theta0,
+                                 add(p0, scale(n, s)), max_shift_sheets, turn, target_base, target_bound)) {
+            break;
+        }
         s_lo = s;
     }
 }
@@ -1733,6 +1932,17 @@ ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
     require_arg(std::isfinite(level), "level must be finite");
     require_arg(opt.core_radius_cells >= 0.0 && std::isfinite(opt.core_radius_cells),
                 "core_radius_cells must be nonnegative and finite");
+    require_arg(opt.guide_smooth_sigma >= 0.0 && opt.guide_smooth_sigma <= 16.0 &&
+                    std::isfinite(opt.guide_smooth_sigma),
+                "guide_smooth_sigma must be in [0, 16]");
+    require_arg(opt.min_component_fraction >= 0.0 && opt.min_component_fraction <= 1.0 &&
+                    std::isfinite(opt.min_component_fraction),
+                "min_component_fraction must be in [0, 1]");
+    Array smooth_guide;
+    if (opt.guide_smooth_sigma > 0.0) {
+        smooth_guide = gaussian_blur_3d(field, opt.guide_smooth_sigma);
+    }
+    const Array& src_field = opt.guide_smooth_sigma > 0.0 ? smooth_guide : field;
     const bool has_mask = !mask.data.empty();
     const bool use_turn = opt.turn.has_value();
     if (use_turn) validate_turn_opts(*opt.turn);
@@ -1907,7 +2117,7 @@ ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
                             const std::size_t idx = ((iz + dz) * ny + (iy + dy)) * nx + (ix + dx);
                             const double m = has_mask ? mask.data[idx] : 1.0;
                             if (opt.require_mask && !(m > 0.0)) { ok = false; break; }
-                            const double w = field.data[idx];
+                            const double w = src_field.data[idx];
                             if (!std::isfinite(w)) { ok = false; break; }
                             wvals[c] = w;
                             mvals[c] = (m > 0.0) ? 1.0 : 0.0;
@@ -2040,8 +2250,8 @@ ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
         const std::size_t ix1 = static_cast<std::size_t>(std::llround((p1[0] - geometry.origin[0]) / geometry.spacing[0]));
         const std::size_t iy1 = static_cast<std::size_t>(std::llround((p1[1] - geometry.origin[1]) / geometry.spacing[1]));
         const std::size_t iz1 = static_cast<std::size_t>(std::llround((p1[2] - geometry.origin[2]) / geometry.spacing[2]));
-        double f0 = field.data[(iz0 * ny + iy0) * nx + ix0];
-        double f1 = field.data[(iz1 * ny + iy1) * nx + ix1];
+        double f0 = src_field.data[(iz0 * ny + iy0) * nx + ix0];
+        double f1 = src_field.data[(iz1 * ny + iy1) * nx + ix1];
         if (!use_turn) {
             f0 -= single_level;
             f1 -= single_level;
@@ -2310,7 +2520,49 @@ ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
     // Split any remaining non-manifold vertex fans (bowtie vertices) so every vertex has one fan.
     split_bowtie_vertices(out.mesh, nullptr, &out.observed_support, opt.max_vertices);
 
-    out.normals = compute_smooth_normals(out.mesh, opt.normal_smooth_passes, &field, &geometry);
+    // Optional connected-component speck filtering (always keeps at least the largest component).
+    if (opt.min_component_faces > 0 || opt.min_component_fraction > 0.0) {
+        auto comps = split_components(out.mesh);
+        if (comps.size() > 1) {
+            std::size_t max_f = 0;
+            std::size_t largest_ci = 0;
+            for (std::size_t ci = 0; ci < comps.size(); ++ci) {
+                if (comps[ci].mesh.faces.size() > max_f) {
+                    max_f = comps[ci].mesh.faces.size();
+                    largest_ci = ci;
+                }
+            }
+            const std::size_t frac_cut = static_cast<std::size_t>(
+                std::ceil(opt.min_component_fraction * static_cast<double>(max_f)));
+            const std::size_t cutoff = std::max(opt.min_component_faces, frac_cut);
+            std::size_t kept = 0;
+            for (const auto& c : comps) {
+                if (c.mesh.faces.size() >= cutoff) ++kept;
+            }
+            if (kept < comps.size()) {
+                Mesh filtered_mesh;
+                std::vector<double> filtered_support;
+                for (std::size_t ci = 0; ci < comps.size(); ++ci) {
+                    const auto& c = comps[ci];
+                    const bool keep = (kept == 0) ? (ci == largest_ci) : (c.mesh.faces.size() >= cutoff);
+                    if (!keep) continue;
+                    const std::size_t v_base = filtered_mesh.vertices.size();
+                    filtered_mesh.vertices.insert(filtered_mesh.vertices.end(),
+                                                    c.mesh.vertices.begin(), c.mesh.vertices.end());
+                    for (std::size_t ov : c.orig_vertices) {
+                        filtered_support.push_back(out.observed_support[ov]);
+                    }
+                    for (const auto& f : c.mesh.faces) {
+                        filtered_mesh.faces.push_back({v_base + f[0], v_base + f[1], v_base + f[2]});
+                    }
+                }
+                out.mesh = std::move(filtered_mesh);
+                out.observed_support = std::move(filtered_support);
+            }
+        }
+    }
+
+    out.normals = compute_smooth_normals(out.mesh, opt.normal_smooth_passes, &src_field, &geometry);
     return out;
 }
 
@@ -2318,12 +2570,19 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
                                    const Array& field, const Geometry& field_geometry,
                                    double sheet_step, const SheetEvidence& evidence,
                                    const SheetLockOptions& opt,
-                                   const std::optional<TurnOptions>& turn) {
+                                   const std::optional<TurnOptions>& turn,
+                                   std::optional<double> target_level) {
     validate_field_array(field, {}, field_geometry);
     require_arg(std::isfinite(sheet_step) && sheet_step > 0.0, "sheet_step must be positive");
     require_arg(opt.surface_side == "mid" || opt.surface_side == "recto" || opt.surface_side == "verso",
                 "surface_side must be mid, recto or verso");
+    require_arg(std::isfinite(opt.anti_fold_min_cos) && opt.anti_fold_min_cos >= 0.0 &&
+                    opt.anti_fold_min_cos <= 0.99,
+                "anti_fold_min_cos must be in [0, 0.99]");
     if (turn) validate_turn_opts(*turn);
+    if (target_level) require_arg(std::isfinite(*target_level), "target_level must be finite");
+    const std::optional<double> target_base =
+        (target_level && turn) ? std::optional<double>(turn_level(*target_level, *turn)) : target_level;
 
     const std::size_t nv = mesh.vertices.size();
     require_arg(normals.size() == nv, "normals size must match mesh vertex count");
@@ -2378,7 +2637,7 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
             const double s_max = std::min(opt.max_shift_um, opt.max_shift_sheets * pitch);
             double lo = 0.0, hi = 0.0;
             find_contiguous_bounds(field, field_geometry, sheet_step, p0, n, s_max, ds,
-                                   opt.max_shift_sheets, turn, lo, hi);
+                                   opt.max_shift_sheets, turn, target_base, lo, hi);
             s_lo[i] = lo;
             s_hi[i] = hi;
             if (hi - lo < 1e-9) continue;
@@ -2533,35 +2792,123 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
         }
     }
 
+    const std::vector<Vec> p0_all = mesh.vertices;
+    std::vector<Vec> n_all(nv);
+    std::vector<double> w0_all(nv, 0.0), th0_all(nv, 0.0), target_bound_all(nv, opt.max_shift_sheets);
+    std::vector<std::uint8_t> has_w0(nv, 0);
+    std::vector<double> s_applied(nv, 0.0);
+
+    for (std::size_t i = 0; i < nv; ++i) {
+        n_all[i] = normalize_or(normals[i], {0.0, 0.0, 1.0});
+        double s = s_sol[i];
+        if (!std::isfinite(s)) s = 0.0;
+        double clamped_s = std::clamp(s, s_lo[i], s_hi[i]);
+        bool was_clamped = (clamped_s != s || peak_clamped[i] != 0);
+        double w0 = 0.0;
+        if (sample_field_only(field, field_geometry, p0_all[i], w0)) {
+            has_w0[i] = 1;
+            w0_all[i] = w0;
+            th0_all[i] = turn ? turn_angle_raw(p0_all[i], turn->umbilicus) : 0.0;
+            const double d0_target = target_base
+                                         ? target_sheet_deviation(field, field_geometry, sheet_step,
+                                                                  p0_all[i], *target_base, turn)
+                                         : 0.0;
+            target_bound_all[i] = std::isfinite(d0_target)
+                                      ? std::max(opt.max_shift_sheets, std::abs(d0_target))
+                                      : opt.max_shift_sheets;
+            bool bound_clamped = false;
+            clamped_s = clamp_shift_continuous(field, field_geometry, sheet_step,
+                                               p0_all[i], n_all[i], w0, th0_all[i],
+                                               clamped_s, opt.max_shift_sheets, turn,
+                                               target_base, target_bound_all[i], bound_clamped);
+            was_clamped = was_clamped || bound_clamped;
+        }
+        if (was_clamped) ++report.vertices_clamped;
+        s_applied[i] = clamped_s;
+        mesh.vertices[i] = add(p0_all[i], scale(n_all[i], s_applied[i]));
+    }
+
+    // Anti-foldover normal guard: blend/shrink only vertices touching folded faces, re-clamping strictly.
+    if (opt.anti_fold_min_cos > 0.0 && !mesh.faces.empty()) {
+        const std::size_t nf = mesh.faces.size();
+        std::vector<Vec> f_n0(nf);
+        std::vector<std::uint8_t> f_valid(nf, 0);
+        for (std::size_t fi = 0; fi < nf; ++fi) {
+            const auto& f = mesh.faces[fi];
+            const Vec cr = cross(sub(p0_all[f[1]], p0_all[f[0]]), sub(p0_all[f[2]], p0_all[f[0]]));
+            if (norm2(cr) > 1e-24) {
+                f_n0[fi] = normalize_or(cr, {0.0, 0.0, 1.0});
+                f_valid[fi] = 1;
+            }
+        }
+        std::vector<std::vector<std::size_t>> v_adj(nv);
+        for (const auto& e : edges) {
+            v_adj[e[0]].push_back(e[1]);
+            v_adj[e[1]].push_back(e[0]);
+        }
+        std::vector<std::uint8_t> bad_v(nv, 0);
+        std::vector<double> s_next(nv, 0.0);
+        for (int pass = 0; pass < 24; ++pass) {
+            std::fill(bad_v.begin(), bad_v.end(), std::uint8_t{0});
+            std::size_t n_bad_f = 0;
+            for (std::size_t fi = 0; fi < nf; ++fi) {
+                if (!f_valid[fi]) continue;
+                const auto& f = mesh.faces[fi];
+                const Vec cr = cross(sub(mesh.vertices[f[1]], mesh.vertices[f[0]]),
+                                     sub(mesh.vertices[f[2]], mesh.vertices[f[0]]));
+                const double cn2 = norm2(cr);
+                if (!(cn2 > 1e-24) || dot(scale(cr, 1.0 / std::sqrt(cn2)), f_n0[fi]) < opt.anti_fold_min_cos) {
+                    ++n_bad_f;
+                    bad_v[f[0]] = bad_v[f[1]] = bad_v[f[2]] = 1;
+                }
+            }
+            if (n_bad_f == 0) break;
+            s_next = s_applied;
+            for (std::size_t i = 0; i < nv; ++i) {
+                if (!bad_v[i]) continue;
+                double s_cand = 0.0;
+                if (pass < 12 && !v_adj[i].empty()) {
+                    double avg = 0.0;
+                    for (std::size_t nb : v_adj[i]) avg += s_applied[nb];
+                    avg /= static_cast<double>(v_adj[i].size());
+                    s_cand = 0.5 * (0.5 * s_applied[i] + 0.5 * avg);
+                } else {
+                    s_cand = 0.5 * s_applied[i];
+                }
+                s_cand = std::clamp(s_cand, s_lo[i], s_hi[i]);
+                if (has_w0[i]) {
+                    bool unused = false;
+                    s_cand = clamp_shift_continuous(field, field_geometry, sheet_step,
+                                                    p0_all[i], n_all[i], w0_all[i], th0_all[i],
+                                                    s_cand, opt.max_shift_sheets, turn,
+                                                    target_level, target_bound_all[i], unused);
+                }
+                s_next[i] = s_cand;
+            }
+            s_applied.swap(s_next);
+            for (std::size_t i = 0; i < nv; ++i) {
+                mesh.vertices[i] = add(p0_all[i], scale(n_all[i], s_applied[i]));
+            }
+        }
+    }
+
     std::vector<double> abs_shifts(nv, 0.0);
     double gain_sum = 0.0;
     std::size_t gain_count = 0;
     for (std::size_t i = 0; i < nv; ++i) {
-        const Vec p0 = mesh.vertices[i];
-        const Vec n = normalize_or(normals[i], {0.0, 0.0, 1.0});
-        double s = s_sol[i];
-        if (!std::isfinite(s)) s = 0.0;
-        const double clamped_s = std::clamp(s, s_lo[i], s_hi[i]);
-        if (clamped_s != s || peak_clamped[i]) ++report.vertices_clamped;
-        double w0 = 0.0;
-        double d_sh = 0.0;
-        if (sample_field_only(field, field_geometry, p0, w0)) {
-            const double th0 = turn ? turn_angle_raw(p0, turn->umbilicus) : 0.0;
-            d_sh = field_delta_sheets(field, field_geometry, sheet_step, w0, th0,
-                                      add(p0, scale(n, clamped_s)), turn);
-            if (!std::isfinite(d_sh) || std::abs(d_sh) > opt.max_shift_sheets) {
-                d_sh = 0.0;
-                s = 0.0;
-                ++report.vertices_clamped;
-            } else {
-                s = clamped_s;
-            }
-        } else {
-            s = clamped_s;
-        }
-        mesh.vertices[i] = add(p0, scale(n, s));
+        const double s = s_applied[i];
         abs_shifts[i] = std::abs(s);
-        report.max_abs_delta_sheets = std::max(report.max_abs_delta_sheets, std::abs(d_sh));
+        if (has_w0[i]) {
+            const double d_rel = std::abs(field_delta_sheets(field, field_geometry, sheet_step,
+                                                             w0_all[i], th0_all[i],
+                                                             mesh.vertices[i], turn));
+            if (std::isfinite(d_rel)) report.max_abs_delta_sheets = std::max(report.max_abs_delta_sheets, d_rel);
+            if (target_base) {
+                const double d_tgt = std::abs(target_sheet_deviation(field, field_geometry, sheet_step,
+                                                                     mesh.vertices[i], *target_base, turn));
+                if (std::isfinite(d_tgt)) report.max_abs_delta_sheets = std::max(report.max_abs_delta_sheets, d_tgt);
+            }
+        }
         if (ct_hit[i]) {
             ++report.vertices_ct_locked;
             gain_sum += ct_gain[i];
@@ -2947,14 +3294,15 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
                 }
                 if (all_pos && sum_uv_area > 0.0 && std::isfinite(sum_uv_area)) {
                     const double raw_sc = std::sqrt(total_area / sum_uv_area);
-                    const double sc = std::isfinite(raw_sc) && raw_sc > 0.0
-                                          ? std::ldexp(1.0, std::ilogb(raw_sc))
+                    const double sc_arg = raw_sc * 1.4142135623730951;
+                    const double sc = std::isfinite(sc_arg) && sc_arg > 0.0
+                                          ? std::ldexp(1.0, std::ilogb(sc_arg))
                                           : 1.0;
                     for (auto& p : uv) {
                         p[0] *= sc;
                         p[1] *= sc;
                     }
-                    const double thresh = (nf <= 64) ? 1e-12 : 1e-5;
+                    const double thresh = (nf <= 64) ? 1e-12 : 1e-6;
                     double tr = 0.0, skew = 0.0;
                     for (const auto& t : tris) {
                         const auto j = t.jacobian(uv);
@@ -3408,9 +3756,17 @@ Grid rasterize_smooth_grid(const Mesh& mesh, const std::vector<Vec>& normals,
 void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_geometry,
                           double sheet_step, const SheetEvidence& evidence,
                           const SheetLockOptions& opt, SheetLockReport& report,
-                          const std::optional<TurnOptions>& turn) {
+                          const std::optional<TurnOptions>& turn,
+                          std::optional<double> target_level) {
     if (!opt.enabled || !opt.pixel_lock) return;
     validate_field_array(field, {}, field_geometry);
+    require_arg(std::isfinite(opt.anti_fold_min_cos) && opt.anti_fold_min_cos >= 0.0 &&
+                    opt.anti_fold_min_cos <= 0.99,
+                "anti_fold_min_cos must be in [0, 0.99]");
+    if (turn) validate_turn_opts(*turn);
+    if (target_level) require_arg(std::isfinite(*target_level), "target_level must be finite");
+    const std::optional<double> target_base =
+        (target_level && turn) ? std::optional<double>(turn_level(*target_level, *turn)) : target_level;
     require_arg(grid.mask.shape.size() == 2, "grid mask must be rank-2 HW");
     const std::size_t h = grid.mask.shape[0];
     const std::size_t w = grid.mask.shape[1];
@@ -3446,7 +3802,7 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
                 const double s_max = std::min(opt.pixel_max_shift_um, opt.max_shift_sheets * pitch);
                 double lo = 0.0, hi = 0.0;
                 find_contiguous_bounds(field, field_geometry, sheet_step, p0, n, s_max, ds,
-                                       opt.max_shift_sheets, turn, lo, hi);
+                                       opt.max_shift_sheets, turn, target_base, lo, hi);
                 s_lo[pid] = lo;
                 s_hi[pid] = hi;
                 const PeakEstimate pk = scan_normal_profile(p0, n, lo, hi, ds, ct, ct_state, prob, pr_state, opt);
@@ -3517,10 +3873,12 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
         }
     }
 
-    // Apply bounded shifts and preserve prior normals for sign alignment.
+    // Apply bounded shifts and preserve prior normals and pre-lock geometry.
+    std::vector<Vec> p0_all(pixels, {0.0, 0.0, 0.0});
     std::vector<Vec> prev_normals(pixels, {0.0, 0.0, 1.0});
-    std::vector<double> abs_px;
-    abs_px.reserve(pixels);
+    std::vector<double> w0_all(pixels, 0.0), th0_all(pixels, 0.0), target_bound_all(pixels, opt.max_shift_sheets);
+    std::vector<std::uint8_t> has_w0(pixels, 0);
+    std::vector<double> s_applied(pixels, 0.0);
     for (std::size_t pid = 0; pid < pixels; ++pid) {
         if (!(grid.mask.data[pid] > 0.0)) continue;
         const Vec p0{grid.xyz.data[pid * 3 + 0],
@@ -3530,50 +3888,178 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
                                        grid.normals.data[pid * 3 + 1],
                                        grid.normals.data[pid * 3 + 2]},
                                    {0.0, 0.0, 1.0});
+        p0_all[pid] = p0;
         prev_normals[pid] = n;
         double s = std::clamp(s_cur[pid], s_lo[pid], s_hi[pid]);
         double w0 = 0.0;
         if (sample_field_only(field, field_geometry, p0, w0)) {
-            const double th0 = turn ? turn_angle_raw(p0, turn->umbilicus) : 0.0;
-            const double d_sh = field_delta_sheets(field, field_geometry, sheet_step, w0, th0,
-                                                   add(p0, scale(n, s)), turn);
-            if (!std::isfinite(d_sh) || std::abs(d_sh) > opt.max_shift_sheets) s = 0.0;
+            has_w0[pid] = 1;
+            w0_all[pid] = w0;
+            th0_all[pid] = turn ? turn_angle_raw(p0, turn->umbilicus) : 0.0;
+            const double d0_target = target_base
+                                         ? target_sheet_deviation(field, field_geometry, sheet_step,
+                                                                  p0, *target_base, turn)
+                                         : 0.0;
+            target_bound_all[pid] = std::isfinite(d0_target)
+                                        ? std::max(opt.max_shift_sheets, std::abs(d0_target))
+                                        : opt.max_shift_sheets;
+            bool unused = false;
+            s = clamp_shift_continuous(field, field_geometry, sheet_step,
+                                       p0, n, w0, th0_all[pid], s, opt.max_shift_sheets, turn,
+                                       target_base, target_bound_all[pid], unused);
         }
+        s_applied[pid] = s;
         const Vec p1 = add(p0, scale(n, s));
         grid.xyz.data[pid * 3 + 0] = p1[0];
         grid.xyz.data[pid * 3 + 1] = p1[1];
         grid.xyz.data[pid * 3 + 2] = p1[2];
-        abs_px.push_back(std::abs(s));
     }
 
-    // Recompute smooth grid normals via central/one-sided finite differences.
-    auto get_xyz = [&](std::size_t r, std::size_t c) -> Vec {
-        const std::size_t pid = r * w + c;
+    auto get_xyz_pid = [&](std::size_t pid) -> Vec {
         return {grid.xyz.data[pid * 3 + 0],
                 grid.xyz.data[pid * 3 + 1],
                 grid.xyz.data[pid * 3 + 2]};
     };
-    for (std::size_t r = 0; r < h; ++r) {
-        for (std::size_t c = 0; c < w; ++c) {
-            const std::size_t pid = r * w + c;
-            if (!(grid.mask.data[pid] > 0.0)) continue;
-            const bool hl = (c > 0 && grid.mask.data[pid - 1] > 0.0);
-            const bool hr = (c + 1 < w && grid.mask.data[pid + 1] > 0.0);
-            const bool hu = (r > 0 && grid.mask.data[pid - w] > 0.0);
-            const bool hd = (r + 1 < h && grid.mask.data[pid + w] > 0.0);
-            Vec du{0.0, 0.0, 0.0}, dv{0.0, 0.0, 0.0};
-            if (hl && hr) du = sub(get_xyz(r, c + 1), get_xyz(r, c - 1));
-            else if (hr) du = sub(get_xyz(r, c + 1), get_xyz(r, c));
-            else if (hl) du = sub(get_xyz(r, c), get_xyz(r, c - 1));
-            if (hu && hd) dv = sub(get_xyz(r + 1, c), get_xyz(r - 1, c));
-            else if (hd) dv = sub(get_xyz(r + 1, c), get_xyz(r, c));
-            else if (hu) dv = sub(get_xyz(r, c), get_xyz(r - 1, c));
-            Vec n = normalize_or(cross(du, dv), prev_normals[pid]);
-            if (dot(n, prev_normals[pid]) < 0.0) n = scale(n, -1.0);
-            grid.normals.data[pid * 3 + 0] = n[0];
-            grid.normals.data[pid * 3 + 1] = n[1];
-            grid.normals.data[pid * 3 + 2] = n[2];
+
+    // Anti-foldover normal guard matching surface_audit.cpp's active quad triangulation.
+    if (opt.anti_fold_min_cos > 0.0 && h >= 2 && w >= 2) {
+        std::vector<std::uint8_t> bad_px(pixels, 0);
+        std::vector<double> s_next(pixels, 0.0);
+        for (int pass = 0; pass < 24; ++pass) {
+            std::fill(bad_px.begin(), bad_px.end(), std::uint8_t{0});
+            std::size_t n_bad = 0;
+            auto test_tri = [&](std::size_t i0, std::size_t i1, std::size_t i2) {
+                const Vec n0 = cross(sub(p0_all[i1], p0_all[i0]), sub(p0_all[i2], p0_all[i0]));
+                const double n0_2 = norm2(n0);
+                if (!(n0_2 > 1e-24)) return;
+                const Vec p10 = get_xyz_pid(i0);
+                const Vec n1 = cross(sub(get_xyz_pid(i1), p10), sub(get_xyz_pid(i2), p10));
+                const double n1_2 = norm2(n1);
+                if (!(n1_2 > 1e-24) || dot(n1, n0) < opt.anti_fold_min_cos * std::sqrt(n1_2 * n0_2)) {
+                    ++n_bad;
+                    bad_px[i0] = bad_px[i1] = bad_px[i2] = 1;
+                }
+            };
+            for (std::size_t r = 1; r < h; ++r) {
+                for (std::size_t c = 1; c < w; ++c) {
+                    const std::size_t a = (r - 1) * w + c - 1;
+                    const std::size_t b = (r - 1) * w + c;
+                    const std::size_t cc = r * w + c;
+                    const std::size_t d = r * w + c - 1;
+                    const bool ma = grid.mask.data[a] > 0.0;
+                    const bool mb = grid.mask.data[b] > 0.0;
+                    const bool mc = grid.mask.data[cc] > 0.0;
+                    const bool md = grid.mask.data[d] > 0.0;
+                    if (ma && mc) {
+                        if (mb) test_tri(a, b, cc);
+                        if (md) test_tri(cc, d, a);
+                    } else if (mb && md) {
+                        if (ma) test_tri(d, a, b);
+                        if (mc) test_tri(b, cc, d);
+                    }
+                }
+            }
+            if (n_bad == 0) break;
+            s_next = s_applied;
+            for (std::size_t r = 0; r < h; ++r) {
+                for (std::size_t c = 0; c < w; ++c) {
+                    const std::size_t pid = r * w + c;
+                    if (!bad_px[pid] || !(grid.mask.data[pid] > 0.0)) continue;
+                    double s_cand = 0.0;
+                    if (pass < 12) {
+                        double sum_nbr = 0.0;
+                        int cnt_nbr = 0;
+                        if (c > 0 && grid.mask.data[pid - 1] > 0.0) { sum_nbr += s_applied[pid - 1]; ++cnt_nbr; }
+                        if (c + 1 < w && grid.mask.data[pid + 1] > 0.0) { sum_nbr += s_applied[pid + 1]; ++cnt_nbr; }
+                        if (r > 0 && grid.mask.data[pid - w] > 0.0) { sum_nbr += s_applied[pid - w]; ++cnt_nbr; }
+                        if (r + 1 < h && grid.mask.data[pid + w] > 0.0) { sum_nbr += s_applied[pid + w]; ++cnt_nbr; }
+                        if (cnt_nbr > 0) {
+                            const double nbr_avg = sum_nbr / static_cast<double>(cnt_nbr);
+                            s_cand = 0.5 * (0.5 * s_applied[pid] + 0.5 * nbr_avg);
+                        } else {
+                            s_cand = 0.5 * s_applied[pid];
+                        }
+                    } else {
+                        s_cand = 0.5 * s_applied[pid];
+                    }
+                    s_cand = std::clamp(s_cand, s_lo[pid], s_hi[pid]);
+                    if (has_w0[pid]) {
+                        bool unused = false;
+                        s_cand = clamp_shift_continuous(field, field_geometry, sheet_step,
+                                                        p0_all[pid], prev_normals[pid], w0_all[pid],
+                                                        th0_all[pid], s_cand, opt.max_shift_sheets,
+                                                        turn, target_base, target_bound_all[pid], unused);
+                    }
+                    s_next[pid] = s_cand;
+                }
+            }
+            s_applied.swap(s_next);
+            for (std::size_t pid = 0; pid < pixels; ++pid) {
+                if (!bad_px[pid] || !(grid.mask.data[pid] > 0.0)) continue;
+                const Vec p1 = add(p0_all[pid], scale(prev_normals[pid], s_applied[pid]));
+                grid.xyz.data[pid * 3 + 0] = p1[0];
+                grid.xyz.data[pid * 3 + 1] = p1[1];
+                grid.xyz.data[pid * 3 + 2] = p1[2];
+            }
         }
+    }
+
+    std::vector<double> abs_px;
+    abs_px.reserve(pixels);
+    for (std::size_t pid = 0; pid < pixels; ++pid) {
+        if (grid.mask.data[pid] > 0.0) abs_px.push_back(std::abs(s_applied[pid]));
+    }
+
+    // Recompute smooth grid normals via area-weighted incident triangles matching surface_audit.cpp.
+    std::vector<Vec> raw_normals(pixels, {0.0, 0.0, 0.0});
+    std::vector<std::uint8_t> has_raw(pixels, 0);
+    auto accum_tri = [&](std::size_t i0, std::size_t i1, std::size_t i2) {
+        const Vec p0 = get_xyz_pid(i0);
+        const Vec p1 = get_xyz_pid(i1);
+        const Vec p2 = get_xyz_pid(i2);
+        const Vec fn = cross(sub(p1, p0), sub(p2, p1));
+        raw_normals[i0] = add(raw_normals[i0], fn);
+        raw_normals[i1] = add(raw_normals[i1], fn);
+        raw_normals[i2] = add(raw_normals[i2], fn);
+    };
+    if (h >= 2 && w >= 2) {
+        for (std::size_t r = 1; r < h; ++r) {
+            for (std::size_t c = 1; c < w; ++c) {
+                const std::size_t a = (r - 1) * w + c - 1;
+                const std::size_t b = (r - 1) * w + c;
+                const std::size_t cc = r * w + c;
+                const std::size_t d = r * w + c - 1;
+                const bool ma = grid.mask.data[a] > 0.0;
+                const bool mb = grid.mask.data[b] > 0.0;
+                const bool mc = grid.mask.data[cc] > 0.0;
+                const bool md = grid.mask.data[d] > 0.0;
+                if (ma && mc) {
+                    if (mb) accum_tri(a, b, cc);
+                    if (md) accum_tri(cc, d, a);
+                } else if (mb && md) {
+                    if (ma) accum_tri(d, a, b);
+                    if (mc) accum_tri(b, cc, d);
+                }
+            }
+        }
+    }
+    double global_vote = 0.0;
+    for (std::size_t pid = 0; pid < pixels; ++pid) {
+        if (!(grid.mask.data[pid] > 0.0)) continue;
+        if (norm2(raw_normals[pid]) > 1e-24) {
+            const Vec n = normalize_or(raw_normals[pid], prev_normals[pid]);
+            raw_normals[pid] = n;
+            has_raw[pid] = 1;
+            global_vote += dot(n, prev_normals[pid]);
+        }
+    }
+    const double global_sign = global_vote < 0.0 ? -1.0 : 1.0;
+    for (std::size_t pid = 0; pid < pixels; ++pid) {
+        if (!(grid.mask.data[pid] > 0.0)) continue;
+        const Vec n = has_raw[pid] ? scale(raw_normals[pid], global_sign) : prev_normals[pid];
+        grid.normals.data[pid * 3 + 0] = n[0];
+        grid.normals.data[pid * 3 + 1] = n[1];
+        grid.normals.data[pid * 3 + 2] = n[2];
     }
     report.pixels_refined = abs_px.size();
     report.pixel_shift_um_p95 = percentile(abs_px, 0.95);
@@ -3588,6 +4074,7 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
     check_keys(cfg,
                {"schema", "frame", "calibration", "field", "mask", "grid", "sheet_step",
                 "level", "turn", "turn_end", "multi_turn", "require_mask",
+                "guide_smooth_sigma", "min_component_faces", "min_component_fraction",
                 "ct", "ct_grid", "offsets_um", "surface_prob", "surface_prob_grid",
                 "fibres", "fibre_family", "pitch_um", "sheet_lock", "fibre_align"},
                "extract-sheet");
@@ -3634,6 +4121,9 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
     SurfaceNetsOptions sn_opt;
     sn_opt.require_mask = read_bool(cfg, "require_mask", false);
     sn_opt.multi_turn = read_bool(cfg, "multi_turn", false);
+    sn_opt.guide_smooth_sigma = read_number(cfg, "guide_smooth_sigma", sn_opt.guide_smooth_sigma);
+    sn_opt.min_component_faces = read_size(cfg, "min_component_faces", sn_opt.min_component_faces);
+    sn_opt.min_component_fraction = read_number(cfg, "min_component_fraction", sn_opt.min_component_fraction);
     if (cfg.has("turn")) sn_opt.turn = parse_turn(cfg.at("turn"));
     if (cfg.has("turn_end")) sn_opt.turn_end = cfg.at("turn_end").number();
 
@@ -3648,7 +4138,8 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
                         "ct_sigma_um", "sample_step_um", "ct_weight", "prob_weight", "fibre_weight",
                         "smoothness", "huber_um", "irls_iterations", "anchor_weight",
                         "surface_side", "side_offset_um", "fibre_lateral_radius_um",
-                        "pixel_lock", "pixel_max_shift_um", "pixel_smoothness", "pixel_iterations"},
+                        "pixel_lock", "pixel_max_shift_um", "pixel_smoothness", "pixel_iterations",
+                        "anti_fold_min_cos"},
                        "sheet_lock");
             sl_opt.enabled = read_bool(sl, "enabled", sl_opt.enabled);
             sl_opt.max_shift_sheets = read_number(sl, "max_shift_sheets", sl_opt.max_shift_sheets);
@@ -3671,6 +4162,7 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
             sl_opt.pixel_max_shift_um = read_number(sl, "pixel_max_shift_um", sl_opt.pixel_max_shift_um);
             sl_opt.pixel_smoothness = read_number(sl, "pixel_smoothness", sl_opt.pixel_smoothness);
             sl_opt.pixel_iterations = read_size(sl, "pixel_iterations", sl_opt.pixel_iterations);
+            sl_opt.anti_fold_min_cos = read_number(sl, "anti_fold_min_cos", sl_opt.anti_fold_min_cos);
         }
     }
 
@@ -3732,8 +4224,9 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
         evidence.fibres = read_spzfibr1(fibres_path, ct_geo, fam);
     }
 
+    const std::optional<double> lock_level = sn_opt.multi_turn ? std::nullopt : std::optional<double>(level);
     SheetLockReport lock_report = lock_mesh_to_sheet(
-        extracted.mesh, extracted.normals, field, field_geo, sheet_step, evidence, sl_opt, sn_opt.turn);
+        extracted.mesh, extracted.normals, field, field_geo, sheet_step, evidence, sl_opt, sn_opt.turn, lock_level);
 
     FibreAlignReport align_report = flatten_fibre_aligned(
         extracted.mesh, extracted.normals, fa_opt, evidence.fibres);
@@ -3744,7 +4237,7 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
     }
 
     Grid grid = rasterize_smooth_grid(extracted.mesh, extracted.normals, pitch_um);
-    refine_grid_to_sheet(grid, field, field_geo, sheet_step, evidence, sl_opt, lock_report, sn_opt.turn);
+    refine_grid_to_sheet(grid, field, field_geo, sheet_step, evidence, sl_opt, lock_report, sn_opt.turn, lock_level);
 
     const std::size_t h = grid.mask.shape[0];
     const std::size_t w = grid.mask.shape[1];

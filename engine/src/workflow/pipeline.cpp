@@ -497,7 +497,8 @@ std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
                 }
                 ev.ct_geometry = r.ct_geometry;
                 lock_report = lock_mesh_to_sheet(mesh, mesh_normals, field, r.geometry,
-                                                 r.sheet_step, ev, s.sheet_lock_options, s.turn);
+                                                 r.sheet_step, ev, s.sheet_lock_options, s.turn,
+                                                 s.level ? std::optional<double>(level_val) : std::nullopt);
             }
         } else if (s.slab_cells) {
             const auto field=r.field ? r.field.path : o.output/"field/data/field.npy";
@@ -611,7 +612,8 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
             ev.ct_geometry = r.ct_geometry;
             SheetLockReport px_report;
             refine_grid_to_sheet(grid, field, r.geometry, r.sheet_step, ev,
-                                 s.sheet_lock_options, px_report, s.turn);
+                                 s.sheet_lock_options, px_report, s.turn,
+                                 s.level);
             report << R"(,"pixels_refined":)" << px_report.pixels_refined
                    << R"(,"pixel_shift_p95_um":)" << px_report.pixel_shift_um_p95;
         }

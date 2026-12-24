@@ -2661,5 +2661,40 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
   - `lvl_-18` with `sheet_lock=true` was skipped because `/workspace/paris4_ct/2`
     lacks air chunk `68/13/43`. Logs archived under
     `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract/`.
+- **Stage 2E (whole-sheet continuous `extract-sheet` v2 on `feat/paris4-cuda-mg-pcg`):**
+  added optional `guide_smooth_sigma`, `min_component_faces`, and
+  `min_component_fraction` (`extract_surface_nets`), continuous bisection
+  clamping (`clamp_shift_continuous`) and combined `target_level` bounding
+  across Stage 1 and Stage 2, 24-pass anti-fold guards (`anti_fold_min_cos`,
+  default `0.35`; `0.75` configured explicitly on Paris4 locked runs),
+  component-consistent gradient sign voting (`compute_smooth_normals`),
+  area-weighted incident-triangle grid normals with a single global sign vote
+  (`refine_grid_to_sheet`), and a constant-curvature circular-arc lens Tutte
+  fallback (`solve_convex_lens_tutte`, `alpha = pi/3`).
+  Local `build/release` (`-Werror -Wpedantic`, 0 warnings) passed
+  `workflow_sheet_extract_test` (`control1`–`control8`, including `control3`
+  untouched and `control8c` Tier-2 Tutte fallback with `used_poisson = 0`,
+  `charts = 1`, `stretch_p95 = 0.0021`), `workflow_reconstruct_test`, and
+  `workflow_prepare_grid_test`; remote `build/cuda_nn` has `BUILD_TESTING=OFF`.
+  Real Paris4 `19.2 um` v2 results on `m:11695` (`wsm19_cuda_p12_800.npy`):
+  - All 5 runs reached **`components = 1`**, `converged = true`,
+    `flipped_faces = 0` (`lvl_62_lock`: `89 -> 1`, `50` it, `ct_gain = +31.24`,
+    `mesh_st max = 0.4260`, `|W-lvl| max = 0.3481`, `0% > 0.35`, `align neg = 0`,
+    `grid_st > 1.5 = 59/450,360` [`0.0131%`], `diag035` failed distortion;
+    `lvl_38_lock`: `807 -> 1`, `60` it, `ct_gain = +32.97`, `mesh_st max = 0.3590`,
+    `|W-lvl| max = 0.3689`, `align pos/neg = 1,904,461/2` [`0.000105%`],
+    `grid_st > 1.5 = 103/634,821` [`0.0162%`], `diag035` failed projection and
+    `diag045` failed distortion).
+  - Unlocked (`sheet_lock=false`, guide pre-smoothed `sigma=1.5/3.0`)
+    whole-turn sheets passed diagnostic-only `audit-surface`
+    (NOT formal release acceptance) with `0` nonlocal contacts and `align neg = 0`:
+    `lvl_62_nolock` (`diag035`: `0.35`, `1.5`, `443,106` tris, `max_stretch = 1.2363`,
+    `min_cos = +0.9512`, `NUMERICAL_CHECKS_PASSED`) and `lvl_38_nolock`
+    (`diag045`: `0.45`, `1.5`, `627,969` tris, `max_stretch = 1.3052`,
+    `min_cos = +0.9457`, `NUMERICAL_CHECKS_PASSED`); `lvl_18_nolock` (no CT)
+    had `components = 1`, `align neg = 0`, `2` grid tris `> 1.5`.
+  - Formal strict `audit-surface (0.05, 1.5)` failed (`projection error`) on
+    all four CT-backed runs. Evidence summaries backed up outside Git at
+    `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v2/`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

@@ -24,6 +24,9 @@ struct SurfaceNetsOptions {
     double core_radius_cells = 1.5;  ///< Excluded umbilicus core radius in XY field cells.
     std::size_t newton_steps = 4;  ///< Damped trilinear Newton projection steps per dual vertex.
     std::size_t normal_smooth_passes = 2;  ///< Number of 1-ring vertex normal smoothing passes.
+    double guide_smooth_sigma = 0.0;  ///< Optional separable 3D Gaussian guide pre-smoothing sigma in field cells (0 disables).
+    std::size_t min_component_faces = 0;  ///< Discard connected components with fewer faces when > 0 (keeps largest).
+    double min_component_fraction = 0.0;  ///< Discard connected components below ceil(fraction * max_faces), in [0, 1].
     std::size_t max_vertices = 16'000'000;  ///< Maximum emitted vertex count.
     std::size_t max_faces = 32'000'000;  ///< Maximum emitted triangle count.
 };
@@ -75,6 +78,7 @@ struct SheetLockOptions {
     double pixel_max_shift_um = 25.0;  ///< Maximum per-pixel refinement shift in micrometres.
     double pixel_smoothness = 2.0;  ///< Red-Black Gauss-Seidel smoothness weight during pixel refinement.
     std::size_t pixel_iterations = 24;  ///< Number of Red-Black Gauss-Seidel Huber-IRLS sweeps.
+    double anti_fold_min_cos = 0.35;  ///< Minimum cosine between displaced and pre-lock face normals (0 disables).
 };
 
 /// Diagnostics produced by mesh- and pixel-level sheet locking.
@@ -139,7 +143,8 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
                                    const Array& field, const Geometry& field_geometry,
                                    double sheet_step, const SheetEvidence& evidence,
                                    const SheetLockOptions& opt = {},
-                                   const std::optional<TurnOptions>& turn = std::nullopt);
+                                   const std::optional<TurnOptions>& turn = std::nullopt,
+                                   std::optional<double> target_level = std::nullopt);
 
 /// Flatten every connected component with a right-handed (H -> +U, V -> +V)
 /// fibre-aligned SLIM solve and translation-only packing.
@@ -157,7 +162,8 @@ Grid rasterize_smooth_grid(const Mesh& mesh, const std::vector<Vec>& normals,
 void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_geometry,
                           double sheet_step, const SheetEvidence& evidence,
                           const SheetLockOptions& opt, SheetLockReport& report,
-                          const std::optional<TurnOptions>& turn = std::nullopt);
+                          const std::optional<TurnOptions>& turn = std::nullopt,
+                          std::optional<double> target_level = std::nullopt);
 
 /// Run the transactional extract-sheet workflow configured by a
 /// sprezzatura-sheet-extract-v1 JSON file and publish outputs into output.

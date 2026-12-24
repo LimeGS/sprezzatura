@@ -562,6 +562,75 @@ Key findings from `m:11695`:
   and `1.76e14 -> 1.10e9` on `-38`), and `0.0065%-0.18%` of grid triangles
   exceeded `1.5` distortion on small pinched bubbles/creases.
 
+- **Stage 2E whole-sheet continuous `extract-sheet` v2 (`3ef6d5e` + v2):**
+  To obtain one continuous flattened chart per whole turn without microscopic
+  1-voxel handles, noise bubbles, cliff snaps, or per-vertex normal inversions,
+  the following scoped changes were added to `engine/include/wf/sheet_extract.hpp`,
+  `engine/src/workflow/sheet_extract.cpp`, `engine/src/workflow/pipeline.cpp`,
+  `engine/src/workflow/recipe.cpp`, and `docs/guides/surfaces/native-sheet-extract.md`
+  (with regression tests `control8a`/`8b`/`8c` in `engine/tests/sheet_extract.cpp`):
+  1. **Guide pre-smoothing and speck filtering (`extract_surface_nets`):**
+     optional cache-friendly parallel separable 3D Gaussian blur
+     (`guide_smooth_sigma`, default `0`) used only for extraction while keeping
+     locking strictly against the unsmoothed field, plus connected-component
+     filtering (`min_component_faces`, `min_component_fraction`; always keeps
+     the largest component).
+  2. **Continuous sheet-lock bounds and anti-fold guards (`lock_mesh_to_sheet`,
+     `refine_grid_to_sheet`):** replaced the snap-to-zero cliff with 10-step
+     bisection (`clamp_shift_continuous`), bounded Stage 1 and Stage 2
+     combined deviation against `target_level` when `multi_turn` is `false`,
+     and added 24-pass anti-fold normal guards (`anti_fold_min_cos`, default
+     `0.35`; `0.75` configured explicitly in the Paris4 locked runs).
+  3. **Consistent normals and circular-arc lens Tutte fallback:** replaced
+     per-vertex gradient sign flips in `compute_smooth_normals()` with
+     per-component majority votes, switched `refine_grid_to_sheet()` to
+     area-weighted incident-triangle normals matching `surface_audit.cpp` with
+     one global majority sign vote, and replaced the pinched `sin(pi*t)` Tutte
+     boundary in `solve_convex_lens_tutte()` with a constant-curvature
+     circular-arc lens (`alpha = pi/3`, nearest power-of-2 scaling, `1e-6`
+     floor for `nf > 64`).
+
+  Local `build/release` (`-Werror -Wpedantic`, 0 warnings) passed
+  `workflow_sheet_extract_test` (`control1`–`control8`, including `control3`
+  untouched and `control8c` verifying Tier-2 circular-arc Tutte fallback with
+  `used_poisson = 0`, `charts = 1`, `flipped_faces = 0`, `stretch_p95 = 0.0021`),
+  `workflow_reconstruct_test`, and `workflow_prepare_grid_test`. Remote
+  `m:11695` `build/cuda_nn` has `BUILD_TESTING=OFF`.
+
+  Full-band real Paris4 `19.2 um` v2 verification on `m:11695`
+  (`wsm19_cuda_p12_800.npy`, `WF_MAX_ARRAY_VALUES=400000000`, `pitch_um = 19.2`,
+  `require_mask = false`, `min_component_fraction = 0.01`,
+  `guide_smooth_sigma = 1.5` at `-62` and `3.0` at `-38`/`-18`; locked runs
+  used `smoothness = 8.0`, `anti_fold_min_cos = 0.75`; `/workspace/paris4_ct/2`
+  lacks air chunk `68/13/43` for locked `-18`):
+
+| Run (v2 vs v1 `d51a493`) | Wall | Verts / Faces | Charts (v1 -> v2) | Seed (`pois`) | `conv` (`it`) | `flips` | Grid (`HxW`, px) | Mesh stretch med / p95 / max | Grid stretch med / p95 / max (`>1.5`) | `ct_gain` | Unsmoothed `|W-lvl|` med / p95 / max (`>0.35`) | Normal align pos / neg (`min_al`) | `audit-surface` strict (`0.05`, `1.5`) | `audit-surface` diagnostic-only |
+| --- | ---: | ---: | ---: | :---: | :---: | ---: | --- | --- | --- | ---: | --- | --- | --- | --- |
+| `lvl_62_nolock` (`sigma=1.5`) | 53 s | 334,560 / 656,220 | 84 -> **1** | `true` | `true` (15) | **0** | 64x5064 (226,656) | 0.0059 / 0.0328 / 0.2018 | 1.0057 / 1.0319 / 1.2364 (`0`, `0.0000%`) | 0.00 | 0.0179 / 0.0848 / 0.2545 (`0`, `0.0000%`) | 1,329,318 / **0** (`+0.9512`) | FAIL (`projection error`) | `diag035` (`0.35`, `1.5`): **`NUMERICAL_CHECKS_PASSED`** (`443,106` tris, `108,454` overlaps separated) |
+| `lvl_62_lock` (`sigma=1.5`, `cos=0.75`) | 88 s | 334,560 / 656,220 | 89 -> **1** | `false` | `true` (50) | **0** | 69x5108 (230,326) | 0.0087 / 0.0485 / 0.4260 | 1.0255 / 1.1340 / 1.9261 (`59`, `0.0131%`) | +31.24 | 0.1336 / 0.2987 / 0.3481 (`0`, `0.0000%`) | 1,351,080 / **0** (`+0.2985`) | FAIL (`projection error`) | `diag035` (`0.35`, `1.5`): FAIL (`surface distortion exceeds limit`) |
+| `lvl_38_nolock` (`sigma=3.0`) | 62 s | 453,441 / 889,076 | — -> **1** | `true` | `true` (16) | **0** | 81x7169 (321,191) | 0.0046 / 0.0304 / 0.3473 | 1.0043 / 1.0288 / 1.3051 (`0`, `0.0000%`) | 0.00 | 0.0502 / 0.1574 / 0.4194 (`27`, `0.0084%`) | 1,883,907 / **0** (`+0.9457`) | FAIL (`projection error`) | `diag045` (`0.45`, `1.5`): **`NUMERICAL_CHECKS_PASSED`** (`627,969` tris, `152,108` overlaps separated) |
+| `lvl_38_lock` (`sigma=3.0`, `cos=0.75`) | 114 s | 453,441 / 889,076 | 807 -> **1** | `false` | `true` (60) | **0** | 98x7213 (324,663) | 0.0073 / 0.0451 / 0.3590 | 1.0264 / 1.1309 / 2.9058 (`103`, `0.0162%`) | +32.97 | 0.1222 / 0.2885 / 0.3689 (`4`, `0.0012%`) | 1,904,461 / **2** (`-0.1062`) | FAIL (`projection error`) | `diag035`: FAIL (`projection error`); `diag045`: FAIL (`distortion > 1.5`) |
+| `lvl_18_nolock` (`sigma=3.0`, no CT) | 61 s | 512,042 / 1,002,744 | — -> **1** | `true` | `true` (18) | **0** | 81x8353 (359,549) | 0.0031 / 0.0335 / 0.7465 | 1.0029 / 1.0307 / 1.5046 (`2`, `0.0003%`) | 0.00 | 0.0371 / 0.1384 / 0.5397 (`704`, `0.1958%`) | 2,106,948 / **0** (`+0.9418`) | N/A (no CT) | N/A (no CT) |
+
+  Key note: diagnostic `audit-surface` thresholds (`0.35` / `0.45`) are NOT
+  formal release acceptance; formal strict `audit-surface (0.05, 1.5)` failed
+  on every CT-backed run, and `physical_acceptance` remains `false`.
+  In `lvl_38_lock`, `2 / 1,904,463` (`0.000105%`) triangle corners retained
+  negative normal alignment and `103 / 634,821` (`0.0162%`) exceeded `1.5`
+  distortion (in `lvl_62_lock`, `0` negative corners and `59 / 450,360 = 0.0131%`
+  exceeded `1.5`). Evidence summaries (JSON configs, receipts, audit logs,
+  `summary_metrics.txt`, no binaries) are backed up outside Git at
+  `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v2/`.
+  After the `m:11695` runs, independent read-only diff review
+  (`Whole Sheet Extract Diff Reviewer`, `PASS_WITH_NOTES`, `0` High; `/mnt` was
+  absent in the reviewer's sandbox, so archived receipt verification remained
+  with the parent session) flagged two defensive edge cases, both resolved and
+  re-verified locally: precomputing `turn_level(*target_level, *turn)` outside
+  `noexcept` helpers, preserving non-finite (`NaN`) voxels across
+  `gaussian_blur_3d()`, bounding `guide_smooth_sigma` to `[0, 16]`, validating
+  `anti_fold_min_cos` in `refine_grid_to_sheet()`, and guarding `sc_arg`
+  before `ilogb`.
+
 Status remains **`NO_GO / BLOCKED`** and `physical_registration = PENDING`
 pending full-Z scaling, manifold single-sheet surface extraction/audit passing
 `AUDIT.json`, independent physical registration, and release qualification.
@@ -580,6 +649,7 @@ pending full-Z scaling, manifold single-sheet surface extraction/audit passing
 | `build/evidence/ring34rob.R8dzJCN1` | Huber delta=0.1 inactive + trilinear negative | `9a367318ab1a766151f13f92a86f72b390296291c59e9480942bb743334caed7` | PASS |
 | `m11695_prob_peaks/` (outside Git) | `p11` (`guards=off`) & `p12` (`guards=safe`) CPU `19.2 um` `prob_peaks` | Logs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_prob_peaks/` | — |
 | `m11695_cuda_integrated/` (outside Git) | `p12_cuda` (`35.6x`), `p13` (`air_max=0`, `1.82x` infer), `StructuredDeviceCycle` `sm_89`, Stage 2C mesh audit | Logs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/` | `PASS_WITH_NOTES` (`Scientific Diff Reviewer`) |
+| `m11695_cuda_integrated/sheet_extract_v2/` (outside Git) | Stage 2E whole-turn v2 `extract-sheet` (5/5 `components=1`, `diag035`/`diag045` `NUMERICAL_CHECKS_PASSED` on `nolock`) | JSON/log summaries archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v2/` | `PASS_WITH_NOTES` (`Whole Sheet Extract Diff Reviewer`; `/mnt` checked by parent) |
 
 State records are mirrored in `records/state.json` under
 `parity_b16108f.fibre_turns.paris4_band` and in

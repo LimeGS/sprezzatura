@@ -148,11 +148,13 @@ Constraints read_pairs(const Path& file, Shape shape, const Geometry& geometry, 
         std::size_t k = 0;
         for (const auto* s : {&*x, &*y})
             for (const auto& term : *s) {
-                if (mask && term.coefficient && !mask->data[term.index]) row.drop = Drop::unsupported;
-                if (support_at && term.coefficient) {
-                    const auto xy = term.index / shape[2];
-                    if (!support_at({xy / shape[1], xy % shape[1], term.index % shape[2]}))
-                        row.drop = Drop::unsupported;
+                if (options.require_support) {
+                    if (mask && term.coefficient && !mask->data[term.index]) row.drop = Drop::unsupported;
+                    if (support_at && term.coefficient) {
+                        const auto xy = term.index / shape[2];
+                        if (!support_at({xy / shape[1], xy % shape[1], term.index % shape[2]}))
+                            row.drop = Drop::unsupported;
+                    }
                 }
                 row.nodes[k] = double(term.index);
                 row.coefficients[k] = (s == &*x ? 1 : -1) * term.coefficient;
@@ -240,6 +242,7 @@ FibrePairOptions fibre_pair_options(const Recipe& r) {
     options.min_weight = r.fibre_pair_floor;
     options.lags = r.fibre_pair_lags;
     options.lag_scales = r.fibre_pair_lag_scales;
+    options.require_support = r.fibre_pair_require_support;
     options.max_pairs = r.max_pairs;
     return options;
 }

@@ -193,6 +193,7 @@ struct Plan {
     int sign=0;
     bool presence=false,confidence_weights=false,robust_sync=false;
     double unobserved_weight=1.e-3f;
+    Index inpaint_target_passes=0;
     Path source,validity,normal,phase,winding_embedding,winding_feather,fibre_pairs_path;
     Recipe fibre_settings;
     std::map<Path,std::string> terms;
@@ -231,7 +232,7 @@ struct Plan {
         terms[file]=file_hash(file);
         const auto j=read_json(file);
         keys(j,{"schema","frame","calibration","sheet_step","grid","solver",
-                "ct","threshold","winding","winding_manifest","winding_confidence_weights","winding_robust_sync","unobserved_weight","presence","fixed","initial","pairs","pair_weight",
+                "ct","threshold","winding","winding_manifest","winding_confidence_weights","winding_robust_sync","unobserved_weight","inpaint_target_passes","presence","fixed","initial","pairs","pair_weight",
                 "reference","reference_weight","constraints","fibres"});
         for (auto field:{"schema","frame","calibration","sheet_step","grid"})
             solve[field]=j.at(field);
@@ -385,6 +386,11 @@ struct Plan {
             unobserved_weight=j.at("unobserved_weight").number();
             check(unobserved_weight>0 && unobserved_weight<=1,"invalid unobserved_weight");
         }
+        if (j.has("inpaint_target_passes")) {
+            check(j.has("winding") || j.has("winding_manifest"),"inpaint_target_passes requires winding inputs");
+            inpaint_target_passes=j.at("inpaint_target_passes").size_value();
+            check(inpaint_target_passes<=64,"invalid inpaint_target_passes");
+        }
         const bool has_emb=!winding_embedding.empty() ||
             std::any_of(blobs.begin(),blobs.end(),[](const auto& p){return bool(p.embedding);});
         if (fibre_settings.afv) {
@@ -464,6 +470,7 @@ struct Plan {
         if (confidence_weights) meta["confidence_weights"]=Json(true);
         if (robust_sync) meta["robust_sync"]=Json(true);
         if (j.has("unobserved_weight")) meta["unobserved_weight"]=number(unobserved_weight);
+        if (inpaint_target_passes) meta["inpaint_target_passes"]=number(inpaint_target_passes);
         manifest=Json(std::move(meta));
     }
 
@@ -1103,8 +1110,108 @@ std::string scroll_prepare(const Path& config,const RunOptions& options) {
         mask.append(valid);
         observed+=valid;
     })) return pause();
-    plan.solve["observations"]=Json(Object{{"target",target.finish()},{"weights",weights.finish()},
-                                          {"observed",mask.finish()}});
+    Json target_pin=target.finish();
+    Json weights_pin=weights.finish();
+    Json mask_pin=mask.finish();
+    if (plan.inpaint_target_passes>0) {
+        // Bounded-memory 3-plane streaming masked 6-neighbour harmonic diffusion
+        // strictly on unobserved nodes (observed nodes remain bit-for-bit unchanged).
+        const Index nz=plan.shape[0], ny=plan.shape[1], nx=plan.shape[2];
+        const Index plane=ny*nx;
+        const Path t_path=stage.dir/"target.npy";
+        const Path o_path=stage.dir/"observed.npy";
+        const Path v_cur_path=stage.dir/".inpaint_v0.bin";
+        const Path v_nxt_path=stage.dir/".inpaint_v1.bin";
+        const Path t_tmp_path=stage.dir/".inpaint_t1.npy";
+        {
+            ArrayReader mr(o_path);
+            std::ofstream vf(v_cur_path,std::ios::binary|std::ios::trunc);
+            vf.exceptions(std::ios::badbit|std::ios::failbit);
+            std::vector<unsigned char> row_v(plane);
+            for (Index z=0;z<nz;++z) {
+                const auto p=mr.crop({z,0,0},{z+1,ny,nx});
+                for (Index i=0;i<plane;++i) row_v[i]=p.data[i]!=0. ? 1 : 0;
+                vf.write(reinterpret_cast<const char*>(row_v.data()),static_cast<std::streamsize>(plane));
+            }
+        }
+        ArrayReader obs_r(o_path);
+        std::vector<double> tp_prev(plane*3),tp_cur(plane*3),tp_next(plane*3);
+        std::vector<unsigned char> vp_prev(plane),vp_cur(plane),vp_next(plane),op_cur(plane),vn_out(plane);
+        for (Index pass=0;pass<plan.inpaint_target_passes;++pass) {
+            if (stop()) return pause();
+            ArrayReader tr(t_path);
+            std::ifstream vr(v_cur_path,std::ios::binary);
+            vr.exceptions(std::ios::badbit|std::ios::failbit);
+            std::ofstream vw(v_nxt_path,std::ios::binary|std::ios::trunc);
+            vw.exceptions(std::ios::badbit|std::ios::failbit);
+            Product tout(stage.dir,".inpaint_t1.npy","<f8",plan.shape,3);
+            auto read_plane=[&](Index z,std::vector<double>& td,std::vector<unsigned char>& vd) {
+                const auto a=tr.crop(arrays::Dims{z,0,0,0},arrays::Dims{z+1,ny,nx,3});
+                td=a.data;
+                vr.seekg(static_cast<std::streamoff>(z*plane));
+                vr.read(reinterpret_cast<char*>(vd.data()),static_cast<std::streamsize>(plane));
+            };
+            read_plane(0,tp_cur,vp_cur);
+            if (nz>1) read_plane(1,tp_next,vp_next);
+            for (Index z=0;z<nz;++z) {
+                if (stop()) return pause();
+                const auto op=obs_r.crop({z,0,0},{z+1,ny,nx});
+                for (Index i=0;i<plane;++i) op_cur[i]=op.data[i]!=0. ? 1 : 0;
+                for (Index y=0;y<ny;++y) {
+                    const Index rb=y*nx;
+                    for (Index x=0;x<nx;++x) {
+                        const Index i=rb+x;
+                        if (op_cur[i]) {
+                            tout.append(tp_cur[3*i]);
+                            tout.append(tp_cur[3*i+1]);
+                            tout.append(tp_cur[3*i+2]);
+                            vn_out[i]=1;
+                            continue;
+                        }
+                        double s0=0.,s1=0.,s2=0.;
+                        int cnt=0;
+                        auto acc=[&](const std::vector<double>& td,const std::vector<unsigned char>& vd,Index j) {
+                            if (vd[j]) { s0+=td[3*j]; s1+=td[3*j+1]; s2+=td[3*j+2]; ++cnt; }
+                        };
+                        if (x>0) acc(tp_cur,vp_cur,i-1);
+                        if (x+1<nx) acc(tp_cur,vp_cur,i+1);
+                        if (y>0) acc(tp_cur,vp_cur,i-nx);
+                        if (y+1<ny) acc(tp_cur,vp_cur,i+nx);
+                        if (z>0) acc(tp_prev,vp_prev,i);
+                        if (z+1<nz) acc(tp_next,vp_next,i);
+                        if (cnt>0) {
+                            const double inv=1./double(cnt);
+                            tout.append(s0*inv);
+                            tout.append(s1*inv);
+                            tout.append(s2*inv);
+                            vn_out[i]=1;
+                        } else {
+                            tout.append(0.); tout.append(0.); tout.append(0.);
+                            vn_out[i]=0;
+                        }
+                    }
+                }
+                vw.write(reinterpret_cast<const char*>(vn_out.data()),static_cast<std::streamsize>(plane));
+                if (z+1<nz) {
+                    tp_prev.swap(tp_cur); vp_prev.swap(vp_cur);
+                    tp_cur.swap(tp_next); vp_cur.swap(vp_next);
+                    if (z+2<nz) read_plane(z+2,tp_next,vp_next);
+                }
+            }
+            (void)tout.finish();
+            vw.close();
+            vr.close();
+            fs::rename(t_tmp_path,t_path);
+            fs::rename(v_nxt_path,v_cur_path);
+        }
+        std::error_code ec;
+        fs::remove(v_cur_path,ec);
+        fs::remove(v_nxt_path,ec);
+        sync_path(t_path);
+        target_pin=pin(t_path.filename(),file_hash(t_path));
+    }
+    plan.solve["observations"]=Json(Object{{"target",target_pin},{"weights",weights_pin},
+                                          {"observed",mask_pin}});
     if (plan.fibre_settings.afv || plan.fibre_settings.constraints) {
         if (plan.fibre_settings.winding_cuts && !plan.blobs.empty())
             plan.fibre_settings.predictions=std::move(plan.blobs);

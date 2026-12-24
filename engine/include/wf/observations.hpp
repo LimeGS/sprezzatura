@@ -61,4 +61,9 @@ Observations winding_tiles(std::span<const WindingTile> tiles, Shape output_shap
                            bool robust_sync = false,
                            double unobserved_weight = 1.e-3f);
 
+/// Propagate observed target gradients into unobserved gaps (`mask == 0`) via
+/// `passes` iterations of masked 6-neighbour harmonic averaging. Observed nodes
+/// (`mask != 0`) stay bit-for-bit unchanged. `passes == 0` is a no-op.
+void inpaint_target(Observations& obs, std::size_t passes);
+
 } // namespace wf::flow

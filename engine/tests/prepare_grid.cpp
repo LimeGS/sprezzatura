@@ -361,6 +361,18 @@ void exercise(const Path& root) {
     check(parse_json(scroll_prepare(wf_conf,op)).at("status").str()=="COMPLETE","winding confidence prepare");
     check(read_json(op.output/"PREPARE.json").at("confidence_weights").boolean(),"missing confidence_weights flag");
     compare(op.output,winding(prob,normal,phase,geo,2,-1,true));
+
+    // Masked harmonic target inpainting: streaming 3-plane diffusion must match resident inpaint_target() bit-for-bit.
+    op.output=root/"winding-inpaint";
+    const auto wf_inp=recipe(root,"winding_inpaint",
+        R"("winding":{"probability":"prob.npy","normal":"normal.npy","phase":"phase.npy","sign":-1,"confidence_weights":true},"inpaint_target_passes":4)");
+    check(parse_json(scroll_prepare(wf_inp,op)).at("status").str()=="COMPLETE","winding inpaint prepare");
+    check(read_json(op.output/"PREPARE.json").at("inpaint_target_passes").size_value()==4,"missing inpaint_target_passes");
+    {
+        auto expected=winding(prob,normal,phase,geo,2,-1,true);
+        inpaint_target(expected,4);
+        compare(op.output,expected);
+    }
     {
         // Overlapping 2-tile mosaic on the same [3,5,65] lattice with partial local cancellation.
         auto tile_dir=root/"tiles";
@@ -456,6 +468,7 @@ void exercise(const Path& root) {
             reject_solver(parse_json("{"+quote_json(key)+":"+value+"}"));
     for (const auto& extra:{R"(,"ct":"ct.npy")",R"(,"surprise":1)",R"(,"threshold":1)",
                            R"(,"pair_weight":3)",R"(,"reference":"phase.npy")",
+                           R"(,"inpaint_target_passes":65)",
                            R"(,"winding_confidence_weights":true,"winding":{"probability":"prob.npy","normal":"normal.npy","phase":"phase.npy","confidence_weights":true})"}) {
         auto spec_body = std::string_view(extra).find("\"winding\"") != std::string_view::npos
             ? std::string(extra + 1)

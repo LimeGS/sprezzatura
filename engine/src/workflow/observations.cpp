@@ -1183,4 +1183,65 @@ Observations winding_tiles(std::span<const WindingTile> input, Shape shape, cons
     return out;
 }
 
+void inpaint_target(Observations& obs, std::size_t passes) {
+    if (!passes) return;
+    require(passes <= 64, "inpaint_target passes must be in [0, 64]");
+    const auto shape = scalar_shape(obs.mask);
+    const std::size_t nz = shape[0], ny = shape[1], nx = shape[2];
+    const std::size_t plane = ny * nx, nodes = nz * plane;
+    require(obs.target.shape == std::vector<std::size_t>{nz, ny, nx, 3} &&
+            obs.target.data.size() == nodes * 3, "inpaint_target shape mismatch");
+    std::vector<unsigned char> valid(nodes, 0), valid_next(nodes, 0);
+    for (std::size_t i = 0; i < nodes; ++i) {
+        const double m = obs.mask.data[i];
+        require(m == 0. || m == 1., "inpaint_target mask must be binary");
+        valid[i] = (m != 0.) ? 1 : 0;
+    }
+    std::vector<double> cur = obs.target.data, next(nodes * 3, 0.);
+    for (std::size_t pass = 0; pass < passes; ++pass) {
+        for (std::size_t z = 0; z < nz; ++z) {
+            for (std::size_t y = 0; y < ny; ++y) {
+                const std::size_t rb = z * plane + y * nx;
+                for (std::size_t x = 0; x < nx; ++x) {
+                    const std::size_t i = rb + x;
+                    if (obs.mask.data[i] != 0.) {
+                        next[3*i] = cur[3*i];
+                        next[3*i+1] = cur[3*i+1];
+                        next[3*i+2] = cur[3*i+2];
+                        valid_next[i] = 1;
+                        continue;
+                    }
+                    double s0 = 0., s1 = 0., s2 = 0.;
+                    int cnt = 0;
+                    auto acc = [&](std::size_t j) {
+                        if (valid[j]) {
+                            s0 += cur[3*j]; s1 += cur[3*j+1]; s2 += cur[3*j+2];
+                            ++cnt;
+                        }
+                    };
+                    if (x > 0) acc(i - 1);
+                    if (x + 1 < nx) acc(i + 1);
+                    if (y > 0) acc(i - nx);
+                    if (y + 1 < ny) acc(i + nx);
+                    if (z > 0) acc(i - plane);
+                    if (z + 1 < nz) acc(i + plane);
+                    if (cnt > 0) {
+                        const double inv = 1. / double(cnt);
+                        next[3*i] = s0 * inv;
+                        next[3*i+1] = s1 * inv;
+                        next[3*i+2] = s2 * inv;
+                        valid_next[i] = 1;
+                    } else {
+                        next[3*i] = 0.; next[3*i+1] = 0.; next[3*i+2] = 0.;
+                        valid_next[i] = 0;
+                    }
+                }
+            }
+        }
+        cur.swap(next);
+        valid.swap(valid_next);
+    }
+    obs.target.data = std::move(cur);
+}
+
 } // namespace wf::flow

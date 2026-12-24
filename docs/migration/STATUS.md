@@ -2310,7 +2310,76 @@ outside this change (`apps/native/workflow.cpp:147`,
 `engine/src/workflow/fibre_stream.cpp` reported zero diagnostics. The
 independent read-only review found zero blockers; its major memory finding
 (full-grid `g_acc` and `Dense::Zero` in `prepare_huber_newton`) and CLI/README
-minor findings were resolved and re-verified. Status remains **NO-GO /
-unqualified**: running `paris4_ribbon_schwarz` on private `gpu-1` Paris4
-archives at `nz = 33..285` with `--gap-floor` / `--huber-delta`, physical CT
-validation, CUDA (`-DWF_CUDA=ON`), macOS arm64, and `make verify` remain open.
+minor findings were resolved and re-verified.
+
+### Option A2 whole-scroll solver and EPYC 9654 verification
+
+On `research/paris4-34um-report`, `benchmarks/paris4/ribbon_schwarz.cpp` was
+upgraded with `HybridMGPrecond` (`--solver mg`, `--mg-l0-smooth 0`,
+`--mg-first-stride 16`, `--unseen-smooth 0`), NUMA parallel first-touch
+(`par_zero`/`par_zero_f32`), 64-bit packed `VertexStencil` / `uint64_t` node
+indices (supporting `> 4.29B` nodes, tested at `10.65B`), single-pass
+`build_l1_inv_diag_fine`, lock-free `compact_triplets`, quantized `uint8_t`
+`SheetAggSolver` tie-breaker, and `--precision mixed|fp64` (`FP32` inner PCG +
+`FP32` L0 MG + streaming zero-`r_d` `FP64` outer defect correction). All
+synthetic controls passed on dual EPYC 9654 (`m:146109`,
+`-O2 -march=native -Wall -Wextra -Werror`, zero warnings, `controls=PASS`).
+Real-data Paris4 verification (logs outside Git at
+`/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/epyc9654/`):
+
+- `ring33_gf1e2_m0` (`fp64`, `66.48M` nodes): `iters=2499`,
+  `rel_ind=1.02e-11`, `setup=23.63 s`, `pcg=783.20 s`, `peak_rss=3,827 MB` PCG
+  (`3,765 MB` final); cut `val_V_all max` from `3.128 -> 1.154` and `over_0.1`
+  from `146 -> 130`, `val_H_all max` from `1.129 -> 0.665` and `over_0.1`
+  from `113 -> 109`, keeping `val_H_strict_sup=28/1023` (`med=0.000374`).
+- `ring33_gf1e2_m0_mixed` (Option A2 `mixed`): `iters=2909`,
+  `rel_ind=1.71e-12`, `setup=9.84 s` (**2.4x**), `pcg=688.34 s`
+  (`l0_smooth=14.39` vs `28.91 ms/call`, **2.01x**), `peak_rss=3,336 MB` PCG
+  (`3,302 MB` final, **3.5x** below baseline `11,624 MB`); matched `fp64` to
+  10–11 digits on `seen_W_span` (`2.6334619231`) and all `val_H`/`val_V` stats.
+- `ring285_gf1e2_m0_fp64_partial` (`582.5M` nodes, `9.82 mm`, `96.29%` in
+  giant 360° component): built cleanly without overflow at `peak_rss=28,823 MB`
+  (`iter=225`, `rel=0.00805`), stopped early because `m:146109` had sparsely
+  populated DDR5 (`58.6 GB/s` STREAM triad).
+
+`m:146109` is idle with all logs backed up and ready to release. Status
+remains **NO-GO / BLOCKED** and `physical_registration = PENDING`: running
+`ring33` mode 1, Huber `0.005`/`0.01`, `nz=65`, `nz=129`, and full `nz=285`
+on a populated DDR5 `>= 512 GB` host, physical CT validation, CUDA
+(`-DWF_CUDA=ON`), macOS arm64, and `make verify` remain open.
+
+### Paris4 native CUDA verification, target inpainting, and `19.2 um` study (`m:150485`)
+
+On `research/paris4-34um-report` using rented Vast.ai host `m:150485`
+(`2x EPYC 7662`, `1.45 TB` RAM, `2x A40`, CUDA 13.2; logs backed up outside
+Git at `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m150485/runs/`):
+
+- Native CUDA BF16 `sprezzatura-nn selftest cuda:0 bf16 first` passed `33/33`.
+- On Paris4 L2 crop `z=[8640,8832), y=[1152,6272), x=[1792,7680)` (`9.6 um`),
+  `sprezzatura fibres` (`Qual V2 + ridge`, `147.25 s`, `8.89 GB` peak RSS)
+  traced `59,609` H + `81,972` V fibres (`99.3%` block stitching, `645,643`
+  pairs, `43/44` wraps on `cid=92` vs Sean AFV v2's `25/44`), and
+  `sprezzatura winding` (`WSM v3`) completed `1,184` windows at both `38.4 um`
+  (`5m45s`) and `19.2 um` (`11m43s`, `0` frustrated edges).
+- Diagnosed two root causes in WSM + fibre field reconstruction:
+  1. `target = 0` on the `~73%` unobserved air gaps attenuated observed WSM
+     gradients by ~50% (`cid=92 = 0.579`, `cid=93 = 0.526`). Masked harmonic
+     diffusion strictly on `observed == 0` (`inpaint_target_passes`) fixed this:
+     at `38.4 um` (`inpaint=16`, `90.4M` nodes), `cid=92` jumped `0.579 -> 0.8684`,
+     `cid=93` `0.526 -> 0.8649`, `SAME_WINDINGS max` `0.4376 -> 0.2100` (`0/24 > 0.25`);
+     at `19.2 um` (`inpaint=32`, `331.6M` nodes), `SAME_WINDINGS` improved further to
+     `med = 0.0677`, `p95 = 0.1143`, `max = 0.1733` (`0/23 > 0.25`, `3 > 0.10`),
+     `cid=92 = 0.8833`, `cid=93 = 0.8950`, `adj_err med = 0.1534` (`4/90 > 0.50`,
+     and `3/90 > 0.50` with `lag<=1` Huber `0.25` ridge pairs).
+  2. `fibre_pairs.cpp` dropped `99.7%` of `pairs.bin` (`623,081 -> 2,094`) by
+     requiring all 16 trilinear corners observed.
+- Ported both opt-in controls into `engine/` preserving defaults
+  (`fibres.require_support = true`, `inpaint_target_passes = 0` in `[0, 64]`
+  for both resident `inpaint_target()` and 3-plane streaming `scroll prepare`),
+  documented in `docs/guides/field/native-fibre-pairs.md` and
+  `docs/guides/field/native-prepare-grid.md`, and verified `6/6` C++ workflow
+  unit tests (`workflow_fibre_pairs_test`, `workflow_observations_test`,
+  `workflow_prepare_grid_test`, `workflow_sweeps_test`,
+  `workflow_reconstruct_test`, `workflow_winding_import_test`) on `m:150485`.
+- Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`
+  pending full-Z scaling, mesh extraction audit, and `make verify`.

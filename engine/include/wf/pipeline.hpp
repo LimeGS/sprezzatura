@@ -115,10 +115,12 @@ struct Recipe {
     double fibre_pair_floor = 0.2;  ///< Least weight of a kept fibre-stream pair, 0 to 1 (`min_weight`).
     std::vector<unsigned> fibre_pair_lags;  ///< Lag indices to use (`lags`); empty uses all.
     std::vector<double> fibre_pair_lag_scales;  ///< Optional weight multipliers per lag (`lag_scales`).
+    bool fibre_pair_require_support = true;  ///< Require all trilinear stencil corners observed (`require_support`).
     Source winding_manifest;  ///< Historical winding_tiles.json (`winding_manifest`).
     bool winding_confidence_weights = false;  ///< Use continuous confidence weights for winding observations.
     bool winding_robust_sync = false;  ///< Use robust tile sign synchronisation (`winding_robust_sync`).
     double unobserved_weight = 1.e-3f;  ///< Winding weight of unsupported nodes in (0, 1] (`unobserved_weight`).
+    std::size_t inpaint_target_passes = 0;  ///< Masked 6-neighbour harmonic target diffusion passes into unobserved gaps (0..64).
     Source presence;  ///< Presence probability map.
     Source validity;  ///< Validity mask of the prediction maps.
     Source grad_mag;  ///< Encoded gradient magnitude (`lasagna.grad_mag`).

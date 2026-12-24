@@ -256,14 +256,130 @@ Local host: 8 CPU threads, 24 GB RAM.
 Planning estimates (not measurements) for larger volumes:
 
 - Full 9.83 mm band at 34.56 um: ~396M active / ~582.5M box nodes.
-  Needs roughly 256 GB+ RAM on CPU (64-96 cores, ~25-45 min) or an
-  80 GB GPU (H100/A100) with a CUDA implementation of order-2 curvature
-  (~1 day port; ~3-5 min solve).
-- Existing 9.6 cm AFV: ~3.9B active / ~5.8B box nodes; CPU ~4-8 h on a
-  large-RAM host or GPU ~25-50 min after porting.
-- Whole ~18 cm scroll: ~7B active / ~10.5B box nodes (~84 GB final FP64
-  field); CT fibre tracing is additionally required for unscanned ends;
-  CPU ~8-15 h or GPU ~45-90 min solver time.
+  Measured partial FP64 `ring285_gf1e2_m0` startup on dual EPYC 9654
+  (see Section 6.1 below) reached `28.8 GB` peak RSS with zero overflow.
+- Existing 9.6 cm AFV: ~3.9B active / ~5.8B box nodes; with Option A2
+  (`29 B/node` dense fine arrays + trace/MG/agg overhead), fits in
+  `~210-240 GB` RAM on a populated DDR5 CPU host.
+- Whole ~18 cm scroll: ~7B active / ~10.5B box nodes (`~84 GB` final FP64
+  field); with Option A2 (`--precision mixed --mg-l0-smooth 0`), dense
+  fine arrays require `~305 GB` plus `~70-90 GB` trace/MG/agg overhead
+  (`~375-395 GB` planning estimate on a `>= 512 GB` populated DDR5 host;
+  `~23-45 min` at `rtol = 1e-7` or `~46-90 min` at `rtol = 1e-11` for
+  260-500 GB/s effective DRAM bandwidth). CT fibre tracing is additionally
+  required for unscanned ends.
+
+### 6.1 Option A2 (`HybridMGPrecond` + mixed precision) verification on dual EPYC 9654
+
+Rented Vast.ai host `m:146109` (`2x AMD EPYC 9654`, 192 physical Zen 4 cores,
+AVX-512, 768 MiB L3, 125 GiB RAM; STREAM triad measured **`24.3 GB/s`**
+single-socket/single-thread first-touch and **`58.6 GB/s`** dual-socket with
+parallel first-touch — indicating sparsely populated DDR5 channels with 128 GB
+across 24 slots). Logs are archived outside Git at
+`/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/epyc9654/`.
+
+Verified synthetic controls (`-O2 -march=native -Wall -Wextra -Werror`, zero
+warnings, `controls=PASS`): `vertex_stencil_64bit` (`base=10644987597`,
+`max_idx=10644990719`), `mg_checks` (`err_galerkin=3.53481e-16`,
+`err_agg=1.34701e-13`, `err_sym_add=4.31169e-14`), `mixed_equiv_control`
+(`rel_ind=1.9343e-13`, `sol_diff=6.1211e-10`), and `mixed_huber_control`
+(`gap_floor=1e-2`, `rel_ind=4.06166e-14`, `drift=0.111326` vs ref `0.111294`).
+
+Real-data Paris4 `34.56 um` comparisons (mode 0, `--solver mg --mg-l0-smooth 0
+--mg-first-stride 16 --unseen-smooth 0 --gap-floor 1e-2`, `OMP_NUM_THREADS=32
+OMP_PROC_BIND=spread OMP_PLACES=cores` for `ring`, `16`/`close` for `crop`):
+
+| Run | Nodes | Precision | `iters` | `rel_ind` (`long double`) | `setup_sec` | `pcg_sec` | `l0_smooth` ms/call | `mg` total ms/call | `peak_rss_mb` | `seen_W_span` | `H strict_sup >0.1` (med) | `H all >0.1` (max) | `V all >0.1` (max) |
+| --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |
+| Baseline `ring33_m0` (`gpu-1`, `gf=0`) | 66.48M | fp64 | 1373 | `2.00e-13` | 321.9 | 4714.4 | — | — | 11,624 | 2.860 | 28/1023 (`0.000380`) | 113/1538 (`1.129`) | 146/3690 (`3.128`) |
+| `crop_fp64` | 0.44M | fp64 | 2323 | `9.96e-12` | 0.45 | 20.49 | 0.161 | 4.08 | 1,347 | 0.2806683396 | 0/4 (`7.55e-7`) | 0/16 (`0.00361`) | 0/207 (`0.00173`) |
+| `crop_mix` | 0.44M | mixed | 2500 | `1.19e-11` | 0.20 | 21.60 | 0.055* | 1.97* | 1,347 | 0.2806683391 | 0/4 (`7.55e-7`) | 0/16 (`0.00361`) | 0/207 (`0.00173`) |
+| `ring33_gf1e2_m0` | 66.48M | fp64 | 2499 | `1.02e-11` | 23.63 | 783.20 | 28.91 | 110.10 | 3,765 (3,827 PCG) | 2.6334619231 | 28/1023 (`0.000374`) | 109/1538 (`0.665`) | 130/3690 (`1.154`) |
+| `ring33_gf1e2_m0_mixed` | 66.48M | mixed | 2909 | `1.71e-12` | **9.84** | **688.34** | **14.39** | **82.27** | **3,302 (3,336 PCG)** | 2.6334619231 | 28/1023 (`0.000374`) | 109/1538 (`0.665`) | 130/3690 (`1.154`) |
+
+*\*`crop_mix` `l0_smooth` / `mg` total shown at `calls=25` (L3-resident); `ring33` rows show `mg_timing_final`.*
+
+Key verified findings:
+- **`--gap-floor 1e-2` alone** (no Huber) cut `val_V_all max` from `3.128 -> 1.154`
+  and `over_0.1` from `146 -> 130`, `val_H_all max` from `1.129 -> 0.665` and
+  `over_0.1` from `113 -> 109`, while preserving `val_H_strict_sup = 28/1023`
+  (`med = 0.000374` vs `0.000380`). `seen_W_span` moved from `2.860 -> 2.633`
+  (reduced empty-gap excursion).
+- **Option A2 (`--precision mixed`)** matched FP64 to 10–11 significant digits
+  on `seen_W_span`, `val_H` and `val_V`, reached tighter `rel_ind`
+  (`1.71e-12` vs `1.02e-11`), cut `setup_sec` by `2.4x` (`23.63 -> 9.84 s`),
+  cut pure L0 `l0_smooth` DRAM time by `2.01x` (`28.91 -> 14.39 ms/call`),
+  cut `pcg_sec` (`783.2 -> 688.3 s`) despite `+16.4%` iterations (`2499 -> 2909`),
+  and cut PCG `peak_rss_mb` by `491 MB` (`3,827 -> 3,336 MB`, **`3.5x` below
+  baseline `11,624 MB`**).
+- **`ring285_gf1e2_m0_fp64_partial`** (`285x1311x1559 = 582,496,965` nodes,
+  `66,617,382` seen, `85,453` traces, `96.29%` in giant 360° component,
+  `n_agg=530,173` at `radius=14.90`): built cleanly with zero overflow,
+  `peak_rss_mb=28,823 MB`, `mg_timing` `1,852 ms/call` (`l0_smooth=269 ms`,
+  `l1_cycle=974 ms`, `agg=609 ms`, `coarsest=41 ms`), reached `iter=225`
+  (`rel=0.00805`) before stopping intentionally to migrate to a populated
+  DDR5 host.
+- **Not yet run (deferred to populated DDR5 Option A2 host):** `ring33` mode 1,
+  sub-`0.01` Huber (`0.005`/`0.01`), `nz=65`, `nz=129`, and full converged
+  `nz=285`. Status remains **`NO_GO / BLOCKED`** and
+  `physical_registration = PENDING`.
+
+### 6.2 Native `sprezzatura` CUDA reconstruction, target-inpainting root cause, and `19.2 um` verification (`m:150485`)
+
+On rented Vast.ai host `m:150485` (`2x AMD EPYC 7662`, 122.4 effective cores,
+1.45 TB RAM, `2x NVIDIA A40` 46 GB VRAM, CUDA 13.2), logs and receipts
+archived outside Git at
+`/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m150485/runs/`:
+
+1. **Pure-fibres `n_HV` normal prior + Huber on Sean AFV v2 (`p4_hv`, `p5_hv_huber`):**
+   Adding the 3D `n_HV` normal prior (`hv1e4` / `hv1e3`, `fp64`, `rel_ind <= 5.12e-11`,
+   `controls=PASS`) lifted `seen_W_span` to `60.41 / 68.02` turns, but hit a
+   structural ceiling against official Paris4 references (`same_windings med = 0.183 / 0.196`,
+   `rel dW/dwa = 0.474 / 0.522`). Sub-0.05 Huber Semismooth Newton (`delta = 0.05 / 0.02`,
+   `rel_ind <= 5.61e-12`, `frac_v_down = 0.37% / 4.20%`) did not move `dW/dwa` (`0.521 / 0.520`).
+2. **Native `sprezzatura` CUDA BF16 inference & ridge tracing (`p6_reconstruct`, `p6_ridge_vs_sean`):**
+   All `33/33` `sprezzatura-nn selftest cuda:0 bf16 first` checks passed.
+   On full-XY Paris4 L2 crop `z=[8640,8832), y=[1152,6272), x=[1792,7680)` (`9.6 um`):
+   - `sprezzatura fibres` (`Qual V2 + ridge + sheet_lock`, `2x A40`): `147.25 s`,
+     `4,339` windows, `8.89 GB` peak RSS; traced `59,609` H (`60.3 m`) + `81,972` V
+     (`61.3 m`), `11.54M` pts, `99.3%` block stitching (`21,468` joined / `150` open),
+     `645,643` same-fibre pairs (`pairs.bin`). On `cid=92`, native `ridge` covered
+     `43/44` wraps (`97.7%` within `<= 25 um`) vs Sean AFV v2's `25/44` (`56.8% <= 40 um`).
+   - `ribbon_schwarz` on native `ridge` (`ring33`, `mode=1`, `fp64`, `20.4%` seen):
+     `ridge33_gf1e2_m1` (`rel_ind=1.02e-11`) cut `val_H_strict_sup > 0.1` to `16/2198`
+     (`0.73%`, 3.8x cleaner than Sean's `2.74%`), and `ridge33_hv1e3_m1` (`rel_ind=7.00e-11`)
+     nearly halved `same_windings` (`0.196 -> 0.102`), though pure-fibre `max_H_turns = 0.934 < 1.0`
+     still collapsed radially without WSM.
+   - `sprezzatura winding` (`WSM v3`, `2x A40`): `ratio=4` (`38.4 um`, `5m45s`, `1,184` windows,
+     `0` frustrated edges, `24.7M / 90.4M = 27.3%` observed) and `ratio=2` (`19.2 um`, `11m43s`,
+     `1,184` windows, `88.7M / 331.6M = 26.75%` observed on `44x2560x2944` centered at `z_L2=8750`).
+3. **Root cause of the historical ~50% WSM winding deficit & `99.7%` pair drop (`p7`, `p8`, `p9`):**
+   - `observed == 1` covers only `~27%` of voxels; `target = 0` on the `~73%` inter-sheet air gaps.
+     Because edge targets average `0.5 * (T_lo + T_hi) * h`, `obs-gap` edges attenuate `T_obs` by 50%
+     and `gap-gap` edges act as a zero-gradient sink (`cid=92` `dW/dwa = 0.579`, `cid=93 = 0.526`).
+   - Masked 6-neighbour harmonic target diffusion strictly into `observed == 0` gaps (`inpaint_target_passes`,
+     leaving `observed == 1` bit-for-bit unchanged) solved this deficit.
+   - Separately, `fibre_pairs.cpp` previously required all `16/16` trilinear corners observed, dropping
+     `623,081 -> 2,094` (`99.7%`) pairs at `38.4 um`. Opt-in `fibres.require_support: false` retains
+     gap-bridging pairs while preserving default `true`.
+
+Global 3D Multigrid PCG + IRLS verification against official Paris4 references (non-fitting evaluation only):
+
+| Run | Spacing | Grid nodes | `inpaint` | `true_rel` | `SAME` med / p95 / max (`>0.25`) | `cid=92` (44) | `cid=93` (31) | `adj_err` med (`>0.50`) | `pair_err` med / max |
+| --- | ---: | ---: | ---: | ---: | --- | ---: | ---: | --- | --- |
+| `wsm_only` (baseline bug) | 38.4 um | 90.4M | 0 | `9.24e-9` | `0.1006 / — / 0.4376` (`3/24`) | `0.579` | `0.526` | `0.454` (`38/96`) | `4.84 / 18.17` |
+| `wsm_inp16_only` | 38.4 um | 90.4M | 16 | `8.65e-9` | `0.1018 / 0.2019 / 0.2100` (`0/24`) | `0.8684` | `0.8649` | `0.1798` (`8/96`) | `1.471 / 5.548` |
+| `wsm_inp16_cut_lag01_w2_hp025` | 38.4 um | 90.4M | 16 | `9.58e-9` | `0.1097 / 0.1997 / 0.2095` (`0/24`) | `0.8518` | `0.8574` | `0.1883` (`8/96`) | — |
+| `wsm19_inp32_only` | **19.2 um** | **331.6M** | **32** | `9.76e-9` | **`0.0677 / 0.1143 / 0.1733`** (**`0/23`**) | **`0.8833`** | **`0.8950`** | **`0.1534`** (`4/90`) | **`1.268 / 5.417`** |
+| `wsm19_inp32_cut_lag01_w2_hp025` | **19.2 um** | **331.6M** | **32** | `9.92e-9` | `0.0707 / 0.1174 / 0.1726` (`0/23`) | `0.8744` | `0.8880` | `0.1547` (**`3/90`**) | `1.343 / 5.828` |
+
+Both opt-in controls (`fibres.require_support` default `true`, and `inpaint_target_passes` in `[0, 64]`
+default `0`, implemented in both resident `inpaint_target()` and 3-plane streaming `scroll prepare`)
+were ported into `engine/` and passed `6/6` C++ workflow unit tests on `m:150485` (`workflow_fibre_pairs_test`,
+`workflow_observations_test`, `workflow_prepare_grid_test`, `workflow_sweeps_test`,
+`workflow_reconstruct_test`, `workflow_winding_import_test`, including bit-for-bit streaming parity).
+Status remains **`NO_GO / BLOCKED`** and `physical_registration = PENDING` pending full-Z scaling,
+mesh extraction audit, and release qualification.
 
 ## 7. Evidence registry
 

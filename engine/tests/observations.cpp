@@ -289,6 +289,44 @@ void winding_robust_sync() {
     check(robust == std::vector<int>{1,-1}, "robust sync did not orient disconnected components outward");
 }
 
+void target_inpainting() {
+    // Two observed sheet planes at x=1 and x=5 (target_x = 0.004 turns/um) flanking a
+    // 3-voxel unobserved gap (x=2,3,4, target=0). Masked harmonic diffusion must preserve
+    // observed nodes bit-for-bit and propagate 0.004 into the gap.
+    const Shape sh{2, 2, 7};
+    Observations obs{
+        Array{{2, 2, 7, 3}, std::vector<double>(2 * 2 * 7 * 3, 0.)},
+        volume(sh, 1.e-4),
+        volume(sh, 0.),
+    };
+    for (std::size_t z = 0; z < 2; ++z)
+        for (std::size_t y = 0; y < 2; ++y)
+            for (std::size_t x : {1u, 5u}) {
+                const std::size_t i = (z * 2 + y) * 7 + x;
+                obs.mask.data[i] = 1.;
+                obs.weights.data[i] = 0.5;
+                obs.target.data[3 * i] = 0.004;
+            }
+    const auto before = obs.target.data;
+    inpaint_target(obs, 0);
+    check(obs.target.data == before, "inpaint_target(0) modified target");
+    inpaint_target(obs, 4);
+    for (std::size_t z = 0; z < 2; ++z)
+        for (std::size_t y = 0; y < 2; ++y) {
+            for (std::size_t x : {1u, 5u}) {
+                const std::size_t i = (z * 2 + y) * 7 + x;
+                check(obs.target.data[3 * i] == 0.004 && obs.target.data[3 * i + 1] == 0. &&
+                      obs.target.data[3 * i + 2] == 0., "observed node modified by inpaint_target");
+            }
+            for (std::size_t x : {2u, 3u, 4u}) {
+                const std::size_t i = (z * 2 + y) * 7 + x;
+                close(obs.target.data[3 * i], 0.004, 1.e-12);
+                close(obs.target.data[3 * i + 1], 0., 1.e-12);
+                close(obs.target.data[3 * i + 2], 0., 1.e-12);
+            }
+        }
+}
+
 } // namespace
 
 int main() {
@@ -296,6 +334,7 @@ int main() {
     winding_overlap();
     winding_confidence();
     winding_robust_sync();
+    target_inpainting();
     planar_ct();
     radial_ct();
 }

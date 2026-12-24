@@ -22,6 +22,7 @@ struct FibrePairOptions {
     std::vector<unsigned> lags{}; ///< Lag indices to use; empty selects each lag.
     std::vector<double> lag_scales{}; ///< Optional positive weight multiplier per lag index.
     const Array* support = nullptr; ///< Optional binary ZYX mask on the destination grid.
+    bool require_support = true; ///< When true, drop pairs touching an unobserved mask node.
     std::size_t max_pairs = std::size_t(1) << 26; ///< Limit on the rows.
     /// True when the caller holds the SHA-256 of the file from before this call and
     /// compares it again after the call.

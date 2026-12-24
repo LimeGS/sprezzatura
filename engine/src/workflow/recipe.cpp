@@ -571,7 +571,7 @@ Recipe projection::preview(const Json& source,const Json& volume,const Path& ct,
 
 void parse_fibre_pairs(const Json& f, Recipe& r, bool has_winding, bool has_embedding) {
     keys(f,{"fibre_pairs","spacing_um","origin_um","weight","min_weight","lags","lag_scales","max_pairs",
-            "winding_cuts","cut_phase_turns","cut_min_cosine","soft_phase_turns","path_cuts"});
+            "winding_cuts","cut_phase_turns","cut_min_cosine","soft_phase_turns","path_cuts","require_support"});
     auto vec=[&](const char* key, Vec& out) {
         const auto& values=f.at(key).array();
         if (values.size()!=3) throw Error("expected three fibre pair values");
@@ -613,6 +613,7 @@ void parse_fibre_pairs(const Json& f, Recipe& r, bool has_winding, bool has_embe
         (r.soft_phase_turns>0 && r.soft_phase_turns>=r.cut_phase_turns))
         throw Error("invalid soft fibre pair phase threshold");
     r.path_cuts = f.has("path_cuts") && f.at("path_cuts").boolean();
+    r.fibre_pair_require_support = !f.has("require_support") || f.at("require_support").boolean();
     r.max_pairs=count(f,"max_pairs",std::size_t(1)<<26);
     r.fibre_weight=positive(real(f,"weight",250));
     if (!r.max_pairs || r.max_pairs>std::vector<double>().max_size()/16)
@@ -633,7 +634,7 @@ Recipe read_recipe(const Json& input, const Path& base) {
     } else {
         if (schema!="sprezzatura-native-v1") throw Error("unsupported recipe schema");
         keys(input,{"schema","frame","grid","map_grid","ct","ct_grid","sheet_step","calibration","observations",
-                    "threshold","winding","winding_tiles","winding_manifest","winding_confidence_weights","winding_robust_sync","unobserved_weight","presence","lasagna","fixed","constraints","solver","pairs",
+                    "threshold","winding","winding_tiles","winding_manifest","winding_confidence_weights","winding_robust_sync","unobserved_weight","inpaint_target_passes","presence","lasagna","fixed","constraints","solver","pairs",
                     "pair_weight","reference","reference_weight","initial","field","mask","merge","surface",
                     "mesh","tifxyz","lower","fibres","prediction_receipt"});
     }
@@ -753,6 +754,12 @@ Recipe read_recipe(const Json& input, const Path& base) {
             throw Error("unobserved_weight requires winding inputs");
         r.unobserved_weight = input.at("unobserved_weight").number();
         if (!(r.unobserved_weight > 0 && r.unobserved_weight <= 1)) throw Error("invalid unobserved_weight");
+    }
+    if (input.has("inpaint_target_passes")) {
+        if (!input.has("winding") && !input.has("winding_tiles") && !input.has("winding_manifest"))
+            throw Error("inpaint_target_passes requires winding inputs");
+        r.inpaint_target_passes = input.at("inpaint_target_passes").size_value();
+        if (r.inpaint_target_passes > 64) throw Error("invalid inpaint_target_passes");
     }
     if (input.has("prediction_receipt")) {
         if (!r.presence && !r.grad_mag && r.predictions.empty())
@@ -926,6 +933,7 @@ Observations observe(const Recipe& r, Array* map_support) {
                         r.unobserved_weight);
         } else obs=winding_tiles(views,shape,m,r.sheet_step,nullptr,r.winding_confidence_weights,
                                  r.winding_robust_sync,r.unobserved_weight);
+        if (r.inpaint_target_passes) inpaint_target(obs, r.inpaint_target_passes);
     } else {
         auto ct=r.ct.read();
         require_shape(ct,shape);

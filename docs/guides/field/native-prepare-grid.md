@@ -114,8 +114,14 @@ coherence is at least 0.6 in magnitude. This assumes a scroll axis along Z.
 The top-level `unobserved_weight` in (0, 1] (requires `winding` or
 `winding_manifest`) replaces the default weight `1e-3` of unobserved nodes.
 A smaller value decouples air and damaged regions from the observed sheets.
-`PREPARE.json` records `confidence_weights`, `robust_sync` and
-`unobserved_weight` only when they are set.
+The top-level `inpaint_target_passes` in `[0, 64]` (default `0`; requires
+`winding` or `winding_manifest`) runs that many streaming 3-plane passes of
+masked 6-neighbour harmonic diffusion on `target.npy` strictly over
+unobserved nodes (`observed == 0`), leaving every observed node bit-for-bit
+unchanged. This prevents zero-target air gaps between adjacent sheets from
+attenuating observed winding gradients across `obs-gap` and `gap-gap` edges.
+`PREPARE.json` records `confidence_weights`, `robust_sync`,
+`unobserved_weight` and `inpaint_target_passes` only when they are set.
 Preparation checks registration and array shapes. The global solver
 validates numerical contents, individual rows and solver controls.
 

@@ -38,6 +38,7 @@ reader turns each pair into one field constraint row. Both the resident field st
 | `cut_min_cosine` | Minimum winding-embedding cosine when a cut candidate spans >= 0.25 turns. Requires `winding_cuts` and an embedding. | 0.25 |
 | `soft_phase_turns` | Optional cosine taper start in turns below `cut_phase_turns`. Zero disables soft attenuation. | 0 |
 | `path_cuts` | Also sample the winding phase along the straight path between the pair ends. Requires `winding_cuts`. | false |
+| `require_support` | Drop a pair when any nonzero trilinear stencil corner falls on an unobserved mask node. Set `false` to retain pairs bridging sparse winding gaps. | true |
 | `max_pairs` | Limit on the rows. | 67,108,864 |
 
 A recipe uses one fibre source: `afv`, `qual` or `fibre_pairs`.
@@ -79,7 +80,7 @@ A pair gives no row in these cases:
   (`FibrePairCounts::winding_cut`).
 * The effective weight is below `min_weight`, or is zero.
 * A point lies outside the field grid.
-* A stencil touches an unobserved node.
+* A stencil touches an unobserved node (unless `require_support` is `false`).
 * Both points have the same stencil.
 
 `FibrePairCounts` reports the number of pairs in each case.

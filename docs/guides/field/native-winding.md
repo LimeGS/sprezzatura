@@ -28,6 +28,8 @@ is missing, the command fails.
 | `writers` | a quarter of the CPU budget, 1 to 16 | archive write threads |
 | `engine` | plan `compile` | Stream protocol setting: `eager` or `compile` |
 | `robust_sync` | `false` | Use radial coherence when synchronising signs. |
+| `fast_fsync` | `false` | Defer directory `fsync` until manifest publication. |
+| `sparse_air` | `false` | Skip worker IPC and NPZ archives for air windows; emit `"air": true` with empty `"sha256"`. |
 
 ## Flow
 
@@ -44,6 +46,9 @@ is missing, the command fails.
    gradient, feather weights and optional embedding at each field node.
    For air windows the [native model worker](native-networks.md) skips inference
    and writes zero prediction maps with the planned node shape and feather weights.
+   When `sparse_air` is `true`, the host skips worker IPC and writes only the
+   tile record with `"air": true` and an empty `"sha256"`; reopening validates
+   the record digest and `run_sha256` without reading an NPZ archive.
    The reply is one uncompressed NPZ per window. WSM v3 and v2 fixtures have no embedding.
    The native worker prefers the averaged `ema_model` weights of v2. It uses raw
    `model` weights only when the checkpoint contains no averaged tensors. If both
@@ -53,7 +58,7 @@ is missing, the command fails.
 5. Synchronisation loads two grid layers at a time. Before publication, it checks each
    embedding's ZIP checksum, lattice, channel count and every value for finite FP32 range.
    All windows, including air, must agree on `sync.embedding_channels`. Zero means that
-   every tile omits the embedding. Otherwise AFV needs at least two channels.
+   every tile omits the embedding (and an all-air grid under `sparse_air` reports `0`). Otherwise AFV needs at least two channels.
    Synchronisation computes the signed agreement of every
    pair of neighbouring windows (the core's `compute_overlap_coupling`), solves the Z2
    signs with the native spanning forest, spectral rounding and local flips.

@@ -184,17 +184,132 @@ Key CLI flags:
 - `--device <int>`: CUDA device ordinal (default `0`).
 - `--precision mixed|fp64|bf16`: inner solver precision (default `mixed`; `bf16` runs Polak-Ribière FPCG with exact `FP64` outer defect correction).
 - `--smoother rbgs|jacobi`: MG smoother (default `rbgs`).
-- `--coarsen arith|harmonic|galerkin`: coarse-weight homogenization (default `arith`; `galerkin` builds exact 27-pt `P^T A P` coarse levels with 8-color symmetric GS for WSM-only solves).
+- `--coarsen arith|harmonic|galerkin`: coarse-weight homogenization (default `arith`; `galerkin` builds exact 27-pt `P^T A P` coarse levels with 8-color symmetric GS for WSM-only solves; on the real `331.6M`-node Paris4 band, `galerkin` loses SPD in the coarsest Cholesky factor under `float32` `atomicAdd` accumulation across 9 dyadic levels, so keep `arith` as default).
 - `--vcycle-sweeps <int>`, `--coarse-max <int>`, `--rtol <double>`,
   `--irls-rtol <double>` (default `1e-5`), `--irls-maxiter <int>` (default `120`),
   `--fmg 0|1`, `--init-sol <path.npy>`, `--from-winding <manifest> <Z0> <Z1>`,
-  `--ct-pitch <ct.npy>`, `--fork-bands` (uses fork/exec instead of default
-  persistent thread-per-GPU workers), `--maxiter <int>`, `--check-every <int>`,
-  `--cuda-graph 0|1`, `--src-sp <double>`.
-- `--self-test`: 9-control numerical suite (controls `[1]`–`[6]` plus `[7]`
+  `--confidence-weights 0|1` (default `1`, matching `scroll prepare`),
+  `--unobserved-weight <d>` (default `1e-4`, in `(0, 1]`),
+  `--prob-peaks` (unbiased 1D `surface_prob` peak-density pitch scaling using
+  domain-clipped parabolic sub-sample adjacent-interval integration,
+  `smooth_passes = 12`, `prior_weight = 0.0`, `kMaxSheetGapUm = 600.0`; cannot
+  be combined with `--ct-pitch`), `--prob-npy <path.npy>` (required with
+  `--prob-peaks` when omitting `--from-winding`),
+  `--ct-pitch <ct.npy>`, `--z-lo-pin <2d.npy>` (Dirichlet boundary plane at
+  `z == 0`), `--z-hi-pin <2d.npy>` (Dirichlet boundary plane at `z == nz - 1`;
+  incompatible with `--coarsen galerkin`), `--downsample <int>` (in `[1, 16]`,
+  `W`-weighted cell-centered coarsening after `--from-winding`;
+  `downsample_band_inplace` preserves `cW` on observed coarse cells and marks
+  `cO` only where `obs_cnt > 0 && w_obs > 0`),
+  `--schwarz-bands <odir>` (automated streaming-coarse ingest + multi-GPU
+  Red-Black 2-Level Schwarz solve; requires `--from-winding M Z0 Z1` or
+  `--from-compact D Z0 Z1`),
+  `--schwarz-sweeps <int>` (in `[0, 16]`, default `2`),
+  `--coarse-ds <int>` (in `[0, 16]`, default `0` = auto),
+  `--pack-compact <dir>` (streams `--from-winding M Z0 Z1` into `SPZOBS1`
+  observed-only slabs at `12 B/observed voxel`, applying `--prob-peaks` at pack
+  time, and writes `<dir>/compact_manifest.json`),
+  `--from-compact <dir> <Z0> <Z1>` (ingests `SPZOBS1` slabs directly into
+  single-band or `--schwarz-bands` solves; incompatible with `--from-winding`,
+  `--prob-peaks`, and `--ct-pitch`),
+  `--out-dtype fp64|fp32` (output `winding.npy` dtype, default `fp64`),
+  `--fork-bands` (uses fork/exec instead of default persistent thread-per-GPU
+  workers), `--maxiter <int>`, `--check-every <int>`, `--cuda-graph 0|1`,
+  `--src-sp <double>`.
+- `--self-test`: 13-control numerical suite (controls `[1]`–`[6]` plus `[7]`
   Galerkin 27-pt symmetry and spiral convergence vs `arith`, `[8]` `bf16` FPCG
-  convergence and `fp64` parity, and `[9]` FMG Galerkin warm-start + GPU
-  `ct_pitch_scale_kernel` sanity check).
+  convergence and `fp64` parity, `[9]` FMG Galerkin warm-start + GPU
+  `ct_pitch_scale_kernel` sanity check, `[10]` unbiased 1D `surface_prob`
+  peak-density pitch scaling, `[11]` exact Dirichlet Z-face pinning
+  symmetry/SPD, monolithic subdomain identity, and 2-Level Schwarz alternating
+  convergence, `[12]` `cW` preservation, streaming coarse slab parity,
+  cell-centered resampling, and 3-band Red-Black 2-Level Schwarz convergence,
+  and `[13]` `SPZOBS1` compact slab round-trip, cross-slab ingest, streaming
+  coarse parity, and `--out-dtype fp32` output round-trip).
+  Fixes a pre-existing `normalize_f64_to_f32_kernel` aliasing race where
+  zeroing `x_in` overlapped `d_r64` reads in `d_work[0..2N)` (now cleared via
+  `cudaMemsetAsync` immediately after normalization).
+
+### Sub-2 TB whole-scroll disk workflow (`SPZOBS1` + `fp32` field)
+
+Uncompressed `96^3` WSM NPZ tiles occupy `42.47 MB` each (`grad_phi_xyz` in
+`<f8`) or `31.85 MB` each (`SPREZZATURA_NN_GRAD_FP32=1`), so keeping all
+`~158k–210k` live tiles of a 21 cm scroll (`PHerc1447` at `17.28 um`) takes
+`5.0–8.9 TB`. Packing observed voxels only into `SPZOBS1` (`12 B/obs`:
+`uint32 xy_idx` + `fp16 tx, ty, tz, w`, 80-byte header, per-plane offset table)
+and writing final `winding.npy` bands in `fp32` keeps peak disk under `2 TB`:
+
+1. Run `sprezzatura winding` per `~2 cm` super-band with
+   `SPREZZATURA_NN_LAYOUT=last`, `SPREZZATURA_NN_GRAD_FP32=1`, `stride=176`,
+   `sparse_air: true`, `fast_fsync: true`, and `robust_sync: true`.
+2. Pack each super-band into `SPZOBS1` with `--prob-peaks`, then remove its raw
+   `.npz` tiles (`~420–450 GB` total with XY crop, `~680 GB` full box). Use a
+   shared `<compact_dir>` only when all super-bands come from one global
+   `winding_tiles.json` lattice with matching `full_nz/ny/nx`, `origin_xyz`,
+   `sp`, `unobs_w`, and `prob_peaks`; otherwise pack each super-band manifest
+   into its own `<compact_dir>`:
+
+```sh
+build/benchmarks/paris4_wsm_ridge_global_cuda \
+  --from-winding <super_band>/winding_tiles.json <Z0> <Z1> \
+  --prob-peaks --pack-compact <compact_dir>
+```
+
+3. Run automated multi-GPU Red-Black 2-Level Schwarz directly from
+   `<compact_dir>` with `--out-dtype fp32` (`~550–560 GB` with XY crop):
+
+```sh
+build/benchmarks/paris4_wsm_ridge_global_cuda \
+  --from-compact <compact_dir> <Z0> <Z1> \
+  --schwarz-bands <out_dir> --schwarz-sweeps 1 --coarse-ds 0 \
+  --out-dtype fp32 --devices 0,1,2,3,4,5,6,7 \
+  --precision mixed --smoother rbgs --fmg 1 --rtol 1e-8 --maxiter 800
+```
+
+Peak disk stays near `~1.05 TB` with CT streaming (or `~1.6–1.8 TB` including
+the full `~0.5–0.7 TB` local masked Zarr).
+
+### 2-Level Schwarz multi-band coupling & blind audit harness
+
+Independent Neumann Z bands integrate different low-frequency WSM curl modes
+and produce `+/-0.4`-sheet XY seam dipoles across wide scrolls. To couple Z
+bands automatically without seams:
+
+1. Solve a streaming downsampled global coarse field via
+   `ingest_winding_manifest_downsampled` (`--coarse-ds` or auto) with
+   `--prob-peaks` and `--fmg 1`.
+2. Run fine `19.2 um` bands in parallel (`Pass 1`), pinning interior Z faces
+   with `--z-lo-pin` / `--z-hi-pin` sampled trilinearly from the coarse solve.
+3. Run `--schwarz-sweeps` (default `2`) Red-Black alternating fine exchanges,
+   warm-starting each band via `--init-sol` and updating Dirichlet Z-face pins
+   from neighboring bands' interior planes, then cosine-blend overlaps with
+   zero scalar shift.
+
+One-command whole-scroll GPU recipe (replace `<manifest>`, `<Z0>`, `<Z1>`,
+and `<out_dir>`):
+
+```sh
+build/benchmarks/paris4_wsm_ridge_global_cuda \
+  --from-winding <manifest> <Z0> <Z1> --prob-peaks \
+  --schwarz-bands <out_dir> --schwarz-sweeps 2 --coarse-ds 0 \
+  --devices 0,1 --precision mixed --smoother rbgs --fmg 1 \
+  --rtol 1e-8 --maxiter 800
+```
+
+Validate 1 or 3 extracted consecutive turns (plus optional CT, Z seams, and
+read-only external reference point clouds) with the standalone C++20 harness
+`benchmarks/paris4/validate_scroll_physical.cpp` (`--self-test` runs synthetic
+positive and negative controls while preserving `NO_GO / BLOCKED` and
+`physical_registration = PENDING`):
+
+```sh
+make -f benchmarks/Makefile BUILD=build/release \
+  CXXFLAGS="-O3 -march=native -Wall -Wextra -Werror" \
+  build/benchmarks/paris4_validate_scroll_physical
+build/benchmarks/paris4_validate_scroll_physical --self-test
+build/benchmarks/paris4_validate_scroll_physical \
+  --config <audit_cfg.json> --output <out_dir>/PHYSICAL_AUDIT.json
+```
 - `--benchmark [nz ny nx]` and `--profile`: synthetic STREAM-calibrated
   bandwidth, VRAM estimate, and per-phase CUDA event timing.
 - `--skip-vram-check`: bypass the pre-allocation `cudaMemGetInfo` guard.

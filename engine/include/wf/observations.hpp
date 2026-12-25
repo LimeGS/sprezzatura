@@ -28,9 +28,12 @@ Observations orient_maps(Observations raw, const Geometry& geometry, double shee
 /// continuous probability- and vector-coherence weights instead of unit weight.
 /// Unsupported nodes carry `unobserved_weight`, which must lie in (0, 1]. A
 /// smaller value decouples air and gaps from the gradient prior.
+/// When `out_probability` is non-null, it receives the blended ZYX surface
+/// probability map (`<f4`) on the output grid.
 Observations winding(const Array& probability, const Array& normal, const Array& phase,
                      const Geometry& geometry, double sheet_step, int sign = 1,
-                     bool confidence_weights = false, double unobserved_weight = 1.e-3f);
+                     bool confidence_weights = false, double unobserved_weight = 1.e-3f,
+                     Array* out_probability = nullptr);
 
 /// One aligned winding-surface prediction tile.
 struct WindingTile {
@@ -54,12 +57,15 @@ struct WindingTile {
 /// probability below 0.2, squares the probability weights and ties tiles with
 /// a strong outward XY coherence to a shared gauge. Unsupported nodes carry
 /// `unobserved_weight`, which must lie in (0, 1].
+/// When `out_probability` is non-null, it receives the blended ZYX surface
+/// probability map (`<f4`) on the output grid.
 Observations winding_tiles(std::span<const WindingTile> tiles, Shape output_shape,
                            const Geometry& geometry, double sheet_step,
                            std::vector<int>* signs = nullptr,
                            bool confidence_weights = false,
                            bool robust_sync = false,
-                           double unobserved_weight = 1.e-3f);
+                           double unobserved_weight = 1.e-3f,
+                           Array* out_probability = nullptr);
 
 /// Propagate observed target gradients into unobserved gaps (`mask == 0`) via
 /// `passes` iterations of masked 6-neighbour harmonic averaging. Observed nodes
@@ -109,5 +115,40 @@ CtPitchReport correct_target_pitch_from_ct(Observations& obs, const Geometry& ge
                                            double sheet_step, const Path& ct_path,
                                            const Geometry& ct_geometry,
                                            const CtPitchOptions& options = {});
+
+/// Options for blind 1D surface_prob peak-density pitch correction of winding targets.
+struct ProbPeaksOptions {
+    double window_um = 1000.0;          ///< Total 1D surface_prob ray length in micrometres.
+    double sample_step_um = 0.0;        ///< Step along ray in um (0 selects half of min field spacing).
+    double probe_spacing_um = 192.0;    ///< Coarse probe lattice spacing in micrometres.
+    double min_height = 0.20;           ///< Minimum peak height in surface_prob.
+    double min_prominence = 0.10;       ///< Minimum peak prominence above local trough.
+    double min_peak_distance_um = 48.0; ///< Minimum spacing between counted peaks in micrometres.
+    double min_coherence = 0.85;        ///< Minimum mean signed alignment along ray.
+    double min_obs_fraction = 0.15;     ///< Minimum observed fraction along ray.
+    double min_scale = 0.60;            ///< Minimum accepted multiplicative scale (<= 1).
+    double max_scale = 1.80;            ///< Maximum accepted multiplicative scale (>= 1).
+    std::size_t smooth_passes = 12;     ///< Damped log-scale diffusion passes on coarse probe grid (0..64).
+    double prior_weight = 0.0;          ///< Regularization weight toward scale=1 on unmeasured probes (0 extrapolates).
+};
+
+/// Diagnostics returned by 1D surface_prob peak-density pitch correction.
+struct ProbPeaksReport {
+    std::size_t probes_total = 0;
+    std::size_t probes_valid = 0;
+    double median_scale = 1.0;
+    double p10_scale = 1.0;
+    double p90_scale = 1.0;
+};
+
+/// Validate ProbPeaksOptions; throws std::invalid_argument on invalid values.
+void validate_prob_peaks_options(const ProbPeaksOptions& options);
+
+/// Rescale observed target magnitudes (preserving direction, mask and weights)
+/// by counting prominent 1D peaks in `probability` along local observed target
+/// normals on a coarse probe lattice. Call BEFORE `inpaint_target()`.
+ProbPeaksReport correct_target_pitch_from_prob(Observations& obs, const Array& probability,
+                                               const Geometry& geometry, double sheet_step,
+                                               const ProbPeaksOptions& options = {});
 
 } // namespace wf::flow

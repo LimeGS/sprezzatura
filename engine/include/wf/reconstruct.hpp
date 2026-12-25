@@ -38,7 +38,7 @@ struct ReconstructOptions {
     std::size_t wsm_overlap = 32;  ///< Nominal WSM window overlap in CT voxels.
     std::size_t wsm_batch = 1;  ///< WSM windows per worker batch.
     std::size_t wsm_ratio = 2;  ///< CT voxels per field node when field_spacing_um is unset.
-    std::optional<double> wsm_air_max;  ///< Optional air threshold for WSM windows.
+    std::optional<double> wsm_air_max = 0.0;  ///< Air threshold for WSM windows (default 0 skips all-zero uint8 windows; negative disables).
 
     Path fibres_model;  ///< Optional Qual V2 / fibre U-Net checkpoint path.
     std::string fibres_sha256;  ///< Fibre model pin or alias ("fibre-v2").

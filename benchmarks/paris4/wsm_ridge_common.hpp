@@ -250,6 +250,42 @@ inline void save_npy_f64(const std::string& path, const std::vector<size_t>& sha
     check(bool(f), "write npy failed: " + path);
 }
 
+inline void save_npy_f32(const std::string& path, const std::vector<size_t>& shape, const double* data) {
+    std::string shp = "(";
+    size_t elems = 1;
+    for (size_t i = 0; i < shape.size(); ++i) {
+        if (i) shp += ", ";
+        shp += std::to_string(shape[i]);
+        check(shape[i] == 0 || elems <= std::numeric_limits<size_t>::max() / shape[i],
+              "save_npy_f32 shape overflow");
+        elems *= shape[i];
+    }
+    if (shape.size() == 1) shp += ",";
+    shp += ")";
+    std::string hdr = "{'descr': '<f4', 'fortran_order': False, 'shape': " + shp + ", }";
+    while ((10 + hdr.size() + 1) % 64 != 0) hdr.push_back(' ');
+    hdr.push_back('\n');
+    std::ofstream f(path, std::ios::binary | std::ios::trunc);
+    check(bool(f), "open npy out failed: " + path);
+    const char magic[6] = {'\x93', 'N', 'U', 'M', 'P', 'Y'};
+    const uint8_t ver[2] = {1, 0};
+    const uint16_t hl = static_cast<uint16_t>(hdr.size());
+    f.write(magic, 6);
+    f.write(reinterpret_cast<const char*>(ver), 2);
+    f.write(reinterpret_cast<const char*>(&hl), 2);
+    f.write(hdr.data(), static_cast<std::streamsize>(hdr.size()));
+    constexpr size_t kChunkElems = 16ULL << 20;  // 64 MiB buffer
+    std::vector<float> buf(std::min(elems, kChunkElems));
+    size_t off = 0;
+    while (off < elems) {
+        const size_t n = std::min(elems - off, buf.size());
+        for (size_t i = 0; i < n; ++i) buf[i] = static_cast<float>(data[off + i]);
+        f.write(reinterpret_cast<const char*>(buf.data()), static_cast<std::streamsize>(n * sizeof(float)));
+        off += n;
+    }
+    check(bool(f), "write npy failed: " + path);
+}
+
 struct PairRec {
     float a[3], b[3], w;
     uint32_t tag;
@@ -374,8 +410,23 @@ struct SolverConfig {
     std::string from_winding_manifest;
     size_t from_z0 = 0;
     size_t from_z1 = 0;
+    bool confidence_weights = true;
+    double unobserved_weight = 1e-4;
+    bool prob_peaks = false;
+    std::string prob_npy_path;
     std::string ct_pitch_path;
+    std::string z_lo_pin_path;
+    std::string z_hi_pin_path;
+    size_t downsample = 1;
     bool persistent_bands = true;
+    bool schwarz_bands = false;
+    int schwarz_sweeps = 2;
+    size_t coarse_ds = 0;  // 0 = auto
+
+    uint8_t pin_flags() const {
+        return static_cast<uint8_t>((!z_lo_pin_path.empty() ? 1u : 0u) |
+                                    (!z_hi_pin_path.empty() ? 2u : 0u));
+    }
     bool self_test = false;
     bool benchmark = false;
     bool profile = false;
@@ -409,6 +460,9 @@ struct SolverConfig {
     bool force = false;
     bool dry_run = false;
     bool skip_vram_check = false;
+    std::string out_dtype = "fp64";
+    std::string pack_compact_dir;
+    std::string from_compact_dir;
     bool show_help = false;
 };
 
@@ -456,7 +510,20 @@ inline const char* cli_usage() {
            "  --fmg 0|1                enable Full Multigrid warm-start (default 0)\n"
            "  --init-sol <path.npy>    warm-start initial solution (same or coarser shape)\n"
            "  --from-winding M Z0 Z1   ingest winding_tiles.json directly for Z in [Z0, Z1)\n"
+           "  --pack-compact <dir>     pack --from-winding range into SPZOBS1 compact slabs (12 B/obs)\n"
+           "  --from-compact D Z0 Z1   ingest SPZOBS1 compact manifest dir D for Z in [Z0, Z1)\n"
+           "  --out-dtype fp64|fp32    output winding.npy dtype (default fp64)\n"
+           "  --confidence-weights 0|1 match scroll prepare confidence weights (default 1)\n"
+           "  --unobserved-weight <d>  weight of unobserved nodes in (0, 1] (default 1e-4)\n"
+           "  --prob-peaks             apply 1D surface_prob peak-density pitch scaling\n"
+           "  --prob-npy <path.npy>    surface_prob volume for --prob-peaks without --from-winding\n"
            "  --ct-pitch <ct.npy>      GPU blind CT-guided local pitch scaling before inpaint\n"
+           "  --z-lo-pin <2d.npy>      Dirichlet boundary plane for z == 0\n"
+           "  --z-hi-pin <2d.npy>      Dirichlet boundary plane for z == nz - 1\n"
+           "  --downsample <int>       W-weighted KxKxK coarsening factor in [1, 16] after --from-winding\n"
+           "  --schwarz-bands <odir>   automated streaming-coarse + multi-GPU Red-Black 2-Level Schwarz\n"
+           "  --schwarz-sweeps <int>   Red-Black fine Schwarz exchange sweeps in [0, 16] (default 2)\n"
+           "  --coarse-ds <int>        coarse downsampling factor in [0, 16] (default 0=auto)\n"
            "  --fork-bands             use fork/exec per band instead of persistent GPU workers\n"
            "  --check-every <int>      graph replay batch size (default 10)\n"
            "  --cuda-graph 0|1         enable CUDA Graph capture (default 1)\n"
@@ -539,11 +606,60 @@ inline SolverConfig parse_cli(int argc, char** argv) {
             cfg.init_sol_path = need_val(i, "--init-sol");
         } else if (arg == "--from-winding") {
             cfg.from_winding_manifest = need_val(i, "--from-winding");
-            cfg.from_z0 = static_cast<size_t>(parse_i64_strict(need_val(i, "--from-winding"), "from_z0"));
-            cfg.from_z1 = static_cast<size_t>(parse_i64_strict(need_val(i, "--from-winding"), "from_z1"));
-            check(cfg.from_z1 >= cfg.from_z0 + 2, "--from-winding requires Z1 >= Z0 + 2");
+            check(!cfg.from_winding_manifest.empty(), "--from-winding manifest path must be non-empty");
+            const long long z0 = parse_i64_strict(need_val(i, "--from-winding"), "from_z0");
+            const long long z1 = parse_i64_strict(need_val(i, "--from-winding"), "from_z1");
+            check(z0 >= 0 && z1 >= z0 + 2, "--from-winding requires 0 <= Z0 and Z1 >= Z0 + 2");
+            cfg.from_z0 = static_cast<size_t>(z0);
+            cfg.from_z1 = static_cast<size_t>(z1);
+        } else if (arg == "--pack-compact") {
+            cfg.pack_compact_dir = need_val(i, "--pack-compact");
+            check(!cfg.pack_compact_dir.empty(), "--pack-compact dir must be non-empty");
+        } else if (arg == "--from-compact") {
+            cfg.from_compact_dir = need_val(i, "--from-compact");
+            check(!cfg.from_compact_dir.empty(), "--from-compact dir must be non-empty");
+            const long long z0 = parse_i64_strict(need_val(i, "--from-compact"), "from_z0");
+            const long long z1 = parse_i64_strict(need_val(i, "--from-compact"), "from_z1");
+            check(z0 >= 0 && z1 >= z0 + 2, "--from-compact requires 0 <= Z0 and Z1 >= Z0 + 2");
+            cfg.from_z0 = static_cast<size_t>(z0);
+            cfg.from_z1 = static_cast<size_t>(z1);
+        } else if (arg == "--out-dtype") {
+            cfg.out_dtype = need_val(i, "--out-dtype");
+            check(cfg.out_dtype == "fp64" || cfg.out_dtype == "fp32",
+                  "invalid --out-dtype (expected fp64|fp32): " + cfg.out_dtype);
+        } else if (arg == "--confidence-weights") {
+            const long long cw = parse_i64_strict(need_val(i, "--confidence-weights"), "--confidence-weights");
+            check(cw == 0 || cw == 1, "--confidence-weights must be 0 or 1");
+            cfg.confidence_weights = (cw != 0);
+        } else if (arg == "--unobserved-weight") {
+            cfg.unobserved_weight = parse_double_strict(need_val(i, "--unobserved-weight"), "--unobserved-weight");
+            check(cfg.unobserved_weight > 0.0 && cfg.unobserved_weight <= 1.0,
+                  "--unobserved-weight must be in (0, 1]");
+        } else if (arg == "--prob-peaks") {
+            cfg.prob_peaks = true;
+        } else if (arg == "--prob-npy") {
+            cfg.prob_npy_path = need_val(i, "--prob-npy");
         } else if (arg == "--ct-pitch") {
             cfg.ct_pitch_path = need_val(i, "--ct-pitch");
+        } else if (arg == "--z-lo-pin") {
+            cfg.z_lo_pin_path = need_val(i, "--z-lo-pin");
+        } else if (arg == "--z-hi-pin") {
+            cfg.z_hi_pin_path = need_val(i, "--z-hi-pin");
+        } else if (arg == "--downsample") {
+            const long long ds = parse_i64_strict(need_val(i, "--downsample"), "--downsample");
+            check(ds >= 1 && ds <= 16, "--downsample must be in [1, 16]");
+            cfg.downsample = static_cast<size_t>(ds);
+        } else if (arg == "--schwarz-bands") {
+            cfg.schwarz_bands = true;
+            cfg.run_out_root = need_val(i, "--schwarz-bands");
+        } else if (arg == "--schwarz-sweeps") {
+            const long long sw = parse_i64_strict(need_val(i, "--schwarz-sweeps"), "--schwarz-sweeps");
+            check(sw >= 0 && sw <= 16, "--schwarz-sweeps must be in [0, 16]");
+            cfg.schwarz_sweeps = static_cast<int>(sw);
+        } else if (arg == "--coarse-ds") {
+            const long long cds = parse_i64_strict(need_val(i, "--coarse-ds"), "--coarse-ds");
+            check(cds >= 0 && cds <= 16, "--coarse-ds must be in [0, 16]");
+            cfg.coarse_ds = static_cast<size_t>(cds);
         } else if (arg == "--fork-bands") {
             cfg.persistent_bands = false;
         } else if (arg == "--maxiter") {
@@ -656,15 +772,35 @@ inline SolverConfig parse_cli(int argc, char** argv) {
         }
     }
 
-    const int modes = int(cfg.self_test) + int(cfg.benchmark) + int(cfg.plan_bands) + int(cfg.run_bands);
-    check(modes <= 1, "cannot combine --self-test, --benchmark, --plan-bands, and --run-bands");
+    const int modes = int(cfg.self_test) + int(cfg.benchmark) + int(cfg.plan_bands) +
+                      int(cfg.run_bands) + int(cfg.schwarz_bands) + int(!cfg.pack_compact_dir.empty());
+    check(modes <= 1, "cannot combine --self-test, --benchmark, --plan-bands, --run-bands, --schwarz-bands, and --pack-compact");
+    check(cfg.from_winding_manifest.empty() || cfg.from_compact_dir.empty(),
+          "cannot combine --from-winding and --from-compact");
+    check(cfg.from_compact_dir.empty() || (!cfg.prob_peaks && cfg.ct_pitch_path.empty()),
+          "--from-compact cannot be combined with --prob-peaks or --ct-pitch (apply --prob-peaks during --pack-compact)");
+    check(cfg.pack_compact_dir.empty() || !cfg.from_winding_manifest.empty(),
+          "--pack-compact requires --from-winding M Z0 Z1");
+    check(!(cfg.prob_peaks && !cfg.ct_pitch_path.empty()), "cannot combine --prob-peaks and --ct-pitch");
+    check(cfg.downsample == 1 || !cfg.from_winding_manifest.empty() || !cfg.from_compact_dir.empty(),
+          "--downsample > 1 requires --from-winding or --from-compact");
+    check(!cfg.schwarz_bands || !cfg.from_winding_manifest.empty() || !cfg.from_compact_dir.empty(),
+          "--schwarz-bands requires --from-winding M Z0 Z1 or --from-compact D Z0 Z1");
+    check(!cfg.schwarz_bands || cfg.coarsen != "galerkin",
+          "--schwarz-bands is incompatible with --coarsen galerkin (use arith or harmonic)");
+    check(cfg.pin_flags() == 0u || cfg.coarsen != "galerkin",
+          "--z-lo-pin/--z-hi-pin are incompatible with --coarsen galerkin (use arith or harmonic)");
+    check((!cfg.self_test && !cfg.benchmark && !cfg.plan_bands && !cfg.run_bands &&
+           !cfg.schwarz_bands && cfg.pack_compact_dir.empty()) ||
+              (cfg.pin_flags() == 0u && cfg.downsample == 1),
+          "--z-lo-pin/--z-hi-pin/--downsample are only supported for single-band solves");
 
-    if (cfg.self_test || cfg.benchmark || cfg.plan_bands) {
-        check(pos.empty(), "unexpected positional arguments with --self-test/--benchmark/--plan-bands");
+    if (cfg.self_test || cfg.benchmark || cfg.plan_bands || !cfg.pack_compact_dir.empty()) {
+        check(pos.empty(), "unexpected positional arguments with --self-test/--benchmark/--plan-bands/--pack-compact");
         return cfg;
     }
 
-    if (cfg.run_bands) {
+    if (cfg.run_bands || cfg.schwarz_bands) {
         check(pos.empty() || pos.size() == 4 || pos.size() == 5 || pos.size() == 6 ||
                   pos.size() == 7 || pos.size() == 11,
               "with --run-bands expected 0, 4, 5, 6, 7, or 11 positional solver arguments");

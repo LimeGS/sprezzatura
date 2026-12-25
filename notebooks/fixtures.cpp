@@ -229,7 +229,11 @@ void compare(char** args) {
     schwarz.coarse_kind = args[8];
     schwarz.local_rtol = schwarz.rtol/100;
     schwarz.maxiter = min<size_t>(256, options.maxiter);
-    run("schwarz-"+schwarz.coarse_kind, solve_schwarz, schwarz);
+    run("schwarz-"+schwarz.coarse_kind,
+        [](const Observations& o, const Geometry& geo, const SolveOptions& opt, const Constraints& con) {
+            return solve_schwarz(o, geo, opt, con);
+        },
+        schwarz);
     obs.target.data[3*((z/2*y+y/2)*x+x/2)] += 25;
     options.rtol = 1e-8;
     options.robust_delta = number<double>(args[9]);

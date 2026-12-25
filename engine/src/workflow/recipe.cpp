@@ -338,7 +338,7 @@ void parse_surface(Recipe& r, const Json& j) {
         } else {
             keys(sl,{"enabled","max_shift_sheets","max_shift_um","ct_sigma_um","smoothness","huber_um",
                      "surface_side","side_offset_um","pixel_lock","pixel_max_shift_um","pixel_smoothness",
-                     "pixel_iterations"});
+                     "pixel_iterations","pixel_max_stretch","anti_fold_min_cos","mesh_max_stretch"});
             auto& o = s.sheet_lock_options;
             o.enabled = sl.has("enabled") ? sl.at("enabled").boolean() : true;
             if (sl.has("max_shift_sheets")) o.max_shift_sheets = positive(sl.at("max_shift_sheets").number());
@@ -354,6 +354,23 @@ void parse_surface(Recipe& r, const Json& j) {
             if (sl.has("pixel_max_shift_um")) o.pixel_max_shift_um = positive(sl.at("pixel_max_shift_um").number());
             if (sl.has("pixel_smoothness")) o.pixel_smoothness = real(sl,"pixel_smoothness",o.pixel_smoothness);
             if (sl.has("pixel_iterations")) o.pixel_iterations = count(sl,"pixel_iterations",o.pixel_iterations);
+            if (sl.has("pixel_max_stretch")) {
+                o.pixel_max_stretch = real(sl,"pixel_max_stretch",o.pixel_max_stretch);
+                if (!(o.pixel_max_stretch == 0.0 ||
+                      (o.pixel_max_stretch >= 1.05 && o.pixel_max_stretch <= 10.0)))
+                    throw Error("invalid surface.sheet_lock.pixel_max_stretch");
+            }
+            if (sl.has("anti_fold_min_cos")) {
+                o.anti_fold_min_cos = real(sl,"anti_fold_min_cos",o.anti_fold_min_cos);
+                if (!(o.anti_fold_min_cos >= 0.0 && o.anti_fold_min_cos <= 0.99))
+                    throw Error("invalid surface.sheet_lock.anti_fold_min_cos");
+            }
+            if (sl.has("mesh_max_stretch")) {
+                o.mesh_max_stretch = real(sl,"mesh_max_stretch",o.mesh_max_stretch);
+                if (!(o.mesh_max_stretch == 0.0 ||
+                      (o.mesh_max_stretch >= 1.05 && o.mesh_max_stretch <= 10.0)))
+                    throw Error("invalid surface.sheet_lock.mesh_max_stretch");
+            }
             s.sheet_lock = o.enabled;
         }
         if (s.sheet_lock && (!s.level || r.mesh || r.tifxyz))
@@ -363,13 +380,18 @@ void parse_surface(Recipe& r, const Json& j) {
         if (s.flattening != "fibre-slim")
             throw Error("surface.fibre_align requires surface.flattening=fibre-slim");
         const auto& fa = j.at("fibre_align");
-        keys(fa,{"align_weight","iterations","rtol","umbilicus","frame_smooth_passes","max_p95_stretch"});
+        keys(fa,{"align_weight","iterations","rtol","umbilicus","frame_smooth_passes","max_p95_stretch","solver"});
         auto& o = s.fibre_align_options;
         if (fa.has("align_weight")) o.align_weight = real(fa,"align_weight",o.align_weight);
         if (fa.has("iterations")) o.iterations = count(fa,"iterations",o.iterations);
         if (fa.has("rtol")) o.rtol = real(fa,"rtol",o.rtol);
         if (fa.has("frame_smooth_passes")) o.frame_smooth_passes = count(fa,"frame_smooth_passes",o.frame_smooth_passes);
         if (fa.has("max_p95_stretch")) o.max_p95_stretch = positive(fa.at("max_p95_stretch").number());
+        if (fa.has("solver")) {
+            o.solver = fa.at("solver").str();
+            if (o.solver != "auto" && o.solver != "direct" && o.solver != "amg")
+                throw Error("invalid surface.fibre_align.solver");
+        }
         if (fa.has("umbilicus")) {
             for (const auto& pt : fa.at("umbilicus").array()) o.umbilicus.push_back(point(pt));
         }
@@ -694,7 +716,7 @@ Recipe read_recipe(const Json& input, const Path& base) {
     } else {
         if (schema!="sprezzatura-native-v1") throw Error("unsupported recipe schema");
         keys(input,{"schema","frame","grid","map_grid","ct","ct_grid","sheet_step","calibration","observations",
-                    "threshold","winding","winding_tiles","winding_manifest","winding_confidence_weights","winding_robust_sync","unobserved_weight","inpaint_target_passes","ct_pitch","presence","lasagna","fixed","constraints","solver","pairs",
+                    "threshold","winding","winding_tiles","winding_manifest","winding_confidence_weights","winding_robust_sync","unobserved_weight","inpaint_target_passes","ct_pitch","prob_peaks","presence","lasagna","fixed","constraints","solver","pairs",
                     "pair_weight","reference","reference_weight","initial","field","mask","merge","surface",
                     "mesh","tifxyz","lower","fibres","prediction_receipt"});
     }
@@ -843,6 +865,14 @@ Recipe read_recipe(const Json& input, const Path& base) {
             if (!std::equal(ct_dims.begin(), ct_dims.end(), sh.begin()))
                 throw Error("ct_pitch.ct shape differs from grid; supply ct_pitch.ct_grid");
         }
+    }
+    if (input.has("prob_peaks")) {
+        if (!input.has("winding") && !input.has("winding_tiles") && !input.has("winding_manifest"))
+            throw Error("prob_peaks requires winding inputs");
+        if (input.has("ct_pitch"))
+            throw Error("choose either prob_peaks or ct_pitch, not both");
+        r.prob_peaks_options = prep::parse_prob_peaks_options(input.at("prob_peaks"));
+        r.use_prob_peaks = true;
     }
     if (input.has("prediction_receipt")) {
         if (!r.presence && !r.grad_mag && r.predictions.empty())
@@ -1001,22 +1031,44 @@ Observations observe(const Recipe& r, Array* map_support) {
         std::vector<std::array<Array,5>> held;
         std::vector<WindingTile> views;
         held.reserve(r.predictions.size());
+        auto zeros = [](const Shape& sh, int channels, const char* dtype) {
+            Array a;
+            a.shape = {sh[0], sh[1], sh[2]};
+            std::size_t n = sh[0] * sh[1] * sh[2];
+            if (channels > 1) {
+                a.shape.push_back(static_cast<std::size_t>(channels));
+                n *= static_cast<std::size_t>(channels);
+            }
+            a.dtype = dtype;
+            a.data.assign(n, 0.0);
+            return a;
+        };
         for (const auto& tile : r.predictions) {
-            const bool reduced=bool(tile.gradient);
-            held.push_back({tile.probability.read(),tile.normal.read(),tile.phase.read(),
-                            reduced ? tile.gradient.read() : Array{},
-                            reduced ? tile.feather.read() : Array{}});
+            const bool reduced = bool(tile.gradient) || tile.air;
+            if (tile.air) {
+                const Shape& sh = tile.probability.winding_shape;
+                held.push_back({zeros(sh, 1, "<f4"), zeros(sh, 3, "<f4"), zeros(sh, 1, "<f4"),
+                                zeros(sh, 3, "<f8"), read_winding_member(tile.feather)});
+            } else {
+                held.push_back({tile.probability.read(),tile.normal.read(),tile.phase.read(),
+                                reduced ? tile.gradient.read() : Array{},
+                                reduced ? tile.feather.read() : Array{}});
+            }
             const auto& v = held.back();
             views.push_back({v[0],v[1],v[2],tile.offset,reduced ? &v[3] : nullptr,
                              reduced ? &v[4] : nullptr,tile.sign});
         }
+        Array blended_prob;
+        Array* prob_out = r.use_prob_peaks ? &blended_prob : nullptr;
         if (views.size()==1 && views.front().offset_zyx==Shape{} && !views.front().gradient) {
             const auto& v = views.front();
             obs=winding(v.probability,v.normal,v.phase,m,r.sheet_step,r.sign,r.winding_confidence_weights,
-                        r.unobserved_weight);
+                        r.unobserved_weight, prob_out);
         } else obs=winding_tiles(views,shape,m,r.sheet_step,nullptr,r.winding_confidence_weights,
-                                 r.winding_robust_sync,r.unobserved_weight);
-        if (r.ct_pitch_ct) {
+                                 r.winding_robust_sync,r.unobserved_weight, prob_out);
+        if (r.use_prob_peaks) {
+            (void)correct_target_pitch_from_prob(obs, blended_prob, m, r.sheet_step, r.prob_peaks_options);
+        } else if (r.ct_pitch_ct) {
             const Geometry& cg = r.ct_pitch_has_grid ? r.ct_pitch_geometry : m;
             (void)correct_target_pitch_from_ct(obs, m, r.sheet_step, r.ct_pitch_ct.path, cg, r.ct_pitch_options);
         }
@@ -1052,6 +1104,7 @@ Constraints constraints_for(const Recipe& r, const Array& support, const Array* 
         if (!tiles.empty() || !r.winding_cuts) return;
         held.reserve(r.predictions.size());
         for (const auto& tile:r.predictions) {
+            if (tile.air) continue;
             const bool archived=tile.embedding.winding_shape[0]!=0;
             held.push_back({tile.probability.read(),tile.phase.read(),
                             archived ? Array{} : tile.embedding.read(),tile.feather.read()});

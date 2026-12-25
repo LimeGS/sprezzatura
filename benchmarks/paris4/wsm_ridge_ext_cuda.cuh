@@ -149,9 +149,13 @@ __host__ __device__ __forceinline__ size_t gal_coarse_dim(size_t n) {
     return (n > 2) ? (n / 2 + 1) : 2;
 }
 
-__host__ __device__ __forceinline__ void gal_parent_1d(size_t f, size_t cn,
+__host__ __device__ __forceinline__ void gal_parent_1d(size_t f, size_t fn, size_t cn,
                                                        size_t& c0, float& w0,
                                                        size_t& c1, float& w1, int& cnt) {
+    if (fn == cn) {
+        c0 = f; w0 = 1.0f; c1 = f; w1 = 0.0f; cnt = 1;
+        return;
+    }
     const size_t k = f >> 1;
     if ((f & 1u) == 0u) {
         c0 = k; w0 = 1.0f; c1 = k; w1 = 0.0f; cnt = 1;
@@ -197,6 +201,7 @@ __device__ __forceinline__ void gal_add_entry(
 }
 
 __device__ __forceinline__ void gal_add_rank1_edge(
+    size_t fnz, size_t fny, size_t fnx,
     size_t cnz, size_t cny, size_t cnx, size_t cpl, size_t cnodes,
     size_t uz, size_t uy, size_t ux,
     size_t vz, size_t vy, size_t vx,
@@ -215,9 +220,9 @@ __device__ __forceinline__ void gal_add_rank1_edge(
     };
     auto add_node = [&](size_t fz, size_t fy, size_t fx, float sgn) {
         size_t z0, z1, y0, y1, x0, x1; float wz0, wz1, wy0, wy1, wx0, wx1; int nz_, ny_, nx_;
-        gal_parent_1d(fz, cnz, z0, wz0, z1, wz1, nz_);
-        gal_parent_1d(fy, cny, y0, wy0, y1, wy1, ny_);
-        gal_parent_1d(fx, cnx, x0, wx0, x1, wx1, nx_);
+        gal_parent_1d(fz, fnz, cnz, z0, wz0, z1, wz1, nz_);
+        gal_parent_1d(fy, fny, cny, y0, wy0, y1, wy1, ny_);
+        gal_parent_1d(fx, fnx, cnx, x0, wx0, x1, wx1, nx_);
         for (int az = 0; az < nz_; ++az) {
             const size_t cz = az ? z1 : z0; const float wz = az ? wz1 : wz0;
             for (int ay = 0; ay < ny_; ++ay) {
@@ -261,15 +266,15 @@ __global__ void galerkin_7to27_kernel(
     const float wi = ExplicitEdges ? 0.0f : W[fi];
     if (x + 1 < fnx) {
         const float w = ExplicitEdges ? wx[fi] : edge_w_nodal(wi, W[fi + 1]);
-        gal_add_rank1_edge(cnz, cny, cnx, cpl, cnodes, z, y, x, z, y, x + 1, w, cdiag, coff);
+        gal_add_rank1_edge(fnz, fny, fnx, cnz, cny, cnx, cpl, cnodes, z, y, x, z, y, x + 1, w, cdiag, coff);
     }
     if (y + 1 < fny) {
         const float w = ExplicitEdges ? wy[fi] : edge_w_nodal(wi, W[fi + fnx]);
-        gal_add_rank1_edge(cnz, cny, cnx, cpl, cnodes, z, y, x, z, y + 1, x, w, cdiag, coff);
+        gal_add_rank1_edge(fnz, fny, fnx, cnz, cny, cnx, cpl, cnodes, z, y, x, z, y + 1, x, w, cdiag, coff);
     }
     if (z + 1 < fnz) {
         const float w = ExplicitEdges ? wz[fi] : edge_w_nodal(wi, W[fi + fpl]);
-        gal_add_rank1_edge(cnz, cny, cnx, cpl, cnodes, z, y, x, z + 1, y, x, w, cdiag, coff);
+        gal_add_rank1_edge(fnz, fny, fnx, cnz, cny, cnx, cpl, cnodes, z, y, x, z + 1, y, x, w, cdiag, coff);
     }
 }
 
@@ -287,13 +292,13 @@ __global__ void galerkin_27to27_kernel(
     auto scatter_prod = [&](size_t uz, size_t uy, size_t ux, size_t vz, size_t vy, size_t vx, float val, bool sym_pair) {
         if (val == 0.0f) return;
         size_t uz0, uz1, uy0, uy1, ux0, ux1; float uwz0, uwz1, uwy0, uwy1, uwx0, uwx1; int unz, uny, unx;
-        gal_parent_1d(uz, cnz, uz0, uwz0, uz1, uwz1, unz);
-        gal_parent_1d(uy, cny, uy0, uwy0, uy1, uwy1, uny);
-        gal_parent_1d(ux, cnx, ux0, uwx0, ux1, uwx1, unx);
+        gal_parent_1d(uz, fnz, cnz, uz0, uwz0, uz1, uwz1, unz);
+        gal_parent_1d(uy, fny, cny, uy0, uwy0, uy1, uwy1, uny);
+        gal_parent_1d(ux, fnx, cnx, ux0, uwx0, ux1, uwx1, unx);
         size_t vz0, vz1, vy0, vy1, vx0, vx1; float vwz0, vwz1, vwy0, vwy1, vwx0, vwx1; int vnz, vny, vnx;
-        gal_parent_1d(vz, cnz, vz0, vwz0, vz1, vwz1, vnz);
-        gal_parent_1d(vy, cny, vy0, vwy0, vy1, vwy1, vny);
-        gal_parent_1d(vx, cnx, vx0, vwx0, vx1, vwx1, vnx);
+        gal_parent_1d(vz, fnz, cnz, vz0, vwz0, vz1, vwz1, vnz);
+        gal_parent_1d(vy, fny, cny, vy0, vwy0, vy1, vwy1, vny);
+        gal_parent_1d(vx, fnx, cnx, vx0, vwx0, vx1, vwx1, vnx);
         for (int az = 0; az < unz; ++az) {
             const size_t icz = az ? uz1 : uz0; const float iwz = az ? uwz1 : uwz0;
             for (int ay = 0; ay < uny; ++ay) {
@@ -411,9 +416,9 @@ __global__ void galerkin_res_restrict_7pt_kernel(
     const Real rf = b[fi] - ax;
     if (rf == Real(0)) return;
     size_t z0, z1, y0, y1, x0, x1; float wz0, wz1, wy0, wy1, wx0, wx1; int nz_, ny_, nx_;
-    gal_parent_1d(fz, cnz, z0, wz0, z1, wz1, nz_);
-    gal_parent_1d(fy, cny, y0, wy0, y1, wy1, ny_);
-    gal_parent_1d(fx, cnx, x0, wx0, x1, wx1, nx_);
+    gal_parent_1d(fz, fnz, cnz, z0, wz0, z1, wz1, nz_);
+    gal_parent_1d(fy, fny, cny, y0, wy0, y1, wy1, ny_);
+    gal_parent_1d(fx, fnx, cnx, x0, wx0, x1, wx1, nx_);
     for (int az = 0; az < nz_; ++az) {
         const size_t cz = az ? z1 : z0; const Real wzv = static_cast<Real>(az ? wz1 : wz0);
         for (int ay = 0; ay < ny_; ++ay) {
@@ -453,9 +458,9 @@ __global__ void galerkin_res_restrict_27pt_kernel(
     const Real rf = b[fi] - ax;
     if (rf == Real(0)) return;
     size_t z0, z1, y0, y1, x0, x1; float wz0, wz1, wy0, wy1, wx0, wx1; int nz_, ny_, nx_;
-    gal_parent_1d(fz, cnz, z0, wz0, z1, wz1, nz_);
-    gal_parent_1d(fy, cny, y0, wy0, y1, wy1, ny_);
-    gal_parent_1d(fx, cnx, x0, wx0, x1, wx1, nx_);
+    gal_parent_1d(fz, fnz, cnz, z0, wz0, z1, wz1, nz_);
+    gal_parent_1d(fy, fny, cny, y0, wy0, y1, wy1, ny_);
+    gal_parent_1d(fx, fnx, cnx, x0, wx0, x1, wx1, nx_);
     for (int az = 0; az < nz_; ++az) {
         const size_t cz = az ? z1 : z0; const Real wzv = static_cast<Real>(az ? wz1 : wz0);
         for (int ay = 0; ay < ny_; ++ay) {
@@ -481,9 +486,9 @@ __global__ void galerkin_prolong_add_kernel(
     const size_t fi = fz * fpl + fy * fnx + fx;
     if (fi == 0) return;
     size_t z0, z1, y0, y1, x0, x1; float wz0, wz1, wy0, wy1, wx0, wx1; int nz_, ny_, nx_;
-    gal_parent_1d(fz, cnz, z0, wz0, z1, wz1, nz_);
-    gal_parent_1d(fy, cny, y0, wy0, y1, wy1, ny_);
-    gal_parent_1d(fx, cnx, x0, wx0, x1, wx1, nx_);
+    gal_parent_1d(fz, fnz, cnz, z0, wz0, z1, wz1, nz_);
+    gal_parent_1d(fy, fny, cny, y0, wy0, y1, wy1, ny_);
+    gal_parent_1d(fx, fnx, cnx, x0, wx0, x1, wx1, nx_);
     Real sum = Real(0);
     for (int az = 0; az < nz_; ++az) {
         const size_t cz = az ? z1 : z0; const Real wzv = static_cast<Real>(az ? wz1 : wz0);
@@ -513,9 +518,9 @@ __global__ void restrict_vec_gal_kernel(
     const float v = float(bf[fi]);
     if (v == 0.0f) return;
     size_t z0, z1, y0, y1, x0, x1; float wz0, wz1, wy0, wy1, wx0, wx1; int nz_, ny_, nx_;
-    gal_parent_1d(fz, cnz, z0, wz0, z1, wz1, nz_);
-    gal_parent_1d(fy, cny, y0, wy0, y1, wy1, ny_);
-    gal_parent_1d(fx, cnx, x0, wx0, x1, wx1, nx_);
+    gal_parent_1d(fz, fnz, cnz, z0, wz0, z1, wz1, nz_);
+    gal_parent_1d(fy, fny, cny, y0, wy0, y1, wy1, ny_);
+    gal_parent_1d(fx, fnx, cnx, x0, wx0, x1, wx1, nx_);
     for (int az = 0; az < nz_; ++az) {
         const size_t cz = az ? z1 : z0; const float wzv = az ? wz1 : wz0;
         for (int ay = 0; ay < ny_; ++ay) {

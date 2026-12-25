@@ -485,13 +485,15 @@ struct Graph {
 };
 
 #include "geometric.cuh"
+#include "structured_mg.cuh"
 
 // With cell rows, a holds only the rows kept in CSR form. The host system
 // keeps every original row for the right-hand side and the fresh residual.
 template<class Real>
 wf_field_report_v1 solve(const wf_field_input_v1& original, const wf_field_cells_v1* described,
                          const wf::FieldSystem& host, double* out,
-                         const wf::detail::FieldReplay* replay = nullptr, DeviceCycle* cycle = nullptr) {
+                         const wf::detail::FieldReplay* replay = nullptr, DeviceCycle* cycle = nullptr,
+                         structured_mg::StructuredDeviceCycle* scycle = nullptr) {
     using wf::arithmetic::checked;
     using wf::arithmetic::divide;
     const bool check_gauge = std::is_same_v<Real, float> && validate_fp32(original, host);
@@ -513,7 +515,7 @@ wf_field_report_v1 solve(const wf_field_input_v1& original, const wf_field_cells
     const auto* mode=std::getenv("WF_CUDA_PCG_GRAPH");
     require(!mode || std::string_view(mode)=="0" || std::string_view(mode)=="1",
             "WF_CUDA_PCG_GRAPH must be 0 or 1");
-    const bool use_graph=mode && *mode=='1' && !replay && !cycle;
+    const bool use_graph=mode && *mode=='1' && !replay && !cycle && !scycle;
     thread_local ScratchPool arena;
     auto pool=use_graph ? arena.get() : nullptr;
     Buffer<double> rhs(host.rhs), replayed(replay ? n : 0);
@@ -630,8 +632,8 @@ wf_field_report_v1 solve(const wf_field_input_v1& original, const wf_field_cells
     const Real* correction=nullptr;
     auto precondition = [&](Sums& value) {
         if constexpr (std::is_same_v<Real,double>) {
-            if (cycle && std::sqrt(value.square)>tolerance) {
-                correction=cycle->apply(r.get());
+            if ((cycle || scycle) && std::sqrt(value.square)>tolerance) {
+                correction = scycle ? scycle->apply(r.get()) : cycle->apply(r.get());
                 dot<<<count,threads>>>(n,r.get(),correction,partials.get());
                 value.dot=collect().dot;
             }
@@ -677,7 +679,8 @@ wf_field_report_v1 solve(const wf_field_input_v1& original, const wf_field_cells
         }
     } else while (std::sqrt(state.square) > tolerance && iterations < a.maxiter) {
         require(checked(state.dot) > 0, "nonpositive CUDA preconditioned residual");
-        direction<<<count, threads>>>(n, cycle ? nullptr : inverse.get(), cycle ? correction : r.get(),
+        direction<<<count, threads>>>(n, (cycle || scycle) ? nullptr : inverse.get(),
+                                      (cycle || scycle) ? correction : r.get(),
                                       scalar<Real>(beta), p.get());
         check(cudaGetLastError());
         search_product();
@@ -717,8 +720,17 @@ int dispatch(const wf_field_input_v1* input, double* output, size_t capacity,
         Device selected(input->device);
         const wf::FieldSystem host(*input);
         std::optional<DeviceCycle> cycle;
-        if (geometric) cycle.emplace(*input,host,*geometric);
-        *report = solve<Real>(*input,cells,host,output,nullptr,cycle ? &*cycle : nullptr);
+        std::optional<structured_mg::StructuredDeviceCycle> scycle;
+        if (geometric) {
+            if (std::is_same_v<Real, double> && structured_mg::StructuredDeviceCycle::eligible(*input)) {
+                scycle.emplace(*input, host);
+                geometric->projected_groups = 1;
+            } else {
+                cycle.emplace(*input, host, *geometric);
+            }
+        }
+        *report = solve<Real>(*input,cells,host,output,nullptr,
+                              cycle ? &*cycle : nullptr, scycle ? &*scycle : nullptr);
         return 0;
     } catch (const std::exception& e) {
         if (error) std::snprintf(error, 256, "%s", e.what());

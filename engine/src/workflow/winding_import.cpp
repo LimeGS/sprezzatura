@@ -251,11 +251,12 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
     std::set<std::string> ids;
     std::vector<Predictions> predictions;
     const auto append=[&](const Json& tile,int global_sign) {
-        keys(tile,{"id","path","sha256","origin_xyz","shape_zyx","spacing_xyz"});
+        keys(tile,{"id","path","sha256","origin_xyz","shape_zyx","spacing_xyz","air"});
         const auto& id=tile.at("id").str();
         if (id.find_first_not_of(" \t\r\n")==std::string::npos || !ids.insert(id).second)
             throw Error("empty or duplicate winding tile id");
         if (tile.has("spacing_xyz")) spacing(tile,r.source_geometry());
+        const bool is_air=tile.has("air") && tile.at("air").boolean();
         const auto& origin=triple(tile.at("origin_xyz"));
         const auto& dims=triple(tile.at("shape_zyx"));
         Shape shape{}, full{};
@@ -284,7 +285,32 @@ void parse_winding(Recipe& r, const Path& manifest, bool resident) {
                 throw Error("winding tile outside or misaligned with grid: " + id);
             p.offset[d]=static_cast<std::size_t>(offset);
         }
+        if (is_air) {
+            if (!global) throw Error("sparse air tile requires global tile_signs or paged manifest: " + id);
+            (void)tile.at("path").str();
+            if (!tile.at("sha256").str().empty())
+                throw Error("sparse air tile must carry empty sha256: " + id);
+        }
         if (outside) return;
+        if (is_air) {
+            auto empty_member=[&](const std::string& key){
+                Source source{{},std::string(64,'0'),key,{},{},shape};
+                if (cropped) {
+                    source.lo=crop_lo;
+                    source.hi={full[0],full[1],full[2]};
+                }
+                return source;
+            };
+            p.air=true;
+            p.sign=global_sign;
+            p.probability=empty_member("surface_prob");
+            p.normal=empty_member("normal_xyz");
+            p.phase=empty_member("phase");
+            p.gradient=empty_member("grad_phi_xyz");
+            p.feather=empty_member("");
+            predictions.push_back(std::move(p));
+            return;
+        }
         const auto file=tile_path(path.parent_path(),tile.at("path").str());
         const auto hash=file_hash(file);
         if (tile.at("sha256").str()!=hash) throw Error("winding tile checksum mismatch: " + id);

@@ -2072,6 +2072,29 @@ def tifxyz_guide(
     )
 
 
+def extract_sheet(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura extract-sheet`: Extract a sheet-locked, fibre-aligned surface mesh and CT raster.
+    Configuration: extract-sheet.
+    Guide: docs/guides/surfaces/native-sheet-extract.md.
+
+    config: --config. Configuration JSON (sprezzatura-sheet-extract-v1). Required.
+    output: --output. New output directory. Required.
+    """
+    return _run(
+        "extract-sheet",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
+
+
 def field_topology(
     *,
     config: str | os.PathLike[str] | Mapping[str, Any],
@@ -3077,7 +3100,8 @@ def reconstruct(
     columns: int | None = None,
     stitch: bool = False,
     stitch_tolerance_um: float | None = None,
-    flatten: Literal["lscm", "slim", "cuda-slim"] | None = None,
+    flatten: Literal["lscm", "slim", "cuda-slim", "fibre-slim"] | None = None,
+    sheet_lock: bool = False,
     cudss: str | os.PathLike[str] | None = None,
     pitch_um: float | None = None,
     offsets: str | None = None,
@@ -3110,7 +3134,7 @@ def reconstruct(
     wsm_overlap: --wsm-overlap. Nominal WSM window overlap in CT voxels. Default 32.
     wsm_batch: --wsm-batch. WSM windows per batch. Default 1.
     wsm_ratio: --wsm-ratio. CT voxels per field node when field-spacing-um is unset. Default 2.
-    wsm_air_max: --wsm-air-max. Optional air threshold for WSM windows.
+    wsm_air_max: --wsm-air-max. Air threshold for WSM windows (negative disables air skipping). Default 0.
     fibres_model: --fibres-model. Qual V2 or fibre U-Net checkpoint path.
     fibres_sha256: --fibres-sha256. Fibre checkpoint SHA-256 or alias fibre-v2.
     tracer: --tracer. Fibre tracer selection. Default ridge.
@@ -3150,6 +3174,7 @@ def reconstruct(
     stitch: --stitch. Stitch consecutive spiral turns or levels.
     stitch_tolerance_um: --stitch-tolerance-um. Stitch cut tolerance in micrometres. Default 0.2.
     flatten: --flatten. Flattening method. Default lscm.
+    sheet_lock: --sheet-lock. Use Surface Nets extraction and bounded CT sheet locking.
     cudss: --cudss. Trusted libwf_cudss.so library for cuda-slim.
     pitch_um: --pitch-um. Output raster pitch in micrometres.
     offsets: --offsets. Comma-separated CT render offsets along normal in micrometres. Default 0.
@@ -3220,6 +3245,7 @@ def reconstruct(
         stitch=stitch,
         stitch_tolerance_um=stitch_tolerance_um,
         flatten=flatten,
+        sheet_lock=sheet_lock,
         cudss=cudss,
         pitch_um=pitch_um,
         offsets=offsets,
@@ -3253,6 +3279,7 @@ __all__ = [
     "export_spiral_crossings",
     "export_uvw",
     "extract_range",
+    "extract_sheet",
     "fetch_zarr",
     "fibres",
     "field",

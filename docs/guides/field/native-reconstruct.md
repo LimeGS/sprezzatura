@@ -74,6 +74,9 @@ unless you override them with explicit flags:
 - Fibre pairs from `sprezzatura fibres` use full-CT voxel indices, so
   `configs/source.json` binds the full-CT origin.
 - `--field-spacing-um` must be an integer multiple (1 to 64) of `--voxel-um`.
+- `--wsm-air-max` defaults to `0`. Windows whose uint8 CT samples do not exceed
+  the threshold are skipped as air during WSM inference. Pass a negative value
+  (for example `--wsm-air-max -1`) to disable air skipping.
 - `--spiral` invokes `calibrate-spiral` automatically when `--umbilicus` or
   `--handedness` is omitted, and uses `sheets` with optional `--stitch` for
   consecutive integer turns (setting `flattening: "spiral"` and omitting

@@ -80,8 +80,27 @@ struct CtPitchField {
 CtPitchOptions parse_ct_pitch_options(const Json& obj);
 CtPitchField build_ct_pitch_field_disk(const Path& target_path, const Path& observed_path,
                                        Shape shape, const Geometry& geo, double sheet_step,
-                                       const Path& ct_path, const Geometry& ct_geo,
+                                       const Path& ct_path, const Geometry& ct_geometry,
                                        const CtPitchOptions& opt,
                                        const std::function<bool()>& stop);
+
+/// Coarse trilinear scale field built by 1D surface_prob peak-density estimation.
+struct ProbPeaksField {
+    std::array<std::vector<std::size_t>, 3> coords{};
+    std::array<std::size_t, 3> stride{};
+    Shape p_shape{};
+    std::vector<double> scale;
+    ProbPeaksReport report;
+    bool stopped = false;
+
+    double sample(std::size_t z, std::size_t y, std::size_t x) const;
+};
+
+ProbPeaksOptions parse_prob_peaks_options(const Json& value);
+ProbPeaksField build_prob_peaks_field_disk(const Path& target_path, const Path& observed_path,
+                                           const Path& records_path, bool mosaic,
+                                           Shape shape, const Geometry& geo, double sheet_step,
+                                           const ProbPeaksOptions& opt,
+                                           const std::function<bool()>& stop);
 
 } // namespace wf::flow::prep

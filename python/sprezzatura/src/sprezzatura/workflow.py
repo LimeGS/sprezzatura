@@ -39,7 +39,7 @@ __all__ = [
     "run_words",
 ]
 
-_FLAGS = frozenset({"online", "once", "spiral", "stitch", "spill-rows", "audit"})
+_FLAGS = frozenset({"online", "once", "spiral", "stitch", "spill-rows", "sheet-lock", "audit"})
 _INVALID, _BUSY, _NO_MEMORY = -1, -2, -3
 
 

@@ -258,6 +258,7 @@ struct Plan : SweepControls {
                         index_winding(r,pin(f.at("winding_manifest")));
                         // AFV cuts read the scalar members. Validate the remaining vector fields once per tile.
                         for (const auto& tile:r.predictions) {
+                            if (tile.air) continue;
                             (void)read_winding_member(tile.normal);
                             if (tile.gradient) (void)read_winding_member(tile.gradient);
                         }

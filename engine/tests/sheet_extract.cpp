@@ -2,6 +2,7 @@
 #include "wf/json.hpp"
 #include "wf/render.hpp"
 #include "wf/sheet_extract.hpp"
+#include "../src/workflow/surface_amg.hpp"
 
 #include <algorithm>
 #include <array>
@@ -636,6 +637,1165 @@ void test_control5_extract_sheet_cli(const Path& dir) {
               << " covered=" << receipt.at("covered_pixels").size_value() << '\n';
 }
 
+void assert_strict_manifold(const Mesh& m, const char* label) {
+    const std::size_t nv = m.vertices.size();
+    const std::size_t nf = m.faces.size();
+    check(nv > 0 && nf > 0, std::string(label) + ": empty mesh");
+    struct Rec { std::uint64_t key; std::size_t fi; int off; };
+    std::vector<Rec> recs;
+    recs.reserve(nf * 3);
+    for (std::size_t i = 0; i < nf; ++i) {
+        const auto& f = m.faces[i];
+        const Vec& a = m.vertices[f[0]];
+        const Vec& b = m.vertices[f[1]];
+        const Vec& c = m.vertices[f[2]];
+        const Vec ab{b[0] - a[0], b[1] - a[1], b[2] - a[2]};
+        const Vec ac{c[0] - a[0], c[1] - a[1], c[2] - a[2]};
+        const Vec cr{ab[1] * ac[2] - ab[2] * ac[1],
+                     ab[2] * ac[0] - ab[0] * ac[2],
+                     ab[0] * ac[1] - ab[1] * ac[0]};
+        check(std::hypot(cr[0], std::hypot(cr[1], cr[2])) > 0.0,
+              std::string(label) + ": degenerate triangle");
+        for (int j = 0; j < 3; ++j) {
+            check(f[j] < nv, std::string(label) + ": face index out of range");
+            const std::size_t u = std::min(f[j], f[(j + 1) % 3]);
+            const std::size_t v = std::max(f[j], f[(j + 1) % 3]);
+            recs.push_back({(std::uint64_t(u) << 32) | std::uint64_t(v), i, j});
+        }
+    }
+    std::sort(recs.begin(), recs.end(), [](const Rec& a, const Rec& b) {
+        return a.key < b.key || (a.key == b.key && a.fi < b.fi);
+    });
+    std::vector<std::size_t> parent(3 * nf);
+    for (std::size_t i = 0; i < parent.size(); ++i) parent[i] = i;
+    auto find = [&](std::size_t x) {
+        while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+        return x;
+    };
+    auto unite = [&](std::size_t a, std::size_t b) {
+        a = find(a); b = find(b);
+        if (a != b) parent[b] = a;
+    };
+    for (std::size_t p = 0; p < recs.size();) {
+        std::size_t q = p + 1;
+        while (q < recs.size() && recs[q].key == recs[p].key) ++q;
+        const std::size_t cnt = q - p;
+        check(cnt <= 2, std::string(label) + ": nonmanifold mesh edge (degree " + std::to_string(cnt) + ")");
+        if (cnt == 2) {
+            const auto& r0 = recs[p];
+            const auto& r1 = recs[p + 1];
+            const auto& f0 = m.faces[r0.fi];
+            const auto& f1 = m.faces[r1.fi];
+            check(f0[r0.off] == f1[(r1.off + 1) % 3], std::string(label) + ": inconsistent triangle winding");
+            check(f0[(r0.off + 2) % 3] != f1[(r1.off + 2) % 3], std::string(label) + ": duplicate triangle");
+            unite(3 * r0.fi + r0.off, 3 * r1.fi + (r1.off + 1) % 3);
+            unite(3 * r0.fi + (r0.off + 1) % 3, 3 * r1.fi + r1.off);
+        }
+        p = q;
+    }
+    const std::size_t absent = std::numeric_limits<std::size_t>::max();
+    std::vector<std::size_t> fan(nv, absent);
+    for (std::size_t i = 0; i < 3 * nf; ++i) {
+        const std::size_t v = m.faces[i / 3][i % 3];
+        const std::size_t r = find(i);
+        check(fan[v] == absent || fan[v] == r, std::string(label) + ": nonmanifold vertex fan");
+        fan[v] = r;
+    }
+    for (std::size_t v = 0; v < nv; ++v) {
+        check(fan[v] != absent, std::string(label) + ": unreferenced vertex");
+    }
+}
+
+void test_control6_saddle_manifold() {
+    const Geometry g{{0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}};
+    auto set = [](Array& a, std::size_t x, std::size_t y, std::size_t z, double val) {
+        a.data[(z * a.shape[1] + y) * a.shape[2] + x] = val;
+    };
+    SurfaceNetsOptions opt;
+    opt.require_mask = false;
+
+    // Case A: interior saddle face at z=2 shared by two cells that each merge both contour arcs
+    // (isolated diagonal +1 corners at z=2 with mode-A saddle pairing force degree-4 edge {v0, v1}).
+    Array fa{{5, 5, 5}, std::vector<double>(5 * 5 * 5, -1.0)};
+    set(fa, 1, 1, 2, 1.2); set(fa, 2, 2, 2, 0.9);
+    set(fa, 2, 1, 2, -0.8); set(fa, 1, 2, 2, -1.1);
+    auto ea = extract_surface_nets(fa, {}, g, 0.0, opt);
+    assert_strict_manifold(ea.mesh, "control6_interior_saddle");
+    const auto rep_a = flatten_fibre_aligned(ea.mesh, ea.normals);
+    check(rep_a.flipped_faces == 0, "control6 interior saddle flipped faces");
+    for (const auto& uv : ea.mesh.uv) {
+        check(std::isfinite(uv[0]) && std::isfinite(uv[1]), "control6 interior saddle nonfinite UV");
+    }
+
+    // Case B: boundary-clipped saddle (z=0..2) exposing both boundary splits and bowtie vertex fans.
+    Array fb{{3, 5, 5}, std::vector<double>(3 * 5 * 5, -1.0)};
+    set(fb, 1, 1, 1, 1.2); set(fb, 2, 2, 1, 0.9);
+    set(fb, 2, 1, 1, -0.8); set(fb, 1, 2, 1, -1.1);
+    set(fb, 1, 1, 0, 0.25); set(fb, 2, 2, 0, 0.15);
+    auto eb = extract_surface_nets(fb, {}, g, 0.0, opt);
+    assert_strict_manifold(eb.mesh, "control6_boundary_saddle");
+    const auto rep_b = flatten_fibre_aligned(eb.mesh, eb.normals);
+    check(rep_b.flipped_faces == 0, "control6 boundary saddle flipped faces");
+    for (const auto& uv : eb.mesh.uv) {
+        check(std::isfinite(uv[0]) && std::isfinite(uv[1]), "control6 boundary saddle nonfinite UV");
+    }
+
+    std::cout << "control6 PASS: a_verts=" << ea.mesh.vertices.size()
+              << " a_faces=" << ea.mesh.faces.size()
+              << " b_verts=" << eb.mesh.vertices.size()
+              << " b_faces=" << eb.mesh.faces.size() << '\n';
+}
+
+void test_control7_high_aspect_and_stiff_slim() {
+    // Case A: Closed pinched 3D bubble (18 verts, 32 faces, Euler=2) with ~100:1 pinched poles
+    // so cut+convex-lens Tutte produces tiny minor singular values and extreme SLIM stiffness.
+    {
+        Mesh bubble;
+        constexpr int kRings = 4;
+        constexpr int kSegs = 4;
+        const std::array<double, kRings> z_vals{-96.0, -25.0, 25.0, 96.0};
+        const std::array<double, kRings> r_vals{0.05, 1.0, 1.0, 0.05};
+        bubble.vertices.push_back({0.0, 0.0, -100.0});  // south pole (0)
+        for (int r = 0; r < kRings; ++r) {
+            for (int s = 0; s < kSegs; ++s) {
+                const double ang = kTau * static_cast<double>(s) / static_cast<double>(kSegs);
+                bubble.vertices.push_back({r_vals[r] * std::cos(ang),
+                                           r_vals[r] * std::sin(ang),
+                                           z_vals[r]});
+            }
+        }
+        bubble.vertices.push_back({0.0, 0.0, 100.0});  // north pole (17)
+        auto ring_v = [&](int r, int s) -> std::size_t {
+            return 1 + static_cast<std::size_t>(r * kSegs + (s % kSegs));
+        };
+        for (int s = 0; s < kSegs; ++s) {
+            bubble.faces.push_back({0, ring_v(0, s + 1), ring_v(0, s)});
+        }
+        for (int r = 0; r + 1 < kRings; ++r) {
+            for (int s = 0; s < kSegs; ++s) {
+                const std::size_t a = ring_v(r, s);
+                const std::size_t b = ring_v(r, s + 1);
+                const std::size_t c = ring_v(r + 1, s + 1);
+                const std::size_t d = ring_v(r + 1, s);
+                bubble.faces.push_back({a, b, c});
+                bubble.faces.push_back({a, c, d});
+            }
+        }
+        const std::size_t north = 1 + static_cast<std::size_t>(kRings * kSegs);
+        for (int s = 0; s < kSegs; ++s) {
+            bubble.faces.push_back({ring_v(kRings - 1, s), ring_v(kRings - 1, s + 1), north});
+        }
+        std::vector<Vec> normals(bubble.vertices.size(), {0.0, 0.0, 0.0});
+        for (const auto& f : bubble.faces) {
+            const Vec& p0 = bubble.vertices[f[0]];
+            const Vec& p1 = bubble.vertices[f[1]];
+            const Vec& p2 = bubble.vertices[f[2]];
+            const Vec e1{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+            const Vec e2{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+            const Vec fn{e1[1] * e2[2] - e1[2] * e2[1],
+                         e1[2] * e2[0] - e1[0] * e2[2],
+                         e1[0] * e2[1] - e1[1] * e2[0]};
+            for (int k = 0; k < 3; ++k) {
+                normals[f[k]][0] += fn[0];
+                normals[f[k]][1] += fn[1];
+                normals[f[k]][2] += fn[2];
+            }
+        }
+        for (auto& n : normals) {
+            const double len = std::hypot(n[0], std::hypot(n[1], n[2]));
+            if (len > 0.0) { n[0] /= len; n[1] /= len; n[2] /= len; }
+            else n = {0.0, 0.0, 1.0};
+        }
+        FibreAlignOptions fa;
+        fa.iterations = 40;
+        const auto rep = flatten_fibre_aligned(bubble, normals, fa);
+        check(rep.components == 1,
+              "control7 bubble expected 1 chart, got " + std::to_string(rep.components));
+        check(rep.flipped_faces == 0,
+              "control7 bubble flipped faces: " + std::to_string(rep.flipped_faces));
+        for (const auto& uv : bubble.uv) {
+            check(std::isfinite(uv[0]) && std::isfinite(uv[1]), "control7 bubble nonfinite UV");
+        }
+        std::cout << "control7a PASS: charts=" << rep.components
+                  << " stretch_p95=" << rep.stretch_p95 << '\n';
+    }
+
+    // Case B: High-aspect-ratio (~140:1) folded strip with a non-developable local overhang/crease
+    // causing Poisson flips and unit-circle conformal underflow.
+    {
+        const int nu = 281;
+        const int nv = 3;
+        const double step = 5.0;
+        Mesh strip;
+        for (int j = 0; j < nv; ++j) {
+            const double v = static_cast<double>(j) * step;
+            for (int i = 0; i < nu; ++i) {
+                const double u = static_cast<double>(i) * step;
+                const double du_mid = u - 700.0;
+                const double env = std::exp(-(du_mid * du_mid) / (2.0 * 18.0 * 18.0));
+                const double x = u - (j == 1 ? 26.0 : 4.0) * std::sin(du_mid / 12.0) * env;
+                const double y = (j == 1 ? 22.0 : 0.0) * env;
+                const double z = v + (j == 1 ? 3.5 : 0.0) * env;
+                strip.vertices.push_back({x, y, z});
+            }
+        }
+        for (int j = 0; j + 1 < nv; ++j) {
+            for (int i = 0; i + 1 < nu; ++i) {
+                const std::size_t a = static_cast<std::size_t>(j * nu + i);
+                const std::size_t b = a + 1;
+                const std::size_t c = a + static_cast<std::size_t>(nu) + 1;
+                const std::size_t d = a + static_cast<std::size_t>(nu);
+                strip.faces.push_back({a, b, c});
+                strip.faces.push_back({a, c, d});
+            }
+        }
+        std::vector<Vec> normals(strip.vertices.size(), {0.0, 0.0, 0.0});
+        for (const auto& f : strip.faces) {
+            const Vec& p0 = strip.vertices[f[0]];
+            const Vec& p1 = strip.vertices[f[1]];
+            const Vec& p2 = strip.vertices[f[2]];
+            const Vec e1{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+            const Vec e2{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+            const Vec fn{e1[1] * e2[2] - e1[2] * e2[1],
+                         e1[2] * e2[0] - e1[0] * e2[2],
+                         e1[0] * e2[1] - e1[1] * e2[0]};
+            for (int k = 0; k < 3; ++k) {
+                normals[f[k]][0] += fn[0];
+                normals[f[k]][1] += fn[1];
+                normals[f[k]][2] += fn[2];
+            }
+        }
+        for (auto& n : normals) {
+            const double len = std::hypot(n[0], std::hypot(n[1], n[2]));
+            if (len > 0.0) { n[0] /= len; n[1] /= len; n[2] /= len; }
+            else n = {0.0, 1.0, 0.0};
+        }
+        FibreAlignOptions fa;
+        fa.iterations = 80;
+        const auto rep = flatten_fibre_aligned(strip, normals, fa);
+        check(rep.components == 1,
+              "control7 strip expected 1 chart, got " + std::to_string(rep.components));
+        check(rep.used_poisson_seed,
+              "control7 strip expected Poisson seed");
+        check(rep.flipped_faces == 0,
+              "control7 strip flipped faces: " + std::to_string(rep.flipped_faces));
+        for (const auto& uv : strip.uv) {
+            check(std::isfinite(uv[0]) && std::isfinite(uv[1]), "control7 strip nonfinite UV");
+        }
+        check(rep.stretch_p95 < 0.25,
+              "control7 strip stretch_p95 too high: " + std::to_string(rep.stretch_p95));
+        std::cout << "control7b PASS: charts=" << rep.components
+                  << " stretch_p95=" << rep.stretch_p95
+                  << " used_poisson=" << rep.used_poisson_seed << '\n';
+    }
+}
+
+void test_control8_whole_sheet_clean_lock(const Path& dir) {
+    // 8a) Synthetic 3D winding cylinder with injected 1-voxel noise bubbles and a 1-voxel local handle pinch.
+    // guide_smooth_sigma=1.5 + min_component_fraction=0.05 must yield 1 clean Poisson chart with 0 flips.
+    {
+        const std::size_t nz = 12, ny = 36, nx = 36;
+        const Geometry g{{0.0, 0.0, 0.0}, {10.0, 10.0, 10.0}};
+        const double cx = 175.0, cy = 175.0, r0 = 100.0, pitch = 40.0;
+        Array field{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const double x = static_cast<double>(ix) * g.spacing[0];
+                    const double y = static_cast<double>(iy) * g.spacing[1];
+                    const double r = std::hypot(x - cx, y - cy);
+                    field.data[(iz * ny + iy) * nx + ix] = (r - r0) / pitch;
+                }
+            }
+        }
+        auto set = [&](std::size_t z, std::size_t y, std::size_t x, double v) {
+            field.data[(z * ny + y) * nx + x] = v;
+        };
+        // Inject 2 isolated 1-voxel noise bubbles far from the cylinder shell (opposite sign of surrounding field).
+        set(5, 17, 17, 1.2);   // inside r < r0 (field < 0)
+        set(6, 2, 2, -1.2);    // outside r > r0 (field > 0)
+        // Inject a 1-voxel local spike crossing the isosurface to induce a local crease/handle pinch.
+        set(5, 17, 27, -0.9);
+        set(6, 18, 28, 0.9);
+
+        SurfaceNetsOptions sn_raw;
+        sn_raw.require_mask = false;
+        const auto raw = extract_surface_nets(field, {}, g, 0.0, sn_raw);
+        std::size_t raw_comps = 0, nm_e = 0, nm_f = 0;
+        verify_manifold(raw.mesh, raw_comps, nm_e, nm_f);
+        check(raw_comps >= 3, "control8a raw field expected >=3 components, got " + std::to_string(raw_comps));
+
+        SurfaceNetsOptions sn_clean;
+        sn_clean.require_mask = false;
+        sn_clean.guide_smooth_sigma = 1.5;
+        sn_clean.min_component_fraction = 0.05;
+        auto clean = extract_surface_nets(field, {}, g, 0.0, sn_clean);
+        assert_strict_manifold(clean.mesh, "control8a_clean");
+        const auto rep = flatten_fibre_aligned(clean.mesh, clean.normals);
+        check(rep.components == 1,
+              "control8a expected 1 chart, got " + std::to_string(rep.components));
+        check(rep.used_poisson_seed, "control8a expected Poisson seed");
+        check(rep.flipped_faces == 0,
+              "control8a flipped faces: " + std::to_string(rep.flipped_faces));
+        check(rep.stretch_p95 < 0.05,
+              "control8a stretch_p95 too high: " + std::to_string(rep.stretch_p95));
+
+        const Path dir_8a = dir / "c8a";
+        fs::create_directories(dir_8a);
+        save_array(dir_8a / "field_8a.npy", field);
+        const Path cfg_8a = dir_8a / "extract.json";
+        {
+            std::ofstream out(cfg_8a, std::ios::binary | std::ios::trunc);
+            out << R"({
+  "schema": "sprezzatura-sheet-extract-v1",
+  "frame": "synthetic/c8a",
+  "calibration": "10 um isotropic",
+  "field": "field_8a.npy",
+  "grid": {"origin_xyz": [0, 0, 0], "spacing_xyz": [10, 10, 10]},
+  "sheet_step": 1.0,
+  "level": 0.0,
+  "require_mask": false,
+  "guide_smooth_sigma": 1.5,
+  "min_component_fraction": 0.05,
+  "pitch_um": 10.0,
+  "sheet_lock": false
+})";
+        }
+        const Path out_8a = dir_8a / "out";
+        const auto rec_8a = parse_json(extract_sheet(cfg_8a, out_8a));
+        check(rec_8a.at("fibre_align").at("components").size_value() == 1,
+              "control8a CLI expected 1 chart");
+        const Array xyz_8a = load_array(out_8a / "xyz.npy");
+        const Array nrm_8a = load_array(out_8a / "normals.npy");
+        const Array msk_8a = load_array(out_8a / "mask.npy");
+        const std::size_t gh = msk_8a.shape[0];
+        const std::size_t gw = msk_8a.shape[1];
+        auto g_xyz = [&](std::size_t p) -> Vec {
+            return {xyz_8a.data[p * 3 + 0],
+                    xyz_8a.data[p * 3 + 1],
+                    xyz_8a.data[p * 3 + 2]};
+        };
+        auto g_nrm = [&](std::size_t p) -> Vec {
+            return {nrm_8a.data[p * 3 + 0],
+                    nrm_8a.data[p * 3 + 1],
+                    nrm_8a.data[p * 3 + 2]};
+        };
+        int orient_8a = 0;
+        std::size_t tris_8a = 0;
+        auto check_tri_8a = [&](std::size_t a, std::size_t b, std::size_t c) {
+            const Vec pa = g_xyz(a), pb = g_xyz(b), pc = g_xyz(c);
+            const Vec u{pb[0] - pa[0], pb[1] - pa[1], pb[2] - pa[2]};
+            const Vec v{pc[0] - pb[0], pc[1] - pb[1], pc[2] - pb[2]};
+            const Vec fn{u[1] * v[2] - u[2] * v[1],
+                         u[2] * v[0] - u[0] * v[2],
+                         u[0] * v[1] - u[1] * v[0]};
+            const double jac = std::hypot(fn[0], std::hypot(fn[1], fn[2]));
+            check(jac > 0.0 && std::isfinite(jac), "control8a degenerate grid triangle");
+            for (std::size_t q : {a, b, c}) {
+                const Vec nq = g_nrm(q);
+                const double al = (nq[0] * fn[0] + nq[1] * fn[1] + nq[2] * fn[2]) / jac;
+                if (!orient_8a) orient_8a = al > 0.0 ? 1 : -1;
+                check(std::isfinite(al) && orient_8a * al > 0.0,
+                      "control8a inconsistent grid normal sign: " + std::to_string(al));
+            }
+            ++tris_8a;
+        };
+        for (std::size_t r = 1; r < gh; ++r) {
+            for (std::size_t c = 1; c < gw; ++c) {
+                const std::size_t a = (r - 1) * gw + c - 1;
+                const std::size_t b = (r - 1) * gw + c;
+                const std::size_t cc = r * gw + c;
+                const std::size_t d = r * gw + c - 1;
+                const bool ma = msk_8a.data[a] > 0.0;
+                const bool mb = msk_8a.data[b] > 0.0;
+                const bool mc = msk_8a.data[cc] > 0.0;
+                const bool md = msk_8a.data[d] > 0.0;
+                if (ma && mc) {
+                    if (mb) check_tri_8a(a, b, cc);
+                    if (md) check_tri_8a(cc, d, a);
+                } else if (mb && md) {
+                    if (ma) check_tri_8a(d, a, b);
+                    if (mc) check_tri_8a(b, cc, d);
+                }
+            }
+        }
+        check(tris_8a > 0, "control8a empty rasterized triangulation");
+        std::cout << "control8a PASS: raw_comps=" << raw_comps
+                  << " clean_charts=" << rep.components
+                  << " stretch_p95=" << rep.stretch_p95
+                  << " grid_tris=" << tris_8a << '\n';
+    }
+
+    // 8b) Sheet-lock continuous clamp (no snap-to-zero cliff), anti-foldover normal guard,
+    // and Stage-1 + Stage-2 target_level combined bound <= 0.35 + 1e-6 sheets.
+    {
+        const double sp = 10.0;
+        const std::size_t nz = 32, ny = 24, nx = 24;
+        const Geometry g{{0.0, 0.0, 0.0}, {sp, sp, sp}};
+        const double pitch = 100.0;
+        const double target_lvl = 1.5;
+        const double z_lvl = target_lvl * pitch;  // 150 um
+        Array field{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            const double z = static_cast<double>(iz) * sp;
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const double x = static_cast<double>(ix) * sp;
+                    const std::size_t idx = (iz * ny + iy) * nx + ix;
+                    field.data[idx] = z / pitch;
+                    // Left half sits at +0.30 sheets (within 0.35); right half puts a strong peak at +0.55 sheets
+                    // so Stage-1 pushes right up against the 0.35 sheet bound and Stage-2 would compound if unguarded.
+                    const double z_peak = (x < 120.0) ? (z_lvl + 30.0) : (z_lvl + 55.0);
+                    const double d = z - z_peak;
+                    ct.data[idx] = 200.0 * std::exp(-0.5 * (d / 10.0) * (d / 10.0));
+                }
+            }
+        }
+        auto surf = extract_surface_nets(field, {}, g, target_lvl);
+        // Pre-lock face normals
+        std::vector<Vec> f_n0(surf.mesh.faces.size());
+        for (std::size_t fi = 0; fi < surf.mesh.faces.size(); ++fi) {
+            const auto& f = surf.mesh.faces[fi];
+            const Vec& p0 = surf.mesh.vertices[f[0]];
+            const Vec& p1 = surf.mesh.vertices[f[1]];
+            const Vec& p2 = surf.mesh.vertices[f[2]];
+            const Vec e1{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+            const Vec e2{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+            const Vec cr{e1[1] * e2[2] - e1[2] * e2[1],
+                         e1[2] * e2[0] - e1[0] * e2[2],
+                         e1[0] * e2[1] - e1[1] * e2[0]};
+            const double ln = std::hypot(cr[0], std::hypot(cr[1], cr[2]));
+            f_n0[fi] = ln > 0.0 ? Vec{cr[0] / ln, cr[1] / ln, cr[2] / ln} : Vec{0.0, 0.0, 1.0};
+        }
+
+        SheetEvidence ev;
+        ev.ct = &ct;
+        ev.ct_geometry = g;
+        SheetLockOptions sl;
+        sl.max_shift_sheets = 0.35;
+        sl.max_shift_um = 80.0;
+        sl.ct_sigma_um = 10.0;
+        sl.smoothness = 2.0;
+        sl.anti_fold_min_cos = 0.35;
+        sl.pixel_lock = true;
+        sl.pixel_max_shift_um = 25.0;
+        sl.pixel_smoothness = 1.0;
+        sl.pixel_iterations = 24;
+
+        auto lock_rep = lock_mesh_to_sheet(surf.mesh, surf.normals, field, g, 1.0, ev, sl,
+                                           std::nullopt, target_lvl);
+        check(lock_rep.max_abs_delta_sheets <= 0.35 + 1e-6,
+              "control8b mesh lock exceeded 0.35 sheets: " + std::to_string(lock_rep.max_abs_delta_sheets));
+
+        // Verify anti-foldover normal cosine on every face.
+        double min_cos = 1.0;
+        for (std::size_t fi = 0; fi < surf.mesh.faces.size(); ++fi) {
+            const auto& f = surf.mesh.faces[fi];
+            const Vec& p0 = surf.mesh.vertices[f[0]];
+            const Vec& p1 = surf.mesh.vertices[f[1]];
+            const Vec& p2 = surf.mesh.vertices[f[2]];
+            const Vec e1{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+            const Vec e2{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+            const Vec cr{e1[1] * e2[2] - e1[2] * e2[1],
+                         e1[2] * e2[0] - e1[0] * e2[2],
+                         e1[0] * e2[1] - e1[1] * e2[0]};
+            const double ln = std::hypot(cr[0], std::hypot(cr[1], cr[2]));
+            check(ln > 1e-12, "control8b degenerate face after lock");
+            const double cs = (cr[0] * f_n0[fi][0] + cr[1] * f_n0[fi][1] + cr[2] * f_n0[fi][2]) / ln;
+            min_cos = std::min(min_cos, cs);
+        }
+        check(min_cos >= 0.35 - 1e-9, "control8b anti-fold normal cosine violated: " + std::to_string(min_cos));
+
+        // Verify right half did not snap abruptly to 0 (continuous clamping kept it near +30..35 um).
+        std::vector<double> right_z;
+        for (const auto& v : surf.mesh.vertices) {
+            if (v[0] > 140.0 && v[0] < 210.0 && v[1] > 40.0 && v[1] < 200.0) {
+                right_z.push_back(v[2] - z_lvl);
+            }
+        }
+        check(!right_z.empty(), "control8b right half empty");
+        const double right_med = percentile(right_z, 0.5);
+        check(right_med > 20.0 && right_med <= 35.0 + 1e-3,
+              "control8b right half cliff/overshoot: " + std::to_string(right_med));
+
+        auto align_rep = flatten_fibre_aligned(surf.mesh, surf.normals);
+        check(align_rep.flipped_faces == 0, "control8b flatten flipped faces");
+        Grid grid = rasterize_smooth_grid(surf.mesh, surf.normals, sp);
+        refine_grid_to_sheet(grid, field, g, 1.0, ev, sl, lock_rep, std::nullopt, target_lvl);
+
+        // Verify 100% of covered pixels satisfy |W(p) - target_lvl| <= 0.35 + 1e-6 after Stage 1 + Stage 2!
+        const std::size_t n_px = grid.mask.data.size();
+        double max_px_err = 0.0;
+        for (std::size_t pid = 0; pid < n_px; ++pid) {
+            if (!(grid.mask.data[pid] > 0.0)) continue;
+            const Vec p{grid.xyz.data[pid * 3 + 0],
+                        grid.xyz.data[pid * 3 + 1],
+                        grid.xyz.data[pid * 3 + 2]};
+            const double wv = sample_trilinear(field, g, p);
+            max_px_err = std::max(max_px_err, std::abs(wv - target_lvl));
+        }
+        check(max_px_err <= 0.35 + 1e-6,
+              "control8b Stage-2 pixel lock exceeded target_level bound: " + std::to_string(max_px_err));
+        const std::size_t gh = grid.mask.shape[0];
+        const std::size_t gw = grid.mask.shape[1];
+        int orient_8b = 0;
+        for (std::size_t r = 1; r < gh; ++r) {
+            for (std::size_t c = 1; c < gw; ++c) {
+                const std::size_t a = (r - 1) * gw + c - 1;
+                const std::size_t b = (r - 1) * gw + c;
+                const std::size_t cc = r * gw + c;
+                const std::size_t d = r * gw + c - 1;
+                const bool ma = grid.mask.data[a] > 0.0;
+                const bool mb = grid.mask.data[b] > 0.0;
+                const bool mc = grid.mask.data[cc] > 0.0;
+                const bool md = grid.mask.data[d] > 0.0;
+                auto chk = [&](std::size_t i0, std::size_t i1, std::size_t i2) {
+                    const Vec p0{grid.xyz.data[i0 * 3 + 0], grid.xyz.data[i0 * 3 + 1], grid.xyz.data[i0 * 3 + 2]};
+                    const Vec p1{grid.xyz.data[i1 * 3 + 0], grid.xyz.data[i1 * 3 + 1], grid.xyz.data[i1 * 3 + 2]};
+                    const Vec p2{grid.xyz.data[i2 * 3 + 0], grid.xyz.data[i2 * 3 + 1], grid.xyz.data[i2 * 3 + 2]};
+                    const Vec u{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+                    const Vec v{p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]};
+                    const Vec fn{u[1] * v[2] - u[2] * v[1],
+                                 u[2] * v[0] - u[0] * v[2],
+                                 u[0] * v[1] - u[1] * v[0]};
+                    const double jac = std::hypot(fn[0], std::hypot(fn[1], fn[2]));
+                    check(jac > 0.0 && std::isfinite(jac), "control8b degenerate grid triangle");
+                    for (std::size_t q : {i0, i1, i2}) {
+                        const double al = (grid.normals.data[q * 3 + 0] * fn[0] +
+                                           grid.normals.data[q * 3 + 1] * fn[1] +
+                                           grid.normals.data[q * 3 + 2] * fn[2]) / jac;
+                        if (!orient_8b) orient_8b = al > 0.0 ? 1 : -1;
+                        check(std::isfinite(al) && orient_8b * al > 0.0,
+                              "control8b inconsistent grid normal sign: " + std::to_string(al));
+                    }
+                };
+                if (ma && mc) {
+                    if (mb) chk(a, b, cc);
+                    if (md) chk(cc, d, a);
+                } else if (mb && md) {
+                    if (ma) chk(d, a, b);
+                    if (mc) chk(b, cc, d);
+                }
+            }
+        }
+        std::cout << "control8b PASS: min_cos=" << min_cos
+                  << " right_med_um=" << right_med
+                  << " max_px_err_sheets=" << max_px_err << '\n';
+    }
+
+    // 8c) High-aspect-ratio (~80:1) open cylinder with a localized non-developable bump/overhang
+    // exercising the constant-curvature circular-arc lens Tutte fallback (Tier 2).
+    {
+        const std::size_t nt = 400;
+        const std::size_t nz = 5;
+        const double r0 = 640.0;
+        const double dz = 10.0;
+        Mesh cyl;
+        cyl.vertices.reserve(nt * nz);
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            const double z = static_cast<double>(iz) * dz;
+            for (std::size_t it = 0; it < nt; ++it) {
+                const double th = kTau * static_cast<double>(it) / static_cast<double>(nt);
+                const double dth = th - kPi;
+                const double dz_mid = z - 20.0;
+                const double env = std::exp(-(dth * dth) / (2.0 * 0.03 * 0.03) -
+                                            (dz_mid * dz_mid) / (2.0 * 8.0 * 8.0));
+                const double rr = r0 + (iz == 2 ? 55.0 : 4.0) * env;
+                const double th_off = th + (iz == 2 ? 0.055 : 0.0) * std::sin(dth / 0.020) * env;
+                cyl.vertices.push_back({rr * std::cos(th_off), rr * std::sin(th_off), z});
+            }
+        }
+        for (std::size_t iz = 0; iz + 1 < nz; ++iz) {
+            for (std::size_t it = 0; it < nt; ++it) {
+                const std::size_t itn = (it + 1) % nt;
+                const std::size_t a = iz * nt + it;
+                const std::size_t b = iz * nt + itn;
+                const std::size_t c = (iz + 1) * nt + itn;
+                const std::size_t d = (iz + 1) * nt + it;
+                cyl.faces.push_back({a, b, c});
+                cyl.faces.push_back({a, c, d});
+            }
+        }
+        std::vector<Vec> normals(cyl.vertices.size(), {0.0, 0.0, 0.0});
+        for (const auto& f : cyl.faces) {
+            const Vec& p0 = cyl.vertices[f[0]];
+            const Vec& p1 = cyl.vertices[f[1]];
+            const Vec& p2 = cyl.vertices[f[2]];
+            const Vec e1{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+            const Vec e2{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+            const Vec fn{e1[1] * e2[2] - e1[2] * e2[1],
+                         e1[2] * e2[0] - e1[0] * e2[2],
+                         e1[0] * e2[1] - e1[1] * e2[0]};
+            for (int k = 0; k < 3; ++k) {
+                normals[f[k]][0] += fn[0];
+                normals[f[k]][1] += fn[1];
+                normals[f[k]][2] += fn[2];
+            }
+        }
+        for (auto& n : normals) {
+            const double ln = std::hypot(n[0], std::hypot(n[1], n[2]));
+            if (ln > 0.0) { n[0] /= ln; n[1] /= ln; n[2] /= ln; }
+            else n = {1.0, 0.0, 0.0};
+        }
+        FibreAlignOptions fa;
+        fa.iterations = 80;
+        const auto rep = flatten_fibre_aligned(cyl, normals, fa);
+        check(!rep.used_poisson_seed,
+              "control8c expected Tier-2 Tutte fallback (Poisson should reject overhang)");
+        check(rep.components == 1,
+              "control8c expected 1 chart, got " + std::to_string(rep.components));
+        check(rep.flipped_faces == 0,
+              "control8c flipped faces: " + std::to_string(rep.flipped_faces));
+        check(rep.stretch_p95 < 0.15,
+              "control8c stretch_p95 too high: " + std::to_string(rep.stretch_p95));
+        for (const auto& uv : cyl.uv) {
+            check(std::isfinite(uv[0]) && std::isfinite(uv[1]), "control8c nonfinite UV");
+        }
+        std::cout << "control8c PASS: charts=" << rep.components
+                  << " used_poisson=" << rep.used_poisson_seed
+                  << " stretch_p95=" << rep.stretch_p95
+                  << " iters=" << rep.iterations << '\n';
+    }
+
+    // 8d) Stage-2 pixel_lock sharp-spike stretch & corner-alignment guard.
+    {
+        const double sp = 10.0;
+        const std::size_t nz = 32, ny = 16, nx = 16;
+        const Geometry g{{0.0, 0.0, 0.0}, {sp, sp, sp}};
+        const double pitch = 100.0;
+        const double target_lvl = 1.5;
+        const double z_lvl = target_lvl * pitch;
+        Array field{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            const double z = static_cast<double>(iz) * sp;
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const std::size_t idx = (iz * ny + iy) * nx + ix;
+                    field.data[idx] = z / pitch;
+                    const bool spike = (iy == 8 && ix == 8);
+                    const double z_peak = spike ? (z_lvl + 28.0) : z_lvl;
+                    const double d = z - z_peak;
+                    ct.data[idx] = 200.0 * std::exp(-0.5 * (d / 8.0) * (d / 8.0));
+                }
+            }
+        }
+        auto run_spike = [&](double max_stretch) {
+            Grid grid;
+            grid.xyz = {{ny, nx, 3}, std::vector<double>(ny * nx * 3, 0.0), "<f8"};
+            grid.normals = {{ny, nx, 3}, std::vector<double>(ny * nx * 3, 0.0), "<f8"};
+            grid.mask = {{ny, nx}, std::vector<double>(ny * nx, 1.0), "|b1"};
+            for (std::size_t r = 0; r < ny; ++r) {
+                for (std::size_t c = 0; c < nx; ++c) {
+                    const std::size_t pid = r * nx + c;
+                    grid.xyz.data[pid * 3 + 0] = static_cast<double>(c) * sp;
+                    grid.xyz.data[pid * 3 + 1] = static_cast<double>(r) * sp;
+                    grid.xyz.data[pid * 3 + 2] = z_lvl;
+                    // Test opposite initial normal orientation to guard against pass_sign inversion.
+                    grid.normals.data[pid * 3 + 2] = -1.0;
+                }
+            }
+            SheetEvidence ev;
+            ev.ct = &ct;
+            ev.ct_geometry = g;
+            SheetLockOptions sl;
+            sl.max_shift_sheets = 0.35;
+            sl.ct_sigma_um = 8.0;
+            sl.pixel_lock = true;
+            sl.pixel_max_shift_um = 30.0;
+            sl.pixel_smoothness = 0.05;
+            sl.pixel_iterations = 24;
+            sl.pixel_max_stretch = max_stretch;
+            sl.anti_fold_min_cos = 0.35;
+            SheetLockReport rep;
+            refine_grid_to_sheet(grid, field, g, 1.0, ev, sl, rep, std::nullopt, target_lvl, sp);
+            return grid;
+        };
+
+        auto measure_grid = [&](const Grid& grid, bool check_limits) {
+            double max_st = 1.0;
+            int orient = 0;
+            for (std::size_t r = 1; r < ny; ++r) {
+                for (std::size_t c = 1; c < nx; ++c) {
+                    const std::size_t a = (r - 1) * nx + c - 1;
+                    const std::size_t b = (r - 1) * nx + c;
+                    const std::size_t cc = r * nx + c;
+                    const std::size_t d = r * nx + c - 1;
+                    auto chk = [&](std::size_t i0, std::size_t i1, std::size_t i2) {
+                        const Vec p0{grid.xyz.data[i0 * 3 + 0], grid.xyz.data[i0 * 3 + 1], grid.xyz.data[i0 * 3 + 2]};
+                        const Vec p1{grid.xyz.data[i1 * 3 + 0], grid.xyz.data[i1 * 3 + 1], grid.xyz.data[i1 * 3 + 2]};
+                        const Vec p2{grid.xyz.data[i2 * 3 + 0], grid.xyz.data[i2 * 3 + 1], grid.xyz.data[i2 * 3 + 2]};
+                        const Vec u{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+                        const Vec v{p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]};
+                        const Vec fn{u[1] * v[2] - u[2] * v[1],
+                                     u[2] * v[0] - u[0] * v[2],
+                                     u[0] * v[1] - u[1] * v[0]};
+                        const double jac = std::hypot(fn[0], std::hypot(fn[1], fn[2]));
+                        check(jac > 0.0 && std::isfinite(jac), "control8d degenerate triangle");
+                        const double uu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+                        const double vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+                        const double uv = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+                        const double major = std::sqrt(0.5 * (uu + vv + std::hypot(uu - vv, 2.0 * uv)));
+                        const double st = std::max(major / sp, sp * major / jac);
+                        max_st = std::max(max_st, st);
+                        if (check_limits) {
+                            check(st <= 1.45 + 1e-6, "control8d grid stretch exceeded 1.45: " + std::to_string(st));
+                            for (std::size_t q : {i0, i1, i2}) {
+                                const double al = (grid.normals.data[q * 3 + 0] * fn[0] +
+                                                   grid.normals.data[q * 3 + 1] * fn[1] +
+                                                   grid.normals.data[q * 3 + 2] * fn[2]) / jac;
+                                if (!orient) orient = al > 0.0 ? 1 : -1;
+                                check(std::isfinite(al) && orient * al > 0.0,
+                                      "control8d inconsistent normal sign: " + std::to_string(al));
+                            }
+                        }
+                    };
+                    chk(a, b, cc);
+                    chk(cc, d, a);
+                }
+            }
+            return max_st;
+        };
+
+        const Grid grid_unbounded = run_spike(0.0);
+        const double max_st_unbounded = measure_grid(grid_unbounded, false);
+        check(max_st_unbounded > 1.45,
+              "control8d expected unbounded stretch > 1.45, got " + std::to_string(max_st_unbounded));
+        const Grid grid = run_spike(1.45);
+        const double max_st = measure_grid(grid, true);
+        const double spike_z = grid.xyz.data[(8 * nx + 8) * 3 + 2];
+        check(spike_z > z_lvl + 5.0,
+              "control8d spike shift wiped out under opposite normals: dz=" + std::to_string(spike_z - z_lvl));
+        std::cout << "control8d PASS: unbounded_st=" << max_st_unbounded
+                  << " capped_st=" << max_st
+                  << " spike_dz=" << (spike_z - z_lvl) << '\n';
+    }
+
+    // 8e) Stage-1 mesh_max_stretch guard + Stage-2 convex ridge s1_maj damping (Low #5).
+    {
+        // Part 1: Stage-1 flat mesh with sharp single-vertex +35 um CT spike.
+        const double sp = 10.0;
+        const std::size_t nz = 32, ny = 12, nx = 12;
+        const Geometry g{{0.0, 0.0, 0.0}, {sp, sp, sp}};
+        const double pitch = 100.0;
+        const double target_lvl = 1.5;
+        const double z_lvl = target_lvl * pitch;
+        Array field{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            const double z = static_cast<double>(iz) * sp;
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const std::size_t idx = (iz * ny + iy) * nx + ix;
+                    field.data[idx] = z / pitch;
+                    const bool spike = (iy == 6 && ix == 6);
+                    const double z_peak = spike ? (z_lvl + 35.0) : z_lvl;
+                    const double d = z - z_peak;
+                    ct.data[idx] = 200.0 * std::exp(-0.5 * (d / 8.0) * (d / 8.0));
+                }
+            }
+        }
+        auto run_stage1 = [&](double mesh_max_st) {
+            Mesh m;
+            std::vector<Vec> nrms;
+            for (std::size_t r = 0; r < ny; ++r) {
+                for (std::size_t c = 0; c < nx; ++c) {
+                    m.vertices.push_back({static_cast<double>(c) * sp, static_cast<double>(r) * sp, z_lvl});
+                    nrms.push_back({0.0, 0.0, 1.0});
+                }
+            }
+            for (std::size_t r = 1; r < ny; ++r) {
+                for (std::size_t c = 1; c < nx; ++c) {
+                    const std::size_t a = (r - 1) * nx + c - 1;
+                    const std::size_t b = (r - 1) * nx + c;
+                    const std::size_t cc = r * nx + c;
+                    const std::size_t d = r * nx + c - 1;
+                    m.faces.push_back({a, b, cc});
+                    m.faces.push_back({cc, d, a});
+                }
+            }
+            const std::vector<Vec> p0 = m.vertices;
+            SheetEvidence ev;
+            ev.ct = &ct;
+            ev.ct_geometry = g;
+            SheetLockOptions sl;
+            sl.max_shift_sheets = 0.45;
+            sl.max_shift_um = 60.0;
+            sl.ct_sigma_um = 8.0;
+            sl.smoothness = 0.05;
+            sl.pixel_lock = false;
+            sl.anti_fold_min_cos = 0.0;
+            sl.mesh_max_stretch = mesh_max_st;
+            (void)lock_mesh_to_sheet(m, nrms, field, g, 1.0, ev, sl, std::nullopt, target_lvl);
+            double max_rel = 1.0;
+            for (const auto& f : m.faces) {
+                const Vec q0 = p0[f[0]], q1 = p0[f[1]], q2 = p0[f[2]];
+                const Vec c0 = m.vertices[f[0]], c1 = m.vertices[f[1]], c2 = m.vertices[f[2]];
+                const Vec e1{q1[0] - q0[0], q1[1] - q0[1], q1[2] - q0[2]};
+                const Vec e2{q2[0] - q0[0], q2[1] - q0[1], q2[2] - q0[2]};
+                const double x1 = std::hypot(e1[0], std::hypot(e1[1], e1[2]));
+                const Vec u0{e1[0] / x1, e1[1] / x1, e1[2] / x1};
+                const Vec qn{e1[1] * e2[2] - e1[2] * e2[1], e1[2] * e2[0] - e1[0] * e2[2], e1[0] * e2[1] - e1[1] * e2[0]};
+                const double qnl = std::hypot(qn[0], std::hypot(qn[1], qn[2]));
+                const Vec n0{qn[0] / qnl, qn[1] / qnl, qn[2] / qnl};
+                const Vec v0{n0[1] * u0[2] - n0[2] * u0[1], n0[2] * u0[0] - n0[0] * u0[2], n0[0] * u0[1] - n0[1] * u0[0]};
+                const double x2 = e2[0] * u0[0] + e2[1] * u0[1] + e2[2] * u0[2];
+                const double y2 = e2[0] * v0[0] + e2[1] * v0[1] + e2[2] * v0[2];
+                const Vec d1{c1[0] - c0[0], c1[1] - c0[1], c1[2] - c0[2]};
+                const Vec d2{c2[0] - c0[0], c2[1] - c0[1], c2[2] - c0[2]};
+                const Vec gu{d1[0] / x1, d1[1] / x1, d1[2] / x1};
+                const Vec gv{(d2[0] - x2 * gu[0]) / y2, (d2[1] - x2 * gu[1]) / y2, (d2[2] - x2 * gu[2]) / y2};
+                const double g00 = gu[0] * gu[0] + gu[1] * gu[1] + gu[2] * gu[2];
+                const double g01 = gu[0] * gv[0] + gu[1] * gv[1] + gu[2] * gv[2];
+                const double g11 = gv[0] * gv[0] + gv[1] * gv[1] + gv[2] * gv[2];
+                const Vec cx{gu[1] * gv[2] - gu[2] * gv[1], gu[2] * gv[0] - gu[0] * gv[2], gu[0] * gv[1] - gu[1] * gv[0]};
+                const double det_g = std::hypot(cx[0], std::hypot(cx[1], cx[2]));
+                const double smaj = std::sqrt(std::max(0.0, 0.5 * (g00 + g11 + std::hypot(g00 - g11, 2.0 * g01))));
+                const double smin = smaj > 1e-30 ? det_g / smaj : 0.0;
+                const double st = std::max(smaj, smin > 1e-30 ? 1.0 / smin : 1e30);
+                max_rel = std::max(max_rel, st);
+            }
+            return std::pair<double, double>{max_rel, m.vertices[6 * nx + 6][2] - z_lvl};
+        };
+        const auto [m_unb, m_dz_unb] = run_stage1(0.0);
+        const auto [m_cap, m_dz_cap] = run_stage1(1.45);
+        check(m_unb > 1.45, "control8e stage1 expected unbounded > 1.45, got " + std::to_string(m_unb));
+        check(m_cap <= 1.45 + 1e-6, "control8e stage1 capped exceeded 1.45: " + std::to_string(m_cap));
+        check(m_dz_cap > 5.0 && m_dz_unb > m_dz_cap,
+              "control8e stage1 spike shift unexpected: unb=" + std::to_string(m_dz_unb) +
+              " cap=" + std::to_string(m_dz_cap));
+
+        // Part 2: Stage-2 convex curved cylinder (R=35 um) with uniform +25 um outward CT peak (Low #5).
+        const double R = 35.0;
+        const double csp = 10.0;
+        const std::size_t cnz = 12, cny = 20, cnx = 20;
+        const Geometry cg{{-100.0, -100.0, 0.0}, {csp, csp, csp}};
+        const double c_pitch = 100.0;
+        const double c_lvl = 0.0;
+        Array cfield{{cnz, cny, cnx}, std::vector<double>(cnz * cny * cnx)};
+        Array cct{{cnz, cny, cnx}, std::vector<double>(cnz * cny * cnx)};
+        for (std::size_t iz = 0; iz < cnz; ++iz) {
+            for (std::size_t iy = 0; iy < cny; ++iy) {
+                const double y = cg.origin[1] + static_cast<double>(iy) * csp;
+                for (std::size_t ix = 0; ix < cnx; ++ix) {
+                    const double x = cg.origin[0] + static_cast<double>(ix) * csp;
+                    const double rad = std::hypot(x, y);
+                    const std::size_t idx = (iz * cny + iy) * cnx + ix;
+                    cfield.data[idx] = (rad - R) / c_pitch;
+                    const double d = rad - (R + 25.0);
+                    cct.data[idx] = 200.0 * std::exp(-0.5 * (d / 8.0) * (d / 8.0));
+                }
+            }
+        }
+        auto run_convex = [&](double px_max_st) {
+            const std::size_t gh = 8, gw = 12;
+            Grid gr;
+            gr.xyz = {{gh, gw, 3}, std::vector<double>(gh * gw * 3, 0.0), "<f8"};
+            gr.normals = {{gh, gw, 3}, std::vector<double>(gh * gw * 3, 0.0), "<f8"};
+            gr.mask = {{gh, gw}, std::vector<double>(gh * gw, 1.0), "|b1"};
+            for (std::size_t r = 0; r < gh; ++r) {
+                for (std::size_t c = 0; c < gw; ++c) {
+                    const double th = -0.8 + static_cast<double>(c) * (csp / R);
+                    const double z = 20.0 + static_cast<double>(r) * csp;
+                    const std::size_t pid = r * gw + c;
+                    gr.xyz.data[pid * 3 + 0] = R * std::cos(th);
+                    gr.xyz.data[pid * 3 + 1] = R * std::sin(th);
+                    gr.xyz.data[pid * 3 + 2] = z;
+                    gr.normals.data[pid * 3 + 0] = std::cos(th);
+                    gr.normals.data[pid * 3 + 1] = std::sin(th);
+                    gr.normals.data[pid * 3 + 2] = 0.0;
+                }
+            }
+            SheetEvidence ev;
+            ev.ct = &cct;
+            ev.ct_geometry = cg;
+            SheetLockOptions sl;
+            sl.max_shift_sheets = 0.35;
+            sl.max_shift_um = 40.0;
+            sl.ct_sigma_um = 8.0;
+            sl.pixel_lock = true;
+            sl.pixel_max_shift_um = 30.0;
+            sl.pixel_smoothness = 0.05;
+            sl.pixel_iterations = 24;
+            sl.pixel_max_stretch = px_max_st;
+            sl.anti_fold_min_cos = 0.35;
+            SheetLockReport rep;
+            refine_grid_to_sheet(gr, cfield, cg, 1.0, ev, sl, rep, std::nullopt, c_lvl, csp);
+            double max_maj = 1.0, max_min_inv = 1.0, max_st = 1.0;
+            for (std::size_t r = 1; r < gh; ++r) {
+                for (std::size_t c = 1; c < gw; ++c) {
+                    const std::size_t a = (r - 1) * gw + c - 1;
+                    const std::size_t b = (r - 1) * gw + c;
+                    const std::size_t cc = r * gw + c;
+                    const std::size_t d = r * gw + c - 1;
+                    auto chk = [&](std::size_t i0, std::size_t i1, std::size_t i2) {
+                        const Vec p0{gr.xyz.data[i0 * 3 + 0], gr.xyz.data[i0 * 3 + 1], gr.xyz.data[i0 * 3 + 2]};
+                        const Vec p1{gr.xyz.data[i1 * 3 + 0], gr.xyz.data[i1 * 3 + 1], gr.xyz.data[i1 * 3 + 2]};
+                        const Vec p2{gr.xyz.data[i2 * 3 + 0], gr.xyz.data[i2 * 3 + 1], gr.xyz.data[i2 * 3 + 2]};
+                        const Vec u{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+                        const Vec v{p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]};
+                        const Vec fn{u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+                        const double jac = std::hypot(fn[0], std::hypot(fn[1], fn[2]));
+                        const double uu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+                        const double vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+                        const double uv = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+                        const double maj = std::sqrt(0.5 * (uu + vv + std::hypot(uu - vv, 2.0 * uv)));
+                        const double sm = maj / csp;
+                        const double si = csp * maj / jac;
+                        max_maj = std::max(max_maj, sm);
+                        max_min_inv = std::max(max_min_inv, si);
+                        max_st = std::max(max_st, std::max(sm, si));
+                    };
+                    chk(a, b, cc);
+                    chk(cc, d, a);
+                }
+            }
+            return std::array<double, 3>{max_maj, max_min_inv, max_st};
+        };
+        const auto cv_unb = run_convex(0.0);
+        const auto cv_cap = run_convex(1.45);
+        check(cv_unb[0] > 1.45 && cv_unb[1] <= 1.45,
+              "control8e convex expected pure s_maj > 1.45: maj=" + std::to_string(cv_unb[0]) +
+              " min_inv=" + std::to_string(cv_unb[1]));
+        check(cv_cap[2] <= 1.45 + 1e-6,
+              "control8e convex capped exceeded 1.45: " + std::to_string(cv_cap[2]));
+        std::cout << "control8e PASS: stage1=" << m_unb << "->" << m_cap
+                  << " (dz=" << m_dz_cap << ") convex_maj=" << cv_unb[0] << "->" << cv_cap[2] << '\n';
+    }
+}
+
+void test_control9_amg_and_z_bands(const Path& dir) {
+    // 9a) Parallel aggregation AMG symmetry, SPD, and direct-vs-AMG flattening parity.
+    {
+        const std::size_t rows = 24, cols = 60;
+        const std::size_t nv = rows * cols;
+        std::vector<std::array<std::size_t, 2>> edges;
+        for (std::size_t r = 0; r < rows; ++r) {
+            for (std::size_t c = 0; c < cols; ++c) {
+                const std::size_t id = r * cols + c;
+                if (c + 1 < cols) edges.push_back({id, id + 1});
+                if (r + 1 < rows) edges.push_back({id, id + cols});
+                if (r + 1 < rows && c + 1 < cols) edges.push_back({id, id + cols + 1});
+            }
+        }
+        detail::SurfaceAggHierarchy hier;
+        hier.build(nv, edges, 64);
+        check(hier.num_levels() >= 2, "control9a expected >= 2 AMG levels");
+
+        // Scalar SPD check + symmetry.
+        detail::ScalarSurfaceAmg samg;
+        samg.prepare(hier);
+        std::vector<double> sv(hier.l0_nnz(), 0.0);
+        for (std::size_t i = 0; i < nv; ++i) sv[hier.levels[0].diag_slot[i]] = 1.0;
+        for (const auto& e : edges) {
+            const double w = 2.0;
+            sv[hier.levels[0].diag_slot[e[0]]] += w;
+            sv[hier.levels[0].diag_slot[e[1]]] += w;
+            sv[hier.l0_slot(e[0], e[1])] -= w;
+            sv[hier.l0_slot(e[1], e[0])] -= w;
+        }
+        samg.update_values(sv);
+        std::vector<double> u(nv), v(nv), Mu(nv), Mv(nv), rhs(nv), x(nv);
+        for (std::size_t i = 0; i < nv; ++i) {
+            u[i] = std::sin(0.13 * static_cast<double>(i) + 0.5);
+            v[i] = std::cos(0.17 * static_cast<double>(i) - 0.3);
+            rhs[i] = std::sin(0.07 * static_cast<double>(i));
+        }
+        samg.apply_precond(u, Mu);
+        samg.apply_precond(v, Mv);
+        double uMv = 0.0, vMu = 0.0, uMu = 0.0;
+        for (std::size_t i = 0; i < nv; ++i) {
+            uMv += u[i] * Mv[i];
+            vMu += v[i] * Mu[i];
+            uMu += u[i] * Mu[i];
+        }
+        const double sym_s = std::abs(uMv - vMu) / std::max({std::abs(uMv), std::abs(vMu), 1.0});
+        check(sym_s < 1e-12 && uMu > 0.0, "control9a scalar AMG symmetry/SPD failed: " + std::to_string(sym_s));
+        const std::size_t s_iters = samg.solve(rhs, x, 1e-10, 400);
+        check(s_iters < 100, "control9a scalar AMG took too many iters: " + std::to_string(s_iters));
+
+        // Block 2x2 SPD check + symmetry.
+        detail::Block2x2SurfaceAmg bamg;
+        bamg.prepare(hier);
+        std::vector<detail::Sym2> bv(hier.l0_nnz());
+        for (std::size_t i = 0; i < nv; ++i) bv[hier.levels[0].diag_slot[i]] = {1.0, 0.1, 1.2};
+        for (const auto& e : edges) {
+            bv[hier.levels[0].diag_slot[e[0]]].xx += 2.0;
+            bv[hier.levels[0].diag_slot[e[0]]].xy += 0.25;
+            bv[hier.levels[0].diag_slot[e[0]]].yy += 2.5;
+            bv[hier.levels[0].diag_slot[e[1]]].xx += 2.0;
+            bv[hier.levels[0].diag_slot[e[1]]].xy += 0.25;
+            bv[hier.levels[0].diag_slot[e[1]]].yy += 2.5;
+            auto add_off = [&](std::size_t r, std::size_t c) {
+                const std::size_t s = hier.l0_slot(r, c);
+                bv[s].xx -= 2.0;
+                bv[s].xy -= 0.25;
+                bv[s].yy -= 2.5;
+            };
+            add_off(e[0], e[1]);
+            add_off(e[1], e[0]);
+        }
+        bamg.update_values(bv);
+        std::vector<std::array<double, 2>> bu(nv), bv2(nv), bMu(nv), bMv(nv), brhs(nv), bx(nv);
+        for (std::size_t i = 0; i < nv; ++i) {
+            bu[i] = {u[i], v[i]};
+            bv2[i] = {v[i], -u[i]};
+            brhs[i] = {rhs[i], u[i]};
+        }
+        bamg.apply_precond(bu, bMu);
+        bamg.apply_precond(bv2, bMv);
+        double buMv = 0.0, bvMu = 0.0, buMu = 0.0;
+        for (std::size_t i = 0; i < nv; ++i) {
+            buMv += bu[i][0] * bMv[i][0] + bu[i][1] * bMv[i][1];
+            bvMu += bv2[i][0] * bMu[i][0] + bv2[i][1] * bMu[i][1];
+            buMu += bu[i][0] * bMu[i][0] + bu[i][1] * bMu[i][1];
+        }
+        const double sym_b = std::abs(buMv - bvMu) / std::max({std::abs(buMv), std::abs(bvMu), 1.0});
+        check(sym_b < 1e-12 && buMu > 0.0, "control9a block AMG symmetry/SPD failed: " + std::to_string(sym_b));
+        const std::size_t b_iters = bamg.solve(brhs, bx, 1e-9, 400);
+        check(b_iters < 100, "control9a block AMG took too many iters: " + std::to_string(b_iters));
+
+        // Direct vs AMG flatten_fibre_aligned parity on a curved cylindrical patch.
+        auto make_cyl = [&]() {
+            Mesh m;
+            std::vector<Vec> ns;
+            const std::size_t nr = 18, nc = 28;
+            const double R = 160.0;
+            for (std::size_t r = 0; r < nr; ++r) {
+                for (std::size_t c = 0; c < nc; ++c) {
+                    const double th = -0.6 + 0.05 * static_cast<double>(c);
+                    const double z = static_cast<double>(r) * 8.0;
+                    m.vertices.push_back({R * std::cos(th), R * std::sin(th), z});
+                    ns.push_back({std::cos(th), std::sin(th), 0.0});
+                }
+            }
+            for (std::size_t r = 1; r < nr; ++r) {
+                for (std::size_t c = 1; c < nc; ++c) {
+                    const std::size_t a = (r - 1) * nc + c - 1;
+                    const std::size_t b = (r - 1) * nc + c;
+                    const std::size_t cc = r * nc + c;
+                    const std::size_t d = r * nc + c - 1;
+                    m.faces.push_back({a, b, cc});
+                    m.faces.push_back({cc, d, a});
+                }
+            }
+            return std::pair<Mesh, std::vector<Vec>>{std::move(m), std::move(ns)};
+        };
+        auto [md, nd] = make_cyl();
+        auto [ma, na] = make_cyl();
+        FibreAlignOptions fd; fd.solver = "direct";
+        FibreAlignOptions fa; fa.solver = "amg";
+        const auto rd = flatten_fibre_aligned(md, nd, fd);
+        const auto ra = flatten_fibre_aligned(ma, na, fa);
+        check(ra.flipped_faces == 0 && ra.converged, "control9a AMG flatten flipped or unconverged");
+        check(std::abs(ra.stretch_p95 - rd.stretch_p95) < 0.01,
+              "control9a AMG vs direct stretch_p95 mismatch: amg=" + std::to_string(ra.stretch_p95) +
+              " dir=" + std::to_string(rd.stretch_p95));
+        std::cout << "control9a PASS: levels=" << hier.num_levels()
+                  << " sym_s=" << sym_s << " s_it=" << s_iters
+                  << " sym_b=" << sym_b << " b_it=" << b_iters
+                  << " amg_st95=" << ra.stretch_p95 << " dir_st95=" << rd.stretch_p95 << '\n';
+    }
+
+    // 9b) Overlapping Z-band extraction and stitching via extract_sheet with z_range.
+    {
+        const Path sub = dir / "zbands_test";
+        fs::create_directories(sub);
+        const std::size_t nz = 64, ny = 36, nx = 36;
+        const double sp = 10.0;
+        const double R = 110.0;
+        Array field{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                const double y = -50.0 + static_cast<double>(iy) * sp;
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const double x = -50.0 + static_cast<double>(ix) * sp;
+                    const double rad = std::hypot(x, y);
+                    field.data[(iz * ny + iy) * nx + ix] = (rad - R) / 100.0;
+                }
+            }
+        }
+        save_array(sub / "field.npy", field);
+        const Path cfg_path = sub / "cfg.json";
+        std::ofstream(cfg_path) << R"({
+  "schema": "sprezzatura-sheet-extract-v1",
+  "field": "field.npy",
+  "grid": {"origin_xyz": [-50.0, -50.0, 0.0], "spacing_xyz": [10.0, 10.0, 10.0]},
+  "sheet_step": 1.0,
+  "level": 0.0,
+  "z_range": [4, 60],
+  "z_band_planes": 24,
+  "z_overlap_planes": 8,
+  "pitch_um": 10.0,
+  "sheet_lock": false
+})";
+        const Path out_dir = sub / "out";
+        const Json rec = parse_json(extract_sheet(cfg_path, out_dir));
+        check(rec.has("z_bands") && rec.at("z_bands").array().size() == 3,
+              "control9b expected 3 z_bands");
+        double max_seam_p95 = 0.0;
+        for (std::size_t bi = 0; bi < rec.at("z_bands").array().size(); ++bi) {
+            const auto& bo = rec.at("z_bands").array()[bi];
+            check(bo.at("converged").boolean(), "control9b band did not converge");
+            check(bo.at("flipped_faces").size_value() == 0, "control9b band had flipped faces");
+            if (bi > 0) {
+                const double sp95 = bo.at("seam_err_um_p95").number();
+                max_seam_p95 = std::max(max_seam_p95, sp95);
+                check(sp95 < 2.5, "control9b seam p95 too high: " + std::to_string(sp95));
+            }
+        }
+        const Array xyz = load_array(out_dir / "xyz.npy");
+        const Array nrm = load_array(out_dir / "normals.npy");
+        const Array msk = load_array(out_dir / "mask.npy");
+        const std::size_t h = msk.shape[0], w = msk.shape[1];
+        double max_st = 1.0;
+        std::size_t align_neg = 0;
+        int orient = 0;
+        for (std::size_t r = 1; r < h; ++r) {
+            for (std::size_t c = 1; c < w; ++c) {
+                const std::size_t a = (r - 1) * w + c - 1;
+                const std::size_t b = (r - 1) * w + c;
+                const std::size_t cc = r * w + c;
+                const std::size_t d = r * w + c - 1;
+                auto chk = [&](std::size_t i0, std::size_t i1, std::size_t i2) {
+                    const Vec p0{xyz.data[i0 * 3 + 0], xyz.data[i0 * 3 + 1], xyz.data[i0 * 3 + 2]};
+                    const Vec p1{xyz.data[i1 * 3 + 0], xyz.data[i1 * 3 + 1], xyz.data[i1 * 3 + 2]};
+                    const Vec p2{xyz.data[i2 * 3 + 0], xyz.data[i2 * 3 + 1], xyz.data[i2 * 3 + 2]};
+                    const Vec u{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+                    const Vec v{p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]};
+                    const Vec fn{u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+                    const double jac = std::hypot(fn[0], std::hypot(fn[1], fn[2]));
+                    check(jac > 0.0 && std::isfinite(jac), "control9b degenerate stitched tri");
+                    const double uu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+                    const double vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+                    const double uv = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+                    const double maj = std::sqrt(0.5 * (uu + vv + std::hypot(uu - vv, 2.0 * uv)));
+                    max_st = std::max(max_st, std::max(maj / sp, sp * maj / jac));
+                    for (std::size_t q : {i0, i1, i2}) {
+                        const double al = (nrm.data[q * 3 + 0] * fn[0] +
+                                           nrm.data[q * 3 + 1] * fn[1] +
+                                           nrm.data[q * 3 + 2] * fn[2]) / jac;
+                        if (!orient) orient = al > 0.0 ? 1 : -1;
+                        if (!(orient * al > 0.0)) ++align_neg;
+                    }
+                };
+                if (msk.data[a] > 0.0 && msk.data[cc] > 0.0) {
+                    if (msk.data[b] > 0.0) chk(a, b, cc);
+                    if (msk.data[d] > 0.0) chk(cc, d, a);
+                } else if (msk.data[b] > 0.0 && msk.data[d] > 0.0) {
+                    if (msk.data[a] > 0.0) chk(d, a, b);
+                    if (msk.data[cc] > 0.0) chk(b, cc, d);
+                }
+            }
+        }
+        check(align_neg == 0, "control9b stitched align_neg=" + std::to_string(align_neg));
+        check(max_st <= 1.45, "control9b stitched max_grid_stretch=" + std::to_string(max_st));
+        std::cout << "control9b PASS: bands=3 grid=" << h << "x" << w
+                  << " seam_p95_um=" << max_seam_p95 << " max_st=" << max_st << '\n';
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -646,6 +1806,10 @@ int main() {
         test_control3_sheet_lock(tmp.path);
         test_control4_fibre_aligned_slim();
         test_control5_extract_sheet_cli(tmp.path);
+        test_control6_saddle_manifold();
+        test_control7_high_aspect_and_stiff_slim();
+        test_control8_whole_sheet_clean_lock(tmp.path);
+        test_control9_amg_and_z_bands(tmp.path);
         std::cout << "workflow-sheet_extract: PASS\n";
         return 0;
     } catch (const std::exception& e) {

@@ -440,6 +440,221 @@ void exercise(const Path& root) {
         fs::remove(root/"normal_x.npy");
         fs::remove(root/"phase_x.npy");
     }
+
+    // 1D surface_prob peak-density scaling + inpainting: streaming must match resident observe() bit-for-bit.
+    {
+        constexpr double tau=6.283185307179586476925286766559;
+        const std::size_t pz=6, py=8, px=96;
+        const Geometry pgeo{{0,0,0},{19.2,19.2,19.2}};
+        const std::size_t pn=pz*py*px;
+        Array pp{{pz,py,px},std::vector<double>(pn,0.0)};
+        Array pph=pp;
+        Array pnrm{{pz,py,px,3},std::vector<double>(pn*3,0.0)};
+        const double period_nodes=6.0;
+        const double under_rate=0.80/(period_nodes*19.2);
+        for (std::size_t z=0;z<pz;++z)
+            for (std::size_t y=0;y<py;++y)
+                for (std::size_t x=0;x<px;++x) {
+                    const std::size_t i=(z*py+y)*px+x;
+                    const double wave=0.5+0.5*std::cos(tau*static_cast<double>(x)/period_nodes);
+                    pp.data[i]=0.85*std::pow(wave,4.0);
+                    pph.data[i]=under_rate*static_cast<double>(x)*19.2;
+                    pnrm.data[3*i]=1.0;
+                }
+        save_array(root/"pp_prob.npy",pp);
+        save_array(root/"pp_norm.npy",pnrm);
+        save_array(root/"pp_phase.npy",pph);
+        const std::string pp_json=
+            R"({"schema":"sprezzatura-native-v1","frame":"synthetic","calibration":"unit","sheet_step":1,)"
+            R"("grid":{"shape_zyx":[6,8,96],"origin_xyz":[0,0,0],"spacing_xyz":[19.2,19.2,19.2]},)"
+            R"("winding":{"probability":"pp_prob.npy","normal":"pp_norm.npy","phase":"pp_phase.npy","sign":1,"confidence_weights":true},)"
+            R"("prob_peaks":true,"inpaint_target_passes":4,)"
+            R"("solver":{"method":"schwarz","chunk":32,"rtol":1e-8}})";
+        const auto pp_path=root/"winding_prob_peaks.json";
+        std::ofstream(pp_path)<<pp_json;
+        op.output=root/"winding-prob-peaks";
+        check(parse_json(scroll_prepare(pp_path,op)).at("status").str()=="COMPLETE","winding prob_peaks prepare");
+        check(read_json(op.output/"PREPARE.json").has("prob_peaks"),"PREPARE.json must record prob_peaks");
+        const auto rec_pp=read_recipe(parse_json(pp_json),root);
+        const auto res_pp=observe(rec_pp);
+        auto unscaled=winding(pp,pnrm,pph,pgeo,1.0,1,true);
+        inpaint_target(unscaled,4);
+        check(res_pp.target.data!=unscaled.target.data,"prob_peaks did not modify target");
+        compare(op.output,res_pp);
+
+        // Reject combining prob_peaks with ct_pitch, false bool, or non-winding route.
+        auto bad_out=op;
+        bad_out.output=root/"bad-pp";
+        for (const char* bad_cfg:{
+                 R"({"schema":"sprezzatura-native-v1","frame":"synthetic","calibration":"unit","sheet_step":1,"grid":{"shape_zyx":[6,8,96],"origin_xyz":[0,0,0],"spacing_xyz":[19.2,19.2,19.2]},"winding":{"probability":"pp_prob.npy","normal":"pp_norm.npy","phase":"pp_phase.npy"},"prob_peaks":false})",
+                 R"({"schema":"sprezzatura-native-v1","frame":"synthetic","calibration":"unit","sheet_step":1,"grid":{"shape_zyx":[6,8,96],"origin_xyz":[0,0,0],"spacing_xyz":[19.2,19.2,19.2]},"winding":{"probability":"pp_prob.npy","normal":"pp_norm.npy","phase":"pp_phase.npy"},"prob_peaks":true,"ct_pitch":{"ct":"pp_prob.npy"}})",
+                 R"({"schema":"sprezzatura-native-v1","frame":"synthetic","calibration":"unit","sheet_step":1,"grid":{"shape_zyx":[6,8,96],"origin_xyz":[0,0,0],"spacing_xyz":[19.2,19.2,19.2]},"ct":"pp_prob.npy","prob_peaks":true})"}) {
+            std::ofstream(root/"bad_pp.json")<<bad_cfg;
+            reject([&]{scroll_prepare(root/"bad_pp.json",bad_out);});
+            reject([&]{(void)read_recipe(parse_json(bad_cfg),root);});
+        }
+        fs::remove(root/"bad_pp.json");
+        fs::remove(root/"pp_prob.npy");
+        fs::remove(root/"pp_norm.npy");
+        fs::remove(root/"pp_phase.npy");
+        fs::remove(pp_path);
+    }
+
+    // Sparse air tile parity: manifest with "air": true (no .npz) must match dense zero-tile bit-for-bit.
+    {
+        const auto sdir=root/"sparse-tiles";
+        fs::create_directory(sdir);
+        auto make_red=[&](const std::string& name,std::size_t w,bool air_tile) {
+            Array tp{{3,5,w},std::vector<double>(3*5*w,air_tile ? 0.0 : 0.85)}, tph=tp;
+            Array tn{{3,5,w,3},std::vector<double>(3*5*w*3,0.0)};
+            Array tg{{3,5,w,3},std::vector<double>(3*5*w*3,0.0)};
+            Array tf{{3,5,w},std::vector<double>(3*5*w,0.0)};
+            const Shape full_sh{3,5,w};
+            for (std::size_t z=0;z<3;++z)
+                for (std::size_t y=0;y<5;++y)
+                    for (std::size_t x=0;x<w;++x) {
+                        const std::size_t k=(z*5+y)*w+x;
+                        if (!air_tile) {
+                            tph.data[k]=0.125*static_cast<double>(x);
+                            tn.data[3*k]=1.0;
+                            tg.data[3*k]=0.125;
+                        }
+                        double fw=1.0;
+                        const std::size_t coords[3]{z,y,x};
+                        for (int d=0;d<3;++d) {
+                            const double span=std::clamp(static_cast<double>(full_sh[d])/4.0,1.0,16.0);
+                            const double edge=0.5+static_cast<double>(std::min(coords[d],full_sh[d]-1-coords[d]));
+                            fw*=std::clamp(edge/span,1.e-3,1.0);
+                        }
+                        tf.data[k]=static_cast<float>(fw);
+                    }
+            auto le=[](std::size_t value,int bytes) {
+                std::string out;
+                for (int i=0;i<bytes;++i,value>>=8) out+=static_cast<char>(value&255);
+                return out;
+            };
+            std::string body,dir_bytes;
+            auto add=[&](std::string member,const Array& arr,const std::string& dt) {
+                member+=".npy";
+                const auto tmp=sdir/"tmp.npy";
+                save_array(tmp,arr,dt);
+                std::ifstream in(tmp,std::ios::binary);
+                std::string bytes(std::istreambuf_iterator<char>(in),{});
+                in.close();
+                fs::remove(tmp);
+                const auto crc=crc32(0,reinterpret_cast<const Bytef*>(bytes.data()),static_cast<uInt>(bytes.size()));
+                const auto hdr=le(20,2)+le(0,8)+le(crc,4)+le(bytes.size(),4)+le(bytes.size(),4)+le(member.size(),2)+le(0,2);
+                dir_bytes+=le(0x02014b50,4)+le(20,2)+hdr+le(0,10)+le(body.size(),4)+member;
+                body+=le(0x04034b50,4)+hdr+member+bytes;
+            };
+            add("surface_prob",tp,"<f4");
+            add("normal_xyz",tn,"<f4");
+            add("phase",tph,"<f4");
+            add("grad_phi_xyz",tg,"<f8");
+            add("feather",tf,"<f4");
+            std::ofstream(sdir/name,std::ios::binary)
+                <<body<<dir_bytes<<le(0x06054b50,4)<<le(0,4)<<le(5,2)<<le(5,2)<<le(dir_bytes.size(),4)<<le(body.size(),4)<<le(0,2);
+        };
+        make_red("live.npz",40,false);
+        make_red("air_dense.npz",37,true);
+        const std::string live_sha=file_hash(sdir/"live.npz");
+        const std::string air_sha=file_hash(sdir/"air_dense.npz");
+        std::ofstream(sdir/"dense.json")
+            <<R"({"schema":"winding-tiles-v1","frame":"synthetic","voxel_um":2,"spacing_xyz":[2,3,4],"tile_signs":[1,1],"tiles":[)"
+            <<R"({"id":"t0","path":"live.npz","sha256":)"<<quote_json(live_sha)
+            <<R"(,"origin_xyz":[10,20,-5],"shape_zyx":[3,5,40]},)"
+            <<R"({"id":"t1","path":"air_dense.npz","sha256":)"<<quote_json(air_sha)
+            <<R"(,"origin_xyz":[66,20,-5],"shape_zyx":[3,5,37]}]})";
+        std::ofstream(sdir/"sparse.json")
+            <<R"({"schema":"winding-tiles-v1","frame":"synthetic","voxel_um":2,"spacing_xyz":[2,3,4],"tile_signs":[1,1],"tiles":[)"
+            <<R"({"id":"t0","path":"live.npz","sha256":)"<<quote_json(live_sha)
+            <<R"(,"origin_xyz":[10,20,-5],"shape_zyx":[3,5,40]},)"
+            <<R"({"id":"t1","path":"missing_air.npz","sha256":"","air":true)"
+            <<R"(,"origin_xyz":[66,20,-5],"shape_zyx":[3,5,37]}]})";
+        const auto d_rec_txt=R"({"schema":"sprezzatura-native-v1","frame":"synthetic","calibration":"unit","sheet_step":2,)"
+                             R"("grid":{"shape_zyx":[3,5,65],"origin_xyz":[10,20,-5],"spacing_xyz":[2,3,4]},)"
+                             R"("winding_manifest":"sparse-tiles/dense.json"})";
+        const auto s_rec_txt=R"({"schema":"sprezzatura-native-v1","frame":"synthetic","calibration":"unit","sheet_step":2,)"
+                             R"("grid":{"shape_zyx":[3,5,65],"origin_xyz":[10,20,-5],"spacing_xyz":[2,3,4]},)"
+                             R"("winding_manifest":"sparse-tiles/sparse.json"})";
+        const auto obs_dense=observe(read_recipe(parse_json(d_rec_txt),root));
+        const auto obs_sparse=observe(read_recipe(parse_json(s_rec_txt),root));
+        check(obs_dense.target.data==obs_sparse.target.data &&
+              obs_dense.weights.data==obs_sparse.weights.data &&
+              obs_dense.mask.data==obs_sparse.mask.data,"sparse air resident parity failed");
+        const auto sp_path=root/"sparse_prep.json";
+        std::ofstream(sp_path)<<s_rec_txt;
+        op.output=root/"sparse-prepare";
+        check(parse_json(scroll_prepare(sp_path,op)).at("status").str()=="COMPLETE","sparse air prepare");
+        compare(op.output,obs_dense);
+        fs::remove(sp_path);
+        // Cropped overlapping air tile (full width 40, cropped width 37) and 1-node-thick cropped air tile.
+        make_red("air_crop.npz",40,true);
+        const std::string air_crop_sha=file_hash(sdir/"air_crop.npz");
+        std::ofstream(sdir/"dense_crop_ov.json")
+            <<R"({"schema":"winding-tiles-v1","frame":"synthetic","voxel_um":2,"spacing_xyz":[2,3,4],"tile_signs":[1,1],"tiles":[)"
+            <<R"({"id":"t0","path":"live.npz","sha256":)"<<quote_json(live_sha)
+            <<R"(,"origin_xyz":[10,20,-5],"shape_zyx":[3,5,40]},)"
+            <<R"({"id":"t1","path":"air_crop.npz","sha256":)"<<quote_json(air_crop_sha)
+            <<R"(,"origin_xyz":[66,20,-5],"shape_zyx":[3,5,40]}]})";
+        std::ofstream(sdir/"sparse_crop_ov.json")
+            <<R"({"schema":"winding-tiles-v1","frame":"synthetic","voxel_um":2,"spacing_xyz":[2,3,4],"tile_signs":[1,1],"tiles":[)"
+            <<R"({"id":"t0","path":"live.npz","sha256":)"<<quote_json(live_sha)
+            <<R"(,"origin_xyz":[10,20,-5],"shape_zyx":[3,5,40]},)"
+            <<R"({"id":"t1","path":"missing_air.npz","sha256":"","air":true)"
+            <<R"(,"origin_xyz":[66,20,-5],"shape_zyx":[3,5,40]}]})";
+        const auto d_ov_txt=R"({"schema":"sprezzatura-native-v1","frame":"synthetic","calibration":"unit","sheet_step":2,)"
+                            R"("grid":{"shape_zyx":[3,5,65],"origin_xyz":[10,20,-5],"spacing_xyz":[2,3,4]},)"
+                            R"("winding_manifest":"sparse-tiles/dense_crop_ov.json"})";
+        const auto s_ov_txt=R"({"schema":"sprezzatura-native-v1","frame":"synthetic","calibration":"unit","sheet_step":2,)"
+                            R"("grid":{"shape_zyx":[3,5,65],"origin_xyz":[10,20,-5],"spacing_xyz":[2,3,4]},)"
+                            R"("winding_manifest":"sparse-tiles/sparse_crop_ov.json"})";
+        const auto obs_dense_ov=observe(read_recipe(parse_json(d_ov_txt),root));
+        const auto obs_sparse_ov=observe(read_recipe(parse_json(s_ov_txt),root));
+        check(obs_dense_ov.target.data==obs_sparse_ov.target.data &&
+              obs_dense_ov.weights.data==obs_sparse_ov.weights.data &&
+              obs_dense_ov.mask.data==obs_sparse_ov.mask.data,"cropped sparse air resident parity failed");
+        const auto ov_path=root/"sparse_ov_prep.json";
+        std::ofstream(ov_path)<<s_ov_txt;
+        op.output=root/"sparse-ov-prepare";
+        check(parse_json(scroll_prepare(ov_path,op)).at("status").str()=="COMPLETE","cropped sparse air prepare");
+        compare(op.output,obs_dense_ov);
+        fs::remove(ov_path);
+        // 1-node-thick cropped air tile (origin x=138 -> offset 64 on [3,5,65], cropped width 1).
+        std::ofstream(sdir/"dense_crop.json")
+            <<R"({"schema":"winding-tiles-v1","frame":"synthetic","voxel_um":2,"spacing_xyz":[2,3,4],"tile_signs":[1,1,1],"tiles":[)"
+            <<R"({"id":"t0","path":"live.npz","sha256":)"<<quote_json(live_sha)
+            <<R"(,"origin_xyz":[10,20,-5],"shape_zyx":[3,5,40]},)"
+            <<R"({"id":"t1","path":"live.npz","sha256":)"<<quote_json(live_sha)
+            <<R"(,"origin_xyz":[58,20,-5],"shape_zyx":[3,5,40]},)"
+            <<R"({"id":"t2","path":"air_crop.npz","sha256":)"<<quote_json(air_crop_sha)
+            <<R"(,"origin_xyz":[138,20,-5],"shape_zyx":[3,5,40]}]})";
+        std::ofstream(sdir/"sparse_crop.json")
+            <<R"({"schema":"winding-tiles-v1","frame":"synthetic","voxel_um":2,"spacing_xyz":[2,3,4],"tile_signs":[1,1,1],"tiles":[)"
+            <<R"({"id":"t0","path":"live.npz","sha256":)"<<quote_json(live_sha)
+            <<R"(,"origin_xyz":[10,20,-5],"shape_zyx":[3,5,40]},)"
+            <<R"({"id":"t1","path":"live.npz","sha256":)"<<quote_json(live_sha)
+            <<R"(,"origin_xyz":[58,20,-5],"shape_zyx":[3,5,40]},)"
+            <<R"({"id":"t2","path":"missing_air.npz","sha256":"","air":true)"
+            <<R"(,"origin_xyz":[138,20,-5],"shape_zyx":[3,5,40]}]})";
+        const auto d_1_txt=R"({"schema":"sprezzatura-native-v1","frame":"synthetic","calibration":"unit","sheet_step":2,)"
+                           R"("grid":{"shape_zyx":[3,5,65],"origin_xyz":[10,20,-5],"spacing_xyz":[2,3,4]},)"
+                           R"("winding_manifest":"sparse-tiles/dense_crop.json"})";
+        const auto s_1_txt=R"({"schema":"sprezzatura-native-v1","frame":"synthetic","calibration":"unit","sheet_step":2,)"
+                           R"("grid":{"shape_zyx":[3,5,65],"origin_xyz":[10,20,-5],"spacing_xyz":[2,3,4]},)"
+                           R"("winding_manifest":"sparse-tiles/sparse_crop.json"})";
+        const auto obs_dense_1=observe(read_recipe(parse_json(d_1_txt),root));
+        const auto obs_sparse_1=observe(read_recipe(parse_json(s_1_txt),root));
+        check(obs_dense_1.target.data==obs_sparse_1.target.data &&
+              obs_dense_1.weights.data==obs_sparse_1.weights.data &&
+              obs_dense_1.mask.data==obs_sparse_1.mask.data,"1-node-thick sparse air resident parity failed");
+        const auto s1_path=root/"sparse_1_prep.json";
+        std::ofstream(s1_path)<<s_1_txt;
+        op.output=root/"sparse-1-prepare";
+        check(parse_json(scroll_prepare(s1_path,op)).at("status").str()=="COMPLETE","1-node-thick sparse air prepare");
+        compare(op.output,obs_dense_1);
+        fs::remove(s1_path);
+    }
     {
         // Overlapping 2-tile mosaic on the same [3,5,65] lattice with partial local cancellation.
         auto tile_dir=root/"tiles";

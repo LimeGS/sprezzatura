@@ -1,5 +1,6 @@
 #include "../solvers/field_team.hpp"
 #include "wf/arrays.hpp"
+#include "arrays_detail.hpp"
 #include "wf/observations.hpp"
 #include "wf/prediction.hpp"
 #include "prepare_detail.hpp"
@@ -876,11 +877,17 @@ std::vector<int> sync_tiles(std::size_t n,std::vector<Edge> edges,std::span<cons
 namespace {
 Observations assemble(const std::vector<Tile>& tiles, const std::vector<int>& signs,
                       Shape shape, double step, bool confidence_weights,
-                      double unobserved_weight = 1.e-3f) {
+                      double unobserved_weight = 1.e-3f,
+                      Array* out_probability = nullptr) {
     const auto count = size(shape);
     auto out = allocate(shape);
     Doubles summed(count), raw_mags(count);
     std::fill(out.weights.data.begin(), out.weights.data.end(), 0.);
+    if (out_probability) {
+        out_probability->shape = {shape[0], shape[1], shape[2]};
+        out_probability->dtype = "<f4";
+        out_probability->data.assign(count, 0.0);
+    }
     for (std::size_t t = 0; t < tiles.size(); ++t) {
         const auto& tile = tiles[t];
         Shape end{};
@@ -902,6 +909,7 @@ Observations assemble(const std::vector<Tile>& tiles, const std::vector<int>& si
     for (std::size_t i = 0; i < count; ++i) {
         require(summed[i] > 1.e-12, "winding tiles do not cover the requested lattice");
         const float probability = as_float(out.weights.data[i] / summed[i]);
+        if (out_probability) out_probability->data[i] = static_cast<double>(probability);
         const double raw_mag = as_float(raw_mags[i] / summed[i]);
         Vec g{};
         for (std::size_t d = 0; d < 3; ++d) g[d] = as_float(out.target.data[3*i+d] / summed[i]);
@@ -1152,19 +1160,20 @@ Observations lasagna(const Array& grad_mag, const Array& nx, const Array& ny, co
 
 Observations winding(const Array& probability, const Array& normal, const Array& phase,
                      const Geometry& geo, double step, int sign, bool confidence_weights,
-                     double unobserved_weight) {
+                     double unobserved_weight, Array* out_probability) {
     validate(geo, step);
     require(unobserved_weight > 0 && unobserved_weight <= 1, "unobserved weight must be in (0,1]");
     require(sign == 1 || sign == -1, "winding sign must be +1 or -1");
     const auto shape = scalar_shape(phase);
     std::vector<Tile> tiles;
     tiles.push_back(align({probability, normal, phase, {}}, shape, geo));
-    return assemble(tiles, {sign}, shape, step, confidence_weights, unobserved_weight);
+    return assemble(tiles, {sign}, shape, step, confidence_weights, unobserved_weight, out_probability);
 }
 
 Observations winding_tiles(std::span<const WindingTile> input, Shape shape, const Geometry& geo,
                            double step, std::vector<int>* signs, bool confidence_weights,
-                           bool robust_sync, double unobserved_weight) {
+                           bool robust_sync, double unobserved_weight,
+                           Array* out_probability) {
     validate(geo, step);
     require(unobserved_weight > 0 && unobserved_weight <= 1, "unobserved weight must be in (0,1]");
     size(shape);
@@ -1180,7 +1189,7 @@ Observations winding_tiles(std::span<const WindingTile> input, Shape shape, cons
         given.push_back(tile.sign);
     }
     auto synced = global ? std::move(given) : synchronize(tiles, robust_sync);
-    auto out = assemble(tiles, synced, shape, step, confidence_weights, unobserved_weight);
+    auto out = assemble(tiles, synced, shape, step, confidence_weights, unobserved_weight, out_probability);
     if (signs) *signs = std::move(synced);
     return out;
 }
@@ -1903,6 +1912,546 @@ prep::CtPitchField prep::build_ct_pitch_field_disk(const Path& target_path, cons
     };
     return compute_coarse_scale_field(
         shape, geo, sheet_step, ct_shape, ct_geo, opt, fetch_field, fetch_ct, stop);
+}
+
+void validate_prob_peaks_options(const ProbPeaksOptions& o) {
+    auto fin = [](double v) { return std::isfinite(v); };
+    require(fin(o.window_um) && fin(o.sample_step_um) && fin(o.probe_spacing_um) &&
+            fin(o.min_height) && fin(o.min_prominence) && fin(o.min_peak_distance_um) &&
+            fin(o.min_coherence) && fin(o.min_obs_fraction) && fin(o.min_scale) &&
+            fin(o.max_scale) && fin(o.prior_weight), "prob_peaks options must be finite");
+    require(o.window_um > 0.0, "prob_peaks window_um must be positive");
+    require(o.sample_step_um >= 0.0, "prob_peaks sample_step_um must be nonnegative");
+    require(o.probe_spacing_um > 0.0, "prob_peaks probe_spacing_um must be positive");
+    require(o.min_height > 0.0 && o.min_height <= 1.0, "prob_peaks min_height must be in (0, 1]");
+    require(o.min_prominence > 0.0 && o.min_prominence <= 1.0, "prob_peaks min_prominence must be in (0, 1]");
+    require(o.min_peak_distance_um >= 0.0, "prob_peaks min_peak_distance_um must be nonnegative");
+    require(o.min_coherence > 0.0 && o.min_coherence <= 1.0, "prob_peaks min_coherence must be in (0, 1]");
+    require(o.min_obs_fraction > 0.0 && o.min_obs_fraction <= 1.0, "prob_peaks min_obs_fraction must be in (0, 1]");
+    require(o.min_scale > 0.0 && o.min_scale <= 1.0 && o.max_scale >= 1.0 && o.max_scale >= o.min_scale,
+            "prob_peaks requires 0 < min_scale <= 1 <= max_scale");
+    require(o.smooth_passes <= 64, "prob_peaks smooth_passes must be in [0, 64]");
+    require(o.prior_weight >= 0.0, "prob_peaks prior_weight must be nonnegative");
+}
+
+double prep::ProbPeaksField::sample(std::size_t z, std::size_t y, std::size_t x) const {
+    const std::size_t idx[3]{z, y, x};
+    std::size_t i0[3]{}, i1[3]{};
+    double t[3]{};
+    for (std::size_t a = 0; a < 3; ++a) {
+        if (p_shape[a] <= 1) {
+            i0[a] = i1[a] = 0;
+            t[a] = 0.0;
+        } else {
+            const std::size_t k = std::min(idx[a] / stride[a], p_shape[a] - 2);
+            const std::size_t c0 = coords[a][k];
+            const std::size_t c1 = coords[a][k + 1];
+            i0[a] = k;
+            i1[a] = k + 1;
+            t[a] = c1 > c0 ? static_cast<double>(idx[a] - c0) / static_cast<double>(c1 - c0) : 0.0;
+        }
+    }
+    const std::size_t py = p_shape[1], px = p_shape[2];
+    double value = 0.0;
+    for (std::size_t dz = 0; dz < 2; ++dz) {
+        const std::size_t iz = dz ? i1[0] : i0[0];
+        const double wz = dz ? t[0] : (1.0 - t[0]);
+        for (std::size_t dy = 0; dy < 2; ++dy) {
+            const std::size_t iy = dy ? i1[1] : i0[1];
+            const double wy = wz * (dy ? t[1] : (1.0 - t[1]));
+            for (std::size_t dx = 0; dx < 2; ++dx) {
+                const std::size_t ix = dx ? i1[2] : i0[2];
+                const double wx = wy * (dx ? t[2] : (1.0 - t[2]));
+                value += wx * scale[(iz * py + iy) * px + ix];
+            }
+        }
+    }
+    return value;
+}
+
+namespace {
+
+template<class FetchTile>
+prep::ProbPeaksField compute_prob_peaks_field(Shape shape, const Geometry& geo, double sheet_step,
+                                              const ProbPeaksOptions& opt, FetchTile&& fetch_tile,
+                                              const std::function<bool()>& stop) {
+    validate(geo, sheet_step);
+    validate_prob_peaks_options(opt);
+    for (std::size_t a = 0; a < 3; ++a)
+        require(shape[a] >= 2, "prob_peaks requires field grid extents >= 2");
+
+    prep::ProbPeaksField field;
+    for (std::size_t a = 0; a < 3; ++a) {
+        const double sp = geo.spacing[2 - a];
+        const double ratio = opt.probe_spacing_um / sp;
+        const std::size_t st = (ratio >= static_cast<double>(shape[a]))
+            ? shape[a]
+            : std::max<std::size_t>(1, static_cast<std::size_t>(std::llround(ratio)));
+        field.stride[a] = st;
+        auto& coords = field.coords[a];
+        coords.clear();
+        if (shape[a] <= 1) coords.push_back(0);
+        else {
+            for (std::size_t c = 0; c < shape[a] - 1; c += st) coords.push_back(c);
+            coords.push_back(shape[a] - 1);
+        }
+        field.p_shape[a] = coords.size();
+    }
+
+    const std::size_t pz_n = field.p_shape[0], py_n = field.p_shape[1], px_n = field.p_shape[2];
+    const std::size_t p_nodes = pz_n * py_n * px_n;
+    field.scale.assign(p_nodes, 1.0);
+    field.report.probes_total = p_nodes;
+
+    std::vector<unsigned char> valid(p_nodes, 0);
+    Doubles u0(p_nodes, 0.0);
+    Doubles raw_scales;
+
+    const double min_sp = std::min({geo.spacing[0], geo.spacing[1], geo.spacing[2]});
+    const double ds = opt.sample_step_um > 0.0 ? opt.sample_step_um : 0.5 * min_sp;
+    auto safe_steps = [](double ratio, std::size_t lo_v, std::size_t hi_v) -> std::size_t {
+        if (!(ratio > static_cast<double>(lo_v))) return lo_v;
+        if (ratio >= static_cast<double>(hi_v)) return hi_v;
+        return std::clamp<std::size_t>(static_cast<std::size_t>(std::llround(ratio)), lo_v, hi_v);
+    };
+    const std::size_t half_steps = safe_steps(0.5 * opt.window_um / ds, 4, std::size_t{1} << 20);
+    const std::size_t sample_count = 2 * half_steps + 1;
+    const double half_reach_um = static_cast<double>(half_steps) * ds;
+    const std::size_t min_dist = std::max<std::size_t>(
+        1, static_cast<std::size_t>(std::llround(opt.min_peak_distance_um / ds)));
+    constexpr double kMaxSheetGapUm = 600.0;
+
+    const double max_crop_um = std::min(2048.0, 240.0 * min_sp);
+    const double block_um = std::max(opt.probe_spacing_um, max_crop_um);
+    std::size_t pb[3]{};
+    for (std::size_t a = 0; a < 3; ++a) pb[a] = safe_steps(block_um / opt.probe_spacing_um, 1, 64);
+
+    auto clamp_lo = [](double val, std::size_t dim) -> std::size_t {
+        if (val <= 0.0) return 0;
+        const double max_v = static_cast<double>(dim - 1);
+        return val >= max_v ? dim - 1 : static_cast<std::size_t>(std::floor(val));
+    };
+    auto clamp_hi = [](double val, std::size_t dim) -> std::size_t {
+        if (val <= 0.0) return 1;
+        const double max_v = static_cast<double>(dim);
+        const double c = std::ceil(val) + 1.0;
+        return c >= max_v ? dim : static_cast<std::size_t>(c);
+    };
+
+    struct TileView {
+        const double* target = nullptr;
+        const double* mask = nullptr;
+        const double* prob = nullptr;
+        Shape lo{};
+        Shape hi{};
+    };
+
+    Doubles prof(sample_count, 0.0);
+    std::vector<unsigned char> in_bounds(sample_count, 0);
+    std::vector<unsigned char> ray_obs(sample_count, 0);
+    Doubles ray_coh(sample_count, 0.0);
+    Doubles ray_wrate(sample_count, 0.0);
+    std::vector<std::pair<std::size_t, double>> kept;
+    std::vector<std::size_t> final_pks;
+    Doubles pk_pos;
+    kept.reserve(32);
+    final_pks.reserve(32);
+    pk_pos.reserve(32);
+
+    for (std::size_t bz = 0; bz < pz_n; bz += pb[0]) {
+        const std::size_t bz_hi = std::min(pz_n, bz + pb[0]);
+        for (std::size_t by = 0; by < py_n; by += pb[1]) {
+            const std::size_t by_hi = std::min(py_n, by + pb[1]);
+            for (std::size_t bx = 0; bx < px_n; bx += pb[2]) {
+                if (stop && stop()) {
+                    field.stopped = true;
+                    return field;
+                }
+                const std::size_t bx_hi = std::min(px_n, bx + pb[2]);
+                Shape f_lo{}, f_hi{};
+                const std::size_t p_lo_arr[3]{bz, by, bx};
+                const std::size_t p_hi_arr[3]{bz_hi, by_hi, bx_hi};
+                for (std::size_t a = 0; a < 3; ++a) {
+                    const std::size_t xyz_a = 2 - a;
+                    const double phys_lo = geo.origin[xyz_a] +
+                        static_cast<double>(field.coords[a][p_lo_arr[a]]) * geo.spacing[xyz_a] - half_reach_um;
+                    const double phys_hi = geo.origin[xyz_a] +
+                        static_cast<double>(field.coords[a][p_hi_arr[a] - 1]) * geo.spacing[xyz_a] + half_reach_um;
+                    const double f_u0 = (phys_lo - geo.origin[xyz_a]) / geo.spacing[xyz_a] - 2.0;
+                    const double f_u1 = (phys_hi - geo.origin[xyz_a]) / geo.spacing[xyz_a] + 2.0;
+                    f_lo[a] = clamp_lo(f_u0, shape[a]);
+                    f_hi[a] = std::max(f_lo[a] + 1, clamp_hi(f_u1, shape[a]));
+                }
+                const auto tv_raw = fetch_tile(f_lo, f_hi);
+                const TileView tv{tv_raw.target, tv_raw.mask, tv_raw.prob, tv_raw.lo, tv_raw.hi};
+                const std::size_t sy = tv.hi[1] - tv.lo[1];
+                const std::size_t sx = tv.hi[2] - tv.lo[2];
+
+                for (std::size_t pz = bz; pz < bz_hi; ++pz) {
+                    const std::size_t fz = field.coords[0][pz];
+                    const std::size_t z0 = fz > 0 ? fz - 1 : 0;
+                    const std::size_t z1 = std::min(shape[0] - 1, fz + 1);
+                    for (std::size_t py = by; py < by_hi; ++py) {
+                        const std::size_t fy = field.coords[1][py];
+                        const std::size_t y0 = fy > 0 ? fy - 1 : 0;
+                        const std::size_t y1 = std::min(shape[1] - 1, fy + 1);
+                        for (std::size_t px = bx; px < bx_hi; ++px) {
+                            const std::size_t fx = field.coords[2][px];
+                            const std::size_t x0 = fx > 0 ? fx - 1 : 0;
+                            const std::size_t x1 = std::min(shape[2] - 1, fx + 1);
+                            double tx = 0.0, ty = 0.0, tz = 0.0;
+                            for (std::size_t zz = z0; zz <= z1; ++zz)
+                                for (std::size_t yy = y0; yy <= y1; ++yy)
+                                    for (std::size_t xx = x0; xx <= x1; ++xx) {
+                                        const std::size_t li = ((zz - tv.lo[0]) * sy + (yy - tv.lo[1])) * sx +
+                                                               (xx - tv.lo[2]);
+                                        if (tv.mask[li] != 0.0) {
+                                            tx += tv.target[3 * li];
+                                            ty += tv.target[3 * li + 1];
+                                            tz += tv.target[3 * li + 2];
+                                        }
+                                    }
+                            const double tnorm = std::sqrt(tx * tx + ty * ty + tz * tz);
+                            if (tnorm <= 1.e-12) continue;
+                            const double nx_u = tx / tnorm, ny_u = ty / tnorm, nz_u = tz / tnorm;
+
+                            for (std::size_t k = 0; k < sample_count; ++k) {
+                                in_bounds[k] = 0;
+                                ray_obs[k] = 0;
+                                const double step_um = (static_cast<double>(k) - static_cast<double>(half_steps)) * ds;
+                                const double fx_f = static_cast<double>(fx) + step_um * nx_u / geo.spacing[0];
+                                const double fy_f = static_cast<double>(fy) + step_um * ny_u / geo.spacing[1];
+                                const double fz_f = static_cast<double>(fz) + step_um * nz_u / geo.spacing[2];
+                                if (!(fx_f >= 0.0 && fx_f <= static_cast<double>(shape[2] - 1) &&
+                                      fy_f >= 0.0 && fy_f <= static_cast<double>(shape[1] - 1) &&
+                                      fz_f >= 0.0 && fz_f <= static_cast<double>(shape[0] - 1))) {
+                                    continue;
+                                }
+                                const std::size_t ix0 = std::min(shape[2] - 2, static_cast<std::size_t>(std::floor(fx_f)));
+                                const std::size_t iy0 = std::min(shape[1] - 2, static_cast<std::size_t>(std::floor(fy_f)));
+                                const std::size_t iz0 = std::min(shape[0] - 2, static_cast<std::size_t>(std::floor(fz_f)));
+                                const double ax = fx_f - static_cast<double>(ix0);
+                                const double ay = fy_f - static_cast<double>(iy0);
+                                const double az = fz_f - static_cast<double>(iz0);
+                                double pv = 0.0;
+                                for (std::size_t dz = 0; dz < 2; ++dz) {
+                                    const std::size_t lz = iz0 + dz - tv.lo[0];
+                                    const double wz = dz ? az : (1.0 - az);
+                                    for (std::size_t dy = 0; dy < 2; ++dy) {
+                                        const std::size_t ly = iy0 + dy - tv.lo[1];
+                                        const double wy = wz * (dy ? ay : (1.0 - ay));
+                                        for (std::size_t dx = 0; dx < 2; ++dx) {
+                                            const std::size_t lx = ix0 + dx - tv.lo[2];
+                                            const double wx = wy * (dx ? ax : (1.0 - ax));
+                                            pv += wx * tv.prob[(lz * sy + ly) * sx + lx];
+                                        }
+                                    }
+                                }
+                                if (!std::isfinite(pv)) {
+                                    continue;
+                                }
+                                in_bounds[k] = 1;
+                                prof[k] = pv;
+
+                                const std::size_t rx = std::min(shape[2] - 1, static_cast<std::size_t>(std::llround(fx_f)));
+                                const std::size_t ry = std::min(shape[1] - 1, static_cast<std::size_t>(std::llround(fy_f)));
+                                const std::size_t rz = std::min(shape[0] - 1, static_cast<std::size_t>(std::llround(fz_f)));
+                                const std::size_t li = ((rz - tv.lo[0]) * sy + (ry - tv.lo[1])) * sx + (rx - tv.lo[2]);
+                                if (tv.mask[li] != 0.0) {
+                                    const double v0 = tv.target[3 * li];
+                                    const double v1 = tv.target[3 * li + 1];
+                                    const double v2 = tv.target[3 * li + 2];
+                                    const double vm = std::sqrt(v0 * v0 + v1 * v1 + v2 * v2);
+                                    if (vm > 1.e-12) {
+                                        const double proj = v0 * nx_u + v1 * ny_u + v2 * nz_u;
+                                        ray_obs[k] = 1;
+                                        ray_coh[k] = proj / vm;
+                                        ray_wrate[k] = proj / sheet_step;
+                                    }
+                                }
+                            }
+                            if (!in_bounds[half_steps]) continue;
+                            std::size_t k_beg = half_steps;
+                            while (k_beg > 0 && in_bounds[k_beg - 1]) --k_beg;
+                            std::size_t k_end = half_steps + 1;
+                            while (k_end < sample_count && in_bounds[k_end]) ++k_end;
+                            if (k_end < k_beg + 5) continue;
+
+                            kept.clear();
+                            for (std::size_t i = k_beg + 1; i + 1 < k_end; ++i) {
+                                const double val = prof[i];
+                                if (val >= prof[i - 1] && val > prof[i + 1] && val >= opt.min_height) {
+                                    double lmin = val;
+                                    for (std::size_t j = i; j-- > k_beg;) {
+                                        if (prof[j] > val) break;
+                                        if (prof[j] < lmin) lmin = prof[j];
+                                    }
+                                    double rmin = val;
+                                    for (std::size_t j = i + 1; j < k_end; ++j) {
+                                        if (prof[j] > val) break;
+                                        if (prof[j] < rmin) rmin = prof[j];
+                                    }
+                                    if (val - std::max(lmin, rmin) >= opt.min_prominence)
+                                        kept.emplace_back(i, val);
+                                }
+                            }
+                            if (kept.size() < 2) continue;
+                            std::sort(kept.begin(), kept.end(), [](const auto& a, const auto& b) {
+                                return a.second > b.second;
+                            });
+                            final_pks.clear();
+                            for (const auto& kv : kept) {
+                                bool ok = true;
+                                for (std::size_t fp : final_pks) {
+                                    const std::size_t dist = kv.first > fp ? kv.first - fp : fp - kv.first;
+                                    if (dist < min_dist) { ok = false; break; }
+                                }
+                                if (ok) final_pks.push_back(kv.first);
+                            }
+                            if (final_pks.size() < 2) continue;
+                            std::sort(final_pks.begin(), final_pks.end());
+                            pk_pos.resize(final_pks.size());
+                            for (std::size_t m = 0; m < final_pks.size(); ++m) {
+                                const std::size_t pi = final_pks[m];
+                                const double denom = prof[pi - 1] - 2.0 * prof[pi] + prof[pi + 1];
+                                const double delta = (denom < -1.e-12)
+                                                         ? std::clamp(0.5 * (prof[pi - 1] - prof[pi + 1]) / denom, -0.5, 0.5)
+                                                         : 0.0;
+                                pk_pos[m] = (static_cast<double>(pi) + delta) * ds;
+                            }
+                            double valid_sheets = 0.0;
+                            double valid_wsm_turns = 0.0;
+                            for (std::size_t m = 0; m + 1 < final_pks.size(); ++m) {
+                                const double gap_um = pk_pos[m + 1] - pk_pos[m];
+                                if (!(gap_um > 0.0 && gap_um <= kMaxSheetGapUm)) continue;
+                                const std::size_t p0 = final_pks[m];
+                                const std::size_t p1 = final_pks[m + 1];
+                                std::size_t iv_obs = 0;
+                                double iv_coh = 0.0;
+                                double iv_wrate = 0.0;
+                                for (std::size_t k = p0; k <= p1; ++k) {
+                                    if (ray_obs[k]) {
+                                        ++iv_obs;
+                                        iv_coh += ray_coh[k];
+                                        iv_wrate += ray_wrate[k];
+                                    }
+                                }
+                                if (iv_obs == 0) continue;
+                                const double iv_len = static_cast<double>(p1 - p0 + 1);
+                                const double iv_obs_d = static_cast<double>(iv_obs);
+                                const double iv_frac = iv_obs_d / iv_len;
+                                const double iv_mcoh = iv_coh / iv_obs_d;
+                                const double iv_mrate = iv_wrate / iv_obs_d;
+                                if (iv_frac < opt.min_obs_fraction || iv_mcoh < opt.min_coherence || iv_mrate <= 1.e-9)
+                                    continue;
+                                valid_sheets += 1.0;
+                                valid_wsm_turns += gap_um * iv_mrate;
+                            }
+                            if (!(valid_sheets >= 1.0 && valid_wsm_turns > 1.e-9)) continue;
+                            const double raw_scale = valid_sheets / valid_wsm_turns;
+                            if (!std::isfinite(raw_scale) || raw_scale < opt.min_scale || raw_scale > opt.max_scale)
+                                continue;
+                            const std::size_t pidx = (pz * py_n + py) * px_n + px;
+                            valid[pidx] = 1;
+                            u0[pidx] = std::log(raw_scale);
+                            raw_scales.push_back(raw_scale);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    field.report.probes_valid = raw_scales.size();
+    if (raw_scales.empty()) return field;
+
+    Doubles u_filt = u0;
+    Doubles nb_vals;
+    nb_vals.reserve(27);
+    for (std::size_t pz = 0; pz < pz_n; ++pz) {
+        const std::size_t z0 = pz > 0 ? pz - 1 : 0;
+        const std::size_t z1 = std::min(pz_n - 1, pz + 1);
+        for (std::size_t py = 0; py < py_n; ++py) {
+            const std::size_t y0 = py > 0 ? py - 1 : 0;
+            const std::size_t y1 = std::min(py_n - 1, py + 1);
+            for (std::size_t px = 0; px < px_n; ++px) {
+                const std::size_t pidx = (pz * py_n + py) * px_n + px;
+                if (!valid[pidx]) continue;
+                const std::size_t x0 = px > 0 ? px - 1 : 0;
+                const std::size_t x1 = std::min(px_n - 1, px + 1);
+                nb_vals.clear();
+                for (std::size_t zz = z0; zz <= z1; ++zz)
+                    for (std::size_t yy = y0; yy <= y1; ++yy)
+                        for (std::size_t xx = x0; xx <= x1; ++xx) {
+                            const std::size_t j = (zz * py_n + yy) * px_n + xx;
+                            if (valid[j]) nb_vals.push_back(u0[j]);
+                        }
+                if (nb_vals.size() >= 3) u_filt[pidx] = median_copy(nb_vals);
+            }
+        }
+    }
+    u0 = std::move(u_filt);
+
+    Doubles u(p_nodes, 0.0), u_next(p_nodes, 0.0);
+    std::vector<unsigned char> seen = valid, seen_next(p_nodes, 0);
+    for (std::size_t i = 0; i < p_nodes; ++i) u[i] = valid[i] ? u0[i] : 0.0;
+    const std::size_t plane = py_n * px_n;
+    for (std::size_t pass = 0; pass < opt.smooth_passes; ++pass) {
+        for (std::size_t pz = 0; pz < pz_n; ++pz) {
+            for (std::size_t py = 0; py < py_n; ++py) {
+                for (std::size_t px = 0; px < px_n; ++px) {
+                    const std::size_t i = (pz * py_n + py) * px_n + px;
+                    double num = 0.0, den = 0.0;
+                    bool has_nb = false;
+                    if (valid[i]) { num += 2.0 * u0[i]; den += 2.0; }
+                    else { den += opt.prior_weight; }
+                    auto acc = [&](std::size_t j) {
+                        if (seen[j]) { num += u[j]; den += 1.0; has_nb = true; }
+                    };
+                    if (px > 0) acc(i - 1);
+                    if (px + 1 < px_n) acc(i + 1);
+                    if (py > 0) acc(i - px_n);
+                    if (py + 1 < py_n) acc(i + px_n);
+                    if (pz > 0) acc(i - plane);
+                    if (pz + 1 < pz_n) acc(i + plane);
+                    if ((valid[i] || has_nb) && den > 0.0) {
+                        u_next[i] = num / den;
+                        seen_next[i] = 1;
+                    } else {
+                        u_next[i] = 0.0;
+                        seen_next[i] = 0;
+                    }
+                }
+            }
+        }
+        u.swap(u_next);
+        seen.swap(seen_next);
+    }
+
+    for (std::size_t i = 0; i < p_nodes; ++i)
+        field.scale[i] = std::clamp(std::exp(u[i]), opt.min_scale, opt.max_scale);
+
+    std::sort(raw_scales.begin(), raw_scales.end());
+    field.report.median_scale = quantile_sorted(raw_scales, 0.5);
+    field.report.p10_scale = quantile_sorted(raw_scales, 0.1);
+    field.report.p90_scale = quantile_sorted(raw_scales, 0.9);
+    return field;
+}
+
+} // namespace
+
+ProbPeaksReport correct_target_pitch_from_prob(Observations& obs, const Array& probability,
+                                               const Geometry& geometry, double sheet_step,
+                                               const ProbPeaksOptions& options) {
+    const Shape shape = scalar_shape(obs.mask);
+    const std::size_t nodes = shape[0] * shape[1] * shape[2];
+    require(obs.target.shape == std::vector<std::size_t>{shape[0], shape[1], shape[2], 3} &&
+            obs.target.data.size() == nodes * 3, "prob_peaks target shape mismatch");
+    require(scalar_shape(probability) == shape, "prob_peaks probability shape mismatch");
+    finite(obs.target);
+    finite(probability);
+    for (double m : obs.mask.data) require(m == 0.0 || m == 1.0, "prob_peaks mask must be binary");
+
+    struct View { const double* target; const double* mask; const double* prob; Shape lo; Shape hi; };
+    auto fetch = [&](Shape, Shape) -> View {
+        return {obs.target.data.data(), obs.mask.data.data(), probability.data.data(), {0, 0, 0}, shape};
+    };
+    const auto field = compute_prob_peaks_field(shape, geometry, sheet_step, options, fetch, {});
+    if (field.report.probes_valid > 0) {
+        const std::size_t nz = shape[0], ny = shape[1], nx = shape[2];
+        for (std::size_t z = 0; z < nz; ++z)
+            for (std::size_t y = 0; y < ny; ++y) {
+                const std::size_t rb = (z * ny + y) * nx;
+                for (std::size_t x = 0; x < nx; ++x) {
+                    const std::size_t i = rb + x;
+                    if (obs.mask.data[i] != 0.0) {
+                        const double s = field.sample(z, y, x);
+                        obs.target.data[3 * i] *= s;
+                        obs.target.data[3 * i + 1] *= s;
+                        obs.target.data[3 * i + 2] *= s;
+                    }
+                }
+            }
+    }
+    return field.report;
+}
+
+ProbPeaksOptions prep::parse_prob_peaks_options(const Json& value) {
+    ProbPeaksOptions opt;
+    if (value.is_bool()) {
+        require(value.boolean(), "prob_peaks boolean must be true or supply an options object");
+        validate_prob_peaks_options(opt);
+        return opt;
+    }
+    static constexpr std::string_view allowed[]{
+        "window_um", "sample_step_um", "probe_spacing_um", "min_height", "min_prominence",
+        "min_peak_distance_um", "min_coherence", "min_obs_fraction", "min_scale", "max_scale",
+        "smooth_passes", "prior_weight"
+    };
+    for (const auto& [k, v] : value.object()) {
+        (void)v;
+        require(std::find(std::begin(allowed), std::end(allowed), k) != std::end(allowed),
+                "unknown prob_peaks option");
+    }
+    auto set_d = [&](const char* k, double& dst) {
+        if (value.has(k)) dst = value.at(k).number();
+    };
+    set_d("window_um", opt.window_um);
+    set_d("sample_step_um", opt.sample_step_um);
+    set_d("probe_spacing_um", opt.probe_spacing_um);
+    set_d("min_height", opt.min_height);
+    set_d("min_prominence", opt.min_prominence);
+    set_d("min_peak_distance_um", opt.min_peak_distance_um);
+    set_d("min_coherence", opt.min_coherence);
+    set_d("min_obs_fraction", opt.min_obs_fraction);
+    set_d("min_scale", opt.min_scale);
+    set_d("max_scale", opt.max_scale);
+    set_d("prior_weight", opt.prior_weight);
+    if (value.has("smooth_passes")) opt.smooth_passes = value.at("smooth_passes").size_value();
+    validate_prob_peaks_options(opt);
+    return opt;
+}
+
+prep::ProbPeaksField prep::build_prob_peaks_field_disk(const Path& target_path, const Path& observed_path,
+                                                       const Path& records_path, bool mosaic,
+                                                       Shape shape, const Geometry& geo, double sheet_step,
+                                                       const ProbPeaksOptions& opt,
+                                                       const std::function<bool()>& stop) {
+    ArrayReader target_r(target_path);
+    ArrayReader mask_r(observed_path);
+    const arrays::File rec_file(records_path);
+    const std::size_t rec_width = 8 * sizeof(double);
+    Array t_buf, m_buf;
+    Doubles p_buf;
+    struct View { const double* target; const double* mask; const double* prob; Shape lo; Shape hi; };
+    auto fetch = [&](Shape lo, Shape hi) -> View {
+        const std::size_t t_lo[4]{lo[0], lo[1], lo[2], 0};
+        const std::size_t t_hi[4]{hi[0], hi[1], hi[2], 3};
+        t_buf = target_r.crop(std::span<const std::size_t>(t_lo, 4), std::span<const std::size_t>(t_hi, 4));
+        m_buf = mask_r.crop(lo, hi);
+        const std::size_t sz = hi[0] - lo[0], sy = hi[1] - lo[1], sx = hi[2] - lo[2];
+        p_buf.assign(sz * sy * sx, 0.0);
+        const arrays::Type f8("<f8");
+        for (std::size_t z = 0; z < sz; ++z) {
+            for (std::size_t y = 0; y < sy; ++y) {
+                const std::size_t node = ((lo[0] + z) * shape[1] + (lo[1] + y)) * shape[2] + lo[2];
+                const auto bytes = rec_file.read(node * rec_width, sx * rec_width);
+                for (std::size_t x = 0; x < sx; ++x) {
+                    const auto* raw = bytes.data() + x * rec_width;
+                    const double p_num = f8.decode(raw + 3 * sizeof(double));
+                    double p_val = p_num;
+                    if (mosaic) {
+                        const double w_den = f8.decode(raw + 4 * sizeof(double));
+                        require(w_den > 1.e-12, "uncovered winding node in prob_peaks");
+                        p_val = p_num / w_den;
+                    }
+                    p_buf[(z * sy + y) * sx + x] = static_cast<double>(as_float(p_val));
+                }
+            }
+        }
+        return {t_buf.data.data(), m_buf.data.data(), p_buf.data(), lo, hi};
+    };
+    return compute_prob_peaks_field(shape, geo, sheet_step, opt, fetch, stop);
 }
 
 } // namespace wf::flow

@@ -32,7 +32,12 @@ directory, reconfirms every input hash before publishing, and writes
 2. **Bounded sheet locking (`lock_mesh_to_sheet` and `refine_grid_to_sheet`)**:
    scans each vertex (Stage 1) and raster pixel (Stage 2) along its smooth
    normal inside the contiguous interval where `|delta W| / sheet_step <=
-   max_shift_sheets`. Combines Gaussian matched-filter CT peaks, optional
+   max_shift_sheets` (and relative to the original target `level` across both
+   stages when `multi_turn` is `false`, using continuous bisection clamping,
+   an optional anti-foldover normal guard, and 48-pass relative-stretch guards
+   at `mesh_max_stretch` and `pixel_max_stretch`, shrinking when
+   `s_min_inv > max_stretch` or `pass >= 8`). Combines Gaussian matched-filter
+   CT peaks, optional
    `surface_prob` peaks, and local V/H `SPZFIBR1` fibre depth medians with
    global Huber-IRLS Laplacian smoothing (`recto` targets V fibres, `verso`
    targets H fibres, `mid` blends both with CT/probability).
@@ -40,10 +45,22 @@ directory, reconfirms every input hash before publishing, and writes
    (`flatten_fibre_aligned`, `rasterize_smooth_grid`)**: constructs a local
    right-handed `(t_H, t_V)` frame aligned to the umbilicus tangent and nearby
    V/H fibre tangents (smoothed via `(cos 2a, sin 2a)` Jacobi passes), seeds
-   with a frame-aligned Poisson solve (falling back to oriented MVC if flips
-   occur), minimizes symmetric-Dirichlet SLIM plus quadratic frame alignment
-   with flip-free backtracking, packs components by translation only, and
-   rasterizes smooth interpolated normals. Grids larger than `16,777,216`
+   with a frame-aligned Poisson solve (falling back to a centered
+   constant-curvature circular-arc lens Tutte embedding with bit-exact
+   power-of-2 scaling and guarded Kabsch rotation, and then adaptive geodesic
+   dual-BFS bisection with bowtie fan splitting if conformal underflow or flips
+   persist), minimizes symmetric-Dirichlet SLIM plus quadratic frame alignment
+   with adaptive per-vertex relative diagonal damping (using parallel
+   aggregation-MG PCG from `surface_amg.hpp` when `solver: "amg"` or when
+   `solver: "auto"` exceeds direct Cholesky limits) and flip-free
+   backtracking, packs components by translation only, orients
+   vertex and raster normals with component/global majority voting against the
+   field gradient (never per-vertex sign flips), and rasterizes smooth
+   interpolated normals. When `z_band_planes` is set, overlapping Z bands are
+   extracted independently, rigidly aligned over their actual covered Z
+   intersection via 2-pass trimmed Kabsch with local `(U, V)` tangent
+   projection, copied at exact integer offsets, and cosine-blended across the
+   overlap. Grids larger than `16,777,216`
    pixels are automatically tiled into `4096 x 4096` verified TIFXYZ tiles
    under `tiles/tile_rrrr_cccc/tifxyz/`.
 
@@ -61,14 +78,20 @@ directory, reconfirms every input hash before publishing, and writes
 | `turn_end` | no | Inclusive final integer turn when `multi_turn` is `true`. |
 | `multi_turn` | no | Enable branch-cut-free multi-turn stitching (default `false`). |
 | `require_mask` | no | Skip cells without full corner mask support (default `false`). |
+| `guide_smooth_sigma` | no | Optional separable 3D Gaussian guide pre-smoothing radius in field cells used only for extraction (default `0`, disabled). Sheet locking always measures against the unsmoothed field. |
+| `min_component_faces` | no | Discard connected components with fewer than this many faces when `> 0`, always keeping at least the largest component (default `0`). |
+| `min_component_fraction` | no | Discard connected components smaller than `ceil(fraction * max_faces)` in `[0, 1]` (default `0`). |
 | `ct`, `ct_grid` | no | CT volume for sheet locking and TIFXYZ rendering. |
 | `offsets_um` | no | Normal sampling offsets in micrometres (default `[0]`). |
 | `surface_prob`, `surface_prob_grid` | no | Optional WSM surface probability volume. |
 | `fibres` | no | Optional binary `SPZFIBR1` polyline file. |
 | `fibre_family` | no | Fibre filter: `"V"`, `"H"`, or `"HV"` (default `"HV"`). |
 | `pitch_um` | no | Output raster pixel pitch in micrometres. |
-| `sheet_lock` | no | Boolean or options object (`max_shift_sheets`, `max_shift_um`, `ct_sigma_um`, `smoothness`, `huber_um`, `surface_side`, `side_offset_um`, `pixel_lock`, `pixel_max_shift_um`, `pixel_smoothness`, `pixel_iterations`, etc.). |
-| `fibre_align` | no | Options object (`align_weight`, `iterations`, `rtol`, `umbilicus`, `fibre_search_radius_um`, `frame_smooth_passes`, `max_p95_stretch`). |
+| `sheet_lock` | no | Boolean or options object (`max_shift_sheets`, `max_shift_um`, `ct_sigma_um`, `smoothness`, `huber_um`, `surface_side`, `side_offset_um`, `pixel_lock`, `pixel_max_shift_um`, `pixel_smoothness`, `pixel_iterations`, `pixel_max_stretch`, `mesh_max_stretch`, `anti_fold_min_cos`, etc.; `mesh_max_stretch` defaults to `1.45`, `0` disables). |
+| `fibre_align` | no | Options object (`align_weight`, `iterations`, `rtol`, `umbilicus`, `fibre_search_radius_um`, `frame_smooth_passes`, `max_p95_stretch`, `solver`: `"auto"`, `"direct"`, or `"amg"`, default `"auto"`). |
+| `z_range` | no | Optional `[z0, z1]` field Z-plane crop (`z1 >= z0 + 2`). |
+| `z_band_planes` | no | Optional overlapping Z-band height in field planes (`>= 8`); enables band-by-band extraction and Kabsch/cosine seam stitching (recorded under `z_bands` in `SHEET-EXTRACT.json`). |
+| `z_overlap_planes` | no | Optional overlap height in field planes between adjacent `z_band_planes` bands. |
 
 ## Opt-in integration in recipes and `reconstruct`
 

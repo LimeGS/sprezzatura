@@ -202,23 +202,72 @@ Key CLI flags:
   `downsample_band_inplace` preserves `cW` on observed coarse cells and marks
   `cO` only where `obs_cnt > 0 && w_obs > 0`),
   `--schwarz-bands <odir>` (automated streaming-coarse ingest + multi-GPU
-  Red-Black 2-Level Schwarz solve; requires `--from-winding M Z0 Z1`),
+  Red-Black 2-Level Schwarz solve; requires `--from-winding M Z0 Z1` or
+  `--from-compact D Z0 Z1`),
   `--schwarz-sweeps <int>` (in `[0, 16]`, default `2`),
   `--coarse-ds <int>` (in `[0, 16]`, default `0` = auto),
+  `--pack-compact <dir>` (streams `--from-winding M Z0 Z1` into `SPZOBS1`
+  observed-only slabs at `12 B/observed voxel`, applying `--prob-peaks` at pack
+  time, and writes `<dir>/compact_manifest.json`),
+  `--from-compact <dir> <Z0> <Z1>` (ingests `SPZOBS1` slabs directly into
+  single-band or `--schwarz-bands` solves; incompatible with `--from-winding`,
+  `--prob-peaks`, and `--ct-pitch`),
+  `--out-dtype fp64|fp32` (output `winding.npy` dtype, default `fp64`),
   `--fork-bands` (uses fork/exec instead of default persistent thread-per-GPU
   workers), `--maxiter <int>`, `--check-every <int>`, `--cuda-graph 0|1`,
   `--src-sp <double>`.
-- `--self-test`: 12-control numerical suite (controls `[1]`–`[6]` plus `[7]`
+- `--self-test`: 13-control numerical suite (controls `[1]`–`[6]` plus `[7]`
   Galerkin 27-pt symmetry and spiral convergence vs `arith`, `[8]` `bf16` FPCG
   convergence and `fp64` parity, `[9]` FMG Galerkin warm-start + GPU
   `ct_pitch_scale_kernel` sanity check, `[10]` unbiased 1D `surface_prob`
   peak-density pitch scaling, `[11]` exact Dirichlet Z-face pinning
   symmetry/SPD, monolithic subdomain identity, and 2-Level Schwarz alternating
-  convergence, and `[12]` `cW` preservation, streaming coarse slab parity, and
-  3-band Red-Black 2-Level Schwarz convergence).
+  convergence, `[12]` `cW` preservation, streaming coarse slab parity,
+  cell-centered resampling, and 3-band Red-Black 2-Level Schwarz convergence,
+  and `[13]` `SPZOBS1` compact slab round-trip, cross-slab ingest, streaming
+  coarse parity, and `--out-dtype fp32` output round-trip).
   Fixes a pre-existing `normalize_f64_to_f32_kernel` aliasing race where
   zeroing `x_in` overlapped `d_r64` reads in `d_work[0..2N)` (now cleared via
   `cudaMemsetAsync` immediately after normalization).
+
+### Sub-2 TB whole-scroll disk workflow (`SPZOBS1` + `fp32` field)
+
+Uncompressed `96^3` WSM NPZ tiles occupy `42.47 MB` each (`grad_phi_xyz` in
+`<f8`) or `31.85 MB` each (`SPREZZATURA_NN_GRAD_FP32=1`), so keeping all
+`~158k–210k` live tiles of a 21 cm scroll (`PHerc1447` at `17.28 um`) takes
+`5.0–8.9 TB`. Packing observed voxels only into `SPZOBS1` (`12 B/obs`:
+`uint32 xy_idx` + `fp16 tx, ty, tz, w`, 80-byte header, per-plane offset table)
+and writing final `winding.npy` bands in `fp32` keeps peak disk under `2 TB`:
+
+1. Run `sprezzatura winding` per `~2 cm` super-band with
+   `SPREZZATURA_NN_LAYOUT=last`, `SPREZZATURA_NN_GRAD_FP32=1`, `stride=176`,
+   `sparse_air: true`, `fast_fsync: true`, and `robust_sync: true`.
+2. Pack each super-band into `SPZOBS1` with `--prob-peaks`, then remove its raw
+   `.npz` tiles (`~420–450 GB` total with XY crop, `~680 GB` full box). Use a
+   shared `<compact_dir>` only when all super-bands come from one global
+   `winding_tiles.json` lattice with matching `full_nz/ny/nx`, `origin_xyz`,
+   `sp`, `unobs_w`, and `prob_peaks`; otherwise pack each super-band manifest
+   into its own `<compact_dir>`:
+
+```sh
+build/benchmarks/paris4_wsm_ridge_global_cuda \
+  --from-winding <super_band>/winding_tiles.json <Z0> <Z1> \
+  --prob-peaks --pack-compact <compact_dir>
+```
+
+3. Run automated multi-GPU Red-Black 2-Level Schwarz directly from
+   `<compact_dir>` with `--out-dtype fp32` (`~550–560 GB` with XY crop):
+
+```sh
+build/benchmarks/paris4_wsm_ridge_global_cuda \
+  --from-compact <compact_dir> <Z0> <Z1> \
+  --schwarz-bands <out_dir> --schwarz-sweeps 1 --coarse-ds 0 \
+  --out-dtype fp32 --devices 0,1,2,3,4,5,6,7 \
+  --precision mixed --smoother rbgs --fmg 1 --rtol 1e-8 --maxiter 800
+```
+
+Peak disk stays near `~1.05 TB` with CT streaming (or `~1.6–1.8 TB` including
+the full `~0.5–0.7 TB` local masked Zarr).
 
 ### 2-Level Schwarz multi-band coupling & blind audit harness
 

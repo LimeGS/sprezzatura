@@ -1088,4 +1088,472 @@ inline BandIngestResult ingest_winding_manifest_downsampled(
     return dst;
 }
 
+// ============================================================================
+// SPZOBS1 compact observed-only slab format (12 bytes per observed voxel)
+// ============================================================================
+
+inline uint16_t f32_to_f16(float value) {
+    uint32_t bits = 0;
+    std::memcpy(&bits, &value, sizeof(bits));
+    const uint32_t sign = (bits >> 16) & 0x8000u;
+    int32_t exp = static_cast<int32_t>((bits >> 23) & 0xFFu) - 127 + 15;
+    uint32_t mant = bits & 0x7FFFFFu;
+    if (((bits >> 23) & 0xFFu) == 0xFFu) {
+        // Map NaN to 0 and Inf to max finite FP16 (65504).
+        return (mant != 0u) ? static_cast<uint16_t>(sign) : static_cast<uint16_t>(sign | 0x7BFFu);
+    }
+    if (exp <= 0) {
+        if (exp < -10) return static_cast<uint16_t>(sign);
+        mant |= 0x800000u;
+        const int shift = 14 - exp;
+        uint32_t half_m = mant >> shift;
+        const uint32_t rem = mant & ((1u << shift) - 1u);
+        const uint32_t halfway = 1u << (shift - 1);
+        if (rem > halfway || (rem == halfway && (half_m & 1u))) ++half_m;
+        return static_cast<uint16_t>(sign | half_m);
+    }
+    if (exp >= 31) {
+        // Clamp overflow to max finite FP16 (65504).
+        return static_cast<uint16_t>(sign | 0x7BFFu);
+    }
+    uint32_t half_m = mant >> 13;
+    const uint32_t rem = mant & 0x1FFFu;
+    if (rem > 0x1000u || (rem == 0x1000u && (half_m & 1u))) {
+        ++half_m;
+        if (half_m == 0x400u) {
+            half_m = 0u;
+            ++exp;
+            if (exp >= 31) return static_cast<uint16_t>(sign | 0x7BFFu);
+        }
+    }
+    return static_cast<uint16_t>(sign | (static_cast<uint32_t>(exp) << 10) | half_m);
+}
+
+inline float f16_to_f32(uint16_t h) {
+    const uint32_t sign = static_cast<uint32_t>(h & 0x8000u) << 16;
+    uint32_t exp = (h >> 10) & 0x1Fu;
+    uint32_t mant = h & 0x3FFu;
+    uint32_t bits = 0;
+    if (exp == 0u) {
+        if (mant == 0u) {
+            bits = sign;
+        } else {
+            exp = 1u;
+            while ((mant & 0x400u) == 0u) {
+                mant <<= 1;
+                --exp;
+            }
+            mant &= 0x3FFu;
+            bits = sign | ((exp + 112u) << 23) | (mant << 13);
+        }
+    } else if (exp == 31u) {
+        bits = sign | 0x7F800000u | (mant << 13);
+    } else {
+        bits = sign | ((exp + 112u) << 23) | (mant << 13);
+    }
+    float out = 0.0f;
+    std::memcpy(&out, &bits, sizeof(out));
+    return out;
+}
+
+#pragma pack(push, 1)
+struct CompactHeader {
+    char magic[8];
+    uint32_t z0;
+    uint32_t z1;
+    uint32_t ny;
+    uint32_t nx;
+    uint64_t nnz_obs;
+    double ox;
+    double oy;
+    double oz;
+    double sp;
+    double unobs_w;
+    uint64_t flags;
+};
+struct CompactRecord {
+    uint32_t xy_idx;
+    uint16_t tx_h;
+    uint16_t ty_h;
+    uint16_t tz_h;
+    uint16_t w_h;
+};
+#pragma pack(pop)
+static_assert(sizeof(CompactHeader) == 80, "CompactHeader must be 80 bytes");
+static_assert(sizeof(CompactRecord) == 12, "CompactRecord must be 12 bytes");
+
+struct CompactSlabMeta {
+    size_t z0 = 0, z1 = 0;
+    std::string file;
+    uint64_t nnz_obs = 0;
+};
+
+struct CompactManifest {
+    size_t full_nz = 0, full_ny = 0, full_nx = 0;
+    double ox = 0.0, oy = 0.0, oz = 0.0, sp = 1.0, unobs_w = 1e-4;
+    bool prob_peaks = false;
+    std::vector<CompactSlabMeta> slabs;
+};
+
+inline std::string json_escape_str(const std::string& s) {
+    std::string o;
+    o.reserve(s.size() + 2);
+    for (char ch : s) {
+        if (ch == '\\' || ch == '"') o.push_back('\\');
+        o.push_back(ch);
+    }
+    return o;
+}
+
+inline uint64_t write_compact_slab_slice(
+    const std::string& path,
+    size_t global_z0, size_t global_z1,
+    size_t ny, size_t nx,
+    double ox, double oy, double oz, double sp, double unobs_w,
+    const BandIngestResult& band, size_t local_z_off) {
+    check(global_z1 >= global_z0 + 1, "write_compact_slab requires z1 > z0");
+    check(global_z1 <= std::numeric_limits<uint32_t>::max() &&
+              ny <= std::numeric_limits<uint32_t>::max() &&
+              nx <= std::numeric_limits<uint32_t>::max(),
+          "compact slab dimensions exceed uint32_t");
+    const size_t pl = ny * nx;
+    check(pl <= std::numeric_limits<uint32_t>::max(), "compact slab plane exceeds uint32_t xy_idx");
+    const size_t nz = global_z1 - global_z0;
+    check(local_z_off + nz <= band.nz && band.ny == ny && band.nx == nx,
+          "compact slab source slice out of bounds");
+
+    std::vector<uint64_t> offsets(nz + 1, 0);
+    for (size_t z = 0; z < nz; ++z) {
+        const size_t base = (local_z_off + z) * pl;
+        uint64_t cnt = 0;
+        for (size_t xy = 0; xy < pl; ++xy) {
+            if (band.O[base + xy]) ++cnt;
+        }
+        offsets[z + 1] = offsets[z] + cnt;
+    }
+    const uint64_t nnz = offsets[nz];
+    CompactHeader hdr{};
+    std::memcpy(hdr.magic, "SPZOBS1\0", 8);
+    hdr.z0 = static_cast<uint32_t>(global_z0);
+    hdr.z1 = static_cast<uint32_t>(global_z1);
+    hdr.ny = static_cast<uint32_t>(ny);
+    hdr.nx = static_cast<uint32_t>(nx);
+    hdr.nnz_obs = nnz;
+    hdr.ox = ox; hdr.oy = oy; hdr.oz = oz; hdr.sp = sp; hdr.unobs_w = unobs_w;
+    hdr.flags = 0u;
+
+    const std::string tmp = path + ".tmp";
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    check(bool(f), "open compact slab out failed: " + tmp);
+    f.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr));
+    f.write(reinterpret_cast<const char*>(offsets.data()),
+            static_cast<std::streamsize>(offsets.size() * sizeof(uint64_t)));
+    std::vector<CompactRecord> rec_buf;
+    for (size_t z = 0; z < nz; ++z) {
+        const size_t base = (local_z_off + z) * pl;
+        rec_buf.clear();
+        rec_buf.reserve(static_cast<size_t>(offsets[z + 1] - offsets[z]));
+        for (size_t xy = 0; xy < pl; ++xy) {
+            const size_t i = base + xy;
+            if (!band.O[i]) continue;
+            CompactRecord r{};
+            r.xy_idx = static_cast<uint32_t>(xy);
+            r.tx_h = f32_to_f16(band.Tx[i]);
+            r.ty_h = f32_to_f16(band.Ty[i]);
+            r.tz_h = f32_to_f16(band.Tz[i]);
+            r.w_h = f32_to_f16(band.W[i]);
+            rec_buf.push_back(r);
+        }
+        if (!rec_buf.empty()) {
+            f.write(reinterpret_cast<const char*>(rec_buf.data()),
+                    static_cast<std::streamsize>(rec_buf.size() * sizeof(CompactRecord)));
+        }
+    }
+    f.close();
+    check(bool(f), "write compact slab failed: " + tmp);
+    std::filesystem::rename(tmp, path);
+    return nnz;
+}
+
+inline uint64_t write_compact_slab(
+    const std::string& path,
+    size_t z0, size_t z1, size_t ny, size_t nx,
+    double ox, double oy, double oz, double sp, double unobs_w,
+    const BandIngestResult& band) {
+    return write_compact_slab_slice(path, z0, z1, ny, nx, ox, oy, oz, sp, unobs_w, band, 0);
+}
+
+inline CompactManifest load_compact_manifest(const std::string& compact_dir) {
+    const std::string mpath = compact_dir + "/compact_manifest.json";
+    std::ifstream mf(mpath, std::ios::binary);
+    check(bool(mf), "open compact manifest failed: " + mpath);
+    std::ostringstream ms;
+    ms << mf.rdbuf();
+    const MiniJson j = parse_json(ms.str());
+    check(j.at("schema").as_str() == "spzobs-manifest-v1", "invalid compact manifest schema");
+    CompactManifest m;
+    m.full_nz = j.at("full_nz").as_sz();
+    m.full_ny = j.at("full_ny").as_sz();
+    m.full_nx = j.at("full_nx").as_sz();
+    m.ox = j.at("ox").as_num();
+    m.oy = j.at("oy").as_num();
+    m.oz = j.at("oz").as_num();
+    m.sp = j.at("sp").as_num();
+    m.unobs_w = j.at("unobs_w").as_num();
+    m.prob_peaks = j.at("prob_peaks").as_bool();
+    check(m.sp > 0.0 && std::isfinite(m.sp), "invalid sp in compact manifest");
+    for (const auto& sj : j.at("slabs").as_arr()) {
+        CompactSlabMeta sm;
+        sm.z0 = sj.at("z0").as_sz();
+        sm.z1 = sj.at("z1").as_sz();
+        sm.file = sj.at("file").as_str();
+        sm.nnz_obs = static_cast<uint64_t>(sj.at("nnz_obs").as_sz());
+        check(sm.z1 > sm.z0 && sm.z1 <= m.full_nz, "invalid slab bounds in compact manifest");
+        m.slabs.push_back(std::move(sm));
+    }
+    std::sort(m.slabs.begin(), m.slabs.end(), [](const CompactSlabMeta& a, const CompactSlabMeta& b) {
+        return a.z0 < b.z0;
+    });
+    return m;
+}
+
+inline void save_compact_manifest(const std::string& compact_dir, const CompactManifest& m) {
+    const std::string mpath = compact_dir + "/compact_manifest.json";
+    const std::string tmp = mpath + ".tmp";
+    std::ostringstream o;
+    o << std::setprecision(15) << "{\n"
+      << "  \"schema\": \"spzobs-manifest-v1\",\n"
+      << "  \"full_nz\": " << m.full_nz << ",\n"
+      << "  \"full_ny\": " << m.full_ny << ",\n"
+      << "  \"full_nx\": " << m.full_nx << ",\n"
+      << "  \"ox\": " << m.ox << ",\n"
+      << "  \"oy\": " << m.oy << ",\n"
+      << "  \"oz\": " << m.oz << ",\n"
+      << "  \"sp\": " << m.sp << ",\n"
+      << "  \"unobs_w\": " << m.unobs_w << ",\n"
+      << "  \"prob_peaks\": " << (m.prob_peaks ? "true" : "false") << ",\n"
+      << "  \"slabs\": [\n";
+    for (size_t i = 0; i < m.slabs.size(); ++i) {
+        const auto& s = m.slabs[i];
+        o << "    {\"z0\": " << s.z0 << ", \"z1\": " << s.z1
+          << ", \"file\": \"" << json_escape_str(s.file) << "\", \"nnz_obs\": " << s.nnz_obs << "}"
+          << (i + 1 < m.slabs.size() ? "," : "") << "\n";
+    }
+    o << "  ]\n}\n";
+    std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
+    check(bool(f), "open compact manifest out failed: " + tmp);
+    const std::string txt = o.str();
+    f.write(txt.data(), static_cast<std::streamsize>(txt.size()));
+    f.close();
+    check(bool(f), "write compact manifest failed: " + tmp);
+    std::filesystem::rename(tmp, mpath);
+}
+
+inline void query_compact_manifest_dims(
+    const std::string& compact_dir,
+    size_t& full_nz, size_t& full_ny, size_t& full_nx,
+    double& ox, double& oy, double& oz, double& sp) {
+    const auto m = load_compact_manifest(compact_dir);
+    full_nz = m.full_nz; full_ny = m.full_ny; full_nx = m.full_nx;
+    ox = m.ox; oy = m.oy; oz = m.oz; sp = m.sp;
+}
+
+inline uint64_t pack_winding_manifest_to_compact(
+    const std::string& manifest_path,
+    size_t z0, size_t z1,
+    const std::string& compact_dir,
+    bool confidence_weights = true,
+    double unobs_w = 1e-4,
+    double prob_threshold = 0.2,
+    bool apply_prob_peaks = false,
+    size_t chunk_planes = 128,
+    size_t* slabs_written = nullptr) {
+    size_t full_nz = 0, full_ny = 0, full_nx = 0;
+    double min_ox = 0.0, min_oy = 0.0, min_oz = 0.0, voxel_um = 0.0;
+    query_winding_manifest_dims(manifest_path, full_nz, full_ny, full_nx, min_ox, min_oy, min_oz, voxel_um);
+    check(z1 >= z0 + 2 && z1 <= full_nz, "invalid [z0, z1) for --pack-compact");
+    check(chunk_planes >= 2, "chunk_planes must be >= 2");
+    std::filesystem::create_directories(compact_dir);
+
+    CompactManifest m;
+    const std::string mpath = compact_dir + "/compact_manifest.json";
+    if (std::filesystem::is_regular_file(mpath)) {
+        m = load_compact_manifest(compact_dir);
+        check(m.full_nz == full_nz && m.full_ny == full_ny && m.full_nx == full_nx &&
+                  std::abs(m.ox - min_ox) <= 1e-9 && std::abs(m.oy - min_oy) <= 1e-9 &&
+                  std::abs(m.oz - min_oz) <= 1e-9 && std::abs(m.sp - voxel_um) <= 1e-9 &&
+                  std::abs(m.unobs_w - unobs_w) <= 1e-12 && m.prob_peaks == apply_prob_peaks,
+              "existing compact_manifest.json metadata mismatch");
+    } else {
+        m.full_nz = full_nz; m.full_ny = full_ny; m.full_nx = full_nx;
+        m.ox = min_ox; m.oy = min_oy; m.oz = min_oz; m.sp = voxel_um;
+        m.unobs_w = unobs_w; m.prob_peaks = apply_prob_peaks;
+    }
+
+    const size_t halo_fz = apply_prob_peaks ? static_cast<size_t>(std::ceil(500.0 / voxel_um)) : 0;
+    uint64_t total_bytes = 0;
+    size_t count_slabs = 0;
+    for (size_t s0 = z0; s0 < z1; s0 += chunk_planes) {
+        const size_t s1 = std::min(z1, s0 + chunk_planes);
+        size_t hz0 = (s0 > halo_fz) ? (s0 - halo_fz) : 0;
+        size_t hz1 = std::min(full_nz, s1 + halo_fz);
+        if (hz1 - hz0 == 1) {
+            if (hz0 > 0) --hz0;
+            else ++hz1;
+        }
+        auto slab = ingest_winding_manifest_band(manifest_path, hz0, hz1, confidence_weights,
+                                                 unobs_w, prob_threshold, apply_prob_peaks);
+        if (apply_prob_peaks) {
+            apply_prob_peaks_inplace(slab.nz, slab.ny, slab.nx, slab.sp,
+                                     slab.P, slab.O, slab.Tx, slab.Ty, slab.Tz);
+            slab.P.clear();
+            slab.P.shrink_to_fit();
+        }
+        const std::string fname = "slab_" + std::to_string(s0) + "_" + std::to_string(s1) + ".spzobs";
+        const std::string fpath = compact_dir + "/" + fname;
+        const uint64_t nnz = write_compact_slab_slice(
+            fpath, s0, s1, full_ny, full_nx,
+            min_ox, min_oy, min_oz + double(s0) * voxel_um, voxel_um, unobs_w,
+            slab, s0 - hz0);
+        total_bytes += std::filesystem::file_size(fpath);
+        m.slabs.erase(std::remove_if(m.slabs.begin(), m.slabs.end(),
+                                     [&](const CompactSlabMeta& sm) { return sm.z0 < s1 && sm.z1 > s0; }),
+                      m.slabs.end());
+        m.slabs.push_back({s0, s1, fname, nnz});
+        std::sort(m.slabs.begin(), m.slabs.end(), [](const CompactSlabMeta& a, const CompactSlabMeta& b) {
+            return a.z0 < b.z0;
+        });
+        save_compact_manifest(compact_dir, m);
+        ++count_slabs;
+    }
+    if (slabs_written) *slabs_written = count_slabs;
+    return total_bytes;
+}
+
+inline BandIngestResult ingest_compact_manifest_band(
+    const std::string& compact_dir, size_t z0, size_t z1) {
+    const auto m = load_compact_manifest(compact_dir);
+    check(z1 >= z0 + 1 && z1 <= m.full_nz, "invalid [z0, z1) for compact ingest");
+    const size_t nz = z1 - z0, ny = m.full_ny, nx = m.full_nx, pl = ny * nx;
+    const size_t nodes = nz * pl;
+
+    BandIngestResult res;
+    res.nz = nz; res.ny = ny; res.nx = nx;
+    res.ox = m.ox; res.oy = m.oy; res.oz = m.oz + double(z0) * m.sp; res.sp = m.sp;
+    res.Tx.assign(nodes, 0.0f);
+    res.Ty.assign(nodes, 0.0f);
+    res.Tz.assign(nodes, 0.0f);
+    res.W.assign(nodes, static_cast<float>(m.unobs_w));
+    res.O.assign(nodes, 0u);
+
+    std::vector<uint8_t> covered(nz, 0u);
+    for (const auto& sm : m.slabs) {
+        if (sm.z1 <= z0 || sm.z0 >= z1) continue;
+        const std::string spath = compact_dir + "/" + sm.file;
+        const int fd = ::open(spath.c_str(), O_RDONLY);
+        check(fd >= 0, "open compact slab failed: " + spath);
+        struct stat st{};
+        check(::fstat(fd, &st) == 0 && st.st_size >= static_cast<off_t>(sizeof(CompactHeader)),
+              "short compact slab: " + spath);
+        const size_t msz = static_cast<size_t>(st.st_size);
+        void* map = ::mmap(nullptr, msz, PROT_READ, MAP_PRIVATE, fd, 0);
+        ::close(fd);
+        check(map != MAP_FAILED, "mmap compact slab failed: " + spath);
+        const auto* base_p = static_cast<const unsigned char*>(map);
+        CompactHeader hdr{};
+        std::memcpy(&hdr, base_p, sizeof(hdr));
+        const bool ok_hdr = (std::memcmp(hdr.magic, "SPZOBS1\0", 8) == 0) &&
+                            hdr.z0 == sm.z0 && hdr.z1 == sm.z1 && hdr.z1 > hdr.z0 &&
+                            hdr.ny == ny && hdr.nx == nx;
+        if (!ok_hdr) {
+            ::munmap(map, msz);
+            throw std::runtime_error("corrupt compact slab header: " + spath);
+        }
+        const size_t snz = hdr.z1 - hdr.z0;
+        if (snz > (std::numeric_limits<size_t>::max() / sizeof(uint64_t)) - 1 ||
+            hdr.nnz_obs > std::numeric_limits<uint64_t>::max() / sizeof(CompactRecord)) {
+            ::munmap(map, msz);
+            throw std::runtime_error("compact slab size overflow: " + spath);
+        }
+        const size_t off_bytes = (snz + 1) * sizeof(uint64_t);
+        const size_t rec_bytes = static_cast<size_t>(hdr.nnz_obs) * sizeof(CompactRecord);
+        if (msz < sizeof(CompactHeader) ||
+            msz - sizeof(CompactHeader) < off_bytes ||
+            msz - sizeof(CompactHeader) - off_bytes < rec_bytes) {
+            ::munmap(map, msz);
+            throw std::runtime_error("truncated compact slab: " + spath);
+        }
+        const auto* offs = reinterpret_cast<const uint64_t*>(base_p + sizeof(CompactHeader));
+        const auto* recs = reinterpret_cast<const CompactRecord*>(base_p + sizeof(CompactHeader) + off_bytes);
+        const size_t ov0 = std::max(z0, sm.z0);
+        const size_t ov1 = std::min(z1, sm.z1);
+        for (size_t z = ov0; z < ov1; ++z) {
+            const size_t lz = z - sm.z0;
+            if (!(offs[lz] <= offs[lz + 1] && offs[lz + 1] <= hdr.nnz_obs)) {
+                ::munmap(map, msz);
+                throw std::runtime_error("invalid compact slab plane offsets: " + spath);
+            }
+            covered[z - z0] = 1u;
+        }
+        #pragma omp parallel for schedule(static)
+        for (size_t z = ov0; z < ov1; ++z) {
+            const size_t lz = z - sm.z0;
+            const size_t dz = z - z0;
+            const uint64_t r0 = offs[lz], r1 = offs[lz + 1];
+            const size_t dst_b = dz * pl;
+            for (uint64_t ri = r0; ri < r1; ++ri) {
+                const auto& r = recs[ri];
+                if (r.xy_idx >= pl) continue;
+                const size_t di = dst_b + r.xy_idx;
+                res.Tx[di] = f16_to_f32(r.tx_h);
+                res.Ty[di] = f16_to_f32(r.ty_h);
+                res.Tz[di] = f16_to_f32(r.tz_h);
+                res.W[di] = f16_to_f32(r.w_h);
+                res.O[di] = 1u;
+            }
+        }
+        ::munmap(map, msz);
+    }
+    for (size_t z = 0; z < nz; ++z) {
+        check(covered[z] != 0u, "compact manifest missing coverage at z=" + std::to_string(z0 + z));
+    }
+    return res;
+}
+
+inline BandIngestResult ingest_compact_manifest_downsampled(
+    const std::string& compact_dir, size_t z0, size_t z1, size_t ds) {
+    check(ds >= 1 && ds <= 16, "downsample factor must be in [1, 16]");
+    if (ds == 1) return ingest_compact_manifest_band(compact_dir, z0, z1);
+    const auto m = load_compact_manifest(compact_dir);
+    check(z1 >= z0 + 2 && z1 <= m.full_nz, "invalid [z0, z1) for streaming compact coarse ingest");
+    const size_t cnz = (z1 - z0 + ds - 1) / ds;
+    const size_t cny = (m.full_ny + ds - 1) / ds;
+    const size_t cnx = (m.full_nx + ds - 1) / ds;
+    check(cnz >= 2 && cny >= 2 && cnx >= 2, "streaming compact coarse dimensions must all be >= 2");
+
+    BandIngestResult dst;
+    dst.nz = cnz; dst.ny = cny; dst.nx = cnx;
+    const double shift = 0.5 * double(ds - 1) * m.sp;
+    dst.ox = m.ox + shift;
+    dst.oy = m.oy + shift;
+    dst.oz = m.oz + double(z0) * m.sp + shift;
+    dst.sp = m.sp * double(ds);
+    const size_t cnodes = cnz * cny * cnx;
+    dst.Tx.assign(cnodes, 0.0f);
+    dst.Ty.assign(cnodes, 0.0f);
+    dst.Tz.assign(cnodes, 0.0f);
+    dst.W.assign(cnodes, static_cast<float>(m.unobs_w));
+    dst.O.assign(cnodes, 0u);
+
+    const size_t slab_cz = std::max<size_t>(1, 32 / ds);
+    for (size_t cz0 = 0; cz0 < cnz; cz0 += slab_cz) {
+        const size_t cz1 = std::min(cnz, cz0 + slab_cz);
+        const size_t fz0 = z0 + cz0 * ds;
+        const size_t fz1 = std::min(z1, z0 + cz1 * ds);
+        auto slab = ingest_compact_manifest_band(compact_dir, fz0, fz1);
+        downsample_slab_to_coarse(slab, 0, fz1 - fz0, ds, cny, cnx, cz0, dst);
+    }
+    return dst;
+}
+
 }  // namespace wsm_ridge

@@ -2754,5 +2754,25 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
   - Independent read-only diff review (`Whole-Scroll Fixes Diff Reviewer`):
     `APPROVE_WITH_MINOR_NOTES` after resolving all 3 Medium and targeted Low
     findings and rechecking the C++20 audit harness port.
+- **Sub-2 TB `SPZOBS1` compact storage, FP32 output, and optimized Colab
+  whole-scroll notebook (verified locally on CPU + `GTX 1660 sm_75`; real
+  `PHerc1447` / `Paris4` GPU run pending):**
+  - Added `SPZOBS1` observed-only slabs (`12 B/obs`, IEEE-754 `f16` target &
+    weight), `--pack-compact`, `--from-compact`, and `--out-dtype fp64|fp32`
+    in `benchmarks/paris4/wsm_ridge_{common,ingest}.hpp` and
+    `wsm_ridge_global_cuda.cu` (rejected in CPU `wsm_ridge_global.cpp`).
+    CPU binary built cleanly (`-Wall -Wextra -Werror`); CUDA `sm_75` **13/13
+    `SELF_TEST=PASS`** (`[13] compact_spzobs_and_fp32_out f32_err=0
+    band_diff=0.000195324 ds_diff=0.000123739`).
+  - Updated `notebooks/00_end_to_end/01_full_scroll_pipeline.ipynb` and
+    `notebooks/common.sh` (`cudnn_frontend.h` auto-detect, `NDHWC`
+    `INFERENCE_LAYOUT=last`, `GRAD_FP32=true`, `SPREZZATURA_NN_ALGORITHMS=shared`,
+    `sparse_air`, `fast_fsync`, `robust_sync`, `prob_peaks`, `inpaint=32`,
+    `require_support=false`, `surface-nets` + `fibre-slim` AMG + optional
+    `SHEET_LOCK`), and resolved the `solve_schwarz` overload ambiguity in
+    `notebooks/fixtures.cpp`. `notebooks_test.sh`: PASS; `colab_workflow.sh`:
+    PASS (all 15 notebooks, `max_error_sheets = 4.87e-8`, `max_stretch =
+    1.0000019`, `NUMERICAL_CHECKS_PASSED`). Independent diff review
+    (`Compact Disk & Notebook Diff Reviewer`): `APPROVE_WITH_MINOR_NOTES`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

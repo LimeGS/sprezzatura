@@ -95,9 +95,19 @@ setup() {
                 chmod +x "$build"/{sprezzatura,sprezzatura-native,sprezzatura-nn,fixtures}
             else
                 [[ ! -e $build ]] || fail "Remove incomplete build: $build"
+                local fe_args=()
+                if [[ $cuda == ON ]]; then
+                    local fe_dir
+                    for fe_dir in "${CUDNN_FRONTEND_ROOT:-}" /usr/local/include /usr/include; do
+                        if [[ -n $fe_dir && -f $fe_dir/cudnn_frontend.h ]]; then
+                            fe_args=(-DWF_NN_CUDNN_FRONTEND="$fe_dir")
+                            break
+                        fi
+                    done
+                fi
                 cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
                     -DWF_WORKFLOW=ON -DWF_NN=ON -DWF_CT=ON -DWF_QUAL=ON -DWF_GEOMETRY=ON -DWF_CURL=ON \
-                    -DWF_CUDA="$cuda" -DWF_CUDSS="$slim" -DWF_CUDSS_ROOT="${CUDSS_ROOT:-}"
+                    -DWF_CUDA="$cuda" -DWF_CUDSS="$slim" -DWF_CUDSS_ROOT="${CUDSS_ROOT:-}" "${fe_args[@]}"
                 cmake --build "$build" --parallel "$(nproc)"
                 compile "$build" "$build/fixtures"
                 local built
@@ -139,7 +149,7 @@ compile() {
 
 state=$PWD/build/notebooks/$1
 case $1 in
-    00-1) keys='CT_SUBPATH SCAN_FRAME CT_ORIGIN_XYZ_UM OBSERVATIONS USE_FIBRES MANIFEST_SUBPATH MANIFEST_SHA256 IMPORT_CT_SHA256 SOLVER_DEVICE MODEL_DEVICE FIBRE_CKPT_NAME WINDING_CKPT_NAME LEVEL_SPACING_UM FIELD_SPACING_UM SHEET_STEP TILE_NODES OVERLAP_NODES GLOBAL_SWEEPS SLAB_CELLS TARGET_LEVEL OFFSETS_UM INFERENCE_PRECISION SPREZZATURA_FIBRES_SHA256 SPREZZATURA_WINDING_SHA256' ;;
+    00-1) keys='CT_SUBPATH SCAN_FRAME CT_ORIGIN_XYZ_UM OBSERVATIONS USE_FIBRES MANIFEST_SUBPATH MANIFEST_SHA256 IMPORT_CT_SHA256 SOLVER_DEVICE MODEL_DEVICE FIBRE_CKPT_NAME WINDING_CKPT_NAME LEVEL_SPACING_UM FIELD_SPACING_UM SHEET_STEP TILE_NODES OVERLAP_NODES GLOBAL_SWEEPS SLAB_CELLS TARGET_LEVEL OFFSETS_UM INFERENCE_PRECISION INFERENCE_LAYOUT GRAD_FP32 INPAINT_PASSES USE_PROB_PEAKS SURFACE_EXTRACTOR SHEET_LOCK SPREZZATURA_FIBRES_SHA256 SPREZZATURA_WINDING_SHA256' ;;
     00-2) keys='CT_SOURCE_PATH CROP_LO_ZYX CROP_HI_ZYX VOXEL_UM SHEET_STEP SURFACE_LEVEL SOLVER_MODE INITIAL_ITERS RESUME_ITERS USE_GPU' ;;
     01-1) keys='CT_SUBPATH FIBRE_CKPT_NAME VOXEL_UM TRACER PRECISION ENGINE_MODE WINDOW BORDER BATCH SHEET_LOCK PAIR_LAGS_UM SPREZZATURA_MODEL_DEVICE SPREZZATURA_FIBRES_SHA256' ;;
     01-2) keys='CT_SUBPATH WINDING_CKPT_NAME BATCH_WINDOWS READERS WRITERS ENGINE_MODE MULTI_GPU_DEVICES SPREZZATURA_WINDING_SHA256' ;;

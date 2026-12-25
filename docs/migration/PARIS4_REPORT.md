@@ -813,6 +813,46 @@ Real Paris4 `19.2 um` re-evaluation (radial slope, zero-stretch Stage-1+2,
 whole-scroll Schwarz bands, Z-band extraction, and blind 3-turn physical
 registration) awaits a new rented GPU host.
 
+### 6.6 Sub-2 TB `SPZOBS1` compact storage, FP32 output, and optimized Colab pipeline (local synthetic & `sm_75`)
+
+To keep full-scroll runs (such as `PHerc1447`, `21 cm`, `17.28 um`) below `2 TB`
+NVMe peak disk without keeping all raw uncompressed `96^3` NPZ tiles
+(`42.47 MB` default / `31.85 MB` `GRAD_FP32=1`, `5.0-8.9 TB` across `158k-210k`
+live windows):
+
+1. **`SPZOBS1` observed-only slabs & `--out-dtype fp32` (`benchmarks/paris4/`):**
+   added IEEE-754 `f32 <-> f16` helpers, `SPZOBS1` (`80`-byte header, per-plane
+   offsets, `12 B/obs` records), `--pack-compact <dir>`,
+   `--from-compact <dir> <Z0> <Z1>`, `--out-dtype fp64|fp32`, and
+   `save_npy_f32` in `wsm_ridge_{common,ingest}.hpp` and
+   `wsm_ridge_global_cuda.cu` (rejected cleanly in `wsm_ridge_global.cpp`).
+   - Local CPU `paris4_wsm_ridge_global` (`-Wall -Wextra -Werror`): 0 warnings.
+   - Local CUDA `sm_75` `--self-test`: **13/13 `SELF_TEST=PASS`** (`[13]
+     compact_spzobs_and_fp32_out f32_err=0 band_diff=0.000195324
+     ds_diff=0.000123739 PASS`).
+   - Planning budget for XY-cropped `PHerc1447` (`~26.75%` obs): `~420-450 GB`
+     `SPZOBS1` + `~550-560 GB` `fp32` field = **`~1.05 TB` peak** with CT
+     streaming (`~1.6-1.8 TB` with local masked Zarr).
+2. **Colab whole-scroll notebook (`notebooks/00_end_to_end/01_full_scroll_pipeline.ipynb` & `notebooks/common.sh`):**
+   wired `cudnn_frontend.h` auto-detection (`-DWF_NN_CUDNN_FRONTEND`),
+   `INFERENCE_LAYOUT=last` (`NDHWC`), `GRAD_FP32=true`,
+   `SPREZZATURA_NN_ALGORITHMS=shared`, `sparse_air`, `fast_fsync`,
+   `robust_sync`, `USE_PROB_PEAKS=true`, `INPAINT_PASSES=32`,
+   `require_support: false`, and `SURFACE_EXTRACTOR=surface-nets` with
+   `fibre-slim` / `fibre_align.solver="auto"` and optional `SHEET_LOCK`
+   (`mesh_max_stretch=1.45`, `pixel_max_stretch=1.45`), plus fixed the
+   pre-existing `solve_schwarz` overload ambiguity in `notebooks/fixtures.cpp`.
+   - `notebooks_test.sh` (Python 3.12): PASS (all 15 notebooks + ASD-STE100).
+   - `colab_workflow.sh` (all 15 notebooks, including `01_full_scroll_pipeline`
+     `SYNTHETIC_SMOKE`, `ct`, `winding-import`, `USE_FIBRES` pause/resume and
+     tamper checks): PASS (`max_error_sheets = 4.87e-8`, `max_stretch =
+     1.0000019`, `NUMERICAL_CHECKS_PASSED`, `physical_acceptance = false`).
+
+All Section 6.6 checks are local synthetic / `sm_75` verifications only; real
+`PHerc1447` / `Paris4` GPU runs remain pending. Status remains
+**`NO_GO / BLOCKED`**, `physical_registration = PENDING`, and
+`physical_acceptance = false`.
+
 ## 7. Evidence registry
 
 | Evidence directory | Key result | Manifest SHA-256 | Independent review |
@@ -830,6 +870,7 @@ registration) awaits a new rented GPU host.
 | `m11695_cuda_integrated/sheet_extract_v2/` (outside Git) | Stage 2E whole-turn v2 `extract-sheet` (5/5 `components=1`, `diag035`/`diag045` `NUMERICAL_CHECKS_PASSED` on `nolock`) | JSON/log summaries archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v2/` | `PASS_WITH_NOTES` (`Whole Sheet Extract Diff Reviewer`; `/mnt` checked by parent) |
 | `m11695_cuda_integrated/sheet_extract_v3_z384/` (outside Git) | Milestones 1–3: Stage-2 `pixel_max_stretch` guard (`align_neg=0` on all 9 `p12` sheets), 3-turn CT validation, 2-Level Schwarz `3.686 mm` solve (`seams p95=0.044..0.050`, `same_windings 0.8124->0.1790`), `2.15 mm` all-3-seams & `1.61 mm` tall sheets + 3 PNG artifacts | JSON/logs/scripts/PNGs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v3_z384/` | `APPROVE_WITH_MINOR_NOTES` (`Stage2 Stretch & Z384 Diff Reviewer`; post-review fixes verified locally and on `m:11695`; Low #5 `s1_maj` behavior preserved; `/mnt` archive checked by parent) |
 | Local `build/release` + `GTX 1660` `sm_75` (Section 6.5) | Unbiased `prob_peaks` (`165/165`, `1.25`), Stage-1+2 `mesh_max_stretch` (`control8e`), `surface_amg.hpp` (`control9a`), Z-band stitching (`control9b`, `3.68e-11 um`), automated `--schwarz-bands` (`12/12` CUDA self-test, `res_err=0`), C++20 `validate_scroll_physical.cpp --self-test` | Local command outputs only; real Paris4 GPU run pending | `APPROVE_WITH_MINOR_NOTES` (`Whole-Scroll Fixes Diff Reviewer`; initial 3 Medium + Low fixes and C++20 audit port rechecked) |
+| Local `build/release` + `GTX 1660` `sm_75` (Section 6.6) | `SPZOBS1` compact slabs (`12 B/obs`), `--out-dtype fp32` (`13/13` CUDA self-test, `f32_err=0`, `band_diff=1.95e-4`, `ds_diff=1.24e-4`), optimized `01_full_scroll_pipeline.ipynb` + `common.sh` + `fixtures.cpp` fix | Local command outputs only; real whole-scroll GPU run pending | `APPROVE_WITH_MINOR_NOTES` (`Compact Disk & Notebook Diff Reviewer`; 3 Medium + targeted Low fixes rechecked) |
 
 State records are mirrored in `records/state.json` under
 `parity_b16108f.fibre_turns.paris4_band` and in

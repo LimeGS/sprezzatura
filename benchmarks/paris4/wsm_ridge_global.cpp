@@ -525,6 +525,8 @@ int main(int argc, char** argv) try {
           "--z-lo-pin/--z-hi-pin/--downsample are provided by the CUDA binary");
     check(!cfg.schwarz_bands,
           "--schwarz-bands is provided by the CUDA binary");
+    check(cfg.pack_compact_dir.empty() && cfg.from_compact_dir.empty(),
+          "--pack-compact/--from-compact are provided by the CUDA binary");
 
     const auto t0 = std::chrono::steady_clock::now();
     if (cfg.benchmark) {
@@ -690,7 +692,11 @@ int main(int argc, char** argv) try {
     double wmin = sol[0], wmax = sol[0];
     for (double v : sol) { wmin = std::min(wmin, v); wmax = std::max(wmax, v); }
     std::cout << "DONE span=" << (wmax - wmin) << " [" << wmin << "," << wmax << "]" << std::endl;
-    wsm_ridge::save_npy_f64(cfg.out_path, {nz, ny, nx}, sol.data());
+    if (cfg.out_dtype == "fp32") {
+        wsm_ridge::save_npy_f32(cfg.out_path, {nz, ny, nx}, sol.data());
+    } else {
+        wsm_ridge::save_npy_f64(cfg.out_path, {nz, ny, nx}, sol.data());
+    }
     return 0;
 } catch (const std::exception& e) {
     std::cerr << "ERROR: " << e.what() << "\n";

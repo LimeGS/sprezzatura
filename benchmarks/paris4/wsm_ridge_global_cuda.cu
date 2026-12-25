@@ -5425,6 +5425,116 @@ static int run_self_tests(const SolverConfig& base_cfg) {
                   << " mono_err=" << mono_err << " res_err=" << resample_err << " PASS\n";
     }
 
+    // [13] SPZOBS1 compact observed-only slab format + FP32 output round-trip.
+    {
+        const size_t cz = 28, cy = 12, cx = 14, cpl = cy * cx, cnodes = cz * cpl;
+        wsm_ridge::BandIngestResult full;
+        full.nz = cz; full.ny = cy; full.nx = cx;
+        full.ox = 10.0; full.oy = 20.0; full.oz = 30.0; full.sp = 17.28;
+        full.Tx.assign(cnodes, 0.0f); full.Ty.assign(cnodes, 0.0f); full.Tz.assign(cnodes, 0.0f);
+        full.W.assign(cnodes, 1e-4f); full.O.assign(cnodes, 0u);
+        std::vector<double> f64_ref(cnodes, 0.0);
+        for (size_t z = 0; z < cz; ++z) {
+            for (size_t y = 0; y < cy; ++y) {
+                for (size_t x = 0; x < cx; ++x) {
+                    const size_t i = z * cpl + y * cx + x;
+                    f64_ref[i] = 0.25 * double(z) - 0.125 * double(y) + 0.0625 * double(x);
+                    if ((z + y + x) % 3 == 0) {
+                        full.O[i] = 1u;
+                        full.Tx[i] = static_cast<float>(0.01 * double(x) - 0.05);
+                        full.Ty[i] = static_cast<float>(0.02 * double(y) - 0.1);
+                        full.Tz[i] = static_cast<float>(0.005 * double(z));
+                        full.W[i] = static_cast<float>(0.4 + 0.03 * double((z + x) % 10));
+                    }
+                }
+            }
+        }
+        const std::string tdir = "/tmp/wsm_c13_compact_" + std::to_string(::getpid());
+        struct DirGuard {
+            std::string p;
+            ~DirGuard() { std::error_code ec; std::filesystem::remove_all(p, ec); }
+        };
+        std::filesystem::remove_all(tdir);
+        std::filesystem::create_directories(tdir);
+        DirGuard guard{tdir};
+        // Edge-case IEEE-754 float16 round-trip checks.
+        check(wsm_ridge::f16_to_f32(wsm_ridge::f32_to_f16(-0.0f)) == 0.0f, "f16 -0");
+        check(wsm_ridge::f16_to_f32(wsm_ridge::f32_to_f16(1e5f)) == 65504.0f, "f16 overflow clamp");
+        check(wsm_ridge::f16_to_f32(wsm_ridge::f32_to_f16(-1e5f)) == -65504.0f, "f16 neg overflow clamp");
+        check(std::abs(wsm_ridge::f16_to_f32(wsm_ridge::f32_to_f16(1e-5f)) - 1e-5f) < 1e-6f, "f16 subnormal");
+        check(wsm_ridge::f16_to_f32(wsm_ridge::f32_to_f16(std::numeric_limits<float>::infinity())) == 65504.0f, "f16 inf clamp");
+        const std::string f32_p = tdir + "/out_f32.npy";
+        wsm_ridge::save_npy_f32(f32_p, {cz, cy, cx}, f64_ref.data());
+        double f32_err = 0.0;
+        {
+            MappedNpy mf(f32_p);
+            check(mf.descr() == "<f4", "Control 13 expected <f4 descr");
+            for (size_t i = 0; i < cnodes; ++i)
+                f32_err = std::max(f32_err, std::abs(mf.as_double(i) - f64_ref[i]));
+        }
+        check(f32_err < 1e-6, "Control 13 save_npy_f32 round-trip err=" + std::to_string(f32_err));
+
+        const uint64_t nnz0 = wsm_ridge::write_compact_slab_slice(
+            tdir + "/slab_0_14.spzobs", 0, 14, cy, cx, full.ox, full.oy, full.oz, full.sp, 1e-4, full, 0);
+        const uint64_t nnz1 = wsm_ridge::write_compact_slab_slice(
+            tdir + "/slab_14_28.spzobs", 14, 28, cy, cx, full.ox, full.oy, full.oz + 14.0 * full.sp, full.sp, 1e-4, full, 14);
+        wsm_ridge::CompactManifest cm;
+        cm.full_nz = cz; cm.full_ny = cy; cm.full_nx = cx;
+        cm.ox = full.ox; cm.oy = full.oy; cm.oz = full.oz; cm.sp = full.sp; cm.unobs_w = 1e-4;
+        cm.prob_peaks = false;
+        cm.slabs = {{0, 14, "slab_0_14.spzobs", nnz0}, {14, 28, "slab_14_28.spzobs", nnz1}};
+        wsm_ridge::save_compact_manifest(tdir, cm);
+
+        const auto sub = wsm_ridge::ingest_compact_manifest_band(tdir, 8, 20);
+        double band_diff = 0.0;
+        for (size_t z = 0; z < 12; ++z) {
+            for (size_t xy = 0; xy < cpl; ++xy) {
+                const size_t si = z * cpl + xy;
+                const size_t fi = (8 + z) * cpl + xy;
+                check(sub.O[si] == full.O[fi], "Control 13 compact mask mismatch");
+                band_diff = std::max(band_diff, std::abs(double(sub.Tx[si]) - double(full.Tx[fi])));
+                band_diff = std::max(band_diff, std::abs(double(sub.Ty[si]) - double(full.Ty[fi])));
+                band_diff = std::max(band_diff, std::abs(double(sub.Tz[si]) - double(full.Tz[fi])));
+                band_diff = std::max(band_diff, std::abs(double(sub.W[si]) - double(full.W[fi])));
+            }
+        }
+        check(band_diff < 2e-3, "Control 13 compact band diff=" + std::to_string(band_diff));
+
+        const auto cds_c = wsm_ridge::ingest_compact_manifest_downsampled(tdir, 0, cz, 2);
+        auto ref_ds = full;
+        wsm_ridge::downsample_band_inplace(ref_ds, 2);
+        double ds_diff = 0.0;
+        check(cds_c.O == ref_ds.O, "Control 13 compact downsample mask mismatch");
+        for (size_t i = 0; i < ref_ds.W.size(); ++i) {
+            ds_diff = std::max(ds_diff, std::abs(double(cds_c.W[i]) - double(ref_ds.W[i])));
+            ds_diff = std::max(ds_diff, std::abs(double(cds_c.Tx[i]) - double(ref_ds.Tx[i])));
+            ds_diff = std::max(ds_diff, std::abs(double(cds_c.Ty[i]) - double(ref_ds.Ty[i])));
+            ds_diff = std::max(ds_diff, std::abs(double(cds_c.Tz[i]) - double(ref_ds.Tz[i])));
+        }
+        check(ds_diff < 2e-3, "Control 13 compact downsample diff=" + std::to_string(ds_diff));
+        // Trailing 1-plane remainder check (ds=2, slab_cz=16, z=[0, 33) -> final slab [32, 33)).
+        const size_t rz = 33;
+        wsm_ridge::BandIngestResult rfull;
+        rfull.nz = rz; rfull.ny = 4; rfull.nx = 4;
+        rfull.ox = 0.0; rfull.oy = 0.0; rfull.oz = 0.0; rfull.sp = 10.0;
+        rfull.Tx.assign(rz * 16, 0.0f); rfull.Ty.assign(rz * 16, 0.0f); rfull.Tz.assign(rz * 16, 0.0f);
+        rfull.W.assign(rz * 16, 1e-4f); rfull.O.assign(rz * 16, 0u);
+        rfull.O[32 * 16] = 1u; rfull.W[32 * 16] = 0.75f; rfull.Tz[32 * 16] = 0.1f;
+        const std::string rdir = tdir + "/rem33";
+        std::filesystem::create_directories(rdir);
+        const uint64_t rnnz = wsm_ridge::write_compact_slab_slice(
+            rdir + "/slab_0_33.spzobs", 0, 33, 4, 4, 0.0, 0.0, 0.0, 10.0, 1e-4, rfull, 0);
+        wsm_ridge::CompactManifest rcm;
+        rcm.full_nz = 33; rcm.full_ny = 4; rcm.full_nx = 4;
+        rcm.sp = 10.0; rcm.unobs_w = 1e-4; rcm.slabs = {{0, 33, "slab_0_33.spzobs", rnnz}};
+        wsm_ridge::save_compact_manifest(rdir, rcm);
+        const auto rcds = wsm_ridge::ingest_compact_manifest_downsampled(rdir, 0, 33, 2);
+        check(rcds.nz == 17 && rcds.O[16 * rcds.ny * rcds.nx] == 1u,
+              "Control 13 trailing 1-plane compact downsample failed");
+        std::cout << "  [13] compact_spzobs_and_fp32_out f32_err=" << f32_err
+                  << " band_diff=" << band_diff << " ds_diff=" << ds_diff << " PASS\n";
+    }
+
     CUDA_CHECK(cudaStreamDestroy(stream));
     std::cout << "SELF_TEST=PASS\n";
     return 0;
@@ -6159,21 +6269,27 @@ static int solve_single_band_inproc(const SolverConfig& cfg_in, bool quiet_logs)
     std::vector<PairRec> raw_pairs;
     std::vector<PairStencil64> l0_stencils;
 
-    if (!cfg.from_winding_manifest.empty()) {
-        auto ing = wsm_ridge::ingest_winding_manifest_band(
-            cfg.from_winding_manifest, cfg.from_z0, cfg.from_z1,
-            cfg.confidence_weights, cfg.unobserved_weight, 0.2, cfg.prob_peaks);
+    if (!cfg.from_winding_manifest.empty() || !cfg.from_compact_dir.empty()) {
+        wsm_ridge::BandIngestResult ing;
+        if (!cfg.from_compact_dir.empty()) {
+            ing = wsm_ridge::ingest_compact_manifest_band(cfg.from_compact_dir, cfg.from_z0, cfg.from_z1);
+        } else {
+            ing = wsm_ridge::ingest_winding_manifest_band(
+                cfg.from_winding_manifest, cfg.from_z0, cfg.from_z1,
+                cfg.confidence_weights, cfg.unobserved_weight, 0.2, cfg.prob_peaks);
+        }
         nz = ing.nz; ny = ing.ny; nx = ing.nx;
         cfg.ox = ing.ox; cfg.oy = ing.oy; cfg.oz = ing.oz; cfg.sp = ing.sp;
         const size_t nodes = nz * ny * nx;
         if (!quiet_logs) {
-            std::cout << "from_winding tiles_used=" << ing.tiles_used
+            std::cout << (!cfg.from_compact_dir.empty() ? "from_compact " : "from_winding ")
+                      << "tiles_used=" << ing.tiles_used
                       << " air_skipped=" << ing.tiles_skipped_air
                       << " conf_w=" << (cfg.confidence_weights ? 1 : 0)
                       << " unobs_w=" << cfg.unobserved_weight
                       << " dims=" << nz << "x" << ny << "x" << nx << " sp=" << cfg.sp << std::endl;
         }
-        if (cfg.prob_peaks) {
+        if (cfg.prob_peaks && cfg.from_compact_dir.empty()) {
             wsm_ridge::ProbPeaksStats pst{};
             wsm_ridge::apply_prob_peaks_inplace(nz, ny, nx, cfg.sp, ing.P, ing.O, ing.Tx, ing.Ty, ing.Tz, &pst);
             ing.P.clear();
@@ -6371,7 +6487,11 @@ static int solve_single_band_inproc(const SolverConfig& cfg_in, bool quiet_logs)
                   << " b_per_node=" << (double(st.peak_vram_est_bytes) / double(nodes))
                   << " solve_s=" << st.total_s << " wall_s=" << total_wall << std::endl;
     }
-    wsm_ridge::save_npy_f64(cfg.out_path, {nz, ny, nx}, sol.data());
+    if (cfg.out_dtype == "fp32") {
+        wsm_ridge::save_npy_f32(cfg.out_path, {nz, ny, nx}, sol.data());
+    } else {
+        wsm_ridge::save_npy_f64(cfg.out_path, {nz, ny, nx}, sol.data());
+    }
     CUDA_CHECK(cudaStreamDestroy(stream));
     return 0;
 }
@@ -6421,10 +6541,16 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
     const auto t_run0 = std::chrono::steady_clock::now();
     size_t full_nz = 0, full_ny = 0, full_nx = 0;
     double min_ox = 0.0, min_oy = 0.0, min_oz = 0.0, voxel_um = 0.0;
-    wsm_ridge::query_winding_manifest_dims(cfg.from_winding_manifest, full_nz, full_ny, full_nx,
-                                           min_ox, min_oy, min_oz, voxel_um);
+    const bool use_compact = !cfg.from_compact_dir.empty();
+    if (use_compact) {
+        wsm_ridge::query_compact_manifest_dims(cfg.from_compact_dir, full_nz, full_ny, full_nx,
+                                               min_ox, min_oy, min_oz, voxel_um);
+    } else {
+        wsm_ridge::query_winding_manifest_dims(cfg.from_winding_manifest, full_nz, full_ny, full_nx,
+                                               min_ox, min_oy, min_oz, voxel_um);
+    }
     check(cfg.from_z1 >= cfg.from_z0 + 2 && cfg.from_z1 <= full_nz,
-          "--schwarz-bands --from-winding range exceeds manifest full_nz=" + std::to_string(full_nz));
+          "--schwarz-bands range exceeds manifest full_nz=" + std::to_string(full_nz));
     const size_t total_nz = cfg.from_z1 - cfg.from_z0;
     const auto gpus = query_gpus(cfg);
     check(!gpus.empty(), "no GPU IDs available for --schwarz-bands");
@@ -6456,12 +6582,17 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
     const double c_oy = min_oy + c_shift;
     const double c_ox = min_ox + c_shift;
     const double c_sp = voxel_um * double(ds);
+    const std::string coarse_src = use_compact ? cfg.from_compact_dir : cfg.from_winding_manifest;
+    const bool eff_prob_peaks = use_compact
+        ? wsm_ridge::load_compact_manifest(cfg.from_compact_dir).prob_peaks
+        : cfg.prob_peaks;
     const std::string coarse_sig =
-        "\"manifest\":\"" + cfg.from_winding_manifest +
-        "\",\"z0\":" + std::to_string(cfg.from_z0) +
+        "\"source\":\"" + wsm_ridge::json_escape_str(coarse_src) +
+        "\",\"compact\":" + (use_compact ? "true" : "false") +
+        ",\"z0\":" + std::to_string(cfg.from_z0) +
         ",\"z1\":" + std::to_string(cfg.from_z1) +
         ",\"coarse_ds\":" + std::to_string(ds) +
-        ",\"prob_peaks\":" + (cfg.prob_peaks ? "true" : "false");
+        ",\"prob_peaks\":" + (eff_prob_peaks ? "true" : "false");
     bool reuse_coarse = false;
     if (!cfg.force && std::filesystem::is_regular_file(coarse_npy) && std::filesystem::is_regular_file(coarse_rc)) {
         std::ifstream rcf(coarse_rc);
@@ -6471,9 +6602,11 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
 
     if (!reuse_coarse) {
         std::cout << "[schwarz] solving global coarse ds=" << ds << " z=[" << cfg.from_z0 << "," << cfg.from_z1 << ")" << std::endl;
-        auto c_ing = wsm_ridge::ingest_winding_manifest_downsampled(
-            cfg.from_winding_manifest, cfg.from_z0, cfg.from_z1, ds,
-            cfg.confidence_weights, cfg.unobserved_weight, 0.2, cfg.prob_peaks);
+        auto c_ing = use_compact
+            ? wsm_ridge::ingest_compact_manifest_downsampled(cfg.from_compact_dir, cfg.from_z0, cfg.from_z1, ds)
+            : wsm_ridge::ingest_winding_manifest_downsampled(
+                  cfg.from_winding_manifest, cfg.from_z0, cfg.from_z1, ds,
+                  cfg.confidence_weights, cfg.unobserved_weight, 0.2, cfg.prob_peaks);
         SolverConfig ccfg = cfg;
         ccfg.schwarz_bands = false;
         ccfg.device = gpus[0].id;
@@ -6680,6 +6813,16 @@ int main(int argc, char** argv) try {
         return 0;
     }
     if (cfg.self_test) return run_self_tests(cfg);
+    if (!cfg.pack_compact_dir.empty()) {
+        size_t slabs = 0;
+        const uint64_t bytes = wsm_ridge::pack_winding_manifest_to_compact(
+            cfg.from_winding_manifest, cfg.from_z0, cfg.from_z1, cfg.pack_compact_dir,
+            cfg.confidence_weights, cfg.unobserved_weight, 0.2, cfg.prob_peaks, 128, &slabs);
+        std::cout << "PACK_COMPACT=DONE dir=" << cfg.pack_compact_dir
+                  << " z=[" << cfg.from_z0 << "," << cfg.from_z1 << ")"
+                  << " slabs=" << slabs << " bytes=" << bytes << std::endl;
+        return 0;
+    }
     if (cfg.plan_bands) return run_plan_bands(cfg);
     if (cfg.run_bands) return run_bands_multigpu(cfg, argv[0]);
     if (cfg.schwarz_bands) return run_schwarz_bands_multigpu(cfg);

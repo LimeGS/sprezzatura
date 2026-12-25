@@ -9601,6 +9601,33 @@
         },
         "independent_diff_review": "APPROVE_WITH_MINOR_NOTES (Whole-Scroll Fixes Diff Reviewer; 3 Medium + Low fixes and C++20 audit port rechecked)",
         "real_paris4_gpu_validation": "PENDING"
+      },
+      "compact_disk_and_colab_local": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "feat/paris4-cuda-mg-pcg",
+        "verification_scope": "LOCAL_CPU_AND_GTX1660_SM75_SYNTHETIC_ONLY",
+        "spzobs1_and_fp32": {
+          "record_bytes_per_obs": 12,
+          "header_bytes": 80,
+          "flags": ["--pack-compact", "--from-compact", "--out-dtype fp64|fp32"],
+          "cpu_benchmark_build": "paris4_wsm_ridge_global (-Wall -Wextra -Werror) PASS",
+          "cuda_self_test_sm75": "13/13 SELF_TEST=PASS",
+          "cuda_control_13": "f32_err=0 band_diff=0.000195324 ds_diff=0.000123739 PASS",
+          "pherc1447_peak_disk_est_tb": "1.05 (CT streaming) to 1.6-1.8 (local masked Zarr)"
+        },
+        "colab_whole_scroll_notebook": {
+          "files": [
+            "notebooks/00_end_to_end/01_full_scroll_pipeline.ipynb",
+            "notebooks/common.sh",
+            "notebooks/fixtures.cpp"
+          ],
+          "notebooks_test": "PASS (all 15 notebooks + ASD-STE100)",
+          "colab_workflow": "PASS (all 15 notebooks; 01_full_scroll max_error_sheets=4.87e-8 max_stretch=1.0000019 NUMERICAL_CHECKS_PASSED)"
+        },
+        "independent_diff_review": "APPROVE_WITH_MINOR_NOTES (Compact Disk & Notebook Diff Reviewer; 3 Medium + Low fixes rechecked)",
+        "real_gpu_validation": "PENDING"
       }
     }
   }

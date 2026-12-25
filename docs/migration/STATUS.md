@@ -2809,5 +2809,22 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/main_504f941_gpu_val/`.
     Patched `z_band_planes` real-GPU re-run and full-3,552-window low-RAM
     `synchronise()` re-run remain pending.
+- **Colab sub-2 TB `COMPACT_WHOLE_SCROLL` mode & auto `cudnn-frontend` setup
+  (see `PARIS4_REPORT.md` Section 6.8; local CPU + `2x GTX 1660 sm_75`):**
+  - Added streaming `--stitch-out`, `--stitch-mask` (`|b1`), and
+    `--cleanup-bands` to `benchmarks/paris4/wsm_ridge_{common,ingest}.hpp` and
+    `wsm_ridge_global_cuda.cu` (rejected in CPU `wsm_ridge_global.cpp`).
+    CUDA `sm_75`: **13/13 `SELF_TEST=PASS`** (`st_err=9.15527e-07`).
+  - Updated `notebooks/common.sh` to auto-clone `NVIDIA/cudnn-frontend` (`main`,
+    `--depth 1`) on CUDA runtimes if absent and build/cache
+    `paris4_wsm_ridge_global_cuda` alongside `libwf_cuda.so`.
+  - Added opt-in `COMPACT_WHOLE_SCROLL`, `DELETE_RAW_NPZ`, `Z_BAND_PLANES`, and
+    `Z_OVERLAP_PLANES` to `notebooks/00_end_to_end/01_full_scroll_pipeline.ipynb`
+    (packing `SPZOBS1`, optional `.npz` deletion, `fp32` Schwarz stitch + mask,
+    `extract-sheet`, `verify-tifxyz`, `audit-surface`).
+  - `notebooks_test.sh`, `colab_workflow.sh` (all 15 notebooks + `cache_checks`),
+    and synthetic 20x24x24 cylindrical `2x GTX 1660` E2E (`max_error_sheets =
+    0.00776`, `max_stretch = 1.00164`, `NUMERICAL_CHECKS_PASSED`,
+    `physical_acceptance = false`): PASS. Real `PHerc1447` GPU run pending.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

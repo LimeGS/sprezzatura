@@ -463,6 +463,9 @@ struct SolverConfig {
     std::string out_dtype = "fp64";
     std::string pack_compact_dir;
     std::string from_compact_dir;
+    std::string stitch_out_path;
+    std::string stitch_mask_path;
+    bool cleanup_bands = false;
     bool show_help = false;
 };
 
@@ -524,6 +527,9 @@ inline const char* cli_usage() {
            "  --schwarz-bands <odir>   automated streaming-coarse + multi-GPU Red-Black 2-Level Schwarz\n"
            "  --schwarz-sweeps <int>   Red-Black fine Schwarz exchange sweeps in [0, 16] (default 2)\n"
            "  --coarse-ds <int>        coarse downsampling factor in [0, 16] (default 0=auto)\n"
+           "  --stitch-out <path.npy>  stream cosine-blended --schwarz-bands field to one .npy file\n"
+           "  --stitch-mask <path.npy> stream --from-compact observed mask (|b1) to one .npy file\n"
+           "  --cleanup-bands          remove per-band winding.npy files and pins after --stitch-out\n"
            "  --fork-bands             use fork/exec per band instead of persistent GPU workers\n"
            "  --check-every <int>      graph replay batch size (default 10)\n"
            "  --cuda-graph 0|1         enable CUDA Graph capture (default 1)\n"
@@ -660,6 +666,14 @@ inline SolverConfig parse_cli(int argc, char** argv) {
             const long long cds = parse_i64_strict(need_val(i, "--coarse-ds"), "--coarse-ds");
             check(cds >= 0 && cds <= 16, "--coarse-ds must be in [0, 16]");
             cfg.coarse_ds = static_cast<size_t>(cds);
+        } else if (arg == "--stitch-out") {
+            cfg.stitch_out_path = need_val(i, "--stitch-out");
+            check(!cfg.stitch_out_path.empty(), "--stitch-out path must be non-empty");
+        } else if (arg == "--stitch-mask") {
+            cfg.stitch_mask_path = need_val(i, "--stitch-mask");
+            check(!cfg.stitch_mask_path.empty(), "--stitch-mask path must be non-empty");
+        } else if (arg == "--cleanup-bands") {
+            cfg.cleanup_bands = true;
         } else if (arg == "--fork-bands") {
             cfg.persistent_bands = false;
         } else if (arg == "--maxiter") {
@@ -788,6 +802,12 @@ inline SolverConfig parse_cli(int argc, char** argv) {
           "--schwarz-bands requires --from-winding M Z0 Z1 or --from-compact D Z0 Z1");
     check(!cfg.schwarz_bands || cfg.coarsen != "galerkin",
           "--schwarz-bands is incompatible with --coarsen galerkin (use arith or harmonic)");
+    check(cfg.stitch_out_path.empty() || cfg.schwarz_bands,
+          "--stitch-out requires --schwarz-bands");
+    check(cfg.stitch_mask_path.empty() || (cfg.schwarz_bands && !cfg.from_compact_dir.empty()),
+          "--stitch-mask requires --schwarz-bands and --from-compact");
+    check(!cfg.cleanup_bands || !cfg.stitch_out_path.empty(),
+          "--cleanup-bands requires --stitch-out");
     check(cfg.pin_flags() == 0u || cfg.coarsen != "galerkin",
           "--z-lo-pin/--z-hi-pin are incompatible with --coarsen galerkin (use arith or harmonic)");
     check((!cfg.self_test && !cfg.benchmark && !cfg.plan_bands && !cfg.run_bands &&

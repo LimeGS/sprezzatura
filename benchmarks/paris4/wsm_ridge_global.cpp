@@ -525,8 +525,9 @@ int main(int argc, char** argv) try {
           "--z-lo-pin/--z-hi-pin/--downsample are provided by the CUDA binary");
     check(!cfg.schwarz_bands,
           "--schwarz-bands is provided by the CUDA binary");
-    check(cfg.pack_compact_dir.empty() && cfg.from_compact_dir.empty(),
-          "--pack-compact/--from-compact are provided by the CUDA binary");
+    check(cfg.pack_compact_dir.empty() && cfg.from_compact_dir.empty() &&
+              cfg.stitch_out_path.empty() && cfg.stitch_mask_path.empty() && !cfg.cleanup_bands,
+          "--pack-compact/--from-compact/--stitch-out/--stitch-mask/--cleanup-bands are provided by the CUDA binary");
 
     const auto t0 = std::chrono::steady_clock::now();
     if (cfg.benchmark) {

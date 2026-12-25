@@ -1471,7 +1471,7 @@ inline BandIngestResult ingest_compact_manifest_band(
         }
         const size_t snz = hdr.z1 - hdr.z0;
         if (snz > (std::numeric_limits<size_t>::max() / sizeof(uint64_t)) - 1 ||
-            hdr.nnz_obs > std::numeric_limits<uint64_t>::max() / sizeof(CompactRecord)) {
+            hdr.nnz_obs > std::numeric_limits<size_t>::max() / sizeof(CompactRecord)) {
             ::munmap(map, msz);
             throw std::runtime_error("compact slab size overflow: " + spath);
         }
@@ -1554,6 +1554,124 @@ inline BandIngestResult ingest_compact_manifest_downsampled(
         downsample_slab_to_coarse(slab, 0, fz1 - fz0, ds, cny, cnx, cz0, dst);
     }
     return dst;
+}
+
+inline void write_npy_header_stream(std::ofstream& f, const std::string& descr,
+                                    const std::vector<size_t>& shape) {
+    std::string shp = "(";
+    for (size_t i = 0; i < shape.size(); ++i) {
+        if (i) shp += ", ";
+        shp += std::to_string(shape[i]);
+    }
+    if (shape.size() == 1) shp += ",";
+    shp += ")";
+    std::string hdr = "{'descr': '" + descr + "', 'fortran_order': False, 'shape': " + shp + ", }";
+    while ((10 + hdr.size() + 1) % 64 != 0) hdr.push_back(' ');
+    hdr.push_back('\n');
+    check(hdr.size() <= 65535, "npy header exceeds v1.0 uint16 length");
+    const char magic[6] = {'\x93', 'N', 'U', 'M', 'P', 'Y'};
+    const uint8_t ver[2] = {1, 0};
+    const uint16_t hl = static_cast<uint16_t>(hdr.size());
+    f.write(magic, 6);
+    f.write(reinterpret_cast<const char*>(ver), 2);
+    f.write(reinterpret_cast<const char*>(&hl), 2);
+    f.write(hdr.data(), static_cast<std::streamsize>(hdr.size()));
+    check(bool(f), "write npy header failed");
+}
+
+inline void write_compact_mask_npy(
+    const std::string& compact_dir, size_t z0, size_t z1, const std::string& out_path) {
+    auto m = load_compact_manifest(compact_dir);
+    check(z1 >= z0 + 1 && z1 <= m.full_nz, "invalid [z0, z1) for --stitch-mask");
+    std::sort(m.slabs.begin(), m.slabs.end(), [](const CompactSlabMeta& a, const CompactSlabMeta& b) {
+        return a.z0 < b.z0;
+    });
+    const size_t nz = z1 - z0, ny = m.full_ny, nx = m.full_nx;
+    check(ny == 0 || nx <= std::numeric_limits<size_t>::max() / ny, "mask plane overflow");
+    const size_t pl = ny * nx;
+    const std::string tmp_path = out_path + ".tmp";
+    struct TmpGuard {
+        std::string p;
+        bool active = true;
+        ~TmpGuard() {
+            if (active) {
+                std::error_code ec;
+                std::filesystem::remove(p, ec);
+            }
+        }
+    } tmp_guard{tmp_path, true};
+    std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
+    check(bool(out), "open --stitch-mask tmp out failed: " + tmp_path);
+    write_npy_header_stream(out, "|b1", {nz, ny, nx});
+
+    std::vector<uint8_t> plane(pl, 0u);
+    size_t next_z = z0;
+    for (const auto& sm : m.slabs) {
+        if (sm.z1 <= z0 || sm.z0 >= z1) continue;
+        check(sm.z0 <= next_z, "compact manifest gap before z=" + std::to_string(next_z));
+        const size_t ov0 = std::max(next_z, sm.z0);
+        const size_t ov1 = std::min(z1, sm.z1);
+        if (ov1 <= ov0) continue;
+        const std::string spath = compact_dir + "/" + sm.file;
+        const int fd = ::open(spath.c_str(), O_RDONLY);
+        check(fd >= 0, "open compact slab failed: " + spath);
+        struct stat st{};
+        check(::fstat(fd, &st) == 0 && st.st_size >= static_cast<off_t>(sizeof(CompactHeader)),
+              "short compact slab: " + spath);
+        const size_t msz = static_cast<size_t>(st.st_size);
+        void* map = ::mmap(nullptr, msz, PROT_READ, MAP_PRIVATE, fd, 0);
+        ::close(fd);
+        check(map != MAP_FAILED, "mmap compact slab failed: " + spath);
+        const auto* base_p = static_cast<const unsigned char*>(map);
+        CompactHeader hdr{};
+        std::memcpy(&hdr, base_p, sizeof(hdr));
+        const bool ok_hdr = (std::memcmp(hdr.magic, "SPZOBS1\0", 8) == 0) &&
+                            hdr.z0 == sm.z0 && hdr.z1 == sm.z1 && hdr.z1 > hdr.z0 &&
+                            hdr.ny == ny && hdr.nx == nx;
+        if (!ok_hdr) {
+            ::munmap(map, msz);
+            throw std::runtime_error("corrupt compact slab header: " + spath);
+        }
+        const size_t snz = hdr.z1 - hdr.z0;
+        if (snz > (std::numeric_limits<size_t>::max() / sizeof(uint64_t)) - 1 ||
+            hdr.nnz_obs > std::numeric_limits<size_t>::max() / sizeof(CompactRecord)) {
+            ::munmap(map, msz);
+            throw std::runtime_error("compact slab size overflow: " + spath);
+        }
+        const size_t off_bytes = (snz + 1) * sizeof(uint64_t);
+        const size_t rec_bytes = static_cast<size_t>(hdr.nnz_obs) * sizeof(CompactRecord);
+        if (msz < sizeof(CompactHeader) ||
+            msz - sizeof(CompactHeader) < off_bytes ||
+            msz - sizeof(CompactHeader) - off_bytes < rec_bytes) {
+            ::munmap(map, msz);
+            throw std::runtime_error("truncated compact slab: " + spath);
+        }
+        const auto* offs = reinterpret_cast<const uint64_t*>(base_p + sizeof(CompactHeader));
+        const auto* recs = reinterpret_cast<const CompactRecord*>(base_p + sizeof(CompactHeader) + off_bytes);
+        for (size_t z = ov0; z < ov1; ++z) {
+            const size_t lz = z - sm.z0;
+            if (!(offs[lz] <= offs[lz + 1] && offs[lz + 1] <= hdr.nnz_obs)) {
+                ::munmap(map, msz);
+                throw std::runtime_error("invalid compact slab plane offsets: " + spath);
+            }
+            std::fill(plane.begin(), plane.end(), uint8_t(0));
+            const uint64_t r0 = offs[lz], r1 = offs[lz + 1];
+            for (uint64_t ri = r0; ri < r1; ++ri) {
+                const auto& r = recs[ri];
+                if (r.xy_idx < pl) plane[r.xy_idx] = 1u;
+            }
+            out.write(reinterpret_cast<const char*>(plane.data()), static_cast<std::streamsize>(pl));
+            check(bool(out), "write --stitch-mask plane failed: " + tmp_path);
+        }
+        ::munmap(map, msz);
+        next_z = ov1;
+    }
+    check(next_z == z1, "compact manifest missing coverage ending at z=" + std::to_string(z1));
+    out.flush();
+    check(bool(out), "write --stitch-mask failed: " + tmp_path);
+    out.close();
+    std::filesystem::rename(tmp_path, out_path);
+    tmp_guard.active = false;
 }
 
 }  // namespace wsm_ridge

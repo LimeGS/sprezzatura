@@ -983,6 +983,55 @@ now destroyed; logs archived outside Git at
   fails (`projection error`), so status remains **`NO_GO / BLOCKED`**,
   `physical_registration = PENDING`, and `physical_acceptance = false`.
 
+### 6.8 Automatic `cudnn-frontend` setup and sub-2 TB `COMPACT_WHOLE_SCROLL` Colab mode (local `sm_75`)
+
+To align `notebooks/00_end_to_end/01_full_scroll_pipeline.ipynb` and
+`notebooks/common.sh` with the full sub-2 TB whole-scroll path:
+
+1. **Streaming C++20 band stitching & mask export (`benchmarks/paris4/`):**
+   added `--stitch-out <path.npy>`, `--stitch-mask <path.npy>`, and
+   `--cleanup-bands` to `wsm_ridge_common.hpp`, `wsm_ridge_ingest.hpp`
+   (`write_compact_mask_npy` streaming `1 B/voxel` `|b1`), and
+   `wsm_ridge_global_cuda.cu` (`stitch_schwarz_bands_npy` cosine-blending
+   plane-by-plane into `<f4` or `<f8`, keeping at most two mapped bands open).
+   Rejected cleanly in CPU `wsm_ridge_global.cpp` (`-Wall -Wextra -Werror`).
+2. **Automatic `cudnn-frontend` & CUDA solver cache (`notebooks/common.sh`):**
+   when `cuda == ON`, searches standard paths and shallow-clones
+   `NVIDIA/cudnn-frontend` (`main`, `--depth 1`) into `build/cudnn-frontend`
+   if absent (`-DWF_NN_CUDNN_FRONTEND`, logging a warning on offline fallback;
+   note `main` is unpinned and excluded from cache `key` for Drive builds, so
+   pin a commit if strict cross-date rebuild reproducibility is required),
+   includes GPU `sm_XX` in the CUDA cache `key`, hashes
+   `paris4_wsm_ridge_global_cuda` in `runtime_pin()`, and builds/caches
+   `paris4_wsm_ridge_global_cuda` alongside the CUDA runtime.
+3. **Opt-in `COMPACT_WHOLE_SCROLL=true` mode (`01_full_scroll_pipeline.ipynb`):**
+   added `COMPACT_WHOLE_SCROLL`, `DELETE_RAW_NPZ`, `Z_BAND_PLANES`, and
+   `Z_OVERLAP_PLANES` (registered in `common.sh`) to pack `SPZOBS1`, optionally
+   delete raw `.npz` tiles, run `--schwarz-bands --out-dtype fp32 --stitch-out
+   --stitch-mask --cleanup-bands`, extract sheets with `spz extract-sheet`
+   (including `z_band_planes`/`z_overlap_planes`), and feed Step 5 `verify-tifxyz`
+   + `audit-surface`.
+4. **Local verification (`GTX 1660 sm_75`, synthetic only):**
+   - `paris4_wsm_ridge_global` (`-Wall -Wextra -Werror`) and
+     `paris4_wsm_ridge_global_cuda` (`sm_75`): built with 0 warnings.
+   - `paris4_wsm_ridge_global_cuda --self-test`: **13/13 `SELF_TEST=PASS`**
+     (`[13] compact_spzobs_and_fp32_out f32_err=0 band_diff=0.000195324
+     ds_diff=0.000123739 st_err=9.15527e-07 PASS`).
+   - `bash -n notebooks/common.sh` + `tests/unit/notebooks_test.sh`: PASS
+     (all 15 notebooks + ASD-STE100).
+   - `tests/integration/colab_workflow.sh build/release/sprezzatura`: PASS
+     (all 15 notebooks + `cache_checks`).
+   - Synthetic 20x24x24 cylindrical `COMPACT_WHOLE_SCROLL` E2E on `2x GTX 1660`:
+     `SPZOBS1` -> 3-band 2-GPU Schwarz `fp32` (`0.445 s`) -> streaming
+     `field.npy`/`observed.npy` + `--cleanup-bands` -> `extract-sheet`
+     (`z_band_planes=10`, `z_overlap_planes=4`, `seam_p95 <= 1.46e-7 um`,
+     `flipped_faces=0`) -> `verify-tifxyz PASS` -> `audit-surface`
+     `NUMERICAL_CHECKS_PASSED` (`max_error_sheets=0.00776`,
+     `max_stretch=1.00164`, `physical_acceptance=false`).
+
+Status remains **`NO_GO / BLOCKED`**, `physical_registration = PENDING`, and
+`physical_acceptance = false`; real `PHerc1447` Colab/GPU run remains pending.
+
 ## 7. Evidence registry
 
 | Evidence directory | Key result | Manifest SHA-256 | Independent review |
@@ -1002,6 +1051,7 @@ now destroyed; logs archived outside Git at
 | Local `build/release` + `GTX 1660` `sm_75` (Section 6.5) | Unbiased `prob_peaks` (`165/165`, `1.25`), Stage-1+2 `mesh_max_stretch` (`control8e`), `surface_amg.hpp` (`control9a`), Z-band stitching (`control9b`, `3.68e-11 um`), automated `--schwarz-bands` (`12/12` CUDA self-test, `res_err=0`), C++20 `validate_scroll_physical.cpp --self-test` | Local command outputs only; real Paris4 GPU run pending | `APPROVE_WITH_MINOR_NOTES` (`Whole-Scroll Fixes Diff Reviewer`; initial 3 Medium + Low fixes and C++20 audit port rechecked) |
 | Local `build/release` + `GTX 1660` `sm_75` (Section 6.6) | `SPZOBS1` compact slabs (`12 B/obs`), `--out-dtype fp32` (`13/13` CUDA self-test, `f32_err=0`, `band_diff=1.95e-4`, `ds_diff=1.24e-4`), optimized `01_full_scroll_pipeline.ipynb` + `common.sh` + `fixtures.cpp` fix | Local command outputs only; real whole-scroll GPU run pending | `APPROVE_WITH_MINOR_NOTES` (`Compact Disk & Notebook Diff Reviewer`; 3 Medium + targeted Low fixes rechecked) |
 | `main_504f941_gpu_val/` (outside Git, Section 6.7) | Real RTX 4090 `3.686 mm` validation (`rel med_slope=0.9862`, `pair_err=0.2544`, `SPZOBS1=4.75 GB / 16.4x`, `turn_mid_amg` `0` tris `>1.5`, `col 21=5.66 um`) + 6 bug fixes + post-fix 32-window RTX 4090 matrix (9 unique configs across 11 passing runs, `aff <= 0.008%`, `flux <= 0.32%`, `32/32` signs, `first_heur_b1=3.78 win/s`, `nn_cuda_bf16_test PASS`) | Logs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/main_504f941_gpu_val/` | `APPROVE_WITH_MINOR_NOTES` (`Post-Val GPU Fixes Diff Reviewer`; post-review 4 surgical fixes rechecked locally; `/mnt` unmounted in reviewer sandbox) |
+| Local `build/release` + `2x GTX 1660` `sm_75` (Section 6.8) | Streaming `--stitch-out`/`--stitch-mask`/`--cleanup-bands` (`13/13 SELF_TEST=PASS`, `st_err=9.16e-7`), auto `cudnn-frontend` clone & CUDA solver cache in `common.sh`, `COMPACT_WHOLE_SCROLL` mode in `01_full_scroll_pipeline.ipynb` (`notebooks_test.sh`, `colab_workflow.sh`, cylindrical E2E `audit-surface NUMERICAL_CHECKS_PASSED`) | Local command outputs only; real `PHerc1447` GPU run pending | `APPROVE_WITH_MINOR_NOTES` (`Colab Sub-2TB & cuDNN-FE Diff Reviewer`; M1–M5 + L1–L5 hardening applied and rechecked locally) |
 
 State records are mirrored in `records/state.json` under
 `parity_b16108f.fibre_turns.paris4_band` and in

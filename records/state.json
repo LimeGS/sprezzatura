@@ -9699,6 +9699,28 @@
           "patched z_band_planes on Paris4 L=-101/-100/-99/-71",
           "low-RAM synchronise() on full 3552-window p14_z384"
         ]
+      },
+      "colab_compact_and_cudnn_fe_local": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "be76e007aecfcad09a0e747345299cdea909f775",
+        "verification_scope": "LOCAL_CPU_AND_2X_GTX1660_SM75_SYNTHETIC_ONLY",
+        "changes": [
+          "benchmarks/paris4: --stitch-out (f32/f64 streaming cosine blend), --stitch-mask (|b1 streaming mask), --cleanup-bands",
+          "notebooks/common.sh: auto-detect/clone NVIDIA/cudnn-frontend (main, depth 1) and build/cache paris4_wsm_ridge_global_cuda when cuda==ON",
+          "notebooks/00_end_to_end/01_full_scroll_pipeline.ipynb: opt-in COMPACT_WHOLE_SCROLL, DELETE_RAW_NPZ, Z_BAND_PLANES, Z_OVERLAP_PLANES"
+        ],
+        "tests": {
+          "cpu_solver_werror": "PASS",
+          "cuda_self_test_sm75": "13/13 SELF_TEST=PASS (st_err=9.15527e-07)",
+          "notebooks_test": "PASS (all 15 notebooks + ASD-STE100)",
+          "colab_workflow": "PASS (all 15 notebooks + cache_checks)",
+          "compact_e2e_cyl_2x_sm75": "PASS (3-band 2-GPU 0.445s, seam_p95<=1.46e-7 um, max_error_sheets=0.00776, max_stretch=1.00164, NUMERICAL_CHECKS_PASSED, physical_acceptance=false)"
+        },
+        "independent_diff_review": "APPROVE_WITH_MINOR_NOTES (Colab Sub-2TB & cuDNN-FE Diff Reviewer; M1-M5 and L1-L5 hardening applied and rechecked locally)",
+        "real_pherc1447_gpu_run": "PENDING"
       }
     }
   }

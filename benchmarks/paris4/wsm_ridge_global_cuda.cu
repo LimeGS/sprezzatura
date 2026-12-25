@@ -4232,6 +4232,11 @@ static std::vector<double> extract_plane_from_npy_resampled(
     double target_z, double dst_oy, double dst_ox, double dst_sp,
     size_t dst_ny, size_t dst_nx);
 
+static void stitch_schwarz_bands_npy(
+    const wsm_ridge::BandPlan& plan, const std::vector<std::string>& band_npy,
+    size_t z_begin, size_t total_nz, size_t ny, size_t nx,
+    const std::string& out_dtype, const std::string& out_path);
+
 static int run_self_tests(const SolverConfig& base_cfg) {
     CUDA_CHECK(cudaSetDevice(base_cfg.device));
     cudaDeviceProp prop{};
@@ -5531,8 +5536,69 @@ static int run_self_tests(const SolverConfig& base_cfg) {
         const auto rcds = wsm_ridge::ingest_compact_manifest_downsampled(rdir, 0, 33, 2);
         check(rcds.nz == 17 && rcds.O[16 * rcds.ny * rcds.nx] == 1u,
               "Control 13 trailing 1-plane compact downsample failed");
+
+        // Verify streaming |b1 mask export and cosine-blended band stitching.
+        const std::string mask_all_p = tdir + "/mask_all.npy";
+        wsm_ridge::write_compact_mask_npy(tdir, 0, cz, mask_all_p);
+        {
+            MappedNpy ma(mask_all_p);
+            check(ma.descr() == "|b1" && ma.shape() == std::vector<size_t>{cz, cy, cx},
+                  "Control 13 stitch mask_all header mismatch");
+            for (size_t i = 0; i < cnodes; ++i)
+                check(ma.as_u8(i) == full.O[i], "Control 13 stitch mask_all mismatch");
+        }
+        const std::string mask_sub_p = tdir + "/mask_sub.npy";
+        wsm_ridge::write_compact_mask_npy(tdir, 8, 20, mask_sub_p);
+        {
+            MappedNpy ms(mask_sub_p);
+            check(ms.descr() == "|b1" && ms.shape() == std::vector<size_t>{12, cy, cx},
+                  "Control 13 stitch mask_sub header mismatch");
+            for (size_t z = 0; z < 12; ++z)
+                for (size_t xy = 0; xy < cpl; ++xy)
+                    check(ms.as_u8(z * cpl + xy) == full.O[(8 + z) * cpl + xy],
+                          "Control 13 stitch mask_sub mismatch");
+        }
+        wsm_ridge::BandPlan sp;
+        wsm_ridge::BandSpec sb0, sb1;
+        sb0.band_id = 0; sb0.z0 = 0; sb0.z1 = 20; sb0.nz = 20;
+        sb1.band_id = 1; sb1.z0 = 12; sb1.z1 = 32; sb1.nz = 20;
+        sp.bands = {sb0, sb1};
+        const std::string b0_p = tdir + "/sb0.npy", b1_p = tdir + "/sb1.npy";
+        std::vector<double> v0(20 * cpl), v1(20 * cpl);
+        for (size_t z = 0; z < 20; ++z) {
+            for (size_t xy = 0; xy < cpl; ++xy) {
+                v0[z * cpl + xy] = 0.5 * double(z) + 0.01 * double(xy);
+                v1[z * cpl + xy] = 0.5 * double(12 + z) + 0.01 * double(xy) + (z < 8 ? 0.2 : 0.0);
+            }
+        }
+        wsm_ridge::save_npy_f32(b0_p, {20, cy, cx}, v0.data());
+        wsm_ridge::save_npy_f32(b1_p, {20, cy, cx}, v1.data());
+        double st_err = 0.0;
+        for (const std::string& dt : {std::string("fp32"), std::string("fp64")}) {
+            const std::string st_p = tdir + "/stitched_" + dt + ".npy";
+            stitch_schwarz_bands_npy(sp, {b0_p, b1_p}, 0, 32, cy, cx, dt, st_p);
+            MappedNpy sm(st_p);
+            check(sm.descr() == (dt == "fp32" ? "<f4" : "<f8") &&
+                      sm.shape() == std::vector<size_t>{32, cy, cx},
+                  "Control 13 stitched header mismatch for " + dt);
+            for (size_t z = 0; z < 32; ++z) {
+                for (size_t xy = 0; xy < cpl; ++xy) {
+                    double exp_v = 0.0;
+                    if (z < 12) exp_v = v0[z * cpl + xy];
+                    else if (z >= 20) exp_v = v1[(z - 12) * cpl + xy];
+                    else {
+                        const double t = (double(z - 12) + 0.5) / 8.0;
+                        const double a = 0.5 * (1.0 - std::cos(3.14159265358979323846 * t));
+                        exp_v = (1.0 - a) * v0[z * cpl + xy] + a * v1[(z - 12) * cpl + xy];
+                    }
+                    st_err = std::max(st_err, std::abs(sm.as_double(z * cpl + xy) - exp_v));
+                }
+            }
+        }
+        check(st_err < 1e-5, "Control 13 stitched blend err=" + std::to_string(st_err));
         std::cout << "  [13] compact_spzobs_and_fp32_out f32_err=" << f32_err
-                  << " band_diff=" << band_diff << " ds_diff=" << ds_diff << " PASS\n";
+                  << " band_diff=" << band_diff << " ds_diff=" << ds_diff
+                  << " st_err=" << st_err << " PASS\n";
     }
 
     CUDA_CHECK(cudaStreamDestroy(stream));
@@ -6537,6 +6603,116 @@ static std::vector<double> extract_plane_from_npy_resampled(
     return out;
 }
 
+static void stitch_schwarz_bands_npy(
+    const wsm_ridge::BandPlan& plan, const std::vector<std::string>& band_npy,
+    size_t z_begin, size_t total_nz, size_t ny, size_t nx,
+    const std::string& out_dtype, const std::string& out_path) {
+    const size_t nb = plan.bands.size();
+    check(nb >= 1 && band_npy.size() == nb, "stitch_schwarz_bands_npy band count mismatch");
+    const bool is_f32 = (out_dtype == "fp32");
+    check(is_f32 || out_dtype == "fp64", "stitch_schwarz_bands_npy invalid dtype: " + out_dtype);
+    check(ny == 0 || nx <= std::numeric_limits<size_t>::max() / ny,
+          "stitch_schwarz_bands_npy plane overflow");
+    const size_t pl = ny * nx;
+    const size_t elem_sz = is_f32 ? sizeof(float) : sizeof(double);
+    check(pl <= std::numeric_limits<size_t>::max() / elem_sz,
+          "stitch_schwarz_bands_npy plane byte overflow");
+    for (size_t i = 0; i < nb; ++i) {
+        check(plan.bands[i].z1 > plan.bands[i].z0, "stitch_schwarz_bands_npy empty band");
+        check(std::filesystem::absolute(out_path) != std::filesystem::absolute(band_npy[i]),
+              "--stitch-out must not overwrite a band file: " + band_npy[i]);
+        if (i + 1 < nb) {
+            check(plan.bands[i].z0 <= plan.bands[i + 1].z0 &&
+                      plan.bands[i].z1 <= plan.bands[i + 1].z1,
+                  "stitch_schwarz_bands_npy bands must be ordered monotonically");
+        }
+    }
+    const std::string tmp_path = out_path + ".tmp";
+    struct TmpGuard {
+        std::string p;
+        bool active = true;
+        ~TmpGuard() {
+            if (active) {
+                std::error_code ec;
+                std::filesystem::remove(p, ec);
+            }
+        }
+    } tmp_guard{tmp_path, true};
+    std::ofstream out(tmp_path, std::ios::binary | std::ios::trunc);
+    check(bool(out), "open --stitch-out tmp failed: " + tmp_path);
+    wsm_ridge::write_npy_header_stream(out, is_f32 ? "<f4" : "<f8", {total_nz, ny, nx});
+
+    std::vector<float> buf_f32(is_f32 ? pl : 0);
+    std::vector<double> buf_f64(is_f32 ? 0 : pl);
+    size_t open_a = nb, open_b = nb;
+    std::unique_ptr<MappedNpy> map_a, map_b;
+    auto ensure_map = [&](size_t idx, size_t& slot_idx, std::unique_ptr<MappedNpy>& slot) -> const MappedNpy& {
+        if (slot_idx != idx) {
+            slot = std::make_unique<MappedNpy>(band_npy[idx], true);
+            const auto& shp = slot->shape();
+            const size_t expected_z = plan.bands[idx].z1 - plan.bands[idx].z0;
+            check(shp.size() == 3 && shp[0] == expected_z && shp[1] == ny && shp[2] == nx,
+                  "stitch_schwarz_bands_npy band shape mismatch: " + band_npy[idx]);
+            slot_idx = idx;
+        }
+        return *slot;
+    };
+
+    size_t b = 0;
+    constexpr double kPi = 3.14159265358979323846;
+    for (size_t rz = 0; rz < total_nz; ++rz) {
+        const size_t gz = z_begin + rz;
+        while (b + 1 < nb && gz >= plan.bands[b].z1) ++b;
+        check(gz >= plan.bands[b].z0 && gz < plan.bands[b].z1,
+              "stitch_schwarz_bands_npy missing coverage at z=" + std::to_string(gz));
+        const MappedNpy& ma = ensure_map(b, open_a, map_a);
+        const size_t la = gz - plan.bands[b].z0;
+        const bool in_ov = (b + 1 < nb) && (gz >= plan.bands[b + 1].z0);
+        if (!in_ov) {
+            const size_t base_a = la * pl;
+            if (is_f32) {
+                #pragma omp parallel for schedule(static) if (pl >= 65536)
+                for (size_t i = 0; i < pl; ++i) buf_f32[i] = static_cast<float>(ma.as_double(base_a + i));
+                out.write(reinterpret_cast<const char*>(buf_f32.data()), static_cast<std::streamsize>(pl * sizeof(float)));
+            } else {
+                #pragma omp parallel for schedule(static) if (pl >= 65536)
+                for (size_t i = 0; i < pl; ++i) buf_f64[i] = ma.as_double(base_a + i);
+                out.write(reinterpret_cast<const char*>(buf_f64.data()), static_cast<std::streamsize>(pl * sizeof(double)));
+            }
+        } else {
+            const MappedNpy& mb = ensure_map(b + 1, open_b, map_b);
+            const size_t ov0 = plan.bands[b + 1].z0;
+            const size_t ov1 = plan.bands[b].z1;
+            check(ov1 > ov0 && ov1 <= plan.bands[b + 1].z1, "invalid band overlap in stitch_schwarz_bands_npy");
+            const double t = (double(gz - ov0) + 0.5) / double(ov1 - ov0);
+            const double alpha = 0.5 * (1.0 - std::cos(kPi * t));
+            const double one_m = 1.0 - alpha;
+            const size_t base_a = la * pl;
+            const size_t base_b = (gz - ov0) * pl;
+            if (is_f32) {
+                #pragma omp parallel for schedule(static) if (pl >= 65536)
+                for (size_t i = 0; i < pl; ++i) {
+                    const double v = one_m * ma.as_double(base_a + i) + alpha * mb.as_double(base_b + i);
+                    buf_f32[i] = static_cast<float>(v);
+                }
+                out.write(reinterpret_cast<const char*>(buf_f32.data()), static_cast<std::streamsize>(pl * sizeof(float)));
+            } else {
+                #pragma omp parallel for schedule(static) if (pl >= 65536)
+                for (size_t i = 0; i < pl; ++i) {
+                    buf_f64[i] = one_m * ma.as_double(base_a + i) + alpha * mb.as_double(base_b + i);
+                }
+                out.write(reinterpret_cast<const char*>(buf_f64.data()), static_cast<std::streamsize>(pl * sizeof(double)));
+            }
+        }
+        check(bool(out), "write --stitch-out plane failed: " + tmp_path);
+    }
+    out.flush();
+    check(bool(out), "write --stitch-out failed: " + tmp_path);
+    out.close();
+    std::filesystem::rename(tmp_path, out_path);
+    tmp_guard.active = false;
+}
+
 static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
     const auto t_run0 = std::chrono::steady_clock::now();
     size_t full_nz = 0, full_ny = 0, full_nx = 0;
@@ -6799,6 +6975,30 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
     js << "\n  ],\n  \"wall_s\": " << wall_s << "\n}\n";
     std::ofstream sf(cfg.run_out_root + "/SCHWARZ_SUMMARY.json", std::ios::trunc);
     sf << js.str();
+    sf.flush();
+    check(bool(sf), "write SCHWARZ_SUMMARY.json failed");
+    if (!cfg.stitch_out_path.empty()) {
+        stitch_schwarz_bands_npy(plan, band_npy, cfg.from_z0, total_nz, full_ny, full_nx,
+                                 cfg.out_dtype, cfg.stitch_out_path);
+        std::cout << "STITCH_OUT=DONE path=" << cfg.stitch_out_path
+                  << " dtype=" << cfg.out_dtype << std::endl;
+    }
+    if (!cfg.stitch_mask_path.empty()) {
+        wsm_ridge::write_compact_mask_npy(cfg.from_compact_dir, cfg.from_z0, cfg.from_z1,
+                                          cfg.stitch_mask_path);
+        std::cout << "STITCH_MASK=DONE path=" << cfg.stitch_mask_path << std::endl;
+    }
+    if (cfg.cleanup_bands) {
+        std::error_code ec;
+        for (const auto& bp : band_npy) {
+            ec.clear();
+            std::filesystem::remove(bp, ec);
+            if (ec) std::cerr << "warning: cleanup-bands failed to remove " << bp << ": " << ec.message() << "\n";
+        }
+        ec.clear();
+        std::filesystem::remove_all(pins_dir, ec);
+        if (ec) std::cerr << "warning: cleanup-bands failed to remove " << pins_dir << ": " << ec.message() << "\n";
+    }
     std::cout << "SCHWARZ_BANDS=DONE bands=" << nb << " coarse_ds=" << ds
               << " sweeps=" << cfg.schwarz_sweeps << " wall_s=" << wall_s << std::endl;
     return 0;

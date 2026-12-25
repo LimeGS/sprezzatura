@@ -458,6 +458,7 @@ Reduced load_reduced(const Path& archive, const Window& w, Index ratio, const Di
 // Python core: feather times probability of both tiles, direction agreement
 // and centred phase correlation.
 double coupling(const Reduced& a, const Reduced& b, bool robust) {
+    if (a.is_air || b.is_air) return 0;
     Dims lo{}, end{};
     for (int d = 0; d < 3; ++d) {
         lo[d] = std::max(a.lo[d], b.lo[d]);
@@ -581,12 +582,6 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
                                 empty.nodes[d] = (w.shape[d]+s.ratio-1)/s.ratio;
                                 empty.lo[d] = (w.lo[d]-base[d])/s.ratio;
                             }
-                            const Index cnt = empty.nodes[0]*empty.nodes[1]*empty.nodes[2];
-                            empty.probability.assign(cnt, 0.f);
-                            empty.feather.assign(cnt, 0.f);
-                            empty.phase.assign(cnt, 0.f);
-                            empty.normal.assign(cnt, {0.f, 0.f, 0.f});
-                            empty.gradient.assign(cnt, {0., 0., 0.});
                             fresh[k] = std::make_unique<Reduced>(std::move(empty));
                             sums[members[k]] = Outward{};
                             continue;
@@ -601,6 +596,8 @@ Json synchronise(const Settings& s, const Path& tiles, std::vector<int>& signs, 
                         throw std::runtime_error("invalid winding tile " + w.id + ": " + e.what());
                     }
                     sums[members[k]] = outward_sums(*fresh[k], s, base);
+                    fresh[k]->gradient.clear();
+                    fresh[k]->gradient.shrink_to_fit();
                 }
             } catch (...) {
                 std::lock_guard lock(guard);

@@ -9627,7 +9627,78 @@
           "colab_workflow": "PASS (all 15 notebooks; 01_full_scroll max_error_sheets=4.87e-8 max_stretch=1.0000019 NUMERICAL_CHECKS_PASSED)"
         },
         "independent_diff_review": "APPROVE_WITH_MINOR_NOTES (Compact Disk & Notebook Diff Reviewer; 3 Medium + Low fixes rechecked)",
-        "real_gpu_validation": "PENDING"
+        "real_gpu_validation": "SUPERSEDED_BY_main_504f941_gpu_val"
+      },
+      "main_504f941_gpu_val_and_fixes": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "504f9415184bd96da924c52d44ba4cb286a3a8d1",
+        "evidence_dir": "/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/main_504f941_gpu_val/",
+        "full_z384_run": {
+          "gpu": "1x RTX 4090 24GB (cuDNN 9.1, WF_NN_CUDNN_FRONTEND=1, destroyed)",
+          "wsm_windows": 3552,
+          "air_skipped": 1110,
+          "wsm_seconds": 579.4,
+          "raw_npz_bytes": 77784351918,
+          "sync_overlap_edges": 22927,
+          "sync_frustrated_edges": 474,
+          "sync_satisfied_fraction": 0.99989776,
+          "spzobs1_bytes": 4749050679,
+          "spzobs1_compression_ratio": 16.4,
+          "schwarz_bands": 5,
+          "schwarz_seam_p95_range": [0.038810, 0.042172],
+          "relative_windings_n_cols": 21,
+          "relative_windings_med_slope": 0.9862,
+          "relative_windings_adj_med": 0.1274,
+          "relative_windings_pair_med_p95_max": [0.2544, 0.7580, 1.4370],
+          "same_windings_cross_seam_med": 0.1971,
+          "turn_mid_amg_L100": {
+            "wall_s": 253,
+            "triangles": 1158914,
+            "st_gt15_count": 0,
+            "max_grid_stretch": 1.4814,
+            "align_neg": 0,
+            "ct_le20um_pct": 95.02,
+            "col21_abs_perp_med_um": 5.66
+          }
+        },
+        "fixes": [
+          "serve.cpp/engine.hpp: fine fp32/first backend for bf16 or layout=last + a.last == b.last invariant",
+          "surface.cpp: cross-stream wait() handoffs between b and fine",
+          "cuda.cu/engine_tokens.hpp: pass rows (s.n * heads * tokens) to split_heads_bf16",
+          "cuda.cu: cuDNN Find OOM detection via status+error string, pool->release()+retry, heuristic and DeviceExhausted fallbacks",
+          "winding_stream.cpp: is_air early-return, drop 5 sparse-air allocations, free gradient after outward_sums",
+          "sheet_extract.cpp: fold-free 1D-along-U residual warp + branch-cut chasm guards for z_band_planes"
+        ],
+        "post_fix_rtx4090_smoke": {
+          "instances_destroyed": [67899901, 67901852],
+          "active_instances_after": 0,
+          "nn_cuda_bf16_test": "PASS (first & last, batch=2 vs batch=1 BF16 SDPA parity, FP32 fine interop)",
+          "selftest_bf16_first": "33/33 PASS",
+          "selftest_bf16_last": "FAIL on transposed conv CUDNN_STATUS_BAD_PARAM (unused by WSM v3)",
+          "paris4_32win_matrix": {
+            "edges": 184,
+            "frustrated": 0,
+            "signs_match": "32/32",
+            "max_abs_aff_diff_pct": 0.008,
+            "max_abs_flux_diff_pct": 0.317,
+            "first_heur_b1_wps": 3.78,
+            "first_heur_b2_wps": 3.72,
+            "first_heur_b4_wps": 3.07,
+            "last_heur_b1_wps": 2.46,
+            "last_heur_b2_wps": 2.45,
+            "last_heur_b4_wps": 2.32
+          },
+          "colab_defaults_updated": "INFERENCE_LAYOUT=first, SPREZZATURA_NN_ALGORITHMS=heuristic, batch=2"
+        },
+        "local_tests": "workflow_winding_stream_test, workflow_sheet_extract_test (control9c PASS), workflow_observations_test, workflow_prepare_grid_test, selftest cpu fp32 first/last, notebooks_test.sh PASS",
+        "independent_diff_review": "APPROVE_WITH_MINOR_NOTES (Post-Val GPU Fixes Diff Reviewer; chasm-guard 2.5*pitch_um alignment, fine.wait() placement, varying interop test, and doc notes applied and rechecked locally)",
+        "pending_real_gpu_rechecks": [
+          "patched z_band_planes on Paris4 L=-101/-100/-99/-71",
+          "low-RAM synchronise() on full 3552-window p14_z384"
+        ]
       }
     }
   }

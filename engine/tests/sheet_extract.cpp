@@ -1794,6 +1794,120 @@ void test_control9_amg_and_z_bands(const Path& dir) {
         std::cout << "control9b PASS: bands=3 grid=" << h << "x" << w
                   << " seam_p95_um=" << max_seam_p95 << " max_st=" << max_st << '\n';
     }
+
+    // 9c) Closed 360-degree wavy cylinder with independent per-band seam cut & non-rigid drift.
+    {
+        const Path sub = dir / "zbands_ring_test";
+        fs::create_directories(sub);
+        const std::size_t nz = 64, ny = 48, nx = 48;
+        const double sp = 10.0;
+        const double cx = 0.5 * static_cast<double>(nx - 1) * sp;
+        const double cy = 0.5 * static_cast<double>(ny - 1) * sp;
+        Array field{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            const double z = static_cast<double>(iz) * sp;
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                const double y = static_cast<double>(iy) * sp - cy;
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const double x = static_cast<double>(ix) * sp - cx;
+                    const double rad = std::hypot(x, y);
+                    const double th = std::atan2(y, x);
+                    const double target_r = 180.0 + 18.0 * std::sin(2.0 * th) + 8.0 * std::cos(3.0 * th + 0.04 * z);
+                    field.data[(iz * ny + iy) * nx + ix] = (rad - target_r) / 100.0;
+                }
+            }
+        }
+        save_array(sub / "field.npy", field);
+        const Path cfg_path = sub / "cfg.json";
+        std::ofstream(cfg_path) << R"({
+  "schema": "sprezzatura-sheet-extract-v1",
+  "field": "field.npy",
+  "grid": {"origin_xyz": [0.0, 0.0, 0.0], "spacing_xyz": [10.0, 10.0, 10.0]},
+  "sheet_step": 1.0,
+  "level": 0.0,
+  "z_range": [4, 60],
+  "z_band_planes": 24,
+  "z_overlap_planes": 8,
+  "pitch_um": 10.0,
+  "sheet_lock": false
+})";
+        const Path out_dir = sub / "out";
+        const Json rec = parse_json(extract_sheet(cfg_path, out_dir));
+        check(rec.has("z_bands") && rec.at("z_bands").array().size() == 3,
+              "control9c expected 3 z_bands");
+        double max_seam_p95 = 0.0;
+        std::size_t total_outliers = 0, total_chasm_skipped = 0;
+        for (std::size_t bi = 0; bi < rec.at("z_bands").array().size(); ++bi) {
+            const auto& bo = rec.at("z_bands").array()[bi];
+            check(bo.at("converged").boolean(), "control9c band did not converge");
+            check(bo.at("flipped_faces").size_value() == 0, "control9c band had flipped faces");
+            check(bo.has("seam_outliers") && bo.has("seam_chasm_skipped"),
+                  "control9c missing seam diagnostic fields");
+            total_outliers += bo.at("seam_outliers").size_value();
+            total_chasm_skipped += bo.at("seam_chasm_skipped").size_value();
+            if (bi > 0) {
+                const double sp95 = bo.at("seam_err_um_p95").number();
+                max_seam_p95 = std::max(max_seam_p95, sp95);
+                check(sp95 < 10.0, "control9c seam p95 too high: " + std::to_string(sp95));
+            }
+        }
+        const Array xyz = load_array(out_dir / "xyz.npy");
+        const Array nrm = load_array(out_dir / "normals.npy");
+        const Array msk = load_array(out_dir / "mask.npy");
+        const std::size_t h = msk.shape[0], w = msk.shape[1];
+        std::size_t covered = 0;
+        for (double m : msk.data) if (m > 0.0) ++covered;
+        // Expected circumference ~ 2*pi*180 = 1131 um (~113 px), height ~ 560 um (~56 px) -> ~6300 px.
+        const std::size_t expected_px = static_cast<std::size_t>(std::llround((2.0 * kPi * 180.0 / sp) * (56.0)));
+        check(covered >= expected_px * 4 / 5,
+              "control9c coverage too low: " + std::to_string(covered) + " < 80% of " + std::to_string(expected_px));
+        double max_st = 1.0;
+        std::size_t align_neg = 0;
+        int orient = 0;
+        for (std::size_t r = 1; r < h; ++r) {
+            for (std::size_t c = 1; c < w; ++c) {
+                const std::size_t a = (r - 1) * w + c - 1;
+                const std::size_t b = (r - 1) * w + c;
+                const std::size_t cc = r * w + c;
+                const std::size_t d = r * w + c - 1;
+                auto chk = [&](std::size_t i0, std::size_t i1, std::size_t i2) {
+                    const Vec p0{xyz.data[i0 * 3 + 0], xyz.data[i0 * 3 + 1], xyz.data[i0 * 3 + 2]};
+                    const Vec p1{xyz.data[i1 * 3 + 0], xyz.data[i1 * 3 + 1], xyz.data[i1 * 3 + 2]};
+                    const Vec p2{xyz.data[i2 * 3 + 0], xyz.data[i2 * 3 + 1], xyz.data[i2 * 3 + 2]};
+                    const Vec u{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+                    const Vec v{p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]};
+                    const Vec fn{u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+                    const double jac = std::hypot(fn[0], std::hypot(fn[1], fn[2]));
+                    check(jac > 0.0 && std::isfinite(jac), "control9c degenerate stitched tri");
+                    const double uu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2];
+                    const double vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+                    const double uv = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+                    const double maj = std::sqrt(0.5 * (uu + vv + std::hypot(uu - vv, 2.0 * uv)));
+                    max_st = std::max(max_st, std::max(maj / sp, sp * maj / jac));
+                    for (std::size_t q : {i0, i1, i2}) {
+                        const double al = (nrm.data[q * 3 + 0] * fn[0] +
+                                           nrm.data[q * 3 + 1] * fn[1] +
+                                           nrm.data[q * 3 + 2] * fn[2]) / jac;
+                        if (!orient) orient = al > 0.0 ? 1 : -1;
+                        if (!(orient * al > 0.0)) ++align_neg;
+                    }
+                };
+                if (msk.data[a] > 0.0 && msk.data[cc] > 0.0) {
+                    if (msk.data[b] > 0.0) chk(a, b, cc);
+                    if (msk.data[d] > 0.0) chk(cc, d, a);
+                } else if (msk.data[b] > 0.0 && msk.data[d] > 0.0) {
+                    if (msk.data[a] > 0.0) chk(d, a, b);
+                    if (msk.data[cc] > 0.0) chk(b, cc, d);
+                }
+            }
+        }
+        check(align_neg == 0, "control9c stitched align_neg=" + std::to_string(align_neg));
+        check(max_st <= 1.45, "control9c stitched max_grid_stretch=" + std::to_string(max_st));
+        std::cout << "control9c PASS: bands=3 grid=" << h << "x" << w
+                  << " covered=" << covered << " outliers=" << total_outliers
+                  << " chasm_skip=" << total_chasm_skipped
+                  << " seam_p95_um=" << max_seam_p95 << " max_st=" << max_st << '\n';
+    }
 }
 
 }  // namespace

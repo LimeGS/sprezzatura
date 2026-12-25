@@ -97,11 +97,11 @@ Tensor Engine<Exec>::attention(const Tensor& qkv, const Buffer& q_weight, const 
         if (times.on) { exec.wait(); times.lap(-1); }
         auto q = exec.allocate(rows*width*2), k = exec.allocate(rows*width*2), v = exec.allocate(rows*width*2);
         auto out = exec.allocate(rows*width*2);
-        if constexpr (requires { exec.split_heads_bf16(op::Span{}, op::Map{}, Size{}, Size{}, Size{}, Size{}, Size{}, Size{}, static_cast<const float*>(nullptr), static_cast<const float*>(nullptr), static_cast<const float*>(nullptr), static_cast<const float*>(nullptr), float{}, static_cast<void*>(nullptr), static_cast<void*>(nullptr), static_cast<void*>(nullptr)); }) {
+        if constexpr (requires { exec.split_heads_bf16(op::Span{}, op::Map{}, Size{}, Size{}, Size{}, Size{}, Size{}, Size{}, static_cast<const float*>(nullptr), static_cast<const float*>(nullptr), static_cast<const float*>(nullptr), static_cast<const float*>(nullptr), float{}, static_cast<void*>(nullptr), static_cast<void*>(nullptr), static_cast<void*>(nullptr), Size{}); }) {
             if (fused_bf16) {
                 exec.split_heads_bf16(span(qkv), map(qkv), heads, width, r.prefix, r.grid[0], r.grid[1], r.grid[2],
                                       raw<float>(q_weight.data), raw<float>(k_weight.data),
-                                      raw<float>(r.frequencies.data), rope_cs, eps, q.get(), k.get(), v.get());
+                                      raw<float>(r.frequencies.data), rope_cs, eps, q.get(), k.get(), v.get(), rows);
                 if (times.on) { exec.wait(); times.lap(0); }
                 if (exec.attend_bf16(q.get(), k.get(), v.get(), out.get(), s.n, heads, tokens, width,
                                      1/std::sqrt(float(width)))) {

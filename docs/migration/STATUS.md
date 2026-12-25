@@ -2774,5 +2774,40 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     PASS (all 15 notebooks, `max_error_sheets = 4.87e-8`, `max_stretch =
     1.0000019`, `NUMERICAL_CHECKS_PASSED`). Independent diff review
     (`Compact Disk & Notebook Diff Reviewer`): `APPROVE_WITH_MINOR_NOTES`.
+- **Real-GPU `main` (`504f941`) validation, bug fixes, and RTX 4090 smoke
+  re-verification (see `PARIS4_REPORT.md` Section 6.7; Vast.ai instances
+  `67878517`, `67899901`, `67901852` all destroyed, `0` active):**
+  - Full `3.686 mm` (`192`-plane) Paris4 run on RTX 4090 (`m=130949`, `cuDNN 9.1`,
+    `WF_NN_CUDNN_FRONTEND=1`): `SPZOBS1` `4.75 GB` (`16.4x` compression),
+    5-band Schwarz `fp32` seams `|res| p95 = 0.0388–0.0422`,
+    `relative_windings med_slope = 0.9862` (`adj = 0.1274`,
+    `pair = 0.2544 / 0.7580 / 1.4370`), `turn_mid_amg_L-100` (`253 s`,
+    `st_gt15 = 0`, `align_neg = 0`, `ct le20um = 95.02%`, official `col 21`
+    `abs_perp_med = 5.66 um`).
+  - Fixed all 6 issues exposed: `NDHWC` `fine` FP32 `NCDHW` mismatch
+    (`serve.cpp`, `engine.hpp`), `b <-> fine` cross-stream `wait()` handoffs
+    (`surface.cpp`), `split_heads_bf16` missing `s.n` batch size (`cuda.cu`,
+    `engine_tokens.hpp`), cuDNN `Find` OOM enum detection + `pool->release()` +
+    heuristic/`DeviceExhausted` fallback (`cuda.cu`), `synchronise()`
+    `100.6 GB` RAM spike (`winding_stream.cpp`), and `z_band_planes` 360° ring
+    1D-along-`U` residual warp + chasm guards (`sheet_extract.cpp`).
+  - Local `build/release` (`WF_WERROR=ON`): `workflow_winding_stream_test`,
+    `workflow_sheet_extract_test` (`control9c`: `seam_p95=0.986 um`,
+    `max_st=1.191`, `align_neg=0`), `workflow_observations_test`,
+    `workflow_prepare_grid_test`, and `selftest cpu fp32 first/last` PASS.
+  - Real RTX 4090 re-check: `nn_cuda_bf16_test` PASS (`first` & `last`,
+    `batch=2` vs `batch=1` BF16 SDPA parity, FP32 `fine` interop),
+    `selftest cuda:0 bf16 first` 33/33 PASS (`bf16 last` still fails on
+    transposed conv `BAD_PARAM`, not used by WSM v3), and 32-window Paris4
+    matrix all `rc=0` with `184` edges, `0` frustrated, `32/32` signs,
+    `aff <= 0.008%`, `flux <= 0.32%`. Updated
+    `notebooks/00_end_to_end/01_full_scroll_pipeline.ipynb` defaults to
+    `INFERENCE_LAYOUT=first`, `SPREZZATURA_NN_ALGORITHMS=heuristic`, and
+    `batch:2` (`first_heur_b1=3.78`, `first_heur_b2=3.72` vs
+    `last_heur_b1=2.46 win/s`).
+  - Archived outside Git at
+    `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/main_504f941_gpu_val/`.
+    Patched `z_band_planes` real-GPU re-run and full-3,552-window low-RAM
+    `synchronise()` re-run remain pending.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

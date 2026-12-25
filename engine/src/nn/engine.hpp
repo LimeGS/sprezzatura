@@ -203,7 +203,7 @@ public:
         exec.run(x.shape.count(), op::Activate{span(x), act, slope});
     }
     void add(Tensor& a, const Tensor& b, const Buffer& scale, Act act, float slope) override {
-        need(a.shape == b.shape && (!scale.count || scale.count == a.shape.c), "sum operands differ");
+        need(a.shape == b.shape && a.last == b.last && (!scale.count || scale.count == a.shape.c), "sum operands differ");
         exec.run(a.shape.count(),
                  op::Add{span(a), span(b), map(a), scale.count ? raw<float>(scale.data) : nullptr, act, slope});
     }

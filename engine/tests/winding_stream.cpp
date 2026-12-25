@@ -433,7 +433,7 @@ void sparse_air_case(const Path& root, const Path& self) {
         << R"("ratio":2,"window":32,"overlap":8,"batch":3,"compile":false,"invalid_value":0,)"
         << R"("air_max":0,"model_path":null,"voxel_spacing_um":8.0,"origin_xyz":[0,0,0],)"
         << R"("frame":"synthetic","windows":[)" << windows << "]}";
-    const std::string config = R"({"schema":"sprezzatura-winding-v1","ct":"ct.npy","readers":2,"batch":4,"sparse_air":true})";
+    const std::string config = R"({"schema":"sprezzatura-winding-v1","ct":"ct.npy","readers":2,"batch":4,"sparse_air":true,"robust_sync":true})";
     const auto res = run(sub, self, "flip,flip", config);
     check(res.at("status").str() == "READY", "sparse-air run not ready");
     const auto folder = sub / "plan" / "winding-surface";
@@ -463,6 +463,29 @@ void sparse_air_case(const Path& root, const Path& self) {
     check(reopen.at("status").str() == "READY" && reopen.at("windows_inferred").size_value() == 0,
           "sparse-air sealed reopen failed");
     fs::remove(sub / "deny-start");
+
+    // Verify exact parity of robust_sync sign synchronisation between sparse_air=true and sparse_air=false.
+    const Path sub_dense = root / "sparse-air-dense-ref";
+    fs::create_directories(sub_dense / "plan" / "winding-surface");
+    write_ct(sub_dense);
+    fs::copy_file(folder / "PLAN.json", sub_dense / "plan" / "winding-surface" / "PLAN.json");
+    const std::string dense_config = R"({"schema":"sprezzatura-winding-v1","ct":"ct.npy","readers":2,"batch":4,"sparse_air":false,"robust_sync":true})";
+    const auto dense_res = run(sub_dense, self, "flip,flip", dense_config);
+    check(dense_res.at("status").str() == "READY", "dense robust_sync ref run not ready");
+    const auto dense_manifest = read_json(sub_dense / "plan" / "winding-surface" / "winding_tiles.json");
+    const auto& dense_sync = dense_manifest.at("sync");
+    check(sync.at("overlap_edges").size_value() == dense_sync.at("overlap_edges").size_value(),
+          "sparse-air overlap_edges parity mismatch");
+    check(sync.at("frustrated_edges").size_value() == dense_sync.at("frustrated_edges").size_value(),
+          "sparse-air frustrated_edges parity mismatch");
+    check(std::abs(sync.at("outward").at("flux_xy").number() -
+                   dense_sync.at("outward").at("flux_xy").number()) == 0.0,
+          "sparse-air outward.flux_xy parity mismatch");
+    const auto& sparse_signs = manifest.at("tile_signs").array();
+    const auto& dense_signs = dense_manifest.at("tile_signs").array();
+    check(sparse_signs.size() == dense_signs.size(), "sparse-air sign count parity mismatch");
+    for (Index i = 0; i < sparse_signs.size(); ++i)
+        check(sparse_signs[i].number() == dense_signs[i].number(), "sparse-air tile_sign parity mismatch");
 }
 
 void cases(const Path& root, const Path& self) {

@@ -1199,8 +1199,7 @@ struct CudaExec {
     void split_heads_bf16(op::Span x, op::Map map, std::size_t heads, std::size_t width, std::size_t prefix,
                           std::size_t gd, std::size_t gh, std::size_t gw,
                           const float* qw, const float* kw, const float* freq, const float* rope_cs,
-                          float eps, void* q, void* k, void* v) const {
-        const std::size_t rows = (map.v > 0) ? (map.v * heads * (map.c / (3*heads*width))) : 0;
+                          float eps, void* q, void* k, void* v, std::size_t rows) const {
         if (!rows) return;
         const unsigned blocks = unsigned((rows + 255) / 256);
         split_heads_bf16_kernel<<<blocks, 256, 0, stream>>>(
@@ -1694,30 +1693,94 @@ struct CudaExec {
                 plan.others = cached->second;
                 ++reused;
             } else {
-                int count = 0;
-                const auto collect = [&](const auto& results) {
-                    for (int i = 0; i < count; ++i)
-                        if (results[i].status == CUDNN_STATUS_SUCCESS)
-                            plan.others.emplace_back(int(results[i].algo), results[i].memory);
+                const auto append_unique = [&](const auto& results, int count) {
+                    for (int i = 0; i < count; ++i) {
+                        if (results[i].status != CUDNN_STATUS_SUCCESS) continue;
+                        const int algo = int(results[i].algo);
+                        const std::size_t mem = results[i].memory;
+                        const bool seen = std::any_of(plan.others.begin(), plan.others.end(),
+                                                      [&](const auto& e) { return e.first == algo; });
+                        if (!seen) plan.others.emplace_back(algo, mem);
+                    }
+                };
+                const auto is_oom = [](cudnnStatus_t st) {
+                    if (st == CUDNN_STATUS_ALLOC_FAILED) return true;
+                    const char* msg = cudnnGetErrorString(st);
+                    return msg && (std::strstr(msg, "ALLOCATION_FAILED") != nullptr ||
+                                   std::strstr(msg, "ALLOC_FAILED") != nullptr);
                 };
                 if (layer.transposed) {
                     cudnnConvolutionBwdDataAlgoPerf_t results[CUDNN_CONVOLUTION_BWD_DATA_ALGO_COUNT];
                     constexpr int limit = CUDNN_CONVOLUTION_BWD_DATA_ALGO_COUNT;
-                    dnn(heuristic ? cudnnGetConvolutionBackwardDataAlgorithm_v7(dnn_handle, state.filter, plan.x,
-                                                state.conv, plan.y, limit, &count, results)
-                                  : cudnnFindConvolutionBackwardDataAlgorithm(dnn_handle, state.filter, plan.x,
-                                                state.conv, plan.y, limit, &count, results),
-                        "choose a transposed convolution algorithm");
-                    collect(results);
+                    const auto query_heuristic = [&] {
+                        int count = 0;
+                        const cudnnStatus_t st = cudnnGetConvolutionBackwardDataAlgorithm_v7(
+                            dnn_handle, state.filter, plan.x, state.conv, plan.y, limit, &count, results);
+                        if (st == CUDNN_STATUS_SUCCESS) append_unique(results, count);
+                        return st;
+                    };
+                    if (heuristic) {
+                        dnn(query_heuristic(), "choose a transposed convolution algorithm");
+                    } else {
+                        int count = 0;
+                        cudnnStatus_t st = cudnnFindConvolutionBackwardDataAlgorithm(
+                            dnn_handle, state.filter, plan.x, state.conv, plan.y, limit, &count, results);
+                        if (is_oom(st)) {
+                            wait();
+                            workspace.reset();
+                            workspace_bytes = 0;
+                            pool->release();
+                            cudaGetLastError();
+                            st = cudnnFindConvolutionBackwardDataAlgorithm(
+                                dnn_handle, state.filter, plan.x, state.conv, plan.y, limit, &count, results);
+                        }
+                        if (st == CUDNN_STATUS_SUCCESS) {
+                            append_unique(results, count);
+                            (void)query_heuristic();
+                        } else if (is_oom(st)) {
+                            cudaGetLastError();
+                            std::fprintf(stderr, "sprezzatura-nn: cuDNN algorithm search ran out of device memory; falling back to heuristic\n");
+                            dnn(query_heuristic(), "choose a transposed convolution algorithm");
+                        } else {
+                            dnn(st, "choose a transposed convolution algorithm");
+                        }
+                    }
                 } else {
                     cudnnConvolutionFwdAlgoPerf_t results[CUDNN_CONVOLUTION_FWD_ALGO_COUNT];
                     constexpr int limit = CUDNN_CONVOLUTION_FWD_ALGO_COUNT;
-                    dnn(heuristic ? cudnnGetConvolutionForwardAlgorithm_v7(dnn_handle, plan.x, state.filter,
-                                                state.conv, plan.y, limit, &count, results)
-                                  : cudnnFindConvolutionForwardAlgorithm(dnn_handle, plan.x, state.filter,
-                                                state.conv, plan.y, limit, &count, results),
-                        "choose a convolution algorithm");
-                    collect(results);
+                    const auto query_heuristic = [&] {
+                        int count = 0;
+                        const cudnnStatus_t st = cudnnGetConvolutionForwardAlgorithm_v7(
+                            dnn_handle, plan.x, state.filter, state.conv, plan.y, limit, &count, results);
+                        if (st == CUDNN_STATUS_SUCCESS) append_unique(results, count);
+                        return st;
+                    };
+                    if (heuristic) {
+                        dnn(query_heuristic(), "choose a convolution algorithm");
+                    } else {
+                        int count = 0;
+                        cudnnStatus_t st = cudnnFindConvolutionForwardAlgorithm(
+                            dnn_handle, plan.x, state.filter, state.conv, plan.y, limit, &count, results);
+                        if (is_oom(st)) {
+                            wait();
+                            workspace.reset();
+                            workspace_bytes = 0;
+                            pool->release();
+                            cudaGetLastError();
+                            st = cudnnFindConvolutionForwardAlgorithm(
+                                dnn_handle, plan.x, state.filter, state.conv, plan.y, limit, &count, results);
+                        }
+                        if (st == CUDNN_STATUS_SUCCESS) {
+                            append_unique(results, count);
+                            (void)query_heuristic();
+                        } else if (is_oom(st)) {
+                            cudaGetLastError();
+                            std::fprintf(stderr, "sprezzatura-nn: cuDNN algorithm search ran out of device memory; falling back to heuristic\n");
+                            dnn(query_heuristic(), "choose a convolution algorithm");
+                        } else {
+                            dnn(st, "choose a convolution algorithm");
+                        }
+                    }
                 }
                 if (plan.others.empty()) {
                     need(false, x.half ? "cuDNN has no bfloat16 convolution on this GPU; use fp32"
@@ -1760,7 +1823,15 @@ struct CudaExec {
 #endif
         const float one = 1, zero = 0;
         for (;;) {
-            ensure_workspace(plan.workspace);
+            try {
+                ensure_workspace(plan.workspace);
+            } catch (const DeviceExhausted&) {
+                if (plan.others.empty()) throw;
+                plan.algorithm = plan.others.front().first;
+                plan.workspace = plan.others.front().second;
+                plan.others.erase(plan.others.begin());
+                continue;
+            }
             const cudnnStatus_t status = layer.transposed
                 ? cudnnConvolutionBackwardData(dnn_handle, &one, state.filter, state.weight.get(), plan.x, x.data.get(),
                                                state.conv, cudnnConvolutionBwdDataAlgo_t(plan.algorithm),
@@ -1769,6 +1840,7 @@ struct CudaExec {
                                           state.conv, cudnnConvolutionFwdAlgo_t(plan.algorithm), workspace.get(),
                                           plan.workspace, &zero, plan.y, y.data.get());
             if (status == CUDNN_STATUS_SUCCESS) break;
+            cudaGetLastError();
             if (plan.others.empty())
                 throw std::runtime_error(
                     std::string("cuDNN convolution: ") + cudnnGetErrorString(status) + " (" +

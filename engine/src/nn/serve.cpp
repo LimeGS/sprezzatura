@@ -492,7 +492,7 @@ struct Winding {
                                checkpoint.sha256, quantization.accelerate);
                 std::cerr << "Winding precision profile " << quantization.sha << '\n';
             }
-            if (precision == "bf16") fine = make_backend(device, "fp32", layout());
+            if (precision == "bf16" || layout() == "last") fine = make_backend(device, "fp32", "first");
             second = std::make_unique<SurfaceNet>(Loader(*backend, weights, name),
                                                   fine ? *fine : *backend, weights, grid, turns, input);
             std::cerr << "sprezzatura-nn: " << name << ", phasor lattice " << grid << ", " << scale << " input, "

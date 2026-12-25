@@ -4493,8 +4493,45 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
             const std::size_t bw = b_grid.mask.shape[1];
             double ca = 1.0, sa = 0.0, tx = 0.0, ty = 0.0;
             std::size_t seam_matches = 0;
+            std::size_t seam_outliers = 0;
+            std::size_t seam_chasm_skipped = 0;
             double rot_deg = 0.0, seam_med = 0.0, seam_p95 = 0.0, seam_max = 0.0;
             double band_n_sgn = 1.0;
+            bool has_warp = false;
+            double u_warp_lo = 0.0, u_warp_hi = 0.0, step_u = 1.0;
+            std::vector<double> warp_bx, warp_by, warp_u_img;
+            auto eval_1d = [&](const std::vector<double>& vals, double u) {
+                const std::size_t nb = vals.size();
+                if (nb == 0) return 0.0;
+                if (nb == 1 || u <= u_warp_lo) return vals.front();
+                if (u >= u_warp_hi) return vals.back();
+                const double f = (u - u_warp_lo) / step_u;
+                const std::size_t k = std::min(static_cast<std::size_t>(std::floor(f)), nb - 2);
+                const double alpha = f - static_cast<double>(k);
+                return vals[k] * (1.0 - alpha) + vals[k + 1] * alpha;
+            };
+            auto warp_fwd = [&](double mu, double mv) -> UV {
+                if (!has_warp) return {mu, mv};
+                return {mu + eval_1d(warp_bx, mu), mv + eval_1d(warp_by, mu)};
+            };
+            auto warp_inv = [&](double wu, double wv) -> UV {
+                if (!has_warp) return {wu, wv};
+                double mu = wu;
+                if (wu <= warp_u_img.front()) {
+                    mu = u_warp_lo + (wu - warp_u_img.front());
+                } else if (wu >= warp_u_img.back()) {
+                    mu = u_warp_hi + (wu - warp_u_img.back());
+                } else {
+                    const auto it = std::upper_bound(warp_u_img.begin(), warp_u_img.end(), wu);
+                    const std::size_t k1 = std::min(
+                        static_cast<std::size_t>(it - warp_u_img.begin()), warp_u_img.size() - 1);
+                    const std::size_t k0 = (k1 > 0) ? (k1 - 1) : 0;
+                    const double d_img = warp_u_img[k1] - warp_u_img[k0];
+                    const double alpha = d_img > 1e-12 ? (wu - warp_u_img[k0]) / d_img : 0.0;
+                    mu = u_warp_lo + (static_cast<double>(k0) + alpha) * step_u;
+                }
+                return {mu, wv - eval_1d(warp_by, mu)};
+            };
 
             if (first_band) {
                 grid = std::move(b_grid);
@@ -4683,27 +4720,145 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
                         errs = eval_errs(ca, sa, tx, ty);
                     }
                 }
-                for (double err : errs) seam_max = std::max(seam_max, err);
-                seam_med = percentile(errs, 0.5);
-                seam_p95 = percentile(errs, 0.95);
+                const double b_um_w = static_cast<double>(bw - 1) * pitch_um;
+                const double b_um_h = static_cast<double>(bh - 1) * pitch_um;
+                const double rigid_med = percentile(errs, 0.5);
+                const double warp_inlier_thr = std::min(
+                    std::max(4.0 * rigid_med, 4.0 * pitch_um),
+                    std::max(2000.0, 0.05 * b_um_w));
+                std::vector<Corr> inlier_corrs;
+                inlier_corrs.reserve(corrs.size());
+                for (std::size_t i = 0; i < corrs.size(); ++i) {
+                    if (errs[i] <= warp_inlier_thr) inlier_corrs.push_back(corrs[i]);
+                    else ++seam_outliers;
+                }
+                double rigid_u_lo = std::numeric_limits<double>::infinity();
+                double rigid_u_hi = -std::numeric_limits<double>::infinity();
+                for (const auto& corner : std::array<UV, 4>{{{0.0, 0.0}, {b_um_w, 0.0},
+                                                             {0.0, b_um_h}, {b_um_w, b_um_h}}}) {
+                    const double mu = ca * corner[0] - sa * corner[1] + tx;
+                    rigid_u_lo = std::min(rigid_u_lo, mu);
+                    rigid_u_hi = std::max(rigid_u_hi, mu);
+                }
+                const double u_span = rigid_u_hi - rigid_u_lo;
+                if (inlier_corrs.size() >= 16 && u_span >= 4.0 * pitch_um) {
+                    u_warp_lo = rigid_u_lo;
+                    u_warp_hi = rigid_u_hi;
+                    const double bin_w = std::max(8.0 * pitch_um, 160.0);
+                    const std::size_t nbins = std::clamp<std::size_t>(
+                        static_cast<std::size_t>(std::ceil(u_span / bin_w)) + 1, 2, 512);
+                    step_u = u_span / static_cast<double>(nbins - 1);
+                    std::vector<std::vector<double>> bins_x(nbins), bins_y(nbins);
+                    for (const auto& cr : inlier_corrs) {
+                        const double mu = ca * cr.sx - sa * cr.sy + tx;
+                        const double mv = sa * cr.sx + ca * cr.sy + ty;
+                        const long long raw_k = std::llround((mu - u_warp_lo) / step_u);
+                        const std::size_t k = static_cast<std::size_t>(
+                            std::clamp<long long>(raw_k, 0, static_cast<long long>(nbins - 1)));
+                        bins_x[k].push_back(cr.dx - mu);
+                        bins_y[k].push_back(cr.dy - mv);
+                    }
+                    std::size_t pop_min = 2;
+                    bool any_pop = false;
+                    for (std::size_t k = 0; k < nbins; ++k) {
+                        if (bins_x[k].size() >= 2) { any_pop = true; break; }
+                    }
+                    if (!any_pop) pop_min = 1;
+                    warp_bx.assign(nbins, 0.0);
+                    warp_by.assign(nbins, 0.0);
+                    std::vector<std::size_t> pop_idx;
+                    pop_idx.reserve(nbins);
+                    for (std::size_t k = 0; k < nbins; ++k) {
+                        if (bins_x[k].size() >= pop_min) {
+                            warp_bx[k] = percentile(bins_x[k], 0.5);
+                            warp_by[k] = percentile(bins_y[k], 0.5);
+                            pop_idx.push_back(k);
+                        }
+                    }
+                    if (!pop_idx.empty()) {
+                        for (std::size_t k = 0; k < pop_idx.front(); ++k) {
+                            warp_bx[k] = warp_bx[pop_idx.front()];
+                            warp_by[k] = warp_by[pop_idx.front()];
+                        }
+                        for (std::size_t k = pop_idx.back() + 1; k < nbins; ++k) {
+                            warp_bx[k] = warp_bx[pop_idx.back()];
+                            warp_by[k] = warp_by[pop_idx.back()];
+                        }
+                        for (std::size_t p = 0; p + 1 < pop_idx.size(); ++p) {
+                            const std::size_t k0 = pop_idx[p], k1 = pop_idx[p + 1];
+                            const double denom = static_cast<double>(k1 - k0);
+                            for (std::size_t k = k0 + 1; k < k1; ++k) {
+                                const double a = static_cast<double>(k - k0) / denom;
+                                warp_bx[k] = warp_bx[k0] * (1.0 - a) + warp_bx[k1] * a;
+                                warp_by[k] = warp_by[k0] * (1.0 - a) + warp_by[k1] * a;
+                            }
+                        }
+                        std::vector<double> tmp_x(nbins), tmp_y(nbins);
+                        for (int pass = 0; pass < 3; ++pass) {
+                            tmp_x[0] = warp_bx[0]; tmp_x[nbins - 1] = warp_bx[nbins - 1];
+                            tmp_y[0] = warp_by[0]; tmp_y[nbins - 1] = warp_by[nbins - 1];
+                            for (std::size_t k = 1; k + 1 < nbins; ++k) {
+                                tmp_x[k] = 0.25 * warp_bx[k - 1] + 0.5 * warp_bx[k] + 0.25 * warp_bx[k + 1];
+                                tmp_y[k] = 0.25 * warp_by[k - 1] + 0.5 * warp_by[k] + 0.25 * warp_by[k + 1];
+                            }
+                            warp_bx.swap(tmp_x);
+                            warp_by.swap(tmp_y);
+                        }
+                        const double max_step = 0.15 * step_u;
+                        for (std::size_t k = 1; k < nbins; ++k) {
+                            warp_bx[k] = std::clamp(warp_bx[k], warp_bx[k - 1] - max_step, warp_bx[k - 1] + max_step);
+                            warp_by[k] = std::clamp(warp_by[k], warp_by[k - 1] - max_step, warp_by[k - 1] + max_step);
+                        }
+                        for (std::size_t k = nbins - 1; k > 0; --k) {
+                            warp_bx[k - 1] = std::clamp(warp_bx[k - 1], warp_bx[k] - max_step, warp_bx[k] + max_step);
+                            warp_by[k - 1] = std::clamp(warp_by[k - 1], warp_by[k] - max_step, warp_by[k] + max_step);
+                        }
+                        warp_u_img.resize(nbins);
+                        for (std::size_t k = 0; k < nbins; ++k) {
+                            warp_u_img[k] = u_warp_lo + static_cast<double>(k) * step_u + warp_bx[k];
+                        }
+                        has_warp = true;
+                    }
+                }
+                std::vector<double> stat_errs;
+                if (!inlier_corrs.empty()) {
+                    stat_errs.reserve(inlier_corrs.size());
+                    for (const auto& cr : inlier_corrs) {
+                        const double mu = ca * cr.sx - sa * cr.sy + tx;
+                        const double mv = sa * cr.sx + ca * cr.sy + ty;
+                        const UV wuv = warp_fwd(mu, mv);
+                        stat_errs.push_back(std::hypot(wuv[0] - cr.dx, wuv[1] - cr.dy));
+                    }
+                } else {
+                    stat_errs = errs;
+                }
+                for (double err : stat_errs) seam_max = std::max(seam_max, err);
+                seam_med = percentile(stat_errs, 0.5);
+                seam_p95 = percentile(stat_errs, 0.95);
 
                 const double g_u1 = g_u0 + static_cast<double>(gw - 1) * pitch_um;
                 const double g_v1 = g_v0 + static_cast<double>(gh - 1) * pitch_um;
-                const double b_um_w = static_cast<double>(bw - 1) * pitch_um;
-                const double b_um_h = static_cast<double>(bh - 1) * pitch_um;
                 double min_u = g_u0, max_u = g_u1, min_v = g_v0, max_v = g_v1;
                 double b_min_u = std::numeric_limits<double>::infinity();
                 double b_max_u = -std::numeric_limits<double>::infinity();
                 double b_min_v = std::numeric_limits<double>::infinity();
                 double b_max_v = -std::numeric_limits<double>::infinity();
-                for (const auto& corner : std::array<UV, 4>{{{0.0, 0.0}, {b_um_w, 0.0},
-                                                             {0.0, b_um_h}, {b_um_w, b_um_h}}}) {
-                    const double mu = ca * corner[0] - sa * corner[1] + tx;
-                    const double mv = sa * corner[0] + ca * corner[1] + ty;
-                    b_min_u = std::min(b_min_u, mu); b_max_u = std::max(b_max_u, mu);
-                    b_min_v = std::min(b_min_v, mv); b_max_v = std::max(b_max_v, mv);
-                    min_u = std::min(min_u, mu); max_u = std::max(max_u, mu);
-                    min_v = std::min(min_v, mv); max_v = std::max(max_v, mv);
+                auto expand_bbox = [&](double lx, double ly) {
+                    const double mu = ca * lx - sa * ly + tx;
+                    const double mv = sa * lx + ca * ly + ty;
+                    const UV wuv = warp_fwd(mu, mv);
+                    b_min_u = std::min(b_min_u, wuv[0]); b_max_u = std::max(b_max_u, wuv[0]);
+                    b_min_v = std::min(b_min_v, wuv[1]); b_max_v = std::max(b_max_v, wuv[1]);
+                    min_u = std::min(min_u, wuv[0]); max_u = std::max(max_u, wuv[0]);
+                    min_v = std::min(min_v, wuv[1]); max_v = std::max(max_v, wuv[1]);
+                };
+                constexpr std::size_t kEdgeSamples = 64;
+                for (std::size_t s = 0; s <= kEdgeSamples; ++s) {
+                    const double frac = static_cast<double>(s) / static_cast<double>(kEdgeSamples);
+                    expand_bbox(frac * b_um_w, 0.0);
+                    expand_bbox(frac * b_um_w, b_um_h);
+                    expand_bbox(0.0, frac * b_um_h);
+                    expand_bbox(b_um_w, frac * b_um_h);
                 }
                 const std::ptrdiff_t left_pad = min_u < g_u0
                     ? static_cast<std::ptrdiff_t>(std::ceil((g_u0 - min_u) / pitch_um)) : 0;
@@ -4746,12 +4901,25 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
                 const std::size_t c_end = std::min(
                     next_w, static_cast<std::size_t>(std::ceil((b_max_u - next_u0) / pitch_um)) + 1);
                 const double z_span = std::max(actual_z_hi - actual_z_lo, 1e-9);
+                auto orig_at = [&](std::size_t rr, std::size_t cc, Vec& xyz_out) {
+                    if (rr < static_cast<std::size_t>(top_pad) || cc < static_cast<std::size_t>(left_pad)) return false;
+                    const std::size_t gr = rr - static_cast<std::size_t>(top_pad);
+                    const std::size_t gc = cc - static_cast<std::size_t>(left_pad);
+                    if (gr >= gh || gc >= gw) return false;
+                    const std::size_t opid = gr * gw + gc;
+                    if (!(grid.mask.data[opid] > 0.0)) return false;
+                    xyz_out = {grid.xyz.data[opid * 3 + 0],
+                               grid.xyz.data[opid * 3 + 1],
+                               grid.xyz.data[opid * 3 + 2]};
+                    return true;
+                };
                 for (std::size_t r = r_beg; r < r_end; ++r) {
                     const double mv = next_v0 + static_cast<double>(r) * pitch_um;
-                    const double dv = mv - ty;
                     for (std::size_t c = c_beg; c < c_end; ++c) {
                         const double mu = next_u0 + static_cast<double>(c) * pitch_um;
-                        const double du = mu - tx;
+                        const UV rm = warp_inv(mu, mv);
+                        const double du = rm[0] - tx;
+                        const double dv = rm[1] - ty;
                         double fc = (ca * du + sa * dv) / pitch_um;
                         double fr = (-sa * du + ca * dv) / pitch_um;
                         if (fc < -1e-6 || fr < -1e-6 ||
@@ -4794,6 +4962,26 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
                         b_nrm = scale(normalize_or(b_nrm, {0.0, 0.0, 1.0}), band_n_sgn);
                         const std::size_t pid = r * next_w + c;
                         if (!(next_grid.mask.data[pid] > 0.0)) {
+                            bool chasm = false;
+                            for (int dr = -1; dr <= 1 && !chasm; ++dr) {
+                                for (int dc = -1; dc <= 1; ++dc) {
+                                    if (dr == 0 && dc == 0) continue;
+                                    const std::ptrdiff_t nr = static_cast<std::ptrdiff_t>(r) + dr;
+                                    const std::ptrdiff_t nc = static_cast<std::ptrdiff_t>(c) + dc;
+                                    if (nr < 0 || nc < 0) continue;
+                                    Vec n_xyz{};
+                                    if (orig_at(static_cast<std::size_t>(nr), static_cast<std::size_t>(nc), n_xyz)) {
+                                        if (std::sqrt(norm2(sub(b_xyz, n_xyz))) > 2.5 * pitch_um) {
+                                            chasm = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            if (chasm) {
+                                ++seam_chasm_skipped;
+                                continue;
+                            }
                             for (int d = 0; d < 3; ++d) {
                                 next_grid.xyz.data[pid * 3 + d] = b_xyz[d];
                                 next_grid.normals.data[pid * 3 + d] = b_nrm[d];
@@ -4806,6 +4994,12 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
                             const Vec o_nrm{next_grid.normals.data[pid * 3 + 0],
                                             next_grid.normals.data[pid * 3 + 1],
                                             next_grid.normals.data[pid * 3 + 2]};
+                            const double sep = std::sqrt(norm2(sub(b_xyz, o_xyz)));
+                            const double n_cos = dot(o_nrm, b_nrm);
+                            if (sep > 2.5 * pitch_um || n_cos < 0.0) {
+                                ++seam_chasm_skipped;
+                                continue;
+                            }
                             const double t = std::clamp((0.5 * (o_xyz[2] + b_xyz[2]) - actual_z_lo) / z_span, 0.0, 1.0);
                             const double alpha = 0.5 * (1.0 - std::cos(kPi * t));
                             const Vec m_xyz = add(scale(o_xyz, 1.0 - alpha), scale(b_xyz, alpha));
@@ -4861,7 +5055,8 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
                     const double ly = uv_loc[1] - b_min_v0;
                     const double mu = ca * lx - sa * ly + tx;
                     const double mv = sa * lx + ca * ly + ty;
-                    extracted.mesh.uv.push_back({mu, mv});
+                    const UV wuv = warp_fwd(mu, mv);
+                    extracted.mesh.uv.push_back(wuv);
                 }
                 for (const auto& f : b_ext.mesh.faces) {
                     extracted.mesh.faces.push_back({v_base + f[0], v_base + f[1], v_base + f[2]});
@@ -4878,6 +5073,8 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
                 {"flipped_faces", json_size(b_align.flipped_faces)},
                 {"stretch_p95", json_num(b_align.stretch_p95)},
                 {"seam_matches", json_size(seam_matches)},
+                {"seam_outliers", json_size(seam_outliers)},
+                {"seam_chasm_skipped", json_size(seam_chasm_skipped)},
                 {"seam_rot_deg", json_num(rot_deg)},
                 {"seam_err_um_med", json_num(seam_med)},
                 {"seam_err_um_p95", json_num(seam_p95)},

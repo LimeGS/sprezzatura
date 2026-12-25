@@ -157,6 +157,7 @@ SurfaceMaps SurfaceNet::forward(const Tensor& ct) const {
     const std::size_t g = grid, cells = g*g*g;
     auto refined_in = b.build_refinement_input(feat, x, ct, base, out.band, phase96, g,
                                                cue_weight_dev, cue_bias_dev, cues);
+    if (refined_in.data && &fine != &b) b.wait();
     if (!refined_in.data) {
         const auto input = refinement_input(b.phasor_pool(feat, x, ct, base, out.band, g),
                                             b.area_pool(phase96, {g, g, g}), s.n, feat.shape.c);
@@ -186,7 +187,9 @@ SurfaceMaps SurfaceNet::forward(const Tensor& ct) const {
         }
         delta = fine.resize(fine.resize(fine.exact({s.n, 1, g, g, g}, values.data()), half), full);
     }
+    if (&fine != &b) fine.wait();
     b.add(base, delta, {}, Act::none);
+    if (&fine != &b) b.wait();
     out.phase = std::move(base);
     out.coarse = std::move(phase96);
     return out;

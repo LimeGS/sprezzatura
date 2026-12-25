@@ -853,6 +853,136 @@ All Section 6.6 checks are local synthetic / `sm_75` verifications only; real
 **`NO_GO / BLOCKED`**, `physical_registration = PENDING`, and
 `physical_acceptance = false`.
 
+### 6.7 Real-GPU `main` (`504f941`) validation, production bug fixes, and RTX 4090 re-verification
+
+Merged `feat/paris4-cuda-mg-pcg` (`60027d2`) into `main` at **`504f941`** and
+validated the full `3.686 mm` (`192`-plane, `19.2 um`) Paris4 pipeline on a
+rented Vast.ai RTX 4090 (`67878517`, `m=130949`, `cuDNN 9.1`, `WF_NN_CUDNN_FRONTEND=1`,
+now destroyed; logs archived outside Git at
+`/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/main_504f941_gpu_val/out_logs/`):
+
+- **End-to-end `504f941` pipeline results (vs `m:11695` baseline):**
+  - Build & self-tests: `13/13` `paris4_wsm_ridge_global_cuda --self-test` PASS,
+    `paris4_validate_scroll_physical --self-test` PASS.
+  - WSM v3 (`3,552` windows, `1,110` air, `first + heuristic + batch=1`, `bf16`,
+    `GRAD_FP32=1`, `sparse_air`, `fast_fsync`, `robust_sync`): **`579.4 s`**
+    (`4.21` non-air win/s on 1× 4090), `77.78 GB` raw `.npz`.
+  - Sign sync (with temporary low-RAM patch on remote scratch copy): `148.3 s`,
+    `overlap_edges = 22,927`, `frustrated_edges = 474` (`2.07%`),
+    `99.990%` affinity weight satisfied (`61,778,729.75 / 61,785,046.42`).
+  - `SPZOBS1` (`--pack-compact --prob-peaks`): **`4.75 GB`**
+    (`4,749,050,679 B`, `208 s`, **`16.4x` compression** vs raw `.npz`).
+  - Automated 5-band Schwarz (`--from-compact --schwarz-bands --out-dtype fp32`,
+    `coarse_ds = 2`, `16.4 GB` VRAM, `5.79 GB` stitched `<f4`): raw `delta=0`
+    seams `|res| med = 0.0050–0.0054`, `p95 = 0.0388–0.0422` (tighter than
+    `m:11695` `0.044–0.050`).
+  - Official ground-truth evaluation (non-fitting):
+    - **`relative_windings` (`n=21` cols) `med_slope`:** `0.9073` -> **`0.9862`**
+      (`cid=92: 0.9862`, `93: 1.0015`, `5: 1.0090`, `180: 1.0339`,
+      `97: 0.9769`, `95: 0.9338`, `96: 0.9226`, `94: 0.9103`).
+    - **`relative_windings` `adj_abs_err` (`n=194`):** `med = 0.1274`
+      (`-17.7%` vs `0.1548`), `p95 = 0.4326`, `gt0.50 = 7`.
+    - **`relative_windings` `pair_abs_err` (`n=2456`):** `med = 0.2544`,
+      `p95 = 0.7580`, `max = 1.4370` (`3.1x–3.5x` lower than `0.7830 / 2.6675 / 3.9138`).
+    - **`same_windings` (`n=25`, `468` pts):** cross-seam `med = 0.1971`,
+      `p95 = 0.3818`, `gt0.50 = 1` (intra `z=[8704,8792)`: `med = 0.0942`).
+  - Full `192`-plane (`3.686 mm`) `extract-sheet` + physical audit:
+    - **`turn_mid_amg_L-100` (parallel AMG, no `z_band_planes`):** **`253 s`**,
+      `1,158,914` tris, **`st_gt15_count = 0` (`max = 1.481`)**,
+      **`align_neg = 0` (`min = +0.506`)**, `degenerate_tris = 0`,
+      `ct_ridge le20um = 95.02%` (`|s_near| med = 4 um`), Z seams
+      `19.30–19.41 um` vs interior `19.34 um`, and official `same_windings col 21`
+      (`n=19`) **`abs_perp_med = 5.66 um` (`p95 = 25.62 um`, `max = 27.26 um`)**.
+    - Unpatched `z_band_planes = 72, z_overlap_planes = 16` (`L=-101/-100/-99`,
+      `L=-71`): CT `95.27–96.61%`, `col 21: 5.43 um`, `neg_count = 2/4005` and
+      `1/4012`, **but** branch-cut / drift stitching caused `st>1.5 = 1.33–7.05%`,
+      `align_neg = 168–36,040`, and `max_grid_stretch = 19.2–2143.4`.
+
+- **Production bugs found on `504f941` and fixed in this patch:**
+  1. **`INFERENCE_LAYOUT=last` (`NDHWC`) crash (`serve.cpp`, `engine.hpp`):**
+     `fine` backend was created with `layout()` (`last=true`) while
+     `refinement_input_gpu` / `refine_knots_gpu` / `project` emit FP32 `NCDHW`.
+     Fixed by creating `fine = make_backend(device, "fp32", "first")` whenever
+     `precision == "bf16" || layout() == "last"`, and asserting `a.last == b.last`
+     in `Engine::add()`.
+  2. **Cross-stream data race between `b` and `fine` (`surface.cpp`):**
+     added `wait()` handoffs before `fine` consumes `refined_in`, before `b`
+     consumes `delta`, and before `delta` returns to `fine`'s pool when `&fine != &b`.
+  3. **`batch > 1` silent corruption (`cuda.cu`, `engine_tokens.hpp`):**
+     `CudaExec::split_heads_bf16` dropped `s.n` (computing `rows = map.v * heads`),
+     leaving samples `n >= 1` uninitialized in VRAM under BF16 SDPA (5×–33×
+     divergence). Fixed by passing `rows = s.n * heads * tokens` explicitly.
+  4. **cuDNN `Find` OOM recovery (`cuda.cu`):**
+     added `is_oom()` detection (checking `CUDNN_STATUS_ALLOC_FAILED` and
+     `ALLOCATION_FAILED`/`ALLOC_FAILED` error text rather than `#ifdef` on a C
+     `enum`), `wait(); workspace.reset(); workspace_bytes = 0; pool->release();
+     cudaGetLastError();` retry once, heuristic fallback, and `DeviceExhausted`
+     fallback across `plan.others`.
+  5. **`winding_stream.cpp:synchronise()` `100.6 GB` RAM spike:**
+     early-returned `0` for `is_air` in `coupling()`, dropped the 5 zero-filled
+     sparse-air vector allocations, and cleared/shrank `gradient` right after
+     `outward_sums()`.
+  6. **`z_band_planes` 360° ring stitching (`sheet_extract.cpp`):**
+     added fold-free 1D-along-`U` binned median residual warp (Lipschitz clamped
+     `0.15 * step_u`, binary-search inverse) and branch-cut chasm guards
+     (`2.5 * pitch_um` / `n_cos < 0` overlap guard, `2.5 * pitch_um` 8-neighbor
+     fill guard) plus `seam_outliers` and `seam_chasm_skipped` fields.
+     `seam_err_um_med`/`p95`/`max` now report post-warp residuals on rigid
+     inliers (with excluded outliers counted separately in `seam_outliers`).
+
+- **Local & real RTX 4090 re-verification of the fixes:**
+  - Local `build/release` (`WF_WERROR=ON`, `WF_STRICT_CONVERSIONS=ON`, 0 warnings):
+    `workflow_winding_stream_test` (with `sparse_air` + `robust_sync` exact
+    parity vs dense), `workflow_sheet_extract_test` (`control9b`:
+    `seam_p95_um=2.959e-11 max_st=1.00109`; new `control9c` closed 360° wavy
+    ring: `bands=3 grid=58x120 covered=6226 outliers=3 chasm_skip=0
+    seam_p95_um=0.985501 max_st=1.19115 align_neg=0`),
+    `workflow_observations_test`, `workflow_prepare_grid_test`,
+    `sprezzatura-nn selftest cpu fp32 first/last` (33/33), and
+    `notebooks_test.sh`: all PASS.
+  - Real RTX 4090 (`67899901` + `67901852`, `m=138228`, `cuDNN 9.1`,
+    `WF_NN_CUDNN_FRONTEND=1`, both destroyed, `0` active instances; logs at
+    `post_fix_smoke_matrix.log` and `post_fix_smoke_v2.log`):
+    - **`nn_cuda_bf16_test`**: **PASS** (both `first` and `last`, `batch=2` vs
+      `batch=1` BF16 SDPA parity, cross-backend FP32 `fine` -> BF16 `base` `add`).
+    - **`sprezzatura-nn selftest cuda:0 bf16 first`**: `33/33` PASS.
+      *(Note: `selftest cuda:0 bf16 last` still fails on `transposed` conv
+      `CUDNN_STATUS_BAD_PARAM`; WSM v3 has no transposed convolutions, whereas
+      `QualNet` / `fibres` uses `first` layout by default.)*
+    - **32 real Paris4 windows (`320x576x576`, `nonzero=100%`, `bf16`,
+      `GRAD_FP32=1`, `sparse_air=true`, `robust_sync=true`, `184` edges):**
+
+| Cell | `rc` | `frust` | `aff` (`diff` vs `first_heur_b1`) | `flux_xy` (`diff`) | `signs` | `load_s` | `net_infer_s` | `win/s` |
+| --- | ---: | ---: | --- | --- | ---: | ---: | ---: | ---: |
+| `first_heur_b1` | 0 | 0 | `957,784.33` (`+0.000%`) | `-12,680,757.4` (`+0.000%`) | `32/32` | `5.24 s` | **`8.48 s`** | **`3.78`** |
+| `first_heur_b2` | 0 | 0 | `957,765.81` (`-0.002%`) | `-12,720,979.5` (`-0.317%`) | `32/32` | `5.30 s` | **`8.60 s`** | **`3.72`** |
+| `first_heur_b4` | 0 | 0 | `957,765.81` (`-0.002%`) | `-12,720,979.5` (`-0.317%`) | `32/32` | `5.35 s` | `10.41 s` | `3.07` |
+| `first_shar_b4` | 0 | 0 | `957,765.92` (`-0.002%`) | `-12,720,970.9` (`-0.317%`) | `32/32` | `5.33 s` | `12.94 s`* | `2.47`* |
+| `last_heur_b1` | 0 | 0 | `957,860.88` (`+0.008%`) | `-12,671,398.5` (`+0.074%`) | `32/32` | `5.51 s` | `13.02 s` | `2.46` |
+| `last_heur_b2` | 0 | 0 | `957,851.57` (`+0.007%`) | `-12,671,454.4` (`+0.073%`) | `32/32` | `5.45 s` | `13.04 s` | `2.45` |
+| `last_heur_b4` | 0 | 0 | `957,850.83` (`+0.007%`) | `-12,671,474.1` (`+0.073%`) | `32/32` | `5.39 s` | `13.77 s` | `2.32` |
+| `last_shar_b2` | 0 | 0 | `957,851.57` (`+0.007%`) | `-12,671,452.3` (`+0.073%`) | `32/32` | `5.33 s` | `14.03 s`* | `2.28`* |
+| `last_shar_b4` | 0 | 0 | `957,850.83` (`+0.007%`) | `-12,671,473.8` (`+0.073%`) | `32/32` | `5.53 s` | `14.56 s`* | `2.20`* |
+
+  *\*`shared` cells include one-time `cudnnFind` search cost; retry after
+  `pool->release(); cudaGetLastError();` let both `first_shar_b4` and
+  `last_shar_b4` finish `cudnnFind` without falling back to heuristic.
+  The 9 rows show unique `(layout, algo, batch)` configs across the 11 total
+  passing invocations (`5/5` in `post_fix_smoke_v2` plus `6/6` steady-state
+  `heuristic` repeats, repeating `first_heur_b1` and `last_heur_b2`).*
+  Because `first + heuristic` (`NCDHW`) was **`1.54x` faster** than `last`
+  (`NDHWC`) on RTX 4090 cuDNN 9.1 (and avoids the `bf16 last` transposed-conv
+  issue), `notebooks/00_end_to_end/01_full_scroll_pipeline.ipynb` defaults were
+  updated to `INFERENCE_LAYOUT=first`, `SPREZZATURA_NN_ALGORITHMS=heuristic`,
+  and `batch:2`.
+
+- **Remaining gates:** real-GPU re-run of patched `z_band_planes` on Paris4
+  `L=-101/-100/-99/-71` and low-RAM `synchronise()` on full `3,552`-window
+  `p14_z384` remain unexecuted (covered locally by `control9c` and
+  `workflow_winding_stream_test`). Strict `audit-surface (0.05, 1.5)` still
+  fails (`projection error`), so status remains **`NO_GO / BLOCKED`**,
+  `physical_registration = PENDING`, and `physical_acceptance = false`.
+
 ## 7. Evidence registry
 
 | Evidence directory | Key result | Manifest SHA-256 | Independent review |
@@ -871,6 +1001,7 @@ All Section 6.6 checks are local synthetic / `sm_75` verifications only; real
 | `m11695_cuda_integrated/sheet_extract_v3_z384/` (outside Git) | Milestones 1–3: Stage-2 `pixel_max_stretch` guard (`align_neg=0` on all 9 `p12` sheets), 3-turn CT validation, 2-Level Schwarz `3.686 mm` solve (`seams p95=0.044..0.050`, `same_windings 0.8124->0.1790`), `2.15 mm` all-3-seams & `1.61 mm` tall sheets + 3 PNG artifacts | JSON/logs/scripts/PNGs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v3_z384/` | `APPROVE_WITH_MINOR_NOTES` (`Stage2 Stretch & Z384 Diff Reviewer`; post-review fixes verified locally and on `m:11695`; Low #5 `s1_maj` behavior preserved; `/mnt` archive checked by parent) |
 | Local `build/release` + `GTX 1660` `sm_75` (Section 6.5) | Unbiased `prob_peaks` (`165/165`, `1.25`), Stage-1+2 `mesh_max_stretch` (`control8e`), `surface_amg.hpp` (`control9a`), Z-band stitching (`control9b`, `3.68e-11 um`), automated `--schwarz-bands` (`12/12` CUDA self-test, `res_err=0`), C++20 `validate_scroll_physical.cpp --self-test` | Local command outputs only; real Paris4 GPU run pending | `APPROVE_WITH_MINOR_NOTES` (`Whole-Scroll Fixes Diff Reviewer`; initial 3 Medium + Low fixes and C++20 audit port rechecked) |
 | Local `build/release` + `GTX 1660` `sm_75` (Section 6.6) | `SPZOBS1` compact slabs (`12 B/obs`), `--out-dtype fp32` (`13/13` CUDA self-test, `f32_err=0`, `band_diff=1.95e-4`, `ds_diff=1.24e-4`), optimized `01_full_scroll_pipeline.ipynb` + `common.sh` + `fixtures.cpp` fix | Local command outputs only; real whole-scroll GPU run pending | `APPROVE_WITH_MINOR_NOTES` (`Compact Disk & Notebook Diff Reviewer`; 3 Medium + targeted Low fixes rechecked) |
+| `main_504f941_gpu_val/` (outside Git, Section 6.7) | Real RTX 4090 `3.686 mm` validation (`rel med_slope=0.9862`, `pair_err=0.2544`, `SPZOBS1=4.75 GB / 16.4x`, `turn_mid_amg` `0` tris `>1.5`, `col 21=5.66 um`) + 6 bug fixes + post-fix 32-window RTX 4090 matrix (9 unique configs across 11 passing runs, `aff <= 0.008%`, `flux <= 0.32%`, `32/32` signs, `first_heur_b1=3.78 win/s`, `nn_cuda_bf16_test PASS`) | Logs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/main_504f941_gpu_val/` | `APPROVE_WITH_MINOR_NOTES` (`Post-Val GPU Fixes Diff Reviewer`; post-review 4 surgical fixes rechecked locally; `/mnt` unmounted in reviewer sandbox) |
 
 State records are mirrored in `records/state.json` under
 `parity_b16108f.fibre_turns.paris4_band` and in

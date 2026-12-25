@@ -465,7 +465,7 @@ cmd_extract() {
     local level_list=()
     if [[ $levels_spec == auto:* ]]; then
         local n_auto=${levels_spec#auto:}
-        [[ $n_auto =~ ^[0-9]+$ ]] && ((n_auto >= 1)) || fail "invalid auto:N spec: $levels_spec"
+        [[ $n_auto =~ ^[1-9][0-9]*$ ]] || fail "invalid auto:N spec: $levels_spec"
         mapfile -t level_list < <(jq -er --argjson n "$n_auto" '
             .field_range as $r |
             ($r.p05 // $r.min) as $lo | ($r.p95 // $r.max) as $hi |

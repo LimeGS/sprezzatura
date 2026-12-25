@@ -9741,7 +9741,7 @@
           "colab_workflow": "PASS (all 15 notebooks + cache_checks)",
           "phase_ab_cli_and_nb_e2e_2x_sm75": "PASS (run_whole_scroll.sh auto:2 + notebook 2-level TARGET_LEVELS, audit_failures=0, max_error_sheets<=0.0308, max_stretch<=1.0059, NUMERICAL_CHECKS_PASSED, physical_acceptance=false)"
         },
-        "independent_diff_review": "APPROVE_WITH_MINOR_NOTES (Phase A/B & Superband Diff Reviewer; 2 High, 3 Medium, 2 Low fixes + jq -e hardening applied and rechecked)",
+        "independent_diff_review": "APPROVE_WITH_MINOR_NOTES (Phase A/B & Superband Diff Reviewer; 2 High, 3 Medium, 2 Low fixes + jq -e hardening applied and rechecked); APPROVE (PHerc1447 Notebook Diff Reviewer on out-of-the-box PHerc1447 + CUDA_DEVICES=auto + SUPERBAND_Z=1024 + TARGET_LEVELS=auto:3 notebook defaults and 3-mesh 2x GTX 1660 E2E)",
         "real_pherc1447_gpu_run": "PENDING"
       }
     }

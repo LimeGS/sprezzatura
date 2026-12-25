@@ -37,14 +37,15 @@ audit() {
 volume() {
     local ct=$work/ct.npy
     settings SYNTHETIC_SMOKE=false USE_FIBRES=false OBSERVATIONS=ct CT_SUBPATH="${ct#"$run"/}" \
+        SOLVER_DEVICE=cpu MODEL_DEVICE=cpu COMPACT_WHOLE_SCROLL=false SHEET_LOCK=false \
         LEVEL_SPACING_UM=1 FIELD_SPACING_UM=1 SLAB_CELLS=2 GLOBAL_SWEEPS=8 OFFSETS_UM=-1,0,1
     audit
     settings FIELD_SPACING_UM=2
     reject prep-plan 'equal field and CT spacing'
     local tile=$run/test.npz manifest=$run/winding_tiles.json
     (cd "$run"; "$scratch/build/notebooks/fixtures" winding 2; zip -q test.npz ./*.npy)
-    jq -n --arg sha "$(sha256sum < "$tile" | cut -c1-64)" '
-        {schema:"winding-tiles-v1",frame:"PHerc0175A/20250521115057",spacing_xyz:[2,2,2],voxel_um:2,tile_signs:[1],
+    jq -n --arg sha "$(sha256sum < "$tile" | cut -c1-64)" --arg frame "$scroll/$scan" '
+        {schema:"winding-tiles-v1",frame:$frame,spacing_xyz:[2,2,2],voxel_um:2,tile_signs:[1],
          tiles:[{id:"linear",origin_xyz:[0,0,0],shape_zyx:[4,6,32],path:"test.npz",sha256:$sha}]}' > "$manifest"
     local pin
     pin=$(sha256sum < "$manifest" | cut -c1-64)
@@ -243,7 +244,9 @@ for book in notebooks/*/*.ipynb; do
     cell params
     settings DRIVE_ROOT="$scratch/runs" SYNTHETIC_SMOKE=true
     cell bootstrap
-    run=$scratch/runs/PHerc0175A/20250521115057
+    scroll=$(awk -F= '$1=="SCROLL_ID"{print $2}' "$state.params")
+    scan=$(awk -F= '$1=="SCAN_ID"{print $2}' "$state.params")
+    run=$scratch/runs/$scroll/$scan
     mapfile -t stages < <(jq -r '[.cells[]|select(.cell_type=="code")|.id][2:][]' "$book")
     ((${#stages[@]} > 0))
     for id in "${stages[@]}"; do cell "$id"; done

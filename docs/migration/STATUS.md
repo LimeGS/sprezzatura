@@ -2849,5 +2849,16 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     1.0059`, `NUMERICAL_CHECKS_PASSED`, `physical_acceptance = false`): PASS.
     Independent diff review (`Phase A/B & Superband Diff Reviewer`):
     `APPROVE_WITH_MINOR_NOTES`. Real `PHerc1447` GPU run pending.
+  - Configured `notebooks/00_end_to_end/01_full_scroll_pipeline.ipynb`
+    out-of-the-box for `PHerc1447` (`8.64 um` CT / `17.28 um` field,
+    `CUDA_DEVICES=auto` respecting `CUDA_VISIBLE_DEVICES`,
+    `COMPACT_WHOLE_SCROLL=true`, `SUPERBAND_Z=1024`, `SUPERBAND_HALO=96`,
+    `DELETE_RAW_NPZ=true`, `Z_BAND_PLANES=72`, `Z_OVERLAP_PLANES=16`,
+    `SHEET_LOCK=true`, `TARGET_LEVELS=auto:3`, pinned WSM v3 SHA-256,
+    delegating Phase A to `run_whole_scroll.sh solve` and rendering per-sheet
+    previews in Step 6). `notebooks_test.sh`, `colab_workflow.sh`, and 3-mesh
+    `auto:3` `2x GTX 1660` E2E (`3/3 NUMERICAL_CHECKS_PASSED`,
+    `max_error_sheets <= 0.0377`, `max_stretch <= 1.0070`): PASS. Independent
+    diff review (`PHerc1447 Notebook Diff Reviewer`): `APPROVE`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

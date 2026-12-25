@@ -1210,7 +1210,8 @@ inline uint64_t write_compact_slab_slice(
     size_t global_z0, size_t global_z1,
     size_t ny, size_t nx,
     double ox, double oy, double oz, double sp, double unobs_w,
-    const BandIngestResult& band, size_t local_z_off) {
+    const BandIngestResult& band, size_t local_z_off,
+    size_t dy_off = 0, size_t dx_off = 0, float sign_scale = 1.0f) {
     check(global_z1 >= global_z0 + 1, "write_compact_slab requires z1 > z0");
     check(global_z1 <= std::numeric_limits<uint32_t>::max() &&
               ny <= std::numeric_limits<uint32_t>::max() &&
@@ -1219,14 +1220,15 @@ inline uint64_t write_compact_slab_slice(
     const size_t pl = ny * nx;
     check(pl <= std::numeric_limits<uint32_t>::max(), "compact slab plane exceeds uint32_t xy_idx");
     const size_t nz = global_z1 - global_z0;
-    check(local_z_off + nz <= band.nz && band.ny == ny && band.nx == nx,
+    check(local_z_off + nz <= band.nz && dy_off + band.ny <= ny && dx_off + band.nx <= nx,
           "compact slab source slice out of bounds");
+    const size_t src_pl = band.ny * band.nx;
 
     std::vector<uint64_t> offsets(nz + 1, 0);
     for (size_t z = 0; z < nz; ++z) {
-        const size_t base = (local_z_off + z) * pl;
+        const size_t base = (local_z_off + z) * src_pl;
         uint64_t cnt = 0;
-        for (size_t xy = 0; xy < pl; ++xy) {
+        for (size_t xy = 0; xy < src_pl; ++xy) {
             if (band.O[base + xy]) ++cnt;
         }
         offsets[z + 1] = offsets[z] + cnt;
@@ -1250,19 +1252,23 @@ inline uint64_t write_compact_slab_slice(
             static_cast<std::streamsize>(offsets.size() * sizeof(uint64_t)));
     std::vector<CompactRecord> rec_buf;
     for (size_t z = 0; z < nz; ++z) {
-        const size_t base = (local_z_off + z) * pl;
+        const size_t base = (local_z_off + z) * src_pl;
         rec_buf.clear();
         rec_buf.reserve(static_cast<size_t>(offsets[z + 1] - offsets[z]));
-        for (size_t xy = 0; xy < pl; ++xy) {
-            const size_t i = base + xy;
-            if (!band.O[i]) continue;
-            CompactRecord r{};
-            r.xy_idx = static_cast<uint32_t>(xy);
-            r.tx_h = f32_to_f16(band.Tx[i]);
-            r.ty_h = f32_to_f16(band.Ty[i]);
-            r.tz_h = f32_to_f16(band.Tz[i]);
-            r.w_h = f32_to_f16(band.W[i]);
-            rec_buf.push_back(r);
+        for (size_t sy = 0; sy < band.ny; ++sy) {
+            const size_t dst_row = (dy_off + sy) * nx + dx_off;
+            const size_t src_row = base + sy * band.nx;
+            for (size_t sx = 0; sx < band.nx; ++sx) {
+                const size_t i = src_row + sx;
+                if (!band.O[i]) continue;
+                CompactRecord r{};
+                r.xy_idx = static_cast<uint32_t>(dst_row + sx);
+                r.tx_h = f32_to_f16(sign_scale * band.Tx[i]);
+                r.ty_h = f32_to_f16(sign_scale * band.Ty[i]);
+                r.tz_h = f32_to_f16(sign_scale * band.Tz[i]);
+                r.w_h = f32_to_f16(band.W[i]);
+                rec_buf.push_back(r);
+            }
         }
         if (!rec_buf.empty()) {
             f.write(reinterpret_cast<const char*>(rec_buf.data()),
@@ -1358,7 +1364,27 @@ inline void query_compact_manifest_dims(
     ox = m.ox; oy = m.oy; oz = m.oz; sp = m.sp;
 }
 
-inline uint64_t pack_winding_manifest_to_compact(
+struct CompactGridSpec {
+    bool enabled = false;
+    size_t full_nz = 0, full_ny = 0, full_nx = 0;
+    double ox = 0.0, oy = 0.0, oz = 0.0;
+};
+
+struct CompactPackResult {
+    uint64_t bytes_written = 0;
+    size_t slabs_written = 0;
+    size_t global_z0 = 0;
+    size_t global_z1 = 0;
+    int sign_applied = 1;
+    bool sign_aligned = false;
+    size_t overlap_shared = 0;
+    double overlap_cos = 1.0;
+};
+
+inline BandIngestResult ingest_compact_manifest_band(
+    const std::string& compact_dir, size_t z0, size_t z1);
+
+inline CompactPackResult pack_winding_manifest_to_compact(
     const std::string& manifest_path,
     size_t z0, size_t z1,
     const std::string& compact_dir,
@@ -1367,36 +1393,162 @@ inline uint64_t pack_winding_manifest_to_compact(
     double prob_threshold = 0.2,
     bool apply_prob_peaks = false,
     size_t chunk_planes = 128,
-    size_t* slabs_written = nullptr) {
-    size_t full_nz = 0, full_ny = 0, full_nx = 0;
+    const CompactGridSpec& grid_spec = {},
+    bool align_sign = false) {
+    size_t sb_nz = 0, sb_ny = 0, sb_nx = 0;
     double min_ox = 0.0, min_oy = 0.0, min_oz = 0.0, voxel_um = 0.0;
-    query_winding_manifest_dims(manifest_path, full_nz, full_ny, full_nx, min_ox, min_oy, min_oz, voxel_um);
-    check(z1 >= z0 + 2 && z1 <= full_nz, "invalid [z0, z1) for --pack-compact");
+    query_winding_manifest_dims(manifest_path, sb_nz, sb_ny, sb_nx, min_ox, min_oy, min_oz, voxel_um);
+    check(z1 >= z0 + 2 && z1 <= sb_nz, "invalid [z0, z1) for --pack-compact");
     check(chunk_planes >= 2, "chunk_planes must be >= 2");
     std::filesystem::create_directories(compact_dir);
 
     CompactManifest m;
     const std::string mpath = compact_dir + "/compact_manifest.json";
-    if (std::filesystem::is_regular_file(mpath)) {
+    const bool has_existing = std::filesystem::is_regular_file(mpath);
+    if (has_existing) {
         m = load_compact_manifest(compact_dir);
-        check(m.full_nz == full_nz && m.full_ny == full_ny && m.full_nx == full_nx &&
-                  std::abs(m.ox - min_ox) <= 1e-9 && std::abs(m.oy - min_oy) <= 1e-9 &&
-                  std::abs(m.oz - min_oz) <= 1e-9 && std::abs(m.sp - voxel_um) <= 1e-9 &&
+        check(std::abs(m.sp - voxel_um) <= 1e-9 &&
                   std::abs(m.unobs_w - unobs_w) <= 1e-12 && m.prob_peaks == apply_prob_peaks,
-              "existing compact_manifest.json metadata mismatch");
+              "existing compact_manifest.json spacing/weight/prob_peaks mismatch");
+        if (grid_spec.enabled) {
+            check(m.full_nz == grid_spec.full_nz && m.full_ny == grid_spec.full_ny &&
+                      m.full_nx == grid_spec.full_nx &&
+                      std::abs(m.ox - grid_spec.ox) <= 1e-6 &&
+                      std::abs(m.oy - grid_spec.oy) <= 1e-6 &&
+                      std::abs(m.oz - grid_spec.oz) <= 1e-6,
+                  "existing compact_manifest.json differs from --compact-grid");
+        } else if (!align_sign) {
+            check(m.full_nz == sb_nz && m.full_ny == sb_ny && m.full_nx == sb_nx &&
+                      std::abs(m.ox - min_ox) <= 1e-9 && std::abs(m.oy - min_oy) <= 1e-9 &&
+                      std::abs(m.oz - min_oz) <= 1e-9,
+                  "existing compact_manifest.json metadata mismatch");
+        }
+    } else if (grid_spec.enabled) {
+        check(grid_spec.full_nz >= 2 && grid_spec.full_ny >= 2 && grid_spec.full_nx >= 2,
+              "invalid --compact-grid dimensions");
+        m.full_nz = grid_spec.full_nz; m.full_ny = grid_spec.full_ny; m.full_nx = grid_spec.full_nx;
+        m.ox = grid_spec.ox; m.oy = grid_spec.oy; m.oz = grid_spec.oz;
+        m.sp = voxel_um; m.unobs_w = unobs_w; m.prob_peaks = apply_prob_peaks;
     } else {
-        m.full_nz = full_nz; m.full_ny = full_ny; m.full_nx = full_nx;
-        m.ox = min_ox; m.oy = min_oy; m.oz = min_oz; m.sp = voxel_um;
-        m.unobs_w = unobs_w; m.prob_peaks = apply_prob_peaks;
+        m.full_nz = sb_nz; m.full_ny = sb_ny; m.full_nx = sb_nx;
+        m.ox = min_ox; m.oy = min_oy; m.oz = min_oz;
+        m.sp = voxel_um; m.unobs_w = unobs_w; m.prob_peaks = apply_prob_peaks;
     }
 
+    auto offset_idx = [&](double src_o, double dst_o, size_t src_n, size_t dst_n, const char* axis) -> size_t {
+        const double rel = (src_o - dst_o) / voxel_um;
+        const double rnd = std::round(rel);
+        check(std::isfinite(rel) && rnd >= -1e-4 && rnd <= double(dst_n) && std::abs(rel - rnd) <= 1e-3,
+              std::string("super-band origin not aligned to compact grid along ") + axis);
+        const size_t off = static_cast<size_t>(std::max(0.0, rnd));
+        check(off <= dst_n && src_n <= dst_n - off,
+              std::string("super-band extent exceeds compact grid along ") + axis);
+        return off;
+    };
+    const size_t dx = offset_idx(min_ox, m.ox, sb_nx, m.full_nx, "x");
+    const size_t dy = offset_idx(min_oy, m.oy, sb_ny, m.full_ny, "y");
+    const size_t dz = offset_idx(min_oz, m.oz, sb_nz, m.full_nz, "z");
+
+    const size_t gz0 = dz + z0;
+    const size_t gz1 = dz + z1;
+    check(gz1 <= m.full_nz, "global packed Z range exceeds compact grid full_nz");
+
     const size_t halo_fz = apply_prob_peaks ? static_cast<size_t>(std::ceil(500.0 / voxel_um)) : 0;
-    uint64_t total_bytes = 0;
-    size_t count_slabs = 0;
-    for (size_t s0 = z0; s0 < z1; s0 += chunk_planes) {
+    CompactPackResult res;
+    res.global_z0 = gz0;
+    res.global_z1 = gz1;
+
+    size_t write_local_z0 = z0;
+    if (align_sign && !m.slabs.empty()) {
+        for (size_t i = 0; i + 1 < m.slabs.size(); ++i) {
+            check(m.slabs[i].z1 == m.slabs[i + 1].z0,
+                  "existing compact slabs must be contiguous before --align-sign");
+        }
+        const size_t prev_end = m.slabs.back().z1;
+        check(gz1 > prev_end,
+              "--align-sign target range [" + std::to_string(gz0) + "," + std::to_string(gz1) +
+                  ") is already covered by existing slabs ending at z=" + std::to_string(prev_end));
+        check(gz0 < prev_end,
+              "--align-sign requires Z overlap with existing compact slabs ending at z=" +
+                  std::to_string(prev_end) + " (got gz0=" + std::to_string(gz0) + ")");
+        const size_t ov1 = prev_end;
+        const size_t ov0 = std::max({gz0, m.slabs.front().z0, (ov1 > 32) ? (ov1 - 32) : size_t(0)});
+        check(ov0 < ov1, "--align-sign empty overlap window");
+        const size_t ov_nz = ov1 - ov0;
+        const size_t loc_ov0 = ov0 - dz;
+        const size_t loc_ov1 = ov1 - dz;
+        const auto prev_ov = ingest_compact_manifest_band(compact_dir, ov0, ov1);
+        size_t hz0 = (loc_ov0 > halo_fz) ? (loc_ov0 - halo_fz) : 0;
+        size_t hz1 = std::min(sb_nz, loc_ov1 + halo_fz);
+        if (hz1 - hz0 == 1) {
+            if (hz0 > 0) --hz0;
+            else ++hz1;
+        }
+        auto new_ov = ingest_winding_manifest_band(manifest_path, hz0, hz1, confidence_weights,
+                                                   unobs_w, prob_threshold, apply_prob_peaks);
+        if (apply_prob_peaks) {
+            apply_prob_peaks_inplace(new_ov.nz, new_ov.ny, new_ov.nx, new_ov.sp,
+                                     new_ov.P, new_ov.O, new_ov.Tx, new_ov.Ty, new_ov.Tz);
+            new_ov.P.clear();
+            new_ov.P.shrink_to_fit();
+        }
+        const size_t g_pl = m.full_ny * m.full_nx;
+        const size_t s_pl = sb_ny * sb_nx;
+        const size_t loc_off = loc_ov0 - hz0;
+        double dot = 0.0, np2 = 0.0, nn2 = 0.0;
+        size_t n_shared = 0;
+        #pragma omp parallel for reduction(+:dot,np2,nn2,n_shared) schedule(static)
+        for (size_t z = 0; z < ov_nz; ++z) {
+            const size_t p_zb = z * g_pl;
+            const size_t n_zb = (loc_off + z) * s_pl;
+            for (size_t sy = 0; sy < sb_ny; ++sy) {
+                const size_t p_rb = p_zb + (dy + sy) * m.full_nx + dx;
+                const size_t n_rb = n_zb + sy * sb_nx;
+                for (size_t sx = 0; sx < sb_nx; ++sx) {
+                    const size_t pi = p_rb + sx;
+                    const size_t ni = n_rb + sx;
+                    if (!prev_ov.O[pi] || !new_ov.O[ni]) continue;
+                    const double ww = double(prev_ov.W[pi]) * double(new_ov.W[ni]);
+                    if (!(ww > 0.0)) continue;
+                    const double px = double(prev_ov.Tx[pi]), py = double(prev_ov.Ty[pi]), pz = double(prev_ov.Tz[pi]);
+                    const double nxv = double(new_ov.Tx[ni]), nyv = double(new_ov.Ty[ni]), nzv = double(new_ov.Tz[ni]);
+                    dot += ww * (px * nxv + py * nyv + pz * nzv);
+                    np2 += ww * (px * px + py * py + pz * pz);
+                    nn2 += ww * (nxv * nxv + nyv * nyv + nzv * nzv);
+                    ++n_shared;
+                }
+            }
+        }
+        check(n_shared > 0 && np2 > 0.0 && nn2 > 0.0,
+              "--align-sign found zero shared observed voxels with non-zero gradient in overlap z=[" +
+                  std::to_string(ov0) + "," + std::to_string(ov1) + ")");
+        const double denom = std::sqrt(np2) * std::sqrt(nn2);
+        check(denom > 0.0 && std::isfinite(denom), "--align-sign invalid overlap norm");
+        const double cos_sim = dot / denom;
+        check(std::isfinite(cos_sim) && std::abs(cos_sim) >= 0.2,
+              "--align-sign ambiguous overlap correlation cos=" + std::to_string(cos_sim) +
+                  " (n_shared=" + std::to_string(n_shared) + ", expected |cos| >= 0.2)");
+        res.sign_applied = (dot < 0.0) ? -1 : 1;
+        res.sign_aligned = true;
+        res.overlap_shared = n_shared;
+        res.overlap_cos = cos_sim;
+        write_local_z0 = prev_end - dz;
+        res.global_z0 = prev_end;
+    }
+
+    const float sign_scale = static_cast<float>(res.sign_applied);
+    for (size_t s0 = write_local_z0; s0 < z1; s0 += chunk_planes) {
         const size_t s1 = std::min(z1, s0 + chunk_planes);
+        const size_t gs0 = dz + s0;
+        const size_t gs1 = dz + s1;
+        for (const auto& sm : m.slabs) {
+            const bool partial = (sm.z0 < gs0 && sm.z1 > gs0) || (sm.z0 < gs1 && sm.z1 > gs1);
+            check(!partial, "packed slab z=[" + std::to_string(gs0) + "," + std::to_string(gs1) +
+                                ") partially overlaps existing slab z=[" + std::to_string(sm.z0) +
+                                "," + std::to_string(sm.z1) + ")");
+        }
         size_t hz0 = (s0 > halo_fz) ? (s0 - halo_fz) : 0;
-        size_t hz1 = std::min(full_nz, s1 + halo_fz);
+        size_t hz1 = std::min(sb_nz, s1 + halo_fz);
         if (hz1 - hz0 == 1) {
             if (hz0 > 0) --hz0;
             else ++hz1;
@@ -1409,25 +1561,24 @@ inline uint64_t pack_winding_manifest_to_compact(
             slab.P.clear();
             slab.P.shrink_to_fit();
         }
-        const std::string fname = "slab_" + std::to_string(s0) + "_" + std::to_string(s1) + ".spzobs";
+        const std::string fname = "slab_" + std::to_string(gs0) + "_" + std::to_string(gs1) + ".spzobs";
         const std::string fpath = compact_dir + "/" + fname;
         const uint64_t nnz = write_compact_slab_slice(
-            fpath, s0, s1, full_ny, full_nx,
-            min_ox, min_oy, min_oz + double(s0) * voxel_um, voxel_um, unobs_w,
-            slab, s0 - hz0);
-        total_bytes += std::filesystem::file_size(fpath);
+            fpath, gs0, gs1, m.full_ny, m.full_nx,
+            m.ox, m.oy, m.oz + double(gs0) * voxel_um, voxel_um, unobs_w,
+            slab, s0 - hz0, dy, dx, sign_scale);
+        res.bytes_written += std::filesystem::file_size(fpath);
         m.slabs.erase(std::remove_if(m.slabs.begin(), m.slabs.end(),
-                                     [&](const CompactSlabMeta& sm) { return sm.z0 < s1 && sm.z1 > s0; }),
+                                     [&](const CompactSlabMeta& sm) { return sm.z0 >= gs0 && sm.z1 <= gs1; }),
                       m.slabs.end());
-        m.slabs.push_back({s0, s1, fname, nnz});
+        m.slabs.push_back({gs0, gs1, fname, nnz});
         std::sort(m.slabs.begin(), m.slabs.end(), [](const CompactSlabMeta& a, const CompactSlabMeta& b) {
             return a.z0 < b.z0;
         });
         save_compact_manifest(compact_dir, m);
-        ++count_slabs;
+        ++res.slabs_written;
     }
-    if (slabs_written) *slabs_written = count_slabs;
-    return total_bytes;
+    return res;
 }
 
 inline BandIngestResult ingest_compact_manifest_band(

@@ -2826,5 +2826,28 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     and synthetic 20x24x24 cylindrical `2x GTX 1660` E2E (`max_error_sheets =
     0.00776`, `max_stretch = 1.00164`, `NUMERICAL_CHECKS_PASSED`,
     `physical_acceptance = false`): PASS. Real `PHerc1447` GPU run pending.
+- **Incremental `< 2 TB` super-band packing with sign alignment, Phase A/B
+  split, and whole-scroll CLI runner (see `PARIS4_REPORT.md` Section 6.9;
+  local CPU + `2x GTX 1660 sm_75`):**
+  - Added `--compact-grid` and `--align-sign` to `--pack-compact` (XY-inset
+    `dy_off/dx_off`, partial-slab overwrite guards, overlap sign correlation,
+    observed-only percentiles in `SCHWARZ_SUMMARY.json`). CUDA `sm_75`:
+    **13/13 `SELF_TEST=PASS`** (`sb_sign_cos=-1`, `sb_diff=2.93e-05`).
+  - Added streaming `fixtures range` (`notebooks/fixtures.cpp`) and split
+    `01_full_scroll_pipeline.ipynb` `COMPACT_WHOLE_SCROLL` into Phase A
+    (Step 4: infer/pack/solve + `field_range.json`), Phase B (Step 5:
+    `TARGET_LEVELS` multi-level + tiled `tifxyz` extraction), and Step 6
+    (multi-sheet `verify-tifxyz` + `audit-surface`).
+  - Added `benchmarks/paris4/run_whole_scroll.sh` (`solve` with
+    `--superband-z`/`--align-sign`/`--delete-raw-npz`/`--resume` and paged
+    manifest support; `extract` with CSV/`auto:N`, tiled `tifxyz`, strict
+    `--audit`) and updated `benchmarks/paris4/README.md` (`first` + `heuristic`
+    + `batch=2`).
+  - `notebooks_test.sh`, `colab_workflow.sh`, and synthetic 20x24x24 `2x GTX
+    1660` Phase A/B E2E (`run_whole_scroll.sh` + notebook 2-level
+    `audit-summary.json`, `max_error_sheets <= 0.0308`, `max_stretch <=
+    1.0059`, `NUMERICAL_CHECKS_PASSED`, `physical_acceptance = false`): PASS.
+    Independent diff review (`Phase A/B & Superband Diff Reviewer`):
+    `APPROVE_WITH_MINOR_NOTES`. Real `PHerc1447` GPU run pending.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

@@ -9721,6 +9721,28 @@
         },
         "independent_diff_review": "APPROVE_WITH_MINOR_NOTES (Colab Sub-2TB & cuDNN-FE Diff Reviewer; M1-M5 and L1-L5 hardening applied and rechecked locally)",
         "real_pherc1447_gpu_run": "PENDING"
+      },
+      "whole_scroll_phase_ab_and_superband_local": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "53d3f3b",
+        "verification_scope": "LOCAL_CPU_AND_2X_GTX1660_SM75_SYNTHETIC_ONLY",
+        "changes": [
+          "benchmarks/paris4: --compact-grid and --align-sign for incremental <2 TB super-band SPZOBS1 packing with XY-inset support, partial-slab guard, and observed-only range percentiles in SCHWARZ_SUMMARY.json",
+          "notebooks/fixtures.cpp, common.sh, 01_full_scroll_pipeline.ipynb: streaming fixtures range, TARGET_LEVELS, Phase A (Step 4 solve + field_range.json) / Phase B (Step 5 multi-level + tiled tifxyz extract) / Step 6 multi-sheet audit",
+          "benchmarks/paris4/run_whole_scroll.sh and README.md: standalone Linux/multi-GPU solve (--superband-z/--align-sign/--delete-raw-npz/--resume, paged manifests) and extract (CSV/auto:N, tiled tifxyz, strict --audit) CLI runner; fixed stale layout=last doc"
+        ],
+        "tests": {
+          "cpu_solver_werror": "PASS",
+          "cuda_self_test_sm75": "13/13 SELF_TEST=PASS (XY-inset sb_sign_cos=-1, sb_diff=2.93e-05, st_err=9.16e-07)",
+          "notebooks_test": "PASS (all 15 notebooks + ASD-STE100)",
+          "colab_workflow": "PASS (all 15 notebooks + cache_checks)",
+          "phase_ab_cli_and_nb_e2e_2x_sm75": "PASS (run_whole_scroll.sh auto:2 + notebook 2-level TARGET_LEVELS, audit_failures=0, max_error_sheets<=0.0308, max_stretch<=1.0059, NUMERICAL_CHECKS_PASSED, physical_acceptance=false)"
+        },
+        "independent_diff_review": "APPROVE_WITH_MINOR_NOTES (Phase A/B & Superband Diff Reviewer; 2 High, 3 Medium, 2 Low fixes + jq -e hardening applied and rechecked)",
+        "real_pherc1447_gpu_run": "PENDING"
       }
     }
   }

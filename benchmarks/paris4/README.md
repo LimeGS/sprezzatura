@@ -209,10 +209,20 @@ Key CLI flags:
   `--pack-compact <dir>` (streams `--from-winding M Z0 Z1` into `SPZOBS1`
   observed-only slabs at `12 B/observed voxel`, applying `--prob-peaks` at pack
   time, and writes `<dir>/compact_manifest.json`),
+  `--compact-grid <NZ> <NY> <NX> <OX> <OY> <OZ>` (declares the global whole-scroll
+  lattice when incrementally packing overlapping Z super-bands into one shared
+  `<compact_dir>`),
+  `--align-sign` (correlates up to 32 overlapping planes against existing
+  `SPZOBS1` slabs, flips `(-Tx,-Ty,-Tz)` if `dot < 0`, rejects `|cos| < 0.2`,
+  and appends only new Z planes beyond existing coverage),
   `--from-compact <dir> <Z0> <Z1>` (ingests `SPZOBS1` slabs directly into
   single-band or `--schwarz-bands` solves; incompatible with `--from-winding`,
   `--prob-peaks`, and `--ct-pitch`),
   `--out-dtype fp64|fp32` (output `winding.npy` dtype, default `fp64`),
+  `--stitch-out <path.npy>` (streams cosine-blended `--schwarz-bands` field to
+  one `.npy` file and records `stitched_min/max/span` in `SCHWARZ_SUMMARY.json`),
+  `--stitch-mask <path.npy>` (streams `|b1` observed mask from `--from-compact`),
+  `--cleanup-bands` (deletes per-band `winding.npy` and `pins/` after `--stitch-out`),
   `--fork-bands` (uses fork/exec instead of default persistent thread-per-GPU
   workers), `--maxiter <int>`, `--check-every <int>`, `--cuda-graph 0|1`,
   `--src-sp <double>`.
@@ -240,34 +250,53 @@ Uncompressed `96^3` WSM NPZ tiles occupy `42.47 MB` each (`grad_phi_xyz` in
 and writing final `winding.npy` bands in `fp32` keeps peak disk under `2 TB`:
 
 1. Run `sprezzatura winding` per `~2 cm` super-band with
-   `SPREZZATURA_NN_LAYOUT=last`, `SPREZZATURA_NN_GRAD_FP32=1`, `stride=176`,
-   `sparse_air: true`, `fast_fsync: true`, and `robust_sync: true`.
-2. Pack each super-band into `SPZOBS1` with `--prob-peaks`, then remove its raw
-   `.npz` tiles (`~420–450 GB` total with XY crop, `~680 GB` full box). Use a
-   shared `<compact_dir>` only when all super-bands come from one global
-   `winding_tiles.json` lattice with matching `full_nz/ny/nx`, `origin_xyz`,
-   `sp`, `unobs_w`, and `prob_peaks`; otherwise pack each super-band manifest
-   into its own `<compact_dir>`:
+   `SPREZZATURA_NN_PRECISION=bf16`, `SPREZZATURA_NN_LAYOUT=first`,
+   `SPREZZATURA_NN_ALGORITHMS=heuristic`, `SPREZZATURA_NN_GRAD_FP32=1`,
+   `batch=2`, `sparse_air: true`, `fast_fsync: true`, and `robust_sync: true`
+   (`first + heuristic` measured `1.54x` faster than `last` on RTX 4090 cuDNN 9.1).
+2. Pack each overlapping super-band into one shared `<compact_dir>` using
+   `--compact-grid <NZ> <NY> <NX> <OX> <OY> <OZ> --align-sign --prob-peaks`,
+   then delete its raw `.npz` tiles immediately (`~420–450 GB` total with XY
+   crop, `~680 GB` full box):
 
 ```sh
 build/benchmarks/paris4_wsm_ridge_global_cuda \
-  --from-winding <super_band>/winding_tiles.json <Z0> <Z1> \
-  --prob-peaks --pack-compact <compact_dir>
+  --from-winding <super_band>/winding_tiles.json <Z0_local> <Z1_local> \
+  --compact-grid <FULL_NZ> <FULL_NY> <FULL_NX> <OX> <OY> <OZ> \
+  --align-sign --prob-peaks --pack-compact <compact_dir>
 ```
 
 3. Run automated multi-GPU Red-Black 2-Level Schwarz directly from
-   `<compact_dir>` with `--out-dtype fp32` (`~550–560 GB` with XY crop):
+   `<compact_dir>` with `--out-dtype fp32`, `--stitch-out`, `--stitch-mask`,
+   and `--cleanup-bands` (`~550–560 GB` with XY crop):
 
 ```sh
 build/benchmarks/paris4_wsm_ridge_global_cuda \
-  --from-compact <compact_dir> <Z0> <Z1> \
+  --from-compact <compact_dir> 0 <FULL_NZ> \
   --schwarz-bands <out_dir> --schwarz-sweeps 1 --coarse-ds 0 \
-  --out-dtype fp32 --devices 0,1,2,3,4,5,6,7 \
-  --precision mixed --smoother rbgs --fmg 1 --rtol 1e-8 --maxiter 800
+  --out-dtype fp32 --stitch-out <out_dir>/field.npy \
+  --stitch-mask <out_dir>/observed.npy --cleanup-bands \
+  --devices 0,1,2,3 --precision mixed --smoother rbgs --fmg 1 --rtol 1e-8 --maxiter 800
 ```
 
-Peak disk stays near `~1.05 TB` with CT streaming (or `~1.6–1.8 TB` including
-the full `~0.5–0.7 TB` local masked Zarr).
+Or run the full Phase A (`solve`, with automatic `--superband-z` + `--align-sign`
++ `--delete-raw-npz` + `field_range.json`) and Phase B (`extract`, multi-level
+`extract-sheet` + tiled `tifxyz` + optional `audit-surface`) via the CLI runner:
+
+```sh
+benchmarks/paris4/run_whole_scroll.sh solve \
+  --plan <PLAN.json> --ct <scan.zarr/0> \
+  --checkpoint <winding_surface_model_v3.pt> --checkpoint-sha256 <SHA256> \
+  --out <run_dir> --devices 0,1,2,3 --superband-z 1024 --delete-raw-npz --resume
+
+benchmarks/paris4/run_whole_scroll.sh extract \
+  --run <run_dir> --levels auto:5 --z-band-planes 72 --z-overlap-planes 16 \
+  --sheet-lock 1 --audit
+```
+
+Peak disk stays near `~1.05–1.5 TB` with CT streaming (or `~1.6–1.8 TB`
+including a local masked Zarr) when `--superband-z` keeps each active
+super-band below `~0.6 TB` of raw `.npz` tiles.
 
 ### 2-Level Schwarz multi-band coupling & blind audit harness
 

@@ -6,7 +6,9 @@
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <iomanip>
 #include <iostream>
+#include <limits>
 #include <memory>
 #include <numbers>
 #include <png.h>
@@ -180,6 +182,57 @@ Array middle(const char* path) {
     return load_crop(path, {z,0,0}, {z+1,dims[1],dims[2]});
 }
 
+void field_range(const char* field_path, const char* mask_path) {
+    const auto dims = array_shape(field_path);
+    if (dims.size() != 3 || !dims[0] || !dims[1] || !dims[2])
+        throw invalid_argument("expected non-empty ZYX field");
+    if (mask_path && array_shape(mask_path) != dims)
+        throw invalid_argument("mask shape differs from field");
+    const size_t nz = dims[0], ny = dims[1], nx = dims[2];
+    const size_t step_z = max<size_t>(1, nz / 64);
+    const size_t plane = ny * nx;
+    const size_t approx_planes = (nz + step_z - 1) / step_z;
+    const size_t approx_total = approx_planes * plane;
+    const size_t stride = max<size_t>(1, approx_total / 1048576);
+    double lo = numeric_limits<double>::infinity();
+    double hi = -numeric_limits<double>::infinity();
+    size_t sampled_planes = 0;
+    size_t count = 0;
+    vector<double> samples;
+    samples.reserve(min<size_t>(approx_total, 1048576));
+    for (size_t z = 0; z < nz; z += step_z) {
+        const auto f = load_crop(field_path, {z, 0, 0}, {z + 1, ny, nx});
+        Array m;
+        if (mask_path) m = load_crop(mask_path, {z, 0, 0}, {z + 1, ny, nx});
+        for (size_t i = 0; i < f.data.size(); ++i) {
+            if (mask_path && m.data[i] == 0.0) continue;
+            const double v = f.data[i];
+            if (!isfinite(v)) continue;
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+            if (count % stride == 0) samples.push_back(v);
+            ++count;
+        }
+        ++sampled_planes;
+    }
+    if (!count || samples.empty()) throw runtime_error("no finite observed values in field");
+    sort(samples.begin(), samples.end());
+    auto q = [&](double p) {
+        const size_t idx = min(samples.size() - 1, static_cast<size_t>(p * double(samples.size() - 1)));
+        return samples[idx];
+    };
+    cout << setprecision(12)
+         << "{\"shape\":[" << nz << ',' << ny << ',' << nx << "],"
+         << "\"sampled_planes\":" << sampled_planes << ','
+         << "\"count\":" << count << ','
+         << "\"min\":" << lo << ','
+         << "\"p05\":" << q(0.05) << ','
+         << "\"p50\":" << q(0.50) << ','
+         << "\"p95\":" << q(0.95) << ','
+         << "\"max\":" << hi << ','
+         << "\"span\":" << (hi - lo) << "}\n";
+}
+
 void compare(char** args) {
     const auto z = number<size_t>(args[0]), y = number<size_t>(args[1]), x = number<size_t>(args[2]);
     auto truth = grid(z,y,x);
@@ -283,6 +336,7 @@ int main(int argc, char** argv) try {
         for (size_t i = 0; i < a.data.size(); ++i) a.data[i] = 4*(i%64);
         png("0-0.png", a);
     } else if (op == "layer" && argc == 4) layer(argv[2],argv[3]);
+    else if (op == "range" && (argc == 3 || argc == 4)) field_range(argv[2], argc == 4 ? argv[3] : nullptr);
     else if (op == "preview" && (argc == 3 || argc == 4)) {
         auto a = middle(argv[2]);
         png("field.png", a);

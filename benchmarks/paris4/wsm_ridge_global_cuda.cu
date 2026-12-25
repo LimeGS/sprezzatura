@@ -4232,7 +4232,61 @@ static std::vector<double> extract_plane_from_npy_resampled(
     double target_z, double dst_oy, double dst_ox, double dst_sp,
     size_t dst_ny, size_t dst_nx);
 
-static void stitch_schwarz_bands_npy(
+struct StitchStats {
+    double min_val = 0.0;
+    double max_val = 0.0;
+    bool valid = false;
+    bool obs_valid = false;
+    double obs_min = 0.0;
+    double obs_p05 = 0.0;
+    double obs_p50 = 0.0;
+    double obs_p95 = 0.0;
+    double obs_max = 0.0;
+    size_t obs_count = 0;
+};
+
+static void compute_observed_range(const std::string& field_path, const std::string& mask_path, StitchStats& st) {
+    MappedNpy f(field_path, true);
+    MappedNpy m(mask_path, true);
+    if (f.shape().size() != 3 || f.shape() != m.shape()) return;
+    const size_t nz = f.shape()[0], ny = f.shape()[1], nx = f.shape()[2];
+    const size_t pl = ny * nx;
+    const size_t step_z = std::max<size_t>(1, nz / 64);
+    const size_t approx_total = ((nz + step_z - 1) / step_z) * pl;
+    const size_t stride = std::max<size_t>(1, approx_total / 1048576);
+    double lo = std::numeric_limits<double>::infinity();
+    double hi = -std::numeric_limits<double>::infinity();
+    size_t cnt = 0;
+    std::vector<double> samples;
+    samples.reserve(std::min<size_t>(approx_total, 1048576));
+    for (size_t z = 0; z < nz; z += step_z) {
+        const size_t zb = z * pl;
+        for (size_t i = 0; i < pl; ++i) {
+            if (!m.as_u8(zb + i)) continue;
+            const double v = f.as_double(zb + i);
+            if (!std::isfinite(v)) continue;
+            if (v < lo) lo = v;
+            if (v > hi) hi = v;
+            if (cnt % stride == 0) samples.push_back(v);
+            ++cnt;
+        }
+    }
+    if (!cnt || samples.empty()) return;
+    std::sort(samples.begin(), samples.end());
+    auto q = [&](double p) {
+        const size_t idx = std::min(samples.size() - 1, static_cast<size_t>(p * double(samples.size() - 1)));
+        return samples[idx];
+    };
+    st.obs_valid = true;
+    st.obs_min = lo;
+    st.obs_p05 = q(0.05);
+    st.obs_p50 = q(0.50);
+    st.obs_p95 = q(0.95);
+    st.obs_max = hi;
+    st.obs_count = cnt;
+}
+
+static StitchStats stitch_schwarz_bands_npy(
     const wsm_ridge::BandPlan& plan, const std::vector<std::string>& band_npy,
     size_t z_begin, size_t total_nz, size_t ny, size_t nx,
     const std::string& out_dtype, const std::string& out_path);
@@ -5596,9 +5650,124 @@ static int run_self_tests(const SolverConfig& base_cfg) {
             }
         }
         check(st_err < 1e-5, "Control 13 stitched blend err=" + std::to_string(st_err));
+
+        // Verify incremental super-band --compact-grid + --align-sign (with sign-inverted sb1 and XY inset).
+        auto write_test_tile_npz = [&](const std::string& npz_p, size_t tz, size_t ty, size_t tx,
+                                       const std::vector<float>& gxyz, const std::vector<float>& prob,
+                                       const std::vector<float>& fth) {
+            auto make_npy_bytes = [&](const std::vector<size_t>& shp, const float* data, size_t count) {
+                std::ostringstream os;
+                std::string s = "(";
+                for (size_t i = 0; i < shp.size(); ++i) { if (i) s += ", "; s += std::to_string(shp[i]); }
+                if (shp.size() == 1) s += ",";
+                s += ")";
+                std::string hdr = "{'descr': '<f4', 'fortran_order': False, 'shape': " + s + ", }";
+                while ((10 + hdr.size() + 1) % 64 != 0) hdr.push_back(' ');
+                hdr.push_back('\n');
+                os.write("\x93NUMPY", 6);
+                const uint8_t ver[2] = {1, 0};
+                const uint16_t hl = static_cast<uint16_t>(hdr.size());
+                os.write(reinterpret_cast<const char*>(ver), 2);
+                os.write(reinterpret_cast<const char*>(&hl), 2);
+                os.write(hdr.data(), static_cast<std::streamsize>(hdr.size()));
+                os.write(reinterpret_cast<const char*>(data), static_cast<std::streamsize>(count * sizeof(float)));
+                return os.str();
+            };
+            const size_t n = tz * ty * tx;
+            std::vector<float> nxyz(3 * n, 0.0f);
+            for (size_t i = 0; i < n; ++i) {
+                const float gx = gxyz[3 * i + 0], gy = gxyz[3 * i + 1], gz = gxyz[3 * i + 2];
+                const float nm = std::sqrt(gx * gx + gy * gy + gz * gz);
+                if (nm > 1e-12f) { nxyz[3 * i + 0] = gx / nm; nxyz[3 * i + 1] = gy / nm; nxyz[3 * i + 2] = gz / nm; }
+            }
+            std::vector<std::pair<std::string, std::string>> entries = {
+                {"grad_phi_xyz.npy", make_npy_bytes({tz, ty, tx, 3}, gxyz.data(), 3 * n)},
+                {"normal_xyz.npy", make_npy_bytes({tz, ty, tx, 3}, nxyz.data(), 3 * n)},
+                {"surface_prob.npy", make_npy_bytes({tz, ty, tx}, prob.data(), n)},
+                {"feather.npy", make_npy_bytes({tz, ty, tx}, fth.data(), n)}
+            };
+            std::ofstream zf(npz_p, std::ios::binary | std::ios::trunc);
+            check(bool(zf), "open test npz failed: " + npz_p);
+            auto wr16 = [&](uint16_t v) { zf.write(reinterpret_cast<const char*>(&v), 2); };
+            auto wr32 = [&](uint32_t v) { zf.write(reinterpret_cast<const char*>(&v), 4); };
+            for (const auto& [name, body] : entries) {
+                wr32(0x04034b50u); wr16(20); wr16(0); wr16(0); wr16(0); wr16(0);
+                wr32(0); wr32(static_cast<uint32_t>(body.size())); wr32(static_cast<uint32_t>(body.size()));
+                wr16(static_cast<uint16_t>(name.size())); wr16(0);
+                zf.write(name.data(), static_cast<std::streamsize>(name.size()));
+                zf.write(body.data(), static_cast<std::streamsize>(body.size()));
+            }
+            wr32(0x06054b50u); wr16(0); wr16(0); wr16(0); wr16(0); wr32(0); wr32(0); wr16(0);
+            zf.close();
+            check(bool(zf), "write test npz failed: " + npz_p);
+        };
+        const std::string sb_dir = tdir + "/superbands";
+        const std::string sb_cdir = tdir + "/superbands_compact";
+        std::filesystem::create_directories(sb_dir);
+        auto emit_sb = [&](const std::string& tag, size_t z_off, size_t z_len,
+                           size_t y_off, size_t y_len, size_t x_off, size_t x_len, float sgn) {
+            const size_t n = z_len * y_len * x_len;
+            std::vector<float> gxyz(3 * n, 0.0f), prob(n, 0.0f), fth(n, 1.0f);
+            for (size_t z = 0; z < z_len; ++z) {
+                for (size_t y = 0; y < y_len; ++y) {
+                    for (size_t x = 0; x < x_len; ++x) {
+                        const size_t fi = (z_off + z) * cpl + (y_off + y) * cx + (x_off + x);
+                        const size_t li = (z * y_len + y) * x_len + x;
+                        if (full.O[fi]) {
+                            gxyz[3 * li + 0] = sgn * full.Tx[fi];
+                            gxyz[3 * li + 1] = sgn * full.Ty[fi];
+                            gxyz[3 * li + 2] = sgn * full.Tz[fi];
+                            prob[li] = 0.95f;
+                        }
+                    }
+                }
+            }
+            const std::string npz_name = tag + ".npz";
+            write_test_tile_npz(sb_dir + "/" + npz_name, z_len, y_len, x_len, gxyz, prob, fth);
+            std::ofstream mf(sb_dir + "/" + tag + ".json", std::ios::trunc);
+            mf << std::setprecision(15) << "{\"schema\":\"winding-tiles-v1\",\"voxel_um\":" << full.sp
+               << ",\"tile_signs\":[1],\"tiles\":[{\"id\":\"" << tag << "\",\"path\":\"" << npz_name
+               << "\",\"origin_xyz\":[" << (full.ox + double(x_off) * full.sp) << ","
+               << (full.oy + double(y_off) * full.sp) << "," << (full.oz + double(z_off) * full.sp)
+               << "],\"shape_zyx\":[" << z_len << "," << y_len << "," << x_len << "]}]}\n";
+            mf.close();
+        };
+        const size_t iy0 = 2, ix0 = 2, iyl = cy - 4, ixl = cx - 4;
+        emit_sb("sb0", 0, 18, 0, cy, 0, cx, +1.0f);
+        emit_sb("sb1", 10, 18, iy0, iyl, ix0, ixl, -1.0f);  // inverted global sign + XY inset + overlap z=[10, 14)
+        wsm_ridge::CompactGridSpec gspec{true, cz, cy, cx, full.ox, full.oy, full.oz};
+        const auto pk0 = wsm_ridge::pack_winding_manifest_to_compact(
+            sb_dir + "/sb0.json", 0, 14, sb_cdir, true, 1e-4, 0.2, false, 128, gspec, true);
+        const auto pk1 = wsm_ridge::pack_winding_manifest_to_compact(
+            sb_dir + "/sb1.json", 0, 18, sb_cdir, true, 1e-4, 0.2, false, 128, gspec, true);
+        check(pk0.sign_applied == 1 && !pk0.sign_aligned && pk0.global_z0 == 0 && pk0.global_z1 == 14,
+              "Control 13 superband sb0 pack metadata mismatch");
+        check(pk1.sign_applied == -1 && pk1.sign_aligned && pk1.overlap_cos < -0.99 &&
+                  pk1.global_z0 == 14 && pk1.global_z1 == 28,
+              "Control 13 superband sb1 sign alignment failed");
+        const auto sb_all = wsm_ridge::ingest_compact_manifest_band(sb_cdir, 0, cz);
+        double sb_diff = 0.0;
+        for (size_t z = 0; z < cz; ++z) {
+            for (size_t y = 0; y < cy; ++y) {
+                for (size_t x = 0; x < cx; ++x) {
+                    const size_t i = z * cpl + y * cx + x;
+                    const bool in_cov = (z < 14) ||
+                                        (y >= iy0 && y < iy0 + iyl && x >= ix0 && x < ix0 + ixl);
+                    const uint8_t exp_o = in_cov ? full.O[i] : uint8_t(0);
+                    check(sb_all.O[i] == exp_o, "Control 13 superband mask mismatch");
+                    if (exp_o) {
+                        sb_diff = std::max(sb_diff, std::abs(double(sb_all.Tx[i]) - double(full.Tx[i])));
+                        sb_diff = std::max(sb_diff, std::abs(double(sb_all.Ty[i]) - double(full.Ty[i])));
+                        sb_diff = std::max(sb_diff, std::abs(double(sb_all.Tz[i]) - double(full.Tz[i])));
+                    }
+                }
+            }
+        }
+        check(sb_diff < 2e-3, "Control 13 superband sign-aligned diff=" + std::to_string(sb_diff));
         std::cout << "  [13] compact_spzobs_and_fp32_out f32_err=" << f32_err
                   << " band_diff=" << band_diff << " ds_diff=" << ds_diff
-                  << " st_err=" << st_err << " PASS\n";
+                  << " st_err=" << st_err << " sb_sign_cos=" << pk1.overlap_cos
+                  << " sb_diff=" << sb_diff << " PASS\n";
     }
 
     CUDA_CHECK(cudaStreamDestroy(stream));
@@ -6603,7 +6772,7 @@ static std::vector<double> extract_plane_from_npy_resampled(
     return out;
 }
 
-static void stitch_schwarz_bands_npy(
+static StitchStats stitch_schwarz_bands_npy(
     const wsm_ridge::BandPlan& plan, const std::vector<std::string>& band_npy,
     size_t z_begin, size_t total_nz, size_t ny, size_t nx,
     const std::string& out_dtype, const std::string& out_path) {
@@ -6660,6 +6829,8 @@ static void stitch_schwarz_bands_npy(
 
     size_t b = 0;
     constexpr double kPi = 3.14159265358979323846;
+    double g_min = std::numeric_limits<double>::infinity();
+    double g_max = -std::numeric_limits<double>::infinity();
     for (size_t rz = 0; rz < total_nz; ++rz) {
         const size_t gz = z_begin + rz;
         while (b + 1 < nb && gz >= plan.bands[b].z1) ++b;
@@ -6668,15 +6839,32 @@ static void stitch_schwarz_bands_npy(
         const MappedNpy& ma = ensure_map(b, open_a, map_a);
         const size_t la = gz - plan.bands[b].z0;
         const bool in_ov = (b + 1 < nb) && (gz >= plan.bands[b + 1].z0);
+        double p_min = std::numeric_limits<double>::infinity();
+        double p_max = -std::numeric_limits<double>::infinity();
         if (!in_ov) {
             const size_t base_a = la * pl;
             if (is_f32) {
-                #pragma omp parallel for schedule(static) if (pl >= 65536)
-                for (size_t i = 0; i < pl; ++i) buf_f32[i] = static_cast<float>(ma.as_double(base_a + i));
+                #pragma omp parallel for reduction(min:p_min) reduction(max:p_max) schedule(static) if (pl >= 65536)
+                for (size_t i = 0; i < pl; ++i) {
+                    const float vf = static_cast<float>(ma.as_double(base_a + i));
+                    buf_f32[i] = vf;
+                    const double vd = double(vf);
+                    if (std::isfinite(vd)) {
+                        if (vd < p_min) p_min = vd;
+                        if (vd > p_max) p_max = vd;
+                    }
+                }
                 out.write(reinterpret_cast<const char*>(buf_f32.data()), static_cast<std::streamsize>(pl * sizeof(float)));
             } else {
-                #pragma omp parallel for schedule(static) if (pl >= 65536)
-                for (size_t i = 0; i < pl; ++i) buf_f64[i] = ma.as_double(base_a + i);
+                #pragma omp parallel for reduction(min:p_min) reduction(max:p_max) schedule(static) if (pl >= 65536)
+                for (size_t i = 0; i < pl; ++i) {
+                    const double vd = ma.as_double(base_a + i);
+                    buf_f64[i] = vd;
+                    if (std::isfinite(vd)) {
+                        if (vd < p_min) p_min = vd;
+                        if (vd > p_max) p_max = vd;
+                    }
+                }
                 out.write(reinterpret_cast<const char*>(buf_f64.data()), static_cast<std::streamsize>(pl * sizeof(double)));
             }
         } else {
@@ -6690,20 +6878,32 @@ static void stitch_schwarz_bands_npy(
             const size_t base_a = la * pl;
             const size_t base_b = (gz - ov0) * pl;
             if (is_f32) {
-                #pragma omp parallel for schedule(static) if (pl >= 65536)
+                #pragma omp parallel for reduction(min:p_min) reduction(max:p_max) schedule(static) if (pl >= 65536)
                 for (size_t i = 0; i < pl; ++i) {
-                    const double v = one_m * ma.as_double(base_a + i) + alpha * mb.as_double(base_b + i);
-                    buf_f32[i] = static_cast<float>(v);
+                    const float vf = static_cast<float>(one_m * ma.as_double(base_a + i) + alpha * mb.as_double(base_b + i));
+                    buf_f32[i] = vf;
+                    const double vd = double(vf);
+                    if (std::isfinite(vd)) {
+                        if (vd < p_min) p_min = vd;
+                        if (vd > p_max) p_max = vd;
+                    }
                 }
                 out.write(reinterpret_cast<const char*>(buf_f32.data()), static_cast<std::streamsize>(pl * sizeof(float)));
             } else {
-                #pragma omp parallel for schedule(static) if (pl >= 65536)
+                #pragma omp parallel for reduction(min:p_min) reduction(max:p_max) schedule(static) if (pl >= 65536)
                 for (size_t i = 0; i < pl; ++i) {
-                    buf_f64[i] = one_m * ma.as_double(base_a + i) + alpha * mb.as_double(base_b + i);
+                    const double vd = one_m * ma.as_double(base_a + i) + alpha * mb.as_double(base_b + i);
+                    buf_f64[i] = vd;
+                    if (std::isfinite(vd)) {
+                        if (vd < p_min) p_min = vd;
+                        if (vd > p_max) p_max = vd;
+                    }
                 }
                 out.write(reinterpret_cast<const char*>(buf_f64.data()), static_cast<std::streamsize>(pl * sizeof(double)));
             }
         }
+        if (p_min < g_min) g_min = p_min;
+        if (p_max > g_max) g_max = p_max;
         check(bool(out), "write --stitch-out plane failed: " + tmp_path);
     }
     out.flush();
@@ -6711,6 +6911,13 @@ static void stitch_schwarz_bands_npy(
     out.close();
     std::filesystem::rename(tmp_path, out_path);
     tmp_guard.active = false;
+    StitchStats st{};
+    if (std::isfinite(g_min) && std::isfinite(g_max)) {
+        st.min_val = g_min;
+        st.max_val = g_max;
+        st.valid = true;
+    }
+    return st;
 }
 
 static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
@@ -6971,23 +7178,48 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
         js << "    {\"pair\": \"" << b << "-" << (b + 1) << "\", \"z\": [" << ov0 << ", " << ov1
            << "], \"abs_med\": " << med << ", \"abs_p95\": " << p95 << ", \"abs_max\": " << mx << "}";
     }
-    const double wall_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_run0).count();
-    js << "\n  ],\n  \"wall_s\": " << wall_s << "\n}\n";
-    std::ofstream sf(cfg.run_out_root + "/SCHWARZ_SUMMARY.json", std::ios::trunc);
-    sf << js.str();
-    sf.flush();
-    check(bool(sf), "write SCHWARZ_SUMMARY.json failed");
+    StitchStats stitch_stats{};
     if (!cfg.stitch_out_path.empty()) {
-        stitch_schwarz_bands_npy(plan, band_npy, cfg.from_z0, total_nz, full_ny, full_nx,
-                                 cfg.out_dtype, cfg.stitch_out_path);
+        stitch_stats = stitch_schwarz_bands_npy(plan, band_npy, cfg.from_z0, total_nz, full_ny, full_nx,
+                                                cfg.out_dtype, cfg.stitch_out_path);
         std::cout << "STITCH_OUT=DONE path=" << cfg.stitch_out_path
-                  << " dtype=" << cfg.out_dtype << std::endl;
+                  << " dtype=" << cfg.out_dtype;
+        if (stitch_stats.valid) {
+            std::cout << " min=" << stitch_stats.min_val
+                      << " max=" << stitch_stats.max_val
+                      << " span=" << (stitch_stats.max_val - stitch_stats.min_val);
+        }
+        std::cout << std::endl;
     }
     if (!cfg.stitch_mask_path.empty()) {
         wsm_ridge::write_compact_mask_npy(cfg.from_compact_dir, cfg.from_z0, cfg.from_z1,
                                           cfg.stitch_mask_path);
         std::cout << "STITCH_MASK=DONE path=" << cfg.stitch_mask_path << std::endl;
+        if (!cfg.stitch_out_path.empty()) {
+            compute_observed_range(cfg.stitch_out_path, cfg.stitch_mask_path, stitch_stats);
+        }
     }
+    const double wall_s = std::chrono::duration<double>(std::chrono::steady_clock::now() - t_run0).count();
+    js << "\n  ]";
+    if (stitch_stats.valid) {
+        js << ",\n  \"stitched_min\": " << stitch_stats.min_val
+           << ",\n  \"stitched_max\": " << stitch_stats.max_val
+           << ",\n  \"stitched_span\": " << (stitch_stats.max_val - stitch_stats.min_val);
+    }
+    if (stitch_stats.obs_valid) {
+        js << ",\n  \"observed_min\": " << stitch_stats.obs_min
+           << ",\n  \"observed_p05\": " << stitch_stats.obs_p05
+           << ",\n  \"observed_p50\": " << stitch_stats.obs_p50
+           << ",\n  \"observed_p95\": " << stitch_stats.obs_p95
+           << ",\n  \"observed_max\": " << stitch_stats.obs_max
+           << ",\n  \"observed_span\": " << (stitch_stats.obs_max - stitch_stats.obs_min)
+           << ",\n  \"observed_sampled_count\": " << stitch_stats.obs_count;
+    }
+    js << ",\n  \"wall_s\": " << wall_s << "\n}\n";
+    std::ofstream sf(cfg.run_out_root + "/SCHWARZ_SUMMARY.json", std::ios::trunc);
+    sf << js.str();
+    sf.flush();
+    check(bool(sf), "write SCHWARZ_SUMMARY.json failed");
     if (cfg.cleanup_bands) {
         std::error_code ec;
         for (const auto& bp : band_npy) {
@@ -7014,13 +7246,22 @@ int main(int argc, char** argv) try {
     }
     if (cfg.self_test) return run_self_tests(cfg);
     if (!cfg.pack_compact_dir.empty()) {
-        size_t slabs = 0;
-        const uint64_t bytes = wsm_ridge::pack_winding_manifest_to_compact(
+        wsm_ridge::CompactGridSpec gspec{
+            cfg.compact_grid_set, cfg.compact_grid_nz, cfg.compact_grid_ny, cfg.compact_grid_nx,
+            cfg.compact_grid_ox, cfg.compact_grid_oy, cfg.compact_grid_oz};
+        const auto res = wsm_ridge::pack_winding_manifest_to_compact(
             cfg.from_winding_manifest, cfg.from_z0, cfg.from_z1, cfg.pack_compact_dir,
-            cfg.confidence_weights, cfg.unobserved_weight, 0.2, cfg.prob_peaks, 128, &slabs);
+            cfg.confidence_weights, cfg.unobserved_weight, 0.2, cfg.prob_peaks, 128,
+            gspec, cfg.align_sign);
         std::cout << "PACK_COMPACT=DONE dir=" << cfg.pack_compact_dir
-                  << " z=[" << cfg.from_z0 << "," << cfg.from_z1 << ")"
-                  << " slabs=" << slabs << " bytes=" << bytes << std::endl;
+                  << " z=[" << res.global_z0 << "," << res.global_z1 << ")"
+                  << " slabs=" << res.slabs_written << " bytes=" << res.bytes_written
+                  << " sign=" << res.sign_applied;
+        if (res.sign_aligned) {
+            std::cout << " overlap_shared=" << res.overlap_shared
+                      << " overlap_cos=" << res.overlap_cos;
+        }
+        std::cout << std::endl;
         return 0;
     }
     if (cfg.plan_bands) return run_plan_bands(cfg);

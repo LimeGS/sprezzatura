@@ -462,6 +462,14 @@ struct SolverConfig {
     bool skip_vram_check = false;
     std::string out_dtype = "fp64";
     std::string pack_compact_dir;
+    bool compact_grid_set = false;
+    size_t compact_grid_nz = 0;
+    size_t compact_grid_ny = 0;
+    size_t compact_grid_nx = 0;
+    double compact_grid_ox = 0.0;
+    double compact_grid_oy = 0.0;
+    double compact_grid_oz = 0.0;
+    bool align_sign = false;
     std::string from_compact_dir;
     std::string stitch_out_path;
     std::string stitch_mask_path;
@@ -514,6 +522,8 @@ inline const char* cli_usage() {
            "  --init-sol <path.npy>    warm-start initial solution (same or coarser shape)\n"
            "  --from-winding M Z0 Z1   ingest winding_tiles.json directly for Z in [Z0, Z1)\n"
            "  --pack-compact <dir>     pack --from-winding range into SPZOBS1 compact slabs (12 B/obs)\n"
+           "  --compact-grid NZ NY NX OX OY OZ declare global lattice when packing Z super-bands\n"
+           "  --align-sign             correlate Z overlap with existing SPZOBS1 slabs to align +/-1 sign\n"
            "  --from-compact D Z0 Z1   ingest SPZOBS1 compact manifest dir D for Z in [Z0, Z1)\n"
            "  --out-dtype fp64|fp32    output winding.npy dtype (default fp64)\n"
            "  --confidence-weights 0|1 match scroll prepare confidence weights (default 1)\n"
@@ -621,6 +631,20 @@ inline SolverConfig parse_cli(int argc, char** argv) {
         } else if (arg == "--pack-compact") {
             cfg.pack_compact_dir = need_val(i, "--pack-compact");
             check(!cfg.pack_compact_dir.empty(), "--pack-compact dir must be non-empty");
+        } else if (arg == "--compact-grid") {
+            cfg.compact_grid_set = true;
+            const long long gnz = parse_i64_strict(need_val(i, "--compact-grid"), "compact_grid_nz");
+            const long long gny = parse_i64_strict(need_val(i, "--compact-grid"), "compact_grid_ny");
+            const long long gnx = parse_i64_strict(need_val(i, "--compact-grid"), "compact_grid_nx");
+            check(gnz >= 2 && gny >= 2 && gnx >= 2, "--compact-grid NZ NY NX must be >= 2");
+            cfg.compact_grid_nz = static_cast<size_t>(gnz);
+            cfg.compact_grid_ny = static_cast<size_t>(gny);
+            cfg.compact_grid_nx = static_cast<size_t>(gnx);
+            cfg.compact_grid_ox = parse_double_strict(need_val(i, "--compact-grid"), "compact_grid_ox");
+            cfg.compact_grid_oy = parse_double_strict(need_val(i, "--compact-grid"), "compact_grid_oy");
+            cfg.compact_grid_oz = parse_double_strict(need_val(i, "--compact-grid"), "compact_grid_oz");
+        } else if (arg == "--align-sign") {
+            cfg.align_sign = true;
         } else if (arg == "--from-compact") {
             cfg.from_compact_dir = need_val(i, "--from-compact");
             check(!cfg.from_compact_dir.empty(), "--from-compact dir must be non-empty");
@@ -795,6 +819,10 @@ inline SolverConfig parse_cli(int argc, char** argv) {
           "--from-compact cannot be combined with --prob-peaks or --ct-pitch (apply --prob-peaks during --pack-compact)");
     check(cfg.pack_compact_dir.empty() || !cfg.from_winding_manifest.empty(),
           "--pack-compact requires --from-winding M Z0 Z1");
+    check(!cfg.compact_grid_set || !cfg.pack_compact_dir.empty(),
+          "--compact-grid requires --pack-compact");
+    check(!cfg.align_sign || !cfg.pack_compact_dir.empty(),
+          "--align-sign requires --pack-compact");
     check(!(cfg.prob_peaks && !cfg.ct_pitch_path.empty()), "cannot combine --prob-peaks and --ct-pitch");
     check(cfg.downsample == 1 || !cfg.from_winding_manifest.empty() || !cfg.from_compact_dir.empty(),
           "--downsample > 1 requires --from-winding or --from-compact");

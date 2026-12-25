@@ -1032,6 +1032,59 @@ To align `notebooks/00_end_to_end/01_full_scroll_pipeline.ipynb` and
 Status remains **`NO_GO / BLOCKED`**, `physical_registration = PENDING`, and
 `physical_acceptance = false`; real `PHerc1447` Colab/GPU run remains pending.
 
+### 6.9 Incremental `< 2 TB` super-band packing with sign alignment, Phase A/B split, and CLI runner (local `sm_75`)
+
+To enable true `< 2 TB` peak disk across a whole 21 cm scroll (avoiding a
+monolithic `~5–7 TB` raw `.npz` inference peak) and separate field solving from
+multi-level sheet extraction once the Schwarz additive constant is observed:
+
+1. **Incremental super-band `SPZOBS1` packing & global sign alignment (`benchmarks/paris4/`):**
+   added `--compact-grid <NZ> <NY> <NX> <OX> <OY> <OZ>` and `--align-sign` to
+   `--pack-compact` (`wsm_ridge_{common,ingest}.hpp`, `wsm_ridge_global_cuda.cu`;
+   rejected in CPU `wsm_ridge_global.cpp`). Supports XY-inset super-bands
+   (`dy_off, dx_off`), partial-slab overwrite guards, overlap correlation across
+   up to 32 interior planes (flipping `(-Tx,-Ty,-Tz)` when `dot < 0`, rejecting
+   `|cos| < 0.2`), and observed-only range percentiles (`observed_min/p05/p50/p95/max/span`)
+   in `SCHWARZ_SUMMARY.json`.
+2. **Phase A/B notebook split & streaming field range (`notebooks/`):**
+   added streaming O(1-plane) `fixtures range <field.npy> [mask.npy]` in
+   `notebooks/fixtures.cpp`, added `TARGET_LEVELS` to `notebooks/common.sh` and
+   `notebooks/00_end_to_end/01_full_scroll_pipeline.ipynb`, split
+   `COMPACT_WHOLE_SCROLL=true` into Step 4 (Phase A: infer/pack/solve +
+   `field_range.json` + `compact_solved.json`), Step 5 (Phase B: inspect range
+   + extract one or more levels + tiled `tiles/*/tifxyz` support +
+   `sheets_manifest.json`), and Step 6 (multi-sheet/tiled `verify-tifxyz` +
+   `audit-surface` + `audit-summary.json`).
+3. **Linux/Vast.ai whole-scroll CLI runner & docs (`benchmarks/paris4/`):**
+   added `benchmarks/paris4/run_whole_scroll.sh` (`solve` with `--superband-z`,
+   `--align-sign`, `--delete-raw-npz`, `--resume`, `winding-tiles-paged-v1`
+   support, explicit `--ct-voxel-um`/`--ct-origin-xyz` for imported manifests,
+   and `PHASE_A_RECEIPT.json`; `extract` with CSV or interior `auto:N`, tiled
+   `tifxyz`, and strict `--audit` exit status) and updated
+   `benchmarks/paris4/README.md` (`SPREZZATURA_NN_LAYOUT=first` + `heuristic` +
+   `batch=2`).
+4. **Local verification (`2x GTX 1660 sm_75`, synthetic only):**
+   - `paris4_wsm_ridge_global` (`-Wall -Wextra -Werror`) and
+     `paris4_wsm_ridge_global_cuda` (`sm_75`): 0 warnings.
+   - `paris4_wsm_ridge_global_cuda --self-test`: **13/13 `SELF_TEST=PASS`**
+     (Control `[13]` verified XY-inset sign-inverted super-band alignment:
+     `sb_sign_cos=-1`, `sb_diff=2.93e-05`, `st_err=9.16e-07`).
+   - `notebooks_test.sh` and `colab_workflow.sh build/release/sprezzatura`
+     (all 15 notebooks + Phase B `extract-sheets` + `fixtures range` +
+     `cache_checks`): PASS.
+   - Synthetic 20x24x24 `2x GTX 1660` Phase A/B E2E (`run_whole_scroll.sh`
+     `solve` + `extract --levels auto:2 --audit` and notebook
+     `COMPACT_WHOLE_SCROLL=true` Phase A -> 2-level Phase B -> Step 6):
+     **PASS** (`audit_failures=0`, `max_error_sheets <= 0.0308`,
+     `max_stretch <= 1.0059`, `flipped_faces=0`, `NUMERICAL_CHECKS_PASSED`,
+     `physical_acceptance=false`).
+   - Independent diff review (`Phase A/B & Superband Diff Reviewer`):
+     `APPROVE_WITH_MINOR_NOTES` after fixing all 2 High, 3 Medium, and 2 Low
+     findings (plus final `jq -ner/-nec` hardening).
+
+Status remains **`NO_GO / BLOCKED`**, `physical_registration = PENDING`, and
+`physical_acceptance = false`; real `PHerc1447` GPU run remains pending.
+
 ## 7. Evidence registry
 
 | Evidence directory | Key result | Manifest SHA-256 | Independent review |
@@ -1052,6 +1105,7 @@ Status remains **`NO_GO / BLOCKED`**, `physical_registration = PENDING`, and
 | Local `build/release` + `GTX 1660` `sm_75` (Section 6.6) | `SPZOBS1` compact slabs (`12 B/obs`), `--out-dtype fp32` (`13/13` CUDA self-test, `f32_err=0`, `band_diff=1.95e-4`, `ds_diff=1.24e-4`), optimized `01_full_scroll_pipeline.ipynb` + `common.sh` + `fixtures.cpp` fix | Local command outputs only; real whole-scroll GPU run pending | `APPROVE_WITH_MINOR_NOTES` (`Compact Disk & Notebook Diff Reviewer`; 3 Medium + targeted Low fixes rechecked) |
 | `main_504f941_gpu_val/` (outside Git, Section 6.7) | Real RTX 4090 `3.686 mm` validation (`rel med_slope=0.9862`, `pair_err=0.2544`, `SPZOBS1=4.75 GB / 16.4x`, `turn_mid_amg` `0` tris `>1.5`, `col 21=5.66 um`) + 6 bug fixes + post-fix 32-window RTX 4090 matrix (9 unique configs across 11 passing runs, `aff <= 0.008%`, `flux <= 0.32%`, `32/32` signs, `first_heur_b1=3.78 win/s`, `nn_cuda_bf16_test PASS`) | Logs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/main_504f941_gpu_val/` | `APPROVE_WITH_MINOR_NOTES` (`Post-Val GPU Fixes Diff Reviewer`; post-review 4 surgical fixes rechecked locally; `/mnt` unmounted in reviewer sandbox) |
 | Local `build/release` + `2x GTX 1660` `sm_75` (Section 6.8) | Streaming `--stitch-out`/`--stitch-mask`/`--cleanup-bands` (`13/13 SELF_TEST=PASS`, `st_err=9.16e-7`), auto `cudnn-frontend` clone & CUDA solver cache in `common.sh`, `COMPACT_WHOLE_SCROLL` mode in `01_full_scroll_pipeline.ipynb` (`notebooks_test.sh`, `colab_workflow.sh`, cylindrical E2E `audit-surface NUMERICAL_CHECKS_PASSED`) | Local command outputs only; real `PHerc1447` GPU run pending | `APPROVE_WITH_MINOR_NOTES` (`Colab Sub-2TB & cuDNN-FE Diff Reviewer`; M1–M5 + L1–L5 hardening applied and rechecked locally) |
+| Local `build/release` + `2x GTX 1660` `sm_75` (Section 6.9) | Incremental `--compact-grid`/`--align-sign` super-band packing (`13/13 SELF_TEST=PASS`, XY-inset `sb_sign_cos=-1`, `sb_diff=2.93e-5`), observed-only `SCHWARZ_SUMMARY.json` range, `fixtures range`, Phase A/B notebook split (`TARGET_LEVELS`, tiled `tifxyz`), and `run_whole_scroll.sh` (`solve`/`extract` 2-level `2x GTX 1660` E2E `NUMERICAL_CHECKS_PASSED`) | Local command outputs only; real `PHerc1447` GPU run pending | `APPROVE_WITH_MINOR_NOTES` (`Phase A/B & Superband Diff Reviewer`; 2 High, 3 Medium, 2 Low fixes + `jq -e` hardening applied and rechecked) |
 
 State records are mirrored in `records/state.json` under
 `parity_b16108f.fibre_turns.paris4_band` and in

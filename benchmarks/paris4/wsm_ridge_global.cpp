@@ -526,8 +526,9 @@ int main(int argc, char** argv) try {
     check(!cfg.schwarz_bands,
           "--schwarz-bands is provided by the CUDA binary");
     check(cfg.pack_compact_dir.empty() && cfg.from_compact_dir.empty() &&
+              !cfg.compact_grid_set && !cfg.align_sign &&
               cfg.stitch_out_path.empty() && cfg.stitch_mask_path.empty() && !cfg.cleanup_bands,
-          "--pack-compact/--from-compact/--stitch-out/--stitch-mask/--cleanup-bands are provided by the CUDA binary");
+          "--pack-compact/--compact-grid/--align-sign/--from-compact/--stitch-out/--stitch-mask/--cleanup-bands are provided by the CUDA binary");
 
     const auto t0 = std::chrono::steady_clock::now();
     if (cfg.benchmark) {

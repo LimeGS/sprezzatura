@@ -110,92 +110,95 @@ struct Topology {
 };
 
 struct HalfEdgeRec {
-    std::uint64_t key;
+    std::uint32_t u;
+    std::uint32_t v;
     std::uint32_t corner;
 };
-
-void radix_sort_half_edges(std::vector<HalfEdgeRec>& rec) {
-    const Index n = rec.size();
-    if (n < 4096) {
-        std::sort(rec.begin(), rec.end(), [](const HalfEdgeRec& a, const HalfEdgeRec& b) {
-            return a.key < b.key || (a.key == b.key && a.corner < b.corner);
-        });
-        return;
-    }
-    std::vector<HalfEdgeRec> tmp(n);
-    constexpr unsigned bits = 10;
-    constexpr std::size_t buckets = 1u << bits;
-    constexpr std::uint64_t mask = buckets - 1u;
-    std::vector<Index> count(buckets);
-    for (unsigned pass = 0; pass < 4; ++pass) {
-        const unsigned shift = pass * bits;
-        std::fill(count.begin(), count.end(), 0);
-        for (Index i = 0; i < n; ++i) ++count[(rec[i].key >> shift) & mask];
-        Index acc = 0;
-        for (Index b = 0; b < buckets; ++b) {
-            const Index c = count[b];
-            count[b] = acc;
-            acc += c;
-        }
-        for (Index i = 0; i < n; ++i) {
-            const Index pos = count[(rec[i].key >> shift) & mask]++;
-            tmp[pos] = rec[i];
-        }
-        rec.swap(tmp);
-    }
-}
 
 // The half-edge opposite a corner connects its two neighbouring fans. Both
 // corners of each interior edge must join their opposite face's matching
 // corners. Edge counts alone miss a bow tie touching at a single vertex.
-Topology topology(const Mesh& mesh) {
+Topology topology(const Mesh& mesh, detail::ScopedPool* pool = nullptr) {
+    auto run_chunks = [&](Index count, Index grain, auto&& fn) {
+        if (pool) pool->parallel_chunks(count, grain, fn);
+        else detail::parallel_chunks(count, grain, fn);
+    };
     const Index n = mesh.vertices.size(), m = mesh.faces.size();
     require(n >= 3 && n <= vertex_limit && m > 0 && m <= face_limit, "mesh size out of range");
-    detail::parallel_chunks(n, 32768, [&](Index, Index, Index beg, Index end) {
-        for (Index i = beg; i < end; ++i) require(finite(mesh.vertices[i]), "nonfinite mesh vertex");
+    const Vec* vp = mesh.vertices.data();
+    const Face* fp = mesh.faces.data();
+    run_chunks(n, 32768, [&](Index, Index, Index beg, Index end) {
+        for (Index i = beg; i < end; ++i) require(finite(vp[i]), "nonfinite mesh vertex");
     });
 
-    std::vector<HalfEdgeRec> records(3 * m);
-    detail::parallel_chunks(m, 8192, [&](Index, Index, Index beg, Index end) {
+    std::vector<HalfEdgeRec> unsorted(3 * m);
+    HalfEdgeRec* urp = unsorted.data();
+    run_chunks(m, 8192, [&](Index, Index, Index beg, Index end) {
         for (Index i = beg; i < end; ++i) {
-            const auto& f = mesh.faces[i];
-            for (Index index : f) require(index < n, "out-of-range vertex index");
-            const double area2 = norm(normal(mesh, f));
-            require(area2 > 0 && std::isfinite(area2), "degenerate mesh triangle");
+            const Face& f = fp[i];
+            require(f[0] < n && f[1] < n && f[2] < n, "out-of-range vertex index");
+            const Vec e1{vp[f[1]][0] - vp[f[0]][0], vp[f[1]][1] - vp[f[0]][1], vp[f[1]][2] - vp[f[0]][2]};
+            const Vec e2{vp[f[2]][0] - vp[f[0]][0], vp[f[2]][1] - vp[f[0]][1], vp[f[2]][2] - vp[f[0]][2]};
+            const double cx = e1[1] * e2[2] - e1[2] * e2[1];
+            const double cy = e1[2] * e2[0] - e1[0] * e2[2];
+            const double cz = e1[0] * e2[1] - e1[1] * e2[0];
+            const double area2_sq = cx * cx + cy * cy + cz * cz;
+            require(area2_sq > 0.0 && std::isfinite(area2_sq), "degenerate mesh triangle");
             const std::uint32_t fi3 = static_cast<std::uint32_t>(3 * i);
             for (std::uint32_t j = 0; j < 3; ++j) {
                 const Index a = f[j], b = f[(j + 1) % 3];
-                const std::uint32_t u = static_cast<std::uint32_t>(std::min(a, b));
-                const std::uint32_t v = static_cast<std::uint32_t>(std::max(a, b));
-                records[3 * i + j] = {(static_cast<std::uint64_t>(u) << 20) | static_cast<std::uint64_t>(v),
-                                      fi3 + j};
+                const std::uint32_t u = static_cast<std::uint32_t>(a < b ? a : b);
+                const std::uint32_t v = static_cast<std::uint32_t>(a < b ? b : a);
+                urp[3 * i + j] = {u, v, fi3 + j};
             }
         }
     });
 
-    radix_sort_half_edges(records);
+    // 1-pass counting sort by u (each vertex has ~3 outgoing edges u < v), then tiny per-u sort!
+    std::vector<std::uint32_t> u_ptr(n + 1, 0);
+    std::uint32_t* upp = u_ptr.data();
+    const Index nr = 3 * m;
+    for (Index i = 0; i < nr; ++i) ++upp[urp[i].u + 1];
+    for (Index i = 0; i < n; ++i) upp[i + 1] += upp[i];
+    std::vector<std::uint32_t> u_cur(u_ptr.begin(), u_ptr.begin() + static_cast<std::ptrdiff_t>(n));
+    std::uint32_t* ucp = u_cur.data();
+    std::vector<HalfEdgeRec> records(nr);
+    HalfEdgeRec* rp = records.data();
+    for (Index i = 0; i < nr; ++i) {
+        const HalfEdgeRec rec = urp[i];
+        rp[ucp[rec.u]++] = rec;
+    }
+    run_chunks(n, 4096, [&](Index, Index, Index beg, Index end) {
+        for (Index u = beg; u < end; ++u) {
+            const std::uint32_t b = upp[u];
+            const std::uint32_t e = upp[u + 1];
+            if (e - b > 1) {
+                std::sort(rp + b, rp + e, [](const HalfEdgeRec& a, const HalfEdgeRec& b_rec) {
+                    return a.v < b_rec.v || (a.v == b_rec.v && a.corner < b_rec.corner);
+                });
+            }
+        }
+    });
 
-    Components components(n), fans(3 * m);
+    Components components(n), fans(nr);
     Topology result;
     result.boundary.resize(n);
-    result.edges.reserve(std::min<Index>(3 * m, (3 * m) / 2 + n));
+    result.edges.reserve(std::min<Index>(nr, nr / 2 + n));
 
-    const Index nr = records.size();
     for (Index p = 0; p < nr;) {
-        const std::uint64_t key = records[p].key;
-        const std::uint32_t u = static_cast<std::uint32_t>(key >> 20);
-        const std::uint32_t v = static_cast<std::uint32_t>(key & ((1u << 20) - 1u));
+        const std::uint32_t u = rp[p].u;
+        const std::uint32_t v = rp[p].v;
         components.join(u, v);
         result.edges.push_back({u, v});
-        if (p + 1 < nr && records[p + 1].key == key) {
-            require(p + 2 >= nr || records[p + 2].key != key, "nonmanifold mesh edge");
-            const std::uint32_t k = records[p].corner;
-            const std::uint32_t r = records[p + 1].corner;
+        if (p + 1 < nr && rp[p + 1].u == u && rp[p + 1].v == v) {
+            require(p + 2 >= nr || rp[p + 2].u != u || rp[p + 2].v != v, "nonmanifold mesh edge");
+            const std::uint32_t k = rp[p].corner;
+            const std::uint32_t r = rp[p + 1].corner;
             const std::uint32_t k_face = k / 3, k_off = k % 3;
             const std::uint32_t r_face = r / 3, r_off = r % 3;
-            const Index kb = mesh.faces[r_face][(r_off + 1) % 3];
-            require(mesh.faces[k_face][k_off] == kb, "inconsistent triangle winding");
-            require(mesh.faces[k_face][(k_off + 2) % 3] != mesh.faces[r_face][(r_off + 2) % 3],
+            const Index kb = fp[r_face][(r_off + 1) % 3];
+            require(fp[k_face][k_off] == kb, "inconsistent triangle winding");
+            require(fp[k_face][(k_off + 2) % 3] != fp[r_face][(r_off + 2) % 3],
                     "duplicate triangle");
             fans.join(k, 3 * r_face + (r_off + 1) % 3);
             fans.join(3 * k_face + (k_off + 1) % 3, r);
@@ -207,16 +210,18 @@ Topology topology(const Mesh& mesh) {
     }
 
     std::vector<std::uint32_t> fan(n, absent32);
-    for (std::uint32_t i = 0; i < 3 * m; ++i) {
-        const auto index = mesh.faces[i / 3][i % 3];
+    std::uint32_t* fanp = fan.data();
+    for (std::uint32_t i = 0; i < nr; ++i) {
+        const auto index = fp[i / 3][i % 3];
         const std::uint32_t representative = static_cast<std::uint32_t>(fans.root(i));
-        require(fan[index] == absent32 || fan[index] == representative, "nonmanifold vertex fan");
-        fan[index] = representative;
+        require(fanp[index] == absent32 || fanp[index] == representative, "nonmanifold vertex fan");
+        fanp[index] = representative;
     }
     result.component.resize(n);
+    Index* compp = result.component.data();
     for (std::uint32_t i = 0; i < n; ++i) {
-        require(fan[i] != absent32, "unreferenced vertex");
-        result.component[i] = components.root(i);
+        require(fanp[i] != absent32, "unreferenced vertex");
+        compp[i] = components.root(i);
     }
     return result;
 }
@@ -1213,8 +1218,9 @@ namespace {
 // the complex edge opposite j divided by the square root of twice its
 // physical area. A similarity transform of the triangle has zero energy.
 struct Equation {
-    Face f;
-    std::array<UV, 3> c;
+    Face f{};
+    std::array<UV, 3> c{};
+    Equation() = default;
     explicit Equation(const Mesh& mesh, Face face) : f(face) {
         const auto& p = mesh.vertices;
         const Vec e = diff(p[f[1]],p[f[0]]), d = diff(p[f[2]],p[f[0]]);
@@ -1251,7 +1257,8 @@ double inner(const std::vector<UV>& a, const std::vector<UV>& b) {
 // two deterministic boundary pins by double sweep, factor the sparse Hermitian
 // normal equations via Nested-Dissection LDL*, and fall back to Jacobi PCG if
 // direct solves or iterative refinement fail to meet target residual.
-std::vector<UV> parameterize(const Mesh& mesh, const Topology& topo) {
+std::vector<UV> parameterize(const Mesh& mesh, const Topology& topo,
+                             detail::ScopedPool* pool = nullptr) {
     const Index n = mesh.vertices.size();
     const auto& v = mesh.vertices;
     std::vector<Index> pin(n, absent);
@@ -1286,13 +1293,20 @@ std::vector<UV> parameterize(const Mesh& mesh, const Topology& topo) {
         uv[end[i]][0] = norm(diff(v[pin[i]], v[end[i]]));
     }
     std::vector<Equation> terms;
-    terms.reserve(mesh.faces.size());
+    terms.resize(mesh.faces.size(), Equation{});
+    const Face* fp_p = mesh.faces.data();
+    Equation* tp_p = terms.data();
+    detail::ScopedPool local_pool(pool ? 1 : 16);
+    detail::ScopedPool* use_pool = pool ? pool : &local_pool;
+    use_pool->parallel_chunks(mesh.faces.size(), 4096, [&](Index, Index, Index beg, Index end_i) {
+        for (Index fi = beg; fi < end_i; ++fi) tp_p[fi] = Equation(mesh, fp_p[fi]);
+    });
     std::vector<double> diagonal(n);
-    for (const Face& face : mesh.faces) {
-        const Equation& term = terms.emplace_back(mesh, face);
+    double* diagp = diagonal.data();
+    for (const Equation& term : terms) {
         for (Index j = 0; j < 3; ++j) {
             const auto [x, y] = term.c[j];
-            diagonal[face[j]] += x * x + y * y;
+            diagp[term.f[j]] += x * x + y * y;
         }
     }
     for (double d : diagonal) require(std::isfinite(d) && d > 0, "singular UV diagonal");
@@ -1300,8 +1314,21 @@ std::vector<UV> parameterize(const Mesh& mesh, const Topology& topo) {
     std::vector<UV> r(n), product(n);
     auto apply = [&](const std::vector<UV>& x) {
         std::fill(product.begin(), product.end(), UV{});
-        for (const auto& t : terms) t.apply(x, product);
-        for (Index i = 0; i < n; ++i) if (fixed[i]) product[i] = {};
+        const UV* xp = x.data();
+        UV* pp = product.data();
+        const Index nf = terms.size();
+        for (Index fi = 0; fi < nf; ++fi) {
+            const Equation& eq = tp_p[fi];
+            const auto [x0, y0] = eq.c[0]; const auto [u0, v0] = xp[eq.f[0]];
+            const auto [x1, y1] = eq.c[1]; const auto [u1, v1] = xp[eq.f[1]];
+            const auto [x2, y2] = eq.c[2]; const auto [u2, v2] = xp[eq.f[2]];
+            const double a = (x0 * u0 - y0 * v0) + (x1 * u1 - y1 * v1) + (x2 * u2 - y2 * v2);
+            const double b = (y0 * u0 + x0 * v0) + (y1 * u1 + x1 * v1) + (y2 * u2 + x2 * v2);
+            pp[eq.f[0]][0] += x0 * a + y0 * b; pp[eq.f[0]][1] += x0 * b - y0 * a;
+            pp[eq.f[1]][0] += x1 * a + y1 * b; pp[eq.f[1]][1] += x1 * b - y1 * a;
+            pp[eq.f[2]][0] += x2 * a + y2 * b; pp[eq.f[2]][1] += x2 * b - y2 * a;
+        }
+        for (Index i = 0; i < n; ++i) if (fixed[i]) pp[i] = {};
     };
     auto residual = [&] {
         apply(uv);
@@ -1331,23 +1358,81 @@ std::vector<UV> parameterize(const Mesh& mesh, const Topology& topo) {
         detail::SymbolicCholesky sym;
         sym.analyze(n_free, free_edges);
         detail::HermitianCholesky chol;
-        chol.prepare(sym);
-        for (const auto& term : terms) {
+        chol.prepare(sym, use_pool);
+        const std::uint32_t* inv_p = sym.inv_perm.data();
+        const Index* fidp = free_id.data();
+        // Column-grouped parallel scatter by new_col: 100% disjoint writes, L1-local supernode lookup!
+        struct ColTerm {
+            std::uint32_t new_row;
+            double re;
+            double im;
+        };
+        constexpr std::uint32_t kAbsent32 = std::numeric_limits<std::uint32_t>::max();
+        const Index nf_eq = terms.size();
+        std::vector<std::uint32_t> col_ptr(n_free + 1, 0);
+        std::uint32_t* cptr = col_ptr.data();
+        for (Index fi = 0; fi < nf_eq; ++fi) {
+            const Equation& term = tp_p[fi];
+            const Index f0 = fidp[term.f[0]], f1 = fidp[term.f[1]], f2 = fidp[term.f[2]];
+            const std::uint32_t n0 = (f0 != absent) ? inv_p[f0] : kAbsent32;
+            const std::uint32_t n1 = (f1 != absent) ? inv_p[f1] : kAbsent32;
+            const std::uint32_t n2 = (f2 != absent) ? inv_p[f2] : kAbsent32;
+            if (n0 != kAbsent32) ++cptr[n0 + 1];
+            if (n1 != kAbsent32) ++cptr[n1 + 1];
+            if (n2 != kAbsent32) ++cptr[n2 + 1];
+            if (n0 != kAbsent32 && n1 != kAbsent32) ++cptr[(n0 < n1 ? n0 : n1) + 1];
+            if (n0 != kAbsent32 && n2 != kAbsent32) ++cptr[(n0 < n2 ? n0 : n2) + 1];
+            if (n1 != kAbsent32 && n2 != kAbsent32) ++cptr[(n1 < n2 ? n1 : n2) + 1];
+        }
+        for (Index c = 0; c < n_free; ++c) cptr[c + 1] += cptr[c];
+        std::vector<std::uint32_t> col_cur(col_ptr.begin(), col_ptr.begin() + static_cast<std::ptrdiff_t>(n_free));
+        std::uint32_t* ccur = col_cur.data();
+        std::vector<ColTerm> col_terms(cptr[n_free]);
+        ColTerm* ctp = col_terms.data();
+        for (Index fi = 0; fi < nf_eq; ++fi) {
+            const Equation& term = tp_p[fi];
             for (Index j = 0; j < 3; ++j) {
-                const Index vj = term.f[j];
-                if (fixed[vj]) continue;
-                const Index fj = free_id[vj];
+                const Index fj = fidp[term.f[j]];
+                if (fj == absent) continue;
                 const auto [xj, yj] = term.c[j];
-                chol.add_diagonal(fj, xj * xj + yj * yj);
-                for (Index k = 0; k < 3; ++k) {
-                    if (k == j) continue;
-                    const Index vk = term.f[k];
-                    if (fixed[vk]) continue;
+                const std::uint32_t nj = inv_p[fj];
+                ctp[ccur[nj]++] = {nj, xj * xj + yj * yj, 0.0};
+                for (Index k = j + 1; k < 3; ++k) {
+                    const Index fk = fidp[term.f[k]];
+                    if (fk == absent) continue;
                     const auto [xk, yk] = term.c[k];
-                    chol.scatter_hermitian(fj, free_id[vk], {xj * xk + yj * yk, xj * yk - yj * xk});
+                    const std::uint32_t nk = inv_p[fk];
+                    const double re = xj * xk + yj * yk;
+                    const double im = xj * yk - yj * xk;
+                    if (nj > nk) ctp[ccur[nk]++] = {nj, re, im};
+                    else ctp[ccur[nj]++] = {nk, re, -im};
                 }
             }
         }
+        use_pool->parallel_chunks(n_free, 1024, [&](Index, Index, Index cbeg, Index cend) {
+            for (Index c = cbeg; c < cend; ++c) {
+                const std::uint32_t b = cptr[c], e = cptr[c + 1];
+                if (b == e) continue;
+                if (e - b > 1) {
+                    std::sort(ctp + b, ctp + e, [](const ColTerm& a, const ColTerm& b_t) {
+                        return a.new_row < b_t.new_row;
+                    });
+                }
+                const auto cu = static_cast<std::uint32_t>(c);
+                std::uint32_t p = b;
+                while (p < e) {
+                    const std::uint32_t r_cur = ctp[p].new_row;
+                    double sr = ctp[p].re, si = ctp[p].im;
+                    ++p;
+                    while (p < e && ctp[p].new_row == r_cur) {
+                        sr += ctp[p].re;
+                        si += ctp[p].im;
+                        ++p;
+                    }
+                    chol.set_slot(sym.lower_slot(r_cur, cu), {sr, si});
+                }
+            }
+        });
         if (chol.factor()) {
             std::vector<std::complex<double>> rhs_free(n_free), sol_free(n_free);
             for (Index fi = 0; fi < n_free; ++fi) {
@@ -1389,32 +1474,55 @@ std::vector<UV> parameterize(const Mesh& mesh, const Topology& topo) {
                     uv_dd[i] = {Compensated{uv[i][0], 0.0}, Compensated{uv[i][1], 0.0}};
                 }
                 std::vector<std::array<Compensated, 2>> acc_dd(n);
+                struct FaceDD {
+                    std::array<std::array<Compensated, 2>, 3> v{};
+                };
+                const Index nf_eq = terms.size();
+                std::vector<FaceDD> face_dd(nf_eq);
                 auto residual_dd = [&]() {
-                    std::fill(acc_dd.begin(), acc_dd.end(), std::array<Compensated, 2>{});
-                    for (const auto& eq : terms) {
-                        Compensated a_re, b_im;
-                        for (Index j = 0; j < 3; ++j) {
-                            const auto [cx, cy] = eq.c[j];
-                            const auto& z_uv = uv_dd[eq.f[j]];
-                            a_re.add_prod_dd(cx, z_uv[0]);
-                            a_re.add_prod_dd(-cy, z_uv[1]);
-                            b_im.add_prod_dd(cy, z_uv[0]);
-                            b_im.add_prod_dd(cx, z_uv[1]);
+                    const auto* uv_dd_p = uv_dd.data();
+                    FaceDD* fdd_p = face_dd.data();
+                    use_pool->parallel_chunks(nf_eq, 2048, [&](Index, Index, Index beg, Index end_i) {
+                        for (Index fi = beg; fi < end_i; ++fi) {
+                            const auto& eq = tp_p[fi];
+                            Compensated a_re, b_im;
+                            for (Index j = 0; j < 3; ++j) {
+                                const auto [cx, cy] = eq.c[j];
+                                const auto& z_uv = uv_dd_p[eq.f[j]];
+                                a_re.add_prod_dd(cx, z_uv[0]);
+                                a_re.add_prod_dd(-cy, z_uv[1]);
+                                b_im.add_prod_dd(cy, z_uv[0]);
+                                b_im.add_prod_dd(cx, z_uv[1]);
+                            }
+                            FaceDD out_f;
+                            for (Index j = 0; j < 3; ++j) {
+                                const auto [cx, cy] = eq.c[j];
+                                out_f.v[j][0].add_prod_dd(cx, a_re);
+                                out_f.v[j][0].add_prod_dd(cy, b_im);
+                                out_f.v[j][1].add_prod_dd(cx, b_im);
+                                out_f.v[j][1].add_prod_dd(-cy, a_re);
+                            }
+                            fdd_p[fi] = out_f;
                         }
+                    });
+                    std::fill(acc_dd.begin(), acc_dd.end(), std::array<Compensated, 2>{});
+                    auto* acc_p = acc_dd.data();
+                    for (Index fi = 0; fi < nf_eq; ++fi) {
+                        const auto& eq = tp_p[fi];
+                        const auto& fdd = fdd_p[fi];
                         for (Index j = 0; j < 3; ++j) {
-                            const auto [cx, cy] = eq.c[j];
-                            auto& dst = acc_dd[eq.f[j]];
-                            dst[0].add_prod_dd(cx, a_re);
-                            dst[0].add_prod_dd(cy, b_im);
-                            dst[1].add_prod_dd(cx, b_im);
-                            dst[1].add_prod_dd(-cy, a_re);
+                            auto& dst = acc_p[eq.f[j]];
+                            dst[0].add(fdd.v[j][0].hi);
+                            dst[0].add(fdd.v[j][0].lo);
+                            dst[1].add(fdd.v[j][1].hi);
+                            dst[1].add(fdd.v[j][1].lo);
                         }
                     }
                     for (Index i = 0; i < n; ++i) {
                         if (fixed[i]) {
                             r[i] = {0.0, 0.0};
                         } else {
-                            r[i] = {-acc_dd[i][0].value(), -acc_dd[i][1].value()};
+                            r[i] = {-acc_p[i][0].value(), -acc_p[i][1].value()};
                         }
                     }
                     return inner(r, r);
@@ -1497,44 +1605,57 @@ void pack_charts(const Mesh& mesh, const Topology& topo, std::vector<UV>& uv) {
         UV direction{};
         Bounds bounds;
     };
-    std::map<Index, Chart> charts;
-    for (auto [a, b] : topo.edges) {
-        auto& chart = charts[topo.component[a]];
-        const Vec d = diff(mesh.vertices[b], mesh.vertices[a]);
-        const UV e = diff(uv[b], uv[a]);
+    const Index nv = uv.size();
+    std::vector<Index> comp_slot(nv, absent);
+    std::vector<Chart> charts;
+    const Index* cp = topo.component.data();
+    for (Index i = 0; i < nv; ++i) {
+        const Index c = cp[i];
+        if (comp_slot[c] == absent) {
+            comp_slot[c] = charts.size();
+            charts.emplace_back();
+        }
+    }
+    const Vec* vp = mesh.vertices.data();
+    UV* uvp = uv.data();
+    Chart* chp = charts.data();
+    const Index* cslot = comp_slot.data();
+    for (const auto [a, b] : topo.edges) {
+        Chart& chart = chp[cslot[cp[a]]];
+        const Vec d = diff(vp[b], vp[a]);
+        const UV e = diff(uvp[b], uvp[a]);
         const double world = norm(d), length = norm(e);
         require(length > 0 && std::isfinite(length), "singular UV edge");
         chart.spatial += world;
         chart.planar += length;
         for (Index j = 0; j < 3; ++j) {
-            const double score = std::abs(d[j]) / world - j * 1e-6;
+            const double score = std::abs(d[j]) / world - static_cast<double>(j) * 1e-6;
             if (score > chart.score) {
                 chart.score = score;
-                const double sign = d[j] < 0 ? -1 : 1;
+                const double sign = d[j] < 0 ? -1.0 : 1.0;
                 chart.direction = {sign * e[0] / length, sign * e[1] / length};
             }
         }
     }
-    for (Index i = 0; i < uv.size(); ++i) {
-        auto& chart = charts.at(topo.component[i]);
-        const auto [x, y] = uv[i];
+    for (Index i = 0; i < nv; ++i) {
+        Chart& chart = chp[cslot[cp[i]]];
+        const auto [x, y] = uvp[i];
         const auto [a, b] = chart.direction;
         const double scale = chart.spatial / chart.planar;
-        uv[i] = {(a * x + b * y) * scale, (a * y - b * x) * scale};
-        require(finite(uv[i]), "invalid UV transform");
-        chart.bounds.include(uv[i]);
+        uvp[i] = {(a * x + b * y) * scale, (a * y - b * x) * scale};
+        require(finite(uvp[i]), "invalid UV transform");
+        chart.bounds.include(uvp[i]);
     }
     double next = 0;
-    for (auto& entry : charts) {
-        auto& chart = entry.second;
+    for (auto& chart : charts) {
         chart.offset = next;
         const UV span = chart.bounds.span();
         next += span[0] + 0.01 * std::max(span[0], span[1]);
     }
-    for (Index i = 0; i < uv.size(); ++i) {
-        const auto& chart = charts.at(topo.component[i]);
-        uv[i] = diff(uv[i], chart.bounds.lo);
-        uv[i][0] += chart.offset;
+    for (Index i = 0; i < nv; ++i) {
+        const Chart& chart = chp[cslot[cp[i]]];
+        uvp[i] = diff(uvp[i], chart.bounds.lo);
+        uvp[i][0] += chart.offset;
     }
 }
 
@@ -1574,33 +1695,79 @@ double distortion(const Mesh& mesh, const Face& f, const std::vector<UV>& uv, do
     return *value;
 }
 
-int side(const UV& a, const UV& b, const UV& p) {
+inline int side(const UV& a, const UV& b, const UV& p) noexcept {
+    const double dx1 = b[0] - a[0], dy1 = b[1] - a[1];
+    const double dx2 = p[0] - a[0], dy2 = p[1] - a[1];
+    const double p1 = dx1 * dy2, p2 = dy1 * dx2;
+    const double turn = p1 - p2;
+    const double err = 1e-12 * (std::abs(p1) + std::abs(p2));
+    if (turn > err) return 1;
+    if (turn < -err) return -1;
     const long double x = a[0], y = a[1];
-    const long double turn = (b[0] - x) * (p[1] - y) - (b[1] - y) * (p[0] - x);
-    return (turn > 0) - (turn < 0);
+    const long double lturn = (static_cast<long double>(b[0]) - x) * (static_cast<long double>(p[1]) - y) -
+                              (static_cast<long double>(b[1]) - y) * (static_cast<long double>(p[0]) - x);
+    return (lturn > 0) - (lturn < 0);
 }
 
-bool includes(const Face& f, Index i) { return f[0] == i || f[1] == i || f[2] == i; }
+inline bool includes(const Face& f, Index i) noexcept { return f[0] == i || f[1] == i || f[2] == i; }
 
 // Inputs are consistently oriented CCW. Shared edges put adjacent faces
 // in opposite open half-planes. All other contacts are forbidden unless
 // the faces share the corresponding endpoint in the original mesh.
-bool conflict(const Face& a, const Face& b, const std::vector<UV>& uv) {
-    unsigned shared = 0;
-    for (Index i : a) shared += includes(b, i);
+inline bool conflict(const Face& a, const Face& b, const UV* uv) noexcept {
+    const Index a0 = a[0], a1 = a[1], a2 = a[2];
+    const Index b0 = b[0], b1 = b[1], b2 = b[2];
+    const unsigned shared =
+        static_cast<unsigned>(a0 == b0 || a0 == b1 || a0 == b2) +
+        static_cast<unsigned>(a1 == b0 || a1 == b1 || a1 == b2) +
+        static_cast<unsigned>(a2 == b0 || a2 == b1 || a2 == b2);
     if (shared >= 2) return shared == 3;
-    auto contains = [&](const Face& f, Index i) {
-        if (includes(f, i)) return false;
-        for (Index j = 0; j < 3; ++j)
-            if (side(uv[f[j]], uv[f[(j + 1) % 3]], uv[i]) < 0) return false;
+
+    // Exact open-half-plane 2D SAT fast disjoint filter (zero false negatives for CCW triangles).
+    if (shared == 1) {
+        Index va0 = a0, va1 = a1, va2 = a2;
+        if (a1 == b0 || a1 == b1 || a1 == b2) { va0 = a1; va1 = a2; va2 = a0; }
+        else if (a2 == b0 || a2 == b1 || a2 == b2) { va0 = a2; va1 = a0; va2 = a1; }
+        Index vb1 = b1, vb2 = b2;
+        if (b1 == va0) { vb1 = b2; vb2 = b0; }
+        else if (b2 == va0) { vb1 = b0; vb2 = b1; }
+        const UV& pv = uv[va0];
+        const UV& pa1 = uv[va1];
+        const UV& pa2 = uv[va2];
+        const UV& pb1 = uv[vb1];
+        const UV& pb2 = uv[vb2];
+        if (side(pv, pa1, pb1) < 0 && side(pv, pa1, pb2) < 0) return false;
+        if (side(pv, pa2, pb1) > 0 && side(pv, pa2, pb2) > 0) return false;
+        if (side(pv, pb1, pa1) < 0 && side(pv, pb1, pa2) < 0) return false;
+        if (side(pv, pb2, pa1) > 0 && side(pv, pb2, pa2) > 0) return false;
+    } else {
+        const UV& pa0 = uv[a0]; const UV& pa1 = uv[a1]; const UV& pa2 = uv[a2];
+        const UV& pb0 = uv[b0]; const UV& pb1 = uv[b1]; const UV& pb2 = uv[b2];
+        if (side(pa0, pa1, pb0) < 0 && side(pa0, pa1, pb1) < 0 && side(pa0, pa1, pb2) < 0) return false;
+        if (side(pa1, pa2, pb0) < 0 && side(pa1, pa2, pb1) < 0 && side(pa1, pa2, pb2) < 0) return false;
+        if (side(pa2, pa0, pb0) < 0 && side(pa2, pa0, pb1) < 0 && side(pa2, pa0, pb2) < 0) return false;
+        if (side(pb0, pb1, pa0) < 0 && side(pb0, pb1, pa1) < 0 && side(pb0, pb1, pa2) < 0) return false;
+        if (side(pb1, pb2, pa0) < 0 && side(pb1, pb2, pa1) < 0 && side(pb1, pb2, pa2) < 0) return false;
+        if (side(pb2, pb0, pa0) < 0 && side(pb2, pb0, pa1) < 0 && side(pb2, pb0, pa2) < 0) return false;
+    }
+
+    auto contains = [&](const Face& f, Index i) noexcept {
+        if (i == f[0] || i == f[1] || i == f[2]) return false;
+        const UV& pi = uv[i];
+        if (side(uv[f[0]], uv[f[1]], pi) < 0) return false;
+        if (side(uv[f[1]], uv[f[2]], pi) < 0) return false;
+        if (side(uv[f[2]], uv[f[0]], pi) < 0) return false;
         return true;
     };
-    for (Index i : a) if (contains(b, i)) return true;
-    for (Index i : b) if (contains(a, i)) return true;
+    if (contains(b, a0) || contains(b, a1) || contains(b, a2)) return true;
+    if (contains(a, b0) || contains(a, b1) || contains(a, b2)) return true;
     for (Index i = 0; i < 3; ++i) {
-        const UV& p = uv[a[i]], q = uv[a[(i + 1) % 3]];
+        const Index ai = a[i], aj = a[(i + 1) % 3];
+        const UV& p = uv[ai], q = uv[aj];
         for (Index j = 0; j < 3; ++j) {
-            const UV& s = uv[b[j]], t = uv[b[(j + 1) % 3]];
+            const Index bi = b[j], bj = b[(j + 1) % 3];
+            if (shared == 1 && (ai == bi || ai == bj || aj == bi || aj == bj)) continue;
+            const UV& s = uv[bi], t = uv[bj];
             if (side(p, q, s) * side(p, q, t) < 0 && side(s, t, p) * side(s, t, q) < 0) return true;
         }
     }
@@ -1610,74 +1777,288 @@ bool conflict(const Face& a, const Face& b, const std::vector<UV>& uv) {
 // Rectangular hierarchy prevents quadratic work for long, narrow charts.
 // Exhausting the candidate budget never certifies an unchecked chart.
 class OverlapCheck {
-    struct Node {
-        Bounds box;
-        Index begin, end, left = absent, right = absent;
+    struct Box2 {
+        double lo0 = INFINITY, lo1 = INFINITY, hi0 = -INFINITY, hi1 = -INFINITY;
+        void include(const UV& p) noexcept {
+            if (p[0] < lo0) lo0 = p[0];
+            if (p[1] < lo1) lo1 = p[1];
+            if (p[0] > hi0) hi0 = p[0];
+            if (p[1] > hi1) hi1 = p[1];
+        }
+        void merge(const Box2& o) noexcept {
+            if (o.lo0 < lo0) lo0 = o.lo0;
+            if (o.lo1 < lo1) lo1 = o.lo1;
+            if (o.hi0 > hi0) hi0 = o.hi0;
+            if (o.hi1 > hi1) hi1 = o.hi1;
+        }
     };
-    const std::vector<Face>& faces;
-    const std::vector<UV>& uv;
+    struct Node {
+        Box2 box;
+        Index begin = 0, end = 0, left = absent, right = absent;
+    };
+    const Face* faces_p;
+    const UV* uv_p;
     std::vector<Node> nodes;
     std::vector<Index> order;
-    std::vector<Bounds> boxes;
-    Index build(Index begin, Index end) {
-        const Index location = nodes.size();
-        nodes.push_back({{}, begin, end});
-        auto& box = nodes[location].box;
-        for (Index i = begin; i < end; ++i) {
-            box.include(boxes[order[i]].lo);
-            box.include(boxes[order[i]].hi);
-        }
+    std::vector<Box2> boxes;
+    std::vector<Box2> p_boxes;
+    std::vector<Face> p_faces;
+    std::vector<std::array<double, 2>> mids;
+
+    Index split_range(Index begin, Index end) {
+        Box2 box;
+        const Index* op = order.data();
+        const Box2* bp = boxes.data();
+        for (Index i = begin; i < end; ++i) box.merge(bp[op[i]]);
+        const Index axis = (box.hi1 - box.lo1) > (box.hi0 - box.lo0);
+        const Index mid = (begin + end) / 2;
+        const auto* mp = mids.data();
+        std::nth_element(order.begin() + static_cast<std::ptrdiff_t>(begin),
+                         order.begin() + static_cast<std::ptrdiff_t>(mid),
+                         order.begin() + static_cast<std::ptrdiff_t>(end),
+                         [mp, axis](Index a, Index b) { return mp[a][axis] < mp[b][axis]; });
+        return mid;
+    }
+
+    Index build_into(std::vector<Node>& dst, Index begin, Index end) {
+        const Index location = dst.size();
+        dst.push_back({{}, begin, end, absent, absent});
+        Box2 box;
+        const Index* op = order.data();
+        const Box2* bp = boxes.data();
+        for (Index i = begin; i < end; ++i) box.merge(bp[op[i]]);
+        dst[location].box = box;
         if (end - begin > 8) {
-            const Index axis = box.span()[1] > box.span()[0];
+            const Index axis = (box.hi1 - box.lo1) > (box.hi0 - box.lo0);
             const Index mid = (begin + end) / 2;
-            auto middle = [&](Index f) { return std::midpoint(boxes[f].lo[axis], boxes[f].hi[axis]); };
-            std::nth_element(order.begin() + begin, order.begin() + mid, order.begin() + end,
-                             [&](Index a, Index b) { return middle(a) < middle(b); });
-            const Index left = build(begin, mid), right = build(mid, end);
-            nodes[location].left = left;
-            nodes[location].right = right;
+            const auto* mp = mids.data();
+            std::nth_element(order.begin() + static_cast<std::ptrdiff_t>(begin),
+                             order.begin() + static_cast<std::ptrdiff_t>(mid),
+                             order.begin() + static_cast<std::ptrdiff_t>(end),
+                             [mp, axis](Index a, Index b) { return mp[a][axis] < mp[b][axis]; });
+            const Index left = build_into(dst, begin, mid);
+            const Index right = build_into(dst, mid, end);
+            dst[location].left = left;
+            dst[location].right = right;
         }
         return location;
     }
-    void visit(Index i, Index node, Index budget, Index& local_pairs) const {
-        const auto& n = nodes[node];
-        if (!n.box.touches(boxes[i])) return;
-        if (n.left != absent) {
-            visit(i, n.left, budget, local_pairs);
-            visit(i, n.right, budget, local_pairs);
-            return;
+
+    void check_leaf_self(const Node& n, Index budget, Index& local_pairs) const {
+        const Box2* pbp = p_boxes.data();
+        const Face* pfp = p_faces.data();
+        for (Index i = n.begin; i < n.end; ++i) {
+            const Box2 bi = pbp[i];
+            const Face fi = pfp[i];
+            for (Index j = i + 1; j < n.end; ++j) {
+                const Box2& bj = pbp[j];
+                if (bi.lo0 > bj.hi0 || bi.hi0 < bj.lo0 ||
+                    bi.lo1 > bj.hi1 || bi.hi1 < bj.lo1) continue;
+                require(++local_pairs <= budget, "UV overlap check budget exceeded");
+                require(!conflict(fi, pfp[j], uv_p), "overlapping or touching nonlocal UV triangles");
+            }
         }
-        for (Index k = n.begin; k < n.end; ++k) {
-            const Index j = order[k];
-            if (j <= i || !boxes[i].touches(boxes[j])) continue;
-            require(++local_pairs <= budget, "UV overlap check budget exceeded");
-            require(!conflict(faces[i], faces[j], uv), "overlapping or touching nonlocal UV triangles");
+    }
+
+    void check_leaf_pair(const Node& na, const Node& nb, Index budget, Index& local_pairs) const {
+        const Box2* pbp = p_boxes.data();
+        const Face* pfp = p_faces.data();
+        for (Index i = na.begin; i < na.end; ++i) {
+            const Box2 bi = pbp[i];
+            if (bi.lo0 > nb.box.hi0 || bi.hi0 < nb.box.lo0 ||
+                bi.lo1 > nb.box.hi1 || bi.hi1 < nb.box.lo1) continue;
+            const Face fi = pfp[i];
+            for (Index j = nb.begin; j < nb.end; ++j) {
+                const Box2& bj = pbp[j];
+                if (bi.lo0 > bj.hi0 || bi.hi0 < bj.lo0 ||
+                    bi.lo1 > bj.hi1 || bi.hi1 < bj.lo1) continue;
+                require(++local_pairs <= budget, "UV overlap check budget exceeded");
+                require(!conflict(fi, pfp[j], uv_p), "overlapping or touching nonlocal UV triangles");
+            }
+        }
+    }
+
+    void traverse_pair(Index a_idx, Index b_idx, Index budget, Index& local_pairs) const {
+        const Node* np = nodes.data();
+        struct Pair { Index a, b; };
+        Pair stack[128];
+        int top = 0;
+        stack[top++] = {a_idx, b_idx};
+        while (top > 0) {
+            const auto [ai, bi] = stack[--top];
+            const Node& na = np[ai];
+            const Node& nb = np[bi];
+            if (na.box.lo0 > nb.box.hi0 || na.box.hi0 < nb.box.lo0 ||
+                na.box.lo1 > nb.box.hi1 || na.box.hi1 < nb.box.lo1) continue;
+            const bool a_leaf = (na.left == absent);
+            const bool b_leaf = (nb.left == absent);
+            if (a_leaf && b_leaf) {
+                check_leaf_pair(na, nb, budget, local_pairs);
+            } else if (a_leaf) {
+                stack[top++] = {ai, nb.right};
+                stack[top++] = {ai, nb.left};
+            } else if (b_leaf) {
+                stack[top++] = {na.right, bi};
+                stack[top++] = {na.left, bi};
+            } else {
+                const Index sa = na.end - na.begin;
+                const Index sb = nb.end - nb.begin;
+                if (sa >= sb) {
+                    stack[top++] = {na.right, bi};
+                    stack[top++] = {na.left, bi};
+                } else {
+                    stack[top++] = {ai, nb.right};
+                    stack[top++] = {ai, nb.left};
+                }
+            }
+        }
+    }
+
+    void traverse_self(Index root_idx, Index budget, Index& local_pairs) const {
+        const Node* np = nodes.data();
+        Index stack[64];
+        int top = 0;
+        stack[top++] = root_idx;
+        while (top > 0) {
+            const Node& n = np[stack[--top]];
+            if (n.left == absent) {
+                check_leaf_self(n, budget, local_pairs);
+            } else {
+                traverse_pair(n.left, n.right, budget, local_pairs);
+                stack[top++] = n.right;
+                stack[top++] = n.left;
+            }
         }
     }
 public:
-    OverlapCheck(const std::vector<Face>& f, const std::vector<UV>& t)
-        : faces(f), uv(t), order(f.size()), boxes(f.size()) {
-        detail::parallel_chunks(f.size(), 8192, [&](Index, Index, Index beg, Index end) {
+    OverlapCheck(const std::vector<Face>& f, const std::vector<UV>& t, detail::ScopedPool* pool = nullptr)
+        : faces_p(f.data()), uv_p(t.data()), order(f.size()), boxes(f.size()),
+          p_boxes(f.size()), p_faces(f.size()), mids(f.size()) {
+        const Index nf = f.size();
+        auto run_chunks = [&](Index count, Index grain, auto&& fn) {
+            if (pool) pool->parallel_chunks(count, grain, fn);
+            else detail::parallel_chunks(count, grain, fn);
+        };
+        Index* op = order.data();
+        Box2* bp = boxes.data();
+        auto* mp = mids.data();
+        run_chunks(nf, 8192, [&](Index, Index, Index beg, Index end) {
             for (Index i = beg; i < end; ++i) {
-                order[i] = i;
-                for (Index j : f[i]) boxes[i].include(t[j]);
+                op[i] = i;
+                Box2 b;
+                const Face& fi = faces_p[i];
+                b.include(uv_p[fi[0]]);
+                b.include(uv_p[fi[1]]);
+                b.include(uv_p[fi[2]]);
+                bp[i] = b;
+                mp[i] = {0.5 * (b.lo0 + b.hi0), 0.5 * (b.lo1 + b.hi1)};
             }
         });
-        build(0, f.size());
-        const Index budget = std::max<Index>(2'000'000, 32 * faces.size());
-        const Index nt = detail::surface_threads(f.size(), 2048);
-        std::vector<Index> pair_counts(nt, 0);
-        detail::parallel_chunks(f.size(), 2048, [&](Index tid, Index, Index beg, Index end) {
-            Index local = 0;
-            for (Index i = beg; i < end; ++i) visit(i, 0, budget, local);
-            pair_counts[tid] = local;
+        std::array<Index, 8> sub_roots{};
+        const bool par_bvh = (nf >= 4096 && pool && pool->size() >= 2);
+        if (par_bvh) {
+            // Parallel top-3-level split + 8 parallel subtree builds!
+            Index cuts[9];
+            cuts[0] = 0;
+            cuts[8] = nf;
+            cuts[4] = split_range(0, nf);
+            pool->run(2, [&](Index tid, Index) {
+                if (tid == 0) cuts[2] = split_range(cuts[0], cuts[4]);
+                else cuts[6] = split_range(cuts[4], cuts[8]);
+            });
+            pool->run(4, [&](Index tid, Index) {
+                const Index b = cuts[tid * 2];
+                const Index e = cuts[tid * 2 + 2];
+                cuts[tid * 2 + 1] = split_range(b, e);
+            });
+            std::array<std::vector<Node>, 8> sub_nodes;
+            const Index act = std::min<Index>(8, pool->size());
+            pool->run(act, [&](Index tid, Index n_act) {
+                for (Index s = tid; s < 8; s += n_act) {
+                    sub_nodes[s].reserve((cuts[s + 1] - cuts[s]) / 3 + 16);
+                    build_into(sub_nodes[s], cuts[s], cuts[s + 1]);
+                }
+            });
+            Index total_nodes = 7;
+            for (Index s = 0; s < 8; ++s) total_nodes += sub_nodes[s].size();
+            nodes.reserve(total_nodes);
+            nodes.resize(7);
+            nodes[0] = {{}, 0, nf, 1, 2};
+            nodes[1] = {{}, cuts[0], cuts[4], 3, 4};
+            nodes[2] = {{}, cuts[4], cuts[8], 5, 6};
+            for (Index s = 0; s < 8; ++s) {
+                const Index base = nodes.size();
+                sub_roots[s] = base;
+                for (const Node& sn : sub_nodes[s]) {
+                    Node copy = sn;
+                    if (copy.left != absent) copy.left += base;
+                    if (copy.right != absent) copy.right += base;
+                    nodes.push_back(copy);
+                }
+                Node& parent = nodes[3 + (s >> 1)];
+                if ((s & 1) == 0) { parent.left = base; parent.begin = cuts[s]; }
+                else { parent.right = base; parent.end = cuts[s + 1]; }
+            }
+            for (Index k = 7; k-- > 0;) {
+                nodes[k].box = nodes[nodes[k].left].box;
+                nodes[k].box.merge(nodes[nodes[k].right].box);
+            }
+        } else {
+            nodes.reserve(nf / 3 + 16);
+            build_into(nodes, 0, nf);
+        }
+        // Reorder boxes & faces into contiguous spatial BVH leaf order!
+        Box2* pbp = p_boxes.data();
+        Face* pfp = p_faces.data();
+        run_chunks(nf, 8192, [&](Index, Index, Index beg, Index end) {
+            for (Index k = beg; k < end; ++k) {
+                const Index orig = op[k];
+                pbp[k] = bp[orig];
+                pfp[k] = faces_p[orig];
+            }
         });
-        const Index total_pairs = std::accumulate(pair_counts.begin(), pair_counts.end(), Index{0});
-        require(total_pairs <= budget, "UV overlap check budget exceeded");
+        const Index budget = std::max<Index>(2'000'000, 32 * nf);
+        if (par_bvh) {
+            // BVH self-collision across 8 independent subtrees + 28 cross-subtree pairs (zero redundant root walks!).
+            struct Task { Index a, b; bool is_self; };
+            std::vector<Task> tasks;
+            tasks.reserve(36);
+            for (Index s = 0; s < 8; ++s) tasks.push_back({sub_roots[s], sub_roots[s], true});
+            for (Index i = 0; i < 8; ++i) {
+                const Box2& bi = nodes[sub_roots[i]].box;
+                for (Index j = i + 1; j < 8; ++j) {
+                    const Box2& bj = nodes[sub_roots[j]].box;
+                    if (bi.lo0 > bj.hi0 || bi.hi0 < bj.lo0 ||
+                        bi.lo1 > bj.hi1 || bi.hi1 < bj.lo1) continue;
+                    tasks.push_back({sub_roots[i], sub_roots[j], false});
+                }
+            }
+            const Index nt = std::min<Index>(tasks.size(), pool->size());
+            std::vector<Index> pair_counts(nt, 0);
+            std::atomic<Index> next_t{0};
+            pool->run(nt, [&](Index tid, Index) {
+                Index local = 0;
+                for (;;) {
+                    const Index ti = next_t.fetch_add(1, std::memory_order_relaxed);
+                    if (ti >= tasks.size()) break;
+                    const Task& tk = tasks[ti];
+                    if (tk.is_self) traverse_self(tk.a, budget, local);
+                    else traverse_pair(tk.a, tk.b, budget, local);
+                }
+                pair_counts[tid] = local;
+            });
+            const Index total_pairs = std::accumulate(pair_counts.begin(), pair_counts.end(), Index{0});
+            require(total_pairs <= budget, "UV overlap check budget exceeded");
+        } else {
+            Index total_pairs = 0;
+            traverse_self(0, budget, total_pairs);
+            require(total_pairs <= budget, "UV overlap check budget exceeded");
+        }
     }
 };
 
-Bounds validate_uv(const Mesh& mesh, const std::vector<UV>& uv, bool strict = true) {
+Bounds validate_uv(const Mesh& mesh, const std::vector<UV>& uv, bool strict = true,
+                   detail::ScopedPool* pool = nullptr) {
     require(mesh.vertices.size() == uv.size(), "missing per-vertex UVs");
     Bounds box;
     for (const UV& p : uv) {
@@ -1687,17 +2068,24 @@ Bounds validate_uv(const Mesh& mesh, const std::vector<UV>& uv, bool strict = tr
     const UV span = box.span();
     require(finite(span) && span[0] > 0 && span[1] > 0, "invalid chart extent");
     const double eps = 1e-10 * std::max({1.0, span[0], span[1]});
-    std::vector<double> errors(mesh.faces.size());
-    detail::parallel_chunks(mesh.faces.size(), 8192, [&](Index, Index, Index beg, Index end) {
+    const Index nf = mesh.faces.size();
+    std::vector<double> errors(nf);
+    detail::ScopedPool local_pool(pool ? 1 : 16);
+    detail::ScopedPool* use_pool = pool ? pool : &local_pool;
+    use_pool->parallel_chunks(nf, 8192, [&](Index, Index, Index beg, Index end) {
         for (Index i = beg; i < end; ++i) errors[i] = distortion(mesh, mesh.faces[i], uv, eps * eps);
     });
-    std::sort(errors.begin(), errors.end());
-    const double position = 0.95 * (errors.size() - 1);
+    const double position = 0.95 * static_cast<double>(nf - 1);
     const Index lo = static_cast<Index>(position);
-    const double p95 = std::lerp(errors[lo], errors[std::min(lo + 1, errors.size() - 1)], position - lo);
+    const Index hi = std::min(lo + 1, nf - 1);
+    std::nth_element(errors.begin(), errors.begin() + static_cast<std::ptrdiff_t>(lo), errors.end());
+    const double vlo = errors[lo];
+    const double vhi = (hi == lo) ? vlo
+                                  : *std::min_element(errors.begin() + static_cast<std::ptrdiff_t>(hi), errors.end());
+    const double p95 = std::lerp(vlo, vhi, position - static_cast<double>(lo));
     box.metric_pass = p95 <= 0.02 + 1e-10;
     require(!strict || box.metric_pass, "UV 95th percentile metric distortion exceeds two percent");
-    OverlapCheck check(mesh.faces, uv);
+    OverlapCheck check(mesh.faces, uv, use_pool);
     return box;
 }
 
@@ -1841,16 +2229,18 @@ void solve_lscm(Mesh& mesh, bool strict) {
 } // namespace
 
 detail::ValidatedChart detail::flatten_validated(Mesh& mesh, bool strict) {
-    const auto topo = topology(mesh);
-    auto uv = parameterize(mesh, topo);
+    detail::ScopedPool pool(16);
+    const auto topo = topology(mesh, &pool);
+    auto uv = parameterize(mesh, topo, &pool);
     pack_charts(mesh, topo, uv);
-    const Bounds box = validate_uv(mesh, uv, strict);
+    const Bounds box = validate_uv(mesh, uv, strict, &pool);
     mesh.uv = std::move(uv);
     return {box.lo, box.hi, box.metric_pass};
 }
 
-detail::ValidatedChart detail::check_chart_bounds(const Mesh& mesh, bool enforce_distortion) {
-    const Bounds box = validate_uv(mesh, mesh.uv, enforce_distortion);
+detail::ValidatedChart detail::check_chart_bounds(const Mesh& mesh, bool enforce_distortion,
+                                                  detail::ScopedPool* pool) {
+    const Bounds box = validate_uv(mesh, mesh.uv, enforce_distortion, pool);
     return {box.lo, box.hi, box.metric_pass};
 }
 
@@ -2012,9 +2402,12 @@ Disk cut_component(const Mesh& source) {
     return result;
 }
 
-detail::ChartCheck detail::check_chart_details(const Mesh& mesh, bool enforce_distortion) {
-    const auto edges = topology(mesh).edges.size();
-    return {edges, detail::check_chart_bounds(mesh, enforce_distortion).metric_pass};
+detail::ChartCheck detail::check_chart_details(const Mesh& mesh, bool enforce_distortion,
+                                               detail::ScopedPool* pool) {
+    detail::ScopedPool local_pool(pool ? 1 : 16);
+    detail::ScopedPool* use_pool = pool ? pool : &local_pool;
+    const auto edges = topology(mesh, use_pool).edges.size();
+    return {edges, validate_uv(mesh, mesh.uv, enforce_distortion, use_pool).metric_pass};
 }
 
 bool check_chart(const Mesh& mesh, bool enforce_distortion) {

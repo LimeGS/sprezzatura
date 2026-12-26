@@ -1,10 +1,10 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
 #include <condition_variable>
 #include <cstddef>
 #include <exception>
-#include <functional>
 #include <mutex>
 #include <thread>
 #include <vector>
@@ -13,7 +13,21 @@
 #include <sys/resource.h>
 #endif
 
+#if defined(__x86_64__) || defined(__i386__)
+#include <immintrin.h>
+#endif
+
 namespace wf::flow::detail {
+
+inline void cpu_relax() noexcept {
+#if defined(__x86_64__) || defined(__i386__)
+    _mm_pause();
+#elif defined(__aarch64__)
+    asm volatile("yield" ::: "memory");
+#else
+    std::this_thread::yield();
+#endif
+}
 
 inline bool surface_address_constrained() noexcept {
 #if defined(__unix__) || defined(__APPLE__)
@@ -83,6 +97,7 @@ void parallel_chunks(std::size_t count, std::size_t min_grain, Fn&& fn) {
 }
 
 // Scoped worker pool with zero global/static background threads (fork/dlclose safe).
+// Uses low-latency atomic generation + bounded spin-then-sleep barrier.
 class ScopedPool {
 public:
     explicit ScopedPool(std::size_t max_threads = 16)
@@ -95,10 +110,10 @@ public:
                 workers_.emplace_back([this, tid]() { worker_loop(tid); });
             }
         } catch (...) {
+            quit_.store(true, std::memory_order_release);
+            epoch_.fetch_add(1, std::memory_order_acq_rel);
             {
                 std::lock_guard<std::mutex> lock(mtx_);
-                quit_ = true;
-                ++epoch_;
             }
             cv_task_.notify_all();
             for (auto& w : workers_) {
@@ -115,10 +130,10 @@ public:
 
     ~ScopedPool() {
         if (workers_.empty()) return;
+        quit_.store(true, std::memory_order_release);
+        epoch_.fetch_add(1, std::memory_order_acq_rel);
         {
             std::lock_guard<std::mutex> lock(mtx_);
-            quit_ = true;
-            ++epoch_;
         }
         cv_task_.notify_all();
         for (auto& w : workers_) {
@@ -135,55 +150,103 @@ public:
             fn(std::size_t{0}, std::size_t{1});
             return;
         }
-        std::fill(errors_.begin(), errors_.end(), nullptr);
-        {
+        for (auto& ep : errors_) ep = nullptr;
+        using FnType = std::remove_reference_t<Fn>;
+        fn_ptr_ = const_cast<void*>(static_cast<const void*>(&fn));
+        invoke_ = [](void* ptr, std::size_t tid, std::size_t ac) {
+            (*static_cast<FnType*>(ptr))(tid, ac);
+        };
+        active_.store(active, std::memory_order_relaxed);
+        remaining_.store(nt_ - 1, std::memory_order_release);
+        epoch_.fetch_add(1, std::memory_order_seq_cst);
+        if (sleeping_.load(std::memory_order_seq_cst) > 0) {
             std::lock_guard<std::mutex> lock(mtx_);
-            active_ = active;
-            remaining_ = nt_ - 1;
-            task_ = [&](std::size_t tid, std::size_t ac) {
-                if (tid < ac) fn(tid, ac);
-            };
-            ++epoch_;
+            cv_task_.notify_all();
         }
-        cv_task_.notify_all();
         try {
             fn(std::size_t{0}, active);
         } catch (...) {
             errors_[0] = std::current_exception();
         }
-        {
-            std::unique_lock<std::mutex> lock(mtx_);
-            cv_done_.wait(lock, [this]() { return remaining_ == 0; });
-            task_ = {};
+        // Bounded spin wait for workers, then fall back to condvar if needed (lock-free fast path).
+        int spins = 0;
+        while (remaining_.load(std::memory_order_acquire) > 0) {
+            if (spins < 800) {
+                cpu_relax();
+                ++spins;
+            } else {
+                main_sleeping_.store(true, std::memory_order_seq_cst);
+                if (remaining_.load(std::memory_order_seq_cst) > 0) {
+                    std::unique_lock<std::mutex> lock(mtx_);
+                    cv_done_.wait(lock, [this]() { return remaining_.load(std::memory_order_seq_cst) == 0; });
+                }
+                main_sleeping_.store(false, std::memory_order_relaxed);
+                break;
+            }
         }
+        invoke_ = nullptr;
+        fn_ptr_ = nullptr;
         for (const auto& ep : errors_) {
             if (ep) std::rethrow_exception(ep);
         }
+    }
+
+    template <class Fn>
+    void parallel_chunks(std::size_t count, std::size_t min_grain, Fn&& fn) {
+        if (count == 0) return;
+        const std::size_t active =
+            (min_grain == 0 || count < 2 * min_grain)
+                ? 1
+                : std::clamp<std::size_t>(count / min_grain, 1, nt_);
+        if (active <= 1) {
+            fn(std::size_t{0}, std::size_t{1}, std::size_t{0}, count);
+            return;
+        }
+        run(active, [&](std::size_t tid, std::size_t ac) {
+            const std::size_t beg = (count * tid) / ac;
+            const std::size_t end = (count * (tid + 1)) / ac;
+            if (beg < end) fn(tid, ac, beg, end);
+        });
     }
 
 private:
     void worker_loop(std::size_t tid) {
         std::size_t seen_epoch = 0;
         while (true) {
-            std::function<void(std::size_t, std::size_t)> fn;
-            std::size_t active = 1;
-            {
-                std::unique_lock<std::mutex> lock(mtx_);
-                cv_task_.wait(lock, [&]() { return quit_ || epoch_ != seen_epoch; });
-                if (quit_) return;
-                seen_epoch = epoch_;
-                fn = task_;
-                active = active_;
+            int spins = 0;
+            while (epoch_.load(std::memory_order_acquire) == seen_epoch) {
+                if (spins < 800) {
+                    cpu_relax();
+                    ++spins;
+                } else {
+                    std::unique_lock<std::mutex> lock(mtx_);
+                    sleeping_.fetch_add(1, std::memory_order_seq_cst);
+                    cv_task_.wait(lock, [&]() {
+                        return quit_.load(std::memory_order_seq_cst) ||
+                               epoch_.load(std::memory_order_seq_cst) != seen_epoch;
+                    });
+                    sleeping_.fetch_sub(1, std::memory_order_seq_cst);
+                    break;
+                }
             }
-            if (fn && tid < active) {
+            if (quit_.load(std::memory_order_acquire)) return;
+            seen_epoch = epoch_.load(std::memory_order_acquire);
+            const std::size_t ac = active_.load(std::memory_order_relaxed);
+            auto inv = invoke_;
+            void* ptr = fn_ptr_;
+            if (inv && tid < ac) {
                 try {
-                    fn(tid, active);
+                    inv(ptr, tid, ac);
                 } catch (...) {
                     errors_[tid] = std::current_exception();
                 }
             }
-            std::lock_guard<std::mutex> lock(mtx_);
-            if (--remaining_ == 0) cv_done_.notify_one();
+            if (remaining_.fetch_sub(1, std::memory_order_seq_cst) == 1) {
+                if (main_sleeping_.load(std::memory_order_seq_cst)) {
+                    std::lock_guard<std::mutex> lock(mtx_);
+                    cv_done_.notify_one();
+                }
+            }
         }
     }
 
@@ -193,11 +256,14 @@ private:
     std::mutex mtx_;
     std::condition_variable cv_task_;
     std::condition_variable cv_done_;
-    std::function<void(std::size_t, std::size_t)> task_;
-    std::size_t epoch_ = 0;
-    std::size_t active_ = 1;
-    std::size_t remaining_ = 0;
-    bool quit_ = false;
+    void (*invoke_)(void*, std::size_t, std::size_t) = nullptr;
+    void* fn_ptr_ = nullptr;
+    alignas(64) std::atomic<std::size_t> epoch_{0};
+    alignas(64) std::atomic<std::size_t> active_{1};
+    alignas(64) std::atomic<std::size_t> remaining_{0};
+    alignas(64) std::atomic<std::size_t> sleeping_{0};
+    alignas(64) std::atomic<bool> main_sleeping_{false};
+    alignas(64) std::atomic<bool> quit_{false};
 };
 
 } // namespace wf::flow::detail

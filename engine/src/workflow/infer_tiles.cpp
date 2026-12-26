@@ -1,5 +1,7 @@
 #include "wf/infer_tiles.hpp"
+#include "wf/events.hpp"
 #include "system_error.hpp"
+#include "subprocess_log.hpp"
 #include "qual_pages.hpp"
 #include "wf/winding_import.hpp"
 #include "arrays_detail.hpp"
@@ -123,9 +125,10 @@ struct Lock {
 class Provider {
     int fd=-1;
     pid_t pid=-1;
+    SubprocessLogPipe log_pipe;
 public:
     Provider(const Path& executable,const Path& checkpoint,const std::string& model,
-             const std::string& device,const Path& stage) {
+             const std::string& device,const Path& stage) : log_pipe("infer_tiles.provider", true) {
         std::string a[]{executable.string(),model,device,checkpoint.string(),stage.string(),"--tiles"};
         char* argv[]{a[0].data(),a[1].data(),a[2].data(),a[3].data(),a[4].data(),a[5].data(),nullptr};
         int pair[2];
@@ -136,16 +139,20 @@ public:
             rc=posix_spawn_file_actions_addclose(&actions,pair[0]);
             if (!rc) rc=posix_spawn_file_actions_adddup2(&actions,pair[1],STDIN_FILENO);
             if (!rc) rc=posix_spawn_file_actions_addclose(&actions,pair[1]);
-            if (!rc) rc=posix_spawn_file_actions_adddup2(&actions,STDERR_FILENO,STDOUT_FILENO);
+            if (!rc) rc=log_pipe.attach(actions);
             if (!rc) rc=posix_spawn(&pid,executable.c_str(),&actions,nullptr,argv,environ);
             posix_spawn_file_actions_destroy(&actions);
         }
         close(pair[1]);
         if (rc) {
+            log_pipe.cancel();
             close(pair[0]);
             throw std::runtime_error("cannot launch tile provider");
         }
+        log_pipe.start();
         fd=pair[0];
+        events::log_info("infer_tiles", "launched tile provider pid=" + std::to_string(pid) +
+                         " model=" + model + " device=" + device);
     }
     Provider(const Provider&)=delete;
     Provider& operator=(const Provider&)=delete;
@@ -155,6 +162,7 @@ public:
             kill(pid,SIGKILL);
             while (waitpid(pid,nullptr,0)<0 && errno==EINTR) {}
         }
+        log_pipe.finish();
     }
     bool predict(const Stop& stop) {
 #ifdef MSG_NOSIGNAL
@@ -183,7 +191,13 @@ public:
             const auto child=waitpid(pid,&status,WNOHANG);
             if (child==pid) {
                 pid=-1;
-                require(WIFEXITED(status) && !WEXITSTATUS(status),"provider failed on shutdown");
+                log_pipe.finish();
+                const bool ok = WIFEXITED(status) && !WEXITSTATUS(status);
+                if (!ok) {
+                    const auto tail = log_pipe.tail();
+                    if (!tail.empty()) events::log_error("infer_tiles", "tile provider stderr tail: " + tail);
+                }
+                require(ok,"provider failed on shutdown");
                 return;
             }
             require(child==0 || errno==EINTR,"cannot reap provider");
@@ -654,8 +668,15 @@ std::string infer_tiles(const Path& config,const Path& provider,const Path& chec
     Stage work(root.parent_path());
     std::unique_ptr<Provider> child;
     List records,hashes;
+    events::Stage watched("infer_tiles");
+    events::log_info("infer_tiles", "starting tiled inference",
+                     R"({"model":)" + quote_json(model) +
+                     R"(,"device":)" + quote_json(device) +
+                     R"(,"tiles_total":)" + std::to_string(p.tiles.size()) +
+                     R"(,"tiles_retained":)" + std::to_string(retained) +
+                     R"(,"sealed":)" + (sealed ? "true" : "false") + "}");
     for (Index i=0;i<p.tiles.size();++i) {
-        if (stop()) return summary("PAUSED",std::max(retained,i));
+        if (stop()) { watched.done("paused"); return summary("PAUSED",std::max(retained,i)); }
         const auto& t=p.tiles[i];
         const auto dest=data/"tiles"/t.id;
         auto ct=p.crop(reader,t);
@@ -669,9 +690,9 @@ std::string infer_tiles(const Path& config,const Path& provider,const Path& chec
             records.push_back(record(p,t,dest,identity_hash,digest));
             require(records.back().dump()==read_json(dest/"receipt.json").dump(),"damaged retained tile");
         } else {
-            if (stop()) return summary("PAUSED",i);
+            if (stop()) { watched.done("paused"); return summary("PAUSED",i); }
             if (!child) child=std::make_unique<Provider>(exe,weights,model,device,work.dir);
-            if (!child->predict(stop)) return summary("PAUSED",i);
+            if (!child->predict(stop)) { watched.done("paused"); return summary("PAUSED",i); }
             // Do not commit the last tile until normal provider shutdown.
             // A nonzero exit must not turn into a completed batch on retry.
             if (i+1==p.tiles.size()) child->finish();
@@ -685,9 +706,10 @@ std::string infer_tiles(const Path& config,const Path& provider,const Path& chec
         }
         hashes.push_back(word(file_hash(dest/"receipt.json")));
         for (const auto& e:fs::directory_iterator(work.dir)) fs::remove(e.path());
+        events::progress("infer_tiles", i + 1, p.tiles.size());
     }
     check();
-    if (stop()) return summary("PAUSED",p.tiles.size());
+    if (stop()) { watched.done("paused"); return summary("PAUSED",p.tiles.size()); }
     if (!sealed) {
         // An interruption during final map assembly may leave files here.
         // Only uncommitted products are reproducible from the pinned cores.
@@ -705,9 +727,14 @@ std::string infer_tiles(const Path& config,const Path& provider,const Path& chec
     } else {
         write_json(data/"receipt.json",receipt);
         check();
-        if (stop()) return summary("PAUSED",p.tiles.size());
+        if (stop()) { watched.done("paused"); return summary("PAUSED",p.tiles.size()); }
         publish(data,root/"complete");
     }
+    events::log_info("infer_tiles", "tiled inference complete",
+                     R"({"tiles":)" + std::to_string(p.tiles.size()) +
+                     R"(,"model":)" + quote_json(model) +
+                     R"(,"device":)" + quote_json(device) + "}");
+    watched.done("ok");
     return summary("PREDICTED",p.tiles.size());
 }
 } // namespace wf::flow

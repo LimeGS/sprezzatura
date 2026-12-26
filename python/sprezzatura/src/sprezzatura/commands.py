@@ -1324,6 +1324,44 @@ def report(
     )
 
 
+def logs(
+    *,
+    output: str | os.PathLike[str] | None = None,
+    log: str | os.PathLike[str] | None = None,
+    level: str | None = None,
+    attempt: str | None = None,
+    stage: str | None = None,
+    component: str | None = None,
+    json: bool = False,
+    heartbeats: bool = False,
+    check: bool = True,
+) -> Result:
+    """`sprezzatura logs`: Print filtered timestamped log records from the event log.
+    Guide: docs/guides/operations/native-events.md.
+
+    output: --output. Workflow output whose log to read.
+    log: --log. Event log file.
+    level: --level. Minimum severity level (DEBUG, INFO, WARN, ERROR, CRITICAL).
+    attempt: --attempt. Attempt number or 'all' (defaults to latest attempt).
+    stage: --stage. Filter by exact pipeline stage name.
+    component: --component. Filter by component name prefix.
+    json: --json. Emit raw filtered JSON Lines records.
+    heartbeats: --heartbeats. Include periodic heartbeat telemetry in text output.
+    """
+    return _run(
+        "logs",
+        output=output,
+        log=log,
+        level=level,
+        attempt=attempt,
+        stage=stage,
+        component=component,
+        json=json,
+        heartbeats=heartbeats,
+        check=check,
+    )
+
+
 def infer(
     *,
     config: str | os.PathLike[str] | Mapping[str, Any],
@@ -3422,6 +3460,7 @@ __all__ = [
     "infer_tiles",
     "inspect",
     "join_ranges",
+    "logs",
     "materialize_predictions",
     "mesh",
     "mesh_ct_chunks",

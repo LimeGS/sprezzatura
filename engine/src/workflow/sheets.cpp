@@ -2,6 +2,7 @@
 #include "sheet_pool.hpp"
 #include "system_error.hpp"
 #include "wf/sheets.hpp"
+#include "wf/events.hpp"
 #include "wf/prepared.hpp"
 #include "wf/arrays.hpp"
 #include "wf/mesh.hpp"
@@ -301,6 +302,12 @@ std::string run_sheets(const Path& config, const RunOptions& options) {
     std::vector<unsigned char> fresh(levels.size());
     std::vector<std::string> pauses(levels.size());
     std::mutex stop_mutex;
+    std::atomic<std::size_t> sheets_done{0};
+    events::log_info("sheets", "extracting surface batch",
+                     R"({"levels":)" + std::to_string(levels.size()) +
+                     R"(,"concurrency":)" + std::to_string(concurrency) +
+                     R"(,"stitch":)" + (tolerance > 0 ? "true" : "false") +
+                     R"(,"sealed":)" + (sealed ? "true" : "false") + "}");
     auto prepare = [&](std::size_t i) {
         const auto workspace = name(i);
         auto task = child;
@@ -331,6 +338,8 @@ std::string run_sheets(const Path& config, const RunOptions& options) {
         require(result.at("last_stage").str() == "render", "expected a rendered sheet");
         results[i] = Json(Object{{"level", levels[i]}, {"workspace", Json(workspace)},
                                   {"receipt_sha256", result.at("receipt_sha256")}});
+        const auto finished = sheets_done.fetch_add(1, std::memory_order_relaxed) + 1;
+        events::progress("sheets", finished, levels.size());
         return true;
     };
     host::sheet_pool(levels.size(),concurrency,gpu && concurrency>1,prepare,execute);

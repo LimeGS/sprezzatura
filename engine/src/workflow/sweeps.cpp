@@ -964,11 +964,23 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
     Lock lock(root,LOCK_EX);
     auto [stored,result,parent,sealed]=check_history(root,p,identity);
     require(!options.iterations || !stored || target>=stored-1,"cannot rewind sweep cursor");
+    events::Stage watched("scroll.solve");
+    events::log_info("scroll.solve", "starting global sweep solve",
+                     R"({"stored_sweeps":)" + std::to_string(stored) +
+                     R"(,"target_sweeps":)" + std::to_string(target) +
+                     R"(,"chunk":)" + std::to_string(p.chunk) +
+                     R"(,"nodes":)" + std::to_string(p.count) +
+                     R"(,"pair_rows":)" + std::to_string(p.pair_count) +
+                     R"(,"stencil_rows":)" + std::to_string(p.archive.size()) +
+                     R"(,"lanes":)" + std::to_string(p.devices.size()) +
+                     R"(,"cuda_graph":)" + (p.cuda_graph ? "true" : "false") +
+                     R"(,"sealed":)" + (sealed ? "true" : "false") + "}");
     const auto seal=root/"complete";
     const auto stop=[&]{return (options.stop && options.stop()) || fs::exists(fs::symlink_status(root/"STOP"));};
     reclaim_stages(root);
     Index prune_cursor=0;
     if (options.keep_sweeps) retain_fields(root,stored,*options.keep_sweeps,prune_cursor);
+    bool paused_mid_sweep = false;
     for (Index n=stored; n<=target; ++n) {
         if (n && (result.at("global_converged").boolean() || stop())) break;
         {
@@ -994,7 +1006,10 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
             } else {
                 file.restore(generation(root,n-1)/"field.npy",p.count);
                 require(file_hash(path)==result.at("field_sha256").str(),"sweep seed changed");
-                if (!update_windows(p,path,file,stop)) return result.dump();
+                if (!update_windows(p,path,file,stop)) {
+                    paused_mid_sweep = true;
+                    break;
+                }
                 // Preserve all absolute terms. A shift is valid only for
                 // a translation-invariant objective.
                 if (p.gauge) file.normalize(p.count);
@@ -1004,6 +1019,13 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
         const auto state=verify_global(p,path);
         result=report(p,state,n,file_hash(path),parent);
         events::progress("sweeps",n,target,state.relative<0 ? std::optional<double>{} : state.relative);
+        events::log_info("scroll.solve", "completed sweep " + std::to_string(n),
+                         R"({"sweep":)" + std::to_string(n) +
+                         R"(,"windows":)" + std::to_string(state.completed) +
+                         R"(,"residual":)" + result.at("residual").dump() +
+                         R"(,"rhs_norm":)" + result.at("rhs_norm").dump() +
+                         R"(,"relative":)" + result.at("relative").dump() +
+                         R"(,"converged":)" + (state.converged ? "true" : "false") + "}");
         p.confirm();
         require(parent==file_hash((n ? generation(root,n-1) : root)/"receipt.json"),
                 "checkpoint changed during sweep");
@@ -1012,7 +1034,14 @@ std::string scroll_solve(const Path& config,const RunOptions& options) {
         parent=file_hash(dir/"receipt.json");
         if (options.keep_sweeps) retain_fields(root,n+1,*options.keep_sweeps,prune_cursor);
     }
-    if (result.at("global_converged").boolean() && !sealed) Stage(root).publish(seal,result);
+    if (paused_mid_sweep) {
+        events::log_warn("scroll.solve", "sweep solve paused mid-sweep");
+        watched.done("paused");
+        return result.dump();
+    }
+    const bool converged = result.at("global_converged").boolean();
+    if (converged && !sealed) Stage(root).publish(seal,result);
+    watched.done(converged ? "ok" : "paused");
     return result.dump();
 }
 } // namespace wf::flow

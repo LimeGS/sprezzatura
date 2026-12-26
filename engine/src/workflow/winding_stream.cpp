@@ -1,6 +1,7 @@
 #include "winding_pages.hpp"
 #include "wf/winding_stream.hpp"
 #include "wf/arrays.hpp"
+#include "wf/events.hpp"
 #include "wf/json.hpp"
 #include "arrays_detail.hpp"
 #include "prepare_detail.hpp"
@@ -838,6 +839,16 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         }
     }
     const Index kept = s.windows.size()-todo.size();
+    events::Stage watched("winding");
+    events::log_info("winding", "starting winding stream",
+                     R"({"devices":)" + quote_json(devices) +
+                     R"(,"workers":)" + std::to_string(names.size()) +
+                     R"(,"windows_total":)" + std::to_string(s.windows.size()) +
+                     R"(,"windows_kept":)" + std::to_string(kept) +
+                     R"(,"windows_todo":)" + std::to_string(todo.size()) +
+                     R"(,"batch":)" + std::to_string(s.batch) +
+                     R"(,"sparse_air":)" + (s.sparse_air ? "true" : "false") +
+                     R"(,"robust_sync":)" + (s.robust_sync ? "true" : "false") + "}");
     result["reusable"] = Json(reusable);
     std::stable_sort(todo.begin(), todo.end(),
                      [](const Window* a, const Window* b) { return a->shape < b->shape; });
@@ -864,7 +875,13 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         for (const auto& name : names)
             workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, implementation,
                                                        stop, tune, profile, options.checkpoint_sha256));
-        const auto paused = [&] { return pause(kept+done); };
+        const auto paused = [&] {
+            events::log_warn("winding", "winding stream paused",
+                             R"({"done":)" + std::to_string(kept + done.load()) +
+                             R"(,"total":)" + std::to_string(s.windows.size()) + "}");
+            watched.done("paused");
+            return pause(kept+done);
+        };
         try {
             for (auto& worker : workers) worker->ready();
         } catch (...) {
@@ -872,6 +889,13 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
             throw;
         }
         load = seconds(begin);
+        {
+            char load_buf[64]{};
+            (void)std::snprintf(load_buf, sizeof load_buf, "%.3f", load);
+            events::log_info("winding", std::string("winding model workers ready in ") + load_buf + " s",
+                             R"({"workers":)" + std::to_string(workers.size()) +
+                             R"(,"load_seconds":)" + load_buf + "}");
+        }
 
         Index largest = 0;
         for (const auto& group : batches) {
@@ -1024,8 +1048,12 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
                             std::lock_guard lock(report_guard);
                             if (count == todo.size() || count >= last_report+200) {
                                 last_report = count;
-                                std::fprintf(stderr, "{\"windows\":%zu,\"of\":%zu,\"air\":%zu,\"seconds\":%.1f}\n",
-                                             kept+count, s.windows.size(), air.load(), seconds(begin));
+                                char msg[192];
+                                (void)std::snprintf(msg, sizeof msg,
+                                                    "{\"windows\":%zu,\"of\":%zu,\"air\":%zu,\"seconds\":%.1f}",
+                                                    kept+count, s.windows.size(), air.load(), seconds(begin));
+                                events::emit_diagnostic(events::Level::info, "winding", msg);
+                                events::progress("winding", kept+count, s.windows.size());
                             }
                         }
                     } catch (...) { fail(); }
@@ -1052,9 +1080,13 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
     const auto infer_seconds = seconds(begin);
 
     const auto t_sync = Clock::now();
+    events::log_info("winding", "synchronising tile signs",
+                     R"({"windows":)" + std::to_string(s.windows.size()) +
+                     R"(,"threads":)" + std::to_string(host::inspect().threads) + "}");
     std::vector<int> signs;
     const Index threads = host::inspect().threads;
     auto audit = synchronise(s, tiles, signs, threads, sealed);
+    events::log_info("winding", "sign synchronisation complete", audit.dump());
     const double h = s.voxel*double(s.ratio);
     Json::List items, sign_list, pages;
     std::string record_hashes;
@@ -1148,6 +1180,12 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
     result["windows"] = whole(s.windows.size());
     result["windows_inferred"] = whole(done);
     result["windows_kept"] = whole(kept);
+    events::log_info("winding", "winding stream ready",
+                     R"({"windows":)" + std::to_string(s.windows.size()) +
+                     R"(,"inferred":)" + std::to_string(done.load()) +
+                     R"(,"kept":)" + std::to_string(kept) +
+                     R"(,"air":)" + std::to_string(air.load()) + "}");
+    watched.done("ok");
     result["air_windows"] = whole(air);
     result["devices"] = whole(names.size());
     Json::Object timing;

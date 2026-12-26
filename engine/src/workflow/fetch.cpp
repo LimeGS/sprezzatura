@@ -1,6 +1,7 @@
 #include "wf/fetch.hpp"
 #include "system_error.hpp"
 #include "wf/arrays.hpp"
+#include "wf/events.hpp"
 #include "wf/json.hpp"
 
 #include <algorithm>
@@ -406,9 +407,17 @@ void download_batch(const std::vector<detail::FetchRequest>& requests, const det
             if (http_code != 0 && http_code != 200) {
                 if (is_transient_http_status(http_code) && sl->attempt < max_retries) {
                     const auto delay = std::chrono::milliseconds(100 << sl->attempt);
+                    events::log_warn("fetch", "transient HTTP status " + std::to_string(http_code) +
+                                     " for " + requests[sl->req_index].key + "; retrying",
+                                     R"({"key":)" + quote_json(requests[sl->req_index].key) +
+                                     R"(,"http_status":)" + std::to_string(http_code) +
+                                     R"(,"retry":)" + std::to_string(sl->attempt + 1) +
+                                     R"(,"delay_ms":)" + std::to_string(delay.count()) + "}");
                     retry_queue.push({sl->req_index, sl->attempt + 1, Steady::now() + delay});
                     continue;
                 }
+                events::log_error("fetch", "HTTP status " + std::to_string(http_code) +
+                                  " for " + requests[sl->req_index].key);
                 throw std::runtime_error("HTTPS response must be 200");
             }
             if (sl->buffer.oversized) {
@@ -417,9 +426,17 @@ void download_batch(const std::vector<detail::FetchRequest>& requests, const det
             if (result != CURLE_OK) {
                 if (is_transient_curl_error(result) && sl->attempt < max_retries) {
                     const auto delay = std::chrono::milliseconds(100 << sl->attempt);
+                    events::log_warn("fetch", std::string("transient HTTPS error (") +
+                                     curl_easy_strerror(result) + ") for " + requests[sl->req_index].key + "; retrying",
+                                     R"({"key":)" + quote_json(requests[sl->req_index].key) +
+                                     R"(,"curl_error":)" + quote_json(curl_easy_strerror(result)) +
+                                     R"(,"retry":)" + std::to_string(sl->attempt + 1) +
+                                     R"(,"delay_ms":)" + std::to_string(delay.count()) + "}");
                     retry_queue.push({sl->req_index, sl->attempt + 1, Steady::now() + delay});
                     continue;
                 }
+                events::log_error("fetch", std::string("HTTPS fetch failed (") +
+                                  curl_easy_strerror(result) + ") for " + requests[sl->req_index].key);
                 throw std::runtime_error(std::string("HTTPS fetch failed: ") + curl_easy_strerror(result));
             }
             if (http_code != 200) {
@@ -567,6 +584,10 @@ void detail::stage_zarr(const Path& manifest, const Path& output, const Transpor
     const auto meta = parse_json(contents(root / ".zarray", metadata_limit));
     const auto sep = meta.has("dimension_separator") ? meta.at("dimension_separator").str() : ".";
     auto inventory = validate_chunk_inventory(root, m, sep);
+    events::Stage watched("fetch");
+    std::size_t done = 0;
+    const std::size_t total = m.pins.size();
+    const std::size_t step = std::max<std::size_t>(1, total / 20);
     for (const auto& [name, sha] : m.pins) {
         if (sep == "/") {
             auto p = (root / name).parent_path();
@@ -576,6 +597,8 @@ void detail::stage_zarr(const Path& manifest, const Path& output, const Transpor
             }
         }
         get(name, sha, chunk_limit);
+        ++done;
+        if (done % step == 0 || done == total) events::progress("fetch", done, total);
     }
     const auto record = root / "FETCH.json";
     if (!existing && !fs::exists(fs::symlink_status(record))) publish(cache, record, m.receipt);
@@ -586,6 +609,11 @@ void detail::stage_zarr(const Path& manifest, const Path& output, const Transpor
         std::error_code ignored;
         fs::remove(cache, ignored);
     }
+    events::log_info("fetch", "Zarr fetch verified and installed",
+                     R"({"chunks":)" + std::to_string(total) +
+                     R"(,"bytes":)" + std::to_string(m.budget - budget) +
+                     R"(,"output":)" + quote_json(target.string()) + "}");
+    watched.done("ok");
 }
 
 void detail::stage_zarr_batch(const Path& manifest, const Path& output, const BatchTransport& transport) {
@@ -673,11 +701,21 @@ void detail::stage_zarr_batch(const Path& manifest, const Path& output, const Ba
         if (fs::exists(fs::symlink_status(root / name))) cached_items.push_back({name, sha});
         else missing_items.push_back({name, sha});
     }
+    events::Stage watched("fetch");
+    events::log_info("fetch", "staging pinned Zarr chunks",
+                     R"({"chunks_total":)" + std::to_string(m.pins.size()) +
+                     R"(,"cached":)" + std::to_string(cached_items.size()) +
+                     R"(,"missing":)" + std::to_string(missing_items.size()) +
+                     R"(,"budget_bytes":)" + std::to_string(m.budget) +
+                     R"(,"existing":)" + (existing ? "true" : "false") + "}");
     if (!missing_items.empty()) {
         require(!existing && bool(transport), "missing object in local Zarr cache");
     }
 
     // 4. Verify all cached chunks in parallel across I/O threads with atomic byte accounting.
+    std::atomic<std::size_t> completed_chunks{0};
+    const std::size_t total_chunks = m.pins.size();
+    const std::size_t progress_step = std::max<std::size_t>(1, total_chunks / 20);
     const std::size_t workers = io_worker_count();
     if (!cached_items.empty()) {
         std::atomic<std::size_t> next_idx{0};
@@ -710,6 +748,9 @@ void detail::stage_zarr_batch(const Path& manifest, const Path& output, const Ba
                         require(!bytes.empty() && bytes.size() <= lim, "fetched object outside budget");
                         if (sha256(bytes) != it.sha) throw std::runtime_error("SHA-256 mismatch for " + it.name);
                         require(deduct_budget(remaining_budget, bytes.size()), "fetch exceeds byte budget");
+                        const auto done_now = completed_chunks.fetch_add(1, std::memory_order_relaxed) + 1;
+                        if (done_now % progress_step == 0 || done_now == total_chunks)
+                            events::progress("fetch", done_now, total_chunks);
                     }
                 } catch (...) {
                     std::lock_guard<std::mutex> lk(err_mu);
@@ -802,6 +843,9 @@ void detail::stage_zarr_batch(const Path& manifest, const Path& output, const Ba
                         cv_not_full.notify_one();
                         if (sha256(wi.bytes) != wi.sha) throw std::runtime_error("SHA-256 mismatch for " + wi.name);
                         publish(cache, root / wi.name, wi.bytes, false);
+                        const auto done_now = completed_chunks.fetch_add(1, std::memory_order_relaxed) + 1;
+                        if (done_now % progress_step == 0 || done_now == total_chunks)
+                            events::progress("fetch", done_now, total_chunks);
                     }
                 } catch (...) {
                     record_error(std::current_exception());
@@ -857,6 +901,12 @@ void detail::stage_zarr_batch(const Path& manifest, const Path& output, const Ba
         std::error_code ignored;
         fs::remove(cache, ignored);
     }
+    const std::size_t used_bytes = m.budget - remaining_budget.load(std::memory_order_acquire);
+    events::log_info("fetch", "Zarr fetch verified and installed",
+                     R"({"chunks":)" + std::to_string(total_chunks) +
+                     R"(,"bytes":)" + std::to_string(used_bytes) +
+                     R"(,"output":)" + quote_json(target.string()) + "}");
+    watched.done("ok");
 }
 
 void fetch_zarr(const Path& manifest, const Path& output, bool online) {

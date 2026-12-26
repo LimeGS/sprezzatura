@@ -1,5 +1,7 @@
 #include "wf/inference.hpp"
 #include "wf/arrays.hpp"
+#include "wf/events.hpp"
+#include "subprocess_log.hpp"
 
 #include <algorithm>
 #include <cerrno>
@@ -29,29 +31,45 @@ void launch(const Path& exe,const Path& checkpoint,const std::string& model,
     // exclusive to the CLI's JSON response, including for noisy providers.
     std::string args[]{exe.string(),model,device,checkpoint.string(),dir.string()};
     char* argv[]{args[0].data(),args[1].data(),args[2].data(),args[3].data(),args[4].data(),nullptr};
+    SubprocessLogPipe log_pipe("infer.provider", true);
     posix_spawn_file_actions_t actions;
     if (posix_spawn_file_actions_init(&actions)) throw Error("cannot initialize provider");
     pid_t pid{};
-    int rc=posix_spawn_file_actions_adddup2(&actions,STDERR_FILENO,STDOUT_FILENO);
+    int rc=log_pipe.attach(actions);
     if (!rc) rc=posix_spawn(&pid,exe.c_str(),&actions,nullptr,argv,environ);
     posix_spawn_file_actions_destroy(&actions);
-    if (rc) throw Error("cannot execute inference provider");
+    if (rc) {
+        log_pipe.cancel();
+        throw Error("cannot execute inference provider");
+    }
+    log_pipe.start();
+    events::log_info("infer", "launched inference provider pid=" + std::to_string(pid) +
+                     " model=" + model + " device=" + device);
     int status=0;
     bool interrupted=false;
     unsigned ticks=0;
     for (;;) {
         const auto child=waitpid(pid,&status,WNOHANG);
         if (child==pid) break;
-        if (child<0 && errno!=EINTR) throw Error("cannot collect inference provider");
+        if (child<0 && errno!=EINTR) {
+            log_pipe.finish();
+            throw Error("cannot collect inference provider");
+        }
         if (!interrupted && options.stop && options.stop()) {
             interrupted=true;
+            events::log_warn("infer", "stopping inference provider pid=" + std::to_string(pid));
             kill(pid,SIGTERM);
         }
         if (interrupted && ++ticks==100) kill(pid,SIGKILL);
         usleep(20000);
     }
-    if (interrupted || !WIFEXITED(status) || WEXITSTATUS(status))
+    log_pipe.finish();
+    if (interrupted || !WIFEXITED(status) || WEXITSTATUS(status)) {
+        const auto tail = log_pipe.tail();
+        if (!tail.empty()) events::log_error("infer", "inference provider stderr tail: " + tail);
         throw Error("inference provider failed, no predictions published");
+    }
+    events::log_info("infer", "inference provider completed model=" + model + " device=" + device);
 }
 } // namespace
 

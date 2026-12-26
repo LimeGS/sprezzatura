@@ -1,6 +1,7 @@
 #include "wf/reconstruct.hpp"
 #include "wf/arrays.hpp"
 #include "wf/calibration.hpp"
+#include "wf/events.hpp"
 #include "wf/fibre_stream.hpp"
 #include "wf/prepare_grid.hpp"
 #include "wf/render.hpp"
@@ -309,6 +310,23 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     fs::create_directories(configs);
 
     Object stages_summary;
+    events::log_info("reconstruct", "starting reconstruction pipeline",
+                     Json(Object{
+                         {"ct", Json(ct_abs.string())},
+                         {"ct_shape_zyx", triple(ct_shape)},
+                         {"lo_zyx", triple(lo)},
+                         {"hi_zyx", triple(hi)},
+                         {"voxel_um", num(o.voxel_um)},
+                         {"sheet_step", num(o.sheet_step)},
+                         {"guards", Json(o.guards)},
+                         {"device", Json(o.device)},
+                         {"solver_device", Json(o.solver_device)},
+                         {"use_wsm", Json(use_wsm)},
+                         {"use_fibres_model", Json(use_fibres_model)},
+                         {"spiral", Json(o.spiral)},
+                         {"flattening", Json(o.flattening)},
+                         {"until", Json(run.until)},
+                     }).dump());
     const auto finish = [&](const std::string& status, const std::string& stopped_at,
                             const Object& extra = {}) -> std::string {
         Object receipt{
@@ -324,6 +342,10 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
         if (!stopped_at.empty()) receipt["stage"] = Json(stopped_at);
         for (const auto& [k, v] : extra) receipt[k] = v;
         if (status == "COMPLETE") publish_receipt(root / "RECONSTRUCT.json", Json(receipt));
+        events::log(status == "COMPLETE" ? events::Level::info : events::Level::warn,
+                    "reconstruct", "reconstruction finished status=" + status +
+                    (stopped_at.empty() ? std::string() : " stage=" + stopped_at),
+                    Json(stages_summary).dump());
         return Json(std::move(receipt)).dump();
     };
 
@@ -361,6 +383,8 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
         const Path fibres_dir = root / "fibres";
         Json fres;
         if (present(fibres_dir / "fibres.json")) {
+            events::log_info("reconstruct.fibres", "reusing existing fibres output",
+                             R"({"output":)" + quote_json(fibres_dir.string()) + "}");
             fres = read_json(fibres_dir / "fibres.json");
             require(fres.at("status").str() == "TRACED" &&
                     fres.at("config_sha256").str() == file_hash(cfg_path) &&
@@ -640,11 +664,15 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
             write_immutable_json(configs, "calibration.json", Json(std::move(cal_doc)));
             const Path cal_dir = root / "calibration";
             if (present(cal_dir / "SPIRAL-CALIBRATION.json")) {
+                events::log_info("reconstruct.calibration", "reusing existing spiral calibration",
+                                 R"({"output":)" + quote_json(cal_dir.string()) + "}");
                 const auto saved_cal = read_json(cal_dir / "SPIRAL-CALIBRATION.json");
                 require(saved_cal.at("config_sha256").str() == file_hash(cal_cfg),
                         "existing calibration output does not match current configuration");
             } else {
+                events::Stage watched("calibration");
                 (void)calibrate_spiral(cal_cfg, cal_dir);
+                watched.done("ok");
             }
             const auto cal_recipe = read_json(cal_dir / "recipe.json");
             if (axis.empty()) {
@@ -834,11 +862,15 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
             write_immutable_json(configs, "spiral_quality.json", sq_doc);
             const Path sq_dir = root / "spiral_quality";
             if (present(sq_dir / "SPIRAL-QUALITY.json")) {
+                events::log_info("reconstruct.audit", "reusing existing spiral quality audit",
+                                 R"({"output":)" + quote_json(sq_dir.string()) + "}");
                 const auto saved_sq = read_json(sq_dir / "SPIRAL-QUALITY.json");
                 require(saved_sq.at("config_sha256").str() == file_hash(sq_cfg),
                         "existing spiral quality output does not match current configuration");
             } else {
+                events::Stage watched("audit");
                 (void)spiral_quality(sq_cfg, sq_dir);
+                watched.done("ok");
             }
             stages_summary["audit"] = Json(Object{
                 {"kind", Json(std::string("spiral-quality"))},
@@ -866,11 +898,15 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
             write_immutable_json(configs, "audit.json", audit_doc);
             const Path audit_dir = root / "audit";
             if (present(audit_dir / "AUDIT.json")) {
+                events::log_info("reconstruct.audit", "reusing existing surface audit",
+                                 R"({"output":)" + quote_json(audit_dir.string()) + "}");
                 const auto saved = read_json(audit_dir / "AUDIT.json");
                 require(saved.at("config_sha256").str() == file_hash(audit_cfg),
                         "existing audit output does not match current configuration");
             } else {
+                events::Stage watched("audit");
                 (void)audit_surface(audit_cfg, audit_dir);
+                watched.done("ok");
             }
             stages_summary["audit"] = Json(Object{
                 {"kind", Json(std::string("audit-surface"))},

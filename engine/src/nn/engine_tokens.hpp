@@ -1,5 +1,6 @@
 #pragma once
 #include "kernels_tokens.hpp"
+#include "log.hpp"
 
 #include <chrono>
 #include <cstdio>
@@ -28,9 +29,15 @@ struct AttentionTimes {
         if (!on || !(narrow+wide+fused)) return;
         const char* names[7]{"split heads", "scores product", "row maximum", "exponential", "values product", "join heads",
                               "fused attention"};
-        (void)std::fprintf(stderr, "sprezzatura-nn attention stages: %zu fused calls, %zu with float16 scores, %zu with float32 scores\n",
-                           fused, narrow, wide);
-        for (int i = 0; i < 7; ++i) (void)std::fprintf(stderr, "  %-20s %9.3f s\n", names[i], seconds[i]);
+        char line[256];
+        std::snprintf(line, sizeof line,
+                      "sprezzatura-nn attention stages: %zu fused calls, %zu with float16 scores, %zu with float32 scores",
+                      fused, narrow, wide);
+        log_msg(LogLevel::info, "nn.tokens", line);
+        for (int i = 0; i < 7; ++i) {
+            std::snprintf(line, sizeof line, "  %-20s %9.3f s", names[i], seconds[i]);
+            log_msg(LogLevel::info, "nn.tokens", line);
+        }
     }
 };
 // Bytes of the scores of one chunk of query rows: 1 GiB, or SPREZZATURA_NN_ATTENTION_MIB.
@@ -130,8 +137,9 @@ Tensor Engine<Exec>::attention(const Tensor& qkv, const Buffer& q_weight, const 
         try {
             return attend(qkv, q_weight, k_weight, eps, r, true);
         } catch (const std::runtime_error& error) {
-            (void)std::fprintf(stderr, "sprezzatura-nn: FP16 attention failed (%s), retrying scores in FP32\n",
-                               error.what());
+            log_msg(LogLevel::warn, "nn.tokens",
+                    std::string("sprezzatura-nn: FP16 attention failed (") + error.what() +
+                    "), retrying scores in FP32");
             narrow_scores = false;
         }
     }

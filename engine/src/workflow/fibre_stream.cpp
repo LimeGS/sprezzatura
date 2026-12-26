@@ -1,5 +1,6 @@
 #include "wf/fibre_stream.hpp"
 #include "wf/arrays.hpp"
+#include "wf/events.hpp"
 #include "wf/json.hpp"
 #include "wf/qual.hpp"
 #include "wf/ridge.hpp"
@@ -1461,10 +1462,14 @@ public:
                 }
                 if (seconds(mark) >= 15) {
                     mark = Clock::now();
-                    (void)std::fprintf(stderr, "fibres: layer %zu of %zu, %llu windows predicted, %llu air, %.0f s\n",
-                                 layer+1, layers.size(), static_cast<unsigned long long>(predicted.load()),
-                                 static_cast<unsigned long long>(air.load()), seconds(begin));
+                    char msg[192];
+                    (void)std::snprintf(msg, sizeof msg,
+                                        "fibres: layer %zu of %zu, %llu windows predicted, %llu air, %.0f s",
+                                        layer+1, layers.size(), static_cast<unsigned long long>(predicted.load()),
+                                        static_cast<unsigned long long>(air.load()), seconds(begin));
+                    events::emit_diagnostic(events::Level::info, "fibres", msg);
                 }
+                events::progress("fibres", layer+1, layers.size());
             }
             jobs.close();
         } catch (...) { fail(); }
@@ -1589,6 +1594,16 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
         return Json(result).dump();
     };
     Stream stream(s, *reader, options);
+    events::Stage watched("fibres");
+    events::log_info("fibres", "starting fibre stream",
+                     R"({"devices":)" + quote_json(devices) +
+                     R"(,"workers":)" + std::to_string(names.size()) +
+                     R"(,"window":)" + std::to_string(s.window) +
+                     R"(,"border":)" + std::to_string(s.border) +
+                     R"(,"batch":)" + std::to_string(s.batch) +
+                     R"(,"precision":)" + quote_json(s.precision) +
+                     R"(,"tracer":)" + quote_json(s.ridge ? "ridge" : "qual") +
+                     R"(,"windows":)" + std::to_string(stream.window_count()) + "}");
     const auto begin = Clock::now();
     const auto stop = [&] { return bool(options.stop && options.stop()); };
     std::vector<std::unique_ptr<Worker>> workers;
@@ -1601,10 +1616,17 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     try {
         for (auto& worker : workers) worker->ready();
     } catch (...) {
-        if (stop()) return halted();
+        if (stop()) { watched.done("paused"); return halted(); }
         throw;
     }
     const double load = seconds(begin);
+    {
+        char load_buf[64]{};
+        (void)std::snprintf(load_buf, sizeof load_buf, "%.3f", load);
+        events::log_info("fibres", std::string("model workers ready in ") + load_buf + " s",
+                         R"({"workers":)" + std::to_string(workers.size()) +
+                         R"(,"load_seconds":)" + load_buf + "}");
+    }
 
     const auto whole = [](std::uint64_t n) { return Json(Json::Number{std::to_string(n)}); };
     const auto list = [&](std::initializer_list<std::uint64_t> values) {
@@ -1613,11 +1635,18 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
         return Json(items);
     };
     Json::Object report;
-    if (!stream.run(workers, out/"fibres.partial", report)) return halted();
+    if (!stream.run(workers, out/"fibres.partial", report)) {
+        events::log_warn("fibres", "fibre stream stopped before completion");
+        watched.done("paused");
+        return halted();
+    }
     // Every reply has arrived. A worker that fails to exit cannot change the fibres.
     bool clean = true;
     for (auto& worker : workers)
-        try { worker->finish(); } catch (const std::exception&) { clean = false; }
+        try { worker->finish(); } catch (const std::exception& e) {
+            clean = false;
+            events::log_warn("fibres", std::string("worker shutdown warning: ") + e.what());
+        }
     std::error_code ec;
     report["effective_engine"] = Json();
     // A worker may leave its seconds per stage. They are a report: a missing or
@@ -1675,6 +1704,11 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     fs::rename(out/"fibres.partial", out/"fibres.bin");
     const bool with_pairs = fs::exists(out/"pairs.partial");
     if (with_pairs) fs::rename(out/"pairs.partial", out/"pairs.bin");
+    events::log_info("fibres", "fibre stream complete",
+                     R"({"windows":)" + report.at("windows").dump() +
+                     R"(,"fibre_totals":)" + report.at("fibre_totals").dump() +
+                     R"(,"timing":)" + report.at("timing").dump() + "}");
+    watched.done("ok");
 
     char text[64]{};
     (void)std::snprintf(text, sizeof text, "%.3f", load);

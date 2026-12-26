@@ -1,4 +1,5 @@
 #include "wf/scroll.hpp"
+#include "wf/events.hpp"
 #include "system_error.hpp"
 #include "wf/arrays.hpp"
 #include "wf/session.hpp"
@@ -621,9 +622,20 @@ static std::string scroll_tiles_impl(const Path& config,const RunOptions& option
     RunOptions child=options;
     if (!first.persistent) child.iterations.reset();
     child.stop=[&] { return (options.stop && options.stop()) || exists_entry(root/"STOP"); };
+    if (!verify_only) {
+        events::log_info("scroll.tiles", "starting scroll tile orchestration",
+                         R"({"tiles":)" + std::to_string(grid.regions.size()) +
+                         R"(,"merge":)" + (sources.merge ? "true" : "false") +
+                         R"(,"refine":)" + (grid.refine ? "true" : "false") +
+                         R"(,"sealed":)" + (sealed ? "true" : "false") + "}");
+    }
     List rows, receipts;
     auto pause=[&](const Json& state) {
         require(!sealed,"finished batch lost a committed stage");
+        if (!verify_only) {
+            events::log_warn("scroll.tiles", "scroll tiles paused at " + child.output.filename().string(),
+                             state.dump());
+        }
         return Json(Object{{"status",Json(std::string("PAUSED"))},{"workspace",Json(child.output.filename().string())},
                            {"progress",state},{"global_converged",Json()}}).dump();
     };
@@ -642,6 +654,7 @@ static std::string scroll_tiles_impl(const Path& config,const RunOptions& option
         }
         require(state.at("last_stage").str()=="field","tile did not finish its field");
         receipts.emplace_back(state.at("receipt_sha256"));
+        if (!verify_only) events::progress("scroll.tiles", i + 1, grid.regions.size());
         if (sources.merge) {
             const auto field=child.output/"field/data";
             auto field_file=field/"field.npy", mask=field/"observed.npy";
@@ -685,6 +698,12 @@ static std::string scroll_tiles_impl(const Path& config,const RunOptions& option
         {"global_converged",global ? Json(true) : Json()},{"physical_review",Json(std::string("unassessed"))}});
     if (sealed) require(record(root/"complete/receipt.json").dump()==receipt.dump(),"damaged completion receipt");
     else publish(root/"complete","receipt.json",receipt);
+    if (!verify_only) {
+        events::log_info("scroll.tiles", "scroll tile run complete",
+                         R"({"tiles":)" + std::to_string(grid.regions.size()) +
+                         R"(,"merged":)" + (sources.merge ? "true" : "false") +
+                         R"(,"refined":)" + (global ? "true" : "false") + "}");
+    }
     return receipt.dump();
 }
 

@@ -1619,6 +1619,56 @@
   },
   {
    "command": [
+    "logs"
+   ],
+   "summary": "Print filtered timestamped log records from the event log.",
+   "options": {
+    "output": {
+     "type": "path",
+     "required": false,
+     "description": "Workflow output whose log to read."
+    },
+    "log": {
+     "type": "path",
+     "required": false,
+     "description": "Event log file."
+    },
+    "level": {
+     "type": "string",
+     "required": false,
+     "description": "Minimum severity level (DEBUG, INFO, WARN, ERROR, CRITICAL)."
+    },
+    "attempt": {
+     "type": "string",
+     "required": false,
+     "description": "Attempt number or 'all' (defaults to latest attempt)."
+    },
+    "stage": {
+     "type": "string",
+     "required": false,
+     "description": "Filter by exact pipeline stage name."
+    },
+    "component": {
+     "type": "string",
+     "required": false,
+     "description": "Filter by component name prefix."
+    },
+    "json": {
+     "type": "flag",
+     "required": false,
+     "description": "Emit raw filtered JSON Lines records."
+    },
+    "heartbeats": {
+     "type": "flag",
+     "required": false,
+     "description": "Include periodic heartbeat telemetry in text output."
+    }
+   },
+   "config": null,
+   "guide": "docs/guides/operations/native-events.md"
+  },
+  {
+   "command": [
     "infer"
    ],
    "summary": "Model inference.",

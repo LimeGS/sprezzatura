@@ -1,4 +1,5 @@
 #pragma once
+#include "log.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -87,14 +88,16 @@ struct BatchControl {
             } catch (const DeviceExhausted&) {
                 if (n == 1) throw;
                 backoff(n/2);
-                (void)std::fprintf(stderr,"sprezzatura-nn: VRAM exhausted, retry batch %zu\n",target);
+                log_msg(LogLevel::warn, "nn.adaptive",
+                        "sprezzatura-nn: VRAM exhausted, retry batch " + std::to_string(target));
                 continue;
             }
             const auto elapsed = std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
             observe(n,elapsed,limit,before,probe());
             if (target != n && n == count-offset && n > 1)
-                (void)std::fprintf(stderr,"sprezzatura-nn: batch %zu, next target %zu, available %zu bytes\n",
-                             n,target,before.available);
+                log_msg(LogLevel::info, "nn.adaptive",
+                        "sprezzatura-nn: batch " + std::to_string(n) + ", next target " + std::to_string(target) +
+                        ", available " + std::to_string(before.available) + " bytes");
             offset += n;
         }
     }

@@ -361,7 +361,12 @@ void abrupt(const Path& root, int sig) {
         // A heartbeat can follow the record before the process ends.
         check(count(list, "crash") == 1, "missing crash record");
         for (const auto& r : list)
-            if (r.at("event").str() == "crash") check(r.at("signal").integer() == sig, "wrong signal");
+            if (r.at("event").str() == "crash") {
+                check(r.at("signal").integer() == sig, "wrong signal");
+                check(r.at("level").str() == "CRITICAL", "crash level must be CRITICAL");
+                check(r.has("time") && r.at("time").str().size() == 24 && r.at("time").str().back() == 'Z',
+                      "crash record missing UTC timestamp");
+            }
     }
     const auto view = parse_json(events::snapshot(file));
     check(view.at("state").str() == (sig == SIGKILL ? "lost" : "crashed") &&
@@ -488,6 +493,98 @@ void environment(const Path& root) {
     }
     ::unsetenv("SPREZZATURA_WATCHDOG");
     ::unsetenv("SPREZZATURA_STALL_SECONDS");
+
+    // Log level and text log environment variables.
+    check(events::parse_level("debug") == events::Level::debug, "parse debug");
+    check(events::parse_level("WARNING") == events::Level::warn, "parse warning");
+    check(events::parse_level("fatal") == events::Level::critical, "parse fatal");
+    check(events::level_name(events::Level::warn) == "WARN", "level_name warn");
+    ::setenv("SPREZZATURA_LOG_LEVEL", "debug", 1);
+    ::setenv("SPREZZATURA_LOG_STDERR", "warn", 1);
+    ::setenv("SPREZZATURA_LOG_FILE", "auto", 1);
+    const auto ll = events::limits_from_environment();
+    check(ll.log_level == events::Level::debug && ll.stderr_level == events::Level::warn && ll.auto_text_log,
+          "log environment settings");
+    ::setenv("SPREZZATURA_LOG_LEVEL", "bogus", 1);
+    try {
+        (void)events::limits_from_environment();
+        check(false, "accepted invalid SPREZZATURA_LOG_LEVEL");
+    } catch (const std::invalid_argument&) {
+    }
+    ::unsetenv("SPREZZATURA_LOG_LEVEL");
+    ::unsetenv("SPREZZATURA_LOG_STDERR");
+    ::unsetenv("SPREZZATURA_LOG_FILE");
+}
+
+void structured_logging(const Path& root) {
+    const auto file = root / "structured.events.jsonl";
+    const auto text_file = root / "structured.log";
+    auto l = quiet();
+    l.log_level = events::Level::info;
+    l.text_log = text_file;
+    l.argv = {"reconstruct", "--ct", "scroll.zarr"};
+    events::open(file, "reconstruct", std::string(64, 'b'), root / "structured", l);
+    {
+        events::Stage stage("fibres");
+        events::log_debug("fibres", "should be filtered at INFO");
+        events::log_info("fibres", "layer done", R"({"layer":1,"windows":64})");
+        events::log_warn("fibres", "malformed fields handled safely", "{not-json");
+        events::log_subprocess_line("nn.worker",
+            "2026-12-26T16:41:12.123Z [WARN] [nn.adaptive] sprezzatura-nn: VRAM exhausted, retry batch 2",
+            false);
+        events::log_subprocess_line("infer.provider", "plain error: bad tensor shape", false);
+        stage.done("ok");
+    }
+    events::close("ok", 0, "COMPLETE");
+
+    const auto list = records(file);
+    check(list.front().at("level").str() == "INFO", "run.start level");
+    check(list.front().at("log_level").str() == "INFO", "run.start log_level");
+    check(list.front().at("argv").array().size() == 3, "run.start argv");
+    std::size_t log_records = 0;
+    bool saw_layer = false, saw_raw = false, saw_nn = false, saw_plain = false;
+    for (const auto& r : list) {
+        check(r.has("level") && r.at("level").is_string(), "missing level on record");
+        if (r.at("event").str() != "log") continue;
+        ++log_records;
+        const auto& comp = r.at("component").str();
+        const auto& msg = r.at("message").str();
+        check(msg != "should be filtered at INFO", "DEBUG record leaked at INFO level");
+        if (comp == "fibres" && msg == "layer done") {
+            saw_layer = r.at("level").str() == "INFO" && r.at("fields").at("windows").integer() == 64;
+        } else if (comp == "fibres" && msg == "malformed fields handled safely") {
+            saw_raw = r.at("level").str() == "WARN" && r.at("fields_raw").str() == "{not-json";
+        } else if (comp == "nn.adaptive") {
+            saw_nn = r.at("level").str() == "WARN" && msg.find("VRAM exhausted") != std::string::npos;
+        } else if (comp == "infer.provider") {
+            saw_plain = r.at("level").str() == "ERROR" && msg == "plain error: bad tensor shape";
+        }
+    }
+    check(log_records == 4 && saw_layer && saw_raw && saw_nn && saw_plain, "missing structured log records");
+
+    const auto rep = parse_json(events::report(file));
+    check(rep.at("log_counts").at("INFO").integer() == 1 &&
+          rep.at("log_counts").at("WARN").integer() == 2 &&
+          rep.at("log_counts").at("ERROR").integer() == 1, "report log_counts mismatch");
+
+    events::LogFilter warn_only;
+    warn_only.min_level = events::Level::warn;
+    const auto warn_text = events::format_logs(file, warn_only);
+    check(warn_text.find("[WARN]") != std::string::npos &&
+          warn_text.find("[ERROR]") != std::string::npos &&
+          warn_text.find("layer done") == std::string::npos, "format_logs level filter");
+
+    events::LogFilter nn_only;
+    nn_only.component = "nn.";
+    const auto nn_text = events::format_logs(file, nn_only);
+    check(nn_text.find("[nn.adaptive]") != std::string::npos &&
+          nn_text.find("layer done") == std::string::npos, "format_logs component filter");
+
+    std::ifstream tf(text_file);
+    std::string text_content((std::istreambuf_iterator<char>(tf)), std::istreambuf_iterator<char>());
+    check(text_content.find("[INFO] [fibres] layer done") != std::string::npos &&
+          text_content.find("[WARN] [nn.adaptive]") != std::string::npos &&
+          text_content.find("should be filtered at INFO") == std::string::npos, "text mirror log mismatch");
 }
 }  // namespace
 
@@ -502,6 +599,7 @@ int main(int argc, char** argv) try {
     crash_handler_policy(dir.root);
     concurrent_attempts(dir.root);
     lifecycle(dir.root);
+    structured_logging(dir.root);
     watchdog(dir.root);
     residuals(dir.root);
     abrupt(dir.root, SIGKILL);

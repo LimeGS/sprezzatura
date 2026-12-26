@@ -9962,6 +9962,20 @@
           "check_fast": "PASS"
         },
         "independent_diff_review": "Phys-Init & Scratch Reuse Reviewer: APPROVE_WITH_MINOR_NOTES (0 Critical, 0 High, 1 Medium and 5 Low addressed and rechecked)"
+      },
+      "r14_pairs_triple_shield_filter": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "efc4e5f",
+        "summary": "Added benchmarks/paris4/fibres_to_r14_pairs.cpp (streaming C++20/OpenMP R14/G14 symmetric 250/500 um pair generator with exact 50/50 mass balance, interpolated WSM support, and Field A winding chord path cuts 0.25/0.45 turns) and exposed --huber-pairs and --max-lag in benchmarks/paris4/run_whole_scroll.sh",
+        "tests": {
+          "fibres_r14_self_test_local": "PASS (g++ -O3 -std=c++20 -Wall -Wextra -Werror -fopenmp)",
+          "fibres_r14_self_test_remote": "PASS (68075605)",
+          "check_fast": "PASS"
+        },
+        "independent_diff_review": "R14 Pairs Filter Diff Reviewer: APPROVE (all 2 High, 3 Medium, 4 Low findings resolved and rechecked)"
       }
     }
   }

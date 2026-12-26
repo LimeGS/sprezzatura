@@ -3090,5 +3090,17 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     independent diff review (`Phys-Init & Scratch Reuse Reviewer`:
     `APPROVE_WITH_MINOR_NOTES`, Medium + Low notes addressed and rechecked),
     and `make check-fast`.
+- **R14/G14 streaming pair generator, WSM triple-shield filter & `--huber-pairs`:**
+  - Added `benchmarks/paris4/fibres_to_r14_pairs.cpp` implementing streaming
+    C++20 + OpenMP `SPZFIBR1 -> SPZPAIR1` pair generation with R14/G14 symmetric
+    overlapping resampling (`250 µm` scale `1.0`, `500 µm` scale `0.5`, exact
+    50/50 mass balance per `(family, lag)`), interpolated WSM support
+    (`--min-obs-val`, `--min-chord-obs`), and Field A chord `path_cuts`
+    (`0.25/0.45` turns, matching `winding_cut.hpp`).
+  - Exposed `--huber-pairs` and `--max-lag` in
+    `benchmarks/paris4/run_whole_scroll.sh` for robust Field B IRLS solves.
+  - Verified with `FIBRES_R14_SELF_TEST=PASS` locally and on `68075605`,
+    independent diff review (`R14 Pairs Filter Diff Reviewer`: `APPROVE` after
+    resolving all 9 initial findings), and `make check-fast`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

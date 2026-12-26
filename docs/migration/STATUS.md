@@ -2881,5 +2881,16 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     independent diff review (`Benchmark Diff Reviewer`: all High/Medium/Low
     findings + `STOPPED` fibres cancellation check fixed and rechecked). Real
     GPU `winding`/`fibres`/`cuda-solver` benchmark run pending.
+- **Linux overlayfs / Colab `WF_CUDA_LIBRARY` mapping verification fix
+  (`engine/src/workflow/cuda_field.hpp`):**
+  - Updated `verify_mapping()` to compare the `dlopen` symbol's backing
+    `(maj, min, inode)` in `/proc/self/maps` against a fresh read-only 1-byte
+    `mmap` of `path` (`O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK`,
+    `S_ISREG && st_size > 0`, nonzero inode), resolving false rejections on
+    Docker / Google Colab `overlayfs` while preserving rejection of unlinked,
+    replaced, symlink-swapped, or copied-up libraries.
+  - Verified with `workflow-plugin-mapping`, `workflow-sweeps`, `workflow-cli`,
+    `workflow-sdk`, independent security diff review (`Overlayfs Mapping Fix
+    Reviewer`: `APPROVE`), and `make check-fast`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

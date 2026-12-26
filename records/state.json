@@ -9764,6 +9764,22 @@
         },
         "independent_diff_review": "Benchmark Diff Reviewer: all High (workflow.py _FLAGS keep, CUDA geometric auto-preconditioner, fibres air/window/border validation, vertices_total), Medium (WSM lattice alignment, RAII cleanup, streaming NPY, STOPPED/PAUSED cancellation), and Low findings fixed and rechecked",
         "real_gpu_5stage_benchmark_run": "PENDING"
+      },
+      "cuda_library_overlayfs_mapping_fix": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "ce30bcc",
+        "file": "engine/src/workflow/cuda_field.hpp",
+        "summary": "Compare dlopen symbol backing (maj, min, inode) against a fresh O_NOFOLLOW|O_NONBLOCK 1-byte read-only mmap probe of path in /proc/self/maps so Linux overlayfs (Docker/Colab) matches real backing inodes while still rejecting replaced, unlinked, symlinked, or copied-up libraries",
+        "tests": {
+          "workflow_plugin_mapping": "PASS",
+          "workflow_sweeps": "PASS",
+          "workflow_cli_and_sdk": "PASS",
+          "check_fast": "PASS"
+        },
+        "independent_diff_review": "APPROVE (Overlayfs Mapping Fix Reviewer; both optional nits O_NONBLOCK and inode!=0 applied and rechecked)"
       }
     }
   }

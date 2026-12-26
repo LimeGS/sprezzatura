@@ -17,9 +17,12 @@
 #ifdef __linux__
 #include <cinttypes>
 #include <cstdio>
+#include <fcntl.h>
 #include <fstream>
+#include <sys/mman.h>
 #include <sys/stat.h>
-#include <sys/sysmacros.h>
+#include <tuple>
+#include <unistd.h>
 #endif
 
 namespace wf::flow::device {
@@ -77,23 +80,51 @@ struct CloseLibrary {
 
 #ifdef __linux__
 // dlopen can reuse a live mapping after its pathname has been replaced.
+// Compare the symbol's backing (dev, inode) in /proc/self/maps against a fresh
+// read-only mmap of path (O_NOFOLLOW) so stacked filesystems such as Linux
+// overlayfs (Docker/Colab) match their real backing inode while still rejecting
+// any unlinked, replaced, or copied-up library file.
 inline void verify_mapping(const std::filesystem::path& path, const void* symbol) {
+    struct FdGuard {
+        int fd = -1;
+        ~FdGuard() { if (fd >= 0) ::close(fd); }
+    } file_fd{::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)};
+    require(file_fd.fd >= 0, "cannot stat CUDA library");
     struct stat file{};
-    require(stat(path.c_str(), &file)==0, "cannot stat CUDA library");
-    const auto address=reinterpret_cast<std::uintptr_t>(symbol);
+    require(::fstat(file_fd.fd, &file) == 0 && S_ISREG(file.st_mode) && file.st_size > 0,
+            "cannot stat CUDA library");
+
+    struct MapGuard {
+        void* ptr = MAP_FAILED;
+        ~MapGuard() { if (ptr != MAP_FAILED) ::munmap(ptr, 1); }
+    } probe{::mmap(nullptr, 1, PROT_READ, MAP_PRIVATE, file_fd.fd, 0)};
+    require(probe.ptr != MAP_FAILED, "cannot verify CUDA library mapping");
+
+    const auto sym_addr = reinterpret_cast<std::uintptr_t>(symbol);
+    const auto probe_addr = reinterpret_cast<std::uintptr_t>(probe.ptr);
+    bool found_sym = false, found_probe = false;
+    std::tuple<unsigned, unsigned, std::uintmax_t> sym_id{}, probe_id{};
+
     std::ifstream maps("/proc/self/maps");
-    for (std::string line; std::getline(maps,line);) {
-        std::uintptr_t begin{},end{};
-        unsigned maj{},min{};
+    for (std::string line; std::getline(maps, line);) {
+        std::uintptr_t begin{}, end{};
+        unsigned maj{}, min{};
         std::uintmax_t inode{};
-        if (std::sscanf(line.c_str(),"%" SCNxPTR "-%" SCNxPTR " %*s %*s %x:%x %" SCNuMAX,
-                        &begin,&end,&maj,&min,&inode)==5 && begin<=address && address<end) {
-            require(file.st_dev==makedev(maj,min) && file.st_ino==inode,
-                    "loaded CUDA library differs from WF_CUDA_LIBRARY");
-            return;
+        if (std::sscanf(line.c_str(), "%" SCNxPTR "-%" SCNxPTR " %*s %*s %x:%x %" SCNuMAX,
+                        &begin, &end, &maj, &min, &inode) != 5)
+            continue;
+        if (begin <= sym_addr && sym_addr < end) {
+            sym_id = {maj, min, inode};
+            found_sym = true;
         }
+        if (begin <= probe_addr && probe_addr < end) {
+            probe_id = {maj, min, inode};
+            found_probe = true;
+        }
+        if (found_sym && found_probe) break;
     }
-    throw std::runtime_error("cannot verify CUDA library mapping");
+    require(found_sym && found_probe && std::get<2>(probe_id) != 0, "cannot verify CUDA library mapping");
+    require(sym_id == probe_id, "loaded CUDA library differs from WF_CUDA_LIBRARY");
 }
 #endif
 

@@ -257,7 +257,8 @@ void parse_solve(Recipe& r, const Json& input) {
     }
 }
 void parse_surface(Recipe& r, const Json& j) {
-    keys(j,{"level","pitch_um","width","height","offsets_um","flattening","seed","iterations","rtol","cudss","spiral","turn","recover_cut","slab_cells",
+    keys(j,{"level","pitch_um","width","height","offsets_um","flattening","seed","iterations","rtol","cudss",
+            "surface_cuda","surface_precision","spiral","turn","recover_cut","slab_cells",
             "jump_guard_turns","min_target_cosine","target","max_sheet_fraction",
             "extractor","unmasked_guide","sheet_lock","fibre_align"});
     auto& s = r.surface;
@@ -402,7 +403,7 @@ void parse_surface(Recipe& r, const Json& j) {
     if ((!slim && j.has("seed")) || (s.seed=="existing" && !r.mesh) ||
         (s.seed!="lscm" && s.seed!="existing" && s.seed!="mvc" && s.seed!="tutte" && s.seed!="pca" && s.seed!="arap"))
         throw Error("invalid SLIM seed");
-    if (s.flattening=="cuda-slim" && !j.has("cudss"))
+    if (s.flattening=="cuda-slim" && !j.has("cudss") && !j.has("surface_cuda"))
         throw Error("surface.cudss is required exactly when surface.flattening is cuda-slim");
     if (j.has("cudss") && s.flattening!="cuda-slim" && s.flattening!="fibre-slim")
         throw Error("surface.cudss is required exactly when surface.flattening is cuda-slim");
@@ -413,7 +414,7 @@ void parse_surface(Recipe& r, const Json& j) {
     s.iterations=count(j,"iterations",200);
     s.rtol=real(j,"rtol",1e-6);
     if (!s.iterations || s.iterations>10000 || s.rtol<0 || s.rtol>=1) throw Error("invalid SLIM budget");
-    if (s.flattening=="cuda-slim") {
+    if (j.has("cudss")) {
         const auto& pin=j.at("cudss");
         if (!pin.is_string() || pin.str().size()!=64 ||
             pin.str().find_first_not_of("0123456789abcdef")!=std::string::npos)
@@ -426,6 +427,24 @@ void parse_surface(Recipe& r, const Json& j) {
         auto digest=file_hash(s.cudss);
         if (pin.str()!=digest) throw Error("surface.cudss: CUDA SLIM library hash mismatch");
         r.inputs.emplace(s.cudss,digest);
+    }
+    if (j.has("surface_cuda")) {
+        const auto& pin=j.at("surface_cuda");
+        if (!pin.is_string() || pin.str().size()!=64 ||
+            pin.str().find_first_not_of("0123456789abcdef")!=std::string::npos)
+            throw Error("surface.surface_cuda: expected a lowercase SHA-256 digest");
+        const auto* lib=std::getenv("WF_SURFACE_CUDA_LIBRARY");
+        if (!lib || !*lib) throw Error("surface.surface_cuda requires trusted WF_SURFACE_CUDA_LIBRARY");
+        s.surface_cuda=fs::canonical(lib);
+        if (s.surface_cuda!=Path(lib)) throw Error("WF_SURFACE_CUDA_LIBRARY must be a canonical absolute path");
+        auto digest=file_hash(s.surface_cuda);
+        if (pin.str()!=digest) throw Error("surface.surface_cuda: GPU surface library hash mismatch");
+        r.inputs.emplace(s.surface_cuda,digest);
+    }
+    if (j.has("surface_precision")) {
+        s.surface_precision = j.at("surface_precision").str();
+        if (s.surface_precision != "auto" && s.surface_precision != "fp64" && s.surface_precision != "mixed")
+            throw Error("surface.surface_precision must be auto, fp64, or mixed");
     }
     if (j.has("spiral")) {
         const auto& spec=j.at("spiral");

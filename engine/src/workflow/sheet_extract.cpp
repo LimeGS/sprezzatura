@@ -3383,110 +3383,178 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
     report.vertices_total = nv;
     if (!opt.enabled || nv == 0) return report;
 
-    if (!opt.cuda_surface.empty() && !turn && !target_level && evidence.fibres.empty() &&
-        evidence.ct_path.empty() && evidence.surface_prob_path.empty()) {
-        detail::SurfaceCudaPlugin plugin(opt.cuda_surface);
-        require(plugin.sheet_lock != nullptr, "GPU surface plugin missing wf_cuda_sheet_lock_v1");
-        const std::size_t nf = mesh.faces.size();
-        std::vector<double> h_verts(nv * 3), h_norms(nv * 3);
-        std::vector<std::int32_t> h_faces(nf * 3);
-        for (std::size_t i = 0; i < nv; ++i) {
-            h_verts[3 * i + 0] = mesh.vertices[i][0];
-            h_verts[3 * i + 1] = mesh.vertices[i][1];
-            h_verts[3 * i + 2] = mesh.vertices[i][2];
-            h_norms[3 * i + 0] = normals[i][0];
-            h_norms[3 * i + 1] = normals[i][1];
-            h_norms[3 * i + 2] = normals[i][2];
-        }
-        for (std::size_t fi = 0; fi < nf; ++fi) {
-            h_faces[3 * fi + 0] = static_cast<std::int32_t>(mesh.faces[fi][0]);
-            h_faces[3 * fi + 1] = static_cast<std::int32_t>(mesh.faces[fi][1]);
-            h_faces[3 * fi + 2] = static_cast<std::int32_t>(mesh.faces[fi][2]);
-        }
-        wf_cuda_sheet_lock_in_v1 in{};
-        in.struct_size = sizeof(in);
-        in.device = -1;
-        in.nv = nv;
-        in.nf = nf;
-        in.vertices = h_verts.data();
-        in.normals = h_norms.data();
-        in.faces = h_faces.data();
-        in.f_nz = field.shape[0]; in.f_ny = field.shape[1]; in.f_nx = field.shape[2];
-        in.field = field.data.data();
-        for (int d = 0; d < 3; ++d) {
-            in.f_origin[d] = field_geometry.origin[d];
-            in.f_spacing[d] = field_geometry.spacing[d];
-        }
-        in.sheet_step = sheet_step;
-        if (evidence.ct && evidence.ct->shape.size() == 3) {
-            in.ct_nz = evidence.ct->shape[0]; in.ct_ny = evidence.ct->shape[1]; in.ct_nx = evidence.ct->shape[2];
-            in.ct = evidence.ct->data.data();
-            for (int d = 0; d < 3; ++d) {
-                in.ct_origin[d] = evidence.ct_geometry.origin[d];
-                in.ct_spacing[d] = evidence.ct_geometry.spacing[d];
-            }
-        }
-        if (evidence.surface_prob && evidence.surface_prob->shape.size() == 3) {
-            in.pr_nz = evidence.surface_prob->shape[0];
-            in.pr_ny = evidence.surface_prob->shape[1];
-            in.pr_nx = evidence.surface_prob->shape[2];
-            in.prob = evidence.surface_prob->data.data();
-            for (int d = 0; d < 3; ++d) {
-                in.pr_origin[d] = evidence.surface_prob_geometry.origin[d];
-                in.pr_spacing[d] = evidence.surface_prob_geometry.spacing[d];
-            }
-        }
-        in.max_shift_sheets = opt.max_shift_sheets;
-        in.max_shift_um = opt.max_shift_um;
-        in.min_pitch_um = opt.min_pitch_um;
-        in.max_pitch_um = opt.max_pitch_um;
-        in.ct_sigma_um = opt.ct_sigma_um;
-        in.sample_step_um = opt.sample_step_um;
-        in.ct_weight = opt.ct_weight;
-        in.prob_weight = opt.prob_weight;
-        in.smoothness = opt.smoothness;
-        in.huber_um = opt.huber_um;
-        in.irls_iterations = static_cast<std::uint32_t>(opt.irls_iterations);
-        in.anchor_weight = opt.anchor_weight;
-        in.side_offset_um = opt.side_offset_um;
-        in.anti_fold_min_cos = opt.anti_fold_min_cos;
-        in.mesh_max_stretch = opt.mesh_max_stretch;
+    if (!opt.cuda_surface.empty() && !turn && evidence.fibres.empty()) {
+        // Support both resident arrays and on-disk CT/prob volumes via tight mesh-AABB crop!
+        constexpr std::size_t kMaxGpuVolVoxels = 256'000'000;
+        Array ct_crop, pr_crop;
+        Geometry ct_geo_eff = evidence.ct_geometry;
+        Geometry pr_geo_eff = evidence.surface_prob_geometry;
+        const Array* ct_ptr = evidence.ct;
+        const Array* pr_ptr = evidence.surface_prob;
+        bool gpu_vol_ok = true;
 
-        std::vector<double> out_v(nv * 3), out_n(nv * 3), out_s(nv), out_gain(nv);
-        std::vector<std::uint8_t> out_hit(nv), out_clamped(nv);
-        wf_cuda_sheet_lock_out_v1 gout{};
-        gout.struct_size = sizeof(gout);
-        gout.out_vertices = out_v.data();
-        gout.out_normals = out_n.data();
-        gout.out_shifts = out_s.data();
-        gout.out_ct_gain = out_gain.data();
-        gout.out_ct_hit = out_hit.data();
-        gout.out_clamped = out_clamped.data();
-        char err[512]{};
-        if (plugin.sheet_lock(&in, &gout, err, sizeof(err)) != 0) {
-            err[sizeof(err) - 1] = '\0';
-            throw std::runtime_error(std::string("GPU sheet_lock failed: ") + err);
-        }
-        std::vector<double> abs_shifts(nv);
-        double gain_sum = 0.0;
-        std::size_t gain_cnt = 0;
-        for (std::size_t i = 0; i < nv; ++i) {
-            mesh.vertices[i] = {out_v[3 * i + 0], out_v[3 * i + 1], out_v[3 * i + 2]};
-            normals[i] = {out_n[3 * i + 0], out_n[3 * i + 1], out_n[3 * i + 2]};
-            abs_shifts[i] = std::abs(out_s[i]);
-            if (out_clamped[i]) ++report.vertices_clamped;
-            if (out_hit[i]) {
-                ++report.vertices_ct_locked;
-                gain_sum += out_gain[i];
-                ++gain_cnt;
+        auto crop_disk_for_gpu = [&](const Path& vpath, const Geometry& vgeo,
+                                     Array& out_arr, Geometry& out_geo) -> bool {
+            const auto dims = array_shape(vpath);
+            if (dims.size() != 3 || dims[0] < 2 || dims[1] < 2 || dims[2] < 2) return false;
+            Vec lo_p{std::numeric_limits<double>::infinity(),
+                     std::numeric_limits<double>::infinity(),
+                     std::numeric_limits<double>::infinity()};
+            Vec hi_p{-std::numeric_limits<double>::infinity(),
+                     -std::numeric_limits<double>::infinity(),
+                     -std::numeric_limits<double>::infinity()};
+            for (const Vec& p : mesh.vertices) {
+                for (std::size_t d = 0; d < 3; ++d) {
+                    if (p[d] < lo_p[d]) lo_p[d] = p[d];
+                    if (p[d] > hi_p[d]) hi_p[d] = p[d];
+                }
+            }
+            const double pad = opt.max_shift_um +
+                               4.0 * std::max({vgeo.spacing[0], vgeo.spacing[1], vgeo.spacing[2]});
+            auto axis_bounds = [&](std::size_t xyz_axis, std::size_t dim_n) -> std::pair<std::size_t, std::size_t> {
+                const double f0 = (lo_p[xyz_axis] - pad - vgeo.origin[xyz_axis]) / vgeo.spacing[xyz_axis];
+                const double f1 = (hi_p[xyz_axis] + pad - vgeo.origin[xyz_axis]) / vgeo.spacing[xyz_axis];
+                const long i0 = std::clamp<long>(static_cast<long>(std::floor(f0)), 0L, static_cast<long>(dim_n) - 2L);
+                const long i1 = std::clamp<long>(static_cast<long>(std::ceil(f1)) + 1L, i0 + 2L, static_cast<long>(dim_n));
+                return {static_cast<std::size_t>(i0), static_cast<std::size_t>(i1)};
+            };
+            const auto [x0, x1] = axis_bounds(0, dims[2]);
+            const auto [y0, y1] = axis_bounds(1, dims[1]);
+            const auto [z0, z1] = axis_bounds(2, dims[0]);
+            const std::size_t sz = z1 - z0, sy = y1 - y0, sx = x1 - x0;
+            if (sz > kMaxGpuVolVoxels / std::max<std::size_t>(1, sy) ||
+                sz * sy > kMaxGpuVolVoxels / std::max<std::size_t>(1, sx)) {
+                return false;
+            }
+            out_arr = load_crop(vpath, Shape{z0, y0, x0}, Shape{z1, y1, x1});
+            out_geo = vgeo;
+            out_geo.origin[0] += static_cast<double>(x0) * vgeo.spacing[0];
+            out_geo.origin[1] += static_cast<double>(y0) * vgeo.spacing[1];
+            out_geo.origin[2] += static_cast<double>(z0) * vgeo.spacing[2];
+            return true;
+        };
+
+        if (!ct_ptr && !evidence.ct_path.empty()) {
+            if (crop_disk_for_gpu(evidence.ct_path, evidence.ct_geometry, ct_crop, ct_geo_eff)) {
+                ct_ptr = &ct_crop;
+            } else {
+                gpu_vol_ok = false;
             }
         }
-        report.max_abs_delta_sheets = gout.max_abs_delta_sheets;
-        report.shift_um_median = percentile(abs_shifts, 0.5);
-        report.shift_um_p95 = percentile(abs_shifts, 0.95);
-        report.shift_um_max = abs_shifts.empty() ? 0.0 : *std::max_element(abs_shifts.begin(), abs_shifts.end());
-        report.ct_gain_mean = gain_cnt > 0 ? (gain_sum / static_cast<double>(gain_cnt)) : 0.0;
-        return report;
+        if (gpu_vol_ok && !pr_ptr && !evidence.surface_prob_path.empty()) {
+            if (crop_disk_for_gpu(evidence.surface_prob_path, evidence.surface_prob_geometry, pr_crop, pr_geo_eff)) {
+                pr_ptr = &pr_crop;
+            } else {
+                gpu_vol_ok = false;
+            }
+        }
+
+        if (gpu_vol_ok) {
+            detail::SurfaceCudaPlugin plugin(opt.cuda_surface);
+            require(plugin.sheet_lock != nullptr, "GPU surface plugin missing wf_cuda_sheet_lock_v1");
+            const std::size_t nf = mesh.faces.size();
+            std::vector<double> h_verts(nv * 3), h_norms(nv * 3);
+            std::vector<std::int32_t> h_faces(nf * 3);
+            for (std::size_t i = 0; i < nv; ++i) {
+                h_verts[3 * i + 0] = mesh.vertices[i][0];
+                h_verts[3 * i + 1] = mesh.vertices[i][1];
+                h_verts[3 * i + 2] = mesh.vertices[i][2];
+                h_norms[3 * i + 0] = normals[i][0];
+                h_norms[3 * i + 1] = normals[i][1];
+                h_norms[3 * i + 2] = normals[i][2];
+            }
+            for (std::size_t fi = 0; fi < nf; ++fi) {
+                h_faces[3 * fi + 0] = static_cast<std::int32_t>(mesh.faces[fi][0]);
+                h_faces[3 * fi + 1] = static_cast<std::int32_t>(mesh.faces[fi][1]);
+                h_faces[3 * fi + 2] = static_cast<std::int32_t>(mesh.faces[fi][2]);
+            }
+            wf_cuda_sheet_lock_in_v1 in{};
+            in.struct_size = sizeof(in);
+            in.device = -1;
+            in.nv = nv;
+            in.nf = nf;
+            in.vertices = h_verts.data();
+            in.normals = h_norms.data();
+            in.faces = h_faces.data();
+            in.f_nz = field.shape[0]; in.f_ny = field.shape[1]; in.f_nx = field.shape[2];
+            in.field = field.data.data();
+            for (int d = 0; d < 3; ++d) {
+                in.f_origin[d] = field_geometry.origin[d];
+                in.f_spacing[d] = field_geometry.spacing[d];
+            }
+            in.sheet_step = sheet_step;
+            if (ct_ptr && ct_ptr->shape.size() == 3) {
+                in.ct_nz = ct_ptr->shape[0]; in.ct_ny = ct_ptr->shape[1]; in.ct_nx = ct_ptr->shape[2];
+                in.ct = ct_ptr->data.data();
+                for (int d = 0; d < 3; ++d) {
+                    in.ct_origin[d] = ct_geo_eff.origin[d];
+                    in.ct_spacing[d] = ct_geo_eff.spacing[d];
+                }
+            }
+            if (pr_ptr && pr_ptr->shape.size() == 3) {
+                in.pr_nz = pr_ptr->shape[0];
+                in.pr_ny = pr_ptr->shape[1];
+                in.pr_nx = pr_ptr->shape[2];
+                in.prob = pr_ptr->data.data();
+                for (int d = 0; d < 3; ++d) {
+                    in.pr_origin[d] = pr_geo_eff.origin[d];
+                    in.pr_spacing[d] = pr_geo_eff.spacing[d];
+                }
+            }
+            in.max_shift_sheets = opt.max_shift_sheets;
+            in.max_shift_um = opt.max_shift_um;
+            in.min_pitch_um = opt.min_pitch_um;
+            in.max_pitch_um = opt.max_pitch_um;
+            in.ct_sigma_um = opt.ct_sigma_um;
+            in.sample_step_um = opt.sample_step_um;
+            in.ct_weight = opt.ct_weight;
+            in.prob_weight = opt.prob_weight;
+            in.smoothness = opt.smoothness;
+            in.huber_um = opt.huber_um;
+            in.irls_iterations = static_cast<std::uint32_t>(opt.irls_iterations);
+            in.anchor_weight = opt.anchor_weight;
+            in.side_offset_um = opt.side_offset_um;
+            in.anti_fold_min_cos = opt.anti_fold_min_cos;
+            in.mesh_max_stretch = opt.mesh_max_stretch;
+            in.has_target_level = target_base.has_value() ? 1u : 0u;
+            in.target_level = target_base.value_or(0.0);
+
+            std::vector<double> out_v(nv * 3), out_n(nv * 3), out_s(nv), out_gain(nv);
+            std::vector<std::uint8_t> out_hit(nv), out_clamped(nv);
+            wf_cuda_sheet_lock_out_v1 gout{};
+            gout.struct_size = sizeof(gout);
+            gout.out_vertices = out_v.data();
+            gout.out_normals = out_n.data();
+            gout.out_shifts = out_s.data();
+            gout.out_ct_gain = out_gain.data();
+            gout.out_ct_hit = out_hit.data();
+            gout.out_clamped = out_clamped.data();
+            char err[512]{};
+            if (plugin.sheet_lock(&in, &gout, err, sizeof(err)) != 0) {
+                err[sizeof(err) - 1] = '\0';
+                throw std::runtime_error(std::string("GPU sheet_lock failed: ") + err);
+            }
+            std::vector<double> abs_shifts(nv);
+            double gain_sum = 0.0;
+            std::size_t gain_cnt = 0;
+            for (std::size_t i = 0; i < nv; ++i) {
+                mesh.vertices[i] = {out_v[3 * i + 0], out_v[3 * i + 1], out_v[3 * i + 2]};
+                normals[i] = {out_n[3 * i + 0], out_n[3 * i + 1], out_n[3 * i + 2]};
+                abs_shifts[i] = std::abs(out_s[i]);
+                if (out_clamped[i]) ++report.vertices_clamped;
+                if (out_hit[i]) {
+                    ++report.vertices_ct_locked;
+                    gain_sum += out_gain[i];
+                    ++gain_cnt;
+                }
+            }
+            report.max_abs_delta_sheets = gout.max_abs_delta_sheets;
+            report.shift_um_median = percentile(abs_shifts, 0.5);
+            report.shift_um_p95 = percentile(abs_shifts, 0.95);
+            report.shift_um_max = abs_shifts.empty() ? 0.0 : *std::max_element(abs_shifts.begin(), abs_shifts.end());
+            report.ct_gain_mean = gain_cnt > 0 ? (gain_sum / static_cast<double>(gain_cnt)) : 0.0;
+            return report;
+        }
     }
 
     BrickSampler ct(evidence.ct, evidence.ct_path, evidence.ct_geometry);
@@ -4927,6 +4995,57 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
         if (!used_poisson) report.used_poisson_seed = false;
         ++flattened_charts;
 
+        // If GPU plugin is configured and Tier-2 Tutte produced a valid seed, run SLIM on GPU!
+        bool tier2_gpu_done = false;
+        if (!gpu_fa_lib.empty()) {
+            detail::SurfaceCudaPlugin plugin(gpu_fa_lib);
+            if (plugin.fibre_slim != nullptr) {
+                std::vector<std::int32_t> h_faces(nf * 3);
+                std::vector<double> h_grad(nf * 6), h_area2(nf), h_seed(nv * 2), h_out_uv(nv * 2, 0.0);
+                for (std::size_t fi = 0; fi < nf; ++fi) {
+                    const AlignTri& t = tp[fi];
+                    h_faces[3 * fi + 0] = static_cast<std::int32_t>(t.face[0]);
+                    h_faces[3 * fi + 1] = static_cast<std::int32_t>(t.face[1]);
+                    h_faces[3 * fi + 2] = static_cast<std::int32_t>(t.face[2]);
+                    for (int k = 0; k < 3; ++k) {
+                        h_grad[6 * fi + 2 * k + 0] = t.grad[k][0];
+                        h_grad[6 * fi + 2 * k + 1] = t.grad[k][1];
+                    }
+                    h_area2[fi] = t.area2;
+                }
+                for (std::size_t i = 0; i < nv; ++i) {
+                    h_seed[2 * i + 0] = uv[i][0];
+                    h_seed[2 * i + 1] = uv[i][1];
+                }
+                wf_cuda_fibre_slim_in_v1 fin{};
+                fin.struct_size = sizeof(fin);
+                fin.device = -1;
+                fin.precision_mode = detail::parse_surface_precision(opt.precision);
+                fin.nv = nv;
+                fin.nf = nf;
+                fin.faces = h_faces.data();
+                fin.grad = h_grad.data();
+                fin.area2 = h_area2.data();
+                fin.seed_uv = h_seed.data();
+                fin.align_weight = opt.align_weight;
+                fin.max_iterations = static_cast<std::uint32_t>(opt.iterations);
+                fin.rtol = opt.rtol;
+                wf_cuda_fibre_slim_out_v1 fout{};
+                fout.struct_size = sizeof(fout);
+                fout.out_uv = h_out_uv.data();
+                char err[512]{};
+                if (plugin.fibre_slim(&fin, &fout, err, sizeof(err)) == 0) {
+                    for (std::size_t i = 0; i < nv; ++i) uv[i] = {h_out_uv[2 * i], h_out_uv[2 * i + 1]};
+                    report.initial_energy += fout.initial_energy;
+                    report.final_energy += fout.final_energy;
+                    report.iterations = std::max<std::size_t>(report.iterations, fout.iterations);
+                    report.converged = report.converged && (fout.converged != 0);
+                    tier2_gpu_done = true;
+                }
+            }
+        }
+
+        if (!tier2_gpu_done) {
         // Step B: Fibre-Aligned SLIM local-global iterations (reusing precomputed fa_groups & dslot!).
         double e_cur = std::isfinite(e_seed_cached) ? e_seed_cached : compute_energy(uv);
         require(std::isfinite(e_cur), "initial flattening seed contains flipped or singular faces");
@@ -5152,6 +5271,7 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
         report.iterations = std::max(report.iterations, comp_iters);
         report.converged = report.converged && comp_conv;
         report.final_energy += e_cur;
+        }  // end if (!tier2_gpu_done)
         }  // end if (!gpu_done)
 
         // Collect quality metrics in parallel before translation-only packing.
@@ -5893,7 +6013,8 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
                 "guide_smooth_sigma", "min_component_faces", "min_component_fraction",
                 "z_range", "z_band_planes", "z_overlap_planes",
                 "ct", "ct_grid", "offsets_um", "surface_prob", "surface_prob_grid",
-                "fibres", "fibre_family", "pitch_um", "sheet_lock", "fibre_align"},
+                "fibres", "fibre_family", "pitch_um", "sheet_lock", "fibre_align",
+                "surface_cuda", "surface_precision", "cudss"},
                "extract-sheet");
     require_arg(cfg.at("schema").str() == "sprezzatura-sheet-extract-v1",
                 "schema must be sprezzatura-sheet-extract-v1");
@@ -5923,6 +6044,16 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
     const Path ct_path = resolve_pin("ct");
     const Path prob_path = resolve_pin("surface_prob");
     const Path fibres_path = resolve_pin("fibres");
+    Path surface_cuda_path = resolve_pin("surface_cuda");
+    if (surface_cuda_path.empty()) surface_cuda_path = detail::resolve_env_library("WF_SURFACE_CUDA_LIBRARY");
+    Path cudss_path = resolve_pin("cudss");
+    if (cudss_path.empty()) cudss_path = detail::resolve_env_library("WF_SLIM_LIBRARY");
+    std::string surface_prec = read_str(cfg, "surface_precision", "");
+    if (surface_prec.empty()) {
+        if (const char* env_p = std::getenv("WF_SURFACE_PRECISION"); env_p && *env_p) surface_prec = env_p;
+        else surface_prec = "auto";
+    }
+    (void)detail::parse_surface_precision(surface_prec);
 
     const Geometry field_geo = parse_geometry_json(cfg.at("grid"), "grid");
     const double sheet_step = cfg.at("sheet_step").number();
@@ -6016,6 +6147,12 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
         }
     }
     if (fa_opt.umbilicus.empty() && sn_opt.turn) fa_opt.umbilicus = sn_opt.turn->umbilicus;
+    sn_opt.cuda_surface = surface_cuda_path;
+    sl_opt.cuda_surface = surface_cuda_path;
+    fa_opt.cuda_surface = surface_cuda_path;
+    fa_opt.cudss = cudss_path;
+    fa_opt.precision = surface_prec;
+    const Path* rast_cuda_ptr = surface_cuda_path.empty() ? nullptr : &surface_cuda_path;
 
     std::vector<double> offsets{0.0};
     if (cfg.has("offsets_um")) {
@@ -6112,7 +6249,7 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
         if (align_report.components > 1 || extracted.normals.size() != extracted.mesh.vertices.size()) {
             extracted.normals = compute_smooth_normals(extracted.mesh, 2, &field, &b_geo);
         }
-        grid = rasterize_smooth_grid(extracted.mesh, extracted.normals, pitch_um);
+        grid = rasterize_smooth_grid(extracted.mesh, extracted.normals, pitch_um, 67'108'864, rast_cuda_ptr);
         refine_grid_to_sheet(grid, field, b_geo, sheet_step, evidence, sl_opt, lock_report, sn_opt.turn, lock_level, pitch_um);
     } else {
         struct BandBounds { std::size_t z0, z1; };
@@ -6167,7 +6304,7 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
             if (b_align.components > 1 || b_ext.normals.size() != b_ext.mesh.vertices.size()) {
                 b_ext.normals = compute_smooth_normals(b_ext.mesh, 2, &b_field, &b_geo);
             }
-            Grid b_grid = rasterize_smooth_grid(b_ext.mesh, b_ext.normals, pitch_um);
+            Grid b_grid = rasterize_smooth_grid(b_ext.mesh, b_ext.normals, pitch_um, 67'108'864, rast_cuda_ptr);
             refine_grid_to_sheet(b_grid, b_field, b_geo, sheet_step, evidence, sl_opt, b_lock, sn_opt.turn, lock_level, pitch_um);
 
             double b_min_u0 = std::numeric_limits<double>::infinity();

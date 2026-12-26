@@ -112,6 +112,8 @@ typedef struct {
     double side_offset_um;
     double anti_fold_min_cos;
     double mesh_max_stretch;
+    uint32_t has_target_level;
+    double target_level;
 } wf_cuda_sheet_lock_in_v1;
 
 typedef struct {

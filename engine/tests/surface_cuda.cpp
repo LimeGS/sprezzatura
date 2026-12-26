@@ -1,4 +1,6 @@
+#include "wf/arrays.hpp"
 #include "wf/mesh.hpp"
+#include "wf/reconstruct.hpp"
 #include "wf/sheet_extract.hpp"
 #include "wf/slim_cpu.hpp"
 #include "wf/surface_cuda.h"
@@ -6,6 +8,8 @@
 #include <dlfcn.h>
 
 #include <cmath>
+#include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
@@ -230,6 +234,73 @@ int main(int argc, char** argv) {
                                             g_cpu.normals.data[3 * i + 2] - g_gpu.normals.data[3 * i + 2]);
             check(d_xyz < 1e-8 && d_nrm < 1e-8, "GPU raster interpolation mismatch");
         }
+    }
+
+    // 7. End-to-end production extract-sheet GPU test (on-disk NPY field + CT + target_level + surface_cuda)
+    {
+        namespace fs = std::filesystem;
+        const Path tmp = fs::temp_directory_path() / "wf_surface_cuda_e2e_test";
+        std::error_code ec;
+        fs::remove_all(tmp, ec);
+        fs::create_directories(tmp);
+        struct TmpCleanup {
+            Path p;
+            ~TmpCleanup() { std::error_code e; fs::remove_all(p, e); }
+        } guard{tmp};
+
+        const Path field_npy = tmp / "field.npy";
+        const Path mask_npy = tmp / "mask.npy";
+        const Path ct_npy = tmp / "ct.npy";
+        save_array(field_npy, syn.field);
+        save_array(mask_npy, syn.mask);
+        save_array(ct_npy, syn.ct);
+
+        // Also test lock_mesh_to_sheet directly with on-disk ct_path + target_level!
+        SheetEvidence disk_ev;
+        disk_ev.ct_path = ct_npy;
+        disk_ev.ct_geometry = syn.geom;
+        Mesh m_disk_cpu = cpu_sn.mesh, m_disk_gpu = cpu_sn.mesh;
+        auto n_disk_cpu = cpu_sn.normals, n_disk_gpu = cpu_sn.normals;
+        const auto rep_dc = lock_mesh_to_sheet(m_disk_cpu, n_disk_cpu, syn.field, syn.geom, 1.0,
+                                               disk_ev, sl_cpu, std::nullopt, syn.mid_level);
+        const auto rep_dg = lock_mesh_to_sheet(m_disk_gpu, n_disk_gpu, syn.field, syn.geom, 1.0,
+                                               disk_ev, sl_gpu, std::nullopt, syn.mid_level);
+        check(rep_dc.vertices_ct_locked == rep_dg.vertices_ct_locked, "Disk CT + target_level ct_locked mismatch");
+        double max_disk_diff = 0.0;
+        for (std::size_t i = 0; i < m_disk_cpu.vertices.size(); ++i) {
+            max_disk_diff = std::max(max_disk_diff, std::hypot(
+                m_disk_cpu.vertices[i][0] - m_disk_gpu.vertices[i][0],
+                m_disk_cpu.vertices[i][1] - m_disk_gpu.vertices[i][1],
+                m_disk_cpu.vertices[i][2] - m_disk_gpu.vertices[i][2]));
+        }
+        check(max_disk_diff < 1e-4, "Disk CT + target_level GPU sheet_lock parity diff too large");
+
+        // Full extract-sheet config with surface_cuda pinned in JSON!
+        const Path cfg_path = tmp / "extract_sheet.json";
+        {
+            std::ofstream out(cfg_path, std::ios::binary | std::ios::trunc);
+            out << "{\n"
+                << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+                << "  \"frame\": \"local/ct\",\n"
+                << "  \"calibration\": \"test\",\n"
+                << "  \"field\": \"field.npy\",\n"
+                << "  \"mask\": \"mask.npy\",\n"
+                << "  \"ct\": \"ct.npy\",\n"
+                << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [17.28, 17.28, 17.28]},\n"
+                << "  \"sheet_step\": 1.0,\n"
+                << "  \"level\": " << syn.mid_level << ",\n"
+                << "  \"require_mask\": true,\n"
+                << "  \"pitch_um\": 17.28,\n"
+                << "  \"surface_cuda\": \"" << fs::canonical(plugin_path).string() << "\",\n"
+                << "  \"surface_precision\": \"mixed\",\n"
+                << "  \"sheet_lock\": {\"enabled\": true, \"pixel_lock\": false}\n"
+                << "}\n";
+        }
+        const Path es_out = tmp / "extract_out";
+        const std::string es_receipt = extract_sheet(cfg_path, es_out);
+        check(es_receipt.find("\"flipped_faces\":0") != std::string::npos,
+              "extract-sheet GPU run failed or produced flipped faces");
+        check(fs::exists(es_out / "tifxyz" / "x.tif"), "extract-sheet GPU run missing TIFXYZ output");
     }
 
     ::dlclose(handle);

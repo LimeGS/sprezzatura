@@ -740,17 +740,26 @@ struct DevSheetLockParams {
     double prob_weight;
     double side_offset_um;
     double anchor_weight;
+    uint32_t has_target_level;
+    double target_level;
     int lut_len;
     int r_cut;
 };
 
 __device__ inline bool dev_shift_in_bounds(const DevVol& field, double sheet_step,
                                            double w0, double px, double py, double pz,
-                                           double max_shift_sheets) {
+                                           double max_shift_sheets,
+                                           uint32_t has_target_level, double target_level,
+                                           double target_bound) {
     double w1 = 0.0;
     if (!dev_sample_only(field, px, py, pz, w1)) return false;
     const double d = (w1 - w0) / sheet_step;
-    return isfinite(d) && fabs(d) <= max_shift_sheets;
+    if (!isfinite(d) || fabs(d) > max_shift_sheets) return false;
+    if (has_target_level) {
+        const double dt = (w1 - target_level) / sheet_step;
+        if (!isfinite(dt) || fabs(dt) > target_bound) return false;
+    }
+    return true;
 }
 
 __device__ inline bool dev_gaussian_ncc(int m, const double* raw, const uint8_t* ok, int valid_cnt,
@@ -868,19 +877,25 @@ __global__ void k_sl_raymarch(uint64_t nv, const double* verts, const double* no
     }
 
     // 2. Contiguous |delta_sheets| <= max_shift_sheets interval along normal.
+    const double d0_target = p.has_target_level ? ((w0 - p.target_level) / p.sheet_step) : 0.0;
+    const double target_bound = isfinite(d0_target)
+                                    ? fmax(p.max_shift_sheets, fabs(d0_target))
+                                    : p.max_shift_sheets;
     const double s_max = fmin(p.max_shift_um, p.max_shift_sheets * pitch);
     const int n_steps = max(1, static_cast<int>(floor(s_max / p.ds)));
     double lo = 0.0, hi = 0.0;
     for (int k = 1; k <= n_steps; ++k) {
         const double s = fmin(s_max, static_cast<double>(k) * p.ds);
         if (!dev_shift_in_bounds(p.field, p.sheet_step, w0,
-                                 px + nx * s, py + ny * s, pz + nz * s, p.max_shift_sheets)) break;
+                                 px + nx * s, py + ny * s, pz + nz * s, p.max_shift_sheets,
+                                 p.has_target_level, p.target_level, target_bound)) break;
         hi = s;
     }
     for (int k = 1; k <= n_steps; ++k) {
         const double s = -fmin(s_max, static_cast<double>(k) * p.ds);
         if (!dev_shift_in_bounds(p.field, p.sheet_step, w0,
-                                 px + nx * s, py + ny * s, pz + nz * s, p.max_shift_sheets)) break;
+                                 px + nx * s, py + ny * s, pz + nz * s, p.max_shift_sheets,
+                                 p.has_target_level, p.target_level, target_bound)) break;
         lo = s;
     }
     out_s_lo[i] = lo;
@@ -1152,6 +1167,7 @@ __global__ void k_pcg_step2(uint64_t n, double beta, const double* z, double* p)
 __global__ void k_sl_apply_clamp(uint64_t nv, const double* verts_in, const double* normals_in,
                                  const double* s_sol, const double* s_lo, const double* s_hi,
                                  DevVol field, double sheet_step, double max_shift_sheets,
+                                 uint32_t has_target_level, double target_level,
                                  double* verts_out, double* shifts_out, uint8_t* clamped_io,
                                  double* abs_delta_sheets) {
     const uint64_t i = static_cast<uint64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
@@ -1169,9 +1185,14 @@ __global__ void k_sl_apply_clamp(uint64_t nv, const double* verts_in, const doub
     double w0 = 0.0;
     double d_sh = 0.0;
     if (dev_sample_only(field, px, py, pz, w0)) {
+        const double d0_target = has_target_level ? ((w0 - target_level) / sheet_step) : 0.0;
+        const double target_bound = isfinite(d0_target)
+                                        ? fmax(max_shift_sheets, fabs(d0_target))
+                                        : max_shift_sheets;
         if (cs != 0.0 && !dev_shift_in_bounds(field, sheet_step, w0,
                                               px + nx * cs, py + ny * cs, pz + nz * cs,
-                                              max_shift_sheets)) {
+                                              max_shift_sheets, has_target_level, target_level,
+                                              target_bound)) {
             was_clamped = true;
             double lo_t = 0.0, hi_t = 1.0;
             for (int it = 0; it < 10; ++it) {
@@ -1179,7 +1200,8 @@ __global__ void k_sl_apply_clamp(uint64_t nv, const double* verts_in, const doub
                 const double sc = mid_t * cs;
                 if (dev_shift_in_bounds(field, sheet_step, w0,
                                         px + nx * sc, py + ny * sc, pz + nz * sc,
-                                        max_shift_sheets)) {
+                                        max_shift_sheets, has_target_level, target_level,
+                                        target_bound)) {
                     lo_t = mid_t;
                 } else {
                     hi_t = mid_t;
@@ -1190,6 +1212,10 @@ __global__ void k_sl_apply_clamp(uint64_t nv, const double* verts_in, const doub
         double w1 = 0.0;
         if (dev_sample_only(field, px + nx * cs, py + ny * cs, pz + nz * cs, w1)) {
             d_sh = fabs((w1 - w0) / sheet_step);
+            if (has_target_level) {
+                const double d_tgt = fabs((w1 - target_level) / sheet_step);
+                if (isfinite(d_tgt)) d_sh = fmax(d_sh, d_tgt);
+            }
         }
     }
     clamped_io[i] = was_clamped ? 1 : 0;
@@ -1525,6 +1551,8 @@ extern "C" int wf_cuda_sheet_lock_v1(const wf_cuda_sheet_lock_in_v1* in,
         p.prob_weight = in->prob_weight;
         p.side_offset_um = in->side_offset_um;
         p.anchor_weight = in->anchor_weight;
+        p.has_target_level = in->has_target_level;
+        p.target_level = in->target_level;
         p.lut_len = kMaxProfileSamples;
         p.r_cut = r_cut;
 
@@ -1730,6 +1758,7 @@ extern "C" int wf_cuda_sheet_lock_v1(const wf_cuda_sheet_lock_in_v1* in,
         k_sl_apply_clamp<<<vgrid, 256>>>(
             nv, d_verts.ptr, d_norms.ptr, d_s_sol.ptr, d_s_lo.ptr, d_s_hi.ptr,
             p.field, in->sheet_step, in->max_shift_sheets,
+            in->has_target_level, in->target_level,
             d_verts_out.ptr, d_shifts_out.ptr, d_clamped.ptr, d_abs_dsh.ptr);
 
         auto dsh_ptr = thrust::device_pointer_cast(d_abs_dsh.ptr);

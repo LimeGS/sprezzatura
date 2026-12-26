@@ -285,6 +285,8 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
                                  ? resolve_input_file(o.fibres_geometry, root, "fibres_geometry")
                                  : Path{};
     const Path cudss_abs = !o.cudss.empty() ? resolve_input_file(o.cudss, root, "cudss") : Path{};
+    const Path surface_cuda_abs =
+        !o.surface_cuda.empty() ? resolve_input_file(o.surface_cuda, root, "surface_cuda") : Path{};
     if (o.spiral && !o.levels.empty() && (o.audit || run.until == "audit")) {
         for (double lv : o.levels)
             require(std::isfinite(lv) && std::floor(lv) == lv,
@@ -749,6 +751,10 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
         const std::string cudss_sha = file_hash(cudss_abs);
         surf_obj["cudss"] = Json(cudss_sha);
     }
+    if (!surface_cuda_abs.empty()) {
+        surf_obj["surface_cuda"] = Json(file_hash(surface_cuda_abs));
+        if (o.surface_precision != "auto") surf_obj["surface_precision"] = Json(o.surface_precision);
+    }
     const double eff_pitch = o.pitch_um.value_or(o.sheet_lock ? o.voxel_um : field_spacing);
     if (!o.spiral && (o.pitch_um || o.sheet_lock || o.audit || run.until == "audit"))
         surf_obj["pitch_um"] = num(eff_pitch);
@@ -810,6 +816,26 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     const Path surf_cfg = configs / "surfaces.json";
     const Json surf_recipe_json(std::move(surf_recipe));
     write_immutable_json(configs, "surfaces.json", surf_recipe_json);
+    struct ScopedEnv {
+        std::string key;
+        std::optional<std::string> prev;
+        bool active = false;
+        ScopedEnv(const char* k, const Path& val) : key(k) {
+            if (val.empty()) return;
+            if (const char* old = std::getenv(k)) prev = std::string(old);
+            ::setenv(k, val.c_str(), 1);
+            active = true;
+        }
+        ~ScopedEnv() {
+            if (!active) return;
+            if (prev) ::setenv(key.c_str(), prev->c_str(), 1);
+            else ::unsetenv(key.c_str());
+        }
+        ScopedEnv(const ScopedEnv&) = delete;
+        ScopedEnv& operator=(const ScopedEnv&) = delete;
+    };
+    ScopedEnv env_cudss("WF_SLIM_LIBRARY", cudss_abs);
+    ScopedEnv env_surface_cuda("WF_SURFACE_CUDA_LIBRARY", surface_cuda_abs);
     const Path products_dir = root / "products";
     child.output = products_dir;
     child.iterations.reset();

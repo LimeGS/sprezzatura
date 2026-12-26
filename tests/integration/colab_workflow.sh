@@ -256,28 +256,10 @@ for book in notebooks/*/*.ipynb; do
             jq -e '.support_checked==true and .physical_acceptance==false' "$work/audit-result.json"
             [[ -s $work/0001.png && -s $work/mask.png && -s $work/field.png ]]
             volume ;;
-        01_prepare_observations*)
-            settings SYNTHETIC_SMOKE=false OBSERVATION_SOURCE=observations PAIR_WEIGHT=7
-            cell prepare-all-modes | tail -1 | jq -e '.status=="PAUSED" and .sweeps==0 and .pair_rows==2 and .observed_nodes==9215'
-            cell inspect-prepared
-            prepared ;;
-        02_coarse_and_fine*)
-            awk 'NR>1{if($5!="true") exit 1} END{if(NR!=6) exit 1}' "$work/comparison.txt" ;;
-        02_spiral_turns*) ranges ;;
-        02_render_tifxyz*) [[ -s $work/0001.png && -d $work/query_out ]]; render ;;
-        03_surface_audit*) support ;;
-        01_flattening*)
-            echo keep > "$work/../sentinel.svg"
-            ln -sf ../sentinel.svg "$work/slim.svg"
-            cell visualize-uv-wireframe
-            [[ ! -L $work/slim.svg && -s $work/slim.svg && $(< "$work/../sentinel.svg") == keep ]]
-            cache_checks
-            settings FLATTEN_METHOD=../sentinel
-            reject visualize-uv-wireframe 'Invalid FLATTEN_METHOD'
-            [[ $(< "$work/../sentinel.svg") == keep ]]
-            echo 'PATH=/invalid' >> "$state.params"
-            reject bootstrap 'Unknown setting: PATH' ;;
-        03_scroll_tiles*) sweeps ;;
+        01_extract_and_audit*)
+            jq -e '.support_checked==true and .physical_acceptance==false and .status=="NUMERICAL_CHECKS_PASSED"' "$work/audit-result.json"
+            jq -e 'length==1 and .[0].status=="NUMERICAL_CHECKS_PASSED"' "$work/audit-summary.json"
+            [[ -s $work/0001_level_0.png && -s $work/mask_level_0.png ]] ;;
         05_build_field*)
             [[ -s $run/field/solved/field.npy && -s $run/field/solved/observed.npy ]]
             [[ -s $run/field/solved/field.png && -s $run/field/solved/mask.png ]]

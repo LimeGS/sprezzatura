@@ -2920,5 +2920,22 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     (13/13 PASS on GTX 1660), independent diff review (`3-Notebook Drive
     Pipeline Reviewer`: all 5 High + 5 Medium + `jq -nr` regression fixed and
     rechecked), and `make check-fast`.
+- **Notebook collection consolidated from 16 to 6 Colab workflows:**
+  - Kept `00_end_to_end/01_full_scroll_pipeline.ipynb`,
+    `01_inference/01_fibres_ridge_and_qual.ipynb`,
+    `01_inference/02_winding_surface_scroll.ipynb`,
+    `02_field/04_spiral_calibration_and_field_correction.ipynb`, and
+    `02_field/05_build_field_from_drive.ipynb`.
+  - Added `notebooks/03_surfaces/01_extract_and_audit_from_drive.ipynb`
+    (merging `03/01` + `04/01–03`: loads `field/solved/field_handoff.json` or
+    `field/calibration.json`, runs `extract-sheet` with `Z_BAND_PLANES` /
+    `SHEET_LOCK` / `TARGET_LEVELS`, `verify-tifxyz`, `audit-surface`, PNG
+    previews, and optional `build-pyramid`).
+  - Removed 11 redundant notebooks (`00/02`, `01/03`, `02/01–03`, `03/01–03`,
+    `04/01–03`) and updated `notebooks/common.sh`, `notebooks/README.md`,
+    `tests/unit/notebooks_test.sh`, and `tests/integration/colab_workflow.sh`.
+  - Verified with `notebooks_test.sh` (6 Colab + 2 SDK examples PASS),
+    `colab_workflow.sh` (6/6 PASS in 23 s, including `03_surfaces/01`
+    `NUMERICAL_CHECKS_PASSED`), and `make check-fast`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

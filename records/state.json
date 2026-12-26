@@ -9801,6 +9801,29 @@
           "check_fast": "PASS"
         },
         "independent_diff_review": "3-Notebook Drive Pipeline Reviewer: all 5 High, 5 Medium, and jq -nr regression fixed and verified"
+      },
+      "notebook_collection_pruned_to_6": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "69bb9fa",
+        "kept": [
+          "notebooks/00_end_to_end/01_full_scroll_pipeline.ipynb",
+          "notebooks/01_inference/01_fibres_ridge_and_qual.ipynb",
+          "notebooks/01_inference/02_winding_surface_scroll.ipynb",
+          "notebooks/02_field/04_spiral_calibration_and_field_correction.ipynb",
+          "notebooks/02_field/05_build_field_from_drive.ipynb"
+        ],
+        "added": [
+          "notebooks/03_surfaces/01_extract_and_audit_from_drive.ipynb"
+        ],
+        "removed_count": 11,
+        "tests": {
+          "notebooks_test": "PASS (6 Colab + 2 SDK examples)",
+          "colab_workflow": "PASS (6/6 in 23 s; extract-sheet max_error_sheets=4.87e-8, max_stretch=1.0000019, NUMERICAL_CHECKS_PASSED)",
+          "check_fast": "PASS"
+        }
       }
     }
   }

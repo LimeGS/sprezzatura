@@ -5,21 +5,11 @@ cd "$(dirname "$0")/../.."
 export LC_ALL=C
 books=(
     00_end_to_end/01_full_scroll_pipeline
-    00_end_to_end/02_single_volume_run_and_resume
     01_inference/01_fibres_ridge_and_qual
     01_inference/02_winding_surface_scroll
-    01_inference/03_tiled_models_lasagna_and_arrival
-    02_field/01_prepare_observations_and_constraints
-    02_field/02_coarse_and_fine_solvers_gpu_cpu
-    02_field/03_scroll_tiles_merge_and_global_sweeps
     02_field/04_spiral_calibration_and_field_correction
     02_field/05_build_field_from_drive
-    03_surfaces/01_mesh_and_slab_extraction
-    03_surfaces/02_spiral_turns_ranges_stitch_and_splice
-    03_surfaces/03_charts_topology_and_handle_cutting
-    04_flattening_and_export/01_flattening_lscm_slim_and_spiral
-    04_flattening_and_export/02_render_tifxyz_sheets_and_uvw
-    04_flattening_and_export/03_surface_audit_pyramids_and_atlas
+    03_surfaces/01_extract_and_audit_from_drive
 )
 sdk=python/sprezzatura/examples
 readme=notebooks/README.md

@@ -121,6 +121,95 @@ void test(const Path& base) {
     fs::rename(slash / "0", base / "moved");
     fs::create_directory_symlink(base / "moved", slash / "0");
     reject([&]{ fetch_zarr(manifest, slash); });
+
+    // Batch concurrent transport: deterministic resume, out-of-order completion, VOL-007/009, budget, dup/missing.
+    const auto batch_out = base / "batch.zarr";
+    write(manifest, recipe(source, true, 220));
+    std::vector<std::string> batch_req;
+    bool drop_second = true;
+    const auto batch_transport = [&](const std::vector<detail::FetchRequest>& reqs, const detail::BatchSink& sink) {
+        // Deliver in reverse order when complete to exercise out-of-order completion.
+        for (std::size_t i = reqs.size(); i > 0; --i) {
+            const auto& r = reqs[i - 1];
+            if (drop_second && r.key == "0/0/1") continue;
+            batch_req.push_back(r.key);
+            if (r.key == ".zarray") {
+                sink(r.key, std::string(metadata).substr(0, std::string(metadata).size() - 1)
+                                + R"(,"dimension_separator":"/"})");
+            } else if (r.key == "0/0/0") {
+                sink(r.key, "abcd");
+            } else if (r.key == "0/0/1") {
+                sink(r.key, "1234");
+            } else {
+                throw std::runtime_error("unexpected batch key");
+            }
+        }
+    };
+    // First attempt drops 0/0/1 -> publishes 0/0/0 in adjacent cache, fails incomplete without publishing batch_out.
+    reject([&]{ detail::stage_zarr_batch(manifest, batch_out, batch_transport); });
+    check(!fs::exists(batch_out), "incomplete batch was published");
+    // Resume must reuse verified 0/0/0 and request only 0/0/1 (VOL-008).
+    batch_req.clear();
+    drop_second = false;
+    detail::stage_zarr_batch(manifest, batch_out, batch_transport);
+    check(batch_req == std::vector<std::string>{"0/0/1"}, "batch resume must reuse verified chunks");
+    check(load_array(batch_out).data == std::vector<double>{97,98,49,50,99,100,51,52}, "batch slash array");
+
+    // Re-verifying completed output (both intact and corrupted) must make zero network requests (VOL-009).
+    batch_req.clear();
+    detail::stage_zarr_batch(manifest, batch_out, batch_transport);
+    check(batch_req.empty(), "completed batch cache fetched objects");
+    write(batch_out / "0/0/1", "4321");
+    reject([&]{ detail::stage_zarr_batch(manifest, batch_out, batch_transport); });
+    check(batch_req.empty(), "corrupt batch output triggered repair");
+    write(batch_out / "0/0/1", "1234");
+
+    // Out-of-order full batch download & corrupt chunk rejection.
+    const auto batch_ooo = base / "batch_ooo.zarr";
+    detail::stage_zarr_batch(manifest, batch_ooo, batch_transport);
+    check(load_array(batch_ooo).data == std::vector<double>{97,98,49,50,99,100,51,52}, "batch out-of-order array");
+    reject([&]{
+        detail::stage_zarr_batch(manifest, base / "batch_corrupt",
+            [](const std::vector<detail::FetchRequest>& reqs, const detail::BatchSink& sink) {
+                for (const auto& r : reqs) {
+                    if (r.key == ".zarray") {
+                        sink(r.key, std::string(metadata).substr(0, std::string(metadata).size() - 1)
+                                        + R"(,"dimension_separator":"/"})");
+                    } else if (r.key == "0/0/0") {
+                        sink(r.key, "abcd");
+                    } else if (r.key == "0/0/1") {
+                        sink(r.key, "1235");
+                    }
+                }
+            });
+    });
+    check(!fs::exists(base / "batch_corrupt"), "corrupt batch chunk was published");
+
+    // Oversized inventory rejected before any chunk request (VOL-007).
+    batch_req.clear();
+    write(manifest, recipe(source, true, 220, 2));
+    reject([&]{ detail::stage_zarr_batch(manifest, base / "batch_unnecessary", batch_transport); });
+    check(batch_req == std::vector<std::string>{".zarray"}, "batch oversized inventory requested chunks");
+
+    // Batch budget enforcement and duplicate key rejection.
+    write(manifest, recipe(source, true, 141));  // fits .zarray (135 B) + 1 chunk (4 B), rejects 2nd chunk (total 143 B)
+    reject([&]{ detail::stage_zarr_batch(manifest, base / "batch_over", batch_transport); });
+    write(manifest, recipe(source, true, 220));
+    reject([&]{
+        detail::stage_zarr_batch(manifest, base / "batch_dup",
+            [](const std::vector<detail::FetchRequest>& reqs, const detail::BatchSink& sink) {
+                for (const auto& r : reqs) {
+                    if (r.key == ".zarray") {
+                        sink(r.key, std::string(metadata).substr(0, std::string(metadata).size() - 1)
+                                        + R"(,"dimension_separator":"/"})");
+                    } else {
+                        sink("0/0/0", "abcd");
+                        sink("0/0/0", "abcd");
+                        break;
+                    }
+                }
+            });
+    });
 }
 } // namespace
 

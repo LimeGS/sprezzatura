@@ -9872,6 +9872,20 @@
           "check_fast": "PASS"
         },
         "independent_diff_review": "Benchmark Fix Diff Reviewer: APPROVE_WITH_MINOR_NOTES (2 High, 4 Medium, 3 Low + SC1102 all resolved and rechecked)"
+      },
+      "fetch_zarr_curl_multi_and_parallel_io": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "947ea44",
+        "summary": "Optimized sprezzatura fetch-zarr with curl_multi HTTP/2+TLS keep-alive pool (default 32 concurrent, WF_FETCH_CONCURRENCY 1..128, 512 KiB buffers, Content-Length pre-alloc, min-heap transient retries), parallel cache SHA-256 verification, pipelined SHA-256+publish worker pool, and batched directory fsync while preserving VOL-006..VOL-009",
+        "tests": {
+          "workflow_fetch_test_curl_off": "PASS",
+          "workflow_fetch_test_curl_on": "PASS (libcurl 8.14.1, -Wall -Wextra -Wpedantic -Wconversion -Werror)",
+          "check_fast": "PASS"
+        },
+        "independent_diff_review": "Fetch Optimizer Diff Reviewer: APPROVE (1 High, 3 Medium, 2 Low all resolved and rechecked)"
       }
     }
   }

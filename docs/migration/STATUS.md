@@ -2981,5 +2981,21 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     `notebooks_test.sh` (6/6 + 2 SDK PASS), `colab_workflow.sh` (6/6 PASS),
     `sdk-unit` (48/48 PASS), independent diff review (`Benchmark Fix Diff
     Reviewer`: `APPROVE_WITH_MINOR_NOTES`), and `make check-fast`.
+- **High-throughput CT Zarr downloader (`fetch-zarr`, `engine/src/workflow/fetch.cpp`):**
+  - Replaced sequential per-chunk `curl_easy_perform()` + per-chunk directory
+    `fsync()` with concurrent `curl_multi` HTTP/2+TLS (`CURLMOPT_PIPELINING`,
+    keep-alive connection pooling, `CURLOPT_TCP_NODELAY`, 512 KiB socket
+    buffers, `Content-Length` pre-allocation + early oversize abort, up to 32
+    concurrent transfers tunable via `WF_FETCH_CONCURRENCY` in `1..128`,
+    min-heap exponential-backoff retries on transient curl/429/5xx errors).
+  - Added `detail::stage_zarr_batch` with parallel local cache SHA-256
+    verification (used by both resume and offline `fetch_zarr(..., false)`),
+    bounded-queue pipelined SHA-256 + `publish(..., false)` worker pool,
+    exception-safe RAII thread joiners, and batched directory `fsync` once
+    before `FETCH.json` and atomic `renameat2`.
+  - Preserved all `VOL-006`..`VOL-009` contracts; verified `workflow_fetch_test`
+    on both `WF_CURL=OFF` and `WF_CURL=ON` (`libcurl 8.14.1`, `-Werror`),
+    independent diff review (`Fetch Optimizer Diff Reviewer`: `APPROVE`), and
+    `make check-fast`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

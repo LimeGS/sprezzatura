@@ -20,8 +20,13 @@ array directory without a trailing slash. The fetcher requests all objects
 from the listed HTTPS host. Redirects, query parameters, credentials in the URL
 and arbitrary hosts are unsupported. An offline build can verify previously
 staged outputs. The current [transport](../../../engine/src/workflow/fetch.cpp)
-sets a 15-second connection timeout and a 300-second total timeout per
-object. It accepts only HTTP status 200.
+uses `curl_multi` with HTTP/2 over TLS, persistent keep-alive connections,
+512 KiB socket buffers, `Content-Length` pre-allocation, up to 32 concurrent
+chunk transfers (tunable via `WF_FETCH_CONCURRENCY` in `1..128`), transient
+retry with exponential backoff on network/429/5xx errors, parallel SHA-256
+verification and disk publishing, and batched directory `fsync`. It sets a
+15-second connection timeout and a 300-second total timeout per object, and
+accepts only HTTP status 200.
 
 ## Manifest
 

@@ -28,7 +28,8 @@ Phase A (`solve`):
   --cuda-solver <path>          Path to paris4_wsm_ridge_global_cuda (default: <bin-dir>/paris4_wsm_ridge_global_cuda or build/benchmarks/paris4_wsm_ridge_global_cuda)
   --devices <csv>               CUDA device ordinals, e.g. 0 or 0,1,2,3 (default: 0)
   --superband-z <int>           Field planes per super-band for <2 TB peak disk (default: 0 = monolithic)
-  --superband-halo <int>        Z overlap/halo in field planes between super-bands (default: 96)
+  --superband-halo <int>        Z overlap/halo in field planes between super-bands (default: 64)
+  --overlap-pack <0|1>          Overlap CPU SPZOBS1 packing of super-band k with GPU inference of k+1 (default: 1; holds up to 2 super-bands of raw .npz + concurrent pack RAM; use 0 if disk/RAM is tight)
   --delete-raw-npz              Delete raw .npz tiles after each SPZOBS1 pack step
   --prob-peaks <0|1>            Enable unbiased 1D peak-density pitch scaling during pack (default: 1)
   --inpaint-passes <int>        Harmonic inpaint passes (default: 32)
@@ -96,7 +97,7 @@ cmd_solve() {
     local pairs_in="" alpha_fib="" min_pair_w="0.0" huber_wsm="0.0" irls_steps="1"
     local ckpt="" ckpt_sha="${SPREZZATURA_WINDING_SHA256:-}"
     local out="" bin_dir="build/release" cuda_solver_in="" devices="0"
-    local superband_z=0 superband_halo=96 delete_raw=0 prob_peaks=1
+    local superband_z=0 superband_halo=64 overlap_pack=1 delete_raw=0 prob_peaks=1
     local inpaint_passes=32 schwarz_sweeps=1 coarse_ds=0 out_dtype="fp32"
     local precision="bf16" layout="first" algorithms="heuristic" grad_fp32=1
     local batch=2 readers=8 writers=4 resume=0
@@ -123,6 +124,7 @@ cmd_solve() {
             --devices) need_arg $# "$1"; devices=$2; shift 2 ;;
             --superband-z) need_arg $# "$1"; superband_z=$2; shift 2 ;;
             --superband-halo) need_arg $# "$1"; superband_halo=$2; shift 2 ;;
+            --overlap-pack) need_arg $# "$1"; overlap_pack=$2; shift 2 ;;
             --delete-raw-npz) delete_raw=1; shift ;;
             --prob-peaks) need_arg $# "$1"; prob_peaks=$2; shift 2 ;;
             --inpaint-passes) need_arg $# "$1"; inpaint_passes=$2; shift 2 ;;
@@ -166,6 +168,9 @@ cmd_solve() {
     [[ $algorithms == heuristic || $algorithms == shared ]] || fail "invalid --algorithms: $algorithms"
     [[ $superband_z =~ ^[0-9]+$ ]] || fail "invalid --superband-z"
     [[ $superband_halo =~ ^[0-9]+$ ]] || fail "invalid --superband-halo"
+    [[ $overlap_pack == 0 || $overlap_pack == 1 ]] || fail "invalid --overlap-pack: $overlap_pack"
+    [[ $prob_peaks == 0 || $prob_peaks == 1 ]] || fail "invalid --prob-peaks: $prob_peaks"
+    [[ $grad_fp32 == 0 || $grad_fp32 == 1 ]] || fail "invalid --grad-fp32: $grad_fp32"
 
     resolve_bins "$bin_dir" "$cuda_solver_in"
     [[ -n $CUDA_SOLVER && -x $CUDA_SOLVER ]] || fail "missing paris4_wsm_ridge_global_cuda"
@@ -267,22 +272,39 @@ cmd_solve() {
                 echo "[phase-a] raising --superband-halo from $superband_halo to $min_halo (500um prob_peaks halo + 32-plane sign overlap)"
                 superband_halo=$min_halo
             fi
-            local emit0=0 sb_idx=0
+            local emit0=0 sb_idx=0 pack_pid="" resume_cov_end=0
+            if ((resume == 1)) && [[ -f $compact_dir/compact_manifest.json ]]; then
+                resume_cov_end=$(jq -r '(.slabs | map(.z1) | max) // 0' "$compact_dir/compact_manifest.json")
+            fi
+            cleanup_pack_bg() {
+                if [[ -n ${pack_pid:-} ]]; then
+                    kill "$pack_pid" 2>/dev/null || true
+                    wait "$pack_pid" 2>/dev/null || true
+                    pack_pid=""
+                fi
+            }
+            trap cleanup_pack_bg EXIT
+            trap 'cleanup_pack_bg; exit 143' TERM
+            trap 'cleanup_pack_bg; exit 130' INT
+            wait_pack_bg() {
+                if [[ -n $pack_pid ]]; then
+                    local rc=0
+                    wait "$pack_pid" || rc=$?
+                    pack_pid=""
+                    ((rc == 0)) || fail "background --pack-compact failed (exit=$rc)"
+                fi
+            }
             while ((emit0 < full_nz)); do
                 local emit1=$((emit0 + superband_z))
                 if ((emit1 > full_nz)); then emit1=$full_nz; fi
                 # Merge tiny trailing sliver (< 64 planes) into the current super-band.
                 if ((emit1 < full_nz && (full_nz - emit1) < 64)); then emit1=$full_nz; fi
 
-                if ((resume == 1)) && [[ -f $compact_dir/compact_manifest.json ]]; then
-                    local cov_end
-                    cov_end=$(jq -r '(.slabs | map(.z1) | max) // 0' "$compact_dir/compact_manifest.json")
-                    if ((cov_end >= emit1)); then
-                        echo "[phase-a] resume: skipping super-band $sb_idx global z=[$emit0,$emit1) (already covered to $cov_end)"
-                        emit0=$emit1
-                        sb_idx=$((sb_idx + 1))
-                        continue
-                    fi
+                if ((resume == 1 && resume_cov_end >= emit1)); then
+                    echo "[phase-a] resume: skipping super-band $sb_idx global z=[$emit0,$emit1) (already covered to $resume_cov_end)"
+                    emit0=$emit1
+                    sb_idx=$((sb_idx + 1))
+                    continue
                 fi
 
                 local want0=$((emit0 > superband_halo ? emit0 - superband_halo : 0))
@@ -329,17 +351,47 @@ cmd_solve() {
                 local loc_z1=$((emit1 - sb_dz))
                 ((loc_z0 >= 0 && loc_z1 >= loc_z0 + 2)) || fail "invalid local pack range [$loc_z0,$loc_z1) for sb_$sb_idx"
 
-                "$CUDA_SOLVER" --from-winding "$sb_manifest" "$loc_z0" "$loc_z1" \
-                    --pack-compact "$compact_dir" \
-                    --compact-grid "$full_nz" "$full_ny" "$full_nx" "$g_ox" "$g_oy" "$g_oz" \
-                    --align-sign "${pack_common[@]}"
-
-                if ((delete_raw == 1)); then
-                    rm -rf "$sb_ws/tiles"
+                # Wait for previous super-band pack before launching this pack so --align-sign and manifest updates stay strictly sequential.
+                wait_pack_bg
+                if ((overlap_pack == 1 && emit1 < full_nz)); then
+                    (
+                        set -euo pipefail
+                        child_pid=""
+                        stop_child() {
+                            if [[ -n $child_pid ]]; then
+                                kill "$child_pid" 2>/dev/null || true
+                                wait "$child_pid" 2>/dev/null || true
+                                child_pid=""
+                            fi
+                        }
+                        trap 'stop_child; exit 143' TERM
+                        trap 'stop_child; exit 130' INT
+                        "$CUDA_SOLVER" --from-winding "$sb_manifest" "$loc_z0" "$loc_z1" \
+                            --pack-compact "$compact_dir" \
+                            --compact-grid "$full_nz" "$full_ny" "$full_nx" "$g_ox" "$g_oy" "$g_oz" \
+                            --align-sign "${pack_common[@]}" &
+                        child_pid=$!
+                        wait "$child_pid"
+                        child_pid=""
+                        if ((delete_raw == 1)); then
+                            rm -rf "$sb_ws/tiles"
+                        fi
+                    ) &
+                    pack_pid=$!
+                else
+                    "$CUDA_SOLVER" --from-winding "$sb_manifest" "$loc_z0" "$loc_z1" \
+                        --pack-compact "$compact_dir" \
+                        --compact-grid "$full_nz" "$full_ny" "$full_nx" "$g_ox" "$g_oy" "$g_oz" \
+                        --align-sign "${pack_common[@]}"
+                    if ((delete_raw == 1)); then
+                        rm -rf "$sb_ws/tiles"
+                    fi
                 fi
                 emit0=$emit1
                 sb_idx=$((sb_idx + 1))
             done
+            wait_pack_bg
+            trap - EXIT TERM INT
         fi
     elif [[ -n $compact_in ]]; then
         [[ -n $ct_voxel_opt ]] || fail "--ct-voxel-um is required with --compact-dir"

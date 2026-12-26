@@ -2997,5 +2997,31 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     on both `WF_CURL=OFF` and `WF_CURL=ON` (`libcurl 8.14.1`, `-Werror`),
     independent diff review (`Fetch Optimizer Diff Reviewer`: `APPROVE`), and
     `make check-fast`.
+- **Whole-scroll `SPZOBS1` `PACK_COMPACT` CPU optimization & super-band overlap:**
+  - Eliminated the per-super-band CPU `PACK_COMPACT` bottleneck in
+    `benchmarks/paris4/wsm_ridge_ingest.hpp` via single manifest parsing
+    (`parse_winding_manifest` with finite-origin and overflow-safe bounds
+    checks), reusable parallel-zeroed double accumulators (`BandIngestWorkspace`
+    with stale-copy-free growth), deterministic disjoint tile coloring with
+    tile-level OpenMP parallelism (`schedule(dynamic, 1)` + single-tile `lz`
+    fallback), `collapse(2)` on `(pz, py)` in `apply_prob_peaks_inplace`,
+    parallel per-plane counting in `write_compact_slab_slice`, and workspace
+    reuse in `ingest_winding_manifest_downsampled`.
+  - Updated `benchmarks/paris4/run_whole_scroll.sh` with `--overlap-pack <0|1>`
+    (default `1`, overlapping background CPU `--pack-compact` + raw `.npz`
+    deletion of super-band `k` with GPU inference of `k+1`, snapshotting
+    `--resume` coverage once before the loop so resume stays overlapped while
+    `--align-sign` remains strictly sequential, and `EXIT`/`TERM`/`INT` cleanup
+    traps) and lowered default `--superband-halo` from `96` to `64` (keeping the
+    `ceil(500/sp) + 32` auto-floor; updated `01_full_scroll_pipeline.ipynb` and
+    `benchmarks/paris4/README.md`).
+  - Verified with `-Wall -Wextra -Werror -fopenmp` rebuild on GTX 1660
+    (`13/13 SELF_TEST=PASS`), bit-exact `OMP_NUM_THREADS=1` vs `8` `SPZOBS1`
+    parity (`BIT_EXACT_OMP_PARITY=PASS`), end-to-end `--overlap-pack 0` vs `1`
+    parity (`OVERLAP_PACK_PARITY=PASS`, `field_max_diff=9.54e-7`),
+    `RESUME_OVERLAP_TEST=PASS`, `SIGTERM_CLEANUP_TEST=PASS` (`rc=143`),
+    `notebooks_test.sh`, `colab_workflow.sh` (`6/6 PASS`), independent diff
+    review (`Pack-Compact Speedup Diff Reviewer`: `APPROVE`), and
+    `make check-fast`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

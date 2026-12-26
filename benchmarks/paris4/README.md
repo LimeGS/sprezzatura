@@ -279,9 +279,11 @@ build/benchmarks/paris4_wsm_ridge_global_cuda \
   --devices 0,1,2,3 --precision mixed --smoother rbgs --fmg 1 --rtol 1e-8 --maxiter 800
 ```
 
-Or run the full Phase A (`solve`, with automatic `--superband-z` + `--align-sign`
-+ `--delete-raw-npz` + `field_range.json`) and Phase B (`extract`, multi-level
-`extract-sheet` + tiled `tifxyz` + optional `audit-surface`) via the CLI runner:
+Or run the full Phase A (`solve`, with automatic `--superband-z`,
+`--superband-halo 64`, `--overlap-pack 1` overlapping CPU `SPZOBS1` packing of
+super-band `k` with GPU inference of `k+1`, `--align-sign`, `--delete-raw-npz`,
+and `field_range.json`) and Phase B (`extract`, multi-level `extract-sheet` +
+tiled `tifxyz` + optional `audit-surface`) via the CLI runner:
 
 ```sh
 benchmarks/paris4/run_whole_scroll.sh solve \
@@ -295,8 +297,12 @@ benchmarks/paris4/run_whole_scroll.sh extract \
 ```
 
 Peak disk stays near `~1.05–1.5 TB` with CT streaming (or `~1.6–1.8 TB`
-including a local masked Zarr) when `--superband-z` keeps each active
-super-band below `~0.6 TB` of raw `.npz` tiles.
+including a local masked Zarr) when `--superband-z` keeps active raw `.npz`
+tiles below `~0.6 TB` total. Note that `--overlap-pack 1` (default) retains
+super-band `k`'s raw `.npz` tiles until its background pack finishes while
+super-band `k+1` runs inference (holding up to two super-bands of raw tiles and
+overlapping pack host RAM with `sprezzatura-nn`); pass `--overlap-pack 0` when
+scratch disk or host RAM is tight.
 
 ### 2-Level Schwarz multi-band coupling & blind audit harness
 

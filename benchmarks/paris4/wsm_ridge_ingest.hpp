@@ -14,9 +14,11 @@
 #include <cmath>
 #include <cstdint>
 #include <cstring>
+#include <exception>
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -213,12 +215,12 @@ inline void apply_prob_peaks_inplace(
         final_pks.reserve(32);
         pk_pos.reserve(32);
 
-        #pragma omp for schedule(dynamic, 1)
+        #pragma omp for collapse(2) schedule(dynamic, 1)
         for (size_t pz = 0; pz < pzn; ++pz) {
-            const size_t fz0 = cz[pz];
-            const size_t z_lo = fz0 > 0 ? fz0 - 1 : 0;
-            const size_t z_hi = std::min(nz - 1, fz0 + 1);
             for (size_t py = 0; py < pyn; ++py) {
+                const size_t fz0 = cz[pz];
+                const size_t z_lo = fz0 > 0 ? fz0 - 1 : 0;
+                const size_t z_hi = std::min(nz - 1, fz0 + 1);
                 const size_t fy0 = cy[py];
                 const size_t y_lo = fy0 > 0 ? fy0 - 1 : 0;
                 const size_t y_hi = std::min(ny - 1, fy0 + 1);
@@ -512,15 +514,23 @@ inline void apply_prob_peaks_inplace(
 }
 
 // Direct parallel in-memory feathered blend of winding_tiles.json for Z-node slab [z0, z1).
-// Eliminates scroll prepare's aligned-i/tile.npy, records.bin, and target/weights/observed.npy disk cascade.
-inline BandIngestResult ingest_winding_manifest_band(
-    const std::string& manifest_path,
-    size_t z0, size_t z1,
-    bool confidence_weights = true,
-    double unobserved_weight = 1e-4,
-    double prob_threshold = 0.2,
-    bool keep_prob = false) {
-    check(z1 >= z0 + 2, "ingest_winding_manifest_band requires z1 >= z0 + 2");
+struct ParsedWindingTile {
+    std::string path;
+    double ox = 0.0, oy = 0.0, oz = 0.0;
+    size_t nz = 0, ny = 0, nx = 0;
+    size_t tz0 = 0, ty0 = 0, tx0 = 0;
+    int sign = 1;
+    bool air = false;
+};
+
+struct ParsedWindingManifest {
+    double voxel_um = 0.0;
+    double min_ox = 0.0, min_oy = 0.0, min_oz = 0.0;
+    size_t full_nz = 0, full_ny = 0, full_nx = 0;
+    std::vector<ParsedWindingTile> tiles;
+};
+
+inline ParsedWindingManifest parse_winding_manifest(const std::string& manifest_path) {
     const std::filesystem::path mpath(manifest_path);
     const std::filesystem::path mdir = mpath.parent_path();
     std::ifstream mf(manifest_path, std::ios::binary);
@@ -531,19 +541,12 @@ inline BandIngestResult ingest_winding_manifest_band(
     const std::string schema = j.at("schema").as_str();
     check(schema == "winding-tiles-v1" || schema == "winding-tiles-paged-v1",
           "unsupported winding manifest schema: " + schema);
-    const double voxel_um = j.at("voxel_um").as_num();
-    check(voxel_um > 0.0 && std::isfinite(voxel_um), "invalid voxel_um in winding manifest");
+    ParsedWindingManifest pm;
+    pm.voxel_um = j.at("voxel_um").as_num();
+    check(pm.voxel_um > 0.0 && std::isfinite(pm.voxel_um), "invalid voxel_um in winding manifest");
 
-    struct TileEntry {
-        std::string path;
-        double ox = 0.0, oy = 0.0, oz = 0.0;
-        size_t nz = 0, ny = 0, nx = 0;
-        int sign = 1;
-        bool air = false;
-    };
-    std::vector<TileEntry> all_tiles;
     auto push_tile = [&](const MiniJson& tj, int sign) {
-        TileEntry t;
+        ParsedWindingTile t;
         t.path = (mdir / tj.at("path").as_str()).string();
         const auto& o = tj.at("origin_xyz").as_arr();
         const auto& s = tj.at("shape_zyx").as_arr();
@@ -554,13 +557,13 @@ inline BandIngestResult ingest_winding_manifest_band(
         const auto& tobj = tj.as_obj();
         const auto ait = tobj.find("air");
         if (ait != tobj.end() && ait->second.is_bool()) t.air = ait->second.as_bool();
-        all_tiles.push_back(std::move(t));
+        pm.tiles.push_back(std::move(t));
     };
     if (schema == "winding-tiles-v1") {
         const auto& tiles = j.at("tiles").as_arr();
         const auto& signs = j.at("tile_signs").as_arr();
         check(tiles.size() == signs.size() && !tiles.empty(), "tile/sign count mismatch");
-        all_tiles.reserve(tiles.size());
+        pm.tiles.reserve(tiles.size());
         for (size_t i = 0; i < tiles.size(); ++i) push_tile(tiles[i], signs[i].as_int());
     } else {
         const auto& pages = j.at("pages").as_arr();
@@ -578,109 +581,215 @@ inline BandIngestResult ingest_winding_manifest_band(
             }
         }
     }
-    check(!all_tiles.empty(), "empty winding manifest");
+    check(!pm.tiles.empty(), "empty winding manifest");
 
-    // Derive global bounding box in node coordinates.
-    double min_ox = all_tiles[0].ox, min_oy = all_tiles[0].oy, min_oz = all_tiles[0].oz;
-    double max_ex = all_tiles[0].ox + double(all_tiles[0].nx) * voxel_um;
-    double max_ey = all_tiles[0].oy + double(all_tiles[0].ny) * voxel_um;
-    double max_ez = all_tiles[0].oz + double(all_tiles[0].nz) * voxel_um;
-    for (const auto& t : all_tiles) {
-        min_ox = std::min(min_ox, t.ox);
-        min_oy = std::min(min_oy, t.oy);
-        min_oz = std::min(min_oz, t.oz);
-        max_ex = std::max(max_ex, t.ox + double(t.nx) * voxel_um);
-        max_ey = std::max(max_ey, t.oy + double(t.ny) * voxel_um);
-        max_ez = std::max(max_ez, t.oz + double(t.nz) * voxel_um);
+    pm.min_ox = pm.tiles[0].ox; pm.min_oy = pm.tiles[0].oy; pm.min_oz = pm.tiles[0].oz;
+    double max_ex = pm.tiles[0].ox + double(pm.tiles[0].nx) * pm.voxel_um;
+    double max_ey = pm.tiles[0].oy + double(pm.tiles[0].ny) * pm.voxel_um;
+    double max_ez = pm.tiles[0].oz + double(pm.tiles[0].nz) * pm.voxel_um;
+    for (const auto& t : pm.tiles) {
+        pm.min_ox = std::min(pm.min_ox, t.ox);
+        pm.min_oy = std::min(pm.min_oy, t.oy);
+        pm.min_oz = std::min(pm.min_oz, t.oz);
+        max_ex = std::max(max_ex, t.ox + double(t.nx) * pm.voxel_um);
+        max_ey = std::max(max_ey, t.oy + double(t.ny) * pm.voxel_um);
+        max_ez = std::max(max_ez, t.oz + double(t.nz) * pm.voxel_um);
     }
-    const size_t full_nz = static_cast<size_t>(std::llround((max_ez - min_oz) / voxel_um));
-    const size_t full_ny = static_cast<size_t>(std::llround((max_ey - min_oy) / voxel_um));
-    const size_t full_nx = static_cast<size_t>(std::llround((max_ex - min_ox) / voxel_um));
-    check(z1 <= full_nz, "requested z1=" + std::to_string(z1) + " exceeds manifest full_nz=" + std::to_string(full_nz));
+    pm.full_nz = static_cast<size_t>(std::llround((max_ez - pm.min_oz) / pm.voxel_um));
+    pm.full_ny = static_cast<size_t>(std::llround((max_ey - pm.min_oy) / pm.voxel_um));
+    pm.full_nx = static_cast<size_t>(std::llround((max_ex - pm.min_ox) / pm.voxel_um));
+    for (auto& t : pm.tiles) {
+        check(std::isfinite(t.ox) && std::isfinite(t.oy) && std::isfinite(t.oz),
+              "non-finite tile origin in winding manifest: " + t.path);
+        const long long rz = std::llround((t.oz - pm.min_oz) / pm.voxel_um);
+        const long long ry = std::llround((t.oy - pm.min_oy) / pm.voxel_um);
+        const long long rx = std::llround((t.ox - pm.min_ox) / pm.voxel_um);
+        check(rz >= 0 && ry >= 0 && rx >= 0, "negative tile offset in winding manifest");
+        t.tz0 = static_cast<size_t>(rz);
+        t.ty0 = static_cast<size_t>(ry);
+        t.tx0 = static_cast<size_t>(rx);
+        check(t.tz0 <= pm.full_nz && t.nz <= pm.full_nz - t.tz0 &&
+                  t.ty0 <= pm.full_ny && t.ny <= pm.full_ny - t.ty0 &&
+                  t.tx0 <= pm.full_nx && t.nx <= pm.full_nx - t.tx0,
+              "tile exceeds manifest bounds: " + t.path);
+    }
+    return pm;
+}
+
+// Reusable double accumulation buffers to avoid repeated multi-GB mmap/page-fault cycles across slabs.
+struct BandIngestWorkspace {
+    std::vector<double> acc_tx, acc_ty, acc_tz, acc_p, acc_w, acc_raw_mag;
+
+    void prepare(size_t nodes, bool confidence_weights) {
+        auto ensure_zero = [&](std::vector<double>& v, size_t n) {
+            if (v.size() < n) {
+                v.clear();
+                v.resize(n);
+            }
+            #pragma omp parallel for schedule(static)
+            for (size_t i = 0; i < n; ++i) v[i] = 0.0;
+        };
+        ensure_zero(acc_tx, nodes);
+        ensure_zero(acc_ty, nodes);
+        ensure_zero(acc_tz, nodes);
+        ensure_zero(acc_p, nodes);
+        ensure_zero(acc_w, nodes);
+        if (confidence_weights) ensure_zero(acc_raw_mag, nodes);
+    }
+};
+
+// Eliminates scroll prepare's aligned-i/tile.npy, records.bin, and target/weights/observed.npy disk cascade.
+inline BandIngestResult ingest_winding_manifest_band_parsed(
+    const ParsedWindingManifest& pm,
+    size_t z0, size_t z1,
+    BandIngestWorkspace& ws,
+    bool confidence_weights = true,
+    double unobserved_weight = 1e-4,
+    double prob_threshold = 0.2,
+    bool keep_prob = false) {
+    check(z1 >= z0 + 2, "ingest_winding_manifest_band requires z1 >= z0 + 2");
+    check(z1 <= pm.full_nz, "requested z1=" + std::to_string(z1) + " exceeds manifest full_nz=" + std::to_string(pm.full_nz));
 
     BandIngestResult res;
     res.nz = z1 - z0;
-    res.ny = full_ny;
-    res.nx = full_nx;
-    res.ox = min_ox;
-    res.oy = min_oy;
-    res.oz = min_oz + double(z0) * voxel_um;
-    res.sp = voxel_um;
+    res.ny = pm.full_ny;
+    res.nx = pm.full_nx;
+    res.ox = pm.min_ox;
+    res.oy = pm.min_oy;
+    res.oz = pm.min_oz + double(z0) * pm.voxel_um;
+    res.sp = pm.voxel_um;
     const size_t plane = res.ny * res.nx;
     const size_t nodes = res.nz * plane;
 
-    // Accumulate in double for exact parity with scroll prepare.
-    std::vector<double> acc_tx(nodes, 0.0), acc_ty(nodes, 0.0), acc_tz(nodes, 0.0);
-    std::vector<double> acc_p(nodes, 0.0), acc_w(nodes, 0.0);
-    std::vector<double> acc_raw_mag(confidence_weights ? nodes : 0, 0.0);
+    // Parallel-zero reusable accumulation buffers (eliminates single-thread kernel page faults per slab).
+    ws.prepare(nodes, confidence_weights);
+    double* acc_tx = ws.acc_tx.data();
+    double* acc_ty = ws.acc_ty.data();
+    double* acc_tz = ws.acc_tz.data();
+    double* acc_p = ws.acc_p.data();
+    double* acc_w = ws.acc_w.data();
+    double* acc_raw_mag = confidence_weights ? ws.acc_raw_mag.data() : nullptr;
 
     std::vector<size_t> active;
-    for (size_t i = 0; i < all_tiles.size(); ++i) {
-        const auto& t = all_tiles[i];
-        const size_t tz0 = static_cast<size_t>(std::llround((t.oz - min_oz) / voxel_um));
-        const size_t tz1 = tz0 + t.nz;
-        if (tz1 <= z0 || tz0 >= z1) continue;
+    for (size_t i = 0; i < pm.tiles.size(); ++i) {
+        const auto& t = pm.tiles[i];
+        const size_t tz1 = t.tz0 + t.nz;
+        if (tz1 <= z0 || t.tz0 >= z1) continue;
         if (t.air) { ++res.tiles_skipped_air; continue; }
         active.push_back(i);
     }
     res.tiles_used = active.size();
 
-    // Sequential blend by Z-slab (zero race) with parallel decoding across tiles.
-    // Wait: accumulating directly with OpenMP atomic double or per-slice loop is super fast.
-    for (size_t ai = 0; ai < active.size(); ++ai) {
-        const auto& t = all_tiles[active[ai]];
-        MappedNpz npz(t.path);
-        const auto& m_prob = npz.get("surface_prob");
-        const auto& m_norm = npz.get("normal_xyz");
-        const auto& m_grad = npz.get("grad_phi_xyz");
-        const auto& m_feat = npz.get("feather");
-        const bool grad_f8 = (m_grad.descr == "<f8");
-        check(m_prob.descr == "<f4" && m_norm.descr == "<f4" && m_feat.descr == "<f4" &&
-              (grad_f8 || m_grad.descr == "<f4"), "unexpected dtype in winding npz: " + t.path);
-        const float* prob_p = reinterpret_cast<const float*>(m_prob.data);
-        const float* norm_p = reinterpret_cast<const float*>(m_norm.data);
-        const float* feat_p = reinterpret_cast<const float*>(m_feat.data);
-        const double* grad_d = grad_f8 ? reinterpret_cast<const double*>(m_grad.data) : nullptr;
-        const float* grad_f = grad_f8 ? nullptr : reinterpret_cast<const float*>(m_grad.data);
-
-        const size_t tz0 = static_cast<size_t>(std::llround((t.oz - min_oz) / voxel_um));
-        const size_t ty0 = static_cast<size_t>(std::llround((t.oy - min_oy) / voxel_um));
-        const size_t tx0 = static_cast<size_t>(std::llround((t.ox - min_ox) / voxel_um));
-        const size_t lz_beg = (z0 > tz0) ? (z0 - tz0) : 0;
-        const size_t lz_end = std::min(t.nz, z1 - tz0);
-        const double sgn = double(t.sign);
-
-        #pragma omp parallel for schedule(static) if ((lz_end - lz_beg) * t.ny * t.nx >= 65536)
-        for (size_t lz = lz_beg; lz < lz_end; ++lz) {
-            const size_t gz = tz0 + lz - z0;
-            for (size_t ly = 0; ly < t.ny; ++ly) {
-                const size_t gy = ty0 + ly;
-                const size_t tile_row = (lz * t.ny + ly) * t.nx;
-                const size_t dst_row = gz * plane + gy * res.nx + tx0;
-                for (size_t lx = 0; lx < t.nx; ++lx) {
-                    const size_t ti = tile_row + lx;
-                    const size_t di = dst_row + lx;
-                    const double p = double(prob_p[ti]);
-                    const double w = double(feat_p[ti]);
-                    const double nxv = double(norm_p[3 * ti + 0]);
-                    const double nyv = double(norm_p[3 * ti + 1]);
-                    const double nzv = double(norm_p[3 * ti + 2]);
-                    const double gxv = grad_f8 ? grad_d[3 * ti + 0] : double(grad_f[3 * ti + 0]);
-                    const double gyv = grad_f8 ? grad_d[3 * ti + 1] : double(grad_f[3 * ti + 1]);
-                    const double gzv = grad_f8 ? grad_d[3 * ti + 2] : double(grad_f[3 * ti + 2]);
-                    const double proj = std::max(0.0, gxv * nxv + gyv * nyv + gzv * nzv);
-                    const double sw = sgn * w;
-                    acc_tx[di] += sw * ((1.0 - p) * gxv + p * proj * nxv);
-                    acc_ty[di] += sw * ((1.0 - p) * gyv + p * proj * nyv);
-                    acc_tz[di] += sw * ((1.0 - p) * gzv + p * proj * nzv);
-                    acc_p[di] += w * p;
-                    acc_w[di] += w;
-                    if (confidence_weights) {
-                        acc_raw_mag[di] += w * std::sqrt(gxv * gxv + gyv * gyv + gzv * gzv);
-                    }
+    // Deterministic disjoint tile coloring: tiles within each color never overlap in (Z, Y, X),
+    // enabling lock-free tile-level OpenMP parallelism with deterministic accumulation order.
+    auto tiles_overlap = [&](size_t ia, size_t ib) -> bool {
+        const auto& a = pm.tiles[ia];
+        const auto& b = pm.tiles[ib];
+        const size_t az0 = std::max(a.tz0, z0), az1 = std::min(a.tz0 + a.nz, z1);
+        const size_t bz0 = std::max(b.tz0, z0), bz1 = std::min(b.tz0 + b.nz, z1);
+        return (az0 < bz1 && bz0 < az1) &&
+               (a.ty0 < b.ty0 + b.ny && b.ty0 < a.ty0 + a.ny) &&
+               (a.tx0 < b.tx0 + b.nx && b.tx0 < a.tx0 + a.nx);
+    };
+    std::vector<std::vector<size_t>> color_groups;
+    if (!active.empty()) {
+        // Fast 2x2x2 bucket guess by tile extent, verified for exact disjointness; conflicts spill to extra colors.
+        const size_t ref_z = std::max<size_t>(1, pm.tiles[active[0]].nz);
+        const size_t ref_y = std::max<size_t>(1, pm.tiles[active[0]].ny);
+        const size_t ref_x = std::max<size_t>(1, pm.tiles[active[0]].nx);
+        color_groups.resize(8);
+        for (size_t idx : active) {
+            const auto& t = pm.tiles[idx];
+            const size_t pref = (((t.tz0 / ref_z) & 1u) << 2u) |
+                                (((t.ty0 / ref_y) & 1u) << 1u) |
+                                ((t.tx0 / ref_x) & 1u);
+            bool placed = false;
+            for (size_t pass = 0; pass < color_groups.size(); ++pass) {
+                const size_t c = (pref + pass) % color_groups.size();
+                bool ok = true;
+                for (size_t prev : color_groups[c]) {
+                    if (tiles_overlap(idx, prev)) { ok = false; break; }
+                }
+                if (ok) {
+                    color_groups[c].push_back(idx);
+                    placed = true;
+                    break;
                 }
             }
+            if (!placed) {
+                color_groups.push_back({idx});
+            }
         }
+    }
+
+    std::exception_ptr first_err;
+    std::mutex err_mu;
+    for (const auto& group : color_groups) {
+        if (group.empty()) continue;
+        const bool par_tiles = (group.size() > 1);
+        #pragma omp parallel for schedule(dynamic, 1) if(par_tiles)
+        for (size_t gi = 0; gi < group.size(); ++gi) {
+            {
+                std::lock_guard<std::mutex> lk(err_mu);
+                if (first_err) continue;
+            }
+            try {
+                const auto& t = pm.tiles[group[gi]];
+                MappedNpz npz(t.path);
+                const auto& m_prob = npz.get("surface_prob");
+                const auto& m_norm = npz.get("normal_xyz");
+                const auto& m_grad = npz.get("grad_phi_xyz");
+                const auto& m_feat = npz.get("feather");
+                const bool grad_f8 = (m_grad.descr == "<f8");
+                check(m_prob.descr == "<f4" && m_norm.descr == "<f4" && m_feat.descr == "<f4" &&
+                      (grad_f8 || m_grad.descr == "<f4"), "unexpected dtype in winding npz: " + t.path);
+                const float* prob_p = reinterpret_cast<const float*>(m_prob.data);
+                const float* norm_p = reinterpret_cast<const float*>(m_norm.data);
+                const float* feat_p = reinterpret_cast<const float*>(m_feat.data);
+                const double* grad_d = grad_f8 ? reinterpret_cast<const double*>(m_grad.data) : nullptr;
+                const float* grad_f = grad_f8 ? nullptr : reinterpret_cast<const float*>(m_grad.data);
+
+                const size_t lz_beg = (z0 > t.tz0) ? (z0 - t.tz0) : 0;
+                const size_t lz_end = std::min(t.nz, z1 - t.tz0);
+                const double sgn = double(t.sign);
+
+                #pragma omp parallel for schedule(static) if(!par_tiles)
+                for (size_t lz = lz_beg; lz < lz_end; ++lz) {
+                    const size_t gz = t.tz0 + lz - z0;
+                    for (size_t ly = 0; ly < t.ny; ++ly) {
+                        const size_t gy = t.ty0 + ly;
+                        const size_t tile_row = (lz * t.ny + ly) * t.nx;
+                        const size_t dst_row = gz * plane + gy * res.nx + t.tx0;
+                        for (size_t lx = 0; lx < t.nx; ++lx) {
+                            const size_t ti = tile_row + lx;
+                            const size_t di = dst_row + lx;
+                            const double p = double(prob_p[ti]);
+                            const double w = double(feat_p[ti]);
+                            const double nxv = double(norm_p[3 * ti + 0]);
+                            const double nyv = double(norm_p[3 * ti + 1]);
+                            const double nzv = double(norm_p[3 * ti + 2]);
+                            const double gxv = grad_f8 ? grad_d[3 * ti + 0] : double(grad_f[3 * ti + 0]);
+                            const double gyv = grad_f8 ? grad_d[3 * ti + 1] : double(grad_f[3 * ti + 1]);
+                            const double gzv = grad_f8 ? grad_d[3 * ti + 2] : double(grad_f[3 * ti + 2]);
+                            const double proj = std::max(0.0, gxv * nxv + gyv * nyv + gzv * nzv);
+                            const double sw = sgn * w;
+                            acc_tx[di] += sw * ((1.0 - p) * gxv + p * proj * nxv);
+                            acc_ty[di] += sw * ((1.0 - p) * gyv + p * proj * nyv);
+                            acc_tz[di] += sw * ((1.0 - p) * gzv + p * proj * nzv);
+                            acc_p[di] += w * p;
+                            acc_w[di] += w;
+                            if (confidence_weights) {
+                                acc_raw_mag[di] += w * std::sqrt(gxv * gxv + gyv * gyv + gzv * gzv);
+                            }
+                        }
+                    }
+                }
+            } catch (...) {
+                std::lock_guard<std::mutex> lk(err_mu);
+                if (!first_err) first_err = std::current_exception();
+            }
+        }
+        if (first_err) std::rethrow_exception(first_err);
     }
 
     res.Tx.resize(nodes);
@@ -726,6 +835,19 @@ inline BandIngestResult ingest_winding_manifest_band(
         }
     }
     return res;
+}
+
+inline BandIngestResult ingest_winding_manifest_band(
+    const std::string& manifest_path,
+    size_t z0, size_t z1,
+    bool confidence_weights = true,
+    double unobserved_weight = 1e-4,
+    double prob_threshold = 0.2,
+    bool keep_prob = false) {
+    const auto pm = parse_winding_manifest(manifest_path);
+    BandIngestWorkspace ws;
+    return ingest_winding_manifest_band_parsed(pm, z0, z1, ws, confidence_weights,
+                                               unobserved_weight, prob_threshold, keep_prob);
 }
 
 // Load initial solution from .npy (exact shape OR trilinear prolongation from coarser grid).
@@ -1041,10 +1163,11 @@ inline BandIngestResult ingest_winding_manifest_downsampled(
         return res;
     }
 
-    size_t full_nz = 0, full_ny = 0, full_nx = 0;
-    double min_ox = 0.0, min_oy = 0.0, min_oz = 0.0, voxel_um = 0.0;
-    query_winding_manifest_dims(manifest_path, full_nz, full_ny, full_nx, min_ox, min_oy, min_oz, voxel_um);
+    const auto pm = parse_winding_manifest(manifest_path);
+    const size_t full_nz = pm.full_nz, full_ny = pm.full_ny, full_nx = pm.full_nx;
+    const double min_ox = pm.min_ox, min_oy = pm.min_oy, min_oz = pm.min_oz, voxel_um = pm.voxel_um;
     check(z1 >= z0 + 2 && z1 <= full_nz, "invalid [z0, z1) for streaming coarse ingest");
+    BandIngestWorkspace ws;
 
     const size_t cnz = (z1 - z0 + ds - 1) / ds;
     const size_t cny = (full_ny + ds - 1) / ds;
@@ -1073,8 +1196,8 @@ inline BandIngestResult ingest_winding_manifest_downsampled(
         const size_t fz1 = std::min(z1, z0 + cz1 * ds);
         const size_t hz0 = (fz0 > halo_fz) ? (fz0 - halo_fz) : 0;
         const size_t hz1 = std::min(full_nz, fz1 + halo_fz);
-        auto slab = ingest_winding_manifest_band(manifest_path, hz0, hz1, confidence_weights,
-                                                 unobserved_weight, prob_threshold, apply_prob_peaks);
+        auto slab = ingest_winding_manifest_band_parsed(pm, hz0, hz1, ws, confidence_weights,
+                                                        unobserved_weight, prob_threshold, apply_prob_peaks);
         if (apply_prob_peaks) {
             apply_prob_peaks_inplace(slab.nz, slab.ny, slab.nx, slab.sp,
                                      slab.P, slab.O, slab.Tx, slab.Ty, slab.Tz);
@@ -1224,15 +1347,18 @@ inline uint64_t write_compact_slab_slice(
           "compact slab source slice out of bounds");
     const size_t src_pl = band.ny * band.nx;
 
-    std::vector<uint64_t> offsets(nz + 1, 0);
+    std::vector<uint64_t> counts(nz, 0);
+    #pragma omp parallel for schedule(static)
     for (size_t z = 0; z < nz; ++z) {
         const size_t base = (local_z_off + z) * src_pl;
         uint64_t cnt = 0;
         for (size_t xy = 0; xy < src_pl; ++xy) {
             if (band.O[base + xy]) ++cnt;
         }
-        offsets[z + 1] = offsets[z] + cnt;
+        counts[z] = cnt;
     }
+    std::vector<uint64_t> offsets(nz + 1, 0);
+    for (size_t z = 0; z < nz; ++z) offsets[z + 1] = offsets[z] + counts[z];
     const uint64_t nnz = offsets[nz];
     CompactHeader hdr{};
     std::memcpy(hdr.magic, "SPZOBS1\0", 8);
@@ -1395,12 +1521,13 @@ inline CompactPackResult pack_winding_manifest_to_compact(
     size_t chunk_planes = 128,
     const CompactGridSpec& grid_spec = {},
     bool align_sign = false) {
-    size_t sb_nz = 0, sb_ny = 0, sb_nx = 0;
-    double min_ox = 0.0, min_oy = 0.0, min_oz = 0.0, voxel_um = 0.0;
-    query_winding_manifest_dims(manifest_path, sb_nz, sb_ny, sb_nx, min_ox, min_oy, min_oz, voxel_um);
+    const auto pm = parse_winding_manifest(manifest_path);
+    const size_t sb_nz = pm.full_nz, sb_ny = pm.full_ny, sb_nx = pm.full_nx;
+    const double min_ox = pm.min_ox, min_oy = pm.min_oy, min_oz = pm.min_oz, voxel_um = pm.voxel_um;
     check(z1 >= z0 + 2 && z1 <= sb_nz, "invalid [z0, z1) for --pack-compact");
     check(chunk_planes >= 2, "chunk_planes must be >= 2");
     std::filesystem::create_directories(compact_dir);
+    BandIngestWorkspace ws;
 
     CompactManifest m;
     const std::string mpath = compact_dir + "/compact_manifest.json";
@@ -1484,8 +1611,8 @@ inline CompactPackResult pack_winding_manifest_to_compact(
             if (hz0 > 0) --hz0;
             else ++hz1;
         }
-        auto new_ov = ingest_winding_manifest_band(manifest_path, hz0, hz1, confidence_weights,
-                                                   unobs_w, prob_threshold, apply_prob_peaks);
+        auto new_ov = ingest_winding_manifest_band_parsed(pm, hz0, hz1, ws, confidence_weights,
+                                                          unobs_w, prob_threshold, apply_prob_peaks);
         if (apply_prob_peaks) {
             apply_prob_peaks_inplace(new_ov.nz, new_ov.ny, new_ov.nx, new_ov.sp,
                                      new_ov.P, new_ov.O, new_ov.Tx, new_ov.Ty, new_ov.Tz);
@@ -1553,8 +1680,8 @@ inline CompactPackResult pack_winding_manifest_to_compact(
             if (hz0 > 0) --hz0;
             else ++hz1;
         }
-        auto slab = ingest_winding_manifest_band(manifest_path, hz0, hz1, confidence_weights,
-                                                 unobs_w, prob_threshold, apply_prob_peaks);
+        auto slab = ingest_winding_manifest_band_parsed(pm, hz0, hz1, ws, confidence_weights,
+                                                        unobs_w, prob_threshold, apply_prob_peaks);
         if (apply_prob_peaks) {
             apply_prob_peaks_inplace(slab.nz, slab.ny, slab.nx, slab.sp,
                                      slab.P, slab.O, slab.Tx, slab.Ty, slab.Tz);

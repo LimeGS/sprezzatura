@@ -9886,6 +9886,24 @@
           "check_fast": "PASS"
         },
         "independent_diff_review": "Fetch Optimizer Diff Reviewer: APPROVE (1 High, 3 Medium, 2 Low all resolved and rechecked)"
+      },
+      "pack_compact_cpu_and_overlap_speedup": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "257243e",
+        "summary": "Eliminated CPU PACK_COMPACT bottleneck in wsm_ridge_ingest.hpp (single manifest parse with finite/overflow-safe bounds, reusable parallel-zeroed BandIngestWorkspace, deterministic disjoint tile coloring with tile-level OpenMP + single-tile lz fallback, collapse(2) in apply_prob_peaks_inplace, parallel per-plane compact counting), added --overlap-pack <0|1> (default 1) with pre-loop --resume snapshot and EXIT/TERM/INT cleanup traps in run_whole_scroll.sh, and lowered default --superband-halo from 96 to 64",
+        "tests": {
+          "paris4_cuda_self_test": "13/13 PASS (GTX 1660 sm_75, -Wall -Wextra -Werror -fopenmp)",
+          "bit_exact_omp_parity": "PASS (OMP_NUM_THREADS=1 vs 8 with --prob-peaks)",
+          "overlap_pack_parity": "PASS (SPZOBS1 bit-exact, field_max_diff=9.54e-7, --delete-raw-npz)",
+          "resume_overlap_and_sigterm_cleanup": "PASS (sb_1 overlaps sb_0 pack under --resume; SIGTERM rc=143 in 0.26s without deleting raw tiles)",
+          "notebooks_test": "PASS (6 Colab + 2 SDK examples)",
+          "colab_workflow": "PASS (6/6 in 30 s)",
+          "check_fast": "PASS"
+        },
+        "independent_diff_review": "Pack-Compact Speedup Diff Reviewer: APPROVE (2 High, 1 Medium, 3 Low all resolved and rechecked)"
       }
     }
   }

@@ -1193,9 +1193,11 @@ Json bench_mesh(const BenchmarkOptions& o, const RunOptions& run,
 
     SurfaceNetsOptions sn_opt;
     sn_opt.require_mask = true;
+    sn_opt.cuda_surface = o.surface_cuda;
     SheetLockOptions lock_opt;
     lock_opt.enabled = o.sheet_lock;
     lock_opt.pixel_lock = false;
+    lock_opt.cuda_surface = o.surface_cuda;
 
     SheetEvidence ev;
     if (o.sheet_lock) {
@@ -1251,7 +1253,7 @@ Json bench_mesh(const BenchmarkOptions& o, const RunOptions& run,
 
     return Json(Object{
         {"status", Json(std::string("OK"))},
-        {"extractor", Json(std::string("surface-nets"))},
+        {"extractor", Json(std::string(o.surface_cuda.empty() ? "surface-nets" : "surface-nets-cuda"))},
         {"sheet_lock", Json(o.sheet_lock)},
         {"grid_zyx", triple_sz({nz, ny, nx})},
         {"passes", whole(passes)},
@@ -1319,26 +1321,45 @@ Json bench_slim(const BenchmarkOptions& o, const RunOptions& run,
             fopt.solver = "auto";
             fopt.iterations = 40;
             fopt.rtol = 1e-6;
+            fopt.cudss = o.cudss;
+            fopt.cuda_surface = o.surface_cuda;
+            fopt.precision = o.surface_precision;
             const auto rep = flatten_fibre_aligned(m, base.normals, fopt);
             total_iters += std::max<std::size_t>(1, rep.iterations);
             last_conv = rep.converged;
             has_stretch = true;
             last_stretch_p95 = rep.stretch_p95;
         } else if (o.flattening == "lscm") {
-            flatten(m);
+            if (!o.surface_cuda.empty()) flatten_cuda(m, o.surface_cuda, o.surface_precision);
+            else flatten(m);
             total_iters += 1;
-        } else {
-            seed_lscm(m);
-            const auto rep = (o.flattening == "cuda-slim")
+        } else if (o.flattening == "cuda-slim") {
+            if (!o.surface_cuda.empty()) seed_lscm_cuda(m, o.surface_cuda, o.surface_precision);
+            else seed_lscm(m);
+            const auto rep = !o.cudss.empty()
                                  ? refine_cudss(m, 40, 1e-6, o.cudss)
-                                 : refine_slim(m, 40, 1e-6);
+                                 : refine_surface_cuda(m, 40, 1e-6, o.surface_cuda, o.surface_precision);
             total_iters += std::max<std::size_t>(1, rep.iterations);
             last_conv = rep.converged;
+        } else {
+            if (!o.surface_cuda.empty()) {
+                seed_lscm_cuda(m, o.surface_cuda, o.surface_precision);
+                const auto rep = refine_surface_cuda(m, 40, 1e-6, o.surface_cuda, o.surface_precision);
+                total_iters += std::max<std::size_t>(1, rep.iterations);
+                last_conv = rep.converged;
+            } else {
+                seed_lscm(m);
+                const auto rep = refine_slim(m, 40, 1e-6);
+                total_iters += std::max<std::size_t>(1, rep.iterations);
+                last_conv = rep.converged;
+            }
         }
         slim_s += seconds_since(tf0);
 
         const auto tr0 = Clock::now();
-        const auto grid = rasterize_smooth_grid(m, base.normals, pitch_um);
+        const auto grid = rasterize_smooth_grid(
+            m, base.normals, pitch_um, 67'108'864,
+            o.surface_cuda.empty() ? nullptr : &o.surface_cuda);
         rast_s += seconds_since(tr0);
 
         total_faces += m.faces.size();
@@ -1614,7 +1635,13 @@ std::string benchmark(const BenchmarkOptions& o, const RunOptions& run) {
     require(o.flattening == "fibre-slim" || o.flattening == "slim" ||
                 o.flattening == "cuda-slim" || o.flattening == "lscm",
             "flattening must be fibre-slim, slim, cuda-slim or lscm");
-    if (o.flattening == "cuda-slim") require(!o.cudss.empty(), "cuda-slim requires --cudss");
+    if (o.flattening == "cuda-slim") {
+        require(!o.cudss.empty() || !o.surface_cuda.empty(),
+                "cuda-slim requires --cudss or --surface-cuda");
+    }
+    require(o.surface_precision == "auto" || o.surface_precision == "fp64" ||
+                o.surface_precision == "mixed",
+            "surface_precision must be auto, fp64 or mixed");
     if (o.occupied) require(std::isfinite(*o.occupied) && *o.occupied > 0.0 && *o.occupied <= 1.0,
                             "occupied must be in (0, 1]");
     require(!o.stages.empty(), "at least one stage must be selected");

@@ -2,6 +2,7 @@
 #include "wf/mesh.hpp"
 #include "chart_detail.hpp"
 #include "mesh_detail.hpp"
+#include "surface_cuda_loader.hpp"
 #include "surface_pool.hpp"
 #include "surface_solver.hpp"
 #include "system_error.hpp"
@@ -2058,7 +2059,8 @@ public:
 };
 
 Bounds validate_uv(const Mesh& mesh, const std::vector<UV>& uv, bool strict = true,
-                   detail::ScopedPool* pool = nullptr) {
+                   detail::ScopedPool* pool = nullptr,
+                   const detail::SurfaceCudaPlugin* cuda_plugin = nullptr) {
     require(mesh.vertices.size() == uv.size(), "missing per-vertex UVs");
     Bounds box;
     for (const UV& p : uv) {
@@ -2085,7 +2087,39 @@ Bounds validate_uv(const Mesh& mesh, const std::vector<UV>& uv, bool strict = tr
     const double p95 = std::lerp(vlo, vhi, position - static_cast<double>(lo));
     box.metric_pass = p95 <= 0.02 + 1e-10;
     require(!strict || box.metric_pass, "UV 95th percentile metric distortion exceeds two percent");
-    OverlapCheck check(mesh.faces, uv, use_pool);
+    if (cuda_plugin && cuda_plugin->overlap_check) {
+        const Index nv = mesh.vertices.size();
+        std::vector<std::int32_t> h_faces(nf * 3);
+        std::vector<double> h_uv(nv * 2);
+        for (Index i = 0; i < nf; ++i) {
+            h_faces[3 * i + 0] = static_cast<std::int32_t>(mesh.faces[i][0]);
+            h_faces[3 * i + 1] = static_cast<std::int32_t>(mesh.faces[i][1]);
+            h_faces[3 * i + 2] = static_cast<std::int32_t>(mesh.faces[i][2]);
+        }
+        for (Index i = 0; i < nv; ++i) {
+            h_uv[2 * i + 0] = uv[i][0];
+            h_uv[2 * i + 1] = uv[i][1];
+        }
+        wf_cuda_overlap_in_v1 oin{};
+        oin.struct_size = sizeof(oin);
+        oin.device = -1;
+        oin.nv = nv;
+        oin.nf = nf;
+        oin.faces = h_faces.data();
+        oin.uv = h_uv.data();
+        oin.pair_budget = std::max<std::uint64_t>(2'000'000ULL, 32ULL * nf);
+        wf_cuda_overlap_out_v1 oout{};
+        oout.struct_size = sizeof(oout);
+        char err[512]{};
+        if (cuda_plugin->overlap_check(&oin, &oout, err, sizeof(err)) != 0) {
+            err[sizeof(err) - 1] = '\0';
+            throw std::runtime_error(std::string("GPU LBVH overlap check failed: ") + err);
+        }
+        require(!oout.has_overlap, "overlapping UV triangles");
+        require(!oout.budget_exceeded, "UV overlap check budget exceeded");
+    } else {
+        OverlapCheck check(mesh.faces, uv, use_pool);
+    }
     return box;
 }
 
@@ -2265,6 +2299,100 @@ Grid detail::rasterize_validated(const Mesh& mesh, const ValidatedChart& vc, dou
 
 void seed_lscm(Mesh& mesh) { solve_lscm(mesh, false); }
 void flatten(Mesh& mesh) { solve_lscm(mesh, true); }
+
+namespace {
+void solve_lscm_cuda(Mesh& mesh, const Path& surface_cuda_library,
+                     const std::string& precision, bool strict) {
+    detail::SurfaceCudaPlugin plugin(surface_cuda_library);
+    require(plugin.lscm != nullptr, "GPU surface plugin missing wf_cuda_lscm_v1");
+    detail::ScopedPool pool(16);
+    const auto topo = topology(mesh, &pool);
+    const Index n = mesh.vertices.size();
+    const Index nf = mesh.faces.size();
+    const auto& v = mesh.vertices;
+    std::vector<Index> pin(n, absent);
+    for (Index i = 0; i < n; ++i)
+        if (topo.boundary[i]) pin[topo.component[i]] = i;
+    auto furthest = [&](const std::vector<Index>& start) {
+        std::vector<Index> other(n, absent);
+        std::vector<double> longest(n);
+        for (Index i = 0; i < n; ++i) {
+            if (!topo.boundary[i]) continue;
+            const auto c = topo.component[i];
+            const double length = norm(diff(v[start[c]], v[i]));
+            if (length > longest[c]) { other[c] = i; longest[c] = length; }
+        }
+        return other;
+    };
+    for (Index i = 0; i < n; ++i)
+        require(pin[topo.component[i]] != absent, "closed surface requires an explicit cut before flattening");
+    pin = furthest(pin);
+    for (Index i = 0; i < n; ++i)
+        require(pin[topo.component[i]] != absent, "no distinct boundary pins");
+    const auto end = furthest(pin);
+    std::vector<std::int32_t> pin_verts;
+    std::vector<double> pin_uv;
+    for (Index i = 0; i < n; ++i) {
+        if (topo.component[i] != i) continue;
+        require(end[i] != absent, "no second pin");
+        pin_verts.push_back(static_cast<std::int32_t>(pin[i]));
+        pin_uv.push_back(0.0); pin_uv.push_back(0.0);
+        pin_verts.push_back(static_cast<std::int32_t>(end[i]));
+        pin_uv.push_back(norm(diff(v[pin[i]], v[end[i]]))); pin_uv.push_back(0.0);
+    }
+    std::vector<double> h_verts(n * 3), h_out_uv(n * 2);
+    std::vector<std::int32_t> h_faces(nf * 3);
+    for (Index i = 0; i < n; ++i) {
+        h_verts[3 * i + 0] = v[i][0];
+        h_verts[3 * i + 1] = v[i][1];
+        h_verts[3 * i + 2] = v[i][2];
+    }
+    for (Index fi = 0; fi < nf; ++fi) {
+        h_faces[3 * fi + 0] = static_cast<std::int32_t>(mesh.faces[fi][0]);
+        h_faces[3 * fi + 1] = static_cast<std::int32_t>(mesh.faces[fi][1]);
+        h_faces[3 * fi + 2] = static_cast<std::int32_t>(mesh.faces[fi][2]);
+    }
+    wf_cuda_lscm_in_v1 lin{};
+    lin.struct_size = sizeof(lin);
+    lin.device = -1;
+    lin.precision_mode = detail::parse_surface_precision(precision);
+    lin.nv = n;
+    lin.nf = nf;
+    lin.vertices = h_verts.data();
+    lin.faces = h_faces.data();
+    lin.num_pins = static_cast<std::uint32_t>(pin_verts.size());
+    lin.pin_vertices = pin_verts.data();
+    lin.pin_uv = pin_uv.data();
+    wf_cuda_lscm_out_v1 lout{};
+    lout.struct_size = sizeof(lout);
+    lout.out_uv = h_out_uv.data();
+    char err[512]{};
+    if (plugin.lscm(&lin, &lout, err, sizeof(err)) != 0) {
+        err[sizeof(err) - 1] = '\0';
+        throw std::runtime_error(std::string("GPU LSCM failed: ") + err);
+    }
+    std::vector<UV> uv(n);
+    for (Index i = 0; i < n; ++i) uv[i] = {h_out_uv[2 * i], h_out_uv[2 * i + 1]};
+    pack_charts(mesh, topo, uv);
+    (void)validate_uv(mesh, uv, strict, &pool, &plugin);
+    mesh.uv = std::move(uv);
+}
+} // namespace
+
+void seed_lscm_cuda(Mesh& mesh, const Path& surface_cuda_library, const std::string& precision) {
+    solve_lscm_cuda(mesh, surface_cuda_library, precision, false);
+}
+
+void flatten_cuda(Mesh& mesh, const Path& surface_cuda_library, const std::string& precision) {
+    solve_lscm_cuda(mesh, surface_cuda_library, precision, true);
+}
+
+bool check_chart_cuda(const Mesh& mesh, const Path& surface_cuda_library, bool enforce_distortion) {
+    detail::SurfaceCudaPlugin plugin(surface_cuda_library);
+    detail::ScopedPool pool(16);
+    (void)topology(mesh, &pool);
+    return validate_uv(mesh, mesh.uv, enforce_distortion, &pool, &plugin).metric_pass;
+}
 
 std::vector<double> lscm_face_stretch(const Mesh& disk) {
     const auto topo = topology(disk);

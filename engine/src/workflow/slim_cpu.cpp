@@ -3,6 +3,7 @@
 #include "chart_detail.hpp"
 #include "mesh_detail.hpp"
 #include "slim_report.hpp"
+#include "surface_cuda_loader.hpp"
 #include "surface_pool.hpp"
 #include "surface_solver.hpp"
 #include "../../backends/cuda/slim/solver.hpp"
@@ -985,5 +986,72 @@ SlimReport refine_slim(Mesh& mesh, std::size_t iterations, double rtol) {
 
 SlimReport refine_cudss(Mesh& mesh, std::size_t iterations, double rtol, const Path& absolute_library) {
     return refine(mesh, iterations, rtol, &absolute_library);
+}
+
+SlimReport refine_surface_cuda(Mesh& mesh, std::size_t iterations, double rtol,
+                               const Path& surface_cuda_library, const std::string& precision) {
+    require(iterations > 0 && iterations <= 10'000 && rtol >= 0 && rtol < 1 &&
+            std::isfinite(rtol), "invalid SLIM iteration budget or relative tolerance");
+    detail::SurfaceCudaPlugin plugin(surface_cuda_library);
+    require(plugin.slim_v2 != nullptr, "GPU surface plugin missing wf_cuda_slim_v2");
+    (void)check_chart_cuda(mesh, surface_cuda_library, false);
+
+    const std::size_t nv = mesh.vertices.size();
+    const std::size_t nf = mesh.faces.size();
+    std::vector<double> xyz(nv * 3), seed(nv * 2), out_uv(nv * 2);
+    std::vector<std::int32_t> faces(nf * 3);
+    for (std::size_t i = 0; i < nv; ++i) {
+        xyz[3 * i + 0] = mesh.vertices[i][0];
+        xyz[3 * i + 1] = mesh.vertices[i][1];
+        xyz[3 * i + 2] = mesh.vertices[i][2];
+        seed[2 * i + 0] = mesh.uv[i][0];
+        seed[2 * i + 1] = mesh.uv[i][1];
+    }
+    for (std::size_t fi = 0; fi < nf; ++fi) {
+        faces[3 * fi + 0] = static_cast<std::int32_t>(mesh.faces[fi][0]);
+        faces[3 * fi + 1] = static_cast<std::int32_t>(mesh.faces[fi][1]);
+        faces[3 * fi + 2] = static_cast<std::int32_t>(mesh.faces[fi][2]);
+    }
+    SlimReport report;
+    report.history.resize(iterations + 1);
+    wf_cuda_slim_in_v2 in{};
+    in.struct_size = sizeof(in);
+    in.device = -1;
+    in.precision_mode = detail::parse_surface_precision(precision);
+    in.max_iterations = static_cast<int>(iterations);
+    in.tolerance = rtol;
+    in.timeout_s = 3600.0;
+    in.xyz = xyz.data();
+    in.faces = faces.data();
+    in.seed = seed.data();
+    in.xyz_count = xyz.size();
+    in.face_index_count = faces.size();
+    in.seed_count = seed.size();
+
+    wf_cuda_slim_out_v2 out{};
+    out.struct_size = sizeof(out);
+    out.uv = out_uv.data();
+    out.uv_capacity = out_uv.size();
+    out.history = report.history.data();
+    out.history_capacity = report.history.size();
+    char err[1024]{};
+    if (plugin.slim_v2(&in, &out, err, sizeof(err)) != 0) {
+        err[sizeof(err) - 1] = '\0';
+        throw std::runtime_error(std::string("GPU SLIM failed: ") + err);
+    }
+    require(out.iterations > 0 && out.iterations <= in.max_iterations, "invalid GPU SLIM iterations");
+    Mesh candidate = mesh;
+    for (std::size_t i = 0; i < nv; ++i) candidate.uv[i] = {out_uv[2 * i], out_uv[2 * i + 1]};
+    report.iterations = static_cast<std::size_t>(out.iterations);
+    report.history.resize(report.iterations + 1);
+    report.initial_energy = report.history.front();
+    report.final_energy = report.history.back();
+    report.accepted = out.accepted;
+    report.clipped = out.clipped;
+    report.backtracks = out.backtracks;
+    report.converged = out.converged != 0;
+    report.metric_pass = check_chart_cuda(candidate, surface_cuda_library, false);
+    mesh.uv.swap(candidate.uv);
+    return report;
 }
 } // namespace wf::flow

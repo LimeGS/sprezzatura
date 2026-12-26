@@ -1,0 +1,237 @@
+#include "wf/mesh.hpp"
+#include "wf/sheet_extract.hpp"
+#include "wf/slim_cpu.hpp"
+#include "wf/surface_cuda.h"
+
+#include <dlfcn.h>
+
+#include <cmath>
+#include <iostream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+using namespace wf::flow;
+
+namespace {
+
+void check(bool cond, const std::string& msg) {
+    if (!cond) throw std::runtime_error("surface_cuda_test: " + msg);
+}
+
+struct SynData {
+    Array field, mask, ct;
+    Geometry geom;
+    double mid_level = 0.0;
+};
+
+SynData make_open_cylinder(std::size_t nz, std::size_t ny, std::size_t nx, double sp) {
+    SynData s;
+    s.geom.origin = {0.0, 0.0, 0.0};
+    s.geom.spacing = {sp, sp, sp};
+    const std::size_t total = nz * ny * nx;
+    s.field = {{nz, ny, nx}, std::vector<double>(total, 0.0), "<f8"};
+    s.mask = {{nz, ny, nx}, std::vector<double>(total, 1.0), "<f8"};
+    s.ct = {{nz, ny, nx}, std::vector<double>(total, 0.0), "<f8"};
+    const double cy = 0.5 * static_cast<double>(ny - 1);
+    const double cx = 0.5 * static_cast<double>(nx - 1);
+    const double r_mid = 0.30 * static_cast<double>(std::min(ny, nx));
+    const double pitch_cells = 3.5;
+    s.mid_level = r_mid / pitch_cells;
+    for (std::size_t z = 0; z < nz; ++z) {
+        for (std::size_t y = 0; y < ny; ++y) {
+            const double dy = static_cast<double>(y) - cy;
+            for (std::size_t x = 0; x < nx; ++x) {
+                const double dx = static_cast<double>(x) - cx;
+                const double r = std::hypot(dx, dy);
+                const std::size_t idx = (z * ny + y) * nx + x;
+                s.field.data[idx] = r / pitch_cells;
+                const double dr = (r - (r_mid + 0.15 * pitch_cells)) * sp;
+                s.ct.data[idx] = 100.0 + 120.0 * std::exp(-0.5 * (dr * dr) / (14.0 * 14.0));
+                if (dx < 0.0 && std::abs(dy) < 2.0) s.mask.data[idx] = 0.0;
+            }
+        }
+    }
+    return s;
+}
+
+std::pair<Mesh, std::vector<Vec>> make_curved_dome(int g) {
+    Mesh dome;
+    std::vector<Vec> dome_n;
+    const auto ug = static_cast<std::size_t>(g);
+    dome.vertices.reserve(ug * ug);
+    dome_n.reserve(ug * ug);
+    for (int y = 0; y < g; ++y) {
+        const double v = (static_cast<double>(y) / static_cast<double>(g - 1) - 0.5) * 2.0;
+        for (int x = 0; x < g; ++x) {
+            const double u = (static_cast<double>(x) / static_cast<double>(g - 1) - 0.5) * 2.0;
+            const double z = 0.65 * std::exp(-1.5 * (u * u + v * v));
+            dome.vertices.push_back({u * 1000.0, v * 1000.0, z * 1000.0});
+            const double dzdx = -3.0 * u * z;
+            const double dzdy = -3.0 * v * z;
+            const double len = std::hypot(dzdx, dzdy, 1.0);
+            dome_n.push_back({-dzdx / len, -dzdy / len, 1.0 / len});
+        }
+    }
+    for (int y = 0; y + 1 < g; ++y) {
+        for (int x = 0; x + 1 < g; ++x) {
+            const std::size_t a = static_cast<std::size_t>(y) * ug + static_cast<std::size_t>(x);
+            const std::size_t b = a + 1;
+            const std::size_t c = a + ug;
+            const std::size_t d = c + 1;
+            dome.faces.push_back({a, b, d});
+            dome.faces.push_back({a, d, c});
+        }
+    }
+    return {std::move(dome), std::move(dome_n)};
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        std::cerr << "usage: workflow_surface_cuda_test <libwf_surface_cuda.so>\n";
+        return 2;
+    }
+    const Path plugin_path(argv[1]);
+
+    void* handle = ::dlopen(plugin_path.c_str(), RTLD_NOW | RTLD_LOCAL);
+    check(handle != nullptr, std::string("dlopen failed: ") + (::dlerror() ? ::dlerror() : ""));
+    auto info_fn = reinterpret_cast<int (*)(int, wf_surface_cuda_info_v1*, char*, size_t)>(
+        ::dlsym(handle, "wf_surface_cuda_info"));
+    auto ov_fn = reinterpret_cast<int (*)(const wf_cuda_overlap_in_v1*, wf_cuda_overlap_out_v1*, char*, size_t)>(
+        ::dlsym(handle, "wf_cuda_overlap_check_v1"));
+    check(info_fn != nullptr && ov_fn != nullptr, "missing required ABI symbols");
+
+    wf_surface_cuda_info_v1 info{};
+    info.struct_size = sizeof(info);
+    char err[512]{};
+    if (info_fn(-1, &info, err, sizeof(err)) != 0) {
+        ::dlclose(handle);
+        std::cout << "skipping GPU surface tests (no active CUDA device): " << err << "\n";
+        return 0;
+    }
+
+    // 1. Surface Nets parity
+    const auto syn = make_open_cylinder(20, 40, 40, 17.28);
+    SurfaceNetsOptions sn_cpu;
+    sn_cpu.require_mask = true;
+    const auto cpu_sn = extract_surface_nets(syn.field, syn.mask, syn.geom, syn.mid_level, sn_cpu);
+    SurfaceNetsOptions sn_gpu = sn_cpu;
+    sn_gpu.cuda_surface = plugin_path;
+    const auto gpu_sn = extract_surface_nets(syn.field, syn.mask, syn.geom, syn.mid_level, sn_gpu);
+    check(cpu_sn.mesh.vertices.size() == gpu_sn.mesh.vertices.size(), "Surface Nets vertex count mismatch");
+    check(cpu_sn.mesh.faces.size() == gpu_sn.mesh.faces.size(), "Surface Nets face count mismatch");
+
+    // 2. CT Ray-Marching Sheet Lock parity
+    SheetEvidence ev;
+    ev.ct = &syn.ct;
+    ev.ct_geometry = syn.geom;
+    SheetLockOptions sl_cpu;
+    sl_cpu.enabled = true;
+    sl_cpu.pixel_lock = false;
+    Mesh m_sl_cpu = cpu_sn.mesh;
+    auto n_sl_cpu = cpu_sn.normals;
+    const auto rep_sl_cpu = lock_mesh_to_sheet(m_sl_cpu, n_sl_cpu, syn.field, syn.geom, 1.0, ev, sl_cpu);
+
+    SheetLockOptions sl_gpu = sl_cpu;
+    sl_gpu.cuda_surface = plugin_path;
+    Mesh m_sl_gpu = cpu_sn.mesh;
+    auto n_sl_gpu = cpu_sn.normals;
+    const auto rep_sl_gpu = lock_mesh_to_sheet(m_sl_gpu, n_sl_gpu, syn.field, syn.geom, 1.0, ev, sl_gpu);
+    check(rep_sl_cpu.vertices_ct_locked == rep_sl_gpu.vertices_ct_locked, "Sheet Lock ct_locked mismatch");
+    double max_sl_diff = 0.0;
+    for (std::size_t i = 0; i < m_sl_cpu.vertices.size(); ++i) {
+        max_sl_diff = std::max(max_sl_diff, std::hypot(m_sl_cpu.vertices[i][0] - m_sl_gpu.vertices[i][0],
+                                                       m_sl_cpu.vertices[i][1] - m_sl_gpu.vertices[i][1],
+                                                       m_sl_cpu.vertices[i][2] - m_sl_gpu.vertices[i][2]));
+    }
+    check(max_sl_diff < 1e-4, "Sheet Lock XYZ parity diff too large");
+    check(rep_sl_gpu.max_abs_delta_sheets <= sl_gpu.max_shift_sheets + 1e-9, "Sheet Lock bound violated");
+
+    // 3. LSCM + GPU LBVH OverlapCheck parity (FP64 and Mixed FP32/FP64)
+    Mesh m_lscm_cpu = cpu_sn.mesh;
+    seed_lscm(m_lscm_cpu);
+    for (const std::string prec : {"fp64", "mixed"}) {
+        Mesh m_lscm_gpu = cpu_sn.mesh;
+        seed_lscm_cuda(m_lscm_gpu, plugin_path, prec);
+        double max_uv_diff = 0.0;
+        for (std::size_t i = 0; i < m_lscm_cpu.uv.size(); ++i) {
+            max_uv_diff = std::max(max_uv_diff, std::hypot(m_lscm_cpu.uv[i][0] - m_lscm_gpu.uv[i][0],
+                                                           m_lscm_cpu.uv[i][1] - m_lscm_gpu.uv[i][1]));
+        }
+        check(max_uv_diff < 1e-5, "GPU LSCM UV diff too large for " + prec);
+    }
+
+    // 4. LBVH OverlapCheck negative test (overlapping triangles must be caught!)
+    {
+        std::vector<std::int32_t> bad_faces = {0, 1, 2, 3, 4, 5};
+        std::vector<double> bad_uv = {0.0, 0.0, 2.0, 0.0, 1.0, 2.0, 0.5, 0.5, 2.5, 0.5, 1.5, 2.5};
+        wf_cuda_overlap_in_v1 oin{};
+        oin.struct_size = sizeof(oin);
+        oin.device = -1;
+        oin.nv = 6;
+        oin.nf = 2;
+        oin.faces = bad_faces.data();
+        oin.uv = bad_uv.data();
+        oin.pair_budget = 10000;
+        wf_cuda_overlap_out_v1 oout{};
+        oout.struct_size = sizeof(oout);
+        check(ov_fn(&oin, &oout, err, sizeof(err)) == 0, std::string("LBVH overlap error: ") + err);
+        check(oout.has_overlap == 1, "LBVH missed overlapping triangle pair");
+    }
+
+    // 5. Multi-iteration curved dome Fibre-SLIM & SLIM v2 parity (FP64 and Mixed FP32/FP64)
+    const auto [dome, dome_n] = make_curved_dome(48);
+    FibreAlignOptions fa_cpu;
+    fa_cpu.iterations = 30;
+    fa_cpu.rtol = 1e-6;
+    Mesh m_fa_cpu = dome;
+    const auto rep_fa_cpu = flatten_fibre_aligned(m_fa_cpu, dome_n, fa_cpu);
+
+    Mesh m_seed = dome;
+    seed_lscm(m_seed);
+    Mesh m_slm_cpu = m_seed;
+    const auto rep_slm_cpu = refine_slim(m_slm_cpu, 30, 1e-6);
+
+    for (const std::string prec : {"fp64", "mixed"}) {
+        FibreAlignOptions fa_gpu = fa_cpu;
+        fa_gpu.cuda_surface = plugin_path;
+        fa_gpu.precision = prec;
+        Mesh m_fa_gpu = dome;
+        const auto rep_fa_gpu = flatten_fibre_aligned(m_fa_gpu, dome_n, fa_gpu);
+        const double rel_fa = std::abs(rep_fa_cpu.final_energy - rep_fa_gpu.final_energy) /
+                              std::max(1.0, rep_fa_cpu.final_energy);
+        check(rep_fa_gpu.flipped_faces == 0 && rel_fa < 1e-5,
+              "GPU Fibre-SLIM curved dome parity failed for " + prec);
+
+        Mesh m_slm_gpu = m_seed;
+        const auto rep_slm_gpu = refine_surface_cuda(m_slm_gpu, 30, 1e-6, plugin_path, prec);
+        const double rel_slm = std::abs(rep_slm_cpu.final_energy - rep_slm_gpu.final_energy) /
+                               std::max(1.0, rep_slm_cpu.final_energy);
+        check(rep_slm_gpu.metric_pass == rep_slm_cpu.metric_pass && rel_slm < 1e-5,
+              "GPU SLIM v2 curved dome parity failed for " + prec);
+    }
+
+    // 6. GPU Smooth Rasterize parity
+    const auto g_cpu = rasterize_smooth_grid(m_fa_cpu, dome_n, 25.0);
+    const auto g_gpu = rasterize_smooth_grid(m_fa_cpu, dome_n, 25.0, 67'108'864, &plugin_path);
+    check(g_cpu.mask.shape == g_gpu.mask.shape, "GPU raster shape mismatch");
+    for (std::size_t i = 0; i < g_cpu.mask.data.size(); ++i) {
+        const bool mc = g_cpu.mask.data[i] > 0.0;
+        const bool mg = g_gpu.mask.data[i] > 0.0;
+        check(mc == mg, "GPU raster mask mismatch");
+        if (mc) {
+            const double d_xyz = std::hypot(g_cpu.xyz.data[3 * i] - g_gpu.xyz.data[3 * i],
+                                            g_cpu.xyz.data[3 * i + 1] - g_gpu.xyz.data[3 * i + 1],
+                                            g_cpu.xyz.data[3 * i + 2] - g_gpu.xyz.data[3 * i + 2]);
+            const double d_nrm = std::hypot(g_cpu.normals.data[3 * i] - g_gpu.normals.data[3 * i],
+                                            g_cpu.normals.data[3 * i + 1] - g_gpu.normals.data[3 * i + 1],
+                                            g_cpu.normals.data[3 * i + 2] - g_gpu.normals.data[3 * i + 2]);
+            check(d_xyz < 1e-8 && d_nrm < 1e-8, "GPU raster interpolation mismatch");
+        }
+    }
+
+    ::dlclose(handle);
+    return 0;
+}

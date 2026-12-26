@@ -109,6 +109,13 @@ if(WF_WORKFLOW)
            $<TARGET_FILE:sprezzatura> "${CMAKE_CURRENT_BINARY_DIR}")
   add_test(NAME workflow-cli COMMAND bash "${PROJECT_SOURCE_DIR}/tests/scripts/native-workflow.sh"
            $<TARGET_FILE:sprezzatura> "${CMAKE_CURRENT_BINARY_DIR}")
+  if(TARGET wf_surface_cuda)
+    add_executable(workflow_surface_cuda_test surface_cuda.cpp)
+    target_link_libraries(workflow_surface_cuda_test PRIVATE wf_workflow ${CMAKE_DL_LIBS})
+    wf_flags(workflow_surface_cuda_test)
+    add_test(NAME workflow-surface_cuda
+             COMMAND workflow_surface_cuda_test $<TARGET_FILE:wf_surface_cuda>)
+  endif()
 endif()
 
 if(TARGET sprezzatura_sdk)

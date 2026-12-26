@@ -19,15 +19,19 @@ if(WF_CUDSS)
     "constexpr char wf_slim_kernels[] = R\"wf_probe(${_source}\n${_reduction})wf_probe\";\n")
 
   find_package(CUDAToolkit 12.8 REQUIRED)
-  if(NOT CUDAToolkit_VERSION VERSION_LESS 13)
-    message(FATAL_ERROR "Direct SLIM requires CUDA 12.8 or 12.9")
-  endif()
   find_path(WF_CUDSS_INCLUDE_DIR NAMES cudss.h HINTS "${WF_CUDSS_ROOT}"
-    PATH_SUFFIXES include include/libcudss/12 REQUIRED)
-  find_library(WF_CUDSS_LIBRARY NAMES cudss libcudss.so.1 HINTS "${WF_CUDSS_ROOT}"
-    PATH_SUFFIXES lib lib64 lib/12 lib64/12 REQUIRED)
-  add_library(wf_cudss SHARED "${_slim_dir}/solver.cpp" "${_slim_dir}/factor.cpp" "${_slim_dir}/step.cpp")
-  target_include_directories(wf_cudss PRIVATE "${CMAKE_CURRENT_BINARY_DIR}" "${WF_CUDSS_INCLUDE_DIR}")
+    PATH_SUFFIXES include include/libcudss/12 include/libcudss/13 REQUIRED)
+  find_library(WF_CUDSS_LIBRARY NAMES cudss libcudss.so.1 libcudss.so.0 HINTS "${WF_CUDSS_ROOT}"
+    PATH_SUFFIXES lib lib64 lib/12 lib64/12 lib/13 lib64/13 REQUIRED)
+  add_library(wf_cudss SHARED
+    "${_slim_dir}/solver.cpp"
+    "${_slim_dir}/factor.cpp"
+    "${_slim_dir}/step.cpp"
+    "${_slim_dir}/fibre_slim_cudss.cpp")
+  target_include_directories(wf_cudss PRIVATE
+    "${CMAKE_CURRENT_BINARY_DIR}"
+    "${CMAKE_SOURCE_DIR}/engine/include"
+    "${WF_CUDSS_INCLUDE_DIR}")
   target_link_libraries(wf_cudss PRIVATE "${WF_CUDSS_LIBRARY}" CUDA::cuda_driver CUDA::nvrtc CUDA::cudart)
   target_compile_features(wf_cudss PRIVATE cxx_std_20)
   wf_flags(wf_cudss)

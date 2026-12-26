@@ -29,6 +29,7 @@ struct SurfaceNetsOptions {
     double min_component_fraction = 0.0;  ///< Discard connected components below ceil(fraction * max_faces), in [0, 1].
     std::size_t max_vertices = 16'000'000;  ///< Maximum emitted vertex count.
     std::size_t max_faces = 32'000'000;  ///< Maximum emitted triangle count.
+    Path cuda_surface;  ///< Optional libwf_surface_cuda.so path for GPU Surface Nets.
 };
 
 /// Surface mesh together with smooth unit normals and field mask support.
@@ -81,6 +82,7 @@ struct SheetLockOptions {
     double anti_fold_min_cos = 0.35;  ///< Minimum cosine between displaced and pre-lock face normals (0 disables).
     double pixel_max_stretch = 1.45;  ///< Maximum allowed Stage-2 grid triangle stretch relative to pitch_um (0 disables; valid 0 or [1.05, 10.0]).
     double mesh_max_stretch = 1.45;  ///< Maximum allowed Stage-1 relative triangle stretch during mesh locking (0 disables; valid 0 or [1.05, 10.0]).
+    Path cuda_surface;  ///< Optional libwf_surface_cuda.so path for GPU CT ray-marching & Screened-Poisson PCG.
 };
 
 /// Diagnostics produced by mesh- and pixel-level sheet locking.
@@ -108,6 +110,9 @@ struct FibreAlignOptions {
     std::size_t frame_smooth_passes = 6;  ///< Dual-graph Jacobi smoothing passes for the (cos 2a, sin 2a) frame field.
     std::optional<double> max_p95_stretch;  ///< Optional upper bound gate on p95 Jacobian stretch.
     std::string solver = "auto";  ///< Linear solver for flattening: "auto", "direct", or "amg".
+    Path cudss;  ///< Optional libwf_cudss.so path for GPU cuDSS fibre-aligned SLIM.
+    Path cuda_surface;  ///< Optional libwf_surface_cuda.so path for GPU fibre-aligned SLIM.
+    std::string precision = "auto";  ///< GPU solver precision: "auto", "fp64", or "mixed".
 };
 
 /// Quality metrics produced by fibre-aligned flattening.
@@ -158,7 +163,8 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
 /// Rasterize a UV-parameterized mesh in parallel row strips while interpolating
 /// and renormalizing smooth per-vertex normals.
 Grid rasterize_smooth_grid(const Mesh& mesh, const std::vector<Vec>& normals,
-                           double pitch_um, std::size_t max_pixels = 67'108'864);
+                           double pitch_um, std::size_t max_pixels = 67'108'864,
+                           const Path* cuda_surface = nullptr);
 
 /// Perform Stage-2 bounded pixel-level sheet refinement and Red-Black Gauss-Seidel
 /// Huber-IRLS smoothing on a rasterized surface grid.

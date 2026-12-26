@@ -7,6 +7,7 @@
 #include "wf/render.hpp"
 #include "surface_pool.hpp"
 #include "surface_amg.hpp"
+#include "surface_cuda_loader.hpp"
 #include "surface_solver.hpp"
 #include "system_error.hpp"
 #include "transactions.hpp"
@@ -2160,6 +2161,106 @@ ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
         }
     }
 
+    if (!opt.cuda_surface.empty() && !use_turn && !multi_turn && !(opt.guide_smooth_sigma > 0.0)) {
+        detail::SurfaceCudaPlugin plugin(opt.cuda_surface);
+        require(plugin.surface_nets != nullptr && plugin.free_buf != nullptr,
+                "GPU surface plugin missing wf_cuda_surface_nets_v1");
+        wf_cuda_surface_nets_in_v1 in{};
+        in.struct_size = sizeof(in);
+        in.device = -1;
+        in.nz = field.shape[0];
+        in.ny = field.shape[1];
+        in.nx = field.shape[2];
+        in.field = field.data.data();
+        in.mask = has_mask ? mask.data.data() : nullptr;
+        for (int d = 0; d < 3; ++d) {
+            in.origin[d] = geometry.origin[d];
+            in.spacing[d] = geometry.spacing[d];
+        }
+        in.level = level;
+        in.newton_steps = static_cast<std::uint32_t>(opt.newton_steps);
+        in.normal_smooth_passes = static_cast<std::uint32_t>(opt.normal_smooth_passes);
+        in.require_mask = opt.require_mask ? 1u : 0u;
+        in.max_vertices = opt.max_vertices;
+        in.max_faces = opt.max_faces;
+        wf_cuda_surface_nets_out_v1 gout{};
+        gout.struct_size = sizeof(gout);
+        char err[512]{};
+        if (plugin.surface_nets(&in, &gout, err, sizeof(err)) != 0) {
+            err[sizeof(err) - 1] = '\0';
+            throw std::runtime_error(std::string("GPU Surface Nets failed: ") + err);
+        }
+        struct FreeGuard {
+            detail::SurfaceCudaPlugin::FreeFn fn;
+            wf_cuda_surface_nets_out_v1& o;
+            ~FreeGuard() {
+                if (fn) {
+                    fn(o.vertices);
+                    fn(o.normals);
+                    fn(o.observed_support);
+                    fn(o.faces);
+                }
+            }
+        } guard{plugin.free_buf, gout};
+        ExtractedSurface out;
+        const std::size_t gnv = static_cast<std::size_t>(gout.num_vertices);
+        const std::size_t gnf = static_cast<std::size_t>(gout.num_faces);
+        out.mesh.vertices.resize(gnv);
+        out.normals.resize(gnv);
+        out.observed_support.resize(gnv);
+        out.mesh.faces.resize(gnf);
+        for (std::size_t i = 0; i < gnv; ++i) {
+            out.mesh.vertices[i] = {gout.vertices[3 * i], gout.vertices[3 * i + 1], gout.vertices[3 * i + 2]};
+            out.normals[i] = {gout.normals[3 * i], gout.normals[3 * i + 1], gout.normals[3 * i + 2]};
+            out.observed_support[i] = gout.observed_support[i];
+        }
+        for (std::size_t fi = 0; fi < gnf; ++fi) {
+            out.mesh.faces[fi] = {static_cast<std::size_t>(gout.faces[3 * fi]),
+                                  static_cast<std::size_t>(gout.faces[3 * fi + 1]),
+                                  static_cast<std::size_t>(gout.faces[3 * fi + 2])};
+        }
+        detail::ScopedPool sn_pool(16);
+        split_bowtie_vertices(out.mesh, &out.normals, &out.observed_support, opt.max_vertices, &sn_pool);
+        if (opt.min_component_faces > 0 || opt.min_component_fraction > 0.0) {
+            auto comps = split_components(out.mesh);
+            if (comps.size() > 1) {
+                std::size_t max_f = 0, largest_ci = 0;
+                for (std::size_t ci = 0; ci < comps.size(); ++ci) {
+                    if (comps[ci].mesh.faces.size() > max_f) {
+                        max_f = comps[ci].mesh.faces.size();
+                        largest_ci = ci;
+                    }
+                }
+                const std::size_t frac_cut = static_cast<std::size_t>(
+                    std::ceil(opt.min_component_fraction * static_cast<double>(max_f)));
+                const std::size_t cutoff = std::max(opt.min_component_faces, frac_cut);
+                std::size_t kept = 0;
+                for (const auto& c : comps) if (c.mesh.faces.size() >= cutoff) ++kept;
+                if (kept < comps.size()) {
+                    Mesh fm;
+                    std::vector<Vec> fn;
+                    std::vector<double> fs;
+                    for (std::size_t ci = 0; ci < comps.size(); ++ci) {
+                        const auto& c = comps[ci];
+                        const bool keep = (kept == 0) ? (ci == largest_ci) : (c.mesh.faces.size() >= cutoff);
+                        if (!keep) continue;
+                        const std::size_t vb = fm.vertices.size();
+                        fm.vertices.insert(fm.vertices.end(), c.mesh.vertices.begin(), c.mesh.vertices.end());
+                        for (std::size_t ov : c.orig_vertices) {
+                            fn.push_back(out.normals[ov]);
+                            fs.push_back(out.observed_support[ov]);
+                        }
+                        for (const auto& f : c.mesh.faces) fm.faces.push_back({vb + f[0], vb + f[1], vb + f[2]});
+                    }
+                    out.mesh = std::move(fm);
+                    out.normals = std::move(fn);
+                    out.observed_support = std::move(fs);
+                }
+            }
+        }
+        return out;
+    }
+
     const std::size_t nz = field.shape[0];
     const std::size_t ny = field.shape[1];
     const std::size_t nx = field.shape[2];
@@ -3282,6 +3383,112 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
     report.vertices_total = nv;
     if (!opt.enabled || nv == 0) return report;
 
+    if (!opt.cuda_surface.empty() && !turn && !target_level && evidence.fibres.empty() &&
+        evidence.ct_path.empty() && evidence.surface_prob_path.empty()) {
+        detail::SurfaceCudaPlugin plugin(opt.cuda_surface);
+        require(plugin.sheet_lock != nullptr, "GPU surface plugin missing wf_cuda_sheet_lock_v1");
+        const std::size_t nf = mesh.faces.size();
+        std::vector<double> h_verts(nv * 3), h_norms(nv * 3);
+        std::vector<std::int32_t> h_faces(nf * 3);
+        for (std::size_t i = 0; i < nv; ++i) {
+            h_verts[3 * i + 0] = mesh.vertices[i][0];
+            h_verts[3 * i + 1] = mesh.vertices[i][1];
+            h_verts[3 * i + 2] = mesh.vertices[i][2];
+            h_norms[3 * i + 0] = normals[i][0];
+            h_norms[3 * i + 1] = normals[i][1];
+            h_norms[3 * i + 2] = normals[i][2];
+        }
+        for (std::size_t fi = 0; fi < nf; ++fi) {
+            h_faces[3 * fi + 0] = static_cast<std::int32_t>(mesh.faces[fi][0]);
+            h_faces[3 * fi + 1] = static_cast<std::int32_t>(mesh.faces[fi][1]);
+            h_faces[3 * fi + 2] = static_cast<std::int32_t>(mesh.faces[fi][2]);
+        }
+        wf_cuda_sheet_lock_in_v1 in{};
+        in.struct_size = sizeof(in);
+        in.device = -1;
+        in.nv = nv;
+        in.nf = nf;
+        in.vertices = h_verts.data();
+        in.normals = h_norms.data();
+        in.faces = h_faces.data();
+        in.f_nz = field.shape[0]; in.f_ny = field.shape[1]; in.f_nx = field.shape[2];
+        in.field = field.data.data();
+        for (int d = 0; d < 3; ++d) {
+            in.f_origin[d] = field_geometry.origin[d];
+            in.f_spacing[d] = field_geometry.spacing[d];
+        }
+        in.sheet_step = sheet_step;
+        if (evidence.ct && evidence.ct->shape.size() == 3) {
+            in.ct_nz = evidence.ct->shape[0]; in.ct_ny = evidence.ct->shape[1]; in.ct_nx = evidence.ct->shape[2];
+            in.ct = evidence.ct->data.data();
+            for (int d = 0; d < 3; ++d) {
+                in.ct_origin[d] = evidence.ct_geometry.origin[d];
+                in.ct_spacing[d] = evidence.ct_geometry.spacing[d];
+            }
+        }
+        if (evidence.surface_prob && evidence.surface_prob->shape.size() == 3) {
+            in.pr_nz = evidence.surface_prob->shape[0];
+            in.pr_ny = evidence.surface_prob->shape[1];
+            in.pr_nx = evidence.surface_prob->shape[2];
+            in.prob = evidence.surface_prob->data.data();
+            for (int d = 0; d < 3; ++d) {
+                in.pr_origin[d] = evidence.surface_prob_geometry.origin[d];
+                in.pr_spacing[d] = evidence.surface_prob_geometry.spacing[d];
+            }
+        }
+        in.max_shift_sheets = opt.max_shift_sheets;
+        in.max_shift_um = opt.max_shift_um;
+        in.min_pitch_um = opt.min_pitch_um;
+        in.max_pitch_um = opt.max_pitch_um;
+        in.ct_sigma_um = opt.ct_sigma_um;
+        in.sample_step_um = opt.sample_step_um;
+        in.ct_weight = opt.ct_weight;
+        in.prob_weight = opt.prob_weight;
+        in.smoothness = opt.smoothness;
+        in.huber_um = opt.huber_um;
+        in.irls_iterations = static_cast<std::uint32_t>(opt.irls_iterations);
+        in.anchor_weight = opt.anchor_weight;
+        in.side_offset_um = opt.side_offset_um;
+        in.anti_fold_min_cos = opt.anti_fold_min_cos;
+        in.mesh_max_stretch = opt.mesh_max_stretch;
+
+        std::vector<double> out_v(nv * 3), out_n(nv * 3), out_s(nv), out_gain(nv);
+        std::vector<std::uint8_t> out_hit(nv), out_clamped(nv);
+        wf_cuda_sheet_lock_out_v1 gout{};
+        gout.struct_size = sizeof(gout);
+        gout.out_vertices = out_v.data();
+        gout.out_normals = out_n.data();
+        gout.out_shifts = out_s.data();
+        gout.out_ct_gain = out_gain.data();
+        gout.out_ct_hit = out_hit.data();
+        gout.out_clamped = out_clamped.data();
+        char err[512]{};
+        if (plugin.sheet_lock(&in, &gout, err, sizeof(err)) != 0) {
+            err[sizeof(err) - 1] = '\0';
+            throw std::runtime_error(std::string("GPU sheet_lock failed: ") + err);
+        }
+        std::vector<double> abs_shifts(nv);
+        double gain_sum = 0.0;
+        std::size_t gain_cnt = 0;
+        for (std::size_t i = 0; i < nv; ++i) {
+            mesh.vertices[i] = {out_v[3 * i + 0], out_v[3 * i + 1], out_v[3 * i + 2]};
+            normals[i] = {out_n[3 * i + 0], out_n[3 * i + 1], out_n[3 * i + 2]};
+            abs_shifts[i] = std::abs(out_s[i]);
+            if (out_clamped[i]) ++report.vertices_clamped;
+            if (out_hit[i]) {
+                ++report.vertices_ct_locked;
+                gain_sum += out_gain[i];
+                ++gain_cnt;
+            }
+        }
+        report.max_abs_delta_sheets = gout.max_abs_delta_sheets;
+        report.shift_um_median = percentile(abs_shifts, 0.5);
+        report.shift_um_p95 = percentile(abs_shifts, 0.95);
+        report.shift_um_max = abs_shifts.empty() ? 0.0 : *std::max_element(abs_shifts.begin(), abs_shifts.end());
+        report.ct_gain_mean = gain_cnt > 0 ? (gain_sum / static_cast<double>(gain_cnt)) : 0.0;
+        return report;
+    }
+
     BrickSampler ct(evidence.ct, evidence.ct_path, evidence.ct_geometry);
     BrickSampler prob(evidence.surface_prob, evidence.surface_prob_path, evidence.surface_prob_geometry);
     const double min_field_sp = std::min({field_geometry.spacing[0], field_geometry.spacing[1], field_geometry.spacing[2]});
@@ -4263,6 +4470,58 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
         for (std::size_t fi = 0; fi < nf; ++fi) total_area += 0.5 * tp[fi].area2;
         require(total_area > 0.0 && std::isfinite(total_area), "zero surface area");
 
+        std::vector<UV> uv(nv, {0.0, 0.0});
+        bool gpu_done = false;
+        const Path& gpu_fa_lib = !opt.cudss.empty() ? opt.cudss : opt.cuda_surface;
+        if (!gpu_fa_lib.empty()) {
+            detail::SurfaceCudaPlugin plugin(gpu_fa_lib);
+            require(plugin.fibre_slim != nullptr,
+                    "GPU plugin missing wf_cuda_fibre_slim_v1: " + gpu_fa_lib.string());
+            std::vector<std::int32_t> h_faces(nf * 3);
+            std::vector<double> h_grad(nf * 6);
+            std::vector<double> h_area2(nf);
+            for (std::size_t fi = 0; fi < nf; ++fi) {
+                const AlignTri& t = tp[fi];
+                h_faces[3 * fi + 0] = static_cast<std::int32_t>(t.face[0]);
+                h_faces[3 * fi + 1] = static_cast<std::int32_t>(t.face[1]);
+                h_faces[3 * fi + 2] = static_cast<std::int32_t>(t.face[2]);
+                for (int k = 0; k < 3; ++k) {
+                    h_grad[6 * fi + 2 * k + 0] = t.grad[k][0];
+                    h_grad[6 * fi + 2 * k + 1] = t.grad[k][1];
+                }
+                h_area2[fi] = t.area2;
+            }
+            std::vector<double> h_out_uv(nv * 2, 0.0);
+            wf_cuda_fibre_slim_in_v1 fin{};
+            fin.struct_size = sizeof(fin);
+            fin.device = -1;
+            fin.precision_mode = detail::parse_surface_precision(opt.precision);
+            fin.nv = nv;
+            fin.nf = nf;
+            fin.faces = h_faces.data();
+            fin.grad = h_grad.data();
+            fin.area2 = h_area2.data();
+            fin.seed_uv = nullptr;
+            fin.align_weight = opt.align_weight;
+            fin.max_iterations = static_cast<std::uint32_t>(opt.iterations);
+            fin.rtol = opt.rtol;
+            wf_cuda_fibre_slim_out_v1 fout{};
+            fout.struct_size = sizeof(fout);
+            fout.out_uv = h_out_uv.data();
+            char err[512]{};
+            if (plugin.fibre_slim(&fin, &fout, err, sizeof(err)) == 0) {
+                for (std::size_t i = 0; i < nv; ++i) uv[i] = {h_out_uv[2 * i], h_out_uv[2 * i + 1]};
+                ++flattened_charts;
+                report.initial_energy += fout.initial_energy;
+                report.final_energy += fout.final_energy;
+                report.iterations = std::max<std::size_t>(report.iterations, fout.iterations);
+                report.converged = report.converged && (fout.converged != 0);
+                if (!fout.used_poisson_seed) report.used_poisson_seed = false;
+                gpu_done = true;
+            }
+        }
+
+        if (!gpu_done) {
         // Build unique edge list via 1-pass counting sort by u < v.
         std::vector<std::array<std::size_t, 2>> edges;
         {
@@ -4508,7 +4767,6 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
         };
 
         // Tier 1: Frame-Aligned Poisson seed (reusing precomputed fa_groups in parallel!).
-        std::vector<UV> uv(nv, {0.0, 0.0});
         bool seed_ok = false;
         bool used_poisson = false;
         double e_seed_cached = std::numeric_limits<double>::quiet_NaN();
@@ -4894,6 +5152,7 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
         report.iterations = std::max(report.iterations, comp_iters);
         report.converged = report.converged && comp_conv;
         report.final_energy += e_cur;
+        }  // end if (!gpu_done)
 
         // Collect quality metrics in parallel before translation-only packing.
         {
@@ -4994,7 +5253,8 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
 }
 
 Grid rasterize_smooth_grid(const Mesh& mesh, const std::vector<Vec>& normals,
-                           double pitch_um, std::size_t max_pixels) {
+                           double pitch_um, std::size_t max_pixels,
+                           const Path* cuda_surface) {
     require_arg(!mesh.vertices.empty() && !mesh.faces.empty(), "cannot rasterize empty mesh");
     require_arg(mesh.uv.size() == mesh.vertices.size(), "mesh lacks per-vertex UV coordinates");
     require_arg(normals.size() == mesh.vertices.size(), "normals size mismatch");
@@ -5016,6 +5276,60 @@ Grid rasterize_smooth_grid(const Mesh& mesh, const std::vector<Vec>& normals,
     const std::size_t height = std::max<std::size_t>(
         2, static_cast<std::size_t>(std::ceil((max_v - min_v) / pitch_um)) + 1);
     require(width <= max_pixels / height, "raster dimensions exceed max_pixels budget");
+
+    if (cuda_surface && !cuda_surface->empty()) {
+        detail::SurfaceCudaPlugin plugin(*cuda_surface);
+        require(plugin.rasterize != nullptr, "GPU surface plugin missing wf_cuda_rasterize_v1");
+        const std::size_t nv = mesh.vertices.size();
+        const std::size_t nf = mesh.faces.size();
+        std::vector<double> h_v(nv * 3), h_n(nv * 3), h_uv(nv * 2);
+        std::vector<std::int32_t> h_f(nf * 3);
+        for (std::size_t i = 0; i < nv; ++i) {
+            h_v[3 * i + 0] = mesh.vertices[i][0];
+            h_v[3 * i + 1] = mesh.vertices[i][1];
+            h_v[3 * i + 2] = mesh.vertices[i][2];
+            h_n[3 * i + 0] = normals[i][0];
+            h_n[3 * i + 1] = normals[i][1];
+            h_n[3 * i + 2] = normals[i][2];
+            h_uv[2 * i + 0] = mesh.uv[i][0];
+            h_uv[2 * i + 1] = mesh.uv[i][1];
+        }
+        for (std::size_t fi = 0; fi < nf; ++fi) {
+            h_f[3 * fi + 0] = static_cast<std::int32_t>(mesh.faces[fi][0]);
+            h_f[3 * fi + 1] = static_cast<std::int32_t>(mesh.faces[fi][1]);
+            h_f[3 * fi + 2] = static_cast<std::int32_t>(mesh.faces[fi][2]);
+        }
+        const std::size_t pixels = height * width;
+        Grid grid;
+        grid.xyz = {{height, width, 3}, std::vector<double>(pixels * 3), "<f8"};
+        grid.normals = {{height, width, 3}, std::vector<double>(pixels * 3), "<f8"};
+        grid.mask = {{height, width}, std::vector<double>(pixels, 0.0), "|b1"};
+        wf_cuda_rasterize_in_v1 rin{};
+        rin.struct_size = sizeof(rin);
+        rin.device = -1;
+        rin.nv = nv;
+        rin.nf = nf;
+        rin.vertices = h_v.data();
+        rin.normals = h_n.data();
+        rin.uv = h_uv.data();
+        rin.faces = h_f.data();
+        rin.min_u = min_u;
+        rin.min_v = min_v;
+        rin.pitch_um = pitch_um;
+        rin.width = width;
+        rin.height = height;
+        wf_cuda_rasterize_out_v1 rout{};
+        rout.struct_size = sizeof(rout);
+        rout.out_xyz = grid.xyz.data.data();
+        rout.out_normals = grid.normals.data.data();
+        rout.out_mask = grid.mask.data.data();
+        char err[512]{};
+        if (plugin.rasterize(&rin, &rout, err, sizeof(err)) != 0) {
+            err[sizeof(err) - 1] = '\0';
+            throw std::runtime_error(std::string("GPU rasterize failed: ") + err);
+        }
+        return grid;
+    }
 
     const double inv_pitch = 1.0 / pitch_um;
     const std::size_t strip_rows = std::clamp<std::size_t>((height + 15) / 16, 4, 64);

@@ -579,6 +579,10 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
         }
         auto fa_opt = s.fibre_align_options;
         if (fa_opt.umbilicus.empty() && s.turn) fa_opt.umbilicus = s.turn->umbilicus;
+        if (!s.cudss.empty()) {
+            require(file_hash(s.cudss) == r.inputs.at(s.cudss), "cuDSS library changed");
+            fa_opt.cudss = s.cudss;
+        }
         const auto metrics = flatten_fibre_aligned(mesh, mesh_normals, fa_opt);
         if (metrics.components > 1 || mesh_normals.size() != mesh.vertices.size()) {
             mesh_normals.assign(mesh.vertices.size(), {0.0, 0.0, 0.0});

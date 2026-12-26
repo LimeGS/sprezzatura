@@ -241,9 +241,12 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     if (o.spiral && o.stitch && o.levels.empty() && o.turns < 2)
         require(false, "stitch with spiral requires at least two turns");
     if (o.flattening == "cuda-slim")
-        require(!o.cudss.empty(), "cuda-slim requires --cudss");
-    else
-        require(o.cudss.empty(), "--cudss applies only to cuda-slim");
+        require(!o.cudss.empty() || !o.surface_cuda.empty(), "cuda-slim requires --cudss or --surface-cuda");
+    else if (o.flattening != "fibre-slim")
+        require(o.cudss.empty(), "--cudss applies only to cuda-slim or fibre-slim");
+    require(o.surface_precision == "auto" || o.surface_precision == "fp64" ||
+                o.surface_precision == "mixed",
+            "surface_precision must be auto, fp64 or mixed");
     require(!o.offsets_um.empty(), "offsets_um must not be empty");
     static const std::set<std::string> stages{"", "fibres", "winding", "field", "calibrate", "surfaces", "audit"};
     require(stages.contains(run.until),
@@ -742,7 +745,7 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     }
     const std::string eff_flattening = o.spiral ? std::string("spiral") : o.flattening;
     surf_obj["flattening"] = Json(eff_flattening);
-    if (eff_flattening == "cuda-slim") {
+    if ((eff_flattening == "cuda-slim" || eff_flattening == "fibre-slim") && !cudss_abs.empty()) {
         const std::string cudss_sha = file_hash(cudss_abs);
         surf_obj["cudss"] = Json(cudss_sha);
     }

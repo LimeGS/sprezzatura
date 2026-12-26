@@ -402,7 +402,9 @@ void parse_surface(Recipe& r, const Json& j) {
     if ((!slim && j.has("seed")) || (s.seed=="existing" && !r.mesh) ||
         (s.seed!="lscm" && s.seed!="existing" && s.seed!="mvc" && s.seed!="tutte" && s.seed!="pca" && s.seed!="arap"))
         throw Error("invalid SLIM seed");
-    if ((s.flattening=="cuda-slim") != j.has("cudss"))
+    if (s.flattening=="cuda-slim" && !j.has("cudss"))
+        throw Error("surface.cudss is required exactly when surface.flattening is cuda-slim");
+    if (j.has("cudss") && s.flattening!="cuda-slim" && s.flattening!="fibre-slim")
         throw Error("surface.cudss is required exactly when surface.flattening is cuda-slim");
     if ((!slim && (j.has("iterations") || j.has("rtol"))) ||
         ((s.flattening=="spiral") != j.has("spiral")) || (s.flattening=="existing" && !r.mesh) ||

@@ -9780,6 +9780,27 @@
           "check_fast": "PASS"
         },
         "independent_diff_review": "APPROVE (Overlayfs Mapping Fix Reviewer; both optional nits O_NONBLOCK and inode!=0 applied and rechecked)"
+      },
+      "drive_three_notebook_wsm_fibres_field": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "6c0da48",
+        "verification_scope": "LOCAL_CPU_16_NOTEBOOKS_AND_GTX1660_SM75_SELFTEST",
+        "changes": [
+          "notebooks/01_inference/02_winding_surface_scroll.ipynb: WSM v3 only -> Drive with auto lattice-aligned PLAN.json, bf16/first/heuristic/grad_fp32/sparse_air/robust_sync, paged manifest support, optional SPZOBS1 compact pack + composite SHA-256, and winding_plan/handoff.json",
+          "notebooks/01_inference/01_fibres_ridge_and_qual.ipynb: fibre presence & tracing -> Drive with optional crop bounds, auto GPU selection, pinned fibre-v2 digest, and fibres/handoff.json",
+          "notebooks/02_field/05_build_field_from_drive.ipynb: Drive-to-Drive field construction verifying WSM & fibres handoffs, solving via multi-GPU CUDA compact Schwarz (with pairs.bin) or native scroll solve, and publishing field/solved/{field.npy,observed.npy,field_range.json,field_handoff.json,field.png,mask.png} + field/calibration.json",
+          "benchmarks/paris4/{wsm_ridge_common.hpp,wsm_ridge_global_cuda.cu,run_whole_scroll.sh}: --src-origin for non-zero CT origins with SPZPAIR1, --pairs-file forwarding + VRAM pair budgeting + active_pairs logging in --schwarz-bands, --compact-dir/--pairs/--alpha-fib/--huber-wsm/--irls-steps/--frame in run_whole_scroll.sh"
+        ],
+        "tests": {
+          "notebooks_test": "PASS (all 16 notebooks + ASD-STE100)",
+          "colab_workflow": "PASS (all 16 notebooks + SPZPAIR1 ingestion + SHA-256 tamper rejections + cache_checks)",
+          "cuda_self_test_sm75": "13/13 SELF_TEST=PASS (-Wall -Wextra -Werror)",
+          "check_fast": "PASS"
+        },
+        "independent_diff_review": "3-Notebook Drive Pipeline Reviewer: all 5 High, 5 Medium, and jq -nr regression fixed and verified"
       }
     }
   }

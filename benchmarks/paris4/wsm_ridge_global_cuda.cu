@@ -3305,7 +3305,8 @@ struct CudaMGHierarchy {
                     PairStencil64 ps{};
                     if (wsm_ridge::build_trilin_pair(raw_pairs[ri], cfg.src_sp, cfg.ox, cfg.oy, cfg.oz,
                                                      cur_spx, cur_spy, cur_spz,
-                                                     nxt.nz, nxt.ny, nxt.nx, cfg.alpha_fib, ps)) {
+                                                     nxt.nz, nxt.ny, nxt.nx, cfg.alpha_fib, ps,
+                                                     cfg.src_ox, cfg.src_oy, cfg.src_oz)) {
                         if (l0_pair_weights && ri < l0_pair_weights->size()) {
                             ps.w = (*l0_pair_weights)[ri];
                         }
@@ -3868,7 +3869,8 @@ static SolveStats run_gpu_solve(
         for (size_t ri = 0; ri < raw_pairs.size(); ++ri) {
             PairStencil64 ps{};
             if (wsm_ridge::build_trilin_pair(raw_pairs[ri], cfg.src_sp, cfg.ox, cfg.oy, cfg.oz,
-                                             cfg.sp, cfg.sp, cfg.sp, nz, ny, nx, cfg.alpha_fib, ps)) {
+                                             cfg.sp, cfg.sp, cfg.sp, nz, ny, nx, cfg.alpha_fib, ps,
+                                             cfg.src_ox, cfg.src_oy, cfg.src_oz)) {
                 raw_to_l0[ri] = pos;
                 raw_w_cur[ri] = ps.w;
                 ++pos;
@@ -6143,7 +6145,8 @@ static int run_bands_multigpu(const SolverConfig& cfg, const char* argv0) {
             "--maxiter", std::to_string(cfg.maxiter),
             "--check-every", std::to_string(cfg.check_every),
             "--cuda-graph", cfg.cuda_graph ? "1" : "0",
-            "--src-sp", fmt_double_exact(cfg.src_sp)
+            "--src-sp", fmt_double_exact(cfg.src_sp),
+            "--src-origin", fmt_double_exact(cfg.src_ox), fmt_double_exact(cfg.src_oy), fmt_double_exact(cfg.src_oz)
         };
     };
 
@@ -6553,9 +6556,14 @@ static int solve_single_band_inproc(const SolverConfig& cfg_in, bool quiet_logs)
             for (const auto& rec : raw_pairs) {
                 PairStencil64 ps{};
                 if (wsm_ridge::build_trilin_pair(rec, cfg.src_sp, cfg.ox, cfg.oy, cfg.oz,
-                                                 cfg.sp, cfg.sp, cfg.sp, nz, ny, nx, cfg.alpha_fib, ps)) {
+                                                 cfg.sp, cfg.sp, cfg.sp, nz, ny, nx, cfg.alpha_fib, ps,
+                                                 cfg.src_ox, cfg.src_oy, cfg.src_oz)) {
                     l0_stencils.push_back(ps);
                 }
+            }
+            if (quiet_logs) {
+                std::cout << "[band] active_pairs=" << l0_stencils.size()
+                          << " of " << raw_pairs.size() << " alpha_fib=" << cfg.alpha_fib << std::endl;
             }
         }
         check_device_vram_or_throw(cfg, nz, ny, nx, cfg.inpaint_passes, l0_stencils.size());
@@ -6585,7 +6593,8 @@ static int solve_single_band_inproc(const SolverConfig& cfg_in, bool quiet_logs)
             for (const auto& rec : raw_pairs) {
                 PairStencil64 ps{};
                 if (wsm_ridge::build_trilin_pair(rec, cfg.src_sp, cfg.ox, cfg.oy, cfg.oz,
-                                                 cfg.sp, cfg.sp, cfg.sp, nz, ny, nx, cfg.alpha_fib, ps)) {
+                                                 cfg.sp, cfg.sp, cfg.sp, nz, ny, nx, cfg.alpha_fib, ps,
+                                                 cfg.src_ox, cfg.src_oy, cfg.src_oz)) {
                     l0_stencils.push_back(ps);
                 }
             }
@@ -7044,6 +7053,17 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
            << c_ing.nz << "," << c_ing.ny << "," << c_ing.nx << "]}\n";
     }
 
+    const bool use_pairs = (cfg.alpha_fib > 0.0 && !cfg.pairs_file.empty() && cfg.pairs_file != "none");
+    size_t est_pairs_band = cfg.est_pairs;
+    if (use_pairs) {
+        check(std::filesystem::is_regular_file(cfg.pairs_file),
+              "--schwarz-bands missing --pairs-file: " + cfg.pairs_file);
+        if (est_pairs_band == 0) {
+            const uintmax_t fsz = std::filesystem::file_size(cfg.pairs_file);
+            if (fsz > 8) est_pairs_band = static_cast<size_t>((fsz - 8) / sizeof(PairRec));
+        }
+    }
+
     wsm_ridge::BandPlanRequest req;
     req.total_nz = total_nz; req.ny = full_ny; req.nx = full_nx;
     req.z_begin = cfg.from_z0;
@@ -7051,7 +7071,7 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
     req.align_z = cfg.align_z; req.min_band_z = cfg.min_band_z; req.max_band_z = cfg.max_band_z;
     req.band_z_override = cfg.band_z; req.num_bands_override = cfg.num_bands;
     req.vram_util = cfg.vram_util; req.reserve_mb = cfg.vram_reserve_mb;
-    req.est_pairs_per_band = cfg.est_pairs;
+    req.est_pairs_per_band = est_pairs_band;
     req.precision = cfg.precision; req.smoother = cfg.smoother; req.coarsen = cfg.coarsen;
     req.coarse_max = cfg.coarse_max; req.huber_wsm = cfg.huber_wsm; req.huber_pairs = cfg.huber_pairs;
     req.inpaint_passes = cfg.inpaint_passes; req.gpus = gpus;
@@ -7084,6 +7104,7 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
                     try {
                         SolverConfig bcfg = cfg;
                         bcfg.schwarz_bands = false;
+                        bcfg.pairs_path = use_pairs ? cfg.pairs_file : "none";
                         bcfg.device = gid;
                         bcfg.from_z0 = spec.z0;
                         bcfg.from_z1 = spec.z1;

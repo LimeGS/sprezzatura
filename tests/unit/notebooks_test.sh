@@ -13,6 +13,7 @@ books=(
     02_field/02_coarse_and_fine_solvers_gpu_cpu
     02_field/03_scroll_tiles_merge_and_global_sweeps
     02_field/04_spiral_calibration_and_field_correction
+    02_field/05_build_field_from_drive
     03_surfaces/01_mesh_and_slab_extraction
     03_surfaces/02_spiral_turns_ranges_stitch_and_splice
     03_surfaces/03_charts_topology_and_handle_cutting

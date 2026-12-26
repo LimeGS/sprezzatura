@@ -278,5 +278,19 @@ for book in notebooks/*/*.ipynb; do
             echo 'PATH=/invalid' >> "$state.params"
             reject bootstrap 'Unknown setting: PATH' ;;
         03_scroll_tiles*) sweeps ;;
+        05_build_field*)
+            [[ -s $run/field/solved/field.npy && -s $run/field/solved/observed.npy ]]
+            [[ -s $run/field/solved/field.png && -s $run/field/solved/mask.png ]]
+            jq -e '.schema=="sprezzatura-drive-field-handoff-v1" and .physical_review=="unassessed" and (.pairs.path|length)>0 and (.winding_manifest_sha256|length)==64' "$run/field/solved/field_handoff.json"
+            jq -e '.field==($run+"/field/solved/field.npy") and .mask==($run+"/field/solved/observed.npy")' --arg run "$run" "$run/field/calibration.json"
+            settings SYNTHETIC_SMOKE=false
+            cp "$run/winding_plan/handoff.json" "$run/winding_plan/handoff.orig.json"
+            jq '.manifest_sha256=("0"*64)' "$run/winding_plan/handoff.orig.json" > "$run/winding_plan/handoff.json"
+            reject verify-drive-inputs 'Winding manifest SHA-256 mismatch'
+            mv "$run/winding_plan/handoff.orig.json" "$run/winding_plan/handoff.json"
+            cp "$run/fibres/handoff.json" "$run/fibres/handoff.orig.json"
+            jq '.pairs_sha256=("0"*64)' "$run/fibres/handoff.orig.json" > "$run/fibres/handoff.json"
+            reject verify-drive-inputs 'Fibres pairs.bin SHA-256 mismatch'
+            mv "$run/fibres/handoff.orig.json" "$run/fibres/handoff.json" ;;
     esac
 done

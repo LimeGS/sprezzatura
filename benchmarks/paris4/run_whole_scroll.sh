@@ -9,11 +9,18 @@ Usage:
   run_whole_scroll.sh extract [options]
 
 Phase A (`solve`):
-  --plan <PLAN.json>            Input winding-surface-scroll-v1 PLAN.json (required unless --winding-manifest)
+  --plan <PLAN.json>            Input winding-surface-scroll-v1 PLAN.json (required unless --winding-manifest or --compact-dir)
   --winding-manifest <json>     Existing winding_tiles.json (v1 or paged-v1) to skip inference and pack/solve directly
+  --compact-dir <dir>           Existing SPZOBS1 compact_obs directory to skip inference and packing
+  --pairs <pairs.bin>           Optional SPZPAIR1 fibre constraints file (from sprezzatura fibres)
+  --alpha-fib <float>           Fibre constraint weight when --pairs is set (default: 50.0)
+  --min-pair-weight <float>     Minimum pair weight filter for --pairs (default: 0.0)
+  --huber-wsm <float>           Huber threshold on WSM residuals (default: 0.0 = quadratic)
+  --irls-steps <int>            IRLS outer iterations when --huber-wsm > 0 (default: 1)
   --ct <path>                   CT Zarr v2 or NPY volume (required)
-  --ct-voxel-um <float>         CT voxel spacing in um (required with --winding-manifest)
-  --ct-origin-xyz <x,y,z>       CT physical origin in um for --winding-manifest (default: 0,0,0)
+  --ct-voxel-um <float>         CT voxel spacing in um (required with --winding-manifest or --compact-dir)
+  --ct-origin-xyz <x,y,z>       CT physical origin in um for --winding-manifest or --compact-dir (default: 0,0,0)
+  --frame <name>                Optional scan frame label override (default: from plan/manifest)
   --checkpoint <path>           WSM v3 checkpoint path (required with --plan)
   --checkpoint-sha256 <hex>     Trusted SHA-256 of checkpoint (or SPREZZATURA_WINDING_SHA256)
   --out <dir>                   Output run directory (required)
@@ -85,7 +92,8 @@ resolve_bins() {
 }
 
 cmd_solve() {
-    local plan="" manifest="" ct="" ct_voxel_opt="" ct_origin_opt="0,0,0"
+    local plan="" manifest="" compact_in="" ct="" ct_voxel_opt="" ct_origin_opt="0,0,0" frame_opt=""
+    local pairs_in="" alpha_fib="" min_pair_w="0.0" huber_wsm="0.0" irls_steps="1"
     local ckpt="" ckpt_sha="${SPREZZATURA_WINDING_SHA256:-}"
     local out="" bin_dir="build/release" cuda_solver_in="" devices="0"
     local superband_z=0 superband_halo=96 delete_raw=0 prob_peaks=1
@@ -97,9 +105,16 @@ cmd_solve() {
         case $1 in
             --plan) need_arg $# "$1"; plan=$2; shift 2 ;;
             --winding-manifest) need_arg $# "$1"; manifest=$2; shift 2 ;;
+            --compact-dir) need_arg $# "$1"; compact_in=$2; shift 2 ;;
+            --pairs) need_arg $# "$1"; pairs_in=$2; shift 2 ;;
+            --alpha-fib) need_arg $# "$1"; alpha_fib=$2; shift 2 ;;
+            --min-pair-weight) need_arg $# "$1"; min_pair_w=$2; shift 2 ;;
+            --huber-wsm) need_arg $# "$1"; huber_wsm=$2; shift 2 ;;
+            --irls-steps) need_arg $# "$1"; irls_steps=$2; shift 2 ;;
             --ct) need_arg $# "$1"; ct=$2; shift 2 ;;
             --ct-voxel-um) need_arg $# "$1"; ct_voxel_opt=$2; shift 2 ;;
             --ct-origin-xyz) need_arg $# "$1"; ct_origin_opt=$2; shift 2 ;;
+            --frame) need_arg $# "$1"; frame_opt=$2; shift 2 ;;
             --checkpoint) need_arg $# "$1"; ckpt=$2; shift 2 ;;
             --checkpoint-sha256) need_arg $# "$1"; ckpt_sha=$2; shift 2 ;;
             --out) need_arg $# "$1"; out=$2; shift 2 ;;
@@ -129,8 +144,21 @@ cmd_solve() {
 
     [[ -n $out ]] || fail "--out is required"
     [[ -n $ct ]] || fail "--ct is required"
-    [[ -n $plan || -n $manifest ]] || fail "provide --plan or --winding-manifest"
-    [[ -z $plan || -z $manifest ]] || fail "cannot combine --plan and --winding-manifest"
+    local src_count=0
+    [[ -n $plan ]] && src_count=$((src_count + 1))
+    [[ -n $manifest ]] && src_count=$((src_count + 1))
+    [[ -n $compact_in ]] && src_count=$((src_count + 1))
+    ((src_count == 1)) || fail "provide exactly one of --plan, --winding-manifest, or --compact-dir"
+    if [[ -n $pairs_in ]]; then
+        pairs_in=$(realpath -e "$pairs_in") || fail "missing --pairs: $pairs_in"
+        [[ -n $alpha_fib ]] || alpha_fib="50.0"
+    else
+        [[ -n $alpha_fib ]] || alpha_fib="0.0"
+    fi
+    alpha_fib=$(jq -ner --arg v "$alpha_fib" '($v | tonumber) | select(isfinite and . >= 0)') || fail "invalid --alpha-fib: $alpha_fib"
+    min_pair_w=$(jq -ner --arg v "$min_pair_w" '($v | tonumber) | select(isfinite and . >= 0)') || fail "invalid --min-pair-weight: $min_pair_w"
+    huber_wsm=$(jq -ner --arg v "$huber_wsm" '($v | tonumber) | select(isfinite and . >= 0)') || fail "invalid --huber-wsm: $huber_wsm"
+    irls_steps=$(jq -ner --arg v "$irls_steps" '($v | tonumber) | select(isfinite and . >= 1 and (. == floor))') || fail "invalid --irls-steps: $irls_steps"
     [[ $devices =~ ^[0-9]+(,[0-9]+)*$ ]] || fail "invalid --devices (expected comma-separated GPU ordinals like 0,1): $devices"
     [[ $out_dtype == fp32 || $out_dtype == fp64 ]] || fail "invalid --out-dtype: $out_dtype"
     [[ $layout == first || $layout == last ]] || fail "invalid --layout: $layout"
@@ -150,10 +178,15 @@ cmd_solve() {
     ct_shape=$("$SPZ_BIN" inspect --source "$ct" | jq -ec .shape)
 
     local compact_dir="$out/compact_obs"
+    if [[ -n $compact_in ]]; then
+        compact_dir=$(realpath -e "$compact_in") || fail "missing --compact-dir: $compact_in"
+    else
+        mkdir -p "$compact_dir"
+    fi
     local schwarz_dir="$out/schwarz_${out_dtype}"
     local field_path="$schwarz_dir/field.npy"
     local mask_path="$schwarz_dir/observed.npy"
-    mkdir -p "$compact_dir" "$schwarz_dir"
+    mkdir -p "$schwarz_dir"
 
     local infer_devices
     infer_devices=$(jq -nr --arg d "$devices" '$d | split(",") | map("cuda:" + .) | join(",")')
@@ -308,6 +341,14 @@ cmd_solve() {
                 sb_idx=$((sb_idx + 1))
             done
         fi
+    elif [[ -n $compact_in ]]; then
+        [[ -n $ct_voxel_opt ]] || fail "--ct-voxel-um is required with --compact-dir"
+        ct_voxel_um=$(jq -ner --arg v "$ct_voxel_opt" '($v | tonumber) | select(isfinite and . > 0)') ||
+            fail "invalid --ct-voxel-um: $ct_voxel_opt"
+        ct_origin_xyz=$(jq -nec --arg o "$ct_origin_opt" \
+            '$o | split(",") | map(gsub("^ +| +$";"") | tonumber) | select(length == 3 and all(.[]; isfinite))') ||
+            fail "invalid --ct-origin-xyz (expected x,y,z): $ct_origin_opt"
+        frame=${frame_opt:-compact}
     else
         manifest=$(realpath -e "$manifest") || fail "missing --winding-manifest: $manifest"
         [[ -n $ct_voxel_opt ]] || fail "--ct-voxel-um is required with --winding-manifest"
@@ -359,7 +400,23 @@ cmd_solve() {
     cm_oy=$(jq -er '.oy' "$cm_path")
     cm_oz=$(jq -er '.oz' "$cm_path")
 
+    if [[ -n $frame_opt ]]; then frame=$frame_opt; fi
+    local ct_ox ct_oy ct_oz
+    ct_ox=$(jq -ner --argjson o "$ct_origin_xyz" '$o[0]')
+    ct_oy=$(jq -ner --argjson o "$ct_origin_xyz" '$o[1]')
+    ct_oz=$(jq -ner --argjson o "$ct_origin_xyz" '$o[2]')
+
     echo "[phase-a] multi-GPU 2-Level Schwarz solve on devices=$devices grid=${cm_nz}x${cm_ny}x${cm_nx} dtype=$out_dtype"
+    local schwarz_extra=()
+    local pairs_sha=""
+    local need_pos
+    need_pos=$(jq -nr --argjson h "$huber_wsm" --argjson s "$irls_steps" '($h > 0) or ($s > 1)')
+    if [[ -n $pairs_in ]]; then
+        pairs_sha=$(digest "$pairs_in")
+        schwarz_extra=(--pairs-file "$pairs_in" --src-sp "$ct_voxel_um" --src-origin "$ct_ox" "$ct_oy" "$ct_oz" "$alpha_fib" "$min_pair_w" "$huber_wsm" "$irls_steps")
+    elif [[ $need_pos == true ]]; then
+        schwarz_extra=(--pairs-file none --src-sp "$ct_voxel_um" --src-origin "$ct_ox" "$ct_oy" "$ct_oz" "0.0" "$min_pair_w" "$huber_wsm" "$irls_steps")
+    fi
     "$CUDA_SOLVER" --from-compact "$compact_dir" 0 "$cm_nz" \
         --schwarz-bands "$schwarz_dir" \
         --devices "$devices" \
@@ -371,7 +428,8 @@ cmd_solve() {
         --out-dtype "$out_dtype" \
         --stitch-out "$field_path" \
         --stitch-mask "$mask_path" \
-        --cleanup-bands
+        --cleanup-bands \
+        "${schwarz_extra[@]}"
 
     local field_sha mask_sha range_json
     field_sha=$(digest "$field_path")
@@ -401,6 +459,7 @@ cmd_solve() {
         --argjson ct_origin "$ct_origin_xyz" --argjson ct_sp "$ct_voxel_um" \
         --arg fpath "$field_path" --arg fsha "$field_sha" \
         --arg mpath "$mask_path" --arg msha "$mask_sha" \
+        --arg ppath "$pairs_in" --arg psha "$pairs_sha" --argjson afib "$alpha_fib" \
         --arg cdir "$compact_dir" --arg sdir "$schwarz_dir" \
         --argjson fshape "[$cm_nz,$cm_ny,$cm_nx]" \
         --argjson gorigin "[$cm_ox,$cm_oy,$cm_oz]" \
@@ -414,7 +473,8 @@ cmd_solve() {
          field:{path:$fpath, sha256:$fsha},
          mask:{path:$mpath, sha256:$msha},
          compact_dir:$cdir, schwarz_dir:$sdir,
-         field_range:$fr}' > "$out/PHASE_A_RECEIPT.json.tmp"
+         field_range:$fr}
+        + if $ppath != "" then {pairs:{path:$ppath, sha256:$psha, alpha_fib:$afib}} else {} end' > "$out/PHASE_A_RECEIPT.json.tmp"
     mv "$out/PHASE_A_RECEIPT.json.tmp" "$out/PHASE_A_RECEIPT.json"
     echo "[phase-a] DONE receipt=$out/PHASE_A_RECEIPT.json"
 }

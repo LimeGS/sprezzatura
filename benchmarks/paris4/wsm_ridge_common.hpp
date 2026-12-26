@@ -337,15 +337,16 @@ inline bool build_trilin_pair(const PairRec& rec, double src_sp,
                               double ox, double oy, double oz,
                               double spx, double spy, double spz,
                               size_t nz, size_t ny, size_t nx,
-                              double alpha_fib, PairStencil64& out) {
+                              double alpha_fib, PairStencil64& out,
+                              double src_ox = 0.0, double src_oy = 0.0, double src_oz = 0.0) {
     if (nx < 2 || ny < 2 || nz < 2) return false;
     const double pts[2][3] = {
-        {(double(rec.a[0]) * src_sp - ox) / spx,
-         (double(rec.a[1]) * src_sp - oy) / spy,
-         (double(rec.a[2]) * src_sp - oz) / spz},
-        {(double(rec.b[0]) * src_sp - ox) / spx,
-         (double(rec.b[1]) * src_sp - oy) / spy,
-         (double(rec.b[2]) * src_sp - oz) / spz}
+        {(src_ox + double(rec.a[0]) * src_sp - ox) / spx,
+         (src_oy + double(rec.a[1]) * src_sp - oy) / spy,
+         (src_oz + double(rec.a[2]) * src_sp - oz) / spz},
+        {(src_ox + double(rec.b[0]) * src_sp - ox) / spx,
+         (src_oy + double(rec.b[1]) * src_sp - oy) / spy,
+         (src_oz + double(rec.b[2]) * src_sp - oz) / spz}
     };
     const size_t plane = ny * nx;
     int k = 0;
@@ -392,6 +393,9 @@ struct SolverConfig {
     double oz = 82944.0;
     double sp = 38.4;
     double src_sp = 9.6;
+    double src_ox = 0.0;
+    double src_oy = 0.0;
+    double src_oz = 0.0;
 
     int device = 0;
     std::string precision = "mixed";  // mixed | fp64 | bf16
@@ -544,6 +548,7 @@ inline const char* cli_usage() {
            "  --check-every <int>      graph replay batch size (default 10)\n"
            "  --cuda-graph 0|1         enable CUDA Graph capture (default 1)\n"
            "  --src-sp <double>        source spacing in um for pairs (default 9.6)\n"
+           "  --src-origin <ox oy oz>  source CT origin in um for pairs (default 0 0 0)\n"
            "  --self-test              run built-in numerical verification suite\n"
            "  --benchmark [nz ny nx]   run synthetic performance benchmark\n"
            "  --profile                print per-phase CUDA timings and GPU STREAM bandwidth in --benchmark\n"
@@ -713,6 +718,10 @@ inline SolverConfig parse_cli(int argc, char** argv) {
         } else if (arg == "--src-sp") {
             cfg.src_sp = parse_double_strict(need_val(i, "--src-sp"), "--src-sp");
             check(cfg.src_sp > 0.0, "--src-sp must be > 0");
+        } else if (arg == "--src-origin") {
+            cfg.src_ox = parse_double_strict(need_val(i, "--src-origin"), "--src-origin ox");
+            cfg.src_oy = parse_double_strict(need_val(i, "--src-origin"), "--src-origin oy");
+            cfg.src_oz = parse_double_strict(need_val(i, "--src-origin"), "--src-origin oz");
         } else if (arg == "--self-test") {
             cfg.self_test = true;
         } else if (arg == "--profile") {

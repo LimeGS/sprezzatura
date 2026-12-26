@@ -1,13 +1,13 @@
 # Sprezzatura Notebook Collection
 
-The [local workflow check](../tests/integration/colab_workflow.sh) runs the Bash cells of all 15 workflows on CPU.
+The [local workflow check](../tests/integration/colab_workflow.sh) runs the Bash cells of all 16 workflows on CPU.
 It checks synthetic CT and imported predictions, early convergence, pause and refusal of altered inputs.
 It does not run Colab, Drive or a trained model.
 
 This directory holds interactive Jupyter and Google Colab notebooks for scroll surface reconstruction.
 Each notebook uses controlled English documentation adapted from ASD-STE100 Issue 9 and the [project glossary](../docs/glossary.md).
 
-- **Colab GPU notebooks (`00_end_to_end/` to `04_flattening_and_export/`):** These 15 notebooks use `%%bash` cells in a Colab or Jupyter kernel.
+- **Colab GPU notebooks (`00_end_to_end/` to `04_flattening_and_export/`):** These 16 notebooks use `%%bash` cells in a Colab or Jupyter kernel.
   They store inputs and outputs on Google Drive and cache compiled C++20 and CUDA binaries.
 - **Local SDK notebooks (`python/sprezzatura/examples/`):** These 2 notebooks run the Python software development kit (`SDK`) in local memory.
   They use small synthetic arrays without a `GPU` or a computed tomography (`CT`) volume.
@@ -49,7 +49,7 @@ For full single-volume or whole-scroll runs, start in `00_end_to_end/`.
 
 ## Shared Google Drive Layout
 
-All 15 Colab notebooks share one root directory (`DRIVE_ROOT = "/content/drive/MyDrive/sprezzatura-runs"`).
+All 16 Colab notebooks share one root directory (`DRIVE_ROOT = "/content/drive/MyDrive/sprezzatura-runs"`).
 Because they share paths, downstream stage notebooks read files that upstream stage notebooks write.
 
 ```text
@@ -59,9 +59,9 @@ Because they share paths, downstream stage notebooks read files that upstream st
 └── <SCROLL_ID>/<SCAN_ID>/                 # For example: PHerc0175A/20250521115057
     ├── ct/                                # Zarr v2 CT array (scan.zarr/0) or fetch-zarr crop
     ├── models/                            # fibre-unet.pt, winding_surface_model_v3.pt, sd2.pt
-    ├── fibres/                            # fibres.bin, pairs.bin, fibres.afv, geometry.json
-    ├── winding_plan/                      # winding-surface/PLAN.json, tiles/, winding_tiles.json
-    ├── field/                             # prepare/, scroll_grid/, solve/, calibration/, correction/
+    ├── fibres/                            # fibres.bin, pairs.bin, fibres.afv, handoff.json
+    ├── winding_plan/                      # winding-surface/PLAN.json, tiles/, winding_tiles.json, compact_obs/, handoff.json
+    ├── field/                             # prepare/, scroll_grid/, solved/, calibration.json, correction/
     ├── surfaces/                          # mesh/, slabs/, turn/, range/, spliced/, charts/, handles/
     ├── flattening/                        # lscm/, slim/, cuda-slim/, spiral/, recovered/
     └── exports/                           # render/tifxyz/, sheets/, uvw/, audit/, pyramid/, atlas/
@@ -149,6 +149,7 @@ Preview images use separate intensity scales. Compare the printed ranges before 
 | [Coarse and fine solvers (GPU/CPU)](02_field/02_coarse_and_fine_solvers_gpu_cpu.ipynb) | Compare PCG, AMG, Schwarz, and Huber relations | `wfrows`, `solve`, `solve_schwarz`, `solve_relations` | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/02_field/02_coarse_and_fine_solvers_gpu_cpu.ipynb) |
 | [Scroll tiles, merge, and sweeps](02_field/03_scroll_tiles_merge_and_global_sweeps.ipynb) | Solve tiles, merge overlaps, run sweeps, and recover | `scroll plan`, `scroll tiles`, `scroll merge`, `scroll solve`, `scroll verify`, `recover-field` | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/02_field/03_scroll_tiles_merge_and_global_sweeps.ipynb) |
 | [Spiral calibration and field correction](02_field/04_spiral_calibration_and_field_correction.ipynb) | Calibrate axis, export crossings, and correct drift | `calibrate-spiral`, `export-spiral-crossings`, `correct-field`, `field-topology` | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/02_field/04_spiral_calibration_and_field_correction.ipynb) |
+| [Build field from Drive inputs](02_field/05_build_field_from_drive.ipynb) | Combine Drive WSM tiles and fibre pairs into a solved field | `scroll prepare`, `scroll solve`, `scroll verify`, multi-GPU Schwarz | [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main/notebooks/02_field/05_build_field_from_drive.ipynb) |
 
 ### 03 — Surface Extraction and Topology Preparation
 

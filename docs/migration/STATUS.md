@@ -2892,5 +2892,33 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
   - Verified with `workflow-plugin-mapping`, `workflow-sweeps`, `workflow-cli`,
     `workflow-sdk`, independent security diff review (`Overlayfs Mapping Fix
     Reviewer`: `APPROVE`), and `make check-fast`.
+- **Three-notebook Drive-backed WSM / Fibres / Field workflow (local CPU +
+  GTX 1660 `sm_75` verification):**
+  - Upgraded `notebooks/01_inference/02_winding_surface_scroll.ipynb` (`01-2`)
+    for standalone WSM v3 inference to Drive (auto-generated field-lattice
+    `PLAN.json`, `NCDHW` `bf16` + `heuristic` + `GRAD_FP32` + `sparse_air` +
+    `robust_sync`, `winding-tiles-paged-v1` support, optional `SPZOBS1`
+    packing with composite `compact_sha256`, and `winding_plan/handoff.json`).
+  - Upgraded `notebooks/01_inference/01_fibres_ridge_and_qual.ipynb` (`01-1`)
+    for standalone fibre presence inference and tracing to Drive (optional crop
+    bounds, `auto` GPU device, pinned `fibre-unet.pt`, and `fibres/handoff.json`).
+  - Added `notebooks/02_field/05_build_field_from_drive.ipynb` (`02-5`) to
+    verify Drive handoffs (`RUN_ROOT` confinement, `ct_sha256`,
+    `manifest_sha256`, `compact_sha256`, `pairs_sha256`, voxel pitch match),
+    solve the global 3D winding field via multi-GPU compact Schwarz
+    (`run_whole_scroll.sh --pairs --alpha-fib --src-origin`) or native
+    `scroll solve`, and publish `field/solved/` (`field.npy`, `observed.npy`,
+    `field_range.json`, `field_handoff.json`, `field.png`, `mask.png`) plus
+    `field/calibration.json`.
+  - Wired `--src-origin` (`wsm_ridge_common.hpp`), `--pairs-file` /
+    `est_pairs_per_band` / `active_pairs` logging (`wsm_ridge_global_cuda.cu`),
+    and `--compact-dir`/`--pairs`/`--alpha-fib`/`--huber-wsm`/`--irls-steps`
+    (`run_whole_scroll.sh`).
+  - Verified with `notebooks_test.sh` (all 16 notebooks + ASD-STE100),
+    `colab_workflow.sh` (all 16 notebooks including `SPZPAIR1` ingestion and
+    SHA-256 tamper rejections), `paris4_wsm_ridge_global_cuda --self-test`
+    (13/13 PASS on GTX 1660), independent diff review (`3-Notebook Drive
+    Pipeline Reviewer`: all 5 High + 5 Medium + `jq -nr` regression fixed and
+    rechecked), and `make check-fast`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

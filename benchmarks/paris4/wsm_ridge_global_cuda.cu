@@ -20,6 +20,9 @@
 #include <cuda_bf16.h>
 #include <cuda_runtime.h>
 #include <fcntl.h>
+#ifdef _OPENMP
+#include <omp.h>
+#endif
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -5889,9 +5892,46 @@ static int run_self_tests(const SolverConfig& base_cfg) {
                   "Control 14 odd-nodes mixed solve failed: rel=" + std::to_string(ost.true_rel) +
                       " err=" + std::to_string(oerr));
         }
+        // Physical-coordinate sub-band init-sol resampling regression (Pass-1 coarse->band).
+        {
+            const size_t cnz = 16, cny = 6, cnx = 7;
+            const double c_sp = 80.0, c_oz = 100.0, c_oy = 200.0, c_ox = 300.0;
+            std::vector<double> cvol(cnz * cny * cnx, 0.0);
+            for (size_t z = 0; z < cnz; ++z)
+                for (size_t y = 0; y < cny; ++y)
+                    for (size_t x = 0; x < cnx; ++x)
+                        cvol[(z * cny + y) * cnx + x] =
+                            0.03 * (c_oz + double(z) * c_sp) +
+                            0.01 * (c_oy + double(y) * c_sp) -
+                            0.005 * (c_ox + double(x) * c_sp);
+            const std::string cpath = tdir + "/coarse_phys.npy";
+            wsm_ridge::save_npy_f64(cpath, {cnz, cny, cnx}, cvol.data());
+            const size_t bnz = 12, bny = 10, bnx = 11;
+            const double b_sp = 20.0, b_oz = c_oz + 5.5 * c_sp, b_oy = c_oy + 1.25 * c_sp, b_ox = c_ox + 0.75 * c_sp;
+            std::vector<double> binit;
+            wsm_ridge::load_init_sol_into(cpath, bnz, bny, bnx, binit, false, true,
+                                          c_oz, c_oy, c_ox, c_sp, b_oz, b_oy, b_ox, b_sp);
+            double max_err = 0.0;
+            for (size_t z = 0; z < bnz; ++z)
+                for (size_t y = 0; y < bny; ++y)
+                    for (size_t x = 0; x < bnx; ++x) {
+                        const double exact =
+                            0.03 * (b_oz + double(z) * b_sp) +
+                            0.01 * (b_oy + double(y) * b_sp) -
+                            0.005 * (b_ox + double(x) * b_sp);
+                        max_err = std::max(max_err, std::abs(binit[(z * bny + y) * bnx + x] - exact));
+                    }
+            check(max_err < 1e-11, "Control 14 physical init-sol sub-band resampling error: " + std::to_string(max_err));
+            // Also verify clamped boundary + zero_origin_pin + smaller-buffer reuse.
+            wsm_ridge::load_init_sol_into(cpath, 4, 4, 4, binit, true, true,
+                                          c_oz, c_oy, c_ox, c_sp, c_oz - c_sp, c_oy, c_ox, b_sp);
+            check(binit.size() == 64 && binit[0] == 0.0, "Control 14 physical init-sol zero_origin_pin/shrink failed");
+            const double clamped_exp = 0.03 * c_oz + 0.01 * c_oy - 0.005 * (c_ox + b_sp);
+            check(std::abs(binit[1] - clamped_exp) < 1e-11, "Control 14 physical init-sol clamp mismatch");
+        }
         std::cout << "  [14] spzpair_z_hist_and_partition tot=" << tot_in
                   << " bands=" << bcounts[0] << "," << bcounts[1] << "," << bcounts[2] << "," << bcounts[3]
-                  << " odd_nodes=PASS PASS\n";
+                  << " odd_nodes=PASS phys_init=PASS PASS\n";
     }
 
     CUDA_CHECK(cudaStreamDestroy(stream));
@@ -6179,7 +6219,17 @@ static std::string fmt_double_exact(double v) {
     return os.str();
 }
 
-static int solve_single_band_inproc(const SolverConfig& cfg, bool quiet_logs = false);
+struct BandSolveScratch {
+    wsm_ridge::BandIngestResult ing;
+    std::vector<double> sol;
+    double last_solve_s = 0.0;
+    double last_wall_s = 0.0;
+    int last_iters = 0;
+    double last_rel = 0.0;
+};
+
+static int solve_single_band_inproc(const SolverConfig& cfg, bool quiet_logs = false,
+                                    BandSolveScratch* scratch = nullptr);
 
 static int run_bands_multigpu(const SolverConfig& cfg, const char* argv0) {
     const auto plan = wsm_ridge::load_band_plan_json(cfg.run_plan_path);
@@ -6616,7 +6666,8 @@ static void upload_u8_from_npy(const MappedNpy& arr, size_t n, DevBuf<uint8_t>& 
     CUDA_CHECK(cudaStreamSynchronize(stream));
 }
 
-static int solve_single_band_inproc(const SolverConfig& cfg_in, bool quiet_logs) {
+static int solve_single_band_inproc(const SolverConfig& cfg_in, bool quiet_logs,
+                                    BandSolveScratch* scratch) {
     const auto t0 = std::chrono::steady_clock::now();
     SolverConfig cfg = cfg_in;
     CUDA_CHECK(cudaSetDevice(cfg.device));
@@ -6630,9 +6681,10 @@ static int solve_single_band_inproc(const SolverConfig& cfg_in, bool quiet_logs)
     std::vector<PairStencil64> l0_stencils;
 
     if (!cfg.from_winding_manifest.empty() || !cfg.from_compact_dir.empty()) {
-        wsm_ridge::BandIngestResult ing;
+        wsm_ridge::BandIngestResult local_ing;
+        wsm_ridge::BandIngestResult& ing = scratch ? scratch->ing : local_ing;
         if (!cfg.from_compact_dir.empty()) {
-            ing = wsm_ridge::ingest_compact_manifest_band(cfg.from_compact_dir, cfg.from_z0, cfg.from_z1);
+            wsm_ridge::ingest_compact_manifest_band_into(cfg.from_compact_dir, cfg.from_z0, cfg.from_z1, ing);
         } else {
             ing = wsm_ridge::ingest_winding_manifest_band(
                 cfg.from_winding_manifest, cfg.from_z0, cfg.from_z1,
@@ -6815,9 +6867,15 @@ static int solve_single_band_inproc(const SolverConfig& cfg_in, bool quiet_logs)
     d_Tz.reset();
 
     bool warm_start = false;
+    std::vector<double> local_sol;
+    std::vector<double>& sol = scratch ? scratch->sol : local_sol;
     if (!cfg.init_sol_path.empty()) {
-        const auto init_sol = wsm_ridge::load_init_sol_resampled(cfg.init_sol_path, nz, ny, nx, pin_flags == 0u);
-        CUDA_CHECK(cudaMemcpyAsync(d_sol.ptr, init_sol.data(), nodes * sizeof(double), cudaMemcpyHostToDevice, stream));
+        wsm_ridge::load_init_sol_into(
+            cfg.init_sol_path, nz, ny, nx, sol, pin_flags == 0u,
+            cfg.init_sol_phys,
+            cfg.init_src_oz, cfg.init_src_oy, cfg.init_src_ox, cfg.init_src_sp,
+            cfg.oz, cfg.oy, cfg.ox, cfg.sp);
+        CUDA_CHECK(cudaMemcpyAsync(d_sol.ptr, sol.data(), nodes * sizeof(double), cudaMemcpyHostToDevice, stream));
         CUDA_CHECK(cudaStreamSynchronize(stream));
         warm_start = true;
     } else {
@@ -6847,22 +6905,36 @@ static int solve_single_band_inproc(const SolverConfig& cfg_in, bool quiet_logs)
     const auto st = run_gpu_solve(cfg, nz, ny, nx, d_W, d_wx, d_wy, d_wz, d_txe, d_tye, d_tze,
                                   d_rhs, d_sol, raw_pairs, l0_stencils, stream, quiet_logs, warm_start, pin_flags);
 
-    std::vector<double> sol(nodes);
+    if (sol.size() != nodes) sol.resize(nodes);
     CUDA_CHECK(cudaMemcpyAsync(sol.data(), d_sol.ptr, nodes * sizeof(double), cudaMemcpyDeviceToHost, stream));
     CUDA_CHECK(cudaStreamSynchronize(stream));
-    double wmin = sol[0], wmax = sol[0];
-    for (double v : sol) { wmin = std::min(wmin, v); wmax = std::max(wmax, v); }
-    const double total_wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    if (!quiet_logs) {
-        std::cout << "DONE span=" << (wmax - wmin) << " [" << wmin << "," << wmax << "]"
-                  << " vram_gb=" << (double(st.peak_vram_est_bytes) / 1e9)
-                  << " b_per_node=" << (double(st.peak_vram_est_bytes) / double(nodes))
-                  << " solve_s=" << st.total_s << " wall_s=" << total_wall << std::endl;
+    double wmin = 0.0, wmax = 0.0;
+    if (!quiet_logs && nodes > 0) {
+        wmin = sol[0]; wmax = sol[0];
+        #pragma omp parallel for reduction(min:wmin) reduction(max:wmax) schedule(static)
+        for (size_t i = 0; i < nodes; ++i) {
+            const double v = sol[i];
+            if (v < wmin) wmin = v;
+            if (v > wmax) wmax = v;
+        }
     }
     if (cfg.out_dtype == "fp32") {
         wsm_ridge::save_npy_f32(cfg.out_path, {nz, ny, nx}, sol.data());
     } else {
         wsm_ridge::save_npy_f64(cfg.out_path, {nz, ny, nx}, sol.data());
+    }
+    const double total_wall = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    if (scratch) {
+        scratch->last_solve_s = st.total_s;
+        scratch->last_wall_s = total_wall;
+        scratch->last_iters = st.total_iters;
+        scratch->last_rel = st.true_rel;
+    }
+    if (!quiet_logs) {
+        std::cout << "DONE span=" << (wmax - wmin) << " [" << wmin << "," << wmax << "]"
+                  << " vram_gb=" << (double(st.peak_vram_est_bytes) / 1e9)
+                  << " b_per_node=" << (double(st.peak_vram_est_bytes) / double(nodes))
+                  << " solve_s=" << st.total_s << " wall_s=" << total_wall << std::endl;
     }
     CUDA_CHECK(cudaStreamDestroy(stream));
     return 0;
@@ -7323,16 +7395,24 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
                   << " max_band=" << max_bc << " (planned_est=" << plan.est_pairs_per_band << ")" << std::endl;
     }
 
+    std::vector<BandSolveScratch> worker_scratches(gpus.size());
     auto run_group = [&](const std::vector<size_t>& idxs, int pass_idx, bool warm_self) {
         std::atomic<size_t> next_i{0};
         std::atomic<int> err_flag{0};
         std::string first_err;
         std::mutex mu;
         const size_t nworkers = std::min(gpus.size(), idxs.size());
+#ifdef _OPENMP
+        const int omp_per_worker = std::max(1, omp_get_max_threads() / std::max<int>(1, static_cast<int>(nworkers)));
+#endif
         std::vector<std::thread> ths;
         for (size_t wi = 0; wi < nworkers; ++wi) {
             const int gid = gpus[wi].id;
-            ths.emplace_back([&, gid]() {
+            ths.emplace_back([&, wi, gid]() {
+#ifdef _OPENMP
+                if (nworkers > 1) omp_set_num_threads(omp_per_worker);
+#endif
+                BandSolveScratch& scratch = worker_scratches[wi];
                 for (;;) {
                     const size_t k = next_i.fetch_add(1);
                     if (k >= idxs.size() || err_flag.load() != 0) break;
@@ -7347,6 +7427,11 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
                         bcfg.from_z1 = spec.z1;
                         bcfg.out_path = band_npy[b];
                         bcfg.init_sol_path = warm_self ? band_npy[b] : coarse_npy;
+                        bcfg.init_sol_phys = !warm_self;
+                        bcfg.init_src_ox = c_ox;
+                        bcfg.init_src_oy = c_oy;
+                        bcfg.init_src_oz = c_oz;
+                        bcfg.init_src_sp = c_sp;
                         bcfg.z_lo_pin_path.clear();
                         bcfg.z_hi_pin_path.clear();
                         if (b > 0) {
@@ -7378,11 +7463,20 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
                             std::cout << "[schwarz] pass=" << pass_idx << " band=" << b
                                       << " z=[" << spec.z0 << "," << spec.z1 << ") gpu=" << gid << std::endl;
                         }
-                        (void)solve_single_band_inproc(bcfg, true);
+                        (void)solve_single_band_inproc(bcfg, true, &scratch);
                         if (cfg.cleanup_bands) {
                             std::error_code pec;
                             if (!bcfg.z_lo_pin_path.empty()) std::filesystem::remove(bcfg.z_lo_pin_path, pec);
                             if (!bcfg.z_hi_pin_path.empty()) std::filesystem::remove(bcfg.z_hi_pin_path, pec);
+                        }
+                        {
+                            std::lock_guard<std::mutex> lk(mu);
+                            std::cout << "[schwarz] pass=" << pass_idx << " band=" << b
+                                      << " done gpu=" << gid
+                                      << " iters=" << scratch.last_iters
+                                      << " rel=" << scratch.last_rel
+                                      << " solve_s=" << scratch.last_solve_s
+                                      << " wall_s=" << scratch.last_wall_s << std::endl;
                         }
                     } catch (const std::exception& e) {
                         std::lock_guard<std::mutex> lk(mu);
@@ -7407,6 +7501,8 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
         run_group(even_b, 2 + 2 * sw, true);
         if (!odd_b.empty()) run_group(odd_b, 3 + 2 * sw, true);
     }
+    worker_scratches.clear();
+    worker_scratches.shrink_to_fit();
 
     // Measure raw delta=0 seam residuals and emit SCHWARZ_SUMMARY.json.
     std::ostringstream js;

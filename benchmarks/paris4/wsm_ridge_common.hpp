@@ -280,6 +280,9 @@ inline void save_npy_f32(const std::string& path, const std::vector<size_t>& sha
     size_t off = 0;
     while (off < elems) {
         const size_t n = std::min(elems - off, buf.size());
+#ifdef _OPENMP
+        #pragma omp parallel for schedule(static) if (n >= 32768)
+#endif
         for (size_t i = 0; i < n; ++i) buf[i] = static_cast<float>(data[off + i]);
         f.write(reinterpret_cast<const char*>(buf.data()), static_cast<std::streamsize>(n * sizeof(float)));
         off += n;
@@ -588,6 +591,11 @@ struct SolverConfig {
     bool cuda_graph = true;
     bool fmg = false;
     std::string init_sol_path;
+    bool init_sol_phys = false;
+    double init_src_ox = 0.0;
+    double init_src_oy = 0.0;
+    double init_src_oz = 0.0;
+    double init_src_sp = 0.0;
     std::string from_winding_manifest;
     size_t from_z0 = 0;
     size_t from_z1 = 0;

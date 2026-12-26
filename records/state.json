@@ -9948,6 +9948,20 @@
           "check_fast": "PASS"
         },
         "independent_diff_review": "Streaming Band Cleanup Diff Reviewer: APPROVE_WITH_MINOR_NOTES (1 Critical, 1 Medium, 1 Low resolved and rechecked)"
+      },
+      "schwarz_phys_init_and_scratch_reuse": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "f0b26fe",
+        "summary": "Fixed Pass-1 Schwarz coarse->band init to sample coarse_npy at exact physical band coordinates via load_init_sol_into (instead of stretching the entire scroll into each band), reused per-worker host scratch buffers across bands, parallelized save_npy_f32 and ingest zero-init with worker-capped OpenMP threads, skipped unused quiet-mode min/max scans, and added physical-init + clamp/shrink regression checks in Control 14",
+        "tests": {
+          "paris4_cuda_self_test_gtx1660": "14/14 PASS (sm_75, including phys_init=PASS)",
+          "paris4_cuda_build_rtx5090": "PASS (sm_120, -Wall -Wextra -Werror -fopenmp)",
+          "check_fast": "PASS"
+        },
+        "independent_diff_review": "Phys-Init & Scratch Reuse Reviewer: APPROVE_WITH_MINOR_NOTES (0 Critical, 0 High, 1 Medium and 5 Low addressed and rechecked)"
       }
     }
   }

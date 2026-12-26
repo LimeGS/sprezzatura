@@ -850,21 +850,65 @@ inline BandIngestResult ingest_winding_manifest_band(
                                                unobserved_weight, prob_threshold, keep_prob);
 }
 
-// Load initial solution from .npy (exact shape OR trilinear prolongation from coarser grid).
-inline std::vector<double> load_init_sol_resampled(const std::string& path, size_t nz, size_t ny, size_t nx,
-                                                   bool zero_origin_pin = true) {
+// Load initial solution from .npy into a reusable buffer (exact shape, index-resampled, or physical-coordinate box).
+inline void load_init_sol_into(const std::string& path, size_t nz, size_t ny, size_t nx,
+                               std::vector<double>& out, bool zero_origin_pin = true,
+                               bool use_phys = false,
+                               double src_oz = 0.0, double src_oy = 0.0, double src_ox = 0.0, double src_sp = 0.0,
+                               double dst_oz = 0.0, double dst_oy = 0.0, double dst_ox = 0.0, double dst_sp = 0.0) {
     MappedNpy arr(path);
     check(arr.shape().size() == 3, "--init-sol must be a 3D array");
     const size_t sz = arr.shape()[0], sy = arr.shape()[1], sx = arr.shape()[2];
+    check(sz >= 1 && sy >= 1 && sx >= 1, "--init-sol dimensions must be >= 1");
     const size_t nodes = nz * ny * nx;
-    std::vector<double> out(nodes, 0.0);
-    if (sz == nz && sy == ny && sx == nx) {
+    if (out.size() != nodes) out.resize(nodes);
+    if (!use_phys && sz == nz && sy == ny && sx == nx) {
         #pragma omp parallel for schedule(static)
         for (size_t i = 0; i < nodes; ++i) out[i] = arr.as_double(i);
-        if (zero_origin_pin) out[0] = 0.0;
-        return out;
+        if (zero_origin_pin && nodes > 0) out[0] = 0.0;
+        return;
     }
     const size_t spl = sy * sx, pl = ny * nx;
+    if (use_phys) {
+        check(std::isfinite(src_sp) && src_sp > 0.0 && std::isfinite(dst_sp) && dst_sp > 0.0 &&
+                  std::isfinite(src_oz) && std::isfinite(src_oy) && std::isfinite(src_ox) &&
+                  std::isfinite(dst_oz) && std::isfinite(dst_oy) && std::isfinite(dst_ox),
+              "physical init-sol resampling requires finite origins and positive spacing");
+        #pragma omp parallel for schedule(static)
+        for (size_t z = 0; z < nz; ++z) {
+            const double pz = dst_oz + double(z) * dst_sp;
+            const double gz = std::clamp((pz - src_oz) / src_sp, 0.0, double(sz - 1));
+            const size_t z0 = (sz > 1) ? std::min(sz - 2, static_cast<size_t>(gz)) : 0;
+            const size_t z1 = std::min(sz - 1, z0 + 1);
+            const double tz = (z0 == z1) ? 0.0 : (gz - double(z0));
+            for (size_t y = 0; y < ny; ++y) {
+                const double py = dst_oy + double(y) * dst_sp;
+                const double gy = std::clamp((py - src_oy) / src_sp, 0.0, double(sy - 1));
+                const size_t y0 = (sy > 1) ? std::min(sy - 2, static_cast<size_t>(gy)) : 0;
+                const size_t y1 = std::min(sy - 1, y0 + 1);
+                const double ty = (y0 == y1) ? 0.0 : (gy - double(y0));
+                for (size_t x = 0; x < nx; ++x) {
+                    const double px = dst_ox + double(x) * dst_sp;
+                    const double gx = std::clamp((px - src_ox) / src_sp, 0.0, double(sx - 1));
+                    const size_t x0 = (sx > 1) ? std::min(sx - 2, static_cast<size_t>(gx)) : 0;
+                    const size_t x1 = std::min(sx - 1, x0 + 1);
+                    const double tx = (x0 == x1) ? 0.0 : (gx - double(x0));
+                    auto g = [&](size_t cz, size_t cy, size_t cx) {
+                        return arr.as_double(cz * spl + cy * sx + cx);
+                    };
+                    const double v00 = g(z0, y0, x0) * (1.0 - tx) + g(z0, y0, x1) * tx;
+                    const double v01 = g(z0, y1, x0) * (1.0 - tx) + g(z0, y1, x1) * tx;
+                    const double v10 = g(z1, y0, x0) * (1.0 - tx) + g(z1, y0, x1) * tx;
+                    const double v11 = g(z1, y1, x0) * (1.0 - tx) + g(z1, y1, x1) * tx;
+                    const double v0 = v00 * (1.0 - ty) + v01 * ty;
+                    const double v1 = v10 * (1.0 - ty) + v11 * ty;
+                    out[z * pl + y * nx + x] = v0 * (1.0 - tz) + v1 * tz;
+                }
+            }
+        }
+        if (zero_origin_pin && nodes > 0) out[0] = 0.0;
+        return;
+    }
     const double rz = (nz > 1) ? double(sz - 1) / double(nz - 1) : 0.0;
     const double ry = (ny > 1) ? double(sy - 1) / double(ny - 1) : 0.0;
     const double rx = (nx > 1) ? double(sx - 1) / double(nx - 1) : 0.0;
@@ -897,7 +941,13 @@ inline std::vector<double> load_init_sol_resampled(const std::string& path, size
             }
         }
     }
-    if (zero_origin_pin) out[0] = 0.0;
+    if (zero_origin_pin && nodes > 0) out[0] = 0.0;
+}
+
+inline std::vector<double> load_init_sol_resampled(const std::string& path, size_t nz, size_t ny, size_t nx,
+                                                   bool zero_origin_pin = true) {
+    std::vector<double> out;
+    load_init_sol_into(path, nz, ny, nx, out, zero_origin_pin);
     return out;
 }
 
@@ -1708,21 +1758,31 @@ inline CompactPackResult pack_winding_manifest_to_compact(
     return res;
 }
 
-inline BandIngestResult ingest_compact_manifest_band(
-    const std::string& compact_dir, size_t z0, size_t z1) {
+inline void ingest_compact_manifest_band_into(
+    const std::string& compact_dir, size_t z0, size_t z1, BandIngestResult& res) {
     const auto m = load_compact_manifest(compact_dir);
     check(z1 >= z0 + 1 && z1 <= m.full_nz, "invalid [z0, z1) for compact ingest");
     const size_t nz = z1 - z0, ny = m.full_ny, nx = m.full_nx, pl = ny * nx;
     const size_t nodes = nz * pl;
 
-    BandIngestResult res;
     res.nz = nz; res.ny = ny; res.nx = nx;
     res.ox = m.ox; res.oy = m.oy; res.oz = m.oz + double(z0) * m.sp; res.sp = m.sp;
-    res.Tx.assign(nodes, 0.0f);
-    res.Ty.assign(nodes, 0.0f);
-    res.Tz.assign(nodes, 0.0f);
-    res.W.assign(nodes, static_cast<float>(m.unobs_w));
-    res.O.assign(nodes, 0u);
+    res.tiles_used = 0; res.tiles_skipped_air = 0;
+    res.P.clear();
+    if (res.Tx.size() != nodes) res.Tx.resize(nodes);
+    if (res.Ty.size() != nodes) res.Ty.resize(nodes);
+    if (res.Tz.size() != nodes) res.Tz.resize(nodes);
+    if (res.W.size() != nodes) res.W.resize(nodes);
+    if (res.O.size() != nodes) res.O.resize(nodes);
+    const float unobs_f = static_cast<float>(m.unobs_w);
+    #pragma omp parallel for schedule(static)
+    for (size_t i = 0; i < nodes; ++i) {
+        res.Tx[i] = 0.0f;
+        res.Ty[i] = 0.0f;
+        res.Tz[i] = 0.0f;
+        res.W[i] = unobs_f;
+        res.O[i] = 0u;
+    }
 
     std::vector<uint8_t> covered(nz, 0u);
     for (const auto& sm : m.slabs) {
@@ -1795,6 +1855,12 @@ inline BandIngestResult ingest_compact_manifest_band(
     for (size_t z = 0; z < nz; ++z) {
         check(covered[z] != 0u, "compact manifest missing coverage at z=" + std::to_string(z0 + z));
     }
+}
+
+inline BandIngestResult ingest_compact_manifest_band(
+    const std::string& compact_dir, size_t z0, size_t z1) {
+    BandIngestResult res;
+    ingest_compact_manifest_band_into(compact_dir, z0, z1, res);
     return res;
 }
 

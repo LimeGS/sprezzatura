@@ -3073,5 +3073,22 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
   - Verified with `14/14 SELF_TEST=PASS` (`sm_75`), remote `sm_120` build,
     independent diff review (`Streaming Band Cleanup Diff Reviewer`:
     `APPROVE_WITH_MINOR_NOTES`), and `make check-fast`.
+- **Pass-1 physical coarse-to-band initialization & per-worker host scratch reuse:**
+  - Fixed Pass-1 Schwarz initialization in
+    `benchmarks/paris4/wsm_ridge_ingest.hpp`,
+    `benchmarks/paris4/wsm_ridge_common.hpp`, and
+    `benchmarks/paris4/wsm_ridge_global_cuda.cu` so `load_init_sol_into`
+    trilinearly samples `coarse_npy` at each band's physical coordinates
+    (`c_oz, c_oy, c_ox, c_sp -> cfg.oz, cfg.oy, cfg.ox, cfg.sp`) instead of
+    index-stretching the entire scroll into a single band.
+  - Added per-GPU-worker reusable `BandSolveScratch` (`ing` + `sol`), OpenMP
+    parallelization of `save_npy_f32` and `ingest_compact_manifest_band_into`
+    buffer initialization, worker-capped OpenMP thread count, skipped `wmin/wmax`
+    scans under `quiet_logs`, per-band timing logs, and a physical-init +
+    clamp/shrink regression check in Control `[14]`.
+  - Verified with `14/14 SELF_TEST=PASS` (`sm_75`), remote `sm_120` build,
+    independent diff review (`Phys-Init & Scratch Reuse Reviewer`:
+    `APPROVE_WITH_MINOR_NOTES`, Medium + Low notes addressed and rechecked),
+    and `make check-fast`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

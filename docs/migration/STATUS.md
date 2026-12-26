@@ -2860,5 +2860,26 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     `auto:3` `2x GTX 1660` E2E (`3/3 NUMERICAL_CHECKS_PASSED`,
     `max_error_sheets <= 0.0377`, `max_stretch <= 1.0070`): PASS. Independent
     diff review (`PHerc1447 Notebook Diff Reviewer`): `APPROVE`.
+- **Native multi-stage CLI benchmark (`sprezzatura benchmark`, local CPU
+  synthetic verification):**
+  - Added `engine/include/wf/benchmark.hpp`, `engine/src/workflow/benchmark.cpp`,
+    and CLI route `sprezzatura benchmark` (`apps/native/workflow.cpp`,
+    `apps/native/catalogue.json`, regenerated `commands.py`/`_queue_catalogue.py`,
+    added `"keep"` flag to `workflow.py:_FLAGS`, documented in
+    `docs/guides/operations/benchmark.md`).
+  - Measures all five compute-heavy stages (`winding`, `fibres`, `field`,
+    `mesh` with optional `--sheet-lock`, `slim` with `fibre-slim`/`slim`/
+    `cuda-slim`/`lscm`) for a configurable time budget (`--seconds`, default
+    `120` s), writes atomic `BENCHMARK.json` (`schema:
+    "sprezzatura-benchmark-v1"`, `scope: "performance_benchmark_only"`,
+    `physical_review: "unassessed"`), prints a summary table to `stderr`, and
+    extrapolates whole-scroll ETAs for the target `--scroll-shape` plus
+    standard presets (`PHerc1447`, `PHerc0175A`, `Paris4_fibres`).
+  - Verified locally with `workflow-benchmark`, `workflow-cli`, `workflow-sdk`
+    (3/3 PASS), Python SDK unit suite (48/48 PASS), `docs-audit-test` (PASS),
+    live 2 s CPU smoke, `make check-fast` (PASS on committed tree), and
+    independent diff review (`Benchmark Diff Reviewer`: all High/Medium/Low
+    findings + `STOPPED` fibres cancellation check fixed and rechecked). Real
+    GPU `winding`/`fibres`/`cuda-solver` benchmark run pending.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

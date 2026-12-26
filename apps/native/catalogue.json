@@ -3252,6 +3252,54 @@
    },
    "config": null,
    "guide": "docs/guides/field/native-reconstruct.md"
+  },
+  {
+   "command": [
+    "benchmark"
+   ],
+   "summary": "Measure per-stage throughput (winding, fibres, field, mesh, slim) for a target duration and extrapolate whole-scroll ETAs.",
+   "options": {
+    "output": {"type": "path", "required": true, "description": "New output directory for BENCHMARK.json and temporary scratch."},
+    "mode": {"type": "string", "required": false, "enum": ["synthetic", "real"], "description": "Use generated spiral data or a real CT scan.", "default": "synthetic"},
+    "stages": {"type": "string", "required": false, "description": "Comma-separated stages to measure (winding,fibres,field,mesh,slim).", "default": "winding,fibres,field,mesh,slim"},
+    "seconds": {"type": "number", "required": false, "description": "Target wall duration per stage in seconds.", "default": 120},
+    "ct": {"type": "path", "required": false, "description": "Input rank-3 ZYX CT scan for real mode."},
+    "at": {"type": "string", "required": false, "description": "Optional real crop centre as Z,Y,X."},
+    "voxel-um": {"type": "number", "required": false, "description": "CT voxel spacing in micrometres.", "default": 8.64},
+    "field-spacing-um": {"type": "number", "required": false, "description": "Field spacing in micrometres (defaults to wsm-ratio * voxel-um)."},
+    "scroll-shape": {"type": "string", "required": false, "description": "Target scroll CT shape Z,Y,X for synthetic ETA scaling.", "default": "12750,9376,9376"},
+    "scroll-turns": {"type": "integer", "required": false, "description": "Target scroll turn count for surface and SLIM ETA scaling.", "default": 50},
+    "occupied": {"type": "number", "required": false, "description": "Fixed papyrus occupancy fraction in (0, 1] (omit for measured 39-scroll band)."},
+    "air": {"type": "integer", "required": false, "description": "Air threshold for uint8 CT windows (0..254; -1 disables WSM air skip and maps to 0 for fibres).", "default": 0},
+    "provider": {"type": "path", "required": false, "description": "Absolute path to model worker executable (defaults to sprezzatura-nn beside the CLI)."},
+    "device": {"type": "string", "required": false, "description": "Inference device list (cpu, cuda:0[,cuda:1...]).", "default": "cpu"},
+    "solver-device": {"type": "string", "required": false, "description": "Field solver device (cpu or cuda:0).", "default": "cpu"},
+    "wsm": {"type": "path", "required": false, "description": "WSM checkpoint path (skips winding stage when omitted)."},
+    "wsm-sha256": {"type": "string", "required": false, "description": "WSM checkpoint SHA-256 or alias wsm-v3."},
+    "wsm-window": {"type": "integer", "required": false, "description": "WSM window side in CT voxels.", "default": 192},
+    "wsm-stride": {"type": "integer", "required": false, "description": "WSM window stride in CT voxels.", "default": 160},
+    "wsm-ratio": {"type": "integer", "required": false, "description": "CT voxels per field node.", "default": 2},
+    "wsm-batch": {"type": "integer", "required": false, "description": "WSM windows per batch.", "default": 2},
+    "fibres-model": {"type": "path", "required": false, "description": "Fibre model checkpoint path (skips fibres stage when omitted)."},
+    "fibres-sha256": {"type": "string", "required": false, "description": "Fibre checkpoint SHA-256 or alias fibre-v2."},
+    "tracer": {"type": "string", "required": false, "enum": ["ridge", "qual"], "description": "Fibre tracer selection.", "default": "ridge"},
+    "fibres-crop": {"type": "integer", "required": false, "description": "Fibre crop side in CT voxels.", "default": 384},
+    "fibres-window": {"type": "integer", "required": false, "description": "Fibre window side in CT voxels.", "default": 128},
+    "fibres-border": {"type": "integer", "required": false, "description": "Fibre window border in CT voxels.", "default": 16},
+    "fibres-batch": {"type": "integer", "required": false, "description": "Fibre windows per batch.", "default": 4},
+    "fibres-precision": {"type": "string", "required": false, "enum": ["bf16", "fp32"], "description": "Fibre inference precision."},
+    "field-nodes": {"type": "integer", "required": false, "description": "XY node extent of synthetic field benchmark grid.", "default": 64},
+    "preconditioner": {"type": "string", "required": false, "enum": ["amg", "geometric", "jacobi", "schwarz"], "description": "Field solver method (defaults to geometric on CUDA and amg on CPU)."},
+    "scroll-iterations": {"type": "integer", "required": false, "description": "Assumed whole-scroll field solver iterations (defaults to 60 for amg, 40 for geometric, 5000 for jacobi, 16 for schwarz)."},
+    "mesh-nodes": {"type": "integer", "required": false, "description": "XY node extent of synthetic mesh and SLIM grid.", "default": 64},
+    "sheet-lock": {"type": "flag", "required": false, "description": "Include bounded CT sheet locking in the mesh stage."},
+    "flatten": {"type": "string", "required": false, "enum": ["fibre-slim", "slim", "cuda-slim", "lscm"], "description": "Flattening method for the slim stage.", "default": "fibre-slim"},
+    "cudss": {"type": "path", "required": false, "description": "Trusted libwf_cudss.so library for cuda-slim."},
+    "pitch-um": {"type": "number", "required": false, "description": "Raster pitch in micrometres for SLIM rasterization timing."},
+    "keep": {"type": "flag", "required": false, "description": "Retain temporary scratch arrays and stage outputs."}
+   },
+   "config": null,
+   "guide": "docs/guides/operations/benchmark.md"
   }
  ]
 }

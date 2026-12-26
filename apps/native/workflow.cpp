@@ -36,6 +36,7 @@
 #include "wf/volume.hpp"
 #include "wf/prepare_grid.hpp"
 #include "wf/reconstruct.hpp"
+#include "wf/benchmark.hpp"
 #include "wf/sheet_extract.hpp"
 #include "worker.hpp"
 #include "worker_queue.hpp"
@@ -44,6 +45,7 @@
 #include <atomic>
 #include <charconv>
 #include <chrono>
+#include <cmath>
 #include <thread>
 #include <cerrno>
 #include <csignal>
@@ -251,7 +253,7 @@ struct Args {
             std::string key=argv[i], value;
             if (key=="--online" || key=="--once" || key=="--spiral" ||
                 key=="--stitch" || key=="--spill-rows" || key=="--audit" ||
-                key=="--sheet-lock") value="true";
+                key=="--sheet-lock" || key=="--keep") value="true";
             else {
                 if (!key.starts_with("--")) throw Error("expected --key value, got "+key);
                 ++i;
@@ -345,6 +347,12 @@ Vec parse_vec3(const std::string& text) {
     const auto vals=parse_doubles(text);
     if (vals.size()!=3) throw Error("expected X,Y,Z triple, got "+text);
     return {vals[0],vals[1],vals[2]};
+}
+
+std::array<std::size_t,3> parse_shape3(const std::string& text) {
+    const auto parts=split_tokens(text,',');
+    if (parts.size()!=3) throw Error("expected Z,Y,X triple, got "+text);
+    return {parse_index(parts[0]),parse_index(parts[1]),parse_index(parts[2])};
 }
 
 std::vector<Vec> parse_umbilicus(const std::string& text) {
@@ -840,6 +848,56 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
         if (!r.wsm.empty() || !r.fibres_model.empty()) r.provider=model_worker(args);
         args.check();
         return emit(reconstruct(r,o));
+    }
+    if (command=="benchmark") {
+        BenchmarkOptions b;
+        if (args.has("--mode")) b.mode=args.take("--mode");
+        if (args.has("--stages")) b.stages=split_tokens(args.take("--stages"),',');
+        if (args.has("--seconds")) b.seconds=parse_json(args.take("--seconds")).number();
+        if (args.has("--ct")) b.ct=args.take("--ct");
+        if (args.has("--at")) b.at=parse_shape3(args.take("--at"));
+        if (args.has("--voxel-um")) b.voxel_um=parse_json(args.take("--voxel-um")).number();
+        if (args.has("--field-spacing-um")) b.field_spacing_um=parse_json(args.take("--field-spacing-um")).number();
+        if (args.has("--scroll-shape")) b.scroll_shape=parse_shape3(args.take("--scroll-shape"));
+        if (args.has("--scroll-turns")) b.scroll_turns=parse_index(args.take("--scroll-turns"));
+        if (args.has("--occupied")) b.occupied=parse_json(args.take("--occupied")).number();
+        if (args.has("--air")) {
+            const double raw=parse_json(args.take("--air")).number();
+            if (!std::isfinite(raw) || std::floor(raw)!=raw || raw<-1.0 || raw>255.0)
+                throw Error("invalid --air (expected integer in -1..255)");
+            b.air=static_cast<int>(raw);
+        }
+        if (args.has("--device")) b.device=args.take("--device");
+        if (args.has("--solver-device")) b.solver_device=args.take("--solver-device");
+        if (args.has("--wsm")) b.wsm=args.take("--wsm");
+        if (args.has("--wsm-sha256")) b.wsm_sha256=args.take("--wsm-sha256");
+        if (args.has("--wsm-window")) b.wsm_window=parse_index(args.take("--wsm-window"));
+        if (args.has("--wsm-stride")) b.wsm_stride=parse_index(args.take("--wsm-stride"));
+        if (args.has("--wsm-ratio")) b.wsm_ratio=parse_index(args.take("--wsm-ratio"));
+        if (args.has("--wsm-batch")) b.wsm_batch=parse_index(args.take("--wsm-batch"));
+        if (args.has("--fibres-model")) b.fibres_model=args.take("--fibres-model");
+        if (args.has("--fibres-sha256")) b.fibres_sha256=args.take("--fibres-sha256");
+        if (args.has("--tracer")) b.tracer=args.take("--tracer");
+        if (args.has("--fibres-crop")) b.fibres_crop=parse_index(args.take("--fibres-crop"));
+        if (args.has("--fibres-window")) b.fibres_window=parse_index(args.take("--fibres-window"));
+        if (args.has("--fibres-border")) b.fibres_border=parse_index(args.take("--fibres-border"));
+        if (args.has("--fibres-batch")) b.fibres_batch=parse_index(args.take("--fibres-batch"));
+        if (args.has("--fibres-precision")) b.fibres_precision=args.take("--fibres-precision");
+        if (args.has("--field-nodes")) b.field_nodes=parse_index(args.take("--field-nodes"));
+        if (args.has("--preconditioner")) b.preconditioner=args.take("--preconditioner");
+        if (args.has("--scroll-iterations")) b.scroll_iterations=parse_index(args.take("--scroll-iterations"));
+        if (args.has("--mesh-nodes")) b.mesh_nodes=parse_index(args.take("--mesh-nodes"));
+        if (args.has("--sheet-lock")) { (void)args.take("--sheet-lock"); b.sheet_lock=true; }
+        if (args.has("--flatten")) b.flattening=args.take("--flatten");
+        if (args.has("--cudss")) b.cudss=args.take("--cudss");
+        if (args.has("--pitch-um")) b.pitch_um=parse_json(args.take("--pitch-um")).number();
+        if (args.has("--keep")) { (void)args.take("--keep"); b.keep=true; }
+        const bool need_wsm = !b.wsm.empty() && std::find(b.stages.begin(), b.stages.end(), "winding") != b.stages.end();
+        const bool need_fib = !b.fibres_model.empty() && std::find(b.stages.begin(), b.stages.end(), "fibres") != b.stages.end();
+        if (need_wsm || need_fib) b.provider=model_worker(args);
+        else if (args.has("--provider")) b.provider=args.take("--provider");
+        args.check();
+        return emit(benchmark(b,o));
     }
     if (scroll && command=="prepare") {
         auto config=args.take("--config");

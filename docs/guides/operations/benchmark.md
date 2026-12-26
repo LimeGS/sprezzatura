@@ -1,5 +1,49 @@
 # Stage benchmark
 
+Sprezzatura provides two native performance benchmark entry points:
+
+1. **`sprezzatura benchmark`** (built directly into the CLI): measures all five
+   compute-heavy pipeline stages (`winding`, `fibres`, `field`, `mesh`, `slim`)
+   for a configurable time budget per stage (`--seconds`, default `120` s),
+   writes `BENCHMARK.json`, prints a summary table to `stderr`, and extrapolates
+   whole-scroll ETAs for both the custom target `--scroll-shape` and standard
+   scroll presets (`PHerc1447`, `PHerc0175A`, `Paris4_fibres`).
+2. **`build/benchmarks/bench`** ([`tools/repo/bench.cpp`](../../../tools/repo/bench.cpp)):
+   external harness focused on `fibres`, `winding`, and `coarse` PCG rates.
+
+## Built-in CLI command (`sprezzatura benchmark`)
+
+| Stage | Work measured | Key throughput metric | Whole-scroll extrapolation |
+| --- | --- | --- | --- |
+| `winding` | WSM v3 inference (`winding_stream`) across `192^3` windows | `windows_per_second`, bytes/window | `scroll_seconds` (`min/p10/mean/p90/max` occupancy) and raw `.npz` GB |
+| `fibres` | Fibre presence inference and ridge/qual tracing (`fibre_stream`) | `presence_windows_per_second`, `stream_windows_per_second`, `trace_seconds_per_block_thread` | `scroll_seconds_presence_stream`, `scroll_seconds_trace_floor`, `scroll_seconds` |
+| `field` | 3D cylindrical spiral grid prepare and solve (`amg`, `geometric`, `jacobi`, or `schwarz`; auto-selects `geometric` on CUDA, `amg` on CPU) | `prepare_nodes_per_second`, `node_iterations_per_second` | `scroll_seconds_prepare`, `scroll_seconds_solve`, `scroll_seconds` |
+| `mesh` | Dual Surface Nets extraction and optional `--sheet-lock` | `cells_per_second`, `faces_per_second`, `seconds_per_million_faces` | `per_turn_seconds` and `scroll_seconds` (`--scroll-turns`) |
+| `slim` | `fibre-slim`, `slim`, `cuda-slim`, or `lscm` flattening and rasterization | `faces_per_second`, `face_iterations_per_second`, `pixels_per_second` | `per_turn_seconds` and `scroll_seconds` (`--scroll-turns`) |
+
+Inference stages (`winding` and `fibres`) are automatically marked `SKIPPED`
+when `--wsm` or `--fibres-model` is omitted, so CPU-only or no-weights runs
+measure `field`, `mesh`, and `slim` immediately.
+
+```sh
+# Quick synthetic baseline without checkpoints (field, mesh, slim; 30 s per stage).
+sprezzatura benchmark --output bench-quick --seconds 30 \
+    --scroll-shape 24300,6400,6400 --voxel-um 8.64 --field-spacing-um 17.28
+
+# Full five-stage GPU baseline (2 minutes per stage, 4 GPUs for WSM/fibres).
+sprezzatura benchmark --output bench-gpu --seconds 120 \
+    --device cuda:0,cuda:1,cuda:2,cuda:3 --solver-device cuda:0 \
+    --wsm /weights/winding_surface_model_v3.pt \
+    --fibres-model /weights/fibre-unet.pt \
+    --sheet-lock --scroll-shape 24300,6400,6400 --voxel-um 8.64 --field-spacing-um 17.28
+```
+
+Use `--mode real --ct /data/scroll.zarr/0` to measure inference on real CT crops
+and scale directly to the real scan dimensions. Pass `--occupied X` to replace
+the 39-scroll occupancy band with a measured occupancy fraction.
+
+## External harness (`build/benchmarks/bench`)
+
 The [stage benchmark](../../../tools/repo/bench.cpp) measures the throughput of the three heavy stages on one
 machine in a few minutes. Run it on each setup and compare the `bench.json`
 files. It scales each rate to a whole scroll.

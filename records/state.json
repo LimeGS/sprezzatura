@@ -9743,6 +9743,27 @@
         },
         "independent_diff_review": "APPROVE_WITH_MINOR_NOTES (Phase A/B & Superband Diff Reviewer; 2 High, 3 Medium, 2 Low fixes + jq -e hardening applied and rechecked); APPROVE (PHerc1447 Notebook Diff Reviewer on out-of-the-box PHerc1447 + CUDA_DEVICES=auto + SUPERBAND_Z=1024 + TARGET_LEVELS=auto:3 notebook defaults and 3-mesh 2x GTX 1660 E2E)",
         "real_pherc1447_gpu_run": "PENDING"
+      },
+      "native_cli_benchmark_local": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "4552527",
+        "verification_scope": "LOCAL_CPU_SYNTHETIC_AND_UNIT_ONLY",
+        "changes": [
+          "engine/include/wf/benchmark.hpp & engine/src/workflow/benchmark.cpp: native 5-stage time-bounded performance benchmark (winding, fibres, field, mesh, slim), streaming uint8 NPY synthetic CT writer, RAII cleanup guards, atomic BENCHMARK.json, and whole-scroll ETA extrapolations (target + PHerc1447/PHerc0175A/Paris4_fibres)",
+          "apps/native/workflow.cpp, apps/native/catalogue.json, python/sprezzatura/src/sprezzatura/{workflow.py,commands.py,_queue_catalogue.py}, docs/guides/operations/benchmark.md: CLI route, SDK wrapper & _FLAGS keep support, and docs"
+        ],
+        "tests": {
+          "ctest_benchmark_cli_sdk": "PASS (workflow-benchmark, workflow-cli, workflow-sdk 3/3)",
+          "sdk_unit": "PASS (48/48)",
+          "docs_audit_test": "PASS",
+          "cpu_smoke_2s": "PASS (field 0.8 Mnode-it/s, mesh 119.7 kface/s, slim 87.5 kface/s, status=COMPLETE, scope=performance_benchmark_only, physical_review=unassessed)",
+          "check_fast": "PASS"
+        },
+        "independent_diff_review": "Benchmark Diff Reviewer: all High (workflow.py _FLAGS keep, CUDA geometric auto-preconditioner, fibres air/window/border validation, vertices_total), Medium (WSM lattice alignment, RAII cleanup, streaming NPY, STOPPED/PAUSED cancellation), and Low findings fixed and rechecked",
+        "real_gpu_5stage_benchmark_run": "PENDING"
       }
     }
   }

@@ -1320,6 +1320,21 @@ class GeneratedCommands(unittest.TestCase):
         with self.assertRaises(TypeError):
             workflow.run("verify", output="x", chunk=True)
 
+    def test_benchmark_wrapper_handles_flags_and_defaults(self):
+        seen = []
+        with patch.object(
+            workflow, "run_words", lambda words, check: seen.append(words)
+        ):
+            commands.benchmark(output="bench_out", seconds=10, sheet_lock=True, keep=False)
+            commands.benchmark(output="bench_keep", keep=True, solver_device="cuda:0")
+        self.assertEqual(
+            seen,
+            [
+                ["benchmark", "--output", "bench_out", "--seconds", "10", "--sheet-lock"],
+                ["benchmark", "--output", "bench_keep", "--solver-device", "cuda:0", "--keep"],
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

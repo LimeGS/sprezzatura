@@ -3258,9 +3258,138 @@ def reconstruct(
     )
 
 
+def benchmark(
+    *,
+    output: str | os.PathLike[str],
+    mode: Literal["synthetic", "real"] | None = None,
+    stages: str | None = None,
+    seconds: float | None = None,
+    ct: str | os.PathLike[str] | None = None,
+    at: str | None = None,
+    voxel_um: float | None = None,
+    field_spacing_um: float | None = None,
+    scroll_shape: str | None = None,
+    scroll_turns: int | None = None,
+    occupied: float | None = None,
+    air: int | None = None,
+    provider: str | os.PathLike[str] | None = None,
+    device: str | list[str] | None = None,
+    solver_device: str | None = None,
+    wsm: str | os.PathLike[str] | None = None,
+    wsm_sha256: str | None = None,
+    wsm_window: int | None = None,
+    wsm_stride: int | None = None,
+    wsm_ratio: int | None = None,
+    wsm_batch: int | None = None,
+    fibres_model: str | os.PathLike[str] | None = None,
+    fibres_sha256: str | None = None,
+    tracer: Literal["ridge", "qual"] | None = None,
+    fibres_crop: int | None = None,
+    fibres_window: int | None = None,
+    fibres_border: int | None = None,
+    fibres_batch: int | None = None,
+    fibres_precision: Literal["bf16", "fp32"] | None = None,
+    field_nodes: int | None = None,
+    preconditioner: Literal["amg", "geometric", "jacobi", "schwarz"] | None = None,
+    scroll_iterations: int | None = None,
+    mesh_nodes: int | None = None,
+    sheet_lock: bool = False,
+    flatten: Literal["fibre-slim", "slim", "cuda-slim", "lscm"] | None = None,
+    cudss: str | os.PathLike[str] | None = None,
+    pitch_um: float | None = None,
+    keep: bool = False,
+    check: bool = True,
+) -> Result:
+    """`sprezzatura benchmark`: Measure per-stage throughput (winding, fibres, field, mesh, slim) for a target duration and extrapolate whole-scroll ETAs.
+    Guide: docs/guides/operations/benchmark.md.
+
+    output: --output. New output directory for BENCHMARK.json and temporary scratch. Required.
+    mode: --mode. Use generated spiral data or a real CT scan. Default synthetic.
+    stages: --stages. Comma-separated stages to measure (winding,fibres,field,mesh,slim). Default winding,fibres,field,mesh,slim.
+    seconds: --seconds. Target wall duration per stage in seconds. Default 120.
+    ct: --ct. Input rank-3 ZYX CT scan for real mode.
+    at: --at. Optional real crop centre as Z,Y,X.
+    voxel_um: --voxel-um. CT voxel spacing in micrometres. Default 8.64.
+    field_spacing_um: --field-spacing-um. Field spacing in micrometres (defaults to wsm-ratio * voxel-um).
+    scroll_shape: --scroll-shape. Target scroll CT shape Z,Y,X for synthetic ETA scaling. Default 12750,9376,9376.
+    scroll_turns: --scroll-turns. Target scroll turn count for surface and SLIM ETA scaling. Default 50.
+    occupied: --occupied. Fixed papyrus occupancy fraction in (0, 1] (omit for measured 39-scroll band).
+    air: --air. Air threshold for uint8 CT windows (0..254; -1 disables WSM air skip and maps to 0 for fibres). Default 0.
+    provider: --provider. Absolute path to model worker executable (defaults to sprezzatura-nn beside the CLI).
+    device: --device. Inference device list (cpu, cuda:0[,cuda:1...]). Default cpu.
+    solver_device: --solver-device. Field solver device (cpu or cuda:0). Default cpu.
+    wsm: --wsm. WSM checkpoint path (skips winding stage when omitted).
+    wsm_sha256: --wsm-sha256. WSM checkpoint SHA-256 or alias wsm-v3.
+    wsm_window: --wsm-window. WSM window side in CT voxels. Default 192.
+    wsm_stride: --wsm-stride. WSM window stride in CT voxels. Default 160.
+    wsm_ratio: --wsm-ratio. CT voxels per field node. Default 2.
+    wsm_batch: --wsm-batch. WSM windows per batch. Default 2.
+    fibres_model: --fibres-model. Fibre model checkpoint path (skips fibres stage when omitted).
+    fibres_sha256: --fibres-sha256. Fibre checkpoint SHA-256 or alias fibre-v2.
+    tracer: --tracer. Fibre tracer selection. Default ridge.
+    fibres_crop: --fibres-crop. Fibre crop side in CT voxels. Default 384.
+    fibres_window: --fibres-window. Fibre window side in CT voxels. Default 128.
+    fibres_border: --fibres-border. Fibre window border in CT voxels. Default 16.
+    fibres_batch: --fibres-batch. Fibre windows per batch. Default 4.
+    fibres_precision: --fibres-precision. Fibre inference precision.
+    field_nodes: --field-nodes. XY node extent of synthetic field benchmark grid. Default 64.
+    preconditioner: --preconditioner. Field solver method (defaults to geometric on CUDA and amg on CPU).
+    scroll_iterations: --scroll-iterations. Assumed whole-scroll field solver iterations (defaults to 60 for amg, 40 for geometric, 5000 for jacobi, 16 for schwarz).
+    mesh_nodes: --mesh-nodes. XY node extent of synthetic mesh and SLIM grid. Default 64.
+    sheet_lock: --sheet-lock. Include bounded CT sheet locking in the mesh stage.
+    flatten: --flatten. Flattening method for the slim stage. Default fibre-slim.
+    cudss: --cudss. Trusted libwf_cudss.so library for cuda-slim.
+    pitch_um: --pitch-um. Raster pitch in micrometres for SLIM rasterization timing.
+    keep: --keep. Retain temporary scratch arrays and stage outputs.
+    """
+    return _run(
+        "benchmark",
+        output=output,
+        mode=mode,
+        stages=stages,
+        seconds=seconds,
+        ct=ct,
+        at=at,
+        voxel_um=voxel_um,
+        field_spacing_um=field_spacing_um,
+        scroll_shape=scroll_shape,
+        scroll_turns=scroll_turns,
+        occupied=occupied,
+        air=air,
+        provider=provider,
+        device=device,
+        solver_device=solver_device,
+        wsm=wsm,
+        wsm_sha256=wsm_sha256,
+        wsm_window=wsm_window,
+        wsm_stride=wsm_stride,
+        wsm_ratio=wsm_ratio,
+        wsm_batch=wsm_batch,
+        fibres_model=fibres_model,
+        fibres_sha256=fibres_sha256,
+        tracer=tracer,
+        fibres_crop=fibres_crop,
+        fibres_window=fibres_window,
+        fibres_border=fibres_border,
+        fibres_batch=fibres_batch,
+        fibres_precision=fibres_precision,
+        field_nodes=field_nodes,
+        preconditioner=preconditioner,
+        scroll_iterations=scroll_iterations,
+        mesh_nodes=mesh_nodes,
+        sheet_lock=sheet_lock,
+        flatten=flatten,
+        cudss=cudss,
+        pitch_um=pitch_um,
+        keep=keep,
+        check=check,
+    )
+
+
 __all__ = [
     "assemble_patches",
     "audit_surface",
+    "benchmark",
     "build_pyramid",
     "build_ranges",
     "calibrate_spiral",

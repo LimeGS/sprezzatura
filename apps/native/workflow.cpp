@@ -253,7 +253,8 @@ struct Args {
             std::string key=argv[i], value;
             if (key=="--online" || key=="--once" || key=="--spiral" ||
                 key=="--stitch" || key=="--spill-rows" || key=="--audit" ||
-                key=="--sheet-lock" || key=="--keep") value="true";
+                key=="--sheet-lock" || key=="--keep" || key=="--json" ||
+                key=="--heartbeats") value="true";
             else {
                 if (!key.starts_with("--")) throw Error("expected --key value, got "+key);
                 ++i;
@@ -482,15 +483,19 @@ int emit_to(std::ostream& out,std::string& reported,const std::string& json,int 
 }
 
 // Monitoring must not block the science. Report a log that cannot open.
-void start_log(const std::string& command,const Path& output) {
+void start_log(const std::string& command,const Path& output,int argc,char** argv) {
     try {
         const auto file=events::log_path(output);
         if (file.empty()) return;
-        events::open(file,command,binary_hash(),output,workflow_event_limits());
+        auto limits=workflow_event_limits();
+        limits.argv.reserve(static_cast<std::size_t>(std::max(0,argc)));
+        for (int i=1;i<argc;++i) limits.argv.emplace_back(argv[i]);
+        events::open(file,command,binary_hash(),output,limits);
     } catch (const std::invalid_argument&) {
         throw;
     } catch (const std::exception& e) {
-        std::cerr << "sprezzatura: " << e.what() << '\n';
+        std::cerr << events::format_log_line(events::Level::warn,"events",
+                     std::string("sprezzatura: ") + e.what()) << '\n';
     }
 }
 int dispatch(int argc,char** argv,std::ostream& out,std::string& reported);
@@ -569,12 +574,14 @@ int main(int argc,char** argv) {
         const auto kind=error_class(e), text=error_text(e);
         events::error(text,kind);
         events::close("error",1,reported);
-        std::cerr << "sprezzatura: " << kind << " error: " << text << '\n';
+        std::cerr << events::format_log_line(events::Level::error,"cli",
+                     "sprezzatura: " + kind + " error: " + text) << '\n';
         return 1;
     } catch (...) {
         events::error("unknown failure","failure");
         events::close("error",1,reported);
-        std::cerr << "sprezzatura: failure error: unknown failure\n";
+        std::cerr << events::format_log_line(events::Level::error,"cli",
+                     "sprezzatura: failure error: unknown failure") << '\n';
         return 1;
     }
 }
@@ -696,7 +703,7 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
         args.check();
         return emit(inspect_source(command,path));
     }
-    if (command=="monitor" || command=="report") {
+    if (command=="monitor" || command=="report" || command=="logs") {
         if (args.has("--log")==args.has("--output")) throw Error("expected exactly one of --output and --log");
         Path log;
         if (args.has("--log")) log=fs::absolute(args.take("--log"));
@@ -708,6 +715,27 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
         if (command=="report") {
             args.check();
             return emit(events::report(log));
+        }
+        if (command=="logs") {
+            events::LogFilter filter;
+            if (args.has("--level")) filter.min_level=events::parse_level(args.take("--level"));
+            if (args.has("--attempt")) {
+                const auto raw=args.take("--attempt");
+                if (raw=="all") filter.attempt=0;
+                else {
+                    const auto n=parse_index(raw);
+                    if (n==0) throw Error("attempt must be >= 1 or 'all'");
+                    filter.attempt=n;
+                }
+            }
+            if (args.has("--stage")) filter.stage=args.take("--stage");
+            if (args.has("--component")) filter.component=args.take("--component");
+            if (args.has("--json")) { (void)args.take("--json"); filter.json=true; }
+            if (args.has("--heartbeats")) { (void)args.take("--heartbeats"); filter.include_heartbeats=true; }
+            args.check();
+            out << events::format_logs(log,filter) << std::flush;
+            if (!out) throw std::runtime_error("cannot write logs");
+            return 0;
         }
         const bool once=args.has("--once");
         if (once) args.take("--once");
@@ -751,38 +779,71 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
     o.output=fs::canonical(requested.parent_path())/requested.filename();
     // Read-only commands leave no record beside the workflow.
     if (command!="status" && command!="verify")
-        start_log(scroll?"scroll "+command:prepared?"prepared "+command:command,o.output);
+        start_log(scroll?"scroll "+command:prepared?"prepared "+command:command,o.output,argc,argv);
     if (geometry_operation(operation)) {
         const Path config=fs::absolute(args.take("--config"));
         args.check();
-        return emit(evaluate_geometry(operation,read_json(config),config.parent_path(),o.output));
+        events::Stage watched(operation);
+        events::log_info(operation,"starting geometry operation",
+                         R"({"config":)" + quote_json(config.string()) + R"(,"output":)" + quote_json(o.output.string()) + "}");
+        const auto res=evaluate_geometry(operation,read_json(config),config.parent_path(),o.output);
+        events::log_info(operation,"completed geometry operation",res);
+        watched.done("ok");
+        return emit(res);
     }
     if (command=="recover-field") {
         const auto config=args.take("--config");
         args.check();
-        return emit(recover_field(config,o.output,binary_hash()));
+        events::Stage watched(command);
+        events::log_info(command,"starting field recovery",R"({"config":)" + quote_json(config) + "}");
+        const auto res=recover_field(config,o.output,binary_hash());
+        events::log_info(command,"completed field recovery",res);
+        watched.done("ok");
+        return emit(res);
     }
     if (command=="build-pyramid") {
         const auto dir=args.take("--component");
         args.check();
-        return emit(build_pyramid(dir,o.output));
+        events::Stage watched(command);
+        events::log_info(command,"building image pyramid",R"({"component":)" + quote_json(dir) + "}");
+        const auto res=build_pyramid(dir,o.output);
+        events::log_info(command,"completed image pyramid",res);
+        watched.done("ok");
+        return emit(res);
     }
     if (command=="decimate-obj") {
         const auto input=args.take("--input");
         const auto factor=parse_json(args.take("--factor")).size_value();
         args.check();
-        return emit(decimate_obj(input,o.output,factor));
+        events::Stage watched(command);
+        events::log_info(command,"decimating mesh",
+                         R"({"input":)" + quote_json(input) + R"(,"factor":)" + std::to_string(factor) + "}");
+        const auto res=decimate_obj(input,o.output,factor);
+        events::log_info(command,"completed mesh decimation",res);
+        watched.done("ok");
+        return emit(res);
     }
     if (command=="cut-handles") {
         const auto input=args.take("--input");
         const double width=args.has("--collar")?parse_json(args.take("--collar")).number():0.25;
         args.check();
-        return emit(prepare_handles(input,o.output,width));
+        events::Stage watched(command);
+        events::log_info(command,"cutting mesh handles",R"({"input":)" + quote_json(input) + "}");
+        const auto res=prepare_handles(input,o.output,width);
+        events::log_info(command,"completed handle cuts",res);
+        watched.done("ok");
+        return emit(res);
     }
     if (auto op=operations.find(command); op!=operations.end()) {
         const auto config=args.take("--config");
         args.check();
-        return emit(op->second(config,o.output));
+        events::Stage watched(command);
+        events::log_info(command,"starting operation",
+                         R"({"config":)" + quote_json(config) + R"(,"output":)" + quote_json(o.output.string()) + "}");
+        const auto res=op->second(config,o.output);
+        events::log_info(command,"completed operation",res);
+        watched.done("ok");
+        return emit(res);
     }
     if (command=="demo") { args.check(); return emit(demo(o.output)); }
     if (command=="status") { args.check(); return emit(wf::flow::status(o.output)); }

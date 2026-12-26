@@ -52,6 +52,29 @@ double now() {
     return std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
 }
 
+Level record_level(const Json& r) {
+    if (r.has("level") && r.at("level").is_string()) {
+        try { return parse_level(r.at("level").str()); }
+        catch (const std::invalid_argument&) {}
+    }
+    const auto& ev = r.at("event").str();
+    if (ev == "crash") return Level::critical;
+    if (ev == "error") return Level::error;
+    if (ev == "warning") return Level::warn;
+    if (ev == "heartbeat") return Level::debug;
+    if (ev == "stage.end" && r.has("status") && r.at("status").is_string()) {
+        const auto& st = r.at("status").str();
+        if (st == "failed") return Level::error;
+        if (st == "paused") return Level::warn;
+    }
+    if (ev == "run.end" && r.has("status") && r.at("status").is_string()) {
+        const auto& st = r.at("status").str();
+        if (st == "error") return Level::error;
+        if (st != "ok") return Level::warn;
+    }
+    return Level::info;
+}
+
 struct StageRun {
     std::string name, status;
     double start = 0, seconds = -1;
@@ -59,7 +82,7 @@ struct StageRun {
 
 struct Attempt {
     std::uint64_t number = 0, pid = 0;
-    std::string command, host, start_time, last_time, watchdog;
+    std::string command, host, start_time, last_time, watchdog, log_level;
     double start = 0, last = 0, heartbeat_seconds = 30, stall_seconds = 0;
     bool ended = false, crashed = false;
     std::string status, result, error, error_class;
@@ -76,6 +99,7 @@ struct Attempt {
     double activity = 0;
     Json heartbeat;
     std::map<std::string, std::uint64_t> warnings;
+    std::map<std::string, std::uint64_t> log_counts;
     std::set<std::string> active;
     Object last_warning;
     std::uint64_t peak_rss = 0, min_disk = UINT64_MAX, min_memory = UINT64_MAX;
@@ -110,6 +134,7 @@ void feed(History& h, const Json& r) {
         a.host = r.at("host").str();
         a.pid = r.at("pid").size_value();
         a.watchdog = r.at("watchdog").str();
+        if (r.has("log_level") && r.at("log_level").is_string()) a.log_level = r.at("log_level").str();
         a.heartbeat_seconds = r.at("heartbeat_seconds").number();
         a.stall_seconds = r.at("stall_seconds").number();
         if (!h.attempts.emplace(number, std::move(a)).second)
@@ -121,6 +146,12 @@ void feed(History& h, const Json& r) {
     if (event == "crash") {
         a.signal = r.at("signal").integer();
         a.crashed = true;
+        if (r.has("time") && r.at("time").is_string()) {
+            try {
+                a.last_time = r.at("time").str();
+                a.last = epoch(a.last_time);
+            } catch (const std::exception&) {}
+        }
         return;
     }
     a.last_time = r.at("time").str();
@@ -170,6 +201,9 @@ void feed(History& h, const Json& r) {
         a.last_warning = Object{{"kind", text(kind)}, {"message", r.at("message")}, {"time", r.at("time")}};
     } else if (event == "recovered") {
         a.active.erase(r.at("kind").str());
+    } else if (event == "log") {
+        const auto lvl = std::string(level_name(record_level(r)));
+        ++a.log_counts[lvl];
     } else if (event == "error") {
         if (a.error.empty()) {
             a.error = r.at("message").str();
@@ -257,6 +291,64 @@ std::string bytes(double n) {
     char out[32];
     std::snprintf(out, sizeof out, "%.1f %s", n, units[u]);
     return out;
+}
+
+std::string render_record_text(const Json& r) {
+    const std::string ts = r.has("time") && r.at("time").is_string() ? r.at("time").str() : "0000-00-00T00:00:00.000Z";
+    const Level lvl = record_level(r);
+    const std::string& ev = r.at("event").str();
+    std::string comp = ev;
+    if (r.has("component") && r.at("component").is_string() && !r.at("component").str().empty())
+        comp = r.at("component").str();
+    else if (r.has("stage") && r.at("stage").is_string() && !r.at("stage").str().empty())
+        comp = r.at("stage").str();
+
+    std::ostringstream out;
+    out << ts << " [" << level_name(lvl) << "] [a" << r.at("attempt").size_value() << "] [" << comp << "] ";
+    if (ev == "log") {
+        out << (r.has("message") && r.at("message").is_string() ? r.at("message").str() : "");
+        if (r.has("fields") && r.at("fields").is_object()) out << ' ' << r.at("fields").dump();
+    } else if (ev == "run.start") {
+        out << "run.start command=" << r.at("command").str() << " pid=" << r.at("pid").size_value()
+            << " host=" << r.at("host").str() << " output=" << r.at("output").str();
+        if (r.has("log_level") && r.at("log_level").is_string()) out << " log_level=" << r.at("log_level").str();
+        if (r.has("argv") && r.at("argv").is_array()) out << " argv=" << r.at("argv").dump();
+    } else if (ev == "run.end") {
+        out << "run.end status=" << r.at("status").str() << " exit_code=" << r.at("exit_code").integer();
+        if (r.has("result") && r.at("result").is_string() && !r.at("result").str().empty())
+            out << " result=" << r.at("result").str();
+        if (r.has("seconds") && r.at("seconds").is_number()) out << " seconds=" << r.at("seconds").dump();
+    } else if (ev == "stage.start") {
+        out << "stage.start stage=" << r.at("stage").str();
+    } else if (ev == "stage.end") {
+        out << "stage.end stage=" << r.at("stage").str() << " status=" << r.at("status").str();
+    } else if (ev == "progress") {
+        out << "progress " << r.at("done").size_value();
+        if (r.at("total").size_value()) out << '/' << r.at("total").size_value();
+        if (r.has("residual")) {
+            out << " residual=" << (r.at("residual").is_null() ? std::string("nonfinite") : r.at("residual").dump());
+        }
+    } else if (ev == "warning") {
+        out << "warning[" << r.at("kind").str() << "] " << r.at("message").str()
+            << " action=" << r.at("action").str();
+    } else if (ev == "recovered") {
+        out << "recovered[" << r.at("kind").str() << "]";
+    } else if (ev == "error") {
+        if (r.has("class") && r.at("class").is_string()) out << r.at("class").str() << " error: ";
+        else out << "error: ";
+        out << r.at("message").str();
+    } else if (ev == "crash") {
+        out << "crash signal=" << r.at("signal").integer();
+    } else if (ev == "heartbeat") {
+        out << "heartbeat progress_age_s=" << r.at("progress_age_s").dump();
+        if (r.has("rss_bytes") && r.at("rss_bytes").is_number())
+            out << " rss=" << bytes(r.at("rss_bytes").number());
+        if (r.has("disk_free_bytes") && r.at("disk_free_bytes").is_number())
+            out << " disk_free=" << bytes(r.at("disk_free_bytes").number());
+    } else {
+        out << ev;
+    }
+    return out.str();
 }
 }  // namespace
 
@@ -373,6 +465,7 @@ std::string report(const Path& log) {
     Json::List attempts;
     double total = 0;
     std::map<std::string, std::uint64_t> warnings;
+    std::map<std::string, std::uint64_t> total_logs;
     for (const auto& [number, a] : h.attempts) {
         const auto current = state(a, at);
         const bool open = current == "running" || current == "warning" || current == "unknown";
@@ -387,6 +480,14 @@ std::string report(const Path& log) {
                  {"started", text(a.start_time)}, {"last_record", text(a.last_time)},
                  {"seconds", secs(seconds)}, {"state", text(current)},
                  {"stages", stages(a, at, open)}, {"warnings", Json(std::move(kinds))}};
+        if (!a.log_counts.empty()) {
+            Object lc;
+            for (const auto& [lvl, count] : a.log_counts) {
+                lc[lvl] = whole(count);
+                total_logs[lvl] += count;
+            }
+            o["log_counts"] = Json(std::move(lc));
+        }
         if (a.ended) {
             o["exit_code"] = whole(static_cast<std::uint64_t>(a.exit_code));
             o["result"] = text(a.result);
@@ -407,7 +508,54 @@ std::string report(const Path& log) {
              {"state", attempts.back().at("state")}, {"attempts", Json(std::move(attempts))},
              {"total_seconds", secs(total)}, {"warnings", Json(std::move(totals))},
              {"first_error", h.first_error}, {"skipped_lines", whole(h.skipped)}};
+    if (!total_logs.empty()) {
+        Object lc;
+        for (const auto& [lvl, count] : total_logs) lc[lvl] = whole(count);
+        o["log_counts"] = Json(std::move(lc));
+    }
     return Json(std::move(o)).dump();
+}
+
+std::string format_logs(const Path& log, const LogFilter& filter) {
+    const auto h = read(log);
+    const std::uint64_t target_attempt = filter.attempt.has_value()
+                                             ? *filter.attempt
+                                             : h.attempts.rbegin()->first;
+    std::ifstream in(log);
+    if (!in) throw std::runtime_error("cannot read event log " + log.string());
+    std::ostringstream out;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (line.empty() || in.eof()) continue;
+        Json r;
+        try {
+            r = parse_json(line);
+            if (r.at("v").integer() != 1) continue;
+        } catch (const std::exception&) {
+            continue;
+        }
+        const auto attempt = r.at("attempt").size_value();
+        if (target_attempt != 0 && attempt != target_attempt) continue;
+        const auto& ev = r.at("event").str();
+        if (!filter.json && !filter.include_heartbeats && ev == "heartbeat") continue;
+        const Level lvl = record_level(r);
+        if (static_cast<int>(lvl) < static_cast<int>(filter.min_level)) continue;
+        if (!filter.stage.empty()) {
+            const std::string st = r.has("stage") && r.at("stage").is_string() ? r.at("stage").str() : std::string();
+            if (st != filter.stage) continue;
+        }
+        if (!filter.component.empty()) {
+            std::string comp = ev;
+            if (r.has("component") && r.at("component").is_string() && !r.at("component").str().empty())
+                comp = r.at("component").str();
+            else if (r.has("stage") && r.at("stage").is_string() && !r.at("stage").str().empty())
+                comp = r.at("stage").str();
+            if (!comp.starts_with(filter.component)) continue;
+        }
+        if (filter.json) out << line << '\n';
+        else out << render_record_text(r) << '\n';
+    }
+    return out.str();
 }
 
 }  // namespace wf::flow::events

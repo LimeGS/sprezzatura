@@ -1,4 +1,5 @@
 #include "wf/prepare_grid.hpp"
+#include "wf/events.hpp"
 #include "wf/arrays.hpp"
 #include "qual_pages.hpp"
 #include "fibre_pair_pages.hpp"
@@ -1168,8 +1169,20 @@ std::string scroll_prepare(const Path& config,const RunOptions& options) {
         if (item.path().filename().string().starts_with("block-")) ++existing;
     check(existing<=plan.blocks && (!sealed || existing==plan.blocks),"invalid preparation history");
     std::string chain=file_hash(identity);
+    events::Stage watched("scroll.prepare");
+    events::log_info("scroll.prepare", "starting grid observation preparation",
+                     R"({"blocks":)" + std::to_string(plan.blocks) +
+                     R"(,"existing_blocks":)" + std::to_string(existing) +
+                     R"(,"nodes":)" + std::to_string(plan.count) +
+                     R"(,"winding_tiles":)" + std::to_string(plan.blobs.size()) +
+                     R"(,"inpaint_passes":)" + std::to_string(plan.inpaint_target_passes) +
+                     R"(,"sealed":)" + (sealed ? "true" : "false") + "}");
     const auto stop=[&] {return !sealed && ((options.stop && options.stop()) || present(root/"STOP"));};
     auto pause=[&] {
+        events::log_warn("scroll.prepare", "preparation paused",
+                         R"({"prepared_blocks":)" + std::to_string(done) +
+                         R"(,"blocks":)" + std::to_string(plan.blocks) + "}");
+        watched.done("paused");
         return Json(Object{{"status",Json(std::string("PAUSED"))},{"blocks",number(plan.blocks)},
                            {"prepared_blocks",number(done)}}).dump();
     };
@@ -1252,6 +1265,7 @@ std::string scroll_prepare(const Path& config,const RunOptions& options) {
             ++done;
         }
         wave+=step_w;
+        events::progress("prepare.blocks", done, plan.blocks);
     }
     if (plan.fast_fsync && existing<plan.blocks) raw.sync_all();
     if (sealed) {
@@ -1265,6 +1279,8 @@ std::string scroll_prepare(const Path& config,const RunOptions& options) {
               receipt.dump()==completed(plan,output,chain,receipt.at("observed_nodes").size_value()).dump(),
               "changed output");
         plan.confirm();
+        events::log_info("scroll.prepare", "verified sealed preparation workspace", receipt.dump());
+        watched.done("ok");
         return receipt.dump();
     }
 
@@ -1491,6 +1507,8 @@ std::string scroll_prepare(const Path& config,const RunOptions& options) {
     plan.confirm();
     if (stop()) return pause();
     stage.publish(output);
+    events::log_info("scroll.prepare", "grid preparation complete", receipt.dump());
+    watched.done("ok");
     return receipt.dump();
 }
 } // namespace wf::flow

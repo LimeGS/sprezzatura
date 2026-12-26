@@ -4,7 +4,9 @@
 // model worker per device over a private duplex socket at the child's fd 0.
 #include "arrays_detail.hpp"
 #include "stream_devices.hpp"
+#include "subprocess_log.hpp"
 #include "unique_fd.hpp"
+#include "wf/events.hpp"
 #include <cstdlib>
 
 #include <cerrno>
@@ -97,13 +99,21 @@ class Worker {
     pid_t pid = -1;
     std::function<bool()> stop;
     std::string name;
+    SubprocessLogPipe log_pipe;
 protected:
     pid_t process_id() const { return pid; }
-    void fail(bool ok, const char* what) const { arrays::require(ok, name + " " + what); }
+    void fail(bool ok, const char* what) const {
+        if (!ok) {
+            const auto detail = log_pipe.tail();
+            if (!detail.empty())
+                events::log_error("stream.worker", name + " " + what + " (stderr tail: " + detail + ")");
+            arrays::require(false, name + " " + what);
+        }
+    }
 public:
     Worker(std::vector<std::string> argv, std::function<bool()> interrupted, std::string what,
            bool tune = false, const Path& profile = {}, const std::string& checkpoint_sha256 = {})
-        : stop(std::move(interrupted)), name(std::move(what)) {
+        : stop(std::move(interrupted)), name(std::move(what)), log_pipe("nn.worker", true) {
         const bool override_pin = !checkpoint_sha256.empty();
         if (override_pin)
             arrays::require(checkpoint_sha256.size() == 64 &&
@@ -158,14 +168,19 @@ public:
             rc = posix_spawn_file_actions_addclose(&actions, parent.get());
             if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, child.get(), STDIN_FILENO);
             if (!rc) rc = posix_spawn_file_actions_addclose(&actions, child.get());
-            if (!rc) rc = posix_spawn_file_actions_adddup2(&actions, STDERR_FILENO, STDOUT_FILENO);
+            if (!rc) rc = log_pipe.attach(actions);
             if (!rc) rc = posix_spawn(&pid, args[0], &actions, nullptr, args.data(),
                                       environment.empty() ? environ : environment.data());
             posix_spawn_file_actions_destroy(&actions);
         }
         child.reset();
-        if (rc) throw std::runtime_error("cannot launch " + name);
+        if (rc) {
+            log_pipe.cancel();
+            throw std::runtime_error("cannot launch " + name);
+        }
+        log_pipe.start();
         fd = parent.release();
+        events::log_debug("stream.worker", "spawned " + name + " pid=" + std::to_string(pid));
     }
     Worker(const Worker&) = delete;
     Worker& operator=(const Worker&) = delete;
@@ -177,6 +192,7 @@ public:
             kill(pid, SIGKILL);
             while (waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
         }
+        log_pipe.finish();
     }
     void receive(unsigned char* data, std::size_t count) {
         for (std::size_t done = 0; done < count;) {
@@ -235,7 +251,15 @@ public:
             const auto child = waitpid(pid, &status, WNOHANG);
             if (child == pid) {
                 pid = -1;
-                fail(WIFEXITED(status) && !WEXITSTATUS(status), "failed on shutdown");
+                log_pipe.finish();
+                const bool ok = WIFEXITED(status) && !WEXITSTATUS(status);
+                if (!ok) {
+                    const std::string detail = WIFEXITED(status)
+                        ? ("exit_code=" + std::to_string(WEXITSTATUS(status)))
+                        : (WIFSIGNALED(status) ? ("signal=" + std::to_string(WTERMSIG(status))) : "abnormal exit");
+                    events::log_error("stream.worker", name + " failed on shutdown: " + detail);
+                }
+                fail(ok, "failed on shutdown");
                 return;
             }
             fail(child == 0 || errno == EINTR, "cannot be reaped");

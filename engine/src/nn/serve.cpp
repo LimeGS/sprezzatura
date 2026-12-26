@@ -1,5 +1,6 @@
 #include "serve.hpp"
 #include "adaptive.hpp"
+#include "log.hpp"
 #include <map>
 
 #include "npz.hpp"
@@ -160,7 +161,7 @@ int fibres(const std::vector<std::string>& a) {
             require(batch == 1 && window == profile.side && border == profile.border,
                     "Qual precision profile needs batch one and matching geometry");
             quant::install(*backend, weights, profile.json, "qual", a[1], window, checkpoint.sha256, profile.accelerate);
-            std::cerr << "Qual precision profile " << profile.sha << '\n';
+            log_msg(LogLevel::info, "nn.serve", "Qual precision profile " + profile.sha);
         }
         return QualNet(*backend, weights);
     }();
@@ -169,7 +170,8 @@ int fibres(const std::vector<std::string>& a) {
     const auto multiple = net.multiple();
     require(window%multiple[0] == 0 && window%multiple[1] == 0 && window%multiple[2] == 0,
             "the window does not fit the network strides");
-    std::cerr << "sprezzatura-nn: fibre U-Net, " << net.stages() << " stages, " << backend->describe() << '\n';
+    log_msg(LogLevel::info, "nn.serve",
+            "sprezzatura-nn: fibre U-Net, " + std::to_string(net.stages()) + " stages, " + backend->describe());
     const std::size_t size = window*window*window;
     std::vector<std::uint8_t> raw(batch*size), reply;
     BatchControl control;
@@ -215,7 +217,7 @@ int fibres(const std::vector<std::string>& a) {
                 reference->standardise(input, 10);
                 probabilities = reference->fibre_probabilities(reference_net->forward(input));
                 reference->wait();
-                std::cerr << "Qual adaptive BF16 retry\n";
+                log_msg(LogLevel::warn, "nn.serve", "Qual adaptive BF16 retry");
             }
             logits = {};
             stages.mark("softmax");
@@ -371,7 +373,8 @@ struct WindingBackend {
         precision = asked && *asked ? asked : device == "cpu" ? "fp32" : "bf16";
         backend = make_backend(device, precision, layout());
         if (!(asked && *asked) && precision == "bf16" && !convolves(*backend)) {
-            std::cerr << "sprezzatura-nn: this GPU has no bfloat16 convolution; the network runs in fp32\n";
+            log_msg(LogLevel::warn, "nn.serve",
+                    "sprezzatura-nn: this GPU has no bfloat16 convolution; the network runs in fp32");
             precision = "fp32";
             backend = make_backend(device, precision, layout());
         }
@@ -490,13 +493,14 @@ struct Winding {
                 adapter = quant::OutputAdapter(quantization.json);
                 quant::install(*backend, weights, quantization.json, "winding", device, quantization.side,
                                checkpoint.sha256, quantization.accelerate);
-                std::cerr << "Winding precision profile " << quantization.sha << '\n';
+                log_msg(LogLevel::info, "nn.serve", "Winding precision profile " + quantization.sha);
             }
             if (precision == "bf16" || layout() == "last") fine = make_backend(device, "fp32", "first");
             second = std::make_unique<SurfaceNet>(Loader(*backend, weights, name),
                                                   fine ? *fine : *backend, weights, grid, turns, input);
-            std::cerr << "sprezzatura-nn: " << name << ", phasor lattice " << grid << ", " << scale << " input, "
-                      << backend->describe() << '\n';
+            log_msg(LogLevel::info, "nn.serve",
+                    std::string("sprezzatura-nn: ") + name + ", phasor lattice " + std::to_string(grid) +
+                    ", " + scale + " input, " + backend->describe());
         }
     }
 
@@ -647,7 +651,7 @@ int winding(const std::vector<std::string>& a) {
                     restore(maps.phase, clean.phase, true);
                     restore(maps.normal, clean.normal, false);
                     restore(maps.band, clean.band, false);
-                    std::cerr << "Winding protected BF16 pass\n";
+                    log_msg(LogLevel::info, "nn.serve", "Winding protected BF16 pass");
                 }
                 const auto retry = [&] {
                     if (!model.quantization.adaptive) return false;
@@ -658,7 +662,7 @@ int winding(const std::vector<std::string>& a) {
                 if (retry()) {
                     if (!policy.dual_pass()) ensure_clean();
                     maps = std::move(clean);
-                    std::cerr << "Winding adaptive BF16 retry\n";
+                    log_msg(LogLevel::warn, "nn.serve", "Winding adaptive BF16 retry");
                 }
                 stages.mark("network");
                 // Overlap CPU NPZ encoding of window g with GPU winding_nodes of window g+1.

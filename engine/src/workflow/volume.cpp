@@ -1,4 +1,5 @@
 #include "wf/volume.hpp"
+#include "wf/events.hpp"
 #include "wf/prepare_grid.hpp"
 #include "wf/sheets.hpp"
 #include "wf/winding_import.hpp"
@@ -131,6 +132,10 @@ std::string scroll_run(const Path& config,const RunOptions& options) {
     require(record(root,"VOLUME.json").dump()==identity.dump(),"volume identity changed");
     const auto final=root/"complete";
     const bool sealed=present(final);
+    events::log_info("scroll.run", "starting volume scroll pipeline",
+                     R"({"prepared":)" + std::string(request.has("observations") ? "true" : "false") +
+                     R"(,"batch_levels":)" + std::string(batch ? "true" : "false") +
+                     R"(,"sealed":)" + std::string(sealed ? "true" : "false") + "}");
     const auto saved=sealed ? record(final,"receipt.json") : Json{};
     const bool prepared=request.has("observations");
     const auto products=root/"products",inputs=root/"surface_input";

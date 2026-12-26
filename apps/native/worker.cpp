@@ -786,7 +786,8 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
             } catch (const std::invalid_argument&) {
                 throw;
             } catch (const std::exception& e) {
-                std::cerr << "sprezzatura: " << e.what() << '\n';
+                std::cerr << events::format_log_line(events::Level::warn,"events",
+                             std::string("sprezzatura: ") + e.what()) << '\n';
             }
         }
         void fail(const char* message) {

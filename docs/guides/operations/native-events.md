@@ -24,6 +24,9 @@ Its `command` member has the prefix `worker`. A refused assignment, `cancel` and
 | `SPREZZATURA_RESIDUAL_RISING` | Consecutive residual increases that trigger a warning. Zero disables the check. | 5 |
 | `SPREZZATURA_GPU_IDLE_SECONDS` | Longest accepted time with every GPU below 5 % utilization. Zero disables the check. | 600 |
 | `SPREZZATURA_NVML` | Path of the NVIDIA management library | `libnvidia-ml.so.1` |
+| `SPREZZATURA_LOG_LEVEL` | Minimum severity for structured `log` records (`DEBUG`, `INFO`, `WARN`, `ERROR`, `CRITICAL`, `OFF`) | `INFO` |
+| `SPREZZATURA_LOG_STDERR` | Minimum severity mirrored to standard error in formatted text (`OFF`, `DEBUG`, `INFO`, `WARN`, `ERROR`, `CRITICAL`) | `OFF` |
+| `SPREZZATURA_LOG_FILE` | Optional human-readable text mirror file (`off`, `auto` for `DIR.log`, or an explicit path) | `off` |
 
 The command rejects an invalid value before it starts work.
 Keep the log in place while a process uses it. If you retain only the end
@@ -44,22 +47,23 @@ Each line is one JSON object. The writer appends each record with one `write` ca
 A killed process therefore leaves complete lines. A full disk can cut the last line.
 A reader MUST skip a line that is not a complete JSON object.
 
-Every record has `v`, `run_id`, `attempt` and `event`. All records except `crash` also have `seq`, `time` and `elapsed_s`.
+Every record has `v`, `run_id`, `attempt`, `event` and standard severity `level` (`DEBUG`, `INFO`, `WARN`, `ERROR` or `CRITICAL`). All records also carry UTC millisecond `time`; all records except `crash` also carry `seq` and monotonic `elapsed_s`.
 `run_id` identifies the log file history. `attempt` counts invocations on that file, starting at 1.
 `seq` restarts at zero in each attempt. `time` is UTC. `elapsed_s` uses a monotonic clock.
 A stage record names its `stage`.
 
 | Event | Additional members | Meaning |
 | --- | --- | --- |
-| `run.start` | `schema`, `command`, `host`, `pid`, `binary_sha256`, `output` and the active limits | The invocation opened the log. |
+| `run.start` | `schema`, `command`, `host`, `pid`, `binary_sha256`, `output`, `log_level`, optional `argv`, `text_log` and the active limits | The invocation opened the log. |
 | `stage.start` | `stage` | A pipeline stage started. |
 | `stage.end` | `stage`, `status` | The stage ended as `ok`, `paused` or `failed`. |
 | `progress` | `stage`, `done`, `total`, optional `residual` | Work advanced. A zero `total` means unknown. A nonfinite residual is `null`. |
 | `heartbeat` | `progress_age_s`, memory, disk and `gpus` counters when available | The process is alive. The age measures time since the last progress or stage change. |
 | `warning` | `kind`, `message`, `action` | The watchdog found a condition. `action` is `none` or `stop`. |
 | `recovered` | `kind` | The condition of an earlier warning ended. |
+| `log` | `component`, `message`, optional `fields` | Structured diagnostic entry from a pipeline stage or captured child worker (`sprezzatura-nn`, inference providers, CUDA benchmarks). |
 | `error` | `message`, optional `class` | The command failed. The message is complete. |
-| `crash` | `signal` | A fatal signal arrived. The stack trace goes to standard error. |
+| `crash` | `signal`, `time`, `level` | A fatal signal arrived. The stack trace goes to standard error. |
 | `run.end` | `status`, `result`, `exit_code`, `seconds` | The invocation ended. |
 
 `run.end` reports `ok`, `incomplete`, `signal` or `error`. `result` repeats the status that the command printed, such as `COMPLETE` or `PAUSED`.
@@ -103,7 +107,10 @@ Three read-only commands use the log alone. Select it with `--output DIR` or `--
 sprezzatura monitor --output DIR                 # follow until the attempt ends
 sprezzatura monitor --output DIR --once          # one JSON snapshot
 sprezzatura report --output DIR                  # history of all attempts
+sprezzatura logs --output DIR --level INFO       # render timestamped log lines
 ```
+
+`logs` renders filtered records from the event log as timestamped lines (`YYYY-MM-DDTHH:MM:SS.mmmZ [LEVEL] [aN] [component] message`) or raw filtered JSONL with `--json`. Filter by `--level`, `--attempt` (`N` or `all`), `--stage`, `--component`, and include heartbeat telemetry with `--heartbeats`.
 
 `monitor` prints one text line per interval. `--interval SECONDS` accepts 0.05 to 3600 and defaults to 5.
 The line shows the state, elapsed time, stage, progress, estimated time left, residual, idle time and resources.

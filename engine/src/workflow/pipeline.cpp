@@ -798,9 +798,11 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
             else if (name=="render") summary=render_stage(r,o,data);
             if (paused) {
                 if (r.persistent) cursor=parse_json(summary).at("iterations").size_value();
+                reason=!r.persistent || stop(o)?"stop":"iteration_limit";
+                events::log_warn("pipeline." + name, "stage paused reason=" + reason,
+                                 summary != "null" ? summary : std::string{});
                 watched.done("paused");
                 status="PAUSED";
-                reason=!r.persistent || stop(o)?"stop":"iteration_limit";
                 break;
             }
             if (name=="prepare" || name=="render" || name=="field" || r.mesh || r.surface.slab_cells) confirm_sources(r);
@@ -810,12 +812,14 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
             save_json(txn.path()/"receipt.json",receipt);
             save_json(txn.path()/"COMMITTED",quote_json(file_hash(txn.path()/"receipt.json")));
             if (name=="field" && !r.persistent && stop(o)) {
+                events::log_warn("pipeline.field", "stage paused reason=stop", summary);
                 watched.done("paused");
                 status="PAUSED";
                 reason="stop";
                 break;
             }
             txn.publish(dir);
+            events::log_info("pipeline." + name, "stage committed", summary);
             watched.done();
         }
         parent=identity(dir,name,parent);
@@ -823,6 +827,7 @@ std::string process(const Recipe& r,const RunOptions& o,bool read_only,std::size
             if (name=="field" && r.needs_solve()) streamed=verify_solve(r,o,dir,chunk);
             if (name=="render") verify_tifxyz(dir/"data/tifxyz");
             summary=read_json(dir/"receipt.json").at("result").dump();
+            if (!read_only) events::log_debug("pipeline." + name, "reusing committed stage", summary);
         }
         latest=name;
     }
@@ -919,6 +924,10 @@ std::string infer(const Path& config,const Path& provider,const Path& checkpoint
     require(o.output.has_filename() && o.output.filename()!="." && o.output.filename()!=".." &&
             !fs::exists(fs::symlink_status(o.output)),"choose a new prediction directory");
     const auto out=fs::canonical(fs::absolute(o.output).parent_path())/o.output.filename();
+    events::Stage watched("infer");
+    events::log_info("infer", "starting single-volume inference",
+                     R"({"model":)" + quote_json(model) + R"(,"device":)" + quote_json(device) +
+                     R"(,"output":)" + quote_json(out.string()) + "}");
     Staging txn(out.parent_path());
     auto request=prepare_predictions(config,provider,checkpoint,model,device,o,txn.path());
     const auto r=read_recipe(request,txn.path());
@@ -929,6 +938,10 @@ std::string infer(const Path& config,const Path& provider,const Path& checkpoint
     save_json(txn.path()/"recipe.json",request.dump());
     require(!o.stop || !o.stop(),"inference interrupted");
     txn.publish(out);
+    events::log_info("infer", "single-volume inference complete",
+                     R"({"model":)" + quote_json(model) + R"(,"recipe":)" +
+                     quote_json((out/"recipe.json").string()) + "}");
+    watched.done("ok");
     return R"({"status":"PREDICTED","recipe":)"+quote_json((out/"recipe.json").string())+
            R"(,"model":)"+quote_json(model)+"}";
 }

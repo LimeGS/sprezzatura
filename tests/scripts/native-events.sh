@@ -100,4 +100,25 @@ if SPREZZATURA_WATCHDOG=maybe "$exe" demo --output "$root/invalid" > /dev/null 2
     fail "invalid watchdog policy accepted"
 fi
 [[ ! -e $root/invalid ]] || fail "invalid policy started work"
+if SPREZZATURA_LOG_LEVEL=verbose "$exe" demo --output "$root/invalid-lvl" > /dev/null 2>&1; then
+    fail "invalid log level accepted"
+fi
+[[ ! -e $root/invalid-lvl ]] || fail "invalid log level started work"
+
+# Standard log levels, timestamps, text mirror file and `sprezzatura logs` reader.
+SPREZZATURA_LOG_LEVEL=DEBUG SPREZZATURA_LOG_FILE=auto "$exe" demo --output "$root/logged" > /dev/null
+[[ -f $root/logged.events.jsonl && -f $root/logged.log ]] || fail "missing auto text log"
+[[ $(stat -c %a "$root/logged.log" 2>/dev/null || stat -f %Lp "$root/logged.log") == 600 ]] ||
+    fail "text log is not private"
+grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z \[INFO\]' "$root/logged.log" ||
+    fail "text log lacks ISO-8601 timestamp and standard level"
+grep -Fq '"level":"INFO"' "$root/logged.events.jsonl" || fail "event log lacks level field"
+grep -Fq '"event":"log"' "$root/logged.events.jsonl" || fail "event log lacks structured stage log records"
+"$exe" logs --output "$root/logged" --level INFO > "$root/logs.txt"
+grep -Eq '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\.[0-9]{3}Z \[INFO\] \[a1\]' "$root/logs.txt" ||
+    fail "logs command output lacks timestamp/level"
+"$exe" logs --output "$root/logged" --stage field --json > "$root/logs-field.jsonl"
+[[ -s $root/logs-field.jsonl ]] && grep -Fq '"stage":"field"' "$root/logs-field.jsonl" ||
+    fail "logs --stage --json filter failed"
+[[ ! -e $root/logged.events.jsonl.events.jsonl ]] || fail "logs reader wrote a log"
 echo "native events: PASS"

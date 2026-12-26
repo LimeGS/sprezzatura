@@ -1,4 +1,5 @@
 // A backend wrapper that times each operation. SPREZZATURA_NN_PROFILE=1 turns it on.
+#include "log.hpp"
 #include "tensor.hpp"
 
 #include <chrono>
@@ -34,10 +35,15 @@ public:
     ~Profiled() override {
         double total = 0;
         for (const auto& [name, entry] : times_) total += entry.first;
-        (void)std::fprintf(stderr, "sprezzatura-nn profile of %s: %.3f s in device operations\n", inner_->describe().c_str(), total);
-        for (const auto& [name, entry] : times_)
-            (void)std::fprintf(stderr, "  %-20s %9.3f s %5.1f %% %8zu calls\n", name.c_str(), entry.first,
-                               total > 0 ? 100*entry.first/total : 0.0, entry.second);
+        char line[256];
+        std::snprintf(line, sizeof line, "sprezzatura-nn profile of %s: %.3f s in device operations",
+                      inner_->describe().c_str(), total);
+        log_msg(LogLevel::info, "nn.profile", line);
+        for (const auto& [name, entry] : times_) {
+            std::snprintf(line, sizeof line, "  %-20s %9.3f s %5.1f %% %8zu calls", name.c_str(), entry.first,
+                          total > 0 ? 100*entry.first/total : 0.0, entry.second);
+            log_msg(LogLevel::info, "nn.profile", line);
+        }
     }
     std::string describe() const override { return inner_->describe() + ", profiled"; }
 

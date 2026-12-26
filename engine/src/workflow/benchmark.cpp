@@ -1,6 +1,7 @@
 #include "wf/benchmark.hpp"
 
 #include "wf/arrays.hpp"
+#include "wf/events.hpp"
 #include "wf/fibre_stream.hpp"
 #include "wf/mesh.hpp"
 #include "wf/sheet_extract.hpp"
@@ -201,6 +202,17 @@ ExecResult run_exec_capture(const Path& exe, const std::vector<std::string>& arg
         res.exit_code = 128 + WTERMSIG(status);
     } else {
         res.exit_code = -1;
+    }
+    if (!res.output.empty()) {
+        std::istringstream lines(res.output);
+        std::string line;
+        while (std::getline(lines, line)) {
+            if (!line.empty()) events::log_subprocess_line("benchmark.exec", line, false);
+        }
+    }
+    if (res.exit_code != 0) {
+        events::log_warn("benchmark.exec", "subprocess exited with code " + std::to_string(res.exit_code),
+                         R"({"exe":)" + quote_json(exe_s) + R"(,"exit_code":)" + std::to_string(res.exit_code) + "}");
     }
     return res;
 }
@@ -1487,12 +1499,14 @@ Json extrapolate_preset(const std::string& name, const std::array<std::size_t, 3
 }
 
 void print_summary_table(const Json& report) {
-    std::cerr << "\n=== Sprezzatura Performance Benchmark Summary ===\n";
+    events::emit_diagnostic(events::Level::info, "benchmark", "=== Sprezzatura Performance Benchmark Summary ===");
     const auto& stages = report.at("stages").object();
-    std::cerr << std::left << std::setw(10) << "Stage" << std::setw(10) << "Status"
-              << std::setw(12) << "Wall(s)" << std::setw(26) << "Throughput"
-              << "Whole-Scroll ETA (mean)\n";
-    std::cerr << std::string(78, '-') << '\n';
+    std::ostringstream hdr;
+    hdr << std::left << std::setw(10) << "Stage" << std::setw(10) << "Status"
+        << std::setw(12) << "Wall(s)" << std::setw(26) << "Throughput"
+        << "Whole-Scroll ETA (mean)";
+    events::emit_diagnostic(events::Level::info, "benchmark", hdr.str());
+    events::emit_diagnostic(events::Level::info, "benchmark", std::string(78, '-'));
     for (const char* name : {"winding", "fibres", "field", "mesh", "slim"}) {
         const auto it = stages.find(name);
         if (it == stages.end()) continue;
@@ -1530,11 +1544,14 @@ void print_summary_table(const Json& report) {
         } else {
             eta_s << (st.has("reason") ? st.at("reason").str() : (st.has("error") ? st.at("error").str() : "-"));
         }
-        std::cerr << std::left << std::setw(10) << name << std::setw(10) << status
-                  << std::setw(12) << std::fixed << std::setprecision(2) << wall
-                  << std::setw(26) << rate_s.str() << eta_s.str() << '\n';
+        std::ostringstream row;
+        row << std::left << std::setw(10) << name << std::setw(10) << status
+            << std::setw(12) << std::fixed << std::setprecision(2) << wall
+            << std::setw(26) << rate_s.str() << eta_s.str();
+        events::emit_diagnostic(status == "FAILED" ? events::Level::error : events::Level::info,
+                                "benchmark", row.str());
     }
-    std::cerr << std::string(78, '-') << '\n';
+    events::emit_diagnostic(events::Level::info, "benchmark", std::string(78, '-'));
 }
 
 }  // namespace
@@ -1676,7 +1693,12 @@ std::string benchmark(const BenchmarkOptions& o, const RunOptions& run) {
             any_cancelled = true;
             continue;
         }
-        std::cerr << "[benchmark] running stage=" << stage << " target_seconds=" << o.seconds << '\n';
+        events::Stage watched("benchmark." + stage);
+        {
+            std::ostringstream msg;
+            msg << "running stage=" << stage << " target_seconds=" << o.seconds;
+            events::emit_diagnostic(events::Level::info, "benchmark", msg.str());
+        }
         try {
             if (stage == "winding") {
                 stages_json[stage] = bench_winding(o, run, root / "winding", ct_path, ct_shape, scroll_shape, occ, wsm_pin);
@@ -1689,12 +1711,18 @@ std::string benchmark(const BenchmarkOptions& o, const RunOptions& run) {
             } else if (stage == "slim") {
                 stages_json[stage] = bench_slim(o, run, scroll_shape, field_sp_um);
             }
-            if (stages_json[stage].at("status").str() == "CANCELLED") any_cancelled = true;
+            const auto st_str = stages_json[stage].at("status").str();
+            if (st_str == "CANCELLED") { any_cancelled = true; watched.done("paused"); }
+            else if (st_str == "FAILED") { any_failed = true; watched.done("failed"); }
+            else watched.done("ok");
+            events::log_info("benchmark." + stage, "stage finished status=" + st_str, stages_json[stage].dump());
         } catch (const std::exception& e) {
             stages_json[stage] = Json(Object{
                 {"status", Json(std::string("FAILED"))},
                 {"error", Json(std::string(e.what()))},
             });
+            events::log_error("benchmark." + stage, std::string("stage failed: ") + e.what());
+            watched.done("failed");
             any_failed = true;
         }
     }

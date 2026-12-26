@@ -4,6 +4,7 @@
 // GPU stream compaction for ridge_nodes, and shared-memory separable filters.
 #include "engine.hpp"
 #include "adaptive.hpp"
+#include "log.hpp"
 
 #include <cublas_v2.h>
 #include <cublasLt.h>
@@ -1011,7 +1012,9 @@ struct CudaExec {
     CudaExec& operator=(CudaExec&&) = delete;
     ~CudaExec() {
         if (!rankings.empty() && profile)
-            std::fprintf(stderr, "sprezzatura-nn cuDNN BF16 searches %zu reused %zu\n", rankings.size(), reused);
+            log_msg(LogLevel::info, "nn.cuda",
+                    "sprezzatura-nn cuDNN BF16 searches " + std::to_string(rankings.size()) +
+                    " reused " + std::to_string(reused));
         if (stream) cudaStreamSynchronize(stream);
         rope_cache.clear();
         workspace.reset();
@@ -1670,8 +1673,9 @@ struct CudaExec {
                 pointwise_product(layer, state, x, y);
                 return;
             } catch (const std::exception& error) {
-                std::fprintf(stderr, "sprezzatura-nn: no matrix product for pointwise layers (%s); cuDNN runs them\n",
-                             error.what());
+                log_msg(LogLevel::warn, "nn.cuda",
+                        std::string("sprezzatura-nn: no matrix product for pointwise layers (") +
+                        error.what() + "); cuDNN runs them");
                 pointwise_gemm = false;
             }
         }
@@ -1739,7 +1743,8 @@ struct CudaExec {
                             (void)query_heuristic();
                         } else if (is_oom(st)) {
                             cudaGetLastError();
-                            std::fprintf(stderr, "sprezzatura-nn: cuDNN algorithm search ran out of device memory; falling back to heuristic\n");
+                            log_msg(LogLevel::warn, "nn.cuda",
+                                    "sprezzatura-nn: cuDNN algorithm search ran out of device memory; falling back to heuristic");
                             dnn(query_heuristic(), "choose a transposed convolution algorithm");
                         } else {
                             dnn(st, "choose a transposed convolution algorithm");
@@ -1775,7 +1780,8 @@ struct CudaExec {
                             (void)query_heuristic();
                         } else if (is_oom(st)) {
                             cudaGetLastError();
-                            std::fprintf(stderr, "sprezzatura-nn: cuDNN algorithm search ran out of device memory; falling back to heuristic\n");
+                            log_msg(LogLevel::warn, "nn.cuda",
+                                    "sprezzatura-nn: cuDNN algorithm search ran out of device memory; falling back to heuristic");
                             dnn(query_heuristic(), "choose a convolution algorithm");
                         } else {
                             dnn(st, "choose a convolution algorithm");
@@ -1864,7 +1870,7 @@ struct CudaExec {
         if (sm_major < 8) return false;
         std::string reason;
         if (fused_attention(dnn_handle, q, k, v, out, batch, heads, tokens, width, scale, true, reason)) return true;
-        std::fprintf(stderr, "sprezzatura-nn: no native BF16 fused attention, %s\n", reason.c_str());
+        log_msg(LogLevel::warn, "nn.cuda", "sprezzatura-nn: no native BF16 fused attention, " + reason);
 #else
         (void)q, (void)k, (void)v, (void)out, (void)batch, (void)heads, (void)tokens, (void)width, (void)scale;
 #endif
@@ -1876,7 +1882,7 @@ struct CudaExec {
 #ifdef WF_NN_SDPA
         std::string reason;
         if (fused_attention(dnn_handle, q, k, v, out, batch, heads, tokens, width, scale, false, reason)) return true;
-        std::fprintf(stderr, "sprezzatura-nn: no fused attention, %s\n", reason.c_str());
+        log_msg(LogLevel::warn, "nn.cuda", "sprezzatura-nn: no fused attention, " + reason);
 #else
         (void)q, (void)k, (void)v, (void)out, (void)batch, (void)heads, (void)tokens, (void)width, (void)scale;
 #endif

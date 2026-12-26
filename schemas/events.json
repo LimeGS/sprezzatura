@@ -25,6 +25,15 @@
       "type": "number",
       "minimum": 0
     },
+    "level": {
+      "enum": [
+        "DEBUG",
+        "INFO",
+        "WARN",
+        "ERROR",
+        "CRITICAL"
+      ]
+    },
     "run_id": {
       "type": "string",
       "pattern": "^[a-f0-9]{32}$"
@@ -42,6 +51,7 @@
         "heartbeat",
         "warning",
         "recovered",
+        "log",
         "error",
         "crash",
         "run.end"
@@ -85,6 +95,25 @@
             "warn",
             "stop"
           ]
+        },
+        "log_level": {
+          "enum": [
+            "DEBUG",
+            "INFO",
+            "WARN",
+            "ERROR",
+            "CRITICAL",
+            "OFF"
+          ]
+        },
+        "argv": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "text_log": {
+          "type": "string"
         },
         "heartbeat_seconds": {
           "type": "number",
@@ -312,6 +341,34 @@
         "time",
         "elapsed_s",
         "kind"
+      ]
+    },
+    {
+      "properties": {
+        "event": {
+          "const": "log"
+        },
+        "component": {
+          "type": "string",
+          "minLength": 1
+        },
+        "message": {
+          "type": "string"
+        },
+        "fields": {
+          "type": "object"
+        },
+        "fields_raw": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "seq",
+        "time",
+        "elapsed_s",
+        "level",
+        "component",
+        "message"
       ]
     },
     {

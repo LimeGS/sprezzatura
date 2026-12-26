@@ -37,6 +37,7 @@ Phase A (`solve`):
   --coarse-ds <int>             Coarse downsample factor (default: 0 = auto)
   --out-dtype <fp32|fp64>       Stitched field dtype (default: fp32)
   --rtol <float>                Solver relative residual tolerance (default: 1e-6 for fp32, 1e-8 for fp64)
+  --vram-util <float>           Target fraction of free VRAM per GPU for band sizing (default: 0.78)
   --precision <bf16|fp32>       WSM inference precision (default: bf16)
   --layout <first|last>         WSM tensor layout (default: first; fastest on RTX 4090 cuDNN 9.1)
   --algorithms <heuristic|shared> cuDNN algorithm mode (default: heuristic)
@@ -99,7 +100,7 @@ cmd_solve() {
     local ckpt="" ckpt_sha="${SPREZZATURA_WINDING_SHA256:-}"
     local out="" bin_dir="build/release" cuda_solver_in="" devices="0"
     local superband_z=0 superband_halo=64 overlap_pack=1 delete_raw=0 prob_peaks=1
-    local inpaint_passes=32 schwarz_sweeps=1 coarse_ds=0 out_dtype="fp32" rtol=""
+    local inpaint_passes=32 schwarz_sweeps=1 coarse_ds=0 out_dtype="fp32" rtol="" vram_util="0.78"
     local precision="bf16" layout="first" algorithms="heuristic" grad_fp32=1
     local batch=2 readers=8 writers=4 resume=0
 
@@ -133,6 +134,7 @@ cmd_solve() {
             --coarse-ds) need_arg $# "$1"; coarse_ds=$2; shift 2 ;;
             --out-dtype) need_arg $# "$1"; out_dtype=$2; shift 2 ;;
             --rtol) need_arg $# "$1"; rtol=$2; shift 2 ;;
+            --vram-util) need_arg $# "$1"; vram_util=$2; shift 2 ;;
             --precision) need_arg $# "$1"; precision=$2; shift 2 ;;
             --layout) need_arg $# "$1"; layout=$2; shift 2 ;;
             --algorithms) need_arg $# "$1"; algorithms=$2; shift 2 ;;
@@ -169,6 +171,7 @@ cmd_solve() {
         if [[ $out_dtype == fp32 ]]; then rtol="1e-6"; else rtol="1e-8"; fi
     fi
     rtol=$(jq -ner --arg v "$rtol" '($v | tonumber) | select(isfinite and . > 0 and . < 1)') || fail "invalid --rtol: $rtol"
+    vram_util=$(jq -ner --arg v "$vram_util" '($v | tonumber) | select(isfinite and . > 0.1 and . <= 0.95)') || fail "invalid --vram-util: $vram_util"
     [[ $layout == first || $layout == last ]] || fail "invalid --layout: $layout"
     [[ $precision == bf16 || $precision == fp32 ]] || fail "invalid --precision: $precision"
     [[ $algorithms == heuristic || $algorithms == shared ]] || fail "invalid --algorithms: $algorithms"
@@ -464,7 +467,7 @@ cmd_solve() {
     ct_oy=$(jq -ner --argjson o "$ct_origin_xyz" '$o[1]')
     ct_oz=$(jq -ner --argjson o "$ct_origin_xyz" '$o[2]')
 
-    echo "[phase-a] multi-GPU 2-Level Schwarz solve on devices=$devices grid=${cm_nz}x${cm_ny}x${cm_nx} dtype=$out_dtype rtol=$rtol"
+    echo "[phase-a] multi-GPU 2-Level Schwarz solve on devices=$devices grid=${cm_nz}x${cm_ny}x${cm_nx} dtype=$out_dtype rtol=$rtol vram_util=$vram_util"
     local schwarz_extra=()
     local pairs_sha=""
     local need_pos
@@ -482,6 +485,7 @@ cmd_solve() {
         --coarse-ds "$coarse_ds" \
         --coarsen arith --fmg 1 \
         --inpaint-passes "$inpaint_passes" \
+        --vram-util "$vram_util" \
         --rtol "$rtol" --maxiter 800 \
         --out-dtype "$out_dtype" \
         --stitch-out "$field_path" \

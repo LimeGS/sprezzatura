@@ -4015,7 +4015,7 @@ static SolveStats run_gpu_solve(
                 normalize_f64_to_f32_kernel<<<grid_1d_full(nodes), 256, 0, stream>>>(
                     nodes, plane, pin_flags, 1.0 / r_norm, d_r64, r_f);
                 CUDA_CHECK(cudaMemsetAsync(x_in, 0, nodes * sizeof(float), stream));
-                const double inner_rtol = std::clamp(0.25 * target_rtol / true_rel, 2e-4, 0.5);
+                const double inner_rtol = std::clamp(0.25 * target_rtol / true_rel, 1e-5, 0.5);
                 const int rem = outer_budget - outer_iters;
                 double inner_rel = 0.0;
                 char tag[64];

@@ -259,7 +259,11 @@ for book in notebooks/*/*.ipynb; do
         01_extract_and_audit*)
             jq -e '.support_checked==true and .physical_acceptance==false and .status=="NUMERICAL_CHECKS_PASSED"' "$work/audit-result.json"
             jq -e 'length==1 and .[0].status=="NUMERICAL_CHECKS_PASSED"' "$work/audit-summary.json"
-            [[ -s $work/0001_level_0.png && -s $work/mask_level_0.png ]] ;;
+            [[ -s $work/0001_level_0.png && -s $work/mask_level_0.png ]]
+            settings BENCHMARK_SECONDS=0.5
+            cell benchmark-stage
+            bwork=$(< "$state.work")
+            jq -e '.schema=="sprezzatura-benchmark-v1" and .status=="COMPLETE" and .stages.mesh.status=="OK" and .stages.slim.status=="OK"' "$bwork/report/BENCHMARK.json" ;;
         05_build_field*)
             [[ -s $run/field/solved/field.npy && -s $run/field/solved/observed.npy ]]
             [[ -s $run/field/solved/field.png && -s $run/field/solved/mask.png ]]

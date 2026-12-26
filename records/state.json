@@ -9824,6 +9824,19 @@
           "colab_workflow": "PASS (6/6 in 23 s; extract-sheet max_error_sheets=4.87e-8, max_stretch=1.0000019, NUMERICAL_CHECKS_PASSED)",
           "check_fast": "PASS"
         }
+      },
+      "notebook_stage_benchmarks": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "297e07e",
+        "summary": "Added opt-in BENCHMARK_SECONDS=0 and benchmark-stage cell after bootstrap in all 5 pipeline notebooks (00/01 all 5 stages, 01/01 fibres, 01/02 winding, 02/05 field, 03/01 mesh+slim)",
+        "tests": {
+          "notebooks_test": "PASS (6 Colab + 2 SDK examples)",
+          "colab_workflow": "PASS (6/6 in 21 s, including live BENCHMARK_SECONDS=0.5 producing BENCHMARK.json)",
+          "check_fast": "PASS"
+        }
       }
     }
   }

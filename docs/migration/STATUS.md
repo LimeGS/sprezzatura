@@ -2937,5 +2937,16 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
   - Verified with `notebooks_test.sh` (6 Colab + 2 SDK examples PASS),
     `colab_workflow.sh` (6/6 PASS in 23 s, including `03_surfaces/01`
     `NUMERICAL_CHECKS_PASSED`), and `make check-fast`.
+- **Optional per-stage `sprezzatura benchmark` step in all 5 pipeline
+  notebooks:**
+  - Added `BENCHMARK_SECONDS=0` and an optional `benchmark-stage` cell after
+    `bootstrap` in `00_end_to_end/01_full_scroll_pipeline.ipynb` (all 5
+    stages), `01_inference/01_fibres_ridge_and_qual.ipynb` (`fibres`),
+    `01_inference/02_winding_surface_scroll.ipynb` (`winding`),
+    `02_field/05_build_field_from_drive.ipynb` (`field`), and
+    `03_surfaces/01_extract_and_audit_from_drive.ipynb` (`mesh,slim`).
+  - Verified with `notebooks_test.sh` (6/6 PASS), `colab_workflow.sh`
+    (including live `BENCHMARK_SECONDS=0.5` run on `03_surfaces/01` producing
+    `BENCHMARK.json` with `mesh` and `slim` `OK`), and `make check-fast`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

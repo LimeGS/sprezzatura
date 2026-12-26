@@ -14,6 +14,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <limits>
 #include <stdexcept>
@@ -299,7 +300,14 @@ struct PairStencil64 {
     float w;
 };
 
-inline std::vector<PairRec> load_pairs_bin(const std::string& pairs_path, double min_w, int max_lag) {
+inline std::vector<PairRec> load_pairs_bin_zrange(
+    const std::string& pairs_path, double min_w, int max_lag,
+    double src_sp, double src_oz, double z_lo_um, double z_hi_um, bool filter_z) {
+    if (filter_z) {
+        check(src_sp > 0.0 && std::isfinite(src_sp) && std::isfinite(src_oz) &&
+                  std::isfinite(z_lo_um) && std::isfinite(z_hi_um) && z_lo_um <= z_hi_um,
+              "invalid Z filter bounds for load_pairs_bin_zrange");
+    }
     std::ifstream pf(pairs_path, std::ios::binary);
     check(bool(pf), "open pairs failed: " + pairs_path);
     char magic[8]{};
@@ -313,7 +321,7 @@ inline std::vector<PairRec> load_pairs_bin(const std::string& pairs_path, double
     pf.seekg(8);
     const size_t nrec = sz / sizeof(PairRec);
     std::vector<PairRec> out;
-    out.reserve(nrec);
+    if (!filter_z) out.reserve(nrec);
     constexpr size_t kChunk = 1u << 16;
     std::vector<PairRec> buf(std::min(nrec, kChunk));
     size_t rem = nrec;
@@ -324,13 +332,182 @@ inline std::vector<PairRec> load_pairs_bin(const std::string& pairs_path, double
         for (size_t i = 0; i < take; ++i) {
             const PairRec& r = buf[i];
             const int lag = static_cast<int>((r.tag >> 8) & 0xffu);
-            if (static_cast<double>(r.w) >= min_w && r.w > 0.0f && lag <= max_lag) {
-                out.push_back(r);
+            if (!(static_cast<double>(r.w) >= min_w && r.w > 0.0f && lag <= max_lag)) continue;
+            if (filter_z) {
+                const double az = src_oz + double(r.a[2]) * src_sp;
+                const double bz = src_oz + double(r.b[2]) * src_sp;
+                if (!std::isfinite(az) || !std::isfinite(bz)) continue;
+                if (az < z_lo_um || az > z_hi_um || bz < z_lo_um || bz > z_hi_um) continue;
             }
+            out.push_back(r);
         }
         rem -= take;
     }
     return out;
+}
+
+inline std::vector<PairRec> load_pairs_bin(const std::string& pairs_path, double min_w, int max_lag) {
+    return load_pairs_bin_zrange(pairs_path, min_w, max_lag, 1.0, 0.0, 0.0, 0.0, false);
+}
+
+// Single streaming pass over SPZPAIR1 computing per-Z-plane lower-endpoint histogram for exact
+// per-band VRAM planning without loading the entire scroll's pairs into one band.
+inline void scan_pairs_bin_z_hist(
+    const std::string& pairs_path, double min_w, int max_lag,
+    double src_sp, double src_oz, double z_base_um, double sp, size_t total_nz,
+    std::vector<size_t>& per_plane_counts, size_t& total_in_range) {
+    check(total_nz >= 2 && sp > 0.0 && std::isfinite(sp) &&
+              src_sp > 0.0 && std::isfinite(src_sp) &&
+              std::isfinite(src_oz) && std::isfinite(z_base_um),
+          "invalid Z range for scan_pairs_bin_z_hist");
+    per_plane_counts.assign(total_nz, 0);
+    total_in_range = 0;
+    std::ifstream pf(pairs_path, std::ios::binary);
+    check(bool(pf), "open pairs failed: " + pairs_path);
+    char magic[8]{};
+    pf.read(magic, 8);
+    check(bool(pf) && std::memcmp(magic, "SPZPAIR1", 8) == 0, "bad pairs magic: " + pairs_path);
+    pf.seekg(0, std::ios::end);
+    const std::streamoff end_pos = pf.tellg();
+    check(end_pos >= 8, "truncated pairs file: " + pairs_path);
+    const size_t sz = static_cast<size_t>(end_pos) - 8;
+    check(sz % sizeof(PairRec) == 0, "pairs file size not multiple of 32: " + pairs_path);
+    pf.seekg(8);
+    const size_t nrec = sz / sizeof(PairRec);
+    const double eps = 1e-4 * sp;
+    const double z_lo_all = z_base_um - eps;
+    const double z_hi_all = z_base_um + double(total_nz - 1) * sp + eps;
+    constexpr size_t kChunk = 1u << 16;
+    std::vector<PairRec> buf(std::min(nrec, kChunk));
+    size_t rem = nrec;
+    while (rem > 0) {
+        const size_t take = std::min(rem, buf.size());
+        pf.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(take * sizeof(PairRec)));
+        check(bool(pf), "short pairs read: " + pairs_path);
+        for (size_t i = 0; i < take; ++i) {
+            const PairRec& r = buf[i];
+            const int lag = static_cast<int>((r.tag >> 8) & 0xffu);
+            if (!(static_cast<double>(r.w) >= min_w && r.w > 0.0f && lag <= max_lag)) continue;
+            const double az = src_oz + double(r.a[2]) * src_sp;
+            const double bz = src_oz + double(r.b[2]) * src_sp;
+            if (!std::isfinite(az) || !std::isfinite(bz)) continue;
+            const double lo_z = std::min(az, bz);
+            const double hi_z = std::max(az, bz);
+            if (lo_z < z_lo_all || hi_z > z_hi_all) continue;
+            const double rel = (lo_z - z_base_um) / sp;
+            const size_t p_lo = (rel <= 0.0) ? 0 : std::min(total_nz - 1, static_cast<size_t>(std::floor(rel + 1e-9)));
+            ++per_plane_counts[p_lo];
+            ++total_in_range;
+        }
+        rem -= take;
+    }
+}
+
+// Single streaming pass partitioning SPZPAIR1 into per-band SPZPAIR1 files using bounded RAM
+// and at most one open output file descriptor at a time (immune to RLIMIT_NOFILE).
+inline std::vector<std::string> partition_pairs_bin_for_bands(
+    const std::string& pairs_path, double min_w, int max_lag,
+    double src_sp, double src_oz, double min_oz, double sp,
+    const std::vector<std::pair<size_t, size_t>>& band_z_ranges,
+    const std::string& out_dir, std::vector<size_t>& band_counts) {
+    check(sp > 0.0 && std::isfinite(sp) && src_sp > 0.0 && std::isfinite(src_sp) &&
+              std::isfinite(src_oz) && std::isfinite(min_oz),
+          "invalid spacing/origin for partition_pairs_bin_for_bands");
+    const size_t nb = band_z_ranges.size();
+    band_counts.assign(nb, 0);
+    std::vector<std::string> paths(nb);
+    if (nb == 0) return paths;
+    std::filesystem::create_directories(out_dir);
+
+    struct BandZBox {
+        double lo = 0.0;
+        double hi = 0.0;
+    };
+    std::vector<BandZBox> boxes(nb);
+    const double eps = 1e-4 * sp;
+    for (size_t b = 0; b < nb; ++b) {
+        check(band_z_ranges[b].second >= band_z_ranges[b].first + 2, "invalid band Z range for pair partition");
+        check(b == 0 || (band_z_ranges[b].first >= band_z_ranges[b - 1].first &&
+                         band_z_ranges[b].second >= band_z_ranges[b - 1].second),
+              "band Z ranges must be monotonically ordered for pair partition");
+        boxes[b].lo = min_oz + double(band_z_ranges[b].first) * sp - eps;
+        boxes[b].hi = min_oz + double(band_z_ranges[b].second - 1) * sp + eps;
+        paths[b] = out_dir + "/pairs_b" + std::to_string(b) + ".bin";
+    }
+    std::vector<uint8_t> initialized(nb, 0u);
+    std::vector<std::vector<PairRec>> pending(nb);
+    constexpr size_t kFlushRecs = 4096;  // 128 KiB per band flush chunk
+    auto flush_band = [&](size_t b) {
+        if (pending[b].empty()) return;
+        std::ofstream out;
+        if (!initialized[b]) {
+            out.open(paths[b], std::ios::binary | std::ios::trunc);
+            check(bool(out), "open partitioned pairs out failed: " + paths[b]);
+            out.write("SPZPAIR1", 8);
+            initialized[b] = 1u;
+        } else {
+            out.open(paths[b], std::ios::binary | std::ios::app);
+            check(bool(out), "append partitioned pairs out failed: " + paths[b]);
+        }
+        out.write(reinterpret_cast<const char*>(pending[b].data()),
+                  static_cast<std::streamsize>(pending[b].size() * sizeof(PairRec)));
+        out.close();
+        check(bool(out), "write partitioned pairs failed: " + paths[b]);
+        band_counts[b] += pending[b].size();
+        pending[b].clear();
+    };
+
+    std::ifstream pf(pairs_path, std::ios::binary);
+    check(bool(pf), "open pairs failed: " + pairs_path);
+    char magic[8]{};
+    pf.read(magic, 8);
+    check(bool(pf) && std::memcmp(magic, "SPZPAIR1", 8) == 0, "bad pairs magic: " + pairs_path);
+    pf.seekg(0, std::ios::end);
+    const std::streamoff end_pos = pf.tellg();
+    check(end_pos >= 8, "truncated pairs file: " + pairs_path);
+    const size_t sz = static_cast<size_t>(end_pos) - 8;
+    check(sz % sizeof(PairRec) == 0, "pairs file size not multiple of 32: " + pairs_path);
+    pf.seekg(8);
+    const size_t nrec = sz / sizeof(PairRec);
+
+    constexpr size_t kChunk = 1u << 16;
+    std::vector<PairRec> buf(std::min(nrec, kChunk));
+    size_t rem = nrec;
+    while (rem > 0) {
+        const size_t take = std::min(rem, buf.size());
+        pf.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(take * sizeof(PairRec)));
+        check(bool(pf), "short pairs read: " + pairs_path);
+        for (size_t i = 0; i < take; ++i) {
+            const PairRec& r = buf[i];
+            const int lag = static_cast<int>((r.tag >> 8) & 0xffu);
+            if (!(static_cast<double>(r.w) >= min_w && r.w > 0.0f && lag <= max_lag)) continue;
+            const double az = src_oz + double(r.a[2]) * src_sp;
+            const double bz = src_oz + double(r.b[2]) * src_sp;
+            if (!std::isfinite(az) || !std::isfinite(bz)) continue;
+            const double lo_z = std::min(az, bz);
+            const double hi_z = std::max(az, bz);
+            // bands are sorted by z0 (boxes[b].lo is non-decreasing): binary search first band with boxes[b].hi >= hi_z.
+            size_t b_first = static_cast<size_t>(
+                std::lower_bound(boxes.begin(), boxes.end(), hi_z,
+                                 [](const BandZBox& bx, double v) { return bx.hi < v; }) - boxes.begin());
+            for (size_t b = b_first; b < nb && boxes[b].lo <= lo_z; ++b) {
+                if (lo_z >= boxes[b].lo && hi_z <= boxes[b].hi) {
+                    pending[b].push_back(r);
+                    if (pending[b].size() >= kFlushRecs) flush_band(b);
+                }
+            }
+        }
+        rem -= take;
+    }
+    for (size_t b = 0; b < nb; ++b) {
+        flush_band(b);
+        if (band_counts[b] == 0) {
+            std::error_code ec;
+            std::filesystem::remove(paths[b], ec);
+            paths[b] = "none";
+        }
+    }
+    return paths;
 }
 
 inline bool build_trilin_pair(const PairRec& rec, double src_sp,

@@ -35,6 +35,7 @@
 #include <sys/wait.h>
 #include <thread>
 #include <unistd.h>
+#include <unordered_set>
 #include <zlib.h>
 
 extern char** environ;
@@ -1062,42 +1063,46 @@ class Stream {
 
     // Join the fragments of a block with the waiting fragments of other blocks.
     void join(std::vector<Fragment>& fresh, Totals& local, std::string& bytes, std::string& pairs) {
-        std::lock_guard lock(join_guard);
-        for (auto& f : fresh) {
-            for (bool merged = true; merged;) {
-                merged = false;
-                for (int end = 0; end < 2 && !merged; ++end) {
-                    if (!f.open[end]) continue;
-                    const auto wanted = f.key(end, true);
-                    const auto found = pending.find(wanted);
-                    if (found == pending.end()) continue;
-                    const auto other = found->second;
-                    int side = 0;
-                    for (int e = 0; e < 2; ++e)
-                        if (other->open[e]) {
-                            const auto key = other->key(e, false);
-                            if (key == wanted) side = e;
-                            pending.erase(key);
-                        }
-                    if (end == 0) f.turn();
-                    if (side == 1) other->turn();
-                    f.points.insert(f.points.end(), other->points.begin(), other->points.end());
-                    f.trust.insert(f.trust.end(), other->trust.begin(), other->trust.end());
-                    f.surv.insert(f.surv.end(), other->surv.begin(), other->surv.end());
-                    f.bridge_floor.insert(f.bridge_floor.end(), other->bridge_floor.begin(), other->bridge_floor.end());
-                    f.bridged.insert(f.bridged.end(), other->bridged.begin(), other->bridged.end());
-                    f.open[1] = other->open[1];
-                    f.beyond[1] = other->beyond[1];
-                    ++local.joins;
-                    merged = true;
+        std::vector<Fragment> closed;
+        {
+            std::lock_guard lock(join_guard);
+            for (auto& f : fresh) {
+                for (bool merged = true; merged;) {
+                    merged = false;
+                    for (int end = 0; end < 2 && !merged; ++end) {
+                        if (!f.open[end]) continue;
+                        const auto wanted = f.key(end, true);
+                        const auto found = pending.find(wanted);
+                        if (found == pending.end()) continue;
+                        const auto other = found->second;
+                        int side = 0;
+                        for (int e = 0; e < 2; ++e)
+                            if (other->open[e]) {
+                                const auto key = other->key(e, false);
+                                if (key == wanted) side = e;
+                                pending.erase(key);
+                            }
+                        if (end == 0) f.turn();
+                        if (side == 1) other->turn();
+                        f.points.insert(f.points.end(), other->points.begin(), other->points.end());
+                        f.trust.insert(f.trust.end(), other->trust.begin(), other->trust.end());
+                        f.surv.insert(f.surv.end(), other->surv.begin(), other->surv.end());
+                        f.bridge_floor.insert(f.bridge_floor.end(), other->bridge_floor.begin(), other->bridge_floor.end());
+                        f.bridged.insert(f.bridged.end(), other->bridged.begin(), other->bridged.end());
+                        f.open[1] = other->open[1];
+                        f.beyond[1] = other->beyond[1];
+                        ++local.joins;
+                        merged = true;
+                    }
                 }
+                if (f.open[0] || f.open[1]) {
+                    const auto held = std::make_shared<Fragment>(std::move(f));
+                    for (int e = 0; e < 2; ++e)
+                        if (held->open[e]) pending[held->key(e, false)] = held;
+                } else closed.push_back(std::move(f));
             }
-            if (f.open[0] || f.open[1]) {
-                const auto held = std::make_shared<Fragment>(std::move(f));
-                for (int e = 0; e < 2; ++e)
-                    if (held->open[e]) pending[held->key(e, false)] = held;
-            } else publish(f, local, bytes, pairs);
         }
+        for (auto& f : closed) publish(f, local, bytes, pairs);
     }
 
     void store() {
@@ -1337,10 +1342,18 @@ class Stream {
         room.notify_all();
     }
 
+    static Index job_capacity(const Settings& settings) {
+        const Index win_bytes = settings.window * settings.window * settings.window;
+        const Index byte_cap = std::max<Index>(4 * settings.batch, (Index{256} << 20) / std::max<Index>(1, win_bytes));
+        const Index wanted = std::max<Index>(32, 8 * settings.batch);
+        return std::min(wanted, byte_cap);
+    }
+
 public:
     Stream(const Settings& settings, const ArrayReader& reader, const RunOptions& run)
         : s(settings), ct(reader), options(run), core(s.window-2*s.border), half(core/2),
-          plane(s.size[1]*s.size[2]), jobs(4*s.batch, "fibre stream"), replies(2, "fibre stream"), blocks(~Index{0}, "fibre stream") {
+          plane(s.size[1]*s.size[2]), jobs(job_capacity(settings), "fibre stream"),
+          replies(settings.ridge ? 16 : 4, "fibre stream"), blocks(~Index{0}, "fibre stream") {
         for (int d = 0; d < 3; ++d) {
             cells[d] = s.size[d]/2;
             windows[d] = (cells[d]+half-1)/half;
@@ -1469,10 +1482,12 @@ public:
             Totals local;
             std::string bytes, pairs;
             std::vector<std::shared_ptr<Fragment>> rest;
+            std::unordered_set<const Fragment*> seen;
+            seen.reserve(pending.size());
             for (const auto& [key, fragment] : pending) {
                 (void)key;
                 ++local.open_ends;
-                if (std::find(rest.begin(), rest.end(), fragment) == rest.end()) rest.push_back(fragment);
+                if (seen.insert(fragment.get()).second) rest.push_back(fragment);
             }
             pending.clear();
             for (const auto& fragment : rest) publish(*fragment, local, bytes, pairs);

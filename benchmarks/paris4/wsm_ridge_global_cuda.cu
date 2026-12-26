@@ -5770,6 +5770,76 @@ static int run_self_tests(const SolverConfig& base_cfg) {
                   << " band_diff=" << band_diff << " ds_diff=" << ds_diff
                   << " st_err=" << st_err << " sb_sign_cos=" << pk1.overlap_cos
                   << " sb_diff=" << sb_diff << " PASS\n";
+
+        // [14] SPZPAIR1 streaming Z-histogram, band partitioning, and Z-range filtering parity.
+        const std::string pbin = tdir + "/test_pairs.bin";
+        {
+            std::ofstream pf(pbin, std::ios::binary | std::ios::trunc);
+            check(bool(pf), "open test pairs failed");
+            pf.write("SPZPAIR1", 8);
+            auto add_p = [&](float za, float zb, float w, uint32_t lag) {
+                PairRec r{};
+                r.a[0] = 4.0f; r.a[1] = 4.0f; r.a[2] = za;
+                r.b[0] = 6.0f; r.b[1] = 4.0f; r.b[2] = zb;
+                r.w = w;
+                r.tag = (lag << 8);
+                pf.write(reinterpret_cast<const char*>(&r), sizeof(r));
+            };
+            // src_sp = 9.6, field sp = 19.2 -> field plane z corresponds to src z = 2*z
+            add_p(4.0f, 6.0f, 0.9f, 0);     // band 0 only: z=[2, 3]
+            add_p(22.0f, 24.0f, 0.8f, 1);   // overlap band 0 & band 1: z=[11, 12]
+            add_p(16.0f, 30.0f, 0.85f, 0);  // spans across band 0/1 boundary: z=[8, 15] -> fits neither band 0 [0,14) nor band 1 [10,22)
+            add_p(30.0f, 34.0f, 0.7f, 0);   // band 1 only: z=[15, 17]
+            add_p(50.0f, 52.0f, 0.6f, 2);   // band 3 only: z=[25, 26]
+            add_p(100.0f, 102.0f, 0.9f, 0); // out of Z range (z=50..51)
+            add_p(4.0f, 6.0f, 0.05f, 0);    // below min_w=0.1
+            add_p(4.0f, 6.0f, 0.9f, 5);     // above max_lag=3
+            pf.close();
+        }
+        std::vector<size_t> hist;
+        size_t tot_in = 0;
+        wsm_ridge::scan_pairs_bin_z_hist(pbin, 0.1, 3, 9.6, 0.0, 0.0, 19.2, 28, hist, tot_in);
+        check(tot_in == 5 && hist[2] == 1 && hist[8] == 1 && hist[11] == 1 && hist[15] == 1 && hist[25] == 1,
+              "Control 14 scan_pairs_bin_z_hist count mismatch");
+        const std::vector<std::pair<size_t, size_t>> branges{{0, 14}, {10, 22}, {20, 24}, {22, 28}};
+        std::vector<size_t> bcounts;
+        const auto bfiles = wsm_ridge::partition_pairs_bin_for_bands(
+            pbin, 0.1, 3, 9.6, 0.0, 0.0, 19.2, branges, tdir + "/part_pairs", bcounts);
+        check(bcounts.size() == 4 && bcounts[0] == 2 && bcounts[1] == 2 && bcounts[2] == 0 && bcounts[3] == 1,
+              "Control 14 partition_pairs_bin_for_bands count mismatch");
+        check(bfiles[2] == "none", "Control 14 empty band should map to 'none'");
+        for (size_t b = 0; b < branges.size(); ++b) {
+            const double eps = 1e-4 * 19.2;
+            const auto direct = wsm_ridge::load_pairs_bin_zrange(
+                pbin, 0.1, 3, 9.6, 0.0, double(branges[b].first) * 19.2 - eps,
+                double(branges[b].second - 1) * 19.2 + eps, true);
+            const auto part = (bfiles[b] == "none") ? std::vector<PairRec>{}
+                                                    : wsm_ridge::load_pairs_bin(bfiles[b], 0.1, 3);
+            check(direct.size() == part.size() && part.size() == bcounts[b],
+                  "Control 14 zrange vs partition parity mismatch on band " + std::to_string(b));
+        }
+        // Non-zero origin shift + empty 8-byte SPZPAIR1 regression checks.
+        std::vector<size_t> hist_off;
+        size_t tot_off = 0;
+        wsm_ridge::scan_pairs_bin_z_hist(pbin, 0.1, 3, 9.6, 100.0, 100.0 + 10.0 * 19.2, 19.2, 18, hist_off, tot_off);
+        check(tot_off == 3 && hist_off[1] == 1 && hist_off[5] == 1 && hist_off[15] == 1,
+              "Control 14 shifted origin hist mismatch");
+        const std::string pbin_empty = tdir + "/empty_pairs.bin";
+        {
+            std::ofstream epf(pbin_empty, std::ios::binary | std::ios::trunc);
+            epf.write("SPZPAIR1", 8);
+        }
+        std::vector<size_t> ehist, ebcounts;
+        size_t etot = 99;
+        wsm_ridge::scan_pairs_bin_z_hist(pbin_empty, 0.0, 255, 9.6, 0.0, 0.0, 19.2, 28, ehist, etot);
+        const auto ebfiles = wsm_ridge::partition_pairs_bin_for_bands(
+            pbin_empty, 0.0, 255, 9.6, 0.0, 0.0, 19.2, branges, tdir + "/part_empty", ebcounts);
+        check(etot == 0 && ebcounts == std::vector<size_t>({0, 0, 0, 0}) &&
+                  ebfiles == std::vector<std::string>({"none", "none", "none", "none"}),
+              "Control 14 empty SPZPAIR1 check failed");
+        std::cout << "  [14] spzpair_z_hist_and_partition tot=" << tot_in
+                  << " bands=" << bcounts[0] << "," << bcounts[1] << "," << bcounts[2] << "," << bcounts[3]
+                  << " PASS\n";
     }
 
     CUDA_CHECK(cudaStreamDestroy(stream));
@@ -6551,7 +6621,10 @@ static int solve_single_band_inproc(const SolverConfig& cfg_in, bool quiet_logs)
         }
         const size_t ds_nodes = nz * ny * nx;
         if (cfg.alpha_fib > 0.0 && cfg.pairs_path != "none") {
-            raw_pairs = wsm_ridge::load_pairs_bin(cfg.pairs_path, cfg.min_w, cfg.max_lag);
+            const double z_eps = 1e-4 * cfg.sp;
+            raw_pairs = wsm_ridge::load_pairs_bin_zrange(
+                cfg.pairs_path, cfg.min_w, cfg.max_lag, cfg.src_sp, cfg.src_oz,
+                cfg.oz - z_eps, cfg.oz + double(nz - 1) * cfg.sp + z_eps, true);
             l0_stencils.reserve(raw_pairs.size());
             for (const auto& rec : raw_pairs) {
                 PairStencil64 ps{};
@@ -6588,7 +6661,10 @@ static int solve_single_band_inproc(const SolverConfig& cfg_in, bool quiet_logs)
               "shape mismatch between target/weights/observed");
         const size_t nodes = nz * ny * nx;
         if (cfg.alpha_fib > 0.0 && cfg.pairs_path != "none") {
-            raw_pairs = wsm_ridge::load_pairs_bin(cfg.pairs_path, cfg.min_w, cfg.max_lag);
+            const double z_eps = 1e-4 * cfg.sp;
+            raw_pairs = wsm_ridge::load_pairs_bin_zrange(
+                cfg.pairs_path, cfg.min_w, cfg.max_lag, cfg.src_sp, cfg.src_oz,
+                cfg.oz - z_eps, cfg.oz + double(nz - 1) * cfg.sp + z_eps, true);
             l0_stencils.reserve(raw_pairs.size());
             for (const auto& rec : raw_pairs) {
                 PairStencil64 ps{};
@@ -7055,12 +7131,74 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
 
     const bool use_pairs = (cfg.alpha_fib > 0.0 && !cfg.pairs_file.empty() && cfg.pairs_file != "none");
     size_t est_pairs_band = cfg.est_pairs;
+    size_t eff_max_band_z = cfg.max_band_z;
     if (use_pairs) {
         check(std::filesystem::is_regular_file(cfg.pairs_file),
               "--schwarz-bands missing --pairs-file: " + cfg.pairs_file);
         if (est_pairs_band == 0) {
-            const uintmax_t fsz = std::filesystem::file_size(cfg.pairs_file);
-            if (fsz > 8) est_pairs_band = static_cast<size_t>((fsz - 8) / sizeof(PairRec));
+            std::vector<size_t> plane_counts;
+            size_t total_in_range = 0;
+            wsm_ridge::scan_pairs_bin_z_hist(
+                cfg.pairs_file, cfg.min_w, cfg.max_lag, cfg.src_sp, cfg.src_oz,
+                min_oz + double(cfg.from_z0) * voxel_um, voxel_um, total_nz,
+                plane_counts, total_in_range);
+            std::vector<size_t> pair_pref(total_nz + 1, 0);
+            for (size_t z = 0; z < total_nz; ++z) pair_pref[z + 1] = pair_pref[z] + plane_counts[z];
+            auto max_pairs_for_bz = [&](size_t bz) -> size_t {
+                const size_t w = std::min(total_nz, std::max<size_t>(2, bz));
+                size_t mx = 0;
+                for (size_t z0 = 0; z0 + w <= total_nz; ++z0) {
+                    mx = std::max(mx, pair_pref[z0 + w] - pair_pref[z0]);
+                }
+                return mx;
+            };
+            if (cfg.band_z > 0) {
+                est_pairs_band = max_pairs_for_bz(cfg.band_z);
+            } else if (cfg.num_bands > 0) {
+                const size_t ov = std::max<size_t>(cfg.overlap_z, 8);
+                const size_t K = cfg.num_bands;
+                const size_t total_span = wsm_ridge::checked_add_sz(
+                    total_nz, wsm_ridge::checked_mul_sz(K - 1, ov, "overlap_span"), "total_span");
+                const size_t chosen_nz = (K == 1) ? total_nz : wsm_ridge::ceil_div_sz(total_span, K);
+                est_pairs_band = max_pairs_for_bz(chosen_nz);
+            } else {
+                // Exact monotonic binary search coupling band height bz with worst-case pair count max_pairs_for_bz(bz).
+                size_t v_min = gpus[0].free_bytes;
+                for (const auto& g : gpus) v_min = std::min(v_min, g.free_bytes);
+                const size_t eff_reserve = std::min<size_t>(cfg.vram_reserve_mb * (size_t(1) << 20), v_min / 6);
+                const size_t scaled = static_cast<size_t>(std::floor(cfg.vram_util * double(v_min)));
+                check(scaled > eff_reserve, "VRAM budget is non-positive after reserve");
+                const size_t v_budget = scaled - eff_reserve;
+                const size_t mp2 = max_pairs_for_bz(2);
+                const auto e2 = wsm_ridge::estimate_vram_bytes(
+                    2, full_ny, full_nx, cfg.precision, cfg.smoother, cfg.coarse_max,
+                    cfg.huber_wsm, cfg.huber_pairs, cfg.inpaint_passes, mp2, cfg.coarsen);
+                check(e2.peak_bytes <= v_budget,
+                      "insufficient VRAM budget even for nz=2 with pairs (est_gb=" +
+                          std::to_string(double(e2.peak_bytes) / 1e9) + ", budget_gb=" +
+                          std::to_string(double(v_budget) / 1e9) + ")");
+                const size_t hi_cap = (cfg.max_band_z > 0) ? std::min(total_nz, cfg.max_band_z) : total_nz;
+                size_t lo = 2, hi = std::max<size_t>(2, hi_cap), best_bz = 2;
+                while (lo <= hi) {
+                    const size_t mid = lo + (hi - lo) / 2;
+                    const size_t mp = max_pairs_for_bz(mid);
+                    const auto em = wsm_ridge::estimate_vram_bytes(
+                        mid, full_ny, full_nx, cfg.precision, cfg.smoother, cfg.coarse_max,
+                        cfg.huber_wsm, cfg.huber_pairs, cfg.inpaint_passes, mp, cfg.coarsen);
+                    if (em.peak_bytes <= v_budget) {
+                        best_bz = mid;
+                        lo = mid + 1;
+                    } else {
+                        if (mid == 2) break;
+                        hi = mid - 1;
+                    }
+                }
+                est_pairs_band = max_pairs_for_bz(best_bz);
+                eff_max_band_z = (eff_max_band_z > 0) ? std::min(eff_max_band_z, best_bz) : best_bz;
+            }
+            std::cout << "[schwarz] scanned pairs.bin: in_range=" << total_in_range
+                      << " est_per_band=" << est_pairs_band
+                      << " eff_max_band_z=" << eff_max_band_z << std::endl;
         }
     }
 
@@ -7068,7 +7206,7 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
     req.total_nz = total_nz; req.ny = full_ny; req.nx = full_nx;
     req.z_begin = cfg.from_z0;
     req.overlap_z = std::max<size_t>(cfg.overlap_z, 8);
-    req.align_z = cfg.align_z; req.min_band_z = cfg.min_band_z; req.max_band_z = cfg.max_band_z;
+    req.align_z = cfg.align_z; req.min_band_z = cfg.min_band_z; req.max_band_z = eff_max_band_z;
     req.band_z_override = cfg.band_z; req.num_bands_override = cfg.num_bands;
     req.vram_util = cfg.vram_util; req.reserve_mb = cfg.vram_reserve_mb;
     req.est_pairs_per_band = est_pairs_band;
@@ -7084,6 +7222,35 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
         const std::string bdir = cfg.run_out_root + "/" + wsm_ridge::format_band_id(b);
         std::filesystem::create_directories(bdir);
         band_npy[b] = bdir + "/winding.npy";
+    }
+
+    const std::string band_pairs_dir = pins_dir + "/band_pairs";
+    struct BandPairsCleanup {
+        std::string dir;
+        bool active = false;
+        ~BandPairsCleanup() {
+            if (active) {
+                std::error_code ec;
+                std::filesystem::remove_all(dir, ec);
+            }
+        }
+    } band_pairs_guard{band_pairs_dir, false};
+    std::vector<std::string> band_pair_files(nb, "none");
+    if (use_pairs) {
+        std::vector<std::pair<size_t, size_t>> z_ranges;
+        z_ranges.reserve(nb);
+        for (const auto& bs : plan.bands) z_ranges.emplace_back(bs.z0, bs.z1);
+        std::vector<size_t> bcounts;
+        std::error_code rm_ec;
+        std::filesystem::remove_all(band_pairs_dir, rm_ec);
+        band_pairs_guard.active = true;
+        band_pair_files = wsm_ridge::partition_pairs_bin_for_bands(
+            cfg.pairs_file, cfg.min_w, cfg.max_lag, cfg.src_sp, cfg.src_oz,
+            min_oz, voxel_um, z_ranges, band_pairs_dir, bcounts);
+        size_t max_bc = 0, sum_bc = 0;
+        for (size_t c : bcounts) { max_bc = std::max(max_bc, c); sum_bc += c; }
+        std::cout << "[schwarz] partitioned pairs across " << nb << " bands: sum=" << sum_bc
+                  << " max_band=" << max_bc << " (planned_est=" << plan.est_pairs_per_band << ")" << std::endl;
     }
 
     auto run_group = [&](const std::vector<size_t>& idxs, int pass_idx, bool warm_self) {
@@ -7104,7 +7271,7 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
                     try {
                         SolverConfig bcfg = cfg;
                         bcfg.schwarz_bands = false;
-                        bcfg.pairs_path = use_pairs ? cfg.pairs_file : "none";
+                        bcfg.pairs_path = use_pairs ? band_pair_files[b] : "none";
                         bcfg.device = gid;
                         bcfg.from_z0 = spec.z0;
                         bcfg.from_z1 = spec.z1;

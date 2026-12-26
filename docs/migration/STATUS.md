@@ -3023,5 +3023,26 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     `notebooks_test.sh`, `colab_workflow.sh` (`6/6 PASS`), independent diff
     review (`Pack-Compact Speedup Diff Reviewer`: `APPROVE`), and
     `make check-fast`.
+- **Whole-scroll fibres streaming & `SPZPAIR1` multi-band Schwarz scaling fixes:**
+  - Fixed whole-scroll `SPZPAIR1` VRAM planning and per-band I/O/RAM in
+    `benchmarks/paris4/wsm_ridge_common.hpp` and
+    `benchmarks/paris4/wsm_ridge_global_cuda.cu`: added streaming
+    `load_pairs_bin_zrange`, `scan_pairs_bin_z_hist`, and
+    `partition_pairs_bin_for_bands` (bounded 128 KiB flush chunks, at most 1
+    open output FD at a time, RAII cleanup guard), replacing whole-scroll pair
+    over-reservation with exact per-band Z-histogram planning (handling
+    `--band-z`, `--num-bands`, and coupled monotonic binary search) and
+    eliminating per-band full-file reloads; added self-test Control `[14]`.
+  - Fixed whole-scroll bottlenecks in `engine/src/workflow/fibre_stream.cpp`:
+    replaced $O(N^2)$ end-of-stream `std::find` over open fragments with
+    deterministic $O(N)$ `std::unordered_set<const Fragment*>`, moved
+    `publish()` outside the `join_guard` mutex, and raised bounded `jobs`
+    (capped at 256 MiB) and `replies` (`16` in ridge mode, `4` in qual mode)
+    channel capacities.
+  - Verified with `paris4_wsm_ridge_global` (`-Wall -Wextra -Werror`),
+    `paris4_wsm_ridge_global_cuda` (`14/14 SELF_TEST=PASS`),
+    `SCHWARZ_PAIRS_E2E=PASS` (5,192 pairs -> 192 in-range partitioned across 4
+    bands), `workflow_fibre_stream_test` PASS, independent diff review
+    (`Fibres & Pairs Scaling Diff Reviewer`: `APPROVE`), and `make check-fast`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

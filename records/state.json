@@ -9904,6 +9904,22 @@
           "check_fast": "PASS"
         },
         "independent_diff_review": "Pack-Compact Speedup Diff Reviewer: APPROVE (2 High, 1 Medium, 3 Low all resolved and rechecked)"
+      },
+      "fibres_stream_and_spzpair_schwarz_scaling": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "f3cad41",
+        "summary": "Fixed whole-scroll SPZPAIR1 VRAM planning and per-band pair loading in wsm_ridge_common.hpp/wsm_ridge_global_cuda.cu via streaming load_pairs_bin_zrange, scan_pairs_bin_z_hist, coupled monotonic binary search (plus --band-z/--num-bands exact branches), and single-pass partition_pairs_bin_for_bands with RAII cleanup; fixed O(N^2) open-fragment dedup, join_guard publish() lock contention, and channel queue sizing in engine/src/workflow/fibre_stream.cpp",
+        "tests": {
+          "paris4_global_cpu_build": "PASS (-Wall -Wextra -Werror)",
+          "paris4_cuda_self_test": "14/14 PASS (GTX 1660 sm_75, including Control 14 spzpair_z_hist_and_partition)",
+          "schwarz_pairs_e2e": "PASS (4 bands, 5192->192 in-range pairs partitioned, pins cleanup verified)",
+          "workflow_fibre_stream_test": "PASS",
+          "check_fast": "PASS"
+        },
+        "independent_diff_review": "Fibres & Pairs Scaling Diff Reviewer: APPROVE (1 Medium, 4 Low all resolved and rechecked)"
       }
     }
   }

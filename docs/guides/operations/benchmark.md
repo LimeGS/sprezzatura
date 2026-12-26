@@ -17,7 +17,7 @@ Sprezzatura provides two native performance benchmark entry points:
 | --- | --- | --- | --- |
 | `winding` | WSM v3 inference (`winding_stream`) across `192^3` windows | `windows_per_second`, bytes/window | `scroll_seconds` (`min/p10/mean/p90/max` occupancy) and raw `.npz` GB |
 | `fibres` | Fibre presence inference and ridge/qual tracing (`fibre_stream`) | `presence_windows_per_second`, `stream_windows_per_second`, `trace_seconds_per_block_thread` | `scroll_seconds_presence_stream`, `scroll_seconds_trace_floor`, `scroll_seconds` |
-| `field` | 3D cylindrical spiral grid prepare and solve (`amg`, `geometric`, `jacobi`, or `schwarz`; auto-selects `geometric` on CUDA, `amg` on CPU) | `prepare_nodes_per_second`, `node_iterations_per_second` | `scroll_seconds_prepare`, `scroll_seconds_solve`, `scroll_seconds` |
+| `field` | 3D cylindrical spiral grid solve (`schwarz-cuda`, `amg`, `geometric`, `jacobi`, or `schwarz`; auto-selects `paris4_wsm_ridge_global_cuda` mixed-precision MG-PCG on CUDA when present beside the CLI, `geometric` on CUDA fallback, and `amg` on CPU; pass `--cuda-solver none` to force `libwf_cuda.so`) | `prepare_nodes_per_second`, `node_iterations_per_second`, `stream_gbps`, `effective_gbps` | `scroll_seconds_prepare`, `scroll_seconds_solve`, `scroll_seconds` |
 | `mesh` | Dual Surface Nets extraction and optional `--sheet-lock` | `cells_per_second`, `faces_per_second`, `seconds_per_million_faces` | `per_turn_seconds` and `scroll_seconds` (`--scroll-turns`) |
 | `slim` | `fibre-slim`, `slim`, `cuda-slim`, or `lscm` flattening and rasterization | `faces_per_second`, `face_iterations_per_second`, `pixels_per_second` | `per_turn_seconds` and `scroll_seconds` (`--scroll-turns`) |
 

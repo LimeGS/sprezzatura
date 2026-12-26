@@ -48,8 +48,9 @@ struct BenchmarkOptions {
     std::size_t fibres_batch = 4;  ///< Fibre windows per worker batch.
     std::string fibres_precision;  ///< Fibre precision ("bf16" or "fp32"; empty selects auto).
 
-    std::size_t field_nodes = 64;  ///< XY node extent of synthetic field benchmark grid.
-    std::string preconditioner;  ///< Field solver method: "amg", "geometric", "jacobi", "schwarz", or empty (auto).
+    std::optional<std::size_t> field_nodes;  ///< Optional XY node extent of field benchmark grid (auto by backend).
+    std::string preconditioner;  ///< Field solver method: "amg", "geometric", "jacobi", "schwarz", "schwarz-cuda", or empty (auto).
+    Path cuda_solver;  ///< Optional path to paris4_wsm_ridge_global_cuda (or "none" to force libwf_cuda.so).
     std::optional<std::size_t> scroll_iterations;  ///< Assumed whole-scroll iterations (defaults by preconditioner).
 
     std::size_t mesh_nodes = 64;  ///< XY node extent of synthetic mesh/SLIM benchmark grid.

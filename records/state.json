@@ -9837,6 +9837,41 @@
           "colab_workflow": "PASS (6/6 in 21 s, including live BENCHMARK_SECONDS=0.5 producing BENCHMARK.json)",
           "check_fast": "PASS"
         }
+      },
+      "benchmark_cuda_solver_and_audit_fixes": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "dde05db",
+        "rtx5090_baseline": {
+          "host": "Vast.ai m:155967 (1x RTX 5090 32607 MiB sm_120, EPYC 7C13 32T, destroyed)",
+          "winding_win_per_s": 5.45,
+          "winding_pherc1447_hours_mean": 3.01,
+          "fibres_win_per_s": 39.62,
+          "fibres_pherc1447_hours_mean": 1.94,
+          "mesh_lock_kface_per_s": 138.9,
+          "mesh_lock_pherc1447_min_per_turn": 16.1,
+          "slim_kface_per_s": 88.6,
+          "slim_pherc1447_min_per_turn": 25.3
+        },
+        "gtx1660_paris4_cuda_verification": {
+          "solver_backend": "paris4_cuda_mg_pcg",
+          "grid_zyx": [64, 512, 512],
+          "node_iterations_per_second": 824433219,
+          "stream_gbps": 164.3,
+          "effective_gbps": 115.3,
+          "vram_gb": 0.654,
+          "pherc1447_hours_full_box": 12.65
+        },
+        "tests": {
+          "workflow_benchmark_test": "PASS",
+          "notebooks_test": "PASS (6 Colab + 2 SDK examples)",
+          "colab_workflow": "PASS (6/6 in 23 s)",
+          "sdk_unit": "PASS (48/48)",
+          "check_fast": "PASS"
+        },
+        "independent_diff_review": "Benchmark Fix Diff Reviewer: APPROVE_WITH_MINOR_NOTES (2 High, 4 Medium, 3 Low + SC1102 all resolved and rechecked)"
       }
     }
   }

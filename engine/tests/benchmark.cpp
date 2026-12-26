@@ -3,9 +3,11 @@
 
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <string>
+#include <sys/stat.h>
 
 namespace {
 using namespace wf::flow;
@@ -60,8 +62,11 @@ void test_synthetic_cpu_stages() {
 
     const auto& fld = stages.at("field");
     check(fld.at("status").str() == "OK", "field status");
+    check(fld.at("solver_backend").str() == "wf_cpu", "field solver_backend should be wf_cpu");
     check(fld.at("passes").size_value() >= 1, "field passes");
     check(fld.at("scroll_iterations_assumed").size_value() == 60, "amg default scroll_iterations should be 60");
+    check(fld.at("prepare_seconds").number() == 0.0, "wf_cpu prepare_seconds should not count synthetic fixture gen");
+    check(fld.at("scroll_seconds_prepare").number() == 0.0, "wf_cpu scroll_seconds_prepare should be 0");
     check(fld.at("avg_iterations_per_pass").number() >= 1.0, "field avg_iterations_per_pass");
     check(fld.at("node_iterations_per_second").number() > 0.0, "field rate");
     check(fld.at("scroll_seconds").number() > 0.0, "field scroll eta");
@@ -128,6 +133,75 @@ void test_cancellation_reports_cancelled() {
     check(doc.at("stages").at("mesh").at("status").str() == "CANCELLED", "expected mesh CANCELLED");
 }
 
+void test_paris4_cuda_solver_mock() {
+    TempDir td("cuda_mock");
+    const Path mock = td.path / "mock_paris4_cuda.sh";
+    {
+        std::ofstream out(mock);
+        out << "#!/bin/sh\n"
+            << "nz=$2; ny=$3; nx=$4\n"
+            << "nodes=$((nz * ny * nx))\n"
+            << "echo \"BENCH device=\\\"MockGPU\\\" dims=${nz}x${ny}x${nx} nodes=${nodes} "
+               "prec=mixed smoother=rbgs coarsen=arith graph=1 levels=6 M=127 iters=40 "
+               "true_rel=0.0025 setup_s=0.01 pcg_s=0.20 total_s=0.21 vram_gb=0.65 "
+               "stream_gbps=1450 est_eff_gbps=980\"\n";
+    }
+    check(::chmod(mock.c_str(), 0755) == 0, "chmod mock cuda solver");
+
+    BenchmarkOptions opt;
+    opt.stages = {"field"};
+    opt.seconds = 0.5;
+    opt.solver_device = "cuda:0";
+    opt.cuda_solver = mock;
+    opt.scroll_shape = {24300, 6400, 6400};
+    opt.voxel_um = 8.64;
+    opt.field_spacing_um = 17.28;
+
+    RunOptions run;
+    run.output = td.path / "bench_cuda_mock";
+    run.binary_sha256 = std::string(64, 'e');
+
+    const Json doc = parse_json(benchmark(opt, run));
+    check(doc.at("status").str() == "COMPLETE", "mock cuda COMPLETE");
+    const auto& fld = doc.at("stages").at("field");
+    check(fld.at("status").str() == "OK", "mock cuda field OK");
+    check(fld.at("solver_backend").str() == "paris4_cuda_mg_pcg", "mock cuda solver_backend");
+    check(fld.at("preconditioner").str() == "schwarz-cuda", "mock cuda auto preconditioner");
+    check(fld.at("nodes").size_value() == 64ULL * 512ULL * 512ULL, "mock cuda default 64x512x512 grid");
+    check(fld.at("scroll_iterations_assumed").size_value() == 300, "mock cuda default 300 iters");
+    check(fld.at("last_converged").boolean() == false, "mock cuda last_converged false at 0.0025");
+    check(std::abs(fld.at("stream_gbps").number() - 1450.0) < 1e-3, "mock cuda stream_gbps");
+    check(std::abs(fld.at("effective_gbps").number() - 980.0) < 1e-3, "mock cuda effective_gbps");
+    const double expected_nips = static_cast<double>(64ULL * 512ULL * 512ULL) * 40.0 / 0.20;
+    check(std::abs(fld.at("node_iterations_per_second").number() - expected_nips) / expected_nips < 1e-4,
+          "mock cuda node_iterations_per_second");
+    const double target_h = doc.at("eta_summary").at("field_hours").number();
+    const double preset0_h = doc.at("scroll_presets").array()[0].at("field_hours").number();
+    check(std::abs(target_h - preset0_h) < 0.02, "target and PHerc1447 preset field_hours should match");
+
+    // Verify true_rel <= 1e-12 sets last_converged = true, and device name containing key-like text does not break parser.
+    const Path mock_conv = td.path / "mock_paris4_conv.sh";
+    {
+        std::ofstream out(mock_conv);
+        out << "#!/bin/sh\n"
+            << "nz=$2; ny=$3; nx=$4\n"
+            << "nodes=$((nz * ny * nx))\n"
+            << "echo \"BENCH device=\\\"GPU pcg_s=999\\\" dims=${nz}x${ny}x${nx} nodes=${nodes} "
+               "prec=mixed smoother=rbgs coarsen=arith graph=1 levels=3 M=63 iters=12 "
+               "true_rel=1e-13 setup_s=0.005 pcg_s=0.10 total_s=0.105 vram_gb=0.02 "
+               "stream_gbps=1450 est_eff_gbps=980\"\n";
+    }
+    check(::chmod(mock_conv.c_str(), 0755) == 0, "chmod mock conv");
+    BenchmarkOptions opt_conv = opt;
+    opt_conv.cuda_solver = mock_conv;
+    opt_conv.field_nodes = 32;
+    RunOptions run_conv = run;
+    run_conv.output = td.path / "bench_cuda_conv";
+    const Json doc_conv = parse_json(benchmark(opt_conv, run_conv));
+    check(doc_conv.at("stages").at("field").at("last_converged").boolean() == true,
+          "mock cuda last_converged true at 1e-13");
+}
+
 void test_validation_rejects_bad_inputs() {
     TempDir td("invalid");
     auto expect_throw = [&](BenchmarkOptions opt, const std::string& name) {
@@ -191,6 +265,34 @@ void test_validation_rejects_bad_inputs() {
     }
     {
         BenchmarkOptions o;
+        o.solver_device = "cuda:abc";
+        expect_throw(o, "bad_solver_device");
+    }
+    {
+        BenchmarkOptions o;
+        o.solver_device = "cuda:01";
+        expect_throw(o, "leading_zero_solver_device");
+    }
+    {
+        BenchmarkOptions o;
+        o.solver_device = "cpu";
+        o.preconditioner = "schwarz-cuda";
+        expect_throw(o, "cpu_schwarz_cuda");
+    }
+    {
+        BenchmarkOptions o;
+        o.solver_device = "cuda:0";
+        o.preconditioner = "schwarz-cuda";
+        o.cuda_solver = "none";
+        expect_throw(o, "schwarz_cuda_without_binary");
+    }
+    {
+        BenchmarkOptions o;
+        o.cuda_solver = td.path / "missing_cuda_solver";
+        expect_throw(o, "missing_cuda_solver");
+    }
+    {
+        BenchmarkOptions o;
         o.wsm_stride = 161;
         o.wsm_ratio = 2;
         expect_throw(o, "wsm_stride_unaligned");
@@ -215,6 +317,7 @@ int main() {
         test_synthetic_cpu_stages();
         test_lscm_and_slim_modes();
         test_cancellation_reports_cancelled();
+        test_paris4_cuda_solver_mock();
         test_validation_rejects_bad_inputs();
         std::cout << "workflow_benchmark_test: PASS\n";
         return 0;

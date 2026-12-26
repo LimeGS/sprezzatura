@@ -3290,7 +3290,8 @@ def benchmark(
     fibres_batch: int | None = None,
     fibres_precision: Literal["bf16", "fp32"] | None = None,
     field_nodes: int | None = None,
-    preconditioner: Literal["amg", "geometric", "jacobi", "schwarz"] | None = None,
+    preconditioner: Literal["amg", "geometric", "jacobi", "schwarz", "schwarz-cuda"] | None = None,
+    cuda_solver: str | os.PathLike[str] | None = None,
     scroll_iterations: int | None = None,
     mesh_nodes: int | None = None,
     sheet_lock: bool = False,
@@ -3332,9 +3333,10 @@ def benchmark(
     fibres_border: --fibres-border. Fibre window border in CT voxels. Default 16.
     fibres_batch: --fibres-batch. Fibre windows per batch. Default 4.
     fibres_precision: --fibres-precision. Fibre inference precision.
-    field_nodes: --field-nodes. XY node extent of synthetic field benchmark grid. Default 64.
-    preconditioner: --preconditioner. Field solver method (defaults to geometric on CUDA and amg on CPU).
-    scroll_iterations: --scroll-iterations. Assumed whole-scroll field solver iterations (defaults to 60 for amg, 40 for geometric, 5000 for jacobi, 16 for schwarz).
+    field_nodes: --field-nodes. XY node extent of synthetic field benchmark grid (defaults to 64 on CPU, 128 on libwf_cuda, 512 on paris4 CUDA MG-PCG).
+    preconditioner: --preconditioner. Field solver method (defaults to schwarz-cuda when paris4_wsm_ridge_global_cuda is available on CUDA, geometric on CUDA fallback, and amg on CPU).
+    cuda_solver: --cuda-solver. Optional path to paris4_wsm_ridge_global_cuda for mixed-precision CUDA MG-PCG field benchmarking, or none to force libwf_cuda.so.
+    scroll_iterations: --scroll-iterations. Assumed whole-scroll field solver iterations (defaults to 60 for amg, 40 for geometric, 5000 for jacobi, 16 for schwarz, 300 for schwarz-cuda).
     mesh_nodes: --mesh-nodes. XY node extent of synthetic mesh and SLIM grid. Default 64.
     sheet_lock: --sheet-lock. Include bounded CT sheet locking in the mesh stage.
     flatten: --flatten. Flattening method for the slim stage. Default fibre-slim.
@@ -3375,6 +3377,7 @@ def benchmark(
         fibres_precision=fibres_precision,
         field_nodes=field_nodes,
         preconditioner=preconditioner,
+        cuda_solver=cuda_solver,
         scroll_iterations=scroll_iterations,
         mesh_nodes=mesh_nodes,
         sheet_lock=sheet_lock,

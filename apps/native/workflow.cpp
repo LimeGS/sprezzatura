@@ -302,6 +302,30 @@ std::string model_worker(Args& args) {
     throw Error("missing --provider: no sprezzatura-nn beside this program");
 }
 
+Path optional_cuda_solver(Args& args) {
+    if (args.has("--cuda-solver")) return args.take("--cuda-solver");
+    if (const char* named=std::getenv("SPREZZATURA_CUDA_SOLVER"); named && *named) return named;
+    Path self;
+#ifdef SPREZZATURA_SDK
+    Dl_info info{};
+    if (dladdr(reinterpret_cast<const void*>(&sz_abi_version_v1),&info) && info.dli_fname) self=info.dli_fname;
+#elif defined(__linux__)
+    self="/proc/self/exe";
+#elif defined(__APPLE__)
+    std::uint32_t n=0;
+    (void)_NSGetExecutablePath(nullptr,&n);
+    std::string path(n,'\0');
+    if (_NSGetExecutablePath(path.data(),&n)==0) self=path.c_str();
+#endif
+    std::error_code error;
+    const Path home=fs::canonical(self,error).parent_path();
+    if (!error)
+        for (const Path& solver : {home/"paris4_wsm_ridge_global_cuda",
+                                   home.parent_path()/"bin"/"paris4_wsm_ridge_global_cuda"})
+            if (fs::is_regular_file(solver,error) && ::access(solver.c_str(),X_OK)==0) return solver;
+    return {};
+}
+
 std::vector<std::string> split_tokens(const std::string& text,char sep) {
     std::vector<std::string> parts;
     std::size_t start=0;
@@ -885,6 +909,7 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
         if (args.has("--fibres-precision")) b.fibres_precision=args.take("--fibres-precision");
         if (args.has("--field-nodes")) b.field_nodes=parse_index(args.take("--field-nodes"));
         if (args.has("--preconditioner")) b.preconditioner=args.take("--preconditioner");
+        b.cuda_solver=optional_cuda_solver(args);
         if (args.has("--scroll-iterations")) b.scroll_iterations=parse_index(args.take("--scroll-iterations"));
         if (args.has("--mesh-nodes")) b.mesh_nodes=parse_index(args.take("--mesh-nodes"));
         if (args.has("--sheet-lock")) { (void)args.take("--sheet-lock"); b.sheet_lock=true; }

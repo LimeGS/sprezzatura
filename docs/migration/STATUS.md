@@ -2948,5 +2948,38 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
   - Verified with `notebooks_test.sh` (6/6 PASS), `colab_workflow.sh`
     (including live `BENCHMARK_SECONDS=0.5` run on `03_surfaces/01` producing
     `BENCHMARK.json` with `mesh` and `slim` `OK`), and `make check-fast`.
+- **RTX 5090 baseline & `sprezzatura benchmark` full audit/fixes:**
+  - Measured 5-stage `sprezzatura benchmark` baseline on Vast.ai `1x RTX 5090`
+    (`m:155967`, `32607 MiB`, `sm_120`, EPYC 32T, instance destroyed cleanly):
+    `winding` `5.45 win/s` (`PHerc1447` `3.01 h` mean), `fibres` `39.62 win/s`
+    (`1.94 h` mean), `mesh+sheet-lock` `138.9 kface/s` (`16.1 min/turn`),
+    `slim` `88.6 kface/s` (`25.3 min/turn`).
+  - Audited why `field` reported `19.30 h` (`74.0 Mnode-it/s`, identical to
+    `GTX 1660`) and fixed all identified benchmark issues across C++ engine,
+    CLI/SDK, and all 5 notebooks:
+    - Added `--cuda-solver` (auto-discovered sibling
+      `paris4_wsm_ridge_global_cuda`, or `none` to force `libwf_cuda.so`) and
+      `schwarz-cuda` backend (`64x512x512` default grid, `300` assumed 2-pass
+      Schwarz iterations, `posix_spawn` + `poll` with `run.stop()` cancellation
+      and locale-independent `std::from_chars` parsing).
+    - Decoupled synthetic field fixture generation from the timed solve loop so
+      CPU fixture synthesis is not extrapolated as whole-scroll prepare time;
+      raised GPU fallback grid default (`128` on `libwf_cuda.so`); fixed
+      `extrapolate_preset` to read `scroll_iterations_assumed` from
+      `stages.field`; validated `solver_device` (`cpu` or `cuda:<ordinal>`
+      without leading zeros); raised `passes` cap from `8` to `256` and added
+      all-air warnings in `bench_winding`/`bench_fibres` and summary table.
+    - Fixed all 5 notebook `benchmark-stage` cells to propagate production
+      inference env vars (`SPREZZATURA_NN_PRECISION`, `SPREZZATURA_NN_LAYOUT`,
+      `SPREZZATURA_NN_GRAD_FP32`, `SPREZZATURA_NN_ALGORITHMS=heuristic`),
+      avoid duplicate `--provider`, respect `CUDA_VISIBLE_DEVICES` and
+      `SOLVER_DEVICE`, force `fp32` on CPU, pass `--cuda-solver` and
+      `--pitch-um`.
+  - Verified locally on `GTX 1660` (`824.4 Mnode-it/s`, `164.3 GB/s` STREAM,
+    `115.3 GB/s` effective = `70%` STREAM, `PHerc1447` `12.65 h` on 1660 ->
+    `~1.4 h` bandwidth-scaled on RTX 5090), `workflow_benchmark_test` PASS,
+    `notebooks_test.sh` (6/6 + 2 SDK PASS), `colab_workflow.sh` (6/6 PASS),
+    `sdk-unit` (48/48 PASS), independent diff review (`Benchmark Fix Diff
+    Reviewer`: `APPROVE_WITH_MINOR_NOTES`), and `make check-fast`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

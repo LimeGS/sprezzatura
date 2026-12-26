@@ -10,21 +10,30 @@
 #include "transactions.hpp"
 
 #include <algorithm>
+#include <cerrno>
+#include <charconv>
 #include <chrono>
 #include <cmath>
+#include <csignal>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
+#include <fcntl.h>
 #include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
 #include <numbers>
+#include <poll.h>
 #include <set>
+#include <spawn.h>
 #include <sstream>
 #include <stdexcept>
 #include <sys/utsname.h>
+#include <sys/wait.h>
 #include <unistd.h>
+
+extern char** environ;
 
 namespace wf::flow {
 namespace {
@@ -39,14 +48,184 @@ constexpr double kPi = std::numbers::pi;
 
 std::size_t default_scroll_iterations(const std::string& precond) {
     if (precond == "jacobi") return 5000;
+    if (precond == "schwarz-cuda") return 300;
     if (precond == "schwarz") return 16;
     if (precond == "geometric") return 40;
     return 60;  // amg
 }
 
+std::optional<int> parse_cuda_ordinal(const std::string& dev) {
+    if (dev == "cpu") return std::nullopt;
+    if (dev.rfind("cuda:", 0) == 0 && dev.size() > 5) {
+        const std::string digits = dev.substr(5);
+        if ((digits.size() == 1 || digits.front() != '0') &&
+            digits.find_first_not_of("0123456789") == std::string::npos) {
+            int v = -1;
+            const auto [ptr, ec] = std::from_chars(digits.data(), digits.data() + digits.size(), v);
+            if (ec == std::errc{} && ptr == digits.data() + digits.size() && v >= 0 && v <= 1024) {
+                return v;
+            }
+        }
+    }
+    throw std::invalid_argument("benchmark: solver_device must be cpu or cuda:<ordinal>");
+}
+
+bool has_usable_cuda_solver(const BenchmarkOptions& o) {
+    if (o.cuda_solver.empty() || o.cuda_solver == "none") return false;
+    std::error_code ec;
+    return fs::is_regular_file(o.cuda_solver, ec) && !ec && ::access(o.cuda_solver.c_str(), X_OK) == 0;
+}
+
 std::string resolve_preconditioner(const BenchmarkOptions& o) {
     if (!o.preconditioner.empty()) return o.preconditioner;
-    return (o.solver_device.rfind("cuda", 0) == 0) ? "geometric" : "amg";
+    if (o.solver_device.rfind("cuda:", 0) == 0) {
+        return has_usable_cuda_solver(o) ? "schwarz-cuda" : "geometric";
+    }
+    return "amg";
+}
+
+struct ExecResult {
+    std::string output;
+    int exit_code = -1;
+    bool cancelled = false;
+};
+
+ExecResult run_exec_capture(const Path& exe, const std::vector<std::string>& argv_str,
+                            const std::function<bool()>& stop) {
+    constexpr std::size_t kMaxCaptureBytes = 1024ULL * 1024ULL;
+    int pipefd[2]{-1, -1};
+#if defined(__linux__)
+    if (::pipe2(pipefd, O_CLOEXEC) != 0) throw std::runtime_error("benchmark: pipe2() failed");
+#else
+    if (::pipe(pipefd) != 0) throw std::runtime_error("benchmark: pipe() failed");
+    (void)::fcntl(pipefd[0], F_SETFD, FD_CLOEXEC);
+    (void)::fcntl(pipefd[1], F_SETFD, FD_CLOEXEC);
+#endif
+    const int flags = ::fcntl(pipefd[0], F_GETFL, 0);
+    if (flags >= 0) (void)::fcntl(pipefd[0], F_SETFL, flags | O_NONBLOCK);
+
+    std::string exe_s = exe.string();
+    std::vector<std::string> owned;
+    owned.reserve(argv_str.size() + 1);
+    owned.push_back(exe_s);
+    for (const auto& s : argv_str) owned.push_back(s);
+    std::vector<char*> argv;
+    argv.reserve(owned.size() + 1);
+    for (auto& s : owned) argv.push_back(s.data());
+    argv.push_back(nullptr);
+
+    posix_spawn_file_actions_t actions;
+    int rc = ::posix_spawn_file_actions_init(&actions);
+    if (rc != 0) {
+        ::close(pipefd[0]);
+        ::close(pipefd[1]);
+        throw std::runtime_error("benchmark: posix_spawn_file_actions_init() failed");
+    }
+    pid_t pid = -1;
+    if (!rc) rc = ::posix_spawn_file_actions_addopen(&actions, STDIN_FILENO, "/dev/null", O_RDONLY, 0);
+    if (!rc) rc = ::posix_spawn_file_actions_addclose(&actions, pipefd[0]);
+    if (!rc && pipefd[1] != STDOUT_FILENO) rc = ::posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDOUT_FILENO);
+    if (!rc && pipefd[1] != STDERR_FILENO) rc = ::posix_spawn_file_actions_adddup2(&actions, pipefd[1], STDERR_FILENO);
+    if (!rc && pipefd[1] != STDOUT_FILENO && pipefd[1] != STDERR_FILENO) {
+        rc = ::posix_spawn_file_actions_addclose(&actions, pipefd[1]);
+    }
+    if (!rc) rc = ::posix_spawn(&pid, exe_s.c_str(), &actions, nullptr, argv.data(), environ);
+    ::posix_spawn_file_actions_destroy(&actions);
+    ::close(pipefd[1]);
+    if (rc != 0) {
+        ::close(pipefd[0]);
+        throw std::runtime_error("benchmark: posix_spawn() failed for " + exe_s);
+    }
+
+    ExecResult res;
+    char buf[4096];
+    bool eof = false;
+    while (!eof) {
+        if (stop && stop()) {
+            res.cancelled = true;
+            (void)::kill(pid, SIGTERM);
+            for (int i = 0; i < 10; ++i) {
+                int st = 0;
+                const pid_t w = ::waitpid(pid, &st, WNOHANG);
+                if (w == pid || w < 0) {
+                    pid = -1;
+                    break;
+                }
+                ::poll(nullptr, 0, 20);
+            }
+            if (pid > 0) {
+                (void)::kill(pid, SIGKILL);
+                while (::waitpid(pid, nullptr, 0) < 0 && errno == EINTR) {}
+                pid = -1;
+            }
+            ::close(pipefd[0]);
+            return res;
+        }
+        pollfd pfd{pipefd[0], POLLIN, 0};
+        const int prc = ::poll(&pfd, 1, 100);
+        if (prc < 0) {
+            if (errno == EINTR) continue;
+            break;
+        }
+        if (prc == 0) continue;
+        for (;;) {
+            const ssize_t n = ::read(pipefd[0], buf, sizeof buf);
+            if (n > 0) {
+                if (res.output.size() < kMaxCaptureBytes) {
+                    const std::size_t keep = std::min<std::size_t>(static_cast<std::size_t>(n),
+                                                                   kMaxCaptureBytes - res.output.size());
+                    res.output.append(buf, keep);
+                }
+            } else if (n == 0) {
+                eof = true;
+                break;
+            } else if (errno == EAGAIN || errno == EWOULDBLOCK) {
+                break;
+            } else if (errno != EINTR) {
+                eof = true;
+                break;
+            }
+        }
+    }
+    ::close(pipefd[0]);
+    int status = 0;
+    pid_t w = -1;
+    do {
+        w = ::waitpid(pid, &status, 0);
+    } while (w < 0 && errno == EINTR);
+    if (w != pid) {
+        res.exit_code = -1;
+    } else if (WIFEXITED(status)) {
+        res.exit_code = WEXITSTATUS(status);
+    } else if (WIFSIGNALED(status)) {
+        res.exit_code = 128 + WTERMSIG(status);
+    } else {
+        res.exit_code = -1;
+    }
+    return res;
+}
+
+bool parse_bench_kv(const std::string& line, const std::string& key, double& value) {
+    std::size_t search_from = 0;
+    const auto dq = line.find("device=\"");
+    if (dq != std::string::npos) {
+        const auto endq = line.find('"', dq + 8);
+        if (endq != std::string::npos) search_from = endq + 1;
+    }
+    const std::string needle = " " + key + "=";
+    const auto pos = line.find(needle, search_from);
+    if (pos == std::string::npos) return false;
+    const auto start = pos + needle.size();
+    const auto end = line.find_first_of(" \t\r\n", start);
+    const std::size_t len = (end == std::string::npos) ? (line.size() - start) : (end - start);
+    if (len == 0) return false;
+    double v = 0.0;
+    const char* first = line.data() + start;
+    const char* last = first + len;
+    const auto [ptr, ec] = std::from_chars(first, last, v);
+    if (ec != std::errc{} || ptr != last || !std::isfinite(v)) return false;
+    value = v;
+    return true;
 }
 
 struct CleanupGuard {
@@ -527,7 +706,7 @@ Json bench_winding(const BenchmarkOptions& o, const RunOptions& run, const Path&
         ++passes;
 
         const double elapsed = seconds_since(t_stage0);
-        if (elapsed >= o.seconds || passes >= 8) break;
+        if (elapsed >= o.seconds || passes >= 256) break;
 
         // Adapt next block size to finish close to o.seconds.
         const std::uint64_t non_air = (inferred > air_w) ? (inferred - air_w) : 1ULL;
@@ -580,6 +759,9 @@ Json bench_winding(const BenchmarkOptions& o, const RunOptions& run, const Path&
         {"scroll_seconds", win_per_s > 0.0 ? banded_json(full_sec_base, occ, 1) : Json()},
         {"scroll_raw_npz_gb", bytes_per_win > 0.0 ? banded_json(full_npz_gb_base, occ, 1) : Json()},
     };
+    if (non_air == 0) {
+        out["warning"] = Json(std::string("all sampled windows were air; pass --at Z,Y,X over papyrus"));
+    }
     return Json(std::move(out));
 }
 
@@ -672,7 +854,7 @@ Json bench_fibres(const BenchmarkOptions& o, const RunOptions& run, const Path& 
             std::error_code ec;
             fs::remove_all(fopt.output, ec);
         }
-        if (seconds_since(t_stage0) >= o.seconds || passes >= 8) break;
+        if (seconds_since(t_stage0) >= o.seconds || passes >= 256) break;
     }
 
     if (passes == 0) {
@@ -732,19 +914,190 @@ Json bench_fibres(const BenchmarkOptions& o, const RunOptions& run, const Path& 
         {"scroll_seconds_trace_floor", trace_floor_base > 0.0 ? banded_json(trace_floor_base, occ, 1) : Json()},
         {"scroll_seconds", eta_base > 0.0 ? banded_json(eta_base, occ, 1) : Json()},
     };
+    if (total_pred == 0) {
+        out["warning"] = Json(std::string("all sampled windows were air; pass --at Z,Y,X over papyrus"));
+    }
     return Json(std::move(out));
+}
+
+Json bench_field_paris4_cuda(const BenchmarkOptions& o, const RunOptions& run, int cuda_ordinal,
+                             const std::array<std::size_t, 3>& scroll_shape, double field_sp_um) {
+    const std::size_t ny = o.field_nodes ? *o.field_nodes : 512;
+    const std::size_t nx = ny;
+    const std::size_t nz = std::clamp<std::size_t>(ny / 2, 16, 64);
+    const std::size_t nodes = nz * ny * nx;
+    const std::size_t pass_maxiter = 40;
+    constexpr double kBenchRtol = 1e-12;
+
+    const auto t_stage0 = Clock::now();
+    double setup_total_s = 0.0;
+    double pcg_total_s = 0.0;
+    double wall_total_s = 0.0;
+    std::uint64_t total_iters = 0;
+    std::size_t passes = 0;
+    double last_rel = 0.0;
+    double last_vram_gb = 0.0;
+    double stream_gbps_sum = 0.0;
+    double eff_gbps_sum = 0.0;
+
+    const std::vector<std::string> args{
+        "--benchmark",
+        std::to_string(nz),
+        std::to_string(ny),
+        std::to_string(nx),
+        "--device",
+        std::to_string(cuda_ordinal),
+        "--precision",
+        "mixed",
+        "--smoother",
+        "rbgs",
+        "--cuda-graph",
+        "1",
+        "--fmg",
+        "0",
+        "--maxiter",
+        std::to_string(pass_maxiter),
+        "--rtol",
+        "1e-12",
+    };
+
+    for (;;) {
+        if (run.stop && run.stop()) break;
+        const auto tp0 = Clock::now();
+        const ExecResult exec = run_exec_capture(o.cuda_solver, args, run.stop);
+        const double pass_wall = seconds_since(tp0);
+        if (exec.cancelled) break;
+        if (exec.exit_code != 0) {
+            throw std::runtime_error("paris4_wsm_ridge_global_cuda --benchmark exited with status " +
+                                     std::to_string(exec.exit_code) + ": " + trim(exec.output));
+        }
+
+        std::string bench_line;
+        std::istringstream iss(exec.output);
+        std::string line;
+        while (std::getline(iss, line)) {
+            if (line.rfind("BENCH ", 0) == 0) bench_line = line;
+        }
+        check_runtime(!bench_line.empty(), "missing BENCH summary line from paris4_wsm_ridge_global_cuda");
+
+        double p_nodes = 0.0, p_iters = 0.0, p_rel = 0.0, p_setup = 0.0, p_pcg = 0.0;
+        double p_vram = 0.0, p_stream = 0.0, p_eff = 0.0;
+        check_runtime(parse_bench_kv(bench_line, "nodes", p_nodes) &&
+                          parse_bench_kv(bench_line, "iters", p_iters) &&
+                          parse_bench_kv(bench_line, "true_rel", p_rel) &&
+                          parse_bench_kv(bench_line, "setup_s", p_setup) &&
+                          parse_bench_kv(bench_line, "pcg_s", p_pcg) &&
+                          parse_bench_kv(bench_line, "vram_gb", p_vram) &&
+                          parse_bench_kv(bench_line, "stream_gbps", p_stream) &&
+                          parse_bench_kv(bench_line, "est_eff_gbps", p_eff),
+                      "malformed BENCH line from paris4_wsm_ridge_global_cuda: " + bench_line);
+        check_runtime(p_nodes == static_cast<double>(nodes) && p_iters >= 1.0 && p_iters <= 1e9 &&
+                          p_pcg > 0.0 && p_setup >= 0.0 && p_rel >= 0.0 &&
+                          p_vram >= 0.0 && p_stream >= 0.0 && p_eff >= 0.0,
+                      "invalid BENCH counters from paris4_wsm_ridge_global_cuda");
+
+        setup_total_s += p_setup;
+        pcg_total_s += p_pcg;
+        wall_total_s += pass_wall;
+        total_iters += static_cast<std::uint64_t>(std::llround(p_iters));
+        last_rel = p_rel;
+        last_vram_gb = p_vram;
+        stream_gbps_sum += p_stream;
+        eff_gbps_sum += p_eff;
+        ++passes;
+
+        if (seconds_since(t_stage0) >= o.seconds || passes >= 256) break;
+    }
+
+    if (passes == 0) {
+        return Json(Object{
+            {"status", Json(std::string("CANCELLED"))},
+            {"reason", Json(std::string("cancelled before completing a pass"))},
+        });
+    }
+
+    const std::size_t assumed_iters = o.scroll_iterations
+                                          ? *o.scroll_iterations
+                                          : default_scroll_iterations("schwarz-cuda");
+    const double total_nodes_setup = static_cast<double>(nodes) * static_cast<double>(passes);
+    const double setup_nps = (setup_total_s > 0.0) ? (total_nodes_setup / setup_total_s) : 0.0;
+    const double sec_per_iter = (total_iters > 0) ? (pcg_total_s / static_cast<double>(total_iters)) : 0.0;
+    const double avg_iters_pass = static_cast<double>(total_iters) / static_cast<double>(passes);
+    const double node_iters_per_s = (pcg_total_s > 0.0)
+                                        ? (static_cast<double>(nodes) * static_cast<double>(total_iters) / pcg_total_s)
+                                        : 0.0;
+
+    const double ratio = field_sp_um / o.voxel_um;
+    const double scroll_nodes = (static_cast<double>(scroll_shape[0]) / ratio) *
+                                (static_cast<double>(scroll_shape[1]) / ratio) *
+                                (static_cast<double>(scroll_shape[2]) / ratio);
+    const double scroll_prep_s = (setup_nps > 0.0) ? (scroll_nodes / setup_nps) : 0.0;
+    const double scroll_solve_s = (node_iters_per_s > 0.0)
+                                      ? (scroll_nodes * static_cast<double>(assumed_iters) / node_iters_per_s)
+                                      : 0.0;
+
+    return Json(Object{
+        {"status", Json(std::string("OK"))},
+        {"solver_backend", Json(std::string("paris4_cuda_mg_pcg"))},
+        {"cuda_solver", Json(o.cuda_solver.string())},
+        {"device", Json(o.solver_device)},
+        {"preconditioner", Json(std::string("schwarz-cuda"))},
+        {"grid_zyx", triple_sz({nz, ny, nx})},
+        {"nodes", whole(nodes)},
+        {"passes", whole(passes)},
+        {"iterations_total", whole(total_iters)},
+        {"avg_iterations_per_pass", num(avg_iters_pass, 2)},
+        {"last_converged", Json(last_rel <= kBenchRtol)},
+        {"last_relative_residual", num(last_rel, 10)},
+        {"prepare_seconds", num(setup_total_s, 3)},
+        {"solve_seconds", num(pcg_total_s, 3)},
+        {"wall_seconds", num(wall_total_s, 3)},
+        {"seconds_per_iteration", num(sec_per_iter, 6)},
+        {"prepare_nodes_per_second", num(setup_nps, 0)},
+        {"node_iterations_per_second", num(node_iters_per_s, 0)},
+        {"vram_gb", num(last_vram_gb, 3)},
+        {"stream_gbps", num(stream_gbps_sum / static_cast<double>(passes), 1)},
+        {"effective_gbps", num(eff_gbps_sum / static_cast<double>(passes), 1)},
+        {"scroll_nodes", num(scroll_nodes, 0)},
+        {"scroll_iterations_assumed", whole(assumed_iters)},
+        {"scroll_seconds_prepare", num(scroll_prep_s, 1)},
+        {"scroll_seconds_solve", num(scroll_solve_s, 1)},
+        {"scroll_seconds", num(scroll_prep_s + scroll_solve_s, 1)},
+    });
 }
 
 Json bench_field(const BenchmarkOptions& o, const RunOptions& run,
                  const std::array<std::size_t, 3>& scroll_shape, double field_sp_um) {
     const std::string precond = resolve_preconditioner(o);
-    const std::size_t ny = o.field_nodes;
-    const std::size_t nx = o.field_nodes;
-    const std::size_t nz = std::clamp<std::size_t>(ny / 2, 16, 48);
+    const auto cuda_ord = parse_cuda_ordinal(o.solver_device);
+    if (precond == "schwarz-cuda") {
+        check_runtime(cuda_ord.has_value(), "schwarz-cuda requires a CUDA solver_device");
+        return bench_field_paris4_cuda(o, run, *cuda_ord, scroll_shape, field_sp_um);
+    }
+
+    const bool is_cuda = cuda_ord.has_value();
+    const std::size_t ny = o.field_nodes ? *o.field_nodes : (is_cuda ? 128 : 64);
+    const std::size_t nx = ny;
+    const std::size_t nz = std::clamp<std::size_t>(ny / 2, 16, 64);
     const std::size_t nodes = nz * ny * nx;
 
+    // Build synthetic problem once outside the solve loop so CPU fixture synthesis is
+    // not extrapolated as production whole-scroll preparation time.
+    auto syn = make_synthetic_scroll_field(nz, ny, nx, field_sp_um, false);
+    Constraints c;
+    c.fixed = Array{{nz, ny, nx}, std::vector<double>(nodes, std::numeric_limits<double>::quiet_NaN())};
+    c.fixed.data[0] = syn.field.data[0];
+
+    SolveOptions opt;
+    opt.device = o.solver_device;
+    opt.rtol = 1e-12;
+    opt.maxiter = (precond == "schwarz") ? 12 : (precond == "jacobi" ? 250 : 60);
+    opt.local_rtol = 1e-10;
+    opt.chunk = 32;
+    opt.halo = 2;
+    opt.preconditioner = (precond == "schwarz") ? "amg" : precond;
+
     const auto t_stage0 = Clock::now();
-    double prep_total_s = 0.0;
     double solve_total_s = 0.0;
     std::uint64_t total_iters = 0;
     std::size_t passes = 0;
@@ -753,29 +1106,12 @@ Json bench_field(const BenchmarkOptions& o, const RunOptions& run,
 
     for (;;) {
         if (run.stop && run.stop()) break;
-        const auto tp0 = Clock::now();
-        auto syn = make_synthetic_scroll_field(nz, ny, nx, field_sp_um, false);
-        Constraints c;
-        c.fixed = Array{{nz, ny, nx}, std::vector<double>(nodes, std::numeric_limits<double>::quiet_NaN())};
-        c.fixed.data[0] = syn.field.data[0];
-        const double prep_s = seconds_since(tp0);
-
-        SolveOptions opt;
-        opt.device = o.solver_device;
-        opt.rtol = 1e-12;
-        opt.maxiter = (precond == "schwarz") ? 12 : (precond == "jacobi" ? 250 : 60);
-        opt.local_rtol = 1e-10;
-        opt.chunk = 32;
-        opt.halo = 2;
-        opt.preconditioner = (precond == "schwarz") ? "amg" : precond;
-
         const auto ts0 = Clock::now();
         Solution sol = (precond == "schwarz")
                            ? solve_schwarz(syn.obs, syn.geom, opt, c)
                            : solve(syn.obs, syn.geom, opt, c);
         const double solve_s = seconds_since(ts0);
 
-        prep_total_s += prep_s;
         solve_total_s += solve_s;
         total_iters += std::max<std::size_t>(1, sol.iterations);
         last_converged = sol.converged;
@@ -795,8 +1131,6 @@ Json bench_field(const BenchmarkOptions& o, const RunOptions& run,
     const std::size_t assumed_iters = o.scroll_iterations
                                           ? *o.scroll_iterations
                                           : default_scroll_iterations(precond);
-    const double total_nodes_prepared = static_cast<double>(nodes) * static_cast<double>(passes);
-    const double prep_nps = (prep_total_s > 0.0) ? (total_nodes_prepared / prep_total_s) : 0.0;
     const double sec_per_iter = (total_iters > 0) ? (solve_total_s / static_cast<double>(total_iters)) : 0.0;
     const double avg_iters_pass = (passes > 0) ? (static_cast<double>(total_iters) / static_cast<double>(passes)) : 0.0;
     const double node_iters_per_s = (solve_total_s > 0.0)
@@ -807,13 +1141,13 @@ Json bench_field(const BenchmarkOptions& o, const RunOptions& run,
     const double scroll_nodes = (static_cast<double>(scroll_shape[0]) / ratio) *
                                 (static_cast<double>(scroll_shape[1]) / ratio) *
                                 (static_cast<double>(scroll_shape[2]) / ratio);
-    const double scroll_prep_s = (prep_nps > 0.0) ? (scroll_nodes / prep_nps) : 0.0;
     const double scroll_solve_s = (node_iters_per_s > 0.0)
                                       ? (scroll_nodes * static_cast<double>(assumed_iters) / node_iters_per_s)
                                       : 0.0;
 
     return Json(Object{
         {"status", Json(std::string("OK"))},
+        {"solver_backend", Json(std::string(is_cuda ? "wf_cuda" : "wf_cpu"))},
         {"device", Json(o.solver_device)},
         {"preconditioner", Json(precond)},
         {"grid_zyx", triple_sz({nz, ny, nx})},
@@ -823,17 +1157,17 @@ Json bench_field(const BenchmarkOptions& o, const RunOptions& run,
         {"avg_iterations_per_pass", num(avg_iters_pass, 2)},
         {"last_converged", Json(last_converged)},
         {"last_relative_residual", num(last_rel, 10)},
-        {"prepare_seconds", num(prep_total_s, 3)},
+        {"prepare_seconds", num(0.0, 3)},
         {"solve_seconds", num(solve_total_s, 3)},
-        {"wall_seconds", num(prep_total_s + solve_total_s, 3)},
+        {"wall_seconds", num(solve_total_s, 3)},
         {"seconds_per_iteration", num(sec_per_iter, 6)},
-        {"prepare_nodes_per_second", num(prep_nps, 0)},
+        {"prepare_nodes_per_second", num(0.0, 0)},
         {"node_iterations_per_second", num(node_iters_per_s, 0)},
         {"scroll_nodes", num(scroll_nodes, 0)},
         {"scroll_iterations_assumed", whole(assumed_iters)},
-        {"scroll_seconds_prepare", num(scroll_prep_s, 1)},
+        {"scroll_seconds_prepare", num(0.0, 1)},
         {"scroll_seconds_solve", num(scroll_solve_s, 1)},
-        {"scroll_seconds", num(scroll_prep_s + scroll_solve_s, 1)},
+        {"scroll_seconds", num(scroll_solve_s, 1)},
     });
 }
 
@@ -1091,9 +1425,7 @@ Json extrapolate_preset(const std::string& name, const std::array<std::size_t, 3
     if (const auto it = stages.find("field"); it != stages.end() && it->second.at("status").str() == "OK") {
         const double nps = it->second.at("prepare_nodes_per_second").number();
         const double nips = it->second.at("node_iterations_per_second").number();
-        const std::size_t assumed_iters = o.scroll_iterations
-                                              ? *o.scroll_iterations
-                                              : default_scroll_iterations(resolve_preconditioner(o));
+        const std::size_t assumed_iters = it->second.at("scroll_iterations_assumed").size_value();
         const double r = fld_sp / vox_um;
         const double nodes = (static_cast<double>(shape[0]) / r) *
                              (static_cast<double>(shape[1]) / r) *
@@ -1174,12 +1506,21 @@ void print_summary_table(const Json& report) {
                 rate_s << std::fixed << std::setprecision(2) << st.at("windows_per_second").number() << " win/s";
                 if (!st.at("scroll_seconds").is_null())
                     eta_s << std::fixed << std::setprecision(2) << (st.at("scroll_seconds").at("mean").number() / 3600.0) << " h";
+                else if (st.has("warning"))
+                    eta_s << st.at("warning").str();
             } else if (std::string(name) == "fibres") {
                 rate_s << std::fixed << std::setprecision(2) << st.at("stream_windows_per_second").number() << " win/s";
                 if (!st.at("scroll_seconds").is_null())
                     eta_s << std::fixed << std::setprecision(2) << (st.at("scroll_seconds").at("mean").number() / 3600.0) << " h";
+                else if (st.has("warning"))
+                    eta_s << st.at("warning").str();
             } else if (std::string(name) == "field") {
-                rate_s << std::fixed << std::setprecision(1) << (st.at("node_iterations_per_second").number() / 1e6) << " Mnode-it/s";
+                const double nips = st.at("node_iterations_per_second").number();
+                if (nips >= 1e9) {
+                    rate_s << std::fixed << std::setprecision(2) << (nips / 1e9) << " Gnode-it/s";
+                } else {
+                    rate_s << std::fixed << std::setprecision(1) << (nips / 1e6) << " Mnode-it/s";
+                }
                 eta_s << std::fixed << std::setprecision(2) << (st.at("scroll_seconds").number() / 3600.0) << " h";
             } else {
                 rate_s << std::fixed << std::setprecision(1) << (st.at("faces_per_second").number() / 1e3) << " kface/s";
@@ -1230,14 +1571,28 @@ std::string benchmark(const BenchmarkOptions& o, const RunOptions& run) {
     if (o.tracer == "ridge") require(o.fibres_border >= 8, "ridge tracer requires fibres_border >= 8");
     require(o.fibres_precision.empty() || o.fibres_precision == "bf16" || o.fibres_precision == "fp32",
             "fibres_precision must be bf16 or fp32");
-    require(o.field_nodes >= 16 && o.field_nodes <= 512, "field_nodes must be in [16, 512]");
+    if (o.field_nodes) {
+        require(*o.field_nodes >= 16 && *o.field_nodes <= 1024, "field_nodes must be in [16, 1024]");
+    }
     require(o.mesh_nodes >= 24 && o.mesh_nodes <= 512, "mesh_nodes must be in [24, 512]");
+    const auto cuda_ord = parse_cuda_ordinal(o.solver_device);
+    const bool is_cuda_solver_dev = cuda_ord.has_value();
     const std::string precond = resolve_preconditioner(o);
-    require(precond == "amg" || precond == "geometric" || precond == "jacobi" || precond == "schwarz",
-            "preconditioner must be amg, geometric, jacobi or schwarz");
-    if (o.solver_device.rfind("cuda", 0) == 0) {
-        require(precond == "geometric" || precond == "jacobi",
-                "CUDA solver_device supports geometric or jacobi preconditioner");
+    require(precond == "amg" || precond == "geometric" || precond == "jacobi" ||
+                precond == "schwarz" || precond == "schwarz-cuda",
+            "preconditioner must be amg, geometric, jacobi, schwarz or schwarz-cuda");
+    if (is_cuda_solver_dev) {
+        require(precond == "schwarz-cuda" || precond == "geometric" || precond == "jacobi",
+                "CUDA solver_device supports schwarz-cuda, geometric or jacobi preconditioner");
+    } else {
+        require(precond != "schwarz-cuda", "schwarz-cuda requires a CUDA solver_device");
+    }
+    if (!o.cuda_solver.empty() && o.cuda_solver != "none") {
+        require(has_usable_cuda_solver(o), "cuda_solver must be an executable file or 'none': " + o.cuda_solver.string());
+    }
+    if (precond == "schwarz-cuda") {
+        require(has_usable_cuda_solver(o),
+                "schwarz-cuda requires an executable --cuda-solver (paris4_wsm_ridge_global_cuda)");
     }
     require(o.flattening == "fibre-slim" || o.flattening == "slim" ||
                 o.flattening == "cuda-slim" || o.flattening == "lscm",

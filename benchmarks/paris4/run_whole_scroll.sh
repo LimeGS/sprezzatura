@@ -16,7 +16,9 @@ Phase A (`solve`):
   --alpha-fib <float>           Fibre constraint weight when --pairs is set (default: 50.0)
   --min-pair-weight <float>     Minimum pair weight filter for --pairs (default: 0.0)
   --huber-wsm <float>           Huber threshold on WSM residuals (default: 0.0 = quadratic)
-  --irls-steps <int>            IRLS outer iterations when --huber-wsm > 0 (default: 1)
+  --huber-pairs <float>         Huber threshold on fibre pair residuals (default: 0.0 = quadratic)
+  --max-lag <int>               Maximum pair lag index to include from --pairs (default: 255)
+  --irls-steps <int>            IRLS outer iterations when --huber-wsm or --huber-pairs > 0 (default: 1)
   --ct <path>                   CT Zarr v2 or NPY volume (required)
   --ct-voxel-um <float>         CT voxel spacing in um (required with --winding-manifest or --compact-dir)
   --ct-origin-xyz <x,y,z>       CT physical origin in um for --winding-manifest or --compact-dir (default: 0,0,0)
@@ -96,7 +98,7 @@ resolve_bins() {
 
 cmd_solve() {
     local plan="" manifest="" compact_in="" ct="" ct_voxel_opt="" ct_origin_opt="0,0,0" frame_opt=""
-    local pairs_in="" alpha_fib="" min_pair_w="0.0" huber_wsm="0.0" irls_steps="1"
+    local pairs_in="" alpha_fib="" min_pair_w="0.0" huber_wsm="0.0" huber_pairs="0.0" max_lag="255" irls_steps="1"
     local ckpt="" ckpt_sha="${SPREZZATURA_WINDING_SHA256:-}"
     local out="" bin_dir="build/release" cuda_solver_in="" devices="0"
     local superband_z=0 superband_halo=64 overlap_pack=1 delete_raw=0 prob_peaks=1
@@ -113,6 +115,8 @@ cmd_solve() {
             --alpha-fib) need_arg $# "$1"; alpha_fib=$2; shift 2 ;;
             --min-pair-weight) need_arg $# "$1"; min_pair_w=$2; shift 2 ;;
             --huber-wsm) need_arg $# "$1"; huber_wsm=$2; shift 2 ;;
+            --huber-pairs) need_arg $# "$1"; huber_pairs=$2; shift 2 ;;
+            --max-lag) need_arg $# "$1"; max_lag=$2; shift 2 ;;
             --irls-steps) need_arg $# "$1"; irls_steps=$2; shift 2 ;;
             --ct) need_arg $# "$1"; ct=$2; shift 2 ;;
             --ct-voxel-um) need_arg $# "$1"; ct_voxel_opt=$2; shift 2 ;;
@@ -164,7 +168,9 @@ cmd_solve() {
     alpha_fib=$(jq -ner --arg v "$alpha_fib" '($v | tonumber) | select(isfinite and . >= 0)') || fail "invalid --alpha-fib: $alpha_fib"
     min_pair_w=$(jq -ner --arg v "$min_pair_w" '($v | tonumber) | select(isfinite and . >= 0)') || fail "invalid --min-pair-weight: $min_pair_w"
     huber_wsm=$(jq -ner --arg v "$huber_wsm" '($v | tonumber) | select(isfinite and . >= 0)') || fail "invalid --huber-wsm: $huber_wsm"
-    irls_steps=$(jq -ner --arg v "$irls_steps" '($v | tonumber) | select(isfinite and . >= 1 and (. == floor))') || fail "invalid --irls-steps: $irls_steps"
+    huber_pairs=$(jq -ner --arg v "$huber_pairs" '($v | tonumber) | select(isfinite and . >= 0)') || fail "invalid --huber-pairs: $huber_pairs"
+    max_lag=$(jq -ner --arg v "$max_lag" '($v | tonumber) | select(isfinite and . >= 0 and . <= 255 and (. == floor)) | floor') || fail "invalid --max-lag: $max_lag"
+    irls_steps=$(jq -ner --arg v "$irls_steps" '($v | tonumber) | select(isfinite and . >= 1 and (. == floor)) | floor') || fail "invalid --irls-steps: $irls_steps"
     [[ $devices =~ ^[0-9]+(,[0-9]+)*$ ]] || fail "invalid --devices (expected comma-separated GPU ordinals like 0,1): $devices"
     [[ $out_dtype == fp32 || $out_dtype == fp64 ]] || fail "invalid --out-dtype: $out_dtype"
     if [[ -z $rtol ]]; then
@@ -471,12 +477,12 @@ cmd_solve() {
     local schwarz_extra=()
     local pairs_sha=""
     local need_pos
-    need_pos=$(jq -nr --argjson h "$huber_wsm" --argjson s "$irls_steps" '($h > 0) or ($s > 1)')
+    need_pos=$(jq -nr --argjson h "$huber_wsm" --argjson hp "$huber_pairs" --argjson s "$irls_steps" '($h > 0) or ($hp > 0) or ($s > 1)')
     if [[ -n $pairs_in ]]; then
         pairs_sha=$(digest "$pairs_in")
-        schwarz_extra=(--pairs-file "$pairs_in" --src-sp "$ct_voxel_um" --src-origin "$ct_ox" "$ct_oy" "$ct_oz" "$alpha_fib" "$min_pair_w" "$huber_wsm" "$irls_steps")
+        schwarz_extra=(--pairs-file "$pairs_in" --src-sp "$ct_voxel_um" --src-origin "$ct_ox" "$ct_oy" "$ct_oz" "$alpha_fib" "$min_pair_w" "$huber_wsm" "$irls_steps" "$inpaint_passes" "$max_lag" "$huber_pairs")
     elif [[ $need_pos == true ]]; then
-        schwarz_extra=(--pairs-file none --src-sp "$ct_voxel_um" --src-origin "$ct_ox" "$ct_oy" "$ct_oz" "0.0" "$min_pair_w" "$huber_wsm" "$irls_steps")
+        schwarz_extra=(--pairs-file none --src-sp "$ct_voxel_um" --src-origin "$ct_ox" "$ct_oy" "$ct_oz" "0.0" "$min_pair_w" "$huber_wsm" "$irls_steps" "$inpaint_passes" "$max_lag" "$huber_pairs")
     fi
     "$CUDA_SOLVER" --from-compact "$compact_dir" 0 "$cm_nz" \
         --schwarz-bands "$schwarz_dir" \

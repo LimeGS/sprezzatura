@@ -70,7 +70,9 @@ struct SurfaceRecipe {
     std::string seed = "lscm";  ///< Seed parameterization of the flattening.
     std::size_t iterations = 200;  ///< Flattening iteration budget.
     double rtol = 1e-6;  ///< Flattening relative tolerance.
-    Path cudss;  ///< Optional cuDSS library for GPU SLIM.
+    Path cudss;  ///< Optional cuDSS library for GPU SLIM / fibre-SLIM.
+    Path surface_cuda;  ///< Optional libwf_surface_cuda.so plugin for GPU Surface Nets, sheet-lock, LSCM, SLIM, fibre-SLIM, LBVH & rasterization.
+    std::string surface_precision = "auto";  ///< GPU sparse direct precision: "auto", "fp64", or "mixed".
     std::optional<SpiralOptions> spiral;  ///< Spiral extraction options.
     std::optional<TurnOptions> turn;  ///< Open turn extraction options.
     double cut_tolerance=0;  ///< Tolerance of the cut along the sheet seam.

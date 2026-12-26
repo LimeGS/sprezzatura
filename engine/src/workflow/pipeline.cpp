@@ -476,6 +476,10 @@ std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
             SurfaceNetsOptions sn_opt;
             sn_opt.require_mask = !s.unmasked_guide;
             sn_opt.turn = s.turn;
+            if (!s.surface_cuda.empty()) {
+                require(file_hash(s.surface_cuda) == r.inputs.at(s.surface_cuda), "GPU surface library changed");
+                sn_opt.cuda_surface = s.surface_cuda;
+            }
             Array scaled_field;
             const Array* extract_ptr = &field;
             if (s.turn && std::abs(r.sheet_step - 1.0) > 1e-12) {
@@ -496,8 +500,10 @@ std::string mesh_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
                     ev.ct = &ct_resident;
                 }
                 ev.ct_geometry = r.ct_geometry;
+                auto sl_opt = s.sheet_lock_options;
+                if (!s.surface_cuda.empty()) sl_opt.cuda_surface = s.surface_cuda;
                 lock_report = lock_mesh_to_sheet(mesh, mesh_normals, field, r.geometry,
-                                                 r.sheet_step, ev, s.sheet_lock_options, s.turn,
+                                                 r.sheet_step, ev, sl_opt, s.turn,
                                                  s.level ? std::optional<double>(level_val) : std::nullopt);
             }
         } else if (s.slab_cells) {
@@ -579,6 +585,15 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
         }
         auto fa_opt = s.fibre_align_options;
         if (fa_opt.umbilicus.empty() && s.turn) fa_opt.umbilicus = s.turn->umbilicus;
+        if (!s.cudss.empty()) {
+            require(file_hash(s.cudss) == r.inputs.at(s.cudss), "cuDSS library changed");
+            fa_opt.cudss = s.cudss;
+        }
+        if (!s.surface_cuda.empty()) {
+            require(file_hash(s.surface_cuda) == r.inputs.at(s.surface_cuda), "GPU surface library changed");
+            fa_opt.cuda_surface = s.surface_cuda;
+            fa_opt.precision = s.surface_precision;
+        }
         const auto metrics = flatten_fibre_aligned(mesh, mesh_normals, fa_opt);
         if (metrics.components > 1 || mesh_normals.size() != mesh.vertices.size()) {
             mesh_normals.assign(mesh.vertices.size(), {0.0, 0.0, 0.0});
@@ -601,7 +616,8 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
         }
         double pitch = s.pitch_um > 0 ? s.pitch_um : *std::min_element(r.ct_geometry.spacing.begin(),
                                                                         r.ct_geometry.spacing.end());
-        grid = rasterize_smooth_grid(mesh, mesh_normals, pitch);
+        grid = rasterize_smooth_grid(mesh, mesh_normals, pitch, 67'108'864,
+                                     s.surface_cuda.empty() ? nullptr : &s.surface_cuda);
         if (s.sheet_lock && s.sheet_lock_options.pixel_lock && r.ct) {
             const auto field_path = (r.field && s.slab_cells) ? r.field.path : (o.output/"field/data/field.npy");
             auto field = load_array(field_path);
@@ -662,9 +678,18 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
         }
     } else {
         std::optional<detail::ValidatedChart> chart_box;
+        if (!s.surface_cuda.empty()) {
+            require(file_hash(s.surface_cuda) == r.inputs.at(s.surface_cuda), "GPU surface library changed");
+        }
         if (s.flattening=="slim" || s.flattening=="cuda-slim") {
-            if (s.seed=="lscm") seed_lscm(mesh);
-            else if (s.seed=="existing") (void)detail::check_chart_bounds(mesh,false);
+            if (s.seed=="lscm") {
+                if (!s.surface_cuda.empty()) seed_lscm_cuda(mesh, s.surface_cuda, s.surface_precision);
+                else seed_lscm(mesh);
+            }
+            else if (s.seed=="existing") {
+                if (!s.surface_cuda.empty()) (void)check_chart_cuda(mesh, s.surface_cuda, false);
+                else (void)detail::check_chart_bounds(mesh,false);
+            }
             else {
                 auto disk=prepare_disk(mesh,s.seed);
                 mesh=std::move(disk.mesh);
@@ -673,17 +698,22 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
             }
             if (s.seed!="lscm") report << R"(,"seed":)" << quote_json(s.seed);
             const bool direct = s.flattening == "cuda-slim";
-            require(direct == !s.cudss.empty(), "SLIM backend and library disagree");
-            if (direct)
+            const bool use_cudss = direct && !s.cudss.empty();
+            const bool use_surf_cuda = !use_cudss && !s.surface_cuda.empty();
+            if (direct) require(use_cudss || use_surf_cuda, "SLIM backend and library disagree");
+            if (use_cudss)
                 require(file_hash(s.cudss)==r.inputs.at(s.cudss),"cuDSS library changed");
-            const auto metrics = direct ? refine_cudss(mesh,s.iterations,s.rtol,s.cudss)
-                                        : refine_slim(mesh,s.iterations,s.rtol);
-            report << R"(,"slim_backend":)" << quote_json(direct ? "cudss" : "cpu")
+            const auto metrics = use_cudss
+                                     ? refine_cudss(mesh,s.iterations,s.rtol,s.cudss)
+                                     : (use_surf_cuda
+                                            ? refine_surface_cuda(mesh,s.iterations,s.rtol,s.surface_cuda,s.surface_precision)
+                                            : refine_slim(mesh,s.iterations,s.rtol));
+            report << R"(,"slim_backend":)" << quote_json(use_cudss ? "cudss" : (use_surf_cuda ? "surface-cuda" : "cpu"))
                    << R"(,"metric_pass":)" << metrics.metric_pass
                    << R"(,"accepted":)" << metrics.accepted
                    << R"(,"clipped":)" << metrics.clipped
                    << R"(,"backtracks":)" << metrics.backtracks;
-            if (direct) {
+            if (use_cudss) {
                 const auto& digest = r.inputs.at(s.cudss);
                 require(file_hash(s.cudss)==digest,"cuDSS library changed during refinement");
                 report << R"(,"cudss_sha256":)" << quote_json(digest);
@@ -691,9 +721,31 @@ std::string flatten_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
             report << R"(,"iterations":)" << metrics.iterations << R"(,"energy":)" << metrics.final_energy
                    << R"(,"initial_energy":)" << metrics.initial_energy
                    << R"(,"converged":)" << metrics.converged;
-            chart_box=detail::check_chart_bounds(mesh,true);
+            if (!s.surface_cuda.empty()) {
+                (void)check_chart_cuda(mesh, s.surface_cuda, true);
+                std::array<double,2> lo{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+                std::array<double,2> hi{-std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+                for (const auto& p : mesh.uv) {
+                    lo[0] = std::min(lo[0], p[0]); lo[1] = std::min(lo[1], p[1]);
+                    hi[0] = std::max(hi[0], p[0]); hi[1] = std::max(hi[1], p[1]);
+                }
+                chart_box = detail::ValidatedChart{lo, hi, true};
+            } else {
+                chart_box=detail::check_chart_bounds(mesh,true);
+            }
         } else if (s.flattening!="existing") {
-            chart_box=detail::flatten_validated(mesh,true);
+            if (!s.surface_cuda.empty()) {
+                flatten_cuda(mesh, s.surface_cuda, s.surface_precision);
+                std::array<double,2> lo{std::numeric_limits<double>::infinity(), std::numeric_limits<double>::infinity()};
+                std::array<double,2> hi{-std::numeric_limits<double>::infinity(), -std::numeric_limits<double>::infinity()};
+                for (const auto& p : mesh.uv) {
+                    lo[0] = std::min(lo[0], p[0]); lo[1] = std::min(lo[1], p[1]);
+                    hi[0] = std::max(hi[0], p[0]); hi[1] = std::max(hi[1], p[1]);
+                }
+                chart_box = detail::ValidatedChart{lo, hi, true};
+            } else {
+                chart_box=detail::flatten_validated(mesh,true);
+            }
         } else {
             chart_box=detail::check_chart_bounds(mesh,true);
         }

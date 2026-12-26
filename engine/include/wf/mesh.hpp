@@ -44,13 +44,22 @@ void write_obj(const Path& path, const Mesh& mesh);
 /// Two-pin least squares conformal maps. Closed components need a prior cut.
 /// Replaces UVs only once all charts pass orientation, scale and overlap checks.
 void flatten(Mesh& mesh);
+/// GPU two-pin LSCM + GPU LBVH overlap check via libwf_surface_cuda.so.
+void flatten_cuda(Mesh& mesh, const Path& surface_cuda_library,
+                  const std::string& precision = "auto");
 
 /// SLIM seeds require the same topology and contact checks but can still
 /// have metric distortion. The final raster enforces the full UV gate.
 void seed_lscm(Mesh& mesh);
+/// GPU LSCM seed + GPU LBVH overlap check via libwf_surface_cuda.so.
+void seed_lscm_cuda(Mesh& mesh, const Path& surface_cuda_library,
+                    const std::string& precision = "auto");
 /// With enforce_distortion=false, return false for a metric failure.
 /// The default throws on metric failure. Invalid geometry or contacts always throw.
 bool check_chart(const Mesh& mesh, bool enforce_distortion = true);
+/// GPU-accelerated chart validation using LBVH overlap checking in libwf_surface_cuda.so.
+bool check_chart_cuda(const Mesh& mesh, const Path& surface_cuda_library,
+                      bool enforce_distortion = true);
 
 /// Physical UV units, grid nodes at uv_min + (column,row) * pitch.
 /// The fixed canvas uses the smallest isotropic pitch fitting the entire chart.

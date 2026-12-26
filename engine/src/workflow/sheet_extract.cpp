@@ -7,6 +7,7 @@
 #include "wf/render.hpp"
 #include "surface_pool.hpp"
 #include "surface_amg.hpp"
+#include "surface_cuda_loader.hpp"
 #include "surface_solver.hpp"
 #include "system_error.hpp"
 #include "transactions.hpp"
@@ -95,13 +96,17 @@ Vec normalize_or(const Vec& a, const Vec& fallback) noexcept {
 
 double percentile(std::vector<double> values, double q) {
     if (values.empty()) return 0.0;
-    std::sort(values.begin(), values.end());
     if (values.size() == 1) return values.front();
     const double pos = std::clamp(q, 0.0, 1.0) * static_cast<double>(values.size() - 1);
     const std::size_t lo = static_cast<std::size_t>(std::floor(pos));
     const std::size_t hi = std::min(lo + 1, values.size() - 1);
+    std::nth_element(values.begin(), values.begin() + static_cast<std::ptrdiff_t>(lo), values.end());
+    const double vlo = values[lo];
+    const double vhi = (hi == lo)
+                           ? vlo
+                           : *std::min_element(values.begin() + static_cast<std::ptrdiff_t>(hi), values.end());
     const double t = pos - static_cast<double>(lo);
-    return values[lo] * (1.0 - t) + values[hi] * t;
+    return vlo * (1.0 - t) + vhi * t;
 }
 
 double median_inplace(std::vector<double>& values) {
@@ -221,21 +226,26 @@ bool sample_field_grad(const Array& field, const Geometry& g, const Vec& p,
         fx > static_cast<double>(nx - 1) ||
         fy > static_cast<double>(ny - 1) ||
         fz > static_cast<double>(nz - 1)) return false;
-    const std::size_t ix = std::min(static_cast<std::size_t>(std::floor(fx)), nx - 2);
-    const std::size_t iy = std::min(static_cast<std::size_t>(std::floor(fy)), ny - 2);
-    const std::size_t iz = std::min(static_cast<std::size_t>(std::floor(fz)), nz - 2);
+    const std::size_t ix = std::min(static_cast<std::size_t>(fx), nx - 2);
+    const std::size_t iy = std::min(static_cast<std::size_t>(fy), ny - 2);
+    const std::size_t iz = std::min(static_cast<std::size_t>(fz), nz - 2);
     const double u = fx - static_cast<double>(ix);
     const double v = fy - static_cast<double>(iy);
     const double w = fz - static_cast<double>(iz);
-    std::array<double, 8> c{};
-    for (std::size_t dz = 0; dz < 2; ++dz) {
-        for (std::size_t dy = 0; dy < 2; ++dy) {
-            const std::size_t row = ((iz + dz) * ny + (iy + dy)) * nx + ix;
-            c[dz * 4 + dy * 2 + 0] = field.data[row];
-            c[dz * 4 + dy * 2 + 1] = field.data[row + 1];
-        }
+    const double* fd = field.data.data();
+    const std::size_t r00 = (iz * ny + iy) * nx + ix;
+    const std::size_t r01 = r00 + nx;
+    const std::size_t plane = ny * nx;
+    const std::size_t r10 = r00 + plane;
+    const std::size_t r11 = r01 + plane;
+    const std::array<double, 8> c{
+        fd[r00], fd[r00 + 1], fd[r01], fd[r01 + 1],
+        fd[r10], fd[r10 + 1], fd[r11], fd[r11 + 1]
+    };
+    if (!(std::isfinite(c[0]) && std::isfinite(c[1]) && std::isfinite(c[2]) && std::isfinite(c[3]) &&
+          std::isfinite(c[4]) && std::isfinite(c[5]) && std::isfinite(c[6]) && std::isfinite(c[7]))) {
+        return false;
     }
-    for (double val : c) if (!std::isfinite(val)) return false;
     double du = 0.0, dv = 0.0, dw = 0.0;
     out_val = trilinear_eval(c, u, v, w, &du, &dv, &dw);
     out_grad = {du / g.spacing[0], dv / g.spacing[1], dw / g.spacing[2]};
@@ -244,89 +254,177 @@ bool sample_field_grad(const Array& field, const Geometry& g, const Vec& p,
 }
 
 bool sample_field_only(const Array& field, const Geometry& g, const Vec& p, double& out_val) noexcept {
-    Vec grad{};
-    return sample_field_grad(field, g, p, out_val, grad);
+    const std::size_t nz = field.shape[0];
+    const std::size_t ny = field.shape[1];
+    const std::size_t nx = field.shape[2];
+    const double fx = (p[0] - g.origin[0]) / g.spacing[0];
+    const double fy = (p[1] - g.origin[1]) / g.spacing[1];
+    const double fz = (p[2] - g.origin[2]) / g.spacing[2];
+    if (!(std::isfinite(fx) && std::isfinite(fy) && std::isfinite(fz))) return false;
+    if (fx < 0.0 || fy < 0.0 || fz < 0.0 ||
+        fx > static_cast<double>(nx - 1) ||
+        fy > static_cast<double>(ny - 1) ||
+        fz > static_cast<double>(nz - 1)) return false;
+    const std::size_t ix = std::min(static_cast<std::size_t>(fx), nx - 2);
+    const std::size_t iy = std::min(static_cast<std::size_t>(fy), ny - 2);
+    const std::size_t iz = std::min(static_cast<std::size_t>(fz), nz - 2);
+    const double u = fx - static_cast<double>(ix);
+    const double v = fy - static_cast<double>(iy);
+    const double w = fz - static_cast<double>(iz);
+    const double* fd = field.data.data();
+    const std::size_t r00 = (iz * ny + iy) * nx + ix;
+    const std::size_t r01 = r00 + nx;
+    const std::size_t plane = ny * nx;
+    const std::size_t r10 = r00 + plane;
+    const std::size_t r11 = r01 + plane;
+    const double c000 = fd[r00], c100 = fd[r00 + 1];
+    const double c010 = fd[r01], c110 = fd[r01 + 1];
+    const double c001 = fd[r10], c101 = fd[r10 + 1];
+    const double c011 = fd[r11], c111 = fd[r11 + 1];
+    const double u0 = 1.0 - u, v0 = 1.0 - v, w0 = 1.0 - w;
+    const double c00 = c000 * u0 + c100 * u;
+    const double c10 = c010 * u0 + c110 * u;
+    const double c01 = c001 * u0 + c101 * u;
+    const double c11 = c011 * u0 + c111 * u;
+    out_val = (c00 * v0 + c10 * v) * w0 + (c01 * v0 + c11 * v) * w;
+    return std::isfinite(out_val);
 }
 
 // Compute smooth vertex normals with component-consistent field gradient orientation.
 std::vector<Vec> compute_smooth_normals(const Mesh& mesh, std::size_t smooth_passes,
                                         const Array* field = nullptr,
-                                        const Geometry* field_geo = nullptr) {
+                                        const Geometry* field_geo = nullptr,
+                                        detail::ScopedPool* pool = nullptr) {
+    auto run_chunks = [&](std::size_t count, std::size_t grain, auto&& fn) {
+        if (pool) pool->parallel_chunks(count, grain, fn);
+        else detail::parallel_chunks(count, grain, fn);
+    };
     const std::size_t nv = mesh.vertices.size();
+    const std::size_t nf = mesh.faces.size();
     std::vector<Vec> normals(nv, {0.0, 0.0, 0.0});
-    for (const auto& f : mesh.faces) {
-        const Vec fn = cross(sub(mesh.vertices[f[1]], mesh.vertices[f[0]]),
-                             sub(mesh.vertices[f[2]], mesh.vertices[f[0]]));
-        for (std::size_t k = 0; k < 3; ++k) {
-            normals[f[k]] = add(normals[f[k]], fn);
+    const Vec* vp = mesh.vertices.data();
+    const Face* fp = mesh.faces.data();
+    Vec* np = normals.data();
+    for (std::size_t fi = 0; fi < nf; ++fi) {
+        const Face& f = fp[fi];
+        const Vec fn = cross(sub(vp[f[1]], vp[f[0]]), sub(vp[f[2]], vp[f[0]]));
+        np[f[0]][0] += fn[0]; np[f[0]][1] += fn[1]; np[f[0]][2] += fn[2];
+        np[f[1]][0] += fn[0]; np[f[1]][1] += fn[1]; np[f[1]][2] += fn[2];
+        np[f[2]][0] += fn[0]; np[f[2]][1] += fn[1]; np[f[2]][2] += fn[2];
+    }
+    run_chunks(nv, 8192, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+        for (std::size_t i = beg; i < end; ++i) {
+            np[i] = normalize_or(np[i], {0.0, 0.0, 1.0});
         }
-    }
-    for (std::size_t i = 0; i < nv; ++i) {
-        normals[i] = normalize_or(normals[i], {0.0, 0.0, 1.0});
-    }
+    });
     if (field && field_geo && nv > 0) {
-        std::vector<std::size_t> parent(nv);
-        std::iota(parent.begin(), parent.end(), std::size_t{0});
-        auto find_root = [&](std::size_t x) {
-            while (parent[x] != x) {
-                parent[x] = parent[parent[x]];
-                x = parent[x];
+        std::vector<std::uint32_t> parent(nv);
+        std::uint32_t* pp = parent.data();
+        for (std::size_t i = 0; i < nv; ++i) pp[i] = static_cast<std::uint32_t>(i);
+        auto find_root = [&](std::uint32_t x) noexcept -> std::uint32_t {
+            while (pp[x] != x) {
+                pp[x] = pp[pp[x]];
+                x = pp[x];
             }
             return x;
         };
-        auto unite = [&](std::size_t a, std::size_t b) {
-            a = find_root(a);
-            b = find_root(b);
-            if (a != b) parent[b] = a;
+        auto unite = [&](std::size_t a, std::size_t b) noexcept {
+            std::uint32_t ra = find_root(static_cast<std::uint32_t>(a));
+            std::uint32_t rb = find_root(static_cast<std::uint32_t>(b));
+            if (ra != rb) pp[rb] = ra;
         };
-        for (const auto& f : mesh.faces) {
+        for (std::size_t fi = 0; fi < nf; ++fi) {
+            const Face& f = fp[fi];
             unite(f[0], f[1]);
             unite(f[0], f[2]);
         }
-        std::vector<double> comp_vote(nv, 0.0);
-        for (std::size_t i = 0; i < nv; ++i) {
-            double val = 0.0;
-            Vec g{};
-            if (sample_field_grad(*field, *field_geo, mesh.vertices[i], val, g) && norm2(g) > 1e-24) {
-                const Vec gu = normalize_or(g, normals[i]);
-                comp_vote[find_root(i)] += dot(normals[i], gu);
+        // Flatten roots once so parallel workers can read pp[i] lock-free.
+        for (std::size_t i = 0; i < nv; ++i) pp[i] = find_root(static_cast<std::uint32_t>(i));
+
+        std::vector<double> votes(nv, 0.0);
+        run_chunks(nv, 4096, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+            for (std::size_t i = beg; i < end; ++i) {
+                double val = 0.0;
+                Vec g{};
+                if (sample_field_grad(*field, *field_geo, vp[i], val, g) && norm2(g) > 1e-24) {
+                    const Vec gu = normalize_or(g, np[i]);
+                    votes[i] = dot(np[i], gu);
+                }
             }
-        }
-        for (std::size_t i = 0; i < nv; ++i) {
-            if (comp_vote[find_root(i)] < 0.0) normals[i] = scale(normals[i], -1.0);
-        }
+        });
+        std::vector<double> comp_vote(nv, 0.0);
+        for (std::size_t i = 0; i < nv; ++i) comp_vote[pp[i]] += votes[i];
+        run_chunks(nv, 16384, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+            for (std::size_t i = beg; i < end; ++i) {
+                if (comp_vote[pp[i]] < 0.0) np[i] = scale(np[i], -1.0);
+            }
+        });
     }
     if (smooth_passes == 0 || nv == 0) return normals;
 
-    std::vector<std::size_t> nbr_ptr(nv + 1, 0);
-    std::vector<std::array<std::size_t, 2>> pairs;
-    pairs.reserve(mesh.faces.size() * 6);
-    for (const auto& f : mesh.faces) {
-        for (int k = 0; k < 3; ++k) {
-            const std::size_t a = f[k];
-            const std::size_t b = f[(k + 1) % 3];
-            pairs.push_back({a, b});
-            pairs.push_back({b, a});
-        }
+    // 2-pass linear counting-sort CSR adjacency (replaces O(nf log nf) sort of 6*nf pairs).
+    std::vector<std::uint32_t> deg(nv, 0);
+    std::uint32_t* dp = deg.data();
+    for (std::size_t fi = 0; fi < nf; ++fi) {
+        const Face& f = fp[fi];
+        dp[f[0]] += 2;
+        dp[f[1]] += 2;
+        dp[f[2]] += 2;
     }
-    std::sort(pairs.begin(), pairs.end());
-    pairs.erase(std::unique(pairs.begin(), pairs.end()), pairs.end());
-    for (const auto& e : pairs) ++nbr_ptr[e[0] + 1];
-    for (std::size_t i = 0; i < nv; ++i) nbr_ptr[i + 1] += nbr_ptr[i];
-    std::vector<std::uint32_t> nbr_idx(pairs.size());
-    for (std::size_t i = 0; i < pairs.size(); ++i) nbr_idx[i] = static_cast<std::uint32_t>(pairs[i][1]);
+    std::vector<std::size_t> nbr_ptr(nv + 1, 0);
+    for (std::size_t i = 0; i < nv; ++i) nbr_ptr[i + 1] = nbr_ptr[i] + dp[i];
+    std::vector<std::uint32_t> nbr_idx(nbr_ptr[nv]);
+    std::vector<std::size_t> cur(nbr_ptr.begin(), nbr_ptr.begin() + static_cast<std::ptrdiff_t>(nv));
+    std::uint32_t* nip = nbr_idx.data();
+    std::size_t* curp = cur.data();
+    for (std::size_t fi = 0; fi < nf; ++fi) {
+        const Face& f = fp[fi];
+        const auto v0 = static_cast<std::uint32_t>(f[0]);
+        const auto v1 = static_cast<std::uint32_t>(f[1]);
+        const auto v2 = static_cast<std::uint32_t>(f[2]);
+        nip[curp[v0]++] = v1; nip[curp[v0]++] = v2;
+        nip[curp[v1]++] = v2; nip[curp[v1]++] = v0;
+        nip[curp[v2]++] = v0; nip[curp[v2]++] = v1;
+    }
+    // Deduplicate each tiny per-vertex neighbor list in parallel and store trimmed lengths in deg[i].
+    run_chunks(nv, 4096, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+        for (std::size_t i = beg; i < end; ++i) {
+            const std::size_t b = nbr_ptr[i];
+            const std::size_t e = nbr_ptr[i + 1];
+            if (e - b > 1) std::sort(nip + b, nip + e);
+            std::size_t w = b;
+            std::uint32_t prev = kAbsent32;
+            for (std::size_t p = b; p < e; ++p) {
+                if (nip[p] != prev) {
+                    prev = nip[p];
+                    nip[w++] = prev;
+                }
+            }
+            dp[i] = static_cast<std::uint32_t>(w - b);
+        }
+    });
 
     std::vector<Vec> next(nv);
     for (std::size_t pass = 0; pass < smooth_passes; ++pass) {
-        for (std::size_t i = 0; i < nv; ++i) {
-            Vec sum = scale(normals[i], 2.0);
-            const std::size_t b = nbr_ptr[i], e = nbr_ptr[i + 1];
-            for (std::size_t p = b; p < e; ++p) {
-                const Vec& nb = normals[nbr_idx[p]];
-                if (dot(nb, normals[i]) > 0.0) sum = add(sum, nb);
+        const Vec* src_n = normals.data();
+        Vec* dst_n = next.data();
+        run_chunks(nv, 4096, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+            for (std::size_t i = beg; i < end; ++i) {
+                const Vec ni = src_n[i];
+                Vec sum{ni[0] * 2.0, ni[1] * 2.0, ni[2] * 2.0};
+                const std::size_t b = nbr_ptr[i];
+                const std::size_t e = b + dp[i];
+                for (std::size_t p = b; p < e; ++p) {
+                    const Vec& nb = src_n[nip[p]];
+                    if (nb[0] * ni[0] + nb[1] * ni[1] + nb[2] * ni[2] > 0.0) {
+                        sum[0] += nb[0];
+                        sum[1] += nb[1];
+                        sum[2] += nb[2];
+                    }
+                }
+                dst_n[i] = normalize_or(sum, ni);
             }
-            next[i] = normalize_or(sum, normals[i]);
-        }
+        });
         normals.swap(next);
     }
     return normals;
@@ -507,34 +605,43 @@ public:
             fx > static_cast<double>(shape_[2] - 1) ||
             fy > static_cast<double>(shape_[1] - 1) ||
             fz > static_cast<double>(shape_[0] - 1)) return false;
-        const std::size_t ix = std::min(static_cast<std::size_t>(std::floor(fx)), shape_[2] - 2);
-        const std::size_t iy = std::min(static_cast<std::size_t>(std::floor(fy)), shape_[1] - 2);
-        const std::size_t iz = std::min(static_cast<std::size_t>(std::floor(fz)), shape_[0] - 2);
+        const std::size_t ix = std::min(static_cast<std::size_t>(fx), shape_[2] - 2);
+        const std::size_t iy = std::min(static_cast<std::size_t>(fy), shape_[1] - 2);
+        const std::size_t iz = std::min(static_cast<std::size_t>(fz), shape_[0] - 2);
         const double u = fx - static_cast<double>(ix);
         const double v = fy - static_cast<double>(iy);
         const double w = fz - static_cast<double>(iz);
-        std::array<double, 8> c{};
         if (resident_) {
             const std::size_t ny = shape_[1];
             const std::size_t nx = shape_[2];
-            for (std::size_t dz = 0; dz < 2; ++dz) {
-                for (std::size_t dy = 0; dy < 2; ++dy) {
-                    const std::size_t row = ((iz + dz) * ny + (iy + dy)) * nx + ix;
-                    c[dz * 4 + dy * 2 + 0] = resident_->data[row];
-                    c[dz * 4 + dy * 2 + 1] = resident_->data[row + 1];
-                }
-            }
-        } else {
-            for (std::size_t dz = 0; dz < 2; ++dz) {
-                for (std::size_t dy = 0; dy < 2; ++dy) {
-                    for (std::size_t dx = 0; dx < 2; ++dx) {
-                        c[dz * 4 + dy * 2 + dx] = state.read_voxel(path_, shape_, iz + dz, iy + dy, ix + dx);
-                    }
+            const double* rd = resident_->data.data();
+            const std::size_t r00 = (iz * ny + iy) * nx + ix;
+            const std::size_t r01 = r00 + nx;
+            const std::size_t plane = ny * nx;
+            const std::size_t r10 = r00 + plane;
+            const std::size_t r11 = r01 + plane;
+            const double u0 = 1.0 - u, v0 = 1.0 - v, w0 = 1.0 - w;
+            const double c00 = rd[r00] * u0 + rd[r00 + 1] * u;
+            const double c10 = rd[r01] * u0 + rd[r01 + 1] * u;
+            const double c01 = rd[r10] * u0 + rd[r10 + 1] * u;
+            const double c11 = rd[r11] * u0 + rd[r11 + 1] * u;
+            out_val = (c00 * v0 + c10 * v) * w0 + (c01 * v0 + c11 * v) * w;
+            return std::isfinite(out_val);
+        }
+        std::array<double, 8> c{};
+        for (std::size_t dz = 0; dz < 2; ++dz) {
+            for (std::size_t dy = 0; dy < 2; ++dy) {
+                for (std::size_t dx = 0; dx < 2; ++dx) {
+                    c[dz * 4 + dy * 2 + dx] = state.read_voxel(path_, shape_, iz + dz, iy + dy, ix + dx);
                 }
             }
         }
-        for (double val : c) if (!std::isfinite(val)) return false;
-        out_val = trilinear_eval(c, u, v, w);
+        const double u0 = 1.0 - u, v0 = 1.0 - v, w0 = 1.0 - w;
+        const double c00 = c[0] * u0 + c[1] * u;
+        const double c10 = c[2] * u0 + c[3] * u;
+        const double c01 = c[4] * u0 + c[5] * u;
+        const double c11 = c[6] * u0 + c[7] * u;
+        out_val = (c00 * v0 + c10 * v) * w0 + (c01 * v0 + c11 * v) * w;
         return std::isfinite(out_val);
     }
 
@@ -698,7 +805,7 @@ std::array<double, 3> edge_crossing(int e, const std::array<double, 8>& f) noexc
 
 // Solve the component vertex position using damped trilinear Newton projection.
 std::array<double, 3> place_component_vertex(const std::array<double, 8>& f,
-                                             const std::vector<int>& comp_edges,
+                                             std::span<const int> comp_edges,
                                              std::size_t newton_steps) noexcept {
     std::array<double, 3> u{0.0, 0.0, 0.0};
     for (int e : comp_edges) {
@@ -885,58 +992,81 @@ bool is_topological_disk(const Mesh& m) {
     const std::size_t nv = m.vertices.size();
     const std::size_t nf = m.faces.size();
     if (nv == 0 || nf == 0) return false;
-    struct Rec { std::uint64_t key; std::size_t fi; int off; };
-    std::vector<Rec> recs;
-    recs.reserve(nf * 3);
+    struct Rec { std::uint32_t u, v, fi; std::uint8_t off; };
+    const Face* fp = m.faces.data();
+    std::vector<std::uint32_t> u_ptr(nv + 1, 0);
+    std::uint32_t* upp = u_ptr.data();
     for (std::size_t fi = 0; fi < nf; ++fi) {
-        const auto& f = m.faces[fi];
+        const Face& f = fp[fi];
         for (int j = 0; j < 3; ++j) {
-            const std::size_t a = f[j], b = f[(j + 1) % 3];
+            const std::size_t a = f[static_cast<std::size_t>(j)];
+            const std::size_t b = f[static_cast<std::size_t>((j + 1) % 3)];
             if (a >= nv || b >= nv || a == b) return false;
-            const std::size_t u = std::min(a, b), v = std::max(a, b);
-            recs.push_back({(static_cast<std::uint64_t>(u) << 32) | static_cast<std::uint64_t>(v), fi, j});
+            ++upp[(a < b ? a : b) + 1];
         }
     }
-    std::sort(recs.begin(), recs.end(), [](const Rec& a, const Rec& b) {
-        return a.key < b.key || (a.key == b.key && a.fi < b.fi);
-    });
-    std::vector<std::size_t> parent(nf * 3);
-    std::iota(parent.begin(), parent.end(), std::size_t{0});
-    auto find = [&](std::size_t x) {
-        while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+    for (std::size_t i = 0; i < nv; ++i) upp[i + 1] += upp[i];
+    std::vector<std::uint32_t> u_cur(u_ptr.begin(), u_ptr.begin() + static_cast<std::ptrdiff_t>(nv));
+    std::uint32_t* ucp = u_cur.data();
+    std::vector<Rec> recs(nf * 3);
+    Rec* rp = recs.data();
+    for (std::size_t fi = 0; fi < nf; ++fi) {
+        const Face& f = fp[fi];
+        for (int j = 0; j < 3; ++j) {
+            const std::size_t a = f[static_cast<std::size_t>(j)];
+            const std::size_t b = f[static_cast<std::size_t>((j + 1) % 3)];
+            const std::uint32_t u = static_cast<std::uint32_t>(a < b ? a : b);
+            const std::uint32_t v = static_cast<std::uint32_t>(a < b ? b : a);
+            rp[ucp[u]++] = {u, v, static_cast<std::uint32_t>(fi), static_cast<std::uint8_t>(j)};
+        }
+    }
+    for (std::size_t u = 0; u < nv; ++u) {
+        const std::uint32_t b = upp[u], e = upp[u + 1];
+        if (e - b > 1) {
+            std::sort(rp + b, rp + e, [](const Rec& a, const Rec& b_rec) {
+                return a.v < b_rec.v || (a.v == b_rec.v && a.fi < b_rec.fi);
+            });
+        }
+    }
+    std::vector<std::uint32_t> parent(nf * 3);
+    std::uint32_t* pp = parent.data();
+    for (std::size_t i = 0; i < nf * 3; ++i) pp[i] = static_cast<std::uint32_t>(i);
+    auto find = [&](std::uint32_t x) noexcept -> std::uint32_t {
+        while (pp[x] != x) { pp[x] = pp[pp[x]]; x = pp[x]; }
         return x;
     };
-    auto unite = [&](std::size_t a, std::size_t b) {
+    auto unite = [&](std::uint32_t a, std::uint32_t b) noexcept {
         a = find(a); b = find(b);
-        if (a != b) parent[b] = a;
+        if (a != b) pp[b] = a;
     };
     std::size_t unique_edges = 0;
     std::size_t boundary_edges = 0;
-    for (std::size_t i = 0; i < recs.size();) {
+    const std::size_t nr = nf * 3;
+    for (std::size_t i = 0; i < nr;) {
         std::size_t j = i + 1;
-        while (j < recs.size() && recs[j].key == recs[i].key) ++j;
+        while (j < nr && rp[j].u == rp[i].u && rp[j].v == rp[i].v) ++j;
         const std::size_t count = j - i;
         if (count > 2) return false;
         if (count == 1) {
             ++boundary_edges;
         } else {
-            const auto& r0 = recs[i];
-            const auto& r1 = recs[i + 1];
-            const auto& f0 = m.faces[r0.fi];
-            const auto& f1 = m.faces[r1.fi];
+            const auto& r0 = rp[i];
+            const auto& r1 = rp[i + 1];
+            const auto& f0 = fp[r0.fi];
+            const auto& f1 = fp[r1.fi];
             if (f0[r0.off] != f1[(r1.off + 1) % 3]) return false;
             if (f0[(r0.off + 2) % 3] == f1[(r1.off + 2) % 3]) return false;
-            unite(r0.fi * 3 + r0.off, r1.fi * 3 + (r1.off + 1) % 3);
+            unite(r0.fi * 3u + r0.off, r1.fi * 3u + static_cast<std::uint32_t>((r1.off + 1) % 3));
             unite(r0.fi * 3 + (r0.off + 1) % 3, r1.fi * 3 + r1.off);
         }
         ++unique_edges;
         i = j;
     }
-    std::vector<std::size_t> fan(nv, kAbsentSz);
+    std::vector<std::uint32_t> fan(nv, kAbsent32);
     for (std::size_t i = 0; i < nf * 3; ++i) {
-        const std::size_t v = m.faces[i / 3][i % 3];
-        const std::size_t r = find(i);
-        if (fan[v] == kAbsentSz) fan[v] = r;
+        const std::size_t v = fp[i / 3][i % 3];
+        const std::uint32_t r = find(static_cast<std::uint32_t>(i));
+        if (fan[v] == kAbsent32) fan[v] = r;
         else if (fan[v] != r) return false;
     }
     const std::ptrdiff_t euler = static_cast<std::ptrdiff_t>(nv) -
@@ -987,7 +1117,8 @@ bool try_analyze_direct(detail::SymbolicCholesky& sym, std::size_t n,
 }
 
 void split_bowtie_vertices(Mesh& mesh, std::vector<Vec>* normals,
-                           std::vector<double>* support, std::size_t max_vertices = 0) {
+                           std::vector<double>* support, std::size_t max_vertices = 0,
+                           detail::ScopedPool* pool = nullptr) {
     const std::size_t nf = mesh.faces.size();
     if (nf == 0) return;
     const std::size_t orig_nv = mesh.vertices.size();
@@ -995,56 +1126,81 @@ void split_bowtie_vertices(Mesh& mesh, std::vector<Vec>* normals,
             "normals size must match vertex count in split_bowtie_vertices");
     require(!support || support->size() == orig_nv,
             "support size must match vertex count in split_bowtie_vertices");
-    struct CornerEdge { std::uint64_t key; std::size_t corner; };
-    std::vector<CornerEdge> ce;
-    ce.reserve(nf * 3);
+    struct CornerEdge { std::uint32_t u, v, corner; };
+    const Face* fp = mesh.faces.data();
+    const std::size_t nr = nf * 3;
+    std::vector<std::uint32_t> u_ptr(orig_nv + 1, 0);
+    std::uint32_t* upp = u_ptr.data();
     for (std::size_t fi = 0; fi < nf; ++fi) {
-        const auto& f = mesh.faces[fi];
+        const Face& f = fp[fi];
+        ++upp[(f[0] < f[1] ? f[0] : f[1]) + 1];
+        ++upp[(f[1] < f[2] ? f[1] : f[2]) + 1];
+        ++upp[(f[2] < f[0] ? f[2] : f[0]) + 1];
+    }
+    for (std::size_t i = 0; i < orig_nv; ++i) upp[i + 1] += upp[i];
+    std::vector<std::uint32_t> u_cur(u_ptr.begin(), u_ptr.begin() + static_cast<std::ptrdiff_t>(orig_nv));
+    std::uint32_t* ucp = u_cur.data();
+    std::vector<CornerEdge> ce(nr);
+    CornerEdge* cep = ce.data();
+    for (std::size_t fi = 0; fi < nf; ++fi) {
+        const Face& f = fp[fi];
+        const auto base = static_cast<std::uint32_t>(fi * 3);
         for (std::size_t j = 0; j < 3; ++j) {
-            const std::size_t u = std::min(f[j], f[(j + 1) % 3]);
-            const std::size_t v = std::max(f[j], f[(j + 1) % 3]);
-            ce.push_back({(static_cast<std::uint64_t>(u) << 32) | static_cast<std::uint64_t>(v),
-                          fi * 3 + j});
+            const std::size_t a = f[j], b = f[(j + 1) % 3];
+            const std::uint32_t u = static_cast<std::uint32_t>(a < b ? a : b);
+            const std::uint32_t v = static_cast<std::uint32_t>(a < b ? b : a);
+            cep[ucp[u]++] = {u, v, base + static_cast<std::uint32_t>(j)};
         }
     }
-    std::sort(ce.begin(), ce.end(), [](const CornerEdge& a, const CornerEdge& b) {
-        return a.key < b.key || (a.key == b.key && a.corner < b.corner);
-    });
-    std::vector<std::size_t> parent(nf * 3);
-    std::iota(parent.begin(), parent.end(), std::size_t{0});
-    auto find = [&](std::size_t x) {
-        while (parent[x] != x) { parent[x] = parent[parent[x]]; x = parent[x]; }
+    auto sort_buckets = [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+        for (std::size_t u = beg; u < end; ++u) {
+            const std::uint32_t b = upp[u], e = upp[u + 1];
+            if (e - b > 1) {
+                std::sort(cep + b, cep + e, [](const CornerEdge& a, const CornerEdge& b_rec) {
+                    return a.v < b_rec.v || (a.v == b_rec.v && a.corner < b_rec.corner);
+                });
+            }
+        }
+    };
+    if (pool) pool->parallel_chunks(orig_nv, 4096, sort_buckets);
+    else detail::parallel_chunks(orig_nv, 4096, sort_buckets);
+
+    std::vector<std::uint32_t> parent(nr);
+    std::uint32_t* pp = parent.data();
+    for (std::size_t i = 0; i < nr; ++i) pp[i] = static_cast<std::uint32_t>(i);
+    auto find = [&](std::uint32_t x) noexcept -> std::uint32_t {
+        while (pp[x] != x) { pp[x] = pp[pp[x]]; x = pp[x]; }
         return x;
     };
-    auto unite = [&](std::size_t a, std::size_t b) {
+    auto unite = [&](std::uint32_t a, std::uint32_t b) noexcept {
         a = find(a); b = find(b);
-        if (a != b) parent[b] = a;
+        if (a != b) pp[b] = a;
     };
-    for (std::size_t i = 0; i < ce.size();) {
+    for (std::size_t i = 0; i < nr;) {
         std::size_t j = i + 1;
-        while (j < ce.size() && ce[j].key == ce[i].key) ++j;
+        while (j < nr && cep[j].u == cep[i].u && cep[j].v == cep[i].v) ++j;
         if (j - i == 2) {
-            const std::size_t c0 = ce[i].corner;
-            const std::size_t c1 = ce[i + 1].corner;
-            const std::size_t f0 = c0 / 3, o0 = c0 % 3;
-            const std::size_t f1 = c1 / 3, o1 = c1 % 3;
-            if (mesh.faces[f0][o0] == mesh.faces[f1][(o1 + 1) % 3]) {
+            const std::uint32_t c0 = cep[i].corner;
+            const std::uint32_t c1 = cep[i + 1].corner;
+            const std::uint32_t f0 = c0 / 3, o0 = c0 % 3;
+            const std::uint32_t f1 = c1 / 3, o1 = c1 % 3;
+            if (fp[f0][o0] == fp[f1][(o1 + 1) % 3]) {
                 unite(c0, f1 * 3 + (o1 + 1) % 3);
                 unite(f0 * 3 + (o0 + 1) % 3, c1);
             }
         }
         i = j;
     }
-    std::vector<std::size_t> first_root(orig_nv, kAbsentSz);
+    std::vector<std::uint32_t> first_root(orig_nv, kAbsent32);
     std::map<std::pair<std::size_t, std::size_t>, std::size_t> extra_vid;
     for (std::size_t ci = 0; ci < nf * 3; ++ci) {
         std::size_t& vref = mesh.faces[ci / 3][ci % 3];
         const std::size_t v = vref;
-        const std::size_t r = find(ci);
-        if (first_root[v] == kAbsentSz) {
+        const std::uint32_t r = find(static_cast<std::uint32_t>(ci));
+        if (first_root[v] == kAbsent32) {
             first_root[v] = r;
         } else if (first_root[v] != r) {
-            const std::pair<std::size_t, std::size_t> vr_key{v, r};
+            const std::pair<std::size_t, std::size_t> vr_key{v, static_cast<std::size_t>(r)};
             auto it = extra_vid.find(vr_key);
             if (it == extra_vid.end()) {
                 if (max_vertices > 0) {
@@ -1170,40 +1326,83 @@ double sd_weight(double sigma) noexcept {
 
 double flip_free_step(const std::vector<AlignTri>& tris,
                       const std::vector<UV>& uv,
-                      const std::vector<UV>& du) noexcept {
-    double t_max = 1.0;
-    for (const auto& t : tris) {
-        const auto [i0, i1, i2] = t.face;
-        const double e1x = uv[i1][0] - uv[i0][0];
-        const double e1y = uv[i1][1] - uv[i0][1];
-        const double e2x = uv[i2][0] - uv[i0][0];
-        const double e2y = uv[i2][1] - uv[i0][1];
-        const double d1x = du[i1][0] - du[i0][0];
-        const double d1y = du[i1][1] - du[i0][1];
-        const double d2x = du[i2][0] - du[i0][0];
-        const double d2y = du[i2][1] - du[i0][1];
-        const double c = e1x * e2y - e1y * e2x;
-        const double b = (e1x * d2y - e1y * d2x) + (d1x * e2y - d1y * e2x);
-        const double a = d1x * d2y - d1y * d2x;
-        double root = std::numeric_limits<double>::infinity();
-        if (std::abs(a) <= 1e-18 * (std::abs(b) + std::abs(c) + 1.0)) {
-            if (b < 0.0) root = -c / b;
-        } else {
-            const double disc = b * b - 4.0 * a * c;
-            if (disc >= 0.0) {
-                const double s = std::sqrt(disc);
-                const double r1 = (-b - s) / (2.0 * a);
-                const double r2 = (-b + s) / (2.0 * a);
-                if (r1 > 0.0) root = std::min(root, r1);
-                if (r2 > 0.0) root = std::min(root, r2);
+                      const std::vector<UV>& du,
+                      detail::ScopedPool* pool = nullptr) noexcept {
+    const std::size_t nf = tris.size();
+    const AlignTri* tp = tris.data();
+    const UV* up = uv.data();
+    const UV* dp = du.data();
+    auto eval_range = [&](std::size_t beg, std::size_t end) noexcept -> double {
+        double t_max = 1.0;
+        for (std::size_t fi = beg; fi < end; ++fi) {
+            const auto [i0, i1, i2] = tp[fi].face;
+            const double e1x = up[i1][0] - up[i0][0];
+            const double e1y = up[i1][1] - up[i0][1];
+            const double e2x = up[i2][0] - up[i0][0];
+            const double e2y = up[i2][1] - up[i0][1];
+            const double d1x = dp[i1][0] - dp[i0][0];
+            const double d1y = dp[i1][1] - dp[i0][1];
+            const double d2x = dp[i2][0] - dp[i0][0];
+            const double d2y = dp[i2][1] - dp[i0][1];
+            const double c = e1x * e2y - e1y * e2x;
+            const double b = (e1x * d2y - e1y * d2x) + (d1x * e2y - d1y * e2x);
+            const double a = d1x * d2y - d1y * d2x;
+            double root = std::numeric_limits<double>::infinity();
+            if (std::abs(a) <= 1e-18 * (std::abs(b) + std::abs(c) + 1.0)) {
+                if (b < 0.0) root = -c / b;
+            } else {
+                const double disc = b * b - 4.0 * a * c;
+                if (disc >= 0.0) {
+                    const double s = std::sqrt(disc);
+                    const double r1 = (-b - s) / (2.0 * a);
+                    const double r2 = (-b + s) / (2.0 * a);
+                    if (r1 > 0.0) root = std::min(root, r1);
+                    if (r2 > 0.0) root = std::min(root, r2);
+                }
+            }
+            if (std::isfinite(root) && root > 0.0) {
+                t_max = std::min(t_max, 0.8 * root);
             }
         }
-        if (std::isfinite(root) && root > 0.0) {
-            t_max = std::min(t_max, 0.8 * root);
-        }
-    }
-    return std::max(0.0, t_max);
+        return std::max(0.0, t_max);
+    };
+    if (!pool || nf < 8192) return eval_range(0, nf);
+    const std::size_t nt = std::clamp<std::size_t>(nf / 4096, 1, pool->size());
+    std::vector<double> part(nt, 1.0);
+    pool->parallel_chunks(nf, 4096, [&](std::size_t tid, std::size_t, std::size_t beg, std::size_t end) {
+        part[tid] = eval_range(beg, end);
+    });
+    return std::max(0.0, *std::min_element(part.begin(), part.end()));
 }
+
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+__attribute__((target("avx2")))
+inline int sn_block4_uniform_avx2(const double* f00, const double* f01,
+                                  const double* f10, const double* f11,
+                                  double lv) noexcept {
+    const __m256d vlv = _mm256_set1_pd(lv);
+    const int m0 = _mm256_movemask_pd(_mm256_cmp_pd(_mm256_loadu_pd(f00), vlv, _CMP_GE_OQ));
+    const int m1 = _mm256_movemask_pd(_mm256_cmp_pd(_mm256_loadu_pd(f00 + 1), vlv, _CMP_GE_OQ));
+    const int m2 = _mm256_movemask_pd(_mm256_cmp_pd(_mm256_loadu_pd(f01), vlv, _CMP_GE_OQ));
+    const int m3 = _mm256_movemask_pd(_mm256_cmp_pd(_mm256_loadu_pd(f01 + 1), vlv, _CMP_GE_OQ));
+    const int m4 = _mm256_movemask_pd(_mm256_cmp_pd(_mm256_loadu_pd(f10), vlv, _CMP_GE_OQ));
+    const int m5 = _mm256_movemask_pd(_mm256_cmp_pd(_mm256_loadu_pd(f10 + 1), vlv, _CMP_GE_OQ));
+    const int m6 = _mm256_movemask_pd(_mm256_cmp_pd(_mm256_loadu_pd(f11), vlv, _CMP_GE_OQ));
+    const int m7 = _mm256_movemask_pd(_mm256_cmp_pd(_mm256_loadu_pd(f11 + 1), vlv, _CMP_GE_OQ));
+    const int all_or = m0 | m1 | m2 | m3 | m4 | m5 | m6 | m7;
+    if (all_or == 0) return 1;
+    const int all_and = m0 & m1 & m2 & m3 & m4 & m5 & m6 & m7;
+    return (all_and == 0xF) ? 1 : 0;
+}
+
+inline bool sn_cpu_has_avx2() noexcept {
+    static const bool supported = []() noexcept {
+        __builtin_cpu_init();
+        return __builtin_cpu_supports("avx2");
+    }();
+    return supported;
+}
+#endif
 
 bool solve_convex_lens_tutte(const Disk& d, std::vector<UV>& uv) {
     const Mesh& m = d.mesh;
@@ -1611,41 +1810,104 @@ void find_contiguous_bounds(const Array& field, const Geometry& field_geo, doubl
     }
 }
 
-PeakEstimate scan_normal_profile(const Vec& p0, const Vec& n,
-                                 double s_lo, double s_hi, double ds,
-                                 const BrickSampler& ct, BrickSampler::ReaderState& ct_state,
-                                 const BrickSampler& prob, BrickSampler::ReaderState& prob_state,
-                                 const SheetLockOptions& opt) {
+struct GaussianKernelLut {
+    double ds = 0.0;
+    double inv_2sig2 = 0.0;
+    std::size_t r_cut = 0;
+    std::vector<double> g;      // g[k] = exp(-(k * ds)^2 * inv_2sig2)
+    std::vector<double> p1;     // prefix sum: p1[k+1] = sum_{d=0..k} g[d]
+    std::vector<double> p2;     // prefix sum: p2[k+1] = sum_{d=0..k} g[d]^2
+
+    void build(double step_um, double sigma_um, std::size_t max_len = 256) {
+        ds = step_um;
+        inv_2sig2 = 0.5 / std::max(sigma_um * sigma_um, 1e-6);
+        g.resize(max_len);
+        p1.resize(max_len + 1, 0.0);
+        p2.resize(max_len + 1, 0.0);
+        r_cut = 0;
+        for (std::size_t k = 0; k < max_len; ++k) {
+            const double d = static_cast<double>(k) * ds;
+            const double v = std::exp(-d * d * inv_2sig2);
+            g[k] = v;
+            if (v > 1e-12) r_cut = k;
+            p1[k + 1] = p1[k] + v;
+            p2[k + 1] = p2[k] + v * v;
+        }
+    }
+};
+
+struct ProfileScratch {
+    std::vector<double> s_vals;
+    std::vector<double> ct_raw;
+    std::vector<double> pr_raw;
+    std::vector<std::uint8_t> ct_ok;
+    std::vector<std::uint8_t> pr_ok;
+    std::vector<double> rc;
+    std::vector<double> ct_sm;
+    std::vector<double> pr_sm;
+    std::vector<double> tmpl;
+    std::vector<double> score;
+};
+
+PeakEstimate scan_normal_profile_fast(const Vec& p0, const Vec& n,
+                                      double s_lo, double s_hi, double ds,
+                                      const BrickSampler& ct, BrickSampler::ReaderState& ct_state,
+                                      const BrickSampler& prob, BrickSampler::ReaderState& prob_state,
+                                      const SheetLockOptions& opt,
+                                      const GaussianKernelLut& lut,
+                                      ProfileScratch& sc) {
     PeakEstimate est;
     if (s_hi - s_lo < ds * 0.5 || (!ct.valid() && !prob.valid())) return est;
     const int k_lo = static_cast<int>(std::ceil(s_lo / ds - 1e-9));
     const int k_hi = static_cast<int>(std::floor(s_hi / ds + 1e-9));
     const int m = k_hi - k_lo + 1;
     if (m < 3) return est;
+    const auto um = static_cast<std::size_t>(m);
 
-    std::vector<double> s_vals(static_cast<std::size_t>(m));
-    std::vector<double> ct_raw(static_cast<std::size_t>(m), 0.0);
-    std::vector<double> pr_raw(static_cast<std::size_t>(m), 0.0);
-    std::vector<std::uint8_t> ct_ok(static_cast<std::size_t>(m), 0);
-    std::vector<std::uint8_t> pr_ok(static_cast<std::size_t>(m), 0);
+    if (sc.s_vals.size() < um) {
+        sc.s_vals.resize(um);
+        sc.ct_raw.resize(um);
+        sc.pr_raw.resize(um);
+        sc.ct_ok.resize(um);
+        sc.pr_ok.resize(um);
+        sc.rc.resize(um);
+        sc.ct_sm.resize(um);
+        sc.pr_sm.resize(um);
+        sc.tmpl.resize(um);
+        sc.score.resize(um);
+    }
+
+    double* s_vals = sc.s_vals.data();
+    double* ct_raw = sc.ct_raw.data();
+    double* pr_raw = sc.pr_raw.data();
+    std::uint8_t* ct_ok = sc.ct_ok.data();
+    std::uint8_t* pr_ok = sc.pr_ok.data();
     std::size_t n_ct = 0, n_pr = 0;
+    const bool do_ct = ct.valid() && opt.ct_weight > 0.0;
+    const bool do_pr = prob.valid() && opt.prob_weight > 0.0;
+    bool uniform_grid = (um <= lut.g.size());
     for (int i = 0; i < m; ++i) {
-        const double s = std::clamp(static_cast<double>(k_lo + i) * ds, s_lo, s_hi);
-        s_vals[static_cast<std::size_t>(i)] = s;
-        const Vec q = add(p0, scale(n, s));
-        if (ct.valid() && opt.ct_weight > 0.0) {
+        const auto ui = static_cast<std::size_t>(i);
+        const double s_raw = static_cast<double>(k_lo + i) * ds;
+        const double s = std::clamp(s_raw, s_lo, s_hi);
+        if (std::abs(s - s_raw) > 1e-7 * ds) uniform_grid = false;
+        s_vals[ui] = s;
+        const Vec q{p0[0] + n[0] * s, p0[1] + n[1] * s, p0[2] + n[2] * s};
+        ct_ok[ui] = 0;
+        pr_ok[ui] = 0;
+        if (do_ct) {
             double v = 0.0;
             if (ct.sample(q, ct_state, v)) {
-                ct_raw[static_cast<std::size_t>(i)] = v;
-                ct_ok[static_cast<std::size_t>(i)] = 1;
+                ct_raw[ui] = v;
+                ct_ok[ui] = 1;
                 ++n_ct;
             }
         }
-        if (prob.valid() && opt.prob_weight > 0.0) {
+        if (do_pr) {
             double v = 0.0;
             if (prob.sample(q, prob_state, v)) {
-                pr_raw[static_cast<std::size_t>(i)] = v;
-                pr_ok[static_cast<std::size_t>(i)] = 1;
+                pr_raw[ui] = v;
+                pr_ok[ui] = 1;
                 ++n_pr;
             }
         }
@@ -1654,56 +1916,89 @@ PeakEstimate scan_normal_profile(const Vec& p0, const Vec& n,
     const bool use_pr = n_pr >= 3;
     if (!use_ct && !use_pr) return est;
 
-    const double inv_2sig2 = 0.5 / std::max(opt.ct_sigma_um * opt.ct_sigma_um, 1e-6);
-    // Truncated-interval Gaussian normalized cross-correlation (zero boundary bias).
-    auto gaussian_ncc = [&](const std::vector<double>& raw, const std::vector<std::uint8_t>& ok,
-                            double min_range, bool& out_valid) {
-        std::vector<double> ncc(static_cast<std::size_t>(m), std::numeric_limits<double>::quiet_NaN());
+    const double inv_2sig2 = lut.inv_2sig2;
+    const double* g_lut = lut.g.data();
+    const double* p1_lut = lut.p1.data();
+    const double* p2_lut = lut.p2.data();
+    double* rc_buf = sc.rc.data();
+    double* tmpl_buf = sc.tmpl.data();
+
+    auto gaussian_ncc = [&](const double* raw, const std::uint8_t* ok, std::size_t valid_cnt,
+                            double min_range, double* ncc, bool& out_valid) {
+        const double nan = std::numeric_limits<double>::quiet_NaN();
+        for (std::size_t i = 0; i < um; ++i) ncc[i] = nan;
         out_valid = false;
         double sum_r = 0.0;
         double r_min = std::numeric_limits<double>::infinity();
         double r_max = -std::numeric_limits<double>::infinity();
-        std::size_t cnt = 0;
-        for (int j = 0; j < m; ++j) {
-            const std::size_t uj = static_cast<std::size_t>(j);
+        for (std::size_t uj = 0; uj < um; ++uj) {
             if (!ok[uj]) continue;
-            sum_r += raw[uj];
-            r_min = std::min(r_min, raw[uj]);
-            r_max = std::max(r_max, raw[uj]);
-            ++cnt;
+            const double v = raw[uj];
+            sum_r += v;
+            if (v < r_min) r_min = v;
+            if (v > r_max) r_max = v;
         }
-        if (cnt < 3 || !(r_max - r_min > min_range)) return ncc;
-        const double mean_r = sum_r / static_cast<double>(cnt);
+        if (valid_cnt < 3 || !(r_max - r_min > min_range)) return;
+        const double inv_cnt = 1.0 / static_cast<double>(valid_cnt);
+        const double mean_r = sum_r * inv_cnt;
         double rr = 0.0;
-        for (int j = 0; j < m; ++j) {
-            const std::size_t uj = static_cast<std::size_t>(j);
-            if (!ok[uj]) continue;
+        for (std::size_t uj = 0; uj < um; ++uj) {
+            if (!ok[uj]) { rc_buf[uj] = 0.0; continue; }
             const double rc = raw[uj] - mean_r;
+            rc_buf[uj] = rc;
             rr += rc * rc;
         }
-        if (!(rr > 1e-24)) return ncc;
+        if (!(rr > 1e-24)) return;
         const double inv_norm_r = 1.0 / std::sqrt(rr);
 
-        std::vector<double> tmpl(static_cast<std::size_t>(m), 0.0);
-        for (int i = 0; i < m; ++i) {
-            const std::size_t ui = static_cast<std::size_t>(i);
+        if (uniform_grid && valid_cnt == um) {
+            // Fast O(1) variance via prefix sums + truncated LUT convolution (zero std::exp calls!).
+            const std::size_t rc = lut.r_cut;
+            for (std::size_t ui = 0; ui < um; ++ui) {
+                const std::size_t left = ui;
+                const std::size_t right = um - 1 - ui;
+                const double sum_t = p1_lut[left + 1] + p1_lut[right + 1] - g_lut[0];
+                const double sum_t2 = p2_lut[left + 1] + p2_lut[right + 1] - g_lut[0] * g_lut[0];
+                const double tt = sum_t2 - (sum_t * sum_t) * inv_cnt;
+                if (tt > 1e-24) {
+                    double rt = rc_buf[ui] * g_lut[0];
+                    const std::size_t dl = std::min(left, rc);
+                    const std::size_t dr = std::min(right, rc);
+                    for (std::size_t d = 1; d <= dl; ++d) rt += rc_buf[ui - d] * g_lut[d];
+                    for (std::size_t d = 1; d <= dr; ++d) rt += rc_buf[ui + d] * g_lut[d];
+                    ncc[ui] = (rt * inv_norm_r) / std::sqrt(tt);
+                    out_valid = true;
+                }
+            }
+            return;
+        }
+
+        for (std::size_t ui = 0; ui < um; ++ui) {
             if (!ok[ui]) continue;
             double sum_t = 0.0;
-            for (int j = 0; j < m; ++j) {
-                const std::size_t uj = static_cast<std::size_t>(j);
-                if (!ok[uj]) continue;
-                const double d = s_vals[uj] - s_vals[ui];
-                const double t = std::exp(-d * d * inv_2sig2);
-                tmpl[uj] = t;
-                sum_t += t;
+            if (uniform_grid) {
+                for (std::size_t uj = 0; uj < um; ++uj) {
+                    if (!ok[uj]) continue;
+                    const std::size_t d = (uj >= ui) ? (uj - ui) : (ui - uj);
+                    const double t = g_lut[d];
+                    tmpl_buf[uj] = t;
+                    sum_t += t;
+                }
+            } else {
+                for (std::size_t uj = 0; uj < um; ++uj) {
+                    if (!ok[uj]) continue;
+                    const double d = s_vals[uj] - s_vals[ui];
+                    const double t = std::exp(-d * d * inv_2sig2);
+                    tmpl_buf[uj] = t;
+                    sum_t += t;
+                }
             }
-            const double mean_t = sum_t / static_cast<double>(cnt);
+            const double mean_t = sum_t * inv_cnt;
             double rt = 0.0, tt = 0.0;
-            for (int j = 0; j < m; ++j) {
-                const std::size_t uj = static_cast<std::size_t>(j);
+            for (std::size_t uj = 0; uj < um; ++uj) {
                 if (!ok[uj]) continue;
-                const double tc = tmpl[uj] - mean_t;
-                rt += (raw[uj] - mean_r) * tc;
+                const double tc = tmpl_buf[uj] - mean_t;
+                rt += rc_buf[uj] * tc;
                 tt += tc * tc;
             }
             if (tt > 1e-24) {
@@ -1711,40 +2006,39 @@ PeakEstimate scan_normal_profile(const Vec& p0, const Vec& n,
                 out_valid = true;
             }
         }
-        return ncc;
     };
 
     double ct_abs_max = 0.0;
-    for (int j = 0; j < m; ++j) {
-        if (ct_ok[static_cast<std::size_t>(j)])
-            ct_abs_max = std::max(ct_abs_max, std::abs(ct_raw[static_cast<std::size_t>(j)]));
+    if (use_ct) {
+        for (std::size_t uj = 0; uj < um; ++uj) {
+            if (ct_ok[uj]) ct_abs_max = std::max(ct_abs_max, std::abs(ct_raw[uj]));
+        }
     }
     bool ct_has_contrast = false;
     bool pr_has_contrast = false;
-    std::vector<double> ct_sm = use_ct
-        ? gaussian_ncc(ct_raw, ct_ok, 1e-6 * (ct_abs_max + 1.0), ct_has_contrast)
-        : std::vector<double>{};
-    std::vector<double> pr_sm = use_pr
-        ? gaussian_ncc(pr_raw, pr_ok, 1e-6, pr_has_contrast)
-        : std::vector<double>{};
+    if (use_ct) gaussian_ncc(ct_raw, ct_ok, n_ct, 1e-6 * (ct_abs_max + 1.0), sc.ct_sm.data(), ct_has_contrast);
+    if (use_pr) gaussian_ncc(pr_raw, pr_ok, n_pr, 1e-6, sc.pr_sm.data(), pr_has_contrast);
     if (!ct_has_contrast && !pr_has_contrast) return est;
 
-    std::vector<double> score(static_cast<std::size_t>(m), -std::numeric_limits<double>::infinity());
+    double* score = sc.score.data();
+    const double* ct_sm = sc.ct_sm.data();
+    const double* pr_sm = sc.pr_sm.data();
     int best = -1;
     double best_val = -std::numeric_limits<double>::infinity();
     for (int i = 0; i < m; ++i) {
-        const std::size_t ui = static_cast<std::size_t>(i);
-        double sc = 0.0, ws = 0.0;
+        const auto ui = static_cast<std::size_t>(i);
+        score[ui] = -std::numeric_limits<double>::infinity();
+        double s_acc = 0.0, ws = 0.0;
         if (ct_has_contrast && std::isfinite(ct_sm[ui])) {
-            sc += opt.ct_weight * ct_sm[ui];
+            s_acc += opt.ct_weight * ct_sm[ui];
             ws += opt.ct_weight;
         }
         if (pr_has_contrast && std::isfinite(pr_sm[ui])) {
-            sc += opt.prob_weight * pr_sm[ui];
+            s_acc += opt.prob_weight * pr_sm[ui];
             ws += opt.prob_weight;
         }
         if (ws > 0.0) {
-            score[ui] = sc / ws;
+            score[ui] = s_acc / ws;
             if (score[ui] > best_val + 1e-12 ||
                 (std::abs(score[ui] - best_val) <= 1e-12 &&
                  std::abs(s_vals[ui]) < std::abs(s_vals[static_cast<std::size_t>(std::max(best, 0))]))) {
@@ -1867,6 +2161,106 @@ ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
         }
     }
 
+    if (!opt.cuda_surface.empty() && !use_turn && !multi_turn && !(opt.guide_smooth_sigma > 0.0)) {
+        detail::SurfaceCudaPlugin plugin(opt.cuda_surface);
+        require(plugin.surface_nets != nullptr && plugin.free_buf != nullptr,
+                "GPU surface plugin missing wf_cuda_surface_nets_v1");
+        wf_cuda_surface_nets_in_v1 in{};
+        in.struct_size = sizeof(in);
+        in.device = -1;
+        in.nz = field.shape[0];
+        in.ny = field.shape[1];
+        in.nx = field.shape[2];
+        in.field = field.data.data();
+        in.mask = has_mask ? mask.data.data() : nullptr;
+        for (int d = 0; d < 3; ++d) {
+            in.origin[d] = geometry.origin[d];
+            in.spacing[d] = geometry.spacing[d];
+        }
+        in.level = level;
+        in.newton_steps = static_cast<std::uint32_t>(opt.newton_steps);
+        in.normal_smooth_passes = static_cast<std::uint32_t>(opt.normal_smooth_passes);
+        in.require_mask = opt.require_mask ? 1u : 0u;
+        in.max_vertices = opt.max_vertices;
+        in.max_faces = opt.max_faces;
+        wf_cuda_surface_nets_out_v1 gout{};
+        gout.struct_size = sizeof(gout);
+        char err[512]{};
+        if (plugin.surface_nets(&in, &gout, err, sizeof(err)) != 0) {
+            err[sizeof(err) - 1] = '\0';
+            throw std::runtime_error(std::string("GPU Surface Nets failed: ") + err);
+        }
+        struct FreeGuard {
+            detail::SurfaceCudaPlugin::FreeFn fn;
+            wf_cuda_surface_nets_out_v1& o;
+            ~FreeGuard() {
+                if (fn) {
+                    fn(o.vertices);
+                    fn(o.normals);
+                    fn(o.observed_support);
+                    fn(o.faces);
+                }
+            }
+        } guard{plugin.free_buf, gout};
+        ExtractedSurface out;
+        const std::size_t gnv = static_cast<std::size_t>(gout.num_vertices);
+        const std::size_t gnf = static_cast<std::size_t>(gout.num_faces);
+        out.mesh.vertices.resize(gnv);
+        out.normals.resize(gnv);
+        out.observed_support.resize(gnv);
+        out.mesh.faces.resize(gnf);
+        for (std::size_t i = 0; i < gnv; ++i) {
+            out.mesh.vertices[i] = {gout.vertices[3 * i], gout.vertices[3 * i + 1], gout.vertices[3 * i + 2]};
+            out.normals[i] = {gout.normals[3 * i], gout.normals[3 * i + 1], gout.normals[3 * i + 2]};
+            out.observed_support[i] = gout.observed_support[i];
+        }
+        for (std::size_t fi = 0; fi < gnf; ++fi) {
+            out.mesh.faces[fi] = {static_cast<std::size_t>(gout.faces[3 * fi]),
+                                  static_cast<std::size_t>(gout.faces[3 * fi + 1]),
+                                  static_cast<std::size_t>(gout.faces[3 * fi + 2])};
+        }
+        detail::ScopedPool sn_pool(16);
+        split_bowtie_vertices(out.mesh, &out.normals, &out.observed_support, opt.max_vertices, &sn_pool);
+        if (opt.min_component_faces > 0 || opt.min_component_fraction > 0.0) {
+            auto comps = split_components(out.mesh);
+            if (comps.size() > 1) {
+                std::size_t max_f = 0, largest_ci = 0;
+                for (std::size_t ci = 0; ci < comps.size(); ++ci) {
+                    if (comps[ci].mesh.faces.size() > max_f) {
+                        max_f = comps[ci].mesh.faces.size();
+                        largest_ci = ci;
+                    }
+                }
+                const std::size_t frac_cut = static_cast<std::size_t>(
+                    std::ceil(opt.min_component_fraction * static_cast<double>(max_f)));
+                const std::size_t cutoff = std::max(opt.min_component_faces, frac_cut);
+                std::size_t kept = 0;
+                for (const auto& c : comps) if (c.mesh.faces.size() >= cutoff) ++kept;
+                if (kept < comps.size()) {
+                    Mesh fm;
+                    std::vector<Vec> fn;
+                    std::vector<double> fs;
+                    for (std::size_t ci = 0; ci < comps.size(); ++ci) {
+                        const auto& c = comps[ci];
+                        const bool keep = (kept == 0) ? (ci == largest_ci) : (c.mesh.faces.size() >= cutoff);
+                        if (!keep) continue;
+                        const std::size_t vb = fm.vertices.size();
+                        fm.vertices.insert(fm.vertices.end(), c.mesh.vertices.begin(), c.mesh.vertices.end());
+                        for (std::size_t ov : c.orig_vertices) {
+                            fn.push_back(out.normals[ov]);
+                            fs.push_back(out.observed_support[ov]);
+                        }
+                        for (const auto& f : c.mesh.faces) fm.faces.push_back({vb + f[0], vb + f[1], vb + f[2]});
+                    }
+                    out.mesh = std::move(fm);
+                    out.normals = std::move(fn);
+                    out.observed_support = std::move(fs);
+                }
+            }
+        }
+        return out;
+    }
+
     const std::size_t nz = field.shape[0];
     const std::size_t ny = field.shape[1];
     const std::size_t nx = field.shape[2];
@@ -1911,27 +2305,75 @@ ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
     // For single-turn and multi-turn SurfaceNetsOptions, field is scaled directly by 1.0 (in sheets).
     const double turn_step = 1.0;
 
+    // Single scoped worker pool shared across all extraction, bowtie, and normal phases.
+    detail::ScopedPool sn_pool(16);
+
+    static constexpr std::size_t kFlatCellEmpty = std::numeric_limits<std::size_t>::max();
+    struct FlatCellMap {
+        struct Slot { std::size_t cid; std::uint32_t idx; };
+        std::vector<Slot> slots;
+        std::size_t mask = 0;
+
+        void build(const std::vector<ActiveCell>& act) {
+            std::size_t cap = 1024;
+            while (cap < act.size() * 2 + 16) cap <<= 1;
+            slots.assign(cap, {kFlatCellEmpty, kAbsent32});
+            mask = cap - 1;
+            Slot* sp = slots.data();
+            const ActiveCell* ap = act.data();
+            const std::size_t n = act.size();
+            for (std::size_t i = 0; i < n; ++i) {
+                const std::size_t k = ap[i].cell;
+                std::size_t pos = hash_cid(k) & mask;
+                while (sp[pos].cid != kFlatCellEmpty) pos = (pos + 1) & mask;
+                sp[pos] = {k, static_cast<std::uint32_t>(i)};
+            }
+        }
+        static std::size_t hash_cid(std::size_t x) noexcept {
+            x ^= x >> 33;
+            x *= 0xff51afd7ed558ccdULL;
+            x ^= x >> 33;
+            return x;
+        }
+        std::uint32_t find(std::size_t k) const noexcept {
+            const Slot* sp = slots.data();
+            std::size_t pos = hash_cid(k) & mask;
+            for (;;) {
+                const std::size_t c = sp[pos].cid;
+                if (c == k) return sp[pos].idx;
+                if (c == kFlatCellEmpty) return kAbsent32;
+                pos = (pos + 1) & mask;
+            }
+        }
+    };
+
     std::vector<ActiveCell> active;
     std::unordered_map<CellKey, std::size_t, CellKeyHash> active_map;
+    FlatCellMap flat_active;
+    const bool use_flat_active = !multi_turn;
+    bool any_saddle = false;
     std::vector<Vec> raw_verts;
     std::vector<double> raw_support;
 
-    auto process_cell_level = [&](std::size_t ix, std::size_t iy, std::size_t iz,
-                                  std::size_t cid, std::int64_t k_tag,
-                                  const std::array<double, 8>& fvals,
-                                  const std::array<double, 8>& mvals) {
-        int pos_mask = 0;
-        for (int c = 0; c < 8; ++c) {
-            if (fvals[static_cast<std::size_t>(c)] >= 0.0) pos_mask |= (1 << c);
-        }
+    auto process_cell_into = [&](std::size_t ix, std::size_t iy, std::size_t iz,
+                                 std::size_t cid, std::int64_t k_tag,
+                                 const std::array<double, 8>& fvals,
+                                 const std::array<double, 8>& mvals,
+                                 std::vector<ActiveCell>& dst_active,
+                                 std::vector<Vec>& dst_verts,
+                                 std::vector<double>& dst_support,
+                                 std::unordered_map<CellKey, std::size_t, CellKeyHash>* dst_map) {
+        const int pos_mask =
+            (fvals[0] >= 0.0) | ((fvals[1] >= 0.0) << 1) | ((fvals[2] >= 0.0) << 2) |
+            ((fvals[3] >= 0.0) << 3) | ((fvals[4] >= 0.0) << 4) | ((fvals[5] >= 0.0) << 5) |
+            ((fvals[6] >= 0.0) << 6) | ((fvals[7] >= 0.0) << 7);
         if (pos_mask == 0 || pos_mask == 255) return;
 
         std::array<std::uint8_t, 12> crosses{};
         for (int e = 0; e < 12; ++e) {
             const int a = kCubeEdges[e][0];
             const int b = kCubeEdges[e][1];
-            if ((fvals[static_cast<std::size_t>(a)] >= 0.0) !=
-                (fvals[static_cast<std::size_t>(b)] >= 0.0)) {
+            if (((pos_mask >> a) & 1) != ((pos_mask >> b) & 1)) {
                 crosses[static_cast<std::size_t>(e)] = 1;
             }
         }
@@ -1960,11 +2402,9 @@ ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
                                       : 0.25 * (f00 + f10 + f11 + f01);
                 if ((fs >= 0.0) == (f00 >= 0.0)) {
                     saddle_bits |= static_cast<std::uint16_t>(1u << fi);
-                    // Connect c00 and c11; isolate c10 and c01.
                     uf.unite(fd.edges[0], fd.edges[1]);
                     uf.unite(fd.edges[2], fd.edges[3]);
                 } else {
-                    // Connect c10 and c01; isolate c00 and c11.
                     uf.unite(fd.edges[0], fd.edges[3]);
                     uf.unite(fd.edges[1], fd.edges[2]);
                 }
@@ -1978,91 +2418,238 @@ ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
         entry.saddle_bits = saddle_bits;
         std::array<std::uint32_t, 12> root_to_vid;
         root_to_vid.fill(kAbsent32);
-        std::array<std::vector<int>, 12> root_edges;
+        int root_edges[12][12];
+        int root_counts[12]{};
         for (int e = 0; e < 12; ++e) {
             if (!crosses[static_cast<std::size_t>(e)]) continue;
-            root_edges[static_cast<std::size_t>(uf.find(e))].push_back(e);
+            const int r = uf.find(e);
+            root_edges[r][root_counts[r]++] = e;
         }
         for (int r = 0; r < 12; ++r) {
-            if (root_edges[static_cast<std::size_t>(r)].empty()) continue;
-            require(raw_verts.size() < opt.max_vertices,
+            if (root_counts[r] == 0) continue;
+            require(dst_verts.size() < opt.max_vertices,
                     "Surface Nets vertex count exceeds max_vertices");
-            const auto u = place_component_vertex(fvals, root_edges[static_cast<std::size_t>(r)],
-                                                  opt.newton_steps);
+            const auto u = place_component_vertex(
+                fvals, std::span<const int>(root_edges[r], static_cast<std::size_t>(root_counts[r])),
+                opt.newton_steps);
             const Vec world{
                 geometry.origin[0] + (static_cast<double>(ix) + u[0]) * geometry.spacing[0],
                 geometry.origin[1] + (static_cast<double>(iy) + u[1]) * geometry.spacing[1],
                 geometry.origin[2] + (static_cast<double>(iz) + u[2]) * geometry.spacing[2],
             };
             const double sup = has_mask ? trilinear_eval(mvals, u[0], u[1], u[2]) : 1.0;
-            root_to_vid[static_cast<std::size_t>(r)] = static_cast<std::uint32_t>(raw_verts.size());
-            raw_verts.push_back(world);
-            raw_support.push_back(std::clamp(sup, 0.0, 1.0));
+            root_to_vid[static_cast<std::size_t>(r)] = static_cast<std::uint32_t>(dst_verts.size());
+            dst_verts.push_back(world);
+            dst_support.push_back(std::clamp(sup, 0.0, 1.0));
         }
         for (int e = 0; e < 12; ++e) {
             if (!crosses[static_cast<std::size_t>(e)]) continue;
             entry.edge_vert[static_cast<std::size_t>(e)] =
                 root_to_vid[static_cast<std::size_t>(uf.find(e))];
         }
-        const std::size_t pos = active.size();
-        active.push_back(entry);
-        active_map.emplace(CellKey{cid, k_tag}, pos);
+        const std::size_t pos = dst_active.size();
+        dst_active.push_back(entry);
+        if (dst_map) dst_map->emplace(CellKey{cid, k_tag}, pos);
     };
 
-    for (std::size_t iz = 0; iz < cz_n; ++iz) {
-        for (std::size_t iy = 0; iy < cy_n; ++iy) {
-            for (std::size_t ix = 0; ix < cx_n; ++ix) {
-                std::array<double, 8> wvals{};
-                std::array<double, 8> mvals{};
-                std::array<Vec, 8> cpos{};
-                bool ok = true;
-                for (std::size_t dz = 0; dz < 2 && ok; ++dz) {
-                    for (std::size_t dy = 0; dy < 2 && ok; ++dy) {
-                        for (std::size_t dx = 0; dx < 2; ++dx) {
-                            const std::size_t c = dz * 4 + dy * 2 + dx;
-                            const std::size_t idx = ((iz + dz) * ny + (iy + dy)) * nx + (ix + dx);
-                            const double m = has_mask ? mask.data[idx] : 1.0;
-                            if (opt.require_mask && !(m > 0.0)) { ok = false; break; }
-                            const double w = src_field.data[idx];
-                            if (!std::isfinite(w)) { ok = false; break; }
-                            wvals[c] = w;
-                            mvals[c] = (m > 0.0) ? 1.0 : 0.0;
-                            cpos[c] = node_pos(ix + dx, iy + dy, iz + dz);
-                        }
-                    }
-                }
-                if (!ok) continue;
-                const std::size_t cid = cell_index(ix, iy, iz);
-                if (!use_turn) {
-                    std::array<double, 8> fvals{};
-                    for (int c = 0; c < 8; ++c) fvals[static_cast<std::size_t>(c)] = wvals[c] - single_level;
-                    process_cell_level(ix, iy, iz, cid, 0, fvals, mvals);
-                } else if (!multi_turn) {
-                    std::array<double, 8> fvals{};
-                    bool cell_ok = true;
-                    for (std::size_t dz = 0; dz < 2 && cell_ok; ++dz) {
-                        const SliceCut& sc = cuts[iz + dz];
-                        for (std::size_t dy = 0; dy < 2 && cell_ok; ++dy) {
-                            for (std::size_t dx = 0; dx < 2; ++dx) {
-                                const std::size_t c = dz * 4 + dy * 2 + dx;
-                                const Vec& p = cpos[c];
-                                const double u = p[0] - sc.b0;
-                                const double v = p[1] - sc.b1;
-                                if ((p[1] > sc.y_min && p[1] < sc.y_max && p[0] > sc.x_min) ||
-                                    u * u + v * v < core_r2) {
-                                    cell_ok = false;
-                                    break;
+    const double* fdata = src_field.data.data();
+    const double* mdata = has_mask ? mask.data.data() : nullptr;
+    const std::size_t plane = ny * nx;
+
+    if (!multi_turn) {
+        const std::size_t nt = std::clamp<std::size_t>(cz_n, 1, sn_pool.size());
+        struct ZChunk {
+            std::vector<ActiveCell> active;
+            std::vector<Vec> verts;
+            std::vector<double> support;
+            bool has_saddle = false;
+        };
+        std::vector<ZChunk> chunks(nt);
+        sn_pool.parallel_chunks(cz_n, 1, [&](std::size_t tid, std::size_t, std::size_t zb, std::size_t ze) {
+            auto& ch = chunks[tid];
+            const std::size_t est = std::max<std::size_t>(64, (ze - zb) * (cx_n + cy_n));
+            ch.active.reserve(est);
+            ch.verts.reserve(est);
+            ch.support.reserve(est);
+            for (std::size_t iz = zb; iz < ze; ++iz) {
+                const std::size_t z0 = iz * plane;
+                const std::size_t z1 = z0 + plane;
+                for (std::size_t iy = 0; iy < cy_n; ++iy) {
+                    const std::size_t r0 = iy * nx;
+                    const std::size_t r1 = r0 + nx;
+                    const double* f00 = fdata + z0 + r0;
+                    const double* f01 = fdata + z0 + r1;
+                    const double* f10 = fdata + z1 + r0;
+                    const double* f11 = fdata + z1 + r1;
+                    const double* m00 = has_mask ? (mdata + z0 + r0) : nullptr;
+                    const double* m01 = has_mask ? (mdata + z0 + r1) : nullptr;
+                    const double* m10 = has_mask ? (mdata + z1 + r0) : nullptr;
+                    const double* m11 = has_mask ? (mdata + z1 + r1) : nullptr;
+                    const std::size_t cid_row = (iz * cy_n + iy) * cx_n;
+                    if (!use_turn) {
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+                        const bool use_avx2_skip = sn_cpu_has_avx2();
+#endif
+                        std::size_t ix = 0;
+                        while (ix < cx_n) {
+#if defined(__x86_64__) && (defined(__GNUC__) || defined(__clang__))
+                            if (use_avx2_skip && ix + 4 <= cx_n &&
+                                sn_block4_uniform_avx2(f00 + ix, f01 + ix, f10 + ix, f11 + ix, single_level)) {
+                                ix += 4;
+                                continue;
+                            }
+#endif
+                            const double w0 = f00[ix], w1 = f00[ix + 1];
+                            const double w2 = f01[ix], w3 = f01[ix + 1];
+                            const double w4 = f10[ix], w5 = f10[ix + 1];
+                            const double w6 = f11[ix], w7 = f11[ix + 1];
+                            const int pm = (w0 >= single_level) | ((w1 >= single_level) << 1) |
+                                           ((w2 >= single_level) << 2) | ((w3 >= single_level) << 3) |
+                                           ((w4 >= single_level) << 4) | ((w5 >= single_level) << 5) |
+                                           ((w6 >= single_level) << 6) | ((w7 >= single_level) << 7);
+                            if (pm == 0 || pm == 255) { ++ix; continue; }
+                            if (!(std::isfinite(w0) && std::isfinite(w1) && std::isfinite(w2) && std::isfinite(w3) &&
+                                  std::isfinite(w4) && std::isfinite(w5) && std::isfinite(w6) && std::isfinite(w7))) {
+                                ++ix; continue;
+                            }
+                            std::array<double, 8> mvals{1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0, 1.0};
+                            if (has_mask) {
+                                const double mv0 = m00[ix], mv1 = m00[ix + 1];
+                                const double mv2 = m01[ix], mv3 = m01[ix + 1];
+                                const double mv4 = m10[ix], mv5 = m10[ix + 1];
+                                const double mv6 = m11[ix], mv7 = m11[ix + 1];
+                                if (opt.require_mask &&
+                                    !(mv0 > 0.0 && mv1 > 0.0 && mv2 > 0.0 && mv3 > 0.0 &&
+                                      mv4 > 0.0 && mv5 > 0.0 && mv6 > 0.0 && mv7 > 0.0)) {
+                                    ++ix; continue;
                                 }
-                                double ang = std::atan2(v, u);
-                                if (ang < 0.0) ang += kTau;
-                                const double t = wvals[c] / turn_step - static_cast<double>(opt.turn->h) * (ang / kTau);
-                                fvals[c] = t - single_level;
+                                mvals = {mv0 > 0.0 ? 1.0 : 0.0, mv1 > 0.0 ? 1.0 : 0.0,
+                                         mv2 > 0.0 ? 1.0 : 0.0, mv3 > 0.0 ? 1.0 : 0.0,
+                                         mv4 > 0.0 ? 1.0 : 0.0, mv5 > 0.0 ? 1.0 : 0.0,
+                                         mv6 > 0.0 ? 1.0 : 0.0, mv7 > 0.0 ? 1.0 : 0.0};
+                            }
+                            const std::array<double, 8> fvals{
+                                w0 - single_level, w1 - single_level, w2 - single_level, w3 - single_level,
+                                w4 - single_level, w5 - single_level, w6 - single_level, w7 - single_level
+                            };
+                            process_cell_into(ix, iy, iz, cid_row + ix, 0, fvals, mvals,
+                                              ch.active, ch.verts, ch.support, nullptr);
+                            ++ix;
+                        }
+                    } else {
+                        for (std::size_t ix = 0; ix < cx_n; ++ix) {
+                            std::array<double, 8> wvals{};
+                            std::array<double, 8> mvals{};
+                            std::array<Vec, 8> cpos{};
+                            bool ok = true;
+                            for (std::size_t dz = 0; dz < 2 && ok; ++dz) {
+                                for (std::size_t dy = 0; dy < 2 && ok; ++dy) {
+                                    for (std::size_t dx = 0; dx < 2; ++dx) {
+                                        const std::size_t c = dz * 4 + dy * 2 + dx;
+                                        const std::size_t idx = ((iz + dz) * ny + (iy + dy)) * nx + (ix + dx);
+                                        const double m = has_mask ? mdata[idx] : 1.0;
+                                        if (opt.require_mask && !(m > 0.0)) { ok = false; break; }
+                                        const double w = fdata[idx];
+                                        if (!std::isfinite(w)) { ok = false; break; }
+                                        wvals[c] = w;
+                                        mvals[c] = (m > 0.0) ? 1.0 : 0.0;
+                                        cpos[c] = node_pos(ix + dx, iy + dy, iz + dz);
+                                    }
+                                }
+                            }
+                            if (!ok) continue;
+                            std::array<double, 8> fvals{};
+                            bool cell_ok = true;
+                            for (std::size_t dz = 0; dz < 2 && cell_ok; ++dz) {
+                                const SliceCut& sc = cuts[iz + dz];
+                                for (std::size_t dy = 0; dy < 2 && cell_ok; ++dy) {
+                                    for (std::size_t dx = 0; dx < 2; ++dx) {
+                                        const std::size_t c = dz * 4 + dy * 2 + dx;
+                                        const Vec& p = cpos[c];
+                                        const double u = p[0] - sc.b0;
+                                        const double v = p[1] - sc.b1;
+                                        if ((p[1] > sc.y_min && p[1] < sc.y_max && p[0] > sc.x_min) ||
+                                            u * u + v * v < core_r2) {
+                                            cell_ok = false;
+                                            break;
+                                        }
+                                        double ang = std::atan2(v, u);
+                                        if (ang < 0.0) ang += kTau;
+                                        const double t = wvals[c] / turn_step -
+                                                         static_cast<double>(opt.turn->h) * (ang / kTau);
+                                        fvals[c] = t - single_level;
+                                    }
+                                }
+                            }
+                            if (cell_ok) {
+                                process_cell_into(ix, iy, iz, cid_row + ix, 0, fvals, mvals,
+                                                  ch.active, ch.verts, ch.support, nullptr);
                             }
                         }
                     }
-                    if (cell_ok) process_cell_level(ix, iy, iz, cid, 0, fvals, mvals);
-                } else {
-                    // Multi-turn branch-cut-free continuous unwrap relative to corner 0.
+                }
+            }
+        });
+
+        std::vector<std::size_t> a_off(nt + 1, 0), v_off(nt + 1, 0);
+        for (std::size_t t = 0; t < nt; ++t) {
+            a_off[t + 1] = a_off[t] + chunks[t].active.size();
+            v_off[t + 1] = v_off[t] + chunks[t].verts.size();
+        }
+        require(v_off[nt] <= opt.max_vertices, "Surface Nets vertex count exceeds max_vertices");
+        active.resize(a_off[nt]);
+        raw_verts.resize(v_off[nt]);
+        raw_support.resize(v_off[nt]);
+        sn_pool.parallel_chunks(nt, 1, [&](std::size_t, std::size_t, std::size_t tb, std::size_t te) {
+            for (std::size_t t = tb; t < te; ++t) {
+                auto& ch = chunks[t];
+                const std::size_t ao = a_off[t];
+                const auto vo = static_cast<std::uint32_t>(v_off[t]);
+                if (!ch.verts.empty()) {
+                    std::memcpy(raw_verts.data() + vo, ch.verts.data(), ch.verts.size() * sizeof(Vec));
+                    std::memcpy(raw_support.data() + vo, ch.support.data(), ch.support.size() * sizeof(double));
+                }
+                bool loc_sad = false;
+                for (std::size_t i = 0; i < ch.active.size(); ++i) {
+                    ActiveCell ac = ch.active[i];
+                    if (ac.saddle_bits != 0) loc_sad = true;
+                    for (std::uint32_t& ev : ac.edge_vert) {
+                        if (ev != kAbsent32) ev += vo;
+                    }
+                    active[ao + i] = ac;
+                }
+                ch.has_saddle = loc_sad;
+            }
+        });
+        for (std::size_t t = 0; t < nt; ++t) {
+            if (chunks[t].has_saddle) any_saddle = true;
+        }
+        flat_active.build(active);
+    } else {
+        for (std::size_t iz = 0; iz < cz_n; ++iz) {
+            for (std::size_t iy = 0; iy < cy_n; ++iy) {
+                for (std::size_t ix = 0; ix < cx_n; ++ix) {
+                    std::array<double, 8> wvals{};
+                    std::array<double, 8> mvals{};
+                    std::array<Vec, 8> cpos{};
+                    bool ok = true;
+                    for (std::size_t dz = 0; dz < 2 && ok; ++dz) {
+                        for (std::size_t dy = 0; dy < 2 && ok; ++dy) {
+                            for (std::size_t dx = 0; dx < 2; ++dx) {
+                                const std::size_t c = dz * 4 + dy * 2 + dx;
+                                const std::size_t idx = ((iz + dz) * ny + (iy + dy)) * nx + (ix + dx);
+                                const double m = has_mask ? mdata[idx] : 1.0;
+                                if (opt.require_mask && !(m > 0.0)) { ok = false; break; }
+                                const double w = fdata[idx];
+                                if (!std::isfinite(w)) { ok = false; break; }
+                                wvals[c] = w;
+                                mvals[c] = (m > 0.0) ? 1.0 : 0.0;
+                                cpos[c] = node_pos(ix + dx, iy + dy, iz + dz);
+                            }
+                        }
+                    }
+                    if (!ok) continue;
+                    const std::size_t cid = cell_index(ix, iy, iz);
                     bool in_core = false;
                     for (std::size_t c = 0; c < 8; ++c) {
                         const Vec ax = umbilicus_at(opt.turn->umbilicus, cpos[c][2]);
@@ -2089,7 +2676,8 @@ ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
                         const double lv = static_cast<double>(k) + phase_off;
                         std::array<double, 8> fvals{};
                         for (std::size_t c = 0; c < 8; ++c) fvals[c] = tvals[c] - lv;
-                        process_cell_level(ix, iy, iz, cid, k, fvals, mvals);
+                        process_cell_into(ix, iy, iz, cid, k, fvals, mvals,
+                                          active, raw_verts, raw_support, &active_map);
                     }
                 }
             }
@@ -2109,55 +2697,67 @@ ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
         Vec edge_cross{};
     };
     auto edge_key64 = [](std::uint32_t a, std::uint32_t b) noexcept -> std::uint64_t {
-        const std::uint32_t u = std::min(a, b);
-        const std::uint32_t v = std::max(a, b);
+        const std::uint32_t u = a < b ? a : b;
+        const std::uint32_t v = a < b ? b : a;
         return (static_cast<std::uint64_t>(u) << 32) | static_cast<std::uint64_t>(v);
     };
-    std::vector<DualQuad> quads;
-    quads.reserve(active.size());
 
-    auto try_edge = [&](const ActiveCell& ac0,
-                        std::size_t c0x, std::size_t c0y, std::size_t c0z, int e0,
-                        std::size_t c1x, std::size_t c1y, std::size_t c1z, int e1,
-                        std::size_t c2x, std::size_t c2y, std::size_t c2z, int e2,
-                        std::size_t c3x, std::size_t c3y, std::size_t c3z, int e3,
-                        const Vec& p0, const Vec& p1) {
+    const ActiveCell* act_p = active.data();
+
+    auto emit_edge_quad = [&](const ActiveCell& ac0,
+                              std::size_t c0x, std::size_t c0y, std::size_t c0z, int e0,
+                              std::size_t c1x, std::size_t c1y, std::size_t c1z, int e1,
+                              std::size_t c2x, std::size_t c2y, std::size_t c2z, int e2,
+                              std::size_t c3x, std::size_t c3y, std::size_t c3z, int e3,
+                              std::size_t ix0, std::size_t iy0, std::size_t iz0,
+                              std::size_t ix1, std::size_t iy1, std::size_t iz1,
+                              std::vector<DualQuad>& dst_quads) {
         const std::uint32_t v0 = ac0.edge_vert[static_cast<std::size_t>(e0)];
         if (v0 == kAbsent32) return;
         const std::size_t cid1 = cell_index(c1x, c1y, c1z);
         const std::size_t cid2 = cell_index(c2x, c2y, c2z);
         const std::size_t cid3 = cell_index(c3x, c3y, c3z);
-        std::int64_t k1 = ac0.k, k2 = ac0.k, k3 = ac0.k;
-        if (multi_turn) {
-            const double th0 = cell_theta_local_at(c0x, c0y, c0z, p0);
-            const std::int64_t m1 = std::llround((th0 - cell_theta_local_at(c1x, c1y, c1z, p0)) / kTau);
-            const std::int64_t m2 = std::llround((th0 - cell_theta_local_at(c2x, c2y, c2z, p0)) / kTau);
-            const std::int64_t m3 = std::llround((th0 - cell_theta_local_at(c3x, c3y, c3z, p0)) / kTau);
-            k1 = ac0.k + static_cast<std::int64_t>(opt.turn->h) * m1;
-            k2 = ac0.k + static_cast<std::int64_t>(opt.turn->h) * m2;
-            k3 = ac0.k + static_cast<std::int64_t>(opt.turn->h) * m3;
+        std::size_t idx1 = kAbsentSz, idx2 = kAbsentSz, idx3 = kAbsentSz;
+        if (use_flat_active) {
+            const std::uint32_t a1 = flat_active.find(cid1);
+            if (a1 == kAbsent32) return;
+            const std::uint32_t a2 = flat_active.find(cid2);
+            if (a2 == kAbsent32) return;
+            const std::uint32_t a3 = flat_active.find(cid3);
+            if (a3 == kAbsent32) return;
+            idx1 = a1; idx2 = a2; idx3 = a3;
+        } else {
+            std::int64_t k1 = ac0.k, k2 = ac0.k, k3 = ac0.k;
+            if (multi_turn) {
+                const Vec p0 = node_pos(ix0, iy0, iz0);
+                const double th0 = cell_theta_local_at(c0x, c0y, c0z, p0);
+                const std::int64_t m1 = std::llround((th0 - cell_theta_local_at(c1x, c1y, c1z, p0)) / kTau);
+                const std::int64_t m2 = std::llround((th0 - cell_theta_local_at(c2x, c2y, c2z, p0)) / kTau);
+                const std::int64_t m3 = std::llround((th0 - cell_theta_local_at(c3x, c3y, c3z, p0)) / kTau);
+                k1 = ac0.k + static_cast<std::int64_t>(opt.turn->h) * m1;
+                k2 = ac0.k + static_cast<std::int64_t>(opt.turn->h) * m2;
+                k3 = ac0.k + static_cast<std::int64_t>(opt.turn->h) * m3;
+            }
+            const auto it1 = active_map.find(CellKey{cid1, k1});
+            if (it1 == active_map.end()) return;
+            const auto it2 = active_map.find(CellKey{cid2, k2});
+            if (it2 == active_map.end()) return;
+            const auto it3 = active_map.find(CellKey{cid3, k3});
+            if (it3 == active_map.end()) return;
+            idx1 = it1->second; idx2 = it2->second; idx3 = it3->second;
         }
-        const auto it1 = active_map.find(CellKey{cid1, k1});
-        const auto it2 = active_map.find(CellKey{cid2, k2});
-        const auto it3 = active_map.find(CellKey{cid3, k3});
-        if (it1 == active_map.end() || it2 == active_map.end() || it3 == active_map.end()) return;
-        const ActiveCell& ac1 = active[it1->second];
-        const ActiveCell& ac2 = active[it2->second];
-        const ActiveCell& ac3 = active[it3->second];
+        const ActiveCell& ac1 = act_p[idx1];
+        const ActiveCell& ac2 = act_p[idx2];
+        const ActiveCell& ac3 = act_p[idx3];
         const std::uint32_t v1 = ac1.edge_vert[static_cast<std::size_t>(e1)];
         const std::uint32_t v2 = ac2.edge_vert[static_cast<std::size_t>(e2)];
         const std::uint32_t v3 = ac3.edge_vert[static_cast<std::size_t>(e3)];
         if (v1 == kAbsent32 || v2 == kAbsent32 || v3 == kAbsent32) return;
 
-        // Compute sign of edge endpoints in C0's chart so quad normal points toward +grad W.
-        const std::size_t ix0 = static_cast<std::size_t>(std::llround((p0[0] - geometry.origin[0]) / geometry.spacing[0]));
-        const std::size_t iy0 = static_cast<std::size_t>(std::llround((p0[1] - geometry.origin[1]) / geometry.spacing[1]));
-        const std::size_t iz0 = static_cast<std::size_t>(std::llround((p0[2] - geometry.origin[2]) / geometry.spacing[2]));
-        const std::size_t ix1 = static_cast<std::size_t>(std::llround((p1[0] - geometry.origin[0]) / geometry.spacing[0]));
-        const std::size_t iy1 = static_cast<std::size_t>(std::llround((p1[1] - geometry.origin[1]) / geometry.spacing[1]));
-        const std::size_t iz1 = static_cast<std::size_t>(std::llround((p1[2] - geometry.origin[2]) / geometry.spacing[2]));
-        double f0 = src_field.data[(iz0 * ny + iy0) * nx + ix0];
-        double f1 = src_field.data[(iz1 * ny + iy1) * nx + ix1];
+        const Vec p0 = node_pos(ix0, iy0, iz0);
+        const Vec p1 = node_pos(ix1, iy1, iz1);
+        double f0 = fdata[(iz0 * ny + iy0) * nx + ix0];
+        double f1 = fdata[(iz1 * ny + iy1) * nx + ix1];
         if (!use_turn) {
             f0 -= single_level;
             f1 -= single_level;
@@ -2189,137 +2789,116 @@ ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
             std::swap(e_loc[1], e_loc[3]);
             std::swap(ac_ptr[1], ac_ptr[3]);
         }
-        for (int s = 0; s < 4; ++s) {
-            const int a = s;
-            const int b = (s + 1) & 3;
-            const int src = (q.v[a] < q.v[b]) ? a : b;
-            const int dst = (q.v[a] < q.v[b]) ? b : a;
-            const int dx = static_cast<int>(c_xyz[dst][0]) - static_cast<int>(c_xyz[src][0]);
-            const int dy = static_cast<int>(c_xyz[dst][1]) - static_cast<int>(c_xyz[src][1]);
-            const int dz = static_cast<int>(c_xyz[dst][2]) - static_cast<int>(c_xyz[src][2]);
-            int fi = -1;
-            if (dz == -1) fi = 0;
-            else if (dz == 1) fi = 1;
-            else if (dy == -1) fi = 2;
-            else if (dy == 1) fi = 3;
-            else if (dx == -1) fi = 4;
-            else if (dx == 1) fi = 5;
-            require(fi >= 0, "Surface Nets dual quad links non-adjacent cells");
-            const std::uint16_t bits = ac_ptr[src]->saddle_bits;
-            std::uint8_t aid = 0;
-            if (bits & static_cast<std::uint16_t>(1u << (6 + fi))) {
-                int slot = -1;
-                for (int k = 0; k < 4; ++k) {
-                    if (kCubeFaces[static_cast<std::size_t>(fi)].edges[k] == e_loc[src]) {
-                        slot = k;
-                        break;
+        const std::uint16_t any_sad =
+            static_cast<std::uint16_t>(ac0.saddle_bits | ac1.saddle_bits | ac2.saddle_bits | ac3.saddle_bits);
+        if (any_sad != 0) {
+            for (int s = 0; s < 4; ++s) {
+                const int a = s;
+                const int b = (s + 1) & 3;
+                const int src = (q.v[a] < q.v[b]) ? a : b;
+                const int dst = (q.v[a] < q.v[b]) ? b : a;
+                const int dx = static_cast<int>(c_xyz[dst][0]) - static_cast<int>(c_xyz[src][0]);
+                const int dy = static_cast<int>(c_xyz[dst][1]) - static_cast<int>(c_xyz[src][1]);
+                const int dz = static_cast<int>(c_xyz[dst][2]) - static_cast<int>(c_xyz[src][2]);
+                int fi = -1;
+                if (dz == -1) fi = 0;
+                else if (dz == 1) fi = 1;
+                else if (dy == -1) fi = 2;
+                else if (dy == 1) fi = 3;
+                else if (dx == -1) fi = 4;
+                else if (dx == 1) fi = 5;
+                require(fi >= 0, "Surface Nets dual quad links non-adjacent cells");
+                const std::uint16_t bits = ac_ptr[src]->saddle_bits;
+                std::uint8_t aid = 0;
+                if (bits & static_cast<std::uint16_t>(1u << (6 + fi))) {
+                    int slot = -1;
+                    for (int k = 0; k < 4; ++k) {
+                        if (kCubeFaces[static_cast<std::size_t>(fi)].edges[k] == e_loc[src]) {
+                            slot = k;
+                            break;
+                        }
+                    }
+                    require(slot >= 0, "Surface Nets edge missing on shared saddle face");
+                    if (bits & static_cast<std::uint16_t>(1u << fi)) {
+                        aid = (slot == 0 || slot == 1) ? 0 : 1;
+                    } else {
+                        aid = (slot == 0 || slot == 3) ? 0 : 1;
                     }
                 }
-                require(slot >= 0, "Surface Nets edge missing on shared saddle face");
-                if (bits & static_cast<std::uint16_t>(1u << fi)) {
-                    aid = (slot == 0 || slot == 1) ? 0 : 1;
-                } else {
-                    aid = (slot == 0 || slot == 3) ? 0 : 1;
-                }
+                q.arc_id[static_cast<std::size_t>(s)] = aid;
             }
-            q.arc_id[static_cast<std::size_t>(s)] = aid;
         }
-        quads.push_back(q);
+        dst_quads.push_back(q);
     };
 
-    for (const auto& ac : active) {
-        const std::size_t cid = ac.cell;
-        const std::size_t cix = cid % cx_n;
-        const std::size_t ciy = (cid / cx_n) % cy_n;
-        const std::size_t ciz = cid / (cx_n * cy_n);
-        // Canonical X edge: local edge 3 (gx=cix, gy=ciy+1, gz=ciz+1)
-        if (ac.edge_vert[3] != kAbsent32 && ciy + 1 < cy_n && ciz + 1 < cz_n) {
-            try_edge(ac,
-                     cix, ciy, ciz, 3,
-                     cix, ciy + 1, ciz, 2,
-                     cix, ciy + 1, ciz + 1, 0,
-                     cix, ciy, ciz + 1, 1,
-                     node_pos(cix, ciy + 1, ciz + 1),
-                     node_pos(cix + 1, ciy + 1, ciz + 1));
+    std::vector<DualQuad> quads;
+    const std::size_t q_nt = (active.size() < 4096)
+                                 ? 1
+                                 : std::clamp<std::size_t>(active.size() / 2048, 1, sn_pool.size());
+    if (q_nt <= 1) {
+        quads.reserve(active.size());
+        for (const auto& ac : active) {
+            const std::size_t cid = ac.cell;
+            const std::size_t cix = cid % cx_n;
+            const std::size_t ciy = (cid / cx_n) % cy_n;
+            const std::size_t ciz = cid / (cx_n * cy_n);
+            if (ac.edge_vert[3] != kAbsent32 && ciy + 1 < cy_n && ciz + 1 < cz_n) {
+                emit_edge_quad(ac, cix, ciy, ciz, 3, cix, ciy + 1, ciz, 2,
+                               cix, ciy + 1, ciz + 1, 0, cix, ciy, ciz + 1, 1,
+                               cix, ciy + 1, ciz + 1, cix + 1, ciy + 1, ciz + 1, quads);
+            }
+            if (ac.edge_vert[7] != kAbsent32 && cix + 1 < cx_n && ciz + 1 < cz_n) {
+                emit_edge_quad(ac, cix, ciy, ciz, 7, cix, ciy, ciz + 1, 5,
+                               cix + 1, ciy, ciz + 1, 4, cix + 1, ciy, ciz, 6,
+                               cix + 1, ciy, ciz + 1, cix + 1, ciy + 1, ciz + 1, quads);
+            }
+            if (ac.edge_vert[11] != kAbsent32 && cix + 1 < cx_n && ciy + 1 < cy_n) {
+                emit_edge_quad(ac, cix, ciy, ciz, 11, cix + 1, ciy, ciz, 10,
+                               cix + 1, ciy + 1, ciz, 8, cix, ciy + 1, ciz, 9,
+                               cix + 1, ciy + 1, ciz, cix + 1, ciy + 1, ciz + 1, quads);
+            }
         }
-        // Canonical Y edge: local edge 7 (gx=cix+1, gy=ciy, gz=ciz+1)
-        if (ac.edge_vert[7] != kAbsent32 && cix + 1 < cx_n && ciz + 1 < cz_n) {
-            try_edge(ac,
-                     cix, ciy, ciz, 7,
-                     cix, ciy, ciz + 1, 5,
-                     cix + 1, ciy, ciz + 1, 4,
-                     cix + 1, ciy, ciz, 6,
-                     node_pos(cix + 1, ciy, ciz + 1),
-                     node_pos(cix + 1, ciy + 1, ciz + 1));
-        }
-        // Canonical Z edge: local edge 11 (gx=cix+1, gy=ciy+1, gz=ciz)
-        if (ac.edge_vert[11] != kAbsent32 && cix + 1 < cx_n && ciy + 1 < cy_n) {
-            try_edge(ac,
-                     cix, ciy, ciz, 11,
-                     cix + 1, ciy, ciz, 10,
-                     cix + 1, ciy + 1, ciz, 8,
-                     cix, ciy + 1, ciz, 9,
-                     node_pos(cix + 1, ciy + 1, ciz),
-                     node_pos(cix + 1, ciy + 1, ciz + 1));
+    } else {
+        std::vector<std::vector<DualQuad>> q_parts(q_nt);
+        sn_pool.parallel_chunks(active.size(), 2048, [&](std::size_t tid, std::size_t, std::size_t beg, std::size_t end) {
+            auto& dst = q_parts[tid];
+            dst.reserve(end - beg);
+            for (std::size_t ai = beg; ai < end; ++ai) {
+                const auto& ac = act_p[ai];
+                const std::size_t cid = ac.cell;
+                const std::size_t cix = cid % cx_n;
+                const std::size_t ciy = (cid / cx_n) % cy_n;
+                const std::size_t ciz = cid / (cx_n * cy_n);
+                if (ac.edge_vert[3] != kAbsent32 && ciy + 1 < cy_n && ciz + 1 < cz_n) {
+                    emit_edge_quad(ac, cix, ciy, ciz, 3, cix, ciy + 1, ciz, 2,
+                                   cix, ciy + 1, ciz + 1, 0, cix, ciy, ciz + 1, 1,
+                                   cix, ciy + 1, ciz + 1, cix + 1, ciy + 1, ciz + 1, dst);
+                }
+                if (ac.edge_vert[7] != kAbsent32 && cix + 1 < cx_n && ciz + 1 < cz_n) {
+                    emit_edge_quad(ac, cix, ciy, ciz, 7, cix, ciy, ciz + 1, 5,
+                                   cix + 1, ciy, ciz + 1, 4, cix + 1, ciy, ciz, 6,
+                                   cix + 1, ciy, ciz + 1, cix + 1, ciy + 1, ciz + 1, dst);
+                }
+                if (ac.edge_vert[11] != kAbsent32 && cix + 1 < cx_n && ciy + 1 < cy_n) {
+                    emit_edge_quad(ac, cix, ciy, ciz, 11, cix + 1, ciy, ciz, 10,
+                                   cix + 1, ciy + 1, ciz, 8, cix, ciy + 1, ciz, 9,
+                                   cix + 1, ciy + 1, ciz, cix + 1, ciy + 1, ciz + 1, dst);
+                }
+            }
+        });
+        std::size_t tot_q = 0;
+        for (const auto& p : q_parts) tot_q += p.size();
+        quads.resize(tot_q);
+        std::size_t pos = 0;
+        for (const auto& p : q_parts) {
+            if (!p.empty()) {
+                std::memcpy(quads.data() + pos, p.data(), p.size() * sizeof(DualQuad));
+                pos += p.size();
+            }
         }
     }
 
     require(!quads.empty(), "Surface Nets extracted an empty surface");
-
-    // Detect parallel dual edges produced when adjacent cells collapse both contour arcs of a saddle face.
-    std::unordered_map<std::uint64_t, std::vector<std::pair<std::size_t, int>>> edge_inc;
-    edge_inc.reserve(quads.size() * 2);
-    for (std::size_t qi = 0; qi < quads.size(); ++qi) {
-        const auto& q = quads[qi];
-        for (int s = 0; s < 4; ++s) {
-            const std::uint32_t va = q.v[static_cast<std::size_t>(s)];
-            const std::uint32_t vb = q.v[static_cast<std::size_t>((s + 1) & 3)];
-            edge_inc[edge_key64(va, vb)].emplace_back(qi, s);
-        }
-    }
-
-    std::vector<std::array<std::uint32_t, 4>> split_mid(
-        quads.size(), {kAbsent32, kAbsent32, kAbsent32, kAbsent32});
-    std::unordered_set<std::uint64_t> used_edges;
-    used_edges.reserve(edge_inc.size() + quads.size());
-    for (const auto& [ekey, inc] : edge_inc) {
-        const bool mismatch_2 = (inc.size() == 2) &&
-            (quads[inc[0].first].arc_id[static_cast<std::size_t>(inc[0].second)] !=
-             quads[inc[1].first].arc_id[static_cast<std::size_t>(inc[1].second)]);
-        if (inc.size() <= 2 && !mismatch_2) {
-            used_edges.insert(ekey);
-            continue;
-        }
-        const std::uint32_t ea = static_cast<std::uint32_t>(ekey >> 32);
-        const std::uint32_t eb = static_cast<std::uint32_t>(ekey & 0xffff'ffffu);
-        for (std::uint8_t aid = 0; aid < 2; ++aid) {
-            Vec sum_p{0.0, 0.0, 0.0};
-            std::size_t cnt = 0;
-            for (const auto& [qi, s] : inc) {
-                if (quads[qi].arc_id[static_cast<std::size_t>(s)] != aid) continue;
-                sum_p = add(sum_p, quads[qi].edge_cross);
-                ++cnt;
-            }
-            if (cnt == 0) continue;
-            require(raw_verts.size() < opt.max_vertices,
-                    "Surface Nets vertex count exceeds max_vertices");
-            Vec mid_pos;
-            if (cnt >= 2) {
-                mid_pos = scale(sum_p, 1.0 / static_cast<double>(cnt));
-            } else {
-                mid_pos = add(scale(add(raw_verts[ea], raw_verts[eb]), 0.25), scale(sum_p, 0.5));
-            }
-            const std::uint32_t m_vid = static_cast<std::uint32_t>(raw_verts.size());
-            raw_verts.push_back(mid_pos);
-            raw_support.push_back(0.5 * (raw_support[ea] + raw_support[eb]));
-            used_edges.insert(edge_key64(ea, m_vid));
-            used_edges.insert(edge_key64(m_vid, eb));
-            for (const auto& [qi, s] : inc) {
-                if (quads[qi].arc_id[static_cast<std::size_t>(s)] != aid) continue;
-                split_mid[qi][static_cast<std::size_t>(s)] = m_vid;
-            }
-        }
-    }
 
     auto tri_ok = [&](std::uint32_t a, std::uint32_t b, std::uint32_t c) noexcept -> bool {
         if (a == b || b == c || c == a) return false;
@@ -2327,79 +2906,326 @@ ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
         return norm2(cr) > 1e-30 && std::isfinite(cr[0]) && std::isfinite(cr[1]) && std::isfinite(cr[2]);
     };
 
+    const std::size_t n_q = quads.size();
+    const DualQuad* qp = quads.data();
     std::vector<Face> raw_faces;
-    raw_faces.reserve(quads.size() * 2);
-    for (std::size_t qi = 0; qi < quads.size(); ++qi) {
-        const auto& q = quads[qi];
-        const auto& sm = split_mid[qi];
-        const bool has_split = (sm[0] != kAbsent32 || sm[1] != kAbsent32 ||
-                                sm[2] != kAbsent32 || sm[3] != kAbsent32);
-        if (!has_split) {
-            const std::uint32_t v0 = q.v[0], v1 = q.v[1], v2 = q.v[2], v3 = q.v[3];
-            const double d02 = norm2(sub(raw_verts[v2], raw_verts[v0]));
-            const double d13 = norm2(sub(raw_verts[v3], raw_verts[v1]));
-            auto try_diag = [&](bool use_02) -> bool {
-                const std::uint64_t dk = use_02 ? edge_key64(v0, v2) : edge_key64(v1, v3);
-                if (used_edges.contains(dk)) return false;
-                if (use_02) {
-                    if (!tri_ok(v0, v1, v2) || !tri_ok(v0, v2, v3)) return false;
-                    require(raw_faces.size() + 2 <= opt.max_faces, "Surface Nets face count exceeds max_faces");
-                    used_edges.insert(dk);
-                    raw_faces.push_back({v0, v1, v2});
-                    raw_faces.push_back({v0, v2, v3});
+
+    if (!any_saddle && !multi_turn) {
+        // Without saddle faces on a single-level grid, every dual quad edge has multiplicity <= 2
+        // (shared grid face has at most 2 crossing edges) and every quad diagonal uniquely identifies
+        // its primal grid edge, so quads triangulate cleanly in parallel!
+        require(n_q * 2 <= opt.max_faces, "Surface Nets face count exceeds max_faces");
+        raw_faces.resize(n_q * 2);
+        std::vector<std::uint8_t> fallback_q(n_q, 0);
+        const Vec* rvp = raw_verts.data();
+        Face* rfp = raw_faces.data();
+        sn_pool.parallel_chunks(n_q, 2048, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+            for (std::size_t qi = beg; qi < end; ++qi) {
+                const auto& q = qp[qi];
+                const std::uint32_t v0 = q.v[0], v1 = q.v[1], v2 = q.v[2], v3 = q.v[3];
+                const double d02 = norm2(sub(rvp[v2], rvp[v0]));
+                const double d13 = norm2(sub(rvp[v3], rvp[v1]));
+                const bool first_02 = (d02 <= d13);
+                auto ok_split = [&](bool use_02) -> bool {
+                    if (use_02) {
+                        if (!tri_ok(v0, v1, v2) || !tri_ok(v0, v2, v3)) return false;
+                        rfp[2 * qi] = {v0, v1, v2};
+                        rfp[2 * qi + 1] = {v0, v2, v3};
+                    } else {
+                        if (!tri_ok(v1, v2, v3) || !tri_ok(v1, v3, v0)) return false;
+                        rfp[2 * qi] = {v1, v2, v3};
+                        rfp[2 * qi + 1] = {v1, v3, v0};
+                    }
+                    return true;
+                };
+                if (!ok_split(first_02) && !ok_split(!first_02)) {
+                    fallback_q[qi] = 1;
+                    rfp[2 * qi] = {kAbsentSz, kAbsentSz, kAbsentSz};
+                    rfp[2 * qi + 1] = {kAbsentSz, kAbsentSz, kAbsentSz};
+                }
+            }
+        });
+        bool any_fb = false;
+        for (std::uint8_t fb : fallback_q) { if (fb) { any_fb = true; break; } }
+        if (any_fb) {
+            std::vector<Face> compact;
+            compact.reserve(raw_faces.size());
+            for (std::size_t qi = 0; qi < n_q; ++qi) {
+                if (!fallback_q[qi]) {
+                    compact.push_back(raw_faces[2 * qi]);
+                    compact.push_back(raw_faces[2 * qi + 1]);
+                    continue;
+                }
+                const auto& q = qp[qi];
+                const Vec c_avg = scale(add(add(raw_verts[q.v[0]], raw_verts[q.v[1]]),
+                                            add(raw_verts[q.v[2]], raw_verts[q.v[3]])), 0.25);
+                Vec c_pos = c_avg;
+                auto fan_ok = [&](const Vec& cp) noexcept {
+                    for (std::size_t t = 0; t < 4; ++t) {
+                        const Vec& a = raw_verts[q.v[t]];
+                        const Vec& b = raw_verts[q.v[(t + 1) & 3]];
+                        const Vec cr = cross(sub(a, cp), sub(b, cp));
+                        if (!(norm2(cr) > 1e-30 && std::isfinite(cr[0]) && std::isfinite(cr[1]) && std::isfinite(cr[2]))) {
+                            return false;
+                        }
+                    }
+                    return true;
+                };
+                if (!fan_ok(c_pos)) {
+                    if (fan_ok(q.edge_cross)) c_pos = q.edge_cross;
+                    else {
+                        const Vec c_blend = scale(add(c_avg, q.edge_cross), 0.5);
+                        if (fan_ok(c_blend)) c_pos = c_blend;
+                    }
+                }
+                require(raw_verts.size() < opt.max_vertices, "Surface Nets vertex count exceeds max_vertices");
+                const std::uint32_t c_vid = static_cast<std::uint32_t>(raw_verts.size());
+                raw_verts.push_back(c_pos);
+                raw_support.push_back(0.25 * (raw_support[q.v[0]] + raw_support[q.v[1]] +
+                                              raw_support[q.v[2]] + raw_support[q.v[3]]));
+                require(compact.size() + 4 <= opt.max_faces, "Surface Nets face count exceeds max_faces");
+                for (std::size_t t = 0; t < 4; ++t) {
+                    if (tri_ok(c_vid, q.v[t], q.v[(t + 1) & 3])) {
+                        compact.push_back({c_vid, q.v[t], q.v[(t + 1) & 3]});
+                    }
+                }
+            }
+            raw_faces.swap(compact);
+        }
+    } else {
+        // Saddle or multi-turn path: flat radix-sorted edge incidence + open-addressed 64-bit hash set.
+        struct QuadEdgeRec {
+            std::uint64_t key;
+            std::uint32_t qi;
+            std::uint8_t s;
+        };
+        std::vector<QuadEdgeRec> qedges(n_q * 4);
+        QuadEdgeRec* qep = qedges.data();
+        sn_pool.parallel_chunks(n_q, 4096, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+            for (std::size_t qi = beg; qi < end; ++qi) {
+                const auto& q = qp[qi];
+                for (int s = 0; s < 4; ++s) {
+                    const std::uint32_t va = q.v[static_cast<std::size_t>(s)];
+                    const std::uint32_t vb = q.v[static_cast<std::size_t>((s + 1) & 3)];
+                    qep[qi * 4 + static_cast<std::size_t>(s)] = {
+                        edge_key64(va, vb), static_cast<std::uint32_t>(qi), static_cast<std::uint8_t>(s)
+                    };
+                }
+            }
+        });
+        if (qedges.size() < 4096) {
+            std::sort(qedges.begin(), qedges.end(), [](const QuadEdgeRec& a, const QuadEdgeRec& b) {
+                return a.key < b.key || (a.key == b.key && (a.qi < b.qi || (a.qi == b.qi && a.s < b.s)));
+            });
+        } else {
+            std::vector<QuadEdgeRec> tmp(qedges.size());
+            constexpr unsigned kBits = 11;
+            constexpr std::size_t kBuckets = 1u << kBits;
+            constexpr std::uint64_t kMask = kBuckets - 1u;
+            std::array<std::size_t, kBuckets> cnt{};
+            auto radix_pass = [&](unsigned shift) {
+                cnt.fill(0);
+                const QuadEdgeRec* src = qedges.data();
+                QuadEdgeRec* dst = tmp.data();
+                const std::size_t m = qedges.size();
+                for (std::size_t i = 0; i < m; ++i) ++cnt[(src[i].key >> shift) & kMask];
+                std::size_t acc = 0;
+                for (std::size_t b = 0; b < kBuckets; ++b) {
+                    const std::size_t c = cnt[b];
+                    cnt[b] = acc;
+                    acc += c;
+                }
+                for (std::size_t i = 0; i < m; ++i) dst[cnt[(src[i].key >> shift) & kMask]++] = src[i];
+                qedges.swap(tmp);
+            };
+            const std::size_t n_rv = raw_verts.size();
+            radix_pass(0);
+            if (n_rv > kBuckets) radix_pass(11);
+            if (n_rv > (std::size_t{1} << 22)) radix_pass(22);
+            radix_pass(32);
+            if (n_rv > kBuckets) radix_pass(43);
+            if (n_rv > (std::size_t{1} << 22)) radix_pass(54);
+        }
+
+        static constexpr std::uint64_t kFlatEmpty64 = std::numeric_limits<std::uint64_t>::max();
+        struct FlatSet64 {
+            std::vector<std::uint64_t> table;
+            std::size_t mask = 0;
+            std::size_t size = 0;
+
+            explicit FlatSet64(std::size_t expected) {
+                std::size_t cap = 1024;
+                while (cap < expected * 2 + 16) cap <<= 1;
+                table.assign(cap, kFlatEmpty64);
+                mask = cap - 1;
+            }
+            static std::size_t hash64(std::uint64_t x) noexcept {
+                x ^= x >> 33;
+                x *= 0xff51afd7ed558ccdULL;
+                x ^= x >> 33;
+                return static_cast<std::size_t>(x);
+            }
+            void grow() {
+                std::vector<std::uint64_t> old(table.size() * 2, kFlatEmpty64);
+                const std::size_t nmask = old.size() - 1;
+                for (std::uint64_t k : table) {
+                    if (k == kFlatEmpty64) continue;
+                    std::size_t pos = hash64(k) & nmask;
+                    while (old[pos] != kFlatEmpty64) pos = (pos + 1) & nmask;
+                    old[pos] = k;
+                }
+                table.swap(old);
+                mask = nmask;
+            }
+            bool contains(std::uint64_t k) const noexcept {
+                const std::uint64_t* tp = table.data();
+                std::size_t pos = hash64(k) & mask;
+                for (;;) {
+                    const std::uint64_t v = tp[pos];
+                    if (v == k) return true;
+                    if (v == kFlatEmpty64) return false;
+                    pos = (pos + 1) & mask;
+                }
+            }
+            void insert(std::uint64_t k) {
+                if ((size + 1) * 10 >= table.size() * 7) grow();
+                std::uint64_t* tp = table.data();
+                std::size_t pos = hash64(k) & mask;
+                for (;;) {
+                    const std::uint64_t v = tp[pos];
+                    if (v == k) return;
+                    if (v == kFlatEmpty64) {
+                        tp[pos] = k;
+                        ++size;
+                        return;
+                    }
+                    pos = (pos + 1) & mask;
+                }
+            }
+        };
+
+        std::vector<std::array<std::uint32_t, 4>> split_mid(
+            n_q, {kAbsent32, kAbsent32, kAbsent32, kAbsent32});
+        FlatSet64 used_edges(n_q * 4);
+        const std::size_t qe_sz = qedges.size();
+        qep = qedges.data();
+        for (std::size_t i = 0; i < qe_sz;) {
+            std::size_t j = i + 1;
+            const std::uint64_t ekey = qep[i].key;
+            while (j < qe_sz && qep[j].key == ekey) ++j;
+            const std::size_t inc_n = j - i;
+            const bool mismatch_2 = (inc_n == 2) &&
+                (qp[qep[i].qi].arc_id[qep[i].s] != qp[qep[i + 1].qi].arc_id[qep[i + 1].s]);
+            if (inc_n <= 2 && !mismatch_2) {
+                used_edges.insert(ekey);
+                i = j;
+                continue;
+            }
+            const std::uint32_t ea = static_cast<std::uint32_t>(ekey >> 32);
+            const std::uint32_t eb = static_cast<std::uint32_t>(ekey & 0xffff'ffffu);
+            for (std::uint8_t aid = 0; aid < 2; ++aid) {
+                Vec sum_p{0.0, 0.0, 0.0};
+                std::size_t cnt = 0;
+                for (std::size_t p = i; p < j; ++p) {
+                    if (qp[qep[p].qi].arc_id[qep[p].s] != aid) continue;
+                    sum_p = add(sum_p, qp[qep[p].qi].edge_cross);
+                    ++cnt;
+                }
+                if (cnt == 0) continue;
+                require(raw_verts.size() < opt.max_vertices,
+                        "Surface Nets vertex count exceeds max_vertices");
+                Vec mid_pos;
+                if (cnt >= 2) {
+                    mid_pos = scale(sum_p, 1.0 / static_cast<double>(cnt));
                 } else {
-                    if (!tri_ok(v1, v2, v3) || !tri_ok(v1, v3, v0)) return false;
-                    require(raw_faces.size() + 2 <= opt.max_faces, "Surface Nets face count exceeds max_faces");
-                    used_edges.insert(dk);
-                    raw_faces.push_back({v1, v2, v3});
-                    raw_faces.push_back({v1, v3, v0});
+                    mid_pos = add(scale(add(raw_verts[ea], raw_verts[eb]), 0.25), scale(sum_p, 0.5));
+                }
+                const std::uint32_t m_vid = static_cast<std::uint32_t>(raw_verts.size());
+                raw_verts.push_back(mid_pos);
+                raw_support.push_back(0.5 * (raw_support[ea] + raw_support[eb]));
+                used_edges.insert(edge_key64(ea, m_vid));
+                used_edges.insert(edge_key64(m_vid, eb));
+                for (std::size_t p = i; p < j; ++p) {
+                    if (qp[qep[p].qi].arc_id[qep[p].s] != aid) continue;
+                    split_mid[qep[p].qi][qep[p].s] = m_vid;
+                }
+            }
+            i = j;
+        }
+
+        raw_faces.reserve(n_q * 2);
+        for (std::size_t qi = 0; qi < n_q; ++qi) {
+            const auto& q = qp[qi];
+            const auto& sm = split_mid[qi];
+            const bool has_split = (sm[0] != kAbsent32 || sm[1] != kAbsent32 ||
+                                    sm[2] != kAbsent32 || sm[3] != kAbsent32);
+            if (!has_split) {
+                const std::uint32_t v0 = q.v[0], v1 = q.v[1], v2 = q.v[2], v3 = q.v[3];
+                const double d02 = norm2(sub(raw_verts[v2], raw_verts[v0]));
+                const double d13 = norm2(sub(raw_verts[v3], raw_verts[v1]));
+                auto try_diag = [&](bool use_02) -> bool {
+                    const std::uint64_t dk = use_02 ? edge_key64(v0, v2) : edge_key64(v1, v3);
+                    if (used_edges.contains(dk)) return false;
+                    if (use_02) {
+                        if (!tri_ok(v0, v1, v2) || !tri_ok(v0, v2, v3)) return false;
+                        require(raw_faces.size() + 2 <= opt.max_faces, "Surface Nets face count exceeds max_faces");
+                        used_edges.insert(dk);
+                        raw_faces.push_back({v0, v1, v2});
+                        raw_faces.push_back({v0, v2, v3});
+                    } else {
+                        if (!tri_ok(v1, v2, v3) || !tri_ok(v1, v3, v0)) return false;
+                        require(raw_faces.size() + 2 <= opt.max_faces, "Surface Nets face count exceeds max_faces");
+                        used_edges.insert(dk);
+                        raw_faces.push_back({v1, v2, v3});
+                        raw_faces.push_back({v1, v3, v0});
+                    }
+                    return true;
+                };
+                const bool first_02 = (d02 <= d13);
+                if (try_diag(first_02) || try_diag(!first_02)) continue;
+            }
+            std::array<std::uint32_t, 8> poly{};
+            std::size_t np = 0;
+            for (int s = 0; s < 4; ++s) {
+                poly[np++] = q.v[static_cast<std::size_t>(s)];
+                if (sm[static_cast<std::size_t>(s)] != kAbsent32) {
+                    poly[np++] = sm[static_cast<std::size_t>(s)];
+                }
+            }
+            Vec c_avg = scale(add(add(raw_verts[q.v[0]], raw_verts[q.v[1]]),
+                                  add(raw_verts[q.v[2]], raw_verts[q.v[3]])), 0.25);
+            Vec c_pos = c_avg;
+            auto fan_ok = [&](const Vec& cp) noexcept {
+                for (std::size_t t = 0; t < np; ++t) {
+                    const Vec& a = raw_verts[poly[t]];
+                    const Vec& b = raw_verts[poly[(t + 1) % np]];
+                    const Vec cr = cross(sub(a, cp), sub(b, cp));
+                    if (!(norm2(cr) > 1e-30 && std::isfinite(cr[0]) && std::isfinite(cr[1]) && std::isfinite(cr[2]))) {
+                        return false;
+                    }
                 }
                 return true;
             };
-            const bool first_02 = (d02 <= d13);
-            if (try_diag(first_02) || try_diag(!first_02)) continue;
-        }
-        std::array<std::uint32_t, 8> poly{};
-        std::size_t np = 0;
-        for (int s = 0; s < 4; ++s) {
-            poly[np++] = q.v[static_cast<std::size_t>(s)];
-            if (sm[static_cast<std::size_t>(s)] != kAbsent32) {
-                poly[np++] = sm[static_cast<std::size_t>(s)];
-            }
-        }
-        Vec c_avg = scale(add(add(raw_verts[q.v[0]], raw_verts[q.v[1]]),
-                              add(raw_verts[q.v[2]], raw_verts[q.v[3]])), 0.25);
-        Vec c_pos = c_avg;
-        auto fan_ok = [&](const Vec& cp) noexcept {
-            for (std::size_t t = 0; t < np; ++t) {
-                const Vec& a = raw_verts[poly[t]];
-                const Vec& b = raw_verts[poly[(t + 1) % np]];
-                const Vec cr = cross(sub(a, cp), sub(b, cp));
-                if (!(norm2(cr) > 1e-30 && std::isfinite(cr[0]) && std::isfinite(cr[1]) && std::isfinite(cr[2]))) {
-                    return false;
+            if (!fan_ok(c_pos)) {
+                if (fan_ok(q.edge_cross)) {
+                    c_pos = q.edge_cross;
+                } else {
+                    const Vec c_blend = scale(add(c_avg, q.edge_cross), 0.5);
+                    if (fan_ok(c_blend)) c_pos = c_blend;
                 }
             }
-            return true;
-        };
-        if (!fan_ok(c_pos)) {
-            if (fan_ok(q.edge_cross)) {
-                c_pos = q.edge_cross;
-            } else {
-                const Vec c_blend = scale(add(c_avg, q.edge_cross), 0.5);
-                if (fan_ok(c_blend)) c_pos = c_blend;
+            require(raw_verts.size() < opt.max_vertices,
+                    "Surface Nets vertex count exceeds max_vertices");
+            const std::uint32_t c_vid = static_cast<std::uint32_t>(raw_verts.size());
+            raw_verts.push_back(c_pos);
+            raw_support.push_back(0.25 * (raw_support[q.v[0]] + raw_support[q.v[1]] +
+                                          raw_support[q.v[2]] + raw_support[q.v[3]]));
+            require(raw_faces.size() + np <= opt.max_faces, "Surface Nets face count exceeds max_faces");
+            for (std::size_t t = 0; t < np; ++t) {
+                const std::uint32_t a = poly[t];
+                const std::uint32_t b = poly[(t + 1) % np];
+                if (tri_ok(c_vid, a, b)) raw_faces.push_back({c_vid, a, b});
             }
-        }
-        require(raw_verts.size() < opt.max_vertices,
-                "Surface Nets vertex count exceeds max_vertices");
-        const std::uint32_t c_vid = static_cast<std::uint32_t>(raw_verts.size());
-        raw_verts.push_back(c_pos);
-        raw_support.push_back(0.25 * (raw_support[q.v[0]] + raw_support[q.v[1]] +
-                                      raw_support[q.v[2]] + raw_support[q.v[3]]));
-        require(raw_faces.size() + np <= opt.max_faces, "Surface Nets face count exceeds max_faces");
-        for (std::size_t t = 0; t < np; ++t) {
-            const std::uint32_t a = poly[t];
-            const std::uint32_t b = poly[(t + 1) % np];
-            if (tri_ok(c_vid, a, b)) raw_faces.push_back({c_vid, a, b});
         }
     }
 
@@ -2408,23 +3234,34 @@ ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
     // Compact unreferenced vertices.
     std::vector<std::uint32_t> remap(raw_verts.size(), kAbsent32);
     ExtractedSurface out;
-    out.mesh.faces.reserve(raw_faces.size());
-    for (const auto& f : raw_faces) {
+    out.mesh.vertices.reserve(raw_verts.size());
+    out.observed_support.reserve(raw_verts.size());
+    out.mesh.faces.resize(raw_faces.size());
+    std::uint32_t* rmp = remap.data();
+    const Vec* rvp = raw_verts.data();
+    const double* rsp = raw_support.data();
+    const Face* rfp = raw_faces.data();
+    Face* ofp = out.mesh.faces.data();
+    const std::size_t n_rf = raw_faces.size();
+    for (std::size_t fi = 0; fi < n_rf; ++fi) {
+        const Face& f = rfp[fi];
         Face nf{};
         for (int k = 0; k < 3; ++k) {
-            const std::size_t old_v = f[k];
-            if (remap[old_v] == kAbsent32) {
-                remap[old_v] = static_cast<std::uint32_t>(out.mesh.vertices.size());
-                out.mesh.vertices.push_back(raw_verts[old_v]);
-                out.observed_support.push_back(raw_support[old_v]);
+            const std::size_t old_v = f[static_cast<std::size_t>(k)];
+            std::uint32_t nv_id = rmp[old_v];
+            if (nv_id == kAbsent32) {
+                nv_id = static_cast<std::uint32_t>(out.mesh.vertices.size());
+                rmp[old_v] = nv_id;
+                out.mesh.vertices.push_back(rvp[old_v]);
+                out.observed_support.push_back(rsp[old_v]);
             }
-            nf[k] = remap[old_v];
+            nf[static_cast<std::size_t>(k)] = nv_id;
         }
-        out.mesh.faces.push_back(nf);
+        ofp[fi] = nf;
     }
 
     // Split any remaining non-manifold vertex fans (bowtie vertices) so every vertex has one fan.
-    split_bowtie_vertices(out.mesh, nullptr, &out.observed_support, opt.max_vertices);
+    split_bowtie_vertices(out.mesh, nullptr, &out.observed_support, opt.max_vertices, &sn_pool);
 
     // Optional connected-component speck filtering (always keeps at least the largest component).
     if (opt.min_component_faces > 0 || opt.min_component_fraction > 0.0) {
@@ -2468,7 +3305,7 @@ ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
         }
     }
 
-    out.normals = compute_smooth_normals(out.mesh, opt.normal_smooth_passes, &src_field, &geometry);
+    out.normals = compute_smooth_normals(out.mesh, opt.normal_smooth_passes, &src_field, &geometry, &sn_pool);
     return out;
 }
 
@@ -2546,6 +3383,180 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
     report.vertices_total = nv;
     if (!opt.enabled || nv == 0) return report;
 
+    if (!opt.cuda_surface.empty() && !turn && evidence.fibres.empty()) {
+        // Support both resident arrays and on-disk CT/prob volumes via tight mesh-AABB crop!
+        constexpr std::size_t kMaxGpuVolVoxels = 256'000'000;
+        Array ct_crop, pr_crop;
+        Geometry ct_geo_eff = evidence.ct_geometry;
+        Geometry pr_geo_eff = evidence.surface_prob_geometry;
+        const Array* ct_ptr = evidence.ct;
+        const Array* pr_ptr = evidence.surface_prob;
+        bool gpu_vol_ok = true;
+
+        auto crop_disk_for_gpu = [&](const Path& vpath, const Geometry& vgeo,
+                                     Array& out_arr, Geometry& out_geo) -> bool {
+            const auto dims = array_shape(vpath);
+            if (dims.size() != 3 || dims[0] < 2 || dims[1] < 2 || dims[2] < 2) return false;
+            Vec lo_p{std::numeric_limits<double>::infinity(),
+                     std::numeric_limits<double>::infinity(),
+                     std::numeric_limits<double>::infinity()};
+            Vec hi_p{-std::numeric_limits<double>::infinity(),
+                     -std::numeric_limits<double>::infinity(),
+                     -std::numeric_limits<double>::infinity()};
+            for (const Vec& p : mesh.vertices) {
+                for (std::size_t d = 0; d < 3; ++d) {
+                    if (p[d] < lo_p[d]) lo_p[d] = p[d];
+                    if (p[d] > hi_p[d]) hi_p[d] = p[d];
+                }
+            }
+            const double pad = opt.max_shift_um +
+                               4.0 * std::max({vgeo.spacing[0], vgeo.spacing[1], vgeo.spacing[2]});
+            auto axis_bounds = [&](std::size_t xyz_axis, std::size_t dim_n) -> std::pair<std::size_t, std::size_t> {
+                const double f0 = (lo_p[xyz_axis] - pad - vgeo.origin[xyz_axis]) / vgeo.spacing[xyz_axis];
+                const double f1 = (hi_p[xyz_axis] + pad - vgeo.origin[xyz_axis]) / vgeo.spacing[xyz_axis];
+                const long i0 = std::clamp<long>(static_cast<long>(std::floor(f0)), 0L, static_cast<long>(dim_n) - 2L);
+                const long i1 = std::clamp<long>(static_cast<long>(std::ceil(f1)) + 1L, i0 + 2L, static_cast<long>(dim_n));
+                return {static_cast<std::size_t>(i0), static_cast<std::size_t>(i1)};
+            };
+            const auto [x0, x1] = axis_bounds(0, dims[2]);
+            const auto [y0, y1] = axis_bounds(1, dims[1]);
+            const auto [z0, z1] = axis_bounds(2, dims[0]);
+            const std::size_t sz = z1 - z0, sy = y1 - y0, sx = x1 - x0;
+            if (sz > kMaxGpuVolVoxels / std::max<std::size_t>(1, sy) ||
+                sz * sy > kMaxGpuVolVoxels / std::max<std::size_t>(1, sx)) {
+                return false;
+            }
+            out_arr = load_crop(vpath, Shape{z0, y0, x0}, Shape{z1, y1, x1});
+            out_geo = vgeo;
+            out_geo.origin[0] += static_cast<double>(x0) * vgeo.spacing[0];
+            out_geo.origin[1] += static_cast<double>(y0) * vgeo.spacing[1];
+            out_geo.origin[2] += static_cast<double>(z0) * vgeo.spacing[2];
+            return true;
+        };
+
+        if (!ct_ptr && !evidence.ct_path.empty()) {
+            if (crop_disk_for_gpu(evidence.ct_path, evidence.ct_geometry, ct_crop, ct_geo_eff)) {
+                ct_ptr = &ct_crop;
+            } else {
+                gpu_vol_ok = false;
+            }
+        }
+        if (gpu_vol_ok && !pr_ptr && !evidence.surface_prob_path.empty()) {
+            if (crop_disk_for_gpu(evidence.surface_prob_path, evidence.surface_prob_geometry, pr_crop, pr_geo_eff)) {
+                pr_ptr = &pr_crop;
+            } else {
+                gpu_vol_ok = false;
+            }
+        }
+
+        if (gpu_vol_ok) {
+            detail::SurfaceCudaPlugin plugin(opt.cuda_surface);
+            require(plugin.sheet_lock != nullptr, "GPU surface plugin missing wf_cuda_sheet_lock_v1");
+            const std::size_t nf = mesh.faces.size();
+            std::vector<double> h_verts(nv * 3), h_norms(nv * 3);
+            std::vector<std::int32_t> h_faces(nf * 3);
+            for (std::size_t i = 0; i < nv; ++i) {
+                h_verts[3 * i + 0] = mesh.vertices[i][0];
+                h_verts[3 * i + 1] = mesh.vertices[i][1];
+                h_verts[3 * i + 2] = mesh.vertices[i][2];
+                h_norms[3 * i + 0] = normals[i][0];
+                h_norms[3 * i + 1] = normals[i][1];
+                h_norms[3 * i + 2] = normals[i][2];
+            }
+            for (std::size_t fi = 0; fi < nf; ++fi) {
+                h_faces[3 * fi + 0] = static_cast<std::int32_t>(mesh.faces[fi][0]);
+                h_faces[3 * fi + 1] = static_cast<std::int32_t>(mesh.faces[fi][1]);
+                h_faces[3 * fi + 2] = static_cast<std::int32_t>(mesh.faces[fi][2]);
+            }
+            wf_cuda_sheet_lock_in_v1 in{};
+            in.struct_size = sizeof(in);
+            in.device = -1;
+            in.nv = nv;
+            in.nf = nf;
+            in.vertices = h_verts.data();
+            in.normals = h_norms.data();
+            in.faces = h_faces.data();
+            in.f_nz = field.shape[0]; in.f_ny = field.shape[1]; in.f_nx = field.shape[2];
+            in.field = field.data.data();
+            for (int d = 0; d < 3; ++d) {
+                in.f_origin[d] = field_geometry.origin[d];
+                in.f_spacing[d] = field_geometry.spacing[d];
+            }
+            in.sheet_step = sheet_step;
+            if (ct_ptr && ct_ptr->shape.size() == 3) {
+                in.ct_nz = ct_ptr->shape[0]; in.ct_ny = ct_ptr->shape[1]; in.ct_nx = ct_ptr->shape[2];
+                in.ct = ct_ptr->data.data();
+                for (int d = 0; d < 3; ++d) {
+                    in.ct_origin[d] = ct_geo_eff.origin[d];
+                    in.ct_spacing[d] = ct_geo_eff.spacing[d];
+                }
+            }
+            if (pr_ptr && pr_ptr->shape.size() == 3) {
+                in.pr_nz = pr_ptr->shape[0];
+                in.pr_ny = pr_ptr->shape[1];
+                in.pr_nx = pr_ptr->shape[2];
+                in.prob = pr_ptr->data.data();
+                for (int d = 0; d < 3; ++d) {
+                    in.pr_origin[d] = pr_geo_eff.origin[d];
+                    in.pr_spacing[d] = pr_geo_eff.spacing[d];
+                }
+            }
+            in.max_shift_sheets = opt.max_shift_sheets;
+            in.max_shift_um = opt.max_shift_um;
+            in.min_pitch_um = opt.min_pitch_um;
+            in.max_pitch_um = opt.max_pitch_um;
+            in.ct_sigma_um = opt.ct_sigma_um;
+            in.sample_step_um = opt.sample_step_um;
+            in.ct_weight = opt.ct_weight;
+            in.prob_weight = opt.prob_weight;
+            in.smoothness = opt.smoothness;
+            in.huber_um = opt.huber_um;
+            in.irls_iterations = static_cast<std::uint32_t>(opt.irls_iterations);
+            in.anchor_weight = opt.anchor_weight;
+            in.side_offset_um = opt.side_offset_um;
+            in.anti_fold_min_cos = opt.anti_fold_min_cos;
+            in.mesh_max_stretch = opt.mesh_max_stretch;
+            in.has_target_level = target_base.has_value() ? 1u : 0u;
+            in.target_level = target_base.value_or(0.0);
+
+            std::vector<double> out_v(nv * 3), out_n(nv * 3), out_s(nv), out_gain(nv);
+            std::vector<std::uint8_t> out_hit(nv), out_clamped(nv);
+            wf_cuda_sheet_lock_out_v1 gout{};
+            gout.struct_size = sizeof(gout);
+            gout.out_vertices = out_v.data();
+            gout.out_normals = out_n.data();
+            gout.out_shifts = out_s.data();
+            gout.out_ct_gain = out_gain.data();
+            gout.out_ct_hit = out_hit.data();
+            gout.out_clamped = out_clamped.data();
+            char err[512]{};
+            if (plugin.sheet_lock(&in, &gout, err, sizeof(err)) != 0) {
+                err[sizeof(err) - 1] = '\0';
+                throw std::runtime_error(std::string("GPU sheet_lock failed: ") + err);
+            }
+            std::vector<double> abs_shifts(nv);
+            double gain_sum = 0.0;
+            std::size_t gain_cnt = 0;
+            for (std::size_t i = 0; i < nv; ++i) {
+                mesh.vertices[i] = {out_v[3 * i + 0], out_v[3 * i + 1], out_v[3 * i + 2]};
+                normals[i] = {out_n[3 * i + 0], out_n[3 * i + 1], out_n[3 * i + 2]};
+                abs_shifts[i] = std::abs(out_s[i]);
+                if (out_clamped[i]) ++report.vertices_clamped;
+                if (out_hit[i]) {
+                    ++report.vertices_ct_locked;
+                    gain_sum += out_gain[i];
+                    ++gain_cnt;
+                }
+            }
+            report.max_abs_delta_sheets = gout.max_abs_delta_sheets;
+            report.shift_um_median = percentile(abs_shifts, 0.5);
+            report.shift_um_p95 = percentile(abs_shifts, 0.95);
+            report.shift_um_max = abs_shifts.empty() ? 0.0 : *std::max_element(abs_shifts.begin(), abs_shifts.end());
+            report.ct_gain_mean = gain_cnt > 0 ? (gain_sum / static_cast<double>(gain_cnt)) : 0.0;
+            return report;
+        }
+    }
+
     BrickSampler ct(evidence.ct, evidence.ct_path, evidence.ct_geometry);
     BrickSampler prob(evidence.surface_prob, evidence.surface_prob_path, evidence.surface_prob_geometry);
     const double min_field_sp = std::min({field_geometry.spacing[0], field_geometry.spacing[1], field_geometry.spacing[2]});
@@ -2582,8 +3593,16 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
     std::vector<double> ct_gain(nv, 0.0);
     const double fibre_r2 = fibre_radius * fibre_radius;
 
-    detail::parallel_chunks(nv, 1024, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+    detail::ScopedPool lk_pool(16);
+
+    GaussianKernelLut g_lut;
+    const std::size_t max_scan_pts =
+        static_cast<std::size_t>(std::ceil(2.0 * opt.max_shift_um / std::max(ds, 1e-6))) + 16;
+    g_lut.build(ds, opt.ct_sigma_um, std::max<std::size_t>(128, max_scan_pts));
+
+    lk_pool.parallel_chunks(nv, 512, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
         BrickSampler::ReaderState ct_state, pr_state;
+        ProfileScratch prof_sc;
         std::vector<double> d_v, d_h;
         for (std::size_t i = beg; i < end; ++i) {
             const Vec& p0 = mesh.vertices[i];
@@ -2598,7 +3617,8 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
             s_hi[i] = hi;
             if (hi - lo < 1e-9) continue;
 
-            const PeakEstimate pk = scan_normal_profile(p0, n, lo, hi, ds, ct, ct_state, prob, pr_state, opt);
+            const PeakEstimate pk =
+                scan_normal_profile_fast(p0, n, lo, hi, ds, ct, ct_state, prob, pr_state, opt, g_lut, prof_sc);
             if (pk.valid) {
                 ct_hit[i] = 1;
                 peak_clamped[i] = pk.clamped ? 1 : 0;
@@ -2666,99 +3686,353 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
         }
     });
 
-    // Build unique mesh edges for Huber-IRLS Laplacian smoothing.
+    // Build unique mesh edges via 1-pass counting sort by u < v.
     std::vector<std::array<std::size_t, 2>> edges;
-    edges.reserve(mesh.faces.size() * 3);
-    for (const auto& f : mesh.faces) {
-        edges.push_back({std::min(f[0], f[1]), std::max(f[0], f[1])});
-        edges.push_back({std::min(f[1], f[2]), std::max(f[1], f[2])});
-        edges.push_back({std::min(f[2], f[0]), std::max(f[2], f[0])});
+    {
+        const std::size_t nf = mesh.faces.size();
+        const Face* fp = mesh.faces.data();
+        std::vector<std::uint32_t> u_ptr(nv + 1, 0);
+        std::uint32_t* upp = u_ptr.data();
+        for (std::size_t fi = 0; fi < nf; ++fi) {
+            const Face& f = fp[fi];
+            ++upp[(f[0] < f[1] ? f[0] : f[1]) + 1];
+            ++upp[(f[1] < f[2] ? f[1] : f[2]) + 1];
+            ++upp[(f[2] < f[0] ? f[2] : f[0]) + 1];
+        }
+        for (std::size_t i = 0; i < nv; ++i) upp[i + 1] += upp[i];
+        std::vector<std::uint32_t> u_cur(u_ptr.begin(), u_ptr.begin() + static_cast<std::ptrdiff_t>(nv));
+        std::uint32_t* ucp = u_cur.data();
+        std::vector<std::uint32_t> v_list(upp[nv]);
+        std::uint32_t* vlp = v_list.data();
+        for (std::size_t fi = 0; fi < nf; ++fi) {
+            const Face& f = fp[fi];
+            auto add_e = [&](std::size_t a, std::size_t b) {
+                const std::size_t u = a < b ? a : b;
+                const std::size_t v = a < b ? b : a;
+                vlp[ucp[u]++] = static_cast<std::uint32_t>(v);
+            };
+            add_e(f[0], f[1]);
+            add_e(f[1], f[2]);
+            add_e(f[2], f[0]);
+        }
+        edges.reserve(nf * 3 / 2 + nv);
+        for (std::size_t u = 0; u < nv; ++u) {
+            const std::uint32_t b = upp[u], e = upp[u + 1];
+            if (e - b > 1) std::sort(vlp + b, vlp + e);
+            std::uint32_t prev = kAbsent32;
+            for (std::uint32_t p = b; p < e; ++p) {
+                if (vlp[p] != prev) {
+                    prev = vlp[p];
+                    edges.push_back({u, static_cast<std::size_t>(prev)});
+                }
+            }
+        }
     }
-    std::sort(edges.begin(), edges.end());
-    edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
 
     std::vector<double> edge_w(edges.size(), 1.0);
     if (!edges.empty()) {
+        const std::size_t ne = edges.size();
+        std::vector<double> elen(ne);
+        const auto* ep = edges.data();
+        const Vec* vp = mesh.vertices.data();
+        double* elp = elen.data();
+        lk_pool.parallel_chunks(ne, 8192, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+            for (std::size_t e = beg; e < end; ++e) {
+                elp[e] = std::max(norm(sub(vp[ep[e][1]], vp[ep[e][0]])), 1e-6);
+            }
+        });
         double sum_len = 0.0;
-        for (std::size_t e = 0; e < edges.size(); ++e) {
-            sum_len += std::max(norm(sub(mesh.vertices[edges[e][1]], mesh.vertices[edges[e][0]])), 1e-6);
-        }
-        const double mean_len = sum_len / static_cast<double>(edges.size());
-        for (std::size_t e = 0; e < edges.size(); ++e) {
-            const double len = std::max(norm(sub(mesh.vertices[edges[e][1]], mesh.vertices[edges[e][0]])), 1e-6);
-            edge_w[e] = std::clamp(mean_len / len, 0.1, 10.0);
-        }
+        for (std::size_t e = 0; e < ne; ++e) sum_len += elp[e];
+        const double mean_len = sum_len / static_cast<double>(ne);
+        double* ewp = edge_w.data();
+        for (std::size_t e = 0; e < ne; ++e) ewp[e] = std::clamp(mean_len / elp[e], 0.1, 10.0);
     }
 
     std::vector<double> s_sol(nv, 0.0);
     const std::size_t irls_passes = std::max<std::size_t>(1, opt.irls_iterations);
+    const std::size_t ne = edges.size();
+
+    // Build strictly lower (j < i) and strictly upper (j > i) CSR once for zero-barrier Eisenstat SSOR-PCG!
+    // Eisenstat's trick cuts work in half (ZERO separate SpMV, ZERO thread barriers, immune to OS preemption!).
+    std::vector<std::uint32_t> lo_ptr(nv + 1, 0), hi_ptr(nv + 1, 0);
+    for (std::size_t e = 0; e < ne; ++e) {
+        const auto a = static_cast<std::uint32_t>(edges[e][0]); // a < b guaranteed
+        const auto b = static_cast<std::uint32_t>(edges[e][1]);
+        ++hi_ptr[a + 1];
+        ++lo_ptr[b + 1];
+    }
+    for (std::size_t i = 0; i < nv; ++i) {
+        lo_ptr[i + 1] += lo_ptr[i];
+        hi_ptr[i + 1] += hi_ptr[i];
+    }
+    std::vector<std::uint32_t> lo_col(lo_ptr[nv]), lo_eid(lo_ptr[nv]);
+    std::vector<std::uint32_t> hi_col(hi_ptr[nv]), hi_eid(hi_ptr[nv]);
+    {
+        std::vector<std::uint32_t> lcur(lo_ptr.begin(), lo_ptr.begin() + static_cast<std::ptrdiff_t>(nv));
+        std::vector<std::uint32_t> hcur(hi_ptr.begin(), hi_ptr.begin() + static_cast<std::ptrdiff_t>(nv));
+        for (std::size_t e = 0; e < ne; ++e) {
+            const auto a = static_cast<std::uint32_t>(edges[e][0]);
+            const auto b = static_cast<std::uint32_t>(edges[e][1]);
+            const auto eid = static_cast<std::uint32_t>(e);
+            const std::uint32_t ph = hcur[a]++;
+            const std::uint32_t pl = lcur[b]++;
+            hi_col[ph] = b; hi_eid[ph] = eid;
+            lo_col[pl] = a; lo_eid[pl] = eid;
+        }
+    }
+
+    // Lazy fallback direct / AMG solvers (only constructed if Eisenstat SSOR-PCG exceeds 64 iterations,
+    // e.g. large unobserved holes with zero CT/prob/fibre support).
+    bool fallback_ready = false;
+    bool use_direct = false;
     detail::SymbolicCholesky sym;
     detail::RealCholesky chol;
-    const bool use_direct = try_analyze_direct(sym, nv, edges);
-    if (use_direct) chol.prepare(sym);
-
+    std::vector<std::size_t> direct_diag_slots;
+    std::vector<std::size_t> direct_edge_slots;
     detail::SurfaceAggHierarchy sl_hier;
     detail::ScalarSurfaceAmg sl_amg;
     std::vector<std::array<std::size_t, 2>> sl_edge_slots;
     std::vector<double> sl_vals;
-    if (!use_direct) {
-        sl_hier.build(nv, edges);
-        sl_amg.prepare(sl_hier);
-        sl_vals.assign(sl_hier.l0_nnz(), 0.0);
-        sl_edge_slots.resize(edges.size());
-        for (std::size_t e = 0; e < edges.size(); ++e) {
-            sl_edge_slots[e] = {sl_hier.l0_slot(edges[e][0], edges[e][1]),
-                                sl_hier.l0_slot(edges[e][1], edges[e][0])};
+
+    auto ensure_fallback = [&]() {
+        if (fallback_ready) return;
+        fallback_ready = true;
+        use_direct = try_analyze_direct(sym, nv, edges);
+        if (use_direct) {
+            chol.prepare(sym, &lk_pool);
+            direct_diag_slots.resize(nv);
+            direct_edge_slots.resize(ne);
+            lk_pool.parallel_chunks(nv, 4096, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+                for (std::size_t i = beg; i < end; ++i) direct_diag_slots[i] = chol.slot_index(i, i);
+            });
+            lk_pool.parallel_chunks(ne, 4096, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+                for (std::size_t e = beg; e < end; ++e) {
+                    direct_edge_slots[e] = chol.slot_index(edges[e][0], edges[e][1]);
+                }
+            });
+        } else {
+            sl_hier.build(nv, edges);
+            sl_amg.prepare(sl_hier);
+            sl_vals.assign(sl_hier.l0_nnz(), 0.0);
+            sl_edge_slots.resize(ne);
+            for (std::size_t e = 0; e < ne; ++e) {
+                sl_edge_slots[e] = {sl_hier.l0_slot(edges[e][0], edges[e][1]),
+                                    sl_hier.l0_slot(edges[e][1], edges[e][0])};
+            }
         }
+    };
+
+    std::vector<double> prev_huber(ne, -1.0);
+    std::vector<double> cur_huber(ne, 1.0);
+    std::vector<double> eff_w(ne, 0.0);
+    std::vector<double> lo_w(lo_ptr[nv], 0.0), hi_w(hi_ptr[nv], 0.0);
+    std::vector<double> rhs(nv, 0.0);
+    std::vector<double> pcg_diag(nv, 0.0), pcg_inved(nv, 0.0);
+    std::vector<double> x_hat(nv, 0.0), b_hat(nv, 0.0), r_hat(nv, 0.0), p_hat(nv, 0.0);
+    std::vector<double> e_t(nv, 0.0), e_u(nv, 0.0), ap_hat(nv, 0.0);
+    double rhs_norm2 = 0.0;
+    for (std::size_t i = 0; i < nv; ++i) {
+        rhs[i] = obs_w[i] * target[i];
+        rhs_norm2 += rhs[i] * rhs[i];
     }
 
     for (std::size_t it = 0; it < irls_passes; ++it) {
-        std::vector<double> rhs(nv, 0.0);
-        if (use_direct) {
-            chol.clear_values();
-            for (std::size_t i = 0; i < nv; ++i) {
-                const double w_data = obs_w[i] + opt.anchor_weight;
-                chol.add_diagonal(i, w_data);
-                rhs[i] = obs_w[i] * target[i];
+        bool weights_changed = (it == 0);
+        const auto* ep = edges.data();
+        const double* ssp = s_sol.data();
+        const double* ewp = edge_w.data();
+        double* chp = cur_huber.data();
+        double* php = prev_huber.data();
+        double* efp = eff_w.data();
+        for (std::size_t e = 0; e < ne; ++e) {
+            double h = 1.0;
+            if (it > 0 && opt.huber_um > 0.0) {
+                const double diff = std::abs(ssp[ep[e][0]] - ssp[ep[e][1]]);
+                if (diff > opt.huber_um) h = opt.huber_um / diff;
             }
-            for (std::size_t e = 0; e < edges.size(); ++e) {
-                const std::size_t a = edges[e][0];
-                const std::size_t b = edges[e][1];
-                double huber = 1.0;
-                if (it > 0 && opt.huber_um > 0.0) {
-                    const double diff = std::abs(s_sol[a] - s_sol[b]);
-                    if (diff > opt.huber_um) huber = opt.huber_um / diff;
-                }
-                const double w = opt.smoothness * edge_w[e] * huber;
-                chol.add_diagonal(a, w);
-                chol.add_diagonal(b, w);
-                chol.scatter_symmetric(a, b, -w);
-            }
-            require(chol.factor(), "sheet-lock Cholesky factorization failed");
-            chol.solve_into(rhs, s_sol);
+            chp[e] = h;
+            efp[e] = opt.smoothness * ewp[e] * h;
+            if (h != php[e]) weights_changed = true;
+        }
+        // Exact fixed point: identical Huber weights produce the bit-identical linear system and solution.
+        if (!weights_changed) break;
+        prev_huber = cur_huber;
+
+        bool solved_pcg = false;
+        if (!(rhs_norm2 > 0.0)) {
+            std::fill(s_sol.begin(), s_sol.end(), 0.0);
+            solved_pcg = true;
         } else {
-            std::fill(sl_vals.begin(), sl_vals.end(), 0.0);
-            const auto& dslot = sl_hier.levels[0].diag_slot;
+            // Eisenstat-tricked SSOR-PCG (omega = 1.0):
+            // Let E = D + L, A_hat = E^{-1} A E^{-T}.
+            // A_hat * p = t + u where t = E^{-T} p, u = E^{-1} (p - D t).
+            // Touches each edge ONCE per CG iter (half the work of standard SSOR-PCG, zero barriers!).
+            constexpr double kOmega = 1.0;
+            constexpr double kInvOmega = 1.0;
+            constexpr double kAlphaE = 1.0;
+            const std::uint32_t* lp = lo_ptr.data();
+            const std::uint32_t* lc = lo_col.data();
+            const std::uint32_t* le = lo_eid.data();
+            const std::uint32_t* hp = hi_ptr.data();
+            const std::uint32_t* hc = hi_col.data();
+            const std::uint32_t* he = hi_eid.data();
+            double* lwp = lo_w.data();
+            double* hwp = hi_w.data();
+            double* dp = pcg_diag.data();
+            double* iedp = pcg_inved.data();
+            double* xhp = x_hat.data();
+            double* bhp = b_hat.data();
+            double* rhp = r_hat.data();
+            double* php_v = p_hat.data();
+            double* tp = e_t.data();
+            double* up = e_u.data();
+            double* ahp = ap_hat.data();
+            double* xp = s_sol.data();
+            const double* rhsp = rhs.data();
+            const double* obsp = obs_w.data();
+
+            double b_hat_norm2 = 0.0;
             for (std::size_t i = 0; i < nv; ++i) {
-                sl_vals[dslot[i]] = obs_w[i] + opt.anchor_weight;
-                rhs[i] = obs_w[i] * target[i];
-            }
-            for (std::size_t e = 0; e < edges.size(); ++e) {
-                const std::size_t a = edges[e][0];
-                const std::size_t b = edges[e][1];
-                double huber = 1.0;
-                if (it > 0 && opt.huber_um > 0.0) {
-                    const double diff = std::abs(s_sol[a] - s_sol[b]);
-                    if (diff > opt.huber_um) huber = opt.huber_um / diff;
+                double d = obsp[i] + opt.anchor_weight;
+                double sb = rhsp[i];
+                const std::uint32_t l_end = lp[i + 1];
+                for (std::uint32_t k = lp[i]; k < l_end; ++k) {
+                    const double w = efp[le[k]];
+                    lwp[k] = w;
+                    d += w;
+                    sb += w * bhp[lc[k]];
                 }
-                const double w = opt.smoothness * edge_w[e] * huber;
-                sl_vals[dslot[a]] += w;
-                sl_vals[dslot[b]] += w;
-                if (sl_edge_slots[e][0] != kAbsentSz) sl_vals[sl_edge_slots[e][0]] -= w;
-                if (sl_edge_slots[e][1] != kAbsentSz) sl_vals[sl_edge_slots[e][1]] -= w;
+                const std::uint32_t h_end = hp[i + 1];
+                for (std::uint32_t k = hp[i]; k < h_end; ++k) {
+                    const double w = efp[he[k]];
+                    hwp[k] = w;
+                    d += w;
+                }
+                dp[i] = d;
+                const double ied = (d > 1e-30) ? (kOmega / d) : 0.0;
+                iedp[i] = ied;
+                const double bh = sb * ied;
+                bhp[i] = bh;
+                b_hat_norm2 += bh * bh;
             }
-            sl_amg.update_values(sl_vals);
-            (void)sl_amg.solve(rhs, s_sol, 1e-9, 400);
+
+            auto apply_a_hat = [&](const double* in_p, double* out_ap) -> double {
+                for (std::size_t i = nv; i-- > 0;) {
+                    double s = in_p[i];
+                    const std::uint32_t h_end = hp[i + 1];
+                    for (std::uint32_t k = hp[i]; k < h_end; ++k) s += hwp[k] * tp[hc[k]];
+                    tp[i] = s * iedp[i];
+                }
+                double pAp = 0.0;
+                for (std::size_t i = 0; i < nv; ++i) {
+                    const double ti = tp[i];
+                    double s = in_p[i] - (kAlphaE * dp[i]) * ti;
+                    const std::uint32_t l_end = lp[i + 1];
+                    for (std::uint32_t k = lp[i]; k < l_end; ++k) s += lwp[k] * up[lc[k]];
+                    const double ui = s * iedp[i];
+                    up[i] = ui;
+                    const double avi = ti + ui;
+                    out_ap[i] = avi;
+                    pAp += in_p[i] * avi;
+                }
+                return pAp;
+            };
+
+            const double tol2 = 1e-18 * b_hat_norm2;
+            double rr = 0.0;
+            if (it == 0) {
+                std::memset(xhp, 0, nv * sizeof(double));
+                std::memcpy(rhp, bhp, nv * sizeof(double));
+                rr = b_hat_norm2;
+            } else {
+                for (std::size_t i = 0; i < nv; ++i) {
+                    double s = (kInvOmega * dp[i]) * xp[i];
+                    const std::uint32_t h_end = hp[i + 1];
+                    for (std::uint32_t k = hp[i]; k < h_end; ++k) s -= hwp[k] * xp[hc[k]];
+                    xhp[i] = s;
+                }
+                (void)apply_a_hat(xhp, ahp);
+                for (std::size_t i = 0; i < nv; ++i) {
+                    const double ri = bhp[i] - ahp[i];
+                    rhp[i] = ri;
+                    rr += ri * ri;
+                }
+            }
+
+            if (rr <= tol2) {
+                solved_pcg = true;
+            } else if (rr > 0.0 && std::isfinite(rr)) {
+                std::memcpy(php_v, rhp, nv * sizeof(double));
+                constexpr int kMaxCg = 64;
+                for (int cg = 0; cg < kMaxCg; ++cg) {
+                    const double pAp = apply_a_hat(php_v, ahp);
+                    if (!(pAp > 0.0 && std::isfinite(pAp))) break;
+                    const double alpha = rr / pAp;
+                    double rr_new = 0.0;
+                    for (std::size_t i = 0; i < nv; ++i) {
+                        xhp[i] += alpha * php_v[i];
+                        const double ri = rhp[i] - alpha * ahp[i];
+                        rhp[i] = ri;
+                        rr_new += ri * ri;
+                    }
+                    if (rr_new <= tol2) {
+                        solved_pcg = true;
+                        break;
+                    }
+                    if (!(rr_new > 0.0 && std::isfinite(rr_new))) break;
+                    const double beta = rr_new / rr;
+                    for (std::size_t i = 0; i < nv; ++i) php_v[i] = rhp[i] + beta * php_v[i];
+                    rr = rr_new;
+                }
+                if (solved_pcg) {
+                    // Recover x = E^{-T} x_hat in one backward sweep!
+                    for (std::size_t i = nv; i-- > 0;) {
+                        double s = xhp[i];
+                        const std::uint32_t h_end = hp[i + 1];
+                        for (std::uint32_t k = hp[i]; k < h_end; ++k) s += hwp[k] * xp[hc[k]];
+                        xp[i] = s * iedp[i];
+                    }
+                }
+            }
+        }
+
+        if (!solved_pcg) {
+            ensure_fallback();
+            if (use_direct) {
+                chol.clear_values();
+                const std::size_t* dslots = direct_diag_slots.data();
+                const std::size_t* eslots = direct_edge_slots.data();
+                for (std::size_t i = 0; i < nv; ++i) {
+                    chol.add_slot(dslots[i], obs_w[i] + opt.anchor_weight);
+                }
+                for (std::size_t e = 0; e < ne; ++e) {
+                    const std::size_t a = ep[e][0];
+                    const std::size_t b = ep[e][1];
+                    const double w = efp[e];
+                    chol.add_slot(dslots[a], w);
+                    chol.add_slot(dslots[b], w);
+                    chol.add_slot(eslots[e], -w);
+                }
+                require(chol.factor(), "sheet-lock Cholesky factorization failed");
+                chol.solve_into(rhs, s_sol);
+            } else {
+                std::fill(sl_vals.begin(), sl_vals.end(), 0.0);
+                const auto& dslot = sl_hier.levels[0].diag_slot;
+                for (std::size_t i = 0; i < nv; ++i) {
+                    sl_vals[dslot[i]] = obs_w[i] + opt.anchor_weight;
+                }
+                for (std::size_t e = 0; e < ne; ++e) {
+                    const std::size_t a = ep[e][0];
+                    const std::size_t b = ep[e][1];
+                    const double w = efp[e];
+                    sl_vals[dslot[a]] += w;
+                    sl_vals[dslot[b]] += w;
+                    if (sl_edge_slots[e][0] != kAbsentSz) sl_vals[sl_edge_slots[e][0]] -= w;
+                    if (sl_edge_slots[e][1] != kAbsentSz) sl_vals[sl_edge_slots[e][1]] -= w;
+                }
+                sl_amg.update_values(sl_vals);
+                (void)sl_amg.solve(rhs, s_sol, 1e-9, 400);
+            }
         }
     }
 
@@ -2766,148 +4040,188 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
     std::vector<Vec> n_all(nv);
     std::vector<double> w0_all(nv, 0.0), th0_all(nv, 0.0), target_bound_all(nv, opt.max_shift_sheets);
     std::vector<std::uint8_t> has_w0(nv, 0);
+    std::vector<std::uint8_t> clamped_flag(nv, 0);
     std::vector<double> s_applied(nv, 0.0);
 
-    for (std::size_t i = 0; i < nv; ++i) {
-        n_all[i] = normalize_or(normals[i], {0.0, 0.0, 1.0});
-        double s = s_sol[i];
-        if (!std::isfinite(s)) s = 0.0;
-        double clamped_s = std::clamp(s, s_lo[i], s_hi[i]);
-        bool was_clamped = (clamped_s != s || peak_clamped[i] != 0);
-        double w0 = 0.0;
-        if (sample_field_only(field, field_geometry, p0_all[i], w0)) {
-            has_w0[i] = 1;
-            w0_all[i] = w0;
-            th0_all[i] = turn ? turn_angle_raw(p0_all[i], turn->umbilicus) : 0.0;
-            const double d0_target = target_base
-                                         ? target_sheet_deviation(field, field_geometry, sheet_step,
-                                                                  p0_all[i], *target_base, turn)
-                                         : 0.0;
-            target_bound_all[i] = std::isfinite(d0_target)
-                                      ? std::max(opt.max_shift_sheets, std::abs(d0_target))
-                                      : opt.max_shift_sheets;
-            bool bound_clamped = false;
-            clamped_s = clamp_shift_continuous(field, field_geometry, sheet_step,
-                                               p0_all[i], n_all[i], w0, th0_all[i],
-                                               clamped_s, opt.max_shift_sheets, turn,
-                                               target_base, target_bound_all[i], bound_clamped);
-            was_clamped = was_clamped || bound_clamped;
+    lk_pool.parallel_chunks(nv, 2048, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+        for (std::size_t i = beg; i < end; ++i) {
+            n_all[i] = normalize_or(normals[i], {0.0, 0.0, 1.0});
+            double s = s_sol[i];
+            if (!std::isfinite(s)) s = 0.0;
+            double clamped_s = std::clamp(s, s_lo[i], s_hi[i]);
+            bool was_clamped = (clamped_s != s || peak_clamped[i] != 0);
+            double w0 = 0.0;
+            if (sample_field_only(field, field_geometry, p0_all[i], w0)) {
+                has_w0[i] = 1;
+                w0_all[i] = w0;
+                th0_all[i] = turn ? turn_angle_raw(p0_all[i], turn->umbilicus) : 0.0;
+                const double d0_target = target_base
+                                             ? target_sheet_deviation(field, field_geometry, sheet_step,
+                                                                      p0_all[i], *target_base, turn)
+                                             : 0.0;
+                target_bound_all[i] = std::isfinite(d0_target)
+                                          ? std::max(opt.max_shift_sheets, std::abs(d0_target))
+                                          : opt.max_shift_sheets;
+                bool bound_clamped = false;
+                clamped_s = clamp_shift_continuous(field, field_geometry, sheet_step,
+                                                   p0_all[i], n_all[i], w0, th0_all[i],
+                                                   clamped_s, opt.max_shift_sheets, turn,
+                                                   target_base, target_bound_all[i], bound_clamped);
+                was_clamped = was_clamped || bound_clamped;
+            }
+            clamped_flag[i] = was_clamped ? 1 : 0;
+            s_applied[i] = clamped_s;
+            mesh.vertices[i] = add(p0_all[i], scale(n_all[i], clamped_s));
         }
-        if (was_clamped) ++report.vertices_clamped;
-        s_applied[i] = clamped_s;
-        mesh.vertices[i] = add(p0_all[i], scale(n_all[i], s_applied[i]));
-    }
+    });
+    for (std::uint8_t cf : clamped_flag) report.vertices_clamped += cf;
 
-    // Anti-foldover normal & relative-stretch guard: smooth 1-ring around violating faces and damp selectively.
+    // Anti-foldover normal & relative-stretch guard: parallel check with lazy adjacency build!
     if ((opt.anti_fold_min_cos > 0.0 || opt.mesh_max_stretch > 0.0) && !mesh.faces.empty()) {
         const std::size_t nf = mesh.faces.size();
         std::vector<Vec> f_n0(nf);
         std::vector<std::uint8_t> f_valid(nf, 0);
-        for (std::size_t fi = 0; fi < nf; ++fi) {
-            const auto& f = mesh.faces[fi];
-            const Vec cr = cross(sub(p0_all[f[1]], p0_all[f[0]]), sub(p0_all[f[2]], p0_all[f[0]]));
-            if (norm2(cr) > 1e-24) {
-                f_n0[fi] = normalize_or(cr, {0.0, 0.0, 1.0});
-                f_valid[fi] = 1;
-            }
-        }
-        std::vector<std::vector<std::size_t>> v_adj(nv);
-        for (const auto& e : edges) {
-            v_adj[e[0]].push_back(e[1]);
-            v_adj[e[1]].push_back(e[0]);
-        }
-        std::vector<std::uint8_t> bad_v(nv, 0), shrink_v(nv, 0), smooth_v(nv, 0);
-        std::vector<double> s_next(nv, 0.0);
-        for (int pass = 0; pass < 48; ++pass) {
-            std::fill(bad_v.begin(), bad_v.end(), std::uint8_t{0});
-            std::fill(shrink_v.begin(), shrink_v.end(), std::uint8_t{0});
-            std::size_t n_bad_f = 0;
-            for (std::size_t fi = 0; fi < nf; ++fi) {
-                if (!f_valid[fi]) continue;
+        lk_pool.parallel_chunks(nf, 4096, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+            for (std::size_t fi = beg; fi < end; ++fi) {
                 const auto& f = mesh.faces[fi];
-                const Vec& q0 = p0_all[f[0]];
-                const Vec& q1 = p0_all[f[1]];
-                const Vec& q2 = p0_all[f[2]];
-                const Vec& c0 = mesh.vertices[f[0]];
-                const Vec& c1 = mesh.vertices[f[1]];
-                const Vec& c2 = mesh.vertices[f[2]];
-                bool face_bad = false;
-                bool face_shrink = false;
-                if (opt.anti_fold_min_cos > 0.0) {
-                    const Vec cr = cross(sub(c1, c0), sub(c2, c0));
-                    const double cn2 = norm2(cr);
-                    if (!(cn2 > 1e-24) || dot(scale(cr, 1.0 / std::sqrt(cn2)), f_n0[fi]) < opt.anti_fold_min_cos) {
-                        face_bad = true;
-                        face_shrink = true;
-                    }
+                const Vec cr = cross(sub(p0_all[f[1]], p0_all[f[0]]), sub(p0_all[f[2]], p0_all[f[0]]));
+                if (norm2(cr) > 1e-24) {
+                    f_n0[fi] = normalize_or(cr, {0.0, 0.0, 1.0});
+                    f_valid[fi] = 1;
                 }
-                if (opt.mesh_max_stretch > 0.0) {
-                    double s_maj = 1.0, s_min_inv = 1.0;
-                    const double rel_st = tri_rel_stretch_parts(q0, q1, q2, c0, c1, c2, s_maj, s_min_inv);
-                    if (!std::isfinite(rel_st) || rel_st > opt.mesh_max_stretch) {
-                        face_bad = true;
-                        if (!std::isfinite(rel_st) || s_min_inv > opt.mesh_max_stretch || pass >= 8) {
+            }
+        });
+        std::vector<std::uint8_t> face_flag(nf, 0); // bit 1 = bad, bit 2 = shrink
+        auto scan_bad_faces = [&](int pass) -> std::size_t {
+            const std::size_t nt = std::clamp<std::size_t>(nf / 4096, 1, lk_pool.size());
+            std::vector<std::size_t> counts(nt, 0);
+            lk_pool.parallel_chunks(nf, 4096, [&](std::size_t tid, std::size_t, std::size_t beg, std::size_t end) {
+                std::size_t loc = 0;
+                for (std::size_t fi = beg; fi < end; ++fi) {
+                    face_flag[fi] = 0;
+                    if (!f_valid[fi]) continue;
+                    const auto& f = mesh.faces[fi];
+                    const Vec& q0 = p0_all[f[0]];
+                    const Vec& q1 = p0_all[f[1]];
+                    const Vec& q2 = p0_all[f[2]];
+                    const Vec& c0 = mesh.vertices[f[0]];
+                    const Vec& c1 = mesh.vertices[f[1]];
+                    const Vec& c2 = mesh.vertices[f[2]];
+                    bool face_bad = false;
+                    bool face_shrink = false;
+                    if (opt.anti_fold_min_cos > 0.0) {
+                        const Vec cr = cross(sub(c1, c0), sub(c2, c0));
+                        const double cn2 = norm2(cr);
+                        if (!(cn2 > 1e-24) || dot(scale(cr, 1.0 / std::sqrt(cn2)), f_n0[fi]) < opt.anti_fold_min_cos) {
+                            face_bad = true;
                             face_shrink = true;
                         }
                     }
+                    if (opt.mesh_max_stretch > 0.0) {
+                        double s_maj = 1.0, s_min_inv = 1.0;
+                        const double rel_st = tri_rel_stretch_parts(q0, q1, q2, c0, c1, c2, s_maj, s_min_inv);
+                        if (!std::isfinite(rel_st) || rel_st > opt.mesh_max_stretch) {
+                            face_bad = true;
+                            if (!std::isfinite(rel_st) || s_min_inv > opt.mesh_max_stretch || pass >= 8) {
+                                face_shrink = true;
+                            }
+                        }
+                    }
+                    if (face_bad) {
+                        face_flag[fi] = face_shrink ? std::uint8_t{3} : std::uint8_t{1};
+                        ++loc;
+                    }
                 }
-                if (face_bad) {
-                    ++n_bad_f;
+                counts[tid] = loc;
+            });
+            return std::accumulate(counts.begin(), counts.end(), std::size_t{0});
+        };
+
+        std::size_t n_bad_f = scan_bad_faces(0);
+        if (n_bad_f > 0) {
+            std::vector<std::vector<std::size_t>> v_adj(nv);
+            for (const auto& e : edges) {
+                v_adj[e[0]].push_back(e[1]);
+                v_adj[e[1]].push_back(e[0]);
+            }
+            std::vector<std::uint8_t> bad_v(nv, 0), shrink_v(nv, 0), smooth_v(nv, 0);
+            std::vector<double> s_next(nv, 0.0);
+            for (int pass = 0; pass < 48; ++pass) {
+                if (pass > 0) {
+                    n_bad_f = scan_bad_faces(pass);
+                    if (n_bad_f == 0) break;
+                }
+                std::fill(bad_v.begin(), bad_v.end(), std::uint8_t{0});
+                std::fill(shrink_v.begin(), shrink_v.end(), std::uint8_t{0});
+                for (std::size_t fi = 0; fi < nf; ++fi) {
+                    const std::uint8_t fl = face_flag[fi];
+                    if (!fl) continue;
+                    const auto& f = mesh.faces[fi];
                     bad_v[f[0]] = bad_v[f[1]] = bad_v[f[2]] = 1;
-                    if (face_shrink) shrink_v[f[0]] = shrink_v[f[1]] = shrink_v[f[2]] = 1;
+                    if (fl & 2) shrink_v[f[0]] = shrink_v[f[1]] = shrink_v[f[2]] = 1;
                 }
-            }
-            if (n_bad_f == 0) break;
-            smooth_v = bad_v;
-            for (std::size_t i = 0; i < nv; ++i) {
-                if (!bad_v[i]) continue;
-                for (std::size_t nb : v_adj[i]) smooth_v[nb] = 1;
-            }
-            s_next = s_applied;
-            for (std::size_t i = 0; i < nv; ++i) {
-                if (!smooth_v[i]) continue;
-                double s_cand = s_applied[i];
-                if (!v_adj[i].empty()) {
-                    double avg = 0.0;
-                    for (std::size_t nb : v_adj[i]) avg += s_applied[nb];
-                    avg /= static_cast<double>(v_adj[i].size());
-                    s_cand = 0.5 * s_applied[i] + 0.5 * avg;
+                smooth_v = bad_v;
+                for (std::size_t i = 0; i < nv; ++i) {
+                    if (!bad_v[i]) continue;
+                    for (std::size_t nb : v_adj[i]) smooth_v[nb] = 1;
                 }
-                if (shrink_v[i]) s_cand *= 0.85;
-                s_cand = std::clamp(s_cand, s_lo[i], s_hi[i]);
-                if (s_cand != 0.0 && has_w0[i]) {
-                    bool unused = false;
-                    s_cand = clamp_shift_continuous(field, field_geometry, sheet_step,
-                                                    p0_all[i], n_all[i], w0_all[i], th0_all[i],
-                                                    s_cand, opt.max_shift_sheets, turn,
-                                                    target_base, target_bound_all[i], unused);
-                }
-                s_next[i] = s_cand;
-            }
-            s_applied.swap(s_next);
-            for (std::size_t i = 0; i < nv; ++i) {
-                if (smooth_v[i]) mesh.vertices[i] = add(p0_all[i], scale(n_all[i], s_applied[i]));
+                s_next = s_applied;
+                lk_pool.parallel_chunks(nv, 2048, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+                    for (std::size_t i = beg; i < end; ++i) {
+                        if (!smooth_v[i]) continue;
+                        double s_cand = s_applied[i];
+                        if (!v_adj[i].empty()) {
+                            double avg = 0.0;
+                            for (std::size_t nb : v_adj[i]) avg += s_applied[nb];
+                            avg /= static_cast<double>(v_adj[i].size());
+                            s_cand = 0.5 * s_applied[i] + 0.5 * avg;
+                        }
+                        if (shrink_v[i]) s_cand *= 0.85;
+                        s_cand = std::clamp(s_cand, s_lo[i], s_hi[i]);
+                        if (s_cand != 0.0 && has_w0[i]) {
+                            bool unused = false;
+                            s_cand = clamp_shift_continuous(field, field_geometry, sheet_step,
+                                                            p0_all[i], n_all[i], w0_all[i], th0_all[i],
+                                                            s_cand, opt.max_shift_sheets, turn,
+                                                            target_base, target_bound_all[i], unused);
+                        }
+                        s_next[i] = s_cand;
+                    }
+                });
+                s_applied.swap(s_next);
+                lk_pool.parallel_chunks(nv, 4096, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+                    for (std::size_t i = beg; i < end; ++i) {
+                        if (smooth_v[i]) mesh.vertices[i] = add(p0_all[i], scale(n_all[i], s_applied[i]));
+                    }
+                });
             }
         }
     }
 
     std::vector<double> abs_shifts(nv, 0.0);
+    std::vector<double> max_ds_v(nv, 0.0);
+    lk_pool.parallel_chunks(nv, 4096, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+        for (std::size_t i = beg; i < end; ++i) {
+            abs_shifts[i] = std::abs(s_applied[i]);
+            double md = 0.0;
+            if (has_w0[i]) {
+                const double d_rel = std::abs(field_delta_sheets(field, field_geometry, sheet_step,
+                                                                 w0_all[i], th0_all[i],
+                                                                 mesh.vertices[i], turn));
+                if (std::isfinite(d_rel)) md = std::max(md, d_rel);
+                if (target_base) {
+                    const double d_tgt = std::abs(target_sheet_deviation(field, field_geometry, sheet_step,
+                                                                         mesh.vertices[i], *target_base, turn));
+                    if (std::isfinite(d_tgt)) md = std::max(md, d_tgt);
+                }
+            }
+            max_ds_v[i] = md;
+        }
+    });
     double gain_sum = 0.0;
     std::size_t gain_count = 0;
     for (std::size_t i = 0; i < nv; ++i) {
-        const double s = s_applied[i];
-        abs_shifts[i] = std::abs(s);
-        if (has_w0[i]) {
-            const double d_rel = std::abs(field_delta_sheets(field, field_geometry, sheet_step,
-                                                             w0_all[i], th0_all[i],
-                                                             mesh.vertices[i], turn));
-            if (std::isfinite(d_rel)) report.max_abs_delta_sheets = std::max(report.max_abs_delta_sheets, d_rel);
-            if (target_base) {
-                const double d_tgt = std::abs(target_sheet_deviation(field, field_geometry, sheet_step,
-                                                                     mesh.vertices[i], *target_base, turn));
-                if (std::isfinite(d_tgt)) report.max_abs_delta_sheets = std::max(report.max_abs_delta_sheets, d_tgt);
-            }
-        }
+        if (max_ds_v[i] > report.max_abs_delta_sheets) report.max_abs_delta_sheets = max_ds_v[i];
         if (ct_hit[i]) {
             ++report.vertices_ct_locked;
             gain_sum += ct_gain[i];
@@ -2920,7 +4234,7 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
     report.shift_um_p95 = percentile(abs_shifts, 0.95);
     report.shift_um_max = abs_shifts.empty() ? 0.0 : *std::max_element(abs_shifts.begin(), abs_shifts.end());
     report.ct_gain_mean = gain_count > 0 ? gain_sum / static_cast<double>(gain_count) : 0.0;
-    normals = compute_smooth_normals(mesh, 2, &field, &field_geometry);
+    normals = compute_smooth_normals(mesh, 2, &field, &field_geometry, &lk_pool);
     return report;
 }
 
@@ -2935,13 +4249,23 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
     require_arg(opt.solver == "auto" || opt.solver == "direct" || opt.solver == "amg",
                 "fibre_align.solver must be auto, direct, or amg");
 
+    detail::ScopedPool fa_pool(16);
+
     // Compute global median edge length for default fibre search radius.
-    std::vector<double> all_edge_lens;
-    all_edge_lens.reserve(mesh.faces.size() * 3);
-    for (const auto& f : mesh.faces) {
-        all_edge_lens.push_back(norm(sub(mesh.vertices[f[1]], mesh.vertices[f[0]])));
-        all_edge_lens.push_back(norm(sub(mesh.vertices[f[2]], mesh.vertices[f[1]])));
-        all_edge_lens.push_back(norm(sub(mesh.vertices[f[0]], mesh.vertices[f[2]])));
+    const std::size_t orig_nf = mesh.faces.size();
+    std::vector<double> all_edge_lens(orig_nf * 3);
+    {
+        const Face* fp0 = mesh.faces.data();
+        const Vec* vp0 = mesh.vertices.data();
+        double* elp = all_edge_lens.data();
+        fa_pool.parallel_chunks(orig_nf, 4096, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+            for (std::size_t fi = beg; fi < end; ++fi) {
+                const Face& f = fp0[fi];
+                elp[fi * 3 + 0] = norm(sub(vp0[f[1]], vp0[f[0]]));
+                elp[fi * 3 + 1] = norm(sub(vp0[f[2]], vp0[f[1]]));
+                elp[fi * 3 + 2] = norm(sub(vp0[f[0]], vp0[f[2]]));
+            }
+        });
     }
     const double med_edge = all_edge_lens.empty() ? 1.0 : std::max(median_inplace(all_edge_lens), 1e-6);
     const double search_r = opt.fibre_search_radius_um > 0.0
@@ -2967,7 +4291,47 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
         }
     }
 
-    auto comps = split_components(mesh);
+    // Fast single-component check via DSU before cloning into split_components!
+    bool is_single_comp = false;
+    {
+        const std::size_t orig_nv = mesh.vertices.size();
+        std::vector<std::uint32_t> dsu(orig_nv);
+        std::iota(dsu.begin(), dsu.end(), std::uint32_t{0});
+        std::uint32_t* dp = dsu.data();
+        auto find_r = [&](std::uint32_t x) noexcept {
+            while (dp[x] != x) { dp[x] = dp[dp[x]]; x = dp[x]; }
+            return x;
+        };
+        const Face* fp0 = mesh.faces.data();
+        for (std::size_t fi = 0; fi < orig_nf; ++fi) {
+            const auto a = static_cast<std::uint32_t>(fp0[fi][0]);
+            const auto b = static_cast<std::uint32_t>(fp0[fi][1]);
+            const auto c = static_cast<std::uint32_t>(fp0[fi][2]);
+            std::uint32_t ra = find_r(a), rb = find_r(b), rc = find_r(c);
+            if (ra != rb) dp[rb] = ra;
+            ra = find_r(ra);
+            if (ra != rc) dp[rc] = ra;
+        }
+        const std::uint32_t root0 = find_r(static_cast<std::uint32_t>(fp0[0][0]));
+        is_single_comp = true;
+        for (std::size_t fi = 1; fi < orig_nf; ++fi) {
+            if (find_r(static_cast<std::uint32_t>(fp0[fi][0])) != root0) {
+                is_single_comp = false;
+                break;
+            }
+        }
+        if (is_single_comp) {
+            // Also verify no isolated unused vertices exist (which split_components would prune).
+            std::vector<std::uint8_t> used(orig_nv, 0);
+            for (std::size_t fi = 0; fi < orig_nf; ++fi) {
+                used[fp0[fi][0]] = used[fp0[fi][1]] = used[fp0[fi][2]] = 1;
+            }
+            for (std::size_t i = 0; i < orig_nv; ++i) {
+                if (!used[i]) { is_single_comp = false; break; }
+            }
+        }
+    }
+
     FibreAlignReport report;
     report.used_poisson_seed = true;
     report.converged = true;
@@ -2981,92 +4345,107 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
     double cursor_u = 0.0;
     const double pack_margin = std::max(med_edge * 2.0, 1.0);
 
-    const bool single_disk_inplace = (comps.size() == 1) && is_topological_disk(mesh);
-    std::vector<ChartInput> work;
+    const bool single_disk_inplace = is_single_comp && is_topological_disk(mesh);
+    bool wrote_inplace_uv = false;
+    struct WorkChart {
+        ChartInput input;
+        bool known_disk = false;
+        bool inplace = false;
+    };
+    std::vector<WorkChart> work;
     if (single_disk_inplace) {
-        work.push_back({mesh, normals});
+        work.push_back({{}, true, true});
     } else {
+        auto comps = split_components(mesh);
         work.reserve(comps.size());
         for (std::size_t ci = comps.size(); ci-- > 0;) {
             std::vector<Vec> cn;
             cn.reserve(comps[ci].orig_vertices.size());
             for (std::size_t ov : comps[ci].orig_vertices) cn.push_back(normals[ov]);
-            work.push_back({std::move(comps[ci].mesh), std::move(cn)});
+            work.push_back({{std::move(comps[ci].mesh), std::move(cn)}, false, false});
         }
     }
 
     std::size_t flattened_charts = 0;
     while (!work.empty()) {
-        ChartInput cur_original = std::move(work.back());
+        WorkChart wc = std::move(work.back());
         work.pop_back();
-        const bool is_disk = is_topological_disk(cur_original.mesh);
+        const bool is_inplace = wc.inplace;
+        ChartInput cur_original = std::move(wc.input);
+        const Mesh& orig_mesh_ref = is_inplace ? mesh : cur_original.mesh;
+        const std::vector<Vec>& orig_norm_ref = is_inplace ? normals : cur_original.normals;
+        const bool is_disk = wc.known_disk || is_topological_disk(orig_mesh_ref);
         Disk cut_disk;
         bool has_cut_disk = false;
         if (!is_disk) {
-            cut_disk = cut_component(cur_original.mesh);
+            cut_disk = cut_component(orig_mesh_ref);
             has_cut_disk = true;
         }
-        const Mesh& comp = has_cut_disk ? cut_disk.mesh : cur_original.mesh;
+        const Mesh& comp = has_cut_disk ? cut_disk.mesh : orig_mesh_ref;
         std::vector<Vec> cut_n;
         if (has_cut_disk) {
             cut_n.reserve(cut_disk.parent.size());
-            for (std::size_t pid : cut_disk.parent) cut_n.push_back(cur_original.normals[pid]);
+            for (std::size_t pid : cut_disk.parent) cut_n.push_back(orig_norm_ref[pid]);
         }
-        const std::vector<Vec>& c_normals = has_cut_disk ? cut_n : cur_original.normals;
+        const std::vector<Vec>& c_normals = has_cut_disk ? cut_n : orig_norm_ref;
 
         const std::size_t nv = comp.vertices.size();
         const std::size_t nf = comp.faces.size();
 
-        // Build per-face right-handed orthonormal (tH, tV) frames with topological face normal n_f.
+        // Build per-face right-handed orthonormal (tH, tV) frames in parallel.
         std::vector<Frame2> frames(nf);
         std::vector<double> cos2(nf, 0.0), sin2(nf, 0.0), obs_f(nf, 0.0);
-        for (std::size_t fi = 0; fi < nf; ++fi) {
-            const auto& f = comp.faces[fi];
-            const Vec& p0 = comp.vertices[f[0]];
-            const Vec& p1 = comp.vertices[f[1]];
-            const Vec& p2 = comp.vertices[f[2]];
-            const Vec n_raw = cross(sub(p1, p0), sub(p2, p0));
-            const Vec n_avg = normalize_or(add(add(c_normals[f[0]], c_normals[f[1]]), c_normals[f[2]]),
-                                           normalize_or(n_raw, {0.0, 0.0, 1.0}));
-            const Vec n_f = (norm2(n_raw) > 1e-24) ? normalize_or(n_raw, n_avg) : n_avg;
-            const Vec centroid = scale(add(add(p0, p1), p2), 1.0 / 3.0);
-            const Vec az = opt.umbilicus.empty() ? Vec{0.0, 0.0, 1.0}
-                                                 : umbilicus_tangent(opt.umbilicus, centroid[2]);
-            Vec v_proj = sub(az, scale(n_f, dot(az, n_f)));
-            if (norm2(v_proj) < 1e-8) {
-                const Vec alt = (std::abs(n_f[0]) < 0.9) ? Vec{1.0, 0.0, 0.0} : Vec{0.0, 1.0, 0.0};
-                v_proj = sub(alt, scale(n_f, dot(alt, n_f)));
-            }
-            const Vec tV0 = normalize_or(v_proj, {0.0, 0.0, 1.0});
-            const Vec tH0 = normalize_or(cross(tV0, n_f), {1.0, 0.0, 0.0});
-            frames[fi] = {tH0, tV0, n_f};
+        const Face* cfp = comp.faces.data();
+        const Vec* cvp = comp.vertices.data();
+        const Vec* cnp = c_normals.data();
+        Frame2* frp = frames.data();
+        fa_pool.parallel_chunks(nf, 2048, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+            for (std::size_t fi = beg; fi < end; ++fi) {
+                const Face& f = cfp[fi];
+                const Vec& p0 = cvp[f[0]];
+                const Vec& p1 = cvp[f[1]];
+                const Vec& p2 = cvp[f[2]];
+                const Vec n_raw = cross(sub(p1, p0), sub(p2, p0));
+                const Vec n_avg = normalize_or(add(add(cnp[f[0]], cnp[f[1]]), cnp[f[2]]),
+                                               normalize_or(n_raw, {0.0, 0.0, 1.0}));
+                const Vec n_f = (norm2(n_raw) > 1e-24) ? normalize_or(n_raw, n_avg) : n_avg;
+                const Vec centroid = scale(add(add(p0, p1), p2), 1.0 / 3.0);
+                const Vec az = opt.umbilicus.empty() ? Vec{0.0, 0.0, 1.0}
+                                                     : umbilicus_tangent(opt.umbilicus, centroid[2]);
+                Vec v_proj = sub(az, scale(n_f, dot(az, n_f)));
+                if (norm2(v_proj) < 1e-8) {
+                    const Vec alt = (std::abs(n_f[0]) < 0.9) ? Vec{1.0, 0.0, 0.0} : Vec{0.0, 1.0, 0.0};
+                    v_proj = sub(alt, scale(n_f, dot(alt, n_f)));
+                }
+                const Vec tV0 = normalize_or(v_proj, {0.0, 0.0, 1.0});
+                const Vec tH0 = normalize_or(cross(tV0, n_f), {1.0, 0.0, 0.0});
+                frp[fi] = {tH0, tV0, n_f};
 
-            if (!seg_grid.empty()) {
-                double sc = 0.0, ss = 0.0, ws = 0.0;
-                seg_grid.query_box(centroid, search_r, [&](const FibreSegSample& sg) {
-                    const Vec rel = sub(sg.pos, centroid);
-                    if (norm2(rel) > search_r2) return;
-                    if (std::abs(dot(sg.dir, n_f)) > 0.7) return;
-                    const double cH = dot(sg.dir, tH0);
-                    const double cV = dot(sg.dir, tV0);
-                    const double mag = std::hypot(cH, cV);
-                    if (mag < 1e-6) return;
-                    // For V-fibre: tV = cos(a)*tV0 + sin(a)*tH0 -> a = atan2(cH, cV).
-                    // For H-fibre: tH = cos(a)*tH0 - sin(a)*tV0 -> a = atan2(-cV, cH).
-                    const double alpha = (sg.family == 0) ? std::atan2(cH, cV)
-                                                          : std::atan2(-cV, cH);
-                    const double w = sg.len * mag;
-                    sc += w * std::cos(2.0 * alpha);
-                    ss += w * std::sin(2.0 * alpha);
-                    ws += w;
-                });
-                if (ws > 0.0 && std::hypot(sc, ss) > 1e-12) {
-                    cos2[fi] = sc / ws;
-                    sin2[fi] = ss / ws;
-                    obs_f[fi] = 1.0;
+                if (!seg_grid.empty()) {
+                    double sc = 0.0, ss = 0.0, ws = 0.0;
+                    seg_grid.query_box(centroid, search_r, [&](const FibreSegSample& sg) {
+                        const Vec rel = sub(sg.pos, centroid);
+                        if (norm2(rel) > search_r2) return;
+                        if (std::abs(dot(sg.dir, n_f)) > 0.7) return;
+                        const double cH = dot(sg.dir, tH0);
+                        const double cV = dot(sg.dir, tV0);
+                        const double mag = std::hypot(cH, cV);
+                        if (mag < 1e-6) return;
+                        const double alpha = (sg.family == 0) ? std::atan2(cH, cV)
+                                                              : std::atan2(-cV, cH);
+                        const double w = sg.len * mag;
+                        sc += w * std::cos(2.0 * alpha);
+                        ss += w * std::sin(2.0 * alpha);
+                        ws += w;
+                    });
+                    if (ws > 0.0 && std::hypot(sc, ss) > 1e-12) {
+                        cos2[fi] = sc / ws;
+                        sin2[fi] = ss / ws;
+                        obs_f[fi] = 1.0;
+                    }
                 }
             }
-        }
+        });
 
         // Dual-graph Jacobi smoothing of (cos 2a, sin 2a).
         if (!seg_grid.empty() && opt.frame_smooth_passes > 0) {
@@ -3127,46 +4506,130 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
             }
         }
 
-        // Build triangles directly in each face's local orthonormal (tH, tV) coordinates.
+        // Build triangles directly in each face's local orthonormal (tH, tV) coordinates in parallel.
         std::vector<AlignTri> tris(nf);
-        double total_area = 0.0;
-        for (std::size_t fi = 0; fi < nf; ++fi) {
-            const auto& f = comp.faces[fi];
-            const Frame2& fr = frames[fi];
-            const Vec e1 = sub(comp.vertices[f[1]], comp.vertices[f[0]]);
-            const Vec e2 = sub(comp.vertices[f[2]], comp.vertices[f[0]]);
-            const double x1 = dot(e1, fr.tH), y1 = dot(e1, fr.tV);
-            const double x2 = dot(e2, fr.tH), y2 = dot(e2, fr.tV);
-            double area2 = x1 * y2 - x2 * y1;
-            if (area2 < 0.0) {
-                // Ensure positive local orientation consistent with n_f = tH x tV.
-                frames[fi].tH = scale(fr.tH, -1.0);
-                area2 = -area2;
+        AlignTri* tp = tris.data();
+        fa_pool.parallel_chunks(nf, 4096, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+            for (std::size_t fi = beg; fi < end; ++fi) {
+                const Face& f = cfp[fi];
+                Frame2& fr = frp[fi];
+                const Vec e1 = sub(cvp[f[1]], cvp[f[0]]);
+                const Vec e2 = sub(cvp[f[2]], cvp[f[0]]);
+                double fx1 = dot(e1, fr.tH), fy1 = dot(e1, fr.tV);
+                double fx2 = dot(e2, fr.tH), fy2 = dot(e2, fr.tV);
+                double det = fx1 * fy2 - fx2 * fy1;
+                if (det < 0.0) {
+                    fr.tH = scale(fr.tH, -1.0);
+                    fx1 = -fx1;
+                    fx2 = -fx2;
+                    det = -det;
+                }
+                require(std::abs(det) > 1e-24 && std::isfinite(det), "degenerate triangle in flatten_fibre_aligned");
+                AlignTri& t = tp[fi];
+                t.face = f;
+                t.area2 = std::abs(det);
+                const double inv_det = 1.0 / det;
+                t.grad[1] = {fy2 * inv_det, -fx2 * inv_det};
+                t.grad[2] = {-fy1 * inv_det, fx1 * inv_det};
+                t.grad[0] = {-(t.grad[1][0] + t.grad[2][0]), -(t.grad[1][1] + t.grad[2][1])};
             }
-            const double fx1 = dot(e1, frames[fi].tH), fy1 = dot(e1, frames[fi].tV);
-            const double fx2 = dot(e2, frames[fi].tH), fy2 = dot(e2, frames[fi].tV);
-            const double det = fx1 * fy2 - fx2 * fy1;
-            require(std::abs(det) > 1e-24 && std::isfinite(det), "degenerate triangle in flatten_fibre_aligned");
-            AlignTri& t = tris[fi];
-            t.face = f;
-            t.area2 = std::abs(det);
-            t.grad[1] = {fy2 / det, -fx2 / det};
-            t.grad[2] = {-fy1 / det, fx1 / det};
-            t.grad[0] = {-(t.grad[1][0] + t.grad[2][0]), -(t.grad[1][1] + t.grad[2][1])};
-            total_area += 0.5 * t.area2;
-        }
+        });
+        double total_area = 0.0;
+        for (std::size_t fi = 0; fi < nf; ++fi) total_area += 0.5 * tp[fi].area2;
         require(total_area > 0.0 && std::isfinite(total_area), "zero surface area");
 
-        // Build unique edge list for Cholesky analysis.
-        std::vector<std::array<std::size_t, 2>> edges;
-        edges.reserve(nf * 3);
-        for (const auto& t : tris) {
-            edges.push_back({std::min(t.face[0], t.face[1]), std::max(t.face[0], t.face[1])});
-            edges.push_back({std::min(t.face[1], t.face[2]), std::max(t.face[1], t.face[2])});
-            edges.push_back({std::min(t.face[2], t.face[0]), std::max(t.face[2], t.face[0])});
+        std::vector<UV> uv(nv, {0.0, 0.0});
+        bool gpu_done = false;
+        const Path& gpu_fa_lib = !opt.cudss.empty() ? opt.cudss : opt.cuda_surface;
+        if (!gpu_fa_lib.empty()) {
+            detail::SurfaceCudaPlugin plugin(gpu_fa_lib);
+            require(plugin.fibre_slim != nullptr,
+                    "GPU plugin missing wf_cuda_fibre_slim_v1: " + gpu_fa_lib.string());
+            std::vector<std::int32_t> h_faces(nf * 3);
+            std::vector<double> h_grad(nf * 6);
+            std::vector<double> h_area2(nf);
+            for (std::size_t fi = 0; fi < nf; ++fi) {
+                const AlignTri& t = tp[fi];
+                h_faces[3 * fi + 0] = static_cast<std::int32_t>(t.face[0]);
+                h_faces[3 * fi + 1] = static_cast<std::int32_t>(t.face[1]);
+                h_faces[3 * fi + 2] = static_cast<std::int32_t>(t.face[2]);
+                for (int k = 0; k < 3; ++k) {
+                    h_grad[6 * fi + 2 * k + 0] = t.grad[k][0];
+                    h_grad[6 * fi + 2 * k + 1] = t.grad[k][1];
+                }
+                h_area2[fi] = t.area2;
+            }
+            std::vector<double> h_out_uv(nv * 2, 0.0);
+            wf_cuda_fibre_slim_in_v1 fin{};
+            fin.struct_size = sizeof(fin);
+            fin.device = -1;
+            fin.precision_mode = detail::parse_surface_precision(opt.precision);
+            fin.nv = nv;
+            fin.nf = nf;
+            fin.faces = h_faces.data();
+            fin.grad = h_grad.data();
+            fin.area2 = h_area2.data();
+            fin.seed_uv = nullptr;
+            fin.align_weight = opt.align_weight;
+            fin.max_iterations = static_cast<std::uint32_t>(opt.iterations);
+            fin.rtol = opt.rtol;
+            wf_cuda_fibre_slim_out_v1 fout{};
+            fout.struct_size = sizeof(fout);
+            fout.out_uv = h_out_uv.data();
+            char err[512]{};
+            if (plugin.fibre_slim(&fin, &fout, err, sizeof(err)) == 0) {
+                for (std::size_t i = 0; i < nv; ++i) uv[i] = {h_out_uv[2 * i], h_out_uv[2 * i + 1]};
+                ++flattened_charts;
+                report.initial_energy += fout.initial_energy;
+                report.final_energy += fout.final_energy;
+                report.iterations = std::max<std::size_t>(report.iterations, fout.iterations);
+                report.converged = report.converged && (fout.converged != 0);
+                if (!fout.used_poisson_seed) report.used_poisson_seed = false;
+                gpu_done = true;
+            }
         }
-        std::sort(edges.begin(), edges.end());
-        edges.erase(std::unique(edges.begin(), edges.end()), edges.end());
+
+        if (!gpu_done) {
+        // Build unique edge list via 1-pass counting sort by u < v.
+        std::vector<std::array<std::size_t, 2>> edges;
+        {
+            std::vector<std::uint32_t> u_ptr(nv + 1, 0);
+            std::uint32_t* upp = u_ptr.data();
+            for (std::size_t fi = 0; fi < nf; ++fi) {
+                const Face& f = tp[fi].face;
+                ++upp[(f[0] < f[1] ? f[0] : f[1]) + 1];
+                ++upp[(f[1] < f[2] ? f[1] : f[2]) + 1];
+                ++upp[(f[2] < f[0] ? f[2] : f[0]) + 1];
+            }
+            for (std::size_t i = 0; i < nv; ++i) upp[i + 1] += upp[i];
+            std::vector<std::uint32_t> u_cur(u_ptr.begin(), u_ptr.begin() + static_cast<std::ptrdiff_t>(nv));
+            std::uint32_t* ucp = u_cur.data();
+            std::vector<std::uint32_t> v_list(upp[nv]);
+            std::uint32_t* vlp = v_list.data();
+            for (std::size_t fi = 0; fi < nf; ++fi) {
+                const Face& f = tp[fi].face;
+                auto add_e = [&](std::size_t a, std::size_t b) {
+                    const std::size_t u = a < b ? a : b;
+                    const std::size_t v = a < b ? b : a;
+                    vlp[ucp[u]++] = static_cast<std::uint32_t>(v);
+                };
+                add_e(f[0], f[1]);
+                add_e(f[1], f[2]);
+                add_e(f[2], f[0]);
+            }
+            edges.reserve(nf * 3 / 2 + nv);
+            for (std::size_t u = 0; u < nv; ++u) {
+                const std::uint32_t b = upp[u], e = upp[u + 1];
+                if (e - b > 1) std::sort(vlp + b, vlp + e);
+                std::uint32_t prev = kAbsent32;
+                for (std::uint32_t p = b; p < e; ++p) {
+                    if (vlp[p] != prev) {
+                        prev = vlp[p];
+                        edges.push_back({u, static_cast<std::size_t>(prev)});
+                    }
+                }
+            }
+        }
 
         // Analyze sparsity once per chart for Poisson and SLIM direct/AMG solves.
         detail::SymbolicCholesky sym;
@@ -3184,66 +4647,232 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
             }
         };
 
-        auto min_minor_sv = [&](const std::vector<UV>& x) -> double {
-            double min_s2 = std::numeric_limits<double>::infinity();
-            for (const auto& t : tris) {
-                const auto [a, b, c, d] = t.jacobian(x);
-                const double det = a * d - b * c;
-                if (!(det > 0.0 && std::isfinite(det))) return -1.0;
-                const double p = a * a + b * b;
-                const double s = c * c + d * d;
-                const double r = a * c + b * d;
-                const double gap = std::hypot(p - s, 2.0 * r);
-                const double major = std::sqrt(0.5 * (p + s + gap));
-                const double minor = major > 0.0 ? det / major : 0.0;
-                if (!(minor > 0.0 && std::isfinite(minor))) return -1.0;
-                min_s2 = std::min(min_s2, minor);
+        // Precompute column-grouped SlotGroups + vertex-to-face CSR ONCE in parallel for BOTH Poisson AND SLIM!
+        // Gives 3x fewer lower_slot lookups and 100% parallel, zero-atomic, cache-sequential matrix scatter!
+        struct FaSlotGroup {
+            std::size_t slot = 0;
+            std::uint32_t ref_beg = 0;
+            std::uint32_t ref_end = 0;
+            double poisson_sum = 0.0;
+            std::uint8_t touches_pin0 = 0;
+            std::uint8_t is_diag = 0;
+            std::uint32_t diag_old_v = 0;
+        };
+        struct FaFaceRef {
+            std::uint32_t fi = 0;
+            double s = 0.0;
+        };
+        struct FaVertFaceRef {
+            std::uint32_t fi = 0;
+            std::uint8_t corner = 0;
+        };
+        std::vector<FaSlotGroup> fa_groups;
+        std::vector<FaFaceRef> fa_refs;
+        std::vector<std::uint32_t> fa_vf_ptr(nv + 1, 0);
+        std::vector<FaVertFaceRef> fa_vf_refs(nf * 3);
+        {
+            std::uint32_t* vfp = fa_vf_ptr.data();
+            for (std::size_t fi = 0; fi < nf; ++fi) {
+                const Face& f = tp[fi].face;
+                ++vfp[f[0] + 1];
+                ++vfp[f[1] + 1];
+                ++vfp[f[2] + 1];
             }
-            return min_s2;
+            for (std::size_t i = 0; i < nv; ++i) vfp[i + 1] += vfp[i];
+            std::vector<std::uint32_t> vf_cur(fa_vf_ptr.begin(), fa_vf_ptr.begin() + static_cast<std::ptrdiff_t>(nv));
+            std::uint32_t* vfcp = vf_cur.data();
+            FaVertFaceRef* vfrp = fa_vf_refs.data();
+            for (std::size_t fi = 0; fi < nf; ++fi) {
+                const Face& f = tp[fi].face;
+                const auto fiu = static_cast<std::uint32_t>(fi);
+                vfrp[vfcp[f[0]]++] = {fiu, 0};
+                vfrp[vfcp[f[1]]++] = {fiu, 1};
+                vfrp[vfcp[f[2]]++] = {fiu, 2};
+            }
+        }
+        std::vector<std::size_t> dslot;
+        if (use_direct) {
+            struct RawFaTerm {
+                std::uint32_t new_row;
+                std::uint32_t fi;
+                double s;
+            };
+            const std::uint32_t* inv_p = sym.inv_perm.data();
+            const std::uint32_t* perm_p = sym.perm.data();
+            const std::uint32_t pin0_new = inv_p[0];
+            std::vector<std::uint32_t> c_ptr(nv + 1, 0);
+            std::uint32_t* cp = c_ptr.data();
+            for (std::size_t fi = 0; fi < nf; ++fi) {
+                const Face& f = tp[fi].face;
+                const std::uint32_t n0 = inv_p[f[0]], n1 = inv_p[f[1]], n2 = inv_p[f[2]];
+                ++cp[n0 + 1]; ++cp[n1 + 1]; ++cp[n2 + 1];
+                ++cp[(n0 < n1 ? n0 : n1) + 1];
+                ++cp[(n0 < n2 ? n0 : n2) + 1];
+                ++cp[(n1 < n2 ? n1 : n2) + 1];
+            }
+            for (std::size_t i = 0; i < nv; ++i) cp[i + 1] += cp[i];
+            std::vector<std::uint32_t> c_cur(c_ptr.begin(), c_ptr.begin() + static_cast<std::ptrdiff_t>(nv));
+            std::uint32_t* ccp = c_cur.data();
+            std::vector<RawFaTerm> raw(cp[nv]);
+            RawFaTerm* rp_raw = raw.data();
+            for (std::size_t fi = 0; fi < nf; ++fi) {
+                const AlignTri& t = tp[fi];
+                const auto fiu = static_cast<std::uint32_t>(fi);
+                auto sv = [&](int a, int b) {
+                    return t.area2 * (t.grad[a][0] * t.grad[b][0] + t.grad[a][1] * t.grad[b][1]);
+                };
+                const std::uint32_t nv3[3] = {inv_p[t.face[0]], inv_p[t.face[1]], inv_p[t.face[2]]};
+                rp_raw[ccp[nv3[0]]++] = {nv3[0], fiu, sv(0, 0)};
+                rp_raw[ccp[nv3[1]]++] = {nv3[1], fiu, sv(1, 1)};
+                rp_raw[ccp[nv3[2]]++] = {nv3[2], fiu, sv(2, 2)};
+                auto push_off = [&](int a, int b) {
+                    const std::uint32_t na = nv3[a], nb = nv3[b];
+                    const std::uint32_t c = na < nb ? na : nb;
+                    const std::uint32_t r = na < nb ? nb : na;
+                    rp_raw[ccp[c]++] = {r, fiu, sv(a, b)};
+                };
+                push_off(0, 1);
+                push_off(0, 2);
+                push_off(1, 2);
+            }
+            std::vector<std::uint32_t> col_ng(nv + 1, 0);
+            std::uint32_t* cng = col_ng.data();
+            fa_pool.parallel_chunks(nv, 1024, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+                for (std::size_t c = beg; c < end; ++c) {
+                    const std::uint32_t b = cp[c], e = cp[c + 1];
+                    if (b == e) continue;
+                    if (e - b > 1) {
+                        std::sort(rp_raw + b, rp_raw + e, [](const RawFaTerm& a, const RawFaTerm& b_t) {
+                            return a.new_row < b_t.new_row || (a.new_row == b_t.new_row && a.fi < b_t.fi);
+                        });
+                    }
+                    std::uint32_t cnt = 1;
+                    for (std::uint32_t p = b + 1; p < e; ++p) {
+                        if (rp_raw[p].new_row != rp_raw[p - 1].new_row) ++cnt;
+                    }
+                    cng[c + 1] = cnt;
+                }
+            });
+            for (std::size_t i = 0; i < nv; ++i) cng[i + 1] += cng[i];
+            fa_groups.resize(cng[nv]);
+            fa_refs.resize(cp[nv]);
+            dslot.resize(nv);
+            FaSlotGroup* fgp = fa_groups.data();
+            FaFaceRef* frp_s = fa_refs.data();
+            std::size_t* dsp = dslot.data();
+            fa_pool.parallel_chunks(nv, 1024, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+                for (std::size_t c = beg; c < end; ++c) {
+                    const auto cu = static_cast<std::uint32_t>(c);
+                    const std::uint32_t old_c = perm_p[c];
+                    const std::size_t ds_c = sym.lower_slot(cu, cu);
+                    dsp[old_c] = ds_c;
+                    const std::uint32_t b = cp[c], e = cp[c + 1];
+                    if (b == e) continue;
+                    std::uint32_t g = cng[c];
+                    std::uint32_t p = b;
+                    while (p < e) {
+                        const std::uint32_t r_cur = rp_raw[p].new_row;
+                        const std::uint32_t rb = p;
+                        double psum = 0.0;
+                        while (p < e && rp_raw[p].new_row == r_cur) {
+                            frp_s[p] = {rp_raw[p].fi, rp_raw[p].s};
+                            psum += rp_raw[p].s;
+                            ++p;
+                        }
+                        const std::size_t sl = (r_cur == cu) ? ds_c : sym.lower_slot(r_cur, cu);
+                        const std::uint8_t pin0 = (r_cur == pin0_new || cu == pin0_new) ? 1 : 0;
+                        fgp[g++] = {sl, rb, p, psum, pin0, (r_cur == cu) ? std::uint8_t{1} : std::uint8_t{0}, old_c};
+                    }
+                }
+            });
+        }
+
+        auto min_minor_sv = [&](const std::vector<UV>& x) -> double {
+            const std::size_t nt = (nf < 8192) ? 1 : std::clamp<std::size_t>(nf / 4096, 1, fa_pool.size());
+            std::vector<double> part(nt, std::numeric_limits<double>::infinity());
+            fa_pool.parallel_chunks(nf, 4096, [&](std::size_t tid, std::size_t, std::size_t beg, std::size_t end) {
+                double loc = std::numeric_limits<double>::infinity();
+                for (std::size_t fi = beg; fi < end; ++fi) {
+                    const auto [a, b, c, d] = tp[fi].jacobian(x);
+                    const double det = a * d - b * c;
+                    if (!(det > 0.0 && std::isfinite(det))) { part[tid] = -1.0; return; }
+                    const double p = a * a + b * b;
+                    const double s = c * c + d * d;
+                    const double r = a * c + b * d;
+                    const double gap = std::hypot(p - s, 2.0 * r);
+                    const double major = std::sqrt(0.5 * (p + s + gap));
+                    const double minor = major > 0.0 ? det / major : 0.0;
+                    if (!(minor > 0.0 && std::isfinite(minor))) { part[tid] = -1.0; return; }
+                    if (minor < loc) loc = minor;
+                }
+                part[tid] = loc;
+            });
+            return *std::min_element(part.begin(), part.end());
         };
 
         const double lam = opt.align_weight;
         auto compute_energy = [&](const std::vector<UV>& x) -> double {
+            const std::size_t nt = (nf < 8192) ? 1 : std::clamp<std::size_t>(nf / 4096, 1, fa_pool.size());
+            std::vector<long double> part(nt, 0.0L);
+            std::vector<std::uint8_t> bad(nt, 0);
+            fa_pool.parallel_chunks(nf, 4096, [&](std::size_t tid, std::size_t, std::size_t beg, std::size_t end) {
+                long double loc = 0.0L;
+                for (std::size_t fi = beg; fi < end; ++fi) {
+                    const AlignTri& t = tp[fi];
+                    const auto [a, b, c, d] = t.jacobian(x);
+                    const double det = a * d - b * c;
+                    if (!(det > 0.0 && std::isfinite(det))) { bad[tid] = 1; return; }
+                    const double frob2 = a * a + b * b + c * c + d * d;
+                    const double align2 = (a - 1.0) * (a - 1.0) + b * b + c * c + (d - 1.0) * (d - 1.0);
+                    loc += t.area2 * (frob2 * (1.0 + 1.0 / (det * det)) + lam * align2);
+                }
+                part[tid] = loc;
+            });
+            for (std::uint8_t fl : bad) if (fl) return std::numeric_limits<double>::infinity();
             long double total = 0.0L;
-            for (const auto& t : tris) {
-                const auto [a, b, c, d] = t.jacobian(x);
-                const double det = a * d - b * c;
-                if (!(det > 0.0 && std::isfinite(det))) return std::numeric_limits<double>::infinity();
-                const double frob2 = a * a + b * b + c * c + d * d;
-                const double align2 = (a - 1.0) * (a - 1.0) + b * b + c * c + (d - 1.0) * (d - 1.0);
-                total += t.area2 * (frob2 * (1.0 + 1.0 / (det * det)) + lam * align2);
-            }
+            for (long double v : part) total += v;
             return static_cast<double>(total);
         };
 
-        // Tier 1: Frame-Aligned Poisson seed (solve simultaneously for u and v with vertex 0 pinned).
-        std::vector<UV> uv(nv, {0.0, 0.0});
+        // Tier 1: Frame-Aligned Poisson seed (reusing precomputed fa_groups in parallel!).
         bool seed_ok = false;
         bool used_poisson = false;
+        double e_seed_cached = std::numeric_limits<double>::quiet_NaN();
         {
             std::vector<double> rhs_u(nv, 0.0), rhs_v(nv, 0.0);
             std::vector<double> sol_u(nv, 0.0), sol_v(nv, 0.0);
             bool solved = false;
             if (use_direct) {
                 detail::RealCholesky chol_p;
-                chol_p.prepare(sym);
-                chol_p.add_diagonal(0, 1.0);
-                for (const auto& t : tris) {
-                    for (int a = 0; a < 3; ++a) {
-                        const std::size_t va = t.face[a];
-                        if (va == 0) continue;
-                        rhs_u[va] += t.area2 * t.grad[a][0];
-                        rhs_v[va] += t.area2 * t.grad[a][1];
-                        for (int b = a; b < 3; ++b) {
-                            const std::size_t vb = t.face[b];
-                            if (vb == 0) continue;
-                            const double s = t.area2 * (t.grad[a][0] * t.grad[b][0] +
-                                                        t.grad[a][1] * t.grad[b][1]);
-                            if (a == b) chol_p.add_diagonal(va, s);
-                            else chol_p.scatter_symmetric(va, vb, s);
+                chol_p.prepare(sym, &fa_pool, true);
+                const std::uint32_t* vfp = fa_vf_ptr.data();
+                const FaVertFaceRef* vfrp = fa_vf_refs.data();
+                double* rup = rhs_u.data();
+                double* rvp = rhs_v.data();
+                fa_pool.parallel_chunks(nv, 2048, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+                    for (std::size_t v = beg; v < end; ++v) {
+                        if (v == 0) { rup[0] = 0.0; rvp[0] = 0.0; continue; }
+                        double su = 0.0, sv_y = 0.0;
+                        const std::uint32_t pe = vfp[v + 1];
+                        for (std::uint32_t p = vfp[v]; p < pe; ++p) {
+                            const auto& ref = vfrp[p];
+                            const AlignTri& t = tp[ref.fi];
+                            su += t.area2 * t.grad[ref.corner][0];
+                            sv_y += t.area2 * t.grad[ref.corner][1];
                         }
+                        rup[v] = su;
+                        rvp[v] = sv_y;
                     }
-                }
+                });
+                const FaSlotGroup* fgp = fa_groups.data();
+                const std::size_t ng = fa_groups.size();
+                fa_pool.parallel_chunks(ng, 4096, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+                    for (std::size_t g = beg; g < end; ++g) {
+                        const FaSlotGroup& fg = fgp[g];
+                        if (!fg.touches_pin0) chol_p.set_slot(fg.slot, fg.poisson_sum);
+                    }
+                });
+                chol_p.set_slot(dslot[0], 1.0);
                 if (chol_p.factor()) {
                     chol_p.solve2_into(rhs_u, rhs_v, sol_u, sol_v);
                     solved = true;
@@ -3291,7 +4920,10 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
                     }
                 }
                 if (seed_ok && !(min_minor_sv(uv) > 1e-6)) seed_ok = false;
-                if (seed_ok && !std::isfinite(compute_energy(uv))) seed_ok = false;
+                if (seed_ok) {
+                    e_seed_cached = compute_energy(uv);
+                    if (!std::isfinite(e_seed_cached)) seed_ok = false;
+                }
                 if (seed_ok) used_poisson = true;
             }
         }
@@ -3349,12 +4981,13 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
 
         // Tier 3: Adaptive geodesic dual-BFS bisection when conformal underflow or flips persist.
         if (!seed_ok) {
-            require(cur_original.mesh.faces.size() > 2,
+            require(orig_mesh_ref.faces.size() > 2,
                     "initial flattening seed contains flipped or singular faces on irreducible chart");
             report.used_poisson_seed = false;
-            auto children = bisect_component(cur_original);
+            ChartInput bisect_in = is_inplace ? ChartInput{mesh, normals} : std::move(cur_original);
+            auto children = bisect_component(bisect_in);
             for (std::size_t ci = children.size(); ci-- > 0;) {
-                work.push_back(std::move(children[ci]));
+                work.push_back({std::move(children[ci]), false, false});
             }
             continue;
         }
@@ -3362,39 +4995,66 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
         if (!used_poisson) report.used_poisson_seed = false;
         ++flattened_charts;
 
-        // Step B: Fibre-Aligned SLIM local-global iterations.
-        double e_cur = compute_energy(uv);
+        // If GPU plugin is configured and Tier-2 Tutte produced a valid seed, run SLIM on GPU!
+        bool tier2_gpu_done = false;
+        if (!gpu_fa_lib.empty()) {
+            detail::SurfaceCudaPlugin plugin(gpu_fa_lib);
+            if (plugin.fibre_slim != nullptr) {
+                std::vector<std::int32_t> h_faces(nf * 3);
+                std::vector<double> h_grad(nf * 6), h_area2(nf), h_seed(nv * 2), h_out_uv(nv * 2, 0.0);
+                for (std::size_t fi = 0; fi < nf; ++fi) {
+                    const AlignTri& t = tp[fi];
+                    h_faces[3 * fi + 0] = static_cast<std::int32_t>(t.face[0]);
+                    h_faces[3 * fi + 1] = static_cast<std::int32_t>(t.face[1]);
+                    h_faces[3 * fi + 2] = static_cast<std::int32_t>(t.face[2]);
+                    for (int k = 0; k < 3; ++k) {
+                        h_grad[6 * fi + 2 * k + 0] = t.grad[k][0];
+                        h_grad[6 * fi + 2 * k + 1] = t.grad[k][1];
+                    }
+                    h_area2[fi] = t.area2;
+                }
+                for (std::size_t i = 0; i < nv; ++i) {
+                    h_seed[2 * i + 0] = uv[i][0];
+                    h_seed[2 * i + 1] = uv[i][1];
+                }
+                wf_cuda_fibre_slim_in_v1 fin{};
+                fin.struct_size = sizeof(fin);
+                fin.device = -1;
+                fin.precision_mode = detail::parse_surface_precision(opt.precision);
+                fin.nv = nv;
+                fin.nf = nf;
+                fin.faces = h_faces.data();
+                fin.grad = h_grad.data();
+                fin.area2 = h_area2.data();
+                fin.seed_uv = h_seed.data();
+                fin.align_weight = opt.align_weight;
+                fin.max_iterations = static_cast<std::uint32_t>(opt.iterations);
+                fin.rtol = opt.rtol;
+                wf_cuda_fibre_slim_out_v1 fout{};
+                fout.struct_size = sizeof(fout);
+                fout.out_uv = h_out_uv.data();
+                char err[512]{};
+                if (plugin.fibre_slim(&fin, &fout, err, sizeof(err)) == 0) {
+                    for (std::size_t i = 0; i < nv; ++i) uv[i] = {h_out_uv[2 * i], h_out_uv[2 * i + 1]};
+                    report.initial_energy += fout.initial_energy;
+                    report.final_energy += fout.final_energy;
+                    report.iterations = std::max<std::size_t>(report.iterations, fout.iterations);
+                    report.converged = report.converged && (fout.converged != 0);
+                    tier2_gpu_done = true;
+                }
+            }
+        }
+
+        if (!tier2_gpu_done) {
+        // Step B: Fibre-Aligned SLIM local-global iterations (reusing precomputed fa_groups & dslot!).
+        double e_cur = std::isfinite(e_seed_cached) ? e_seed_cached : compute_energy(uv);
         require(std::isfinite(e_cur), "initial flattening seed contains flipped or singular faces");
         report.initial_energy += e_cur;
 
         const bool use_direct_slim = use_direct;
         detail::Block2x2Cholesky chol_s;
-        struct TriSlots {
-            std::array<double, 6> s{};
-            std::array<std::size_t, 6> slot{};
-        };
-        std::vector<TriSlots> tslots;
-        std::vector<std::size_t> dslot;
         if (use_direct_slim) {
-            chol_s.prepare(sym);
-            tslots.resize(nf);
-            for (std::size_t fi = 0; fi < nf; ++fi) {
-                const auto& t = tris[fi];
-                auto sv = [&](int a, int b) {
-                    return t.area2 * (t.grad[a][0] * t.grad[b][0] + t.grad[a][1] * t.grad[b][1]);
-                };
-                tslots[fi].s = {sv(0, 0), sv(1, 1), sv(2, 2), sv(0, 1), sv(0, 2), sv(1, 2)};
-                tslots[fi].slot = {
-                    chol_s.slot_index(t.face[0], t.face[0]),
-                    chol_s.slot_index(t.face[1], t.face[1]),
-                    chol_s.slot_index(t.face[2], t.face[2]),
-                    chol_s.slot_index(t.face[0], t.face[1]),
-                    chol_s.slot_index(t.face[0], t.face[2]),
-                    chol_s.slot_index(t.face[1], t.face[2]),
-                };
-            }
-            dslot.resize(nv);
-            for (std::size_t i = 0; i < nv; ++i) dslot[i] = chol_s.slot_index(i, i);
+            chol_s.prepare(sym, &fa_pool, false);
         }
 
         constexpr double kProx = 1e-5;
@@ -3469,80 +5129,102 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
 
         std::size_t comp_iters = 0;
         bool comp_conv = false;
+        std::vector<std::array<double, 6>> face_rhs(nf);
 
         for (std::size_t iter = 0; iter < opt.iterations; ++iter) {
-            std::fill(rhs.begin(), rhs.end(), UV{0.0, 0.0});
-            std::fill(vdiag.begin(), vdiag.end(), 0.0);
-            if (use_direct_slim) chol_s.clear_values();
+            auto* frhs = face_rhs.data();
+            fa_pool.parallel_chunks(nf, 2048, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+                for (std::size_t fi = beg; fi < end; ++fi) {
+                    AlignTri& t = tp[fi];
+                    const auto [a, b, c, d] = t.jacobian(uv);
+                    const double p = a * a + b * b;
+                    const double s = c * c + d * d;
+                    const double r = a * c + b * d;
+                    const double gap = std::hypot(p - s, 2.0 * r);
+                    const double major = std::sqrt(0.5 * (p + s + gap));
+                    const double minor = (a * d - b * c) / major;
+                    require(std::isfinite(major) && std::isfinite(minor) && minor > 0.0,
+                            "singular Jacobian in fibre-aligned SLIM");
+                    const double w1 = sd_weight(major);
+                    const double w2 = sd_weight(minor);
+                    const double mid = 0.5 * (w1 + w2);
+                    const double half = 0.5 * (w1 - w2);
+                    const double xx = gap > 0.0 ? (p - s) / gap : 1.0;
+                    const double xy = gap > 0.0 ? 2.0 * r / gap : 0.0;
+                    const double qxx = mid + half * xx;
+                    const double qxy = half * xy;
+                    const double qyy = mid - half * xx;
+                    t.qxx = qxx + lam;
+                    t.qxy = qxy;
+                    t.qyy = qyy + lam;
 
-            for (std::size_t fi = 0; fi < nf; ++fi) {
-                auto& t = tris[fi];
-                const auto [a, b, c, d] = t.jacobian(uv);
-                const double p = a * a + b * b;
-                const double s = c * c + d * d;
-                const double r = a * c + b * d;
-                const double gap = std::hypot(p - s, 2.0 * r);
-                const double major = std::sqrt(0.5 * (p + s + gap));
-                const double minor = (a * d - b * c) / major;
-                require(std::isfinite(major) && std::isfinite(minor) && minor > 0.0,
-                        "singular Jacobian in fibre-aligned SLIM");
-                const double w1 = sd_weight(major);
-                const double w2 = sd_weight(minor);
-                const double mid = 0.5 * (w1 + w2);
-                const double half = 0.5 * (w1 - w2);
-                const double xx = gap > 0.0 ? (p - s) / gap : 1.0;
-                const double xy = gap > 0.0 ? 2.0 * r / gap : 0.0;
-                const double qxx = mid + half * xx;
-                const double qxy = half * xy;
-                const double qyy = mid - half * xx;
-                t.qxx = qxx + lam;
-                t.qxy = qxy;
-                t.qyy = qyy + lam;
-
-                const double nrot = std::hypot(a + d, c - b);
-                const double co = (a + d) / nrot;
-                const double si = (c - b) / nrot;
-                // Displacement RHS: area2 * (Q*(R - J) + lam*(I - J))
-                const double d00 = co - a, d01 = -si - b, d10 = si - c, d11 = co - d;
-                const double r0x = qxx * d00 + qxy * d10 + lam * (1.0 - a);
-                const double r0y = qxy * d00 + qyy * d10 + lam * (-c);
-                const double r1x = qxx * d01 + qxy * d11 + lam * (-b);
-                const double r1y = qxy * d01 + qyy * d11 + lam * (1.0 - d);
-                for (int k = 0; k < 3; ++k) {
-                    const auto [gx, gy] = t.grad[k];
-                    rhs[t.face[k]][0] += t.area2 * (r0x * gx + r1x * gy);
-                    rhs[t.face[k]][1] += t.area2 * (r0y * gx + r1y * gy);
-                }
-                if (use_direct_slim) {
-                    const auto& ts = tslots[fi];
-                    for (int m = 0; m < 6; ++m) {
-                        chol_s.scatter_symmetric_2x2(ts.slot[m], ts.s[m] * t.qxx,
-                                                     ts.s[m] * t.qxy, ts.s[m] * t.qyy);
-                    }
+                    const double nrot = std::hypot(a + d, c - b);
+                    const double co = (a + d) / nrot;
+                    const double si = (c - b) / nrot;
+                    const double d00 = co - a, d01 = -si - b, d10 = si - c, d11 = co - d;
+                    const double r0x = qxx * d00 + qxy * d10 + lam * (1.0 - a);
+                    const double r0y = qxy * d00 + qyy * d10 + lam * (-c);
+                    const double r1x = qxx * d01 + qxy * d11 + lam * (-b);
+                    const double r1y = qxy * d01 + qyy * d11 + lam * (1.0 - d);
+                    auto& out_r = frhs[fi];
                     for (int k = 0; k < 3; ++k) {
-                        vdiag[t.face[k]] += ts.s[k] * (t.qxx + t.qyy);
+                        const auto [gx, gy] = t.grad[k];
+                        out_r[2 * k] = t.area2 * (r0x * gx + r1x * gy);
+                        out_r[2 * k + 1] = t.area2 * (r0y * gx + r1y * gy);
                     }
                 }
-            }
+            });
+
+            UV* rhsp = rhs.data();
+            double* vdp = vdiag.data();
+            const std::uint32_t* vfp = fa_vf_ptr.data();
+            const FaVertFaceRef* vfrp = fa_vf_refs.data();
+            fa_pool.parallel_chunks(nv, 2048, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+                for (std::size_t v = beg; v < end; ++v) {
+                    double r0 = 0.0, r1 = 0.0;
+                    const std::uint32_t pe = vfp[v + 1];
+                    for (std::uint32_t p = vfp[v]; p < pe; ++p) {
+                        const auto& ref = vfrp[p];
+                        const auto& fr = frhs[ref.fi];
+                        r0 += fr[2 * ref.corner];
+                        r1 += fr[2 * ref.corner + 1];
+                    }
+                    rhsp[v] = {r0, r1};
+                }
+            });
 
             if (use_direct_slim) {
+                const FaSlotGroup* fgp = fa_groups.data();
+                const FaFaceRef* frp_s = fa_refs.data();
+                const std::size_t ng = fa_groups.size();
+                auto scatter_direct_mat = [&](double mult) {
+                    chol_s.clear_values();
+                    fa_pool.parallel_chunks(ng, 4096, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+                        for (std::size_t g = beg; g < end; ++g) {
+                            const FaSlotGroup& fg = fgp[g];
+                            double a00 = 0.0, a01 = 0.0, a11 = 0.0;
+                            for (std::uint32_t p = fg.ref_beg; p < fg.ref_end; ++p) {
+                                const FaFaceRef& ref = frp_s[p];
+                                const AlignTri& t = tp[ref.fi];
+                                const double s = ref.s;
+                                a00 += s * t.qxx;
+                                a01 += s * t.qxy;
+                                a11 += s * t.qyy;
+                            }
+                            if (fg.is_diag) {
+                                const double qtr = a00 + a11;
+                                vdp[fg.diag_old_v] = qtr;
+                                const double reg = kProx + mult * qtr;
+                                a00 += reg;
+                                a11 += reg;
+                            }
+                            chol_s.set_symmetric_2x2(fg.slot, a00, a01, a11);
+                        }
+                    });
+                };
                 bool factor_ok = false;
                 for (double mult : {1e-8, 1e-6, 1e-4, 1e-2}) {
-                    if (mult > 1e-8) {
-                        chol_s.clear_values();
-                        for (std::size_t fi = 0; fi < nf; ++fi) {
-                            const auto& t = tris[fi];
-                            const auto& ts = tslots[fi];
-                            for (int m = 0; m < 6; ++m) {
-                                chol_s.scatter_symmetric_2x2(ts.slot[m], ts.s[m] * t.qxx,
-                                                             ts.s[m] * t.qxy, ts.s[m] * t.qyy);
-                            }
-                        }
-                    }
-                    for (std::size_t i = 0; i < nv; ++i) {
-                        const double reg = kProx + mult * vdiag[i];
-                        chol_s.scatter_symmetric_2x2(dslot[i], reg, 0.0, reg);
-                    }
+                    scatter_direct_mat(mult);
                     if (chol_s.factor()) {
                         factor_ok = true;
                         break;
@@ -3554,13 +5236,18 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
                 solve_block_amg();
             }
 
-            double step = flip_free_step(tris, uv, du);
+            double step = flip_free_step(tris, uv, du, &fa_pool);
             double e_next = e_cur;
             bool accepted = false;
             for (int bt = 0; bt < 24 && step > 1e-12; ++bt) {
-                for (std::size_t i = 0; i < nv; ++i) {
-                    cand[i] = {uv[i][0] + step * du[i][0], uv[i][1] + step * du[i][1]};
-                }
+                UV* cp = cand.data();
+                const UV* up = uv.data();
+                const UV* dup = du.data();
+                fa_pool.parallel_chunks(nv, 8192, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+                    for (std::size_t i = beg; i < end; ++i) {
+                        cp[i] = {up[i][0] + step * dup[i][0], up[i][1] + step * dup[i][1]};
+                    }
+                });
                 e_next = compute_energy(cand);
                 if (std::isfinite(e_next) && e_next < e_cur) {
                     uv.swap(cand);
@@ -3584,30 +5271,51 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
         report.iterations = std::max(report.iterations, comp_iters);
         report.converged = report.converged && comp_conv;
         report.final_energy += e_cur;
+        }  // end if (!tier2_gpu_done)
+        }  // end if (!gpu_done)
 
-        // Collect quality metrics before translation-only packing.
-        for (const auto& t : tris) {
-            const auto [a, b, c, d] = t.jacobian(uv);
-            const double det = a * d - b * c;
-            if (!(det > 0.0 && std::isfinite(det))) ++report.flipped_faces;
-            const double p = a * a + b * b;
-            const double s = c * c + d * d;
-            const double r = a * c + b * d;
-            const double gap = std::hypot(p - s, 2.0 * r);
-            const double s1 = std::sqrt(std::max(0.0, 0.5 * (p + s + gap)));
-            const double s2 = s1 > 0.0 ? det / s1 : 0.0;
-            stretches.push_back(std::max(std::abs(s1 - 1.0), std::abs(s2 - 1.0)));
+        // Collect quality metrics in parallel before translation-only packing.
+        {
+            const std::size_t old_st = stretches.size();
+            stretches.resize(old_st + nf);
+            std::vector<double> loc_ortho(nf, -1.0), loc_aspect(nf, -1.0), loc_angle(nf, -1.0);
+            const std::size_t nt = (nf < 8192) ? 1 : std::clamp<std::size_t>(nf / 4096, 1, fa_pool.size());
+            std::vector<std::size_t> flp_cnt(nt, 0);
+            fa_pool.parallel_chunks(nf, 4096, [&](std::size_t tid, std::size_t, std::size_t beg, std::size_t end) {
+                std::size_t flp = 0;
+                for (std::size_t fi = beg; fi < end; ++fi) {
+                    const auto [a, b, c, d] = tp[fi].jacobian(uv);
+                    const double det = a * d - b * c;
+                    if (!(det > 0.0 && std::isfinite(det))) ++flp;
+                    const double p = a * a + b * b;
+                    const double s = c * c + d * d;
+                    const double r = a * c + b * d;
+                    const double gap = std::hypot(p - s, 2.0 * r);
+                    const double s1 = std::sqrt(std::max(0.0, 0.5 * (p + s + gap)));
+                    const double s2 = s1 > 0.0 ? det / s1 : 0.0;
+                    stretches[old_st + fi] = std::max(std::abs(s1 - 1.0), std::abs(s2 - 1.0));
 
-            const double len_h = std::hypot(a, c);
-            const double len_v = std::hypot(b, d);
-            if (len_h > 1e-12 && len_v > 1e-12) {
-                const double cos_ang = std::clamp((a * b + c * d) / (len_h * len_v), -1.0, 1.0);
-                const double ang_deg = std::acos(cos_ang) * (180.0 / kPi);
-                ortho_errs.push_back(std::abs(90.0 - ang_deg));
-                aspect_errs.push_back(std::abs(len_h / len_v - 1.0));
-                const double ah = std::abs(std::atan2(c, a)) * (180.0 / kPi);
-                const double av = std::abs(std::atan2(-b, d)) * (180.0 / kPi);
-                angle_errs.push_back(std::max(ah, av));
+                    const double len_h = std::hypot(a, c);
+                    const double len_v = std::hypot(b, d);
+                    if (len_h > 1e-12 && len_v > 1e-12) {
+                        const double cos_ang = std::clamp((a * b + c * d) / (len_h * len_v), -1.0, 1.0);
+                        const double ang_deg = std::acos(cos_ang) * (180.0 / kPi);
+                        loc_ortho[fi] = std::abs(90.0 - ang_deg);
+                        loc_aspect[fi] = std::abs(len_h / len_v - 1.0);
+                        const double ah = std::abs(std::atan2(c, a)) * (180.0 / kPi);
+                        const double av = std::abs(std::atan2(-b, d)) * (180.0 / kPi);
+                        loc_angle[fi] = std::max(ah, av);
+                    }
+                }
+                flp_cnt[tid] = flp;
+            });
+            for (std::size_t fc : flp_cnt) report.flipped_faces += fc;
+            for (std::size_t fi = 0; fi < nf; ++fi) {
+                if (loc_ortho[fi] >= 0.0) {
+                    ortho_errs.push_back(loc_ortho[fi]);
+                    aspect_errs.push_back(loc_aspect[fi]);
+                    angle_errs.push_back(loc_angle[fi]);
+                }
             }
         }
 
@@ -3620,15 +5328,30 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
             max_u = std::max(max_u, p[0]);
             min_v = std::min(min_v, p[1]);
         }
-        const std::size_t v_base = packed_mesh.vertices.size();
-        for (std::size_t i = 0; i < nv; ++i) {
-            packed_mesh.vertices.push_back(comp.vertices[i]);
-            packed_mesh.uv.push_back({uv[i][0] - min_u + cursor_u, uv[i][1] - min_v});
+        if (is_inplace && !has_cut_disk && flattened_charts == 1 && work.empty()) {
+            UV* uvp = uv.data();
+            fa_pool.parallel_chunks(nv, 8192, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+                for (std::size_t i = beg; i < end; ++i) {
+                    uvp[i][0] -= min_u;
+                    uvp[i][1] -= min_v;
+                }
+            });
+            mesh.uv = std::move(uv);
+            wrote_inplace_uv = true;
+        } else {
+            const std::size_t v_base = packed_mesh.vertices.size();
+            packed_mesh.vertices.reserve(v_base + nv);
+            packed_mesh.uv.reserve(v_base + nv);
+            packed_mesh.faces.reserve(packed_mesh.faces.size() + nf);
+            for (std::size_t i = 0; i < nv; ++i) {
+                packed_mesh.vertices.push_back(comp.vertices[i]);
+                packed_mesh.uv.push_back({uv[i][0] - min_u + cursor_u, uv[i][1] - min_v});
+            }
+            for (const auto& f : comp.faces) {
+                packed_mesh.faces.push_back({v_base + f[0], v_base + f[1], v_base + f[2]});
+            }
+            cursor_u += (max_u - min_u) + pack_margin;
         }
-        for (const auto& f : comp.faces) {
-            packed_mesh.faces.push_back({v_base + f[0], v_base + f[1], v_base + f[2]});
-        }
-        cursor_u += (max_u - min_u) + pack_margin;
     }
 
     report.components = flattened_charts;
@@ -3645,12 +5368,13 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
     }
 
     // Update mesh UVs/vertices/faces. If no component needed cutting, vertex count matches caller's normals.
-    mesh = std::move(packed_mesh);
+    if (!wrote_inplace_uv) mesh = std::move(packed_mesh);
     return report;
 }
 
 Grid rasterize_smooth_grid(const Mesh& mesh, const std::vector<Vec>& normals,
-                           double pitch_um, std::size_t max_pixels) {
+                           double pitch_um, std::size_t max_pixels,
+                           const Path* cuda_surface) {
     require_arg(!mesh.vertices.empty() && !mesh.faces.empty(), "cannot rasterize empty mesh");
     require_arg(mesh.uv.size() == mesh.vertices.size(), "mesh lacks per-vertex UV coordinates");
     require_arg(normals.size() == mesh.vertices.size(), "normals size mismatch");
@@ -3673,88 +5397,167 @@ Grid rasterize_smooth_grid(const Mesh& mesh, const std::vector<Vec>& normals,
         2, static_cast<std::size_t>(std::ceil((max_v - min_v) / pitch_um)) + 1);
     require(width <= max_pixels / height, "raster dimensions exceed max_pixels budget");
 
-    constexpr std::size_t kStripRows = 64;
-    const std::size_t num_strips = (height + kStripRows - 1) / kStripRows;
+    if (cuda_surface && !cuda_surface->empty()) {
+        detail::SurfaceCudaPlugin plugin(*cuda_surface);
+        require(plugin.rasterize != nullptr, "GPU surface plugin missing wf_cuda_rasterize_v1");
+        const std::size_t nv = mesh.vertices.size();
+        const std::size_t nf = mesh.faces.size();
+        std::vector<double> h_v(nv * 3), h_n(nv * 3), h_uv(nv * 2);
+        std::vector<std::int32_t> h_f(nf * 3);
+        for (std::size_t i = 0; i < nv; ++i) {
+            h_v[3 * i + 0] = mesh.vertices[i][0];
+            h_v[3 * i + 1] = mesh.vertices[i][1];
+            h_v[3 * i + 2] = mesh.vertices[i][2];
+            h_n[3 * i + 0] = normals[i][0];
+            h_n[3 * i + 1] = normals[i][1];
+            h_n[3 * i + 2] = normals[i][2];
+            h_uv[2 * i + 0] = mesh.uv[i][0];
+            h_uv[2 * i + 1] = mesh.uv[i][1];
+        }
+        for (std::size_t fi = 0; fi < nf; ++fi) {
+            h_f[3 * fi + 0] = static_cast<std::int32_t>(mesh.faces[fi][0]);
+            h_f[3 * fi + 1] = static_cast<std::int32_t>(mesh.faces[fi][1]);
+            h_f[3 * fi + 2] = static_cast<std::int32_t>(mesh.faces[fi][2]);
+        }
+        const std::size_t pixels = height * width;
+        Grid grid;
+        grid.xyz = {{height, width, 3}, std::vector<double>(pixels * 3), "<f8"};
+        grid.normals = {{height, width, 3}, std::vector<double>(pixels * 3), "<f8"};
+        grid.mask = {{height, width}, std::vector<double>(pixels, 0.0), "|b1"};
+        wf_cuda_rasterize_in_v1 rin{};
+        rin.struct_size = sizeof(rin);
+        rin.device = -1;
+        rin.nv = nv;
+        rin.nf = nf;
+        rin.vertices = h_v.data();
+        rin.normals = h_n.data();
+        rin.uv = h_uv.data();
+        rin.faces = h_f.data();
+        rin.min_u = min_u;
+        rin.min_v = min_v;
+        rin.pitch_um = pitch_um;
+        rin.width = width;
+        rin.height = height;
+        wf_cuda_rasterize_out_v1 rout{};
+        rout.struct_size = sizeof(rout);
+        rout.out_xyz = grid.xyz.data.data();
+        rout.out_normals = grid.normals.data.data();
+        rout.out_mask = grid.mask.data.data();
+        char err[512]{};
+        if (plugin.rasterize(&rin, &rout, err, sizeof(err)) != 0) {
+            err[sizeof(err) - 1] = '\0';
+            throw std::runtime_error(std::string("GPU rasterize failed: ") + err);
+        }
+        return grid;
+    }
+
+    const double inv_pitch = 1.0 / pitch_um;
+    const std::size_t strip_rows = std::clamp<std::size_t>((height + 15) / 16, 4, 64);
+    const std::size_t num_strips = (height + strip_rows - 1) / strip_rows;
     std::vector<std::vector<std::size_t>> strip_tris(num_strips);
-    for (std::size_t fi = 0; fi < mesh.faces.size(); ++fi) {
-        const auto& f = mesh.faces[fi];
-        const double v0 = (mesh.uv[f[0]][1] - min_v) / pitch_um;
-        const double v1 = (mesh.uv[f[1]][1] - min_v) / pitch_um;
-        const double v2 = (mesh.uv[f[2]][1] - min_v) / pitch_um;
+    const Face* fp = mesh.faces.data();
+    const UV* uvp = mesh.uv.data();
+    const Vec* vp = mesh.vertices.data();
+    const Vec* np = normals.data();
+    const std::size_t nf = mesh.faces.size();
+    const double max_h = static_cast<double>(height - 1);
+    const double max_w = static_cast<double>(width - 1);
+    for (std::size_t fi = 0; fi < nf; ++fi) {
+        const Face& f = fp[fi];
+        const double v0 = (uvp[f[0]][1] - min_v) * inv_pitch;
+        const double v1 = (uvp[f[1]][1] - min_v) * inv_pitch;
+        const double v2 = (uvp[f[2]][1] - min_v) * inv_pitch;
         const double rmin = std::min({v0, v1, v2});
         const double rmax = std::max({v0, v1, v2});
-        const std::size_t s0 = static_cast<std::size_t>(std::clamp(std::floor(rmin), 0.0, static_cast<double>(height - 1))) / kStripRows;
-        const std::size_t s1 = static_cast<std::size_t>(std::clamp(std::ceil(rmax), 0.0, static_cast<double>(height - 1))) / kStripRows;
+        const std::size_t s0 = static_cast<std::size_t>(std::clamp(std::floor(rmin), 0.0, max_h)) / strip_rows;
+        const std::size_t s1 = static_cast<std::size_t>(std::clamp(std::ceil(rmax), 0.0, max_h)) / strip_rows;
         for (std::size_t s = s0; s <= s1; ++s) strip_tris[s].push_back(fi);
     }
 
     const double nan = std::numeric_limits<double>::quiet_NaN();
     const std::size_t pixels = height * width;
     Grid grid;
-    grid.xyz = {{height, width, 3}, std::vector<double>(pixels * 3, nan), "<f8"};
-    grid.normals = {{height, width, 3}, std::vector<double>(pixels * 3, nan), "<f8"};
+    grid.xyz = {{height, width, 3}, std::vector<double>(pixels * 3), "<f8"};
+    grid.normals = {{height, width, 3}, std::vector<double>(pixels * 3), "<f8"};
     grid.mask = {{height, width}, std::vector<double>(pixels, 0.0), "|b1"};
+    double* xyz_p = grid.xyz.data.data();
+    double* nrm_p = grid.normals.data.data();
+    double* msk_p = grid.mask.data.data();
 
-    detail::parallel_chunks(num_strips, 1, [&](std::size_t, std::size_t, std::size_t sb, std::size_t se) {
+    detail::ScopedPool rast_pool(16);
+    rast_pool.parallel_chunks(num_strips, 1, [&](std::size_t, std::size_t, std::size_t sb, std::size_t se) {
         for (std::size_t s = sb; s < se; ++s) {
-            const std::size_t row_lo = s * kStripRows;
-            const std::size_t row_hi = std::min(row_lo + kStripRows, height);
+            const std::size_t row_lo = s * strip_rows;
+            const std::size_t row_hi = std::min(row_lo + strip_rows, height);
+            const std::size_t p_lo = row_lo * width;
+            const std::size_t p_hi = row_hi * width;
+            std::fill(xyz_p + p_lo * 3, xyz_p + p_hi * 3, nan);
+            std::fill(nrm_p + p_lo * 3, nrm_p + p_hi * 3, nan);
             for (std::size_t fi : strip_tris[s]) {
-                const auto& f = mesh.faces[fi];
-                const double ax = (mesh.uv[f[0]][0] - min_u) / pitch_um;
-                const double ay = (mesh.uv[f[0]][1] - min_v) / pitch_um;
-                const double bx = (mesh.uv[f[1]][0] - min_u) / pitch_um;
-                const double by = (mesh.uv[f[1]][1] - min_v) / pitch_um;
-                const double cx = (mesh.uv[f[2]][0] - min_u) / pitch_um;
-                const double cy = (mesh.uv[f[2]][1] - min_v) / pitch_um;
-                const double det = (bx - ax) * (cy - ay) - (by - ay) * (cx - ax);
+                const Face& f = fp[fi];
+                const double ax = (uvp[f[0]][0] - min_u) * inv_pitch;
+                const double ay = (uvp[f[0]][1] - min_v) * inv_pitch;
+                const double bx = (uvp[f[1]][0] - min_u) * inv_pitch;
+                const double by = (uvp[f[1]][1] - min_v) * inv_pitch;
+                const double cx = (uvp[f[2]][0] - min_u) * inv_pitch;
+                const double cy = (uvp[f[2]][1] - min_v) * inv_pitch;
+                const double bax = bx - ax, bay = by - ay;
+                const double cax = cx - ax, cay = cy - ay;
+                const double det = bax * cay - bay * cax;
                 if (!(std::abs(det) > 1e-24)) continue;
                 const double inv_det = 1.0 / det;
-                const std::size_t r0 = std::max(row_lo, static_cast<std::size_t>(std::clamp(std::floor(std::min({ay, by, cy})), 0.0, static_cast<double>(height - 1))));
-                const std::size_t r1 = std::min(row_hi - 1, static_cast<std::size_t>(std::clamp(std::ceil(std::max({ay, by, cy})), 0.0, static_cast<double>(height - 1))));
-                const std::size_t c0 = static_cast<std::size_t>(std::clamp(std::floor(std::min({ax, bx, cx})), 0.0, static_cast<double>(width - 1)));
-                const std::size_t c1 = static_cast<std::size_t>(std::clamp(std::ceil(std::max({ax, bx, cx})), 0.0, static_cast<double>(width - 1)));
-                const Vec& p0 = mesh.vertices[f[0]];
-                const Vec& p1 = mesh.vertices[f[1]];
-                const Vec& p2 = mesh.vertices[f[2]];
-                const Vec& n0 = normals[f[0]];
-                const Vec& n1 = normals[f[1]];
-                const Vec& n2 = normals[f[2]];
+                const double dw1_dc = cay * inv_det;
+                const double dw2_dc = -bay * inv_det;
+                const std::size_t r0 = std::max(row_lo, static_cast<std::size_t>(std::clamp(std::floor(std::min({ay, by, cy})), 0.0, max_h)));
+                const std::size_t r1 = std::min(row_hi - 1, static_cast<std::size_t>(std::clamp(std::ceil(std::max({ay, by, cy})), 0.0, max_h)));
+                const std::size_t c0 = static_cast<std::size_t>(std::clamp(std::floor(std::min({ax, bx, cx})), 0.0, max_w));
+                const std::size_t c1 = static_cast<std::size_t>(std::clamp(std::ceil(std::max({ax, bx, cx})), 0.0, max_w));
+                const Vec& p0 = vp[f[0]];
+                const Vec& p1 = vp[f[1]];
+                const Vec& p2 = vp[f[2]];
+                const Vec& n0 = np[f[0]];
+                const Vec& n1 = np[f[1]];
+                const Vec& n2 = np[f[2]];
                 for (std::size_t r = r0; r <= r1; ++r) {
-                    const double py = static_cast<double>(r);
-                    for (std::size_t c = c0; c <= c1; ++c) {
-                        const std::size_t pid = r * width + c;
-                        if (grid.mask.data[pid] > 0.0) continue;
-                        const double px = static_cast<double>(c);
-                        double w1 = ((px - ax) * (cy - ay) - (py - ay) * (cx - ax)) * inv_det;
-                        double w2 = ((bx - ax) * (py - ay) - (by - ay) * (px - ax)) * inv_det;
+                    const double dy = static_cast<double>(r) - ay;
+                    const double dx0 = static_cast<double>(c0) - ax;
+                    double w1_cur = (dx0 * cay - dy * cax) * inv_det;
+                    double w2_cur = (bax * dy - bay * dx0) * inv_det;
+                    std::size_t pid = r * width + c0;
+                    for (std::size_t c = c0; c <= c1; ++c, ++pid, w1_cur += dw1_dc, w2_cur += dw2_dc) {
+                        if (msk_p[pid] > 0.0) continue;
+                        double w1 = w1_cur;
+                        double w2 = w2_cur;
                         double w0 = 1.0 - w1 - w2;
                         if (w0 < -1e-9 || w1 < -1e-9 || w2 < -1e-9) continue;
-                        w0 = std::max(0.0, w0);
-                        w1 = std::max(0.0, w1);
-                        w2 = std::max(0.0, w2);
+                        if (w0 < 0.0) w0 = 0.0;
+                        if (w1 < 0.0) w1 = 0.0;
+                        if (w2 < 0.0) w2 = 0.0;
                         const double ws = w0 + w1 + w2;
                         if (!(ws > 0.0)) continue;
-                        w0 /= ws;
-                        w1 /= ws;
-                        w2 /= ws;
-                        const Vec xyz{
-                            w0 * p0[0] + w1 * p1[0] + w2 * p2[0],
-                            w0 * p0[1] + w1 * p1[1] + w2 * p2[1],
-                            w0 * p0[2] + w1 * p1[2] + w2 * p2[2],
-                        };
-                        const Vec nrm = normalize_or(Vec{
-                            w0 * n0[0] + w1 * n1[0] + w2 * n2[0],
-                            w0 * n0[1] + w1 * n1[1] + w2 * n2[1],
-                            w0 * n0[2] + w1 * n1[2] + w2 * n2[2],
-                        }, {0.0, 0.0, 1.0});
-                        grid.xyz.data[pid * 3 + 0] = xyz[0];
-                        grid.xyz.data[pid * 3 + 1] = xyz[1];
-                        grid.xyz.data[pid * 3 + 2] = xyz[2];
-                        grid.normals.data[pid * 3 + 0] = nrm[0];
-                        grid.normals.data[pid * 3 + 1] = nrm[1];
-                        grid.normals.data[pid * 3 + 2] = nrm[2];
-                        grid.mask.data[pid] = 1.0;
+                        const double inv_ws = 1.0 / ws;
+                        w0 *= inv_ws;
+                        w1 *= inv_ws;
+                        w2 *= inv_ws;
+                        const std::size_t o3 = pid * 3;
+                        xyz_p[o3 + 0] = w0 * p0[0] + w1 * p1[0] + w2 * p2[0];
+                        xyz_p[o3 + 1] = w0 * p0[1] + w1 * p1[1] + w2 * p2[1];
+                        xyz_p[o3 + 2] = w0 * p0[2] + w1 * p1[2] + w2 * p2[2];
+                        const double nx_v = w0 * n0[0] + w1 * n1[0] + w2 * n2[0];
+                        const double ny_v = w0 * n0[1] + w1 * n1[1] + w2 * n2[1];
+                        const double nz_v = w0 * n0[2] + w1 * n1[2] + w2 * n2[2];
+                        const double n2 = nx_v * nx_v + ny_v * ny_v + nz_v * nz_v;
+                        if (n2 > 1e-24 && std::isfinite(n2)) {
+                            const double inv_n = 1.0 / std::sqrt(n2);
+                            nrm_p[o3 + 0] = nx_v * inv_n;
+                            nrm_p[o3 + 1] = ny_v * inv_n;
+                            nrm_p[o3 + 2] = nz_v * inv_n;
+                        } else {
+                            nrm_p[o3 + 0] = 0.0;
+                            nrm_p[o3 + 1] = 0.0;
+                            nrm_p[o3 + 2] = 1.0;
+                        }
+                        msk_p[pid] = 1.0;
                     }
                 }
             }
@@ -3805,8 +5608,14 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
     std::vector<double> target(pixels, 0.0), data_w(pixels, 0.0);
     std::vector<double> s_cur(pixels, 0.0);
 
+    GaussianKernelLut g_lut;
+    const std::size_t max_scan_pts =
+        static_cast<std::size_t>(std::ceil(2.0 * opt.pixel_max_shift_um / std::max(ds, 1e-6))) + 16;
+    g_lut.build(ds, opt.ct_sigma_um, std::max<std::size_t>(128, max_scan_pts));
+
     detail::parallel_chunks(h, 8, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
         BrickSampler::ReaderState ct_state, pr_state;
+        ProfileScratch prof_sc;
         for (std::size_t r = rb; r < re; ++r) {
             for (std::size_t c = 0; c < w; ++c) {
                 const std::size_t pid = r * w + c;
@@ -3826,7 +5635,8 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
                                        opt.max_shift_sheets, turn, target_base, lo, hi);
                 s_lo[pid] = lo;
                 s_hi[pid] = hi;
-                const PeakEstimate pk = scan_normal_profile(p0, n, lo, hi, ds, ct, ct_state, prob, pr_state, opt);
+                const PeakEstimate pk = scan_normal_profile_fast(
+                    p0, n, lo, hi, ds, ct, ct_state, prob, pr_state, opt, g_lut, prof_sc);
                 if (pk.valid) {
                     target[pid] = std::clamp(pk.shift_um, lo, hi);
                     data_w[pid] = 1.0;
@@ -4203,7 +6013,8 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
                 "guide_smooth_sigma", "min_component_faces", "min_component_fraction",
                 "z_range", "z_band_planes", "z_overlap_planes",
                 "ct", "ct_grid", "offsets_um", "surface_prob", "surface_prob_grid",
-                "fibres", "fibre_family", "pitch_um", "sheet_lock", "fibre_align"},
+                "fibres", "fibre_family", "pitch_um", "sheet_lock", "fibre_align",
+                "surface_cuda", "surface_precision", "cudss"},
                "extract-sheet");
     require_arg(cfg.at("schema").str() == "sprezzatura-sheet-extract-v1",
                 "schema must be sprezzatura-sheet-extract-v1");
@@ -4233,6 +6044,16 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
     const Path ct_path = resolve_pin("ct");
     const Path prob_path = resolve_pin("surface_prob");
     const Path fibres_path = resolve_pin("fibres");
+    Path surface_cuda_path = resolve_pin("surface_cuda");
+    if (surface_cuda_path.empty()) surface_cuda_path = detail::resolve_env_library("WF_SURFACE_CUDA_LIBRARY");
+    Path cudss_path = resolve_pin("cudss");
+    if (cudss_path.empty()) cudss_path = detail::resolve_env_library("WF_SLIM_LIBRARY");
+    std::string surface_prec = read_str(cfg, "surface_precision", "");
+    if (surface_prec.empty()) {
+        if (const char* env_p = std::getenv("WF_SURFACE_PRECISION"); env_p && *env_p) surface_prec = env_p;
+        else surface_prec = "auto";
+    }
+    (void)detail::parse_surface_precision(surface_prec);
 
     const Geometry field_geo = parse_geometry_json(cfg.at("grid"), "grid");
     const double sheet_step = cfg.at("sheet_step").number();
@@ -4326,6 +6147,12 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
         }
     }
     if (fa_opt.umbilicus.empty() && sn_opt.turn) fa_opt.umbilicus = sn_opt.turn->umbilicus;
+    sn_opt.cuda_surface = surface_cuda_path;
+    sl_opt.cuda_surface = surface_cuda_path;
+    fa_opt.cuda_surface = surface_cuda_path;
+    fa_opt.cudss = cudss_path;
+    fa_opt.precision = surface_prec;
+    const Path* rast_cuda_ptr = surface_cuda_path.empty() ? nullptr : &surface_cuda_path;
 
     std::vector<double> offsets{0.0};
     if (cfg.has("offsets_um")) {
@@ -4422,7 +6249,7 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
         if (align_report.components > 1 || extracted.normals.size() != extracted.mesh.vertices.size()) {
             extracted.normals = compute_smooth_normals(extracted.mesh, 2, &field, &b_geo);
         }
-        grid = rasterize_smooth_grid(extracted.mesh, extracted.normals, pitch_um);
+        grid = rasterize_smooth_grid(extracted.mesh, extracted.normals, pitch_um, 67'108'864, rast_cuda_ptr);
         refine_grid_to_sheet(grid, field, b_geo, sheet_step, evidence, sl_opt, lock_report, sn_opt.turn, lock_level, pitch_um);
     } else {
         struct BandBounds { std::size_t z0, z1; };
@@ -4477,7 +6304,7 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
             if (b_align.components > 1 || b_ext.normals.size() != b_ext.mesh.vertices.size()) {
                 b_ext.normals = compute_smooth_normals(b_ext.mesh, 2, &b_field, &b_geo);
             }
-            Grid b_grid = rasterize_smooth_grid(b_ext.mesh, b_ext.normals, pitch_um);
+            Grid b_grid = rasterize_smooth_grid(b_ext.mesh, b_ext.normals, pitch_um, 67'108'864, rast_cuda_ptr);
             refine_grid_to_sheet(b_grid, b_field, b_geo, sheet_step, evidence, sl_opt, b_lock, sn_opt.turn, lock_level, pitch_um);
 
             double b_min_u0 = std::numeric_limits<double>::infinity();

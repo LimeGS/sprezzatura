@@ -241,9 +241,12 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     if (o.spiral && o.stitch && o.levels.empty() && o.turns < 2)
         require(false, "stitch with spiral requires at least two turns");
     if (o.flattening == "cuda-slim")
-        require(!o.cudss.empty(), "cuda-slim requires --cudss");
-    else
-        require(o.cudss.empty(), "--cudss applies only to cuda-slim");
+        require(!o.cudss.empty() || !o.surface_cuda.empty(), "cuda-slim requires --cudss or --surface-cuda");
+    else if (o.flattening != "fibre-slim")
+        require(o.cudss.empty(), "--cudss applies only to cuda-slim or fibre-slim");
+    require(o.surface_precision == "auto" || o.surface_precision == "fp64" ||
+                o.surface_precision == "mixed",
+            "surface_precision must be auto, fp64 or mixed");
     require(!o.offsets_um.empty(), "offsets_um must not be empty");
     static const std::set<std::string> stages{"", "fibres", "winding", "field", "calibrate", "surfaces", "audit"};
     require(stages.contains(run.until),
@@ -282,6 +285,8 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
                                  ? resolve_input_file(o.fibres_geometry, root, "fibres_geometry")
                                  : Path{};
     const Path cudss_abs = !o.cudss.empty() ? resolve_input_file(o.cudss, root, "cudss") : Path{};
+    const Path surface_cuda_abs =
+        !o.surface_cuda.empty() ? resolve_input_file(o.surface_cuda, root, "surface_cuda") : Path{};
     if (o.spiral && !o.levels.empty() && (o.audit || run.until == "audit")) {
         for (double lv : o.levels)
             require(std::isfinite(lv) && std::floor(lv) == lv,
@@ -742,9 +747,13 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     }
     const std::string eff_flattening = o.spiral ? std::string("spiral") : o.flattening;
     surf_obj["flattening"] = Json(eff_flattening);
-    if (eff_flattening == "cuda-slim") {
+    if ((eff_flattening == "cuda-slim" || eff_flattening == "fibre-slim") && !cudss_abs.empty()) {
         const std::string cudss_sha = file_hash(cudss_abs);
         surf_obj["cudss"] = Json(cudss_sha);
+    }
+    if (!surface_cuda_abs.empty()) {
+        surf_obj["surface_cuda"] = Json(file_hash(surface_cuda_abs));
+        if (o.surface_precision != "auto") surf_obj["surface_precision"] = Json(o.surface_precision);
     }
     const double eff_pitch = o.pitch_um.value_or(o.sheet_lock ? o.voxel_um : field_spacing);
     if (!o.spiral && (o.pitch_um || o.sheet_lock || o.audit || run.until == "audit"))
@@ -807,6 +816,26 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     const Path surf_cfg = configs / "surfaces.json";
     const Json surf_recipe_json(std::move(surf_recipe));
     write_immutable_json(configs, "surfaces.json", surf_recipe_json);
+    struct ScopedEnv {
+        std::string key;
+        std::optional<std::string> prev;
+        bool active = false;
+        ScopedEnv(const char* k, const Path& val) : key(k) {
+            if (val.empty()) return;
+            if (const char* old = std::getenv(k)) prev = std::string(old);
+            ::setenv(k, val.c_str(), 1);
+            active = true;
+        }
+        ~ScopedEnv() {
+            if (!active) return;
+            if (prev) ::setenv(key.c_str(), prev->c_str(), 1);
+            else ::unsetenv(key.c_str());
+        }
+        ScopedEnv(const ScopedEnv&) = delete;
+        ScopedEnv& operator=(const ScopedEnv&) = delete;
+    };
+    ScopedEnv env_cudss("WF_SLIM_LIBRARY", cudss_abs);
+    ScopedEnv env_surface_cuda("WF_SURFACE_CUDA_LIBRARY", surface_cuda_abs);
     const Path products_dir = root / "products";
     child.output = products_dir;
     child.iterations.reset();

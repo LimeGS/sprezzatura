@@ -82,7 +82,9 @@ struct ReconstructOptions {
     double stitch_tolerance_um = 0.2;  ///< Stitch cut tolerance in micrometres.
     std::string flattening = "lscm";  ///< Flattening method: "lscm", "slim", "cuda-slim" or "fibre-slim".
     bool sheet_lock = false;  ///< Use Surface Nets extraction and bounded CT sheet locking.
-    Path cudss;  ///< Optional cuDSS library for cuda-slim.
+    Path cudss;  ///< Optional cuDSS library for cuda-slim / fibre-slim.
+    Path surface_cuda;  ///< Optional libwf_surface_cuda.so plugin for GPU surface extraction & flattening.
+    std::string surface_precision = "auto";  ///< GPU sparse direct precision: "auto", "fp64", or "mixed".
     std::optional<double> pitch_um;  ///< Optional output raster pitch in micrometres.
     std::vector<double> offsets_um{0.0};  ///< CT render offsets along normal in micrometres.
     std::optional<std::size_t> slab_cells;  ///< Optional Z slab height in cells.

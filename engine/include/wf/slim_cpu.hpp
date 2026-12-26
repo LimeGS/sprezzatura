@@ -30,4 +30,10 @@ std::array<std::size_t,2> refine_arap(Mesh& mesh, std::span<const std::size_t> b
 SlimReport refine_slim(Mesh& mesh, std::size_t iterations, double rtol);
 /// SLIM with the trusted cuDSS library at absolute_library. Same contract as refine_slim.
 SlimReport refine_cudss(Mesh& mesh, std::size_t iterations, double rtol, const Path& absolute_library);
+/// GPU SLIM via libwf_surface_cuda.so (cuDSS when present or cuSOLVER GPU Cholesky),
+/// supporting FP32-factored / FP64-refined iterative refinement ("auto", "fp64", or "mixed")
+/// and GPU LBVH chart overlap validation.
+SlimReport refine_surface_cuda(Mesh& mesh, std::size_t iterations, double rtol,
+                               const Path& surface_cuda_library,
+                               const std::string& precision = "auto");
 } // namespace wf::flow

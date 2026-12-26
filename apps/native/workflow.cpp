@@ -923,6 +923,8 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
         if (args.has("--flatten")) r.flattening=args.take("--flatten");
         if (args.has("--sheet-lock")) { (void)args.take("--sheet-lock"); r.sheet_lock=true; }
         if (args.has("--cudss")) r.cudss=args.take("--cudss");
+        if (args.has("--surface-cuda")) r.surface_cuda=args.take("--surface-cuda");
+        if (args.has("--surface-precision")) r.surface_precision=args.take("--surface-precision");
         if (args.has("--pitch-um")) r.pitch_um=parse_json(args.take("--pitch-um")).number();
         if (args.has("--offsets")) r.offsets_um=parse_doubles(args.take("--offsets"));
         if (args.has("--slab-cells")) r.slab_cells=parse_index(args.take("--slab-cells"));
@@ -976,6 +978,8 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
         if (args.has("--sheet-lock")) { (void)args.take("--sheet-lock"); b.sheet_lock=true; }
         if (args.has("--flatten")) b.flattening=args.take("--flatten");
         if (args.has("--cudss")) b.cudss=args.take("--cudss");
+        if (args.has("--surface-cuda")) b.surface_cuda=args.take("--surface-cuda");
+        if (args.has("--surface-precision")) b.surface_precision=args.take("--surface-precision");
         if (args.has("--pitch-um")) b.pitch_um=parse_json(args.take("--pitch-um")).number();
         if (args.has("--keep")) { (void)args.take("--keep"); b.keep=true; }
         const bool need_wsm = !b.wsm.empty() && std::find(b.stages.begin(), b.stages.end(), "winding") != b.stages.end();

@@ -102,7 +102,7 @@ for file in "$sdk"/prepared_{cpu,mesh}.ipynb "${books[@]/#/notebooks/}"; do
             }
         }
         END{
-            split("PWD RANDOM RUN_ROOT SPREZZATURA_BIN WF_CUDA_LIBRARY WF_SLIM_LIBRARY SWEEP_TARGET frame provider fixture device work",external," ")
+            split("PWD RANDOM RUN_ROOT SPREZZATURA_BIN WF_CUDA_LIBRARY WF_SURFACE_CUDA_LIBRARY WF_SURFACE_PRECISION WF_SLIM_LIBRARY SWEEP_TARGET frame provider fixture device work",external," ")
             for(i in external) known[external[i]]=1
             for(key in used) if(!(key in known)) {print "Undefined:",key;bad=1}
             exit bad

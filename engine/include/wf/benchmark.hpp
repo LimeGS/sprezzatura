@@ -56,7 +56,9 @@ struct BenchmarkOptions {
     std::size_t mesh_nodes = 64;  ///< XY node extent of synthetic mesh/SLIM benchmark grid.
     bool sheet_lock = false;  ///< Include bounded CT sheet locking in the mesh stage.
     std::string flattening = "fibre-slim";  ///< Flattening method: "fibre-slim", "slim", "cuda-slim", or "lscm".
-    Path cudss;  ///< Optional cuDSS shared library for cuda-slim.
+    Path cudss;  ///< Optional cuDSS shared library for cuda-slim / fibre-slim.
+    Path surface_cuda;  ///< Optional libwf_surface_cuda.so plugin for GPU Surface Nets, sheet-lock, LSCM, SLIM, fibre-SLIM, LBVH overlap & rasterization.
+    std::string surface_precision = "auto";  ///< GPU sparse direct precision: "auto", "fp64", or "mixed".
     std::optional<double> pitch_um;  ///< Output raster pitch in micrometres (defaults to voxel_um).
 
     bool keep = false;  ///< Retain temporary synthetic arrays and stage workspaces on disk.

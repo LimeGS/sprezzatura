@@ -4,17 +4,21 @@
 #include <complex>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <span>
 #include <vector>
 
 namespace wf::flow::detail {
 
 struct Mat2 {
-    double m00 = 0.0;
-    double m01 = 0.0;
-    double m10 = 0.0;
-    double m11 = 0.0;
+    double m00;
+    double m01;
+    double m10;
+    double m11;
 };
+
+struct FactorWorkspace;
+class ScopedPool;
 
 struct SymbolicCholesky {
     struct UpdateDesc {
@@ -43,9 +47,11 @@ struct SymbolicCholesky {
     std::vector<std::size_t> upd_ptr;      // size num_sup + 1 -> indexes into updates
     std::vector<UpdateDesc> updates;       // sorted by src_sup for deterministic summation
 
-    // Disjoint parallel subtree intervals followed by sequential tail start supernode index.
+    // Disjoint parallel subtree intervals followed by level-scheduled ancestor supernodes.
     std::vector<BucketRange> leaf_buckets;
     std::uint32_t tail_begin = 0;
+    std::vector<std::size_t> tail_level_ptr;
+    std::vector<std::uint32_t> tail_sups;
 
     void analyze(std::size_t num_vertices, std::span<const std::array<std::size_t, 2>> edges);
 
@@ -56,8 +62,18 @@ struct SymbolicCholesky {
 
 class RealCholesky {
 public:
-    void prepare(const SymbolicCholesky& sym);
+    RealCholesky();
+    ~RealCholesky();
+    RealCholesky(RealCholesky&&) noexcept;
+    RealCholesky& operator=(RealCholesky&&) noexcept;
+    RealCholesky(const RealCholesky&) = delete;
+    RealCholesky& operator=(const RealCholesky&) = delete;
+
+    void prepare(const SymbolicCholesky& sym, ScopedPool* ext_pool = nullptr, bool zero_now = true);
     void clear_values();
+    std::size_t slot_index(std::size_t old_i, std::size_t old_j) const noexcept;
+    void add_slot(std::size_t slot, double value) noexcept { l_vals_[slot] += value; }
+    void set_slot(std::size_t slot, double value) noexcept { l_vals_[slot] = value; }
     void scatter_symmetric(std::size_t old_i, std::size_t old_j, double value);
     void add_diagonal(std::size_t old_i, double value);
     bool factor();
@@ -67,16 +83,32 @@ public:
 
 private:
     const SymbolicCholesky* sym_ = nullptr;
-    std::vector<double> l_vals_;
+    std::unique_ptr<double[]> l_vals_;
+    std::size_t l_size_ = 0;
+    std::size_t l_cap_ = 0;
     std::vector<double> diag_;
+    std::vector<double> inv_diag_;
     mutable std::vector<double> work0_;
     mutable std::vector<double> work1_;
+    mutable std::vector<double> solve_tmp0_;
+    mutable std::vector<double> solve_tmp1_;
+    std::unique_ptr<FactorWorkspace> ws_;
 };
 
 class HermitianCholesky {
 public:
-    void prepare(const SymbolicCholesky& sym);
+    HermitianCholesky();
+    ~HermitianCholesky();
+    HermitianCholesky(HermitianCholesky&&) noexcept;
+    HermitianCholesky& operator=(HermitianCholesky&&) noexcept;
+    HermitianCholesky(const HermitianCholesky&) = delete;
+    HermitianCholesky& operator=(const HermitianCholesky&) = delete;
+
+    void prepare(const SymbolicCholesky& sym, ScopedPool* ext_pool = nullptr, bool zero_now = true);
     void clear_values();
+    void set_slot(std::size_t slot, std::complex<double> value) noexcept {
+        l_data()[slot] = value;
+    }
     void scatter_hermitian(std::size_t old_i, std::size_t old_j, std::complex<double> value);
     void add_diagonal(std::size_t old_i, double value);
     bool factor();
@@ -84,22 +116,49 @@ public:
                     std::span<std::complex<double>> out_old) const;
 
 private:
+    std::complex<double>* l_data() noexcept {
+        return reinterpret_cast<std::complex<double>*>(l_raw_.get());
+    }
+    const std::complex<double>* l_data() const noexcept {
+        return reinterpret_cast<const std::complex<double>*>(l_raw_.get());
+    }
+
     const SymbolicCholesky* sym_ = nullptr;
-    std::vector<std::complex<double>> l_vals_;
+    std::unique_ptr<double[]> l_raw_;
+    std::size_t l_size_ = 0;
+    std::size_t l_cap_ = 0;
     std::vector<double> diag_;
+    std::vector<double> inv_diag_;
     mutable std::vector<std::complex<double>> work_;
+    mutable std::vector<std::complex<double>> solve_tmp_;
+    std::unique_ptr<FactorWorkspace> ws_;
 };
 
 class Block2x2Cholesky {
 public:
-    void prepare(const SymbolicCholesky& sym);
+    Block2x2Cholesky();
+    ~Block2x2Cholesky();
+    Block2x2Cholesky(Block2x2Cholesky&&) noexcept;
+    Block2x2Cholesky& operator=(Block2x2Cholesky&&) noexcept;
+    Block2x2Cholesky(const Block2x2Cholesky&) = delete;
+    Block2x2Cholesky& operator=(const Block2x2Cholesky&) = delete;
+
+    void prepare(const SymbolicCholesky& sym, ScopedPool* ext_pool = nullptr, bool zero_now = true);
     void clear_values();
     std::size_t slot_index(std::size_t old_i, std::size_t old_j) const noexcept;
     void scatter_symmetric_2x2(std::size_t slot, double b00, double b01, double b11) noexcept {
-        l_vals_[slot].m00 += b00;
-        l_vals_[slot].m01 += b01;
-        l_vals_[slot].m10 += b01;
-        l_vals_[slot].m11 += b11;
+        Mat2& m = l_vals_[slot];
+        m.m00 += b00;
+        m.m01 += b01;
+        m.m10 += b01;
+        m.m11 += b11;
+    }
+    void set_symmetric_2x2(std::size_t slot, double b00, double b01, double b11) noexcept {
+        Mat2& m = l_vals_[slot];
+        m.m00 = b00;
+        m.m01 = b01;
+        m.m10 = b01;
+        m.m11 = b11;
     }
     void add_diagonal_shift(double shift) noexcept;
     bool factor();
@@ -108,10 +167,14 @@ public:
 
 private:
     const SymbolicCholesky* sym_ = nullptr;
-    std::vector<Mat2> l_vals_;
+    std::unique_ptr<Mat2[]> l_vals_;
+    std::size_t l_size_ = 0;
+    std::size_t l_cap_ = 0;
     std::vector<std::array<double, 3>> diag_;     // [p00, p01, p11] of 2x2 symmetric SPD D_k
     std::vector<std::array<double, 3>> inv_diag_; // [inv00, inv01, inv11] of 2x2 symmetric SPD D_k^{-1}
     mutable std::vector<std::array<double, 2>> work_;
+    mutable std::vector<std::array<double, 2>> solve_tmp_;
+    std::unique_ptr<FactorWorkspace> ws_;
 };
 
 } // namespace wf::flow::detail

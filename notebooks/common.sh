@@ -71,9 +71,22 @@ setup() {
             sm_cap=$(nvidia-smi --query-gpu=compute_cap --format=csv,noheader | head -n1 | tr -d ' .')
             tag=$("$nvcc_bin" --version | sha256sum | cut -c1-12)-sm${sm_cap:-auto}
         fi
-        if [[ ${USE_CUDA_SLIM:-false} == true ]]; then
-            [[ -d $CUDSS_ROOT ]] || fail "Missing cuDSS: $CUDSS_ROOT"
+        if [[ ${USE_CUDA_SLIM:-auto} == true ]]; then
+            [[ -n ${CUDSS_ROOT:-} && -d $CUDSS_ROOT ]] || fail "Missing cuDSS: ${CUDSS_ROOT:-unset}"
             slim=ON
+        elif [[ $cuda == ON && ${USE_CUDA_SLIM:-auto} == auto ]]; then
+            if [[ -d /content && $EUID == 0 ]] && ! ldconfig -p 2>/dev/null | grep -q 'libcudss\.so'; then
+                apt-get -qq update >/dev/null 2>&1 || true
+                apt-get -qq install -y cudss-cuda-12 >/dev/null 2>&1 || true
+            fi
+            local cudss_dir
+            for cudss_dir in "${CUDSS_ROOT:-}" /usr /usr/local/cuda /opt/cudss; do
+                if [[ -n $cudss_dir && -f $cudss_dir/include/cudss.h ]]; then
+                    CUDSS_ROOT=$cudss_dir
+                    slim=ON
+                    break
+                fi
+            done
         fi
         key=$(git rev-parse --short=12 HEAD)
         key=$key-$(uname -m)-$tag-$slim
@@ -82,7 +95,7 @@ setup() {
         local pin=${SPREZZATURA_CACHE_SHA256:-}
         local files=(sprezzatura sprezzatura-native sprezzatura-nn fixtures libsprezzatura.so libwf_{ct,solver,geometry,qual}.so)
         if [[ $cuda == ON ]]; then
-            files+=(libwf_cuda.so)
+            files+=(libwf_cuda.so libwf_surface_cuda.so)
             if [[ -f benchmarks/paris4/wsm_ridge_global_cuda.cu ]]; then files+=(paris4_wsm_ridge_global_cuda); fi
         fi
         if [[ $slim == ON ]]; then files+=(libwf_cudss.so); fi
@@ -122,9 +135,14 @@ setup() {
                         fi
                     fi
                 fi
+                local cuda_arch_args=()
+                if [[ $cuda == ON && -n $sm_cap ]]; then
+                    cuda_arch_args=(-DCMAKE_CUDA_ARCHITECTURES="$sm_cap")
+                fi
                 cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
                     -DWF_WORKFLOW=ON -DWF_NN=ON -DWF_CT=ON -DWF_QUAL=ON -DWF_GEOMETRY=ON -DWF_CURL=ON \
-                    -DWF_CUDA="$cuda" -DWF_CUDSS="$slim" -DWF_CUDSS_ROOT="${CUDSS_ROOT:-}" "${fe_args[@]}"
+                    -DWF_CUDA="$cuda" -DWF_CUDSS="$slim" -DWF_CUDSS_ROOT="${CUDSS_ROOT:-}" \
+                    "${cuda_arch_args[@]}" "${fe_args[@]}"
                 cmake --build "$build" --parallel "$(nproc)"
                 compile "$build" "$build/fixtures"
                 if [[ $cuda == ON && -f benchmarks/paris4/wsm_ridge_global_cuda.cu ]]; then
@@ -171,12 +189,12 @@ compile() {
 
 state=$PWD/build/notebooks/$1
 case $1 in
-    00-1) keys='CT_SUBPATH SCAN_FRAME CT_ORIGIN_XYZ_UM OBSERVATIONS USE_FIBRES MANIFEST_SUBPATH MANIFEST_SHA256 IMPORT_CT_SHA256 SOLVER_DEVICE MODEL_DEVICE CUDA_DEVICES FIBRE_CKPT_NAME WINDING_CKPT_NAME LEVEL_SPACING_UM FIELD_SPACING_UM SHEET_STEP TILE_NODES OVERLAP_NODES GLOBAL_SWEEPS SLAB_CELLS TARGET_LEVEL TARGET_LEVELS OFFSETS_UM INFERENCE_PRECISION INFERENCE_LAYOUT GRAD_FP32 INPAINT_PASSES USE_PROB_PEAKS SURFACE_EXTRACTOR SHEET_LOCK COMPACT_WHOLE_SCROLL SUPERBAND_Z SUPERBAND_HALO DELETE_RAW_NPZ Z_BAND_PLANES Z_OVERLAP_PLANES BENCHMARK_SECONDS SPREZZATURA_FIBRES_SHA256 SPREZZATURA_WINDING_SHA256' ;;
+    00-1) keys='CT_SUBPATH SCAN_FRAME CT_ORIGIN_XYZ_UM OBSERVATIONS USE_FIBRES MANIFEST_SUBPATH MANIFEST_SHA256 IMPORT_CT_SHA256 SOLVER_DEVICE MODEL_DEVICE CUDA_DEVICES FIBRE_CKPT_NAME WINDING_CKPT_NAME LEVEL_SPACING_UM FIELD_SPACING_UM SHEET_STEP TILE_NODES OVERLAP_NODES GLOBAL_SWEEPS SLAB_CELLS TARGET_LEVEL TARGET_LEVELS OFFSETS_UM INFERENCE_PRECISION INFERENCE_LAYOUT GRAD_FP32 INPAINT_PASSES USE_PROB_PEAKS SURFACE_EXTRACTOR SHEET_LOCK SURFACE_PRECISION COMPACT_WHOLE_SCROLL SUPERBAND_Z SUPERBAND_HALO DELETE_RAW_NPZ Z_BAND_PLANES Z_OVERLAP_PLANES BENCHMARK_SECONDS SPREZZATURA_FIBRES_SHA256 SPREZZATURA_WINDING_SHA256' ;;
     01-1) keys='CT_SUBPATH CROP_LO_ZYX CROP_HI_ZYX FIBRE_CKPT_NAME VOXEL_UM TRACER PRECISION INFERENCE_LAYOUT ENGINE_MODE WINDOW BORDER BATCH SHEET_LOCK PAIR_LAGS_UM BENCHMARK_SECONDS SPREZZATURA_MODEL_DEVICE SPREZZATURA_FIBRES_SHA256' ;;
     01-2) keys='CT_SUBPATH CT_ORIGIN_XYZ_UM LEVEL_SPACING_UM FIELD_SPACING_UM WINDOW_SIZE WINDOW_STRIDE AIR_MAX CROP_LO_ZYX CROP_HI_ZYX WINDING_CKPT_NAME BATCH_WINDOWS READERS WRITERS ENGINE_MODE INFERENCE_PRECISION INFERENCE_LAYOUT GRAD_FP32 SPARSE_AIR ROBUST_SYNC PACK_COMPACT USE_PROB_PEAKS DELETE_RAW_NPZ MULTI_GPU_DEVICES BENCHMARK_SECONDS SPREZZATURA_WINDING_SHA256' ;;
     02-4) keys='FIELD_SPACING_UM GEOMETRY_SHEET_STEP CORRECTION_MODEL APPLY_CORRECTION FIT_VOXEL_UM' ;;
     02-5) keys='WINDING_HANDOFF FIBRES_HANDOFF USE_FIBRES SOLVER_MODE CUDA_DEVICES OUT_DTYPE USE_PROB_PEAKS INPAINT_PASSES SCHWARZ_SWEEPS COARSE_DS ALPHA_FIB MIN_PAIR_WEIGHT HUBER_WSM IRLS_STEPS NATIVE_CHUNK NATIVE_HALO NATIVE_SWEEPS NATIVE_PAIR_WEIGHT KEEP_SWEEPS BENCHMARK_SECONDS' ;;
-    03-1) keys='FIELD_HANDOFF CALIBRATION_JSON TARGET_LEVELS SHEET_STEP PITCH_UM OFFSETS_UM Z_BAND_PLANES Z_OVERLAP_PLANES SHEET_LOCK MAX_ERROR_SHEETS MAX_STRETCH BUILD_PYRAMID BENCHMARK_SECONDS' ;;
+    03-1) keys='FIELD_HANDOFF CALIBRATION_JSON TARGET_LEVELS SHEET_STEP PITCH_UM OFFSETS_UM Z_BAND_PLANES Z_OVERLAP_PLANES SHEET_LOCK SURFACE_PRECISION MAX_ERROR_SHEETS MAX_STRETCH BUILD_PYRAMID BENCHMARK_SECONDS' ;;
     *) fail 'Unknown notebook' ;;
 esac
 keys="DRIVE_ROOT SCROLL_ID SCAN_ID SYNTHETIC_SMOKE $keys"
@@ -218,13 +236,14 @@ runtime=$(runtime_pin "$SPREZZATURA_BIN" "$fixture")
 [[ $runtime == "${bins[2]}" ]] || fail 'Runtime changed after setup'
 bin=${SPREZZATURA_BIN%/*}
 provider=$bin/sprezzatura-nn
-for lib in solver ct cuda qual geometry cudss; do
+for lib in solver ct cuda surface_cuda qual geometry cudss; do
     if [[ -f $bin/libwf_$lib.so ]]; then
         key=${lib^^}
         [[ $key != CUDSS ]] || key=SLIM
         export "WF_${key}_LIBRARY=$bin/libwf_$lib.so"
     fi
 done
+export WF_SURFACE_PRECISION="${SURFACE_PRECISION:-auto}"
 device=cpu
 if [[ -n ${WF_CUDA_LIBRARY:-} && -n ${CUDA_VISIBLE_DEVICES-all} ]]; then device=cuda:0; fi
 if [[ $2 == continue ]]; then

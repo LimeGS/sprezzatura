@@ -3062,5 +3062,16 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
   - Verified with `14/14 SELF_TEST=PASS` on GTX 1660 (`sm_75`) and RTX 5090
     (`sm_120`), independent diff review (`Alignment & Coarse-Ingest Diff
     Reviewer`: `APPROVE_WITH_MINOR_NOTES`), and `make check-fast`.
+- **Streaming `--cleanup-bands` disk relief during whole-scroll Schwarz stitching:**
+  - Updated `benchmarks/paris4/wsm_ridge_global_cuda.cu` so `--cleanup-bands`
+    removes each band's transient Dirichlet pin files right after
+    `solve_single_band_inproc`, removes `pins_dir` before stitching, and
+    unmaps/removes each `band_npy[b]` in streaming as `stitch_schwarz_bands_npy`
+    advances past `plan.bands[b].z1` (deleting tail bands only after `flush`,
+    `close`, and atomic `rename`), keeping whole-scroll `PHerc1447` peak disk
+    under `~1.65 TB` instead of `~2.75 TB`.
+  - Verified with `14/14 SELF_TEST=PASS` (`sm_75`), remote `sm_120` build,
+    independent diff review (`Streaming Band Cleanup Diff Reviewer`:
+    `APPROVE_WITH_MINOR_NOTES`), and `make check-fast`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

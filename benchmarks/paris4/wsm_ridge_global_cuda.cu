@@ -4296,7 +4296,8 @@ static void compute_observed_range(const std::string& field_path, const std::str
 static StitchStats stitch_schwarz_bands_npy(
     const wsm_ridge::BandPlan& plan, const std::vector<std::string>& band_npy,
     size_t z_begin, size_t total_nz, size_t ny, size_t nx,
-    const std::string& out_dtype, const std::string& out_path);
+    const std::string& out_dtype, const std::string& out_path,
+    bool cleanup_stream = false);
 
 static int run_self_tests(const SolverConfig& base_cfg) {
     CUDA_CHECK(cudaSetDevice(base_cfg.device));
@@ -6911,7 +6912,8 @@ static std::vector<double> extract_plane_from_npy_resampled(
 static StitchStats stitch_schwarz_bands_npy(
     const wsm_ridge::BandPlan& plan, const std::vector<std::string>& band_npy,
     size_t z_begin, size_t total_nz, size_t ny, size_t nx,
-    const std::string& out_dtype, const std::string& out_path) {
+    const std::string& out_dtype, const std::string& out_path,
+    bool cleanup_stream) {
     const size_t nb = plan.bands.size();
     check(nb >= 1 && band_npy.size() == nb, "stitch_schwarz_bands_npy band count mismatch");
     const bool is_f32 = (out_dtype == "fp32");
@@ -6969,7 +6971,15 @@ static StitchStats stitch_schwarz_bands_npy(
     double g_max = -std::numeric_limits<double>::infinity();
     for (size_t rz = 0; rz < total_nz; ++rz) {
         const size_t gz = z_begin + rz;
-        while (b + 1 < nb && gz >= plan.bands[b].z1) ++b;
+        while (b + 1 < nb && gz >= plan.bands[b].z1) {
+            if (cleanup_stream) {
+                if (open_a == b) { map_a.reset(); open_a = nb; }
+                if (open_b == b) { map_b.reset(); open_b = nb; }
+                std::error_code ec;
+                std::filesystem::remove(band_npy[b], ec);
+            }
+            ++b;
+        }
         check(gz >= plan.bands[b].z0 && gz < plan.bands[b].z1,
               "stitch_schwarz_bands_npy missing coverage at z=" + std::to_string(gz));
         const MappedNpy& ma = ensure_map(b, open_a, map_a);
@@ -7047,6 +7057,15 @@ static StitchStats stitch_schwarz_bands_npy(
     out.close();
     std::filesystem::rename(tmp_path, out_path);
     tmp_guard.active = false;
+    if (cleanup_stream) {
+        map_a.reset();
+        map_b.reset();
+        open_a = open_b = nb;
+        for (size_t rem_b = b; rem_b < nb; ++rem_b) {
+            std::error_code ec;
+            std::filesystem::remove(band_npy[rem_b], ec);
+        }
+    }
     StitchStats st{};
     if (std::isfinite(g_min) && std::isfinite(g_max)) {
         st.min_val = g_min;
@@ -7360,6 +7379,11 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
                                       << " z=[" << spec.z0 << "," << spec.z1 << ") gpu=" << gid << std::endl;
                         }
                         (void)solve_single_band_inproc(bcfg, true);
+                        if (cfg.cleanup_bands) {
+                            std::error_code pec;
+                            if (!bcfg.z_lo_pin_path.empty()) std::filesystem::remove(bcfg.z_lo_pin_path, pec);
+                            if (!bcfg.z_hi_pin_path.empty()) std::filesystem::remove(bcfg.z_hi_pin_path, pec);
+                        }
                     } catch (const std::exception& e) {
                         std::lock_guard<std::mutex> lk(mu);
                         if (err_flag.exchange(1) == 0) first_err = e.what();
@@ -7419,8 +7443,13 @@ static int run_schwarz_bands_multigpu(const SolverConfig& cfg) {
     }
     StitchStats stitch_stats{};
     if (!cfg.stitch_out_path.empty()) {
+        if (cfg.cleanup_bands) {
+            std::error_code pec;
+            std::filesystem::remove_all(pins_dir, pec);
+            if (!pec) band_pairs_guard.active = false;
+        }
         stitch_stats = stitch_schwarz_bands_npy(plan, band_npy, cfg.from_z0, total_nz, full_ny, full_nx,
-                                                cfg.out_dtype, cfg.stitch_out_path);
+                                                cfg.out_dtype, cfg.stitch_out_path, cfg.cleanup_bands);
         std::cout << "STITCH_OUT=DONE path=" << cfg.stitch_out_path
                   << " dtype=" << cfg.out_dtype;
         if (stitch_stats.valid) {

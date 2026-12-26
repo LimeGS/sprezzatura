@@ -9934,6 +9934,20 @@
           "check_fast": "PASS"
         },
         "independent_diff_review": "Alignment & Coarse-Ingest Diff Reviewer: APPROVE_WITH_MINOR_NOTES (0 High, 0 Medium, 3 Low)"
+      },
+      "streaming_schwarz_band_cleanup": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "23852ba",
+        "summary": "Updated --cleanup-bands in wsm_ridge_global_cuda.cu to delete per-band transient pins immediately after solve, clear pins_dir before stitching, and unmap/remove each band_npy[b] in streaming as stitch_schwarz_bands_npy advances past z1 (with tail-band removal after flush/close/rename), preventing ENOSPC on 2 TB NVMe whole-scroll runs",
+        "tests": {
+          "paris4_cuda_self_test_gtx1660": "14/14 PASS (sm_75)",
+          "paris4_cuda_build_rtx5090": "PASS (sm_120, -Wall -Wextra -Werror -fopenmp)",
+          "check_fast": "PASS"
+        },
+        "independent_diff_review": "Streaming Band Cleanup Diff Reviewer: APPROVE_WITH_MINOR_NOTES (1 Critical, 1 Medium, 1 Low resolved and rechecked)"
       }
     }
   }

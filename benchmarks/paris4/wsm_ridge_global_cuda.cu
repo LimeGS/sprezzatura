@@ -2135,11 +2135,13 @@ __global__ void axpy_norm2_kernel(size_t n, const double* __restrict__ alpha_ptr
     double s = 0.0;
     if constexpr (std::is_same_v<Real, float>) {
         const float af = static_cast<float>(*alpha_ptr);
-        const size_t n4 = n >> 2;
-        const float4* p4 = reinterpret_cast<const float4*>(p);
-        const float4* ap4 = reinterpret_cast<const float4*>(ap);
-        float4* x4 = reinterpret_cast<float4*>(x);
-        float4* r4 = reinterpret_cast<float4*>(r);
+        const bool aligned16 = (((reinterpret_cast<uintptr_t>(p) | reinterpret_cast<uintptr_t>(ap) |
+                                  reinterpret_cast<uintptr_t>(x) | reinterpret_cast<uintptr_t>(r)) & 15u) == 0u);
+        const size_t n4 = aligned16 ? (n >> 2) : 0;
+        const float4* p4 = aligned16 ? reinterpret_cast<const float4*>(p) : nullptr;
+        const float4* ap4 = aligned16 ? reinterpret_cast<const float4*>(ap) : nullptr;
+        float4* x4 = aligned16 ? reinterpret_cast<float4*>(x) : nullptr;
+        float4* r4 = aligned16 ? reinterpret_cast<float4*>(r) : nullptr;
         for (size_t i4 = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
              i4 < n4; i4 += size_t(gridDim.x) * blockDim.x) {
             float4 rv = r4[i4];
@@ -2251,9 +2253,10 @@ __global__ void p_update_kernel(size_t n, const double* __restrict__ beta_ptr,
                                 uint8_t pin_flags = 0u) {
     if constexpr (std::is_same_v<Real, float>) {
         const float bf = static_cast<float>(*beta_ptr);
-        const size_t n4 = n >> 2;
-        const float4* z4 = reinterpret_cast<const float4*>(z);
-        float4* p4 = reinterpret_cast<float4*>(p);
+        const bool aligned16 = (((reinterpret_cast<uintptr_t>(z) | reinterpret_cast<uintptr_t>(p)) & 15u) == 0u);
+        const size_t n4 = aligned16 ? (n >> 2) : 0;
+        const float4* z4 = aligned16 ? reinterpret_cast<const float4*>(z) : nullptr;
+        float4* p4 = aligned16 ? reinterpret_cast<float4*>(p) : nullptr;
         for (size_t i4 = size_t(blockIdx.x) * blockDim.x + threadIdx.x;
              i4 < n4; i4 += size_t(gridDim.x) * blockDim.x) {
             const float4 zv = z4[i4];
@@ -3455,7 +3458,7 @@ static int run_inner_pcg(
     cudaGraph_t graph = nullptr;
     cudaGraphExec_t graph_exec = nullptr;
     if (use_graph) {
-        CUDA_CHECK(cudaStreamBeginCapture(stream, cudaStreamCaptureModeGlobal));
+        CUDA_CHECK(cudaStreamBeginCapture(stream, cudaStreamCaptureModeThreadLocal));
         launch_one_inner_iter(mg, sc, target_r2, x_ptr, p_ptr, r_ptr, zap_ptr, stream);
         CUDA_CHECK(cudaStreamEndCapture(stream, &graph));
         CUDA_CHECK(cudaGraphInstantiate(&graph_exec, graph, nullptr, nullptr, 0));
@@ -3882,13 +3885,15 @@ static SolveStats run_gpu_solve(
     CUDA_CHECK(cudaStreamSynchronize(stream));
 
     if (mixed) {
-        // Phase 2 single contiguous work buffer: 4 * N floats = 2 * N doubles.
-        DevBuf<float> d_work(4 * nodes);
+        // Phase 2 single contiguous work buffer: 4 * work_stride floats (>= 2 * N doubles).
+        // Round stride up to 32 floats (128 bytes) so float4* loads remain 16-byte aligned even when N % 4 != 0.
+        const size_t work_stride = (nodes + 31u) & ~size_t(31u);
+        DevBuf<float> d_work(4 * work_stride);
         double* d_r64 = reinterpret_cast<double*>(d_work.ptr);
-        float* x_in = d_work.ptr + 0 * nodes;
-        float* p_f  = d_work.ptr + 1 * nodes;
-        float* r_f  = d_work.ptr + 2 * nodes;
-        float* zap_f = d_work.ptr + 3 * nodes;
+        float* x_in = d_work.ptr + 0 * work_stride;
+        float* p_f  = d_work.ptr + 1 * work_stride;
+        float* r_f  = d_work.ptr + 2 * work_stride;
+        float* zap_f = d_work.ptr + 3 * work_stride;
 
         CudaMGHierarchy<float> mg;
         mg.pin_flags = pin_flags;
@@ -5837,9 +5842,55 @@ static int run_self_tests(const SolverConfig& base_cfg) {
         check(etot == 0 && ebcounts == std::vector<size_t>({0, 0, 0, 0}) &&
                   ebfiles == std::vector<std::string>({"none", "none", "none", "none"}),
               "Control 14 empty SPZPAIR1 check failed");
+        // Odd-node mixed-precision solve regression check (nodes = 14*15*17 = 3570, nodes % 4 == 2):
+        // verifies 16-byte float4 alignment of d_work sub-slices and ThreadLocal CUDA graph capture.
+        {
+            const size_t oz_n = 14, oy_n = 15, ox_n = 17, opl = oy_n * ox_n, on = oz_n * opl;
+            std::vector<float> ow(on, 1.0f);
+            std::vector<double> oex(on, 0.0), orhs(on, 0.0);
+            for (size_t z = 0; z < oz_n; ++z)
+                for (size_t y = 0; y < oy_n; ++y)
+                    for (size_t x = 0; x < ox_n; ++x) {
+                        const size_t i = z * opl + y * ox_n + x;
+                        oex[i] = 0.25 * double(x) + 0.1 * double(y) - 0.05 * double(z);
+                    }
+            for (size_t z = 0; z < oz_n; ++z)
+                for (size_t y = 0; y < oy_n; ++y)
+                    for (size_t x = 0; x < ox_n; ++x) {
+                        const size_t i = z * opl + y * ox_n + x;
+                        if (i == 0) continue;
+                        double b = 0.0;
+                        if (x + 1 < ox_n) b += oex[i] - oex[i + 1];
+                        if (x > 0)        b += oex[i] - oex[i - 1];
+                        if (y + 1 < oy_n) b += oex[i] - oex[i + ox_n];
+                        if (y > 0)        b += oex[i] - oex[i - ox_n];
+                        if (z + 1 < oz_n) b += oex[i] - oex[i + opl];
+                        if (z > 0)        b += oex[i] - oex[i - opl];
+                        orhs[i] = b;
+                    }
+            DevBuf<float> dw(on), dummy;
+            DevBuf<double> drhs(on), dsol(on);
+            CUDA_CHECK(cudaMemcpyAsync(dw.ptr, ow.data(), on * sizeof(float), cudaMemcpyHostToDevice, stream));
+            CUDA_CHECK(cudaMemcpyAsync(drhs.ptr, orhs.data(), on * sizeof(double), cudaMemcpyHostToDevice, stream));
+            dsol.zero(stream);
+            SolverConfig ocfg = base_cfg;
+            ocfg.precision = "mixed"; ocfg.smoother = "rbgs"; ocfg.coarsen = "arith";
+            ocfg.huber_wsm = 0.0; ocfg.huber_pairs = 0.0; ocfg.alpha_fib = 0.0;
+            ocfg.rtol = 1e-10; ocfg.maxiter = 200; ocfg.coarse_max = 128; ocfg.cuda_graph = true;
+            const auto ost = run_gpu_solve(ocfg, oz_n, oy_n, ox_n, dw, dummy, dummy, dummy, dummy, dummy, dummy,
+                                           drhs, dsol, {}, {}, stream, true);
+            std::vector<double> osol(on);
+            CUDA_CHECK(cudaMemcpyAsync(osol.data(), dsol.ptr, on * sizeof(double), cudaMemcpyDeviceToHost, stream));
+            CUDA_CHECK(cudaStreamSynchronize(stream));
+            double oerr = 0.0;
+            for (size_t i = 0; i < on; ++i) oerr = std::max(oerr, std::abs(osol[i] - oex[i]));
+            check(ost.true_rel < 1e-8 && oerr < 1e-7,
+                  "Control 14 odd-nodes mixed solve failed: rel=" + std::to_string(ost.true_rel) +
+                      " err=" + std::to_string(oerr));
+        }
         std::cout << "  [14] spzpair_z_hist_and_partition tot=" << tot_in
                   << " bands=" << bcounts[0] << "," << bcounts[1] << "," << bcounts[2] << "," << bcounts[3]
-                  << " PASS\n";
+                  << " odd_nodes=PASS PASS\n";
     }
 
     CUDA_CHECK(cudaStreamDestroy(stream));

@@ -9920,6 +9920,20 @@
           "check_fast": "PASS"
         },
         "independent_diff_review": "Fibres & Pairs Scaling Diff Reviewer: APPROVE (1 Medium, 4 Low all resolved and rechecked)"
+      },
+      "cuda_odd_node_alignment_and_direct_coarse_ingest": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "afbdbd1",
+        "summary": "Fixed CUDA_ERROR_MISALIGNED_ADDRESS on odd-node grids (nodes % 4 != 0) via 128B-aligned d_work stride + aligned16 guards in axpy_norm2_kernel/p_update_kernel, switched CUDA graph capture to cudaStreamCaptureModeThreadLocal for multi-GPU threads, added 14x15x17 odd-node regression check to Control 14, and replaced dense fine slab temp allocations in ingest_compact_manifest_downsampled with direct sparse SPZOBS1->coarse chunked OpenMP accumulation",
+        "tests": {
+          "paris4_cuda_self_test_gtx1660": "14/14 PASS (sm_75, including odd_nodes=PASS)",
+          "paris4_cuda_self_test_rtx5090": "14/14 PASS (sm_120, including odd_nodes=PASS)",
+          "check_fast": "PASS"
+        },
+        "independent_diff_review": "Alignment & Coarse-Ingest Diff Reviewer: APPROVE_WITH_MINOR_NOTES (0 High, 0 Medium, 3 Low)"
       }
     }
   }

@@ -1804,10 +1804,13 @@ inline BandIngestResult ingest_compact_manifest_downsampled(
     if (ds == 1) return ingest_compact_manifest_band(compact_dir, z0, z1);
     const auto m = load_compact_manifest(compact_dir);
     check(z1 >= z0 + 2 && z1 <= m.full_nz, "invalid [z0, z1) for streaming compact coarse ingest");
+    const size_t ny = m.full_ny, nx = m.full_nx, pl = ny * nx;
     const size_t cnz = (z1 - z0 + ds - 1) / ds;
-    const size_t cny = (m.full_ny + ds - 1) / ds;
-    const size_t cnx = (m.full_nx + ds - 1) / ds;
+    const size_t cny = (ny + ds - 1) / ds;
+    const size_t cnx = (nx + ds - 1) / ds;
     check(cnz >= 2 && cny >= 2 && cnx >= 2, "streaming compact coarse dimensions must all be >= 2");
+    const size_t cpl = cny * cnx;
+    const size_t cnodes = cnz * cpl;
 
     BandIngestResult dst;
     dst.nz = cnz; dst.ny = cny; dst.nx = cnx;
@@ -1816,20 +1819,157 @@ inline BandIngestResult ingest_compact_manifest_downsampled(
     dst.oy = m.oy + shift;
     dst.oz = m.oz + double(z0) * m.sp + shift;
     dst.sp = m.sp * double(ds);
-    const size_t cnodes = cnz * cny * cnx;
-    dst.Tx.assign(cnodes, 0.0f);
-    dst.Ty.assign(cnodes, 0.0f);
-    dst.Tz.assign(cnodes, 0.0f);
-    dst.W.assign(cnodes, static_cast<float>(m.unobs_w));
-    dst.O.assign(cnodes, 0u);
+    dst.Tx.resize(cnodes);
+    dst.Ty.resize(cnodes);
+    dst.Tz.resize(cnodes);
+    dst.W.resize(cnodes);
+    dst.O.resize(cnodes);
 
-    const size_t slab_cz = std::max<size_t>(1, 32 / ds);
-    for (size_t cz0 = 0; cz0 < cnz; cz0 += slab_cz) {
-        const size_t cz1 = std::min(cnz, cz0 + slab_cz);
-        const size_t fz0 = z0 + cz0 * ds;
-        const size_t fz1 = std::min(z1, z0 + cz1 * ds);
-        auto slab = ingest_compact_manifest_band(compact_dir, fz0, fz1);
-        downsample_slab_to_coarse(slab, 0, fz1 - fz0, ds, cny, cnx, cz0, dst);
+    // Direct sparse SPZOBS1 -> coarse accumulation in bounded coarse Z chunks
+    // (eliminates repeated multi-GB dense fine slab allocations and single-thread page faults).
+    const size_t chunk_cz = std::min<size_t>(
+        cnz, std::max<size_t>(1, (size_t(1) << 25) / std::max<size_t>(1, cpl)));
+    const size_t max_chunk_cells = chunk_cz * cpl;
+    std::vector<double> acc_tx(max_chunk_cells), acc_ty(max_chunk_cells),
+        acc_tz(max_chunk_cells), acc_w(max_chunk_cells);
+    std::vector<uint32_t> acc_cnt(max_chunk_cells);
+    std::vector<uint8_t> covered(z1 - z0, 0u);
+
+    for (size_t cz_beg = 0; cz_beg < cnz; cz_beg += chunk_cz) {
+        const size_t cz_end = std::min(cnz, cz_beg + chunk_cz);
+        const size_t n_lcz = cz_end - cz_beg;
+        const size_t chunk_cells = n_lcz * cpl;
+        const size_t fz_beg = z0 + cz_beg * ds;
+        const size_t fz_end = std::min(z1, z0 + cz_end * ds);
+
+        #pragma omp parallel for schedule(static)
+        for (size_t i = 0; i < chunk_cells; ++i) {
+            acc_tx[i] = 0.0;
+            acc_ty[i] = 0.0;
+            acc_tz[i] = 0.0;
+            acc_w[i] = 0.0;
+            acc_cnt[i] = 0u;
+        }
+
+        for (const auto& sm : m.slabs) {
+            if (sm.z1 <= fz_beg || sm.z0 >= fz_end) continue;
+            const std::string spath = compact_dir + "/" + sm.file;
+            const int fd = ::open(spath.c_str(), O_RDONLY);
+            check(fd >= 0, "open compact slab failed: " + spath);
+            struct stat st{};
+            check(::fstat(fd, &st) == 0 && st.st_size >= static_cast<off_t>(sizeof(CompactHeader)),
+                  "short compact slab: " + spath);
+            const size_t msz = static_cast<size_t>(st.st_size);
+            void* map = ::mmap(nullptr, msz, PROT_READ, MAP_PRIVATE, fd, 0);
+            ::close(fd);
+            check(map != MAP_FAILED, "mmap compact slab failed: " + spath);
+            const auto* base_p = static_cast<const unsigned char*>(map);
+            CompactHeader hdr{};
+            std::memcpy(&hdr, base_p, sizeof(hdr));
+            const bool ok_hdr = (std::memcmp(hdr.magic, "SPZOBS1\0", 8) == 0) &&
+                                hdr.z0 == sm.z0 && hdr.z1 == sm.z1 && hdr.z1 > hdr.z0 &&
+                                hdr.ny == ny && hdr.nx == nx;
+            if (!ok_hdr) {
+                ::munmap(map, msz);
+                throw std::runtime_error("corrupt compact slab header: " + spath);
+            }
+            const size_t snz = hdr.z1 - hdr.z0;
+            if (snz > (std::numeric_limits<size_t>::max() / sizeof(uint64_t)) - 1 ||
+                hdr.nnz_obs > std::numeric_limits<size_t>::max() / sizeof(CompactRecord)) {
+                ::munmap(map, msz);
+                throw std::runtime_error("compact slab size overflow: " + spath);
+            }
+            const size_t off_bytes = (snz + 1) * sizeof(uint64_t);
+            const size_t rec_bytes = static_cast<size_t>(hdr.nnz_obs) * sizeof(CompactRecord);
+            if (msz < sizeof(CompactHeader) ||
+                msz - sizeof(CompactHeader) < off_bytes ||
+                msz - sizeof(CompactHeader) - off_bytes < rec_bytes) {
+                ::munmap(map, msz);
+                throw std::runtime_error("truncated compact slab: " + spath);
+            }
+            const auto* offs = reinterpret_cast<const uint64_t*>(base_p + sizeof(CompactHeader));
+            const auto* recs = reinterpret_cast<const CompactRecord*>(base_p + sizeof(CompactHeader) + off_bytes);
+            const size_t ov0 = std::max(fz_beg, sm.z0);
+            const size_t ov1 = std::min(fz_end, sm.z1);
+            for (size_t z = ov0; z < ov1; ++z) {
+                const size_t lz = z - sm.z0;
+                if (!(offs[lz] <= offs[lz + 1] && offs[lz + 1] <= hdr.nnz_obs)) {
+                    ::munmap(map, msz);
+                    throw std::runtime_error("invalid compact slab plane offsets: " + spath);
+                }
+                if (covered[z - z0] != 0u) {
+                    ::munmap(map, msz);
+                    throw std::runtime_error("overlapping compact slabs at z=" + std::to_string(z));
+                }
+                covered[z - z0] = 1u;
+            }
+            const size_t lcz0 = (ov0 - z0) / ds - cz_beg;
+            const size_t lcz1 = (ov1 - 1 - z0) / ds - cz_beg + 1;
+            #pragma omp parallel for schedule(dynamic, 1)
+            for (size_t lcz = lcz0; lcz < lcz1; ++lcz) {
+                const size_t z_a = std::max(ov0, z0 + (cz_beg + lcz) * ds);
+                const size_t z_b = std::min(ov1, z0 + (cz_beg + lcz + 1) * ds);
+                const size_t dst_z_off = lcz * cpl;
+                for (size_t z = z_a; z < z_b; ++z) {
+                    const size_t lz = z - sm.z0;
+                    const uint64_t r0 = offs[lz], r1 = offs[lz + 1];
+                    for (uint64_t ri = r0; ri < r1; ++ri) {
+                        const auto& r = recs[ri];
+                        if (r.xy_idx >= pl) continue;
+                        const size_t fy = r.xy_idx / nx;
+                        const size_t fx = r.xy_idx % nx;
+                        const size_t ci = dst_z_off + (fy / ds) * cnx + (fx / ds);
+                        const double w = double(f16_to_f32(r.w_h));
+                        acc_w[ci] += w;
+                        acc_tx[ci] += w * double(f16_to_f32(r.tx_h));
+                        acc_ty[ci] += w * double(f16_to_f32(r.ty_h));
+                        acc_tz[ci] += w * double(f16_to_f32(r.tz_h));
+                        ++acc_cnt[ci];
+                    }
+                }
+            }
+            ::munmap(map, msz);
+        }
+
+        #pragma omp parallel for schedule(static)
+        for (size_t lcz = 0; lcz < n_lcz; ++lcz) {
+            const size_t cz = cz_beg + lcz;
+            const size_t fz0 = z0 + cz * ds;
+            const size_t fz1 = std::min(z1, fz0 + ds);
+            const size_t dz_len = fz1 - fz0;
+            for (size_t cy = 0; cy < cny; ++cy) {
+                const size_t fy0 = cy * ds;
+                const size_t dy_len = std::min(ny, fy0 + ds) - fy0;
+                for (size_t cx = 0; cx < cnx; ++cx) {
+                    const size_t fx0 = cx * ds;
+                    const size_t dx_len = std::min(nx, fx0 + ds) - fx0;
+                    const size_t vol = dz_len * dy_len * dx_len;
+                    const size_t lci = lcz * cpl + cy * cnx + cx;
+                    const size_t gci = cz * cpl + cy * cnx + cx;
+                    const uint32_t obs_cnt = acc_cnt[lci];
+                    const double w_obs = acc_w[lci];
+                    if (obs_cnt > 0u && w_obs > 0.0) {
+                        const double inv_wo = 1.0 / w_obs;
+                        dst.O[gci] = 1u;
+                        dst.W[gci] = static_cast<float>(w_obs / double(obs_cnt));
+                        dst.Tx[gci] = static_cast<float>(acc_tx[lci] * inv_wo);
+                        dst.Ty[gci] = static_cast<float>(acc_ty[lci] * inv_wo);
+                        dst.Tz[gci] = static_cast<float>(acc_tz[lci] * inv_wo);
+                    } else {
+                        const size_t unobs_cnt = (vol > size_t(obs_cnt)) ? (vol - size_t(obs_cnt)) : 0;
+                        const double w_sum = w_obs + double(unobs_cnt) * m.unobs_w;
+                        dst.O[gci] = 0u;
+                        dst.W[gci] = static_cast<float>(vol > 0 ? w_sum / double(vol) : 0.0);
+                        dst.Tx[gci] = 0.0f;
+                        dst.Ty[gci] = 0.0f;
+                        dst.Tz[gci] = 0.0f;
+                    }
+                }
+            }
+        }
+    }
+    for (size_t z = 0; z < z1 - z0; ++z) {
+        check(covered[z] != 0u, "compact manifest missing coverage at z=" + std::to_string(z0 + z));
     }
     return dst;
 }

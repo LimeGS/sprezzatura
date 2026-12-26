@@ -3044,5 +3044,23 @@ and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cu
     `SCHWARZ_PAIRS_E2E=PASS` (5,192 pairs -> 192 in-range partitioned across 4
     bands), `workflow_fibre_stream_test` PASS, independent diff review
     (`Fibres & Pairs Scaling Diff Reviewer`: `APPROVE`), and `make check-fast`.
+- **CUDA `float4` odd-node alignment fix, thread-local Graph capture & direct sparse coarse ingest:**
+  - Fixed `CUDA_ERROR_MISALIGNED_ADDRESS` on odd-node grids (`nodes % 4 != 0`,
+    reproduced on `PHerc1447` `38x3931x4171` where `nodes % 4 == 2`) in
+    `benchmarks/paris4/wsm_ridge_global_cuda.cu` by aligning `d_work` sub-slice
+    stride to 128 B (`work_stride = (nodes + 31) & ~31`) and adding defensive
+    `aligned16` runtime guards in `axpy_norm2_kernel` and `p_update_kernel`.
+  - Switched `cudaStreamBeginCapture` from `cudaStreamCaptureModeGlobal` to
+    `cudaStreamCaptureModeThreadLocal` for conflict-free multi-GPU Schwarz
+    worker capture, and added an odd-node (`14x15x17`, `nodes % 4 == 2`)
+    mixed-precision analytic solve regression test in Control `[14]`.
+  - Replaced repeated 32-plane dense temporary fine slab allocations in
+    `ingest_compact_manifest_downsampled`
+    (`benchmarks/paris4/wsm_ridge_ingest.hpp`) with direct sparse `SPZOBS1` ->
+    coarse chunked OpenMP accumulation (eliminating `3.4 TB` of single-thread
+    page faults on `PHerc1447`).
+  - Verified with `14/14 SELF_TEST=PASS` on GTX 1660 (`sm_75`) and RTX 5090
+    (`sm_120`), independent diff review (`Alignment & Coarse-Ingest Diff
+    Reviewer`: `APPROVE_WITH_MINOR_NOTES`), and `make check-fast`.
 
 Decision remains **NO-GO / BLOCKED** and `physical_registration = PENDING`.

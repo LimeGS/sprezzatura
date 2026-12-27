@@ -6,6 +6,28 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- [Collective fibre tracking](../../python/sprezzatura/benchmarks/fibre_curation/README.md#collective-fibre-tracking-contract)
+  at `adc0313` reproduced the segment reference at `ab6074f` on all 31
+  Dataset004 cubes and 136 CT-only WSM tiles without M7. Each paired
+  trial excludes both source trees. The tracker requires agreement
+  from two local trees or three wider neighbours where local trees
+  are scarce. It assessed 13.89% of previously kept length and withheld
+  19.445 mm. Coverage fell from 43.0701% to 43.0104%.
+  Accepted transfers fell from 253 to 246 of 2,471 at 24 bins and
+  from 428 to 415 of 2,333 at 36 bins. Straight transfers remained
+  at 10 of 2,493. Both gradual groups lost the same three originals.
+  Across all 2,261 previously accepted originals, 288 were assessable
+  and five lost supervision in the paired experiment. Four also lost
+  supervision in the real mask. One prior directed transfer was withheld
+  using three wider neighbours. None of the four had sufficient support
+  on the rotated field. Ten of the 31 changed controls repeated a
+  conflict. Nineteen were unassessable and two had no conflict.
+  Independent review identified a tie between branches. Excluding tied
+  trees fixed reversal on that example and preserved every measured
+  decision. The 47 tests, scientific review, fast, pilot and package
+  checks passed. Qualification was inspected in plan mode only.
+  Physical false positives and training impact remain unknown.
+
 - [Complete fibre segments](../../python/sprezzatura/benchmarks/fibre_curation/README.md#segment-texture-contract)
   at `a421dfc` reproduced the 31 Dataset004 masks at `f721e91`.
   The same 136 CT-only WSM tiles support the reference. No M7 input

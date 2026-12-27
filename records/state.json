@@ -1,4 +1,130 @@
 {
+  "fibre_bundles": {
+    "baseline": "ab6074f24378ed9de6ecc13e44689674b5903822",
+    "implementation": "adc031380b7ca690fd204e73ab6bc72e88413ef6",
+    "scope": "Dataset004, 31 CT/NML cubes, 136 CT-only WSM tiles, no M7",
+    "wsm_sha256": "f4a8747c12cf499ead3cb25ece58ee812b20f88eb102768046b8b601c720e0d9",
+    "minimum_trees": {
+      "local": 2,
+      "wider": 3
+    },
+    "observations": {
+      "kept_m": 13.998977,
+      "withdrawn_mm": 19.444539,
+      "percent": {
+        "previous_keep": 43.07012,
+        "keep": 43.01038,
+        "unknown": 54.20897,
+        "review": 2.78065
+      },
+      "assessed_percent_of_previous_keep": 13.8899,
+      "real": {
+        "previous": 1774660,
+        "queried": 1581019,
+        "assessed": 246449,
+        "removed": 2461,
+        "local": 1881,
+        "runs": 843,
+        "chains": 642,
+        "affected_cubes": 29,
+        "max_drop_pp": 0.127183
+      },
+      "controls": {
+        "gradual": {
+          "n": 2471,
+          "previous": 253,
+          "kept": 246,
+          "assessed": 17,
+          "withdrawn": 7,
+          "local": 6,
+          "wide": 11,
+          "strict": 3,
+          "repeat_assessed": 3,
+          "repeat_conflict": 3
+        },
+        "extended": {
+          "n": 2333,
+          "previous": 428,
+          "kept": 415,
+          "assessed": 37,
+          "withdrawn": 13,
+          "local": 12,
+          "wide": 28,
+          "strict": 6,
+          "repeat_assessed": 5,
+          "repeat_conflict": 5
+        },
+        "switched": {
+          "n": 2493,
+          "previous": 10,
+          "kept": 10,
+          "assessed": 1,
+          "withdrawn": 0,
+          "local": 0,
+          "wide": 0,
+          "strict": 0,
+          "repeat_assessed": 0,
+          "repeat_conflict": 0
+        },
+        "original": {
+          "n": 4824,
+          "previous": 2261,
+          "kept": 2256,
+          "assessed": 288,
+          "withdrawn": 5,
+          "local": 5,
+          "wide": 14,
+          "strict": 1,
+          "repeat_assessed": 4,
+          "repeat_conflict": 2
+        }
+      },
+      "matched_original_withdrawals": {
+        "gradual": 3,
+        "extended": 3,
+        "switched": 3
+      },
+      "previous_cases": {
+        "directed": 4,
+        "unique_pairs": 3,
+        "withdrawn": 1,
+        "still_accepted": 3,
+        "rotated_assessed": 0
+      },
+      "rotated_changes": {
+        "n": 31,
+        "repeated": 10,
+        "no_conflict": 2,
+        "unassessed": 19
+      }
+    },
+    "physical_false_positive_rate": null,
+    "physical_acceptance": false,
+    "evidence_local": {
+      "summary.json": "880fd17a0277ea56b9f07723b6563f86755db6a6db9e7f89c733a5f64af8d619",
+      "controls.csv": "d52d90051aed9b1dd085a9aea21091b1bbeeef442bece94275adfdc11fac5136",
+      "prior_cases.csv": "46ece1e853d67f681f50240461d0f61e47cfb4f3832cc29003ca99c9ed35b727",
+      "cubes.csv": "038660de0fc842ef113479e08f80224388f20565c9c470eedd383a969ea4283c",
+      "rechecks.csv": "3a83ee31d362747fe03a1065767923abc33a794b37264b81791bdd3baeaf7d84",
+      "segments/identity/multiscale/reference/recovery/fields.csv": "0b07466feeaa99821c9eb5a37e96dd896018031bdd9d42ed49590f535abf939d"
+    },
+    "checks": [
+      "47 benchmark tests",
+      "19,296 original cores",
+      "1,581,019 real and 2,940 control reversals",
+      "make check-fast",
+      "make verify-pilot",
+      "make test-packages",
+      "make qualify PLAN=1",
+      "independent scientific diff review and tie correction"
+    ],
+    "pending": [
+      "neighbour scarcity",
+      "rotated crop sensitivity",
+      "independent physical adjudication",
+      "training impact"
+    ]
+  },
   "fibre_segments": {
     "baseline": "f721e914942b055eb96b3b00417d52a047fdacbd",
     "implementation": "a421dfcaedccd04d9d5c9c8f074040655a4b9b40",

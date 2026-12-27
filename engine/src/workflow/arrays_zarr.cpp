@@ -20,6 +20,8 @@ struct Layout {
     bool fortran;
     std::size_t bytes;
     bool zero_fill = false; // an absent chunk holds zeros
+    bool has_fill_numeric = false;
+    double fill_numeric = 0.0;
     bool delta = false;
     std::size_t shuffle = 0;
     bool prefix = false; // Zarr v3 default chunk keys start with "c".
@@ -60,8 +62,25 @@ Layout metadata_v2(const Json& meta) {
     }
     const bool zero_fill = !meta.has("fill_value") || meta.at("fill_value").is_null() ||
         (meta.at("fill_value").is_number() && meta.at("fill_value").number() == 0);
+    bool has_fill_numeric = false;
+    double fill_numeric = 0.0;
+    if (!meta.has("fill_value") || meta.at("fill_value").is_null()) {
+        has_fill_numeric = true;
+        fill_numeric = 0.0;
+    } else if (meta.at("fill_value").is_number()) {
+        has_fill_numeric = true;
+        fill_numeric = meta.at("fill_value").number();
+    } else if (meta.at("fill_value").is_bool()) {
+        has_fill_numeric = true;
+        fill_numeric = meta.at("fill_value").boolean() ? 1.0 : 0.0;
+    } else if (meta.at("fill_value").is_string() && type.kind == 'f') {
+        const auto& fv = meta.at("fill_value").str();
+        if (fv == "NaN") { has_fill_numeric = true; fill_numeric = std::numeric_limits<double>::quiet_NaN(); }
+        else if (fv == "Infinity") { has_fill_numeric = true; fill_numeric = std::numeric_limits<double>::infinity(); }
+        else if (fv == "-Infinity") { has_fill_numeric = true; fill_numeric = -std::numeric_limits<double>::infinity(); }
+    }
     Layout layout{type, std::move(shape), std::move(chunks), codec, separator, order == "F",
-                  n * type.width, zero_fill};
+                  n * type.width, zero_fill, has_fill_numeric, fill_numeric};
     // Admit only length-preserving transforms. The compressed size bound and
     // the exact padded extent apply before and after each filter.
     const auto& filters = meta.at("filters");
@@ -153,6 +172,20 @@ bool zero_fill_v3(const Type& type, const Json& fill) {
     return value == 0;
 }
 
+double numeric_fill_v3(const Type& type, const Json& fill) {
+    if (type.kind == 'b') return fill.boolean() ? 1.0 : 0.0;
+    if (type.kind == 'f') {
+        if (fill.is_number()) return fill.number();
+        const auto& s = fill.str();
+        if (s == "NaN") return std::numeric_limits<double>::quiet_NaN();
+        if (s == "Infinity") return std::numeric_limits<double>::infinity();
+        if (s == "-Infinity") return -std::numeric_limits<double>::infinity();
+        throw std::runtime_error("invalid Zarr floating fill");
+    }
+    if (type.kind == 'u') return static_cast<double>(fill.size_value());
+    return static_cast<double>(fill.integer());
+}
+
 Layout metadata_v3(const Json& meta) {
     keys(meta, {"zarr_format", "node_type", "shape", "chunk_grid", "chunk_key_encoding",
                 "data_type", "fill_value", "codecs", "attributes", "dimension_names",
@@ -188,8 +221,9 @@ Layout metadata_v3(const Json& meta) {
     require(serializer < codecs.size(), "missing Zarr v3 bytes codec");
     auto type = bytes_type(codecs[serializer], meta.at("data_type").str());
     const auto bytes = product(chunks, chunk_limit / type.width) * type.width;
-    Layout layout{type, std::move(shape), std::move(chunks), {}, separator, false, bytes,
-                  zero_fill_v3(type, meta.at("fill_value"))};
+    const bool zf = zero_fill_v3(type, meta.at("fill_value"));
+    const double fn = numeric_fill_v3(type, meta.at("fill_value"));
+    Layout layout{type, std::move(shape), std::move(chunks), {}, separator, false, bytes, zf, true, fn};
     layout.prefix = prefix;
     if (serializer) {
         // Axis i in the serialized chunk stores logical axis order[i].
@@ -343,6 +377,28 @@ Path chunk_path(const Path& root, const Layout& layout, const Dims& index) {
     return file_name / name;
 }
 
+bool is_confirmed_absent_chunk(const Path& root, const Layout& layout, const Dims& index) {
+    if (!layout.has_fill_numeric) return false;
+    const Path absent_root = root / ".absent";
+    if (chunk_entry(absent_root) != std::filesystem::file_type::directory) return false;
+    Path p = absent_root;
+    std::string name = layout.prefix ? "c" : "";
+    for (auto number : index) {
+        if (!name.empty()) {
+            if (layout.separator == ".") name += '.';
+            else {
+                p /= name;
+                const auto t = chunk_entry(p);
+                if (t == std::filesystem::file_type::not_found) return false;
+                require(t == std::filesystem::file_type::directory, "invalid Zarr absent directory");
+                name.clear();
+            }
+        }
+        name += std::to_string(number);
+    }
+    return chunk_entry(p / name) == std::filesystem::file_type::regular;
+}
+
 void verify_crc32c(Bytes& bytes) {
     // Reflected Castagnoli polynomial. Zarr appends the checksum in little-endian order.
     static constexpr auto table = [] {
@@ -442,21 +498,33 @@ static Array zarr_read(const Path& path, const Layout& layout, Span lo, Span hi,
     }
     auto chunk = first;
     do {
+        for (std::size_t d = 0; d < rank; ++d) {
+            start[d] = chunk[d] * layout.chunks[d];
+            low[d] = std::max(box.lo[d], start[d]);
+            high[d] = std::min(box.hi[d], start[d] + layout.chunks[d]);
+        }
+        const auto width = high.back() - low.back();
+        high.back() = low.back() + 1;
+        const bool sparse_absent =
+            chunk_entry(chunk_path(path, layout, chunk)) == std::filesystem::file_type::not_found &&
+            is_confirmed_absent_chunk(path, layout, chunk);
+        if (sparse_absent) {
+            auto row = low;
+            do {
+                std::size_t dst = 0;
+                for (std::size_t d = 0; d < rank; ++d) dst += (row[d] - box.lo[d]) * output_stride[d];
+                std::fill_n(array.data.data() + dst, width, layout.fill_numeric);
+            } while (advance(row, low, high));
+            continue;
+        }
         if (cache.index != chunk) {
             cache.index.clear();
             cache.bytes = read_chunk(path, layout, chunk);
             cache.index = chunk;
         }
         const auto& bytes = cache.bytes;
-        for (std::size_t d = 0; d < rank; ++d) {
-            start[d] = chunk[d] * layout.chunks[d];
-            low[d] = std::max(box.lo[d], start[d]);
-            high[d] = std::min(box.hi[d], start[d] + layout.chunks[d]);
-        }
         // Copy whole output scan lines. Zarr pads the high edge of partial
         // chunks to the full declared shape, including in Fortran order.
-        const auto width = high.back() - low.back();
-        high.back() = low.back() + 1;
         auto row = low;
         do {
             std::size_t src = 0, dst = 0;
@@ -496,15 +564,27 @@ static void zarr_bytes(const Path& path, const Layout& layout, Span lo, Span hi,
             high[d] = std::min(box.hi[d], start[d] + layout.chunks[d]);
         }
         const auto width = high[2] - low[2];
-        const bool present = !layout.zero_fill || chunk_present(path, layout, chunk);
-        if (!present) ++absent;
-        const Bytes bytes = present ? read_chunk(path, layout, chunk) : Bytes{};
+        const bool on_disk = chunk_present(path, layout, chunk);
+        const bool confirmed_absent = !on_disk && is_confirmed_absent_chunk(path, layout, chunk);
+        const bool use_fill = !on_disk && (layout.zero_fill || confirmed_absent);
+        unsigned char fill_byte = 0;
+        if (use_fill) {
+            if (confirmed_absent && !layout.zero_fill) {
+                require(layout.has_fill_numeric &&
+                        layout.fill_numeric >= 0.0 && layout.fill_numeric <= 255.0 &&
+                        double(static_cast<unsigned char>(layout.fill_numeric)) == layout.fill_numeric,
+                        "sparse Zarr chunk requires integer uint8 fill_value");
+                fill_byte = static_cast<unsigned char>(layout.fill_numeric);
+            }
+            ++absent;
+        }
+        const Bytes bytes = use_fill ? Bytes{} : read_chunk(path, layout, chunk);
         for (auto z = low[0]; z < high[0]; ++z)
             for (auto y = low[1]; y < high[1]; ++y) {
                 auto* dst = output + ((z-box.lo[0])*box.shape[1] + (y-box.lo[1]))*box.shape[2]
                           + (low[2]-box.lo[2]);
-                if (!present) {
-                    std::fill_n(dst, width, static_cast<unsigned char>(0));
+                if (use_fill) {
+                    std::fill_n(dst, width, fill_byte);
                     continue;
                 }
                 const auto src = (z-start[0])*layout.stride[0] + (y-start[1])*layout.stride[1]

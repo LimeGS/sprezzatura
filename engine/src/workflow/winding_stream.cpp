@@ -3,6 +3,7 @@
 #include "wf/arrays.hpp"
 #include "wf/events.hpp"
 #include "wf/json.hpp"
+#include "wf/volume_source.hpp"
 #include "arrays_detail.hpp"
 #include "prepare_detail.hpp"
 #include "stream_worker.hpp"
@@ -118,7 +119,7 @@ struct Window {
 };
 
 struct Settings {
-    Path ct;
+    VolumeSource ct_source;
     Index batch = 2, readers = 4, writers = 2;
     std::string engine = "eager";
     bool robust_sync = false;  // Robust tile sign synchronisation.
@@ -138,14 +139,16 @@ Settings parse(const Path& file, const Path& root) {
     const auto j = read_json(file);
     for (const auto& [key, value] : j.object()) {
         (void)value;
-        static constexpr std::string_view known[]{"schema","ct","batch","readers","writers","engine","robust_sync","fast_fsync","sparse_air"};
+        static constexpr std::string_view known[]{"schema","ct","batch","readers","writers","engine",
+            "robust_sync","fast_fsync","sparse_air","cache_dir","online","max_cache_bytes"};
         require(std::find(std::begin(known), std::end(known), key) != std::end(known),
                 "unknown winding stream key: " + key);
     }
     require(j.at("schema").str() == "sprezzatura-winding-v1", "invalid winding stream schema");
     Settings s;
-    s.ct = j.at("ct").str();
-    if (s.ct.is_relative()) s.ct = fs::absolute(file).parent_path()/s.ct;
+    const auto base_dir = fs::absolute(file).parent_path();
+    const auto vol_defaults = parse_volume_defaults(j, base_dir);
+    s.ct_source = VolumeSource::open_required(j, "ct", base_dir, vol_defaults, {.pin_local = false});
 
     std::set<Dims> unique;
     const auto append = [&](const Json& w) {
@@ -337,7 +340,7 @@ Json runtime(const Path& provider, const std::set<std::string>& devices,
     return info;
 }
 
-std::vector<U8> window_bytes(const ArrayReader& reader, const Window& w) {
+std::vector<U8> window_bytes(const VolumeSource& reader, const Window& w) {
     std::vector<U8> bytes(w.shape[0]*w.shape[1]*w.shape[2]);
     reader.bytes(w.lo, {w.lo[0]+w.shape[0], w.lo[1]+w.shape[1], w.lo[2]+w.shape[2]}, bytes.data());
     return bytes;
@@ -351,7 +354,7 @@ Json window_record(const Window& w, const std::string& identity, const std::stri
         {"ct_sha256", Json(ct)}, {"sha256", Json(archive)}});
 }
 
-bool retained(const Path& tiles, const Window& w, const ArrayReader& reader,
+bool retained(const Path& tiles, const Window& w, const VolumeSource& reader,
               const std::string& identity, const std::set<std::string>& devices, bool sparse_air) {
     const auto record = tiles/(w.id+".json"), archive = tiles/(w.id+".npz");
     if (sparse_air && fs::is_regular_file(fs::symlink_status(record)) && !fs::exists(fs::symlink_status(archive))) {
@@ -760,7 +763,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         require(!names.back().empty() && names.size() <= 16, "invalid device list");
         at = end+1;
     }
-    ArrayReader reader(s.ct);
+    const VolumeSource& reader = s.ct_source;
     const auto& extent = reader.shape();
     require(extent.size() == 3, "winding stream needs rank-three ZYX uint8 CT");
     for (const auto& w : s.windows)
@@ -815,7 +818,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         {"plan_sha256", Json(plan_hash)}, {"checkpoint_sha256", Json(weights)},
         {"provider_sha256", Json(launcher)}, {"runtime", implementation},
         {"devices", Json(std::move(devices_used))}, {"engine", Json(s.engine)}, {"batch", whole(s.batch)},
-        {"ct_path_sha256", Json(digest(fs::canonical(s.ct).string()))},
+        {"ct_path_sha256", Json(digest(reader.source_id()))},
         {"ct_shape_zyx", triple({extent[0], extent[1], extent[2]})}});
     const auto run_hash = digest(identity.dump());
     auto confirm = [&] {
@@ -824,6 +827,7 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
             if (plan.at("schema").str()=="winding-surface-scroll-paged-v1")
                 winding_pages::visit(plan,folder,true,[](const auto&,const auto&,const auto&){});
         }
+        reader.verify_pin();
         require(file_hash(folder/"PLAN.json") == plan_hash && file_hash(config) == config_hash &&
                 file_hash(provider) == launcher && file_hash(checkpoint) == weights &&
                 (profile.empty() || file_hash(profile) == profile_hash),
@@ -1196,6 +1200,9 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
     timing["sync_seconds"] = real(seconds(t_sync));
     result["timing"] = Json(std::move(timing));
     result["sync"] = audit;
+    if (reader.is_remote()) {
+        result["remote_sources"] = Json(Json::Object{{"ct", reader.remote_receipt_json()}});
+    }
     return Json(result).dump();
 }
 

@@ -4,6 +4,7 @@
 #include "wf/json.hpp"
 #include "wf/qual.hpp"
 #include "wf/ridge.hpp"
+#include "wf/volume_source.hpp"
 #include "arrays_detail.hpp"
 #include "stream_worker.hpp"
 #include "host_budget.hpp"
@@ -189,14 +190,15 @@ Dims triple(const Json& j) {
     return {a[0].size_value(), a[1].size_value(), a[2].size_value()};
 }
 
-Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<ArrayReader>& owner) {
+Settings parse(const Path& file, VolumeSource& ct_source) {
     const auto j = read_json(file);
     const auto digest = file_hash(file);
     for (const auto& [key, value] : j.object()) {
         (void)value;
         static constexpr std::string_view known[]{"schema","ct","spacing_xyz","window","border",
             "batch","precision","engine","air","readers","tracers","trace_block","trace_halo",
-            "sheet_lock","source_check","tracer","pair_lags_um","sheet_spacing_um","tracing"};
+            "sheet_lock","source_check","tracer","pair_lags_um","sheet_spacing_um","tracing",
+            "cache_dir","online","max_cache_bytes"};
         require(std::find(std::begin(known), std::end(known), key) != std::end(known),
                 "unknown fibre stream key: " + key);
     }
@@ -205,18 +207,14 @@ Settings parse(const Path& file, const ArrayReader*& reader, std::unique_ptr<Arr
     s.digest = digest;
     const auto& ct = j.at("ct");
     const auto base = fs::absolute(file).parent_path();
-    s.ct = ct.is_string() ? ct.str() : ct.at("path").str();
-    if (s.ct.is_relative()) s.ct = base/s.ct;
-    owner = std::make_unique<ArrayReader>(s.ct);
-    reader = owner.get();
-    const auto& extent = reader->shape();
+    const auto vol_defaults = parse_volume_defaults(j, base);
+    ct_source = VolumeSource::open_required(j, "ct", base, vol_defaults,
+                                            {.pin_local = false, .allow_crop_keys = true});
+    s.ct = ct_source.path();
+    const auto& extent = ct_source.shape();
     require(extent.size() == 3, "fibre stream needs rank-three ZYX CT");
     Dims hi{extent[0], extent[1], extent[2]};
     if (ct.is_object()) {
-        for (const auto& [key, value] : ct.object()) {
-            (void)value;
-            require(key == "path" || key == "lo" || key == "hi", "unknown CT key: " + key);
-        }
         if (ct.has("lo")) s.lo = triple(ct.at("lo"));
         if (ct.has("hi")) hi = triple(ct.at("hi"));
     }
@@ -473,7 +471,7 @@ struct Fragment {
 
 class Stream {
     const Settings& s;
-    const ArrayReader& ct;
+    const VolumeSource& ct;
     const RunOptions& options;
     const Index core, half;  // owned samples and cells per window axis
     Dims cells{}, windows{};
@@ -534,6 +532,10 @@ class Stream {
         const std::int64_t za = std::max<std::int64_t>(0, base+std::int64_t(carried(layer)));
         const std::int64_t zb = std::min<std::int64_t>(std::int64_t(s.size[0])-1, base+std::int64_t(s.window)-1);
         if (za <= zb) {
+            if (ct.is_remote()) {
+                ct.ensure_crop({s.lo[0]+Index(za), s.lo[1], s.lo[2]},
+                               {s.lo[0]+Index(zb)+1, s.lo[1]+s.size[1], s.lo[2]+s.size[2]});
+            }
             // One task per chunk column decodes every chunk once.
             const auto& chunk = ct.chunks();
             const Index step_y = chunk.empty() ? 256 : chunk[1];
@@ -1351,7 +1353,7 @@ class Stream {
     }
 
 public:
-    Stream(const Settings& settings, const ArrayReader& reader, const RunOptions& run)
+    Stream(const Settings& settings, const VolumeSource& reader, const RunOptions& run)
         : s(settings), ct(reader), options(run), core(s.window-2*s.border), half(core/2),
           plane(s.size[1]*s.size[2]), jobs(job_capacity(settings), "fibre stream"),
           replies(settings.ridge ? 16 : 4, "fibre stream"), blocks(~Index{0}, "fibre stream") {
@@ -1567,9 +1569,8 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     const bool tune = selection=="auto";
     const auto devices = tune ? host::automatic(host::discover(),true) : selection;
     require(provider.is_absolute(), "the provider path must be absolute");
-    const ArrayReader* reader = nullptr;
-    std::unique_ptr<ArrayReader> owner;
-    auto s = parse(config, reader, owner);
+    VolumeSource ct_source;
+    auto s = parse(config, ct_source);
     const auto profile = stream::precision_profile(precision_profile);
     if (!profile.empty()) s.precision_profile_sha256 = file_hash(profile);
     std::vector<std::string> names;
@@ -1593,7 +1594,7 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
         result["output"] = Json(out.string());
         return Json(result).dump();
     };
-    Stream stream(s, *reader, options);
+    Stream stream(s, ct_source, options);
     events::Stage watched("fibres");
     events::log_info("fibres", "starting fibre stream",
                      R"({"devices":)" + quote_json(devices) +
@@ -1698,6 +1699,7 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
             report["worker_stages"] = Json(summary);
         }
     }
+    ct_source.verify_pin();
     require(file_hash(checkpoint) == weights && file_hash(provider) == launcher && file_hash(config) == s.digest &&
             (profile.empty() || file_hash(profile) == s.precision_profile_sha256), "fibre inputs changed during inference");
     fs::remove_all(stage, ec);
@@ -1718,7 +1720,7 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
     report["checkpoint_sha256"] = Json(weights);
     report["provider_sha256"] = Json(launcher);
     report["binary_sha256"] = Json(options.binary_sha256);
-    report["ct"] = Json(s.ct.string());
+    report["ct"] = ct_source.is_remote() ? Json(ct_source.cache()->stats().canonical_url) : Json(s.ct.string());
     report["lo_zyx"] = list({s.lo[0], s.lo[1], s.lo[2]});
     report["shape_zyx"] = list({s.size[0], s.size[1], s.size[2]});
     Json::List spacing;
@@ -1753,7 +1755,10 @@ std::string fibre_stream(const Path& config, const Path& provider, const Path& c
         const auto end = std::to_chars(value, value+sizeof value, s.consensus.spacing);
         report["sheet_spacing_um"] = Json(Json::Number{std::string(value, end.ptr)});
     }
-    report["absent_chunk_reads"] = whole(reader->absent_chunk_reads());
+    report["absent_chunk_reads"] = whole(ct_source.absent_chunk_reads());
+    if (ct_source.is_remote()) {
+        report["remote_sources"] = Json(Json::Object{{"ct", ct_source.remote_receipt_json()}});
+    }
     report["worker_exit"] = Json(std::string(clean ? "clean" : "failed after the last reply"));
     // Peak resident memory of the coordinator; the workers are not included.
     rusage usage{};

@@ -15,6 +15,8 @@
 
 namespace wf::flow {
 
+class ZarrCache;
+
 /// Options controlling dual Surface Nets extraction from a ZYX winding field.
 struct SurfaceNetsOptions {
     bool require_mask = false;  ///< When true, skip cells lacking full corner mask support.
@@ -27,6 +29,7 @@ struct SurfaceNetsOptions {
     double guide_smooth_sigma = 0.0;  ///< Optional separable 3D Gaussian guide pre-smoothing sigma in field cells (0 disables).
     std::size_t min_component_faces = 0;  ///< Discard connected components with fewer faces when > 0 (keeps largest).
     double min_component_fraction = 0.0;  ///< Discard connected components below ceil(fraction * max_faces), in [0, 1].
+    double jump_guard_turns = 0.0;  ///< When > 0, veto cells whose 8-corner unwrapped winding span exceeds this turn threshold.
     std::size_t max_vertices = 16'000'000;  ///< Maximum emitted vertex count.
     std::size_t max_faces = 32'000'000;  ///< Maximum emitted triangle count.
     Path cuda_surface;  ///< Optional libwf_surface_cuda.so path for GPU Surface Nets.
@@ -48,10 +51,12 @@ struct FibrePolyline {
 /// Physical evidence used to lock an extracted sheet onto the real papyrus layer.
 struct SheetEvidence {
     const Array* ct = nullptr;  ///< Optional resident rank-3 ZYX CT volume.
-    Path ct_path;  ///< Optional disk CT path (NPY or Zarr v2) used when ct is null.
+    Path ct_path;  ///< Optional disk CT path (NPY or Zarr v2/v3) used when ct is null.
+    ZarrCache* ct_cache = nullptr;  ///< Optional remote streaming cache backing ct_path.
     Geometry ct_geometry;  ///< Physical XYZ origin and spacing of the CT volume.
     const Array* surface_prob = nullptr;  ///< Optional resident rank-3 ZYX surface probability volume.
     Path surface_prob_path;  ///< Optional disk surface probability path used when surface_prob is null.
+    ZarrCache* surface_prob_cache = nullptr;  ///< Optional remote streaming cache backing surface_prob_path.
     Geometry surface_prob_geometry;  ///< Physical XYZ origin and spacing of surface_prob.
     std::vector<FibrePolyline> fibres;  ///< Optional traced V/H fibre polylines in physical micrometres.
 };
@@ -88,6 +93,9 @@ struct SheetLockOptions {
 /// Diagnostics produced by mesh- and pixel-level sheet locking.
 struct SheetLockReport {
     std::size_t vertices_total = 0;  ///< Total mesh vertices visited.
+    std::size_t ct_profiles_attempted = 0;  ///< Vertices where a CT/probability normal profile scan was attempted.
+    std::size_t ct_profiles_measured = 0;  ///< Vertices whose normal profile had >= 3 valid CT/probability samples.
+    bool ct_lock_active = false;  ///< True when CT/probability profiles were effectively measured.
     std::size_t vertices_ct_locked = 0;  ///< Vertices with valid CT or probability peak contrast.
     std::size_t vertices_fibre_locked = 0;  ///< Vertices matched to nearby fibre samples.
     std::size_t vertices_clamped = 0;  ///< Vertices clamped to the contiguous sheet-shift bound.
@@ -113,6 +121,8 @@ struct FibreAlignOptions {
     Path cudss;  ///< Optional libwf_cudss.so path for GPU cuDSS fibre-aligned SLIM.
     Path cuda_surface;  ///< Optional libwf_surface_cuda.so path for GPU fibre-aligned SLIM.
     std::string precision = "auto";  ///< GPU solver precision: "auto", "fp64", or "mixed".
+    bool adaptive_hv = false;  ///< Weight H/V observations by local axial agreement and coverage.
+    double border_weight = 0;  ///< Local metric penalty on edges crossing the positive X ray.
 };
 
 /// Quality metrics produced by fibre-aligned flattening.
@@ -129,7 +139,13 @@ struct FibreAlignReport {
     double ortho_error_deg_p95 = 0.0;  ///< 95th-percentile departure of mapped (H, V) axes from 90 degrees.
     double aspect_error_p95 = 0.0;  ///< 95th-percentile |(|J e_H| / |J e_V|) - 1|.
     double frame_angle_deg_p95 = 0.0;  ///< 95th-percentile alignment error of mapped (H, V) axes to (+U, +V), in degrees.
-    bool converged = false;  ///< True when every component met the convergence tolerance or zero-step minimum.
+    bool converged = false;  ///< True when every component met the convergence tolerance or verified stationary minimum.
+    std::string stop_reason = "not_run";  ///< Stopping reason: "rtol", "stationary", "step_exhausted", or "max_iterations".
+    double grad_norm = 0.0;  ///< Final RMS gradient norm across flattened vertices.
+    std::size_t h_faces = 0;  ///< Faces with local H evidence in the alignment frame.
+    std::size_t v_faces = 0;  ///< Faces with local V evidence in the alignment frame.
+    std::size_t border_faces = 0;  ///< Faces in the constrained turn boundary strips.
+    double weight_sum = 0;  ///< Sum of effective H/V alignment weights across faces.
 };
 
 /// Read a binary SPZFIBR1 fibre file and convert voxel XYZ coordinates to micrometres.

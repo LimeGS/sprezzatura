@@ -41,8 +41,14 @@ exception. The CLI exits with a nonzero status on failure.
 
 Use a fresh output path outside the source directories. Its parent must
 exist. The command resolves relative paths from the configuration file.
-Use local NPY or Zarr v2 arrays. Keep sources immutable. Replace a path
-with `{"path":"...","sha256":"..."}` to require a specific source digest.
+Use local NPY, Zarr v2/v3 arrays, or remote cached Zarr v2/v3 objects via the
+shared `VolumeSource` helper (`{"url":"...","cache_dir":"...","online":true}`).
+Keep sources immutable. Replace a local path with `{"path":"...","sha256":"..."}`
+(or pin a remote Zarr with `zarr_json_sha256`, `zarray_sha256`, or
+`metadata_sha256`) to require a specific source digest. Top-level optional
+`cache_dir`, `online` (default `false`), and `max_cache_bytes` keys provide
+shared defaults for remote `ct`, `field`, and `mask` inputs, and remote
+provenance is recorded under `remote_sources` in `AUDIT.json`.
 Use this option with the original CT digest and the verified field digest
 when you need to check source identity. A path alone records the input
 digest but cannot identify a previously approved scan.
@@ -55,8 +61,10 @@ digest but cannot identify a previously approved scan.
 | `max_unobserved` | Only with a mask. Maximum total number of field samples that touch an unobserved corner. Default 0. All samples still need finite field values and must pass the error check. At least one vertex must have full support. |
 | `sheet_step` | Positive W change per sheet. |
 | `level` | Raw field value for an isosurface. With `turn`, use the integer turn index instead. |
-| `turn` | Optional [turn recipe](native-turn.md). Use a single open chart with its original handedness, axis, side and phase. |
+| `turn` | Optional [turn recipe](native-turn.md). Keep the original handedness, axis, side and phase. |
+| `turn_end` | Optional inclusive last integer turn. Requires `turn` and a value greater than `level`. Omit for a single open chart. |
 | `pitch_um` | Positive nominal raster pitch in micrometres. This profile assumes square raster cells. |
+| `diagnostic_maps` | Optional boolean for a joint interval with a mask. Preserve maps on numerical failures. Default `false`. |
 | `max_error_sheets` | Maximum absolute field error in sheets. Use a finite value from zero up to, but excluding, half a sheet. |
 | `max_stretch` | Maximum factor for local extension or compression. Use a finite value of at least 1. |
 
@@ -95,6 +103,35 @@ digest but cannot identify a previously approved scan.
    intensity for every valid sample. CT positions outside the volume get
    no boundary allowance. The command rechecks the sources before it
    publishes `AUDIT.json`.
+
+### Joint interval
+
+With `turn_end`, the positive X ray is an internal boundary. The core stays excluded.
+At every covered vertex and triangle center, subtract the phase, side offset and signed angle from W in sheets.
+Select the nearest integer turn. Reject indices outside the interval and residuals above the configured tolerance.
+The unwrapped coordinate equals the index plus the signed angle in revolutions.
+Its range on each raster edge and each triangle including its center must stay below half a revolution.
+
+| Additional array | Value at a supported pixel |
+| --- | --- |
+| `support.npy` | With a mask, sum of observed trilinear weights. Only fully observed vertices have value one. |
+| `turn_index.npy` | Signed integer turn stored as float64 |
+| `field_error.npy` | Absolute vertex residual in sheets |
+| `distortion.npy` | Largest adjacent triangle value of `max(sigma_max, 1/sigma_min) - 1` for the physical UV to XYZ map |
+| `seam_error_px.npy` | Absolute difference between the 3D step in pixel units and one, at the right end of a horizontal turn crossing |
+
+With `diagnostic_maps`, the command records excess residuals, out-of-range labels, continuity violations, isolated pixels and excessive stretch.
+An out-of-range label is clamped to the nearest requested endpoint for display. The residual uses that endpoint.
+The receipt reports `REVIEW_REQUIRED` for any such failure or a support failure.
+The notebook rejects the result after saving the summary. Source changes, invalid geometry, folds, contact and CT mismatches still abort the audit.
+The diagnostic reader can cache up to 96 MiB per NPY source.
+
+Missing values are NaN. The median and 95th percentile use individual raster triangles before the adjacent maximum.
+The [notebook cut search](../../../notebooks/README.md#choose-the-cut) compares alternative internal boundaries on these same samples.
+The native turn and seam maps remain in the +X convention. The notebook writes separate piece labels and cut errors.
+The crossing error measures local spacing. It cannot establish correspondence between unrelated physical sheets.
+Contact tests apply within each TIFXYZ tile in `audit-surface`. For multi-turn tiled atlases, `wf::flow::audit_atlas_contacts` checks 3D triangle intersections across distinct tiles using per-tile bounding volume hierarchies and separating-axis tests.
+The diagnostic reader caches `|u1` and `|b1` masks up to 96 MiB per NPY source, and `wf::flow::classify_support` provides shared `absent`, `partial` and `complete` stencil support classification.
 
 The command keeps the geometry, triangle indices, a tree of bounding boxes,
 one intensity plane, small interpolation blocks and the current decoded

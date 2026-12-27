@@ -559,6 +559,16 @@ void test_control4_fibre_aligned_slim() {
         }
     }
     check(max_n_jump < 5.0, "rasterized normal jump too large: " + std::to_string(max_n_jump));
+
+    // A single family supplies weaker local orientation evidence. Keep the
+    // positive-X crossing in the same mesh, with a locally stiffer metric.
+    fa.adaptive_hv = true;
+    fa.border_weight = 16;
+    fa.umbilicus = {{30,15,0},{30,15,120}};
+    const auto weighted = flatten_fibre_aligned(mesh, normals, fa, fibres);
+    check(weighted.flipped_faces == 0 && weighted.border_faces > 0 &&
+          weighted.border_faces < mesh.faces.size() && weighted.weight_sum > 0 &&
+          weighted.weight_sum < fa.align_weight * double(mesh.faces.size()), "local H/V and boundary weights");
     std::cout << "control4 PASS: stretch_p95=" << rep.stretch_p95
               << " ortho_deg=" << rep.ortho_error_deg_p95
               << " aspect=" << rep.aspect_error_p95

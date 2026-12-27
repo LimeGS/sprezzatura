@@ -22,6 +22,22 @@ def extend(
     points: np.ndarray, offsets: np.ndarray, i: int, j: int, sign: int, kind: str
 ) -> tuple[np.ndarray, int]:
     """Preserve the baseline curve. Continue on actual outer source arms only."""
+    curve, mid = segment(points, offsets, i, j, sign, kind, limit=LIMIT)
+    radius = min(mid, len(curve) - mid - 1)
+    return curve[mid - radius : mid + radius + 1], radius
+
+
+def segment(
+    points: np.ndarray,
+    offsets: np.ndarray,
+    i: int,
+    j: int,
+    sign: int,
+    kind: str,
+    *,
+    limit: int | None = None,
+) -> tuple[np.ndarray, int]:
+    """Return the directed path and centre with independent arm lengths."""
     half = controls.HALF
     a, b = np.searchsorted(offsets[1:], [i, j], side="right")
     # Use the whole available arm. Compressed bends can require more than
@@ -31,11 +47,15 @@ def extend(
         points[j : offsets[b + 1]] if sign == 1 else points[offsets[b] : j + 1][::-1]
     )
     if kind == "original":
-        radius = min(LIMIT, i - offsets[a], offsets[a + 1] - 1 - i)
-        return points[i - radius : i + radius + 1], int(radius)
+        lo, hi = offsets[a], offsets[a + 1]
+        if limit is not None:
+            lo, hi = max(lo, i - limit), min(hi, i + limit + 1)
+        return points[lo:hi], int(i - lo)
     if kind == "switched":
         core, _ = controls.trial(points, i, j, sign)
-        at = np.arange(half + 1, LIMIT + 1) - np.linalg.norm(points[j] - points[i]) / 2
+        distance = np.linalg.norm(points[j] - points[i]) / 2
+        stop = limit or int(max(len(left), len(right)) + distance)
+        at = np.arange(half + 1, stop + 1) - distance
 
         def tail(arm: np.ndarray) -> np.ndarray:
             pos = at[at <= len(arm) - 1]
@@ -61,7 +81,8 @@ def extend(
         sr = side(right, s[-1] - s[half])
         arc = np.r_[-sl[::-1], s - s[half], sr]
         all_points = np.vstack((left[half + 1 :][::-1], path, right[half + 1 :]))
-        at = np.arange(half + 1, LIMIT + 1) * step
+        stop = limit or int(np.ceil(max(-arc[0], arc[-1]) / step))
+        at = np.arange(half + 1, stop + 1) * step
 
         def sample(pos: np.ndarray) -> np.ndarray:
             return np.column_stack([np.interp(pos, arc, v) for v in all_points.T])
@@ -69,8 +90,7 @@ def extend(
         before = sample(-at[-at >= arc[0]])
         after = sample(at[at <= arc[-1]])
         core = recover.gradual(points, i, j, sign, span=span)
-    extra = min(len(before), len(after))
-    return np.vstack((before[:extra][::-1], core, after[:extra])), half + extra
+    return np.vstack((before[::-1], core, after)), half + len(before)
 
 
 def separate(i: int, j: int) -> bool:

@@ -525,3 +525,95 @@ retained supervision, including those unchanged decisions.
 The synthetic tests in test_identity.py exercise full-path selection,
 two distinct tracks, a tie without motion, clipping, short arms, reversal,
 the previous vetoes, cohort membership and recheck boundaries.
+
+## Segment texture contract
+
+Use the Dataset004 measurement at `f721e91` as the reference. Keep its
+31 CT and annotation pairs, CT-only WSM tiles and directed trials. Exclude M7.
+
+* FS1. The tracker MUST follow each unbranched segment from both ends.
+  Stop at branch, crop and chain boundaries. Use all available source arms
+  of a trial separately. Preserve its 49-bin core and the unchanged source.
+* FS2. Texture evidence MUST come from 3D CT neighbourhoods on the trace.
+  Track the appearance of each arm beyond the contact. Validate predictions
+  on separate samples nearer the contact. A label, a partner identifier
+  or a difference between WSM tiles MUST NOT enter the texture scores.
+* FS3. A withdrawal MUST require spatial deviation and positive texture
+  evidence. Flat CT, missing context and unsupported comparisons MUST
+  abstain. Reversing a chain MUST preserve the decision.
+* FS4. Only a previous keep may become unknown. Preserve all reviews,
+  prior exclusions and source annotations. Do not assign background.
+* FS5. Freeze the two comparison cohorts and the four previously accepted
+  directed transfers before scoring. Report the per-cube length partition,
+  original withdrawals, retained transfers and support. Separate changes
+  on synthetic transfers from physical confirmation.
+
+Check asymmetric and reversed arms, distal evidence, uniform and broken
+CT, status precedence, the original controls and all four prior trials.
+Target fewer accepted 24-bin and 36-bin transfers and less than one
+percentage point of coverage loss. Report the cost on unchanged controls.
+
+## Reproduce the segment audit
+
+Use the same Python 3.12 environment and pinned inputs as the identity
+audit. The command requires a new directory. The sensitivity flag repeats
+the CT comparison with two other neighbourhood sizes.
+
+```sh
+src=python/sprezzatura/benchmarks/fibre_curation
+run=build/fibre-curation
+out=build/fibre-segments/results
+python3.12 -m unittest discover -s "$src" -p 'test_*.py'
+python3.12 "$src/segment_audit.py" --data "$run" --fields "$run/fields" \
+  --out "$out" --workers 3 --sensitivity
+```
+
+* The identity subdirectory replays the full reference. WSM supports the
+  previous decisions. The new stage only reads CT and trace coordinates
+  when computing texture. It never combines phase from different tiles.
+  Only previously kept bins can lose supervision. Missing evidence leaves
+  the previous status intact. A keep need not have passed a texture test.
+* Each trial uses the original 49-bin core. Continue along the first source
+  towards its beginning and the second towards its selected end. Use the
+  original sampling step. Stop each side separately at the last complete
+  step. An unmodified control uses its entire original chain. A clipped
+  CT neighbourhood interrupts both directions of tracking.
+* At each station sample a 3 by 3 by 3 lattice at spacing 2.5 CT voxels.
+  Standardize by the same cube statistics as the previous stage. Clip at
+  three standard deviations. Average gradient outer products over the
+  eight cells and normalize the tensor to unit trace. Project onto the
+  local tangent measured over six bins. Low energy or an undefined
+  tangent contributes the isotropic value of one third outside the core.
+* In each direction accumulate the entire arm through distance 36 from
+  the contact. Require at least 12 distal bins on each side. Give equal
+  weight to the history mean and an exponential mean with decay length
+  64 bins. Check the local arm separately at distances 16 through 28.
+  All four estimates need a mean gradient magnitude of at least 0.12.
+  All 13 central samples need magnitude above 0.04 and a defined tangent.
+  Magnitude is the square root of tensor trace before normalization.
+* Estimate the two headings between distances 16 and 32. Require at least
+  20 voxels of progress between anchors along the mean heading to assess
+  the sample. Spatial conflict requires heading dot product at least 0.70
+  and a transverse offset of at least six voxels. Directional conflict
+  requires all four axial energy estimates at most one third minus 0.10.
+  Over the 13 central bins, the annotated direction must have at least
+  0.06 more mean normalized gradient energy than the mean heading.
+  Only joint conflicts withhold a bin. No other bin changes status.
+* The appearance diagnostic compares each near arm with both histories
+  by Euclidean distance. Features are half the mean CT, central contrast,
+  CT spread, gradient magnitude, normalized tensor norm and axial energy.
+  The smaller advantage of the correct side is recorded. This diagnostic
+  cannot trigger a withdrawal because texture can change on one fibre.
+* For each CT radius, the NPZ stores the previous and current status,
+  the assessment and removal masks, and five scores. These are gap,
+  parallel, appearance, alignment and direction. Missing scores use NaN.
+  The controls CSV uses the seg_ prefix. Compare identity_keep with
+  seg_keep on the original matched and same-tile cohorts. The optional
+  radius-1.5 and radius-3.5 directories hold independent runs of the same
+  rule on the same CT. Changing the radius cannot change the primary mask.
+  These are sensitivity checks. The controls informed development and
+  cannot establish the physical false positive rate.
+
+The tests in test_segments.py cover complete and asymmetric source paths,
+the retained core, distant context, reversal, parallel tubes, missing
+support, prior vetoes and fixed cohort membership.

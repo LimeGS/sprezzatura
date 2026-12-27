@@ -52,7 +52,7 @@ All 6 Colab notebooks share one root directory (`DRIVE_ROOT = "/content/drive/My
 /content/drive/MyDrive/sprezzatura-runs/
 ├── _cache/
 │   └── bin/<git_sha12>-<arch>-<cuda>/    # Reused C++20/CUDA binaries and shared libraries
-└── <SCROLL_ID>/<SCAN_ID>/                 # For example: PHerc1447/20250521115057
+└── <SCROLL_ID>/<SCAN_ID>/                 # For example: PHerc1447/20250521151220
     ├── ct/                                # Zarr v2 CT array (scan.zarr/0)
     ├── models/                            # fibre-unet.pt, winding_surface_model_v3.pt
     ├── fibres/                            # fibres.bin, pairs.bin, handoff.json

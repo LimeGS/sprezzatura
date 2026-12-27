@@ -15,6 +15,8 @@
 
 namespace wf::flow {
 
+class ZarrCache;
+
 /// Options controlling dual Surface Nets extraction from a ZYX winding field.
 struct SurfaceNetsOptions {
     bool require_mask = false;  ///< When true, skip cells lacking full corner mask support.
@@ -49,10 +51,12 @@ struct FibrePolyline {
 /// Physical evidence used to lock an extracted sheet onto the real papyrus layer.
 struct SheetEvidence {
     const Array* ct = nullptr;  ///< Optional resident rank-3 ZYX CT volume.
-    Path ct_path;  ///< Optional disk CT path (NPY or Zarr v2) used when ct is null.
+    Path ct_path;  ///< Optional disk CT path (NPY or Zarr v2/v3) used when ct is null.
+    ZarrCache* ct_cache = nullptr;  ///< Optional remote streaming cache backing ct_path.
     Geometry ct_geometry;  ///< Physical XYZ origin and spacing of the CT volume.
     const Array* surface_prob = nullptr;  ///< Optional resident rank-3 ZYX surface probability volume.
     Path surface_prob_path;  ///< Optional disk surface probability path used when surface_prob is null.
+    ZarrCache* surface_prob_cache = nullptr;  ///< Optional remote streaming cache backing surface_prob_path.
     Geometry surface_prob_geometry;  ///< Physical XYZ origin and spacing of surface_prob.
     std::vector<FibrePolyline> fibres;  ///< Optional traced V/H fibre polylines in physical micrometres.
 };

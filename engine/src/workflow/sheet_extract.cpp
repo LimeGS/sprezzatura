@@ -1,4 +1,5 @@
 #include "wf/sheet_extract.hpp"
+#include "wf/fetch.hpp"
 #include "wf/arrays.hpp"
 #include "wf/disk.hpp"
 #include "wf/json.hpp"
@@ -522,13 +523,19 @@ void write_obj_fast(const Path& path, const Mesh& mesh, const std::vector<Vec>* 
     require(std::fclose(f.release()) == 0, "OBJ close failed");
 }
 
-// Per-thread 32^3 brick sampler supporting resident Arrays and disk ArrayReader.
+// Per-thread 32^3 brick sampler supporting resident Arrays, local disk ArrayReader,
+// and on-demand remote ZarrCache streaming.
 class BrickSampler {
 public:
-    BrickSampler(const Array* resident, const Path& path, const Geometry& geo)
-        : resident_(resident), path_(path), geo_(geo) {
+    BrickSampler(const Array* resident, const Path& path, const Geometry& geo, ZarrCache* zcache = nullptr)
+        : resident_(resident), path_(path), geo_(geo), zcache_(zcache) {
         if (resident_) {
             shape_ = {resident_->shape[0], resident_->shape[1], resident_->shape[2]};
+            valid_ = true;
+        } else if (zcache_) {
+            const auto& dims = zcache_->shape();
+            require_arg(dims.size() == 3, "evidence volume must be rank-3 ZYX");
+            shape_ = {dims[0], dims[1], dims[2]};
             valid_ = true;
         } else if (!path_.empty()) {
             const auto dims = array_shape(path_);
@@ -568,8 +575,9 @@ public:
         std::list<Brick> lru;
         std::unordered_map<Key, std::list<Brick>::iterator, KeyHash> map;
 
-        double read_voxel(const Path& p, const Shape& shape, std::size_t z, std::size_t y, std::size_t x) {
-            if (!reader) reader = std::make_unique<ArrayReader>(p);
+        double read_voxel(const Path& p, const Shape& shape, std::size_t z, std::size_t y, std::size_t x,
+                          ZarrCache* zcache = nullptr) {
+            if (!zcache && !reader) reader = std::make_unique<ArrayReader>(p);
             const Key key{z / kBrick, y / kBrick, x / kBrick};
             auto it = map.find(key);
             if (it == map.end()) {
@@ -583,7 +591,8 @@ public:
                 const std::size_t z1 = std::min(z0 + kBrick, shape[0]);
                 const std::size_t y1 = std::min(y0 + kBrick, shape[1]);
                 const std::size_t x1 = std::min(x0 + kBrick, shape[2]);
-                Array arr = reader->crop(Shape{z0, y0, x0}, Shape{z1, y1, x1});
+                Array arr = zcache ? zcache->crop(Shape{z0, y0, x0}, Shape{z1, y1, x1})
+                                   : reader->crop(Shape{z0, y0, x0}, Shape{z1, y1, x1});
                 lru.push_front(Brick{key, z1 - z0, y1 - y0, x1 - x0, std::move(arr.data)});
                 it = map.emplace(key, lru.begin()).first;
             } else if (it->second != lru.begin()) {
@@ -634,7 +643,7 @@ public:
         for (std::size_t dz = 0; dz < 2; ++dz) {
             for (std::size_t dy = 0; dy < 2; ++dy) {
                 for (std::size_t dx = 0; dx < 2; ++dx) {
-                    c[dz * 4 + dy * 2 + dx] = state.read_voxel(path_, shape_, iz + dz, iy + dy, ix + dx);
+                    c[dz * 4 + dy * 2 + dx] = state.read_voxel(path_, shape_, iz + dz, iy + dy, ix + dx, zcache_);
                 }
             }
         }
@@ -651,6 +660,7 @@ private:
     const Array* resident_ = nullptr;
     Path path_;
     Geometry geo_;
+    ZarrCache* zcache_ = nullptr;
     Shape shape_{};
     bool valid_ = false;
 };
@@ -671,7 +681,7 @@ void calibrate_guide(Array& guide, const Array& support, const Geometry& g,
     const std::size_t sx = (nx-1)/stride+2, sy = (ny-1)/stride+2, sz = (nz-1)/stride+2;
     struct Fit { double anchor=0, bias=0, slope=0, confidence=0; };
     std::vector<Fit> fits(sx*sy*sz);
-    BrickSampler scan(evidence.ct, evidence.ct_path, evidence.ct_geometry);
+    BrickSampler scan(evidence.ct, evidence.ct_path, evidence.ct_geometry, evidence.ct_cache);
     BrickSampler::ReaderState cache;
     require_arg(std::all_of(support.data.begin(),support.data.end(),[](double v) { return v==0 || v==1; }),
                 "local calibration requires a binary observation mask");
@@ -3599,9 +3609,9 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
         const Array* pr_ptr = evidence.surface_prob;
         bool gpu_vol_ok = true;
 
-        auto crop_disk_for_gpu = [&](const Path& vpath, const Geometry& vgeo,
+        auto crop_disk_for_gpu = [&](const Path& vpath, const Geometry& vgeo, ZarrCache* zcache,
                                      Array& out_arr, Geometry& out_geo) -> bool {
-            const auto dims = array_shape(vpath);
+            const auto dims = zcache ? zcache->shape() : array_shape(vpath);
             if (dims.size() != 3 || dims[0] < 2 || dims[1] < 2 || dims[2] < 2) return false;
             Vec lo_p{std::numeric_limits<double>::infinity(),
                      std::numeric_limits<double>::infinity(),
@@ -3632,7 +3642,8 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
                 sz * sy > kMaxGpuVolVoxels / std::max<std::size_t>(1, sx)) {
                 return false;
             }
-            out_arr = load_crop(vpath, Shape{z0, y0, x0}, Shape{z1, y1, x1});
+            out_arr = zcache ? zcache->crop(Shape{z0, y0, x0}, Shape{z1, y1, x1})
+                             : load_crop(vpath, Shape{z0, y0, x0}, Shape{z1, y1, x1});
             out_geo = vgeo;
             out_geo.origin[0] += static_cast<double>(x0) * vgeo.spacing[0];
             out_geo.origin[1] += static_cast<double>(y0) * vgeo.spacing[1];
@@ -3641,14 +3652,15 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
         };
 
         if (!ct_ptr && !evidence.ct_path.empty()) {
-            if (crop_disk_for_gpu(evidence.ct_path, evidence.ct_geometry, ct_crop, ct_geo_eff)) {
+            if (crop_disk_for_gpu(evidence.ct_path, evidence.ct_geometry, evidence.ct_cache, ct_crop, ct_geo_eff)) {
                 ct_ptr = &ct_crop;
             } else {
                 gpu_vol_ok = false;
             }
         }
         if (gpu_vol_ok && !pr_ptr && !evidence.surface_prob_path.empty()) {
-            if (crop_disk_for_gpu(evidence.surface_prob_path, evidence.surface_prob_geometry, pr_crop, pr_geo_eff)) {
+            if (crop_disk_for_gpu(evidence.surface_prob_path, evidence.surface_prob_geometry,
+                                  evidence.surface_prob_cache, pr_crop, pr_geo_eff)) {
                 pr_ptr = &pr_crop;
             } else {
                 gpu_vol_ok = false;
@@ -3763,8 +3775,9 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
         }
     }
 
-    BrickSampler ct(evidence.ct, evidence.ct_path, evidence.ct_geometry);
-    BrickSampler prob(evidence.surface_prob, evidence.surface_prob_path, evidence.surface_prob_geometry);
+    BrickSampler ct(evidence.ct, evidence.ct_path, evidence.ct_geometry, evidence.ct_cache);
+    BrickSampler prob(evidence.surface_prob, evidence.surface_prob_path, evidence.surface_prob_geometry,
+                      evidence.surface_prob_cache);
     const double min_field_sp = std::min({field_geometry.spacing[0], field_geometry.spacing[1], field_geometry.spacing[2]});
     const double min_ct_sp = ct.valid()
         ? std::min({ct.geometry().spacing[0], ct.geometry().spacing[1], ct.geometry().spacing[2]})
@@ -5913,8 +5926,9 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
     const std::size_t h = grid.mask.shape[0];
     const std::size_t w = grid.mask.shape[1];
     const std::size_t pixels = h * w;
-    BrickSampler ct(evidence.ct, evidence.ct_path, evidence.ct_geometry);
-    BrickSampler prob(evidence.surface_prob, evidence.surface_prob_path, evidence.surface_prob_geometry);
+    BrickSampler ct(evidence.ct, evidence.ct_path, evidence.ct_geometry, evidence.ct_cache);
+    BrickSampler prob(evidence.surface_prob, evidence.surface_prob_path, evidence.surface_prob_geometry,
+                      evidence.surface_prob_cache);
     if (!ct.valid() && !prob.valid()) return;
 
     const double min_ct_sp = ct.valid()
@@ -6327,7 +6341,10 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
     report.pixel_shift_um_p95 = percentile(abs_px, 0.95);
 }
 
-std::string extract_sheet(const Path& config_path, const Path& output) {
+namespace {
+
+std::string extract_sheet_impl(const Path& config_path, const Path& output,
+                               const detail::StatusBatchTransport* test_transport) {
     require_arg(output.has_filename() && output.filename() != "." && output.filename() != "..",
                 "expected a named output directory");
     const Path abs_cfg = fs::canonical(config_path);
@@ -6341,13 +6358,24 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
                 "z_range", "z_band_planes", "z_overlap_planes",
                 "ct", "ct_grid", "offsets_um", "surface_prob", "surface_prob_grid",
                 "fibres", "fibre_family", "pitch_um", "sheet_lock", "fibre_align",
-                "surface_cuda", "surface_precision", "cudss"},
+                "surface_cuda", "surface_precision", "cudss",
+                "cache_dir", "online", "max_cache_bytes"},
                "extract-sheet");
     require_arg(cfg.at("schema").str() == "sprezzatura-sheet-extract-v1",
                 "schema must be sprezzatura-sheet-extract-v1");
 
     const std::string cfg_sha = file_hash(abs_cfg);
+    Path default_cache_dir;
+    if (cfg.has("cache_dir")) {
+        const std::string& cd = cfg.at("cache_dir").str();
+        require_arg(!cd.empty(), "cache_dir must not be empty");
+        default_cache_dir = base / cd;
+    }
+    const bool default_online = read_bool(cfg, "online", false);
+    const std::size_t default_max_cache_bytes = read_size(cfg, "max_cache_bytes", 0);
+
     std::map<Path, std::string> pins;
+    std::map<std::string, std::unique_ptr<ZarrCache>> remote_caches;
     auto resolve_pin = [&](const char* key) -> Path {
         if (!cfg.has(key)) return {};
         const auto& spec = cfg.at(key);
@@ -6365,12 +6393,62 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
         pins[raw] = actual;
         return raw;
     };
+    auto resolve_volume = [&](const char* key) -> Path {
+        if (!cfg.has(key)) return {};
+        const auto& spec = cfg.at(key);
+        if (!spec.is_object() || !spec.has("url")) return resolve_pin(key);
+        check_keys(spec,
+                   {"url", "cache_dir", "zarr_json_sha256", "zarray_sha256", "metadata_sha256",
+                    "format", "online", "max_cache_bytes", "allow_sparse_404"},
+                   key);
+        RemoteZarrOptions ropt;
+        ropt.url = spec.at("url").str();
+        if (spec.has("cache_dir")) {
+            const std::string& cd = spec.at("cache_dir").str();
+            require_arg(!cd.empty(), std::string("cache_dir must not be empty for remote input '") + key + "'");
+            ropt.cache_dir = base / cd;
+        } else {
+            ropt.cache_dir = default_cache_dir;
+        }
+        require_arg(!ropt.cache_dir.empty(),
+                    std::string("remote Zarr input '") + key + "' requires cache_dir (inline or top-level)");
+        ropt.format = read_str(spec, "format", "auto");
+        ropt.online = read_bool(spec, "online", default_online);
+        ropt.max_cache_bytes = read_size(spec, "max_cache_bytes", default_max_cache_bytes);
+        ropt.allow_sparse_404 = read_bool(spec, "allow_sparse_404", true);
+        int pin_count = 0;
+        if (spec.has("zarr_json_sha256")) {
+            ropt.metadata_sha256 = spec.at("zarr_json_sha256").str();
+            if (ropt.format == "auto") ropt.format = "v3";
+            ++pin_count;
+        }
+        if (spec.has("zarray_sha256")) {
+            ropt.metadata_sha256 = spec.at("zarray_sha256").str();
+            if (ropt.format == "auto") ropt.format = "v2";
+            ++pin_count;
+        }
+        if (spec.has("metadata_sha256")) {
+            ropt.metadata_sha256 = spec.at("metadata_sha256").str();
+            ++pin_count;
+        }
+        require_arg(pin_count <= 1,
+                    std::string("specify at most one metadata SHA-256 key for remote input '") + key + "'");
+        auto cache = test_transport ? std::make_unique<ZarrCache>(ropt, *test_transport)
+                                    : std::make_unique<ZarrCache>(ropt);
+        const Path root = cache->local_root();
+        remote_caches.emplace(key, std::move(cache));
+        return root;
+    };
 
-    const Path field_path = resolve_pin("field");
-    const Path mask_path = resolve_pin("mask");
-    const Path ct_path = resolve_pin("ct");
-    const Path prob_path = resolve_pin("surface_prob");
+    const Path field_path = resolve_volume("field");
+    const Path mask_path = resolve_volume("mask");
+    const Path ct_path = resolve_volume("ct");
+    const Path prob_path = resolve_volume("surface_prob");
     const Path fibres_path = resolve_pin("fibres");
+    ZarrCache* field_cache = remote_caches.contains("field") ? remote_caches.at("field").get() : nullptr;
+    ZarrCache* mask_cache = remote_caches.contains("mask") ? remote_caches.at("mask").get() : nullptr;
+    ZarrCache* ct_cache = remote_caches.contains("ct") ? remote_caches.at("ct").get() : nullptr;
+    ZarrCache* prob_cache = remote_caches.contains("surface_prob") ? remote_caches.at("surface_prob").get() : nullptr;
     Path surface_cuda_path = resolve_pin("surface_cuda");
     if (surface_cuda_path.empty()) surface_cuda_path = detail::resolve_env_library("WF_SURFACE_CUDA_LIBRARY");
     Path cudss_path = resolve_pin("cudss");
@@ -6552,8 +6630,10 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
 
     SheetEvidence evidence;
     evidence.ct_path = ct_path;
+    evidence.ct_cache = ct_cache;
     evidence.ct_geometry = ct_geo;
     evidence.surface_prob_path = prob_path;
+    evidence.surface_prob_cache = prob_cache;
     evidence.surface_prob_geometry = prob_geo;
     FibreSelection selection;
     selection.z_min = field_geo.origin[2] + static_cast<double>(z_lo) * field_geo.spacing[2];
@@ -6591,11 +6671,56 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
     Json::List z_bands_json;
     bool partial_mesh = false;
 
+    auto vol_bounds_for_field_band = [&](const ZarrCache* vc, const Geometry& vgeo,
+                                         std::size_t fz0, std::size_t fz1) -> std::pair<Shape, Shape> {
+        if (!vc) return {{0, 0, 0}, {0, 0, 0}};
+        const auto& vsh = vc->shape();
+        double max_off = 0.0;
+        for (double o : offsets) max_off = std::max(max_off, std::abs(o));
+        const double lock_pad = sl_opt.enabled
+            ? (std::max(sl_opt.max_shift_um, sl_opt.pixel_max_shift_um) + std::abs(sl_opt.side_offset_um))
+            : 0.0;
+        const std::array<double, 3> um_lo{
+            field_geo.origin[0],
+            field_geo.origin[1],
+            field_geo.origin[2] + static_cast<double>(fz0) * field_geo.spacing[2],
+        };
+        const std::array<double, 3> um_hi{
+            field_geo.origin[0] + static_cast<double>(full_field_shape[2] - 1) * field_geo.spacing[0],
+            field_geo.origin[1] + static_cast<double>(full_field_shape[1] - 1) * field_geo.spacing[1],
+            field_geo.origin[2] + static_cast<double>(fz1 - 1) * field_geo.spacing[2],
+        };
+        Shape vlo{}, vhi{};
+        for (std::size_t d = 0; d < 3; ++d) {
+            const std::size_t axis = 2 - d; // ZYX -> XYZ
+            const double pad = max_off + lock_pad + 2.0 * std::max(field_geo.spacing[axis], vgeo.spacing[axis]);
+            const std::ptrdiff_t i0 = static_cast<std::ptrdiff_t>(
+                std::floor((um_lo[axis] - pad - vgeo.origin[axis]) / vgeo.spacing[axis]));
+            const std::ptrdiff_t i1 = static_cast<std::ptrdiff_t>(
+                std::ceil((um_hi[axis] + pad - vgeo.origin[axis]) / vgeo.spacing[axis])) + 1;
+            vlo[d] = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(
+                i0, 0, static_cast<std::ptrdiff_t>(vsh[d] - 1)));
+            vhi[d] = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(
+                i1, static_cast<std::ptrdiff_t>(vlo[d] + 1), static_cast<std::ptrdiff_t>(vsh[d])));
+        }
+        return {vlo, vhi};
+    };
+
     if (!use_z_bands) {
         Geometry b_geo = field_geo;
         b_geo.origin[2] += static_cast<double>(z_lo) * field_geo.spacing[2];
         const Shape lo{z_lo, 0, 0};
         const Shape hi{z_hi, full_field_shape[1], full_field_shape[2]};
+        if (field_cache) field_cache->ensure_crop(lo, hi);
+        if (mask_cache) mask_cache->ensure_crop(lo, hi);
+        if (ct_cache) {
+            const auto [clo, chi] = vol_bounds_for_field_band(ct_cache, ct_geo, z_lo, z_hi);
+            ct_cache->ensure_crop(clo, chi);
+        }
+        if (prob_cache) {
+            const auto [plo, phi] = vol_bounds_for_field_band(prob_cache, prob_geo, z_lo, z_hi);
+            prob_cache->ensure_crop(plo, phi);
+        }
         const Array field = (z_lo == 0 && z_hi == full_field_shape[0])
                                 ? load_array(field_path)
                                 : load_crop(field_path, lo, hi);
@@ -6651,8 +6776,40 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
             b_geo.origin[2] += static_cast<double>(b0) * field_geo.spacing[2];
             const Shape lo{b0, 0, 0};
             const Shape hi{b1, full_field_shape[1], full_field_shape[2]};
+            if (bi > 0) {
+                if (field_cache) field_cache->wait_prefetch();
+                if (mask_cache) mask_cache->wait_prefetch();
+                if (ct_cache) ct_cache->wait_prefetch();
+                if (prob_cache) prob_cache->wait_prefetch();
+            }
+            if (field_cache) field_cache->ensure_crop(lo, hi);
+            if (mask_cache) mask_cache->ensure_crop(lo, hi);
+            if (ct_cache) {
+                const auto [clo, chi] = vol_bounds_for_field_band(ct_cache, ct_geo, b0, b1);
+                ct_cache->ensure_crop(clo, chi);
+            }
+            if (prob_cache) {
+                const auto [plo, phi] = vol_bounds_for_field_band(prob_cache, prob_geo, b0, b1);
+                prob_cache->ensure_crop(plo, phi);
+            }
             const Array b_field = load_crop(field_path, lo, hi);
             const Array b_mask = mask_path.empty() ? Array{} : load_crop(mask_path, lo, hi);
+            // Overlap band k+1 network download with band k compute (Surface Nets + sheet_lock + SLIM).
+            if (bi + 1 < bands.size()) {
+                const auto [nb0, nb1] = bands[bi + 1];
+                const Shape nlo{nb0, 0, 0};
+                const Shape nhi{nb1, full_field_shape[1], full_field_shape[2]};
+                if (field_cache) field_cache->prefetch_crop(nlo, nhi);
+                if (mask_cache) mask_cache->prefetch_crop(nlo, nhi);
+                if (ct_cache) {
+                    const auto [nclo, nchi] = vol_bounds_for_field_band(ct_cache, ct_geo, nb0, nb1);
+                    ct_cache->prefetch_crop(nclo, nchi);
+                }
+                if (prob_cache) {
+                    const auto [nplo, nphi] = vol_bounds_for_field_band(prob_cache, prob_geo, nb0, nb1);
+                    prob_cache->prefetch_crop(nplo, nphi);
+                }
+            }
             validate_field_array(b_field, b_mask, b_geo);
 
             const auto before=pitch_fit;
@@ -7295,6 +7452,7 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
             }
             z_bands_json.push_back(Json(std::move(b_obj)));
         }
+        for (auto& [k, rc] : remote_caches) rc->wait_prefetch();
         lock_report.shift_um_median = percentile(all_shifts_med, 0.5);
         lock_report.shift_um_p95 = percentile(all_shifts_p95, 0.95);
         lock_report.pixel_shift_um_p95 = percentile(all_px_p95, 0.95);
@@ -7324,6 +7482,44 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
     Json::List tiles_json;
     std::string tifxyz_sha256;
     if (!ct_path.empty()) {
+        if (ct_cache) {
+            // Pre-warm exact tight 3D CT voxel bounding box for export_tifxyz in one parallel batch.
+            const auto& csh = ct_cache->shape();
+            double max_off = 0.0;
+            for (double o : offsets) max_off = std::max(max_off, std::abs(o));
+            Vec plo{std::numeric_limits<double>::infinity(),
+                    std::numeric_limits<double>::infinity(),
+                    std::numeric_limits<double>::infinity()};
+            Vec phi{-std::numeric_limits<double>::infinity(),
+                    -std::numeric_limits<double>::infinity(),
+                    -std::numeric_limits<double>::infinity()};
+            for (std::size_t i = 0; i < h * w; ++i) {
+                if (!(grid.mask.data[i] > 0.0)) continue;
+                for (std::size_t d = 0; d < 3; ++d) {
+                    const double v = grid.xyz.data[i * 3 + d];
+                    if (std::isfinite(v)) {
+                        plo[d] = std::min(plo[d], v);
+                        phi[d] = std::max(phi[d], v);
+                    }
+                }
+            }
+            if (std::isfinite(plo[0])) {
+                Shape clo{}, chi{};
+                for (std::size_t d = 0; d < 3; ++d) {
+                    const std::size_t axis = 2 - d; // ZYX -> XYZ
+                    const double pad = max_off + 2.0 * ct_geo.spacing[axis];
+                    const std::ptrdiff_t i0 = static_cast<std::ptrdiff_t>(
+                        std::floor((plo[axis] - pad - ct_geo.origin[axis]) / ct_geo.spacing[axis]));
+                    const std::ptrdiff_t i1 = static_cast<std::ptrdiff_t>(
+                        std::ceil((phi[axis] + pad - ct_geo.origin[axis]) / ct_geo.spacing[axis])) + 1;
+                    clo[d] = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(
+                        i0, 0, static_cast<std::ptrdiff_t>(csh[d] - 1)));
+                    chi[d] = static_cast<std::size_t>(std::clamp<std::ptrdiff_t>(
+                        i1, static_cast<std::ptrdiff_t>(clo[d] + 1), static_cast<std::ptrdiff_t>(csh[d])));
+                }
+                ct_cache->ensure_crop(clo, chi);
+            }
+        }
         if (h * w <= kTifxyzMaxPixels && (!cfg.has("joint_tile_side") || std::max(h,w)<=tile_side)) {
             const Path tif_dir = stage / "tifxyz";
             fs::create_directory(tif_dir);
@@ -7380,6 +7576,21 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
     for (const auto& [p, d] : pins) {
         require(artifact_hash(p) == d, "input changed during extract-sheet: " + p.string());
         input_hashes[p.string()] = Json(d);
+    }
+    Json::Object remote_json;
+    for (const auto& [name, rc] : remote_caches) {
+        rc->verify_metadata_pin();
+        const ZarrCacheStats st = rc->stats();
+        remote_json[name] = Json(Json::Object{
+            {"url", Json(st.canonical_url)},
+            {"format", Json(st.format)},
+            {"metadata_sha256", Json(st.metadata_sha256)},
+            {"local_cache_root", Json(st.local_root.string())},
+            {"chunks_hit", json_size(st.chunks_hit)},
+            {"chunks_downloaded", json_size(st.chunks_downloaded)},
+            {"chunks_absent", json_size(st.chunks_absent)},
+            {"bytes_downloaded", json_size(st.bytes_downloaded)},
+        });
     }
 
     Json::Object receipt{
@@ -7444,6 +7655,7 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
     if (!tiles_json.empty()) receipt["tiles"] = Json(std::move(tiles_json));
     if (!tifxyz_sha256.empty()) receipt["tifxyz_sha256"] = Json(tifxyz_sha256);
     if (!z_bands_json.empty()) receipt["z_bands"] = Json(std::move(z_bands_json));
+    if (!remote_json.empty()) receipt["remote_sources"] = Json(std::move(remote_json));
     if (cfg.has("frame")) receipt["frame"] = cfg.at("frame");
     if (cfg.has("calibration")) receipt["calibration"] = cfg.at("calibration");
 
@@ -7452,5 +7664,18 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
     txn.publish(final_out);
     return receipt_doc.dump();
 }
+
+}  // namespace
+
+std::string extract_sheet(const Path& config_path, const Path& output) {
+    return extract_sheet_impl(config_path, output, nullptr);
+}
+
+namespace detail {
+std::string extract_sheet_with_transport(const Path& config_path, const Path& output,
+                                         StatusBatchTransport transport) {
+    return extract_sheet_impl(config_path, output, &transport);
+}
+}  // namespace detail
 
 }  // namespace wf::flow

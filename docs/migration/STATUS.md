@@ -17,6 +17,12 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   positive control, gradual drift, `BORDER_WEIGHT` sweep, `jump_guard_turns`) and
   Colab notebook integration checks pass; GPU checks and off-Git PHerc1447 A/B/C/D
   re-evaluation remain pending.
+- Added opt-in remote Zarr v2/v3 streaming with persistent local disk cache (`wf::flow::ZarrCache`)
+  for Vesuvius S3 and HuggingFace `/resolve/` datasets (`HF_TOKEN` from environment only,
+  HTTPS-only redirects with `CURLOPT_UNRESTRICTED_AUTH=0`, atomic chunk staging, `.absent/`
+  sparse 404 negative cache, optional LRU `max_cache_bytes`, and band `k+1` background prefetch
+  in `extract-sheet`). Verified offline with mock transports (`workflow-fetch`, `workflow-arrays`,
+  `workflow-multi_turn`, `workflow-sheet_extract`, `WF_CURL=ON` and `WF_CURL=OFF`).
 
 - The experimental hybrid raster extends paired tracking with CT surfaces.
   The PHerc1447 contact still requires review.

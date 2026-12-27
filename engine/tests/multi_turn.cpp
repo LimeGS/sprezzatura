@@ -1,6 +1,7 @@
 // Comprehensive adversarial & regression tests for multi-turn extraction, audit,
 // CT/HV tracking, CT-first surfaces, hybrid fusion, and physical contact vetoes.
 #include "wf/arrays.hpp"
+#include "wf/fetch.hpp"
 #include "wf/multi_turn.hpp"
 #include "wf/multi_turn/ct_raster.hpp"
 #include "wf/multi_turn/ct_surfaces.hpp"
@@ -11,7 +12,9 @@
 #include "wf/sheet_extract.hpp"
 #include "wf/surface_audit.hpp"
 
+#include <atomic>
 #include <cmath>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iomanip>
@@ -805,6 +808,148 @@ void test_sheet_lock_decoupled_and_border_weight_sweep(const Path& dir) {
     (void)dir;
 }
 
+void test_remote_zarr_streaming_extract_sheet(const Path& dir) {
+    // End-to-end streaming extract_sheet over remote HuggingFace Zarr v3 field+mask + S3 Zarr v2 CT
+    // with z_band_planes background prefetch, sparse 404 chunks, sheet_lock, export_tifxyz, and
+    // offline cache-only replay (0 network calls on second run!).
+    const Path rdir = dir / "remote_stream";
+    fs::create_directories(rdir);
+    const std::size_t nz = 18, ny = 16, nx = 16;
+    const std::size_t cz = 6, cy = 8, cx = 8;
+
+    const std::string field_meta =
+        R"({"zarr_format":3,"node_type":"array","shape":[18,16,16],)"
+        R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[6,8,8]}},)"
+        R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+        R"("data_type":"float32","fill_value":0.0,)"
+        R"("codecs":[{"name":"bytes","configuration":{"endian":"little"}}]})";
+    const std::string mask_meta =
+        R"({"zarr_format":3,"node_type":"array","shape":[18,16,16],)"
+        R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[6,8,8]}},)"
+        R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+        R"("data_type":"uint8","fill_value":0,)"
+        R"("codecs":[{"name":"bytes"}]})";
+    const std::string ct_meta =
+        R"({"zarr_format":2,"shape":[18,16,16],"chunks":[6,8,8],"dtype":"|u1",)"
+        R"("order":"C","filters":null,"compressor":null,"fill_value":0})";
+
+    std::map<std::string, std::string> remote_objects;
+    const std::string field_url =
+        "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/wsm_fibres/field_wsm_fibres.zarr/";
+    const std::string mask_url =
+        "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/wsm_fibres/observed.zarr/";
+    const std::string ct_url =
+        "https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc1447/volumes/test.zarr/0/";
+    remote_objects[field_url + "zarr.json"] = field_meta;
+    remote_objects[mask_url + "zarr.json"] = mask_meta;
+    remote_objects[ct_url + ".zarray"] = ct_meta;
+
+    for (std::size_t bz = 0; bz < nz / cz; ++bz)
+        for (std::size_t by = 0; by < ny / cy; ++by)
+            for (std::size_t bx = 0; bx < nx / cx; ++bx) {
+                std::string fbuf(cz * cy * cx * sizeof(float), '\0');
+                std::string mbuf(cz * cy * cx, '\0');
+                std::string cbuf(cz * cy * cx, '\0');
+                for (std::size_t lz = 0; lz < cz; ++lz)
+                    for (std::size_t ly = 0; ly < cy; ++ly)
+                        for (std::size_t lx = 0; lx < cx; ++lx) {
+                            const std::size_t y = by * cy + ly;
+                            const std::size_t idx = (lz * cy + ly) * cx + lx;
+                            const float wv = static_cast<float>(y) / 4.0f; // level 2.0 -> y = 8.0
+                            std::memcpy(fbuf.data() + idx * sizeof(float), &wv, sizeof(float));
+                            mbuf[idx] = 1;
+                            const double dy = static_cast<double>(y) - 8.2;
+                            const double iv = 40.0 + 180.0 * std::exp(-(dy * dy) / 6.0);
+                            cbuf[idx] = static_cast<char>(static_cast<unsigned char>(std::clamp(iv, 0.0, 255.0)));
+                        }
+                const std::string k3 = "c/" + std::to_string(bz) + "/" + std::to_string(by) + "/" + std::to_string(bx);
+                const std::string k2 = std::to_string(bz) + "." + std::to_string(by) + "." + std::to_string(bx);
+                remote_objects[field_url + k3] = std::move(fbuf);
+                // Omit one unused corner chunk in mask to exercise sparse 404 fill!
+                if (!(bz == 0 && by == 0 && bx == 0)) remote_objects[mask_url + k3] = std::move(mbuf);
+                remote_objects[ct_url + k2] = std::move(cbuf);
+            }
+
+    std::atomic<std::size_t> total_fetches{0};
+    const detail::StatusBatchTransport transport =
+        [&](const std::vector<detail::FetchRequest>& reqs, const detail::StatusBatchSink& sink) {
+            for (const auto& r : reqs) {
+                ++total_fetches;
+                const auto it = remote_objects.find(r.url);
+                if (it == remote_objects.end()) sink(r.key, detail::FetchResponse{404, {}});
+                else sink(r.key, detail::FetchResponse{200, it->second});
+            }
+        };
+
+    const Path cfg_path = rdir / "extract_remote.json";
+    {
+        std::ofstream f(cfg_path);
+        f << R"({
+            "schema": "sprezzatura-sheet-extract-v1",
+            "cache_dir": "zarr_cache",
+            "online": true,
+            "field": {"url": "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/wsm_fibres/field_wsm_fibres.zarr"},
+            "mask": {"url": "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/wsm_fibres/observed.zarr"},
+            "ct": {"url": "s3://vesuvius-challenge-open-data/PHerc1447/volumes/test.zarr/0"},
+            "grid": {"origin_xyz": [0, 0, 0], "spacing_xyz": [10, 10, 10]},
+            "ct_grid": {"origin_xyz": [0, 0, 0], "spacing_xyz": [10, 10, 10]},
+            "sheet_step": 1.0,
+            "level": 2.0,
+            "pitch_um": 10.0,
+            "offsets_um": [0.0],
+            "z_band_planes": 10,
+            "z_overlap_planes": 4,
+            "sheet_lock": {"enabled": true, "max_shift_sheets": 0.2, "pixel_lock": false}
+        })";
+    }
+    const Path out1 = rdir / "out_online";
+    const std::string rep1_s = detail::extract_sheet_with_transport(cfg_path, out1, transport);
+    const Json rep1 = parse_json(rep1_s);
+    must(rep1.at("status").str() == "COMPLETE", "Remote streaming extract_sheet did not complete");
+    must(rep1.at("covered_pixels").size_value() > 50, "Remote streaming extract_sheet produced empty grid");
+    must(rep1.at("z_bands").array().size() == 3, "Expected 3 Z bands for 18 planes (band=10, overlap=4)");
+    must(rep1.at("remote_sources").at("field").at("format").str() == "v3" &&
+             rep1.at("remote_sources").at("ct").at("format").str() == "v2" &&
+             rep1.at("remote_sources").at("mask").at("chunks_absent").size_value() == 1,
+         "Unexpected remote_sources provenance in SHEET-EXTRACT.json");
+    must(fs::exists(out1 / "tifxyz" / "layers" / "0000.tif"), "Remote streaming extract_sheet missing TIFXYZ layer");
+    const std::size_t online_fetches = total_fetches.load();
+    must(online_fetches > 10, "Expected remote chunks to be downloaded on first run");
+
+    // Second run with online=false (strict offline cache replay!) must succeed with ZERO network calls!
+    const Path cfg_off = rdir / "extract_offline.json";
+    {
+        std::ofstream f(cfg_off);
+        f << R"({
+            "schema": "sprezzatura-sheet-extract-v1",
+            "cache_dir": "zarr_cache",
+            "online": false,
+            "field": {"url": "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/wsm_fibres/field_wsm_fibres.zarr"},
+            "mask": {"url": "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/wsm_fibres/observed.zarr"},
+            "ct": {"url": "s3://vesuvius-challenge-open-data/PHerc1447/volumes/test.zarr/0"},
+            "grid": {"origin_xyz": [0, 0, 0], "spacing_xyz": [10, 10, 10]},
+            "ct_grid": {"origin_xyz": [0, 0, 0], "spacing_xyz": [10, 10, 10]},
+            "sheet_step": 1.0,
+            "level": 2.0,
+            "pitch_um": 10.0,
+            "offsets_um": [0.0],
+            "z_band_planes": 10,
+            "z_overlap_planes": 4,
+            "sheet_lock": {"enabled": true, "max_shift_sheets": 0.2, "pixel_lock": false}
+        })";
+    }
+    const Path out2 = rdir / "out_offline";
+    const std::string rep2_s = extract_sheet(cfg_off, out2);
+    const Json rep2 = parse_json(rep2_s);
+    must(rep2.at("covered_pixels").size_value() == rep1.at("covered_pixels").size_value() &&
+             rep2.at("remote_sources").at("field").at("chunks_downloaded").size_value() == 0 &&
+             rep2.at("remote_sources").at("ct").at("chunks_downloaded").size_value() == 0 &&
+             rep2.at("remote_sources").at("field").at("chunks_hit").size_value() > 0,
+         "Offline cached extract_sheet did not reuse local disk cache cleanly");
+    std::cout << "[PASS] remote Zarr v3/v2 streaming + band prefetch + offline cache replay ("
+              << online_fetches << " -> 0 network fetches)\n";
+}
+
 } // namespace
 
 int main() {
@@ -819,6 +964,7 @@ int main() {
     test_paired_single_noisy_anchor(dir);
     test_contact_counterexamples_and_touchgrad_and_hybrid_integrity(dir);
     test_sheet_lock_decoupled_and_border_weight_sweep(dir);
+    test_remote_zarr_streaming_extract_sheet(dir);
     fs::remove_all(dir);
     std::cout << "ALL workflow-multi_turn REGRESSION TESTS PASSED.\n";
     return 0;

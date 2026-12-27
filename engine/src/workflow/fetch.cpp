@@ -149,6 +149,26 @@ void ensure_directory(const Path& path, bool sync_parent = true) {
 
 // A killed transfer can leave a temporary file in the private cache. It
 // never becomes part of the published array or a cache hit.
+// Atomic publish replacing any existing file (safe across concurrent ZarrCache readers/writers).
+void publish_replace(const Path& staging, const Path& target, std::string_view bytes, bool sync_parent = true) {
+    auto name = (staging / ".incoming-XXXXXX").string();
+    File file(::mkstemp(name.data()));
+    struct Remove {
+        const std::string& path;
+        ~Remove() { ::unlink(path.c_str()); }
+    } remove{name};
+    while (!bytes.empty()) {
+        const auto n = ::write(file.fd, bytes.data(), bytes.size());
+        if (n < 0 && errno == EINTR) continue;
+        wf::sys::require_io(n > 0, "cannot write fetched data");
+        bytes.remove_prefix(static_cast<std::size_t>(n));
+    }
+    wf::sys::require_io(::fsync(file.fd) == 0, "cannot sync fetched object");
+    wf::sys::require_io(::rename(name.c_str(), target.c_str()) == 0,
+                        "failed to install fetched object");
+    if (sync_parent) sync(target.parent_path());
+}
+
 void publish(const Path& cache, const Path& target, std::string_view bytes, bool sync_parent = true) {
     auto name = (cache / ".incoming-XXXXXX").string();
     File file(::mkstemp(name.data()));
@@ -262,6 +282,11 @@ struct Buffer {
     }
 };
 
+void ensure_curl_global_init() {
+    static const auto initialized = curl_global_init(CURL_GLOBAL_DEFAULT);
+    require(initialized == CURLE_OK, "cannot initialize libcurl");
+}
+
 void configure_easy(CURL* handle, const std::string& url, Buffer& buffer) {
     auto set = [&](CURLoption option, auto value) {
         require(curl_easy_setopt(handle, option, value) == CURLE_OK, "unsupported libcurl option");
@@ -269,6 +294,13 @@ void configure_easy(CURL* handle, const std::string& url, Buffer& buffer) {
     set(CURLOPT_URL, url.c_str());
     set(CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_2TLS));
     set(CURLOPT_FOLLOWLOCATION, 0L);
+#if defined(LIBCURL_VERSION_NUM) && LIBCURL_VERSION_NUM >= 0x075500
+    set(CURLOPT_PROTOCOLS_STR, "https");
+    set(CURLOPT_REDIR_PROTOCOLS_STR, "https");
+#else
+    set(CURLOPT_PROTOCOLS, static_cast<long>(CURLPROTO_HTTPS));
+    set(CURLOPT_REDIR_PROTOCOLS, static_cast<long>(CURLPROTO_HTTPS));
+#endif
     set(CURLOPT_SSL_VERIFYPEER, 1L);
     set(CURLOPT_SSL_VERIFYHOST, 2L);
     set(CURLOPT_NOSIGNAL, 1L);
@@ -309,8 +341,7 @@ bool is_transient_http_status(long code) {
 
 void download_batch(const std::vector<detail::FetchRequest>& requests, const detail::BatchSink& sink) {
     if (requests.empty()) return;
-    static const auto initialized = curl_global_init(CURL_GLOBAL_DEFAULT);
-    require(initialized == CURLE_OK, "cannot initialize libcurl");
+    ensure_curl_global_init();
 
     const std::size_t concurrency = std::min<std::size_t>(fetch_concurrency(), requests.size());
     std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> multi(curl_multi_init(), curl_multi_cleanup);
@@ -445,6 +476,191 @@ void download_batch(const std::vector<detail::FetchRequest>& requests, const det
             sink(requests[sl->req_index].key, std::move(sl->buffer.data));
         }
 
+        refill();
+        if (in_flight == 0 && !retry_queue.empty()) {
+            const auto now = Steady::now();
+            if (retry_queue.top().ready_at > now) {
+                const auto wait_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    retry_queue.top().ready_at - now).count();
+                std::this_thread::sleep_for(std::chrono::milliseconds(std::max<long long>(1, wait_ms)));
+            }
+            refill();
+            continue;
+        }
+        if (in_flight > 0) {
+            int timeout_ms = 200;
+            if (!retry_queue.empty()) {
+                const auto now = Steady::now();
+                const auto rem_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    retry_queue.top().ready_at - now).count();
+                timeout_ms = static_cast<int>(std::clamp<long long>(rem_ms, 1, 200));
+            }
+            const CURLMcode pc = curl_multi_poll(multi.get(), nullptr, 0, timeout_ms, nullptr);
+            if (pc != CURLM_OK) {
+                throw std::runtime_error(std::string("HTTPS poll failed: ") + curl_multi_strerror(pc));
+            }
+        }
+    }
+}
+
+void download_batch_status(const std::vector<detail::FetchRequest>& requests,
+                           const detail::StatusBatchSink& sink,
+                           bool allow_redirects, bool hf_auth) {
+    if (requests.empty()) return;
+    ensure_curl_global_init();
+
+    std::string auth_header;
+    if (hf_auth) {
+        const char* tok = std::getenv("HF_TOKEN");
+        if (!tok || !*tok) tok = std::getenv("HUGGING_FACE_HUB_TOKEN");
+        if (tok && *tok) {
+            std::string_view sv(tok);
+            while (!sv.empty() && (sv.front() == ' ' || sv.front() == '\t' || sv.front() == '\r' || sv.front() == '\n'))
+                sv.remove_prefix(1);
+            while (!sv.empty() && (sv.back() == ' ' || sv.back() == '\t' || sv.back() == '\r' || sv.back() == '\n'))
+                sv.remove_suffix(1);
+            if (!sv.empty()) {
+                require(sv.find('\r') == std::string_view::npos && sv.find('\n') == std::string_view::npos,
+                        "invalid HF_TOKEN header characters");
+                auth_header = "Authorization: Bearer " + std::string(sv);
+            }
+        }
+    }
+    struct SlistGuard {
+        curl_slist* list = nullptr;
+        ~SlistGuard() { if (list) curl_slist_free_all(list); }
+    } headers;
+    if (!auth_header.empty()) {
+        headers.list = curl_slist_append(headers.list, auth_header.c_str());
+        require(headers.list != nullptr, "cannot allocate HTTP auth header");
+    }
+
+    const std::size_t concurrency = std::min<std::size_t>(fetch_concurrency(), requests.size());
+    std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> multi(curl_multi_init(), curl_multi_cleanup);
+    require(multi != nullptr, "cannot create HTTPS multi transport");
+    (void)curl_multi_setopt(multi.get(), CURLMOPT_PIPELINING, CURLPIPE_MULTIPLEX);
+    (void)curl_multi_setopt(multi.get(), CURLMOPT_MAX_HOST_CONNECTIONS, static_cast<long>(concurrency));
+    (void)curl_multi_setopt(multi.get(), CURLMOPT_MAXCONNECTS, static_cast<long>(concurrency * 2));
+
+    using Steady = std::chrono::steady_clock;
+    struct Pending {
+        std::size_t req_index = 0;
+        int attempt = 0;
+        Steady::time_point ready_at{};
+        bool operator>(const Pending& o) const { return ready_at > o.ready_at; }
+    };
+    struct Slot {
+        CURL* handle = nullptr;
+        Buffer buffer;
+        std::size_t req_index = 0;
+        int attempt = 0;
+        bool active = false;
+    };
+    std::vector<Slot> slots(concurrency);
+    struct SlotCleanup {
+        CURLM* m;
+        std::vector<Slot>& s;
+        ~SlotCleanup() {
+            for (auto& sl : s) {
+                if (sl.handle) {
+                    if (sl.active) curl_multi_remove_handle(m, sl.handle);
+                    curl_easy_cleanup(sl.handle);
+                }
+            }
+        }
+    } cleanup{multi.get(), slots};
+
+    std::priority_queue<Pending, std::vector<Pending>, std::greater<Pending>> retry_queue;
+    std::size_t next_req = 0;
+    std::size_t in_flight = 0;
+
+    auto launch = [&](Slot& sl, std::size_t req_idx, int attempt) {
+        if (!sl.handle) {
+            sl.handle = curl_easy_init();
+            require(sl.handle != nullptr, "cannot create HTTPS transport");
+        } else {
+            curl_easy_reset(sl.handle);
+        }
+        sl.req_index = req_idx;
+        sl.attempt = attempt;
+        sl.buffer = Buffer{requests[req_idx].limit, {}, false};
+        configure_easy(sl.handle, requests[req_idx].url, sl.buffer);
+        if (allow_redirects) {
+            require(curl_easy_setopt(sl.handle, CURLOPT_FOLLOWLOCATION, 1L) == CURLE_OK, "unsupported libcurl option");
+            require(curl_easy_setopt(sl.handle, CURLOPT_MAXREDIRS, 5L) == CURLE_OK, "unsupported libcurl option");
+            require(curl_easy_setopt(sl.handle, CURLOPT_UNRESTRICTED_AUTH, 0L) == CURLE_OK, "unsupported libcurl option");
+        }
+        if (headers.list) {
+            require(curl_easy_setopt(sl.handle, CURLOPT_HTTPHEADER, headers.list) == CURLE_OK, "unsupported libcurl option");
+        }
+        require(curl_easy_setopt(sl.handle, CURLOPT_PRIVATE, &sl) == CURLE_OK, "unsupported libcurl option");
+        require(curl_multi_add_handle(multi.get(), sl.handle) == CURLM_OK, "cannot enqueue HTTPS transfer");
+        sl.active = true;
+        ++in_flight;
+    };
+
+    auto refill = [&]() {
+        const auto now = Steady::now();
+        for (auto& sl : slots) {
+            if (sl.active) continue;
+            if (!retry_queue.empty() && retry_queue.top().ready_at <= now) {
+                const auto p = retry_queue.top();
+                retry_queue.pop();
+                launch(sl, p.req_index, p.attempt);
+            } else if (next_req < requests.size()) {
+                launch(sl, next_req++, 0);
+            }
+        }
+    };
+
+    refill();
+    while (in_flight > 0 || !retry_queue.empty() || next_req < requests.size()) {
+        int running = 0;
+        const CURLMcode mc = curl_multi_perform(multi.get(), &running);
+        if (mc != CURLM_OK) {
+            throw std::runtime_error(std::string("HTTPS multi fetch failed: ") + curl_multi_strerror(mc));
+        }
+        int msgs = 0;
+        while (CURLMsg* msg = curl_multi_info_read(multi.get(), &msgs)) {
+            if (msg->msg != CURLMSG_DONE) continue;
+            Slot* sl = nullptr;
+            (void)curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, &sl);
+            const CURLcode result = msg->data.result;
+            long http_code = 0;
+            (void)curl_easy_getinfo(msg->easy_handle, CURLINFO_RESPONSE_CODE, &http_code);
+            curl_multi_remove_handle(multi.get(), sl->handle);
+            sl->active = false;
+            --in_flight;
+
+            if (http_code == 404) {
+                sink(requests[sl->req_index].key, detail::FetchResponse{404, {}});
+                continue;
+            }
+            if (http_code != 0 && http_code != 200) {
+                if (is_transient_http_status(http_code) && sl->attempt < max_retries) {
+                    const auto delay = std::chrono::milliseconds(100 << sl->attempt);
+                    retry_queue.push({sl->req_index, sl->attempt + 1, Steady::now() + delay});
+                    continue;
+                }
+                throw std::runtime_error("HTTPS response status " + std::to_string(http_code) +
+                                         " for " + requests[sl->req_index].key);
+            }
+            if (sl->buffer.oversized) {
+                throw std::runtime_error("fetched object outside budget");
+            }
+            if (result != CURLE_OK) {
+                if (is_transient_curl_error(result) && sl->attempt < max_retries) {
+                    const auto delay = std::chrono::milliseconds(100 << sl->attempt);
+                    retry_queue.push({sl->req_index, sl->attempt + 1, Steady::now() + delay});
+                    continue;
+                }
+                throw std::runtime_error(std::string("HTTPS fetch failed: ") + curl_easy_strerror(result));
+            }
+            if (http_code != 200) {
+                throw std::runtime_error("HTTPS response must be 200");
+            }
+            sink(requests[sl->req_index].key, detail::FetchResponse{200, std::move(sl->buffer.data)});
+        }
         refill();
         if (in_flight == 0 && !retry_queue.empty()) {
             const auto now = Steady::now();
@@ -916,6 +1132,501 @@ void fetch_zarr(const Path& manifest, const Path& output, bool online) {
 #else
     throw std::runtime_error("online fetching requires the optional libcurl build");
 #endif
+}
+
+namespace {
+
+constexpr std::string_view hf_origin = "https://huggingface.co/datasets/";
+
+std::string canonical_remote_zarr_url(std::string_view url, bool& is_hf) {
+    while (!url.empty() && url.back() == '/') url.remove_suffix(1);
+    constexpr std::string_view safe = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-";
+    if (url.starts_with(bucket) || url.starts_with(origin)) {
+        is_hf = false;
+        return base_url(url);
+    }
+    if (url.starts_with(hf_origin)) {
+        is_hf = true;
+        std::string_view tail = url.substr(hf_origin.size());
+        require(!tail.empty() && tail.size() <= 2048, "invalid HuggingFace Zarr URL");
+        std::vector<std::string_view> parts;
+        auto cur = tail;
+        while (!cur.empty()) {
+            const auto slash = cur.find('/');
+            const auto part = cur.substr(0, slash);
+            require(!part.empty() && part != "." && part != ".." && part.size() <= 255 &&
+                    part.find_first_not_of(safe) == std::string_view::npos,
+                    "invalid HuggingFace Zarr URL path segment");
+            parts.push_back(part);
+            if (slash == std::string_view::npos) break;
+            cur.remove_prefix(slash + 1);
+        }
+        // Require <owner>/<repo>/resolve/<rev>/<path...>
+        require(parts.size() >= 5 && parts[2] == "resolve",
+                "HuggingFace Zarr URL must follow https://huggingface.co/datasets/<owner>/<repo>/resolve/<rev>/<path>");
+        return std::string(hf_origin) + std::string(tail) + "/";
+    }
+    throw std::invalid_argument(
+        "remote Zarr URL must target Vesuvius S3 or HuggingFace datasets /resolve/");
+}
+
+void ensure_nested_dirs(const Path& root, const Path& rel_file, std::set<Path>& touched) {
+    const Path rel_parent = rel_file.parent_path();
+    if (rel_parent.empty()) return;
+    Path cur = root;
+    for (const auto& part : rel_parent) {
+        cur /= part;
+        if (fs::exists(fs::symlink_status(cur))) {
+            require(fs::is_directory(fs::symlink_status(cur)), "expected directory in Zarr cache");
+        } else {
+            ensure_directory(cur, false);
+            touched.insert(cur.parent_path());
+            touched.insert(cur);
+        }
+    }
+}
+
+} // namespace
+
+struct ZarrCache::Impl {
+    RemoteZarrOptions opt;
+    detail::StatusBatchTransport transport;
+    std::string canonical_url;
+    bool is_hf = false;
+    Path local_root;
+    Path staging_dir;
+    Path absent_root;
+    std::string format; // "v2" or "v3"
+    std::string meta_filename;
+    std::string meta_sha256;
+    std::vector<std::size_t> shape;
+    std::vector<std::size_t> chunks;
+    std::string separator = "/";
+    bool prefix_c = false;
+    bool has_fill = false;
+
+    mutable std::mutex io_mu;
+    std::condition_variable io_cv;
+    std::set<std::string> in_flight;
+    std::map<std::string, std::size_t> active_pins;
+    std::size_t chunks_hit = 0;
+    std::size_t chunks_downloaded = 0;
+    std::size_t chunks_absent = 0;
+    std::size_t bytes_downloaded = 0;
+
+    std::mutex pf_mu;
+    std::thread pf_thread;
+
+    std::vector<std::string> keys_for_crop(Shape lo, Shape hi) const {
+        for (std::size_t d = 0; d < 3; ++d) {
+            require(lo[d] <= hi[d] && hi[d] <= shape[d], "remote Zarr crop out of bounds");
+        }
+        std::vector<std::string> keys;
+        if (lo[0] == hi[0] || lo[1] == hi[1] || lo[2] == hi[2]) return keys;
+        const std::size_t cz0 = lo[0] / chunks[0], cz1 = 1 + (hi[0] - 1) / chunks[0];
+        const std::size_t cy0 = lo[1] / chunks[1], cy1 = 1 + (hi[1] - 1) / chunks[1];
+        const std::size_t cx0 = lo[2] / chunks[2], cx1 = 1 + (hi[2] - 1) / chunks[2];
+        keys.reserve((cz1 - cz0) * (cy1 - cy0) * (cx1 - cx0));
+        for (std::size_t cz = cz0; cz < cz1; ++cz)
+            for (std::size_t cy = cy0; cy < cy1; ++cy)
+                for (std::size_t cx = cx0; cx < cx1; ++cx) keys.push_back(chunk_key(cz, cy, cx));
+        return keys;
+    }
+
+    std::string chunk_key(std::size_t cz, std::size_t cy, std::size_t cx) const {
+        std::string key;
+        if (prefix_c) {
+            key = "c";
+            key += separator;
+        }
+        key += std::to_string(cz);
+        key += separator;
+        key += std::to_string(cy);
+        key += separator;
+        key += std::to_string(cx);
+        return key;
+    }
+
+    bool fetch_single_metadata(const std::string& filename, std::string& out_bytes, long& out_status) {
+        const Path target = local_root / filename;
+        if (fs::exists(fs::symlink_status(target))) {
+            out_bytes = contents(target, metadata_limit);
+            out_status = 200;
+            return true;
+        }
+        if (!transport) return false;
+        long got_status = 0;
+        std::string got_bytes;
+        transport({detail::FetchRequest{filename, canonical_url + filename, metadata_limit}},
+                  [&](const std::string&, detail::FetchResponse&& resp) {
+                      got_status = resp.http_status;
+                      got_bytes = std::move(resp.bytes);
+                  });
+        out_status = got_status;
+        if (got_status == 200) {
+            require(!got_bytes.empty() && got_bytes.size() <= metadata_limit, "invalid remote Zarr metadata size");
+            out_bytes = std::move(got_bytes);
+            return true;
+        }
+        return false;
+    }
+
+    void parse_and_pin_metadata(const std::string& filename, const std::string& raw) {
+        const std::string digest = sha256(raw);
+        if (!opt.metadata_sha256.empty()) {
+            require(opt.metadata_sha256.size() == 64 &&
+                    opt.metadata_sha256.find_first_not_of("0123456789abcdef") == std::string::npos,
+                    "expected lowercase 64-hex metadata_sha256");
+            require(digest == opt.metadata_sha256, "remote Zarr metadata SHA-256 mismatch");
+        }
+        const Json meta = parse_json(raw);
+        if (filename == "zarr.json") {
+            require(meta.at("zarr_format").integer() == 3 && meta.at("node_type").str() == "array",
+                    "expected Zarr v3 array metadata");
+            const auto& sh = meta.at("shape").array();
+            require(sh.size() == 3, "remote Zarr cache requires rank-3 ZYX array");
+            shape = {sh[0].size_value(), sh[1].size_value(), sh[2].size_value()};
+            const auto& ch = meta.at("chunk_grid").at("configuration").at("chunk_shape").array();
+            require(ch.size() == 3, "remote Zarr chunk_shape must be rank-3");
+            chunks = {ch[0].size_value(), ch[1].size_value(), ch[2].size_value()};
+            const auto& enc = meta.at("chunk_key_encoding");
+            prefix_c = (enc.at("name").str() == "default");
+            require(prefix_c || enc.at("name").str() == "v2", "unsupported Zarr v3 chunk_key_encoding");
+            separator = (enc.has("configuration") && enc.at("configuration").has("separator"))
+                            ? enc.at("configuration").at("separator").str()
+                            : (prefix_c ? "/" : ".");
+            require(separator == "/" || separator == ".", "invalid Zarr chunk separator");
+            has_fill = meta.has("fill_value");
+            format = "v3";
+        } else {
+            require(meta.at("zarr_format").integer() == 2, "expected Zarr v2 metadata");
+            const auto& sh = meta.at("shape").array();
+            require(sh.size() == 3, "remote Zarr cache requires rank-3 ZYX array");
+            shape = {sh[0].size_value(), sh[1].size_value(), sh[2].size_value()};
+            const auto& ch = meta.at("chunks").array();
+            require(ch.size() == 3, "remote Zarr chunks must be rank-3");
+            chunks = {ch[0].size_value(), ch[1].size_value(), ch[2].size_value()};
+            prefix_c = false;
+            separator = meta.has("dimension_separator") ? meta.at("dimension_separator").str() : ".";
+            require(separator == "/" || separator == ".", "invalid Zarr chunk separator");
+            has_fill = !meta.has("fill_value") || meta.at("fill_value").is_null() ||
+                       meta.at("fill_value").is_number() || meta.at("fill_value").is_bool() ||
+                       (meta.at("fill_value").is_string() &&
+                        (meta.at("fill_value").str() == "NaN" ||
+                         meta.at("fill_value").str() == "Infinity" ||
+                         meta.at("fill_value").str() == "-Infinity"));
+            format = "v2";
+        }
+        for (std::size_t d = 0; d < 3; ++d) {
+            require(shape[d] > 0 && chunks[d] > 0, "remote Zarr dimensions must be positive");
+        }
+        meta_filename = filename;
+        meta_sha256 = digest;
+        const Path target = local_root / filename;
+        const bool newly_published = !fs::exists(fs::symlink_status(target));
+        if (newly_published) {
+            publish_replace(staging_dir, target, raw, true);
+        }
+        // Validate full codec / dtype support through native array_shape(); clean up on failure.
+        try {
+            require(array_shape(local_root) == shape, "cached Zarr metadata failed native validation");
+        } catch (...) {
+            if (newly_published) (void)::unlink(target.c_str());
+            throw;
+        }
+    }
+
+    void init() {
+        require(!opt.cache_dir.empty(), "remote Zarr cache requires cache_dir");
+        require(opt.format == "auto" || opt.format == "v2" || opt.format == "v3",
+                "remote Zarr format must be auto, v2, or v3");
+        canonical_url = canonical_remote_zarr_url(opt.url, is_hf);
+        fs::create_directories(opt.cache_dir);
+        const std::string url_key = sha256(canonical_url).substr(0, 32);
+        local_root = fs::canonical(opt.cache_dir) / url_key;
+        ensure_directory(local_root, false);
+        staging_dir = local_root / ".staging";
+        absent_root = local_root / ".absent";
+        ensure_directory(staging_dir, false);
+        ensure_directory(absent_root, false);
+
+        std::string raw;
+        long st = 0;
+        if (opt.format == "v3") {
+            require(fetch_single_metadata("zarr.json", raw, st), "remote Zarr v3 metadata zarr.json unavailable");
+            parse_and_pin_metadata("zarr.json", raw);
+        } else if (opt.format == "v2") {
+            require(fetch_single_metadata(".zarray", raw, st), "remote Zarr v2 metadata .zarray unavailable");
+            parse_and_pin_metadata(".zarray", raw);
+        } else {
+            if (fs::exists(fs::symlink_status(local_root / "zarr.json"))) {
+                require(fetch_single_metadata("zarr.json", raw, st), "cannot read cached zarr.json");
+                parse_and_pin_metadata("zarr.json", raw);
+            } else if (fs::exists(fs::symlink_status(local_root / ".zarray"))) {
+                require(fetch_single_metadata(".zarray", raw, st), "cannot read cached .zarray");
+                parse_and_pin_metadata(".zarray", raw);
+            } else if (fetch_single_metadata("zarr.json", raw, st)) {
+                parse_and_pin_metadata("zarr.json", raw);
+            } else if (st == 404 && fetch_single_metadata(".zarray", raw, st)) {
+                parse_and_pin_metadata(".zarray", raw);
+            } else {
+                throw std::runtime_error("remote Zarr metadata (zarr.json / .zarray) unavailable (online=" +
+                                         std::string(opt.online ? "true" : "false") + ")");
+            }
+        }
+    }
+
+    void evict_lru_locked(const std::set<std::string>& pinned) {
+        if (opt.max_cache_bytes == 0) return;
+        struct Entry {
+            std::int64_t mtime_ns = 0;
+            std::size_t bytes = 0;
+            Path path;
+            std::string rel;
+        };
+        std::vector<Entry> entries;
+        std::size_t total = 0;
+        std::error_code ec;
+        for (auto it = fs::recursive_directory_iterator(local_root, fs::directory_options::none, ec);
+             !ec && it != fs::recursive_directory_iterator(); ++it) {
+            const auto st_type = it->symlink_status(ec).type();
+            if (ec || st_type == fs::file_type::symlink) {
+                if (st_type == fs::file_type::symlink) it.disable_recursion_pending();
+                continue;
+            }
+            const Path rel = it->path().lexically_relative(local_root);
+            if (rel.empty()) continue;
+            const std::string top = rel.begin()->string();
+            if (top == ".staging" || top == ".absent" || top == "zarr.json" || top == ".zarray") {
+                if (st_type == fs::file_type::directory) it.disable_recursion_pending();
+                continue;
+            }
+            if (st_type != fs::file_type::regular) continue;
+            struct stat st{};
+            if (::lstat(it->path().c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) continue;
+            const std::size_t sz = static_cast<std::size_t>(st.st_size);
+            total += sz;
+            const std::string rel_str = rel.generic_string();
+            if (pinned.contains(rel_str) || in_flight.contains(rel_str) || active_pins.contains(rel_str)) continue;
+#ifdef __APPLE__
+            const std::int64_t ts = static_cast<std::int64_t>(st.st_mtimespec.tv_sec) * 1'000'000'000LL +
+                                    static_cast<std::int64_t>(st.st_mtimespec.tv_nsec);
+#else
+            const std::int64_t ts = static_cast<std::int64_t>(st.st_mtim.tv_sec) * 1'000'000'000LL +
+                                    static_cast<std::int64_t>(st.st_mtim.tv_nsec);
+#endif
+            entries.push_back({ts, sz, it->path(), rel_str});
+        }
+        if (total <= opt.max_cache_bytes) return;
+        std::sort(entries.begin(), entries.end(),
+                  [](const Entry& a, const Entry& b) { return a.mtime_ns < b.mtime_ns; });
+        for (const auto& e : entries) {
+            if (total <= opt.max_cache_bytes) break;
+            if (::unlink(e.path.c_str()) == 0) {
+                total = (total >= e.bytes) ? (total - e.bytes) : 0;
+            }
+        }
+    }
+
+    void ensure_crop(Shape lo, Shape hi, bool allow_evict = true) {
+        const auto all_keys = keys_for_crop(lo, hi);
+        if (all_keys.empty()) return;
+
+        std::set<std::string> pinned(all_keys.begin(), all_keys.end());
+        std::vector<detail::FetchRequest> missing;
+        std::set<std::string> expected_keys;
+        {
+            std::unique_lock<std::mutex> lk(io_mu);
+            for (;;) {
+                missing.clear();
+                expected_keys.clear();
+                bool wait_other = false;
+                for (const auto& key : all_keys) {
+                    const Path p = local_root / Path(key);
+                    if (fs::exists(fs::symlink_status(p))) {
+                        if (opt.max_cache_bytes > 0) {
+                            (void)::utimensat(AT_FDCWD, p.c_str(), nullptr, AT_SYMLINK_NOFOLLOW);
+                        }
+                        continue;
+                    }
+                    const Path ap = absent_root / Path(key);
+                    if (fs::exists(fs::symlink_status(ap))) continue;
+                    if (in_flight.contains(key)) {
+                        wait_other = true;
+                        break;
+                    }
+                    expected_keys.insert(key);
+                    missing.push_back(detail::FetchRequest{key, canonical_url + key, chunk_limit});
+                }
+                if (wait_other) {
+                    io_cv.wait(lk);
+                    continue;
+                }
+                if (missing.empty()) {
+                    chunks_hit += all_keys.size();
+                    return;
+                }
+                require(static_cast<bool>(transport),
+                        "missing cached Zarr chunk(s) in offline mode; set online=true to stream");
+                chunks_hit += (all_keys.size() - missing.size());
+                for (const auto& k : expected_keys) in_flight.insert(k);
+                break;
+            }
+        }
+
+        // Release io_mu during network download so concurrent readers of cached chunks
+        // (e.g. BrickSampler threads on band k while band k+1 prefetches) never block!
+        struct InFlightGuard {
+            std::mutex& mu;
+            std::condition_variable& cv;
+            std::set<std::string>& flight;
+            const std::set<std::string>& mine;
+            ~InFlightGuard() {
+                {
+                    std::lock_guard<std::mutex> g(mu);
+                    for (const auto& k : mine) flight.erase(k);
+                }
+                cv.notify_all();
+            }
+        } flight_guard{io_mu, io_cv, in_flight, expected_keys};
+
+        std::mutex sink_mu;
+        std::set<Path> touched_dirs;
+        std::set<std::string> delivered;
+        std::size_t dl_ok = 0, dl_absent = 0, dl_bytes = 0;
+        transport(missing, [&](const std::string& key, detail::FetchResponse&& resp) {
+            require(expected_keys.contains(key), "unexpected chunk key in remote Zarr batch");
+            {
+                std::lock_guard<std::mutex> slk(sink_mu);
+                require(delivered.insert(key).second, "duplicate chunk in remote Zarr batch");
+            }
+            if (resp.http_status == 404) {
+                require(opt.allow_sparse_404 && has_fill,
+                        "remote Zarr chunk returned 404 without sparse fill support");
+                const Path ap = absent_root / Path(key);
+                {
+                    std::lock_guard<std::mutex> slk(sink_mu);
+                    ensure_nested_dirs(absent_root, Path(key), touched_dirs);
+                }
+                publish_replace(staging_dir, ap, "", false);
+                std::lock_guard<std::mutex> slk(sink_mu);
+                ++dl_absent;
+                return;
+            }
+            require(resp.http_status == 200 && !resp.bytes.empty() && resp.bytes.size() <= chunk_limit,
+                    "invalid remote Zarr chunk payload");
+            const Path dst = local_root / Path(key);
+            {
+                std::lock_guard<std::mutex> slk(sink_mu);
+                ensure_nested_dirs(local_root, Path(key), touched_dirs);
+            }
+            publish_replace(staging_dir, dst, resp.bytes, false);
+            std::lock_guard<std::mutex> slk(sink_mu);
+            ++dl_ok;
+            dl_bytes += resp.bytes.size();
+        });
+        require(delivered.size() == missing.size(), "incomplete remote Zarr chunk download");
+        for (const auto& dir : touched_dirs) sync(dir);
+        {
+            std::lock_guard<std::mutex> lk(io_mu);
+            chunks_downloaded += dl_ok;
+            chunks_absent += dl_absent;
+            bytes_downloaded += dl_bytes;
+            if (allow_evict) evict_lru_locked(pinned);
+        }
+    }
+
+    Array crop_pinned(Shape lo, Shape hi) {
+        const auto all_keys = keys_for_crop(lo, hi);
+        struct PinGuard {
+            std::mutex& mu;
+            std::map<std::string, std::size_t>& pins;
+            const std::vector<std::string>& keys;
+            PinGuard(std::mutex& m, std::map<std::string, std::size_t>& p, const std::vector<std::string>& k)
+                : mu(m), pins(p), keys(k) {
+                std::lock_guard<std::mutex> lk(mu);
+                for (const auto& s : keys) ++pins[s];
+            }
+            ~PinGuard() {
+                std::lock_guard<std::mutex> lk(mu);
+                for (const auto& s : keys) {
+                    auto it = pins.find(s);
+                    if (it != pins.end() && --it->second == 0) pins.erase(it);
+                }
+            }
+        } pin_guard(io_mu, active_pins, all_keys);
+        ensure_crop(lo, hi, true);
+        return load_crop(local_root, lo, hi);
+    }
+
+    void wait_prefetch() {
+        std::lock_guard<std::mutex> lk(pf_mu);
+        if (pf_thread.joinable()) pf_thread.join();
+    }
+
+    void prefetch_crop(Shape lo, Shape hi) {
+        std::lock_guard<std::mutex> lk(pf_mu);
+        if (pf_thread.joinable()) pf_thread.join();
+        pf_thread = std::thread([this, lo, hi]() {
+            try {
+                this->ensure_crop(lo, hi, false);
+            } catch (const std::exception& e) {
+                events::log_warn("fetch", std::string("background Zarr prefetch deferred: ") + e.what());
+            } catch (...) {
+            }
+        });
+    }
+};
+
+ZarrCache::ZarrCache(RemoteZarrOptions opt) : impl_(std::make_unique<Impl>()) {
+    impl_->opt = std::move(opt);
+    bool is_hf = false;
+    (void)canonical_remote_zarr_url(impl_->opt.url, is_hf);
+    if (impl_->opt.online) {
+#if defined(WF_CURL) && WF_CURL
+        impl_->transport = [is_hf](const std::vector<detail::FetchRequest>& reqs,
+                                   const detail::StatusBatchSink& sink) {
+            download_batch_status(reqs, sink, is_hf, is_hf);
+        };
+#else
+        throw std::runtime_error("online Zarr streaming requires the optional libcurl build (WF_CURL=ON)");
+#endif
+    }
+    impl_->init();
+}
+
+ZarrCache::ZarrCache(RemoteZarrOptions opt, detail::StatusBatchTransport transport)
+    : impl_(std::make_unique<Impl>()) {
+    impl_->opt = std::move(opt);
+    if (impl_->opt.online) impl_->transport = std::move(transport);
+    impl_->init();
+}
+
+ZarrCache::~ZarrCache() {
+    if (impl_) impl_->wait_prefetch();
+}
+
+const Path& ZarrCache::local_root() const { return impl_->local_root; }
+const std::vector<std::size_t>& ZarrCache::shape() const { return impl_->shape; }
+const std::vector<std::size_t>& ZarrCache::chunks() const { return impl_->chunks; }
+void ZarrCache::ensure_crop(Shape lo, Shape hi) { impl_->ensure_crop(lo, hi); }
+void ZarrCache::prefetch_crop(Shape lo, Shape hi) { impl_->prefetch_crop(lo, hi); }
+void ZarrCache::wait_prefetch() { impl_->wait_prefetch(); }
+
+Array ZarrCache::crop(Shape lo, Shape hi) {
+    return impl_->crop_pinned(lo, hi);
+}
+
+void ZarrCache::verify_metadata_pin() const {
+    const std::string raw = contents(impl_->local_root / impl_->meta_filename, metadata_limit);
+    require(sha256(raw) == impl_->meta_sha256, "cached Zarr metadata changed during execution");
+}
+
+ZarrCacheStats ZarrCache::stats() const {
+    std::lock_guard<std::mutex> lk(impl_->io_mu);
+    return ZarrCacheStats{
+        impl_->canonical_url, impl_->format, impl_->meta_sha256, impl_->local_root,
+        impl_->chunks_hit, impl_->chunks_downloaded, impl_->chunks_absent, impl_->bytes_downloaded};
 }
 
 } // namespace wf::flow

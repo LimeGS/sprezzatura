@@ -17,15 +17,28 @@ import recovery
 import wsm
 
 
-def sample(labels, rng: np.random.Generator):
+def sample(labels, rng: np.random.Generator, *, tracking: bool = False):
     """Draw up to two bins per stratum per cube with probability by length."""
     offsets = labels["offsets"]
     ix = recovery.interior(offsets, RADIUS)
     steps = np.repeat(labels["step_um"], np.diff(offsets))
-    for name, mask in (
-        ("recovered", labels["recovered"]),
-        ("retained", (labels["baseline"] == KEEP) & (labels["status"] == KEEP)),
-    ):
+    if tracking:
+        groups = (
+            ("added", labels["added"]),
+            ("removed", labels["removed"]),
+            (
+                "retained",
+                (labels["previous"] == KEEP)
+                & (labels["status"] == KEEP)
+                & labels["assessed"],
+            ),
+        )
+    else:
+        groups = (
+            ("recovered", labels["recovered"]),
+            ("retained", (labels["baseline"] == KEEP) & (labels["status"] == KEEP)),
+        )
+    for name, mask in groups:
         valid = ix[mask[ix]]
         if len(valid):
             p = steps[valid]
@@ -39,14 +52,19 @@ def main() -> None:
     cli = argparse.ArgumentParser(description=__doc__)
     for name in ("data", "run", "checkpoint", "mlx-exporter", "out"):
         cli.add_argument("--" + name, required=True, type=Path)
+    cli.add_argument(
+        "--tracking", action="store_true", help="sample the two-way tracking strata"
+    )
     args = cli.parse_args()
     if dataset.digest(args.checkpoint) != wsm.PIN:
         cli.error("wrong model digest")
     import apple
 
     apple.load(args.mlx_exporter, args.checkpoint)
-    with (args.run / "additional.csv").open() as source:
-        extra = list(csv.DictReader(source))
+    extra = []
+    if not args.tracking:
+        with (args.run / "additional.csv").open() as source:
+            extra = list(csv.DictReader(source))
     rng = np.random.default_rng(40031)
     results = []
     for file, _, _ in dataset.cases(args.data):
@@ -54,7 +72,7 @@ def main() -> None:
         ct = tifffile.memmap(file, mode="r")
         with np.load(args.run / (cube + ".npz"), allow_pickle=False) as labels:
             offsets, points = labels["offsets"], labels["local_zyx"]
-            cases = list(sample(labels, rng))
+            cases = list(sample(labels, rng, tracking=args.tracking))
         cases.extend(
             ("exchange", int(row["bin_index"])) for row in extra if row["cube"] == cube
         )

@@ -19,11 +19,13 @@ import recovery as rc
 import wsm
 
 
-def gradual(points: np.ndarray, i: int, j: int, sign: int) -> np.ndarray:
-    """A second stress test. Blend identities over 24 samples, then restore arc spacing."""
+def gradual(
+    points: np.ndarray, i: int, j: int, sign: int, *, span: int = 24
+) -> np.ndarray:
+    """Blend identities over the specified number of bins, then restore arc spacing."""
     mid = controls.HALF
     u = np.arange(-mid, mid + 1)
-    t = np.clip(0.5 + u / 24.0, 0, 1)[:, None]
+    t = np.clip(0.5 + u / float(span), 0, 1)[:, None]
     w = t * t * (3 - 2 * t)
     path = (1 - w) * points[i + u] + w * points[j + sign * u]
     s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
@@ -31,8 +33,20 @@ def gradual(points: np.ndarray, i: int, j: int, sign: int) -> np.ndarray:
     return np.column_stack([np.interp(at, s, v) for v in path.T])
 
 
+def transfers(points: np.ndarray, i: int, j: int, sign: int, extended: bool):
+    """All artificial paths have the same centre and tile."""
+    yield "gradual", gradual(points, i, j, sign)
+    if extended:
+        yield "extended", gradual(points, i, j, sign, span=36)
+
+
 def trial_paths(
-    points: np.ndarray, offsets: np.ndarray, trees: np.ndarray, trials: list[dict]
+    points: np.ndarray,
+    offsets: np.ndarray,
+    trees: np.ndarray,
+    trials: list[dict],
+    *,
+    extended: bool = False,
 ):
     """Pair the exact baseline trial paths with their original decisions."""
     lookup = {(t["first_index"], t["second_index"], t["kind"]): t for t in trials}
@@ -44,10 +58,10 @@ def trial_paths(
             row = lookup.pop((i, j, kind))
             yield row, exclude, path
             if kind == "switched":
-                # Both artificial paths have exactly the same midpoint and tile.
-                slow = dict(row, kind="gradual")
-                trials.append(slow)
-                yield slow, exclude, gradual(points, i, j, sign)
+                for label, curve in transfers(points, i, j, sign, extended):
+                    slow = dict(row, kind=label)
+                    trials.append(slow)
+                    yield slow, exclude, curve
     if lookup:
         raise ValueError("trial set changed")
 
@@ -63,7 +77,7 @@ def compare_trial(
 ) -> None:
     sc = score_window(ph, prob, z)
     baseline, hits = classify(sc)
-    if row["kind"] == "gradual":
+    if row["kind"] in ("gradual", "extended"):
         row.update(
             assessed=int(sc.valid.any()),
             alert=int(bool(hits)),
@@ -91,10 +105,12 @@ def evaluate(
     offsets: np.ndarray,
     trees: np.ndarray,
     trials: list[dict],
+    *,
+    extended: bool = False,
 ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Controls are queries only. Do not insert a trial into the neighbour index."""
     n = len(points)
-    paths = list(trial_paths(points, offsets, trees, trials))
+    paths = list(trial_paths(points, offsets, trees, trials, extended=extended))
     raw = ct[::8, ::8, ::8]
     mean, sd = float(raw.mean()), float(raw.std())
     z = (wsm.sample(ct, points) - mean) / sd
@@ -150,7 +166,7 @@ def evaluate(
     return votes[:n], veto[:n], detour[:n]
 
 
-def cube(job: tuple[Path, Path, str, Path, Path]) -> tuple:
+def cube(job: tuple[Path, Path, str, Path, Path], *, extended: bool = False) -> tuple:
     ct_file, nml, h, fields, out = job
     name = ct_file.stem
     original = out / "baseline"
@@ -162,7 +178,9 @@ def cube(job: tuple[Path, Path, str, Path, Path]) -> tuple:
         base, points, trees = z["status"], z["local_zyx"], z["tree_id"]
         origin, offsets, steps = z["origin_zyx"], z["offsets"], z["step_um"]
         nodes = z["nodes"]
-    votes, veto, detour = evaluate(ct, h, fields, name, points, offsets, trees, trials)
+    votes, veto, detour = evaluate(
+        ct, h, fields, name, points, offsets, trees, trials, extended=extended
+    )
     weights = np.repeat(steps, np.diff(offsets))
     modes = {mode: np.empty_like(base) for mode in rc.MODES}
     extra = []
@@ -279,7 +297,7 @@ def paired(trials: list[dict], switch: str = "switched") -> dict:
 
 def report(results: list[tuple], out: Path) -> None:
     stats, hits, trials, fields, rows, extra = zip(*results)
-    trials = [t for group in trials for t in group]
+    trials = [t for group in trials for t in group if t["kind"] != "extended"]
     straight = [r for r in trials if r["kind"] != "gradual"]
     gradual_tests = [r for r in trials if r["kind"] != "switched"]
     base = audit.aggregate(list(stats), straight)

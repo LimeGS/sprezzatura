@@ -230,3 +230,98 @@ need 16 bins per side. Also check every new exchange and mark short cases.
 A rotated 96³ prediction at CT spacing tests for a phase alert near the
 selected centre. It does not repeat the entire recovery decision. The
 original audit used a native CPU recheck for priority events only.
+
+## Bidirectional tracking contract
+
+This experiment starts from the combined recovery mask. It tests whether two
+independent CT tracks can meet along one continuous fibre. No M7 input is
+allowed. Leave all original annotations and the previous decisions intact.
+
+* FT1. Both tracks MUST start on opposite arms of one open chain. The tracker
+  MUST use CT evidence at every step. Neither track may use the other track's
+  positions or the intervening annotations to steer. Swapping the arms MUST
+  preserve the decision.
+* FT2. The orientation check MUST compare undirected local 3D fibre axes.
+  A weak or isotropic CT tensor MUST NOT certify a fibre direction.
+* FT3. Each test MUST use a complete window on one chain and one WSM tile.
+  Missing context MUST leave the previous decision unchanged.
+* FT4. A corroborated tracking conflict MUST suppress supervision without
+  assigning background. An uncertain sample MUST require both positive tests
+  and the previous CT continuity vote for promotion. Preserve all reviews.
+* FT5. The report MUST keep the original matched pairs and the same-tile
+  cohort. Count both additions and withdrawals. Report unmodified traces
+  separately. Distinguish a conflict from a phase alert.
+
+Check a straight tube, a gradual transfer, a reversed chain, a missing arm,
+weak CT evidence, review precedence and the original directed trials. Compare
+the two tests separately and jointly. Target fewer accepted gradual transfers
+with less than one percentage point of net coverage loss. Report any loss of
+unmodified controls. These controls cannot establish physical precision.
+
+## Reproduce bidirectional tracking
+
+Use the same Python environment, data and verified field cache as recovery.
+Start with new output paths. The optional rotated check needs the MLX adapter.
+
+```sh
+src=python/sprezzatura/benchmarks/fibre_curation
+run=build/fibre-curation
+out=build/fibre-tracking/results
+python3.12 -m unittest discover -s "$src" -p 'test_*.py'
+python3.12 "$src/track.py" --data "$run" --fields "$run/fields" \
+  --workers 3 --out "$out"
+python3.12 "$src/check_recovery.py" --tracking --data "$run" --run "$out" \
+  --mlx-exporter "$run/export-ema" --checkpoint "$run/model/v3.pt" \
+  --out "$out/rechecks.csv"
+```
+
+The recovery subdirectory contains the previous measurement. Compare its
+six CSV and JSON reports, excluding the optional recheck, with the previous
+run. The tracking stage reads the same CT and WSM windows. It adds no
+supervised model or fibre prediction. CT spacing is isotropic at 7.91 µm.
+
+* FT1 and FT3. At each eligible centre, require 24 bins per side and complete
+  phase in one tile. Each outer arm spans bins 16 to 24 from the centre.
+  Require positive mean CT contrast and at least one WSM band anchor on
+  each arm. The two WSM normals at the seeds must have dot product above
+  0.70. Each arm supplies its own initial direction and step. The predictor
+  advances four times by four local steps. Each step recentres on CT
+  material within a transverse cross of radius 1.5 voxels. Update the
+  heading from the previous and corrected directions. Stop using a track
+  if a stencil leaves the CT or the material check fails.
+* FT2. Estimate the fibre axis at the centre and four bins on either side.
+  Form the structure tensor from central CT differences at a 3 × 3 × 3
+  grid with two-voxel spacing. Use the eigenvector of least variation.
+  Require a relative gap of 0.30 between the two lowest eigenvalues and
+  mean squared gradient of at least 4 on the second axis. Compare axes
+  with absolute dot products. Directed path tangents retain their sign.
+  Strong CT alignment at two stations protects a bend that follows a
+  visible fibre. A geometric turn can still count with inconclusive CT
+  axes when it disagrees with both outer arms.
+* FT4. The two predictions must pass on opposite sides of the proposed
+  transfer, at least six voxels apart transversely, to flag separation.
+  The orientation test looks for parallel outer arms and a displaced,
+  rotated middle. When both tests flag a retained centre, return it to
+  unknown. Count clusters of such centres on each chain with the original
+  eight-bin grouping rule. These are identity conflicts. They add no
+  phase alerts. For an upgrade, require the previous continuity vote,
+  phase range below 0.40 turns, both forecasts within 2.5 voxels of the
+  centre and each other, and compatible orientations at two or more
+  stations. Single tests measure exclusions only.
+* FT5. The previous and joint decisions use the same 49-bin trial. Report
+  retention at the midpoint. The matched comparison always uses the prior
+  WSM assessment on both paths. Missing tracking support never removes a
+  pair from that denominator. The extended test blends over 36 bins
+  instead of 24. It reuses the same traces and has its own matched cohort.
+  Its results did not inform the thresholds. A withdrawal on an original
+  path measures potential false rejection. A retained transfer measures
+  potential missed changes. Neither is a physical label.
+
+The tracked NPZ stores previous and final status, added and removed samples,
+and the evidence masks. The assessed mask marks windows with eligible
+geometry and field support. The supported mask further requires material
+along both forecasts. The rotated check draws up to two bins per cube from
+each of added, removed and assessed retained traces. It measures phase
+sensitivity only. The regression tests in `test_tracking.py` include two
+synthetic tubes, polarity and path reversal, missing context, isotropic
+texture, veto precedence and fixed comparison cohorts.

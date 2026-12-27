@@ -6,6 +6,21 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- [Dataset004 fibre curation](../../python/sprezzatura/benchmarks/fibre_curation/README.md)
+  on local branch `feat/fibre-curation` at `57d8113` audited all 31 CT/NML
+  pairs from Scrolls 1, 3 and 5. The PHerc1447 fields do not share these frames.
+  The run used 136 local WSM v3 windows with CT alone and no M7.
+  Of 4,622 phase alerts, 39 met the CT and stability criteria.
+  A rotated native-resolution CPU check could assess 27 of these,
+  repeated 20 alerts and repeated all criteria for 9.
+  The in-box length was 32.548 m. The strict mask kept 42.58%,
+  reserved 2.77% for review and withheld 54.65% as unknown.
+  These results measure consistency. They do not establish physical precision.
+  The independent diff review requested paired controls and registration tests.
+  Both changes passed review. The seven benchmark tests, fast checks, pilot,
+  and distribution checks passed. We inspected the qualification plan.
+  Physical acceptance remains pending.
+
 - On branch `fix/multi-turn-peer-review` (derived from `96d6547`), the multi-turn
   peer-review remediation promotes tracking, CT surfaces, cuts and hybrid fusion
   into `engine/include/wf/multi_turn.hpp` and `engine/src/workflow/multi_turn.cpp`,

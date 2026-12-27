@@ -1,4 +1,63 @@
 {
+  "fibre_curation": {
+    "baseline": "14a1adbb8a3edf0d4b9d535ce4cd77d155a77e88",
+    "implementation": "57d8113",
+    "scope": "Dataset004, 31 registered CT/NML pairs, local WSM v3 phase at inference, no M7",
+    "backend": "MLX FP32 first pass, native CPU rotated full-resolution priority recheck",
+    "wsm_sha256": "f4a8747c12cf499ead3cb25ece58ee812b20f88eb102768046b8b601c720e0d9",
+    "source": "python/sprezzatura/benchmarks/fibre_curation/dataset004.csv",
+    "observations": {
+      "alerts": 4622,
+      "priority": 39,
+      "repeat": {
+        "assessed": 27,
+        "repeated": 20,
+        "priority_again": 9
+      },
+      "in_box_m": 32.547903,
+      "percent": {
+        "assessed": 47.8963,
+        "keep": 42.5811,
+        "review": 2.7651,
+        "unknown": 54.6538
+      },
+      "matched_controls": {
+        "n": 2493,
+        "different_tile": 165,
+        "unsupported": 2166,
+        "unique_pairs": 2381,
+        "original": {
+          "alert": 108,
+          "priority": 0
+        },
+        "switched": {
+          "alert": 1030,
+          "priority": 333
+        }
+      }
+    },
+    "checks": [
+      "test_curation.py",
+      "make check-fast",
+      "make verify-pilot",
+      "make test-packages",
+      "make qualify PLAN=1"
+    ],
+    "evidence_local": {
+      "rechecks.csv": "74ce52e47cfb81018407b690fd952134a8197fc3421620d6d213d42dc34e6afe",
+      "cubes.csv": "fc4956cb45e7ba0993cd6b3ca3a4e4d54e76b0ab2e1e2aa09d2e59b602c737e4",
+      "events.csv": "72356c2c90da251cf140910ddef8711afe50fd6a7daff906e5cdebc7a016e9cb",
+      "fields.csv": "0b07466feeaa99821c9eb5a37e96dd896018031bdd9d42ed49590f535abf939d",
+      "summary.json": "a05da1efb54d9b9a98e8d6ee408dbddbe3133195e8235b7e8f4d896b1e0838af",
+      "controls.csv": "61408b70136ac42c51de3cc7ac5be287dbbf10d7d27e19ec331f986ff2ac3b6b"
+    },
+    "physical_acceptance": false,
+    "pending": [
+      "independent layer labels",
+      "model training overlap audit",
+      "precision and recall on real layer changes"
+    ]
+  },
   "joint_turns": {
     "baseline": "c851d644eb28039faf5aef7c86dbd4dceec308ae",
     "scope": "opt-in notebook extraction, audit and automatic internal cuts",

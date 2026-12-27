@@ -52,6 +52,14 @@ class TrackingTests(unittest.TestCase):
             self.assertFalse(crossing.meeting.item())
             self.normal *= -1
 
+    def test_local_reversal_is_not_forward_progress(self):
+        path = self.path.copy()
+        path[:, 2] = np.r_[np.arange(12, 32), np.arange(30, 20, -1), np.arange(22, 41)]
+        for direction in (1, -1):
+            result = self.check_path(path[::direction])
+            self.assertTrue(result.supported.item())
+            self.assertFalse(result.aligned.item())
+
     def test_ct_guides_the_arm_and_isotropic_texture_cannot_vote(self):
         args = (
             30.0,

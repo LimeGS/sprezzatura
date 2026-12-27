@@ -166,7 +166,8 @@ def measure(
     consistent = (resolved & (local >= 0.92)).sum(1) >= 2
     parallel = dot(a, b) >= 0.85
     offset = np.linalg.norm(transverse, axis=1)
-    turn = abs(dot(t, axis))
+    # Reversing the chain flips both vectors. A local reversal flips only t.
+    turn = dot(t, axis)
     out.assessed[ok] = True
     out.supported[ok] = material
     out.separated[ok] = (
@@ -176,8 +177,8 @@ def measure(
         parallel
         & (offset >= 5)
         & (turn < 0.88)
-        & ~follows
-        & ((np.maximum(abs(dot(a, t)), abs(dot(b, t))) < 0.90) | disagrees)
+        & ~(follows & (turn > 0))
+        & ((np.maximum(dot(a, t), dot(b, t)) < 0.90) | disagrees)
     )
     stable = np.ptp(phase[window[ok]], axis=1) < 0.4
     out.meeting[ok] = (

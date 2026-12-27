@@ -91,9 +91,13 @@ def consensus(
     if not len(rows):
         return out
     # Resolve duplicates by geometry before looking for any exchange.
-    order = np.lexsort((dot(relative[:, 2], relative[:, 2]), trees, rows))
+    distance2 = dot(relative[:, 2], relative[:, 2])
+    order = np.lexsort((distance2, trees, rows))
     first = np.r_[True, (np.diff(rows[order]) != 0) | (np.diff(trees[order]) != 0)]
-    use = order[first]
+    # Two equally close branches cannot identify a unique neighbour. Omit
+    # that tree, even when it also has a more distant third branch.
+    tied = np.r_[~first[1:] & (np.diff(distance2[order]) <= 1e-8), False]
+    use = order[first & ~tied]
     rows = rows[use]
     rel = relative[use]
     count = np.bincount(rows, minlength=n)

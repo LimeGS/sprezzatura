@@ -685,6 +685,8 @@ The real path excludes only its own tree. The two contexts can differ.
   progress. Round the local increment to sample the original trace.
   Require axial error at most 1.5 voxels and transverse distance at most
   48 voxels. Keep the closest central match per distinct tree in each group.
+  Omit the tree if the two smallest squared central distances differ
+  by at most 1e-8 square voxels.
 * For each neighbour, require mean CT above the cube mean at each outer
   pair and central CT above -0.6 standard deviations. All five stations
   must be in the target WSM tile with phase spread below half a turn.

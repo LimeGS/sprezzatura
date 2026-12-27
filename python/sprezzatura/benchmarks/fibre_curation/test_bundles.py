@@ -71,6 +71,25 @@ class BundleTests(unittest.TestCase):
             self.assertLessEqual(ev.neighbours.item(), 1)
             self.assertFalse(ev.assessed().item())
 
+    def test_equidistant_branches_abstain_under_full_reversal(self):
+        target = change(tube(32)[64 + b.STATIONS])
+        target[:, 2] = [33, 49, 64, 79, 95]
+        slope = tube(40)
+        slope[:, 1] += np.arange(-64, 65) * 0.28
+        slope[:, 2] = np.arange(-64, 65) * 0.96 + 64
+        pts = np.vstack([tube(34), slope, tube(43)])
+        trees = np.array([3, 3, 4])
+        ones = np.ones(len(pts))
+        field = b.Samples(ones, ones, ones * 0)
+        for direction in (1, -1):
+            bank = b.Bank.build(
+                pts[::direction], np.arange(4) * 129, trees[::direction]
+            )
+            ev = score(bank, target[::direction], field)
+            self.assertEqual(ev.neighbours.item(), 1)
+            self.assertFalse(ev.assessed().item())
+            self.assertFalse(ev.conflict().item())
+
     def test_two_near_or_three_wider_neighbours(self):
         bank, path, field = fixture()
         switched = change(path)

@@ -617,3 +617,106 @@ python3.12 "$src/segment_audit.py" --data "$run" --fields "$run/fields" \
 The tests in test_segments.py cover complete and asymmetric source paths,
 the retained core, distant context, reversal, parallel tubes, missing
 support, prior vetoes and fixed cohort membership.
+
+## Collective fibre tracking contract
+
+Replay the Dataset004 segment masks at `ab6074f`. Keep the CT inputs,
+WSM-only tiles, annotation graphs and directed controls. Exclude M7.
+
+* FB1. A neighbour MUST follow one unbranched trace through the complete
+  contact. Count a tree at most once. Exclude the target tree on real
+  paths and both source trees on every variant of a directed control.
+  Never insert a synthetic path into the reference index.
+* FB2. The cohort of neighbours MUST be selected without the trial
+  label, the expected outcome or a target-dependent status mask.
+  Require CT support and use a single WSM tile for the comparison.
+  Nearby measurements on the same tree cannot corroborate each other.
+* FB3. A withdrawal MUST require agreement of at least two external trees
+  on relative movement across the contact. A shared bend and steady
+  differential drift MUST NOT trigger a conflict. Missing context,
+  disagreement and weak support MUST abstain. Reversal MUST preserve
+  the decision.
+* FB4. Only a previous keep can become unknown. Preserve review centres,
+  exclusions and source annotations. Never assign background.
+* FB5. Compare on the frozen matched and same-tile cohorts. Keep the
+  four previous directed misses even if the tracker abstains. Report
+  coverage, changes on original traces, and sensitivity to the required
+  number of distinct trees. Leave physical false positives unestimated
+  until independent labels are available.
+
+Test shared motion, a single transfer, drift, duplicate trees, exclusion,
+weak evidence, reversal, cohort membership and mask conservation. Target
+fewer retained gradual transfers at both durations and less than one
+percentage point of net coverage loss. Report the cost on originals.
+
+## Reproduce the collective audit
+
+Use Python 3.12, the pinned CT and annotation pairs and the verified
+CT-only WSM cache from the previous measurement. Use new output paths.
+Only the optional rotated check needs the MLX adapter.
+
+```sh
+src=python/sprezzatura/benchmarks/fibre_curation
+run=build/fibre-curation
+out=build/fibre-bundles/results
+python3.12 -m unittest discover -s "$src" -p 'test_*.py'
+python3.12 "$src/bundle_audit.py" --data "$run" --fields "$run/fields" \
+  --workers 3 --out "$out"
+python3.12 "$src/check_bundles.py" --data "$run" --run "$out" \
+  --mlx-exporter "$run/export-ema" --checkpoint "$run/model/v3.pt" \
+  --out "$out/rechecks.csv"
+```
+
+The segments subdirectory replays the primary segment measurement.
+Compare its masks, reports, control rows and 136 tile hashes with the
+reference. Run the same bundle rule on real and artificial paths.
+The paired original excludes the partner tree as well as its own tree.
+The real path excludes only its own tree. The two contexts can differ.
+
+* Take five target stations at bins -32, -16, 0, 16 and 32. Define a
+  common axis from the two outer arm headings. Require an acute angle
+  between the headings and more than eight voxels of axial progress
+  between stations. Require a valid local phase at the centre.
+* The index contains the original unbranched chains. Sample anchors
+  every eight bins in a canonical order with 24 bins of margin. Locate
+  external traces crossing the central plane with at least 5.6 voxels
+  of axial travel in eight bins. Intersect each with the same five planes
+  by projecting knots up to 56 bins away. Reject backtracking and weak
+  progress. Round the local increment to sample the original trace.
+  Require axial error at most 1.5 voxels and transverse distance at most
+  48 voxels. Keep the closest central match per distinct tree in each group.
+* For each neighbour, require mean CT above the cube mean at each outer
+  pair and central CT above -0.6 standard deviations. All five stations
+  must be in the target WSM tile with phase spread below half a turn.
+  Require peak band probability at least 0.30 and a central phase
+  difference below one turn. A local neighbour must also stay within
+  0.45 turns of the target centre at all five stations.
+* Use the local group if it contains at least two trees. Otherwise
+  require three in the wider group. Wider neighbours can be on adjacent
+  layers. They estimate shared motion and cannot certify sheet identity.
+  A disagreement in a populated local group prevents substitution.
+  The median of transverse offset changes from the central station
+  estimates relative motion. A strict majority must agree within three
+  voxels at the inner stations and five at the outer stations.
+* Require a median shift of at least six voxels across the inner pair.
+  Each half must contribute at least 20% in the shift direction. Neither
+  outer arm may drift by more than 30% of the shift. A strict majority
+  of agreeing neighbours must also support the change individually.
+  Require at least five voxels of projected shift, at least 10% from
+  each half and at most 40% drift per outer arm. Apply the two or three
+  tree minimum to both agreement and individual votes.
+* The NPZ stores the previous and final status, removals, assessment and
+  selected group scores. Missing shifts use NaN. The controls CSV uses
+  the bundle_ prefix. Compare seg_keep with bundle_keep. The local,
+  wide and strict conflict columns show the local group alone and the
+  wider group with two or three required trees. These are separate
+  sensitivity rules. They do not change the primary decision.
+* The optional check repeats each changed directed control and each
+  prior case on a 160³ CT crop. Apply the same Gaussian blur and resample
+  to 96³. Rotate 90 degrees in XY before WSM inference and undo the
+  rotation on the maps. This tests sensitivity to the local field frame
+  with the same CT and model. It does not replay earlier decisions.
+
+The tests in test_bundles.py exercise the tracking contract, including
+half-bin ties, both directed exclusions and local disagreement. These
+cohorts informed development. The controls are regression measurements.

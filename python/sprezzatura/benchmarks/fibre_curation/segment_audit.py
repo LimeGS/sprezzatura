@@ -217,7 +217,13 @@ def main() -> None:
         (c, n, h, args.fields, args.out, runs) for c, n, h in dataset.cases(args.data)
     ]
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        base, results = zip(*pool.map(cube, jobs))
+        batch = list(pool.map(cube, jobs))
+    reports(batch, args.out, runs)
+
+
+def reports(batch: list[tuple], out: Path, runs: dict[float, Path]) -> None:
+    reference = out / "identity"
+    base, results = zip(*batch)
     replay, stats, old = zip(*base)
     ms.reports(list(replay), reference / "multiscale")
     previous.report(list(stats), [t for group in old for t in group], reference)

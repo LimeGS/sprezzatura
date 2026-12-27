@@ -1,4 +1,138 @@
 {
+  "fibre_identity": {
+    "baseline": "c6f4c7cde3dd30979355637e0189d0e18f3565aa",
+    "implementation": "ebdb0d8be8f4947d14793cc39b982f3c641c3ecd",
+    "scope": "Dataset004, 31 CT/NML cubes and 136 CT-only WSM tiles, no M7",
+    "wsm_sha256": "f4a8747c12cf499ead3cb25ece58ee812b20f88eb102768046b8b601c720e0d9",
+    "radii_bins": [
+      12,
+      16,
+      20
+    ],
+    "minimum_radii": 2,
+    "observations": {
+      "kept_m": 14.038333,
+      "withdrawn_mm": 4.00572,
+      "percent": {
+        "previous_keep": 43.1436,
+        "keep": 43.1313,
+        "unknown": 54.08805,
+        "review": 2.78065
+      },
+      "contact_m": 5.002075,
+      "assessed_m": 0.711469,
+      "assessed_fraction_of_previous_keep": 0.050666,
+      "candidate_bins": 633145,
+      "assessed_bins": 90056,
+      "withdrawn_bins": 507,
+      "matched": {
+        "switched": {
+          "n": 2493,
+          "transfers_before": 10,
+          "transfers_after": 10,
+          "transfer_assessed": 0,
+          "original_before": 1798,
+          "original_assessed": 96,
+          "original_withdrawn": 0
+        },
+        "gradual": {
+          "n": 2471,
+          "transfers_before": 294,
+          "transfers_after": 287,
+          "transfer_assessed": 97,
+          "original_before": 1812,
+          "original_assessed": 96,
+          "original_withdrawn": 0
+        },
+        "extended": {
+          "n": 2333,
+          "transfers_before": 491,
+          "transfers_after": 484,
+          "transfer_assessed": 180,
+          "original_before": 1707,
+          "original_assessed": 88,
+          "original_withdrawn": 0
+        }
+      },
+      "previous_cases": {
+        "directed": 6,
+        "unique_index_pairs": 4,
+        "newly_withheld": 2,
+        "retained": 4,
+        "unassessed": 2
+      },
+      "rotated": {
+        "withdrawn": {
+          "n": 23,
+          "assessed": 21,
+          "conflicts": 10
+        },
+        "retained": {
+          "n": 31,
+          "assessed": 29,
+          "conflicts": 0
+        },
+        "prior": {
+          "n": 6,
+          "assessed": 4,
+          "conflicts": 2
+        },
+        "originals": {
+          "n": 124,
+          "assessed": 113,
+          "conflicts": 1
+        }
+      },
+      "original_controls": {
+        "previously_kept": 2266,
+        "assessed": 124,
+        "withdrawn": 0
+      },
+      "sensitivity": {
+        "disjoint_12_and_20": {
+          "withdrawn_mm": 0.64789,
+          "gradual": 0,
+          "extended": 0
+        },
+        "without_image_margin": {
+          "withdrawn_mm": 28.67925,
+          "gradual": 34,
+          "extended": 43,
+          "gradual_originals": 2
+        }
+      }
+    },
+    "physical_false_positive_rate": null,
+    "physical_acceptance": false,
+    "evidence_local": {
+      "locked/summary.json": "06bd8418eaf4c7fc76c81544ff5fb23eefcbd0711821fca66389ee04d7d01574",
+      "locked/cubes.csv": "c8b4749c8817db21fe7f43a26767a95c6fbb873074826f2c31021a43942bab05",
+      "locked/controls.csv": "0135b34c93124e2f29505e16ee8b50714d673ffd733f9630197d1e34f2ddeb3e",
+      "locked/prior_cases.csv": "73fb87e288a5005e23ff3572d80fcd93c6056dc9debe240675c7a9014b3d07fd",
+      "locked/multiscale/reference/recovery/fields.csv": "0b07466feeaa99821c9eb5a37e96dd896018031bdd9d42ed49590f535abf939d",
+      "sensitivity/controls.csv": "2dec85440f2abbeb35404342ab40735f848c82dba4c89005d53518c880f06a77",
+      "sensitivity/annotations.csv": "dd5c92527c743c51f52993929fce0c5c213c4f2d59f3c9704ae7871fb3ff838a",
+      "repeated/controls.csv": "ec015af0363695b3ef442dd7832c2e30a53f32973d7e186463a728d126cb4702"
+    },
+    "checks": [
+      "32 benchmark tests",
+      "19,296 original control cores",
+      "1,546 active control reversals",
+      "633,145 annotation reversals",
+      "make check-fast",
+      "make verify-pilot",
+      "make test-packages",
+      "make qualify PLAN=1",
+      "independent scientific diff review and threshold regression"
+    ],
+    "pending": [
+      "physical labels for false positives",
+      "overlap between windows",
+      "unassessed contacts",
+      "four prior directed transfers",
+      "training impact"
+    ]
+  },
   "fibre_multiscale": {
     "baseline": "66c71bd7722f6bc2057bd14ae3a5dca086106f28",
     "implementation": "3638a5c0f48cc98a43c787bd2fe1bb081f1cfa3d",

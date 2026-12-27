@@ -6,6 +6,31 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- [Competing fibre identities](../../python/sprezzatura/benchmarks/fibre_curation/README.md#fibre-identity-hypotheses-contract)
+  at `ebdb0d8` replayed `c6f4c7c` on all 31 Dataset004 cubes with the
+  same 136 CT-only WSM tiles and no M7. The tracker compared the through
+  path with two ordered continuations. It assessed 5.07% of previously
+  kept length and withheld 507 centres (4.006 mm) in 23 cubes. Coverage
+  fell from 43.1436% to 43.1313%. Previous reviews and exclusions stayed
+  intact. Accepted transfers fell from 294 to 287 of 2,471 at 24 bins
+  and from 491 to 484 of 2,333 at 36 bins. Straight transfers remained
+  at 10 of 2,493. The windows overlap. Requiring the 12 and 20 bin
+  radii together would have caught none of these additional transfers.
+  Two of six previous cases lost supervision. Both directions of this
+  one pair repeated the conflict in the rotated field. Two cases lacked
+  support and two missed the margins. Of 2,266 previously kept original
+  controls, 124 were assessable and none lost supervision. A rotated
+  native crop produced one conflict among 113 assessable originals.
+  The separate sample reproduced conflicts in 10 of 21 assessable
+  withdrawals and 0 of 29 retained centres. These checks measure
+  sensitivity. Physical false positives and training impact remain
+  unknown. Independent review found a threshold rounding defect.
+  Canonical orientation fixed it. All 633,145 real candidate scores
+  and 1,546 eligible control scores matched exactly under reversal.
+  The fix preserved every primary decision. The benchmark passed 32
+  tests. Fast, pilot and package checks passed. Qualification was
+  inspected in plan mode only.
+
 - [Multiscale fibre tracking](../../python/sprezzatura/benchmarks/fibre_curation/README.md#multiscale-tracking-contract)
   at `3638a5c` reproduced the 31 Dataset004 masks from `66c71bd`.
   The run used the same CT and WSM windows without M7. The five seed

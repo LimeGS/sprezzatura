@@ -135,3 +135,96 @@ review on CPU. The check covers one tile only. It does not establish numerical
 equivalence on other tiles. The original measurement used a local MLX batch
 driver with the same pinned EMA tensors. The optional adapter reproduced the
 two cached maps exactly on this tile.
+
+## Recovery contract
+
+Run recovery as a separate, non-destructive experiment on the same CT-only
+windows. These decisions apply to the benchmark only.
+
+* FR1. Each local comparison MUST stay on one continuous chain and one WSM
+  tile. If either flank or the phase stencil is missing, abstain.
+* FR2. The neighbour test MUST require two distinct other trees that follow
+  the path on both sides. Exclude both participants of each control trial.
+* FR3. The 3D continuity test MUST require CT material along the path, two
+  compatible tangents and small motion normal to the sheet.
+* FR4. The paired surface test MUST follow two ordered, separated CT ridges.
+  An exchange of their roles with a matching phase step MUST trigger review.
+* FR5. A recovery MUST start in the original unknown mask and receive at
+  least two votes. A review veto takes precedence. Do not use recovered
+  samples as anchors. Report the individual tests with the same veto.
+* FR6. The comparison MUST preserve the original matched control denominator
+  and report original flags and injected switches separately. Report false
+  acceptance at the bridge centre. A real false positive rate requires
+  independently adjudicated labels.
+
+Success requires a net coverage increase on the 31 cubes and no newly
+accepted bridge centres on the original matched controls. Report any
+regression in alerts on unmodified controls. Original traces can be wrong.
+
+## Reproduce recovery
+
+Use the same environment and the same verified fields as the audit. The
+optional sensitivity check uses the Apple adapter and the native CT spacing.
+It uses the same checkpoint and backend for both groups.
+
+```sh
+python3.12 -m unittest discover -s "$src" -p 'test_*.py'
+out=build/fibre-recovery/results
+python3.12 "$src/recover.py" --data "$run" --fields "$run/fields" \
+  --workers 3 --out "$out"
+python3.12 "$src/check_recovery.py" --data "$run" --run "$out" \
+  --mlx-exporter "$run/export-ema" --checkpoint "$weights" --out "$out/rechecks.csv"
+```
+
+`recover.py` replays the audit from source. Its baseline directory preserves
+double precision for the sampled positions so the pair search can replay the
+original trials. Compare fields.csv, alerts.csv and the baseline object in
+summary.json to fields.csv, events.csv and summary.json from the audit.
+
+`recovery.py` uses 12 bins on either side of a centre. Each bin spans at most
+one CT voxel. The phase, local normal and band anchors come from one WSM
+prediction. An unstable normal, a large phase range, a sharp turn, a CT gap
+or missing band support on both sides blocks promotion. These are local
+heuristics. None certifies the identity of a physical sheet.
+
+* FR1 and FR2. Bit 1 records two other tree IDs with positive CT contrast at
+  three stations, consistent tangents and little relative normal motion.
+  Search at most 48 nearby samples within 250 µm. Test the original
+  annotations once. The two trees can share a physical layer or a label error.
+* FR3. Bit 2 requires band anchors on both sides, mean CT above 0.4 standard
+  deviations, a smoothed minimum above −0.18, tangent cosine above 0.90 and
+  normal motion below 1.6 voxels per six-bin arm. The guard also inspects
+  four-bin directions over the full window. A transverse detour between
+  aligned outer arms returns a kept centre to unknown. This does not count
+  as a phase alert.
+* FR4. Bit 4 tests three CT profiles along a shared normal at −6, 0 and +6
+  bins. Require a local central peak, a second peak at least six voxels
+  away, a trough and stable order, positions and spacing. A role exchange
+  across the flanks with 0.5 to 1.5 turns of phase change sends the interval
+  within eight bins to review. Count a new exchange cluster only if none
+  of its hits was already in review. This local test can miss gradual
+  transfers and contacts with unresolved peaks.
+* FR5. The guards row applies both vetoes without promotions. Each single
+  test shares these vetoes. The combined mask requires at least two bits.
+  The evidence sources overlap. Do not interpret the vote as a probability.
+  Each NPZ includes the original mask, votes, detour, exchange, recovered
+  and final status. Use recovered as a separate candidate set. Keep the
+  original supervision available for review.
+* FR6. Compare alerts in the same central 17 bins and retention at the
+  centre only. The matched cohort requires both paths to pass the original
+  assessment somewhere in that interval and share a tile. The all_same_tile
+  cohort includes unsupported pairs. Report both new and lost acceptances.
+  The straight bridge exposed a blind spot at its shoulders and informed the
+  guard design. The second stress test uses the same pairs and blends
+  the two traces with a cubic smoothstep over 24 bins. Resample by arc about
+  the common midpoint. Compute its own matched cohort. Neither test supplies
+  independent ground truth. Reused traces and directed pairs are correlated.
+
+`test_recovery.py` exercises the guards, incomplete support, distinct tree IDs,
+ridge order, reversals, masking and matched denominators. `check_recovery.py`
+draws up to two retained and two recovered bins per cube without replacement,
+weighted by arc length within each group. Seed 40031 fixes the draw. Centres
+need 16 bins per side. Also check every new exchange and mark short cases.
+A rotated 96³ prediction at CT spacing tests for a phase alert near the
+selected centre. It does not repeat the entire recovery decision. The
+original audit used a native CPU recheck for priority events only.

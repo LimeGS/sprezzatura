@@ -33,7 +33,13 @@ def write_csv(path: Path, rows: list[dict], keys: list[str] | None = None) -> No
 
 
 def score_cube(
-    ct_path: Path, nml: Path, ct_hash: str, fields: Path, out: Path
+    ct_path: Path,
+    nml: Path,
+    ct_hash: str,
+    fields: Path,
+    out: Path,
+    *,
+    precise_centres: bool = False,
 ) -> tuple[dict, list, list, list]:
     ct, origin, chains, stats = dataset.read(ct_path, nml)
     positions, links, steps = zip(*(dataset.resample(chain) for chain in chains))
@@ -144,7 +150,7 @@ def score_cube(
     np.savez_compressed(
         out / f"{ct_path.stem}.npz",
         status=status,
-        local_zyx=points.astype("f"),
+        local_zyx=points if precise_centres else points.astype("f"),
         origin_zyx=origin,
         offsets=offsets,
         step_um=np.array(steps) * UM,

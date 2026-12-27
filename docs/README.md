@@ -172,6 +172,7 @@ Interfaces, file formats and contracts. The [engine API reference](api.md) is ge
 Why the methods and boundaries are the way they are.
 
 - [FP64 CPU field preconditioners](explanation/field-preconditioners.md)
+- [Mesh extraction and flattening performance](explanation/surface-extraction-flattening-performance.md)
 - [Managed Schwarz sweep recovery](explanation/recovery.md)
 - [Prepared constraint storage](explanation/prepared-spill.md)
 - [Prepared tile merge oracle](explanation/tiles.md)

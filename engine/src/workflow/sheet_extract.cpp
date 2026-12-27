@@ -5,6 +5,8 @@
 #include "wf/mesh.hpp"
 #include "wf/pipeline.hpp"
 #include "wf/render.hpp"
+#include "wf/sampling.hpp"
+#include "mesh_detail.hpp"
 #include "surface_pool.hpp"
 #include "surface_amg.hpp"
 #include "surface_cuda_loader.hpp"
@@ -652,6 +654,116 @@ private:
     Shape shape_{};
     bool valid_ = false;
 };
+
+// Calibrate only the extraction guide. The original W remains the reference
+// for mesh locking, pixel locking and the independent projection audit.
+struct PitchFit {
+    std::size_t probes = 0, accepted = 0;
+    double mean_step = 0, max_correction = 0;
+};
+
+void calibrate_guide(Array& guide, const Array& support, const Geometry& g,
+                     const TurnOptions& turn, double first, double last,
+                     const SheetEvidence& evidence, PitchFit& report) {
+    const auto nz = guide.shape[0], ny = guide.shape[1], nx = guide.shape[2];
+    constexpr std::size_t stride = 8;
+    constexpr double limit = 0.015;
+    const std::size_t sx = (nx-1)/stride+2, sy = (ny-1)/stride+2, sz = (nz-1)/stride+2;
+    struct Fit { double anchor=0, bias=0, slope=0, confidence=0; };
+    std::vector<Fit> fits(sx*sy*sz);
+    BrickSampler scan(evidence.ct, evidence.ct_path, evidence.ct_geometry);
+    BrickSampler::ReaderState cache;
+    require_arg(std::all_of(support.data.begin(),support.data.end(),[](double v) { return v==0 || v==1; }),
+                "local calibration requires a binary observation mask");
+    const auto accepted_before=report.accepted;
+    const double phase = turn_level(0,turn);
+    const double ct_step = std::min(scan.geometry().spacing[0],scan.geometry().spacing[1]);
+    for (std::size_t iz=0;iz<sz;++iz) for (std::size_t iy=0;iy<sy;++iy)
+        for (std::size_t ix=0;ix<sx;++ix) {
+            const std::size_t x=std::min(ix*stride,nx-1), y=std::min(iy*stride,ny-1), z=std::min(iz*stride,nz-1);
+            if ((ix && (ix-1)*stride==nx-1) || (iy && (iy-1)*stride==ny-1) ||
+                (iz && (iz-1)*stride==nz-1)) continue;
+            const Vec p{g.origin[0]+double(x)*g.spacing[0],g.origin[1]+double(y)*g.spacing[1],
+                        g.origin[2]+double(z)*g.spacing[2]};
+            double center=0;
+            Vec grad{};
+            if (!sample_field_grad(guide,g,p,center,grad) || center<first-3 || center>last+3) continue;
+            const double mag=std::hypot(grad[0],grad[1]);
+            if (!(mag>0 && mag*ct_step<=.25 && mag>=1./600)) continue;
+            const Vec direction{grad[0]/mag,grad[1]/mag,0};
+            const Vec axis=umbilicus_at(turn.umbilicus,p[2]);
+            if (std::hypot(p[0]-axis[0],p[1]-axis[1])*mag<2) continue;
+            ++report.probes;
+            // Sample in the XY normal direction so a short Z crop can still
+            // contain several periods. Unwrap angular differences around p.
+            const double a0=turn_angle_raw(p,turn.umbilicus)/kTau;
+            const double base=center-phase-turn.h*a0;
+            constexpr int half=24;
+            std::array<double,49> intensity{}, level{}, valid{};
+            bool ok=true;
+            double mean=0;
+            for (int i=0;i<=2*half;++i) {
+                const auto q=add(p,scale(direction,(i-half)/(16.*mag)));
+                double w=0;
+                if (!scan.sample(q,cache,intensity[i]) || !sample_field_grad(guide,g,q,w,grad) ||
+                    !sample_field_grad(support,g,q,valid[i],grad)) {ok=false;break;}
+                const double da=std::remainder(turn_angle_raw(q,turn.umbilicus)/kTau-a0,1.);
+                level[i]=w-phase-turn.h*(a0+da);
+                if (i && level[i]<=level[i-1]) {ok=false;break;}
+                mean+=intensity[i]/49.;
+            }
+            if (!ok) continue;
+            double variance=0;
+            for (double v:intensity) variance+=(v-mean)*(v-mean)/49.;
+            if (!(variance>1e-12)) continue;
+            // Pair distinct CT peaks one winding apart. Reject a competing
+            // harmonic, a weak peak or a pair without observed WSM support.
+            double best=0, delta=0, slope=0, measured=0;
+            for (int i=1;i<47;++i) {
+                if (intensity[i]<=intensity[i-1] || intensity[i]<intensity[i+1] || valid[i]<.5) continue;
+                for (int j=i+2;j<48;++j) {
+                    if (level[i]>base || level[j]<base || valid[j]<.5 ||
+                        intensity[j]<=intensity[j-1] || intensity[j]<intensity[j+1]) continue;
+                    const double pitch=level[j]-level[i];
+                    const double k=std::round(level[i]);
+                    if (std::abs(pitch-1)>.2 || std::abs(level[i]-k)>.22 || std::abs(level[j]-k-1)>.22) continue;
+                    const double strength=(std::min(intensity[i],intensity[j])-mean)/std::sqrt(variance);
+                    if (strength<.5) continue;
+                    const double score=std::min(strength/2.,1.)*(1.-std::abs(pitch-1)/.2);
+                    if (score<=best) continue;
+                    best=score;
+                    measured=pitch;
+                    slope=1./pitch-1.;
+                    delta=k+(base-level[i])/pitch-base;
+                }
+            }
+            if (best>0) {
+                ++report.accepted;
+                report.mean_step+=(measured-report.mean_step)/double(report.accepted);
+                fits[(iz*sy+iy)*sx+ix]={center,delta,slope,best};
+            }
+        }
+    if (accepted_before==report.accepted) return;
+    for (std::size_t z=0;z<nz;++z) for (std::size_t y=0;y<ny;++y)
+        for (std::size_t x=0;x<nx;++x) {
+            double& w=guide.data[(z*ny+y)*nx+x];
+            if (w<first-3 || w>last+3) continue;
+            const auto fraction=[stride](std::size_t i,std::size_t n) {
+                return double(i%stride)/double(std::max<std::size_t>(1,std::min(stride,n-1-i+i%stride)));
+            };
+            const double u=fraction(x,nx), v=fraction(y,ny), t=fraction(z,nz);
+            double shift=0;
+            for (std::size_t dz=0;dz<2;++dz) for (std::size_t dy=0;dy<2;++dy)
+                for (std::size_t dx=0;dx<2;++dx) {
+                    const auto& f=fits[((z/stride+dz)*sy+y/stride+dy)*sx+x/stride+dx];
+                    if (!f.confidence) continue;
+                    const double weight=(dx?u:1-u)*(dy?v:1-v)*(dz?t:1-t)*f.confidence;
+                    shift+=weight*std::clamp(f.bias+f.slope*(w-f.anchor),-limit,limit);
+                }
+            w+=shift;
+            report.max_correction=std::max(report.max_correction,std::abs(shift));
+        }
+}
 
 struct GridKey {
     std::int64_t x, y, z;
@@ -2077,8 +2189,16 @@ PeakEstimate scan_normal_profile_fast(const Vec& p0, const Vec& n,
 
 }  // namespace
 
-std::vector<FibrePolyline> read_spzfibr1(const Path& path, const Geometry& ct_geometry,
-                                         const std::string& family, std::size_t max_fibres) {
+namespace {
+struct FibreSelection {
+    double z_min,z_max;
+    std::size_t eligible=0;
+    Pcg64 rng{0};
+};
+
+std::vector<FibrePolyline> read_curves(const Path& path, const Geometry& ct_geometry,
+                                       const std::string& family, std::size_t max_fibres,
+                                       FibreSelection* selection) {
     validate_geometry(ct_geometry, "ct_geometry");
     require_arg(family == "V" || family == "H" || family == "HV",
                 "family must be V, H or HV");
@@ -2093,9 +2213,12 @@ std::vector<FibrePolyline> read_spzfibr1(const Path& path, const Geometry& ct_ge
 
     std::vector<FibrePolyline> out;
     std::vector<float> buf;
-    while (out.size() < max_fibres) {
+    while (selection || out.size() < max_fibres) {
         std::uint8_t fam = 0;
-        if (!in.read(reinterpret_cast<char*>(&fam), 1)) break;
+        if (!in.read(reinterpret_cast<char*>(&fam), 1)) {
+            require(in.eof() && !in.bad(), "failed to read fibre stream");
+            break;
+        }
         require_arg(fam == 0 || fam == 1, "invalid SPZFIBR1 fibre family byte");
         std::uint32_t n = 0;
         require(bool(in.read(reinterpret_cast<char*>(&n), 4)), "truncated SPZFIBR1 record count");
@@ -2120,9 +2243,27 @@ std::vector<FibrePolyline> read_spzfibr1(const Path& path, const Geometry& ct_ge
                 ct_geometry.origin[2] + vz * ct_geometry.spacing[2],
             };
         }
+        if (selection) {
+            // File order follows the tracing blocks. A prefix biases the sample
+            // towards early Z planes. Keep a uniform reservoir across the crop.
+            const auto [low, high] = std::minmax_element(line.points_um.begin(), line.points_um.end(),
+                [](const Vec& a, const Vec& b) { return a[2] < b[2]; });
+            if ((*high)[2] < selection->z_min || (*low)[2] > selection->z_max) continue;
+            if (++selection->eligible > max_fibres) {
+                const auto i = selection->rng.below(selection->eligible);
+                if (i < max_fibres) out[i] = std::move(line);
+                continue;
+            }
+        }
         out.push_back(std::move(line));
     }
     return out;
+}
+} // namespace
+
+std::vector<FibrePolyline> read_spzfibr1(const Path& path, const Geometry& ct_geometry,
+                                         const std::string& family, std::size_t max_fibres) {
+    return read_curves(path,ct_geometry,family,max_fibres,nullptr);
 }
 
 ExtractedSurface extract_surface_nets(const Array& field, const Array& mask,
@@ -4245,6 +4386,8 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
     require_arg(normals.size() == mesh.vertices.size(), "normals size mismatch");
     require_arg(opt.align_weight >= 0.0 && std::isfinite(opt.align_weight),
                 "align_weight must be nonnegative and finite");
+    require_arg(opt.border_weight>=0 && opt.border_weight<=100 &&
+                (opt.border_weight==0 || opt.umbilicus.size()>=2),"invalid border constraint");
     require_arg(opt.rtol >= 0.0 && opt.rtol < 1.0, "rtol must be in [0, 1)");
     require_arg(opt.solver == "auto" || opt.solver == "direct" || opt.solver == "amg",
                 "fibre_align.solver must be auto, direct, or amg");
@@ -4395,6 +4538,15 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
         // Build per-face right-handed orthonormal (tH, tV) frames in parallel.
         std::vector<Frame2> frames(nf);
         std::vector<double> cos2(nf, 0.0), sin2(nf, 0.0), obs_f(nf, 0.0);
+        std::vector<unsigned char> families(nf);
+        struct Constraint {
+            double confidence=0, border=0, co=1, si=0;
+        };
+        const bool weighted=opt.adaptive_hv || opt.border_weight>0;
+        std::vector<Constraint> constraints(weighted ? nf : 0);
+        auto alignment = [&](std::size_t fi) {
+            return opt.align_weight*(opt.adaptive_hv ? .02+.98*constraints[fi].confidence : 1.);
+        };
         const Face* cfp = comp.faces.data();
         const Vec* cvp = comp.vertices.data();
         const Vec* cnp = c_normals.data();
@@ -4420,9 +4572,26 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
                 const Vec tV0 = normalize_or(v_proj, {0.0, 0.0, 1.0});
                 const Vec tH0 = normalize_or(cross(tV0, n_f), {1.0, 0.0, 0.0});
                 frp[fi] = {tH0, tV0, n_f};
+                if (opt.border_weight>0) {
+                    // Opposite sides of the +X cut already share the same vertices.
+                    // Find straddling triangles in XYZ, including a moving axis.
+                    double lo=std::numeric_limits<double>::infinity(), hi=-lo;
+                    for (const auto vi : f) {
+                        const Vec& point=cvp[vi];
+                        const auto axis=umbilicus_at(opt.umbilicus,point[2]);
+                        lo=std::min(lo,point[1]-axis[1]);
+                        hi=std::max(hi,point[1]-axis[1]);
+                    }
+                    if (centroid[0]>umbilicus_at(opt.umbilicus,centroid[2])[0]) {
+                        const double distance=std::max({0.,lo,-hi});
+                        const double t=std::max(0.,1.-distance/(4*med_edge));
+                        constraints[fi].border=opt.border_weight*t*t;
+                    }
+                }
 
                 if (!seg_grid.empty()) {
                     double sc = 0.0, ss = 0.0, ws = 0.0;
+                    double mass[2]{}, cx[2]{}, sy[2]{};
                     seg_grid.query_box(centroid, search_r, [&](const FibreSegSample& sg) {
                         const Vec rel = sub(sg.pos, centroid);
                         if (norm2(rel) > search_r2) return;
@@ -4431,17 +4600,36 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
                         const double cV = dot(sg.dir, tV0);
                         const double mag = std::hypot(cH, cV);
                         if (mag < 1e-6) return;
+                        families[fi] |= static_cast<unsigned char>(sg.family == 0 ? 1 : 2);
                         const double alpha = (sg.family == 0) ? std::atan2(cH, cV)
                                                               : std::atan2(-cV, cH);
                         const double w = sg.len * mag;
                         sc += w * std::cos(2.0 * alpha);
                         ss += w * std::sin(2.0 * alpha);
                         ws += w;
+                        if (opt.adaptive_hv) {
+                            const auto family=sg.family==0 ? 0 : 1;
+                            const double wt=w*(1.-norm2(rel)/search_r2);
+                            mass[family]+=wt;
+                            cx[family]+=wt*std::cos(2.*alpha);
+                            sy[family]+=wt*std::sin(2.*alpha);
+                        }
                     });
                     if (ws > 0.0 && std::hypot(sc, ss) > 1e-12) {
                         cos2[fi] = sc / ws;
                         sin2[fi] = ss / ws;
                         obs_f[fi] = 1.0;
+                        if (opt.adaptive_hv) {
+                            // Each family gets one vote. Axial angles are doubled
+                            // so that reversing a traced polyline has no effect.
+                            double x=0,y=0;
+                            for (int k : {0,1}) {
+                                const double denom=std::max(search_r,mass[k]);
+                                x+=cx[k]/denom;
+                                y+=sy[k]/denom;
+                            }
+                            constraints[fi].confidence=std::clamp((x*x+y*y)*.25,0.,1.);
+                        }
                     }
                 }
             }
@@ -4498,6 +4686,10 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
                     const double a = 0.5 * std::atan2(sin2[fi], cos2[fi]);
                     const double ca = std::cos(a);
                     const double sa = std::sin(a);
+                    if (opt.border_weight>0) {
+                        constraints[fi].co=ca;
+                        constraints[fi].si=-sa;
+                    }
                     const Vec tH0 = frames[fi].tH;
                     const Vec tV0 = frames[fi].tV;
                     frames[fi].tV = normalize_or(add(scale(tV0, ca), scale(tH0, sa)), tV0);
@@ -4540,7 +4732,9 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
 
         std::vector<UV> uv(nv, {0.0, 0.0});
         bool gpu_done = false;
-        const Path& gpu_fa_lib = !opt.cudss.empty() ? opt.cudss : opt.cuda_surface;
+        // The v1 accelerator accepts only one scalar weight. Keep the weighted
+        // solve on CPU until that ABI can express per-triangle constraints.
+        const Path gpu_fa_lib = weighted ? Path{} : (!opt.cudss.empty() ? opt.cudss : opt.cuda_surface);
         if (!gpu_fa_lib.empty()) {
             detail::SurfaceCudaPlugin plugin(gpu_fa_lib);
             require(plugin.fibre_slim != nullptr,
@@ -4810,7 +5004,10 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
             return *std::min_element(part.begin(), part.end());
         };
 
-        const double lam = opt.align_weight;
+        // J maps the physical displacement of paired vertices to a UV
+        // displacement. Preserve its length and orientation about the common
+        // projected axis, without pinning a global translation or a straight cut.
+        auto penalty = [&](std::size_t fi) { return weighted ? constraints[fi] : Constraint{}; };
         auto compute_energy = [&](const std::vector<UV>& x) -> double {
             const std::size_t nt = (nf < 8192) ? 1 : std::clamp<std::size_t>(nf / 4096, 1, fa_pool.size());
             std::vector<long double> part(nt, 0.0L);
@@ -4824,7 +5021,11 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
                     if (!(det > 0.0 && std::isfinite(det))) { bad[tid] = 1; return; }
                     const double frob2 = a * a + b * b + c * c + d * d;
                     const double align2 = (a - 1.0) * (a - 1.0) + b * b + c * c + (d - 1.0) * (d - 1.0);
-                    loc += t.area2 * (frob2 * (1.0 + 1.0 / (det * det)) + lam * align2);
+                    const auto ref=penalty(fi);
+                    const double edge2=(a-ref.co)*(a-ref.co)+(b+ref.si)*(b+ref.si)
+                                      +(c-ref.si)*(c-ref.si)+(d-ref.co)*(d-ref.co);
+                    loc += t.area2 * ((1.+ref.border)*frob2*(1.0+1.0/(det*det))
+                                      +alignment(fi)*align2+.02*ref.border*edge2);
                 }
                 part[tid] = loc;
             });
@@ -5145,8 +5346,11 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
                     const double minor = (a * d - b * c) / major;
                     require(std::isfinite(major) && std::isfinite(minor) && minor > 0.0,
                             "singular Jacobian in fibre-aligned SLIM");
-                    const double w1 = sd_weight(major);
-                    const double w2 = sd_weight(minor);
+                    const auto ref=penalty(fi);
+                    const double w1 = (1.+ref.border)*sd_weight(major);
+                    const double w2 = (1.+ref.border)*sd_weight(minor);
+                    const double edge=.02*ref.border;
+                    const double lam=alignment(fi)+edge;
                     const double mid = 0.5 * (w1 + w2);
                     const double half = 0.5 * (w1 - w2);
                     const double xx = gap > 0.0 ? (p - s) / gap : 1.0;
@@ -5162,10 +5366,10 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
                     const double co = (a + d) / nrot;
                     const double si = (c - b) / nrot;
                     const double d00 = co - a, d01 = -si - b, d10 = si - c, d11 = co - d;
-                    const double r0x = qxx * d00 + qxy * d10 + lam * (1.0 - a);
-                    const double r0y = qxy * d00 + qyy * d10 + lam * (-c);
-                    const double r1x = qxx * d01 + qxy * d11 + lam * (-b);
-                    const double r1y = qxy * d01 + qyy * d11 + lam * (1.0 - d);
+                    const double r0x = qxx * d00 + qxy * d10 + lam * (1.0 - a) + edge*(ref.co-1.);
+                    const double r0y = qxy * d00 + qyy * d10 + lam * (-c) + edge*ref.si;
+                    const double r1x = qxx * d01 + qxy * d11 + lam * (-b) - edge*ref.si;
+                    const double r1y = qxy * d01 + qyy * d11 + lam * (1.0 - d) + edge*(ref.co-1.);
                     auto& out_r = frhs[fi];
                     for (int k = 0; k < 3; ++k) {
                         const auto [gx, gy] = t.grad[k];
@@ -5276,6 +5480,14 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
 
         // Collect quality metrics in parallel before translation-only packing.
         {
+            for (std::size_t fi=0;fi<nf;++fi) {
+                report.weight_sum+=alignment(fi);
+                report.border_faces+=weighted && constraints[fi].border>0;
+            }
+            for (std::size_t fi = 0; fi < nf; ++fi) if (obs_f[fi] > 0) {
+                report.v_faces += (families[fi] & 1u) != 0;
+                report.h_faces += (families[fi] & 2u) != 0;
+            }
             const std::size_t old_st = stretches.size();
             stretches.resize(old_st + nf);
             std::vector<double> loc_ortho(nf, -1.0), loc_aspect(nf, -1.0), loc_angle(nf, -1.0);
@@ -6009,7 +6221,8 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
     const Json cfg = read_json(abs_cfg);
     check_keys(cfg,
                {"schema", "frame", "calibration", "field", "mask", "grid", "sheet_step",
-                "level", "turn", "turn_end", "multi_turn", "require_mask",
+                "level", "turn", "turn_end", "multi_turn", "joint_checks", "joint_tile_side", "require_mask",
+                "local_calibration",
                 "guide_smooth_sigma", "min_component_faces", "min_component_fraction",
                 "z_range", "z_band_planes", "z_overlap_planes",
                 "ct", "ct_grid", "offsets_um", "surface_prob", "surface_prob_grid",
@@ -6074,6 +6287,22 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
     sn_opt.min_component_fraction = read_number(cfg, "min_component_fraction", sn_opt.min_component_fraction);
     if (cfg.has("turn")) sn_opt.turn = parse_turn(cfg.at("turn"));
     if (cfg.has("turn_end")) sn_opt.turn_end = cfg.at("turn_end").number();
+    const bool joint = read_bool(cfg, "joint_checks", false);
+    const bool calibrate = read_bool(cfg, "local_calibration", false);
+    require_arg(!calibrate || (joint && !ct_path.empty() && !mask_path.empty()),
+                "local calibration requires joint checks, CT and the observation mask");
+    PitchFit pitch_fit;
+    const std::size_t tile_side = read_size(cfg, "joint_tile_side", kTileSide);
+    require_arg(!cfg.has("joint_tile_side") || (joint && tile_side >= 8 && tile_side <= kTileSide),
+                "joint_tile_side requires joint checks and a side in [8,4096]");
+    if (joint) {
+        require_arg(sn_opt.multi_turn && sn_opt.turn && sn_opt.turn_end && *sn_opt.turn_end > level,
+                    "joint checks require multiple calibrated turns");
+        (void)turn_level(level, *sn_opt.turn);
+        (void)turn_level(*sn_opt.turn_end, *sn_opt.turn);
+        require_arg(!fibres_path.empty() && read_str(cfg, "fibre_family", "HV") == "HV",
+                    "joint checks require H and V fibres");
+    }
 
     SheetLockOptions sl_opt;
     if (cfg.has("sheet_lock")) {
@@ -6127,10 +6356,13 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
     FibreAlignOptions fa_opt;
     if (cfg.has("fibre_align")) {
         const auto& fa = cfg.at("fibre_align");
-        check_keys(fa, {"align_weight", "iterations", "rtol", "umbilicus",
+        check_keys(fa, {"align_weight", "iterations", "rtol", "umbilicus", "adaptive_hv", "border_weight",
                         "fibre_search_radius_um", "frame_smooth_passes", "max_p95_stretch", "solver"},
                    "fibre_align");
         fa_opt.align_weight = read_number(fa, "align_weight", fa_opt.align_weight);
+        fa_opt.adaptive_hv = read_bool(fa, "adaptive_hv", false);
+        fa_opt.border_weight = read_number(fa, "border_weight", 0);
+        require_arg(fa_opt.border_weight==0 || joint,"border weights require joint checks");
         fa_opt.iterations = read_size(fa, "iterations", fa_opt.iterations);
         fa_opt.rtol = read_number(fa, "rtol", fa_opt.rtol);
         fa_opt.fibre_search_radius_um = read_number(fa, "fibre_search_radius_um", fa_opt.fibre_search_radius_um);
@@ -6147,6 +6379,8 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
         }
     }
     if (fa_opt.umbilicus.empty() && sn_opt.turn) fa_opt.umbilicus = sn_opt.turn->umbilicus;
+    require_arg(fa_opt.border_weight==0 || fa_opt.umbilicus==sn_opt.turn->umbilicus,
+                "turn and border axes differ");
     sn_opt.cuda_surface = surface_cuda_path;
     sl_opt.cuda_surface = surface_cuda_path;
     fa_opt.cuda_surface = surface_cuda_path;
@@ -6204,13 +6438,29 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
     evidence.ct_geometry = ct_geo;
     evidence.surface_prob_path = prob_path;
     evidence.surface_prob_geometry = prob_geo;
+    FibreSelection selection{
+        field_geo.origin[2]+static_cast<double>(z_lo)*field_geo.spacing[2],
+        field_geo.origin[2]+static_cast<double>(z_hi-1)*field_geo.spacing[2]};
     if (!fibres_path.empty()) {
         const std::string fam = read_str(cfg, "fibre_family", "HV");
-        evidence.fibres = read_spzfibr1(fibres_path, ct_geo, fam);
+        evidence.fibres = read_curves(fibres_path, ct_geo, fam, 200000, joint ? &selection : nullptr);
+        if (joint) {
+            for (int family : {0, 1})
+                require_arg(std::any_of(evidence.fibres.begin(), evidence.fibres.end(),
+                    [family](const auto& line) { return line.family == family; }),
+                    "joint extraction needs both H and V polylines");
+        }
     }
 
     const std::optional<double> lock_level = sn_opt.multi_turn ? std::nullopt : std::optional<double>(level);
     const bool scale_field = sn_opt.turn.has_value() && std::abs(sheet_step - 1.0) > 1e-12;
+    auto extract_band = [&](const Array& field,const Array& mask,const Geometry& geo) {
+        if (!scale_field && !calibrate) return extract_surface_nets(field,mask,geo,level,sn_opt);
+        Array guide=field;
+        if (scale_field) for (double& x:guide.data) x/=sheet_step;
+        if (calibrate) calibrate_guide(guide,mask,geo,*sn_opt.turn,level,*sn_opt.turn_end,evidence,pitch_fit);
+        return extract_surface_nets(guide,mask,geo,level,sn_opt);
+    };
     const bool use_z_bands = (z_band_planes > 0) && (z_hi - z_lo > z_band_planes);
 
     ExtractedSurface extracted;
@@ -6234,18 +6484,12 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
                                       : load_crop(mask_path, lo, hi));
         validate_field_array(field, mask, b_geo);
 
-        Array work_field;
-        const Array* extract_field_ptr = &field;
-        if (scale_field) {
-            work_field = field;
-            for (double& x : work_field.data) x /= sheet_step;
-            extract_field_ptr = &work_field;
-        }
-        extracted = extract_surface_nets(*extract_field_ptr, mask, b_geo, level, sn_opt);
+        extracted = extract_band(field, mask, b_geo);
         lock_report = lock_mesh_to_sheet(
             extracted.mesh, extracted.normals, field, b_geo, sheet_step, evidence, sl_opt, sn_opt.turn, lock_level);
         align_report = flatten_fibre_aligned(
             extracted.mesh, extracted.normals, fa_opt, evidence.fibres);
+        if (joint) (void)detail::check_chart_bounds(extracted.mesh, false);
         if (align_report.components > 1 || extracted.normals.size() != extracted.mesh.vertices.size()) {
             extracted.normals = compute_smooth_normals(extracted.mesh, 2, &field, &b_geo);
         }
@@ -6289,18 +6533,13 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
             const Array b_mask = mask_path.empty() ? Array{} : load_crop(mask_path, lo, hi);
             validate_field_array(b_field, b_mask, b_geo);
 
-            Array work_field;
-            const Array* extract_field_ptr = &b_field;
-            if (scale_field) {
-                work_field = b_field;
-                for (double& x : work_field.data) x /= sheet_step;
-                extract_field_ptr = &work_field;
-            }
-            ExtractedSurface b_ext = extract_surface_nets(*extract_field_ptr, b_mask, b_geo, level, sn_opt);
+            const auto before=pitch_fit;
+            ExtractedSurface b_ext = extract_band(b_field, b_mask, b_geo);
             SheetLockReport b_lock = lock_mesh_to_sheet(
                 b_ext.mesh, b_ext.normals, b_field, b_geo, sheet_step, evidence, sl_opt, sn_opt.turn, lock_level);
             FibreAlignReport b_align = flatten_fibre_aligned(
                 b_ext.mesh, b_ext.normals, fa_opt, evidence.fibres);
+            if (joint) (void)detail::check_chart_bounds(b_ext.mesh, false);
             if (b_align.components > 1 || b_ext.normals.size() != b_ext.mesh.vertices.size()) {
                 b_ext.normals = compute_smooth_normals(b_ext.mesh, 2, &b_field, &b_geo);
             }
@@ -6857,6 +7096,10 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
             all_shifts_p95.push_back(b_lock.shift_um_p95);
             all_px_p95.push_back(b_lock.pixel_shift_um_p95);
             align_report.components += b_align.components;
+            align_report.h_faces += b_align.h_faces;
+            align_report.v_faces += b_align.v_faces;
+            align_report.border_faces += b_align.border_faces;
+            align_report.weight_sum += b_align.weight_sum;
             align_report.iterations = std::max(align_report.iterations, b_align.iterations);
             align_report.flipped_faces += b_align.flipped_faces;
             align_report.used_poisson_seed = align_report.used_poisson_seed && b_align.used_poisson_seed;
@@ -6907,6 +7150,17 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
                 {"seam_err_um_p95", json_num(seam_p95)},
                 {"seam_err_um_max", json_num(seam_max)},
             };
+            if (joint) {
+                b_obj["h_faces"] = json_size(b_align.h_faces);
+                b_obj["v_faces"] = json_size(b_align.v_faces);
+                b_obj["probes"] = json_size(pitch_fit.probes-before.probes);
+                b_obj["accepted_probes"] = json_size(pitch_fit.accepted-before.accepted);
+                b_obj["border_faces"] = json_size(b_align.border_faces);
+                b_obj["mean_align_weight"] = json_num(b_align.weight_sum / double(b_ext.mesh.faces.size()));
+                b_obj["stretch_median"] = json_num(b_align.stretch_median);
+                b_obj["stretch_max"] = json_num(b_align.stretch_max);
+                b_obj["frame_angle_deg_p95"] = json_num(b_align.frame_angle_deg_p95);
+            }
             z_bands_json.push_back(Json(std::move(b_obj)));
         }
         lock_report.shift_um_median = percentile(all_shifts_med, 0.5);
@@ -6936,19 +7190,23 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
     save_array(stage / "mask.npy", grid.mask, "|b1");
 
     Json::List tiles_json;
+    std::string tifxyz_sha256;
     if (!ct_path.empty()) {
-        if (h * w <= kTifxyzMaxPixels) {
+        if (h * w <= kTifxyzMaxPixels && (!cfg.has("joint_tile_side") || std::max(h,w)<=tile_side)) {
             const Path tif_dir = stage / "tifxyz";
             fs::create_directory(tif_dir);
             export_tifxyz(tif_dir, grid, ct_geo, ct_path, offsets);
             verify_tifxyz(tif_dir);
+            if (joint) tifxyz_sha256 = artifact_hash(tif_dir);
         } else {
             const Path tiles_root = stage / "tiles";
             fs::create_directory(tiles_root);
-            for (std::size_t r0 = 0; r0 < h; r0 += kTileSide) {
-                const std::size_t r1 = std::min(r0 + kTileSide, h);
-                for (std::size_t c0 = 0; c0 < w; c0 += kTileSide) {
-                    const std::size_t c1 = std::min(c0 + kTileSide, w);
+            // Include every cross-tile raster cell in exactly one tile audit.
+            const std::size_t stride = joint ? tile_side - 1 : tile_side;
+            for (std::size_t r0 = 0; r0 + 1 < h; r0 += stride) {
+                const std::size_t r1 = std::min(r0 + tile_side, h);
+                for (std::size_t c0 = 0; c0 + 1 < w; c0 += stride) {
+                    const std::size_t c1 = std::min(c0 + tile_side, w);
                     const std::size_t th = r1 - r0;
                     const std::size_t tw = c1 - c0;
                     if (th < 2 || tw < 2) continue;
@@ -6966,17 +7224,21 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
                         std::copy_n(grid.mask.data.data() + src_row, tw,
                                     tile.mask.data.data() + dst_row);
                     }
+                    if (joint && std::none_of(tile.mask.data.begin(),tile.mask.data.end(),
+                                             [](double m) { return m>0; })) continue;
                     char name[64]{};
-                    (void)std::snprintf(name, sizeof name, "tile_%04zu_%04zu", r0 / kTileSide, c0 / kTileSide);
+                    (void)std::snprintf(name, sizeof name, "tile_%04zu_%04zu", r0 / stride, c0 / stride);
                     const Path tdir = tiles_root / name / "tifxyz";
                     fs::create_directories(tdir);
                     export_tifxyz(tdir, tile, ct_geo, ct_path, offsets);
                     verify_tifxyz(tdir);
-                    tiles_json.push_back(Json(Json::Object{
+                    Json::Object tile_entry{
                         {"name", Json(std::string(name))},
                         {"row_range", Json(Json::List{json_size(r0), json_size(r1)})},
                         {"col_range", Json(Json::List{json_size(c0), json_size(c1)})},
-                    }));
+                    };
+                    if (joint) tile_entry["sha256"] = Json(artifact_hash(tdir));
+                    tiles_json.emplace_back(std::move(tile_entry));
                 }
             }
         }
@@ -7029,7 +7291,19 @@ std::string extract_sheet(const Path& config_path, const Path& output) {
             {"converged", Json(align_report.converged)},
         })},
     };
+    if (joint) receipt["joint_checks"] = Json(Json::Object{
+        {"require_mask",Json(sn_opt.require_mask)},{"adaptive_hv",Json(fa_opt.adaptive_hv)},
+        {"border_faces",json_size(align_report.border_faces)},{"border_weight",json_num(fa_opt.border_weight)},
+        {"alignment_weight_sum",json_num(align_report.weight_sum)},
+        {"local_calibration",Json(calibrate)},{"probes",json_size(pitch_fit.probes)},
+        {"accepted_probes",json_size(pitch_fit.accepted)},
+        {"mean_step_ratio",pitch_fit.accepted ? json_num(pitch_fit.mean_step) : Json{}},
+        {"max_guide_correction_sheets",json_num(pitch_fit.max_correction)},
+        {"eligible_curves", json_size(selection.eligible)}, {"used_curves", json_size(evidence.fibres.size())},
+        {"uv_checked_per_band", Json(true)}, {"h_faces", json_size(align_report.h_faces)},
+        {"v_faces", json_size(align_report.v_faces)}});
     if (!tiles_json.empty()) receipt["tiles"] = Json(std::move(tiles_json));
+    if (!tifxyz_sha256.empty()) receipt["tifxyz_sha256"] = Json(tifxyz_sha256);
     if (!z_bands_json.empty()) receipt["z_bands"] = Json(std::move(z_bands_json));
     if (cfg.has("frame")) receipt["frame"] = cfg.at("frame");
     if (cfg.has("calibration")) receipt["calibration"] = cfg.at("calibration");

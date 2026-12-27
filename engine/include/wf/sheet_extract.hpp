@@ -113,6 +113,8 @@ struct FibreAlignOptions {
     Path cudss;  ///< Optional libwf_cudss.so path for GPU cuDSS fibre-aligned SLIM.
     Path cuda_surface;  ///< Optional libwf_surface_cuda.so path for GPU fibre-aligned SLIM.
     std::string precision = "auto";  ///< GPU solver precision: "auto", "fp64", or "mixed".
+    bool adaptive_hv = false;  ///< Weight H/V observations by local axial agreement and coverage.
+    double border_weight = 0;  ///< Local metric penalty on edges crossing the positive X ray.
 };
 
 /// Quality metrics produced by fibre-aligned flattening.
@@ -130,6 +132,10 @@ struct FibreAlignReport {
     double aspect_error_p95 = 0.0;  ///< 95th-percentile |(|J e_H| / |J e_V|) - 1|.
     double frame_angle_deg_p95 = 0.0;  ///< 95th-percentile alignment error of mapped (H, V) axes to (+U, +V), in degrees.
     bool converged = false;  ///< True when every component met the convergence tolerance or zero-step minimum.
+    std::size_t h_faces = 0;  ///< Faces with local H evidence in the alignment frame.
+    std::size_t v_faces = 0;  ///< Faces with local V evidence in the alignment frame.
+    std::size_t border_faces = 0;  ///< Faces in the constrained turn boundary strips.
+    double weight_sum = 0;  ///< Sum of effective H/V alignment weights across faces.
 };
 
 /// Read a binary SPZFIBR1 fibre file and convert voxel XYZ coordinates to micrometres.

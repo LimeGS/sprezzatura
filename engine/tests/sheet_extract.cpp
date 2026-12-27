@@ -1920,6 +1920,353 @@ void test_control9_amg_and_z_bands(const Path& dir) {
     }
 }
 
+void test_control10_hole_capped_and_handle_cut() {
+    auto compute_v_normals = [](const Mesh& m) {
+        std::vector<Vec> nrm(m.vertices.size(), {0.0, 0.0, 0.0});
+        for (const auto& f : m.faces) {
+            const Vec& p0 = m.vertices[f[0]];
+            const Vec& p1 = m.vertices[f[1]];
+            const Vec& p2 = m.vertices[f[2]];
+            const Vec e1{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+            const Vec e2{p2[0] - p0[0], p2[1] - p0[1], p2[2] - p0[2]};
+            const Vec fn{e1[1] * e2[2] - e1[2] * e2[1],
+                         e1[2] * e2[0] - e1[0] * e2[2],
+                         e1[0] * e2[1] - e1[1] * e2[0]};
+            for (int k = 0; k < 3; ++k) {
+                nrm[f[k]][0] += fn[0];
+                nrm[f[k]][1] += fn[1];
+                nrm[f[k]][2] += fn[2];
+            }
+        }
+        for (auto& n : nrm) {
+            const double ln = std::hypot(n[0], std::hypot(n[1], n[2]));
+            if (ln > 1e-24) { n[0] /= ln; n[1] /= ln; n[2] /= ln; }
+            else n = {0.0, 0.0, 1.0};
+        }
+        return nrm;
+    };
+
+    // 10a) Genus-0 sheet with 3 internal holes: (i) moderate bump stays uncut on Tier-1 Poisson;
+    // (ii) sharp S-fold overhang forces Tier-2 hole-capped convex-lens Tutte + virtual hole-cap scaffold SLIM.
+    for (int mode = 0; mode < 2; ++mode) {
+        const std::size_t nx = 36, ny = 36;
+        const double sp = 10.0;
+        Mesh m;
+        m.vertices.reserve(nx * ny);
+        for (std::size_t iy = 0; iy < ny; ++iy) {
+            for (std::size_t ix = 0; ix < nx; ++ix) {
+                const double x0 = static_cast<double>(ix) * sp;
+                const double y0 = static_cast<double>(iy) * sp;
+                const double dx = x0 - 175.0;
+                const double dy = y0 - 175.0;
+                const double env = std::exp(-(dx * dx + dy * dy) / (2.0 * 18.0 * 18.0));
+                const double x = (mode == 0)
+                                     ? (x0 + 26.0 * std::sin(dx / 9.0) * env)
+                                     : (x0 + (iy == 18 ? 45.0 : 0.0) * std::sin(dx / 8.0) * env);
+                const double z = (mode == 0 ? 38.0 : (iy == 18 ? 55.0 : 4.0)) * env;
+                m.vertices.push_back({x, z, y0});
+            }
+        }
+        auto is_hole_cell = [](std::size_t ix, std::size_t iy) {
+            if (ix >= 6 && ix <= 9 && iy >= 6 && iy <= 9) return true;
+            if (ix >= 24 && ix <= 27 && iy >= 8 && iy <= 11) return true;
+            if (ix >= 10 && ix <= 13 && iy >= 24 && iy <= 27) return true;
+            return false;
+        };
+        for (std::size_t iy = 0; iy + 1 < ny; ++iy) {
+            for (std::size_t ix = 0; ix + 1 < nx; ++ix) {
+                if (is_hole_cell(ix, iy)) continue;
+                const std::size_t a = iy * nx + ix;
+                const std::size_t b = iy * nx + ix + 1;
+                const std::size_t c = (iy + 1) * nx + ix + 1;
+                const std::size_t d = (iy + 1) * nx + ix;
+                m.faces.push_back({a, b, c});
+                m.faces.push_back({a, c, d});
+            }
+        }
+        std::vector<std::size_t> remap(m.vertices.size(), std::numeric_limits<std::size_t>::max());
+        Mesh compact;
+        for (const auto& f : m.faces) {
+            std::array<std::size_t, 3> nf{};
+            for (int k = 0; k < 3; ++k) {
+                if (remap[f[k]] == std::numeric_limits<std::size_t>::max()) {
+                    remap[f[k]] = compact.vertices.size();
+                    compact.vertices.push_back(m.vertices[f[k]]);
+                }
+                nf[k] = remap[f[k]];
+            }
+            compact.faces.push_back(nf);
+        }
+        const std::size_t orig_nv = compact.vertices.size();
+        const auto normals = compute_v_normals(compact);
+        FibreAlignOptions fa;
+        fa.iterations = 80;
+        const auto rep = flatten_fibre_aligned(compact, normals, fa);
+        check(rep.components == 1, "control10a expected 1 component, got " + std::to_string(rep.components));
+        check(rep.flipped_faces == 0, "control10a flipped faces: " + std::to_string(rep.flipped_faces));
+        check(compact.vertices.size() == orig_nv,
+              "control10a should not duplicate vertices with slit cuts: got " +
+                  std::to_string(compact.vertices.size()) + " vs " + std::to_string(orig_nv));
+        if (mode == 0) {
+            check(rep.used_poisson_seed, "control10a(mild) expected Tier-1 Poisson");
+        } else {
+            check(!rep.used_poisson_seed, "control10a(overhang) expected Tier-2 hole-capped Tutte + scaffold");
+        }
+        check(rep.stretch_p95 < 0.35, "control10a stretch_p95 too high: " + std::to_string(rep.stretch_p95));
+        const Grid g = rasterize_smooth_grid(compact, normals, sp);
+        check(g.mask.shape.size() == 2 && g.mask.shape[0] > 10 && g.mask.shape[1] > 10,
+              "control10a raster dimensions invalid");
+        std::cout << "control10a[" << mode << "] PASS: comps=" << rep.components
+                  << " verts=" << compact.vertices.size()
+                  << " used_poisson=" << rep.used_poisson_seed
+                  << " stretch_p95=" << rep.stretch_p95 << '\n';
+    }
+
+    // 10b) Genus-1 sheet (localized 1-cell arch/handle + internal hole): Erickson-Whittlesey
+    // handle-only cutting reduces genus 1 -> 0 with minimal local cut and flattens as 1 chart.
+    {
+        const std::size_t nx = 24, ny = 24;
+        const double sp = 10.0;
+        Mesh m;
+        for (std::size_t iy = 0; iy < ny; ++iy) {
+            for (std::size_t ix = 0; ix < nx; ++ix) {
+                m.vertices.push_back({static_cast<double>(ix) * sp, 0.0, static_cast<double>(iy) * sp});
+            }
+        }
+        // Cut two 1x1 openings at (8,11) and (14,11) plus an unrelated internal hole at (18,5..6).
+        for (std::size_t iy = 0; iy + 1 < ny; ++iy) {
+            for (std::size_t ix = 0; ix + 1 < nx; ++ix) {
+                if ((ix == 8 && iy == 11) || (ix == 14 && iy == 11)) continue;
+                if (ix >= 18 && ix <= 19 && iy >= 5 && iy <= 6) continue;
+                const std::size_t a = iy * nx + ix;
+                const std::size_t b = iy * nx + ix + 1;
+                const std::size_t c = (iy + 1) * nx + ix + 1;
+                const std::size_t d = (iy + 1) * nx + ix;
+                m.faces.push_back({a, b, c});
+                m.faces.push_back({a, c, d});
+            }
+        }
+        // Build a 4-sided tubular arch bridging the two 1x1 openings (8,11) and (14,11) in +Y.
+        // Base ring A (CCW from inside opening): a0=(8,11), a1=(9,11), a2=(9,12), a3=(8,12).
+        // Base ring B: b0=(14,11), b1=(15,11), b2=(15,12), b3=(14,12).
+        // Opening A has boundary half-edges a0->a3->a2->a1->a0 in m; tube must match reverse a0->a1->a2->a3.
+        // Opening B has boundary half-edges b0->b3->b2->b1->b0 in m; tube matches reverse b0->b1->b2->b3.
+        auto vid = [&](std::size_t ix, std::size_t iy) { return iy * nx + ix; };
+        const std::array<std::size_t, 4> ringA{vid(8, 11), vid(9, 11), vid(9, 12), vid(8, 12)};
+        const std::array<std::size_t, 4> ringB{vid(15, 11), vid(14, 11), vid(14, 12), vid(15, 12)};
+        // Mid arch ring above y = +25 um connecting A to B smoothly without self-intersection.
+        const std::size_t m_base = m.vertices.size();
+        m.vertices.push_back({115.0, 22.0, 110.0});
+        m.vertices.push_back({115.0, 12.0, 110.0});
+        m.vertices.push_back({115.0, 12.0, 120.0});
+        m.vertices.push_back({115.0, 22.0, 120.0});
+        const std::array<std::size_t, 4> ringM{m_base, m_base + 1, m_base + 2, m_base + 3};
+        for (int k = 0; k < 4; ++k) {
+            const int kn = (k + 1) % 4;
+            // Ring A -> Ring M (oriented consistently with opening A: edge ringA[k] -> ringA[kn])
+            m.faces.push_back({ringA[k], ringA[kn], ringM[kn]});
+            m.faces.push_back({ringA[k], ringM[kn], ringM[k]});
+            // Ring M -> Ring B (oriented consistently with opening B: edge ringB[kn] -> ringB[k])
+            m.faces.push_back({ringM[k], ringM[kn], ringB[kn]});
+            m.faces.push_back({ringM[k], ringB[kn], ringB[k]});
+        }
+        // Compact unused vertices.
+        std::vector<std::size_t> remap(m.vertices.size(), std::numeric_limits<std::size_t>::max());
+        Mesh compact;
+        for (const auto& f : m.faces) {
+            std::array<std::size_t, 3> nf{};
+            for (int k = 0; k < 3; ++k) {
+                if (remap[f[k]] == std::numeric_limits<std::size_t>::max()) {
+                    remap[f[k]] = compact.vertices.size();
+                    compact.vertices.push_back(m.vertices[f[k]]);
+                }
+                nf[k] = remap[f[k]];
+            }
+            compact.faces.push_back(nf);
+        }
+        const std::size_t orig_nv = compact.vertices.size();
+        const auto normals = compute_v_normals(compact);
+        FibreAlignOptions fa;
+        fa.iterations = 60;
+        const auto rep = flatten_fibre_aligned(compact, normals, fa);
+        check(rep.components == 1, "control10b expected 1 component, got " + std::to_string(rep.components));
+        check(rep.flipped_faces == 0, "control10b flipped faces: " + std::to_string(rep.flipped_faces));
+        check(compact.vertices.size() <= orig_nv + 20,
+              "control10b cut duplicated too many vertices: +" +
+                  std::to_string(compact.vertices.size() - orig_nv));
+        for (const auto& uv : compact.uv) {
+            check(std::isfinite(uv[0]) && std::isfinite(uv[1]), "control10b nonfinite UV");
+        }
+        std::cout << "control10b PASS: comps=" << rep.components
+                  << " added_verts=" << (compact.vertices.size() - orig_nv)
+                  << " stretch_p95=" << rep.stretch_p95 << '\n';
+    }
+
+    // 10c) Raster crack-bridge pruning: two strips separated by a sub-pixel UV gap whose
+    // adjacent pixels would bridge with inverted normal alignment get cleanly unmasked without
+    // leaving orphaned pixels, while interior folds and oppositely oriented secondary charts are preserved.
+    {
+        Mesh m;
+        // Strip A: u in [0, 40], v in [0, 40], flat at z = 0, normal +Z (x=u, y=v, z=0).
+        // Strip B: u in [45, 85], v in [0, 40], x in [-20, 20] so bridging the UV gap (40..45) reverses dx/du < 0.
+        const double sp = 10.0;
+        auto add_quad = [&](double u0, double v0, double u1, double v1, double x0, double x1) {
+            const std::size_t b = m.vertices.size();
+            m.vertices.push_back({x0, v0, 0.0}); m.uv.push_back({u0, v0});
+            m.vertices.push_back({x1, v0, 0.0}); m.uv.push_back({u1, v0});
+            m.vertices.push_back({x1, v1, 0.0}); m.uv.push_back({u1, v1});
+            m.vertices.push_back({x0, v1, 0.0}); m.uv.push_back({u0, v1});
+            m.faces.push_back({b, b + 1, b + 2});
+            m.faces.push_back({b, b + 2, b + 3});
+        };
+        add_quad(0.0, 0.0, 40.0, 40.0, 0.0, 40.0);
+        add_quad(45.0, 0.0, 85.0, 40.0, -20.0, 20.0);
+        std::vector<Vec> normals(m.vertices.size(), {0.0, 0.0, 1.0});
+        const Grid g = rasterize_smooth_grid(m, normals, sp);
+        const std::size_t h = g.mask.shape[0], w = g.mask.shape[1];
+        std::vector<std::uint8_t> in_tri(h * w, 0);
+        std::size_t neg = 0, good = 0;
+        for (std::size_t r = 1; r < h; ++r) {
+            for (std::size_t c = 1; c < w; ++c) {
+                const std::size_t a = (r - 1) * w + c - 1;
+                const std::size_t b = (r - 1) * w + c;
+                const std::size_t cc = r * w + c;
+                const std::size_t d = r * w + c - 1;
+                auto chk = [&](std::size_t i0, std::size_t i1, std::size_t i2) {
+                    in_tri[i0] = in_tri[i1] = in_tri[i2] = 1;
+                    const Vec p0{g.xyz.data[i0 * 3], g.xyz.data[i0 * 3 + 1], g.xyz.data[i0 * 3 + 2]};
+                    const Vec p1{g.xyz.data[i1 * 3], g.xyz.data[i1 * 3 + 1], g.xyz.data[i1 * 3 + 2]};
+                    const Vec p2{g.xyz.data[i2 * 3], g.xyz.data[i2 * 3 + 1], g.xyz.data[i2 * 3 + 2]};
+                    const Vec u{p1[0] - p0[0], p1[1] - p0[1], p1[2] - p0[2]};
+                    const Vec v{p2[0] - p1[0], p2[1] - p1[1], p2[2] - p1[2]};
+                    const double nz = u[0] * v[1] - u[1] * v[0];
+                    if (nz <= 0.0) ++neg;
+                    else ++good;
+                };
+                if (g.mask.data[a] > 0.0 && g.mask.data[cc] > 0.0) {
+                    if (g.mask.data[b] > 0.0) chk(a, b, cc);
+                    if (g.mask.data[d] > 0.0) chk(cc, d, a);
+                } else if (g.mask.data[b] > 0.0 && g.mask.data[d] > 0.0) {
+                    if (g.mask.data[a] > 0.0) chk(d, a, b);
+                    if (g.mask.data[cc] > 0.0) chk(b, cc, d);
+                }
+            }
+        }
+        std::size_t orphans = 0;
+        for (std::size_t pid = 0; pid < h * w; ++pid) {
+            if (g.mask.data[pid] > 0.0 && !in_tri[pid]) ++orphans;
+        }
+        check(neg == 0, "control10c expected 0 inverted crack-bridge tris, got " + std::to_string(neg));
+        check(orphans == 0, "control10c left orphaned covered pixels: " + std::to_string(orphans));
+        check(good >= 20, "control10c pruned too many valid tris: " + std::to_string(good));
+
+        // Negative test 1: continuous interior fold (no UV gap) must NOT be erased by pruning.
+        {
+            const std::size_t nx = 9, ny = 9;
+            Mesh mf;
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    double x = static_cast<double>(ix) * sp;
+                    if (ix == 4 && iy == 4) x -= 25.0;  // genuine interior fold in 3D with continuous UV
+                    mf.vertices.push_back({x, static_cast<double>(iy) * sp, 0.0});
+                    mf.uv.push_back({static_cast<double>(ix) * sp, static_cast<double>(iy) * sp});
+                }
+            }
+            for (std::size_t iy = 0; iy + 1 < ny; ++iy) {
+                for (std::size_t ix = 0; ix + 1 < nx; ++ix) {
+                    const std::size_t a = iy * nx + ix;
+                    mf.faces.push_back({a, a + 1, a + nx + 1});
+                    mf.faces.push_back({a, a + nx + 1, a + nx});
+                }
+            }
+            std::vector<Vec> fnrm(mf.vertices.size(), {0.0, 0.0, 1.0});
+            const Grid gf = rasterize_smooth_grid(mf, fnrm, sp);
+            std::size_t cov = 0;
+            for (double v : gf.mask.data) if (v > 0.0) ++cov;
+            check(cov == nx * ny,
+                  "control10c(interior-fold) must not erase continuous interior fold: cov=" +
+                      std::to_string(cov) + " expected=" + std::to_string(nx * ny));
+        }
+
+        // Negative test 2: oppositely oriented disconnected secondary chart must be preserved intact.
+        {
+            Mesh mc;
+            auto add_oriented_quad = [&](double u0, double v0, double u1, double v1, double x0, double x1) {
+                const std::size_t b = mc.vertices.size();
+                mc.vertices.push_back({x0, v0, 0.0}); mc.uv.push_back({u0, v0});
+                mc.vertices.push_back({x1, v0, 0.0}); mc.uv.push_back({u1, v0});
+                mc.vertices.push_back({x1, v1, 0.0}); mc.uv.push_back({u1, v1});
+                mc.vertices.push_back({x0, v1, 0.0}); mc.uv.push_back({u0, v1});
+                mc.faces.push_back({b, b + 1, b + 2});
+                mc.faces.push_back({b, b + 2, b + 3});
+            };
+            add_oriented_quad(0.0, 0.0, 50.0, 40.0, 0.0, 50.0);     // larger chart: +Z orientation
+            add_oriented_quad(80.0, 0.0, 110.0, 40.0, 110.0, 80.0); // smaller chart: -Z orientation
+            std::vector<Vec> cnrm(mc.vertices.size(), {0.0, 0.0, 1.0});
+            const Grid gc = rasterize_smooth_grid(mc, cnrm, sp);
+            std::size_t cov = 0;
+            for (double v : gc.mask.data) if (v > 0.0) ++cov;
+            // Chart 1 covers 6*5=30 pixels, Chart 2 covers 4*5=20 pixels => 50 total.
+            check(cov == 50,
+                  "control10c(secondary-chart) must preserve oppositely oriented chart: cov=" +
+                      std::to_string(cov));
+        }
+        std::cout << "control10c PASS: good_tris=" << good << " neg_tris=" << neg
+                  << " orphans=" << orphans << '\n';
+    }
+
+    // 10d) Raw-field jump_guard_turns enforcement under guide_smooth_sigma > 0:
+    // a smooth ramp at x=4.5 stays intact while a 2-turn cliff at x=15.5 must be vetoed
+    // even though guide_smooth_sigma=1.0 blurs the cliff below 0.5 turns/cell.
+    {
+        const std::size_t nz = 12, ny = 12, nx = 22;
+        Array field{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+        for (std::size_t z = 0; z < nz; ++z) {
+            for (std::size_t y = 0; y < ny; ++y) {
+                for (std::size_t x = 0; x < nx; ++x) {
+                    double v = 0.0;
+                    if (x < 11) {
+                        // Gentle smooth ramp crossing 0 at x=4.5 (span 0.2 turns/cell <= 0.5).
+                        v = 0.2 * (static_cast<double>(x) - 4.5);
+                    } else if (x < 16) {
+                        // Plateau at +1.0, then sharp 2.0-turn cliff to -1.0 at x=16.
+                        v = 1.0;
+                    } else {
+                        v = -1.0;
+                    }
+                    field.data[(z * ny + y) * nx + x] = v;
+                }
+            }
+        }
+        const Geometry geom{{0.0, 0.0, 0.0}, {10.0, 10.0, 10.0}};
+        SurfaceNetsOptions opt_noguard;
+        opt_noguard.require_mask = false;
+        opt_noguard.guide_smooth_sigma = 1.0;
+        opt_noguard.jump_guard_turns = 0.0;
+        const auto m_noguard = extract_surface_nets(field, {}, geom, 0.0, opt_noguard);
+        std::size_t noguard_cliff = 0;
+        for (const auto& p : m_noguard.mesh.vertices) {
+            if (p[0] > 120.0) ++noguard_cliff;
+        }
+        check(noguard_cliff > 0, "control10d baseline without jump_guard should extract smoothed cliff");
+
+        SurfaceNetsOptions opt_guard = opt_noguard;
+        opt_guard.jump_guard_turns = 0.5;
+        const auto m_guard = extract_surface_nets(field, {}, geom, 0.0, opt_guard);
+        std::size_t guard_ramp = 0, guard_cliff = 0;
+        for (const auto& p : m_guard.mesh.vertices) {
+            if (p[0] < 90.0) ++guard_ramp;
+            if (p[0] > 120.0) ++guard_cliff;
+        }
+        check(guard_ramp > 0, "control10d jump_guard must preserve smooth ramp");
+        check(guard_cliff == 0,
+              "control10d jump_guard_turns must veto raw 2-turn cliff even when guide_smooth_sigma=1.0, got cliff_verts=" +
+                  std::to_string(guard_cliff));
+        std::cout << "control10d PASS: noguard_cliff=" << noguard_cliff
+                  << " guard_ramp=" << guard_ramp << " guard_cliff=" << guard_cliff << '\n';
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -1934,6 +2281,7 @@ int main() {
         test_control7_high_aspect_and_stiff_slim();
         test_control8_whole_sheet_clean_lock(tmp.path);
         test_control9_amg_and_z_bands(tmp.path);
+        test_control10_hole_capped_and_handle_cut();
         std::cout << "workflow-sheet_extract: PASS\n";
         return 0;
     } catch (const std::exception& e) {

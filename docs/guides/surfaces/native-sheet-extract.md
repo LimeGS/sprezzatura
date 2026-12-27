@@ -44,19 +44,26 @@ directory, reconfirms every input hash before publishing, and writes
 3. **Fibre-aligned SLIM flattening and smooth rasterization
    (`flatten_fibre_aligned`, `rasterize_smooth_grid`)**: constructs a local
    right-handed `(t_H, t_V)` frame aligned to the umbilicus tangent and nearby
-   V/H fibre tangents (smoothed via `(cos 2a, sin 2a)` Jacobi passes), seeds
-   with a frame-aligned Poisson solve (falling back to a centered
-   constant-curvature circular-arc lens Tutte embedding with bit-exact
-   power-of-2 scaling and guarded Kabsch rotation, and then adaptive geodesic
-   dual-BFS bisection with bowtie fan splitting if conformal underflow or flips
-   persist), minimizes symmetric-Dirichlet SLIM plus quadratic frame alignment
-   with adaptive per-vertex relative diagonal damping (using parallel
+   V/H fibre tangents (smoothed via `(cos 2a, sin 2a)` Jacobi passes), opens
+   localized topological handles (`genus > 0 -> 0`) via Erickson-Whittlesey
+   tree-cotree meridian cuts without slitting small internal holes, seeds
+   with a frame-aligned Poisson solve (falling back to a hole-capped
+   constant-curvature circular-arc lens Tutte embedding with `long double`
+   refinement, bit-exact power-of-2 scaling, guarded Kabsch rotation, local
+   1-ring flip-free inflation, and then adaptive geodesic dual-BFS bisection
+   with bowtie fan splitting if conformal underflow or flips persist),
+   minimizes symmetric-Dirichlet SLIM plus quadratic frame alignment
+   (augmented with scale-invariant virtual hole-cap barrier triangles during
+   CPU SLIM so internal holes stay open without self-overlap) with adaptive
+   per-vertex relative diagonal damping (using parallel
    aggregation-MG PCG from `surface_amg.hpp` when `solver: "amg"` or when
    `solver: "auto"` exceeds direct Cholesky limits) and flip-free
    backtracking, packs components by translation only, orients
    vertex and raster normals with component/global majority voting against the
    field gradient (never per-vertex sign flips), and rasterizes smooth
-   interpolated normals. When `z_band_planes` is set, overlapping Z bands are
+   interpolated normals while unmasking only folded discrete pixel bridges
+   whose edges demonstrably cross an open UV mesh gap (preserving interior
+   mesh folds and oppositely oriented secondary charts). When `z_band_planes` is set, overlapping Z bands are
    extracted independently, rigidly aligned over their actual covered Z
    intersection via 2-pass trimmed Kabsch with local `(U, V)` tangent
    projection, copied at exact integer offsets, and cosine-blended across the
@@ -84,7 +91,7 @@ directory, reconfirms every input hash before publishing, and writes
 | `local_calibration` | no | With joint checks, use CT peak pairs and the binary observation mask to adjust the extraction guide. Default `false`. |
 | `joint_tile_side` | no | With joint checks, choose a TIFXYZ tile side from 8 to 4096 pixels. |
 | `require_mask` | no | Skip cells without full corner mask support (default `false`). |
-| `jump_guard_turns` | no | Independent cell veto (in turns) that rejects cells whose corner field span exceeds this threshold without requiring `require_mask` (default `0`, disabled; joint notebooks set `0.5`). |
+| `jump_guard_turns` | no | Independent cell veto (in turns) that rejects cells whose corner field span exceeds this threshold without requiring `require_mask`; when `guide_smooth_sigma > 0`, enforced on both the smoothed guide and the unsmoothed raw field (default `0`, disabled; joint notebooks set `0.5`). |
 | `guide_smooth_sigma` | no | Optional separable 3D Gaussian guide pre-smoothing radius in field cells used only for extraction (default `0`, disabled). Sheet locking always measures against the unsmoothed field. |
 | `min_component_faces` | no | Discard connected components with fewer than this many faces when `> 0`, always keeping at least the largest component (default `0`). |
 | `min_component_fraction` | no | Discard connected components smaller than `ceil(fraction * max_faces)` in `[0, 1]` (default `0`). |

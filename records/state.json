@@ -1,4 +1,107 @@
 {
+  "fibre_recovery": {
+    "baseline": "b68a464644c220e6790158aeb5f292c946b08ac5",
+    "implementation": "8d37ac59a8ef69be72e29d4434a3dac81c21d913",
+    "scope": "Dataset004, same 31 registered CT/NML pairs and 136 CT-only WSM v3 tiles, no M7",
+    "rule": "Use two of local fibre consensus, 3D path continuity and ordered surfaces. Veto exchanges and abstain on transverse detours.",
+    "wsm_sha256": "f4a8747c12cf499ead3cb25ece58ee812b20f88eb102768046b8b601c720e0d9",
+    "observations": {
+      "cubes_with_net_gain": 31,
+      "recovered_m": 0.574961,
+      "net_gain_m": 0.545307,
+      "percent": {
+        "keep": 44.2565,
+        "review": 2.7807,
+        "unknown": 52.9628
+      },
+      "original_alerts": 4622,
+      "new_exchange_clusters": 32,
+      "matched": {
+        "switched": {
+          "n": 2493,
+          "original": {
+            "alert": 108,
+            "alert_after": 108,
+            "base_keep": 1792,
+            "combined_keep": 1838,
+            "new_accepts": 48,
+            "lost_accepts": 2
+          },
+          "switched": {
+            "alert": 1030,
+            "alert_after": 1034,
+            "base_keep": 699,
+            "combined_keep": 13,
+            "new_accepts": 0,
+            "lost_accepts": 686
+          }
+        },
+        "gradual": {
+          "n": 2471,
+          "original": {
+            "alert": 107,
+            "alert_after": 107,
+            "base_keep": 1802,
+            "combined_keep": 1850,
+            "new_accepts": 50,
+            "lost_accepts": 2
+          },
+          "gradual": {
+            "alert": 931,
+            "alert_after": 931,
+            "base_keep": 683,
+            "combined_keep": 692,
+            "new_accepts": 11,
+            "lost_accepts": 2
+          }
+        }
+      },
+      "rotated_mlx_native_spacing": {
+        "exchange": {
+          "n": 32,
+          "assessed": 25,
+          "repeated": 21,
+          "priority_again": 1
+        },
+        "recovered": {
+          "n": 62,
+          "assessed": 39,
+          "repeated": 3,
+          "priority_again": 0
+        },
+        "retained": {
+          "n": 62,
+          "assessed": 56,
+          "repeated": 3,
+          "priority_again": 0
+        }
+      }
+    },
+    "evidence_local": {
+      "additional.csv": "068194f4b74b8196c1fe9b677083e5eb4675c5f94ce65cb430b676f237e0a25d",
+      "alerts.csv": "72356c2c90da251cf140910ddef8711afe50fd6a7daff906e5cdebc7a016e9cb",
+      "controls.csv": "2dd2d36741627d8aad762718b5c56da7144f6ca21e9c0e89add54dc1968dd82b",
+      "cubes.csv": "a3616c8e98cc6878b8015e59779fd6e91d7314f4f8b444f7d34a1443e3537c8c",
+      "fields.csv": "0b07466feeaa99821c9eb5a37e96dd896018031bdd9d42ed49590f535abf939d",
+      "rechecks.csv": "11eb251702f3f9502db76ddbf26607548e8c0dc3edd7ed61992142d23a29a071",
+      "summary.json": "2815e79a2b4e5f887a0aadd7653c0e2e0360d52f186a87e8935e8f922a0a8dcb"
+    },
+    "checks": [
+      "13 benchmark tests",
+      "make check-fast",
+      "make verify-pilot",
+      "make test-packages",
+      "make qualify PLAN=1",
+      "independent scientific diff review"
+    ],
+    "physical_false_positive_rate": null,
+    "physical_acceptance": false,
+    "pending": [
+      "independently adjudicated layer identity",
+      "gradual switch acceptance",
+      "training impact"
+    ]
+  },
   "fibre_curation": {
     "baseline": "14a1adbb8a3edf0d4b9d535ce4cd77d155a77e88",
     "implementation": "57d8113",

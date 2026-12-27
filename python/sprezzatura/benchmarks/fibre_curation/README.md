@@ -199,9 +199,11 @@ heuristics. None certifies the identity of a physical sheet.
   as a phase alert.
 * FR4. Bit 4 tests three CT profiles along a shared normal at −6, 0 and +6
   bins. Require a local central peak, a second peak at least six voxels
-  away, a trough and stable order, positions and spacing. A role exchange
-  across the flanks with 0.5 to 1.5 turns of phase change sends the interval
-  within eight bins to review. Count a new exchange cluster only if none
+  away, a trough and stable order, positions and spacing. An exchange veto
+  requires consistent normals and band probability of at least 0.30 on each
+  flank. With that support, an exchange across the flanks and a phase change
+  of 0.5 to 1.5 turns send the interval within eight bins to review.
+  Count a new exchange cluster only if none
   of its hits was already in review. This local test can miss gradual
   transfers and contacts with unresolved peaks.
 * FR5. The guards row applies both vetoes without promotions. Each single

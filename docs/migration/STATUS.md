@@ -6,6 +6,26 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- [Fibre recovery](../../python/sprezzatura/benchmarks/fibre_curation/README.md#recovery-contract)
+  at `8d37ac5` replayed the 31 Dataset004 cubes from `b68a464`. The 136 CT-only
+  WSM windows, original alerts and prior control decisions matched. No M7
+  entered the run. Requiring two of three local tests raised retained length
+  from 42.58% to 44.26%. Every cube gained coverage. The mask returned
+  0.575 m of uncertain traces to the candidate set and withdrew 0.030 m.
+  Unknown length fell to 52.96%. Review covered 2.78%.
+  The 4,622 original alerts remain. The surface veto added 32 exchange
+  clusters. A rotated MLX prediction at CT spacing found a phase alert in
+  21 of 25 evaluable exchanges, 3 of 39 evaluable recovered bins and
+  3 of 56 evaluable retained bins. These counts do not confirm identity.
+  On 2,493 matched pairs, the common guards reduced accepted straight
+  bridge centres from 699 to 13. The combined rule raised switch alerts
+  from 1,030 to 1,034. Unmodified controls kept 108 alerts and lost two
+  prior acceptances. On 2,471 gradual pairs, the rule accepted 11 new
+  switch centres and withdrew two. Physical precision remains unknown.
+  Independent scientific review passed with a clarification of the veto.
+  All 13 benchmark tests, fast checks, pilot and distributions passed.
+  We inspected the qualification plan. Keep candidates separate for review.
+
 - [Dataset004 fibre curation](../../python/sprezzatura/benchmarks/fibre_curation/README.md)
   on local branch `feat/fibre-curation` at `57d8113` audited all 31 CT/NML
   pairs from Scrolls 1, 3 and 5. The PHerc1447 fields do not share these frames.

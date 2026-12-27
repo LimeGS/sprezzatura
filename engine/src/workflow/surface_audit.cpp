@@ -64,8 +64,14 @@ class Volume {
     Geometry frame;
     std::array<Brick,8> cache{};
     Index clock=0;
+    Array resident;
+    std::vector<unsigned char> bytes;
 
     double at(const Shape& index) {
+        if (!resident.data.empty() || !bytes.empty()) {
+            const auto i=(index[0]*shape()[1]+index[1])*shape()[2]+index[2];
+            return bytes.empty() ? resident.data[i] : double(bytes[i]);
+        }
         Brick* slot=&cache[0];
         for (auto& b:cache) {
             bool hit=true;
@@ -100,11 +106,35 @@ public:
     }
     const std::vector<Index>& shape() const { return reader.shape(); }
 
+    // A continuous atlas revisits many distant field bricks per row. Bound
+    // the diagnostic NPY cache per source. Keep the same scalar interpolator.
+    void cache_crop() {
+        if (!reader.chunks().empty()) return;
+        constexpr Index capacity=96*1024*1024;
+        Index n=1;
+        for (auto d:shape()) {
+            if (n>capacity/d) return;
+            n*=d;
+        }
+        const Shape end{shape()[0],shape()[1],shape()[2]};
+        if (n<=capacity/sizeof(double)) {
+            resident=reader.crop(Shape{},end);
+        } else if (reader.crop(Shape{},Shape{1,1,1}).dtype=="|u1") {
+            // Decode short slabs, including Fortran-order byte arrays.
+            if (end[1]*end[2]>(1<<21)) return;
+            bytes.reserve(n);
+            const auto step=(1<<21)/(end[1]*end[2]);
+            for (Index z=0;z<end[0];z+=step) {
+                const auto slab=reader.crop(Shape{z,0,0},Shape{std::min(z+step,end[0]),end[1],end[2]});
+                for (double x:slab.data) bytes.push_back(static_cast<unsigned char>(x));
+            }
+        }
+    }
     const Vec& spacing() const { return frame.spacing; }
     double max_clamp_cells=0;
     Index boundary_samples=0;
     std::optional<double> sample(Vec p,const Vec* output_origin=nullptr,
-                                 Volume* mask=nullptr,bool* observed=nullptr) {
+                                 Volume* mask=nullptr,bool* observed=nullptr,double* support=nullptr) {
         double clamp_cells=0;
         Shape low{};
         Vec frac{};
@@ -132,6 +162,7 @@ public:
                 const double valid=mask->at(corner);
                 check(valid==0 || valid==1,"invalid field support");
                 if (!valid) *observed=false;
+                else if (support) *support+=w;
             }
             const double value=at(corner);
             if (!std::isfinite(value)) return {};
@@ -148,9 +179,19 @@ struct Projection {
     std::optional<TurnOptions> turn;
     Vec origin;
     double step,level,tolerance;
+    std::optional<double> last;
+    double first_index=0;
     Index count=0;
     double peak=0,square=0;
     Index unsupported_vertices=0,unsupported_centers=0;
+    bool diagnostic=false;
+    Index outside=0,excess=0,discontinuities=0,isolated=0,distorted=0;
+
+    void test(bool valid,Index& count_failed,const char* reason) {
+        if (valid) return;
+        check(diagnostic,reason);
+        ++count_failed;
+    }
 
     Projection(const Json& j,const Path& path,const Path& support,Vec output_origin):
         field(path,{vector3(j.at("grid").at("origin_xyz")),vector3(j.at("grid").at("spacing_xyz"))}),
@@ -168,8 +209,17 @@ struct Projection {
             mask.emplace(support,Geometry{});
             check(mask->shape()==field.shape(),"support shape mismatch");
         }
+        diagnostic=j.has("diagnostic_maps") && j.at("diagnostic_maps").boolean();
+        check(!diagnostic || (mask && j.has("turn_end")),"diagnostic maps require mask and turn interval");
+        check(!j.has("turn_end") || j.has("turn"),"turn_end requires turn");
         if (j.has("turn")) {
             turn=parse_turn(j.at("turn"));
+            first_index=level;
+            if (j.has("turn_end")) {
+                last=j.at("turn_end").number();
+                (void)turn_level(*last,*turn);
+                check(*last>first_index,"expected an increasing turn interval");
+            }
             level=turn_level(level,*turn);
         }
     }
@@ -191,24 +241,36 @@ struct Projection {
         const auto ymin=std::min({a[1],b[1],c[1]})-1.5*dy;
         const auto ymax=std::max({a[1],b[1],c[1]})+1.5*dy;
         check(std::hypot(q[0],q[1])>=1.5*std::max(dx,dy),"inside excluded turn core");
-        check(!(p[0]>std::min({a[0],b[0],c[0]}) && p[1]>ymin && p[1]<ymax),
+        check(last || !(p[0]>std::min({a[0],b[0],c[0]}) && p[1]>ymin && p[1]<ymax),
               "inside excluded turn seam");
         check(std::isfinite(q[0]) && std::isfinite(q[1]) && (q[0] || q[1]),"undefined turn angle");
         const auto theta=std::atan2(q[1],q[0])/(2*std::numbers::pi);
         return theta<0 ? theta+1 : theta;
     }
-    void verify(Vec p,bool center=false) {
+    struct Sample { double index,unwrapped,error,support; };
+    Sample verify(Vec p,bool center=false) {
         // Account for rasterization and float32 encoding at a boundary of W.
         // Count incomplete supports separately. Never extend CT support.
         bool observed=true;
-        auto w=field.sample(p,&origin,mask?&*mask:nullptr,&observed);
+        double fraction=0;
+        auto w=field.sample(p,&origin,mask?&*mask:nullptr,&observed,&fraction);
         if (!observed) ++(center ? unsupported_centers : unsupported_vertices);
         check(w.has_value(),"uncovered field projection");
-        const double delta=turn ? *w/step-turn->h*angle(p)-level : (*w-level)/step;
-        check(std::abs(delta)<=tolerance,"projection error exceeds sheet tolerance");
+        const double phase=turn ? turn->h*angle(p) : 0;
+        const double raw=turn ? *w/step-phase-level : (*w-level)/step;
+        check(std::isfinite(raw),"nonfinite field projection");
+        const double nearest=last ? std::round(raw) : 0;
+        // Clamp the display label only. An out-of-range sample always fails the audit.
+        const double offset=last ? std::clamp(nearest,0.,*last-first_index) : 0.;
+        test(offset==nearest,outside,"turn outside requested interval");
+        const double delta=raw-offset;
+        test(std::abs(delta)<=tolerance,excess,"projection error exceeds sheet tolerance");
         peak=std::max(peak,std::abs(delta));
         square+=delta*delta;
         ++count;
+        // Reserve exactly 1 in the float32 map for fully observed stencils.
+        return {first_index+offset,offset+phase,std::abs(delta),
+                observed ? 1. : std::min(fraction,double(std::nextafter(1.f,0.f)))};
     }
 };
 
@@ -332,12 +394,41 @@ struct Chart {
     Index pixels=0,triangles=0,candidates=0;
     int orientation=0;
     double area=0,max_stretch=1,min_cos=1;
+    Array turns,distortion,errors,seams,support;
+    double median=0,p95=0;
 
     void audit(const Grid& grid,Projection& surface,double pitch,double limit) {
         const auto cols=grid.mask.shape[1];
         const auto& mask=grid.mask.data;
         Contacts contacts(grid.xyz);
         std::vector<bool> used(mask.size(),false);
+        std::vector<double> winding,stretch_values;
+        if (surface.last) {
+            turns={grid.mask.shape,std::vector<double>(mask.size(),NAN)};
+            distortion=errors=seams=turns;
+            if (surface.mask) support=turns;
+            winding.resize(mask.size());
+            for (Index i=0;i<mask.size();++i) if (mask[i]) {
+                const auto s=surface.verify(vertex(grid.xyz,i));
+                turns.data[i]=s.index;
+                winding[i]=s.unwrapped;
+                errors.data[i]=s.error;
+                if (surface.mask) support.data[i]=s.support;
+                distortion.data[i]=0;
+                if (i>=cols && mask[i-cols])
+                    surface.test(std::abs(winding[i-cols]-s.unwrapped)<.5,surface.discontinuities,"discontinuous turn across raster edge");
+                if (i%cols && mask[i-1]) {
+                    const bool continuous=std::abs(winding[i-1]-s.unwrapped)<.5;
+                    surface.test(continuous,surface.discontinuities,"discontinuous turn across raster edge");
+                    if (continuous && std::abs(turns.data[i-1]-s.index)==1) {
+                        const bool above=i>=cols && (mask[i-cols] || mask[i-cols-1]);
+                        const bool below=i+cols<mask.size() && (mask[i+cols] || mask[i+cols-1]);
+                        surface.test(above || below,surface.discontinuities,"turn boundary outside the triangulation");
+                        if (above || below) seams.data[i]=std::abs(norm(minus(vertex(grid.xyz,i),vertex(grid.xyz,i-1)))/pitch-1);
+                    }
+                }
+            }
+        }
         auto triangle=[&](Index a,Index b,Index c) {
             // Right angle at b on the regular UV grid. Use both singular
             // values of the UV-to-XYZ Jacobian to catch stretch and shear.
@@ -350,7 +441,8 @@ struct Chart {
             const double uu=dot(u,u),vv=dot(v,v);
             const double major=std::sqrt(.5*(uu+vv+std::hypot(uu-vv,2*dot(u,v))));
             const double stretch=std::max(major/pitch,pitch*major/jac);
-            check(std::isfinite(stretch) && stretch<=limit,"surface distortion exceeds limit");
+            check(std::isfinite(stretch),"invalid surface stretch");
+            surface.test(stretch<=limit,surface.distorted,"surface distortion exceeds limit");
             max_stretch=std::max(max_stretch,stretch);
             area+=.5*jac;
             for (Index i:{a,b,c}) {
@@ -362,13 +454,22 @@ struct Chart {
             }
             Vec center{};
             for (Index d=0;d<3;++d) center[d]=p[d]+(u[d]+(r[d]-p[d]))/3;
-            surface.verify(center,true);
+            const auto sample=surface.verify(center,true);
+            if (surface.last) {
+                // Adjacent points can change integer label only by wrapping through +X.
+                // Checking only a residual modulo one would accept a whole-sheet jump.
+                const auto bounds=std::minmax({winding[a],winding[b],winding[c],sample.unwrapped});
+                surface.test(bounds.second-bounds.first<.5,surface.discontinuities,"discontinuous turn across raster triangle");
+                stretch_values.push_back(stretch-1);
+                for (Index i:{a,b,c})
+                    distortion.data[i]=std::max(distortion.data[i],stretch-1);
+            }
             contacts.add(a,b,c);
             ++triangles;
         };
         for (Index i=0;i<mask.size();++i) {
             if (mask[i]) {
-                surface.verify(vertex(grid.xyz,i));
+                if (!surface.last) surface.verify(vertex(grid.xyz,i));
                 ++pixels;
             }
             if (i<cols || !(i%cols)) continue;
@@ -382,8 +483,20 @@ struct Chart {
             }
         }
         check(triangles,"no supported surface triangles");
-        for (Index i=0;i<mask.size();++i)
-            check(!mask[i] || used[i],"covered pixel outside the triangulation");
+        for (Index i=0;i<mask.size();++i) if (mask[i] && !used[i]) {
+            surface.test(false,surface.isolated,"covered pixel outside the triangulation");
+            distortion.data[i]=NAN;
+        }
+        if (surface.last) {
+            auto quantile=[&](double q) {
+                auto it=stretch_values.begin()+static_cast<std::ptrdiff_t>(
+                    std::ceil(q*static_cast<double>(stretch_values.size()))-1);
+                std::nth_element(stretch_values.begin(),it,stretch_values.end());
+                return *it;
+            };
+            median=quantile(.5);
+            p95=quantile(.95);
+        }
         candidates=contacts.verify();
     }
 };
@@ -425,8 +538,8 @@ std::string audit_surface(const Path& config,const Path& output) {
     const auto recipe=fs::canonical(config);
     const auto digest=file_hash(recipe);
     const Json j=read_json(recipe);
-    keys(j,{"schema","tifxyz","ct","field","mask","grid","sheet_step","level","turn",
-            "pitch_um","max_error_sheets","max_stretch","max_unobserved"});
+    keys(j,{"schema","tifxyz","ct","field","mask","grid","sheet_step","level","turn","turn_end",
+            "pitch_um","max_error_sheets","max_stretch","max_unobserved","diagnostic_maps"});
     check(j.at("schema").str()=="sprezzatura-surface-audit-v1","unknown schema");
     const auto max_missing=j.has("max_unobserved")?j.at("max_unobserved").size_value():0;
     check(!j.has("max_unobserved") || j.has("mask"),"support limit requires mask");
@@ -453,19 +566,26 @@ std::string audit_surface(const Path& config,const Path& output) {
     const auto grid=read_tifxyz(product);
     const auto meta=read_json(product/"meta.json");
     Projection projection(j,field_path,mask,vector3(meta.at("output_origin_xyz_um")));
+    if (projection.diagnostic) {
+        projection.field.cache_crop();
+        projection.mask->cache_crop();
+    }
     Chart chart;
     chart.audit(grid,projection,pitch,limit);
     const auto missing=projection.unsupported_vertices+projection.unsupported_centers;
-    check(!projection.mask || (missing<=max_missing && projection.unsupported_vertices<chart.pixels),
-          "insufficient observed field support");
+    const bool supported=!projection.mask || (missing<=max_missing && projection.unsupported_vertices<chart.pixels);
+    check(supported || projection.diagnostic,"insufficient observed field support");
+    const bool passed=supported && !projection.excess && !projection.outside &&
+        !projection.discontinuities && !projection.isolated && !projection.distorted;
     Volume ct(ct_path,{vector3(meta.at("ct_origin_xyz_um")),vector3(meta.at("ct_spacing_xyz_um"))});
+    if (projection.diagnostic) ct.cache_crop();
     auto coverage=check_ct(product,ct,grid,meta);
     for (const auto& [path,hash]:sources)
         check(artifact_hash(path)==hash,"source changed during audit");
     check(file_hash(recipe)==digest,"configuration changed during audit");
-    const auto report=Json(Object{
+    Object result{
         {"schema",Json(std::string("sprezzatura-surface-audit-v1"))},
-        {"status",Json(std::string("NUMERICAL_CHECKS_PASSED"))},
+        {"status",Json(std::string(passed ? "NUMERICAL_CHECKS_PASSED" : "REVIEW_REQUIRED"))},
         {"physical_acceptance",Json(false)},{"config_sha256",Json(digest)},
         {"input_sha256",Json(std::move(hashes))},{"geometry_pixels",num(chart.pixels)},
         {"support_checked",Json(bool(projection.mask))},
@@ -481,8 +601,26 @@ std::string audit_surface(const Path& config,const Path& output) {
         {"max_field_clamp_cells",num(projection.field.max_clamp_cells)},
         {"rms_error_sheets",num(std::sqrt(projection.square/projection.count))},
         {"error_limit_sheets",num(projection.tolerance)},{"ct_pixels",std::move(coverage)}
-    }).dump();
+    };
     transaction::Staging stage(out.parent_path());
+    if (projection.last) {
+        result["turn_start"]=num(projection.first_index);
+        result["turn_end"]=num(*projection.last);
+        result["distortion_median"]=num(chart.median);
+        result["distortion_p95"]=num(chart.p95);
+        result["diagnostic_maps"]=Json(projection.diagnostic);
+        result["projection_violations"]=num(projection.excess);
+        result["outside_interval"]=num(projection.outside);
+        result["continuity_violations"]=num(projection.discontinuities);
+        result["isolated_pixels"]=num(projection.isolated);
+        result["distorted_triangles"]=num(projection.distorted);
+        if (projection.mask) save_array(stage.path()/"support.npy",chart.support,"<f4");
+        save_array(stage.path()/"turn_index.npy",chart.turns);
+        save_array(stage.path()/"distortion.npy",chart.distortion,"<f4");
+        save_array(stage.path()/"field_error.npy",chart.errors,"<f4");
+        save_array(stage.path()/"seam_error_px.npy",chart.seams,"<f4");
+    }
+    const auto report=Json(std::move(result)).dump();
     transaction::save_json(stage.path()/"AUDIT.json",report);
     stage.publish(out);
     return report;

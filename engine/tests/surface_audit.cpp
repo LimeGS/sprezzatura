@@ -195,6 +195,43 @@ void exercise(const Path& dir) {
     reject("excluded turn seam");
     request["turn"]=parse_json(R"({"umbilicus":[[100,20,7],[99,20,19]],"h":-1})");
     reject("projection error");
+
+    // The same continuous sheet changes label at +X. An open-turn audit
+    // rejects the crossing. Both signed joint charts must retain the cut.
+    request["tifxyz"]=Json(std::string("plane"));
+    request["turn"]=parse_json(R"({"umbilicus":[[0,23,7],[1,23,19]],"h":1,"phase":0})");
+    request["max_error_sheets"]=parse_json("0.02");
+    reject("excluded turn seam");
+    request["turn_end"]=parse_json("2");
+    const auto forward=run("forward");
+    const auto owners=load_array(dir/"forward/turn_index.npy");
+    check(owners.data.front()==1 && owners.data.back()==2 &&
+          forward.at("distortion_p95").number()==0,"signed positive-X crossing");
+    request["mask"]=Json(std::string("hole.npy"));
+    reject("insufficient observed");
+    request["diagnostic_maps"]=Json(true);
+    const auto review=run("review");
+    const auto support=load_array(dir/"review/support.npy");
+    check(review.at("status").str()=="REVIEW_REQUIRED" && !review.at("physical_acceptance").boolean() &&
+          support.data.front()==.5 && support.data.back()==1,"partial stencil support");
+    request["mask"]=Json(std::string("mask.npy"));
+    request.erase("diagnostic_maps");
+    request["turn_end"]=parse_json("1");
+    reject("increasing turn interval");
+    request["turn_end"]=parse_json("3");
+    request["level"]=parse_json("2");
+    reject("outside requested interval");
+    request["diagnostic_maps"]=Json(true);
+    const auto outside=run("outside");
+    check(outside.at("status").str()=="REVIEW_REQUIRED" && outside.at("outside_interval").size_value()>0 &&
+          outside.at("projection_violations").size_value()>0,"invalid display owner passed");
+    request.erase("diagnostic_maps");
+    request["turn"]=parse_json(R"({"umbilicus":[[0,23,7],[1,23,19]],"h":-1,"phase":0})");
+    run("reverse");
+    const auto reverse=load_array(dir/"reverse/turn_index.npy");
+    check(reverse.data.front()==3 && reverse.data.back()==2,"negative winding");
+    request.erase("turn");
+    reject("turn_end requires turn");
 }
 } // namespace
 

@@ -1,11 +1,16 @@
 // Small analytical inputs and solver comparisons for the Bash notebooks.
 #include "wf/arrays.hpp"
 #include "wf/solve.hpp"
+#include "turn_maps.hpp"
+#include "track_3d.hpp"
+#include "ct_raster.hpp"
+#include "hybrid.hpp"
 
 #include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <cmath>
+#include <fstream>
 #include <iomanip>
 #include <iostream>
 #include <limits>
@@ -100,6 +105,33 @@ void turns(bool splice) {
     }
 }
 
+// A smooth radial winding field. The angle correction makes one Archimedean spiral.
+void joint_scan(int h) {
+    if (h!=1 && h!=-1) throw invalid_argument("invalid winding sense");
+    auto w=grid(14,112,112), ct=w;
+    for (size_t i=0;i<w.data.size();++i) {
+        const double x=double(i%112)-56, y=double(i/112%112)-56;
+        w.data[i]=hypot(x,y)/9-1;
+        ct.data[i]=120+20*cos(tau*(w.data[i]-h*atan2(y,x)/tau-.35));
+    }
+    save_array("field.npy",w);
+    save_array("observed.npy",grid(14,112,112,1),"|b1");
+    save_array("ct.npy",ct,"<f4");
+    ofstream out("fibres.bin",ios::binary);
+    out.exceptions(ios::badbit|ios::failbit);
+    out.write("SPZFIBR1",8);
+    for (int k=1;k<=3;++k) for (int i=0;i<32;++i) for (int family:{0,1}) {
+        const uint32_t n=family ? 13 : 2;
+        out.put(char(family));
+        out.write(reinterpret_cast<const char*>(&n),4);
+        for (uint32_t j=0;j<n;++j) {
+            const double t=(i+(family ? j/12. : .5))/32, r=9*(k+1.35+h*t);
+            const float point[]={float(56+r*cos(tau*t)),float(56+r*sin(tau*t)),family ? 6.f : float(j*13)};
+            out.write(reinterpret_cast<const char*>(point),sizeof(point));
+        }
+    }
+}
+
 void spiral() {
     auto field = grid(6,48,48), mask = field, prob = field, dirs = vector_field(field,0,0);
     for (size_t i = 0; i < field.data.size(); ++i) {
@@ -144,7 +176,7 @@ void png(const char* path, Array a) {
     cout << path << " range: " << *lo << " to " << *hi << '\n';
 }
 
-void layer(const char* input, const char* output) {
+Array read_layer(const char* input) {
     unique_ptr<TIFF,decltype(&TIFFClose)> file(TIFFOpen(input, "r"), TIFFClose);
     uint32_t w = 0, h = 0;
     uint16_t bits = 0, samples = 0, format = 0;
@@ -172,7 +204,11 @@ void layer(const char* input, const char* output) {
             }
         }
     }
-    png(output, move(a));
+    return a;
+}
+
+void layer(const char* input, const char* output) {
+    png(output, read_layer(input));
 }
 
 Array middle(const char* path) {
@@ -319,6 +355,14 @@ int main(int argc, char** argv) try {
         for (size_t i = 0; i < prior.data.size(); ++i) prior.data[i] = .25*(i%24);
         save_array("prior.npy", prior);
     } else if (op == "spiral") spiral();
+    else if (op == "joint-cut-mask" && argc == 2) {
+        // An observation gap along the +X ray, without changing the spiral geometry.
+        auto support=grid(14,112,112,1);
+        for (size_t i=0;i<support.data.size();++i)
+            if (i%112>56 && abs(double(i/112%112)-56)<6) support.data[i]=0;
+        save_array("weak.npy",support,"|b1");
+    }
+    else if (op == "joint-scan" && argc == 3) joint_scan(number<int>(argv[2]));
     else if (op == "ranges" && argc == 3) {
         const double step = number<double>(argv[2]);
         auto a = grid(5,32,32), mask = a;
@@ -336,6 +380,20 @@ int main(int argc, char** argv) try {
         for (size_t i = 0; i < a.data.size(); ++i) a.data[i] = 4*(i%64);
         png("0-0.png", a);
     } else if (op == "layer" && argc == 4) layer(argv[2],argv[3]);
+    else if (op == "hybrid" && argc == 6) hybrid::run(argv[2],argv[3],argv[4],number<double>(argv[5]));
+    else if (op == "ct-first" && argc == 4) ct_surfaces::run(argv[2],number<double>(argv[3]));
+    else if (op == "track-3d" && argc >= 3 && argc <= 8) {
+        const std::string guard=argc>=4 ? argv[3] : "false";
+        track_3d::check(guard=="true" || guard=="false","Expected a boolean tracking guard");
+        const std::string recover=argc>=6 ? argv[5] : "false";
+        track_3d::check(recover=="true" || recover=="false","Expected a boolean recovery mode");
+        const std::string pairs=argc==8 ? argv[7] : "false";
+        track_3d::check(pairs=="true" || pairs=="false","Expected a boolean paired mode");
+        track_3d::track(argv[2],guard=="true",argc>=5 ? number<double>(argv[4]) : 0,recover=="true",
+                        argc>=7 ? number<double>(argv[6]) : .02,pairs=="true");
+    }
+    else if (op == "turn-maps" && (argc == 4 || argc == 5))
+        turn_maps::render(argv[2],argv[3],read_layer,argc == 5 ? argv[4] : "positive_x");
     else if (op == "range" && (argc == 3 || argc == 4)) field_range(argv[2], argc == 4 ? argv[3] : nullptr);
     else if (op == "preview" && (argc == 3 || argc == 4)) {
         auto a = middle(argv[2]);

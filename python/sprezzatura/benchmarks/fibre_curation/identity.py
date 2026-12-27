@@ -155,9 +155,14 @@ def solve(
         if not len(rows):
             continue
         ids = ix[rows]
-        left, right = points[ids - r], points[ids + r]
-        a = unit(left - points[ids - r - ARM])
-        b = unit(points[ids + r + ARM] - right)
+        # Use the same summation order in both directions, including at a
+        # threshold. The largest component is nonzero on every feasible arm.
+        chord = points[ids + r] - points[ids - r]
+        component = np.argmax(abs(chord), axis=1)
+        direction = np.where(chord[np.arange(len(ids)), component] < 0, -1, 1)
+        left, right = points[ids - direction * r], points[ids + direction * r]
+        a = unit(left - points[ids - direction * (r + ARM)])
+        b = unit(points[ids + direction * (r + ARM)] - right)
         axis = unit(a + b)
         delta = right - left
         along = dot(delta, axis)
@@ -174,7 +179,9 @@ def solve(
         if not feasible.any():
             continue
         use = rows[feasible]
-        trace = points[ix[use, None] + np.arange(-r, r + 1, STEP)]
+        trace = points[
+            ix[use, None] + direction[feasible, None] * np.arange(-r, r + 1, STEP)
+        ]
         side = np.cross(axis, across)
         result.margin[use, j], result.image[use, j] = compare(
             field,

@@ -467,6 +467,9 @@ python3.12 "$src/identity_audit.py" --data "$run" --fields "$run/fields" \
 python3.12 "$src/check_identity.py" --data "$run" --run "$out" \
   --mlx-exporter "$run/export-ema" --checkpoint "$run/model/v3.pt" \
   --out "$out/rotated"
+python3.12 "$src/check_identity.py" --originals-only --data "$run" --run "$out" \
+  --mlx-exporter "$run/export-ema" --checkpoint "$run/model/v3.pt" \
+  --out "$out/originals"
 ```
 
 The multiscale subdirectory contains the previous measurement. Compare its
@@ -477,7 +480,10 @@ the old decision if it cannot assess the alternatives. Coverage measures
 retained supervision, including those unchanged decisions.
 
 * At each radius of 12, 16 and 20 bins, take eight more bins on each side
-  to estimate two unit tangents. The tangents must have dot product above
+  to estimate two unit tangents. Orient the chord by its largest absolute
+  component before summation. Break ties in ZYX order. This prevents a
+  rounding error at a decision threshold when the input order is reversed.
+  The tangents must have dot product above
   0.5. The distance between the anchors along the mean axis must exceed
   1.5 times the radius. Require a transverse gap of 6 voxels to one radius.
 * Compare the annotated route with two continuations, one from each
@@ -511,7 +517,9 @@ retained supervision, including those unchanged decisions.
   It also samples one withheld centre and one assessed retained centre
   per cube where available. Draw uniformly by bin in that order with the
   zero-based manifest position as seed. Use the same CT at native spacing
-  and rotate the WSM input by 90 degrees in XY. This sensitivity check
+  and rotate the WSM input by 90 degrees in XY. In originals-only mode,
+  centre a separate crop on every original that was previously kept and
+  had at least two evaluable radii in the primary run. This sensitivity check
   leaves the primary masks unchanged. It cannot establish physical truth.
 
 The synthetic tests in test_identity.py exercise full-path selection,

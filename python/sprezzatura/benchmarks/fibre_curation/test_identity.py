@@ -45,6 +45,17 @@ class IdentityTests(unittest.TestCase):
             for key, scores in vars(forward).items():
                 np.testing.assert_allclose(scores, getattr(backward, key), atol=1e-6)
 
+    def test_reversal_at_the_image_threshold_is_bit_exact(self):
+        field, _, path = fixture()
+        field.ct.fill(70)
+        field.band.fill(0.5)
+        field.phase[:] = 0.01800001 * np.arange(129)[None, :, None]
+        forward, reverse = measure(field, path), measure(field, path[::-1])
+        self.assertAlmostEqual(forward.image[0, 1], ident.IMAGE_MARGIN, places=6)
+        np.testing.assert_array_equal(forward.image, reverse.image)
+        np.testing.assert_array_equal(forward.margin, reverse.margin)
+        np.testing.assert_array_equal(forward.conflict(), reverse.conflict())
+
     def test_ties_short_context_missing_tile_and_one_missing_fibre_abstain(self):
         field, _, switch = fixture()
         self.assertFalse(measure(field, switch, 20).conflict().item())

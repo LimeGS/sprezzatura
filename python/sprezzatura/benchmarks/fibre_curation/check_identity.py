@@ -63,33 +63,47 @@ def main() -> None:
     cli = argparse.ArgumentParser(description=__doc__)
     for name in ("data", "run", "checkpoint", "mlx-exporter", "out"):
         cli.add_argument("--" + name, type=Path, required=True)
+    cli.add_argument(
+        "--originals-only",
+        action="store_true",
+        help="Repeat every assessable previously kept original",
+    )
     args = cli.parse_args()
     if dataset.digest(args.checkpoint) != wsm.PIN:
         cli.error("wrong model digest")
     import apple
 
     apple.load(args.mlx_exporter, args.checkpoint)
-    with (args.run / "prior_cases.csv").open() as stream:
-        prior = {
-            (r["cube"], int(r["first_index"]), int(r["second_index"]), r["kind"])
-            for r in csv.DictReader(stream)
-        }
-    with (args.run / "controls.csv").open() as stream:
-        changed = {
-            (r["cube"], int(r["first_index"]), int(r["second_index"]), r["kind"])
-            for r in csv.DictReader(stream)
-            if r["ms_keep"] != r["identity_keep"]
-        }
-    focus = prior | changed
+
+    def read_cases(filename: str, select) -> set:
+        with (args.run / filename).open() as stream:
+            return {
+                (r["cube"], int(r["first_index"]), int(r["second_index"]), r["kind"])
+                for r in csv.DictReader(stream)
+                if select(r)
+            }
+
+    prior = read_cases("prior_cases.csv", lambda r: True)
+    changed = read_cases("controls.csv", lambda r: r["ms_keep"] != r["identity_keep"])
+    if args.originals_only:
+        focus = read_cases(
+            "controls.csv",
+            lambda r: r["kind"] == "original"
+            and r["ms_keep"] == "1"
+            and int(r["supported"]) >= 2,
+        )
+    else:
+        focus = prior | changed
     trials, sample = [], []
     for seed, (file, _, _) in enumerate(dataset.cases(args.data)):
         name = file.stem
         ct = tifffile.memmap(file, mode="r")
         with np.load(args.run / (name + ".npz"), allow_pickle=False) as labels:
             points, offsets = labels["local_zyx"], labels["offsets"]
-            for group, i, curve in sample_paths(labels, seed):
-                scores = remeasure(ct, {"path": curve}, apple.predict)
-                sample.append(dict(cube=name, index=i, group=group, **scores))
+            if not args.originals_only:
+                for group, i, curve in sample_paths(labels, seed):
+                    scores = remeasure(ct, {"path": curve}, apple.predict)
+                    sample.append(dict(cube=name, index=i, group=group, **scores))
             cases = sorted(k for k in focus if k[0] == name)
             if cases:
                 signs = {
@@ -98,9 +112,12 @@ def main() -> None:
                 }
                 for key in cases:
                     _, i, j, kind = key
+                    paths = [("original", "original")]
+                    if not args.originals_only:
+                        paths.insert(0, ("trial", kind))
                     curves = {
                         label: ms.extend(points, offsets, i, j, signs[i, j], k)[0]
-                        for label, k in (("trial", kind), ("original", "original"))
+                        for label, k in paths
                     }
                     scores = remeasure(ct, curves, apple.predict)
                     trials.append(

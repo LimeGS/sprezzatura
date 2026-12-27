@@ -1,5 +1,10 @@
 #include "wf/fetch.hpp"
 #include "wf/arrays.hpp"
+#include "wf/calibration.hpp"
+#include "wf/multi_turn/track_3d.hpp"
+#include "wf/render.hpp"
+#include "wf/surface_audit.hpp"
+#include "wf/volume_source.hpp"
 
 #include <atomic>
 #include <cmath>
@@ -407,6 +412,329 @@ void test(const Path& base) {
             check(zc2.stats().format == "v2", "S3 Zarr v2 auto-fallback failed");
             const Array a2 = zc2.crop({0, 0, 1}, {1, 2, 3});
             check(a2.data == std::vector<double>{98, 49, 100, 51}, "S3 Zarr v2 crop mismatch");
+
+            // Unified VolumeSource tests: local NPY + remote Zarr v2/v3 bytes(), crop(), load_all(), receipts.
+            const Path u8_npy = base / "local_u8.npy";
+            Array local_u8{{2, 2, 2}, {1, 2, 3, 4, 5, 6, 7, 8}};
+            save_array(u8_npy, local_u8, "|u1");
+            const Json local_cfg = parse_json(
+                std::string(R"({"v":{"path":"local_u8.npy","sha256":")") + file_hash(u8_npy) + R"("}})");
+            const VolumeSource vs_local = VolumeSource::open_required(local_cfg, "v", base);
+            check(!vs_local.is_remote() && vs_local.shape() == std::vector<std::size_t>({2, 2, 2}),
+                  "VolumeSource local open mismatch");
+            std::vector<unsigned char> u8_buf(8, 0);
+            vs_local.bytes({0, 0, 0}, {2, 2, 2}, u8_buf.data());
+            check(u8_buf == std::vector<unsigned char>({1, 2, 3, 4, 5, 6, 7, 8}), "VolumeSource local bytes mismatch");
+            vs_local.verify_pin();
+            check(vs_local.remote_receipt_json().is_null(), "Local VolumeSource emitted remote receipt");
+            const Json bad_cfg = parse_json(R"({"v":{"path":"local_u8.npy","sha256":"bad"}})");
+            reject([&] { (void)VolumeSource::open_required(bad_cfg, "v", base); });
+
+            // Remote uint8 bytes() through VolumeSource + ZarrCache.
+            const Json rem_cfg = parse_json(
+                std::string(R"({"cache_dir":"zarr_vs","online":true,"ct":{"url":")") + source + R"("}})");
+            const VolumeDefaults vd = parse_volume_defaults(rem_cfg, base);
+            const detail::StatusBatchTransport tr_v2 = mock_v2;
+            const VolumeSource vs_rem = VolumeSource::open_required(rem_cfg, "ct", base, vd, {.pin_local = false}, &tr_v2);
+            check(vs_rem.is_remote() && vs_rem.shape() == std::vector<std::size_t>({1, 2, 4}),
+                  "VolumeSource remote open mismatch");
+            std::vector<unsigned char> rbuf(4, 0);
+            vs_rem.bytes({0, 0, 1}, {1, 2, 3}, rbuf.data());
+            check(rbuf == std::vector<unsigned char>({98, 49, 100, 51}), "VolumeSource remote bytes mismatch");
+            vs_rem.verify_pin();
+            check(vs_rem.remote_receipt_json().at("format").str() == "v2", "VolumeSource receipt format mismatch");
+
+            // track_3d::Volume loading from a remote Zarr v3 VolumeSource spec.
+            {
+                const Json mt_src = parse_json(
+                    R"({"url":"https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/wsm_fibres/field_wsm_fibres.zarr","cache_dir":"zarr_mt_vol","online":true})");
+                const Json mt_geo = parse_json(R"({"origin_xyz":[0,0,0],"spacing_xyz":[1,1,1]})");
+                const detail::StatusBatchTransport tr_v3 = mock_v3;
+                const track_3d::Volume tv(mt_src, mt_geo, base, {}, &tr_v3);
+                check(tv.values.shape == std::vector<std::size_t>({4, 4, 4}) && tv.values.data[0] == 10.0,
+                      "track_3d::Volume remote Zarr v3 load mismatch");
+            }
+        }
+
+        // End-to-end offline mock-transport tests for audit-surface and calibrate-spiral via VolumeSource.
+        {
+            const Path e2e = base / "e2e_remote";
+            fs::create_directories(e2e);
+            const Geometry geo{{-30, 20, 7}, {2, 3, 4}};
+            Array ct_arr{{4, 4, 8}, {}}, field_arr{{4, 4, 8}, {}}, mask_arr{{4, 4, 8}, {}};
+            for (int z = 0; z < 4; ++z)
+                for (int y = 0; y < 4; ++y)
+                    for (int x = 0; x < 8; ++x) {
+                        ct_arr.data.push_back(double(x + 10 * y + 50 * z));
+                        field_arr.data.push_back(double(2 * z));
+                        mask_arr.data.push_back(1.0);
+                    }
+            Grid chart;
+            chart.xyz.shape = chart.normals.shape = {3, 4, 3};
+            chart.mask.shape = {3, 4};
+            for (int y = 0; y < 3; ++y)
+                for (int x = 0; x < 4; ++x) {
+                    chart.xyz.data.insert(chart.xyz.data.end(), {-28. + 2. * x, 20. + 2. * y, 13.});
+                    chart.normals.data.insert(chart.normals.data.end(), {0, 0, 1});
+                    chart.mask.data.push_back(1);
+                }
+            export_tifxyz(e2e / "plane", chart, geo, ct_arr, {0, 3});
+
+            auto pack_f32_arr = [](const Array& a) {
+                std::string raw(a.data.size() * 4, '\0');
+                for (std::size_t i = 0; i < a.data.size(); ++i) {
+                    const float v = static_cast<float>(a.data[i]);
+                    std::memcpy(raw.data() + 4 * i, &v, 4);
+                }
+                return raw;
+            };
+            auto pack_u8_arr = [](const Array& a) {
+                std::string raw(a.data.size(), '\0');
+                for (std::size_t i = 0; i < a.data.size(); ++i)
+                    raw[i] = static_cast<char>(static_cast<unsigned char>(a.data[i]));
+                return raw;
+            };
+            const std::string meta_f32 =
+                R"({"zarr_format":3,"node_type":"array","shape":[4,4,8],"data_type":"float32",)"
+                R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[4,4,8]}},)"
+                R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+                R"("codecs":[{"name":"bytes","configuration":{"endian":"little"}}],"fill_value":"NaN"})";
+            const std::string meta_u8_v2 =
+                R"({"zarr_format":2,"shape":[4,4,8],"chunks":[4,4,8],"dtype":"|u1",)"
+                R"("compressor":null,"filters":null,"fill_value":0,"order":"C"})";
+            const std::string field_url = "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/e2e/field.zarr";
+            const std::string mask_url = "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/e2e/mask.zarr";
+            const std::string ct_url = "https://vesuvius-challenge-open-data.s3.amazonaws.com/PHerc1447/volumes/e2e_ct.zarr/0";
+            const std::string field_bytes = pack_f32_arr(field_arr);
+            const std::string mask_bytes = pack_u8_arr(mask_arr);
+            const std::string ct_bytes = pack_u8_arr(ct_arr);
+            const std::string mask_meta_v3 =
+                R"({"zarr_format":3,"node_type":"array","shape":[4,4,8],"data_type":"uint8",)"
+                R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[4,4,8]}},)"
+                R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+                R"("codecs":[{"name":"bytes","configuration":{"endian":"little"}}],"fill_value":0})";
+
+            const detail::StatusBatchTransport e2e_tr = [&](const std::vector<detail::FetchRequest>& reqs,
+                                                            const detail::StatusBatchSink& sink) {
+                for (const auto& r : reqs) {
+                    if (r.url.find("/field.zarr/") != std::string::npos) {
+                        if (r.key == "zarr.json") sink(r.key, detail::FetchResponse{200, meta_f32});
+                        else if (r.key == "c/0/0/0") sink(r.key, detail::FetchResponse{200, field_bytes});
+                        else sink(r.key, detail::FetchResponse{404, {}});
+                    } else if (r.url.find("/mask.zarr/") != std::string::npos) {
+                        if (r.key == "zarr.json") sink(r.key, detail::FetchResponse{200, mask_meta_v3});
+                        else if (r.key == "c/0/0/0") sink(r.key, detail::FetchResponse{200, mask_bytes});
+                        else sink(r.key, detail::FetchResponse{404, {}});
+                    } else if (r.url.find("e2e_ct.zarr") != std::string::npos) {
+                        if (r.key == ".zarray") sink(r.key, detail::FetchResponse{200, meta_u8_v2});
+                        else if (r.key == "0.0.0") sink(r.key, detail::FetchResponse{200, ct_bytes});
+                        else sink(r.key, detail::FetchResponse{404, {}});
+                    } else {
+                        sink(r.key, detail::FetchResponse{404, {}});
+                    }
+                }
+            };
+
+            const Path audit_cfg = e2e / "audit.json";
+            {
+                std::ofstream(audit_cfg) << Json(Json::Object{
+                    {"schema", Json(std::string("sprezzatura-surface-audit-v1"))},
+                    {"cache_dir", Json(std::string("cache"))},
+                    {"online", Json(true)},
+                    {"tifxyz", Json(std::string("plane"))},
+                    {"ct", Json(Json::Object{{"url", Json(ct_url)}})},
+                    {"field", Json(Json::Object{{"url", Json(field_url)}})},
+                    {"mask", Json(Json::Object{{"url", Json(mask_url)}})},
+                    {"grid", parse_json(R"({"origin_xyz":[-30,20,7],"spacing_xyz":[2,3,4],"shape_zyx":[4,4,8]})")},
+                    {"sheet_step", parse_json("2")},
+                    {"level", parse_json("3")},
+                    {"pitch_um", parse_json("2")},
+                    {"max_stretch", parse_json("1.01")},
+                    {"max_error_sheets", parse_json("0.000001")},
+                }).dump();
+            }
+            const auto audit_rep = parse_json(detail::audit_surface_with_transport(audit_cfg, e2e / "audit_out", e2e_tr));
+            check(audit_rep.at("status").str() == "NUMERICAL_CHECKS_PASSED" &&
+                  audit_rep.has("remote_sources") &&
+                  audit_rep.at("remote_sources").has("ct") &&
+                  audit_rep.at("remote_sources").has("field") &&
+                  audit_rep.at("remote_sources").has("mask"),
+                  "Remote audit-surface did not pass or record remote_sources");
+
+            // Replay audit-surface strictly offline (online: false, no transport) from disk cache!
+            const Path audit_off = e2e / "audit_off.json";
+            {
+                auto j = read_json(audit_cfg).object();
+                j["online"] = Json(false);
+                std::ofstream(audit_off) << Json(std::move(j)).dump();
+            }
+            const auto audit_off_rep = parse_json(audit_surface(audit_off, e2e / "audit_off_out"));
+            check(audit_off_rep.at("status").str() == "NUMERICAL_CHECKS_PASSED" &&
+                  audit_off_rep.at("remote_sources").at("field").at("chunks_downloaded").size_value() == 0,
+                  "Offline cached audit-surface replay failed");
+
+            // Remote calibrate-spiral (explicit umbilicus + remote field/mask/ct) + offline cache replay!
+            const Path cal_cfg = e2e / "cal.json";
+            {
+                std::ofstream(cal_cfg) << Json(Json::Object{
+                    {"cache_dir", Json(std::string("cache"))},
+                    {"online", Json(true)},
+                    {"field", Json(Json::Object{{"url", Json(field_url)}})},
+                    {"mask", Json(Json::Object{{"url", Json(mask_url)}})},
+                    {"ct", Json(Json::Object{{"url", Json(ct_url)}})},
+                    {"origin_xyz_um", parse_json("[-30,20,7]")},
+                    {"spacing_xyz_um", parse_json("[2,3,4]")},
+                    {"geometry_sheet_step", parse_json("2")},
+                    {"umbilicus", parse_json("[[-22,24,7],[-22,24,19]]")},
+                    {"settings", parse_json(R"({"fibre_r_min_um":2,"ct_planes":2,"ct_window_um":12,"min_pitch_um":4,"max_pitch_um":12})")},
+                }).dump();
+            }
+            const auto cal_rep = parse_json(detail::calibrate_spiral_with_transport(cal_cfg, e2e / "cal_out", e2e_tr));
+            check(cal_rep.has("remote_sources") &&
+                  cal_rep.at("remote_sources").has("field") &&
+                  cal_rep.at("remote_sources").has("mask") &&
+                  cal_rep.at("remote_sources").has("ct"),
+                  "Remote calibrate-spiral did not record remote_sources");
+            const Path cal_off = e2e / "cal_off.json";
+            {
+                auto j = read_json(cal_cfg).object();
+                j["online"] = Json(false);
+                std::ofstream(cal_off) << Json(std::move(j)).dump();
+            }
+            const auto cal_off_rep = parse_json(calibrate_spiral(cal_off, e2e / "cal_off_out"));
+            check(cal_off_rep.at("remote_sources").at("field").at("chunks_downloaded").size_value() == 0,
+                  "Offline cached calibrate-spiral replay failed");
+
+            // Review regressions (P1-1..P1-3, P2-5..P2-7):
+            // 1. Bidirectional overlap rejection BEFORE ZarrCache creates cache_dir inside output!
+            {
+                const Path out_target = e2e / "never_created_out";
+                const Json bad_cache_cfg = parse_json(
+                    std::string(R"({"cache_dir":"never_created_out/sub","online":true,"ct":{"url":")") + ct_url + R"("}})");
+                const VolumeDefaults vd_bad = parse_volume_defaults(bad_cache_cfg, e2e);
+                reject([&] {
+                    (void)VolumeSource::open_required(bad_cache_cfg, "ct", e2e, vd_bad,
+                                                      {.pin_local = false, .forbidden_output = out_target}, &e2e_tr);
+                });
+                check(!fs::exists(out_target), "ZarrCache created cache_dir inside forbidden output");
+            }
+            // 2. audit-surface rejects local {path} object missing sha256.
+            {
+                const Path bad_audit = e2e / "audit_no_sha.json";
+                auto j = read_json(audit_cfg).object();
+                save_array(e2e / "local_field.npy", field_arr);
+                j["field"] = parse_json(R"({"path":"local_field.npy"})");
+                std::ofstream(bad_audit) << Json(std::move(j)).dump();
+                reject([&] { (void)detail::audit_surface_with_transport(bad_audit, e2e / "audit_no_sha_out", e2e_tr); });
+                check(!fs::exists(e2e / "audit_no_sha_out"), "Rejected audit created output");
+            }
+            // 3. multi_turn require_volume_pin_spec rejects plain string and unpinned remote {url}.
+            {
+                reject([&] { track_3d::require_volume_pin_spec(Json(std::string("ct.npy")), "need object"); });
+                reject([&] { track_3d::require_volume_pin_spec(parse_json(R"({"path":"ct.npy"})"), "need sha256"); });
+                reject([&] { track_3d::require_volume_pin_spec(parse_json(std::string(R"({"url":")") + ct_url + R"("})"), "need pin"); });
+                track_3d::require_volume_pin_spec(
+                    parse_json(std::string(R"({"url":")") + ct_url + R"(","zarray_sha256":")" + std::string(64, 'a') + R"("})"), "ok");
+            }
+            // 4. VolumeSource negative options (pin_count > 1, missing cache_dir, disallowed lo/hi, post-open mutation).
+            {
+                reject([&] {
+                    (void)VolumeSource::open_spec(
+                        parse_json(std::string(R"({"url":")") + ct_url + R"(","cache_dir":"c","zarr_json_sha256":"a","zarray_sha256":"b"})"),
+                        "ct", e2e, {}, {}, &e2e_tr);
+                });
+                reject([&] {
+                    (void)VolumeSource::open_spec(
+                        parse_json(std::string(R"({"url":")") + ct_url + R"(","cache_dir":"c","zarray_sha256":""})"),
+                        "ct", e2e, {}, {}, &e2e_tr);
+                });
+                reject([&] {
+                    (void)VolumeSource::open_spec(parse_json(std::string(R"({"url":")") + ct_url + R"("})"),
+                                                  "ct", e2e, {}, {}, &e2e_tr);
+                });
+                reject([&] {
+                    (void)VolumeSource::open_spec(parse_json(R"({"path":"local_field.npy","lo":[0,0,0]})"),
+                                                  "ct", e2e, {}, {.pin_local = false, .allow_crop_keys = false});
+                });
+                const Path mut_file = e2e / "mut.npy";
+                save_array(mut_file, field_arr);
+                const VolumeSource vs_mut = VolumeSource::open_local(mut_file, true);
+                vs_mut.verify_pin();
+                Array altered = field_arr;
+                altered.data[0] += 99.0;
+                fs::remove(mut_file);
+                save_array(mut_file, altered);
+                reject([&] { vs_mut.verify_pin(); });
+            }
+            // 5. Remote bytes() with sparse 404 non-zero fill_value + offline absent_chunk_reads() + concurrent LRU bytes() + non-uint8 rejection.
+            {
+                const std::string sparse_u8_meta =
+                    R"({"zarr_format":3,"node_type":"array","shape":[2,2,4],"data_type":"uint8",)"
+                    R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[2,2,2]}},)"
+                    R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+                    R"("codecs":[{"name":"bytes","configuration":{"endian":"little"}}],"fill_value":77})";
+                const std::string sp_url = "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/e2e/sparse_u8.zarr";
+                const std::string present_chunk(8, '\x05');
+                const detail::StatusBatchTransport sp_tr = [&](const std::vector<detail::FetchRequest>& reqs,
+                                                               const detail::StatusBatchSink& sink) {
+                    for (const auto& r : reqs) {
+                        if (r.key == "zarr.json") sink(r.key, detail::FetchResponse{200, sparse_u8_meta});
+                        else if (r.key == "c/0/0/0") sink(r.key, detail::FetchResponse{200, present_chunk});
+                        else sink(r.key, detail::FetchResponse{404, {}}); // c/0/0/1 -> sparse 404 with fill_value=77!
+                    }
+                };
+                const Json sp_cfg = parse_json(
+                    std::string(R"({"cache_dir":"sp_cache","online":true,"max_cache_bytes":8,"v":{"url":")") + sp_url + R"("}})");
+                const VolumeDefaults sp_def = parse_volume_defaults(sp_cfg, e2e);
+                const VolumeSource sp_vs = VolumeSource::open_required(sp_cfg, "v", e2e, sp_def, {.pin_local = false}, &sp_tr);
+                std::vector<unsigned char> sp_buf(16, 0);
+                sp_vs.bytes({0, 0, 0}, {2, 2, 4}, sp_buf.data());
+                check(sp_buf[0] == 5 && sp_buf[2] == 77 && sp_vs.absent_chunk_reads() == 1,
+                      "Sparse 404 uint8 non-zero fill_value or absent_chunk_reads mismatch");
+
+                // Concurrent multi-threaded bytes() under tight max_cache_bytes LRU.
+                std::atomic<bool> mt_bytes_fail{false};
+                std::vector<std::thread> bthreads;
+                for (int t = 0; t < 6; ++t) {
+                    bthreads.emplace_back([&, t]() {
+                        try {
+                            std::vector<unsigned char> buf(16, 0);
+                            for (int it = 0; it < 12; ++it) {
+                                sp_vs.bytes({0, 0, 0}, {2, 2, 4}, buf.data());
+                                if (buf[0] != 5 || buf[2] != 77) mt_bytes_fail = true;
+                            }
+                        } catch (...) { mt_bytes_fail = true; }
+                    });
+                }
+                for (auto& th : bthreads) th.join();
+                check(!mt_bytes_fail.load(), "Concurrent VolumeSource::bytes() raced with LRU eviction");
+
+                // Offline replay must still fill 77 and increment absent_chunk_reads().
+                const Json sp_off_cfg = parse_json(
+                    std::string(R"({"cache_dir":"sp_cache","online":false,"v":{"url":")") + sp_url + R"("}})");
+                const VolumeDefaults sp_off_def = parse_volume_defaults(sp_off_cfg, e2e);
+                const VolumeSource sp_off = VolumeSource::open_required(sp_off_cfg, "v", e2e, sp_off_def, {.pin_local = false});
+                std::fill(sp_buf.begin(), sp_buf.end(), 0);
+                sp_off.bytes({0, 0, 0}, {2, 2, 4}, sp_buf.data());
+                check(sp_buf[0] == 5 && sp_buf[2] == 77 && sp_off.absent_chunk_reads() == 1,
+                      "Offline sparse 404 uint8 bytes() or absent_chunk_reads mismatch");
+
+                // Non-uint8 float32 remote Zarr must reject bytes() upfront before downloading chunks.
+                std::size_t f32_chunk_fetches = 0;
+                const detail::StatusBatchTransport f32_tr = [&](const std::vector<detail::FetchRequest>& reqs,
+                                                                const detail::StatusBatchSink& sink) {
+                    for (const auto& r : reqs) {
+                        if (r.key == "zarr.json") sink(r.key, detail::FetchResponse{200, meta_f32});
+                        else { ++f32_chunk_fetches; sink(r.key, detail::FetchResponse{404, {}}); }
+                    }
+                };
+                const VolumeSource f32_vs = VolumeSource::open_spec(
+                    parse_json(std::string(R"({"url":")") + field_url + R"(","cache_dir":"f32_no_dl","online":true})"),
+                    "f32", e2e, {}, {.pin_local = false}, &f32_tr);
+                std::vector<unsigned char> dummy(8, 0);
+                reject([&] { f32_vs.bytes({0, 0, 0}, {2, 2, 2}, dummy.data()); });
+                check(f32_chunk_fetches == 0, "Non-uint8 remote bytes() downloaded chunks before rejecting dtype");
+            }
         }
     }
 }

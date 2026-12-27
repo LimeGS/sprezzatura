@@ -4,6 +4,7 @@
 #include "wf/pipeline.hpp"
 #include "wf/render.hpp"
 #include "wf/turn.hpp"
+#include "wf/volume_source.hpp"
 #include "render_detail.hpp"
 #include "transactions.hpp"
 
@@ -60,7 +61,7 @@ class Volume {
         Array data;
         Index used=0;
     };
-    ArrayReader reader;
+    const VolumeSource* source;
     Geometry frame;
     std::array<Brick,8> cache{};
     Index clock=0;
@@ -82,13 +83,13 @@ class Volume {
         auto& b=*slot;
         for (Index d=0;d<3;++d) if (index[d]<b.lo[d] || index[d]>=b.hi[d]) {
             for (Index k=0;k<3;++k) {
-                const auto span=reader.chunks().empty()?32:std::min<Index>(reader.chunks()[k],32);
-                const auto start=reader.chunks().empty()?0:index[k]/reader.chunks()[k]*reader.chunks()[k];
+                const auto span=source->chunks().empty()?32:std::min<Index>(source->chunks()[k],32);
+                const auto start=source->chunks().empty()?0:index[k]/source->chunks()[k]*source->chunks()[k];
                 b.lo[k]=start+(index[k]-start)/span*span;
-                b.hi[k]=std::min(reader.shape()[k],b.lo[k]+span);
-                if (!reader.chunks().empty()) b.hi[k]=std::min(b.hi[k],start+reader.chunks()[k]);
+                b.hi[k]=std::min(source->shape()[k],b.lo[k]+span);
+                if (!source->chunks().empty()) b.hi[k]=std::min(b.hi[k],start+source->chunks()[k]);
             }
-            b.data=reader.crop(b.lo,b.hi);
+            b.data=source->crop(b.lo,b.hi);
             break;
         }
         b.used=++clock;
@@ -98,18 +99,49 @@ class Volume {
     }
 
 public:
-    Volume(const Path& path,Geometry frame):reader(path),frame(frame) {
+    Volume(const VolumeSource& src,Geometry frame):source(&src),frame(frame) {
         check(shape().size()==3,"expected ZYX volume");
         for (Index d=0;d<3;++d)
             check(shape()[d]>=2 && shape()[d]<=(Index{1}<<52) && frame.spacing[d]>0,
                   "invalid volume geometry");
     }
-    const std::vector<Index>& shape() const { return reader.shape(); }
+    const std::vector<Index>& shape() const { return source->shape(); }
+
+    void prewarm(const Grid& grid,double margin_um=0) const {
+        if (!source->is_remote()) return;
+        Vec pmin{std::numeric_limits<double>::infinity(),
+                 std::numeric_limits<double>::infinity(),
+                 std::numeric_limits<double>::infinity()};
+        Vec pmax{-std::numeric_limits<double>::infinity(),
+                 -std::numeric_limits<double>::infinity(),
+                 -std::numeric_limits<double>::infinity()};
+        bool any=false;
+        for (Index i=0;i<grid.mask.data.size();++i) {
+            if (!grid.mask.data[i]) continue;
+            const auto p=vertex(grid.xyz,i);
+            if (!std::isfinite(p[0]) || !std::isfinite(p[1]) || !std::isfinite(p[2])) continue;
+            for (Index d=0;d<3;++d) {
+                pmin[d]=std::min(pmin[d],p[d]);
+                pmax[d]=std::max(pmax[d],p[d]);
+            }
+            any=true;
+        }
+        if (!any) return;
+        Shape lo{}, hi{};
+        for (Index d=0;d<3;++d) {
+            const auto axis=2-d;
+            const double lo_f=std::floor((pmin[axis]-margin_um-frame.origin[axis])/frame.spacing[axis])-1.0;
+            const double hi_f=std::ceil((pmax[axis]+margin_um-frame.origin[axis])/frame.spacing[axis])+2.0;
+            lo[d]=static_cast<Index>(std::clamp(lo_f,0.0,double(shape()[d]-1)));
+            hi[d]=static_cast<Index>(std::clamp(hi_f,double(lo[d]+1),double(shape()[d])));
+        }
+        source->ensure_crop(lo,hi);
+    }
 
     // A continuous atlas revisits many distant field bricks per row. Bound
     // the diagnostic NPY cache per source. Keep the same scalar interpolator.
     void cache_crop() {
-        if (!reader.chunks().empty()) return;
+        if (!source->chunks().empty()) return;
         constexpr Index capacity=96*1024*1024;
         Index n=1;
         for (auto d:shape()) {
@@ -118,16 +150,16 @@ public:
         }
         const Shape end{shape()[0],shape()[1],shape()[2]};
         if (n<=capacity/sizeof(double)) {
-            resident=reader.crop(Shape{},end);
+            resident=source->crop(Shape{},end);
         } else {
-            const auto dt=reader.crop(Shape{},Shape{1,1,1}).dtype;
+            const auto dt=source->crop(Shape{},Shape{1,1,1}).dtype;
             if (dt=="|u1" || dt=="|b1") {
                 // Decode short slabs, including Fortran-order byte/boolean arrays.
                 if (end[1]*end[2]>(1<<21)) return;
                 bytes.reserve(n);
                 const auto step=(1<<21)/(end[1]*end[2]);
                 for (Index z=0;z<end[0];z+=step) {
-                    const auto slab=reader.crop(Shape{z,0,0},Shape{std::min(z+step,end[0]),end[1],end[2]});
+                    const auto slab=source->crop(Shape{z,0,0},Shape{std::min(z+step,end[0]),end[1],end[2]});
                     for (double x:slab.data) bytes.push_back(static_cast<unsigned char>(x));
                 }
             }
@@ -202,8 +234,8 @@ struct Projection {
         ++count_failed;
     }
 
-    Projection(const Json& j,const Path& path,const Path& support,Vec output_origin):
-        field(path,{vector3(j.at("grid").at("origin_xyz")),vector3(j.at("grid").at("spacing_xyz"))}),
+    Projection(const Json& j,const VolumeSource& field_src,const VolumeSource* mask_src,Vec output_origin):
+        field(field_src,{vector3(j.at("grid").at("origin_xyz")),vector3(j.at("grid").at("spacing_xyz"))}),
         origin(output_origin),step(j.at("sheet_step").number()),level(j.at("level").number()),
         tolerance(j.at("max_error_sheets").number()) {
         keys(j.at("grid"),{"origin_xyz","spacing_xyz","shape_zyx"});
@@ -214,8 +246,9 @@ struct Projection {
                 check(field.shape()[d]==shape[d].size_value(),"field shape differs");
         }
         check(step>0 && tolerance>=0 && tolerance<.5,"invalid step or projection tolerance");
-        if (!support.empty()) {
-            mask.emplace(support,Geometry{});
+        if (mask_src && !mask_src->empty()) {
+            mask.emplace(*mask_src,Geometry{vector3(j.at("grid").at("origin_xyz")),
+                                            vector3(j.at("grid").at("spacing_xyz"))});
             check(mask->shape()==field.shape(),"support shape mismatch");
         }
         diagnostic=j.has("diagnostic_maps") && j.at("diagnostic_maps").boolean();
@@ -538,9 +571,8 @@ Json check_ct(const Path& product,Volume& ct,const Grid& grid,const Json& meta) 
     return Json(std::move(counts));
 }
 
-} // namespace
-
-std::string audit_surface(const Path& config,const Path& output) {
+std::string audit_surface_impl(const Path& config,const Path& output,
+                               const detail::StatusBatchTransport* test_transport) {
     check(output.has_filename() && output.filename()!="." && output.filename()!=".." &&
           !fs::exists(fs::symlink_status(output)),"expected new output directory");
     const Path out=fs::canonical(fs::absolute(output).parent_path())/output.filename();
@@ -548,12 +580,14 @@ std::string audit_surface(const Path& config,const Path& output) {
     const auto digest=file_hash(recipe);
     const Json j=read_json(recipe);
     keys(j,{"schema","tifxyz","ct","field","mask","grid","sheet_step","level","turn","turn_end",
-            "pitch_um","max_error_sheets","max_stretch","max_unobserved","diagnostic_maps"});
+            "pitch_um","max_error_sheets","max_stretch","max_unobserved","diagnostic_maps",
+            "cache_dir","online","max_cache_bytes"});
     check(j.at("schema").str()=="sprezzatura-surface-audit-v1","unknown schema");
     const auto max_missing=j.has("max_unobserved")?j.at("max_unobserved").size_value():0;
     check(!j.has("max_unobserved") || j.has("mask"),"support limit requires mask");
     const auto pitch=j.at("pitch_um").number(),limit=j.at("max_stretch").number();
     check(pitch>0 && limit>=1,"invalid pitch or stretch bound");
+    const VolumeDefaults vol_defaults=parse_volume_defaults(j,recipe.parent_path());
     Object hashes;
     std::map<Path,std::string> sources;
     auto pin=[&](const char* key) {
@@ -570,11 +604,26 @@ std::string audit_surface(const Path& config,const Path& output) {
         hashes.emplace(key,Json(hash));
         return path;
     };
-    const auto product=pin("tifxyz"),ct_path=pin("ct"),field_path=pin("field");
-    const auto mask=j.has("mask")?pin("mask"):Path{};
+    const auto product=pin("tifxyz");
+    const VolumeOpenOptions vol_opt{.pin_local=true,.require_sha256_on_object=true,.forbidden_output=out};
+    const auto open_vol=[&](const char* key,bool required) {
+        VolumeSource vs=required
+            ? VolumeSource::open_required(j,key,recipe.parent_path(),vol_defaults,vol_opt,test_transport)
+            : VolumeSource::open_optional(j,key,recipe.parent_path(),vol_defaults,vol_opt,test_transport);
+        if (!vs.empty()) {
+            vs.check_no_output_overlap(out);
+            hashes.emplace(key,Json(vs.digest()));
+        }
+        return vs;
+    };
+    const VolumeSource ct_vol=open_vol("ct",true);
+    const VolumeSource field_vol=open_vol("field",true);
+    const VolumeSource mask_vol=open_vol("mask",false);
     const auto grid=read_tifxyz(product);
     const auto meta=read_json(product/"meta.json");
-    Projection projection(j,field_path,mask,vector3(meta.at("output_origin_xyz_um")));
+    Projection projection(j,field_vol,mask_vol.empty()?nullptr:&mask_vol,vector3(meta.at("output_origin_xyz_um")));
+    projection.field.prewarm(grid);
+    if (projection.mask) projection.mask->prewarm(grid);
     if (projection.diagnostic) {
         projection.field.cache_crop();
         projection.mask->cache_crop();
@@ -586,11 +635,17 @@ std::string audit_surface(const Path& config,const Path& output) {
     check(supported || projection.diagnostic,"insufficient observed field support");
     const bool passed=supported && !projection.excess && !projection.outside &&
         !projection.discontinuities && !projection.isolated && !projection.distorted;
-    Volume ct(ct_path,{vector3(meta.at("ct_origin_xyz_um")),vector3(meta.at("ct_spacing_xyz_um"))});
+    Volume ct(ct_vol,{vector3(meta.at("ct_origin_xyz_um")),vector3(meta.at("ct_spacing_xyz_um"))});
+    double max_depth=0;
+    for (const auto& off:meta.at("depth_offsets_um").array()) max_depth=std::max(max_depth,std::abs(off.number()));
+    ct.prewarm(grid,max_depth);
     if (projection.diagnostic) ct.cache_crop();
     auto coverage=check_ct(product,ct,grid,meta);
     for (const auto& [path,hash]:sources)
         check(artifact_hash(path)==hash,"source changed during audit");
+    ct_vol.verify_pin();
+    field_vol.verify_pin();
+    mask_vol.verify_pin();
     check(file_hash(recipe)==digest,"configuration changed during audit");
     Object result{
         {"schema",Json(std::string("sprezzatura-surface-audit-v1"))},
@@ -611,6 +666,11 @@ std::string audit_surface(const Path& config,const Path& output) {
         {"rms_error_sheets",num(std::sqrt(projection.square/projection.count))},
         {"error_limit_sheets",num(projection.tolerance)},{"ct_pixels",std::move(coverage)}
     };
+    Object remote_sources;
+    if (ct_vol.is_remote()) remote_sources.emplace("ct",ct_vol.remote_receipt_json());
+    if (field_vol.is_remote()) remote_sources.emplace("field",field_vol.remote_receipt_json());
+    if (mask_vol.is_remote()) remote_sources.emplace("mask",mask_vol.remote_receipt_json());
+    if (!remote_sources.empty()) result["remote_sources"]=Json(std::move(remote_sources));
     transaction::Staging stage(out.parent_path());
     if (projection.last) {
         result["turn_start"]=num(projection.first_index);
@@ -634,6 +694,19 @@ std::string audit_surface(const Path& config,const Path& output) {
     stage.publish(out);
     return report;
 }
+
+} // namespace
+
+std::string audit_surface(const Path& config,const Path& output) {
+    return audit_surface_impl(config,output,nullptr);
+}
+
+namespace detail {
+std::string audit_surface_with_transport(const Path& config,const Path& output,
+                                         StatusBatchTransport transport) {
+    return audit_surface_impl(config,output,&transport);
+}
+} // namespace detail
 
 std::string audit_atlas_contacts(const Path& manifest_path) {
     const Path abs_manifest = fs::canonical(manifest_path);

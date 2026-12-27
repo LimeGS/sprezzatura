@@ -70,6 +70,14 @@ void stage_zarr_batch(const Path& manifest, const Path& output, const BatchTrans
 /// remote-Zarr streaming and prefetch tests.
 std::string extract_sheet_with_transport(const Path& config, const Path& output,
                                          StatusBatchTransport transport);
+/// Run audit-surface with an injectable status-aware batch transport for offline
+/// remote-Zarr streaming tests.
+std::string audit_surface_with_transport(const Path& config, const Path& output,
+                                         StatusBatchTransport transport);
+/// Run calibrate-spiral with an injectable status-aware batch transport for offline
+/// remote-Zarr streaming tests.
+std::string calibrate_spiral_with_transport(const Path& config, const Path& output,
+                                            StatusBatchTransport transport);
 } // namespace detail
 
 /// Thread-safe on-demand Zarr v2/v3 streaming cache backed by a local Zarr directory.
@@ -103,8 +111,12 @@ public:
     void wait_prefetch();
     /// Ensure chunks intersecting [lo, hi) are cached and return the decoded crop array.
     Array crop(Shape lo, Shape hi);
+    /// Ensure chunks intersecting [lo, hi) are cached and copy rank-3 C-order uint8 bytes into output.
+    void bytes(Shape lo, Shape hi, unsigned char* output);
     /// Re-verify that the cached metadata file still matches its initial SHA-256 digest.
     void verify_metadata_pin() const;
+    /// Count of sparse/absent chunks satisfied during byte reads (online and offline).
+    std::size_t absent_chunk_reads() const;
     /// Return a thread-safe snapshot of cache statistics and provenance.
     ZarrCacheStats stats() const;
 };

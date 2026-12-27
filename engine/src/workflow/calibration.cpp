@@ -3,6 +3,7 @@
 #include "wf/turn.hpp"
 #include "wf/arrays.hpp"
 #include "wf/pipeline.hpp"
+#include "wf/volume_source.hpp"
 #include "transactions.hpp"
 
 #include <algorithm>
@@ -131,16 +132,16 @@ struct Settings {
 // Each reader keeps a single block for ray and fibre samples. Axis detection
 // reads one complete plane at a time and retains only centroid statistics.
 struct Volume {
-    ArrayReader file;
+    const VolumeSource* source;
     Geometry grid;
     Shape shape;
     Vec high;
     Shape lo{}, hi{};
     Array block;
-    Volume(const Path& path,const Geometry& g,Count minimum=2):file(path),grid(g) {
-        check(file.shape().size()==3,"expected ZYX volume");
+    Volume(const VolumeSource& src,const Geometry& g,Count minimum=2):source(&src),grid(g) {
+        check(source->shape().size()==3,"expected ZYX volume");
         for (int a=0;a<3;++a) {
-            shape[2-a]=file.shape()[2-a];
+            shape[2-a]=source->shape()[2-a];
             check(shape[2-a]>=minimum && grid.spacing[a]>0,"invalid volume geometry");
             high[a]=g.origin[a]+(shape[2-a]-1)*g.spacing[a];
             check(std::isfinite(high[a]) && high[a]>g.origin[a],"unrepresentable grid");
@@ -153,7 +154,7 @@ struct Volume {
                 lo[i]=at[i]>16?at[i]-16:0;
                 hi[i]=std::min(shape[i],lo[i]+32);
             }
-            block=file.crop(lo,hi);
+            block=source->crop(lo,hi);
         }
         return block.data[((z-lo[0])*block.shape[1]+(y-lo[1]))*block.shape[2]+(x-lo[2])];
     }
@@ -176,9 +177,9 @@ struct Field {
 
     Array plane(Count z) {
         auto [nz,ny,nx]=data.shape;
-        auto f=data.file.crop({z,0,0},{z+1,ny,nx});
+        auto f=data.source->crop({z,0,0},{z+1,ny,nx});
         if (support) {
-            auto m=support->file.crop({z,0,0},{z+1,ny,nx});
+            auto m=support->source->crop({z,0,0},{z+1,ny,nx});
             for (Count i=0;i<m.data.size();++i) {
                 check(m.data[i]==0 || m.data[i]==1,"mask must be binary");
                 if (!m.data[i]) f.data[i]=std::numeric_limits<double>::quiet_NaN();
@@ -891,10 +892,12 @@ Json estimate_hv_offset(const Path& field,const Path& mask,const Geometry& grid,
     double h,double sheet_step,const Json& settings) {
     validate_axis(axis);
     check_scale(h,sheet_step);
-    Volume data(field,grid);
+    const VolumeSource field_src=VolumeSource::open_local(field,false);
+    const VolumeSource mask_src=mask.empty()?VolumeSource{}:VolumeSource::open_local(mask,false);
+    Volume data(field_src,grid);
     std::optional<Volume> support;
-    if (!mask.empty()) {
-        support.emplace(mask,grid);
+    if (!mask_src.empty()) {
+        support.emplace(mask_src,grid);
         check(support->shape==data.shape,"mask shape differs");
     }
     Field input{data,support?&*support:nullptr};
@@ -906,7 +909,9 @@ Json estimate_hv_offset(const Path& field,const Path& mask,const Geometry& grid,
     return Json(std::move(report));
 }
 
-std::string calibrate_spiral(const Path& config,const Path& output) {
+namespace {
+std::string calibrate_spiral_impl(const Path& config,const Path& output,
+                                  const detail::StatusBatchTransport* test_transport) {
     namespace fs=std::filesystem;
     auto out=fs::absolute(output).lexically_normal();
     check(!fs::exists(out),"output exists");
@@ -914,14 +919,32 @@ std::string calibrate_spiral(const Path& config,const Path& output) {
     auto j=read_json(config);
     keys(j,{"field","mask","origin_xyz_um","spacing_xyz_um","geometry_sheet_step","corrected_field",
         "umbilicus","settings","apply_estimates","chains","fibres_afv","fibres_geometry","family",
-        "ct","ct_origin_xyz_um","ct_spacing_xyz_um","orientation","sheet_step","h","phase","hv_offset_sheets"});
+        "ct","ct_origin_xyz_um","ct_spacing_xyz_um","orientation","sheet_step","h","phase","hv_offset_sheets",
+        "cache_dir","online","max_cache_bytes"});
+    const auto base_dir=fs::absolute(config).parent_path();
+    const VolumeDefaults vol_defaults=parse_volume_defaults(j,base_dir);
     auto src=[&](const char* key) {
         auto value=j.at(key).str();
         check(!value.empty() && value.find('\0')==std::string::npos,"invalid source path");
-        return fs::absolute(config.parent_path()/value).lexically_normal();
+        return fs::absolute(base_dir/value).lexically_normal();
     };
     Object hashes;
-    for (auto key:{"field","mask","corrected_field","chains","fibres_afv","fibres_geometry","ct"})
+    const VolumeOpenOptions vol_opt{.pin_local=true,.forbidden_output=out};
+    auto open_vol=[&](const char* key,bool required) {
+        VolumeSource vs=required
+            ? VolumeSource::open_required(j,key,base_dir,vol_defaults,vol_opt,test_transport)
+            : VolumeSource::open_optional(j,key,base_dir,vol_defaults,vol_opt,test_transport);
+        if (!vs.empty()) {
+            vs.check_no_output_overlap(out);
+            hashes[key]=word(vs.digest());
+        }
+        return vs;
+    };
+    const VolumeSource field_vol=open_vol("field",true);
+    const VolumeSource mask_vol=open_vol("mask",false);
+    const VolumeSource corrected_vol=open_vol("corrected_field",false);
+    const VolumeSource ct_vol=open_vol("ct",false);
+    for (auto key:{"chains","fibres_afv","fibres_geometry"})
         if (j.has(key)) {
             auto path=src(key);
             if (fs::is_directory(path)) {
@@ -938,10 +961,10 @@ std::string calibrate_spiral(const Path& config,const Path& output) {
     Geometry grid;
     if (j.has("origin_xyz_um")) grid.origin=vector3(j.at("origin_xyz_um"));
     if (j.has("spacing_xyz_um")) grid.spacing=vector3(j.at("spacing_xyz_um"));
-    Volume data(src("field"),grid);
+    Volume data(field_vol,grid);
     std::optional<Volume> support,corrected,scan;
-    if (j.has("mask")) {
-        support.emplace(src("mask"),grid);
+    if (!mask_vol.empty()) {
+        support.emplace(mask_vol,grid);
         check(support->shape==data.shape,"mask shape differs");
     }
     Field raw{data,support?&*support:nullptr};
@@ -952,8 +975,8 @@ std::string calibrate_spiral(const Path& config,const Path& output) {
         info={{"method",word("given")},{"points",num(axis.size())}};
     } else axis=detect(raw,s,info);
     validate_axis(axis);
-    if (j.has("corrected_field")) {
-        corrected.emplace(src("corrected_field"),grid);
+    if (!corrected_vol.empty()) {
+        corrected.emplace(corrected_vol,grid);
         check(corrected->shape==data.shape,"corrected field shape differs");
     }
     Field field{corrected?*corrected:data,raw.support};
@@ -976,15 +999,16 @@ std::string calibrate_spiral(const Path& config,const Path& output) {
     } else check(!j.has("family"),"family needs fibres");
     Estimate ct_step;
     std::optional<Ct> ct;
-    if (j.has("ct")) {
+    if (!ct_vol.empty()) {
         auto frame=grid;
         if (j.has("ct_origin_xyz_um")) frame.origin=vector3(j.at("ct_origin_xyz_um"));
         if (j.has("ct_spacing_xyz_um")) frame.spacing=vector3(j.at("ct_spacing_xyz_um"));
-        scan.emplace(src("ct"),frame,3);
+        scan.emplace(ct_vol,frame,3);
         ct.emplace(*scan,field,axis,s);
         Object rep;
         ct_step=ct->sheet_step(s,rep);
-        rep["source"]=j.at("ct");
+        rep["source"]=ct_vol.is_remote()?word(ct_vol.cache()->stats().canonical_url)
+            :(j.at("ct").is_string()?j.at("ct"):j.at("ct").at("path"));
         report["ct"]=Json(std::move(rep));
     } else check(!j.has("ct_origin_xyz_um") && !j.has("ct_spacing_xyz_um"),"CT geometry needs ct");
     double chosen=geometry;
@@ -1060,8 +1084,18 @@ std::string calibrate_spiral(const Path& config,const Path& output) {
         recipe["hv_offset_sheets"]=num(offset);
     }
     check(artifact_hash(config)==digest,"config changed");
-    for (const auto& [key,hash]:hashes)
-        check(artifact_hash(src(key.c_str()))==hash.str(),"source changed");
+    field_vol.verify_pin();
+    mask_vol.verify_pin();
+    corrected_vol.verify_pin();
+    ct_vol.verify_pin();
+    for (auto key:{"chains","fibres_afv","fibres_geometry"})
+        if (j.has(key)) check(artifact_hash(src(key))==hashes.at(key).str(),"source changed");
+    Object remote_sources;
+    if (field_vol.is_remote()) remote_sources.emplace("field",field_vol.remote_receipt_json());
+    if (mask_vol.is_remote()) remote_sources.emplace("mask",mask_vol.remote_receipt_json());
+    if (corrected_vol.is_remote()) remote_sources.emplace("corrected_field",corrected_vol.remote_receipt_json());
+    if (ct_vol.is_remote()) remote_sources.emplace("ct",ct_vol.remote_receipt_json());
+    if (!remote_sources.empty()) report["remote_sources"]=Json(std::move(remote_sources));
     if (h) report["turn"]=word("turn.json");
     auto result=Json(std::move(report)).dump();
     fs::create_directories(out.parent_path());
@@ -1077,4 +1111,16 @@ std::string calibrate_spiral(const Path& config,const Path& output) {
     stage.publish(out);
     return result;
 }
+} // namespace
+
+std::string calibrate_spiral(const Path& config,const Path& output) {
+    return calibrate_spiral_impl(config,output,nullptr);
+}
+
+namespace detail {
+std::string calibrate_spiral_with_transport(const Path& config,const Path& output,
+                                            StatusBatchTransport transport) {
+    return calibrate_spiral_impl(config,output,&transport);
+}
+} // namespace detail
 } // namespace wf::flow

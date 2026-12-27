@@ -22,7 +22,7 @@ endif()
 
 add_library(wf_wf_io OBJECT
   json.cpp events.cpp events_read.cpp arrays.cpp arrays_zarr.cpp
-  fetch.cpp observations.cpp chunk_ledger.cpp retained.cpp patch_keys.cpp)
+  fetch.cpp volume_source.cpp observations.cpp chunk_ledger.cpp retained.cpp patch_keys.cpp)
 target_link_libraries(wf_wf_io PRIVATE wf_cpu OpenSSL::Crypto ZLIB::ZLIB ${CMAKE_DL_LIBS})
 if(WF_CURL)
   target_compile_definitions(wf_wf_io PRIVATE WF_CURL=1)

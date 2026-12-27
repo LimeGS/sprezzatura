@@ -7,6 +7,7 @@
 #include "wf/sampling.hpp"
 #include "wf/sheet_extract.hpp"
 #include "wf/surface_audit.hpp"
+#include "wf/volume_source.hpp"
 
 #include <cmath>
 #include <cstring>
@@ -41,16 +42,36 @@ inline Vec midpoint(Vec a, Vec b) {
 }
 inline double dot(Vec a, Vec b) { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
+inline Path resolve_manifest_path(const Path& base_dir, const std::string& raw) {
+    const Path p(raw);
+    return p.is_relative() ? (base_dir / p) : p;
+}
+
+inline void require_volume_pin_spec(const Json& src, const char* msg) {
+    check(src.is_object(), msg);
+    if (!src.has("url")) {
+        check(src.has("path") && src.has("sha256"), msg);
+    } else {
+        check(src.has("zarr_json_sha256") || src.has("zarray_sha256") || src.has("metadata_sha256"), msg);
+    }
+}
+
 struct Volume {
     wf::PhysicalGrid grid;
     Array values;
-    Volume(const Json& src, const Json& geometry) {
-        const Path path = src.at("path").str();
-        const auto s = array_shape(path);
+    Json remote_receipt;
+    Volume(const Json& src, const Json& geometry, const Path& base_dir = ".",
+           const VolumeDefaults& defaults = {},
+           const detail::StatusBatchTransport* test_transport = nullptr) {
+        const VolumeSource vs = VolumeSource::open_spec(
+            src, "multi_turn_volume", base_dir, defaults, {.pin_local = false}, test_transport);
+        const auto& s = vs.shape();
         check(s.size() == 3 && s[0] >= 2 && s[1] >= 2 && s[2] >= 2 && s[0] <= max_voxels / s[1] / s[2],
               "TRACK_3D needs a rank-three crop of at most 128 million voxels");
         grid = {{s[0], s[1], s[2]}, vec(geometry.at("origin_xyz")), vec(geometry.at("spacing_xyz"))};
-        values = load_array(path);
+        values = vs.load_all();
+        vs.verify_pin();
+        remote_receipt = vs.remote_receipt_json();
     }
     double operator()(Vec p) const { return grid.interpolate(values.data, p).value_or(NAN); }
 
@@ -1293,26 +1314,28 @@ inline void track(const Path& manifest, bool guard = false, double minimum = 0, 
     const Index rows = m.at("grid_shape").array().at(0).size_value();
     const Index cols = m.at("grid_shape").array().at(1).size_value();
     check(rows && cols && rows <= max_pixels / cols && rows <= 16384, "TRACK_3D needs a small atlas crop");
-    for (const auto* name : {"ct", "fibres", "field"}) {
-        const auto& src = m.at(name);
-        check(artifact_hash(src.at("path").str()) == src.at("sha256").str(), "Tracking source hash mismatch");
-    }
+    const Path base_dir = std::filesystem::absolute(manifest).parent_path();
+    const VolumeDefaults vol_defaults = parse_volume_defaults(m, base_dir);
+    const Path fibres_path = resolve_manifest_path(base_dir, m.at("fibres").at("path").str());
+    check(artifact_hash(fibres_path) == m.at("fibres").at("sha256").str(), "Tracking source hash mismatch");
+    require_volume_pin_spec(m.at("ct"), "Tracking source hash mismatch");
+    require_volume_pin_spec(m.at("field"), "Tracking source hash mismatch");
     std::optional<Volume> mask;
     if (guard) {
-        const auto& src = m.at("mask");
-        check(artifact_hash(src.at("path").str()) == src.at("sha256").str(), "Tracking mask hash mismatch");
-        mask.emplace(src, m.at("grid"));
+        require_volume_pin_spec(m.at("mask"), "Tracking mask hash mismatch");
+        mask.emplace(m.at("mask"), m.at("grid"), base_dir, vol_defaults);
     }
     const turn_cut::Axis axis(m);
     const auto turn = parse_turn(m.at("turn"));
     const double phase = turn_level(0, turn), step = m.at("sheet_step").number();
-    const Volume ct(m.at("ct"), m.at("ct_grid")), field(m.at("field"), m.at("grid"));
+    const Volume ct(m.at("ct"), m.at("ct_grid"), base_dir, vol_defaults);
+    const Volume field(m.at("field"), m.at("grid"), base_dir, vol_defaults);
     check(!mask || mask->values.shape == field.values.shape, "Tracking mask shape mismatch");
     const auto pitch = axis.pitch;
     for (double s : ct.grid.spacing)
         check(std::abs(pitch / s - 1) < 1e-6, "TRACK_3D needs one isotropic CT voxel per atlas pixel");
     check(std::isfinite(minimum) && minimum >= 0, "Invalid tracking threshold");
-    const Fibres fibres(ct, m.at("fibres").at("path").str(), minimum);
+    const Fibres fibres(ct, fibres_path, minimum);
     const Index n = rows * cols;
     auto [rays, covered, h, v] = read_guide(m, manifest, rows, cols, pitch, ct, fibres);
     std::vector<Branches> forward(guard ? n : 0), backward(guard ? n : 0);
@@ -1567,6 +1590,11 @@ inline void track(const Path& manifest, bool guard = false, double minimum = 0, 
         {"lost_path", number(counts[8])},
         {"edge_stretch_limit", number(1.10)}};
     if (!post_cut.is_null()) rep["post_track_cut"] = std::move(post_cut);
+    Json::Object remote_sources;
+    if (!ct.remote_receipt.is_null()) remote_sources.emplace("ct", ct.remote_receipt);
+    if (!field.remote_receipt.is_null()) remote_sources.emplace("field", field.remote_receipt);
+    if (mask && !mask->remote_receipt.is_null()) remote_sources.emplace("mask", mask->remote_receipt);
+    if (!remote_sources.empty()) rep["remote_sources"] = Json(std::move(remote_sources));
     std::cout << Json(std::move(rep)).dump() << '\n';
 }
 } // namespace track_3d

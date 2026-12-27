@@ -564,15 +564,27 @@ static void zarr_bytes(const Path& path, const Layout& layout, Span lo, Span hi,
             high[d] = std::min(box.hi[d], start[d] + layout.chunks[d]);
         }
         const auto width = high[2] - low[2];
-        const bool present = !layout.zero_fill || chunk_present(path, layout, chunk);
-        if (!present) ++absent;
-        const Bytes bytes = present ? read_chunk(path, layout, chunk) : Bytes{};
+        const bool on_disk = chunk_present(path, layout, chunk);
+        const bool confirmed_absent = !on_disk && is_confirmed_absent_chunk(path, layout, chunk);
+        const bool use_fill = !on_disk && (layout.zero_fill || confirmed_absent);
+        unsigned char fill_byte = 0;
+        if (use_fill) {
+            if (confirmed_absent && !layout.zero_fill) {
+                require(layout.has_fill_numeric &&
+                        layout.fill_numeric >= 0.0 && layout.fill_numeric <= 255.0 &&
+                        double(static_cast<unsigned char>(layout.fill_numeric)) == layout.fill_numeric,
+                        "sparse Zarr chunk requires integer uint8 fill_value");
+                fill_byte = static_cast<unsigned char>(layout.fill_numeric);
+            }
+            ++absent;
+        }
+        const Bytes bytes = use_fill ? Bytes{} : read_chunk(path, layout, chunk);
         for (auto z = low[0]; z < high[0]; ++z)
             for (auto y = low[1]; y < high[1]; ++y) {
                 auto* dst = output + ((z-box.lo[0])*box.shape[1] + (y-box.lo[1]))*box.shape[2]
                           + (low[2]-box.lo[2]);
-                if (!present) {
-                    std::fill_n(dst, width, static_cast<unsigned char>(0));
+                if (use_fill) {
+                    std::fill_n(dst, width, fill_byte);
                     continue;
                 }
                 const auto src = (z-start[0])*layout.stride[0] + (y-start[1])*layout.stride[1]

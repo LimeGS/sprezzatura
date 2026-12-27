@@ -41,8 +41,14 @@ exception. The CLI exits with a nonzero status on failure.
 
 Use a fresh output path outside the source directories. Its parent must
 exist. The command resolves relative paths from the configuration file.
-Use local NPY or Zarr v2 arrays. Keep sources immutable. Replace a path
-with `{"path":"...","sha256":"..."}` to require a specific source digest.
+Use local NPY, Zarr v2/v3 arrays, or remote cached Zarr v2/v3 objects via the
+shared `VolumeSource` helper (`{"url":"...","cache_dir":"...","online":true}`).
+Keep sources immutable. Replace a local path with `{"path":"...","sha256":"..."}`
+(or pin a remote Zarr with `zarr_json_sha256`, `zarray_sha256`, or
+`metadata_sha256`) to require a specific source digest. Top-level optional
+`cache_dir`, `online` (default `false`), and `max_cache_bytes` keys provide
+shared defaults for remote `ct`, `field`, and `mask` inputs, and remote
+provenance is recorded under `remote_sources` in `AUDIT.json`.
 Use this option with the original CT digest and the verified field digest
 when you need to check source identity. A path alone records the input
 digest but cannot identify a previously approved scan.

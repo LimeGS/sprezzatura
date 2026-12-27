@@ -17,8 +17,8 @@
     "peer_review_remediation": {
       "branch": "fix/multi-turn-peer-review",
       "baseline": "96d6547e93f8f2f9535a6df03abf34fd1e1fdc3c",
-      "scope": "native promotion of multi_turn headers, cross-tile contact audit, streaming DDA, decoupled CT sheet-lock, unbridged contact and gradual drift vetoes, triangle-connected H/V support, OBSERVED/INFERRED/FORBIDDEN states, validated vs exploratory hybrid rasters, post-tracking NO_VALID_CUT gate, remote Zarr v2/v3 streaming with local disk cache and Z-band prefetch",
-      "verified_cpu": ["workflow-multi_turn", "workflow-sheet_extract", "workflow-surface_audit", "workflow-arrays", "workflow-fetch", "workflow-turn", "workflow-calibration", "workflow-spiral", "workflow-crossings", "workflow-reconstruct", "tests/integration/track_3d.cpp", "tests/integration/colab_workflow.sh", "tests/unit/notebooks_test.sh"],
+      "scope": "native promotion of multi_turn headers, cross-tile contact audit, streaming DDA, decoupled CT sheet-lock, unbridged contact and gradual drift vetoes, triangle-connected H/V support, OBSERVED/INFERRED/FORBIDDEN states, validated vs exploratory hybrid rasters, post-tracking NO_VALID_CUT gate, unified VolumeSource helper for local and remote cached Zarr v2/v3 streaming across extract-sheet, audit-surface, calibrate-spiral, multi_turn, winding, and fibres",
+      "verified_cpu": ["workflow-multi_turn", "workflow-sheet_extract", "workflow-surface_audit", "workflow-arrays", "workflow-fetch", "workflow-turn", "workflow-calibration", "workflow-spiral", "workflow-crossings", "workflow-reconstruct", "workflow-winding_stream", "workflow-fibre_stream", "tests/integration/track_3d.cpp", "tests/integration/colab_workflow.sh", "tests/unit/notebooks_test.sh"],
       "pending": ["off-Git PHerc1447 A/B/C/D matrix (wsm_only vs wsm_fibres, baseline vs remediated)", "independent CT visual review", "Colab GPU parity"]
     },
     "pending": ["independent CT registration and winding checks", "physical sheet identity", "Colab GPU", "off-Git PHerc1447 A/B/C/D matrix"]

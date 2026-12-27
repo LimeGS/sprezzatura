@@ -91,19 +91,21 @@ inline Index export_mesh(Surface& s) {
 
 inline void run(const Path& manifest, double minimum) {
     const auto m = read_json(manifest);
-    for (const auto name : {"ct", "fibres", "field"}) {
-        const auto& f = m.at(name);
-        check(artifact_hash(f.at("path").str()) == f.at("sha256").str(), "CT extraction input hash mismatch");
-    }
+    const Path base_dir = std::filesystem::absolute(manifest).parent_path();
+    const VolumeDefaults vol_defaults = parse_volume_defaults(m, base_dir);
+    const Path fibres_path = resolve_manifest_path(base_dir, m.at("fibres").at("path").str());
+    check(artifact_hash(fibres_path) == m.at("fibres").at("sha256").str(), "CT extraction input hash mismatch");
+    require_volume_pin_spec(m.at("ct"), "CT extraction input hash mismatch");
+    require_volume_pin_spec(m.at("field"), "CT extraction input hash mismatch");
     const auto rows = m.at("grid_shape").array().at(0).size_value();
     const auto cols = m.at("grid_shape").array().at(1).size_value();
     check(rows && cols && rows <= max_pixels / cols && rows <= 16384, "Crop the atlas for CT extraction");
     check(std::isfinite(minimum) && minimum >= 0, "Invalid CT minimum");
-    const Volume ct(m.at("ct"), m.at("ct_grid"));
-    const Fibres hv(ct, m.at("fibres").at("path").str(), minimum);
+    const Volume ct(m.at("ct"), m.at("ct_grid"), base_dir, vol_defaults);
+    const Fibres hv(ct, fibres_path, minimum);
     Surface s(ct, hv, hv.floor);
     const auto samples = export_mesh(s);
-    const Volume field(m.at("field"), m.at("grid"));
+    const Volume field(m.at("field"), m.at("grid"), base_dir, vol_defaults);
     const turn_cut::Axis axis(m);
     const auto turn = parse_turn(m.at("turn"));
     const double step = m.at("sheet_step").number(), phase = turn_level(0, turn);
@@ -208,22 +210,25 @@ inline void run(const Path& manifest, double minimum) {
     save_array("material_ct.npy", ct_image, "<f4");
     DistortionStats dist_stats;
     const auto moved = flatten(xyz, ct_image, risk, rays, ct, hv.floor, field, axis, step, phase, &code, 1.10, &dist_stats);
-    std::cout << Json(Json::Object{
-                     {"schema", Json(std::string("sprezzatura-ct-surfaces-v1"))},
-                     {"manifest_sha256", Json(artifact_hash(manifest))},
-                     {"physical_acceptance", Json(false)},
-                     {"ct_floor", number(hv.floor)},
-                     {"samples", number(samples)},
-                     {"bridges", number(s.bridges)},
-                     {"air_candidates", number(air_candidates)},
-                     {"covered", number(covered)},
-                     {"mapped", number(mapped)},
-                     {"retained", number(retained)},
-                     {"local", number(local)},
-                     {"triangles", number(dist_stats.triangles)},
-                     {"distortion_p95", std::isfinite(dist_stats.p95) ? number(dist_stats.p95) : Json{}},
-                     {"moved", number(moved)}})
-                     .dump()
-              << '\n';
+    Json::Object rep{
+        {"schema", Json(std::string("sprezzatura-ct-surfaces-v1"))},
+        {"manifest_sha256", Json(artifact_hash(manifest))},
+        {"physical_acceptance", Json(false)},
+        {"ct_floor", number(hv.floor)},
+        {"samples", number(samples)},
+        {"bridges", number(s.bridges)},
+        {"air_candidates", number(air_candidates)},
+        {"covered", number(covered)},
+        {"mapped", number(mapped)},
+        {"retained", number(retained)},
+        {"local", number(local)},
+        {"triangles", number(dist_stats.triangles)},
+        {"distortion_p95", std::isfinite(dist_stats.p95) ? number(dist_stats.p95) : Json{}},
+        {"moved", number(moved)}};
+    Json::Object remote_sources;
+    if (!ct.remote_receipt.is_null()) remote_sources.emplace("ct", ct.remote_receipt);
+    if (!field.remote_receipt.is_null()) remote_sources.emplace("field", field.remote_receipt);
+    if (!remote_sources.empty()) rep["remote_sources"] = Json(std::move(remote_sources));
+    std::cout << Json(std::move(rep)).dump() << '\n';
 }
 } // namespace ct_surfaces

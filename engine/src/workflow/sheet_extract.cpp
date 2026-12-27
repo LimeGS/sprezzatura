@@ -1,5 +1,6 @@
 #include "wf/sheet_extract.hpp"
 #include "wf/fetch.hpp"
+#include "wf/volume_source.hpp"
 #include "wf/arrays.hpp"
 #include "wf/disk.hpp"
 #include "wf/json.hpp"
@@ -6365,17 +6366,9 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 "schema must be sprezzatura-sheet-extract-v1");
 
     const std::string cfg_sha = file_hash(abs_cfg);
-    Path default_cache_dir;
-    if (cfg.has("cache_dir")) {
-        const std::string& cd = cfg.at("cache_dir").str();
-        require_arg(!cd.empty(), "cache_dir must not be empty");
-        default_cache_dir = base / cd;
-    }
-    const bool default_online = read_bool(cfg, "online", false);
-    const std::size_t default_max_cache_bytes = read_size(cfg, "max_cache_bytes", 0);
+    const VolumeDefaults vol_defaults = parse_volume_defaults(cfg, base);
 
     std::map<Path, std::string> pins;
-    std::map<std::string, std::unique_ptr<ZarrCache>> remote_caches;
     auto resolve_pin = [&](const char* key) -> Path {
         if (!cfg.has(key)) return {};
         const auto& spec = cfg.at(key);
@@ -6393,62 +6386,25 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         pins[raw] = actual;
         return raw;
     };
-    auto resolve_volume = [&](const char* key) -> Path {
-        if (!cfg.has(key)) return {};
-        const auto& spec = cfg.at(key);
-        if (!spec.is_object() || !spec.has("url")) return resolve_pin(key);
-        check_keys(spec,
-                   {"url", "cache_dir", "zarr_json_sha256", "zarray_sha256", "metadata_sha256",
-                    "format", "online", "max_cache_bytes", "allow_sparse_404"},
-                   key);
-        RemoteZarrOptions ropt;
-        ropt.url = spec.at("url").str();
-        if (spec.has("cache_dir")) {
-            const std::string& cd = spec.at("cache_dir").str();
-            require_arg(!cd.empty(), std::string("cache_dir must not be empty for remote input '") + key + "'");
-            ropt.cache_dir = base / cd;
-        } else {
-            ropt.cache_dir = default_cache_dir;
-        }
-        require_arg(!ropt.cache_dir.empty(),
-                    std::string("remote Zarr input '") + key + "' requires cache_dir (inline or top-level)");
-        ropt.format = read_str(spec, "format", "auto");
-        ropt.online = read_bool(spec, "online", default_online);
-        ropt.max_cache_bytes = read_size(spec, "max_cache_bytes", default_max_cache_bytes);
-        ropt.allow_sparse_404 = read_bool(spec, "allow_sparse_404", true);
-        int pin_count = 0;
-        if (spec.has("zarr_json_sha256")) {
-            ropt.metadata_sha256 = spec.at("zarr_json_sha256").str();
-            if (ropt.format == "auto") ropt.format = "v3";
-            ++pin_count;
-        }
-        if (spec.has("zarray_sha256")) {
-            ropt.metadata_sha256 = spec.at("zarray_sha256").str();
-            if (ropt.format == "auto") ropt.format = "v2";
-            ++pin_count;
-        }
-        if (spec.has("metadata_sha256")) {
-            ropt.metadata_sha256 = spec.at("metadata_sha256").str();
-            ++pin_count;
-        }
-        require_arg(pin_count <= 1,
-                    std::string("specify at most one metadata SHA-256 key for remote input '") + key + "'");
-        auto cache = test_transport ? std::make_unique<ZarrCache>(ropt, *test_transport)
-                                    : std::make_unique<ZarrCache>(ropt);
-        const Path root = cache->local_root();
-        remote_caches.emplace(key, std::move(cache));
-        return root;
-    };
 
-    const Path field_path = resolve_volume("field");
-    const Path mask_path = resolve_volume("mask");
-    const Path ct_path = resolve_volume("ct");
-    const Path prob_path = resolve_volume("surface_prob");
+    const VolumeOpenOptions vol_opt{.pin_local = true, .forbidden_output = output};
+    const VolumeSource field_vol =
+        VolumeSource::open_required(cfg, "field", base, vol_defaults, vol_opt, test_transport);
+    const VolumeSource mask_vol =
+        VolumeSource::open_optional(cfg, "mask", base, vol_defaults, vol_opt, test_transport);
+    const VolumeSource ct_vol =
+        VolumeSource::open_optional(cfg, "ct", base, vol_defaults, vol_opt, test_transport);
+    const VolumeSource prob_vol =
+        VolumeSource::open_optional(cfg, "surface_prob", base, vol_defaults, vol_opt, test_transport);
+    const Path field_path = field_vol.path();
+    const Path mask_path = mask_vol.path();
+    const Path ct_path = ct_vol.path();
+    const Path prob_path = prob_vol.path();
     const Path fibres_path = resolve_pin("fibres");
-    ZarrCache* field_cache = remote_caches.contains("field") ? remote_caches.at("field").get() : nullptr;
-    ZarrCache* mask_cache = remote_caches.contains("mask") ? remote_caches.at("mask").get() : nullptr;
-    ZarrCache* ct_cache = remote_caches.contains("ct") ? remote_caches.at("ct").get() : nullptr;
-    ZarrCache* prob_cache = remote_caches.contains("surface_prob") ? remote_caches.at("surface_prob").get() : nullptr;
+    ZarrCache* field_cache = field_vol.cache();
+    ZarrCache* mask_cache = mask_vol.cache();
+    ZarrCache* ct_cache = ct_vol.cache();
+    ZarrCache* prob_cache = prob_vol.cache();
     Path surface_cuda_path = resolve_pin("surface_cuda");
     if (surface_cuda_path.empty()) surface_cuda_path = detail::resolve_env_library("WF_SURFACE_CUDA_LIBRARY");
     Path cudss_path = resolve_pin("cudss");
@@ -7452,7 +7408,10 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             }
             z_bands_json.push_back(Json(std::move(b_obj)));
         }
-        for (auto& [k, rc] : remote_caches) rc->wait_prefetch();
+        field_vol.wait_prefetch();
+        mask_vol.wait_prefetch();
+        ct_vol.wait_prefetch();
+        prob_vol.wait_prefetch();
         lock_report.shift_um_median = percentile(all_shifts_med, 0.5);
         lock_report.shift_um_p95 = percentile(all_shifts_p95, 0.95);
         lock_report.pixel_shift_um_p95 = percentile(all_px_p95, 0.95);
@@ -7578,20 +7537,19 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         input_hashes[p.string()] = Json(d);
     }
     Json::Object remote_json;
-    for (const auto& [name, rc] : remote_caches) {
-        rc->verify_metadata_pin();
-        const ZarrCacheStats st = rc->stats();
-        remote_json[name] = Json(Json::Object{
-            {"url", Json(st.canonical_url)},
-            {"format", Json(st.format)},
-            {"metadata_sha256", Json(st.metadata_sha256)},
-            {"local_cache_root", Json(st.local_root.string())},
-            {"chunks_hit", json_size(st.chunks_hit)},
-            {"chunks_downloaded", json_size(st.chunks_downloaded)},
-            {"chunks_absent", json_size(st.chunks_absent)},
-            {"bytes_downloaded", json_size(st.bytes_downloaded)},
-        });
-    }
+    auto record_vol = [&](const char* name, const VolumeSource& vs) {
+        if (vs.empty()) return;
+        vs.verify_pin();
+        if (vs.is_remote()) {
+            remote_json[name] = vs.remote_receipt_json();
+        } else {
+            input_hashes[vs.path().string()] = Json(vs.local_sha256());
+        }
+    };
+    record_vol("field", field_vol);
+    record_vol("mask", mask_vol);
+    record_vol("ct", ct_vol);
+    record_vol("surface_prob", prob_vol);
 
     Json::Object receipt{
         {"schema", Json(std::string("sprezzatura-sheet-extract-v1"))},

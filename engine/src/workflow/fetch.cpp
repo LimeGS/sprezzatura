@@ -1204,6 +1204,8 @@ struct ZarrCache::Impl {
     std::string separator = "/";
     bool prefix_c = false;
     bool has_fill = false;
+    bool byte_compatible = false;
+    std::unique_ptr<ArrayReader> byte_reader;
 
     mutable std::mutex io_mu;
     std::condition_variable io_cv;
@@ -1298,6 +1300,15 @@ struct ZarrCache::Impl {
             require(separator == "/" || separator == ".", "invalid Zarr chunk separator");
             has_fill = meta.has("fill_value");
             format = "v3";
+            byte_compatible = meta.has("data_type") && meta.at("data_type").str() == "uint8";
+            if (byte_compatible && meta.has("codecs")) {
+                for (const auto& c : meta.at("codecs").array()) {
+                    if (c.has("name") && c.at("name").str() == "transpose") {
+                        byte_compatible = false;
+                        break;
+                    }
+                }
+            }
         } else {
             require(meta.at("zarr_format").integer() == 2, "expected Zarr v2 metadata");
             const auto& sh = meta.at("shape").array();
@@ -1316,6 +1327,9 @@ struct ZarrCache::Impl {
                          meta.at("fill_value").str() == "Infinity" ||
                          meta.at("fill_value").str() == "-Infinity"));
             format = "v2";
+            const std::string dt = meta.has("dtype") ? meta.at("dtype").str() : std::string{};
+            const std::string ord = meta.has("order") ? meta.at("order").str() : std::string("C");
+            byte_compatible = (dt == "|u1" || dt == "u1") && ord == "C";
         }
         for (std::size_t d = 0; d < 3; ++d) {
             require(shape[d] > 0 && chunks[d] > 0, "remote Zarr dimensions must be positive");
@@ -1327,10 +1341,12 @@ struct ZarrCache::Impl {
         if (newly_published) {
             publish_replace(staging_dir, target, raw, true);
         }
-        // Validate full codec / dtype support through native array_shape(); clean up on failure.
+        // Validate full codec / dtype support through native ArrayReader; clean up on failure.
         try {
-            require(array_shape(local_root) == shape, "cached Zarr metadata failed native validation");
+            byte_reader = std::make_unique<ArrayReader>(local_root);
+            require(byte_reader->shape() == shape, "cached Zarr metadata failed native validation");
         } catch (...) {
+            byte_reader.reset();
             if (newly_published) (void)::unlink(target.c_str());
             throw;
         }
@@ -1536,6 +1552,30 @@ struct ZarrCache::Impl {
         }
     }
 
+    void bytes_pinned(Shape lo, Shape hi, unsigned char* output) {
+        require(byte_compatible, "expected a C-order rank-three uint8 Zarr array");
+        const auto all_keys = keys_for_crop(lo, hi);
+        struct PinGuard {
+            std::mutex& mu;
+            std::map<std::string, std::size_t>& pins;
+            const std::vector<std::string>& keys;
+            PinGuard(std::mutex& m, std::map<std::string, std::size_t>& p, const std::vector<std::string>& k)
+                : mu(m), pins(p), keys(k) {
+                std::lock_guard<std::mutex> lk(mu);
+                for (const auto& s : keys) ++pins[s];
+            }
+            ~PinGuard() {
+                std::lock_guard<std::mutex> lk(mu);
+                for (const auto& s : keys) {
+                    auto it = pins.find(s);
+                    if (it != pins.end() && --it->second == 0) pins.erase(it);
+                }
+            }
+        } pin_guard(io_mu, active_pins, all_keys);
+        ensure_crop(lo, hi, true);
+        byte_reader->bytes(lo, hi, output);
+    }
+
     Array crop_pinned(Shape lo, Shape hi) {
         const auto all_keys = keys_for_crop(lo, hi);
         struct PinGuard {
@@ -1617,9 +1657,17 @@ Array ZarrCache::crop(Shape lo, Shape hi) {
     return impl_->crop_pinned(lo, hi);
 }
 
+void ZarrCache::bytes(Shape lo, Shape hi, unsigned char* output) {
+    impl_->bytes_pinned(lo, hi, output);
+}
+
 void ZarrCache::verify_metadata_pin() const {
     const std::string raw = contents(impl_->local_root / impl_->meta_filename, metadata_limit);
     require(sha256(raw) == impl_->meta_sha256, "cached Zarr metadata changed during execution");
+}
+
+std::size_t ZarrCache::absent_chunk_reads() const {
+    return impl_->byte_reader ? impl_->byte_reader->absent_chunk_reads() : 0;
 }
 
 ZarrCacheStats ZarrCache::stats() const {

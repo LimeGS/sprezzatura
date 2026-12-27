@@ -64,15 +64,19 @@ inline void run(const Path& manifest, const Path& base, const Path& material, do
     const Index cols = m.at("grid_shape").array().at(1).size_value();
     check(rows && cols && rows <= max_pixels / cols && rows <= 16384, "Invalid hybrid crop");
     const Index n = rows * cols;
-    for (auto name : {"ct", "field", "mask", "fibres"}) {
-        const auto& src = m.at(name);
-        check(artifact_hash(src.at("path").str()) == src.at("sha256").str(), "Hybrid source mismatch");
-    }
+    const Path base_dir = std::filesystem::absolute(manifest).parent_path();
+    const VolumeDefaults vol_defaults = parse_volume_defaults(m, base_dir);
+    const Path fibres_path = resolve_manifest_path(base_dir, m.at("fibres").at("path").str());
+    check(artifact_hash(fibres_path) == m.at("fibres").at("sha256").str(), "Hybrid source mismatch");
+    require_volume_pin_spec(m.at("ct"), "Hybrid source mismatch");
+    require_volume_pin_spec(m.at("field"), "Hybrid source mismatch");
+    require_volume_pin_spec(m.at("mask"), "Hybrid source mismatch");
     const turn_cut::Axis axis(m);
     const double pitch = axis.pitch, step = m.at("sheet_step").number(), phase = turn_level(0, parse_turn(m.at("turn")));
-    const Volume ct(m.at("ct"), m.at("ct_grid")), field(m.at("field"), m.at("grid"));
-    const Volume mask(m.at("mask"), m.at("grid"));
-    const Fibres hv(ct, m.at("fibres").at("path").str(), floor);
+    const Volume ct(m.at("ct"), m.at("ct_grid"), base_dir, vol_defaults);
+    const Volume field(m.at("field"), m.at("grid"), base_dir, vol_defaults);
+    const Volume mask(m.at("mask"), m.at("grid"), base_dir, vol_defaults);
+    const Fibres hv(ct, fibres_path, floor);
     std::vector<Vec> normals(n);
     auto [rays, covered, h, v] = read_guide(m, manifest, rows, cols, pitch, ct, hv, &normals);
     auto read = [&](const Path& path, bool xyz = false) {
@@ -290,6 +294,11 @@ inline void run(const Path& manifest, const Path& base, const Path& material, do
         {"distortion_p99", std::isfinite(dist_stats.p99) ? number(dist_stats.p99) : Json{}},
         {"distortion_max", std::isfinite(dist_stats.max_val) ? number(dist_stats.max_val) : Json{}}};
     if (!post_cut.is_null()) rep["post_track_cut"] = std::move(post_cut);
+    Json::Object remote_sources;
+    if (!ct.remote_receipt.is_null()) remote_sources.emplace("ct", ct.remote_receipt);
+    if (!field.remote_receipt.is_null()) remote_sources.emplace("field", field.remote_receipt);
+    if (!mask.remote_receipt.is_null()) remote_sources.emplace("mask", mask.remote_receipt);
+    if (!remote_sources.empty()) rep["remote_sources"] = Json(std::move(remote_sources));
     std::cout << Json(std::move(rep)).dump() << '\n';
 }
 } // namespace hybrid

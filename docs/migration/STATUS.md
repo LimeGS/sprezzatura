@@ -6,6 +6,29 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- [Complete fibre segments](../../python/sprezzatura/benchmarks/fibre_curation/README.md#segment-texture-contract)
+  at `a421dfc` reproduced the 31 Dataset004 masks at `f721e91`.
+  The same 136 CT-only WSM tiles support the reference. No M7 input
+  was used. The new stage tracks 3D CT texture from both ends of each
+  unbranched segment. It assessed 76.65% of previously kept length.
+  Coverage fell from 43.1313% to 43.0701%. The 2,520 withdrawals span
+  19.911 mm in 874 runs. Of these centres, 1,783 also failed at one
+  or both additional sampling radii. These measurements share CT data.
+  On matched controls, accepted transfers fell from 287 to 253 of
+  2,471 at 24 bins and from 484 to 428 of 2,333 at 36 bins. Straight
+  transfers stayed at 10 of 2,493. The same five unmodified controls
+  lost supervision in both gradual cohorts. Of 2,266 previously kept
+  originals, 1,942 were assessable. The five withdrawals indicate
+  possible false rejections. One repeated at both additional radii.
+  All four prior directed transfers were assessable but still passed
+  at all three radii. They represent three distinct pairs.
+  These development controls cannot measure physical false positives.
+  The 19,296 control cores matched. Reversal preserved scores for
+  1,777,180 previously kept bins and 3,194 active directed controls.
+  The 38 benchmark tests and independent scientific review passed.
+  Fast, pilot and package checks passed. Qualification was inspected
+  in plan mode only.
+
 - [Competing fibre identities](../../python/sprezzatura/benchmarks/fibre_curation/README.md#fibre-identity-hypotheses-contract)
   at `ebdb0d8` replayed `c6f4c7c` on all 31 Dataset004 cubes with the
   same 136 CT-only WSM tiles and no M7. The tracker compared the through

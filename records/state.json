@@ -1,4 +1,119 @@
 {
+  "fibre_segments": {
+    "baseline": "f721e914942b055eb96b3b00417d52a047fdacbd",
+    "implementation": "a421dfcaedccd04d9d5c9c8f074040655a4b9b40",
+    "scope": "Dataset004, 31 CT/NML cubes, 136 CT-only WSM tiles, no M7",
+    "wsm_sha256": "f4a8747c12cf499ead3cb25ece58ee812b20f88eb102768046b8b601c720e0d9",
+    "primary_radius_voxels": 2.5,
+    "other_radii_voxels": [
+      1.5,
+      3.5
+    ],
+    "observations": {
+      "kept_m": 14.018422,
+      "withdrawn_mm": 19.91128,
+      "percent": {
+        "previous_keep": 43.1313,
+        "keep": 43.07012,
+        "unknown": 54.14922,
+        "review": 2.78065
+      },
+      "assessed_percent_of_previous_keep": 76.65317,
+      "real": {
+        "previously_kept_bins": 1777180,
+        "assessed_bins": 1361956,
+        "withdrawn_bins": 2520,
+        "runs": 874,
+        "chains": 684,
+        "also_withdrawn_at_another_radius": 1783,
+        "withdrawn_at_all_radii": 510
+      },
+      "controls": {
+        "gradual_transfers": {
+          "n": 2471,
+          "previous": 287,
+          "assessed": 231,
+          "removed": 34
+        },
+        "gradual_originals": {
+          "n": 2471,
+          "previous": 1812,
+          "assessed": 1532,
+          "removed": 5
+        },
+        "extended_transfers": {
+          "n": 2333,
+          "previous": 484,
+          "assessed": 404,
+          "removed": 56
+        },
+        "extended_originals": {
+          "n": 2333,
+          "previous": 1707,
+          "assessed": 1439,
+          "removed": 5
+        },
+        "switched_transfers": {
+          "n": 2493,
+          "previous": 10,
+          "assessed": 5,
+          "removed": 0
+        },
+        "switched_originals": {
+          "n": 2493,
+          "previous": 1798,
+          "assessed": 1523,
+          "removed": 5
+        },
+        "all_originals": {
+          "n": 4824,
+          "previous": 2266,
+          "assessed": 1942,
+          "removed": 5
+        }
+      },
+      "previous_cases": {
+        "directed": 4,
+        "unique_pairs": 3,
+        "assessed": 4,
+        "still_accepted": 4
+      },
+      "withdrawn_originals_at_all_radii": 1
+    },
+    "physical_false_positive_rate": null,
+    "physical_acceptance": false,
+    "evidence_local": {
+      "identity/multiscale/reference/recovery/fields.csv": "0b07466feeaa99821c9eb5a37e96dd896018031bdd9d42ed49590f535abf939d",
+      "summary.json": "67a60367aa132c295ab86c5e5d41d39b5a8fe68f7caa774ded759a0b7752276b",
+      "controls.csv": "8cc57a08d090029774dae9ce2fb81f083d909f192acab7fc2ab64c628f999de0",
+      "prior_cases.csv": "ea1086b6b481aa88da3c245b62225073c11ea5b8be73187c5f079f4bd86b00b2",
+      "cubes.csv": "4f77e54a83ae916fd9821f365ddc73684afe7069a920c4b16d0d0972a0baf556",
+      "radius-1.5/summary.json": "1632d16ecdf364fae20de1213ab05346fe45f8e37ff34e25ff675815fe500a35",
+      "radius-1.5/controls.csv": "688b90cef0362084a694d2540bbf9287760b9e9b638c3526a4787ba44d745763",
+      "radius-1.5/prior_cases.csv": "c5393a1bb8070f7211351816d94391960549364da8ff2ed486e67d9d18d3bbd3",
+      "radius-1.5/cubes.csv": "ba88251a649275c83e34d8018b731cdbe736b33c90c433852bf41954fc7150d4",
+      "radius-3.5/summary.json": "524fcf8c424251080908392622bf373de65fe181575ba77795f243add48e558e",
+      "radius-3.5/controls.csv": "6cd1eb5e1a576f2a7c130ee4d0bb0b8220e2779bac531c9ebed9b67e4430c4e2",
+      "radius-3.5/prior_cases.csv": "3e2df5c0cd02076f900b4a19e96a833ffe8cda3550901c8cab7f83b85ac91745",
+      "radius-3.5/cubes.csv": "1b8de706732c7f1c1b15d14b33a64bd89bf7a1e92cf3ff23e21bf5b9de97b9b3"
+    },
+    "checks": [
+      "38 benchmark tests",
+      "19,296 control cores",
+      "1,777,180 annotation and 3,194 control reversals",
+      "2,261 shared original controls",
+      "make check-fast",
+      "make verify-pilot",
+      "make test-packages",
+      "make qualify PLAN=1",
+      "independent scientific diff review"
+    ],
+    "pending": [
+      "independent physical adjudication",
+      "four directed transfers",
+      "training impact"
+    ]
+  },
   "fibre_identity": {
     "baseline": "c6f4c7cde3dd30979355637e0189d0e18f3565aa",
     "implementation": "ebdb0d8be8f4947d14793cc39b982f3c641c3ecd",

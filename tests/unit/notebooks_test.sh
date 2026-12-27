@@ -22,6 +22,7 @@ diff -u <(printf 'notebooks/%s.ipynb\n' "${books[@]}"; printf '%s\n' "$sdk"/prep
 commands=$(jq -r '.commands[].command | join(" ")' apps/native/catalogue.json)
 colab=https://colab.research.google.com/github/LimeGS/sprezzatura/blob/main
 bash -n notebooks/common.sh
+bash -n notebooks/joint.sh
 
 prose() {
     local file=$1 text=$2 link

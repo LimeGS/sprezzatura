@@ -88,7 +88,12 @@ setup() {
                 fi
             done
         fi
-        key=$(git rev-parse --short=12 HEAD)
+        # Colab also accepts an unpacked source archive. Bind local joint builds
+        # to their sources so edits at the same Git revision invalidate old binaries.
+        if [[ ${MULTI_TURN:-false} == true ]] || ! key=$(git rev-parse --short=12 HEAD 2>/dev/null); then
+            key=src-$(find CMakeLists.txt engine apps/native benchmarks/paris4 notebooks -type f -print0 |
+                LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
+        fi
         key=$key-$(uname -m)-$tag-$slim
         cache=$DRIVE_ROOT/_cache/bin/$key
         local build=$PWD/build/colab-$key trust=$PWD/build/notebooks/$key.sha256
@@ -171,7 +176,10 @@ setup() {
         SPREZZATURA_BIN=$(realpath -e "$SPREZZATURA_BIN")
         fixture=$PWD/build/notebooks/fixtures
         local lib=${SPREZZATURA_BIN%/*}
-        if [[ ! -x $fixture || notebooks/fixtures.cpp -nt $fixture ||
+        if [[ ! -x $fixture || notebooks/fixtures.cpp -nt $fixture || notebooks/turn_maps.hpp -nt $fixture ||
+              notebooks/turn_cut.hpp -nt $fixture || notebooks/track_3d.hpp -nt $fixture ||
+              notebooks/paired_bands.hpp -nt $fixture || notebooks/ct_surfaces.hpp -nt $fixture ||
+              notebooks/ct_raster.hpp -nt $fixture || notebooks/hybrid.hpp -nt $fixture ||
               $lib/engine/src/workflow/libwf_workflow.a -nt $fixture ]]; then
             compile "$lib" "$fixture"
         fi
@@ -182,7 +190,7 @@ setup() {
     printf '%s\n' "$SPREZZATURA_BIN" "$fixture" "$runtime" > "$state.bin"
 }
 compile() {
-    "${CXX:-c++}" -std=c++20 -Wall -Wextra -Werror -Iengine/include notebooks/fixtures.cpp \
+    "${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror -Iengine/include notebooks/fixtures.cpp \
         "$1/engine/src/workflow/libwf_workflow.a" "$1/libwf_cpu.a" \
         -lz -lcrypto -ldl -lpng -ltiff -lsqlite3 -pthread -o "$2"
 }
@@ -197,6 +205,12 @@ case $1 in
     03-1) keys='FIELD_HANDOFF CALIBRATION_JSON TARGET_LEVELS SHEET_STEP PITCH_UM OFFSETS_UM Z_BAND_PLANES Z_OVERLAP_PLANES SHEET_LOCK SURFACE_PRECISION MAX_ERROR_SHEETS MAX_STRETCH BUILD_PYRAMID BENCHMARK_SECONDS' ;;
     *) fail 'Unknown notebook' ;;
 esac
+if [[ $1 == 00-1 || $1 == 03-1 ]]; then
+    keys="$keys MULTI_TURN TURN_START TURN_END SPIRAL_DIR TURN_H TURN_PHASE HV_HANDOFF JOINT_Z_RANGE JOINT_TILE_SIDE JOINT_CONTINUOUS LOCAL_CALIBRATION ADAPTIVE_HV BORDER_WEIGHT HV_WEIGHT GUIDE_SIGMA CUT_MODE TRACK_3D TRACK_GUARD TRACK_CT_FLOOR TRACK_RECOVER TRACK_RECOVER_LIMIT TRACK_PAIR CT_FIRST HYBRID"
+    if [[ $1 == 00-1 ]]; then keys="$keys MAX_ERROR_SHEETS MAX_STRETCH"; fi
+    joint_rules=$PWD/notebooks/joint_quality.jq
+    source notebooks/joint.sh
+fi
 keys="DRIVE_ROOT SCROLL_ID SCAN_ID SYNTHETIC_SMOKE $keys"
 declare -A seen=()
 while IFS= read -r setting || [[ -n $setting ]]; do
@@ -209,7 +223,27 @@ while IFS= read -r setting || [[ -n $setting ]]; do
     if [[ $name == SPREZZATURA_* && -z $value && -n ${!name:-} ]]; then continue; fi
     export "$name=$value"
 done < "$state.params"
+if [[ ! -v seen[TRACK_3D] ]]; then TRACK_3D=false; seen[TRACK_3D]=1; fi
+if [[ ! -v seen[HYBRID] ]]; then HYBRID=false; seen[HYBRID]=1; fi
+if [[ ! -v seen[CT_FIRST] ]]; then CT_FIRST=false; seen[CT_FIRST]=1; fi
+if [[ ! -v seen[TRACK_PAIR] ]]; then TRACK_PAIR=false; seen[TRACK_PAIR]=1; fi
+if [[ ! -v seen[TRACK_RECOVER_LIMIT] ]]; then TRACK_RECOVER_LIMIT=0.02; seen[TRACK_RECOVER_LIMIT]=1; fi
+if [[ ! -v seen[TRACK_RECOVER] ]]; then TRACK_RECOVER=false; seen[TRACK_RECOVER]=1; fi
+if [[ ! -v seen[TRACK_CT_FLOOR] ]]; then TRACK_CT_FLOOR=0; seen[TRACK_CT_FLOOR]=1; fi
+if [[ ! -v seen[TRACK_GUARD] ]]; then TRACK_GUARD=true; seen[TRACK_GUARD]=1; fi
 for name in $keys; do [[ -v seen[$name] ]] || fail "Missing setting: $name"; done
+if [[ $1 == 00-1 || $1 == 03-1 ]]; then
+    [[ $MULTI_TURN == true || $MULTI_TURN == false ]] || fail 'Invalid MULTI_TURN'
+    [[ $TRACK_3D == false || ( $TRACK_3D == true && $MULTI_TURN == true ) ]] || fail 'Use TRACK_3D=true only with MULTI_TURN=true'
+    [[ $TRACK_CT_FLOOR =~ ^[0-9]+([.][0-9]+)?$ ]] || fail 'Use a nonnegative TRACK_CT_FLOOR'
+    [[ $HYBRID == false || ( $HYBRID == true && $MULTI_TURN == true ) ]] || fail 'Use HYBRID=true only with MULTI_TURN=true'
+    [[ $CT_FIRST == false || ( $CT_FIRST == true && $MULTI_TURN == true ) ]] || fail 'Use CT_FIRST=true only with MULTI_TURN=true'
+    [[ $TRACK_PAIR == true || $TRACK_PAIR == false ]] || fail 'Use a boolean TRACK_PAIR'
+    [[ $TRACK_RECOVER_LIMIT == 0.02 || $TRACK_RECOVER_LIMIT == 0.06 ]] || fail 'Use TRACK_RECOVER_LIMIT of 0.02 or 0.06'
+    [[ $TRACK_RECOVER == true || $TRACK_RECOVER == false ]] || fail 'Use a boolean TRACK_RECOVER'
+    [[ $TRACK_GUARD == true || $TRACK_GUARD == false ]] || fail 'Use a boolean TRACK_GUARD'
+    [[ $CUT_MODE == auto || $CUT_MODE == positive_x ]] || fail 'Use auto or positive_x for CUT_MODE'
+fi
 if [[ $1 == 04-1 ]]; then
     case $FLATTEN_METHOD in lscm|slim|spiral) ;; *) fail 'Invalid FLATTEN_METHOD' ;; esac
 fi

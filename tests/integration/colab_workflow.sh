@@ -10,6 +10,11 @@ scratch=$(mktemp -d "$root/build/notebook checks.XXXXXXXX")
 trap 'rm -rf "$scratch"' EXIT
 ln -s "$root/notebooks" "$root/engine" "$scratch/"
 cd "$scratch"
+lib=${SPREZZATURA_BIN%/*}
+"${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror -Iengine/include -Inotebooks \
+    "$root/tests/integration/track_3d.cpp" "$lib/engine/src/workflow/libwf_workflow.a" "$lib/libwf_cpu.a" \
+    -lz -lcrypto -ldl -lpng -ltiff -lsqlite3 -pthread -o track-cases
+./track-cases
 
 cell() {
     jq -er --arg id "$1" '.cells[] | select(.id==$id and .cell_type=="code") |
@@ -237,6 +242,165 @@ sweeps() {
     cell run-scroll-tiles-and-merge
     [[ -s $previous/complete/receipt.json ]]
 }
+joint() (
+    local id=$1 joint_dir qc input relative
+    settings MULTI_TURN=true
+    if [[ $id == audit-and-plot ]]; then
+        settings TURN_H=-1 Z_BAND_PLANES=10 Z_OVERLAP_PLANES=6
+    else
+        settings BUILD_PYRAMID=false
+        # The first turn ends at column 160. Put the next column in a different tile.
+        settings JOINT_TILE_SIDE=161
+    fi
+    cell extract-sheets
+    work=$(< "$state.work")
+    joint_dir=$work/$(cut -d' ' -f1 "$work/joint.current")
+    cell "$id"
+    qc=$(echo "$joint_dir"/quality.*)
+    jq -e '.status=="NUMERICAL_CHECKS_PASSED" and .physical_acceptance==false and .zero_layer_round_trip
+        and .cut.mode=="auto" and .cut.candidates==361 and .cut.selected_eligible
+        and (.cut.positive_x_joins|length)==2 and all(.joins[]; .bend_samples>0 and .mean_min_support==1)
+        and .extraction.adaptive_hv and .extraction.local_calibration and .extraction.require_mask==false
+        and .extraction.accepted_probes>0 and .extraction.max_guide_correction_sheets>0
+        and .extraction.max_guide_correction_sheets<=0.015 and .extraction.border_faces>0
+        and (.turns|length)==3 and (.joins|length)==2 and all(.joins[]; .joined_rows==.common_rows and
+          .joined_rows==.both_observed and .gaps_inside_span==0 and .duplicate_crossings==0 and .error_px_p95<0.02)' "$qc/audit-summary.json"
+    [[ -s $(find "$qc" -name support.png -print -quit) ]]
+    jq 'if .z_bands then .z_bands[1].accepted_probes=0 else .joint_checks.accepted_probes=0 end' "$joint_dir/atlas/SHEET-EXTRACT.json" > "$qc/no-pitch.json"
+    jq -f notebooks/joint_quality.jq --slurpfile m "$joint_dir/sheets_manifest.json" \
+        --slurpfile layout "$qc/layout.json" --slurpfile audits "$qc/tiles.json" "$qc/no-pitch.json" |
+        jq -e '.status=="REVIEW_REQUIRED" and any(.issues[]; endswith("lacks supported CT pitch measurements"))'
+    jq '.cut.selected_eligible=false' "$qc/layout.json" > "$qc/fallback.json"
+    jq -f notebooks/joint_quality.jq --slurpfile m "$joint_dir/sheets_manifest.json" \
+        --slurpfile layout "$qc/fallback.json" --slurpfile audits "$qc/tiles.json" "$joint_dir/atlas/SHEET-EXTRACT.json" |
+        jq -e '.status=="REVIEW_REQUIRED" and .issues==["No eligible automatic cut"]'
+    settings CUT_MODE=wrong
+    reject "$id" 'Use auto or positive_x'
+    settings CUT_MODE=positive_x
+    cell "$id"
+    local baseline
+    baseline=$(find "$joint_dir" -name 'quality.*' -type d ! -path "$qc" -print -quit)
+    jq -e '.cut.mode=="positive_x" and .cut.angle_deg==0 and .cut.candidates==1 and .zero_layer_round_trip' "$baseline/layout.json"
+    for file in "$baseline"/*/piece_index.npy; do cmp "$file" "${file%/*}/turn_index.npy"; done
+    settings TRACK_3D=bad
+    reject "$id" 'Use TRACK_3D=true only'
+    settings TRACK_3D=true TRACK_GUARD=bad
+    reject "$id" 'Use a boolean TRACK_GUARD'
+    settings TRACK_GUARD=true TRACK_CT_FLOOR=-1
+    reject "$id" 'Use a nonnegative TRACK_CT_FLOOR'
+    settings TRACK_CT_FLOOR=0 TRACK_RECOVER=bad
+    reject "$id" 'Use a boolean TRACK_RECOVER'
+    settings TRACK_RECOVER=true TRACK_RECOVER_LIMIT=0.1
+    reject "$id" 'Use TRACK_RECOVER_LIMIT of 0.02 or 0.06'
+    settings TRACK_RECOVER_LIMIT=0.02 TRACK_PAIR=bad
+    reject "$id" 'Use a boolean TRACK_PAIR'
+    settings TRACK_PAIR=true CT_FIRST=bad
+    reject "$id" 'Use CT_FIRST=true only'
+    settings CT_FIRST=true HYBRID=bad
+    reject "$id" 'Use HYBRID=true only'
+    settings HYBRID=true
+    reject "$id" 'Joint quality limits exceeded'
+    local traced
+    traced=$(sed -n 's/^Joint audit: //p' failure.log)
+    jq -e '.status=="REVIEW_REQUIRED" and .physical_acceptance==false and
+         (.issues|index("Incomplete CT and fibre tracking")!=null) and
+         (.tracking|.tracked>0 and .tracked<.covered and .v_anchors>0 and .h_anchors>0 and
+         .tracked+.missing_path+.unusable_normal+.low_ct+.turn_conflict+.disagree+.broken_edge+.missing_family+.lost_path+.withheld==.covered and .guard==true and .recovery==true and .paired==true and .pair_added<=.recovered and .recovery_limit==0.02 and .recovered<=.tracked)' \
+        "$traced/audit-summary.json"
+    for file in xyz_um code ct anchors offset left right flat_ct flat_xyz_um flat_distortion recovered flags risk source_uv pair_centers pair_role pair_group pair_added; do [[ -s $traced/track_$file.npy ]]; done
+    [[ -s $traced/track_risk.png && -s $traced/track_flat_distortion.png ]]
+    jq -e '.material.physical_acceptance==false and .material.local<=.material.retained and
+        .material.retained<=.material.mapped and .material.mapped<=.material.covered and
+        .material.manifest_sha256==.tracking.manifest_sha256 and
+        (.issues|index("Review experimental CT surfaces")!=null)' "$traced/audit-summary.json"
+    [[ -s $traced/material/material_code.npy && -s $traced/material/track_flat_ct.npy ]]
+    jq -e '.hybrid.physical_acceptance==false and .hybrid.baseline==.tracking.tracked and
+        .hybrid.retained==(.hybrid.baseline+.hybrid.added) and .hybrid.added<=.hybrid.attached and
+        .hybrid.manifest_sha256==.tracking.manifest_sha256 and
+        (.issues|index("Review hybrid raster")!=null)' "$traced/audit-summary.json"
+    for file in source fraction track_code track_flat_ct track_flat_xyz_um track_flat_distortion; do
+        [[ -s $traced/hybrid/$file.npy ]]
+    done
+    settings TRACK_RECOVER=false CT_FIRST=false HYBRID=false
+    reject "$id" 'Joint quality limits exceeded'
+    local prior
+    prior=$(sed -n 's/^Joint audit: //p' failure.log)
+    jq -e --slurpfile p "$prior/tracking.json" '
+      ($p[0].guard and ($p[0].recovery|not) and ($p[0].paired|not)) and .tracked==$p[0].tracked+.recovered and
+      .manifest_sha256==$p[0].manifest_sha256' "$traced/tracking.json"
+    [[ ! -e $prior/track_recovered.npy ]]
+    settings TRACK_GUARD=false
+    reject "$id" 'Joint quality limits exceeded'
+    traced=$(sed -n 's/^Joint audit: //p' failure.log)
+    jq -e '.tracking.guard==false and .tracking.withheld==0' "$traced/audit-summary.json"
+    [[ ! -e $traced/track_flat_ct.npy ]]
+    settings TRACK_3D=false
+    # Check the original strict mode and its exact 12-row reference separately.
+    settings JOINT_CONTINUOUS=false LOCAL_CALIBRATION=false ADAPTIVE_HV=false BORDER_WEIGHT=0 HV_WEIGHT=0.25
+    cell extract-sheets
+    work=$(< "$state.work")
+    joint_dir=$work/$(cut -d' ' -f1 "$work/joint.current")
+    cell "$id"
+    qc=$(echo "$joint_dir"/quality.*)
+    jq -e '.status=="NUMERICAL_CHECKS_PASSED" and .physical_acceptance==false and .zero_layer_round_trip
+        and (.turns|length)==3 and (.joins|length)==2 and all(.joins[]; .joined_rows==12 and
+        .duplicate_crossings==0 and .error_px_p95<0.02)' "$qc/audit-summary.json"
+    if [[ $id == audit-and-plot ]]; then
+        jq -e '(.bands|length)==2 and all(.joins[]; .from>.to)' "$qc/audit-summary.json"
+        return
+    fi
+    jq -e '(.tiles|length)>1 and all(.joins[]; .from<.to)' "$qc/audit-summary.json"
+    [[ -s $qc/tile_0000_0000/distortion.png && -s $qc/tile_0000_0001/seam_error_px.png ]]
+    # Reject one missing crossing and a tile exactly at the distortion limit.
+    jq '.joins[0].joined_rows-=1' "$qc/layout.json" > "$qc/missing.json"
+    jq '.[0].distortion_p95=0.02' "$qc/tiles.json" > "$qc/limit.json"
+    jq -f notebooks/joint_quality.jq --slurpfile m "$joint_dir/sheets_manifest.json" \
+        --slurpfile layout "$qc/missing.json" --slurpfile audits "$qc/limit.json" "$joint_dir/atlas/SHEET-EXTRACT.json" |
+        jq -e '.status=="REVIEW_REQUIRED" and (.issues|length)==2'
+    # Run the Drive branch with the CT dimensions emitted by the field notebook.
+    input=$(dirname "$(jq -er .field.path "$joint_dir/extract.json")")
+    relative=${input#"$run"/}
+    jq --arg frame "$scroll/$scan" '.schema="sprezzatura-drive-field-handoff-v1" | .frame=$frame |
+        .ct.shape_zyx=[14,112,112] | .grid.shape_zyx=[14,112,112]' "$input/meta.json" > "$input/drive.json"
+    settings SYNTHETIC_SMOKE=false TURN_START=1 TURN_END=3 SPIRAL_DIR="$relative/spiral" \
+        FIELD_HANDOFF="$relative/drive.json" HV_HANDOFF="$relative/hv.json" OFFSETS_UM=0,-2,2 JOINT_TILE_SIDE=4096
+    cell extract-sheets
+    work=$(< "$state.work")
+    joint_dir=$work/$(cut -d' ' -f1 "$work/joint.current")
+    cell "$id"
+    qc=$(echo "$joint_dir"/quality.*)
+    jq -e '.zero_layer_round_trip and (.pieces|length)==3' "$qc/layout.json"
+    [[ -s $qc/full/turn_2.npy && -s $qc/full/field_error.png ]]
+    # A known observation gap at +X must move both joins. The failed
+    # support audit must remain visible even if the new boundaries are good.
+    (cd "$input"
+     "$scratch/build/notebooks/fixtures" joint-cut-mask
+     jq --arg file "$input/weak.npy" --arg sha "$(sha256sum < weak.npy | cut -c1-64)" \
+        '.mask={path:$file,sha256:$sha}' drive.json > weak.json
+     jq 'del(.mask)' calibration.json > unmasked.json
+     "$SPREZZATURA_BIN" calibrate-spiral --config unmasked.json --output unmasked)
+    settings FIELD_HANDOFF="$relative/weak.json" SPIRAL_DIR="$relative/unmasked" CUT_MODE=auto \
+        JOINT_CONTINUOUS=true JOINT_TILE_SIDE=161
+    cell extract-sheets
+    work=$(< "$state.work")
+    joint_dir=$work/$(cut -d' ' -f1 "$work/joint.current")
+    reject "$id" 'Joint quality limits exceeded'
+    qc=$(echo "$joint_dir"/quality.*)
+    jq -e '.status=="REVIEW_REQUIRED" and .physical_acceptance==false and .zero_layer_round_trip
+        and .cut.angle_deg!=0 and .cut.score>.cut.positive_x_score and .cut.selected_eligible
+        and all(.cut.positive_x_joins[]; .both_observed==0)
+        and all(.joins[]; .both_observed==.joined_rows and .duplicate_crossings==0 and .gaps_inside_span==0)' "$qc/audit-summary.json"
+    settings TURN_END=1
+    reject "$id" 'settings or receipts changed'
+    reject extract-sheets 'Check turn bounds'
+    settings TURN_END=3
+    jq '.frame="other/scan"' "$input/drive.json" > "$input/wrong.json"
+    settings FIELD_HANDOFF="$relative/wrong.json"
+    reject extract-sheets 'Wrong field handoff or scan frame'
+    settings FIELD_HANDOFF="$relative/drive.json"
+    echo damaged >> "$input/fibres.bin"
+    reject extract-sheets 'Invalid SPZFIBR1 path or digest'
+)
 for book in notebooks/*/*.ipynb; do
     echo "Checking $book"
     name=${book##*/}
@@ -255,6 +419,8 @@ for book in notebooks/*/*.ipynb; do
         01_full_scroll*)
             jq -e '.support_checked==true and .physical_acceptance==false' "$work/audit-result.json"
             [[ -s $work/0001.png && -s $work/mask.png && -s $work/field.png ]]
+            joint audit-and-plot
+            settings MULTI_TURN=false TURN_H= Z_BAND_PLANES=72 Z_OVERLAP_PLANES=16
             volume ;;
         01_extract_and_audit*)
             jq -e '.support_checked==true and .physical_acceptance==false and .status=="NUMERICAL_CHECKS_PASSED"' "$work/audit-result.json"
@@ -263,7 +429,8 @@ for book in notebooks/*/*.ipynb; do
             settings BENCHMARK_SECONDS=0.5
             cell benchmark-stage
             bwork=$(< "$state.work")
-            jq -e '.schema=="sprezzatura-benchmark-v1" and .status=="COMPLETE" and .stages.mesh.status=="OK" and .stages.slim.status=="OK"' "$bwork/report/BENCHMARK.json" ;;
+            jq -e '.schema=="sprezzatura-benchmark-v1" and .status=="COMPLETE" and .stages.mesh.status=="OK" and .stages.slim.status=="OK"' "$bwork/report/BENCHMARK.json"
+            joint audit-and-pyramid ;;
         05_build_field*)
             [[ -s $run/field/solved/field.npy && -s $run/field/solved/observed.npy ]]
             [[ -s $run/field/solved/field.png && -s $run/field/solved/mask.png ]]

@@ -96,6 +96,7 @@ def evaluate(
         points, offsets, trees = data["local_zyx"], data["offsets"], data["tree_id"]
         previous, steps = data["status"], data["step_um"]
         eligible = data["eligible"] & (previous == UNKNOWN)
+        prior_conflict = data["separated"] & data["bend"]
         source = {key: data[key] for key in ("nodes", "origin_zyx")}
     n = len(points)
     ix = np.flatnonzero((previous == KEEP) | eligible)
@@ -118,16 +119,19 @@ def evaluate(
             [r["continuity_keep"] and not r["combined_keep"] for r in rows], bool
         )
         q = result.select(mid)
-        after = q.decide(before, allow)
+        veto = np.array([r["track_separated"] and r["track_bend"] for r in rows], bool)
+        after = q.decide(before, allow, veto)
         for pos, row in enumerate(rows):
             for key, value in vars(q).items():
                 row["ms_" + key] = int(value[pos])
             row["ms_keep"] = int(after[pos] == KEEP)
     ev = result.select(slice(n))
-    new = ev.decide(previous, eligible)
+    new = ev.decide(previous, eligible, prior_conflict)
     removed = (previous == KEEP) & (new == UNKNOWN)
     added = (previous == UNKNOWN) & (new == KEEP)
-    if np.any((previous == REVIEW) != (new == REVIEW)) or np.any(added & ~eligible):
+    if np.any((previous == REVIEW) != (new == REVIEW)) or np.any(
+        added & (~eligible | prior_conflict)
+    ):
         raise ValueError("veto overridden")
     weights = np.repeat(steps, np.diff(offsets))
     one = (ev.separated & ev.drift & ev.bilateral) != 0
@@ -165,7 +169,7 @@ def evaluate(
         status=new,
         added=added,
         removed=removed,
-        eligible=eligible,
+        eligible=eligible & ~prior_conflict,
         assessed=ms.repeated(ev.material),
         **vars(ev),
         **source,

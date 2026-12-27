@@ -113,10 +113,15 @@ class Evidence:
         for k, v in vars(group).items():
             getattr(self, k)[ix] = v
 
-    def decide(self, prior: np.ndarray, eligible: np.ndarray) -> np.ndarray:
+    def decide(
+        self, prior: np.ndarray, eligible: np.ndarray, prior_conflict: np.ndarray
+    ) -> np.ndarray:
         result = prior.copy()
         agree = repeated(self.meeting)
-        result[(prior == UNKNOWN) & eligible & agree & (self.separated == 0)] = KEEP
+        # The earlier tracker can flag a centre that was already unknown.
+        # The previous status alone cannot distinguish it from a lack of evidence.
+        restore = (prior == UNKNOWN) & eligible & ~prior_conflict
+        result[restore & agree & (self.separated == 0)] = KEEP
         result[(prior == KEEP) & (self.conflict != 0)] = UNKNOWN
         return result
 

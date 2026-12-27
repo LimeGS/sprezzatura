@@ -99,6 +99,14 @@ class MultiscaleTests(unittest.TestCase):
         ms.corroborate(ev, [a, ms.Forecast(2, p, p + 10)])
         self.assertEqual(ev.conflict.item(), 5)
 
+    def test_existing_conflict_locks_an_already_unknown_centre(self):
+        ev = ms.Evidence.empty(2)
+        ev.meeting[:] = 5
+        status = ev.decide(
+            np.array([UNKNOWN, UNKNOWN]), np.ones(2, bool), np.array([True, False])
+        )
+        np.testing.assert_array_equal(status, [UNKNOWN, KEEP])
+
     def test_veto_precedence_support_and_original_cohort(self):
         ev = ms.Evidence.empty(6)
         ev.meeting[:] = [3, 5, 5, 5, 5, 0]
@@ -107,7 +115,8 @@ class MultiscaleTests(unittest.TestCase):
         old = np.array([UNKNOWN, UNKNOWN, UNKNOWN, REVIEW, UNKNOWN, KEEP])
         eligible = np.array([True, True, False, True, True, False])
         np.testing.assert_array_equal(
-            ev.decide(old, eligible), [UNKNOWN, KEEP, UNKNOWN, REVIEW, UNKNOWN, UNKNOWN]
+            ev.decide(old, eligible, np.zeros(6, bool)),
+            [UNKNOWN, KEEP, UNKNOWN, REVIEW, UNKNOWN, UNKNOWN],
         )
         a = dict(
             tile=0,

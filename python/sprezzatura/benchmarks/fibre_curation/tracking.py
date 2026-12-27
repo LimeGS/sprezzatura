@@ -42,8 +42,12 @@ def advance(
     tangent: np.ndarray,
     normal: np.ndarray,
     step: np.ndarray,
+    *,
+    distance: int = ARM,
 ) -> tuple[np.ndarray, np.ndarray]:
-    """Advance a single arm 16 bins. The centre and opposite arm are unavailable."""
+    """Advance one arm without access to the centre or opposite arm."""
+    if distance <= 0 or distance % 4:
+        raise ValueError("expected a positive multiple of four")
     p = seed.copy()
     axis = unit(np.cross(tangent, normal))
     up = unit(np.cross(axis, tangent))
@@ -52,7 +56,7 @@ def advance(
     # Recenter on local material with a bounded transverse correction.
     stencil = np.stack((np.zeros_like(axis), axis, -axis, up, -up), axis=1) * 1.5
     contrast = []
-    for _ in range(4):
+    for _ in range(distance // 4):
         predicted = p + 4 * step[:, None] * d
         sites = predicted[:, None] + stencil
         valid &= ((sites >= 0) & (sites <= np.array(ct.shape) - 1)).all(axis=(1, 2))

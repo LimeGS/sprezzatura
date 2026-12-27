@@ -19,17 +19,26 @@ import recovery as rc
 import wsm
 
 
-def gradual(
+def blend(
     points: np.ndarray, i: int, j: int, sign: int, *, span: int = 24
-) -> np.ndarray:
-    """Blend identities over the specified number of bins, then restore arc spacing."""
+) -> tuple[np.ndarray, np.ndarray, float]:
+    """Return the original blend, cumulative arc and centre spacing."""
     mid = controls.HALF
     u = np.arange(-mid, mid + 1)
     t = np.clip(0.5 + u / float(span), 0, 1)[:, None]
     w = t * t * (3 - 2 * t)
     path = (1 - w) * points[i + u] + w * points[j + sign * u]
     s = np.r_[0.0, np.cumsum(np.linalg.norm(np.diff(path, axis=0), axis=1))]
-    at = s[mid] + u * min(1.0, s[mid] / mid, (s[-1] - s[mid]) / mid)
+    return path, s, min(1.0, s[mid] / mid, (s[-1] - s[mid]) / mid)
+
+
+def gradual(
+    points: np.ndarray, i: int, j: int, sign: int, *, span: int = 24
+) -> np.ndarray:
+    """Blend identities over the specified number of bins, then restore arc spacing."""
+    path, s, step = blend(points, i, j, sign, span=span)
+    mid = controls.HALF
+    at = s[mid] + np.arange(-mid, mid + 1) * step
     return np.column_stack([np.interp(at, s, v) for v in path.T])
 
 

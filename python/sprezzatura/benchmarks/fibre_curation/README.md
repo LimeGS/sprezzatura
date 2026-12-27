@@ -325,3 +325,102 @@ each of added, removed and assessed retained traces. It measures phase
 sensitivity only. The regression tests in `test_tracking.py` include two
 synthetic tubes, polarity and path reversal, missing context, isotropic
 texture, veto precedence and fixed comparison cohorts.
+
+## Multiscale tracking contract
+
+The comparison starts from the bidirectional mask at `66c71bd`. Use only
+the registered CT, annotations and CT-only WSM inference. Exclude M7.
+
+* FM1. Every forecast MUST use one continuous chain and one WSM phase gauge.
+  No missing arm may be filled by extrapolation, reflection or padding.
+* FM2. Extending a directed control MUST preserve its original 49 samples.
+  Reuse its original assessment and the original tile. Missing outer context
+  MUST NOT change the comparison denominator.
+* FM3. Withdrawal MUST require corroboration from at least two starting
+  distances. Reversing a path MUST preserve the joint decision. Report
+  single-scale disagreements separately from the joint decision.
+* FM4. Prior review and identity vetoes MUST remain in force. A promotion
+  MUST have the prior CT continuity vote and consistent positive evidence
+  across scales. Never use a new decision to seed another decision.
+* FM5. Report both gradual cohorts, the straight controls, added and withheld
+  original centres, and arc length in each class. Select the 11 prior cases
+  by the recorded decisions before scoring. Report every directed case.
+
+Check incomplete arms, reversed paths, straight and switching tubes,
+control extension, phase support and veto precedence. Target fewer accepted
+transfers at both gradual durations, less than one percentage point of net
+coverage loss and no newly accepted straight switches. Report any original
+withdrawals. Synthetic identity changes do not certify physical jumps.
+
+## Reproduce multiscale tracking
+
+Use the recovery environment. Start with a new output directory. The two
+optional rechecks need the same MLX adapter and pinned EMA weights.
+
+```sh
+src=python/sprezzatura/benchmarks/fibre_curation
+run=build/fibre-curation
+out=build/fibre-multiscale/results
+python3.12 -m unittest discover -s "$src" -p 'test_*.py'
+python3.12 "$src/scale_audit.py" --data "$run" --fields "$run/fields" \
+  --workers 3 --out "$out"
+python3.12 "$src/check_scales.py" --data "$run" --run "$out" \
+  --mlx-exporter "$run/export-ema" --checkpoint "$run/model/v3.pt" \
+  --out "$out/rechecks.csv"
+python3.12 "$src/check_recovery.py" --tracking --data "$run" --run "$out" \
+  --mlx-exporter "$run/export-ema" --checkpoint "$run/model/v3.pt" \
+  --out "$out/sensitivity.csv"
+```
+
+The reference directory preserves the single-distance replay. Compare its
+reports and NPZ files with the previous run. The output NPZ stores previous
+and final status, eligibility, withdrawals, additions and scale masks.
+Each scale mask stores one bit per row in this table.
+
+| Bit value | Seed distance in bins | Outermost sample on each side |
+| --- | ---: | ---: |
+| 1 | 12 | 20 |
+| 2 | 16 | 24 |
+| 4 | 20 | 28 |
+| 8 | 24 | 36 |
+| 16 | 32 | 48 |
+
+* FM1 and FM2. The seeds use the previous CT propagation at four bins per
+  step. Inspect up to 48 bins per side, about 380 µm at the nominal pitch.
+  Each control keeps its original tile and centre. Extend only on the
+  original source and destination arms. For gradual switches, preserve the
+  blend and its arc spacing. Stop at the shorter available margin. No
+  synthetic crossing enters any other path or the neighbour index.
+* FM3. For each scale require complete phase, compatible normals, material
+  on both arms and at least one band anchor. Both predictions must reach
+  CT material. Require at least six voxels of transverse separation, with
+  the predictions on opposite sides of the centre. Check that the central
+  tangent points across the gap. Test the three CT axes for evidence that
+  supports a real bend. Two scales must reproduce both ordered positions
+  within four voxels. Their seed intervals may share one endpoint but no
+  segment. The subsequent forecasts can share CT evidence.
+  Require bilateral band support at one of those scales or consistent
+  normal displacement and phase drift at both. The latter requires at
+  least four voxels and 0.35 to 1.5 turns in the same direction.
+  The candidate mask allows overlapping intervals. The conflict mask
+  requires separate intervals. The one_veto count uses any single scale
+  with separation, directional drift and bilateral anchors. Both comparison
+  counts measure withdrawals alone.
+* FM4. Restore only unknown centres with the original CT continuity vote,
+  two compatible meetings on separate intervals, bilateral anchors on both,
+  stable phase and CT orientation, and no separation. The assessed mask
+  records two material-supported forecasts on separate intervals. Preserve
+  prior decisions elsewhere. The mask never overrides review.
+* FM5. The prior cases are the matched 24-bin injections accepted by
+  combined recovery and previously absent from the initial keep mask.
+  Keep both directions when present. The rotated case check recomputes
+  the multi-distance evidence for each injection and its unchanged source
+  in one 96³ field. It tests sensitivity to scale, orientation and crop.
+  The separate sensitivity sample checks nearby phase alerts only. Neither
+  recheck changes the primary decisions.
+
+The 24-bin and 36-bin cohorts and the prior cases informed development.
+They are regression checks. An independent physical evaluation is pending.
+Tests in `test_multiscale.py` exercise both traversal directions, the
+original trial core, incomplete windows, overlapping seed intervals,
+incompatible forecasts and status precedence.

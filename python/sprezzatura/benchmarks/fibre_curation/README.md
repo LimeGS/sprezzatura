@@ -424,3 +424,96 @@ They are regression checks. An independent physical evaluation is pending.
 Tests in `test_multiscale.py` exercise both traversal directions, the
 original trial core, incomplete windows, overlapping seed intervals,
 incompatible forecasts and status precedence.
+
+## Fibre identity hypotheses contract
+
+Use the multiscale mask at `c6f4c7c` as the reference. Keep the same CT,
+CT-only WSM windows, annotations and directed controls. Exclude M7.
+
+* FH1. At a contact the tracker MUST keep alternatives for one through
+  fibre and two distinct continuations until the end of the window.
+  A path MUST have CT support and stay inside one tile and one chain
+  window. Do not use a trial label, partner ID or expected result in scoring.
+* FH2. A competing pair MUST remain ordered and separated. Both tracks
+  MUST beat the through path to claim a change of identity. Missing evidence
+  and ties MUST abstain. Reversal MUST preserve the decision.
+* FH3. Only a previously kept centre may be withdrawn. Preserve the
+  previous review and unknown masks. Withhold supervision without assigning
+  background. Keep original annotations and previous decisions available.
+* FH4. Use the frozen matched cohorts and report the same-tile cohorts
+  separately. Select the six prior missed trials by previous decisions
+  before scoring. Report each directed result and its original control.
+* FH5. Record the per-window evidence, retained length, withheld length and
+  changes on artificial and unchanged paths. Keep the physical false
+  positive rate unknown without independent adjudication.
+
+Test straight and switching tubes, missing support, reversal, competing
+paths, veto precedence and control selection. Target fewer accepted
+transfers at both durations with less than one percentage point of net
+coverage loss. Report all original withdrawals and unresolved prior cases.
+
+## Reproduce the identity audit
+
+Use the same dependencies, pins and verified field cache as the multiscale
+audit. Use new output directories. The optional recheck uses MLX.
+
+```sh
+src=python/sprezzatura/benchmarks/fibre_curation
+run=build/fibre-curation
+out=build/fibre-hypotheses/results
+python3.12 -m unittest discover -s "$src" -p 'test_*.py'
+python3.12 "$src/identity_audit.py" --data "$run" --fields "$run/fields" \
+  --workers 3 --out "$out"
+python3.12 "$src/check_identity.py" --data "$run" --run "$out" \
+  --mlx-exporter "$run/export-ema" --checkpoint "$run/model/v3.pt" \
+  --out "$out/rotated"
+```
+
+The multiscale subdirectory contains the previous measurement. Compare its
+masks, reports and control cores with the frozen run. Compare the tile hashes
+in multiscale/reference/recovery/fields.csv. The identity stage only tests a
+kept centre where at least one multiscale forecast separated. It preserves
+the old decision if it cannot assess the alternatives. Coverage measures
+retained supervision, including those unchanged decisions.
+
+* At each radius of 12, 16 and 20 bins, take eight more bins on each side
+  to estimate two unit tangents. The tangents must have dot product above
+  0.5. The distance between the anchors along the mean axis must exceed
+  1.5 times the radius. Require a transverse gap of 6 voxels to one radius.
+* Compare the annotated route with two continuations, one from each
+  anchor. They share a quadratic bend from the difference in tangents.
+  Every four bins, retain the centre and four transverse offsets of
+  1.5 voxels. Fix the annotated endpoints and the start of each competing
+  continuation. Even extreme offsets leave at least three voxels between
+  the continuations along the separation axis. The two searches separate
+  exactly under this ordering constraint.
+* Each sampled station needs an in-bounds CT value above -0.6 standard
+  deviations and a valid WSM location in the same tile. At least one
+  anchor needs band probability of 0.30. Score CT brightness, band support,
+  contrast and phase changes. Add squared deviation from the common motion
+  per squared step. Minimize total cost by dynamic programming over all
+  five states, then divide by station count. Repeat without the motion
+  penalty. Neither score is a calibrated probability.
+* Subtract the larger competing cost from the through cost in each pass.
+  Require a difference of at least 0.10 with motion and 0.02 without it
+  at the same radius. Two passing radii withhold the centre. These nested
+  comparisons can share evidence. They do not supply independent votes
+  or change the disjoint seed rule of the previous multiscale stage.
+  The single_veto columns measure sensitivity to allowing just one radius.
+  This experiment only suppresses supervision. It cannot add a keep.
+* The NPZ stores previous and new status, contact eligibility, assessment
+  at two or more radii, removed centres, margin and image_margin in radius
+  order. Missing comparisons use NaN. The report compares ms_keep with
+  identity_keep. Original withdrawals are a proxy for false rejections.
+  The directed transfers and the six prior cases are development controls.
+* The rotated check repeats the identity comparison for each prior case,
+  each changed control and their unchanged sources in shared 96³ crops.
+  It also samples one withheld centre and one assessed retained centre
+  per cube where available. Draw uniformly by bin in that order with the
+  zero-based manifest position as seed. Use the same CT at native spacing
+  and rotate the WSM input by 90 degrees in XY. This sensitivity check
+  leaves the primary masks unchanged. It cannot establish physical truth.
+
+The synthetic tests in test_identity.py exercise full-path selection,
+two distinct tracks, a tie without motion, clipping, short arms, reversal,
+the previous vetoes, cohort membership and recheck boundaries.

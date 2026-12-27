@@ -308,11 +308,17 @@ def main() -> None:
         (ct, nml, h, args.fields, args.out) for ct, nml, h in dataset.cases(args.data)
     ]
     with ProcessPoolExecutor(max_workers=args.workers) as pool:
-        replay, metrics, trials = zip(*pool.map(cube, jobs))
+        results = list(pool.map(cube, jobs))
+    reports(results, args.out)
+
+
+def reports(results: list[tuple], out: Path) -> None:
+    previous = out / "reference"
+    replay, metrics, trials = zip(*results)
     base, stats, prior = zip(*replay)
     recover.report(list(base), previous / "recovery")
     track.report(list(stats), [t for group in prior for t in group], previous)
-    report(list(metrics), [t for group in trials for t in group], args.out)
+    report(list(metrics), [t for group in trials for t in group], out)
 
 
 if __name__ == "__main__":

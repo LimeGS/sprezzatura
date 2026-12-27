@@ -56,7 +56,9 @@ reader below and replace --worker "$worker" with --mlx-exporter "$run/export-ema
 on audit.py. The C++ reader checks the checkpoint before exporting the EMA
 weights to a pipe. The adapter mirrors the native worker, including its
 subtraction of the spatial mean in the coarse refinement block. It does not
-produce the orientation head. Recheck uses the native CPU worker in both cases.
+produce the orientation head. The rotary mixing and reductions use different
+floating-point orders from the CPU. This is an approximation. Recheck uses
+the native CPU worker in both cases.
 
 ```sh
 mkdir -p "$run"
@@ -104,7 +106,10 @@ contrast and WSM as correlated evidence from the same scan.
   apart with nearly parallel tangents and a transverse bridge. Pair selection
   never sees WSM. Test 49 bins around the bridge and the unchanged source.
   A switch can remain on the same sheet. Original traces can contain errors.
-  Neither rate estimates physical precision or recall.
+  The paired comparison includes only trials with assessment on both paths
+  in the same tile. Directed trials can reuse the same fibres. unique_pairs
+  counts unordered pairs of sampled indices. Neither rate estimates physical
+  precision or recall.
 
 ## Interpretation
 
@@ -119,3 +124,14 @@ The denominator is the sum of clipped annotation lengths, with multiplicity.
 This is trace coverage, not volume coverage or recall of unlabelled fibres.
 Check summary.json only after all 31 cubes complete. Physical identity and
 precision require a separate adjudication on registered CT.
+
+## Local backend check
+
+On s1_00497_01497_03997_256_0000 the native and MLX workers used the same
+160³ input bytes. The maximum absolute difference was 0.00004831 for band
+probability and 0.004559 turns for phase (rounded up). Both gave 48 alerts,
+one with priority. Two of 21,137 status bins changed from keep on MLX to
+review on CPU. The check covers one tile only. It does not establish numerical
+equivalence on other tiles. The original measurement used a local MLX batch
+driver with the same pinned EMA tensors. The optional adapter reproduced the
+two cached maps exactly on this tile.

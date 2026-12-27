@@ -86,6 +86,7 @@ def score_cube(
                     cube=ct_path.stem,
                     first_index=i,
                     second_index=j,
+                    tile=k,
                     kind=kind,
                     assessed=int(assessed),
                     alert=int(hit),
@@ -191,6 +192,7 @@ def aggregate(rows: list[dict], trials: list[dict]) -> dict:
             "n": len(sample),
             **{k: sum(r[k] for r in sample) for k in ("assessed", "alert", "priority")},
         }
+    ctrls["paired"] = controls.paired(trials)
     return dict(
         cubes=len(rows),
         wsm=wsm.PIN,
@@ -254,7 +256,7 @@ def main() -> None:
     write_csv(
         args.out / "controls.csv",
         trials,
-        "cube first_index second_index kind assessed alert priority".split(),
+        "cube first_index second_index tile kind assessed alert priority".split(),
     )
     write_csv(args.out / "fields.csv", fields)
     summary = json.dumps(aggregate(cubes, trials), allow_nan=False, indent=2)

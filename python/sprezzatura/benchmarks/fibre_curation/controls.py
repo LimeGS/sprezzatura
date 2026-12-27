@@ -91,3 +91,34 @@ def measure(
     scores = score_window(p, b, (sample(ct, path) - mean) / sd)
     _, hits = classify(scores)
     return bool(scores.valid.any()), bool(hits), any(high for _, high in hits)
+
+
+def paired(trials: list[dict]) -> dict:
+    """Compare directed trials only where both windows share support and a tile."""
+    keys = ("cube", "first_index", "second_index")
+    grouped = {}
+    for trial in trials:
+        key = tuple(trial[k] for k in keys)
+        pair = grouped.setdefault(key, {})
+        if trial["kind"] in pair:
+            raise ValueError("duplicate control")
+        pair[trial["kind"]] = trial
+    counts = {"n": 0, "different_tile": 0, "unsupported": 0, "unique_pairs": 0}
+    for kind in ("original", "switched"):
+        counts[kind] = {name: 0 for name in ("alert", "priority")}
+    seen = set()
+    for (cube, i, j), pair in grouped.items():
+        if pair.keys() != {"switched", "original"}:
+            raise ValueError("missing partner")
+        if pair["switched"]["tile"] != pair["original"]["tile"]:
+            counts["different_tile"] += 1
+        elif not all(t["assessed"] for t in pair.values()):
+            counts["unsupported"] += 1
+        else:
+            counts["n"] += 1
+            seen.add((cube, min(i, j), max(i, j)))
+            for kind, trial in pair.items():
+                for name in counts[kind]:
+                    counts[kind][name] += trial[name]
+    counts["unique_pairs"] = len(seen)
+    return counts

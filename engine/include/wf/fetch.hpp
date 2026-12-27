@@ -18,7 +18,7 @@ namespace wf::flow {
 void fetch_zarr(const Path& manifest, const Path& output, bool online = false);
 
 /// Options for on-demand streaming and persistent local disk caching of a remote
-/// Zarr v2 or regular unsharded Zarr v3 array (Vesuvius S3 or HuggingFace Datasets).
+/// Zarr v2 or Zarr v3 (unsharded or sharding_indexed) array (Vesuvius S3 or HuggingFace Datasets).
 struct RemoteZarrOptions {
     std::string url;                    ///< Remote Zarr array URL (S3 or HuggingFace resolve URL).
     Path cache_dir;                     ///< Persistent local disk cache directory.
@@ -49,11 +49,12 @@ struct FetchRequest {
     std::string key;   ///< Relative Zarr object key (e.g. "zarr.json", "c/0/1/2", "0.1.2").
     std::string url;   ///< Full HTTPS URL for this object.
     std::size_t limit = 0; ///< Maximum permitted response body size in bytes.
+    std::string range{}; ///< Optional HTTP byte range for CURLOPT_RANGE (e.g. "0-1023" or "-2052").
 };
-/// Response payload returned by StatusBatchTransport (distinguishing HTTP 200 vs 404).
+/// Response payload returned by StatusBatchTransport (distinguishing HTTP 200, 206, and 404).
 struct FetchResponse {
-    long http_status = 200; ///< HTTP status code (200 for payload, 404 for sparse absent chunk).
-    std::string bytes;      ///< Response body when http_status == 200.
+    long http_status = 200; ///< HTTP status code (200 full payload, 206 ranged partial payload, 404 sparse absent).
+    std::string bytes;      ///< Response body when http_status is 200 or 206.
 };
 /// Callback invoked as each object in a batch completes downloading.
 using BatchSink = std::function<void(const std::string& key, std::string&& bytes)>;
@@ -101,7 +102,7 @@ public:
     const Path& local_root() const;
     /// Declared rank-3 ZYX array shape from zarr.json or .zarray.
     const std::vector<std::size_t>& shape() const;
-    /// Declared rank-3 ZYX chunk shape from zarr.json or .zarray.
+    /// Declared rank-3 ZYX chunk shape (or inner chunk shape for sharding_indexed Zarr v3).
     const std::vector<std::size_t>& chunks() const;
     /// Ensure every chunk intersecting [lo, hi) is cached on disk (or confirmed sparse-absent).
     void ensure_crop(Shape lo, Shape hi);

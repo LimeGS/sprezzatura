@@ -19,7 +19,8 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   re-evaluation remain pending.
 - Added opt-in remote Zarr v2/v3 streaming with persistent local disk cache (`wf::flow::ZarrCache`)
   and unified `wf::flow::VolumeSource` helper (`engine/include/wf/volume_source.hpp`)
-  for Vesuvius S3 and HuggingFace `/resolve/` datasets (`HF_TOKEN` from environment only,
+  for Vesuvius S3 and HuggingFace `/resolve/` datasets, including Zarr v3 `sharding_indexed`
+  HTTP `Range:` inner-chunk streaming with CRC32C index verification (`HF_TOKEN` from environment only,
   HTTPS-only redirects with `CURLOPT_UNRESTRICTED_AUTH=0`, atomic chunk staging, `.absent/`
   sparse 404 negative cache, optional LRU `max_cache_bytes`, pinned `crop()`/`bytes()`, and
   prefetching). Imported across `extract-sheet`, `audit-surface`, `calibrate-spiral`,
@@ -27,7 +28,8 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   with mock transports (`workflow-arrays`, `workflow-fetch`, `workflow-sheet_extract`,
   `workflow-surface_audit`, `workflow-calibration`, `workflow-multi_turn`,
   `workflow-winding_stream`, `workflow-fibre_stream`, `tests/integration/colab_workflow.sh`,
-  `WF_CURL=ON` and `WF_CURL=OFF`); live HTTPS streaming and GPU parity remain pending.
+  `WF_CURL=ON` and `WF_CURL=OFF`) and live against PHerc1447 HF sharded Zarr v3 (`wsm_fibres`
+  + `observed`) and Vesuvius S3 CT; GPU parity remains pending.
 
 - The experimental hybrid raster extends paired tracking with CT surfaces.
   The PHerc1447 contact still requires review.

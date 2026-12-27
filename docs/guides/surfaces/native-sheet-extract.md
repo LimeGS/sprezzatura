@@ -69,7 +69,7 @@ directory, reconfirms every input hash before publishing, and writes
 | Key | Required | Description |
 | --- | --- | --- |
 | `schema` | yes | Must be `"sprezzatura-sheet-extract-v1"`. |
-| `field` | yes | Winding field path (`path` / `{path, sha256}`) or remote Zarr v2/v3 object (`{url, cache_dir, zarr_json_sha256 \| zarray_sha256 \| metadata_sha256, format, online, max_cache_bytes, allow_sparse_404}`). |
+| `field` | yes | Winding field path (`path` / `{path, sha256}`) or remote Zarr v2/v3 (unsharded or `sharding_indexed` via HTTP `Range:`) object (`{url, cache_dir, zarr_json_sha256 \| zarray_sha256 \| metadata_sha256, format, online, max_cache_bytes, allow_sparse_404}`). |
 | `mask` | no | Optional binary support mask path or remote Zarr v2/v3 object. |
 | `cache_dir` | no | Optional top-level persistent local disk cache directory inherited by remote Zarr inputs (`field`, `mask`, `ct`, `surface_prob`) through the shared `wf::flow::VolumeSource` helper (also supported by `audit-surface`, `calibrate-spiral`, `multi_turn`, `winding`, and `fibres`). |
 | `online` | no | Explicit network opt-in for remote Zarr streaming (default `false`, cache-only). Requires a `WF_CURL=ON` build; optional `HF_TOKEN` is read only from the environment. |

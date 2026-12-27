@@ -38,9 +38,16 @@ directory, reconfirms every input hash before publishing, and writes
    at `mesh_max_stretch` and `pixel_max_stretch`, shrinking when
    `s_min_inv > max_stretch` or `pass >= 8`). Combines Gaussian matched-filter
    CT peaks, optional
-   `surface_prob` peaks, and local V/H `SPZFIBR1` fibre depth medians with
-   global Huber-IRLS Laplacian smoothing (`recto` targets V fibres, `verso`
-   targets H fibres, `mid` blends both with CT/probability).
+   `surface_prob` peaks, and local H/V `SPZFIBR1` fibre depth medians with
+   global Huber-IRLS Laplacian smoothing (`recto` targets horizontal H fibres
+   on the inner written face, `verso` targets vertical V fibres on the outer
+   back face, `mid` blends both with CT/probability) and records H/V and
+   umbilicus normal-orientation consistency in `SHEET-EXTRACT.json` (`consistent`
+   or `inverted` when an umbilicus is provided with unambiguous normal direction
+   and paired H/V fibres, otherwise `unassessed`). When remote
+   Zarr CT or probability volumes are streamed, only chunks intersected by the
+   extracted surface (plus lock/offset padding) and rasterized TIFXYZ grid/tiles
+   are prefetched via `ZarrCache::ensure_chunks` unless `local_calibration` is active.
 3. **Fibre-aligned SLIM flattening and smooth rasterization
    (`flatten_fibre_aligned`, `rasterize_smooth_grid`)**: constructs a local
    right-handed `(t_H, t_V)` frame aligned to the umbilicus tangent and nearby
@@ -54,7 +61,9 @@ directory, reconfirms every input hash before publishing, and writes
    with bowtie fan splitting if conformal underflow or flips persist),
    minimizes symmetric-Dirichlet SLIM plus quadratic frame alignment
    (augmented with scale-invariant virtual hole-cap barrier triangles during
-   CPU SLIM so internal holes stay open without self-overlap) with adaptive
+   CPU and GPU SLIM so internal holes stay open without self-overlap; on GPUs
+   without cuDSS or above direct-VRAM limits, `libwf_surface_cuda.so` falls back
+   automatically to low-VRAM FP64 Block-2x2 Jacobi PCG) with adaptive
    per-vertex relative diagonal damping (using parallel
    aggregation-MG PCG from `surface_amg.hpp` when `solver: "amg"` or when
    `solver: "auto"` exceeds direct Cholesky limits) and flip-free

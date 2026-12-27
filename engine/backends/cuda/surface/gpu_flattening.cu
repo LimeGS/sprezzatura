@@ -357,7 +357,7 @@ extern "C" int wf_cuda_lscm_v1(const wf_cuda_lscm_in_v1* in,
             throw std::invalid_argument("invalid wf_cuda_lscm_v1 ABI");
         using namespace wf::surface_cuda;
         const auto t0 = Clock::now();
-        if (in->device >= 0) cuda_chk(cudaSetDevice(in->device), "cudaSetDevice");
+        select_best_gpu(in->device);
         const int n = static_cast<int>(in->nv);
         const int nf = static_cast<int>(in->nf);
         if (n == 0 || nf == 0 || !in->vertices || !in->faces || !out->out_uv)
@@ -534,7 +534,7 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
             throw std::invalid_argument("invalid wf_cuda_fibre_slim_v1 ABI");
         using namespace wf::surface_cuda;
         const auto t0 = Clock::now();
-        if (in->device >= 0) cuda_chk(cudaSetDevice(in->device), "cudaSetDevice");
+        select_best_gpu(in->device);
         const int n = static_cast<int>(in->nv);
         const int nf = static_cast<int>(in->nf);
         if (n == 0 || nf == 0 || !in->faces || !in->grad || !in->area2 || !out->out_uv)
@@ -639,12 +639,14 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
                                      in->align_weight, d_ef.ptr, d_sv.ptr);
         const double min_sv = run_reduce(nf, d_sv.ptr, d_r0, d_r1, 1);
         double e_cur = run_reduce(nf, d_ef.ptr, d_r0, d_r1, 0);
-        if (!std::isfinite(e_cur) || !(min_sv > 1e-6))
+        const double sv_floor = in->seed_uv ? 0.0 : 1e-6;
+        if (!std::isfinite(e_cur) || !(min_sv > sv_floor))
             throw std::runtime_error("GPU fibre-slim seed contains flipped or singular faces");
         out->initial_energy = e_cur;
         out->used_poisson_seed = used_poisson ? 1 : 0;
 
-        GpuRealSpdSolver s_solver(2 * n, topo.csr, topo.cols, in->precision_mode);
+        GpuRealSpdSolver s_solver(2 * n, topo.csr, topo.cols, in->precision_mode, true, true, true);
+        GpuBuf<double> d_grad_n2(1);
         constexpr double kProx = 1e-5;
         uint32_t iters_done = 0;
         bool converged = false;
@@ -685,7 +687,14 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
                 step *= 0.5;
             }
             iters_done = iter + 1;
-            if (!accepted) { converged = true; break; }
+            if (!accepted) {
+                d_grad_n2.zero(1);
+                k_dot_real<<<grid_2n, 256>>>(2 * n, d_rhs.ptr, d_rhs.ptr, d_grad_n2.ptr);
+                double g2 = 0.0;
+                d_grad_n2.download(&g2, 1);
+                converged = (std::isfinite(g2) && std::sqrt(g2) <= 1e-10 * std::max(1.0, e_cur));
+                break;
+            }
             const double rel = (e_cur - e_next) / std::max(e_cur, 1.0);
             e_cur = e_next;
             if (rel <= in->rtol) { converged = true; break; }
@@ -716,7 +725,7 @@ extern "C" int wf_cuda_slim_v2(const wf_cuda_slim_in_v2* in,
             throw std::invalid_argument("invalid wf_cuda_slim_v2 ABI");
         using namespace wf::surface_cuda;
         const auto t0 = Clock::now();
-        if (in->device >= 0) cuda_chk(cudaSetDevice(in->device), "cudaSetDevice");
+        select_best_gpu(in->device);
         const int n = static_cast<int>(in->xyz_count / 3);
         const int nf = static_cast<int>(in->face_index_count / 3);
         if (n <= 0 || nf <= 0 || in->max_iterations <= 0 || !out->uv || !out->history)
@@ -777,7 +786,7 @@ extern "C" int wf_cuda_slim_v2(const wf_cuda_slim_in_v2* in,
         if (!(init_e > 0.0 && std::isfinite(init_e))) throw std::runtime_error("invalid slim_v2 initial energy");
         out->history[0] = init_e;
 
-        GpuRealSpdSolver solver(2 * n, topo.csr, topo.cols, in->precision_mode);
+        GpuRealSpdSolver solver(2 * n, topo.csr, topo.cols, in->precision_mode, true, true, false);
         out->iterations = 0;
         out->converged = 0;
         out->nnz = nnz;

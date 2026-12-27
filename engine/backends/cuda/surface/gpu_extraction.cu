@@ -1724,7 +1724,8 @@ extern "C" int wf_cuda_sheet_lock_v1(const wf_cuda_sheet_lock_in_v1* in,
                             h_fb_ptr[i + 1] = static_cast<int>(h_fb_col.size());
                         }
                         direct_fallback = std::make_unique<GpuRealSpdSolver>(
-                            static_cast<int>(nv), h_fb_ptr, h_fb_col, WF_SURFACE_PREC_AUTO);
+                            static_cast<int>(nv), h_fb_ptr, h_fb_col, WF_SURFACE_PREC_AUTO,
+                            false, false, false);
                     }
                     h_val.reserve(h_fb_col.size());
                     for (uint64_t i = 0; i < nv; ++i) {

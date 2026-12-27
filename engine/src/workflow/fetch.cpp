@@ -1288,6 +1288,7 @@ struct ZarrCache::Impl {
     std::size_t chunks_downloaded = 0;
     std::size_t chunks_absent = 0;
     std::size_t bytes_downloaded = 0;
+    bool eviction_pending = false;
 
     std::mutex pf_mu;
     std::thread pf_thread;
@@ -1708,7 +1709,28 @@ struct ZarrCache::Impl {
     }
 
     void ensure_crop(Shape lo, Shape hi, bool allow_evict = true) {
-        const auto all_coords = coords_for_crop(lo, hi);
+        ensure_coords(coords_for_crop(lo, hi), allow_evict);
+    }
+
+    void ensure_chunks(const std::vector<Shape>& chunk_coords, bool allow_evict = true) {
+        if (chunk_coords.empty()) return;
+        std::vector<ChunkCoord> dedup;
+        dedup.reserve(chunk_coords.size());
+        std::set<std::string> seen;
+        const std::size_t nz_c = (shape[0] + chunks[0] - 1) / chunks[0];
+        const std::size_t ny_c = (shape[1] + chunks[1] - 1) / chunks[1];
+        const std::size_t nx_c = (shape[2] + chunks[2] - 1) / chunks[2];
+        for (const auto& sc : chunk_coords) {
+            if (sc[0] >= nz_c || sc[1] >= ny_c || sc[2] >= nx_c) continue;
+            std::string key = chunk_key(sc[0], sc[1], sc[2]);
+            if (seen.insert(key).second) {
+                dedup.push_back(ChunkCoord{sc[0], sc[1], sc[2], std::move(key)});
+            }
+        }
+        ensure_coords(dedup, allow_evict);
+    }
+
+    void ensure_coords(const std::vector<ChunkCoord>& all_coords, bool allow_evict = true) {
         if (all_coords.empty()) return;
 
         std::set<std::string> pinned;
@@ -1744,6 +1766,10 @@ struct ZarrCache::Impl {
                 }
                 if (missing_coords.empty()) {
                     chunks_hit += all_coords.size();
+                    if (allow_evict && eviction_pending && opt.online) {
+                        evict_lru_locked(pinned);
+                        eviction_pending = false;
+                    }
                     return;
                 }
                 require(static_cast<bool>(transport),
@@ -1889,7 +1915,14 @@ struct ZarrCache::Impl {
             chunks_downloaded += dl_ok;
             chunks_absent += dl_absent;
             bytes_downloaded += dl_bytes;
-            if (allow_evict) evict_lru_locked(pinned);
+            if (dl_ok > 0) {
+                if (allow_evict && opt.online) {
+                    evict_lru_locked(pinned);
+                    eviction_pending = false;
+                } else {
+                    eviction_pending = true;
+                }
+            }
         }
     }
 
@@ -1991,6 +2024,7 @@ const Path& ZarrCache::local_root() const { return impl_->local_root; }
 const std::vector<std::size_t>& ZarrCache::shape() const { return impl_->shape; }
 const std::vector<std::size_t>& ZarrCache::chunks() const { return impl_->chunks; }
 void ZarrCache::ensure_crop(Shape lo, Shape hi) { impl_->ensure_crop(lo, hi); }
+void ZarrCache::ensure_chunks(const std::vector<Shape>& chunk_coords) { impl_->ensure_chunks(chunk_coords); }
 void ZarrCache::prefetch_crop(Shape lo, Shape hi) { impl_->prefetch_crop(lo, hi); }
 void ZarrCache::wait_prefetch() { impl_->wait_prefetch(); }
 

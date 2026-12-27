@@ -106,6 +106,8 @@ public:
     const std::vector<std::size_t>& chunks() const;
     /// Ensure every chunk intersecting [lo, hi) is cached on disk (or confirmed sparse-absent).
     void ensure_crop(Shape lo, Shape hi);
+    /// Ensure a specific list of ZYX chunk indices is cached on disk (surface-aware sparse prefetch).
+    void ensure_chunks(const std::vector<Shape>& chunk_coords);
     /// Asynchronously prefetch chunks intersecting [lo, hi) on a background worker thread.
     void prefetch_crop(Shape lo, Shape hi);
     /// Wait for any in-flight background prefetch to finish.

@@ -77,7 +77,7 @@ struct SheetLockOptions {
     double huber_um = 15.0;  ///< Huber transition threshold in micrometres for IRLS smoothing.
     std::size_t irls_iterations = 4;  ///< Number of outer Huber-IRLS passes.
     double anchor_weight = 1e-3;  ///< Weak anchor toward zero shift for unsupported regions.
-    std::string surface_side = "mid";  ///< Target sheet layer: "mid", "recto" (V) or "verso" (H).
+    std::string surface_side = "mid";  ///< Target sheet layer: "mid", "recto" (H fibres, inner written face) or "verso" (V fibres, outer back face).
     double side_offset_um = 0.0;  ///< Constant signed normal offset added after locking, in micrometres.
     double fibre_lateral_radius_um = 0.0;  ///< Spatial search radius for fibres (0 uses 2.5x min field spacing).
     bool pixel_lock = true;  ///< Run Stage-2 pixel-level refinement after rasterization.
@@ -106,6 +106,11 @@ struct SheetLockReport {
     double ct_gain_mean = 0.0;  ///< Mean change in sampled CT intensity after mesh locking.
     std::size_t pixels_refined = 0;  ///< Covered raster pixels refined in Stage 2.
     double pixel_shift_um_p95 = 0.0;  ///< 95th-percentile absolute Stage-2 pixel shift in micrometres.
+    std::string surface_side = "mid";  ///< Effective target sheet layer ("mid", "recto", or "verso").
+    std::size_t hv_paired_vertices = 0;  ///< Vertices with both H and V local fibre evidence.
+    double hv_normal_offset_um_median = 0.0;  ///< Median signed normal offset (H_depth - V_depth) in micrometres.
+    double normal_inward_fraction = 0.0;  ///< Fraction of vertices whose normal points toward the umbilicus (0 when no turn axis).
+    std::string side_orientation_status = "unassessed";  ///< Side/normal consistency: "consistent", "inverted", or "unassessed".
 };
 
 /// Options controlling fibre-aligned, right-handed SLIM flattening.

@@ -217,6 +217,32 @@ int main(int argc, char** argv) {
               "GPU SLIM v2 curved dome parity failed for " + prec);
     }
 
+    // 5b. GPU Fibre-SLIM with an internal hole (exercises hole-capped Tutte + virtual hole-cap scaffold on GPU!)
+    {
+        auto [holed, holed_n] = make_curved_dome(32);
+        decltype(holed.faces) kept;
+        kept.reserve(holed.faces.size());
+        for (const auto& f : holed.faces) {
+            bool in_hole = false;
+            for (std::size_t vi : f) {
+                const int x = static_cast<int>(vi % 32);
+                const int y = static_cast<int>(vi / 32);
+                if (x >= 13 && x <= 18 && y >= 13 && y <= 18) { in_hole = true; break; }
+            }
+            if (!in_hole) kept.push_back(f);
+        }
+        holed.faces = std::move(kept);
+        FibreAlignOptions fa_h;
+        fa_h.iterations = 25;
+        fa_h.rtol = 1e-5;
+        fa_h.cuda_surface = plugin_path;
+        fa_h.precision = "fp64";
+        const auto rep_h = flatten_fibre_aligned(holed, holed_n, fa_h);
+        check(rep_h.components == 1 && rep_h.flipped_faces == 0 &&
+              std::isfinite(rep_h.final_energy) && rep_h.final_energy <= rep_h.initial_energy + 1e-9,
+              "GPU Fibre-SLIM hole-cap scaffold test failed");
+    }
+
     // 6. GPU Smooth Rasterize parity
     const auto g_cpu = rasterize_smooth_grid(m_fa_cpu, dome_n, 25.0);
     const auto g_gpu = rasterize_smooth_grid(m_fa_cpu, dome_n, 25.0, 67'108'864, &plugin_path);

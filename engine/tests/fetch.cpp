@@ -456,6 +456,53 @@ void test(const Path& base) {
                 check(tv.values.shape == std::vector<std::size_t>({4, 4, 4}) && tv.values.data[0] == 10.0,
                       "track_3d::Volume remote Zarr v3 load mismatch");
             }
+
+            // Surface-aware sparse ZarrCache::ensure_chunks downloads ONLY requested in-bounds chunks,
+            // skips OOB coordinates safely, and offline cache hits never evict cached files.
+            {
+                RemoteZarrOptions sp_opt;
+                sp_opt.url = source;
+                sp_opt.cache_dir = base / "zarr_sparse_chunks";
+                sp_opt.online = true;
+                ZarrCache sp_cache(sp_opt, mock_v2);
+                sp_cache.ensure_chunks({{0, 0, 1}, {0, 0, 1}, {99, 0, 0}, {0, 0, 99}});
+                const auto st = sp_cache.stats();
+                check(st.chunks_downloaded == 1 && st.chunks_hit == 0,
+                      "ensure_chunks should fetch only the deduplicated in-bounds sparse chunk list");
+                check(!fs::exists(sp_cache.local_root() / "0.0.0"),
+                      "ensure_chunks must not fetch unrequested chunks");
+                // Fetch 0.0.0 too so cache has 8 bytes total, then reopen offline with max_cache_bytes=4:
+                // offline cache hits must NEVER delete cached files.
+                sp_cache.ensure_chunks({{0, 0, 0}});
+                check(fs::exists(sp_cache.local_root() / "0.0.0") &&
+                      fs::exists(sp_cache.local_root() / "0.0.1"),
+                      "expected both chunks cached before offline test");
+                RemoteZarrOptions sp_off = sp_opt;
+                sp_off.online = false;
+                sp_off.max_cache_bytes = 4;
+                ZarrCache sp_off_cache(sp_off);
+                sp_off_cache.ensure_chunks({{0, 0, 1}});
+                check(fs::exists(sp_off_cache.local_root() / "0.0.0") &&
+                      fs::exists(sp_off_cache.local_root() / "0.0.1"),
+                      "offline ZarrCache hit must never evict cached chunks");
+                // Deferred eviction: online prefetch_crop (allow_evict=false) sets eviction_pending,
+                // and the next online crop() hit evicts excess chunks to honor max_cache_bytes.
+                RemoteZarrOptions sp_pf = sp_opt;
+                sp_pf.cache_dir = base / "zarr_pf_evict";
+                sp_pf.online = true;
+                sp_pf.max_cache_bytes = 4;
+                ZarrCache sp_pf_cache(sp_pf, mock_v2);
+                sp_pf_cache.ensure_chunks({{0, 0, 0}});
+                sp_pf_cache.prefetch_crop({0, 0, 2}, {1, 2, 4});
+                sp_pf_cache.wait_prefetch();
+                check(fs::exists(sp_pf_cache.local_root() / "0.0.0") &&
+                      fs::exists(sp_pf_cache.local_root() / "0.0.1"),
+                      "prefetch_crop should defer eviction until next allow_evict call");
+                (void)sp_pf_cache.crop({0, 0, 2}, {1, 2, 4});
+                check(!fs::exists(sp_pf_cache.local_root() / "0.0.0") &&
+                      fs::exists(sp_pf_cache.local_root() / "0.0.1"),
+                      "deferred LRU eviction should run on first allow_evict hit after prefetch");
+            }
         }
 
         // End-to-end offline mock-transport tests for audit-surface and calibrate-spiral via VolumeSource.

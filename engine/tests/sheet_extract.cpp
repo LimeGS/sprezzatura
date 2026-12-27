@@ -415,18 +415,20 @@ void test_control3_sheet_lock(const Path& dir) {
     check(p95_err < 2.0, "sheet lock p95 error too large: " + std::to_string(p95_err));
     check(mean_ct > 190.0, "sheet lock mean CT below 95% peak: " + std::to_string(mean_ct));
 
-    // Recto/verso SPZFIBR1 fibre locking test.
+    // Recto/verso SPZFIBR1 fibre locking test (Herculaneum scroll anatomy:
+    // recto = inner written face with horizontal/circumferential H fibres, family == 1;
+    // verso = outer back face with vertical/axial V fibres, family == 0).
     std::vector<FibrePolyline> lines;
     for (int i = 2; i < 34; i += 4) {
         const double coord = static_cast<double>(i) * sp;
-        FibrePolyline fv;
-        fv.family = 0;  // V at -20 um
-        for (int j = 2; j < 34; j += 2) fv.points_um.push_back({coord, static_cast<double>(j) * sp, z0 - 20.0});
-        lines.push_back(std::move(fv));
         FibrePolyline fh;
-        fh.family = 1;  // H at +20 um
-        for (int j = 2; j < 34; j += 2) fh.points_um.push_back({static_cast<double>(j) * sp, coord, z0 + 20.0});
+        fh.family = 1;  // H (recto) at -20 um
+        for (int j = 2; j < 34; j += 2) fh.points_um.push_back({static_cast<double>(j) * sp, coord, z0 - 20.0});
         lines.push_back(std::move(fh));
+        FibrePolyline fv;
+        fv.family = 0;  // V (verso) at +20 um
+        for (int j = 2; j < 34; j += 2) fv.points_um.push_back({coord, static_cast<double>(j) * sp, z0 + 20.0});
+        lines.push_back(std::move(fv));
     }
     const Path fib_path = dir / "fibres.bin";
     write_spzfibr1_file(fib_path, lines, g);
@@ -442,28 +444,95 @@ void test_control3_sheet_lock(const Path& dir) {
     SheetLockOptions sl_r = sl;
     sl_r.surface_side = "recto";
     sl_r.fibre_weight = 4.0;
-    (void)lock_mesh_to_sheet(surf_r.mesh, surf_r.normals, field, g, 1.0, ev_fib, sl_r);
+    const auto rep_r = lock_mesh_to_sheet(surf_r.mesh, surf_r.normals, field, g, 1.0, ev_fib, sl_r);
     std::vector<double> r_z;
     for (const auto& v : surf_r.mesh.vertices) {
         if (v[0] > 40.0 && v[0] < 290.0 && v[1] > 40.0 && v[1] < 290.0) r_z.push_back(v[2] - z0);
     }
     const double med_r = percentile(r_z, 0.5);
-    check(std::abs(med_r - (-20.0)) < 1.0, "recto lock missed -20 um: " + std::to_string(med_r));
+    check(std::abs(med_r - (-20.0)) < 1.0, "recto (H) lock missed -20 um: " + std::to_string(med_r));
+    check(rep_r.surface_side == "recto", "recto report surface_side mismatch");
+    check(rep_r.hv_paired_vertices > 0 && std::abs(rep_r.hv_normal_offset_um_median - (-40.0)) < 2.0,
+          "recto H-V offset mismatch: " + std::to_string(rep_r.hv_normal_offset_um_median));
+    check(rep_r.side_orientation_status == "unassessed",
+          "no-umbilicus side_orientation_status must be unassessed: " + rep_r.side_orientation_status);
 
     auto surf_v = extract_surface_nets(field, {}, g, 1.0);
     SheetLockOptions sl_v = sl;
     sl_v.surface_side = "verso";
     sl_v.fibre_weight = 4.0;
-    (void)lock_mesh_to_sheet(surf_v.mesh, surf_v.normals, field, g, 1.0, ev_fib, sl_v);
+    const auto rep_v = lock_mesh_to_sheet(surf_v.mesh, surf_v.normals, field, g, 1.0, ev_fib, sl_v);
     std::vector<double> v_z;
     for (const auto& v : surf_v.mesh.vertices) {
         if (v[0] > 40.0 && v[0] < 290.0 && v[1] > 40.0 && v[1] < 290.0) v_z.push_back(v[2] - z0);
     }
     const double med_v = percentile(v_z, 0.5);
-    check(std::abs(med_v - 20.0) < 1.0, "verso lock missed +20 um: " + std::to_string(med_v));
+    check(std::abs(med_v - 20.0) < 1.0, "verso (V) lock missed +20 um: " + std::to_string(med_v));
+    check(rep_v.surface_side == "verso", "verso report surface_side mismatch");
+
+    // Verify mid (with CT weight 0) stays centered between H (-20 um) and V (+20 um)
+    // and guard against any recto/verso swap regression.
+    auto surf_m = extract_surface_nets(field, {}, g, 1.0);
+    SheetLockOptions sl_m = sl;
+    sl_m.surface_side = "mid";
+    sl_m.ct_weight = 0.0;
+    sl_m.fibre_weight = 4.0;
+    (void)lock_mesh_to_sheet(surf_m.mesh, surf_m.normals, field, g, 1.0, ev_fib, sl_m);
+    std::vector<double> m_z;
+    for (const auto& v : surf_m.mesh.vertices) {
+        if (v[0] > 40.0 && v[0] < 290.0 && v[1] > 40.0 && v[1] < 290.0) m_z.push_back(v[2] - z0);
+    }
+    const double med_m = percentile(m_z, 0.5);
+    check(std::abs(med_m) < 1.0 && med_r < med_m - 15.0 && med_v > med_m + 15.0,
+          "recto/verso anatomical ordering violated: recto=" + std::to_string(med_r) +
+              " mid=" + std::to_string(med_m) + " verso=" + std::to_string(med_v));
+
+    // Umbilicus orientation check on a vertical sheet (x = x0, normals along +X):
+    // umbilicus at x = 0 means inward = -X, so H at x0 - 20 and V at x0 + 20 is "consistent",
+    // whereas swapping H/V to x0 + 20 / x0 - 20 must report "inverted".
+    {
+        Array uf({nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8");
+        const double x0 = 17.5 * sp;
+        for (std::size_t z = 0; z < nz; ++z)
+            for (std::size_t y = 0; y < ny; ++y)
+                for (std::size_t x = 0; x < nx; ++x)
+                    uf.data[(z * ny + y) * nx + x] = 1.0 + (static_cast<double>(x) * sp - x0) / pitch;
+        TurnOptions topt;
+        topt.umbilicus = {{0.0, 17.5 * sp, 0.0}, {0.0, 17.5 * sp, static_cast<double>(nz - 1) * sp}};
+        topt.h = 1;
+        auto make_u_fibs = [&](double dx_h, double dx_v) {
+            std::vector<FibrePolyline> out;
+            for (int i = 2; i < 34; i += 4) {
+                const double c = static_cast<double>(i) * sp;
+                FibrePolyline fh; fh.family = 1;
+                for (int j = 2; j < 34; j += 2) fh.points_um.push_back({x0 + dx_h, static_cast<double>(j) * sp, c});
+                out.push_back(std::move(fh));
+                FibrePolyline fv; fv.family = 0;
+                for (int j = 2; j < 34; j += 2) fv.points_um.push_back({x0 + dx_v, c, static_cast<double>(j) * sp});
+                out.push_back(std::move(fv));
+            }
+            return out;
+        };
+        SheetLockOptions sl_u = sl;
+        sl_u.surface_side = "recto";
+        sl_u.ct_weight = 0.0;
+        sl_u.fibre_weight = 4.0;
+        SheetEvidence ev_cons;
+        ev_cons.fibres = make_u_fibs(-20.0, +20.0);
+        auto su_cons = extract_surface_nets(uf, {}, g, 1.0);
+        const auto rep_cons = lock_mesh_to_sheet(su_cons.mesh, su_cons.normals, uf, g, 1.0, ev_cons, sl_u, topt);
+        check(rep_cons.side_orientation_status == "consistent",
+              "expected consistent umbilicus orientation, got: " + rep_cons.side_orientation_status);
+        SheetEvidence ev_inv;
+        ev_inv.fibres = make_u_fibs(+20.0, -20.0);
+        auto su_inv = extract_surface_nets(uf, {}, g, 1.0);
+        const auto rep_inv = lock_mesh_to_sheet(su_inv.mesh, su_inv.normals, uf, g, 1.0, ev_inv, sl_u, topt);
+        check(rep_inv.side_orientation_status == "inverted",
+              "expected inverted umbilicus orientation, got: " + rep_inv.side_orientation_status);
+    }
 
     std::cout << "control3 PASS: p95_err=" << p95_err << " um mean_ct=" << mean_ct
-              << " recto=" << med_r << " verso=" << med_v << '\n';
+              << " recto(H)=" << med_r << " mid=" << med_m << " verso(V)=" << med_v << '\n';
 }
 
 void test_control4_fibre_aligned_slim() {

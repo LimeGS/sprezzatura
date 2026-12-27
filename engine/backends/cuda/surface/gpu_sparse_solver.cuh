@@ -160,6 +160,12 @@ struct CudssApi {
     }
 };
 
+inline void select_best_gpu(int requested_device) {
+    if (requested_device >= 0) {
+        cuda_chk(cudaSetDevice(requested_device), "cudaSetDevice");
+    }
+}
+
 inline bool should_use_mixed_precision(int32_t requested_mode) {
     if (requested_mode == WF_SURFACE_PREC_FP64) return false;
     if (requested_mode == WF_SURFACE_PREC_MIXED_FP32_FP64) return true;
@@ -344,48 +350,245 @@ __global__ inline void k_gather_csr_vals_cmplx(int nnz, const int* map, const cu
 }
 
 // ============================================================================
+// Low-VRAM FP64 GPU Block-2x2 / Scalar Jacobi PCG kernels (device-resident scalars)
+// Enables 1M-2M+ vertex SLIM solves inside 6 GB VRAM (e.g. GTX 1660) with
+// zero Cholesky fill-in, full FP64 A-conjugacy, and zero per-iteration syncs.
+// ============================================================================
+__global__ inline void k_dot_real(int n, const double* a, const double* b, double* out) {
+    __shared__ double sh[256];
+    int lane = threadIdx.x;
+    int i = blockDim.x * blockIdx.x + lane;
+    sh[lane] = (i < n) ? (a[i] * b[i]) : 0.0;
+    __syncthreads();
+    for (int sp = 128; sp > 0; sp >>= 1) {
+        if (lane < sp) sh[lane] += sh[lane + sp];
+        __syncthreads();
+    }
+    if (lane == 0) atomicAdd(out, sh[0]);
+}
+
+__global__ inline void k_build_jacobi_inv(int n, bool is_block2x2,
+                                          const int* ptr, const int* cols,
+                                          const double* vals, double* inv_d) {
+    if (is_block2x2) {
+        int v = blockDim.x * blockIdx.x + threadIdx.x;
+        int nv = n / 2;
+        if (v >= nv) return;
+        int r0 = 2 * v, r1 = 2 * v + 1;
+        double a00 = 1.0, a01 = 0.0, a11 = 1.0;
+        for (int k = ptr[r0]; k < ptr[r0 + 1]; ++k) {
+            if (cols[k] == r0) a00 = vals[k];
+            else if (cols[k] == r1) a01 = vals[k];
+        }
+        for (int k = ptr[r1]; k < ptr[r1 + 1]; ++k) {
+            if (cols[k] == r1) { a11 = vals[k]; break; }
+        }
+        double det = a00 * a11 - a01 * a01;
+        if (a00 > 0.0 && a11 > 0.0 && isfinite(a00) && isfinite(a11) && isfinite(a01) &&
+            isfinite(det) && det > 1e-12 * a00 * a11) {
+            double id = 1.0 / det;
+            inv_d[3 * v + 0] = a11 * id;
+            inv_d[3 * v + 1] = -a01 * id;
+            inv_d[3 * v + 2] = a00 * id;
+        } else {
+            inv_d[3 * v + 0] = (a00 > 0.0 && isfinite(a00)) ? (1.0 / a00) : 1.0;
+            inv_d[3 * v + 1] = 0.0;
+            inv_d[3 * v + 2] = (a11 > 0.0 && isfinite(a11)) ? (1.0 / a11) : 1.0;
+        }
+    } else {
+        int i = blockDim.x * blockIdx.x + threadIdx.x;
+        if (i >= n) return;
+        double d = 1.0;
+        for (int k = ptr[i]; k < ptr[i + 1]; ++k) {
+            if (cols[k] == i) { d = vals[k]; break; }
+        }
+        inv_d[i] = (d > 0.0 && isfinite(d)) ? (1.0 / d) : 1.0;
+    }
+}
+
+__global__ inline void k_pcg_init(int n, bool is_block2x2, const double* rhs,
+                                  const double* inv_d, double* x, double* r,
+                                  double* z, double* p,
+                                  double* out_rz, double* out_b2) {
+    __shared__ double s_rz[256], s_b2[256];
+    int lane = threadIdx.x;
+    double loc_rz = 0.0, loc_b2 = 0.0;
+    if (is_block2x2) {
+        int v = blockDim.x * blockIdx.x + lane;
+        int nv = n / 2;
+        if (v < nv) {
+            int i0 = 2 * v, i1 = 2 * v + 1;
+            double r0 = rhs[i0], r1 = rhs[i1];
+            double z0 = inv_d[3 * v + 0] * r0 + inv_d[3 * v + 1] * r1;
+            double z1 = inv_d[3 * v + 1] * r0 + inv_d[3 * v + 2] * r1;
+            x[i0] = 0.0; x[i1] = 0.0;
+            r[i0] = r0; r[i1] = r1;
+            z[i0] = z0; z[i1] = z1;
+            p[i0] = z0; p[i1] = z1;
+            loc_rz = r0 * z0 + r1 * z1;
+            loc_b2 = r0 * r0 + r1 * r1;
+        }
+    } else {
+        int i = blockDim.x * blockIdx.x + lane;
+        if (i < n) {
+            double ri = rhs[i];
+            double zi = inv_d[i] * ri;
+            x[i] = 0.0; r[i] = ri; z[i] = zi; p[i] = zi;
+            loc_rz = ri * zi;
+            loc_b2 = ri * ri;
+        }
+    }
+    s_rz[lane] = loc_rz;
+    s_b2[lane] = loc_b2;
+    __syncthreads();
+    for (int sp = 128; sp > 0; sp >>= 1) {
+        if (lane < sp) { s_rz[lane] += s_rz[lane + sp]; s_b2[lane] += s_b2[lane + sp]; }
+        __syncthreads();
+    }
+    if (lane == 0) { atomicAdd(out_rz, s_rz[0]); atomicAdd(out_b2, s_b2[0]); }
+}
+
+__global__ inline void k_pcg_spmv_pap_f64(int n, const int* ptr, const int* cols,
+                                          const double* vals, const double* p,
+                                          double* ap, double* out_pap) {
+    __shared__ double spap[256];
+    int lane = threadIdx.x;
+    int i = blockDim.x * blockIdx.x + lane;
+    double loc = 0.0;
+    if (i < n) {
+        double sum = 0.0;
+        for (int k = ptr[i]; k < ptr[i + 1]; ++k) sum += vals[k] * p[cols[k]];
+        ap[i] = sum;
+        loc = p[i] * sum;
+    }
+    spap[lane] = loc;
+    __syncthreads();
+    for (int sp = 128; sp > 0; sp >>= 1) {
+        if (lane < sp) spap[lane] += spap[lane + sp];
+        __syncthreads();
+    }
+    if (lane == 0) atomicAdd(out_pap, spap[0]);
+}
+
+// Updates x, r, z = M^-1 r and reduces rz_new and r2 in one fused pass.
+__global__ inline void k_pcg_update_xrz(int n, bool is_block2x2, const double* inv_d,
+                                        const double* p, const double* ap,
+                                        const double* d_rz_old, const double* d_pap,
+                                        double* x, double* r, double* z,
+                                        double* out_rz_new, double* out_r2) {
+    __shared__ double s_rz[256], s_r2[256];
+    int lane = threadIdx.x;
+    double pap = *d_pap;
+    double rzo = *d_rz_old;
+    double alpha = (pap > 0.0 && isfinite(pap) && isfinite(rzo)) ? (rzo / pap) : 0.0;
+    if (!isfinite(alpha)) alpha = 0.0;
+    double loc_rz = 0.0, loc_r2 = 0.0;
+    if (is_block2x2) {
+        int v = blockDim.x * blockIdx.x + lane;
+        int nv = n / 2;
+        if (v < nv) {
+            int i0 = 2 * v, i1 = 2 * v + 1;
+            x[i0] += alpha * p[i0];
+            x[i1] += alpha * p[i1];
+            double r0 = r[i0] - alpha * ap[i0];
+            double r1 = r[i1] - alpha * ap[i1];
+            r[i0] = r0; r[i1] = r1;
+            double z0 = inv_d[3 * v + 0] * r0 + inv_d[3 * v + 1] * r1;
+            double z1 = inv_d[3 * v + 1] * r0 + inv_d[3 * v + 2] * r1;
+            z[i0] = z0; z[i1] = z1;
+            loc_rz = r0 * z0 + r1 * z1;
+            loc_r2 = r0 * r0 + r1 * r1;
+        }
+    } else {
+        int i = blockDim.x * blockIdx.x + lane;
+        if (i < n) {
+            x[i] += alpha * p[i];
+            double ri = r[i] - alpha * ap[i];
+            r[i] = ri;
+            double zi = inv_d[i] * ri;
+            z[i] = zi;
+            loc_rz = ri * zi;
+            loc_r2 = ri * ri;
+        }
+    }
+    s_rz[lane] = loc_rz;
+    s_r2[lane] = loc_r2;
+    __syncthreads();
+    for (int sp = 128; sp > 0; sp >>= 1) {
+        if (lane < sp) { s_rz[lane] += s_rz[lane + sp]; s_r2[lane] += s_r2[lane + sp]; }
+        __syncthreads();
+    }
+    if (lane == 0) { atomicAdd(out_rz_new, s_rz[0]); atomicAdd(out_r2, s_r2[0]); }
+}
+
+__global__ inline void k_pcg_update_p(int n, const double* z, const double* d_rz_old,
+                                      const double* d_rz_new, double* p) {
+    int i = blockDim.x * blockIdx.x + threadIdx.x;
+    if (i >= n) return;
+    double rzo = *d_rz_old;
+    double rzn = *d_rz_new;
+    double beta = (rzo > 0.0 && isfinite(rzo) && isfinite(rzn)) ? (rzn / rzo) : 0.0;
+    if (!isfinite(beta)) beta = 0.0;
+    p[i] = z[i] + beta * p[i];
+}
+
+// ============================================================================
 // GpuRealSpdSolver: Full-symmetric CSR input (sorted columns per row).
-// Supports cuDSS (upper view extracted automatically) + cusolverSp (METIS ND)
-// with FP32-factor + FP64-IR and automatic exact FP64 fallback!
+// Supports cuDSS (upper view extracted automatically), cusolverSp (METIS ND),
+// and low-VRAM FP64 GPU Block-2x2 / Scalar Jacobi PCG (for 6 GB GPUs & large meshes).
 // ============================================================================
 class GpuRealSpdSolver {
 public:
     GpuRealSpdSolver(int n, const std::vector<int>& h_full_ptr, const std::vector<int>& h_full_col,
-                     int32_t precision_mode)
+                     int32_t precision_mode, bool is_block2x2 = false,
+                     bool allow_pcg = true, bool accept_inexact_descent = false)
         : n_(n), nnz_full_(h_full_ptr.back()),
-          try_mixed_(should_use_mixed_precision(precision_mode)) {
+          try_mixed_(should_use_mixed_precision(precision_mode)),
+          is_block2x2_(is_block2x2 && (n % 2 == 0)),
+          allow_pcg_(allow_pcg),
+          accept_inexact_descent_(accept_inexact_descent) {
         d_full_ptr_.upload(h_full_ptr.data(), h_full_ptr.size());
         d_full_col_.upload(h_full_col.data(), h_full_col.size());
         d_scale_.alloc(static_cast<size_t>(n_));
         d_res64_.alloc(static_cast<size_t>(n_));
         d_ax64_.alloc(static_cast<size_t>(n_));
-        d_norms_.alloc(2);
+        d_norms_.alloc(4);
 
+        bool force_pcg = false;
+        if (allow_pcg_) {
+            if (const char* env = std::getenv("WF_GPU_SLIM_PCG")) {
+                if (std::strcmp(env, "1") == 0) force_pcg = true;
+            }
+        }
         const auto& cudss = CudssApi::instance();
-        if (cudss.available()) {
-            init_cudss(h_full_ptr, h_full_col);
+        if (force_pcg) {
+            init_pcg();
+        } else if (cudss.available()) {
+            try {
+                init_cudss(h_full_ptr, h_full_col);
+            } catch (...) {
+                cleanup_handles();
+                if (allow_pcg_) init_pcg();
+                else throw;
+            }
         } else {
-            init_cusolver(h_full_ptr, h_full_col);
+            // Without cuDSS, cusolverSp Cholesky fill-in exceeds 6 GB VRAM and stalls above ~30k verts.
+            if (allow_pcg_ && n_ > 60'000) {
+                init_pcg();
+            } else {
+                try {
+                    init_cusolver(h_full_ptr, h_full_col);
+                } catch (...) {
+                    cleanup_handles();
+                    if (allow_pcg_) init_pcg();
+                    else throw;
+                }
+            }
         }
     }
 
     ~GpuRealSpdSolver() {
-        const auto& cudss = CudssApi::instance();
-        if (use_cudss_ && cudss.available()) {
-            if (c_a64_) cudss.mat_destroy(c_a64_);
-            if (c_x64_) cudss.mat_destroy(c_x64_);
-            if (c_b64_) cudss.mat_destroy(c_b64_);
-            if (c_data64_) cudss.data_destroy(c_handle_, c_data64_);
-            if (c_a32_) cudss.mat_destroy(c_a32_);
-            if (c_x32_) cudss.mat_destroy(c_x32_);
-            if (c_b32_) cudss.mat_destroy(c_b32_);
-            if (c_data32_) cudss.data_destroy(c_handle_, c_data32_);
-            if (c_cfg_) cudss.config_destroy(c_cfg_);
-            if (c_handle_) cudss.destroy(c_handle_);
-        }
-        if (cs_info_) cusolverSpDestroyCsrcholInfo(cs_info_);
-        if (cs_descr_) cusparseDestroyMatDescr(cs_descr_);
-        if (cs_handle_) cusolverSpDestroy(cs_handle_);
+        cleanup_handles();
     }
 
     // Factor matrix (full CSR values on GPU) and solve A * x = b (both on GPU).
@@ -394,33 +597,49 @@ public:
         const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
         last_used_mixed_ = false;
 
-        if (use_cudss_) {
-            // Gather upper-triangle values from full CSR
-            const unsigned grid_u = static_cast<unsigned>((nnz_work_ + 255) / 256);
-            k_gather_csr_vals_real<<<grid_u, 256>>>(nnz_work_, d_map_.ptr, d_full_vals, d_vals64_.ptr);
-            if (try_mixed_ && solve_cudss_mixed(d_full_vals, d_rhs, d_sol, rtol)) {
+        if (use_pcg_) {
+            return solve_pcg(d_full_vals, d_rhs, d_sol, rtol);
+        }
+
+        try {
+            if (use_cudss_) {
+                // Gather upper-triangle values from full CSR
+                const unsigned grid_u = static_cast<unsigned>((nnz_work_ + 255) / 256);
+                k_gather_csr_vals_real<<<grid_u, 256>>>(nnz_work_, d_map_.ptr, d_full_vals, d_vals64_.ptr);
+                if (try_mixed_ && solve_cudss_mixed(d_full_vals, d_rhs, d_sol, rtol)) {
+                    last_used_mixed_ = true;
+                    return true;
+                }
+                return solve_cudss_fp64(d_rhs, d_sol);
+            }
+
+            // cusolverSp path (permuted by METIS Nested Dissection!)
+            const unsigned grid_nnz = static_cast<unsigned>((nnz_work_ + 255) / 256);
+            k_gather_csr_vals_real<<<grid_nnz, 256>>>(nnz_work_, d_map_.ptr, d_full_vals, d_vals64_.ptr);
+            k_permute_vec_real<<<grid_n, 256>>>(n_, d_perm_.ptr, d_rhs, d_prhs64_.ptr);
+
+            if (try_mixed_ && solve_cusolver_mixed(d_full_vals, d_rhs, d_sol, rtol)) {
                 last_used_mixed_ = true;
                 return true;
             }
-            return solve_cudss_fp64(d_rhs, d_sol);
+            return solve_cusolver_fp64(d_sol);
+        } catch (...) {
+            if (!allow_pcg_) throw;
+            cleanup_handles();
+            (void)cudaGetLastError();
+            init_pcg();
+            last_used_mixed_ = false;
+            return solve_pcg(d_full_vals, d_rhs, d_sol, rtol);
         }
-
-        // cusolverSp path (permuted by METIS Nested Dissection!)
-        const unsigned grid_nnz = static_cast<unsigned>((nnz_work_ + 255) / 256);
-        k_gather_csr_vals_real<<<grid_nnz, 256>>>(nnz_work_, d_map_.ptr, d_full_vals, d_vals64_.ptr);
-        k_permute_vec_real<<<grid_n, 256>>>(n_, d_perm_.ptr, d_rhs, d_prhs64_.ptr);
-
-        if (try_mixed_ && solve_cusolver_mixed(d_full_vals, d_rhs, d_sol, rtol)) {
-            last_used_mixed_ = true;
-            return true;
-        }
-        return solve_cusolver_fp64(d_sol);
     }
 
     // Solve an additional RHS reusing the already-computed factors!
     bool solve_rhs(const double* d_full_vals, const double* d_rhs, double* d_sol,
                    double rtol = 1e-10) {
         const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
+        if (use_pcg_) {
+            return solve_pcg(d_full_vals, d_rhs, d_sol, rtol);
+        }
         if (use_cudss_) {
             if (last_used_mixed_) {
                 return refine_cudss_mixed(d_full_vals, d_rhs, d_sol, rtol);
@@ -442,19 +661,25 @@ public:
 
     bool used_cudss() const noexcept { return use_cudss_; }
     bool used_mixed() const noexcept { return last_used_mixed_; }
+    bool used_pcg() const noexcept { return use_pcg_; }
 
 private:
     int n_ = 0;
     int nnz_full_ = 0;
     int nnz_work_ = 0;
     bool try_mixed_ = false;
+    bool is_block2x2_ = false;
+    bool allow_pcg_ = true;
+    bool accept_inexact_descent_ = false;
     bool use_cudss_ = false;
+    bool use_pcg_ = false;
     bool last_used_mixed_ = false;
     bool c_fp64_ready_ = false;
 
     GpuBuf<int> d_full_ptr_, d_full_col_;
     GpuBuf<int> d_wptr_, d_wcol_, d_map_, d_perm_;
     GpuBuf<double> d_vals64_, d_prhs64_, d_psol64_, d_scale_, d_res64_, d_ax64_, d_norms_;
+    GpuBuf<double> d_pcg_inv_, d_pcg_z_, d_pcg_p_;
     GpuBuf<float> d_vals32_, d_rhs32_, d_sol32_;
     GpuBuf<uint8_t> d_ws_;
 
@@ -469,6 +694,103 @@ private:
     cusolverSpHandle_t cs_handle_ = nullptr;
     cusparseMatDescr_t cs_descr_ = nullptr;
     csrcholInfo_t cs_info_ = nullptr;
+
+    void cleanup_handles() {
+        const auto& cudss = CudssApi::instance();
+        if (use_cudss_ && cudss.available()) {
+            if (c_a64_) { cudss.mat_destroy(c_a64_); c_a64_ = nullptr; }
+            if (c_x64_) { cudss.mat_destroy(c_x64_); c_x64_ = nullptr; }
+            if (c_b64_) { cudss.mat_destroy(c_b64_); c_b64_ = nullptr; }
+            if (c_data64_) { cudss.data_destroy(c_handle_, c_data64_); c_data64_ = nullptr; }
+            if (c_a32_) { cudss.mat_destroy(c_a32_); c_a32_ = nullptr; }
+            if (c_x32_) { cudss.mat_destroy(c_x32_); c_x32_ = nullptr; }
+            if (c_b32_) { cudss.mat_destroy(c_b32_); c_b32_ = nullptr; }
+            if (c_data32_) { cudss.data_destroy(c_handle_, c_data32_); c_data32_ = nullptr; }
+            if (c_cfg_) { cudss.config_destroy(c_cfg_); c_cfg_ = nullptr; }
+            if (c_handle_) { cudss.destroy(c_handle_); c_handle_ = nullptr; }
+        }
+        if (cs_info_) { cusolverSpDestroyCsrcholInfo(cs_info_); cs_info_ = nullptr; }
+        if (cs_descr_) { cusparseDestroyMatDescr(cs_descr_); cs_descr_ = nullptr; }
+        if (cs_handle_) { cusolverSpDestroy(cs_handle_); cs_handle_ = nullptr; }
+        use_cudss_ = false;
+        c_fp64_ready_ = false;
+    }
+
+    void init_pcg() {
+        use_pcg_ = true;
+        use_cudss_ = false;
+        d_wptr_.free(); d_wcol_.free(); d_map_.free(); d_perm_.free();
+        d_vals64_.free(); d_prhs64_.free(); d_psol64_.free(); d_scale_.free();
+        d_vals32_.free(); d_rhs32_.free(); d_sol32_.free(); d_ws_.free();
+        d_pcg_inv_.alloc(is_block2x2_ ? static_cast<size_t>(3 * (n_ / 2)) : static_cast<size_t>(n_));
+        d_pcg_z_.alloc(static_cast<size_t>(n_));
+        d_pcg_p_.alloc(static_cast<size_t>(n_));
+    }
+
+    bool solve_pcg(const double* d_full_vals, const double* d_rhs, double* d_sol, double rtol) {
+        const unsigned grid_n = static_cast<unsigned>((n_ + 255) / 256);
+        const unsigned grid_blk = is_block2x2_
+                                      ? static_cast<unsigned>(((n_ / 2) + 255) / 256)
+                                      : grid_n;
+
+        k_build_jacobi_inv<<<grid_blk, 256>>>(n_, is_block2x2_, d_full_ptr_.ptr, d_full_col_.ptr,
+                                              d_full_vals, d_pcg_inv_.ptr);
+
+        // d_norms_[0]=rz_cur, [1]=rz_next, [2]=pap, [3]=r2 (and b2 at init)
+        d_norms_.zero(4);
+        k_pcg_init<<<grid_blk, 256>>>(n_, is_block2x2_, d_rhs, d_pcg_inv_.ptr, d_sol,
+                                      d_res64_.ptr, d_pcg_z_.ptr, d_pcg_p_.ptr,
+                                      d_norms_.ptr + 0, d_norms_.ptr + 3);
+        double h0[4] = {};
+        d_norms_.download(h0, 4);
+        if (!std::isfinite(h0[0]) || !std::isfinite(h0[3])) return false;
+        if (h0[3] == 0.0) return true;
+        if (!(h0[0] > 0.0)) return false;
+
+        const double eff_rtol = accept_inexact_descent_
+                                    ? std::max(rtol, 5e-4)
+                                    : std::max(rtol, 1e-8);
+        const double target_r2 = h0[3] * eff_rtol * eff_rtol;
+        const int max_iters = accept_inexact_descent_ ? 600 : 2000;
+        const int check_stride = 20;
+        double last_r2 = h0[3];
+
+        for (int it = 0; it < max_iters; ++it) {
+            const int rz_old_idx = (it & 1) ? 1 : 0;
+            const int rz_new_idx = 1 - rz_old_idx;
+            cuda_chk(cudaMemset(d_norms_.ptr + 2, 0, 2 * sizeof(double)), "zero pap/r2");
+            cuda_chk(cudaMemset(d_norms_.ptr + rz_new_idx, 0, sizeof(double)), "zero rz_new");
+
+            k_pcg_spmv_pap_f64<<<grid_n, 256>>>(n_, d_full_ptr_.ptr, d_full_col_.ptr,
+                                                d_full_vals, d_pcg_p_.ptr,
+                                                d_ax64_.ptr, d_norms_.ptr + 2);
+            k_pcg_update_xrz<<<grid_blk, 256>>>(n_, is_block2x2_, d_pcg_inv_.ptr,
+                                                d_pcg_p_.ptr, d_ax64_.ptr,
+                                                d_norms_.ptr + rz_old_idx, d_norms_.ptr + 2,
+                                                d_sol, d_res64_.ptr, d_pcg_z_.ptr,
+                                                d_norms_.ptr + rz_new_idx, d_norms_.ptr + 3);
+            k_pcg_update_p<<<grid_n, 256>>>(n_, d_pcg_z_.ptr, d_norms_.ptr + rz_old_idx,
+                                            d_norms_.ptr + rz_new_idx, d_pcg_p_.ptr);
+
+            if ((it + 1) % check_stride == 0 || it + 1 == max_iters) {
+                double hc[4] = {};
+                d_norms_.download(hc, 4);
+                if (!std::isfinite(hc[3]) || !std::isfinite(hc[2]) || !std::isfinite(hc[rz_new_idx])) {
+                    return false;
+                }
+                last_r2 = hc[3];
+                if (hc[3] <= target_r2) return true;
+                if (!(hc[2] > 0.0) || !(hc[rz_new_idx] > 0.0)) return false;
+            }
+        }
+        if (!accept_inexact_descent_) return false;
+        if (!(std::isfinite(last_r2) && last_r2 < h0[3])) return false;
+        cuda_chk(cudaMemset(d_norms_.ptr + 2, 0, sizeof(double)), "zero dot_xb");
+        k_dot_real<<<grid_n, 256>>>(n_, d_sol, d_rhs, d_norms_.ptr + 2);
+        double dot_xb = 0.0;
+        cuda_chk(cudaMemcpy(&dot_xb, d_norms_.ptr + 2, sizeof(double), cudaMemcpyDeviceToHost), "dl dot_xb");
+        return std::isfinite(dot_xb) && dot_xb > 0.0;
+    }
 
     bool exec_cudss(CudssApi::Data d, CudssApi::Matrix a, CudssApi::Matrix x, CudssApi::Matrix b, int phase) {
         const auto& cudss = CudssApi::instance();

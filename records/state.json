@@ -1,4 +1,87 @@
 {
+  "fibre_tracking": {
+    "baseline": "ee3675ac242b1aedaccff2a48d13499016af7309",
+    "implementation": "c32ddf2d1f86650ae73a823d542823d11f8c1d09",
+    "scope": "Dataset004, 31 CT/NML cubes and 136 CT-only WSM tiles, no M7",
+    "wsm_sha256": "f4a8747c12cf499ead3cb25ece58ee812b20f88eb102768046b8b601c720e0d9",
+    "observations": {
+      "kept_m": 14.200765,
+      "added_mm": 19.1414,
+      "withheld_mm": 222.939,
+      "conflict_clusters": 7860,
+      "percent": {
+        "previous_keep": 44.2565,
+        "joint_keep": 43.6304,
+        "joint_unknown": 53.589,
+        "joint_review": 2.7807
+      },
+      "matched": {
+        "straight": {
+          "n": 2493,
+          "transfer_previous": 13,
+          "transfer_joint": 10,
+          "original_previous": 1838,
+          "original_withdrawn": 27,
+          "original_added": 3
+        },
+        "gradual": {
+          "n": 2471,
+          "transfer_previous": 692,
+          "transfer_joint": 384,
+          "original_previous": 1850,
+          "original_withdrawn": 25,
+          "original_added": 3
+        },
+        "extended": {
+          "n": 2333,
+          "transfer_previous": 723,
+          "transfer_joint": 596,
+          "original_previous": 1743,
+          "original_withdrawn": 23,
+          "original_added": 3
+        }
+      },
+      "rotated_phase_check": {
+        "retained": {
+          "n": 62,
+          "assessed": 58,
+          "alerts": 2
+        },
+        "added": {
+          "n": 62,
+          "assessed": 54,
+          "alerts": 0
+        },
+        "removed": {
+          "n": 62,
+          "assessed": 51,
+          "alerts": 9
+        }
+      }
+    },
+    "physical_false_positive_rate": null,
+    "physical_acceptance": false,
+    "evidence_local": {
+      "controls.csv": "5fbb036b821c9e6b5d370f88cea5a90b555804348bfdc8f60a4b3620d3263786",
+      "cubes.csv": "da9051e1630d8608e1f257a63be38532fe55799f30c37147239e1e638623d9b6",
+      "rechecks.csv": "ecf210412aef9c724cf2be570d5b7520b3d9089042cd4bc55d1e3bb98d5313d1",
+      "summary.json": "b746182ff329d75a55b5485b9823b5dae81f78d272bf729211ec481f8b17e92a"
+    },
+    "checks": [
+      "19 benchmark tests",
+      "make check-fast",
+      "make verify-pilot",
+      "make test-packages",
+      "make qualify PLAN=1",
+      "independent scientific diff review"
+    ],
+    "pending": [
+      "independent physical labels",
+      "long gradual transfers",
+      "missing arm support",
+      "training impact"
+    ]
+  },
   "fibre_recovery": {
     "baseline": "b68a464644c220e6790158aeb5f292c946b08ac5",
     "implementation": "8d37ac59a8ef69be72e29d4434a3dac81c21d913",

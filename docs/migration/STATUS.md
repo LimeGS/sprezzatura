@@ -6,6 +6,28 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- [Bidirectional fibre tracking](../../python/sprezzatura/benchmarks/fibre_curation/README.md#bidirectional-tracking-contract)
+  at `c32ddf2` replayed `ee3675a` on all 31 Dataset004 cubes without M7.
+  The previous masks, WSM field hashes and directed controls matched.
+  Coverage fell from 44.26% to 43.63% of 32.548 m. All cubes lost coverage.
+  Three lost over one percentage point. Two tracks had CT support for
+  75.43% of previously kept length. Joint conflicts moved 222.94 mm to
+  unknown. Joint support recovered 19.14 mm. All prior reviews remain.
+  Accepted 24-bin transfers fell from 692 to 384 among 2,471 matched pairs.
+  On the same pairs, 25 of 1,850 previously kept original centres lost
+  supervision and three gained it. Of the 11 transfers newly accepted
+  by recovery, one lost supervision. The 36-bin stress test saw a smaller
+  reduction from 723 to 596 among 2,333 pairs. These injections reuse
+  traces. The physical false positive rate remains unknown.
+  Rotated CT at native spacing produced phase alerts in 9 of 51 evaluable
+  withdrawals, 2 of 58 retained controls and 0 of 54 additions. The
+  sample comprised two bins per group per cube before assessment.
+  Independent review identified a sign error on local path reversals.
+  The correction changed no joint decisions. Reversal checks matched on
+  4,832 windows. The benchmark passed 19 tests. The fast, pilot and
+  distribution checks passed. We inspected the qualification plan.
+  This experiment does not qualify the labels for training.
+
 - [Fibre recovery](../../python/sprezzatura/benchmarks/fibre_curation/README.md#recovery-contract)
   at `8d37ac5` replayed the 31 Dataset004 cubes from `b68a464`. The 136 CT-only
   WSM windows, original alerts and prior control decisions matched. No M7

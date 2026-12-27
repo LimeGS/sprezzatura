@@ -1,4 +1,122 @@
 {
+  "fibre_multiscale": {
+    "baseline": "66c71bd7722f6bc2057bd14ae3a5dca086106f28",
+    "implementation": "3638a5c0f48cc98a43c787bd2fe1bb081f1cfa3d",
+    "scope": "Dataset004, 31 CT/NML cubes and 136 CT-only WSM tiles, no M7",
+    "wsm_sha256": "f4a8747c12cf499ead3cb25ece58ee812b20f88eb102768046b8b601c720e0d9",
+    "seed_intervals_bins": [
+      [
+        12,
+        20
+      ],
+      [
+        16,
+        24
+      ],
+      [
+        20,
+        28
+      ],
+      [
+        24,
+        36
+      ],
+      [
+        32,
+        48
+      ]
+    ],
+    "observations": {
+      "kept_m": 14.042339,
+      "added_mm": 1.39041,
+      "withheld_mm": 159.81618,
+      "percent": {
+        "previous_keep": 43.6304,
+        "multiscale_keep": 43.1436,
+        "multiscale_unknown": 54.0757,
+        "multiscale_review": 2.7807
+      },
+      "matched": {
+        "switched": {
+          "n": 2493,
+          "transfers_before": 10,
+          "transfers_after": 10,
+          "transfers_added": 0,
+          "original_before": 1814,
+          "original_withdrawn": 16,
+          "original_added": 0
+        },
+        "gradual": {
+          "n": 2471,
+          "transfers_before": 384,
+          "transfers_after": 294,
+          "transfers_added": 0,
+          "original_before": 1828,
+          "original_withdrawn": 16,
+          "original_added": 0
+        },
+        "extended": {
+          "n": 2333,
+          "transfers_before": 596,
+          "transfers_after": 491,
+          "transfers_added": 0,
+          "original_before": 1723,
+          "original_withdrawn": 16,
+          "original_added": 0
+        }
+      },
+      "rotated_phase_check": {
+        "retained": {
+          "n": 62,
+          "assessed": 54,
+          "alerts": 6
+        },
+        "added": {
+          "n": 50,
+          "assessed": 44,
+          "alerts": 1
+        },
+        "removed": {
+          "n": 62,
+          "assessed": 54,
+          "alerts": 8
+        }
+      },
+      "previous_cases": {
+        "directed": 11,
+        "unique_index_pairs": 9,
+        "already_withheld": 1,
+        "newly_withheld": 4,
+        "retained": 6,
+        "repeated_conflicts_native_spacing": 3
+      }
+    },
+    "physical_false_positive_rate": null,
+    "physical_acceptance": false,
+    "evidence_local": {
+      "controls.csv": "a0a87d194e67e79c57d672d66d6ec15e71292d82ef102790bf0e985f4b798b87",
+      "cubes.csv": "d794be68a0825485f93d2df535e3508bbe968dcbc411c0cc0f498056c5d55a1a",
+      "prior_cases.csv": "86669e80620e6f3cdcb7edbe78de8cdfdd087549b3f8e31f8bb2460017a041b2",
+      "rechecks.csv": "d0baca8f343f708b1a2b11747e85c85f154363d09d0e8f16b35f8aa4690e27ac",
+      "sensitivity.csv": "0babf5dd00f4520657ace11256c4c4e5a43c5f6d9525ea68c1552e5e3e8ed429",
+      "summary.json": "1a1316e8e311b82a85fc533fd8f0b8dab54cb175541f886a03e492888fe2196d"
+    },
+    "checks": [
+      "25 benchmark tests",
+      "19,296 trial reversals",
+      "make check-fast",
+      "make verify-pilot",
+      "make test-packages",
+      "make qualify PLAN=1",
+      "independent scientific diff review"
+    ],
+    "pending": [
+      "independent physical labels",
+      "long gradual transfers",
+      "missing arm support",
+      "training impact"
+    ]
+  },
   "fibre_tracking": {
     "baseline": "ee3675ac242b1aedaccff2a48d13499016af7309",
     "implementation": "c32ddf2d1f86650ae73a823d542823d11f8c1d09",

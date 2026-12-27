@@ -6,6 +6,29 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- [Multiscale fibre tracking](../../python/sprezzatura/benchmarks/fibre_curation/README.md#multiscale-tracking-contract)
+  at `3638a5c` reproduced the 31 Dataset004 masks from `66c71bd`.
+  The run used the same CT and WSM windows without M7. The five seed
+  distances range from 12 to 32 bins. The selected rule requires
+  agreement between forecasts from two non-overlapping seed segments.
+  Coverage fell from 43.63% to 43.14%. The largest loss per cube was
+  0.75 percentage points. On matched controls the accepted 24-bin
+  transfers fell from 384 to 294 of 2,471. The 36-bin result fell from
+  596 to 491 of 2,333. Straight transfers stayed at 10 of 2,493.
+  The 24-bin comparison lost 16 of 1,828 previously accepted originals.
+  Overlapping seed segments would have withheld 64. The physical false
+  positive rate remains unknown. These cohorts informed development.
+  Of 11 prior directed transfers, one remained excluded, four lost
+  supervision and six remained accepted. Three of the five conflicts
+  repeated at native CT spacing. Two lacked sufficient tracking support.
+  The separate rotated sample found phase alerts in 8 of 54 evaluable
+  withdrawals, 6 of 54 retained controls and 1 of 44 additions.
+  Independent review prompted an explicit veto on 922 uncertain centres
+  with prior conflicts. The final masks were unchanged. All 19,296
+  control cores and reversal checks matched. The benchmark passed
+  25 tests. Fast, pilot and distribution checks passed. We inspected
+  the qualification plan. Physical acceptance remains pending.
+
 - [Bidirectional fibre tracking](../../python/sprezzatura/benchmarks/fibre_curation/README.md#bidirectional-tracking-contract)
   at `c32ddf2` replayed `ee3675a` on all 31 Dataset004 cubes without M7.
   The previous masks, WSM field hashes and directed controls matched.

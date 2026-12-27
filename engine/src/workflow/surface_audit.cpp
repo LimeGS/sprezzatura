@@ -119,14 +119,17 @@ public:
         const Shape end{shape()[0],shape()[1],shape()[2]};
         if (n<=capacity/sizeof(double)) {
             resident=reader.crop(Shape{},end);
-        } else if (reader.crop(Shape{},Shape{1,1,1}).dtype=="|u1") {
-            // Decode short slabs, including Fortran-order byte arrays.
-            if (end[1]*end[2]>(1<<21)) return;
-            bytes.reserve(n);
-            const auto step=(1<<21)/(end[1]*end[2]);
-            for (Index z=0;z<end[0];z+=step) {
-                const auto slab=reader.crop(Shape{z,0,0},Shape{std::min(z+step,end[0]),end[1],end[2]});
-                for (double x:slab.data) bytes.push_back(static_cast<unsigned char>(x));
+        } else {
+            const auto dt=reader.crop(Shape{},Shape{1,1,1}).dtype;
+            if (dt=="|u1" || dt=="|b1") {
+                // Decode short slabs, including Fortran-order byte/boolean arrays.
+                if (end[1]*end[2]>(1<<21)) return;
+                bytes.reserve(n);
+                const auto step=(1<<21)/(end[1]*end[2]);
+                for (Index z=0;z<end[0];z+=step) {
+                    const auto slab=reader.crop(Shape{z,0,0},Shape{std::min(z+step,end[0]),end[1],end[2]});
+                    for (double x:slab.data) bytes.push_back(static_cast<unsigned char>(x));
+                }
             }
         }
     }
@@ -153,7 +156,8 @@ public:
         }
         if (clamp_cells>0) ++boundary_samples;
         max_clamp_cells=std::max(max_clamp_cells,clamp_cells);
-        double total=0;
+        double total=0, wsum=0;
+        bool all_obs=true;
         for (Index z:{0,1}) for (Index y:{0,1}) for (Index x:{0,1}) {
             const double w=(z?frac[0]:1-frac[0])*(y?frac[1]:1-frac[1])*(x?frac[2]:1-frac[2]);
             if (!w) continue;
@@ -161,12 +165,17 @@ public:
             if (mask) {
                 const double valid=mask->at(corner);
                 check(valid==0 || valid==1,"invalid field support");
-                if (!valid) *observed=false;
-                else if (support) *support+=w;
+                if (!valid) all_obs=false;
+                else wsum+=w;
             }
             const double value=at(corner);
             if (!std::isfinite(value)) return {};
             total+=w*value;
+        }
+        if (mask) {
+            const auto sc=classify_support(wsum,all_obs);
+            *observed=(sc==SupportClass::complete);
+            if (support) *support=(sc==SupportClass::complete) ? 1.0 : std::min(wsum,double(std::nextafter(1.f,0.f)));
         }
         if (!std::isfinite(total)) return {};
         return total;
@@ -624,5 +633,204 @@ std::string audit_surface(const Path& config,const Path& output) {
     transaction::save_json(stage.path()/"AUDIT.json",report);
     stage.publish(out);
     return report;
+}
+
+std::string audit_atlas_contacts(const Path& manifest_path) {
+    const Path abs_manifest = fs::canonical(manifest_path);
+    const Json m = read_json(abs_manifest);
+    const auto& sheets = m.at("sheets").array();
+    const Index height = m.at("grid_shape").array().at(0).size_value();
+    const Index width = m.at("grid_shape").array().at(1).size_value();
+    check(height > 0 && width > 0, "invalid atlas grid_shape");
+
+    struct GlobalFace {
+        std::array<Index, 3> gpix;
+        std::array<Vec, 3> pts;
+        Vec low, high;
+        Index tile_id;
+    };
+    struct TileSummary {
+        Vec low{1e300, 1e300, 1e300}, high{-1e300, -1e300, -1e300};
+        Index first_face = 0, last_face = 0;
+    };
+
+    std::vector<GlobalFace> faces;
+    std::vector<TileSummary> tile_boxes(sheets.size());
+    for (Index tid = 0; tid < sheets.size(); ++tid) {
+        const auto& s = sheets[tid];
+        const Path dir = abs_manifest.parent_path() / s.at("tifxyz").str();
+        if (s.has("sha256")) check(artifact_hash(dir) == s.at("sha256").str(), "atlas tile hash mismatch");
+        const auto grid = read_tifxyz(dir);
+        const Index r0 = s.at("row_range").array().at(0).size_value();
+        const Index c0 = s.at("col_range").array().at(0).size_value();
+        const Index rows = grid.mask.shape.at(0), cols = grid.mask.shape.at(1);
+        check(r0 + rows <= height && c0 + cols <= width, "invalid atlas tile bounds");
+        auto& tb = tile_boxes[tid];
+        tb.first_face = faces.size();
+        const auto& mask = grid.mask.data;
+        auto add_tri = [&](Index a, Index b, Index c) {
+            auto gp = [&](Index loc) { return (r0 + loc / cols) * width + (c0 + loc % cols); };
+            GlobalFace gf{};
+            gf.gpix = {gp(a), gp(b), gp(c)};
+            gf.pts = {vertex(grid.xyz, a), vertex(grid.xyz, b), vertex(grid.xyz, c)};
+            for (const auto& pt : gf.pts)
+                for (Index d = 0; d < 3; ++d)
+                    check(std::isfinite(pt[d]), "non-finite vertex in atlas contact audit");
+            gf.low = gf.high = gf.pts[0];
+            for (Index k = 1; k < 3; ++k) {
+                for (Index d = 0; d < 3; ++d) {
+                    gf.low[d] = std::min(gf.low[d], gf.pts[k][d]);
+                    gf.high[d] = std::max(gf.high[d], gf.pts[k][d]);
+                }
+            }
+            for (Index d = 0; d < 3; ++d) {
+                tb.low[d] = std::min(tb.low[d], gf.low[d]);
+                tb.high[d] = std::max(tb.high[d], gf.high[d]);
+            }
+            gf.tile_id = tid;
+            faces.push_back(gf);
+        };
+        for (Index i = 0; i < mask.size(); ++i) {
+            if (i < cols || !(i % cols)) continue;
+            const Index a = i - cols - 1, b = i - cols, c = i, d = i - 1;
+            if (mask[a] && mask[c]) {
+                if (mask[b]) add_tri(a, b, c);
+                if (mask[d]) add_tri(c, d, a);
+            } else if (mask[b] && mask[d]) {
+                if (mask[a]) add_tri(d, a, b);
+                if (mask[c]) add_tri(b, c, d);
+            }
+        }
+        tb.last_face = faces.size();
+    }
+
+    auto boxes_disjoint = [](const Vec& lo1, const Vec& hi1, const Vec& lo2, const Vec& hi2) {
+        for (Index d = 0; d < 3; ++d)
+            if (lo1[d] > hi2[d] || hi1[d] < lo2[d]) return true;
+        return false;
+    };
+
+    // Exact separating-axis test (matching Contacts::separate) for cross-tile faces.
+    auto separate_tri = [](const std::array<Vec, 3>& a, const std::array<Vec, 3>& b) {
+        auto gap = [&](Vec axis) {
+            int sign = 0;
+            for (auto p : a) for (auto q : b) {
+                const auto value = dot(axis, minus(p, q));
+                double bound = 0;
+                for (Index d = 0; d < 3; ++d)
+                    bound += std::abs(axis[d]) * (std::abs(p[d]) + std::abs(q[d]));
+                const double error = 64.0 * (std::numeric_limits<double>::epsilon() * bound +
+                                             std::numeric_limits<double>::min());
+                if (!std::isfinite(value) || !(std::abs(value) > error)) return false;
+                if (!sign) sign = value > 0 ? 1 : -1;
+                if (sign * value < 0) return false;
+            }
+            return true;
+        };
+        auto edges = [](const std::array<Vec, 3>& t) {
+            return std::array<Vec, 3>{minus(t[1], t[0]), minus(t[2], t[1]), minus(t[0], t[2])};
+        };
+        const auto u = edges(a), v = edges(b);
+        const auto n = cross(u[0], u[1]), m_v = cross(v[0], v[1]);
+        if (gap(n) || gap(m_v)) return true;
+        for (auto x : u) if (gap(cross(n, x))) return true;
+        for (auto y : v) if (gap(cross(m_v, y))) return true;
+        for (auto x : u) for (auto y : v) if (gap(cross(x, y))) return true;
+        return false;
+    };
+
+    // Build per-tile spatial BVH over faces to keep cross-tile contact checks fast.
+    struct Node { Vec low, high; Index lo, hi, left, right; };
+    std::vector<std::vector<Node>> tile_bvhs(sheets.size());
+    std::vector<std::vector<Index>> tile_order(sheets.size());
+    constexpr Index kLeaf = 16;
+    for (Index tid = 0; tid < sheets.size(); ++tid) {
+        const auto& tb = tile_boxes[tid];
+        if (tb.first_face == tb.last_face) continue;
+        auto& ord = tile_order[tid];
+        ord.resize(tb.last_face - tb.first_face);
+        for (Index k = 0; k < ord.size(); ++k) ord[k] = tb.first_face + k;
+        auto& nodes = tile_bvhs[tid];
+        auto build = [&](auto& self, Index lo, Index hi) -> Index {
+            const Index id = nodes.size();
+            nodes.push_back({{1e300, 1e300, 1e300}, {-1e300, -1e300, -1e300}, lo, hi, 0, 0});
+            Vec lo_b{1e300, 1e300, 1e300}, hi_b{-1e300, -1e300, -1e300};
+            for (Index k = lo; k < hi; ++k) {
+                const auto& f = faces[ord[k]];
+                for (Index d = 0; d < 3; ++d) {
+                    lo_b[d] = std::min(lo_b[d], f.low[d]);
+                    hi_b[d] = std::max(hi_b[d], f.high[d]);
+                }
+            }
+            nodes[id].low = lo_b;
+            nodes[id].high = hi_b;
+            if (hi - lo <= kLeaf) return id;
+            Index axis = 0;
+            for (Index d = 1; d < 3; ++d)
+                if (hi_b[d] - lo_b[d] > hi_b[axis] - lo_b[axis]) axis = d;
+            const Index mid = (lo + hi) / 2;
+            std::nth_element(ord.begin() + static_cast<std::ptrdiff_t>(lo),
+                             ord.begin() + static_cast<std::ptrdiff_t>(mid),
+                             ord.begin() + static_cast<std::ptrdiff_t>(hi),
+                             [&](Index a, Index b) {
+                                 return (faces[a].low[axis] + faces[a].high[axis]) <
+                                        (faces[b].low[axis] + faces[b].high[axis]);
+                             });
+            const Index lc = self(self, lo, mid);
+            const Index rc = self(self, mid, hi);
+            nodes[id].left = lc;
+            nodes[id].right = rc;
+            return id;
+        };
+        build(build, 0, ord.size());
+    }
+
+    Index cross_tile_pairs = 0, cross_tile_overlaps = 0;
+    for (Index t1 = 0; t1 < sheets.size(); ++t1) {
+        if (tile_bvhs[t1].empty()) continue;
+        for (Index t2 = t1 + 1; t2 < sheets.size(); ++t2) {
+            if (tile_bvhs[t2].empty()) continue;
+            if (boxes_disjoint(tile_boxes[t1].low, tile_boxes[t1].high,
+                               tile_boxes[t2].low, tile_boxes[t2].high)) continue;
+            ++cross_tile_pairs;
+            const auto& bvh2 = tile_bvhs[t2];
+            const auto& ord2 = tile_order[t2];
+            auto query = [&](auto& self, Index node_id, const GlobalFace& fa) -> void {
+                const auto& nd = bvh2[node_id];
+                if (boxes_disjoint(fa.low, fa.high, nd.low, nd.high)) return;
+                if (nd.left == 0 && nd.right == 0) {
+                    for (Index k = nd.lo; k < nd.hi; ++k) {
+                        const auto& fb = faces[ord2[k]];
+                        if (boxes_disjoint(fa.low, fa.high, fb.low, fb.high)) continue;
+                        bool shared_vertex = false;
+                        for (Index p1 : fa.gpix)
+                            for (Index p2 : fb.gpix)
+                                if (p1 == p2) shared_vertex = true;
+                        if (shared_vertex) continue;
+                        ++cross_tile_overlaps;
+                        check(separate_tri(fa.pts, fb.pts),
+                              "cross-tile triangle contact or uncertain separation");
+                    }
+                    return;
+                }
+                self(self, nd.left, fa);
+                self(self, nd.right, fa);
+            };
+            for (Index fi = tile_boxes[t1].first_face; fi < tile_boxes[t1].last_face; ++fi) {
+                const auto& fa = faces[fi];
+                if (boxes_disjoint(fa.low, fa.high, tile_boxes[t2].low, tile_boxes[t2].high)) continue;
+                query(query, 0, fa);
+            }
+        }
+    }
+    return Json(Object{
+        {"schema", Json(std::string("sprezzatura-atlas-contacts-v1"))},
+        {"status", Json(std::string("NUMERICAL_CHECKS_PASSED"))},
+        {"tiles", num(sheets.size())},
+        {"faces", num(faces.size())},
+        {"overlapping_tile_pairs", num(cross_tile_pairs)},
+        {"cross_tile_box_overlaps", num(cross_tile_overlaps)},
+        {"physical_acceptance", Json(false)},
+    }).dump();
 }
 } // namespace wf::flow

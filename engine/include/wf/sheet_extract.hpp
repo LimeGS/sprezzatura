@@ -27,6 +27,7 @@ struct SurfaceNetsOptions {
     double guide_smooth_sigma = 0.0;  ///< Optional separable 3D Gaussian guide pre-smoothing sigma in field cells (0 disables).
     std::size_t min_component_faces = 0;  ///< Discard connected components with fewer faces when > 0 (keeps largest).
     double min_component_fraction = 0.0;  ///< Discard connected components below ceil(fraction * max_faces), in [0, 1].
+    double jump_guard_turns = 0.0;  ///< When > 0, veto cells whose 8-corner unwrapped winding span exceeds this turn threshold.
     std::size_t max_vertices = 16'000'000;  ///< Maximum emitted vertex count.
     std::size_t max_faces = 32'000'000;  ///< Maximum emitted triangle count.
     Path cuda_surface;  ///< Optional libwf_surface_cuda.so path for GPU Surface Nets.
@@ -88,6 +89,9 @@ struct SheetLockOptions {
 /// Diagnostics produced by mesh- and pixel-level sheet locking.
 struct SheetLockReport {
     std::size_t vertices_total = 0;  ///< Total mesh vertices visited.
+    std::size_t ct_profiles_attempted = 0;  ///< Vertices where a CT/probability normal profile scan was attempted.
+    std::size_t ct_profiles_measured = 0;  ///< Vertices whose normal profile had >= 3 valid CT/probability samples.
+    bool ct_lock_active = false;  ///< True when CT/probability profiles were effectively measured.
     std::size_t vertices_ct_locked = 0;  ///< Vertices with valid CT or probability peak contrast.
     std::size_t vertices_fibre_locked = 0;  ///< Vertices matched to nearby fibre samples.
     std::size_t vertices_clamped = 0;  ///< Vertices clamped to the contiguous sheet-shift bound.
@@ -131,7 +135,9 @@ struct FibreAlignReport {
     double ortho_error_deg_p95 = 0.0;  ///< 95th-percentile departure of mapped (H, V) axes from 90 degrees.
     double aspect_error_p95 = 0.0;  ///< 95th-percentile |(|J e_H| / |J e_V|) - 1|.
     double frame_angle_deg_p95 = 0.0;  ///< 95th-percentile alignment error of mapped (H, V) axes to (+U, +V), in degrees.
-    bool converged = false;  ///< True when every component met the convergence tolerance or zero-step minimum.
+    bool converged = false;  ///< True when every component met the convergence tolerance or verified stationary minimum.
+    std::string stop_reason = "not_run";  ///< Stopping reason: "rtol", "stationary", "step_exhausted", or "max_iterations".
+    double grad_norm = 0.0;  ///< Final RMS gradient norm across flattened vertices.
     std::size_t h_faces = 0;  ///< Faces with local H evidence in the alignment frame.
     std::size_t v_faces = 0;  ///< Faces with local V evidence in the alignment frame.
     std::size_t border_faces = 0;  ///< Faces in the constrained turn boundary strips.

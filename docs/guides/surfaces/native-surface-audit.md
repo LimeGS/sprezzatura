@@ -124,7 +124,8 @@ Missing values are NaN. The median and 95th percentile use individual raster tri
 The [notebook cut search](../../../notebooks/README.md#choose-the-cut) compares alternative internal boundaries on these same samples.
 The native turn and seam maps remain in the +X convention. The notebook writes separate piece labels and cut errors.
 The crossing error measures local spacing. It cannot establish correspondence between unrelated physical sheets.
-Contact tests apply within each TIFXYZ tile. They do not compare distant triangles in separate tiles.
+Contact tests apply within each TIFXYZ tile in `audit-surface`. For multi-turn tiled atlases, `wf::flow::audit_atlas_contacts` checks 3D triangle intersections across distinct tiles using per-tile bounding volume hierarchies and separating-axis tests.
+The diagnostic reader caches `|u1` and `|b1` masks up to 96 MiB per NPY source, and `wf::flow::classify_support` provides shared `absent`, `partial` and `complete` stencil support classification.
 
 The command keeps the geometry, triangle indices, a tree of bounding boxes,
 one intensity plane, small interpolation blocks and the current decoded

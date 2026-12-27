@@ -150,8 +150,12 @@ Use the [paired checks](../docs/guides/surfaces/native-sheet-extract.md#ordered-
 | `track_source_uv.npy` | Source column and row per output pixel after local inverse flattening. |
 | `track_flat_ct.npy`, `track_flat_xyz_um.npy` | CT and physical XYZ on the refined raster. The retained mask stays fixed. |
 | `track_flat_distortion.npy`, `track_flat_distortion.png` | Worst incident triangle distortion per pixel. Pixels without triangles have no value. |
+| `evidence_state.npy` | Hybrid evidence state per pixel: 0 observed, 1 inferred, 2 forbidden. |
+| `exploratory_code.npy`, `exploratory_xyz_um.npy`, `exploratory_ct.npy` | Separate exploratory hybrid raster with relaxed continuity checks. Keep separate from validated `track_flat_*` files. |
 
 Compare distortion on the same retained triangles. Report the missing area and inspect both sides of each gap.
+
+Inspect `post_track_cut` in `tracking.json` and `hybrid/report.json`. A valid cut requires one triangulated component spanning all turn joins. Otherwise it reports `NO_VALID_CUT`.
 The original audit metrics apply to the input atlas. A tracked component alone cannot establish the identity of a sheet.
 
 ### Choose the cut
@@ -255,7 +259,7 @@ All 6 Colab notebooks share one root directory (`DRIVE_ROOT = "/content/drive/My
 /content/drive/MyDrive/sprezzatura-runs/
 ├── _cache/
 │   └── bin/<git_sha12>-<arch>-<cuda>/    # Reused C++20/CUDA binaries and shared libraries
-└── <SCROLL_ID>/<SCAN_ID>/                 # For example: PHerc1447/20250521115057
+└── <SCROLL_ID>/<SCAN_ID>/                 # For example: PHerc1447/20250521151220
     ├── ct/                                # Zarr v2 CT array (scan.zarr/0)
     ├── models/                            # fibre-unet.pt, winding_surface_model_v3.pt
     ├── fibres/                            # fibres.bin, pairs.bin, handoff.json

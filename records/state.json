@@ -13,8 +13,15 @@
     "tracking_pair": "Experimental ordered CT pairs with H/V segment support. PHerc1447 flank assignments conflict. REVIEW_REQUIRED.",
     "hybrid": "Optional connected CT additions to strict paired tracking. PHerc1447 contact unresolved. REVIEW_REQUIRED.",
     "ct_first": "Optional CT and H/V charts before winding checks. PHerc1447 contact unresolved. REVIEW_REQUIRED.",
-    "tracking_checks": ["tests/integration/track_3d.cpp", "tests/integration/colab_workflow.sh"],
-    "pending": ["independent CT registration and winding checks", "physical sheet identity", "Colab GPU"]
+    "tracking_checks": ["tests/integration/track_3d.cpp", "tests/integration/colab_workflow.sh", "engine/tests/multi_turn.cpp"],
+    "peer_review_remediation": {
+      "branch": "fix/multi-turn-peer-review",
+      "baseline": "96d6547e93f8f2f9535a6df03abf34fd1e1fdc3c",
+      "scope": "native promotion of multi_turn headers, cross-tile contact audit, streaming DDA, decoupled CT sheet-lock, unbridged contact and gradual drift vetoes, triangle-connected H/V support, OBSERVED/INFERRED/FORBIDDEN states, validated vs exploratory hybrid rasters, post-tracking NO_VALID_CUT gate",
+      "verified_cpu": ["workflow-multi_turn", "workflow-sheet_extract", "workflow-surface_audit", "workflow-turn", "workflow-calibration", "workflow-spiral", "workflow-crossings", "workflow-reconstruct", "tests/integration/track_3d.cpp", "tests/integration/colab_workflow.sh", "tests/unit/notebooks_test.sh"],
+      "pending": ["off-Git PHerc1447 A/B/C/D matrix (wsm_only vs wsm_fibres, baseline vs remediated)", "independent CT visual review", "Colab GPU parity"]
+    },
+    "pending": ["independent CT registration and winding checks", "physical sheet identity", "Colab GPU", "off-Git PHerc1447 A/B/C/D matrix"]
   },
   "parity_b16108f": {
     "baseline": "b16108f80dea160f6d28823ca16be6e94774fe1f",

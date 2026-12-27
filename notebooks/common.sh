@@ -89,9 +89,9 @@ setup() {
             done
         fi
         # Colab also accepts an unpacked source archive. Bind local joint builds
-        # to their sources so edits at the same Git revision invalidate old binaries.
+        # to C++/CMake sources only so prose/notebook edits do not bust binary caches.
         if [[ ${MULTI_TURN:-false} == true ]] || ! key=$(git rev-parse --short=12 HEAD 2>/dev/null); then
-            key=src-$(find CMakeLists.txt engine apps/native benchmarks/paris4 notebooks -type f -print0 |
+            key=src-$(find CMakeLists.txt engine apps/native benchmarks/paris4 notebooks/fixtures.cpp notebooks/*.hpp -type f -print0 |
                 LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
         fi
         key=$key-$(uname -m)-$tag-$slim
@@ -176,10 +176,15 @@ setup() {
         SPREZZATURA_BIN=$(realpath -e "$SPREZZATURA_BIN")
         fixture=$PWD/build/notebooks/fixtures
         local lib=${SPREZZATURA_BIN%/*}
-        if [[ ! -x $fixture || notebooks/fixtures.cpp -nt $fixture || notebooks/turn_maps.hpp -nt $fixture ||
-              notebooks/turn_cut.hpp -nt $fixture || notebooks/track_3d.hpp -nt $fixture ||
-              notebooks/paired_bands.hpp -nt $fixture || notebooks/ct_surfaces.hpp -nt $fixture ||
-              notebooks/ct_raster.hpp -nt $fixture || notebooks/hybrid.hpp -nt $fixture ||
+        if [[ ! -x $fixture || notebooks/fixtures.cpp -nt $fixture ||
+              engine/include/wf/multi_turn.hpp -nt $fixture ||
+              engine/include/wf/multi_turn/turn_maps.hpp -nt $fixture ||
+              engine/include/wf/multi_turn/turn_cut.hpp -nt $fixture ||
+              engine/include/wf/multi_turn/track_3d.hpp -nt $fixture ||
+              engine/include/wf/multi_turn/paired_bands.hpp -nt $fixture ||
+              engine/include/wf/multi_turn/ct_surfaces.hpp -nt $fixture ||
+              engine/include/wf/multi_turn/ct_raster.hpp -nt $fixture ||
+              engine/include/wf/multi_turn/hybrid.hpp -nt $fixture ||
               $lib/engine/src/workflow/libwf_workflow.a -nt $fixture ]]; then
             compile "$lib" "$fixture"
         fi
@@ -198,11 +203,11 @@ compile() {
 state=$PWD/build/notebooks/$1
 case $1 in
     00-1) keys='CT_SUBPATH SCAN_FRAME CT_ORIGIN_XYZ_UM OBSERVATIONS USE_FIBRES MANIFEST_SUBPATH MANIFEST_SHA256 IMPORT_CT_SHA256 SOLVER_DEVICE MODEL_DEVICE CUDA_DEVICES FIBRE_CKPT_NAME WINDING_CKPT_NAME LEVEL_SPACING_UM FIELD_SPACING_UM SHEET_STEP TILE_NODES OVERLAP_NODES GLOBAL_SWEEPS SLAB_CELLS TARGET_LEVEL TARGET_LEVELS OFFSETS_UM INFERENCE_PRECISION INFERENCE_LAYOUT GRAD_FP32 INPAINT_PASSES USE_PROB_PEAKS SURFACE_EXTRACTOR SHEET_LOCK SURFACE_PRECISION COMPACT_WHOLE_SCROLL SUPERBAND_Z SUPERBAND_HALO DELETE_RAW_NPZ Z_BAND_PLANES Z_OVERLAP_PLANES BENCHMARK_SECONDS SPREZZATURA_FIBRES_SHA256 SPREZZATURA_WINDING_SHA256' ;;
-    01-1) keys='CT_SUBPATH CROP_LO_ZYX CROP_HI_ZYX FIBRE_CKPT_NAME VOXEL_UM TRACER PRECISION INFERENCE_LAYOUT ENGINE_MODE WINDOW BORDER BATCH SHEET_LOCK PAIR_LAGS_UM BENCHMARK_SECONDS SPREZZATURA_MODEL_DEVICE SPREZZATURA_FIBRES_SHA256' ;;
+    01-1) keys='CT_SUBPATH SCAN_FRAME CROP_LO_ZYX CROP_HI_ZYX FIBRE_CKPT_NAME VOXEL_UM TRACER PRECISION INFERENCE_LAYOUT ENGINE_MODE WINDOW BORDER BATCH SHEET_LOCK PAIR_LAGS_UM BENCHMARK_SECONDS SPREZZATURA_MODEL_DEVICE SPREZZATURA_FIBRES_SHA256' ;;
     01-2) keys='CT_SUBPATH CT_ORIGIN_XYZ_UM LEVEL_SPACING_UM FIELD_SPACING_UM WINDOW_SIZE WINDOW_STRIDE AIR_MAX CROP_LO_ZYX CROP_HI_ZYX WINDING_CKPT_NAME BATCH_WINDOWS READERS WRITERS ENGINE_MODE INFERENCE_PRECISION INFERENCE_LAYOUT GRAD_FP32 SPARSE_AIR ROBUST_SYNC PACK_COMPACT USE_PROB_PEAKS DELETE_RAW_NPZ MULTI_GPU_DEVICES BENCHMARK_SECONDS SPREZZATURA_WINDING_SHA256' ;;
     02-4) keys='FIELD_SPACING_UM GEOMETRY_SHEET_STEP CORRECTION_MODEL APPLY_CORRECTION FIT_VOXEL_UM' ;;
     02-5) keys='WINDING_HANDOFF FIBRES_HANDOFF USE_FIBRES SOLVER_MODE CUDA_DEVICES OUT_DTYPE USE_PROB_PEAKS INPAINT_PASSES SCHWARZ_SWEEPS COARSE_DS ALPHA_FIB MIN_PAIR_WEIGHT HUBER_WSM IRLS_STEPS NATIVE_CHUNK NATIVE_HALO NATIVE_SWEEPS NATIVE_PAIR_WEIGHT KEEP_SWEEPS BENCHMARK_SECONDS' ;;
-    03-1) keys='FIELD_HANDOFF CALIBRATION_JSON TARGET_LEVELS SHEET_STEP PITCH_UM OFFSETS_UM Z_BAND_PLANES Z_OVERLAP_PLANES SHEET_LOCK SURFACE_PRECISION MAX_ERROR_SHEETS MAX_STRETCH BUILD_PYRAMID BENCHMARK_SECONDS' ;;
+    03-1) keys='FIELD_HANDOFF SCAN_FRAME CALIBRATION_JSON TARGET_LEVELS SHEET_STEP PITCH_UM OFFSETS_UM Z_BAND_PLANES Z_OVERLAP_PLANES SHEET_LOCK SURFACE_PRECISION MAX_ERROR_SHEETS MAX_STRETCH BUILD_PYRAMID BENCHMARK_SECONDS' ;;
     *) fail 'Unknown notebook' ;;
 esac
 if [[ $1 == 00-1 || $1 == 03-1 ]]; then
@@ -223,6 +228,7 @@ while IFS= read -r setting || [[ -n $setting ]]; do
     if [[ $name == SPREZZATURA_* && -z $value && -n ${!name:-} ]]; then continue; fi
     export "$name=$value"
 done < "$state.params"
+if [[ ! -v seen[SCAN_FRAME] ]]; then SCAN_FRAME=''; seen[SCAN_FRAME]=1; fi
 if [[ ! -v seen[TRACK_3D] ]]; then TRACK_3D=false; seen[TRACK_3D]=1; fi
 if [[ ! -v seen[HYBRID] ]]; then HYBRID=false; seen[HYBRID]=1; fi
 if [[ ! -v seen[CT_FIRST] ]]; then CT_FIRST=false; seen[CT_FIRST]=1; fi
@@ -257,7 +263,7 @@ for id in "$SCROLL_ID" "$SCAN_ID"; do
 done
 mkdir -p "$DRIVE_ROOT/$SCROLL_ID/$SCAN_ID"/{ct,models,fibres,winding_plan,field,surfaces,flattening,exports}
 RUN_ROOT=$(realpath -e "$DRIVE_ROOT/$SCROLL_ID/$SCAN_ID")
-export RUN_ROOT frame="$SCROLL_ID/$SCAN_ID"
+export RUN_ROOT frame="${SCAN_FRAME:-$SCROLL_ID/$SCAN_ID}"
 if [[ $2 == setup ]]; then
     setup
     echo "RUN_ROOT: $RUN_ROOT"

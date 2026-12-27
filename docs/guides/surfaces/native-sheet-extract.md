@@ -81,6 +81,7 @@ directory, reconfirms every input hash before publishing, and writes
 | `local_calibration` | no | With joint checks, use CT peak pairs and the binary observation mask to adjust the extraction guide. Default `false`. |
 | `joint_tile_side` | no | With joint checks, choose a TIFXYZ tile side from 8 to 4096 pixels. |
 | `require_mask` | no | Skip cells without full corner mask support (default `false`). |
+| `jump_guard_turns` | no | Independent cell veto (in turns) that rejects cells whose corner field span exceeds this threshold without requiring `require_mask` (default `0`, disabled; joint notebooks set `0.5`). |
 | `guide_smooth_sigma` | no | Optional separable 3D Gaussian guide pre-smoothing radius in field cells used only for extraction (default `0`, disabled). Sheet locking always measures against the unsmoothed field. |
 | `min_component_faces` | no | Discard connected components with fewer than this many faces when `> 0`, always keeping at least the largest component (default `0`). |
 | `min_component_fraction` | no | Discard connected components smaller than `ceil(fraction * max_faces)` in `[0, 1]` (default `0`). |
@@ -114,13 +115,12 @@ report `physical_acceptance: false` and `physical_review: "unassessed"`.
 ## Joint notebook checks
 
 With `joint_checks`, supply `multi_turn: true`, a `turn` recipe, two increasing integer bounds and an `HV` fibre stream.
-The reader considers all polylines whose Z extent intersects the selected field crop.
-Above 200,000 eligible curves it retains a uniform reservoir of 200,000 with PCG64 seed zero.
-The receipt records eligible and retained counts.
+The reader filters polylines against the crop 3D bounding box and retains an H/V-stratified reservoir (up to 100,000 curves per family with PCG64 seeds 0 and 1).
+The receipt records eligible and retained counts, `partial_mesh` when the 16M-vertex Z-band cap omits a band, decoupled CT sheet-lock profile counts (`ct_profiles_attempted`, `ct_profiles_measured`, `ct_lock_active`), and the solver `stop_reason` and `grad_norm`.
 The H and V counts refer to faces with local direction evidence. The same face can contribute to both counts.
 
 With `local_calibration`, the engine probes the XY field normal every eight grid nodes near the interval.
-It samples 49 CT values over three local periods and checks monotonic angularly corrected W.
+It samples 49 CT values over three local periods, checks monotonic angularly corrected W, and rejects probes with interior second-harmonic peaks between the bracketing peaks.
 Each of two bracketing peaks needs at least half of its interpolation weight on observed nodes.
 Both peaks must exceed the profile mean by at least half a standard deviation and lie within 0.22 turns of consecutive levels.
 
@@ -131,9 +131,12 @@ Missing evidence contributes zero. The original field remains the reference for 
 
 With `adaptive_hv`, the solver combines axial votes from each family using segment length, distance and angle agreement.
 The face weight ranges from 2% to 100% of `align_weight`. A single family contributes at most one of two votes.
-With `border_weight` in (0,100], a quadratic taper reinforces symmetric Dirichlet energy within four median edges of the positive X ray.
-A second term penalizes the difference between the local Jacobian and the projected axis rotation with 2% of that weight.
+With `border_weight` in (0,100], a quadratic taper reinforces symmetric Dirichlet isometry energy within four median edges of the positive X ray without overriding skewed H/V fibre orientation.
 The shared vertices fix relative position. Both options default to off and require CPU flattening when enabled.
+
+The multi-turn tracking, CT-surface, cut search and hybrid passes live in the native engine under `engine/include/wf/multi_turn.hpp` and `engine/src/workflow/multi_turn.cpp`.
+The tracking pass uses streaming 3D DDA traversal with cubic Bernstein bounds, unified 8-corner `SupportClass` checks, collinear H/V rejection, triangle-connected H/V pruning, unbridged pinch-contact and gradual cumulative drift vetoes, and post-tracking cut evaluation (`NO_VALID_CUT` when no single triangulated component spans all joins).
+The hybrid pass validates finite flag bytes and baseline CT consistency, separates `OBSERVED`, `INFERRED` and `FORBIDDEN` states in `evidence_state.npy`, and emits separate validated (`track_flat_*`) and exploratory (`exploratory_*`) rasters.
 
 Each Z band includes the full turn interval. The engine checks the flattened chart for overlaps before sampling.
 For tiled exports, adjacent tiles share one pixel so the [audit](native-surface-audit.md#joint-interval) sees every raster cell.

@@ -6,6 +6,18 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- On branch `fix/multi-turn-peer-review` (derived from `96d6547`), the multi-turn
+  peer-review remediation promotes tracking, CT surfaces, cuts and hybrid fusion
+  into `engine/include/wf/multi_turn.hpp` and `engine/src/workflow/multi_turn.cpp`,
+  adds cross-tile 3D contact auditing (`audit_atlas_contacts`), streaming 3D DDA,
+  decoupled CT sheet-lock probing at `0.005` turns, unbridged contact and gradual
+  cumulative drift vetoes, triangle-connected H/V pruning, `OBSERVED`/`INFERRED`/
+  `FORBIDDEN` evidence states, separate validated/exploratory hybrid rasters, and
+  post-tracking cut validation (`NO_VALID_CUT`). CPU unit, adversarial (`touchgrad`,
+  positive control, gradual drift, `BORDER_WEIGHT` sweep, `jump_guard_turns`) and
+  Colab notebook integration checks pass; GPU checks and off-Git PHerc1447 A/B/C/D
+  re-evaluation remain pending.
+
 - The experimental hybrid raster extends paired tracking with CT surfaces.
   The PHerc1447 contact still requires review.
 

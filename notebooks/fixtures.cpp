@@ -1,10 +1,7 @@
 // Small analytical inputs and solver comparisons for the Bash notebooks.
 #include "wf/arrays.hpp"
+#include "wf/multi_turn.hpp"
 #include "wf/solve.hpp"
-#include "turn_maps.hpp"
-#include "track_3d.hpp"
-#include "ct_raster.hpp"
-#include "hybrid.hpp"
 
 #include <algorithm>
 #include <charconv>
@@ -380,20 +377,20 @@ int main(int argc, char** argv) try {
         for (size_t i = 0; i < a.data.size(); ++i) a.data[i] = 4*(i%64);
         png("0-0.png", a);
     } else if (op == "layer" && argc == 4) layer(argv[2],argv[3]);
-    else if (op == "hybrid" && argc == 6) hybrid::run(argv[2],argv[3],argv[4],number<double>(argv[5]));
-    else if (op == "ct-first" && argc == 4) ct_surfaces::run(argv[2],number<double>(argv[3]));
+    else if (op == "hybrid" && argc == 6) wf::flow::run_joint_hybrid(argv[2],argv[3],argv[4],number<double>(argv[5]));
+    else if (op == "ct-first" && argc == 4) wf::flow::run_joint_ct_surfaces(argv[2],number<double>(argv[3]));
     else if (op == "track-3d" && argc >= 3 && argc <= 8) {
         const std::string guard=argc>=4 ? argv[3] : "false";
-        track_3d::check(guard=="true" || guard=="false","Expected a boolean tracking guard");
+        if (guard!="true" && guard!="false") throw invalid_argument("Expected a boolean tracking guard");
         const std::string recover=argc>=6 ? argv[5] : "false";
-        track_3d::check(recover=="true" || recover=="false","Expected a boolean recovery mode");
+        if (recover!="true" && recover!="false") throw invalid_argument("Expected a boolean recovery mode");
         const std::string pairs=argc==8 ? argv[7] : "false";
-        track_3d::check(pairs=="true" || pairs=="false","Expected a boolean paired mode");
-        track_3d::track(argv[2],guard=="true",argc>=5 ? number<double>(argv[4]) : 0,recover=="true",
+        if (pairs!="true" && pairs!="false") throw invalid_argument("Expected a boolean paired mode");
+        wf::flow::run_joint_track_3d(argv[2],guard=="true",argc>=5 ? number<double>(argv[4]) : 0,recover=="true",
                         argc>=7 ? number<double>(argv[6]) : .02,pairs=="true");
     }
     else if (op == "turn-maps" && (argc == 4 || argc == 5))
-        turn_maps::render(argv[2],argv[3],read_layer,argc == 5 ? argv[4] : "positive_x");
+        wf::flow::render_joint_turn_maps(argv[2],argv[3],read_layer,argc == 5 ? argv[4] : "positive_x");
     else if (op == "range" && (argc == 3 || argc == 4)) field_range(argv[2], argc == 4 ? argv[3] : nullptr);
     else if (op == "preview" && (argc == 3 || argc == 4)) {
         auto a = middle(argv[2]);

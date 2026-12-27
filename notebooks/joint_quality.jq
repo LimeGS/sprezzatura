@@ -3,10 +3,19 @@ $m[0] as $atlas | $layout[0] as $placement | $audits[0] as $tiles |
 {median:0.01,p95:0.02,peak:0.10,angle_deg:5,z_p95_px:1,join_p95_px:0.02} as $limit |
 (.z_bands // [(.fibre_align + .joint_checks + {band_id:0})]) as $bands |
 [
+  if .partial_mesh==true then "Partial mesh omitted Z bands above 16M vertices" else empty end,
+  if $placement.atlas_contacts and $placement.atlas_contacts.status!="NUMERICAL_CHECKS_PASSED"
+    then "Cross-tile 3D contact failure" else empty end,
   if $placement.hybrid then "Review hybrid raster" else empty end,
+  if $placement.hybrid and $placement.hybrid.post_track_cut and
+     ($placement.hybrid.post_track_cut.status!="VALID_CUT" or $placement.hybrid.post_track_cut.single_component_bridges_all!=true)
+    then "Post-tracking hybrid cut lacks single spanning component" else empty end,
   if $placement.material then "Review experimental CT surfaces" else empty end,
   if $placement.tracking and $placement.tracking.tracked!=$placement.tracking.covered
     then "Incomplete CT and fibre tracking" else empty end,
+  if $placement.tracking and $placement.tracking.post_track_cut and
+     ($placement.tracking.post_track_cut.status!="VALID_CUT" or $placement.tracking.post_track_cut.single_component_bridges_all!=true)
+    then "Post-tracking cut lacks single spanning component" else empty end,
   if .joint_checks.uv_checked_per_band!=true then "Unchecked UV overlap" else empty end,
   if .joint_checks.local_calibration and (.joint_checks.accepted_probes // 0)==0
     then "No supported CT pitch measurements" else empty end,

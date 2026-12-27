@@ -67,8 +67,8 @@ joint_extract() (
         [[ $TURN_H == 1 || $TURN_H == -1 ]] || fail 'Set the measured TURN_H or supply SPIRAL_DIR'
         jq '{field:.field.path,origin_xyz_um:.grid.origin_xyz,spacing_xyz_um:.grid.spacing_xyz,
              geometry_sheet_step:.sheet_step,sheet_step,h:(env.TURN_H|tonumber),apply_estimates:true} +
-            (if env.JOINT_CONTINUOUS!="true" then {mask:.mask.path}
-             elif .grid.shape_zyx[0]!=null and .grid.shape_zyx[0]*.grid.spacing_xyz[2]<1200 then
+            (if env.JOINT_CONTINUOUS!="true" then {mask:.mask.path} else {} end) +
+            (if .grid.shape_zyx[0]!=null and .grid.shape_zyx[0]*.grid.spacing_xyz[2]<5000 then
                {settings:{slab_um:(([1,(.grid.shape_zyx[0]/6|floor)]|max)*.grid.spacing_xyz[2]),
                           smooth_um:350,ct_planes:6,ct_window_um:1300,fibre_r_min_um:350}}
              else {} end) +
@@ -80,6 +80,9 @@ joint_extract() (
     fi
     cp "$fdir/recipe.json" spiral.json
     cp "$fdir/SPIRAL-CALIBRATION.json" SPIRAL-CALIBRATION.json
+    local spiral_recipe_sha spiral_cal_sha
+    spiral_recipe_sha=$(digest spiral.json)
+    spiral_cal_sha=$(digest SPIRAL-CALIBRATION.json)
     jq -e --slurpfile meta "$metadata" --slurpfile r SPIRAL-CALIBRATION.json '
         $meta[0] as $m | $r[0] as $c |
         $c.schema=="winding-native-spiral-calibration-v1" and
@@ -88,14 +91,16 @@ joint_extract() (
         ($c.source_sha256.ct // $m.ct.sha256)==$m.ct.sha256 and
         .sheet_step==$m.sheet_step and (.h==1 or .h == -1) and .h==$c.h.value and
         (.phase|type=="number" and .>=0 and .<1) and .phase==$c.phase.value and
-        (.umbilicus|length>=2)' spiral.json >/dev/null ||
+        (.umbilicus|length>=2) and (.umbilicus|length==$c.umbilicus.points) and
+        all(.umbilicus[]; length==3 and all(.[]; type=="number" and isfinite)) and
+        (.umbilicus as $u | [range(1; $u|length) | $u[.][2] > $u[.-1][2]] | all)' spiral.json >/dev/null ||
         fail 'Missing or incompatible spiral calibration. Check the solved field, axis, h, phase and sheet step.'
     jq --slurpfile axis spiral.json --arg bin "$binary" --arg sha "$fibre_sha" '
         {schema:"sprezzatura-sheet-extract-v1",frame:env.frame,
          field:(.field|{path,sha256}),mask:(.mask|{path,sha256}),ct:(.ct|{path,sha256}),
          grid,ct_grid,sheet_step,pitch_um,offsets_um,
          level:(env.TURN_START|tonumber),turn_end:(env.TURN_END|tonumber),multi_turn:true,joint_checks:true,
-         joint_tile_side:(env.JOINT_TILE_SIDE|tonumber),
+         joint_tile_side:(env.JOINT_TILE_SIDE|tonumber),jump_guard_turns:0.5,
          turn:($axis[0]|del(.sheet_step)),fibres:{path:$bin,sha256:$sha},fibre_family:"HV",
          require_mask:(env.JOINT_CONTINUOUS!="true"),local_calibration:(env.LOCAL_CALIBRATION=="true"),
          fibre_align:{solver:"auto",iterations:1200,rtol:1e-8,align_weight:(env.HV_WEIGHT|tonumber),
@@ -117,9 +122,11 @@ joint_extract() (
     jq -e --arg sha "$(digest extract.json)" '
         .status=="COMPLETE" and .config_sha256==$sha and .joint_checks.uv_checked_per_band==true and
         .physical_acceptance==false' "$refs" >/dev/null || fail 'Missing joint extraction checks'
-    jq --slurpfile receipt "$refs" --arg sha "$(digest "$refs")" --arg params "$params" --arg extraction "$extraction_sha" '
+    jq --slurpfile receipt "$refs" --arg sha "$(digest "$refs")" --arg params "$params" --arg extraction "$extraction_sha" \
+       --arg srec "$spiral_recipe_sha" --arg scal "$spiral_cal_sha" '
         $receipt[0] as $r | . + {schema:"sprezzatura-joint-atlas-v1",params_sha256:$params,extraction_params_sha256:$extraction,
-         receipt_sha256:$sha,grid_shape:$r.grid_shape,covered_pixels:$r.covered_pixels,physical_acceptance:false,
+         receipt_sha256:$sha,spiral_recipe_sha256:$srec,spiral_calibration_sha256:$scal,
+         grid_shape:$r.grid_shape,covered_pixels:$r.covered_pixels,physical_acceptance:false,
          sheets:(if $r.tiles then [$r.tiles[] | {tag:.name,tifxyz:("atlas/tiles/"+.name+"/tifxyz"),sha256,row_range,col_range}]
              else [{tag:"full",tifxyz:"atlas/tifxyz",sha256:$r.tifxyz_sha256,row_range:[0,$r.grid_shape[0]],col_range:[0,$r.grid_shape[1]]}] end)}' \
         extract.json > sheets_manifest.json
@@ -135,6 +142,8 @@ joint_audit() (
     cd "$dir"
     [[ $(digest sheets_manifest.json) == "$pin" &&
        $(joint_settings_sha) == "$(jq -er .extraction_params_sha256 sheets_manifest.json)" &&
+       $(digest spiral.json) == "$(jq -er .spiral_recipe_sha256 sheets_manifest.json)" &&
+       $(digest SPIRAL-CALIBRATION.json) == "$(jq -er .spiral_calibration_sha256 sheets_manifest.json)" &&
        $(digest atlas/SHEET-EXTRACT.json) == "$(jq -er .receipt_sha256 sheets_manifest.json)" ]] ||
         fail 'Joint settings or receipts changed. Repeat extraction.'
     qc=$(mktemp -d "$PWD/quality.XXXXXXXX")

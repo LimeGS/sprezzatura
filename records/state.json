@@ -1,4 +1,21 @@
 {
+  "joint_turns": {
+    "baseline": "c851d644eb28039faf5aef7c86dbd4dceec308ae",
+    "scope": "opt-in notebook extraction, audit and automatic internal cuts",
+    "cut_control": "same TIFXYZ atlas, positive_x versus auto, both signs, support and geometry per join",
+    "evidence": ["engine/tests/sheet_extract.cpp", "engine/tests/surface_audit.cpp", "tests/integration/colab_workflow.sh"],
+    "cpu": "synthetic three-turn atlas, both signs, Z overlap and tiled CT reassembly",
+    "physical_acceptance": false,
+    "diagnostic": "PHerc1447 field Z [6036,6054), both signs, continuous extraction, CT calibration, adaptive H/V and boundary constraints, REVIEW_REQUIRED",
+    "tracking": "Optional CT and H/V tracking without M7. PHerc1447, h=-1, step 1.016, columns [309,542) unresolved. REVIEW_REQUIRED.",
+    "tracking_guard": "Compare alternative CT paths, map layer risk and refine inverse UV on retained triangles. Physical identity unverified.",
+    "tracking_recovery": "Optional CT guide recovery with both fibre families and local layer checks. The PHerc1447 contact remains unresolved.",
+    "tracking_pair": "Experimental ordered CT pairs with H/V segment support. PHerc1447 flank assignments conflict. REVIEW_REQUIRED.",
+    "hybrid": "Optional connected CT additions to strict paired tracking. PHerc1447 contact unresolved. REVIEW_REQUIRED.",
+    "ct_first": "Optional CT and H/V charts before winding checks. PHerc1447 contact unresolved. REVIEW_REQUIRED.",
+    "tracking_checks": ["tests/integration/track_3d.cpp", "tests/integration/colab_workflow.sh"],
+    "pending": ["independent CT registration and winding checks", "physical sheet identity", "Colab GPU"]
+  },
   "parity_b16108f": {
     "baseline": "b16108f80dea160f6d28823ca16be6e94774fe1f",
     "audit": {

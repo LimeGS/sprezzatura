@@ -8,6 +8,31 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+- Add an optional hybrid raster that preserves paired samples and records connected CT additions.
+
+- Add an experimental CT and H/V surface graph to the joint notebooks.
+  Register its charts to the common raster after extraction.
+
+- Add optional paired CT tracking to the joint notebooks. Check both
+  surfaces against H/V fibre segments and report unresolved assignments.
+
+- Recover supported CT samples in joint tracking with bounded transverse
+  paths and H/V checks. Save the original rejection for each recovery.
+
+- Add layer risk maps, bidirectional candidate matching and a
+  confidence-weighted raster refinement to joint CT tracking.
+
+- Optimize a common internal cut on the audited atlas in notebooks 00.1
+  and 03.1. Compare support, bending, distortion and spacing against +X
+  and reuse the same raster for either partition.
+
+- Calibrate the continuous extraction guide from CT peaks and weight H/V
+  alignment and shared turn boundaries locally. Preserve observation maps
+  and rejected numerical results for review in joint mode.
+
+- Extract consecutive turns together with H/V fibres in notebooks 00.1 and
+  03.1. Audit turn crossings and distortion, then verify the placement of
+  zero-offset CT pieces on the original raster.
 - Expose project operations through Studio HTTP and MCP with revision
   bindings, product lists, attempt events and cooperative stop requests.
   Require explicit queue authorization for inference and online fetch.

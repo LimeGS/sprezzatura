@@ -6,6 +6,36 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- The experimental hybrid raster extends paired tracking with CT surfaces.
+  The PHerc1447 contact still requires review.
+
+- The optional CT surface experiment constructs material charts before
+  winding checks. PHerc1447 still lacks a verified connection between
+  the two flanks. The diagnostic output requires review.
+
+- Experimental paired tracking tests adjacent CT bands with order,
+  separation and continuous H/V segments. It leaves conflicting flank
+  assignments unresolved and requires physical review.
+
+- Joint CT tracking can retry rejected guide samples on connected patches
+  with H/V anchors. The audit records each recovery and limits distortion
+  on the new faces during UV refinement.
+
+- Guarded CT tracking in the joint notebooks compares candidate paths
+  and exports layer risk, source UV and a separate refined raster.
+  Physical continuity at a contact remains unverified.
+
+- The [joint notebook workflow](../../notebooks/README.md#joint-turns) checks
+  H/V alignment, distortion and CT reassembly across consecutive turns.
+  CPU tests cover both signs on synthetic data. The continuous guide,
+  local CT calibration and weighted flattening produced a connected chart
+  for each sign on 18 field planes of PHerc1447. Both require review.
+  A shared cut search compares observed support, local bending, distortion
+  and step errors against +X without moving raster samples.
+  Optional CPU tracking uses CT paths from registered H/V anchors.
+  On the same PHerc1447 crop, opposing paths disagree through the gap.
+  No supported track spans the 233 target columns. Independent registration
+  and winding checks, physical sheet identity and GPU checks remain open.
 - The 288 auxiliary Python files tracked at `c5ec3d1` have moved to native
   tools, shell checks, SDK or Studio tests. Tracked Python remains limited to
   the SDK and Studio. The 15 Colab workflows run Bash cells; two Python examples

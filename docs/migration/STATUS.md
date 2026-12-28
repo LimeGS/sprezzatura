@@ -6,6 +6,12 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- The turn metric experiment on `21bc0388` measures the final CT grid.
+  The CPU sheet, multi-turn, SLIM and fan checks passed. All eight PHerc1447
+  crops missed the one percent maximum. Fixed triangulations of w058 and w060
+  have certified obstructions. This evidence does not qualify CUDA or a release.
+  See [Final turn metric](../guides/surfaces/native-sheet-extract.md#final-turn-metric).
+
 - On branch `fix/multi-turn-peer-review` (derived from `96d6547`), the multi-turn
   peer-review remediation promotes tracking, CT surfaces, cuts and hybrid fusion
   into `engine/include/wf/multi_turn.hpp` and `engine/src/workflow/multi_turn.cpp`,

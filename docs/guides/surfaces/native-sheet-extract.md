@@ -130,6 +130,7 @@ directory, reconfirms every input hash before publishing, and writes
 | `fibres` | no | Optional binary `SPZFIBR1` polyline file. |
 | `fibre_family` | no | Fibre filter: `"V"`, `"H"`, or `"HV"` (default `"HV"`). |
 | `pitch_um` | no | Output raster pixel pitch in micrometres. |
+| `turn_metric` | no | Final grid fit and principal distortion limits for single and batch turns. See [Final turn metric](#final-turn-metric). |
 | `sheet_lock` | no | Boolean or options object (`max_shift_sheets`, `max_shift_um`, `ct_sigma_um`, `smoothness`, `huber_um`, `surface_side`, `side_offset_um`, `pixel_lock`, `pixel_max_shift_um`, `pixel_smoothness`, `pixel_iterations`, `pixel_max_stretch`, `mesh_max_stretch`, `anti_fold_min_cos`, etc.; `mesh_max_stretch` defaults to `1.45`, `0` disables). |
 | `fibre_align` | no | Options object (`align_weight`, `adaptive_hv`, `border_weight`, `iterations`, `rtol`, `umbilicus`, `fibre_search_radius_um`, `frame_smooth_passes`, `max_p95_stretch`, `solver`: `"auto"`, `"direct"`, or `"amg"`, default `"auto"`). |
 | `z_range` | no | Optional `[z0, z1]` field Z-plane crop (`z1 >= z0 + 2`). |
@@ -343,3 +344,70 @@ Use `material_component.npy` for group identifiers, `material_xyz_um.npy` and `m
 In `material_code.npy`, 1 means retained, 2 missing, 3 conflicting, 5 turn conflict and 6 geometric or link failure.
 Zero marks the exterior. `material_local.npy` also uses codes 7 and 8 for lost support and missing paths.
 The `track_flat_*` files contain the refined CT, XYZ and distortion. The graph and the projected raster require separate review.
+
+## Final turn metric
+
+The single-turn and batch paths run a CPU refinement on the final locked grid.
+The coarse OBJ, its UV coordinates and the `fibre_align` statistics describe
+the initial parametrization. Use `turn_metric` to assess the grid used to
+render CT. Keep the field, phase, pitch and mask fixed when comparing runs.
+
+This example adds a strict one percent limit to an existing single-turn recipe.
+
+```json
+{
+  "flattening": "turn-slim",
+  "turn_metric": {"iterations": 96, "limit": 0.01, "strict": true}
+}
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `iterations` | 96 | Maximum block iterations, 0 to 512. Zero keeps the post-lock samples and runs the audit. |
+| `limit` | 0.01 | Absolute deviation of each principal stretch from 1. Use a fraction strictly between 0 and 1. |
+| `strict` | false | Fail the transaction if any nonempty sheet fails the metric checks. The default keeps the output for inspection and records `passed`. |
+| `coarse_stride` | 0 | Automatic extraction spacing. Values 1 to 24 force a spacing in field cells and bypass further automatic reduction. Check memory before forcing 1. |
+| `tile_side` | 4096 | TIFXYZ delivery tile size in pixels, 8 to 4096. A smaller size forces tiling when either dimension exceeds it. Adjacent turn tiles share one row or column. |
+
+For each complete four-pixel cell the CLI MUST check both triangles, split
+along the northeast to southwest diagonal. A hole has no implied triangles.
+On each triangle take an orthonormal basis of its physical tangent plane.
+The two singular values of the map into physical UV give the minimum and
+maximum length ratios over all tangent directions. The error is the larger
+absolute deviation from 1. The check covers shear and arbitrary in-plane
+rotations. It cannot measure displacement to a different sheet.
+
+The solver uses 256 by 256 cell blocks. It holds each boundary and each
+incomplete fan fixed. It fits rotations to the locked metric, then gives
+extra weight to high errors. It backtracks updates to keep positive signed
+UV areas. It samples the same 3D triangles by barycentric interpolation
+and normalizes the interpolated normals. It MUST retain the mask. It MUST
+reject candidates that increase peak or mean squared error over the locked
+block, lose a sample, or increase the count of raster face normals that
+disagree with the supplied normals. This last check is a warning for local
+orientation. It cannot exclude a remote intersection.
+
+The single or per-sheet receipt gives the maximum, RMS, number above the
+limit and the worst zero-based row, column and half. Half 0 starts at the
+northwest vertex and half 1 at the southeast vertex. A singular face gives
+a null maximum and fails the check. The stages are `locked_xyz` before the
+fit, `material_uv` on the same triangles, `export_xyz` on the resampled
+grid and `tifxyz` with the renderer's float32 conversion where CT is present.
+The strict check requires full material and output support, at least one
+complete cell, zero singular faces, a maximum within the limit on the fitted
+material and delivered grids, and consistent output normals.
+The `pinned_face_lower_bound` field gives a lower bound from triangles with
+three fixed vertices. Zero can mean no such triangle was tested.
+`COMPLETE` indicates successful extraction. Physical acceptance stays separate.
+
+With `sheet_lock.pixel_lock=false`, the coarse route still projects to
+the full field but skips CT profile and side-offset refinement at the pixel
+stage. The pixel stage uses `pixel_max_shift_um` as its own limit. A fibre
+file is filtered by the crop before deterministic H/V sampling. Faces
+without observations get zero alignment weight. Components with mixed
+weights use the CPU solver because the v1 GPU interface takes one weight.
+Zero frame smoothing passes preserve raw measurements.
+
+To test if an intact triangulation can meet a requested maximum, use the
+[fan certificate](../../../benchmarks/turn_slim/README.md). A bound applies
+only to the specified vertices, metric and incident faces.

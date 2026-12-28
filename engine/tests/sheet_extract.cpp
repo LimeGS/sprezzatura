@@ -1,4 +1,5 @@
 #include "wf/arrays.hpp"
+#include "../src/workflow/turn_metric.hpp"
 #include "wf/json.hpp"
 #include "wf/render.hpp"
 #include "wf/sheet_extract.hpp"
@@ -174,6 +175,57 @@ void write_spzfibr1_file(const Path& path, const std::vector<FibrePolyline>& lin
         }
     }
     check(bool(out), "failed writing SPZFIBR1 fixture");
+}
+
+// Audit physical principal directions independently of SLIM energy or iteration status.
+void test_turn_metric() {
+    namespace tm = wf::flow::turn_metric;
+    const double co = std::cos(std::numbers::pi / 60.0), si = std::sin(std::numbers::pi / 60.0);
+    tm::Stats rotated;
+    tm::measure(rotated, {co, si, 0}, {-si, co, 0}, 1.0, 0.01, 0);
+    check(rotated.passes() && rotated.peak < 1e-12, "rotated isometry marked singular");
+    tm::Stats shear;
+    tm::measure(shear, {1,0,0}, {0.04,1,0}, 1, 0.01, 1);
+    check(!shear.passes() && shear.expansion > 0.02 && shear.compression > 0.019,
+          "near-unit horizontal and vertical edges can hide shear");
+    Grid grid;
+    constexpr std::size_t h = 12, w = 267;
+    grid.mask = {{h,w},std::vector<double>(h*w,1.0),"|b1"};
+    grid.xyz = grid.normals = {{h,w,3},std::vector<double>(3*h*w),"<f8"};
+    for (std::size_t i=0;i<h*w;++i) {
+        grid.xyz.data[3*i]=double(i%w);
+        grid.xyz.data[3*i+1]=double(i/w);
+        grid.normals.data[3*i+2]=1;
+    }
+    const auto flat=grid;
+    check(tm::refine(grid,1,{}).passed() && grid.xyz.data==flat.xyz.data,"plane changed");
+    grid.xyz.data[3*(5*w+8)]+=0.22;
+    grid.xyz.data[3*(5*w+261)]-=0.18;
+    grid.mask.data[4*w+60]=0;
+    const auto mask=grid.mask.data;
+    const auto result=tm::refine(grid,1,{});
+    check(result.blocks>=2 && result.changed>=2 && result.after.triangles==2*((h-1)*(w-1)-4),
+          "missing block boundary or hole");
+    check(result.before.peak>0.2 && result.after.peak<0.01 && result.passed() &&
+          grid.mask.data==mask && result.before.triangles==result.material.triangles,
+          "failed to recover flat sheet on identical support");
+    grid=flat;
+    for (std::size_t i=0;i<h*w;++i) grid.xyz.data[3*i]+=1e9;
+    const Geometry g{};
+    check(tm::audit(grid,1,.01).passes() && tm::audit(grid,1,.01,&g).singular>0,
+          "TIFXYZ must account for float32 quantization");
+    grid=flat;
+    for (std::size_t i=0;i<h*w;++i) grid.normals.data[3*i+2]=-1;
+    check(!tm::audit(grid,1,.01).passes(),"opposed normal must fail strict audit");
+    grid=flat;
+    grid.xyz.data[3]=1e-14;
+    const auto tiny=tm::refine(grid,1,{});
+    check(!tiny.passed() && tiny.before.triangles==tiny.material.triangles,"near singular face dropped");
+    grid.xyz.data[3]=0;
+    const auto singular=tm::refine(grid,1,{});
+    check(!singular.passed() && singular.material.singular>0,"collapsed face passed");
+    std::fill(grid.mask.data.begin(),grid.mask.data.end(),0);
+    check(!tm::refine(grid,1,{}).passed(),"empty raster passed");
 }
 
 void test_control1_surface_nets() {
@@ -537,6 +589,20 @@ void test_control3_sheet_lock(const Path& dir) {
 }
 
 void test_control4_fibre_aligned_slim() {
+    {
+        // With no smoothing, an observed diagonal H must still map to U.
+        Mesh sheet;
+        sheet.vertices = {{0,0,0}, {10,0,0}, {10,0,10}, {0,0,10}};
+        sheet.faces = {{0,1,2}, {0,2,3}};
+        const std::vector<Vec> n(4, Vec{0,-1,0});
+        FibreAlignOptions option;
+        option.frame_smooth_passes = 0;
+        option.fibre_search_radius_um = 20;
+        const FibrePolyline diagonal{1, {{0,0,0}, {10,0,10}}};
+        const auto direct = flatten_fibre_aligned(sheet, n, option, {diagonal});
+        check(direct.h_faces == 2 && std::abs(sheet.uv[2][1] - sheet.uv[0][1]) < 1e-4,
+              "zero smoothing must use raw H observations");
+    }
     // Developable S-folded cylindrical sheet (zero intrinsic curvature) with 10-degree skewed H/V fibres.
     const int nu = 24, nv = 20;
     const double du = 6.0, dv = 6.0;
@@ -2371,7 +2437,7 @@ void test_control11_single_turn_flattening(const Path& dir) {
     save_array(cdir / "field.npy", field);
     save_array(cdir / "ct.npy", ct);
 
-    auto write_cfg = [&](const std::string& name, const std::string& flattening, bool with_turn, bool multi) {
+    auto write_cfg = [&](const std::string& name, const std::string& flattening, bool with_turn, bool multi, bool late = false) {
         std::ofstream os(cdir / name);
         os << "{\n"
            << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
@@ -2385,6 +2451,7 @@ void test_control11_single_turn_flattening(const Path& dir) {
             os << "  \"turn\": {\"umbilicus\": [[" << cx << ", " << cy << ", 0], [" << cx << ", " << cy
                << ", " << (static_cast<double>(nz - 1) * sp) << "]], \"h\": 1, \"phase\": 0.0},\n";
         }
+        if (late) os << "  \"fibres\": \"late.bin\",\n";
         if (multi) os << "  \"multi_turn\": true, \"turn_end\": -9,\n";
         else os << "  \"multi_turn\": false,\n";
         os << "  \"flattening\": \"" << flattening << "\",\n"
@@ -2420,6 +2487,25 @@ void test_control11_single_turn_flattening(const Path& dir) {
         check(rec.at("sheet_lock").at("max_abs_delta_sheets").number() <= 0.2501,
               "sheet_lock exceeded max_shift_sheets");
         verify_tifxyz(out / "tifxyz");
+    }
+
+    {
+        // A trace in the ROI after 200,000 unrelated traces must reach the solver.
+        const FibrePolyline outside{0, {{cx, cy, -1000}, {cx, cy, -900}}};
+        std::vector<FibrePolyline> lines(200000, outside);
+        lines.push_back({0, {{cx, cy + ry, 20}, {cx, cy + ry, 210}}});
+        lines.push_back({1, {{cx, cy, 100}, {cx + 10, cy, 100}}});
+        write_spzfibr1_file(cdir / "late.bin", lines, {{0,0,0}, {sp,sp,sp}});
+        const Path cfg = write_cfg("late.json", "turn-slim", true, false, true);
+        const Json rec = parse_json(extract_sheet(cfg, cdir / "out_late"));
+        check(rec.at("sheet_lock").at("vertices_fibre_locked").size_value() > 0,
+              "turn-slim must inspect fibres beyond the prefix cap");
+        const auto& fa = rec.at("fibre_align");
+        const auto observed = fa.at("v_faces").size_value();
+        check(fa.at("eligible_curves").size_value() == 2 && fa.at("used_curves").size_value() == 2 &&
+              fa.at("h_faces").size_value() == 0 && observed > 0 && observed < rec.at("faces").size_value() &&
+              fa.at("alignment_weight_sum").number() == 0.25 * double(observed),
+              "turn-slim must penalize only observed faces");
     }
 
     // 2. "isospiral" and "spiral" modes: real non-zero distortion metrics + real Z-band cosine seam stitching
@@ -2929,7 +3015,7 @@ void test_control13_batch_multilevel(const Path& root) {
         save_array(d1 / "wf.npy", wf);
         save_array(d1 / "ct.npy", ct);
         auto write_s1_cfg = [&](const std::string& fname, const std::string& level_line,
-                                const std::string& extra_line = "") -> Path {
+                                const std::string& extra_line = "", bool pixel_lock = true) -> Path {
             const Path p = d1 / fname;
             std::ofstream f(p);
             f << "{\n"
@@ -2943,7 +3029,8 @@ void test_control13_batch_multilevel(const Path& root) {
               << "  \"turn\": {\"umbilicus\": [[" << cx << "," << cy << ",0],[" << cx << "," << cy << ",110]], \"h\": 1, \"phase\": 0},\n"
               << "  \"flattening\": \"auto\", \"require_mask\": false,\n"
               << "  \"pitch_um\": 10.0, \"offsets_um\": [0.0],\n"
-              << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.25}" << extra_line << "\n"
+              << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.25, \"pixel_lock\": "
+              << (pixel_lock ? "true" : "false") << "}" << extra_line << "\n"
               << "}\n";
             return p;
         };
@@ -2962,6 +3049,63 @@ void test_control13_batch_multilevel(const Path& root) {
               "control13 s1 level 0 covered_pixels parity");
         check(sh[1].at("covered_pixels").size_value() == ref1.at("covered_pixels").size_value(),
               "control13 s1 level 1 covered_pixels parity");
+        const auto& metric = ref0.at("turn_metric");
+        check(metric.at("limit").number() == 0.01 && metric.at("coarse_stride").size_value() == 1,
+              "control13 default principal distortion limit and stride");
+        check(sh[0].at("turn_metric").dump() == metric.dump() &&
+              sh[1].at("turn_metric").dump() == ref1.at("turn_metric").dump() && !sh[2].has("turn_metric"),
+              "control13 single and batch metric parity, no metric for empty sheets");
+        const auto count = metric.at("locked_xyz").at("triangles").size_value();
+        for (const auto* stage : {"locked_xyz", "material_uv", "export_xyz", "tifxyz"}) {
+            const auto& stats = metric.at(stage);
+            const double peak = stats.at("max_error").number();
+            const auto& worst = stats.at("worst_row_col_half").array();
+            const auto& shape = ref0.at("grid_shape").array();
+            check(count > 0 && stats.at("triangles").size_value() == count &&
+                  stats.at("singular").size_value() == 0 && std::isfinite(peak) &&
+                  peak == std::max(stats.at("max_expansion").number(), stats.at("max_compression").number()) &&
+                  stats.at("passed").boolean() == (peak <= metric.at("limit").number()) &&
+                  stats.at("passed").boolean() == (stats.at("over_limit").size_value() == 0) &&
+                  worst.size() == 3 && worst[0].size_value() + 1 < shape[0].size_value() &&
+                  worst[1].size_value() + 1 < shape[1].size_value() && worst[2].size_value() < 2,
+                  std::string("control13 inconsistent peak or support in ") + stage);
+        }
+        check(metric.at("passed").boolean() == (metric.at("material_uv").at("passed").boolean() &&
+              metric.at("export_xyz").at("passed").boolean() && metric.at("tifxyz").at("passed").boolean()),
+              "control13 gate must include material and both exports");
+
+        // Disable optimization for a reproducible gate test on the locked cylinder.
+        const Json warned = parse_json(extract_sheet(
+            write_s1_cfg("warn.json", R"("level": 0)", R"(, "turn_metric":{"iterations":0,"limit":1e-6,"strict":false})"),
+            d1 / "out_warn"));
+        check(!warned.at("turn_metric").at("passed").boolean() &&
+              warned.at("turn_metric").at("iterations_max").size_value() == 0 &&
+              warned.at("turn_metric").at("export_xyz").at("over_limit").size_value() > 0 &&
+              fs::is_regular_file(d1 / "out_warn" / "SHEET-EXTRACT.json"),
+              "control13 non-strict mode must publish the failed audit");
+        for (const bool batch : {false, true}) {
+            const Path dest = d1 / (batch ? "strict_batch" : "strict_single");
+            bool rejected = false;
+            try {
+                (void)extract_sheet(write_s1_cfg("strict.json", batch ? R"("levels": [0,1])" : R"("level": 0)",
+                    R"(, "turn_metric":{"iterations":0,"limit":1e-6,"strict":true})"), dest);
+            } catch (const std::exception& e) {
+                rejected = std::string(e.what()).find("turn_metric") != std::string::npos;
+            }
+            check(rejected && !fs::exists(dest), "control13 strict rejection must roll back all outputs");
+
+            const Json accepted = parse_json(extract_sheet(write_s1_cfg(
+                "decimated.json", batch ? R"("levels": [0])" : R"("level": 0)",
+                R"(, "turn_metric":{"coarse_stride":2,"limit":0.1,"strict":true})", false), dest));
+            const Json sheet = batch ? read_json(dest / "sheet-0000" / "SHEET-EXTRACT.json") : accepted;
+            const auto& lock = sheet.at("sheet_lock");
+            check(sheet.at("turn_metric").at("coarse_stride").size_value() == 2 &&
+                  sheet.at("turn_metric").at("passed").boolean() && sheet.at("covered_pixels").size_value() > 0 &&
+                  lock.at("enabled").boolean() && !lock.at("ct_lock_active").boolean() &&
+                  lock.at("ct_profiles_attempted").size_value() == 0 && lock.at("pixels_refined").size_value() == 0,
+                  "control13 decimated pixel_lock=false must skip CT profiles in single and batch mode");
+        }
+
         const Array xyz_ref0 = load_array(d1 / "out_s0" / "xyz.npy");
         const Array xyz_bat0 = load_array(d1 / "out_batch" / "sheet-0000" / "xyz.npy");
         check(xyz_ref0.shape == xyz_bat0.shape && xyz_ref0.data.size() == xyz_bat0.data.size(),
@@ -2991,6 +3135,8 @@ void test_control13_batch_multilevel(const Path& root) {
             }
             check(threw, "control13 expected throw for " + fname);
         };
+        expect_throw("zero_limit.json", R"("level": 0)", R"(, "turn_metric":{"limit":0})");
+        expect_throw("unit_limit.json", R"("level": 0)", R"(, "turn_metric":{"limit":1})");
         expect_throw("dup.json", "\"levels\": [0, 0]", "");
         expect_throw("dup_neg0.json", "\"levels\": [0.0, -0.0]", "");
         expect_throw("both.json", "\"level\": 0, \"levels\": [0, 1]", "");
@@ -3295,6 +3441,7 @@ void test_control14_chunk_minmax_index(const Path& root) {
 int main() {
     try {
         TempDir tmp("all");
+        test_turn_metric();
         test_control1_surface_nets();
         test_control2_multiturn_spiral();
         test_control3_sheet_lock(tmp.path);

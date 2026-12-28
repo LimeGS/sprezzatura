@@ -4,6 +4,7 @@
 //   - wf_cuda_fibre_slim_v1    (GPU Real Poisson seed + GPU Fibre-Aligned SLIM w/ cuDSS or cuSOLVER + FP32/FP64 IR)
 //   - wf_cuda_slim_v2          (GPU Symmetric Dirichlet SLIM w/ FP32-factor / FP64-IR or FP64)
 #include "gpu_sparse_solver.cuh"
+#include "../slim/fibre_stop.hpp"
 #include "wf/surface_cuda.h"
 
 #include <algorithm>
@@ -648,10 +649,7 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
         GpuRealSpdSolver s_solver(2 * n, topo.csr, topo.cols, in->precision_mode, true, true, true);
         GpuBuf<double> d_grad_n2(1);
         constexpr double kProx = 1e-5;
-        double sum_area2 = 0.0;
-        for (int fi = 0; fi < nf; ++fi) sum_area2 += in->area2[fi];
-        const double ideal_e = 4.0 * std::max(sum_area2, 1e-12);
-        int small_rel_streak = 0;
+        wf::slim_probe::FibreStop stop(in->area2, nf);
         uint32_t iters_done = 0;
         bool converged = false;
 
@@ -696,20 +694,12 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
                 k_dot_real<<<grid_2n, 256>>>(2 * n, d_rhs.ptr, d_rhs.ptr, d_grad_n2.ptr);
                 double g2 = 0.0;
                 d_grad_n2.download(&g2, 1);
-                converged = (std::isfinite(g2) && std::sqrt(g2) <= 1e-10 * std::max(1.0, e_cur));
+                converged = stop.stationary(g2, e_cur);
                 break;
             }
-            const double rel = (e_cur - e_next) / std::max(e_cur, 1.0);
+            converged = stop.accepted(iter, e_cur, e_next, in->rtol);
             e_cur = e_next;
-            if (rel <= in->rtol) {
-                ++small_rel_streak;
-                if (e_cur <= 16.0 * ideal_e || (iter >= 20 && small_rel_streak >= 3)) {
-                    converged = true;
-                    break;
-                }
-            } else {
-                small_rel_streak = 0;
-            }
+            if (converged) break;
         }
 
         d_uv.download(out->out_uv, static_cast<size_t>(2 * n));

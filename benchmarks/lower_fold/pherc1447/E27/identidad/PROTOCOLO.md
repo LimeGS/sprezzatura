@@ -1,0 +1,9 @@
+# PHerc1447 · E27 · diseño para auditar la identidad en D
+
+La pregunta surge después de observar la tabla references.json. No se usan las etiquetas de E23 como verdad anatómica. La unidad es un vértice de E23, con índice y ubicación de origen. El análisis es exploratorio. Las anclas están correlacionadas espacialmente.
+
+- Reproducir las cuatro clases de proximidad a 2 vóxeles sobre las dos mallas ensambladas de cada método en la región D con Z estrictamente mayor que 21634 y CT archivado ≥ 80. Contrastar todas las etiquetas de E23 con las superficies parciales raw, smooth y joint en las mismas posiciones, sin cambiar el denominador. Repetir a 1 y 3 vóxeles como control de umbral.
+- Volver a consultar el CT y el campo local originales en las mismas coordenadas. Verificar sus huellas. Medir el nivel continuo W / 1,016 + θ con θ en vueltas positivas según el eje del piloto. Informar nivel entero más cercano y evitar asignar automáticamente puntos fuera de −90 y −91. Examinar la distancia a la discontinuidad angular.
+- Medir la ubicación de los cuatro grupos, la concentración por componentes de caras de la referencia, la proximidad a las fronteras de D y a la costura efectiva, y la persistencia de discordancias al alejarse cuatro vóxeles de los límites. Contabilizar puntos de E23 próximos simultáneamente a la malla contraria de E23.
+- Verificar en particular los 1.047 puntos de E23 −90 próximos solo a −91 de A y los 1.721 puntos sin proximidad a ninguna vuelta de A. Distinguir discrepancia histórica de cambios específicos del ensamblado. Comparar los mismos puntos en las mallas de bloque previas al ensamblado. Tratar una coincidencia entre estimaciones dependientes del mismo campo como consistencia interna y una discordancia como motivo de inspección. No reasignar datos por mayoría.
+- Conservar datos puntuales, visualización y comprobaciones reproducibles. No modificar el campo, las mallas, sus etiquetas ni las corridas anteriores.

@@ -1,4 +1,15 @@
 {
+  "e27_pherc1447_pilot": {
+    "scope": "PHerc1447 -90 and -91, nine local coordinates, CPU",
+    "report": "benchmarks/lower_fold/pherc1447/README.md",
+    "private_manifest_sha256": "27f39daed9fd4880c0c611830cb9ccad074bf6cb64c3371bb971c5d41e3c6c8e",
+    "matched_native_receipts": 36,
+    "matched_products": 236,
+    "positive_uv_overlaps_after": 0,
+    "whole_turn_verified": false,
+    "default_changed": false,
+    "release_qualified": false
+  },
   "e25_native_pair": {
     "baseline": "de1319824e562ee50d69b93b6b067e70e3923903",
     "scope": "Two PHerc1447 native sites in -90 and -91. CPU. No continuous turn or whole-turn comparison.",

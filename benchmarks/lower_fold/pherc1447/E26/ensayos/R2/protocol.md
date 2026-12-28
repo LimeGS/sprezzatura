@@ -1,0 +1,2 @@
+# E26 R2
+Replicate all nine coordinates A/B/C/D with identical tolerances, original native pitch and 3600 iterations maximum. Recheck hashes, convergence, area, CT, distortion, strict crossings, seams and reference agreement. Keep failures. Compare converged outputs to the baseline. Separate smooth-only ablation and seam prototypes. Reject any seam with residual crossings, nonmanifold edges, area loss or unmapped UVs. No promotion based on solver status.

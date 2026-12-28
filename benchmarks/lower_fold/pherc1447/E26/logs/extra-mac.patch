@@ -1,0 +1,26 @@
+diff --git a/studio/tests/standalone/test_private_pilot.py b/studio/tests/standalone/test_private_pilot.py
+index 46d1bfa..f47602b 100644
+--- a/studio/tests/standalone/test_private_pilot.py
++++ b/studio/tests/standalone/test_private_pilot.py
+@@ -20,7 +20,7 @@ class PrivatePilot(unittest.TestCase):
+             subprocess.run(
+                 ["bash", Path(__file__).with_name("private_pilot.sh"), tmp],
+                 check=True,
+-                env={"PATH": os.defpath},
++                env={"PATH": "/opt/homebrew/opt/coreutils/libexec/gnubin:/opt/homebrew/bin:" + os.defpath},
+             )
+
+     def test_live_backup_and_executable_binding(self):
+diff --git a/tests/unit/ci_test_helpers.sh b/tests/unit/ci_test_helpers.sh
+index 5dec77b..e9e35b5 100644
+--- a/tests/unit/ci_test_helpers.sh
++++ b/tests/unit/ci_test_helpers.sh
+@@ -10,7 +10,7 @@ python=${1:-${PYTHON:-python3.12}}
+
+ mock() {
+     {
+-        echo '#!/bin/bash'
++        echo '#!/opt/homebrew/bin/bash'
+         echo 'set -eu'
+         cat
+     } > "$work/bin/$1"

@@ -1,0 +1,7 @@
+# E27 · Ensayo auxiliar de reparación local
+
+Antes de intervenir, reproducir sobre las dos vueltas de A el conteo de intersecciones propias y entre vueltas de la malla armada por parejas de semiaristas. La unidad de conteo es un par de triángulos sin índices comunes con al menos un cruce estricto interior de segmento y cara.
+
+La propuesta mantiene las UV, los índices de vértices y de caras, las caras seleccionadas, los bordes y los extremos de costura. Solo busca desplazar vértices interiores en el entorno inmediato de cada cruce. Elegir el primer candidato de norma pequeña que separe las caras con holgura positiva sin voltear caras ni generar cruces en las estrellas incidentes. Limitar los desplazamientos a un vóxel de CT. No hay garantía de óptimo global.
+
+Auditar de nuevo el conjunto completo después de reparar y rechazar cualquier cruce estricto residual, inversión respecto de la orientación previa, pérdida de caras o cambio de las costuras. Medir área y error de los valores singulares de la transformación tangente a UV en todas las caras tocadas. Cuantificar el cambio de la muestra CT y de la posición en los vóxeles afectados cuando sea posible. Un desplazamiento menor que un vóxel o un cruce estricto resuelto no demuestra mejora física. La comprobación estricta no descarta tangencias, coplanaridad o contactos por aristas. Mantener como propuesta separada incluso si se eliminan los cruces locales. No autoriza pasar a una hoja ni usar Vast.

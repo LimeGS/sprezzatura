@@ -1,0 +1,117 @@
+<!doctype html>
+<html lang="es"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>PHerc1447 · CT nativo · E27</title>
+<style>
+:root{color-scheme:dark;font-family:system-ui,sans-serif;color:#eff1ee;background:#111517}
+body{max-width:1550px;margin:0 auto;padding:24px clamp(15px,3vw,52px);line-height:1.45}
+header,nav,.top,.buttons{display:flex;gap:12px;align-items:center;flex-wrap:wrap}header,.top{justify-content:space-between}
+h1{font:normal clamp(25px,3vw,38px) Georgia;margin:8px 0} h2{font-size:16px;font-weight:520;margin:10px 0}
+small,.note,footer,label{color:#aab7b9;font-size:13px}b{color:#f4c599}a{color:#99d9d2;text-underline-offset:4px}
+button,select{color:#d6e6e7;background:#20282c;border:1px solid #415055;padding:9px 12px;font-size:14px;border-radius:7px;cursor:pointer}
+button:hover,button:focus,select:focus{border-color:#94ddd3} nav{margin:18px 0} main{display:grid;grid-template-columns:1fr 1fr;gap:17px}
+article{min-width:0} .scroll{height:clamp(350px,52vh,860px);overflow:auto;background:#060808;border:1px solid #364045;border-radius:7px;}
+.frame{position:relative;display:block;margin:auto} img{width:100%;display:block} .zoom img{image-rendering:pixelated}
+.dot{position:absolute;width:14px;height:14px;transform:translate(-50%,-50%);border:2px solid #fda;font:600 13px system-ui;border-radius:50%;box-shadow:0 0 3px 1px #000;pointer-events:none}
+.dot i{position:absolute;top:-22px;left:12px;color:black;background:#fda;padding:1px 5px;border-radius:6px;font-style:normal}
+.dot.alt{border-color:#68dfd9}.alt i{background:#68dfd9}
+#stats{font-variant-numeric:tabular-nums;padding:12px 15px;background:#20282c;border-radius:8px}
+footer{max-width:1000px;margin:19px 0} .top a{font-size:13px}
+@media(max-width:760px){main{grid-template-columns:1fr} .scroll{height:40vh} select{max-width:100%}}
+</style>
+<header><div><small>SPREZZATURA　/　E27　/　PILOTO LOCAL</small><h1>PHerc1447 · Vueltas −90 y −91</h1></div>
+<div class="buttons"><a href="RESULTADOS.md">Informe</a><a href="costuras/COSTURAS.md">Costuras</a><a href="fib27/RESULTADOS.md">Fibras</a></div></header>
+<nav>
+<select id="mode" aria-label="Comparación"><option value="uv">Solapamiento UV</option><option value="seam">Costuras · ocho bloques</option><option value="arap">Aplanado por parches</option><option value="dist">Despliegue al 1 %</option><option value="fiber">Fibras · −91</option></select>
+<select id="sel" aria-label="Caso"></select>
+<select id="zoom" aria-label="Escala"><option value="0">Ajustar</option><option value="1">1:1</option><option value="2">2×</option><option value="5">5×</option><option value="12">12×</option></select>
+<button id="go">Centrar testigo</button></nav>
+<div id="stats"></div>
+<section id="inspect" hidden>
+<nav><select id="pair" aria-label="Par de aristas"></select><label for="along">Posición en la arista</label><input type="range" id="along" min="0" max="100" step="1" value="50">
+<output id="pos"></output></nav>
+<div id="readout" style="margin:6px 0;font-variant-numeric:tabular-nums"></div>
+</section>
+<main><article><div class="top"><h2 id="l0"></h2><a id="link0" target="_blank" rel="noopener">Abrir PNG ↗</a></div><div class="scroll" id="sc0"><div class="frame" id="f0"><img id="i0" alt="Referencia"></div></div></article>
+<article><div class="top"><h2 id="l1"></h2><a id="link1" target="_blank" rel="noopener">Abrir PNG ↗</a></div><div class="scroll" id="sc1"><div class="frame" id="f1"><img id="i1" alt="Resultado"></div></div></article></main>
+<p id="note"></p><div id="links" class="buttons"></div>
+<footer>Grises del CT original a 8,64 µm por píxel, con interpolación trilineal y redondeo a 8 bits. El fondo transparente carece de muestra. Los píxeles adyacentes del atlas no determinan conexiones 3D. Las vistas incluyen margen. Las coordenadas del inspector empiezan en cero. Usá el zoom del navegador al 100 % para ver la escala de la interfaz sin ampliación adicional.</footer>
+<script>
+const D=__DATA__;
+const $=id=>document.getElementById(id), fmt=x=>x.toLocaleString('es-AR'), first='b_0169_0009_0005-CD-90';
+let markers=[[],[]],focus=0;
+const label=k=>k.startsWith('b_')?k.slice(2,16).split('_').map(Number).join(' · ')+'   '+(k.includes('AB')?'A':'C')+'  −'+k.slice(-2)+(k.startsWith('b_0168_0009_0005')?' · H14':k.startsWith('b_0169_0008_0006')?' · solo halo':''):k.replace('joint-','Doble ').replace('fibre-','Curva ');
+function choose(){
+ let mode=$('mode').value, s=$('sel');s.replaceChildren();
+ let rows=mode==='uv'?Object.keys(D.tiles).map(k=>[k,label(k)]):mode==='fiber'?[['plain','Sin curva frente a peso 0,025'],['zero','Peso 0 frente a 0,025']]:Object.keys(D.stitched).filter(k=>mode==='seam'||['AB90','AB91'].includes(k)).map(k=>[k,k[0]+'  −'+k.slice(2,4)+(k.includes('repair')?' · reparación experimental':'')]);
+ for(let [k,t] of rows)s.add(new Option(t,k));
+ s.value=mode==='uv'?first:rows[0][0];show()
+}
+function layout(i){
+ let image=$('i'+i),f=$('f'+i),sc=$('sc'+i),z=Number($('zoom').value);
+ if(!image.naturalWidth)return;
+ let scale=z||Math.min((sc.clientWidth-3)/image.naturalWidth,(sc.clientHeight-3)/image.naturalHeight);
+ f.style.width=image.naturalWidth*scale+'px'; f.className=z>1?'frame zoom':'frame';
+ f.querySelectorAll('.dot').forEach(n=>n.remove());
+ for(let [x,y,t] of markers[i]){
+  let dot=document.createElement('span');dot.className='dot'+(t==='2'?' alt':'');
+  dot.style.left=(x+.5)*scale+'px';dot.style.top=(y+.5)*scale+'px';
+  let n=document.createElement('i');n.textContent=t;dot.append(n);f.append(dot);
+ }
+ let pt=markers[i][focus]||markers[i][0]||[0,0];sc.scrollTo(Math.max(0,(pt[0]+.5)*scale-sc.clientWidth/2),Math.max(0,(pt[1]+.5)*scale-sc.clientHeight/2))
+}
+function pane(i,title,url){let im=$('i'+i);$('l'+i).textContent=title;$('link'+i).href=url;
+ im.onload=()=>layout(i); im.onerror=()=>{$('note').textContent='Falta la imagen '+url};im.src=url;if(im.complete)layout(i)}
+function link(title,url){let a=document.createElement('a');a.href=url;a.textContent=title;$('links').append(a)}
+function position(){
+ const k=$('sel').value,j=Number($('pair').value),r=D.profiles[k][j],a=Number($('along').value);
+ let point=v=>v[0].map((x,i)=>x+(v[1][i]-x)*a/100);
+ $('pos').textContent=a+' %  ·  XYZ ('+point(r.xyz).map(x=>x.toFixed(3)).join(', ')+')';
+ $('readout').textContent='PNG bilineal　'+r.png[0][a].toFixed(2)+' / '+r.png[1][a].toFixed(2)+'　　　 CT sobre la malla　'+r.ct[0][a].toFixed(2)+' / '+r.ct[1][a].toFixed(2);
+ markers=r.uv.map((u,i)=>[[...point(u),String(i+1)]]);
+ draw()
+}
+$('pair').onchange=position;$('along').oninput=position;
+function show(){
+ $('inspect').hidden=$('mode').value!=='seam';
+ let mode=$('mode').value,k=$('sel').value,r=D.tiles[k],s=D.stitched[k];
+ markers=[[],[]];focus=0;$('links').replaceChildren();$('zoom').value='0';
+ let stats,note;
+ if(mode==='uv'){
+  stats=fmt(r.faces)+' caras　·　'+fmt(r.pairs)+' pares superpuestos → 0　·　'+fmt(r.recovered)+' muestras recuperadas　·　'+r.charts+' cartas　·　RMS '+(100*r.rms).toFixed(2)+' %';
+  note='Cada carta conserva la forma y la escala del original. '+fmt(r.missing)+' caras no contienen un centro de píxel. Todas permanecen en el OBJ.';
+  if(k===first){
+    let q=D.sample.filter(p=>p.before[0]===134);
+    markers=[[[134,81,'1']],q.map((p,i)=>[...p.after,String(i+1)])];
+    note='En (134, 81) había dos muestras separadas por casi 300 vóxeles en 3D. La primera, con gris 142, tapaba la segunda, con gris 65. La vecina de la segunda queda en su misma carta, a 0,79 vóxeles. Pulsá Centrar testigo para recorrer las dos posiciones.';
+  }
+  pane(0,'Antes · primera cara en cada píxel',r.url+'/antes.png');pane(1,'Después · cartas separadas',r.url+'/CT0.png');
+  link('OBJ con textura',r.url+'/atlas.obj');link('Correspondencias',r.url+'/map.npz');link('Métricas',r.url+'/report.json');
+ }else if(mode==='fiber'){
+  stats='Misma geometría y mismo campo　·　351.036 caras　·　una traza con orientación H provisional';
+  note='Al cargar la curva, el solver modifica la inicialización incluso con peso cero. Estas vistas tienen coordenadas UV propias. El control sin curva conserva la menor distorsión global y el menor error angular en la reserva.';
+  pane(0,k==='plain'?'Control · sin curva':'Control · peso cero',D.tiles['fibre-'+k].url+'/CT0.png');pane(1,'Con curva · peso 0,025',D.tiles['fibre-low'].url+'/CT0.png');
+  link('Traza y ajuste','fib27/orientacion.png');link('Reserva externa al recorte','reserva/out/reserva.png');
+ }else if(mode==='seam'){
+  stats=fmt(s.pairs)+' pares con guarda　·　'+s.components+' componentes UV　·　p95 de diferencia de longitud '+s.p95.toFixed(2)+' px';
+  note='Cada par muestra el mismo punto de la superficie en dos ubicaciones del atlas. Se eligió por pareja de bloques el mayor salto de gris en el punto medio entre perfiles completos. El deslizador recorre 101 muestras calculadas con SeamSampler. La lectura de CT usa el borde 3D compartido. Las imágenes muestran el PNG original.';
+  $('pair').replaceChildren();
+  D.profiles[k].forEach((p,i)=>$('pair').add(new Option('Bloques '+p.tile.join(' y ')+' · arista '+p.id,String(i))));
+  $('pair').value='0';$('along').value='50';$('zoom').value='12';position();
+  link('Validación del muestreo','muestreo/MUESTREO.md');link('Perfil continuo','muestreo/perfil.png');
+  pane(0,'Primer lado',s.url+'/CT0.png');pane(1,'Segundo lado',s.url+'/CT0.png');
+  link('Correspondencias del ensamblado',s.url+'/mesh.npz');link('Métricas',s.url+'/report.json');
+ }else if(mode==='arap'){
+  stats=s.components+' componentes → '+(k==='AB90'?'2.813 cartas　·　RMS 31,73 % → 5,33 %':'2.181 cartas　·　RMS 22,89 % → 4,89 %');
+  note='Se conservan las caras y las XYZ del ensamblado A, con la misma guarda. El ajuste local reduce la deformación pero sigue fragmentando la imagen. El orden de los fragmentos en la página no corresponde a un orden de lectura.';
+  pane(0,'Ensamblado · turn-slim',s.url+'/CT0.png');pane(1,'Ajuste local por parches','parches/'+k+'/CT0.png');link('Método y validación','parches/ARAP.md');link('Métricas','parches/'+k+'/report.json');
+ }else{
+  stats=s.components+' componentes → '+(k==='AB90'?'7.466':'7.357')+' cartas　·　error por cara < 1 % en el ensayo auxiliar';
+  note='El despliegue intrínseco reduce la distorsión fragmentando la imagen. El ajuste automático usa escalas de pantalla distintas. Usá 1:1 para comparar a igual escala.';
+  pane(0,'Ensamblado · turn-slim',s.url+'/CT0.png');pane(1,'Despliegue intrínseco auxiliar','intrinsic/'+k+'/CT0.png');link('Métricas auxiliares','intrinsic/'+k+'/report.json');
+ }
+ $('stats').textContent=stats;$('note').textContent=note;$('go').disabled=!markers[0].length;
+}
+function draw(){layout(0);layout(1)}
+$('mode').onchange=choose;$('sel').onchange=show;$('zoom').onchange=draw;$('go').onclick=()=>{focus=1-focus;$('zoom').value='12';draw()};
+window.addEventListener('resize',draw);choose();
+</script></html>

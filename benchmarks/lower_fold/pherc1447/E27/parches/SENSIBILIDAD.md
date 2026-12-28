@@ -1,0 +1,5 @@
+# Sensibilidad de ponderación tras el ensayo principal
+
+La variante de 96 vóxeles redujo el error cuadrático, pero separó 2.813 y 2.181 cartas y activó el despliegue intrínseco en 19.455 y 11.474 caras, respectivamente. El siguiente ensayo se definió después de observar eso.
+
+Priorizar las zonas de deformación alta en el ajuste de cada parche, sin mover sus XYZ y con la misma partición. Dos reestimaciones de la matriz de rigidez después del ajuste principal. En cada una, multiplicar el peso por área por el error de valor singular dividido por 0,08, limitado al rango [1, 16]. El factor utiliza una media geométrica con la ronda previa en la segunda actualización. Ajustar cuatro veces las rotaciones de cada ronda. Admitir el cambio en un parche si reduce la cantidad de caras que necesitan despliegue auxiliar, no aumenta el número de inversiones iniciales y no sube más del 20 % su RMS lineal antes de aislar esos defectos. Evaluar ambas vueltas. Solo interesa si mejora la fragmentación y conserva las comprobaciones de integridad del protocolo previo. Es una sensibilidad exploratoria, sin réplica en otro dominio.

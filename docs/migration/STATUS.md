@@ -4,6 +4,13 @@
 for this cut. P01 is the first incomplete qualification gate. Consult the
 [release checklist](native-studio.md) before interpreting local results.
 
+## PHerc1447 research checkpoint
+
+The [E26 and E27 pilot](../../benchmarks/lower_fold/pherc1447/README.md)
+reproduced 36 native receipts across nine coordinates. The UV atlas
+preserved the OBJ faces. Fragmentation still limits continuous reading.
+Whole-turn validation remains pending. Production defaults are unchanged.
+
 ## Current workflow
 
 - [E25](../../benchmarks/lower_fold/native_pair/README.md) repeats the

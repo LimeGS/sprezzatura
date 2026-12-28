@@ -1,0 +1,9 @@
+# E27 · Orientación por fibras
+
+Caso a priori. Sobre el dominio doble jointAB −91 de E26 con margen 12, usar la única traza que se sostuvo en ocho vistas a profundidad −2. Hipótesis H provisional por inclinación 3D baja respecto al plano XY, sin etiqueta anatómica. Medir el ángulo agudo en UV con el eje U. Los puntos 0–10 inclusive ajustan la solución, 11–16 miden continuación tras un intervalo de separación. Es la misma fibra, por lo que sería evidencia correlacionada.
+
+Comparar turn-slim nativo con la misma curva y peso explícito 0 frente a 0,025, décima parte del peso positivo por defecto. Verificar el control frente a la solución original sin curvas. Conservar campo, CT, configuración restante y solver por hash. Enviar puntos 3D de la superficie base, tras verificar preimagen única y continuidad de la polilínea completa sobre el OBJ de referencia. La profundidad indica detección en el CT y se descarta al volver al soporte geométrico.
+
+Exigir convergencia, geometría y caras idénticas, cero inversiones nuevas y una curva con peso positivo solo en el brazo activo. Comparar la fracción de área, la distorsión y el ángulo en tramos ajustados y reservados. Registrar métricas previas a separar cartas. Cualquier retroceso en la distorsión o continuidad impide recomendar la variante. Incluso una mejora solo amerita una réplica independiente. Un cambio de UV por rotación global no se atribuirá a mejora intrínseca.
+
+Control geométrico auxiliar definido antes de los resultados. Aplicar a cada UV una rotación rígida común a partir de la dirección media axial, ponderada por longitud 3D en el tramo de ajuste. Medir qué error explicaría este giro sin cambiar la distorsión ni las intersecciones. Comparar contra la variante ponderada tanto en los ejes del solver como tras eliminar esa rotación. El giro es solo un diagnóstico en coordenadas UV continuas.

@@ -1,0 +1,28 @@
+# ¿Sirve atlas-fiber-2D para el aplanado de PHerc1447?
+
+Sí, como señal experimental de orientación y como control de continuidad. La prueba local muestra sensibilidad a la profundidad y al giro del recorte. Todavía no hay evidencia suficiente para imponer las predicciones como restricciones del solver.
+
+Fibras candidatas sobre el CT (`fibres/fibras.png`)
+
+## Por qué interesa
+
+El [código de Qualzz](https://github.com/Qualzz/atlas-fiber-2D/tree/825f03472aac55d4537c592f906599806e69e647) y sus [pesos](https://huggingface.co/Qualzz20/atlas-fiber-2D/tree/ed1ae893d67983ef91b4c53083b6778507625722) se distribuyen con licencia MIT. La red recibe una imagen CT aplanada. El rango de entrenamiento de 7,9 a 9,6 µm por píxel incluye nuestros 8,64. Detecta fibras anchas y sugiere continuaciones. Las fibras finas, los pliegues, las superposiciones y las roturas plantean dificultades. En el [informe publicado](https://huggingface.co/Qualzz20/atlas-fiber-2D/blob/ed1ae893d67983ef91b4c53083b6778507625722/test.json) el subconjunto PHerc1447 tiene solo una imagen, dos referencias y tres detecciones. Dos coinciden. No se evaluaron enlaces de PHerc1447. Los resultados generales del conjunto ATLAS-30K no permiten afirmar que los enlaces sean fiables en estas dos vueltas.
+
+## Prueba local
+
+Inferencia CPU local con PyTorch y safetensors, sin subir CT ni entrenar. SHA-256 de pesos verificado contra el archivo de evaluación, 85b442573666681f2da69d1d400e8816fad7a95c85ab939d0a80487e64f82196. Entorno separado del piloto y umbrales de publicación sin modificar.
+
+1. Cuatro recortes de 512 × 512 cerca de X=3.072 en la reconstrucción de dominio doble. A y C, −90 y −91, en el plano de muestreo CT0. Se enmascaran píxeles sin muestra única en la proyección del OBJ. Se evaluó cada recorte en la orientación del raster y con giro de 90°. Cero trazas en las ocho inferencias (`fibres/results.json`). Esto no demuestra ausencia de fibras.
+2. Barrido exploratorio adicional de A, sobre la misma zona y sobre el control (100,5,4). Dos vueltas, cinco distancias a lo largo de la normal local de la superficie (−4, −2, 0, +2, +4 vóxeles) y dos orientaciones. Las posiciones CT0 en la costura se repiten. Los signos describen la normal exportada, no una identificación anatómica del recto. Cinco resultados positivos en 40 inferencias (`fibres/depth-results.json`), sin enlaces sugeridos. En el control hubo una traza en −90 a +2 sin giro. En la costura hubo cuatro en −91 tras girar 90°, una en cada profundidad distinta de cero. Ninguna se repitió al cambiar solo la orientación de entrada.
+3. Dos de esas detecciones atravesaron el plano X=3.072 en la grilla de referencia. Se usaron 18 puntos válidos consecutivos de cada traza y la misma diagonal que en el raster. Las trazas de −2 y −4 vóxeles miden 160,14 y 161,20 px. Los cruces sobre la superficie de referencia distan 3,31 vóxeles, cerca de 28,6 µm. Coordenadas y puntuaciones en plane.json (`fibres/plane.json`). El registro steps_over_8vox informa espaciado entre puntos de la polilínea. La red submuestrea la curva, por lo que no debe interpretarse como saltos entre hojas. La razón entre paso 3D y 2D de los puntos en la superficie base está entre 0,974 y 1,007.
+4. Se combinaron ocho transformaciones planas del mismo modelo en los cinco recortes positivos. Una traza sobrevivió (`fibres/eight.json`), −91 a −2 vóxeles. El p95 de distancia en píxeles entre puntos y la polilínea opuesta fue 0,73 y 2,01 según el sentido. Predicción combinada (`fibres/seam-91--2/eight/overlay.png`) y predicción con giro (`fibres/seam-91--2/rot90/overlay.png`). El acuerdo entre transformaciones correlacionadas no es una validación independiente.
+
+## Qué haría en el motor
+
+El motor lee polilíneas tridimensionales de las familias H/V para turn-slim y registra cuántas curvas y caras reciben peso. Ver engine/src/workflow/sheet_extract.cpp en las líneas 9848–9855, 10288–10295 y 10351–10355. La red entrega curvas 2D sin identidad anatómica verificada. El adaptador tendría que conservar la cara de origen y sus pesos baricéntricos, evitar saltos de hoja y clasificar H/V por evidencia independiente. En píxeles con varias muestras hay que separar las cartas antes de inferir. El orden de las caras no decide qué hoja corresponde.
+
+La primera prueba útil es puntuar continuidad entre recortes resueltos independientemente, con controles de giro, profundidad y emparejamientos falsos, y separar los casos de ajuste y evaluación. Aquí se ha usado una superficie conjunta, por lo que observar una traza que cruza la frontera no prueba que sepamos unir dos bloques. Luego se puede comparar peso cero y un peso de alineación bajo en turn-slim. Medir alineación de fibras reservadas, cobertura, solapamiento UV, distorsión, autocruces, cruces de vuelta y p95 del CT. No se añadió un brazo al piloto ni se usaron las trazas para optimizar A–D.
+
+## Archivos
+
+El código original descargado, licencia y pesos se conservan bajo fibres, fuera de Git, junto a su entorno (`fibres/environment.txt`) y archivos de evaluación. Los scripts propios en code son prepare_fibres.py, depth.py, test_atlas_cpu.py, depth_cpu.py, views.py y trace_fibres.py. Los dos primeros y el último se ejecutan en el entorno de E26. Para los tres de inferencia usar el entorno aislado de fibras, con HF_HUB_OFFLINE=1. El primer intento de inferencia falló al iniciar Xbyak dentro del sandbox. La repetición local fuera del sandbox con pesos locales reprodujo el registro. En el primer control de CT0 se usaron coordenadas dobles en vez de las coordenadas float32 locales de TIFXYZ. Corregido el sistema de coordenadas, las cuatro verificaciones pasaron sin cambiar la tolerancia de 0,001.

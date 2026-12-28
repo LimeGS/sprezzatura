@@ -1,0 +1,175 @@
+diff --git a/deploy/native/verify_native.sh b/deploy/native/verify_native.sh
+index 855b8c2..edd5f96 100644
+--- a/deploy/native/verify_native.sh
++++ b/deploy/native/verify_native.sh
+@@ -14,11 +14,11 @@ receipts=$3
+ verify() {
+     file=$prefix/$1
+     receipt=$receipts/$2.sha256
+-    [ -f "$file" ] && [ "$(/usr/bin/realpath -e -- "$file")" = "$file" ] ||
++    [ -f "$file" ] && [ "$(/opt/homebrew/bin/grealpath -e -- "$file")" = "$file" ] ||
+         fail "native file: $file"
+     [ -f "$receipt" ] && [ ! -L "$receipt" ] || fail "receipt: $receipt"
+-    actual=$(/usr/bin/sha256sum -- "$file")
+-    expected=$(/usr/bin/cat "$receipt")
++    actual=$(/opt/homebrew/bin/gsha256sum -- "$file")
++    expected=$(/bin/cat "$receipt")
+     if [ "$variant" = worker ]; then
+         [ "$expected  $file" = "$actual" ] || fail "worker digest: $file"
+         printf '%s\n' "$actual"
+diff --git a/engine/src/workflow/orientation.cpp b/engine/src/workflow/orientation.cpp
+index 236bd8a..b0e4a55 100644
+--- a/engine/src/workflow/orientation.cpp
++++ b/engine/src/workflow/orientation.cpp
+@@ -607,7 +607,7 @@ std::string scroll_site(const Path& renders,const Path& output,const std::string
+             require(!rel.empty() && rel.is_relative() && rel.string().find('\0')==std::string::npos,
+                     "invalid render component path");
+             Path component=folder;
+-            for (auto& token:rel) {
++            for (const auto& token:rel) {
+                 require(token!=".." && token!=".","render component outside level");
+                 component/=token;
+                 require(fs::is_directory(fs::symlink_status(component)),"invalid render component");
+diff --git a/engine/src/workflow/sheet_checks.cpp b/engine/src/workflow/sheet_checks.cpp
+index bc157d7..2fa5a82 100644
+--- a/engine/src/workflow/sheet_checks.cpp
++++ b/engine/src/workflow/sheet_checks.cpp
+@@ -237,7 +237,7 @@ Path pinned_file(const Path& dir,const std::string& name) {
+     Path file=dir;
+     check(!name.empty() && name.find('\0')==std::string::npos && Path(name).is_relative(),
+           "expected a relative sheet path");
+-    for (auto& p:Path(name)) {
++    for (const auto& p:Path(name)) {
+         check(!p.empty() && p!="." && p!="..","invalid sheet payload");
+         file/=p;
+         check(!fs::is_symlink(file),"symlink in sheet payload");
+@@ -590,7 +590,7 @@ void verify_missing_ct(const Path& root,const Json& record) {
+         check(!name.empty() && name.is_relative() && key.str().find('\0')==std::string::npos,
+               "expected a relative CT chunk");
+         Path path=root;
+-        for (auto& part:name) {
++        for (const auto& part:name) {
+             check(part!=".." && part!="." && !part.empty(),"invalid CT chunk path");
+             path/=part;
+             if (path!=root/name) {
+diff --git a/engine/tests/chunk_ledger.cpp b/engine/tests/chunk_ledger.cpp
+index 669c03a..8d53fa1 100644
+--- a/engine/tests/chunk_ledger.cpp
++++ b/engine/tests/chunk_ledger.cpp
+@@ -1,3 +1,4 @@
++#include <unistd.h>
+ #include "wf/chunk_ledger.hpp"
+ #include "wf/session.hpp"
+
+diff --git a/engine/tests/crossings.cpp b/engine/tests/crossings.cpp
+index 6806516..efc70c0 100644
+--- a/engine/tests/crossings.cpp
++++ b/engine/tests/crossings.cpp
+@@ -1,3 +1,4 @@
++#include <unistd.h>
+ #include "wf/arrays.hpp"
+ #include "wf/crossings.hpp"
+ #include "wf/pipeline.hpp"
+diff --git a/engine/tests/guide.cpp b/engine/tests/guide.cpp
+index fb7b853..11db475 100644
+--- a/engine/tests/guide.cpp
++++ b/engine/tests/guide.cpp
+@@ -1,3 +1,4 @@
++#include <unistd.h>
+ #include "wf/guide.hpp"
+ #include "wf/arrays.hpp"
+ #include "wf/json.hpp"
+diff --git a/engine/tests/handles.cpp b/engine/tests/handles.cpp
+index c353c1d..b358a86 100644
+--- a/engine/tests/handles.cpp
++++ b/engine/tests/handles.cpp
+@@ -1,3 +1,4 @@
++#include <unistd.h>
+ #include "wf/handles.hpp"
+ #include "wf/mesh.hpp"
+ #include "wf/arrays.hpp"
+diff --git a/engine/tests/mesh.cpp b/engine/tests/mesh.cpp
+index faf3fc3..e4880b8 100644
+--- a/engine/tests/mesh.cpp
++++ b/engine/tests/mesh.cpp
+@@ -1,3 +1,4 @@
++#include <unistd.h>
+ #include "wf/arrays.hpp"
+ #include "wf/mesh.hpp"
+ #include "wf/slabs.hpp"
+diff --git a/engine/tests/orientation.cpp b/engine/tests/orientation.cpp
+index 1950247..682bab2 100644
+--- a/engine/tests/orientation.cpp
++++ b/engine/tests/orientation.cpp
+@@ -1,3 +1,4 @@
++#include <unistd.h>
+ #include "wf/orientation.hpp"
+ #include "wf/arrays.hpp"
+ #include "wf/mesh.hpp"
+diff --git a/engine/tests/scroll.cpp b/engine/tests/scroll.cpp
+index 60697f0..8ad69ab 100644
+--- a/engine/tests/scroll.cpp
++++ b/engine/tests/scroll.cpp
+@@ -1,3 +1,4 @@
++#include <unistd.h>
+ #include "wf/scroll.hpp"
+ #include "wf/arrays.hpp"
+ #include "wf/session.hpp"
+diff --git a/engine/tests/slabs.cpp b/engine/tests/slabs.cpp
+index fe164e9..09a7a97 100644
+--- a/engine/tests/slabs.cpp
++++ b/engine/tests/slabs.cpp
+@@ -1,3 +1,4 @@
++#include <unistd.h>
+ #include "wf/slabs.hpp"
+ #include "wf/mesh.hpp"
+ #include "wf/arrays.hpp"
+diff --git a/engine/tests/surface_audit.cpp b/engine/tests/surface_audit.cpp
+index 3130956..4a61bfc 100644
+--- a/engine/tests/surface_audit.cpp
++++ b/engine/tests/surface_audit.cpp
+@@ -1,3 +1,4 @@
++#include <unistd.h>
+ #include "wf/surface_audit.hpp"
+ #include "wf/arrays.hpp"
+ #include "wf/pipeline.hpp"
+diff --git a/engine/tests/topology.cpp b/engine/tests/topology.cpp
+index 64475fd..b6bee43 100644
+--- a/engine/tests/topology.cpp
++++ b/engine/tests/topology.cpp
+@@ -1,3 +1,4 @@
++#include <unistd.h>
+ #include "wf/topology.hpp"
+ #include "wf/arrays.hpp"
+ #include "wf/json.hpp"
+diff --git a/engine/tests/traces.cpp b/engine/tests/traces.cpp
+index 663b88a..3d75018 100644
+--- a/engine/tests/traces.cpp
++++ b/engine/tests/traces.cpp
+@@ -1,3 +1,4 @@
++#include <unistd.h>
+ // SPDX-License-Identifier: Apache-2.0
+ #include "wf/traces.hpp"
+ #include "wf/correction.hpp"
+diff --git a/engine/tests/uvw_query.cpp b/engine/tests/uvw_query.cpp
+index 0e26a15..c06ae55 100644
+--- a/engine/tests/uvw_query.cpp
++++ b/engine/tests/uvw_query.cpp
+@@ -1,3 +1,4 @@
++#include <unistd.h>
+ #include "wf/arrays.hpp"
+ #include "wf/json.hpp"
+ #include "wf/mesh.hpp"
+diff --git a/python/sprezzatura/tests/sdk_integration.py b/python/sprezzatura/tests/sdk_integration.py
+index 634e69b..963eff4 100644
+--- a/python/sprezzatura/tests/sdk_integration.py
++++ b/python/sprezzatura/tests/sdk_integration.py
+@@ -161,7 +161,7 @@ class SDK(unittest.TestCase):
+             'exec sprezzatura-native "$@"\n'
+         )
+         prepared.chmod(0o700)
+-        for incompatible in ("/bin/true", prepared):
++        for incompatible in ("/usr/bin/true", prepared):
+             failed = subprocess.run(
+                 [launcher, "--executable", incompatible, *args],
+                 env=env,

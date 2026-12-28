@@ -2336,6 +2336,419 @@ void test_control10_hole_capped_and_handle_cut() {
     }
 }
 
+void test_control11_single_turn_flattening(const Path& dir) {
+    // Multi-Z-band 360-degree oval cylindrical single turn with CT peak ridge:
+    // verifies default "auto" -> "turn-slim", "isospiral", "spiral", explicit "fibre-slim",
+    // Z-band cosine stitching continuity, and invalid flattening option rejection.
+    const std::size_t nz = 24, ny = 48, nx = 64;
+    const double sp = 10.0;
+    const double cx = 32.0 * sp, cy = 24.0 * sp;
+    const double rx = 18.0 * sp, ry = 9.0 * sp;  // 2:1 oval cross-section
+    const double sheet_pitch = 40.0;
+    Array field{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+    Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 20.0), "<f8"};
+    for (std::size_t z = 0; z < nz; ++z) {
+        const double z_um = static_cast<double>(z) * sp;
+        const double ripple = 1.0 + 0.04 * std::sin(2.0 * kPi * z_um / (static_cast<double>(nz) * sp));
+        for (std::size_t y = 0; y < ny; ++y) {
+            const double dy = static_cast<double>(y) * sp - cy;
+            for (std::size_t x = 0; x < nx; ++x) {
+                const double dx = static_cast<double>(x) * sp - cx;
+                const double r = std::hypot(dx, dy);
+                const double th = std::atan2(dy, dx);
+                const double r_surf = ripple * (rx * ry) / std::hypot(ry * std::cos(th), rx * std::sin(th));
+                const double th_pos = (th < 0.0) ? (th + 2.0 * kPi) : th;
+                const std::size_t off = (z * ny + y) * nx + x;
+                field.data[off] = -10.0 + (r - r_surf) / sheet_pitch + th_pos / (2.0 * kPi);
+                const double dr = r - (r_surf + 3.0);  // CT peak 3 um outward from iso-surface
+                ct.data[off] = 20.0 + 180.0 * std::exp(-0.5 * (dr / 6.0) * (dr / 6.0));
+            }
+        }
+    }
+    const Path cdir = dir / "c11_turn_slim";
+    fs::create_directories(cdir);
+    save_array(cdir / "field.npy", field);
+    save_array(cdir / "ct.npy", ct);
+
+    auto write_cfg = [&](const std::string& name, const std::string& flattening, bool with_turn, bool multi) {
+        std::ofstream os(cdir / name);
+        os << "{\n"
+           << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+           << "  \"field\": \"field.npy\",\n"
+           << "  \"ct\": \"ct.npy\",\n"
+           << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+           << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+           << "  \"sheet_step\": 1.0,\n"
+           << "  \"level\": -10,\n";
+        if (with_turn) {
+            os << "  \"turn\": {\"umbilicus\": [[" << cx << ", " << cy << ", 0], [" << cx << ", " << cy
+               << ", " << (static_cast<double>(nz - 1) * sp) << "]], \"h\": 1, \"phase\": 0.0},\n";
+        }
+        if (multi) os << "  \"multi_turn\": true, \"turn_end\": -9,\n";
+        else os << "  \"multi_turn\": false,\n";
+        os << "  \"flattening\": \"" << flattening << "\",\n"
+           << "  \"z_band_planes\": 14,\n"
+           << "  \"z_overlap_planes\": 4,\n"
+           << "  \"pitch_um\": 5.0,\n"
+           << "  \"offsets_um\": [0.0],\n"
+           << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.25},\n"
+           << "  \"fibre_align\": {\"umbilicus\": [[" << cx << ", " << cy << ", 0], [" << cx << ", " << cy
+           << ", " << (static_cast<double>(nz - 1) * sp) << "]], \"iterations\": 40, \"rtol\": 0.001}\n"
+           << "}\n";
+        return cdir / name;
+    };
+
+    // 1. Default "auto" -> "turn-slim" (stride=1 on small volume)
+    double turn_slim_st95 = 0.0;
+    {
+        const Path cfg = write_cfg("auto.json", "auto", true, false);
+        const Path out = cdir / "out_auto";
+        const std::string res_s = extract_sheet(cfg, out);
+        const Json rec = parse_json(res_s);
+        check(rec.at("flattening").str() == "turn-slim", "auto single-turn must select turn-slim");
+        check(rec.at("physical_acceptance").boolean() == false, "physical_acceptance must stay false");
+        check(rec.at("physical_review").str() == "unassessed", "physical_review must stay unassessed");
+        const auto& fa = rec.at("fibre_align");
+        check(fa.at("components").size_value() == 1, "turn-slim must produce 1 component");
+        check(fa.at("flipped_faces").size_value() == 0, "turn-slim must produce 0 flipped faces");
+        check(fa.at("converged").boolean(), "turn-slim must converge");
+        turn_slim_st95 = fa.at("stretch_p95").number();
+        check(turn_slim_st95 < 0.15,
+              "turn-slim stretch_p95 too high on 2:1 oval: " + std::to_string(turn_slim_st95));
+        check(rec.at("covered_pixels").size_value() > 4000, "turn-slim covered_pixels too low");
+        check(rec.at("sheet_lock").at("max_abs_delta_sheets").number() <= 0.2501,
+              "sheet_lock exceeded max_shift_sheets");
+        verify_tifxyz(out / "tifxyz");
+    }
+
+    // 2. "isospiral" and "spiral" modes: real non-zero distortion metrics + real Z-band cosine seam stitching
+    double spiral_st95 = 0.0, isospiral_st95 = 0.0;
+    for (const std::string mode : {"isospiral", "spiral"}) {
+        const Path cfg = write_cfg(mode + ".json", mode, true, false);
+        const Path out = cdir / ("out_" + mode);
+        const Json rec = parse_json(extract_sheet(cfg, out));
+        check(rec.at("flattening").str() == mode, "flattening receipt mismatch for " + mode);
+        check(rec.at("fibre_align").at("components").size_value() == 1, mode + " must produce 1 component");
+        check(rec.at("covered_pixels").size_value() > 4000, mode + " covered_pixels too low");
+        const auto& zb = rec.at("z_bands").array();
+        check(zb.size() == 2, mode + " expected 2 Z-bands");
+        check(zb[1].at("seam_matches").size_value() > 100, mode + " expected non-trivial Z-band seam overlap");
+        check(zb[1].at("seam_err_um_p95").number() < 5.0,
+              mode + " Z-band seam error too high: " + std::to_string(zb[1].at("seam_err_um_p95").number()));
+        const double st = rec.at("fibre_align").at("stretch_p95").number();
+        if (mode == "spiral") spiral_st95 = st;
+        else isospiral_st95 = st;
+        verify_tifxyz(out / "tifxyz");
+    }
+    check(spiral_st95 > 0.10, "spiral on 2:1 oval must report real stretch_p95 > 0.10, got " + std::to_string(spiral_st95));
+    check(isospiral_st95 < spiral_st95,
+          "isospiral stretch_p95 (" + std::to_string(isospiral_st95) + ") should improve over spiral (" +
+              std::to_string(spiral_st95) + ")");
+
+    // 3. Explicit "fibre-slim" still works on single-turn, and "auto" with multi_turn selects "fibre-slim"
+    {
+        const Path cfg = write_cfg("fslim.json", "fibre-slim", true, false);
+        const Path out = cdir / "out_fslim";
+        const Json rec = parse_json(extract_sheet(cfg, out));
+        check(rec.at("flattening").str() == "fibre-slim", "explicit fibre-slim mismatch");
+        check(rec.at("covered_pixels").size_value() > 1000, "explicit fibre-slim covered_pixels too low");
+    }
+    {
+        const Path cfg = write_cfg("multi_auto.json", "auto", true, true);
+        const Path out = cdir / "out_multi_auto";
+        const Json rec = parse_json(extract_sheet(cfg, out));
+        check(rec.at("flattening").str() == "fibre-slim", "auto with multi_turn must select fibre-slim");
+    }
+
+    // 4. Forced barrel-rectangle Tutte fallback on a non-developable 12:1 cylindrical strip,
+    //    3D S-fold overhang comparison (turn-slim vs spiral), inward CT peak check, and
+    //    coarse_stride > 1 + finalize_banded_grid_lock + full-res jump_guard_turns end-to-end test.
+    {
+        // 4a) Crumpled 12:1 cylindrical strip with sharp interior pinch so Tier-1 Poisson folds and
+        //     forces the aspect-matched barrel-rectangle Tutte path (!used_poisson_seed).
+        Mesh strip;
+        std::vector<Vec> snrm;
+        const int n_th = 72, n_z = 9;
+        const double r0 = 200.0;
+        for (int iz = 0; iz < n_z; ++iz) {
+            const double zv = static_cast<double>(iz) * 12.0;
+            for (int it = 0; it < n_th; ++it) {
+                const double th0 = (static_cast<double>(it) / static_cast<double>(n_th - 1)) * 1.8 * kPi;
+                const double dt = th0 - 0.9 * kPi;
+                const double env = std::exp(-(dt * dt) / 0.04);
+                const double th = th0 + (iz == 4 ? 0.32 : 0.0) * std::sin(dt / 0.08) * env;
+                const double rr = r0 * (1.0 + 0.15 * std::sin(3.0 * th0)) + (iz == 4 ? 55.0 : 4.0) * env;
+                strip.vertices.push_back({rr * std::cos(th), rr * std::sin(th), zv});
+                snrm.push_back({std::cos(th), std::sin(th), 0.0});
+            }
+        }
+        for (int iz = 0; iz + 1 < n_z; ++iz) {
+            for (int it = 0; it + 1 < n_th; ++it) {
+                const std::size_t a = static_cast<std::size_t>(iz * n_th + it);
+                const std::size_t b = a + 1;
+                const std::size_t c = a + static_cast<std::size_t>(n_th) + 1;
+                const std::size_t d = a + static_cast<std::size_t>(n_th);
+                strip.faces.push_back({a, b, c});
+                strip.faces.push_back({a, c, d});
+            }
+        }
+        FibreAlignOptions bfa;
+        bfa.umbilicus = {{0.0, 0.0, 0.0}, {0.0, 0.0, 100.0}};
+        bfa.align_weight = 0.05;
+        bfa.iterations = 80;
+        bfa.rtol = 1e-4;
+        const auto brep = flatten_fibre_aligned(strip, snrm, bfa, {});
+        check(!brep.used_poisson_seed, "pinched high-curvature strip should exercise barrel-rectangle Tutte fallback");
+        check(brep.components == 1 && brep.flipped_faces == 0 && brep.stretch_p95 < 0.60,
+              "barrel-rectangle Tutte fallback must flatten cleanly in 1 piece, flips=" +
+                  std::to_string(brep.flipped_faces) + " comps=" + std::to_string(brep.components));
+
+        // 4b) Real 3D S-fold overhang (dtheta/ds < 0 on the middle leg of a 3-way radial fold):
+        //     intrinsic turn-slim must unfold all 3 branches with more covered area and lower stretch than spiral.
+        {
+            const std::size_t sz_n = 14, sy_n = 56, sx_n = 56;
+            const double ssp = 10.0;
+            const double scx = 28.0 * ssp, scy = 28.0 * ssp;
+            // Parametric smooth S-folded closed curve around (scx, scy) where theta reverses near t=pi
+            const int n_pts = 512;
+            std::vector<double> cx_p(n_pts), cy_p(n_pts), ct_p(n_pts);
+            for (int i = 0; i < n_pts; ++i) {
+                const double s = (static_cast<double>(i) / static_cast<double>(n_pts)) * 2.0 * kPi;
+                const double th = s - 0.55 * std::sin(2.0 * s);  // dth/ds = 1 - 1.1*cos(2s) < 0 near s=0,pi!
+                const double rr = 140.0 + 45.0 * std::sin(2.0 * s);
+                cx_p[i] = scx + rr * std::cos(th);
+                cy_p[i] = scy + rr * std::sin(th);
+                ct_p[i] = s;
+            }
+            Array sf{{sz_n, sy_n, sx_n}, std::vector<double>(sz_n * sy_n * sx_n, 0.0), "<f8"};
+            for (std::size_t y = 0; y < sy_n; ++y) {
+                const double py = static_cast<double>(y) * ssp;
+                for (std::size_t x = 0; x < sx_n; ++x) {
+                    const double px = static_cast<double>(x) * ssp;
+                    double best_d2 = std::numeric_limits<double>::infinity();
+                    int best_i = 0;
+                    for (int i = 0; i < n_pts; ++i) {
+                        const double dx = px - cx_p[i], dy = py - cy_p[i];
+                        const double d2 = dx * dx + dy * dy;
+                        if (d2 < best_d2) { best_d2 = d2; best_i = i; }
+                    }
+                    const int i_prev = (best_i + n_pts - 1) % n_pts;
+                    const int i_next = (best_i + 1) % n_pts;
+                    const double tx = cx_p[i_next] - cx_p[i_prev];
+                    const double ty = cy_p[i_next] - cy_p[i_prev];
+                    // Outward normal for CCW curve is (+ty, -tx)
+                    const double side = ((px - cx_p[best_i]) * ty - (py - cy_p[best_i]) * tx) >= 0.0 ? 1.0 : -1.0;
+                    const double sd = side * std::sqrt(best_d2);
+                    double th_raw = std::atan2(py - scy, px - scx);
+                    if (th_raw < 0.0) th_raw += 2.0 * kPi;
+                    const double wval = -5.0 + sd / 45.0 + th_raw / (2.0 * kPi);
+                    for (std::size_t z = 0; z < sz_n; ++z) {
+                        sf.data[(z * sy_n + y) * sx_n + x] = wval;
+                    }
+                }
+            }
+            save_array(cdir / "sfold_field.npy", sf);
+            auto run_sf = [&](const std::string& mode) {
+                const Path cfgp = cdir / ("sfold_" + mode + ".json");
+                std::ofstream os(cfgp);
+                os << "{\n"
+                   << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+                   << "  \"field\": \"sfold_field.npy\",\n"
+                   << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+                   << "  \"sheet_step\": 1.0,\n"
+                   << "  \"level\": -5,\n"
+                   << "  \"turn\": {\"umbilicus\": [[" << scx << ", " << scy << ", 0], [" << scx << ", " << scy
+                   << ", " << (static_cast<double>(sz_n - 1) * ssp) << "]], \"h\": 1, \"phase\": 0.0},\n"
+                   << "  \"multi_turn\": false,\n"
+                   << "  \"flattening\": \"" << mode << "\",\n"
+                   << "  \"pitch_um\": 6.0,\n"
+                   << "  \"sheet_lock\": {\"enabled\": false},\n"
+                   << "  \"fibre_align\": {\"umbilicus\": [[" << scx << ", " << scy << ", 0], [" << scx << ", " << scy
+                   << ", " << (static_cast<double>(sz_n - 1) * ssp) << "]]}\n"
+                   << "}\n";
+                os.close();
+                return parse_json(extract_sheet(cfgp, cdir / ("out_sfold_" + mode)));
+            };
+            const Json r_ts = run_sf("turn-slim");
+            const Json r_iso = run_sf("isospiral");
+            const Json r_sp = run_sf("spiral");
+            check(r_ts.at("fibre_align").at("components").size_value() == 1 &&
+                      r_ts.at("fibre_align").at("flipped_faces").size_value() == 0,
+                  "S-fold turn-slim must unfold in 1 piece with 0 flips");
+            // Unlike raw spiral (which inflates pixel count at r < r_p95), isospiral is 1:1 arc-length
+            // along single-valued r(theta); intrinsic turn-slim unfolds the 3-way S-fold overhang and
+            // therefore recovers strictly more true-scale papyrus area than isospiral!
+            check(r_ts.at("covered_pixels").size_value() > r_iso.at("covered_pixels").size_value(),
+                  "S-fold turn-slim must recover more true-scale area than cylindrical isospiral: ts=" +
+                      std::to_string(r_ts.at("covered_pixels").size_value()) + " iso=" +
+                      std::to_string(r_iso.at("covered_pixels").size_value()));
+            check(r_ts.at("fibre_align").at("stretch_p95").number() < 0.12 &&
+                      r_ts.at("fibre_align").at("stretch_p95").number() <
+                          r_sp.at("fibre_align").at("stretch_p95").number(),
+                  "S-fold turn-slim must have low stretch_p95 (<0.12) and beat cylindrical spiral: ts=" +
+                      std::to_string(r_ts.at("fibre_align").at("stretch_p95").number()) + " sp=" +
+                      std::to_string(r_sp.at("fibre_align").at("stretch_p95").number()));
+        }
+
+        // 4c) Inward CT peak (3 um inside r_surf) must lock with positive CT gain under turn-slim.
+        Array ct_in{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 20.0), "<f8"};
+        for (std::size_t z = 0; z < nz; ++z) {
+            const double z_um = static_cast<double>(z) * sp;
+            const double ripple = 1.0 + 0.04 * std::sin(2.0 * kPi * z_um / (static_cast<double>(nz) * sp));
+            for (std::size_t y = 0; y < ny; ++y) {
+                const double dy = static_cast<double>(y) * sp - cy;
+                for (std::size_t x = 0; x < nx; ++x) {
+                    const double dx = static_cast<double>(x) * sp - cx;
+                    const double r = std::hypot(dx, dy);
+                    const double th = std::atan2(dy, dx);
+                    const double r_surf = ripple * (rx * ry) / std::hypot(ry * std::cos(th), rx * std::sin(th));
+                    const double dr = r - (r_surf - 3.0);
+                    ct_in.data[(z * ny + y) * nx + x] = 20.0 + 180.0 * std::exp(-0.5 * (dr / 6.0) * (dr / 6.0));
+                }
+            }
+        }
+        save_array(cdir / "ct_in.npy", ct_in);
+        std::ofstream os(cdir / "inward.json");
+        os << "{\n"
+           << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+           << "  \"field\": \"field.npy\",\n"
+           << "  \"ct\": \"ct_in.npy\",\n"
+           << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+           << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+           << "  \"sheet_step\": 1.0,\n"
+           << "  \"level\": -10,\n"
+           << "  \"turn\": {\"umbilicus\": [[" << cx << ", " << cy << ", 0], [" << cx << ", " << cy
+           << ", " << (static_cast<double>(nz - 1) * sp) << "]], \"h\": 1, \"phase\": 0.0},\n"
+           << "  \"multi_turn\": false,\n"
+           << "  \"flattening\": \"turn-slim\",\n"
+           << "  \"pitch_um\": 5.0,\n"
+           << "  \"offsets_um\": [0.0],\n"
+           << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.25},\n"
+           << "  \"fibre_align\": {\"umbilicus\": [[" << cx << ", " << cy << ", 0], [" << cx << ", " << cy
+           << ", " << (static_cast<double>(nz - 1) * sp) << "]], \"iterations\": 40, \"rtol\": 0.001}\n"
+           << "}\n";
+        os.close();
+        const Json rec_in = parse_json(extract_sheet(cdir / "inward.json", cdir / "out_inward"));
+        check(rec_in.at("sheet_lock").at("ct_lock_active").boolean(), "inward CT lock must be active");
+        check(rec_in.at("sheet_lock").at("ct_gain_mean").number() > 0.0, "inward CT lock must yield positive gain");
+        check(rec_in.at("fibre_align").at("components").size_value() == 1, "inward turn-slim must yield 1 component");
+
+        // 4d) Coarse-stride (coarse_stride == 2) intrinsic turn-slim + banded Newton projection +
+        //     full-res jump_guard_turns + finalize_banded_grid_lock on 2 Z-slabs with tilted surface.
+        {
+            // v_est = 1920 * 1.4 * (36 + 36) = 193,536 > 190,000 => coarse_stride == 2!
+            const std::size_t bz = 1920, by = 36, bx = 36;
+            const double bsp = 10.0;
+            const double bcx = 18.0 * bsp, bcy = 18.0 * bsp;
+            Array bf{{bz, by, bx}, std::vector<double>(bz * by * bx, 0.0), "<f8"};
+            Array bct{{bz, by, bx}, std::vector<double>(bz * by * bx, 20.0), "<f8"};
+            for (std::size_t z = 0; z < bz; ++z) {
+                // Gentle Z-tilt so surface normals have n[2] != 0 across the slab boundary z=960
+                const double r_surf = 100.0 + 10.0 * (static_cast<double>(z) / static_cast<double>(bz));
+                const bool cliff_band = (z >= 400 && z < 440);
+                for (std::size_t y = 0; y < by; ++y) {
+                    const double dy = static_cast<double>(y) * bsp - bcy;
+                    for (std::size_t x = 0; x < bx; ++x) {
+                        const double dx = static_cast<double>(x) * bsp - bcx;
+                        const double r = std::hypot(dx, dy);
+                        double th = std::atan2(dy, dx);
+                        if (th < 0.0) th += 2.0 * kPi;
+                        double wv = -8.0 + (r - r_surf) / 50.0 + th / (2.0 * kPi);
+                        // Inject a sharp 2-turn cliff inside z in [400, 440), x > bcx
+                        if (cliff_band && dx > 0.0 && dy > 0.0) wv += (r > r_surf ? 2.0 : -2.0);
+                        const std::size_t off = (z * by + y) * bx + x;
+                        bf.data[off] = wv;
+                        const double dr = r - (r_surf - 4.0);
+                        bct.data[off] = 20.0 + 180.0 * std::exp(-0.5 * (dr / 6.0) * (dr / 6.0));
+                    }
+                }
+            }
+            save_array(cdir / "coarse_field.npy", bf);
+            save_array(cdir / "coarse_ct.npy", bct);
+            const Path cfg_c = cdir / "coarse_s2.json";
+            std::ofstream cos_f(cfg_c);
+            cos_f << "{\n"
+                  << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+                  << "  \"field\": \"coarse_field.npy\",\n"
+                  << "  \"ct\": \"coarse_ct.npy\",\n"
+                  << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+                  << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+                  << "  \"sheet_step\": 1.0,\n"
+                  << "  \"level\": -8,\n"
+                  << "  \"turn\": {\"umbilicus\": [[" << bcx << ", " << bcy << ", 0], [" << bcx << ", " << bcy
+                  << ", " << (static_cast<double>(bz - 1) * bsp) << "]], \"h\": 1, \"phase\": 0.0},\n"
+                  << "  \"multi_turn\": false,\n"
+                  << "  \"flattening\": \"turn-slim\",\n"
+                  << "  \"jump_guard_turns\": 0.5,\n"
+                  << "  \"z_band_planes\": 960,\n"
+                  << "  \"pitch_um\": 40.0,\n"
+                  << "  \"offsets_um\": [0.0],\n"
+                  << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.25, \"side_offset_um\": 1.0},\n"
+                  << "  \"fibre_align\": {\"umbilicus\": [[" << bcx << ", " << bcy << ", 0], [" << bcx << ", " << bcy
+                  << ", " << (static_cast<double>(bz - 1) * bsp) << "]]}\n"
+                  << "}\n";
+            cos_f.close();
+            const Json rc = parse_json(extract_sheet(cfg_c, cdir / "out_coarse_s2"));
+            check(rc.at("flattening").str() == "turn-slim", "coarse_s2 flattening mismatch");
+            check(rc.at("fibre_align").at("components").size_value() == 1, "coarse_s2 must yield 1 component");
+            check(rc.at("fibre_align").at("flipped_faces").size_value() == 0, "coarse_s2 must yield 0 flips");
+            check(rc.at("vertices").size_value() < 40000,
+                  "coarse_s2 expected stride=2 downsampled mesh (<40k verts), got " +
+                      std::to_string(rc.at("vertices").size_value()));
+            const auto& sl = rc.at("sheet_lock");
+            check(sl.at("ct_lock_active").boolean(), "coarse_s2 CT lock must be active");
+            check(sl.at("ct_gain_mean").number() > 0.0, "coarse_s2 CT gain must be positive");
+            check(sl.at("pixels_refined").size_value() > 3000, "coarse_s2 pixels_refined too low");
+            check(sl.at("ct_profiles_attempted").size_value() == sl.at("pixels_refined").size_value(),
+                  "coarse_s2 must not double-count slab-boundary pixels: attempted=" +
+                      std::to_string(sl.at("ct_profiles_attempted").size_value()) + " refined=" +
+                      std::to_string(sl.at("pixels_refined").size_value()));
+            check(sl.at("max_abs_delta_sheets").number() <= 0.2505,
+                  "coarse_s2 max_abs_delta_sheets exceeded bound: " +
+                      std::to_string(sl.at("max_abs_delta_sheets").number()));
+            check(rc.at("z_bands").array().size() == 2, "coarse_s2 expected 2 Z-slabs");
+            check(rc.at("z_bands").array()[0].at("seam_matches").size_value() == 0,
+                  "coarse_s2 seamless global UV must report 0 seam_matches");
+            verify_tifxyz(cdir / "out_coarse_s2" / "tifxyz");
+        }
+    }
+
+    // 5. Error handling: invalid flattening value, turn-slim without turn, and single-turn modes with multi_turn=true
+    {
+        bool threw_bad = false;
+        try {
+            const Path cfg = write_cfg("bad.json", "bogus-mode", true, false);
+            (void)extract_sheet(cfg, cdir / "out_bad");
+        } catch (const std::exception&) {
+            threw_bad = true;
+        }
+        check(threw_bad, "invalid flattening value must throw");
+
+        bool threw_noturn = false;
+        try {
+            const Path cfg = write_cfg("noturn.json", "turn-slim", false, false);
+            (void)extract_sheet(cfg, cdir / "out_noturn");
+        } catch (const std::exception&) {
+            threw_noturn = true;
+        }
+        check(threw_noturn, "turn-slim without turn must throw");
+
+        for (const std::string mode : {"turn-slim", "isospiral", "spiral"}) {
+            bool threw_multi = false;
+            try {
+                const Path cfg = write_cfg("multi_" + mode + ".json", mode, true, true);
+                (void)extract_sheet(cfg, cdir / ("out_multi_" + mode));
+            } catch (const std::exception&) {
+                threw_multi = true;
+            }
+            check(threw_multi, mode + " with multi_turn=true must throw");
+        }
+    }
+    std::cout << "control11 PASS: turn-slim(st95=" << turn_slim_st95
+              << "), isospiral(st95=" << isospiral_st95
+              << "), spiral(st95=" << spiral_st95 << "), fibre-slim and validation\n";
+}
+
 }  // namespace
 
 int main() {
@@ -2351,6 +2764,7 @@ int main() {
         test_control8_whole_sheet_clean_lock(tmp.path);
         test_control9_amg_and_z_bands(tmp.path);
         test_control10_hole_capped_and_handle_cut();
+        test_control11_single_turn_flattening(tmp.path);
         std::cout << "workflow-sheet_extract: PASS\n";
         return 0;
     } catch (const std::exception& e) {

@@ -55,7 +55,8 @@ directory, reconfirms every input hash before publishing, and writes
    localized topological handles (`genus > 0 -> 0`) via Erickson-Whittlesey
    tree-cotree meridian cuts without slitting small internal holes, seeds
    with a frame-aligned Poisson solve (falling back to a hole-capped
-   constant-curvature circular-arc lens Tutte embedding with `long double`
+   aspect-matched cylindrical barrel-rectangle or constant-curvature
+   circular-arc lens Tutte embedding with `long double`
    refinement, bit-exact power-of-2 scaling, guarded Kabsch rotation, local
    1-ring flip-free inflation, and then adaptive geodesic dual-BFS bisection
    with bowtie fan splitting if conformal underflow or flips persist),
@@ -76,7 +77,20 @@ directory, reconfirms every input hash before publishing, and writes
    extracted independently, rigidly aligned over their actual covered Z
    intersection via 2-pass trimmed Kabsch with local `(U, V)` tangent
    projection, copied at exact integer offsets, and cosine-blended across the
-   overlap. Grids larger than `16,777,216`
+   overlap. For single-turn extractions (`turn` set, `multi_turn: false`,
+   `joint_checks: false`), `flattening: "auto"` defaults to `"turn-slim"`,
+   which extracts the full single-turn 3D manifold at adaptive coarse stride
+   (stride `1` on small crops; coarse stride `>= 2` keeping the global mesh
+   inside direct Cholesky budgets on full-scale scrolls, unfolding S-folds and
+   hairpins without cylindrical overhang projection), flattens it globally in
+   one piece via `flatten_fibre_aligned`, streams full-resolution 1x Z-slabs
+   (`z_band_planes` controls slab height with no inter-band seams) to snap each
+   raster pixel onto the exact 1x winding isosurface with full-resolution
+   finiteness, `require_mask`, and `jump_guard_turns` vetoes, and runs global
+   Huber-IRLS sheet-locking with CT-chunk-sorted slab scans and anti-fold /
+   stretch guards. Explicit `"isospiral"` and `"spiral"` modes remain available
+   for fast cylindrical projection with per-band Stage-2 refinement followed by
+   cosine overlap blending and real raster distortion reporting. Grids larger than `16,777,216`
    pixels are automatically tiled into `4096 x 4096` verified TIFXYZ tiles
    under `tiles/tile_rrrr_cccc/tifxyz/`.
 
@@ -96,6 +110,7 @@ directory, reconfirms every input hash before publishing, and writes
 | `turn` | no | Spiral turn specification (`umbilicus`, `h`, `phase`). |
 | `turn_end` | no | Inclusive final integer turn when `multi_turn` is `true`. |
 | `multi_turn` | no | Enable branch-cut-free multi-turn stitching (default `false`). |
+| `flattening` | no | Flattening mode: `"auto"` (default: `"turn-slim"` for single-turn `turn` runs without `multi_turn`/`joint_checks`, `"fibre-slim"` otherwise), `"turn-slim"` (intrinsic coarse-to-fine 3D mesh SLIM + full-res 1x Newton projection and global Stage-2 CT lock), `"isospiral"` (1D isometric arc-length cylindrical spiral), `"spiral"` (uniform-angle cylindrical projection), or `"fibre-slim"` (full-resolution per-band SLIM). |
 | `joint_checks` | no | Require an increasing multi-turn interval, a calibrated axis and both fibre families. Check UV overlaps before rasterization. |
 | `local_calibration` | no | With joint checks, use CT peak pairs and the binary observation mask to adjust the extraction guide. Default `false`. |
 | `joint_tile_side` | no | With joint checks, choose a TIFXYZ tile side from 8 to 4096 pixels. |

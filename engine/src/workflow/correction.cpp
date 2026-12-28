@@ -955,6 +955,8 @@ std::string correct_field(const Path& config,const Path& output) {
     Inputs inputs{fs::absolute(config).parent_path(),fs::weakly_canonical(dest),{}};
     const Path request=inputs.add(config.filename().string());
     const auto doc=read_json(request);
+    if(doc.has("method") && doc.at("method").str()=="e6")
+        return correct_recto_field(request,dest);
     const std::set<std::string> top{"field","mask","origin_xyz_um","spacing_xyz_um","sheet_step","h","umbilicus",
         "chains","fibres_afv","fibres_geometry","family","verified_patches","apply","allow_no_gain","settings"};
     const std::set<std::string> tunable{"model","lattice_spacing_um","smoothness","support_weight","gradient_cap",

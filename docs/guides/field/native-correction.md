@@ -5,6 +5,11 @@ The command fits an additive correction on fibre chains or verified surface
 patches. It measures the change on separate chains. A gain in this test
 does not establish the physical accuracy of a scroll reconstruction.
 
+For the experimental PHerc1447 material midpoint correction, see
+[local E6 correction](../surfaces/native-recto.md). It uses a separate
+configuration and writes a corrected patch directly. The instructions
+below apply to the original drift fit.
+
 ## Run the fit
 
 Save the following JSON as `fit.json`. Replace the files, grid, handedness,

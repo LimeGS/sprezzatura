@@ -1,0 +1,13 @@
+{
+  "baseline": "f6696b047976bf7768b864e5b44ff074d24f87ca",
+  "scope": "Experimental correct-mesh and correct-field method e6 for native PHerc1447 patches. No solver or lock default changes.",
+  "evidence": [
+    "benchmarks/hv_boundaries/FACTORIAL.md",
+    "benchmarks/hv_boundaries/FACTORIAL_RESULTS.md",
+    "benchmarks/hv_boundaries/factorial.py",
+    "benchmarks/hv_boundaries/test_factorial.py",
+    "docs/guides/surfaces/native-recto.md"
+  ],
+  "evaluation": "4976 common visible edges. Native, mesh, field and combined MAE in micrometres 27.142, 9.687, 27.229 and 8.950. With native fallback on 6261 rows mesh wins 10.083 vs combined 12.371. Grid gradient conflicts 199 before and zero after protection.",
+  "physical_acceptance": false
+}

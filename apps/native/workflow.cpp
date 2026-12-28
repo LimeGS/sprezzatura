@@ -150,6 +150,7 @@ using Operation=std::string (*)(const Path&,const Path&);
 const std::map<std::string,Operation> operations{
     {"consensus",evaluate_consensus},
     {"calibrate-spiral",calibrate_spiral}, {"correct-field",correct_field},
+    {"correct-mesh",correct_mesh},
     {"export-spiral-crossings",export_spiral_crossings}, {"export-uvw",export_uvw},
     {"spiral-quality",spiral_quality}, {"audit-surface",audit_surface},
     {"extract-range",extract_range}, {"join-ranges",join_ranges}, {"cut-range",cut_range},

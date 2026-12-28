@@ -61,6 +61,7 @@
   "split-geometry": {},
   "calibrate-spiral": {},
   "correct-field": {},
+  "correct-mesh": {},
   "export-spiral-crossings": {},
   "spiral-quality": {},
   "splice-turns": {},
@@ -107,7 +108,8 @@
   "split-fibres": {"inputs":[],"products":"split\\.json"},
   "split-geometry": {"inputs":[],"products":"split\\.json"},
   "calibrate-spiral": {"inputs":["field","mask","corrected_field","chains","fibres_afv","fibres_geometry","ct"],"products":"(recipe|turn)\\.json"},
-  "correct-field": {"inputs":["field","mask","chains","fibres_afv","fibres_geometry","verified_patches"],"products":"(c|support|corrected)\\.npy|(SATISFACTION|CORRECTION)\\.json"},
+  "correct-mesh": {"inputs":["field","ct","forest","nodes","faces"],"products":"vertices\\.npy|mesh\\.obj|CORRECTION\\.json"},
+  "correct-field": {"inputs":["field","ct","forest","nodes","faces","mask","chains","fibres_afv","fibres_geometry","verified_patches"],"products":"(c|support|corrected)\\.npy|(SATISFACTION|CORRECTION)\\.json"},
   "export-spiral-crossings": {"inputs":["field","mask","support_mask"],"products":"(REPORT|manifest)\\.json|shard_0/(ray_origin_zyx|ray_step_zyx|crossing_offsets|crossing_t|crossing_level|seed_winding)\\.npy|confidence/(seed_node_zyx|ray_confidence|cut_reason|median_gap_um)\\.npy"},
   "spiral-quality": {"inputs":["tifxyz","xyz","mask","recovered"],"products":"SPIRAL-QUALITY\\.json"},
   "splice-turns": {"inputs":["tifxyz","xyz","mask","recovered"],"products":"quality\\.json|turn_-?[0-9]+(\\.obj|_(filled|splice|xyz|valid|recovered)\\.npy)"},
@@ -2982,6 +2984,26 @@
    },
    "config": "correct-field",
    "guide": "docs/guides/field/native-correction.md"
+  },
+  {
+   "command": [
+    "correct-mesh"
+   ],
+   "summary": "Refine a native recto mesh patch with E6.",
+   "options": {
+    "config": {
+     "type": "path",
+     "required": true,
+     "description": "Configuration JSON (correct-mesh)."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "New output directory."
+    }
+   },
+   "config": "correct-mesh",
+   "guide": "docs/guides/surfaces/native-recto.md"
   },
   {
    "command": [

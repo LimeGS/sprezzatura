@@ -2570,6 +2570,29 @@ def correct_field(
     )
 
 
+def correct_mesh(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura correct-mesh`: Refine a native recto mesh patch with E6.
+    Configuration: correct-mesh.
+    Guide: docs/guides/surfaces/native-recto.md.
+
+    config: --config. Configuration JSON (correct-mesh). Required.
+    output: --output. New output directory. Required.
+    """
+    return _run(
+        "correct-mesh",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
+    )
+
+
 def export_spiral_crossings(
     *,
     config: str | os.PathLike[str] | Mapping[str, Any],
@@ -3438,6 +3461,7 @@ __all__ = [
     "classify_predicates",
     "consensus",
     "correct_field",
+    "correct_mesh",
     "cut_handles",
     "cut_range",
     "decimate_obj",

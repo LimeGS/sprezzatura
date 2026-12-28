@@ -6,6 +6,12 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- The [paired E6 replay](../../benchmarks/hv_boundaries/FACTORIAL_RESULTS.md)
+  tests the new correct-mesh command and an opt-in correct-field mode.
+  On 4,976 common visible CT edges the native, mesh, field and combined
+  mean errors were 27.14, 9.69, 27.23 and 8.95 µm. Mesh alone wins with
+  native fallback across 6,261 rows. Keep both changes experimental.
+
 - The [E4 to E8 recto benchmark](../../benchmarks/hv_boundaries/RECTO_RESULTS.md)
   compares native recto locking and four-depth estimates on PHerc1447.
   On 6,261 visible CT edges the mean error fell from 26.93 to 10.57 µm for

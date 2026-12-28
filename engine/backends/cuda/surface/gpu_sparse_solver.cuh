@@ -1,7 +1,7 @@
 #pragma once
 
 // Unified GPU Sparse Direct Solver for libwf_surface_cuda.so:
-//   - Dynamically loads libcudss.so (cuDSS 0.5+/1.x) at runtime when installed
+//   - Dynamically loads libcudss.so (cuDSS 0.8+/1.x) at runtime when installed
 //     on production H100 / A100 / RTX 5090 / RTX PRO 6000 nodes.
 //   - Falls back automatically to CUDA Toolkit's built-in GPU cusolverSp
 //     (with METIS Nested Dissection ordering via cusolverSpXcsrmetisndHost)
@@ -89,20 +89,21 @@ struct CudssApi {
     using Data = void*;
     using Matrix = void*;
 
-    // Enum constants matching cuDSS 0.5+ / 1.x stable C ABI.
+    // Enum constants matching cuDSS 0.8+ / 1.x stable C ABI (cudss_data_types.h).
     static constexpr int kSuccess = 0;
-    static constexpr int kConfigDeterministic = 8;
-    static constexpr int kDataInfo = 0;
-    static constexpr int kMtypeSpd = 2;
-    static constexpr int kMtypeHpd = 4;
-    static constexpr int kMviewUpper = 1;
-    static constexpr int kBaseZero = 0;
-    static constexpr int kLayoutColMajor = 0;
-    static constexpr int kPhaseAnalysis = 1;
-    static constexpr int kPhaseFactorization = 2;
-    static constexpr int kPhaseSolve = 4;
+    static constexpr int kConfigDeterministic = 24; // CUDSS_CONFIG_DETERMINISTIC_MODE
+    static constexpr int kDataInfo = 0;             // CUDSS_DATA_INFO
+    static constexpr int kMtypeSpd = 3;             // CUDSS_MTYPE_SPD
+    static constexpr int kMtypeHpd = 4;             // CUDSS_MTYPE_HPD
+    static constexpr int kMviewUpper = 2;           // CUDSS_MVIEW_UPPER
+    static constexpr int kBaseZero = 0;             // CUDSS_BASE_ZERO
+    static constexpr int kLayoutColMajor = 0;       // CUDSS_LAYOUT_COL_MAJOR
+    static constexpr int kPhaseAnalysis = (1 << 0) | (1 << 1); // CUDSS_PHASE_ANALYSIS (3)
+    static constexpr int kPhaseFactorization = (1 << 2);       // CUDSS_PHASE_FACTORIZATION (4)
+    static constexpr int kPhaseSolve = (1 << 4) | (1 << 5) | (1 << 6) | (1 << 7) | (1 << 8) | (1 << 9); // CUDSS_PHASE_SOLVE (1008)
 
     void* lib = nullptr;
+    int (*get_property)(libraryPropertyType, int*) = nullptr;
     int (*create)(Handle*) = nullptr;
     int (*destroy)(Handle) = nullptr;
     int (*set_stream)(Handle, cudaStream_t) = nullptr;
@@ -112,6 +113,7 @@ struct CudssApi {
     int (*data_create)(Handle, Data*) = nullptr;
     int (*data_destroy)(Handle, Data) = nullptr;
     int (*data_get)(Handle, Data, int, void*, size_t, size_t*) = nullptr;
+    int (*data_set)(Handle, Data, int, const void*, size_t) = nullptr;
     int (*mat_create_csr)(Matrix*, int64_t, int64_t, int64_t, void*, void*, void*, void*,
                           cudaDataType_t, cudaDataType_t, cudaDataType_t, int, int, int) = nullptr;
     int (*mat_create_dn)(Matrix*, int64_t, int64_t, int64_t, void*, cudaDataType_t, int) = nullptr;
@@ -137,6 +139,7 @@ struct CudssApi {
                 return fn != nullptr;
             };
             const bool ok =
+                load_sym(a.get_property, "cudssGetProperty") &&
                 load_sym(a.create, "cudssCreate") &&
                 load_sym(a.destroy, "cudssDestroy") &&
                 load_sym(a.set_stream, "cudssSetStream") &&
@@ -146,11 +149,18 @@ struct CudssApi {
                 load_sym(a.data_create, "cudssDataCreate") &&
                 load_sym(a.data_destroy, "cudssDataDestroy") &&
                 load_sym(a.data_get, "cudssDataGet") &&
+                load_sym(a.data_set, "cudssDataSet") &&
                 load_sym(a.mat_create_csr, "cudssMatrixCreateCsr") &&
                 load_sym(a.mat_create_dn, "cudssMatrixCreateDn") &&
                 load_sym(a.mat_destroy, "cudssMatrixDestroy") &&
                 load_sym(a.execute, "cudssExecute");
-            if (!ok) {
+            int maj = 0, min = 0;
+            const bool ver_ok =
+                ok &&
+                a.get_property(MAJOR_VERSION, &maj) == kSuccess &&
+                a.get_property(MINOR_VERSION, &min) == kSuccess &&
+                (maj > 0 || min >= 8);
+            if (!ver_ok) {
                 dlclose(a.lib);
                 a.lib = nullptr;
             }
@@ -794,6 +804,11 @@ private:
 
     bool exec_cudss(CudssApi::Data d, CudssApi::Matrix a, CudssApi::Matrix x, CudssApi::Matrix b, int phase) {
         const auto& cudss = CudssApi::instance();
+        if (phase == CudssApi::kPhaseFactorization) {
+            int zero = 0;
+            if (cudss.data_set(c_handle_, d, CudssApi::kDataInfo, &zero, sizeof(zero)) != CudssApi::kSuccess)
+                return false;
+        }
         if (cudss.execute(c_handle_, phase, c_cfg_, d, a, x, b) != CudssApi::kSuccess) return false;
         if (cudaStreamSynchronize(nullptr) != cudaSuccess) return false;
         int info = -1;
@@ -806,12 +821,14 @@ private:
     void ensure_cudss_fp64() {
         if (c_fp64_ready_) return;
         const auto& cudss = CudssApi::instance();
-        cudss.data_create(c_handle_, &c_data64_);
-        cudss.mat_create_csr(&c_a64_, n_, n_, nnz_work_, d_wptr_.ptr, nullptr, d_wcol_.ptr, d_vals64_.ptr,
-                             CUDA_R_32I, CUDA_R_32I, CUDA_R_64F, CudssApi::kMtypeSpd,
-                             CudssApi::kMviewUpper, CudssApi::kBaseZero);
-        cudss.mat_create_dn(&c_x64_, n_, 1, n_, d_psol64_.ptr, CUDA_R_64F, CudssApi::kLayoutColMajor);
-        cudss.mat_create_dn(&c_b64_, n_, 1, n_, d_prhs64_.ptr, CUDA_R_64F, CudssApi::kLayoutColMajor);
+        if (cudss.data_create(c_handle_, &c_data64_) != CudssApi::kSuccess ||
+            cudss.mat_create_csr(&c_a64_, n_, n_, nnz_work_, d_wptr_.ptr, nullptr, d_wcol_.ptr, d_vals64_.ptr,
+                                 CUDA_R_32I, CUDA_R_32I, CUDA_R_64F, CudssApi::kMtypeSpd,
+                                 CudssApi::kMviewUpper, CudssApi::kBaseZero) != CudssApi::kSuccess ||
+            cudss.mat_create_dn(&c_x64_, n_, 1, n_, d_psol64_.ptr, CUDA_R_64F, CudssApi::kLayoutColMajor) != CudssApi::kSuccess ||
+            cudss.mat_create_dn(&c_b64_, n_, 1, n_, d_prhs64_.ptr, CUDA_R_64F, CudssApi::kLayoutColMajor) != CudssApi::kSuccess) {
+            throw std::runtime_error("cuDSS FP64 handle creation failed");
+        }
         if (!exec_cudss(c_data64_, c_a64_, c_x64_, c_b64_, CudssApi::kPhaseAnalysis))
             throw std::runtime_error("cuDSS FP64 symbolic analysis failed");
         c_fp64_ready_ = true;
@@ -842,22 +859,32 @@ private:
 
         const auto& cudss = CudssApi::instance();
         if (cudss.create(&c_handle_) != CudssApi::kSuccess) throw std::runtime_error("cudssCreate failed");
-        cudss.set_stream(c_handle_, nullptr);
-        cudss.config_create(&c_cfg_);
-        int det = 1;
-        cudss.config_set(c_cfg_, CudssApi::kConfigDeterministic, &det, sizeof(det));
+        if (cudss.set_stream(c_handle_, nullptr) != CudssApi::kSuccess ||
+            cudss.config_create(&c_cfg_) != CudssApi::kSuccess) {
+            throw std::runtime_error("cuDSS config/stream init failed");
+        }
+        // Note: Do NOT enable CUDSS_CONFIG_DETERMINISTIC_MODE by default; on cuDSS 0.8.0
+        // SPD factorization with deterministic mode deadlocks on non-positive pivots during
+        // regularized retries. Allow opt-in via WF_CUDSS_DETERMINISTIC=1.
+        if (const char* env = std::getenv("WF_CUDSS_DETERMINISTIC")) {
+            if (std::strcmp(env, "1") == 0) {
+                int det = 1;
+                (void)cudss.config_set(c_cfg_, CudssApi::kConfigDeterministic, &det, sizeof(det));
+            }
+        }
 
         if (try_mixed_) {
             d_vals32_.alloc(static_cast<size_t>(nnz_work_));
             d_rhs32_.alloc(static_cast<size_t>(n_));
             d_sol32_.alloc(static_cast<size_t>(n_));
-            cudss.data_create(c_handle_, &c_data32_);
-            cudss.mat_create_csr(&c_a32_, n_, n_, nnz_work_, d_wptr_.ptr, nullptr, d_wcol_.ptr, d_vals32_.ptr,
-                                 CUDA_R_32I, CUDA_R_32I, CUDA_R_32F, CudssApi::kMtypeSpd,
-                                 CudssApi::kMviewUpper, CudssApi::kBaseZero);
-            cudss.mat_create_dn(&c_x32_, n_, 1, n_, d_sol32_.ptr, CUDA_R_32F, CudssApi::kLayoutColMajor);
-            cudss.mat_create_dn(&c_b32_, n_, 1, n_, d_rhs32_.ptr, CUDA_R_32F, CudssApi::kLayoutColMajor);
-            if (!exec_cudss(c_data32_, c_a32_, c_x32_, c_b32_, CudssApi::kPhaseAnalysis)) {
+            const bool created32 =
+                cudss.data_create(c_handle_, &c_data32_) == CudssApi::kSuccess &&
+                cudss.mat_create_csr(&c_a32_, n_, n_, nnz_work_, d_wptr_.ptr, nullptr, d_wcol_.ptr, d_vals32_.ptr,
+                                     CUDA_R_32I, CUDA_R_32I, CUDA_R_32F, CudssApi::kMtypeSpd,
+                                     CudssApi::kMviewUpper, CudssApi::kBaseZero) == CudssApi::kSuccess &&
+                cudss.mat_create_dn(&c_x32_, n_, 1, n_, d_sol32_.ptr, CUDA_R_32F, CudssApi::kLayoutColMajor) == CudssApi::kSuccess &&
+                cudss.mat_create_dn(&c_b32_, n_, 1, n_, d_rhs32_.ptr, CUDA_R_32F, CudssApi::kLayoutColMajor) == CudssApi::kSuccess;
+            if (!created32 || !exec_cudss(c_data32_, c_a32_, c_x32_, c_b32_, CudssApi::kPhaseAnalysis)) {
                 try_mixed_ = false;
                 ensure_cudss_fp64();
             }
@@ -1048,30 +1075,20 @@ public:
         d_norms_.alloc(2);
 
         const auto& cudss = CudssApi::instance();
-        if (cudss.available()) {
-            init_cudss(h_full_ptr, h_full_col);
-        } else {
-            init_cusolver(h_full_ptr, h_full_col);
+        try {
+            if (cudss.available()) {
+                init_cudss(h_full_ptr, h_full_col);
+            } else {
+                init_cusolver(h_full_ptr, h_full_col);
+            }
+        } catch (...) {
+            cleanup_handles();
+            throw;
         }
     }
 
     ~GpuHermitianSpdSolver() {
-        const auto& cudss = CudssApi::instance();
-        if (use_cudss_ && cudss.available()) {
-            if (c_a64_) cudss.mat_destroy(c_a64_);
-            if (c_x64_) cudss.mat_destroy(c_x64_);
-            if (c_b64_) cudss.mat_destroy(c_b64_);
-            if (c_data64_) cudss.data_destroy(c_handle_, c_data64_);
-            if (c_a32_) cudss.mat_destroy(c_a32_);
-            if (c_x32_) cudss.mat_destroy(c_x32_);
-            if (c_b32_) cudss.mat_destroy(c_b32_);
-            if (c_data32_) cudss.data_destroy(c_handle_, c_data32_);
-            if (c_cfg_) cudss.config_destroy(c_cfg_);
-            if (c_handle_) cudss.destroy(c_handle_);
-        }
-        if (cs_info_) cusolverSpDestroyCsrcholInfo(cs_info_);
-        if (cs_descr_) cusparseDestroyMatDescr(cs_descr_);
-        if (cs_handle_) cusolverSpDestroy(cs_handle_);
+        cleanup_handles();
     }
 
     bool factor_and_solve(const cuDoubleComplex* d_full_vals, const cuDoubleComplex* d_rhs,
@@ -1147,8 +1164,34 @@ private:
     cusparseMatDescr_t cs_descr_ = nullptr;
     csrcholInfo_t cs_info_ = nullptr;
 
+    void cleanup_handles() {
+        const auto& cudss = CudssApi::instance();
+        if (use_cudss_ && cudss.available()) {
+            if (c_a64_) { cudss.mat_destroy(c_a64_); c_a64_ = nullptr; }
+            if (c_x64_) { cudss.mat_destroy(c_x64_); c_x64_ = nullptr; }
+            if (c_b64_) { cudss.mat_destroy(c_b64_); c_b64_ = nullptr; }
+            if (c_data64_) { cudss.data_destroy(c_handle_, c_data64_); c_data64_ = nullptr; }
+            if (c_a32_) { cudss.mat_destroy(c_a32_); c_a32_ = nullptr; }
+            if (c_x32_) { cudss.mat_destroy(c_x32_); c_x32_ = nullptr; }
+            if (c_b32_) { cudss.mat_destroy(c_b32_); c_b32_ = nullptr; }
+            if (c_data32_) { cudss.data_destroy(c_handle_, c_data32_); c_data32_ = nullptr; }
+            if (c_cfg_) { cudss.config_destroy(c_cfg_); c_cfg_ = nullptr; }
+            if (c_handle_) { cudss.destroy(c_handle_); c_handle_ = nullptr; }
+        }
+        if (cs_info_) { cusolverSpDestroyCsrcholInfo(cs_info_); cs_info_ = nullptr; }
+        if (cs_descr_) { cusparseDestroyMatDescr(cs_descr_); cs_descr_ = nullptr; }
+        if (cs_handle_) { cusolverSpDestroy(cs_handle_); cs_handle_ = nullptr; }
+        use_cudss_ = false;
+        c_fp64_ready_ = false;
+    }
+
     bool exec_cudss(CudssApi::Data d, CudssApi::Matrix a, CudssApi::Matrix x, CudssApi::Matrix b, int phase) {
         const auto& cudss = CudssApi::instance();
+        if (phase == CudssApi::kPhaseFactorization) {
+            int zero = 0;
+            if (cudss.data_set(c_handle_, d, CudssApi::kDataInfo, &zero, sizeof(zero)) != CudssApi::kSuccess)
+                return false;
+        }
         if (cudss.execute(c_handle_, phase, c_cfg_, d, a, x, b) != CudssApi::kSuccess) return false;
         if (cudaStreamSynchronize(nullptr) != cudaSuccess) return false;
         int info = -1;
@@ -1161,12 +1204,14 @@ private:
     void ensure_cudss_fp64() {
         if (c_fp64_ready_) return;
         const auto& cudss = CudssApi::instance();
-        cudss.data_create(c_handle_, &c_data64_);
-        cudss.mat_create_csr(&c_a64_, n_, n_, nnz_work_, d_wptr_.ptr, nullptr, d_wcol_.ptr, d_vals64_.ptr,
-                             CUDA_R_32I, CUDA_R_32I, CUDA_C_64F, CudssApi::kMtypeHpd,
-                             CudssApi::kMviewUpper, CudssApi::kBaseZero);
-        cudss.mat_create_dn(&c_x64_, n_, 1, n_, d_psol64_.ptr, CUDA_C_64F, CudssApi::kLayoutColMajor);
-        cudss.mat_create_dn(&c_b64_, n_, 1, n_, d_prhs64_.ptr, CUDA_C_64F, CudssApi::kLayoutColMajor);
+        if (cudss.data_create(c_handle_, &c_data64_) != CudssApi::kSuccess ||
+            cudss.mat_create_csr(&c_a64_, n_, n_, nnz_work_, d_wptr_.ptr, nullptr, d_wcol_.ptr, d_vals64_.ptr,
+                                 CUDA_R_32I, CUDA_R_32I, CUDA_C_64F, CudssApi::kMtypeHpd,
+                                 CudssApi::kMviewUpper, CudssApi::kBaseZero) != CudssApi::kSuccess ||
+            cudss.mat_create_dn(&c_x64_, n_, 1, n_, d_psol64_.ptr, CUDA_C_64F, CudssApi::kLayoutColMajor) != CudssApi::kSuccess ||
+            cudss.mat_create_dn(&c_b64_, n_, 1, n_, d_prhs64_.ptr, CUDA_C_64F, CudssApi::kLayoutColMajor) != CudssApi::kSuccess) {
+            throw std::runtime_error("cuDSS HPD FP64 handle creation failed");
+        }
         if (!exec_cudss(c_data64_, c_a64_, c_x64_, c_b64_, CudssApi::kPhaseAnalysis))
             throw std::runtime_error("cuDSS HPD FP64 analysis failed");
         c_fp64_ready_ = true;
@@ -1196,22 +1241,29 @@ private:
 
         const auto& cudss = CudssApi::instance();
         if (cudss.create(&c_handle_) != CudssApi::kSuccess) throw std::runtime_error("cudssCreate failed");
-        cudss.set_stream(c_handle_, nullptr);
-        cudss.config_create(&c_cfg_);
-        int det = 1;
-        cudss.config_set(c_cfg_, CudssApi::kConfigDeterministic, &det, sizeof(det));
+        if (cudss.set_stream(c_handle_, nullptr) != CudssApi::kSuccess ||
+            cudss.config_create(&c_cfg_) != CudssApi::kSuccess) {
+            throw std::runtime_error("cuDSS HPD config/stream init failed");
+        }
+        if (const char* env = std::getenv("WF_CUDSS_DETERMINISTIC")) {
+            if (std::strcmp(env, "1") == 0) {
+                int det = 1;
+                (void)cudss.config_set(c_cfg_, CudssApi::kConfigDeterministic, &det, sizeof(det));
+            }
+        }
 
         if (try_mixed_) {
             d_vals32_.alloc(static_cast<size_t>(nnz_work_));
             d_rhs32_.alloc(static_cast<size_t>(n_));
             d_sol32_.alloc(static_cast<size_t>(n_));
-            cudss.data_create(c_handle_, &c_data32_);
-            cudss.mat_create_csr(&c_a32_, n_, n_, nnz_work_, d_wptr_.ptr, nullptr, d_wcol_.ptr, d_vals32_.ptr,
-                                 CUDA_R_32I, CUDA_R_32I, CUDA_C_32F, CudssApi::kMtypeHpd,
-                                 CudssApi::kMviewUpper, CudssApi::kBaseZero);
-            cudss.mat_create_dn(&c_x32_, n_, 1, n_, d_sol32_.ptr, CUDA_C_32F, CudssApi::kLayoutColMajor);
-            cudss.mat_create_dn(&c_b32_, n_, 1, n_, d_rhs32_.ptr, CUDA_C_32F, CudssApi::kLayoutColMajor);
-            if (!exec_cudss(c_data32_, c_a32_, c_x32_, c_b32_, CudssApi::kPhaseAnalysis)) {
+            const bool created32 =
+                cudss.data_create(c_handle_, &c_data32_) == CudssApi::kSuccess &&
+                cudss.mat_create_csr(&c_a32_, n_, n_, nnz_work_, d_wptr_.ptr, nullptr, d_wcol_.ptr, d_vals32_.ptr,
+                                     CUDA_R_32I, CUDA_R_32I, CUDA_C_32F, CudssApi::kMtypeHpd,
+                                     CudssApi::kMviewUpper, CudssApi::kBaseZero) == CudssApi::kSuccess &&
+                cudss.mat_create_dn(&c_x32_, n_, 1, n_, d_sol32_.ptr, CUDA_C_32F, CudssApi::kLayoutColMajor) == CudssApi::kSuccess &&
+                cudss.mat_create_dn(&c_b32_, n_, 1, n_, d_rhs32_.ptr, CUDA_C_32F, CudssApi::kLayoutColMajor) == CudssApi::kSuccess;
+            if (!created32 || !exec_cudss(c_data32_, c_a32_, c_x32_, c_b32_, CudssApi::kPhaseAnalysis)) {
                 try_mixed_ = false;
                 ensure_cudss_fp64();
             }

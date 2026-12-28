@@ -6024,16 +6024,26 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
             fout.out_uv = h_out_uv.data();
             char err[512]{};
             if (plugin.fibre_slim(&fin, &fout, err, sizeof(err)) == 0) {
-                for (std::size_t i = 0; i < nv; ++i) uv[i] = {h_out_uv[2 * i], h_out_uv[2 * i + 1]};
-                ++flattened_charts;
-                report.initial_energy += fout.initial_energy;
-                report.final_energy += fout.final_energy;
-                report.iterations = std::max<std::size_t>(report.iterations, fout.iterations);
-                report.converged = report.converged && (fout.converged != 0);
-                if (report.stop_reason == "not_run" || fout.converged == 0)
-                    report.stop_reason = fout.converged ? "gpu_converged" : "gpu_max_iterations";
-                if (!fout.used_poisson_seed) report.used_poisson_seed = false;
-                gpu_done = true;
+                const bool gpu_finite =
+                    std::isfinite(fout.initial_energy) && std::isfinite(fout.final_energy);
+                const bool gpu_stalled_early =
+                    fout.converged == 0 && fout.iterations < opt.iterations && fout.iterations <= 2 &&
+                    fout.initial_energy > 0.0 && fout.final_energy >= 0.999 * fout.initial_energy;
+                if (gpu_finite && !gpu_stalled_early) {
+                    for (std::size_t i = 0; i < nv; ++i) uv[i] = {h_out_uv[2 * i], h_out_uv[2 * i + 1]};
+                    ++flattened_charts;
+                    report.initial_energy += fout.initial_energy;
+                    report.final_energy += fout.final_energy;
+                    report.iterations = std::max<std::size_t>(report.iterations, fout.iterations);
+                    report.converged = report.converged && (fout.converged != 0);
+                    if (report.stop_reason == "not_run" || fout.converged == 0) {
+                        report.stop_reason = fout.converged
+                            ? "gpu_converged"
+                            : (fout.iterations < opt.iterations ? "gpu_step_exhausted" : "gpu_max_iterations");
+                    }
+                    if (!fout.used_poisson_seed) report.used_poisson_seed = false;
+                    gpu_done = true;
+                }
             }
         }
 
@@ -6840,21 +6850,28 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
                 fout.out_uv = h_out_uv.data();
                 char err[512]{};
                 if (plugin.fibre_slim(&fin, &fout, err, sizeof(err)) == 0) {
-                    uv.resize(nv);
-                    tris.resize(nf);
-                    tp = tris.data();
-                    for (std::size_t i = 0; i < nv; ++i) uv[i] = {h_out_uv[2 * i], h_out_uv[2 * i + 1]};
-                    const double e_real_fin = compute_energy(uv);
-                    report.initial_energy += std::isfinite(e_real_init_gpu) ? e_real_init_gpu : fout.initial_energy;
-                    report.final_energy += std::isfinite(e_real_fin) ? e_real_fin : fout.final_energy;
-                    report.iterations = std::max<std::size_t>(report.iterations, fout.iterations);
-                    report.converged = report.converged && (fout.converged != 0);
-                    if (report.stop_reason == "not_run" || fout.converged == 0) {
-                        report.stop_reason = fout.converged
-                            ? "gpu_converged"
-                            : (fout.iterations < opt.iterations ? "gpu_step_exhausted" : "gpu_max_iterations");
+                    const bool gpu_finite =
+                        std::isfinite(fout.initial_energy) && std::isfinite(fout.final_energy);
+                    const bool gpu_stalled_early =
+                        fout.converged == 0 && fout.iterations < opt.iterations && fout.iterations <= 2 &&
+                        fout.initial_energy > 0.0 && fout.final_energy >= 0.999 * fout.initial_energy;
+                    if (gpu_finite && !gpu_stalled_early) {
+                        uv.resize(nv);
+                        tris.resize(nf);
+                        tp = tris.data();
+                        for (std::size_t i = 0; i < nv; ++i) uv[i] = {h_out_uv[2 * i], h_out_uv[2 * i + 1]};
+                        const double e_real_fin = compute_energy(uv);
+                        report.initial_energy += std::isfinite(e_real_init_gpu) ? e_real_init_gpu : fout.initial_energy;
+                        report.final_energy += std::isfinite(e_real_fin) ? e_real_fin : fout.final_energy;
+                        report.iterations = std::max<std::size_t>(report.iterations, fout.iterations);
+                        report.converged = report.converged && (fout.converged != 0);
+                        if (report.stop_reason == "not_run" || fout.converged == 0) {
+                            report.stop_reason = fout.converged
+                                ? "gpu_converged"
+                                : (fout.iterations < opt.iterations ? "gpu_step_exhausted" : "gpu_max_iterations");
+                        }
+                        tier2_gpu_done = true;
                     }
-                    tier2_gpu_done = true;
                 }
             }
         }

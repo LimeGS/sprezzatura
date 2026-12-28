@@ -135,6 +135,62 @@
     "anatomical_recto_verified": false,
     "release_qualified": false
   },
+  "e21_turn_charts": {
+    "baseline": "432d5b3699cbfa7980691e5e276380ca27353350",
+    "scope": "PHerc1447 w058 and w060, frozen E20 surface, CPU",
+    "default_changed": false,
+    "faces": [
+      3623502,
+      3761628
+    ],
+    "continuous_extra_cuts": [
+      0,
+      0
+    ],
+    "continuous_quantile_pass": [
+      true,
+      true
+    ],
+    "continuous_strict_pass": [
+      false,
+      false
+    ],
+    "strict_strips": [
+      1667,
+      1663
+    ],
+    "family_lower_bounds": [
+      1664,
+      1655
+    ],
+    "strict_split_edges": [
+      1809491,
+      1878445
+    ],
+    "ink_validation": false
+  },
+  "recto_reconstruction_experiment": {
+    "baseline": "9bacecf3736e04e50fc5e3d3daf45e73e76df4e2",
+    "scope": "PHerc1447, eight CT crops and two existing whole-turn meshes, CPU",
+    "default_changed": false,
+    "native_export_passes": 0,
+    "fixed_grid_support_passes": 8,
+    "uncut_grid_lower_exclusive": 0.6062,
+    "uncut_grid_upper_inclusive": 0.68105094,
+    "full_turn_faces": 7385130,
+    "original_unique_rays": 11069260,
+    "lost_unique_rays": 0,
+    "assessed_half_height_vertices": 849173,
+    "worse_half_height_vertices": 0,
+    "motion_budget_voxels": 1.2,
+    "lower_exclusive_at_budget": {
+      "w058": 0.17,
+      "w060": 0.62
+    },
+    "single_sheet_pass": false,
+    "anatomical_labels": false,
+    "gpu_validated": false
+  },
   "material_fit_experiment": {
     "main": "62838cfd1f8a75babc9822c1363df62cf464c258",
     "baseline": "fc5cb6cb100fa3b9ab06285dff7e1c995909b242",

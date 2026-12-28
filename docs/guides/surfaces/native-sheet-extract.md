@@ -130,6 +130,7 @@ directory, reconfirms every input hash before publishing, and writes
 | `fibres` | no | Optional binary `SPZFIBR1` polyline file. |
 | `fibre_family` | no | Fibre filter: `"V"`, `"H"`, or `"HV"` (default `"HV"`). |
 | `pitch_um` | no | Output raster pixel pitch in micrometres. |
+| `turn_metric` | no | Final grid fit and principal distortion limits for single and batch turns. See [Final turn metric](#final-turn-metric). |
 | `sheet_lock` | no | Boolean or options object (`max_shift_sheets`, `max_shift_um`, `ct_sigma_um`, `smoothness`, `huber_um`, `surface_side`, `side_offset_um`, `pixel_lock`, `pixel_max_shift_um`, `pixel_smoothness`, `pixel_iterations`, `pixel_max_stretch`, `mesh_max_stretch`, `anti_fold_min_cos`, etc.; `mesh_max_stretch` defaults to `1.45`, `0` disables). |
 | `fibre_align` | no | Options object (`align_weight`, `adaptive_hv`, `border_weight`, `iterations`, `rtol`, `umbilicus`, `fibre_search_radius_um`, `frame_smooth_passes`, `max_p95_stretch`, `solver`: `"auto"`, `"direct"`, or `"amg"`, default `"auto"`). |
 | `z_range` | no | Optional `[z0, z1]` field Z-plane crop (`z1 >= z0 + 2`). |
@@ -343,3 +344,189 @@ Use `material_component.npy` for group identifiers, `material_xyz_um.npy` and `m
 In `material_code.npy`, 1 means retained, 2 missing, 3 conflicting, 5 turn conflict and 6 geometric or link failure.
 Zero marks the exterior. `material_local.npy` also uses codes 7 and 8 for lost support and missing paths.
 The `track_flat_*` files contain the refined CT, XYZ and distortion. The graph and the projected raster require separate review.
+
+## Final turn metric
+
+The single-turn and batch paths run a CPU refinement on the final locked grid.
+The coarse OBJ, its UV coordinates and the `fibre_align` statistics describe
+the initial parametrization. Use `turn_metric` to assess the grid used to
+render CT. Keep the field, phase, pitch and mask fixed when comparing runs.
+
+This example adds a strict one percent limit to an existing single-turn recipe.
+
+```json
+{
+  "flattening": "turn-slim",
+  "turn_metric": {"iterations": 96, "limit": 0.01, "strict": true}
+}
+```
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| `iterations` | 96 | Maximum block iterations, 0 to 512. Zero keeps the post-lock samples and runs the audit. |
+| `limit` | 0.01 | Absolute deviation of each principal stretch from 1. Use a fraction strictly between 0 and 1. |
+| `strict` | false | Fail the transaction if any nonempty sheet fails the metric checks. The default keeps the output for inspection and records `passed`. |
+| `coarse_stride` | 0 | Automatic extraction spacing. Values 1 to 24 force a spacing in field cells and bypass further automatic reduction. Check memory before forcing 1. |
+| `tile_side` | 4096 | TIFXYZ delivery tile size in pixels, 8 to 4096. A smaller size forces tiling when either dimension exceeds it. Adjacent turn tiles share one row or column. |
+
+For each complete four-pixel cell the CLI MUST check both triangles, split
+along the northeast to southwest diagonal. A hole has no implied triangles.
+On each triangle take an orthonormal basis of its physical tangent plane.
+The two singular values of the map into physical UV give the minimum and
+maximum length ratios over all tangent directions. The error is the larger
+absolute deviation from 1. The check covers shear and arbitrary in-plane
+rotations. It cannot measure displacement to a different sheet.
+
+The solver uses 256 by 256 cell blocks. It holds each boundary and each
+incomplete fan fixed. It fits rotations to the locked metric, then gives
+extra weight to high errors. It backtracks updates to keep positive signed
+UV areas. It samples the same 3D triangles by barycentric interpolation
+and normalizes the interpolated normals. It MUST retain the mask. It MUST
+reject candidates that increase peak or mean squared error over the locked
+block, lose a sample, or increase the count of raster face normals that
+disagree with the supplied normals. This last check is a warning for local
+orientation. It cannot exclude a remote intersection.
+
+The single or per-sheet receipt gives the maximum, RMS, number above the
+limit and the worst zero-based row, column and half. Half 0 starts at the
+northwest vertex and half 1 at the southeast vertex. A singular face gives
+a null maximum and fails the check. The stages are `locked_xyz` before the
+fit, `material_uv` on the same triangles, `export_xyz` on the resampled
+grid and `tifxyz` with the renderer's float32 conversion where CT is present.
+The strict check requires full material and output support, at least one
+complete cell, zero singular faces, a maximum within the limit on the fitted
+material and delivered grids, and consistent output normals.
+The `pinned_face_lower_bound` field gives a lower bound from triangles with
+three fixed vertices. Zero can mean no such triangle was tested.
+`COMPLETE` indicates successful extraction. Physical acceptance stays separate.
+
+With `sheet_lock.pixel_lock=false`, the coarse route still projects to
+the full field but skips CT profile and side-offset refinement at the pixel
+stage. The pixel stage uses `pixel_max_shift_um` as its own limit. A fibre
+file is filtered by the crop before deterministic H/V sampling. Faces
+without observations get zero alignment weight. Components with mixed
+weights use the CPU solver because the v1 GPU interface takes one weight.
+Zero frame smoothing passes preserve raw measurements.
+
+To test if an intact triangulation can meet a requested maximum, use the
+[fan certificate](../../../benchmarks/turn_slim/README.md). A bound applies
+only to the specified vertices, metric and incident faces.
+
+## Paired material surface
+
+For single or batched turn-slim extraction, add these top-level keys to a
+recipe with CT and a physical pitch. Both sheet lock stages must be active.
+Use the normal JSON syntax of the existing extraction recipe.
+
+```json
+{
+  "flattening": "turn-slim",
+  "write_npy": true,
+  "sheet_lock": {"enabled": true, "pixel_lock": true, "surface_side": "recto"},
+  "material_fit": {"iterations": 32, "max_shift_px": 0.5, "tether": 0.025, "normal_weight": 0.12}
+}
+```
+
+Omit `material_fit` to keep the original path. Set its iterations to 0 for
+E9. The reference is the raster immediately before pixel lock. Mesh lock
+has already run. Whenever the final turn metric accepts an inverse UV
+mapping, it transports this reference with the same triangle and weights.
+For E10 the solver adjusts the resulting material XYZ at fixed pixels.
+It minimizes a regularized symmetric Dirichlet energy with a position
+penalty and a penalty on the normal components of both tangents.
+Four vertex colors allow independent updates. Each accepted step decreases
+the local energy. The radius is measured from E9 in units of output pitch.
+It does not bound distance to the CT. The sampler stays fixed.
+
+Each nonempty export adds `material_xyz.npy` and
+`material_to_sample_um.npy`. Both have the shape of `xyz.npy`. Their sum
+recovers the CT sample in micrometres on the shared mask. Use `xyz.npy`
+and `normals.npy` for rendering. The material arrays do not replace the
+mesh OBJ or the TIFXYZ. The extra peak storage for the three dense float64
+XYZ buffers is 72 bytes per raster position, plus block and solver storage.
+Account for concurrent batch slots.
+
+The receipt field `turn_metric.material_fit` gives `before`, `after`,
+`reverted` and the parameters. A regular input reverts if peak or squared
+error rises. The solver also rejects an increase in singularities or normal
+disagreements. Strict mode checks the material output and retains every
+previous check on the locked map and sampler exports. The pre-existing
+`material_uv` score still refers to the locked 3D surface before inverse
+rasterization. A request for `recto` can have unassessed side orientation.
+Check the sheet-lock receipt before interpreting anatomical accuracy.
+
+The [material experiments](../../../benchmarks/turn_slim/material.md)
+also include offline forward UV and cut atlas solvers. These solvers do
+not change the default CLI renderer.
+
+## Experimental opposed CT edges
+
+For the E16 and E17 experiments, merge these settings into a single-level
+turn recipe with calibrated CT. Omit both new keys for the previous path.
+
+```json
+{
+  "flattening": "turn-slim",
+  "turn_metric": {"coarse_stride": 1},
+  "sheet_lock": {
+    "enabled": true,
+    "surface_side": "recto",
+    "recto_edges": "guarded",
+    "recto_threshold": 80,
+    "pixel_lock": false
+  }
+}
+```
+
+Use `pair` for E16 and `guarded` for E17. Both operate on the native mesh
+before flattening. They require a unit field stride, no probability volume,
+no side offset, automatic step size, active mesh guards and a positive phase
+limit below half a turn. A unit stride can require more RAM than the automatic
+stride. Use a crop first. Batch extraction and a second density lock are
+unsupported. CT uses the existing resident or chunked reader.
+
+The signed profile has 31 samples separated by the smallest CT spacing,
+from −15 to +15 along the increasing-field normal. The profile uses the
+negative-W edge as the recto hypothesis. The field sign and the inferred
+side need independent confirmation for each scan. The default threshold
+is 80 on the tested 8-bit CT. Recalibrate this positive intensity threshold
+for other scans.
+
+The estimator selects the nearest unambiguous band center within three
+samples. It requires at least three bright samples and two dark samples
+on each side. It interpolates both half heights against the local background.
+The minimum contrast is 35 at threshold 80. It scales linearly with the
+configured threshold. The accepted thickness is two to fourteen sample
+spacings. Unsupported vertices stay fixed. The native solver regularizes
+the displacements, bounded between zero and each proposed edge. The
+existing phase, stretch and normal checks remain active.
+
+Guarded mode also requires the starting point inside the fitted band.
+It pins the mesh perimeter and rejects conflicting H/V medians in that
+band when H lies more than half a sample toward increasing W from V.
+It samples motion in steps of at most one quarter of a CT spacing,
+stopping before a dark sample. These local guards do not establish global
+sheet identity. This mode does not jointly reconstruct adjacent turns.
+
+The `sheet_lock.recto_edges` receipt reports the threshold, direction,
+observed pairs, median thickness and median lower bound on the smaller dark
+gap. Those estimates precede motion. Counts of conflicts, outside origins
+and pinned perimeter vertices can overlap. The `moved` count measures final
+native mesh motion. The raster can differ in shape and physical support
+after flattening. Compare both surfaces with fixed physical rays and check
+the exported metric before using any candidate.
+
+For the paired PHerc1447 study, use a parent with one folder per crop
+and a sibling extraction recipe for each folder. Run the following command
+with a new output path, using the same CPU build for the three extractions.
+
+```sh
+python benchmarks/turn_slim/recto_native.py "$BASE" "$OUT" --cli "$CLI"
+```
+
+The benchmark compares native OBJ motion to unlocked Surface Nets at
+identical vertex indices. It also compares the new raster to the original
+export on the original CT rays. The two measurements have different
+reference surfaces. Each crop uses the 8-bit threshold of 80. Native mode
+backs off residual stretch and orientation violations on each offending
+face. It fails extraction if the backtracking budget is exhausted.

@@ -2,6 +2,7 @@
 #include "wf/mesh.hpp"
 #include "../src/workflow/chart_detail.hpp"
 #include "../src/workflow/slim_report.hpp"
+#include "../backends/cuda/slim/fibre_stop.hpp"
 
 #include <algorithm>
 #include <cmath>
@@ -32,6 +33,23 @@ void rejects(F f) {
 Mesh example() {
     return {{{0,0,0},{1,0,0},{0.9,1.1,0.2},{0,1.3,0}},{{0,1,2},{0,2,3}},
             {{0,0},{1.38,0.1},{1.2,0.6},{0.05,1.0}}};
+}
+
+void fibre_stopping() {
+    using wf::slim_probe::FibreStop;
+    const double area2[] = {0.5, 1.5};
+    FibreStop normal(area2, 2);
+    check(normal.accepted(0, 128.00001, 128.0, 1e-5), "ordinary relative stop at 16x ideal");
+    check(FibreStop::stationary(0.0, 8.0), "exact stationary point rejected");
+    check(!FibreStop::stationary(1.0, 8.0), "nonstationary failed step marked converged");
+    check(!FibreStop::stationary(std::numeric_limits<double>::infinity(), 8.0), "invalid gradient accepted");
+    FibreStop outlier(area2, 2);
+    for (unsigned i = 0; i < 19; ++i)
+        check(!outlier.accepted(i, 1e9 - i, 1e9 - i - 1, 1e-5), "early outlier stop");
+    check(!outlier.accepted(19, 1e9 - 19, 1e8, 1e-5), "large decrease should reset streak");
+    check(!outlier.accepted(20, 1e8, 1e8 - 1, 1e-5), "streak did not reset");
+    check(!outlier.accepted(21, 1e8 - 1, 1e8 - 2, 1e-5), "short streak");
+    check(outlier.accepted(22, 1e8 - 2, 1e8 - 3, 1e-5), "persistent small changes");
 }
 
 void oracle() {
@@ -365,6 +383,7 @@ int main(int argc, char** argv) {
             return 0;
         }
         check(argc == 1,"unexpected arguments");
+        fibre_stopping();
         resident_report();
         comparison_checks();
         oracle();

@@ -6,6 +6,33 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- [E21](../../benchmarks/turn_slim/patch_turn.md) retains all E20 faces
+  on PHerc1447 w058 and w060. Both continuous fits meet the distribution
+  targets with zero new seams. Only the strict strip atlases meet the 1%
+  maximum. They need 1,667 and 1,663 charts. The bounds cover straight
+  unit-width strips. Ink quality remains open. E21 is offline.
+
+- [E16 through E20](../../benchmarks/turn_slim/recto_reconstruction.md)
+  test paired CT edges and a joint depth and UV fit on PHerc1447.
+  Native raster changes lose physical coverage. Keep this mode optional.
+  The offline fit retains all 11,069,260 previously unique vertex and
+  centroid rays on w058 and w060. The 1% target is impossible on intact
+  witness cells with up to 1.2 voxels of motion. Anatomical accuracy,
+  continuous coverage and GPU execution remain unverified.
+
+- The [E9 through E15 experiments](../../benchmarks/turn_slim/material.md)
+  incorporate main `62838cf`. Eight PHerc1447 CPU crops give an uncut
+  maximum between 71.56% exclusive and 71.652650% inclusive on fixed
+  sampler triangles. Only independent charts meet 1%. The optional paired
+  surface leaves the sampler unchanged. Full-turn scale, GPU execution
+  and anatomical accuracy remain open.
+
+- The turn metric experiment on `21bc0388` measures the final CT grid.
+  The CPU sheet, multi-turn, SLIM and fan checks passed. All eight PHerc1447
+  crops missed the one percent maximum. Fixed triangulations of w058 and w060
+  have certified obstructions. This evidence does not qualify CUDA or a release.
+  See [Final turn metric](../guides/surfaces/native-sheet-extract.md#final-turn-metric).
+
 - On branch `fix/multi-turn-peer-review` (derived from `96d6547`), the multi-turn
   peer-review remediation promotes tracking, CT surfaces, cuts and hybrid fusion
   into `engine/include/wf/multi_turn.hpp` and `engine/src/workflow/multi_turn.cpp`,

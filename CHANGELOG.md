@@ -8,6 +8,11 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+- Refine the final turn-slim grid by default and report principal stretch.
+  Update fibre weighting and GPU convergence checks. Keep paired material
+  fitting and recto edge fitting optional. Add offline full-turn UV fits,
+  adaptive cuts and independent strip charts for the 1% maximum test.
+
 - Add an optional hybrid raster that preserves paired samples and records connected CT additions.
 
 - Add an experimental CT and H/V surface graph to the joint notebooks.

@@ -281,6 +281,73 @@ void render_clearance(const Path& root) {
     }
     reject([&] { auto g = sgrid; clear_render_offsets(g, fp, mp, geometry, 1.0, {2.0}, 0.5, 0); });
 }
+
+void parallel_tiles(const Path& root) {
+    // Exercise parallel plane(), decode(), receipt(), and batched CT sampling across
+    // > 64 tiles (2 x 16500 -> 65 tiles, partial right edge, 2 tile batches) and > 1 sample batch.
+    constexpr std::size_t H = 4, W = 16500, N = H * W;  // 66,000 px (> 65536 sample batch), 65 tiles
+    Grid g;
+    g.xyz.shape = g.normals.shape = {H, W, 3};
+    g.mask.shape = {H, W};
+    g.xyz.data.resize(3 * N, 0.0);
+    g.normals.data.resize(3 * N, 0.0);
+    g.mask.data.assign(N, 1.0);
+    std::size_t expected_kept = 0;
+    for (std::size_t r = 0; r < H; ++r) {
+        for (std::size_t c = 0; c < W; ++c) {
+            const std::size_t i = r * W + c;
+            if ((c % 503 == 7) && r == 1) {
+                g.mask.data[i] = 0.0;
+                continue;
+            }
+            ++expected_kept;
+            g.xyz.data[3 * i + 0] = 0.25 + 2.5 * (double(c) / double(W - 1));
+            g.xyz.data[3 * i + 1] = 0.25 + 1.5 * (double(r) / double(H - 1));
+            g.xyz.data[3 * i + 2] = 0.5;
+            g.normals.data[3 * i + 2] = 1.0;
+        }
+    }
+    Array ct{{2, 3, 4}, {}};
+    for (int z = 0; z < 2; ++z)
+        for (int y = 0; y < 3; ++y)
+            for (int x = 0; x < 4; ++x) ct.data.push_back(100 * z + 10 * y + x);
+    const Geometry geo{{0, 0, 0}, {1, 1, 1}};
+    const auto out_mem = root / "parallel_mem";
+    export_tifxyz(out_mem, g, geo, ct, {0.0, 0.25});
+    const auto dec_mem = read_tifxyz(out_mem);
+    check(dec_mem.mask.data == g.mask.data);
+    const auto counts = read_json(out_mem / "meta.json").at("ct_pixels").array();
+    check(counts.size() == 2 && counts[0].size_value() == expected_kept && counts[1].size_value() == expected_kept);
+
+    // Zarr disk path with multiple chunks must produce bit-identical VERIFIED.json under parallel sampling.
+    const auto zarr = root / "parallel_ct.zarr";
+    check(fs::create_directory(zarr));
+    replace(zarr / ".zarray", R"({"zarr_format":2,"shape":[2,3,4],"chunks":[1,3,2],)"
+            R"("dtype":"|u1","order":"C","compressor":null,"filters":null,"fill_value":0})");
+    for (int cz = 0; cz < 2; ++cz) {
+        for (int cx = 0; cx < 2; ++cx) {
+            std::string raw;
+            for (int y = 0; y < 3; ++y)
+                for (int lx = 0; lx < 2; ++lx)
+                    raw.push_back(static_cast<char>(100 * cz + 10 * y + (cx * 2 + lx)));
+            replace(zarr / (std::to_string(cz) + ".0." + std::to_string(cx)), raw);
+        }
+    }
+    const auto out_zarr = root / "parallel_zarr";
+    export_tifxyz(out_zarr, g, geo, zarr, {0.0, 0.25});
+    verify_tifxyz(out_zarr);
+    check(bytes(out_mem / "VERIFIED.json") == bytes(out_zarr / "VERIFIED.json"));
+
+    // Corrupt a tile in the second batch (tile > 64) and verify parallel decode rejects it.
+    const Path layer0 = out_zarr / "layers/0000.tif";
+    const auto orig = bytes(layer0);
+    auto bad = orig;
+    bad[bad.size() - 8] ^= 0xFF;
+    replace(layer0, bad);
+    reject([&] { verify_tifxyz(out_zarr); });
+    replace(layer0, orig);
+    verify_tifxyz(out_zarr);
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -292,6 +359,7 @@ int main(int argc, char** argv) {
         else {
             translated_uv(root);
             render_clearance(root);
+            parallel_tiles(root);
             run(root);
         }
         if (argc != 2) fs::remove_all(root);

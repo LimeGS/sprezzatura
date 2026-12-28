@@ -1,10 +1,12 @@
 #include "arrays_detail.hpp"
+#include "surface_pool.hpp"
 #include "wf/json.hpp"
 
 #include <array>
 #include <atomic>
 #include <dlfcn.h>
 #include <limits>
+#include <list>
 #include <map>
 #include <zlib.h>
 
@@ -479,8 +481,39 @@ Dims zarr_shape(const Path& path) {
 }
 
 struct Cache {
-    Dims index;
-    Bytes bytes;
+    struct Entry {
+        Dims index;
+        Bytes bytes;
+    };
+    std::size_t max_bytes =
+        wf::flow::detail::surface_address_constrained() ? (8u << 20) : (64u << 20);
+    std::size_t total_bytes = 0;
+    std::list<Entry> lru;
+    std::map<Dims, std::list<Entry>::iterator> map;
+
+    const Bytes& get_or_read(const Path& path, const Layout& layout, const Dims& chunk) {
+        auto it = map.find(chunk);
+        if (it != map.end()) {
+            if (it->second != lru.begin()) lru.splice(lru.begin(), lru, it->second);
+            return it->second->bytes;
+        }
+        Bytes data = read_chunk(path, layout, chunk);
+        const std::size_t sz = data.size();
+        lru.push_front(Entry{chunk, std::move(data)});
+        try {
+            map.emplace(chunk, lru.begin());
+        } catch (...) {
+            lru.pop_front();
+            throw;
+        }
+        total_bytes += sz;
+        while (total_bytes > max_bytes && lru.size() > 1) {
+            total_bytes -= lru.back().bytes.size();
+            map.erase(lru.back().index);
+            lru.pop_back();
+        }
+        return lru.front().bytes;
+    }
 };
 
 static Array zarr_read(const Path& path, const Layout& layout, Span lo, Span hi, Cache& cache) {
@@ -491,13 +524,27 @@ static Array zarr_read(const Path& path, const Layout& layout, Span lo, Span hi,
     const auto rank = box.shape.size();
     const auto& source_stride = layout.stride;
     const auto output_stride = strides(box.shape, false);
-    Dims first(rank), last(rank), start(rank), low(rank), high(rank);
+    Dims first(rank), last(rank), counts(rank);
+    std::size_t total_chunks = 1;
     for (std::size_t d = 0; d < rank; ++d) {
         first[d] = box.lo[d] / layout.chunks[d];
         last[d] = 1 + (box.hi[d] - 1) / layout.chunks[d];
+        counts[d] = last[d] - first[d];
+        total_chunks *= counts[d];
     }
-    auto chunk = first;
-    do {
+
+    auto chunk_at = [&](std::size_t ci) -> Dims {
+        Dims chunk(rank);
+        std::size_t rem = ci;
+        for (std::size_t d = rank; d-- > 0;) {
+            chunk[d] = first[d] + (rem % counts[d]);
+            rem /= counts[d];
+        }
+        return chunk;
+    };
+
+    auto process_chunk = [&](const Dims& chunk, bool use_cache) {
+        Dims start(rank), low(rank), high(rank);
         for (std::size_t d = 0; d < rank; ++d) {
             start[d] = chunk[d] * layout.chunks[d];
             low[d] = std::max(box.lo[d], start[d]);
@@ -515,14 +562,17 @@ static Array zarr_read(const Path& path, const Layout& layout, Span lo, Span hi,
                 for (std::size_t d = 0; d < rank; ++d) dst += (row[d] - box.lo[d]) * output_stride[d];
                 std::fill_n(array.data.data() + dst, width, layout.fill_numeric);
             } while (advance(row, low, high));
-            continue;
+            return;
         }
-        if (cache.index != chunk) {
-            cache.index.clear();
-            cache.bytes = read_chunk(path, layout, chunk);
-            cache.index = chunk;
+        Bytes local_bytes;
+        const Bytes* bytes_ptr = nullptr;
+        if (use_cache) {
+            bytes_ptr = &cache.get_or_read(path, layout, chunk);
+        } else {
+            local_bytes = read_chunk(path, layout, chunk);
+            bytes_ptr = &local_bytes;
         }
-        const auto& bytes = cache.bytes;
+        const auto& bytes = *bytes_ptr;
         // Copy whole output scan lines. Zarr pads the high edge of partial
         // chunks to the full declared shape, including in Fortran order.
         auto row = low;
@@ -535,7 +585,16 @@ static Array zarr_read(const Path& path, const Layout& layout, Span lo, Span hi,
             for (std::size_t i = 0; i < width; ++i, src += source_stride.back())
                 array.data[dst + i] = layout.type.decode(bytes.data() + src * layout.type.width);
         } while (advance(row, low, high));
-    } while (advance(chunk, first, last));
+    };
+
+    if (total_chunks == 1 || box.count < 65536 || layout.bytes > (64u << 20)) {
+        for (std::size_t ci = 0; ci < total_chunks; ++ci) process_chunk(chunk_at(ci), true);
+    } else {
+        wf::flow::detail::parallel_chunks(
+            total_chunks, 1, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+                for (std::size_t ci = beg; ci < end; ++ci) process_chunk(chunk_at(ci), false);
+            });
+    }
     return array;
 }
 

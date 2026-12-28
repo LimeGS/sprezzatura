@@ -2749,6 +2749,149 @@ void test_control11_single_turn_flattening(const Path& dir) {
               << "), spiral(st95=" << spiral_st95 << "), fibre-slim and validation\n";
 }
 
+// Control 12: Verify BrickSampler lossless fallback on Zarr v2 sparse .absent chunks with
+// non-uint8 (negative/fractional) fill_value, plus multi-pass active-set finalize_banded_grid_lock.
+void test_control12_bricksampler_and_activeset(const Path& root) {
+    const Path cdir = root / "control12";
+    fs::create_directories(cdir);
+
+    // Build a 16x64x64 Zarr v2 CT with 1 chunk present (bright sheet ridge) and 1 confirmed
+    // .absent chunk carrying a fractional negative fill_value (-1.25) on dtype "|u1".
+    // BrickSampler must fall back losslessly to f64 without UB or truncation.
+    const Path ct_zarr = cdir / "ct_sparse.zarr";
+    fs::create_directories(ct_zarr / ".absent");
+    {
+        std::ofstream mf(ct_zarr / ".zarray", std::ios::binary);
+        mf << R"({"zarr_format":2,"shape":[16,64,64],"chunks":[16,64,32],)"
+              R"("dtype":"|u1","order":"C","compressor":null,"filters":null,"fill_value":-1.25})";
+    }
+    // Chunk 0.0.0: vertical planar sheet near x = 20 with sharp Gaussian ridge (sigma=1.5 vox).
+    {
+        std::vector<unsigned char> chunk(16 * 64 * 32, 10);
+        for (std::size_t z = 0; z < 16; ++z) {
+            for (std::size_t y = 0; y < 64; ++y) {
+                for (std::size_t x = 0; x < 32; ++x) {
+                    const double target_x = 20.0 + 2.5 * std::sin(static_cast<double>(y) * 0.25);
+                    const double dx = static_cast<double>(x) - target_x;
+                    const double val = 10.0 + 220.0 * std::exp(-0.5 * (dx / 1.5) * (dx / 1.5));
+                    chunk[(z * 64 + y) * 32 + x] = static_cast<unsigned char>(std::clamp(std::round(val), 0.0, 255.0));
+                }
+            }
+        }
+        std::ofstream cf(ct_zarr / "0.0.0", std::ios::binary);
+        cf.write(reinterpret_cast<const char*>(chunk.data()), static_cast<std::streamsize>(chunk.size()));
+    }
+    // Chunk 0.0.1: confirmed sparse absent -> fills with -1.25.
+    {
+        std::ofstream af(ct_zarr / ".absent/0.0.1", std::ios::binary);
+    }
+
+    // Winding field: linear along X so level 20.0 sits right inside chunk 0.0.0 with normal along +X
+    // (whose normal scan profiles cross into chunk 0.0.1 near x=31 or sample chunk 0.0.0 cleanly).
+    Array field{{16, 64, 64}, std::vector<double>(16 * 64 * 64, 0.0), "<f8"};
+    for (std::size_t z = 0; z < 16; ++z)
+        for (std::size_t y = 0; y < 64; ++y)
+            for (std::size_t x = 0; x < 64; ++x)
+                field.data[(z * 64 + y) * 64 + x] = static_cast<double>(x) * 0.1;  // 10 vox = 1 sheet
+
+    const Geometry geo{{0.0, 0.0, 0.0}, {10.0, 10.0, 10.0}};
+    const Path field_p = cdir / "field.npy";
+    save_array(field_p, field);
+
+    // Direct lock_mesh_to_sheet + refine_grid_to_sheet on the Zarr CT path (exercises BrickSampler
+    // chunk-aligned LRU + lossless f64 fallback on negative fractional fill_value).
+    SurfaceNetsOptions sn;
+    sn.require_mask = false;
+    auto ext = extract_surface_nets(field, {}, geo, 2.0, sn);
+    check(ext.mesh.vertices.size() > 50, "control12 mesh too small");
+    SheetEvidence ev;
+    ev.ct_path = ct_zarr;
+    ev.ct_geometry = geo;
+    SheetLockOptions sl;
+    sl.enabled = true;
+    sl.max_shift_sheets = 0.45;
+    sl.max_shift_um = 45.0;
+    sl.pixel_lock = true;
+    sl.pixel_max_shift_um = 45.0;
+    sl.pixel_max_stretch = 1.25;  // tight stretch guard forces multi-pass active-set smoothing
+    sl.anti_fold_min_cos = 0.25;
+    const auto rep = lock_mesh_to_sheet(ext.mesh, ext.normals, field, geo, 1.0, ev, sl);
+    check(rep.ct_lock_active && rep.ct_gain_mean > 0.0, "control12 BrickSampler Zarr lock gain <= 0");
+
+    // Also probe BrickSampler directly across the 0.0.0 / 0.0.1 (.absent, fill=-1.25) boundary
+    // via a sheet placed at x = 31.0 (level 3.1) so profiles sample -1.25 without UB.
+    auto ext_bnd = extract_surface_nets(field, {}, geo, 3.1, sn);
+    check(ext_bnd.mesh.vertices.size() > 50, "control12 boundary mesh too small");
+    const auto rep_bnd = lock_mesh_to_sheet(ext_bnd.mesh, ext_bnd.normals, field, geo, 1.0, ev, sl);
+    check(rep_bnd.ct_profiles_measured > 0 && std::isfinite(rep_bnd.ct_gain_mean),
+          "control12 sparse .absent negative fractional fill_value failed");
+
+    // Exercise active-set finalize_banded_grid_lock via coarse-to-fine turn-slim (coarse_stride == 2)
+    // on a steep alternating radial-ridge cylindrical turn with tight pixel_max_stretch = 1.15
+    // (forces multi-pass active-set frontier smoothing including passes >= 8).
+    {
+        const Path d2 = cdir / "turn_active";
+        fs::create_directories(d2);
+        // v_est = 1920 * 1.4 * (36 + 36) = 193,536 > 190,000 => coarse_stride == 2 -> finalize_banded_grid_lock
+        const std::size_t nz = 1920, ny = 36, nx = 36;
+        const double sp = 10.0;
+        const double cx = 18.0 * sp, cy = 18.0 * sp;
+        Array wf{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+        Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 10.0), "<f8"};
+        for (std::size_t z = 0; z < nz; ++z) {
+            // High-frequency radial ridge offset +/- 14 um every 4 Z planes to trigger multi-pass pixel stretch guard.
+            const double ridge_off = 14.0 * (((z / 4) % 2 == 0) ? 1.0 : -1.0);
+            for (std::size_t y = 0; y < ny; ++y) {
+                const double dy = static_cast<double>(y) * sp - cy;
+                for (std::size_t x = 0; x < nx; ++x) {
+                    const double dx = static_cast<double>(x) * sp - cx;
+                    const double r = std::hypot(dx, dy);
+                    double th = std::atan2(dy, dx);
+                    if (th < 0.0) th += 2.0 * kPi;
+                    const double r_sheet = 100.0;
+                    const std::size_t off = (z * ny + y) * nx + x;
+                    wf.data[off] = -8.0 + (r - r_sheet) / 50.0 + th / (2.0 * kPi);
+                    const double dr = r - (r_sheet + ridge_off);
+                    ct.data[off] = 10.0 + 220.0 * std::exp(-0.5 * (dr / 6.0) * (dr / 6.0));
+                }
+            }
+        }
+        save_array(d2 / "wf.npy", wf);
+        save_array(d2 / "ct.npy", ct);
+        const Path cfg_p = d2 / "cfg.json";
+        {
+            std::ofstream f(cfg_p);
+            f << "{\n"
+              << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+              << "  \"field\": \"wf.npy\",\n"
+              << "  \"ct\": \"ct.npy\",\n"
+              << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+              << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+              << "  \"sheet_step\": 1.0, \"level\": -8,\n"
+              << "  \"turn\": {\"umbilicus\": [[" << cx << "," << cy << ",0],[" << cx << "," << cy << ","
+              << (static_cast<double>(nz - 1) * sp) << "]], \"h\": 1, \"phase\": 0},\n"
+              << "  \"flattening\": \"turn-slim\", \"require_mask\": false,\n"
+              << "  \"z_band_planes\": 960, \"pitch_um\": 40.0, \"offsets_um\": [0.0],\n"
+              << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.4, \"pixel_lock\": true, \"pixel_max_stretch\": 1.15, \"anti_fold_min_cos\": 0.3}\n"
+              << "}\n";
+        }
+        const std::string res_s = extract_sheet(cfg_p, d2 / "out");
+        const Json rec = parse_json(res_s);
+        check(rec.at("flattening").str() == "turn-slim", "control12 expected turn-slim");
+        check(rec.at("z_bands").array().size() == 2 &&
+                  rec.at("z_bands").array()[0].at("seam_matches").size_value() == 0,
+              "control12 must execute coarse-stride turn-slim finalize_banded_grid_lock");
+        check(rec.at("fibre_align").at("flipped_faces").size_value() == 0,
+              "control12 turn-slim must yield 0 flipped faces");
+        check(rec.at("sheet_lock").at("pixels_refined").size_value() > 3000,
+              "control12 active-set refined pixel count too low");
+        check(rec.at("sheet_lock").at("pixel_shift_um_p95").number() > 0.0,
+              "control12 active-set pixel shift must be nonzero");
+        verify_tifxyz(d2 / "out" / "tifxyz");
+    }
+    std::cout << "control12 PASS: BrickSampler sparse negative/fractional fill + active-set lock guard\n";
+}
+
 }  // namespace
 
 int main() {
@@ -2765,6 +2908,7 @@ int main() {
         test_control9_amg_and_z_bands(tmp.path);
         test_control10_hole_capped_and_handle_cut();
         test_control11_single_turn_flattening(tmp.path);
+        test_control12_bricksampler_and_activeset(tmp.path);
         std::cout << "workflow-sheet_extract: PASS\n";
         return 0;
     } catch (const std::exception& e) {

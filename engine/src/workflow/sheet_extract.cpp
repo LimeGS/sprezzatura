@@ -21,6 +21,7 @@
 #include <array>
 #include <charconv>
 #include <cmath>
+#include <condition_variable>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -29,6 +30,7 @@
 #include <list>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <numbers>
 #include <numeric>
 #include <sstream>
@@ -525,10 +527,78 @@ void write_obj_fast(const Path& path, const Mesh& mesh, const std::vector<Vec>* 
     require(std::fclose(f.release()) == 0, "OBJ close failed");
 }
 
-// Per-thread 32^3 brick sampler supporting resident Arrays, local disk ArrayReader,
-// and on-demand remote ZarrCache streaming.
+// Chunk-aligned shared-LRU brick sampler supporting resident Arrays, local disk ArrayReader,
+// and on-demand remote ZarrCache streaming. Aligning bricks to native Zarr chunks (clamped to
+// [32, 128]) and sharing decoded chunks across worker threads eliminates ~64x read amplification.
 class BrickSampler {
 public:
+    struct Key {
+        std::size_t bz, by, bx;
+        bool operator==(const Key& o) const noexcept {
+            return bz == o.bz && by == o.by && bx == o.bx;
+        }
+    };
+    struct KeyHash {
+        std::size_t operator()(const Key& k) const noexcept {
+            std::size_t h = k.bz;
+            h = h * 1315423911ULL ^ (k.by + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2));
+            h = h * 1315423911ULL ^ (k.bx + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2));
+            return h;
+        }
+    };
+
+    struct SharedBrick {
+        Key key{};
+        std::size_t z0 = 0, y0 = 0, x0 = 0;
+        std::size_t sz = 0, sy = 0, sx = 0;
+        std::size_t mem_bytes = 0;
+        // Exactly one buffer is populated, chosen losslessly from source dtype.
+        std::vector<std::uint8_t> u8;
+        std::vector<float> f32;
+        std::vector<double> f64;
+
+        double at(std::size_t z, std::size_t y, std::size_t x) const noexcept {
+            const std::size_t idx = ((z - z0) * sy + (y - y0)) * sx + (x - x0);
+            if (!u8.empty()) return static_cast<double>(u8[idx]);
+            if (!f32.empty()) return static_cast<double>(f32[idx]);
+            return f64[idx];
+        }
+
+        double trilinear_local(std::size_t iz, std::size_t iy, std::size_t ix,
+                               double u, double v, double w) const noexcept {
+            const std::size_t lz = iz - z0;
+            const std::size_t ly = iy - y0;
+            const std::size_t lx = ix - x0;
+            const std::size_t r00 = (lz * sy + ly) * sx + lx;
+            const std::size_t r01 = r00 + sx;
+            const std::size_t plane = sy * sx;
+            const std::size_t r10 = r00 + plane;
+            const std::size_t r11 = r01 + plane;
+            const double u0 = 1.0 - u, v0 = 1.0 - v, w0 = 1.0 - w;
+            auto interp = [&](const auto* d) noexcept -> double {
+                const double c00 = static_cast<double>(d[r00]) * u0 + static_cast<double>(d[r00 + 1]) * u;
+                const double c10 = static_cast<double>(d[r01]) * u0 + static_cast<double>(d[r01 + 1]) * u;
+                const double c01 = static_cast<double>(d[r10]) * u0 + static_cast<double>(d[r10 + 1]) * u;
+                const double c11 = static_cast<double>(d[r11]) * u0 + static_cast<double>(d[r11 + 1]) * u;
+                return (c00 * v0 + c10 * v) * w0 + (c01 * v0 + c11 * v) * w;
+            };
+            if (!u8.empty()) return interp(u8.data());
+            if (!f32.empty()) return interp(f32.data());
+            return interp(f64.data());
+        }
+    };
+
+    struct SharedCache {
+        std::size_t max_bytes = detail::surface_address_constrained() ? (32ULL << 20) : (256ULL << 20);
+        std::size_t min_entries = detail::surface_address_constrained() ? 1 : 16;
+        std::mutex mu;
+        std::condition_variable cv;
+        std::list<std::shared_ptr<const SharedBrick>> lru;
+        std::unordered_map<Key, std::list<std::shared_ptr<const SharedBrick>>::iterator, KeyHash> map;
+        std::unordered_set<Key, KeyHash> in_flight;
+        std::size_t total_bytes = 0;
+    };
+
     BrickSampler(const Array* resident, const Path& path, const Geometry& geo, ZarrCache* zcache = nullptr)
         : resident_(resident), path_(path), geo_(geo), zcache_(zcache) {
         if (resident_) {
@@ -538,11 +608,32 @@ public:
             const auto& dims = zcache_->shape();
             require_arg(dims.size() == 3, "evidence volume must be rank-3 ZYX");
             shape_ = {dims[0], dims[1], dims[2]};
+            const auto& ch = zcache_->chunks();
+            if (ch.size() == 3) {
+                for (std::size_t d = 0; d < 3; ++d) {
+                    brick_dim_[d] = std::clamp<std::size_t>(ch[d], 32, 128);
+                }
+            }
+            shared_ = std::make_shared<SharedCache>();
             valid_ = true;
         } else if (!path_.empty()) {
-            const auto dims = array_shape(path_);
-            require_arg(dims.size() == 3, "evidence volume must be rank-3 ZYX");
-            shape_ = {dims[0], dims[1], dims[2]};
+            if (fs::is_directory(path_)) {
+                const ArrayReader probe(path_);
+                const auto& dims = probe.shape();
+                require_arg(dims.size() == 3, "evidence volume must be rank-3 ZYX");
+                shape_ = {dims[0], dims[1], dims[2]};
+                const auto& ch = probe.chunks();
+                if (ch.size() == 3) {
+                    for (std::size_t d = 0; d < 3; ++d) {
+                        brick_dim_[d] = std::clamp<std::size_t>(ch[d], 32, 128);
+                    }
+                }
+            } else {
+                const auto dims = array_shape(path_);
+                require_arg(dims.size() == 3, "evidence volume must be rank-3 ZYX");
+                shape_ = {dims[0], dims[1], dims[2]};
+            }
+            shared_ = std::make_shared<SharedCache>();
             valid_ = true;
         }
     }
@@ -553,59 +644,9 @@ public:
 
     struct ReaderState {
         std::unique_ptr<ArrayReader> reader;
-        static constexpr std::size_t kBrick = 32;
-        static constexpr std::size_t kMaxBricks = 128;
-        struct Key {
-            std::size_t bz, by, bx;
-            bool operator==(const Key& o) const noexcept {
-                return bz == o.bz && by == o.by && bx == o.bx;
-            }
-        };
-        struct KeyHash {
-            std::size_t operator()(const Key& k) const noexcept {
-                std::size_t h = k.bz;
-                h = h * 1315423911ULL ^ (k.by + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2));
-                h = h * 1315423911ULL ^ (k.bx + 0x9e3779b97f4a7c15ULL + (h << 6) + (h >> 2));
-                return h;
-            }
-        };
-        struct Brick {
-            Key key;
-            std::size_t sz, sy, sx;
-            std::vector<double> data;
-        };
-        std::list<Brick> lru;
-        std::unordered_map<Key, std::list<Brick>::iterator, KeyHash> map;
-
-        double read_voxel(const Path& p, const Shape& shape, std::size_t z, std::size_t y, std::size_t x,
-                          ZarrCache* zcache = nullptr) {
-            if (!zcache && !reader) reader = std::make_unique<ArrayReader>(p);
-            const Key key{z / kBrick, y / kBrick, x / kBrick};
-            auto it = map.find(key);
-            if (it == map.end()) {
-                if (lru.size() >= kMaxBricks) {
-                    map.erase(lru.back().key);
-                    lru.pop_back();
-                }
-                const std::size_t z0 = key.bz * kBrick;
-                const std::size_t y0 = key.by * kBrick;
-                const std::size_t x0 = key.bx * kBrick;
-                const std::size_t z1 = std::min(z0 + kBrick, shape[0]);
-                const std::size_t y1 = std::min(y0 + kBrick, shape[1]);
-                const std::size_t x1 = std::min(x0 + kBrick, shape[2]);
-                Array arr = zcache ? zcache->crop(Shape{z0, y0, x0}, Shape{z1, y1, x1})
-                                   : reader->crop(Shape{z0, y0, x0}, Shape{z1, y1, x1});
-                lru.push_front(Brick{key, z1 - z0, y1 - y0, x1 - x0, std::move(arr.data)});
-                it = map.emplace(key, lru.begin()).first;
-            } else if (it->second != lru.begin()) {
-                lru.splice(lru.begin(), lru, it->second);
-            }
-            const Brick& br = *it->second;
-            const std::size_t lz = z - key.bz * kBrick;
-            const std::size_t ly = y - key.by * kBrick;
-            const std::size_t lx = x - key.bx * kBrick;
-            return br.data[(lz * br.sy + ly) * br.sx + lx];
-        }
+        static constexpr std::size_t kHotSlots = 8;
+        std::array<std::shared_ptr<const SharedBrick>, kHotSlots> hot{};
+        std::size_t hot_next = 0;
     };
 
     bool sample(const Vec& p, ReaderState& state, double& out_val) const {
@@ -641,11 +682,27 @@ public:
             out_val = (c00 * v0 + c10 * v) * w0 + (c01 * v0 + c11 * v) * w;
             return std::isfinite(out_val);
         }
+        const std::size_t bz = iz / brick_dim_[0];
+        const std::size_t by = iy / brick_dim_[1];
+        const std::size_t bx = ix / brick_dim_[2];
+        if ((iz + 1) / brick_dim_[0] == bz &&
+            (iy + 1) / brick_dim_[1] == by &&
+            (ix + 1) / brick_dim_[2] == bx) {
+            const SharedBrick* br = get_brick(Key{bz, by, bx}, state);
+            out_val = br->trilinear_local(iz, iy, ix, u, v, w);
+            return std::isfinite(out_val);
+        }
         std::array<double, 8> c{};
         for (std::size_t dz = 0; dz < 2; ++dz) {
+            const std::size_t zz = iz + dz;
+            const std::size_t cbz = zz / brick_dim_[0];
             for (std::size_t dy = 0; dy < 2; ++dy) {
+                const std::size_t yy = iy + dy;
+                const std::size_t cby = yy / brick_dim_[1];
                 for (std::size_t dx = 0; dx < 2; ++dx) {
-                    c[dz * 4 + dy * 2 + dx] = state.read_voxel(path_, shape_, iz + dz, iy + dy, ix + dx, zcache_);
+                    const std::size_t xx = ix + dx;
+                    const SharedBrick* br = get_brick(Key{cbz, cby, xx / brick_dim_[2]}, state);
+                    c[dz * 4 + dy * 2 + dx] = br->at(zz, yy, xx);
                 }
             }
         }
@@ -659,11 +716,158 @@ public:
     }
 
 private:
+    static bool dtype_is_u8(const std::string& dt) noexcept {
+        return dt == "|u1" || dt == "<u1" || dt == ">u1" || dt == "u1" || dt == "|b1" || dt == "b1";
+    }
+    static bool dtype_fits_f32(const std::string& dt) noexcept {
+        return dt == "|i1" || dt == "<i1" || dt == ">i1" || dt == "i1" ||
+               dt == "<u2" || dt == ">u2" || dt == "<i2" || dt == ">i2" ||
+               dt == "<f2" || dt == ">f2" || dt == "<f4" || dt == ">f4";
+    }
+
+    const SharedBrick* get_brick(const Key& key, ReaderState& state) const {
+        for (const auto& sp : state.hot) {
+            if (sp && sp->key == key) return sp.get();
+        }
+        auto& sc = *shared_;
+        std::shared_ptr<const SharedBrick> found;
+        {
+            std::unique_lock<std::mutex> lk(sc.mu);
+            for (;;) {
+                auto it = sc.map.find(key);
+                if (it != sc.map.end()) {
+                    if (it->second != sc.lru.begin()) sc.lru.splice(sc.lru.begin(), sc.lru, it->second);
+                    found = *it->second;
+                    break;
+                }
+                if (sc.in_flight.find(key) == sc.in_flight.end()) {
+                    sc.in_flight.insert(key);
+                    break;
+                }
+                sc.cv.wait(lk);
+            }
+        }
+        if (!found) {
+            struct InFlightGuard {
+                SharedCache& sc;
+                Key key;
+                bool active = true;
+                ~InFlightGuard() {
+                    if (!active) return;
+                    {
+                        std::lock_guard<std::mutex> lk(sc.mu);
+                        sc.in_flight.erase(key);
+                    }
+                    sc.cv.notify_all();
+                }
+            } guard{sc, key, true};
+
+            if (!zcache_ && !state.reader) state.reader = std::make_unique<ArrayReader>(path_);
+            const std::size_t z0 = key.bz * brick_dim_[0];
+            const std::size_t y0 = key.by * brick_dim_[1];
+            const std::size_t x0 = key.bx * brick_dim_[2];
+            const std::size_t z1 = std::min(z0 + brick_dim_[0], shape_[0]);
+            const std::size_t y1 = std::min(y0 + brick_dim_[1], shape_[1]);
+            const std::size_t x1 = std::min(x0 + brick_dim_[2], shape_[2]);
+            Array arr = zcache_ ? zcache_->crop(Shape{z0, y0, x0}, Shape{z1, y1, x1})
+                                : state.reader->crop(Shape{z0, y0, x0}, Shape{z1, y1, x1});
+            auto br = std::make_shared<SharedBrick>();
+            br->key = key;
+            br->z0 = z0;
+            br->y0 = y0;
+            br->x0 = x0;
+            br->sz = z1 - z0;
+            br->sy = y1 - y0;
+            br->sx = x1 - x0;
+            const std::size_t n = arr.data.size();
+            bool packed = false;
+            if (dtype_is_u8(arr.dtype)) {
+                br->u8.resize(n);
+                bool ok = true;
+                for (std::size_t i = 0; i < n; ++i) {
+                    const double v = arr.data[i];
+                    if (!(std::isfinite(v) && v >= 0.0 && v <= 255.0 && std::trunc(v) == v)) {
+                        ok = false;
+                        break;
+                    }
+                    br->u8[i] = static_cast<std::uint8_t>(v);
+                }
+                if (ok) {
+                    br->mem_bytes = n;
+                    packed = true;
+                } else {
+                    br->u8.clear();
+                    br->u8.shrink_to_fit();
+                }
+            } else if (dtype_fits_f32(arr.dtype)) {
+                br->f32.resize(n);
+                bool ok = true;
+                constexpr double fmax = static_cast<double>(std::numeric_limits<float>::max());
+                for (std::size_t i = 0; i < n; ++i) {
+                    const double v = arr.data[i];
+                    if (std::isfinite(v)) {
+                        if (std::abs(v) > fmax) {
+                            ok = false;
+                            break;
+                        }
+                        const float fv = static_cast<float>(v);
+                        if (static_cast<double>(fv) != v) {
+                            ok = false;
+                            break;
+                        }
+                        br->f32[i] = fv;
+                    } else {
+                        br->f32[i] = static_cast<float>(v);
+                    }
+                }
+                if (ok) {
+                    br->mem_bytes = n * sizeof(float);
+                    packed = true;
+                } else {
+                    br->f32.clear();
+                    br->f32.shrink_to_fit();
+                }
+            }
+            if (!packed) {
+                br->f64 = std::move(arr.data);
+                br->mem_bytes = n * sizeof(double);
+            }
+            found = br;
+            {
+                std::lock_guard<std::mutex> lk(sc.mu);
+                if (sc.map.find(key) == sc.map.end()) {
+                    sc.lru.push_front(found);
+                    try {
+                        sc.map.emplace(key, sc.lru.begin());
+                    } catch (...) {
+                        sc.lru.pop_front();
+                        throw;
+                    }
+                    sc.total_bytes += found->mem_bytes;
+                    while (sc.total_bytes > sc.max_bytes && sc.lru.size() > sc.min_entries) {
+                        const auto& victim = sc.lru.back();
+                        sc.total_bytes -= victim->mem_bytes;
+                        sc.map.erase(victim->key);
+                        sc.lru.pop_back();
+                    }
+                }
+                sc.in_flight.erase(key);
+                guard.active = false;
+            }
+            sc.cv.notify_all();
+        }
+        state.hot[state.hot_next] = found;
+        state.hot_next = (state.hot_next + 1) % ReaderState::kHotSlots;
+        return found.get();
+    }
+
     const Array* resident_ = nullptr;
     Path path_;
     Geometry geo_;
     ZarrCache* zcache_ = nullptr;
     Shape shape_{};
+    std::array<std::size_t, 3> brick_dim_{32, 32, 32};
+    mutable std::shared_ptr<SharedCache> shared_;
     bool valid_ = false;
 };
 
@@ -8303,6 +8507,45 @@ void finalize_banded_grid_lock(Grid& grid, const std::vector<double>& s_lo,
                 grid.xyz.data[pid * 3 + 2]};
     };
 
+    // Exact lock-free per-vertex normal accumulation matching ascending (qr, qc) quad traversal.
+    auto compute_vertex_normal = [&](std::size_t r, std::size_t c) -> Vec {
+        Vec acc{0.0, 0.0, 0.0};
+        const std::size_t pid = r * w + c;
+        if (!(grid.mask.data[pid] > 0.0) || h < 2 || w < 2) return acc;
+        const std::size_t qr_beg = (r >= 1) ? r : 1;
+        const std::size_t qr_end = std::min(r + 1, h - 1);
+        const std::size_t qc_beg = (c >= 1) ? c : 1;
+        const std::size_t qc_end = std::min(c + 1, w - 1);
+        auto add_if = [&](std::size_t i0, std::size_t i1, std::size_t i2) {
+            if (i0 == pid || i1 == pid || i2 == pid) {
+                const Vec c0 = get_xyz_pid(i0);
+                const Vec c1 = get_xyz_pid(i1);
+                const Vec c2 = get_xyz_pid(i2);
+                acc = add(acc, cross(sub(c1, c0), sub(c2, c1)));
+            }
+        };
+        for (std::size_t qr = qr_beg; qr <= qr_end; ++qr) {
+            for (std::size_t qc = qc_beg; qc <= qc_end; ++qc) {
+                const std::size_t a = (qr - 1) * w + qc - 1;
+                const std::size_t b = (qr - 1) * w + qc;
+                const std::size_t cc = qr * w + qc;
+                const std::size_t d = qr * w + qc - 1;
+                const bool ma = grid.mask.data[a] > 0.0;
+                const bool mb = grid.mask.data[b] > 0.0;
+                const bool mc = grid.mask.data[cc] > 0.0;
+                const bool md = grid.mask.data[d] > 0.0;
+                if (ma && mc) {
+                    if (mb) add_if(a, b, cc);
+                    if (md) add_if(cc, d, a);
+                } else if (mb && md) {
+                    if (ma) add_if(d, a, b);
+                    if (mc) add_if(b, cc, d);
+                }
+            }
+        }
+        return acc;
+    };
+
     if ((opt.anti_fold_min_cos > 0.0 || opt.pixel_max_stretch > 0.0) && h >= 2 && w >= 2) {
         const double eff_pitch = pitch_um > 0.0 ? pitch_um : 1.0;
         auto tri_stretch_parts = [&](const Vec& p, const Vec& q, const Vec& r,
@@ -8322,46 +8565,20 @@ void finalize_banded_grid_lock(Grid& grid, const std::vector<double>& s_lo,
             s_min_inv = eff_pitch * major / jac;
             return std::max(s_maj, s_min_inv);
         };
-        auto for_each_active_tri = [&](auto&& fn) {
-            for (std::size_t r = 1; r < h; ++r) {
-                for (std::size_t c = 1; c < w; ++c) {
-                    const std::size_t a = (r - 1) * w + c - 1;
-                    const std::size_t b = (r - 1) * w + c;
-                    const std::size_t cc = r * w + c;
-                    const std::size_t d = r * w + c - 1;
-                    const bool ma = grid.mask.data[a] > 0.0;
-                    const bool mb = grid.mask.data[b] > 0.0;
-                    const bool mc = grid.mask.data[cc] > 0.0;
-                    const bool md = grid.mask.data[d] > 0.0;
-                    if (ma && mc) {
-                        if (mb) fn(a, b, cc);
-                        if (md) fn(cc, d, a);
-                    } else if (mb && md) {
-                        if (ma) fn(d, a, b);
-                        if (mc) fn(b, cc, d);
-                    }
-                }
-            }
+
+        struct BadTri {
+            std::size_t i0, i1, i2;
+            bool shrink;
         };
 
         std::vector<std::uint8_t> bad_px(pixels, 0), shrink_px(pixels, 0), smooth_px(pixels, 0);
-        std::vector<double> s_next(pixels, 0.0);
+        std::vector<std::uint8_t> dirty_v(pixels, 0), dirty_q(pixels, 0);
         std::vector<Vec> pass_nrm(pixels, {0.0, 0.0, 0.0});
-        for (int pass = 0; pass < 48; ++pass) {
-            std::fill(bad_px.begin(), bad_px.end(), std::uint8_t{0});
-            std::fill(shrink_px.begin(), shrink_px.end(), std::uint8_t{0});
-            std::fill(pass_nrm.begin(), pass_nrm.end(), Vec{0.0, 0.0, 0.0});
-            for_each_active_tri([&](std::size_t i0, std::size_t i1, std::size_t i2) {
-                const Vec c0 = get_xyz_pid(i0);
-                const Vec c1 = get_xyz_pid(i1);
-                const Vec c2 = get_xyz_pid(i2);
-                const Vec fn = cross(sub(c1, c0), sub(c2, c1));
-                pass_nrm[i0] = add(pass_nrm[i0], fn);
-                pass_nrm[i1] = add(pass_nrm[i1], fn);
-                pass_nrm[i2] = add(pass_nrm[i2], fn);
-            });
-            std::size_t n_bad = 0;
-            for_each_active_tri([&](std::size_t i0, std::size_t i1, std::size_t i2) {
+        std::vector<std::size_t> bad_list, smooth_list, nrm_verts, cand_quads;
+        std::vector<double> smooth_new_s;
+
+        auto eval_quad = [&](std::size_t qr, std::size_t qc, int pass, std::vector<BadTri>& out_bad) {
+            auto check_tri = [&](std::size_t i0, std::size_t i1, std::size_t i2) {
                 const Vec& q0 = p0_all[i0];
                 const Vec& q1 = p0_all[i1];
                 const Vec& q2 = p0_all[i2];
@@ -8401,29 +8618,129 @@ void finalize_banded_grid_lock(Grid& grid, const std::vector<double>& s_lo,
                         }
                     }
                 }
-                if (tri_bad) {
-                    ++n_bad;
-                    bad_px[i0] = bad_px[i1] = bad_px[i2] = 1;
-                    if (tri_shrink) shrink_px[i0] = shrink_px[i1] = shrink_px[i2] = 1;
+                if (tri_bad) out_bad.push_back(BadTri{i0, i1, i2, tri_shrink});
+            };
+            const std::size_t a = (qr - 1) * w + qc - 1;
+            const std::size_t b = (qr - 1) * w + qc;
+            const std::size_t cc = qr * w + qc;
+            const std::size_t d = qr * w + qc - 1;
+            const bool ma = grid.mask.data[a] > 0.0;
+            const bool mb = grid.mask.data[b] > 0.0;
+            const bool mc = grid.mask.data[cc] > 0.0;
+            const bool md = grid.mask.data[d] > 0.0;
+            if (ma && mc) {
+                if (mb) check_tri(a, b, cc);
+                if (md) check_tri(cc, d, a);
+            } else if (mb && md) {
+                if (ma) check_tri(d, a, b);
+                if (mc) check_tri(b, cc, d);
+            }
+        };
+
+        const std::size_t max_nt = detail::surface_max_threads(16);
+        std::vector<std::vector<BadTri>> tl_bad(max_nt);
+
+        for (int pass = 0; pass < 48; ++pass) {
+            for (auto& v : tl_bad) v.clear();
+
+            if (pass == 0) {
+                // Full parallel pass 0: compute exact per-vertex normals and find initial bad quads.
+                detail::parallel_chunks(h, 8, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
+                    for (std::size_t r = rb; r < re; ++r) {
+                        for (std::size_t c = 0; c < w; ++c) {
+                            const std::size_t pid = r * w + c;
+                            if (grid.mask.data[pid] > 0.0) pass_nrm[pid] = compute_vertex_normal(r, c);
+                        }
+                    }
+                });
+                detail::parallel_chunks(h - 1, 8, [&](std::size_t tid, std::size_t, std::size_t qb, std::size_t qe) {
+                    auto& out = tl_bad[tid];
+                    for (std::size_t qr = qb + 1; qr <= qe; ++qr) {
+                        for (std::size_t qc = 1; qc < w; ++qc) {
+                            eval_quad(qr, qc, pass, out);
+                        }
+                    }
+                });
+            } else {
+                // Exact active-set frontier: update pass_nrm only within Chebyshev distance <= 1 of
+                // moved pixels and re-evaluate only quads touching those vertices ([pr-1..pr+2]).
+                if (nrm_verts.size() >= 4096) {
+                    detail::parallel_chunks(
+                        nrm_verts.size(), 1024, [&](std::size_t, std::size_t, std::size_t ib, std::size_t ie) {
+                            for (std::size_t i = ib; i < ie; ++i) {
+                                const std::size_t pid = nrm_verts[i];
+                                pass_nrm[pid] = compute_vertex_normal(pid / w, pid % w);
+                            }
+                        });
+                } else {
+                    for (const std::size_t pid : nrm_verts) {
+                        pass_nrm[pid] = compute_vertex_normal(pid / w, pid % w);
+                    }
                 }
-            });
-            if (n_bad == 0) break;
-            smooth_px = bad_px;
-            for (std::size_t r = 0; r < h; ++r) {
-                for (std::size_t c = 0; c < w; ++c) {
-                    const std::size_t pid = r * w + c;
-                    if (!bad_px[pid]) continue;
-                    if (c > 0 && grid.mask.data[pid - 1] > 0.0) smooth_px[pid - 1] = 1;
-                    if (c + 1 < w && grid.mask.data[pid + 1] > 0.0) smooth_px[pid + 1] = 1;
-                    if (r > 0 && grid.mask.data[pid - w] > 0.0) smooth_px[pid - w] = 1;
-                    if (r + 1 < h && grid.mask.data[pid + w] > 0.0) smooth_px[pid + w] = 1;
+                if (cand_quads.size() >= 4096) {
+                    detail::parallel_chunks(
+                        cand_quads.size(), 1024, [&](std::size_t tid, std::size_t, std::size_t ib, std::size_t ie) {
+                            auto& out = tl_bad[tid];
+                            for (std::size_t i = ib; i < ie; ++i) {
+                                const std::size_t qid = cand_quads[i];
+                                eval_quad(qid / w, qid % w, pass, out);
+                            }
+                        });
+                } else {
+                    auto& out = tl_bad[0];
+                    for (const std::size_t qid : cand_quads) {
+                        eval_quad(qid / w, qid % w, pass, out);
+                    }
                 }
             }
-            s_next = s_applied;
-            for (std::size_t r = 0; r < h; ++r) {
-                for (std::size_t c = 0; c < w; ++c) {
-                    const std::size_t pid = r * w + c;
-                    if (!smooth_px[pid] || !(grid.mask.data[pid] > 0.0)) continue;
+
+            std::size_t n_bad = 0;
+            for (const auto& v : tl_bad) n_bad += v.size();
+            if (n_bad == 0) break;
+
+            bad_list.clear();
+            for (const auto& v : tl_bad) {
+                for (const auto& bt : v) {
+                    for (const std::size_t pid : {bt.i0, bt.i1, bt.i2}) {
+                        if (!bad_px[pid]) {
+                            bad_px[pid] = 1;
+                            bad_list.push_back(pid);
+                        }
+                        if (bt.shrink) shrink_px[pid] = 1;
+                    }
+                }
+            }
+
+            smooth_list.clear();
+            for (const std::size_t pid : bad_list) {
+                if (!smooth_px[pid]) {
+                    smooth_px[pid] = 1;
+                    smooth_list.push_back(pid);
+                }
+                const std::size_t r = pid / w;
+                const std::size_t c = pid % w;
+                auto mark_nbr = [&](std::size_t nb) {
+                    if (grid.mask.data[nb] > 0.0 && !smooth_px[nb]) {
+                        smooth_px[nb] = 1;
+                        smooth_list.push_back(nb);
+                    }
+                };
+                if (c > 0) mark_nbr(pid - 1);
+                if (c + 1 < w) mark_nbr(pid + 1);
+                if (r > 0) mark_nbr(pid - w);
+                if (r + 1 < h) mark_nbr(pid + w);
+            }
+
+            smooth_new_s.resize(smooth_list.size());
+            auto calc_smooth = [&](std::size_t ib, std::size_t ie) {
+                for (std::size_t i = ib; i < ie; ++i) {
+                    const std::size_t pid = smooth_list[i];
+                    if (!(grid.mask.data[pid] > 0.0)) {
+                        smooth_new_s[i] = s_applied[pid];
+                        continue;
+                    }
+                    const std::size_t r = pid / w;
+                    const std::size_t c = pid % w;
                     double sum_nbr = 0.0;
                     int cnt_nbr = 0;
                     if (c > 0 && grid.mask.data[pid - 1] > 0.0) { sum_nbr += s_applied[pid - 1]; ++cnt_nbr; }
@@ -8434,16 +8751,71 @@ void finalize_banded_grid_lock(Grid& grid, const std::vector<double>& s_lo,
                                         ? (0.5 * s_applied[pid] + 0.5 * (sum_nbr / static_cast<double>(cnt_nbr)))
                                         : s_applied[pid];
                     if (shrink_px[pid]) s_cand *= 0.85;
-                    s_next[pid] = std::clamp(s_cand, s_lo[pid], s_hi[pid]);
+                    smooth_new_s[i] = std::clamp(s_cand, s_lo[pid], s_hi[pid]);
                 }
+            };
+            if (smooth_list.size() >= 8192) {
+                detail::parallel_chunks(
+                    smooth_list.size(), 2048, [&](std::size_t, std::size_t, std::size_t ib, std::size_t ie) {
+                        calc_smooth(ib, ie);
+                    });
+            } else {
+                calc_smooth(0, smooth_list.size());
             }
-            s_applied.swap(s_next);
-            for (std::size_t pid = 0; pid < pixels; ++pid) {
-                if (!smooth_px[pid] || !(grid.mask.data[pid] > 0.0)) continue;
+
+            for (std::size_t i = 0; i < smooth_list.size(); ++i) {
+                const std::size_t pid = smooth_list[i];
+                if (!(grid.mask.data[pid] > 0.0)) continue;
+                s_applied[pid] = smooth_new_s[i];
                 const Vec p1 = add(p0_all[pid], scale(prev_normals[pid], s_applied[pid]));
                 grid.xyz.data[pid * 3 + 0] = p1[0];
                 grid.xyz.data[pid * 3 + 1] = p1[1];
                 grid.xyz.data[pid * 3 + 2] = p1[2];
+            }
+
+            if (pass + 1 < 48) {
+                nrm_verts.clear();
+                cand_quads.clear();
+                for (const std::size_t pid : smooth_list) {
+                    const std::size_t pr = pid / w;
+                    const std::size_t pc = pid % w;
+                    const std::size_t vr_beg = (pr >= 1) ? (pr - 1) : 0;
+                    const std::size_t vr_end = std::min(pr + 1, h - 1);
+                    const std::size_t vc_beg = (pc >= 1) ? (pc - 1) : 0;
+                    const std::size_t vc_end = std::min(pc + 1, w - 1);
+                    for (std::size_t vr = vr_beg; vr <= vr_end; ++vr) {
+                        for (std::size_t vc = vc_beg; vc <= vc_end; ++vc) {
+                            const std::size_t vid = vr * w + vc;
+                            if (grid.mask.data[vid] > 0.0 && !dirty_v[vid]) {
+                                dirty_v[vid] = 1;
+                                nrm_verts.push_back(vid);
+                            }
+                        }
+                    }
+                    const std::size_t qr_beg = (pr >= 2) ? (pr - 1) : 1;
+                    const std::size_t qr_end = std::min(pr + 2, h - 1);
+                    const std::size_t qc_beg = (pc >= 2) ? (pc - 1) : 1;
+                    const std::size_t qc_end = std::min(pc + 2, w - 1);
+                    for (std::size_t qr = qr_beg; qr <= qr_end; ++qr) {
+                        for (std::size_t qc = qc_beg; qc <= qc_end; ++qc) {
+                            const std::size_t qid = qr * w + qc;
+                            if (!dirty_q[qid]) {
+                                dirty_q[qid] = 1;
+                                cand_quads.push_back(qid);
+                            }
+                        }
+                    }
+                }
+                for (const std::size_t vid : nrm_verts) dirty_v[vid] = 0;
+                for (const std::size_t qid : cand_quads) dirty_q[qid] = 0;
+            }
+
+            for (const std::size_t pid : bad_list) {
+                bad_px[pid] = 0;
+                shrink_px[pid] = 0;
+            }
+            for (const std::size_t pid : smooth_list) {
+                smooth_px[pid] = 0;
             }
         }
     }
@@ -8460,54 +8832,42 @@ void finalize_banded_grid_lock(Grid& grid, const std::vector<double>& s_lo,
     }
     std::vector<Vec> raw_normals(pixels, {0.0, 0.0, 0.0});
     std::vector<std::uint8_t> has_raw(pixels, 0);
-    auto accum_tri = [&](std::size_t i0, std::size_t i1, std::size_t i2) {
-        const Vec p0 = get_xyz_pid(i0);
-        const Vec p1 = get_xyz_pid(i1);
-        const Vec p2 = get_xyz_pid(i2);
-        const Vec fn = cross(sub(p1, p0), sub(p2, p1));
-        raw_normals[i0] = add(raw_normals[i0], fn);
-        raw_normals[i1] = add(raw_normals[i1], fn);
-        raw_normals[i2] = add(raw_normals[i2], fn);
-    };
+    const std::size_t vote_nt = detail::surface_max_threads(16);
+    std::vector<double> tl_vote(vote_nt, 0.0);
     if (h >= 2 && w >= 2) {
-        for (std::size_t r = 1; r < h; ++r) {
-            for (std::size_t c = 1; c < w; ++c) {
-                const std::size_t a = (r - 1) * w + c - 1;
-                const std::size_t b = (r - 1) * w + c;
-                const std::size_t cc = r * w + c;
-                const std::size_t d = r * w + c - 1;
-                const bool ma = grid.mask.data[a] > 0.0;
-                const bool mb = grid.mask.data[b] > 0.0;
-                const bool mc = grid.mask.data[cc] > 0.0;
-                const bool md = grid.mask.data[d] > 0.0;
-                if (ma && mc) {
-                    if (mb) accum_tri(a, b, cc);
-                    if (md) accum_tri(cc, d, a);
-                } else if (mb && md) {
-                    if (ma) accum_tri(d, a, b);
-                    if (mc) accum_tri(b, cc, d);
+        detail::parallel_chunks(h, 8, [&](std::size_t tid, std::size_t, std::size_t rb, std::size_t re) {
+            double lv = 0.0;
+            for (std::size_t r = rb; r < re; ++r) {
+                for (std::size_t c = 0; c < w; ++c) {
+                    const std::size_t pid = r * w + c;
+                    if (!(grid.mask.data[pid] > 0.0)) continue;
+                    const Vec rn = compute_vertex_normal(r, c);
+                    if (norm2(rn) > 1e-24) {
+                        const Vec n = normalize_or(rn, prev_normals[pid]);
+                        raw_normals[pid] = n;
+                        has_raw[pid] = 1;
+                        lv += dot(n, prev_normals[pid]);
+                    }
                 }
             }
-        }
+            tl_vote[tid] = lv;
+        });
     }
     double global_vote = 0.0;
-    for (std::size_t pid = 0; pid < pixels; ++pid) {
-        if (!(grid.mask.data[pid] > 0.0)) continue;
-        if (norm2(raw_normals[pid]) > 1e-24) {
-            const Vec n = normalize_or(raw_normals[pid], prev_normals[pid]);
-            raw_normals[pid] = n;
-            has_raw[pid] = 1;
-            global_vote += dot(n, prev_normals[pid]);
-        }
-    }
+    for (double lv : tl_vote) global_vote += lv;
     const double global_sign = global_vote < 0.0 ? -1.0 : 1.0;
-    for (std::size_t pid = 0; pid < pixels; ++pid) {
-        if (!(grid.mask.data[pid] > 0.0)) continue;
-        const Vec n = has_raw[pid] ? scale(raw_normals[pid], global_sign) : prev_normals[pid];
-        grid.normals.data[pid * 3 + 0] = n[0];
-        grid.normals.data[pid * 3 + 1] = n[1];
-        grid.normals.data[pid * 3 + 2] = n[2];
-    }
+    detail::parallel_chunks(h, 8, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
+        for (std::size_t r = rb; r < re; ++r) {
+            for (std::size_t c = 0; c < w; ++c) {
+                const std::size_t pid = r * w + c;
+                if (!(grid.mask.data[pid] > 0.0)) continue;
+                const Vec n = has_raw[pid] ? scale(raw_normals[pid], global_sign) : prev_normals[pid];
+                grid.normals.data[pid * 3 + 0] = n[0];
+                grid.normals.data[pid * 3 + 1] = n[1];
+                grid.normals.data[pid * 3 + 2] = n[2];
+            }
+        }
+    });
     report.pixels_refined = abs_px.size();
     report.pixel_shift_um_p95 = percentile(abs_px, 0.95);
     if (report.vertices_total == 0) {
@@ -8949,7 +9309,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         const bool user_set_it = fa_has_obj && cfg.at("fibre_align").has("iterations");
         const bool user_set_rt = fa_has_obj && cfg.at("fibre_align").has("rtol");
         if (evidence.fibres.empty() && !user_set_aw) {
-            turn_fa.align_weight = std::min(turn_fa.align_weight, 0.05);
+            turn_fa.align_weight = 0.0;
         }
         if (!user_set_it) turn_fa.iterations = std::max<std::size_t>(turn_fa.iterations, 150);
         if (!user_set_rt) turn_fa.rtol = std::min(turn_fa.rtol, 1e-5);
@@ -9124,6 +9484,14 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             double ct_gain_sum = 0.0;
             double max_delta_sheets_seen = 0.0;
             std::mutex stats_mu;
+            // Share decoded chunk LRU across consecutive Z-slabs only when pixel lock is enabled,
+            // and release cached bricks before finalize_banded_grid_lock allocates lock buffers.
+            std::optional<BrickSampler> ct_slab, prob_slab;
+            if (do_px_lock) {
+                ct_slab.emplace(evidence.ct, evidence.ct_path, evidence.ct_geometry, evidence.ct_cache);
+                prob_slab.emplace(evidence.surface_prob, evidence.surface_prob_path,
+                                  evidence.surface_prob_geometry, evidence.surface_prob_cache);
+            }
 
             // Pre-partition covered pixels into disjoint Z-slabs once before in-place Newton updates
             // so slab-boundary pixels can never be processed twice.
@@ -9360,9 +9728,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                     prefetch_slab_chunks(ct_cache, ct_geo);
                     prefetch_slab_chunks(prob_cache, prob_geo);
 
-                    BrickSampler ct(evidence.ct, evidence.ct_path, evidence.ct_geometry, evidence.ct_cache);
-                    BrickSampler prob(evidence.surface_prob, evidence.surface_prob_path,
-                                      evidence.surface_prob_geometry, evidence.surface_prob_cache);
+                    const BrickSampler& ct = *ct_slab;
+                    const BrickSampler& prob = *prob_slab;
                     const bool scan_vol = ct.valid() || prob.valid();
                     const double min_ct_sp = ct.valid()
                         ? std::min({ct.geometry().spacing[0], ct.geometry().spacing[1], ct.geometry().spacing[2]})
@@ -9514,6 +9881,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             }
             field_vol.wait_prefetch();
             mask_vol.wait_prefetch();
+            ct_slab.reset();
+            prob_slab.reset();
 
             if (do_px_lock) {
                 lock_report.ct_profiles_attempted = ct_attempted.load();

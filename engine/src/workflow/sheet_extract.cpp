@@ -1,4 +1,5 @@
 #include "wf/sheet_extract.hpp"
+#include "wf/chunk_index.hpp"
 #include "wf/fetch.hpp"
 #include "wf/volume_source.hpp"
 #include "wf/arrays.hpp"
@@ -9883,7 +9884,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         // without cylindrical r(theta, Z) overhang projection, then snaps pixels onto the exact
         // full-resolution 1x winding isosurface (with full-res jump_guard_turns & require_mask)
         // and runs global Huber-IRLS Stage-2 CT/probability sheet-locking across Z-slabs.
-        constexpr std::size_t kStitchedMaxPixels = 268'435'456;
+        const std::size_t kStitchedMaxPixels =
+            detail::surface_address_constrained() ? 268'435'456ULL : 1'073'741'824ULL;
         if (sl_opt.enabled) {
             require_arg(sl_opt.surface_side == "mid" || sl_opt.surface_side == "recto" ||
                             sl_opt.surface_side == "verso",
@@ -9931,6 +9933,155 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         for (std::size_t b0 = z_lo; b0 < z_hi; b0 += slab_h) {
             slabs.push_back({b0, std::min(z_hi, b0 + slab_h)});
         }
+
+        auto build_coarse_field_indexed = [&](double lv_min, double lv_max) -> Array {
+            const std::size_t cZ = (nz_tot + coarse_stride - 1) / coarse_stride;
+            const std::size_t cY = (ny_tot + coarse_stride - 1) / coarse_stride;
+            const std::size_t cX = (nx_tot + coarse_stride - 1) / coarse_stride;
+            Array cfield{{cZ, cY, cX}, std::vector<double>(cZ * cY * cX, 0.0), "<f8"};
+
+            const Shape full_shape3{full_field_shape[0], full_field_shape[1], full_field_shape[2]};
+            const auto field_chunks_vec = field_vol.chunks();
+            const bool can_use_chunk_index = (field_chunks_vec.size() == 3);
+            Shape field_chunk_shape{0, 0, 0};
+            if (can_use_chunk_index) {
+                field_chunk_shape = {field_chunks_vec[0], field_chunks_vec[1], field_chunks_vec[2]};
+            }
+            std::optional<ChunkMinMaxIndex> chunk_idx;
+            if (can_use_chunk_index) {
+                chunk_idx = ChunkMinMaxIndex::load_for_zarr(field_path, full_shape3, field_chunk_shape);
+            }
+
+            if (chunk_idx && chunk_idx->is_complete()) {
+                const double tl_min = sn_opt.turn ? turn_level(lv_min, *sn_opt.turn) : lv_min;
+                const double tl_max = sn_opt.turn ? turn_level(lv_max, *sn_opt.turn) : lv_max;
+                const double margin_turns = sn_opt.turn.has_value() ? 2.0 : 1.0;
+                const double bound_a = (std::min(tl_min, tl_max) - margin_turns) * sheet_step;
+                const double bound_b = (std::max(tl_min, tl_max) + margin_turns) * sheet_step;
+                const double raw_lo = std::min(bound_a, bound_b);
+                const double raw_hi = std::max(bound_a, bound_b);
+                const auto active_chunks = chunk_idx->active_chunks_for_range(raw_lo, raw_hi);
+
+                const std::size_t cz_sz = field_chunk_shape[0];
+                const std::size_t cy_sz = field_chunk_shape[1];
+                const std::size_t cx_sz = field_chunk_shape[2];
+                const std::size_t gz = chunk_idx->grid_dims[0];
+                const std::size_t gy = chunk_idx->grid_dims[1];
+                const std::size_t gx = chunk_idx->grid_dims[2];
+
+                std::vector<std::vector<std::size_t>> cz_by_zchunk(gz);
+                for (std::size_t cz = 0; cz < cZ; ++cz) {
+                    const std::size_t fz = z_lo + cz * coarse_stride;
+                    cz_by_zchunk[fz / cz_sz].push_back(cz);
+                }
+
+                for (std::size_t zc = 0; zc < gz; ++zc) {
+                    const auto& cz_list = cz_by_zchunk[zc];
+                    if (cz_list.empty()) continue;
+
+                    std::vector<Shape> active_layer_chunks;
+                    for (std::size_t yc = 0; yc < gy; ++yc) {
+                        const std::size_t fy0 = yc * cy_sz;
+                        const std::size_t fy1 = std::min(ny_tot, fy0 + cy_sz);
+                        const std::size_t cy0 = (fy0 + coarse_stride - 1) / coarse_stride;
+                        const std::size_t cy1 = (fy1 + coarse_stride - 1) / coarse_stride;
+                        if (cy0 >= cy1) continue;
+                        for (std::size_t xc = 0; xc < gx; ++xc) {
+                            const std::size_t fx0 = xc * cx_sz;
+                            const std::size_t fx1 = std::min(nx_tot, fx0 + cx_sz);
+                            const std::size_t cx0 = (fx0 + coarse_stride - 1) / coarse_stride;
+                            const std::size_t cx1 = (fx1 + coarse_stride - 1) / coarse_stride;
+                            if (cx0 >= cx1) continue;
+
+                            const std::size_t flat = (zc * gy + yc) * gx + xc;
+                            if (active_chunks[flat]) {
+                                active_layer_chunks.push_back(Shape{zc, yc, xc});
+                            } else {
+                                const auto& cr = chunk_idx->entries[flat];
+                                const double fill_raw = (static_cast<double>(cr.min_val) > raw_hi)
+                                                            ? static_cast<double>(cr.min_val)
+                                                            : static_cast<double>(cr.max_val);
+                                const double fill_val = fill_raw / sheet_step;
+                                for (std::size_t cz : cz_list) {
+                                    for (std::size_t cy = cy0; cy < cy1; ++cy) {
+                                        double* row = cfield.data.data() + (cz * cY + cy) * cX;
+                                        for (std::size_t cx = cx0; cx < cx1; ++cx) row[cx] = fill_val;
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if (!active_layer_chunks.empty()) {
+                        if (field_cache) field_cache->ensure_chunks(active_layer_chunks);
+                        const std::size_t fz_min = z_lo + cz_list.front() * coarse_stride;
+                        const std::size_t fz_max = z_lo + cz_list.back() * coarse_stride + 1;
+                        detail::parallel_chunks(
+                            active_layer_chunks.size(), 1,
+                            [&](std::size_t, std::size_t, std::size_t a, std::size_t b) {
+                                for (std::size_t idx = a; idx < b; ++idx) {
+                                    const auto cc = active_layer_chunks[idx];
+                                    const std::size_t fy0 = cc[1] * cy_sz;
+                                    const std::size_t fy1 = std::min(ny_tot, fy0 + cy_sz);
+                                    const std::size_t fx0 = cc[2] * cx_sz;
+                                    const std::size_t fx1 = std::min(nx_tot, fx0 + cx_sz);
+                                    const Array sub = load_crop(field_path, {fz_min, fy0, fx0}, {fz_max, fy1, fx1});
+                                    const std::size_t sub_nx = fx1 - fx0;
+                                    const std::size_t sub_ny = fy1 - fy0;
+                                    const std::size_t cy0 = (fy0 + coarse_stride - 1) / coarse_stride;
+                                    const std::size_t cy1 = (fy1 + coarse_stride - 1) / coarse_stride;
+                                    const std::size_t cx0 = (fx0 + coarse_stride - 1) / coarse_stride;
+                                    const std::size_t cx1 = (fx1 + coarse_stride - 1) / coarse_stride;
+                                    for (std::size_t cz : cz_list) {
+                                        const std::size_t lz = (z_lo + cz * coarse_stride) - fz_min;
+                                        for (std::size_t cy = cy0; cy < cy1; ++cy) {
+                                            const std::size_t ly = cy * coarse_stride - fy0;
+                                            double* dst = cfield.data.data() + (cz * cY + cy) * cX;
+                                            const double* src = sub.data.data() + (lz * sub_ny + ly) * sub_nx;
+                                            for (std::size_t cx = cx0; cx < cx1; ++cx) {
+                                                dst[cx] = src[cx * coarse_stride - fx0] / sheet_step;
+                                            }
+                                        }
+                                    }
+                                }
+                            });
+                    }
+                }
+            } else {
+                std::optional<ChunkMinMaxIndex> idx_builder;
+                if (can_use_chunk_index && z_lo == 0 && z_hi == full_field_shape[0]) {
+                    idx_builder = ChunkMinMaxIndex::create_for_zarr(field_path, full_shape3, field_chunk_shape);
+                }
+                for (std::size_t bi = 0; bi < slabs.size(); ++bi) {
+                    const auto [b0, b1] = slabs[bi];
+                    if (bi > 0 && field_cache) field_cache->wait_prefetch();
+                    if (field_cache) field_cache->ensure_crop({b0, 0, 0}, {b1, ny_tot, nx_tot});
+                    const Array slab = load_crop(field_path, {b0, 0, 0}, {b1, ny_tot, nx_tot});
+                    if (bi + 1 < slabs.size() && field_cache) {
+                        field_cache->prefetch_crop({slabs[bi + 1].b0, 0, 0}, {slabs[bi + 1].b1, ny_tot, nx_tot});
+                    }
+                    if (idx_builder) idx_builder->update_from_slab(b0, b1, slab);
+                    for (std::size_t cz = 0; cz < cZ; ++cz) {
+                        const std::size_t fz = z_lo + cz * coarse_stride;
+                        if (fz < b0 || fz >= b1) continue;
+                        const std::size_t lz = fz - b0;
+                        for (std::size_t cy = 0; cy < cY; ++cy) {
+                            const std::size_t fy = cy * coarse_stride;
+                            for (std::size_t cx = 0; cx < cX; ++cx) {
+                                const std::size_t fx = cx * coarse_stride;
+                                cfield.data[(cz * cY + cy) * cX + cx] =
+                                    slab.data[(lz * ny_tot + fy) * nx_tot + fx] / sheet_step;
+                            }
+                        }
+                    }
+                }
+                if (field_cache) field_cache->wait_prefetch();
+                if (idx_builder && idx_builder->is_complete()) {
+                    (void)idx_builder->save_for_zarr(field_path);
+                }
+            }
+            return cfield;
+        };
 
         if (batch_mode) {
             const Path parent = fs::canonical(fs::absolute(output).parent_path());
@@ -10072,34 +10223,17 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                     emit_batch_sheet(li, lv, false, lv_ext, lv_grid, lv_lock, lv_align, {});
                 }
             } else {
-                // 1. Build coarse 3D field ONCE for all levels and all waves.
+                // 1. Build coarse 3D field ONCE for all levels and all waves (using chunk min/max index when available).
                 const std::size_t cZ = (nz_tot + coarse_stride - 1) / coarse_stride;
                 const std::size_t cY = (ny_tot + coarse_stride - 1) / coarse_stride;
                 const std::size_t cX = (nx_tot + coarse_stride - 1) / coarse_stride;
-                Array cfield{{cZ, cY, cX}, std::vector<double>(cZ * cY * cX, 0.0), "<f8"};
-                for (std::size_t bi = 0; bi < slabs.size(); ++bi) {
-                    const auto [b0, b1] = slabs[bi];
-                    if (bi > 0 && field_cache) field_cache->wait_prefetch();
-                    if (field_cache) field_cache->ensure_crop({b0, 0, 0}, {b1, ny_tot, nx_tot});
-                    const Array slab = load_crop(field_path, {b0, 0, 0}, {b1, ny_tot, nx_tot});
-                    if (bi + 1 < slabs.size() && field_cache) {
-                        field_cache->prefetch_crop({slabs[bi + 1].b0, 0, 0}, {slabs[bi + 1].b1, ny_tot, nx_tot});
-                    }
-                    for (std::size_t cz = 0; cz < cZ; ++cz) {
-                        const std::size_t fz = z_lo + cz * coarse_stride;
-                        if (fz < b0 || fz >= b1) continue;
-                        const std::size_t lz = fz - b0;
-                        for (std::size_t cy = 0; cy < cY; ++cy) {
-                            const std::size_t fy = cy * coarse_stride;
-                            for (std::size_t cx = 0; cx < cX; ++cx) {
-                                const std::size_t fx = cx * coarse_stride;
-                                cfield.data[(cz * cY + cy) * cX + cx] =
-                                    slab.data[(lz * ny_tot + fy) * nx_tot + fx] / sheet_step;
-                            }
-                        }
-                    }
+                double lv_min = batch_levels.front();
+                double lv_max = batch_levels.front();
+                for (double lv : batch_levels) {
+                    lv_min = std::min(lv_min, lv);
+                    lv_max = std::max(lv_max, lv);
                 }
-                if (field_cache) field_cache->wait_prefetch();
+                Array cfield = build_coarse_field_indexed(lv_min, lv_max);
 
                 auto build_coarse_geo = [&](std::size_t s) {
                     Geometry cg = field_geo;
@@ -10270,15 +10404,59 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                             if (has_px) active_slabs.push_back(bi);
                         }
 
+                        // Precompute tight padded XY voxel bounds for every active slab so Stage 2a
+                        // only reads the field chunks intersecting the active sheet(s) in this wave.
+                        const double min_sp_xy = std::max(std::min(field_geo.spacing[0], field_geo.spacing[1]), 1e-6);
+                        const std::size_t xy_pad =
+                            static_cast<std::size_t>(std::ceil(
+                                (wave_max_iso_shift + std::max(max_lock_um, 60.0)) / min_sp_xy)) + 4;
+                        struct SlabBox {
+                            Shape lo{0, 0, 0};
+                            Shape hi{0, 0, 0};
+                        };
+                        std::vector<SlabBox> slab_boxes(active_slabs.size());
                         for (std::size_t ai = 0; ai < active_slabs.size(); ++ai) {
                             const std::size_t bi = active_slabs[ai];
                             const auto [b0, b1] = slabs[bi];
                             const std::size_t pad0 = (b0 >= z_lo + z_pad) ? (b0 - z_pad) : z_lo;
                             const std::size_t pad1 = std::min(z_hi, b1 + z_pad);
+                            std::size_t y_min = ny_tot, y_max = 0;
+                            std::size_t x_min = nx_tot, x_max = 0;
+                            for (const auto& slot : wave) {
+                                if (slot.empty) continue;
+                                for (std::size_t pid : slot.slab_pids_all[bi]) {
+                                    const double gx_v = (slot.grid.xyz.data[pid * 3 + 0] - field_geo.origin[0]) / field_geo.spacing[0];
+                                    const double gy_v = (slot.grid.xyz.data[pid * 3 + 1] - field_geo.origin[1]) / field_geo.spacing[1];
+                                    if (!std::isfinite(gx_v) || !std::isfinite(gy_v)) continue;
+                                    const std::size_t ix = static_cast<std::size_t>(
+                                        std::clamp(std::floor(gx_v), 0.0, static_cast<double>(nx_tot - 1)));
+                                    const std::size_t iy = static_cast<std::size_t>(
+                                        std::clamp(std::floor(gy_v), 0.0, static_cast<double>(ny_tot - 1)));
+                                    x_min = std::min(x_min, ix);
+                                    x_max = std::max(x_max, ix);
+                                    y_min = std::min(y_min, iy);
+                                    y_max = std::max(y_max, iy);
+                                }
+                            }
+                            if (y_min <= y_max && x_min <= x_max) {
+                                const std::size_t ylo = (y_min > xy_pad) ? (y_min - xy_pad) : 0;
+                                const std::size_t yhi = std::min(ny_tot, y_max + 1 + xy_pad);
+                                const std::size_t xlo = (x_min > xy_pad) ? (x_min - xy_pad) : 0;
+                                const std::size_t xhi = std::min(nx_tot, x_max + 1 + xy_pad);
+                                slab_boxes[ai] = {{pad0, ylo, xlo}, {pad1, yhi, xhi}};
+                            } else {
+                                slab_boxes[ai] = {{pad0, 0, 0}, {pad1, ny_tot, nx_tot}};
+                            }
+                        }
+
+                        for (std::size_t ai = 0; ai < active_slabs.size(); ++ai) {
+                            const std::size_t bi = active_slabs[ai];
+                            const Shape plo = slab_boxes[ai].lo;
+                            const Shape phi = slab_boxes[ai].hi;
                             Geometry b_geo = field_geo;
-                            b_geo.origin[2] += static_cast<double>(pad0) * field_geo.spacing[2];
-                            const Shape plo{pad0, 0, 0};
-                            const Shape phi{pad1, ny_tot, nx_tot};
+                            b_geo.origin[0] += static_cast<double>(plo[2]) * field_geo.spacing[0];
+                            b_geo.origin[1] += static_cast<double>(plo[1]) * field_geo.spacing[1];
+                            b_geo.origin[2] += static_cast<double>(plo[0]) * field_geo.spacing[2];
                             if (ai > 0) {
                                 if (field_cache) field_cache->wait_prefetch();
                                 if (mask_cache) mask_cache->wait_prefetch();
@@ -10288,11 +10466,10 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                             const Array b_field = load_crop(field_path, plo, phi);
                             const Array b_mask = mask_path.empty() ? Array{} : load_crop(mask_path, plo, phi);
                             if (ai + 1 < active_slabs.size()) {
-                                const auto [nb0, nb1] = slabs[active_slabs[ai + 1]];
-                                const std::size_t np0 = (nb0 >= z_lo + z_pad) ? (nb0 - z_pad) : z_lo;
-                                const std::size_t np1 = std::min(z_hi, nb1 + z_pad);
-                                if (field_cache) field_cache->prefetch_crop({np0, 0, 0}, {np1, ny_tot, nx_tot});
-                                if (mask_cache) mask_cache->prefetch_crop({np0, 0, 0}, {np1, ny_tot, nx_tot});
+                                const Shape nlo = slab_boxes[ai + 1].lo;
+                                const Shape nhi = slab_boxes[ai + 1].hi;
+                                if (field_cache) field_cache->prefetch_crop(nlo, nhi);
+                                if (mask_cache) mask_cache->prefetch_crop(nlo, nhi);
                             }
                             validate_field_array(b_field, b_mask, b_geo);
 
@@ -10483,34 +10660,11 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             grid = rasterize_smooth_grid(extracted.mesh, extracted.normals, pitch_um, kStitchedMaxPixels, rast_cuda_ptr);
             refine_grid_to_sheet(grid, field, b_geo, sheet_step, evidence, sl_opt, lock_report, sn_opt.turn, lock_level, pitch_um);
         } else {
-            // 1. Stream field slabs and build coarse 3D field array for intrinsic global manifold extraction.
+            // 1. Stream field slabs and build coarse 3D field array (using chunk min/max index when available).
             std::size_t cZ = (nz_tot + coarse_stride - 1) / coarse_stride;
             std::size_t cY = (ny_tot + coarse_stride - 1) / coarse_stride;
             std::size_t cX = (nx_tot + coarse_stride - 1) / coarse_stride;
-            Array cfield{{cZ, cY, cX}, std::vector<double>(cZ * cY * cX, 0.0), "<f8"};
-            for (std::size_t bi = 0; bi < slabs.size(); ++bi) {
-                const auto [b0, b1] = slabs[bi];
-                if (bi > 0 && field_cache) field_cache->wait_prefetch();
-                if (field_cache) field_cache->ensure_crop({b0, 0, 0}, {b1, ny_tot, nx_tot});
-                const Array slab = load_crop(field_path, {b0, 0, 0}, {b1, ny_tot, nx_tot});
-                if (bi + 1 < slabs.size() && field_cache) {
-                    field_cache->prefetch_crop({slabs[bi + 1].b0, 0, 0}, {slabs[bi + 1].b1, ny_tot, nx_tot});
-                }
-                for (std::size_t cz = 0; cz < cZ; ++cz) {
-                    const std::size_t fz = z_lo + cz * coarse_stride;
-                    if (fz < b0 || fz >= b1) continue;
-                    const std::size_t lz = fz - b0;
-                    for (std::size_t cy = 0; cy < cY; ++cy) {
-                        const std::size_t fy = cy * coarse_stride;
-                        for (std::size_t cx = 0; cx < cX; ++cx) {
-                            const std::size_t fx = cx * coarse_stride;
-                            cfield.data[(cz * cY + cy) * cX + cx] =
-                                slab.data[(lz * ny_tot + fy) * nx_tot + fx] / sheet_step;
-                        }
-                    }
-                }
-            }
-            if (field_cache) field_cache->wait_prefetch();
+            Array cfield = build_coarse_field_indexed(level, level);
 
             auto build_coarse_geo = [&](std::size_t s) {
                 Geometry cg = field_geo;
@@ -10618,18 +10772,63 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             SlabLockAccum slab_accum;
 
             // Pre-partition covered pixels into disjoint Z-slabs once before in-place Newton updates
-            // so slab-boundary pixels can never be processed twice.
+            // so slab-boundary pixels can never be processed twice, and compute tight padded XY bounds
+            // per active slab so Stage 2a only loads chunks intersecting the active sheet.
             auto slab_pids_all = partition_grid_into_z_slabs(grid, field_geo, z_lo, slab_h, slabs.size());
-
+            std::vector<std::size_t> active_slabs_single;
+            active_slabs_single.reserve(slabs.size());
             for (std::size_t bi = 0; bi < slabs.size(); ++bi) {
+                if (!slab_pids_all[bi].empty()) active_slabs_single.push_back(bi);
+            }
+            const double min_sp_xy_s = std::max(std::min(field_geo.spacing[0], field_geo.spacing[1]), 1e-6);
+            const std::size_t xy_pad_s =
+                static_cast<std::size_t>(std::ceil(
+                    (max_iso_shift + std::max(max_lock_um, 60.0)) / min_sp_xy_s)) + 4;
+            struct SingleSlabBox {
+                Shape lo{0, 0, 0};
+                Shape hi{0, 0, 0};
+            };
+            std::vector<SingleSlabBox> single_boxes(active_slabs_single.size());
+            for (std::size_t ai = 0; ai < active_slabs_single.size(); ++ai) {
+                const std::size_t bi = active_slabs_single[ai];
                 const auto [b0, b1] = slabs[bi];
                 const std::size_t pad0 = (b0 >= z_lo + z_pad) ? (b0 - z_pad) : z_lo;
                 const std::size_t pad1 = std::min(z_hi, b1 + z_pad);
+                std::size_t y_min = ny_tot, y_max = 0;
+                std::size_t x_min = nx_tot, x_max = 0;
+                for (std::size_t pid : slab_pids_all[bi]) {
+                    const double gx_v = (grid.xyz.data[pid * 3 + 0] - field_geo.origin[0]) / field_geo.spacing[0];
+                    const double gy_v = (grid.xyz.data[pid * 3 + 1] - field_geo.origin[1]) / field_geo.spacing[1];
+                    if (!std::isfinite(gx_v) || !std::isfinite(gy_v)) continue;
+                    const std::size_t ix = static_cast<std::size_t>(
+                        std::clamp(std::floor(gx_v), 0.0, static_cast<double>(nx_tot - 1)));
+                    const std::size_t iy = static_cast<std::size_t>(
+                        std::clamp(std::floor(gy_v), 0.0, static_cast<double>(ny_tot - 1)));
+                    x_min = std::min(x_min, ix);
+                    x_max = std::max(x_max, ix);
+                    y_min = std::min(y_min, iy);
+                    y_max = std::max(y_max, iy);
+                }
+                if (y_min <= y_max && x_min <= x_max) {
+                    const std::size_t ylo = (y_min > xy_pad_s) ? (y_min - xy_pad_s) : 0;
+                    const std::size_t yhi = std::min(ny_tot, y_max + 1 + xy_pad_s);
+                    const std::size_t xlo = (x_min > xy_pad_s) ? (x_min - xy_pad_s) : 0;
+                    const std::size_t xhi = std::min(nx_tot, x_max + 1 + xy_pad_s);
+                    single_boxes[ai] = {{pad0, ylo, xlo}, {pad1, yhi, xhi}};
+                } else {
+                    single_boxes[ai] = {{pad0, 0, 0}, {pad1, ny_tot, nx_tot}};
+                }
+            }
+
+            for (std::size_t ai = 0; ai < active_slabs_single.size(); ++ai) {
+                const std::size_t bi = active_slabs_single[ai];
+                const Shape plo = single_boxes[ai].lo;
+                const Shape phi = single_boxes[ai].hi;
                 Geometry b_geo = field_geo;
-                b_geo.origin[2] += static_cast<double>(pad0) * field_geo.spacing[2];
-                const Shape plo{pad0, 0, 0};
-                const Shape phi{pad1, ny_tot, nx_tot};
-                if (bi > 0) {
+                b_geo.origin[0] += static_cast<double>(plo[2]) * field_geo.spacing[0];
+                b_geo.origin[1] += static_cast<double>(plo[1]) * field_geo.spacing[1];
+                b_geo.origin[2] += static_cast<double>(plo[0]) * field_geo.spacing[2];
+                if (ai > 0) {
                     if (field_cache) field_cache->wait_prefetch();
                     if (mask_cache) mask_cache->wait_prefetch();
                 }
@@ -10637,11 +10836,11 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 if (mask_cache) mask_cache->ensure_crop(plo, phi);
                 const Array b_field = load_crop(field_path, plo, phi);
                 const Array b_mask = mask_path.empty() ? Array{} : load_crop(mask_path, plo, phi);
-                if (bi + 1 < slabs.size()) {
-                    const std::size_t np0 = (slabs[bi + 1].b0 >= z_lo + z_pad) ? (slabs[bi + 1].b0 - z_pad) : z_lo;
-                    const std::size_t np1 = std::min(z_hi, slabs[bi + 1].b1 + z_pad);
-                    if (field_cache) field_cache->prefetch_crop({np0, 0, 0}, {np1, ny_tot, nx_tot});
-                    if (mask_cache) mask_cache->prefetch_crop({np0, 0, 0}, {np1, ny_tot, nx_tot});
+                if (ai + 1 < active_slabs_single.size()) {
+                    const Shape nlo = single_boxes[ai + 1].lo;
+                    const Shape nhi = single_boxes[ai + 1].hi;
+                    if (field_cache) field_cache->prefetch_crop(nlo, nhi);
+                    if (mask_cache) mask_cache->prefetch_crop(nlo, nhi);
                 }
                 validate_field_array(b_field, b_mask, b_geo);
 
@@ -10670,8 +10869,10 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                         sn_opt, sl_opt, max_lock_um, total_side_offset,
                         *ct_slab, *prob_slab, s_lo, s_hi, target_arr, data_w, slab_accum);
                 }
-
-                if (use_z_bands) {
+            }
+            if (use_z_bands) {
+                for (std::size_t bi = 0; bi < slabs.size(); ++bi) {
+                    const auto [b0, b1] = slabs[bi];
                     z_bands_json.push_back(Json(Json::Object{
                         {"band_id", json_size(bi)},
                         {"z_range", Json(Json::List{json_size(b0), json_size(b1)})},
@@ -10736,7 +10937,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         const double z_glob_lo = field_geo.origin[2] + static_cast<double>(z_lo) * field_geo.spacing[2];
         const double z_glob_hi = field_geo.origin[2] + static_cast<double>(z_hi - 1) * field_geo.spacing[2];
         const double h_glob_f = std::floor((z_glob_hi - z_glob_lo) / pitch_um) + 1.0;
-        constexpr std::size_t kStitchedMaxPixels = 268'435'456;
+        const std::size_t kStitchedMaxPixels =
+            detail::surface_address_constrained() ? 268'435'456ULL : 1'073'741'824ULL;
         require(std::isfinite(h_glob_f) && h_glob_f >= 1.0 && h_glob_f <= static_cast<double>(kStitchedMaxPixels),
                 "global angular turn grid height exceeds limit");
         const std::size_t h_glob = std::max<std::size_t>(2, static_cast<std::size_t>(h_glob_f));
@@ -11095,7 +11297,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         }
         require(!bands.empty(), "empty Z-band partition");
 
-        constexpr std::size_t kStitchedMaxPixels = 268'435'456;
+        const std::size_t kStitchedMaxPixels =
+            detail::surface_address_constrained() ? 268'435'456ULL : 1'073'741'824ULL;
         struct OvPt { Vec xyz; Vec nrm; double u; double v; Vec ddu; Vec ddv; bool has_tan; };
         double g_u0 = 0.0, g_v0 = 0.0;
         std::size_t prev_b1 = 0;

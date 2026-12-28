@@ -2,6 +2,7 @@
 #include "wf/json.hpp"
 #include "wf/render.hpp"
 #include "wf/sheet_extract.hpp"
+#include "wf/chunk_index.hpp"
 #include "../src/workflow/surface_amg.hpp"
 
 #include <algorithm>
@@ -3121,6 +3122,174 @@ void test_control13_batch_multilevel(const Path& root) {
     std::cout << "control13 PASS: multi-level batch mode (stride 1 & coarse stride 2), write_npy=false, zlib=1\n";
 }
 
+void test_control14_chunk_minmax_index(const Path& root) {
+    const Path dir = root / "c14_chunk_idx";
+    fs::create_directories(dir);
+
+    // 1. Unit test ChunkMinMaxIndex on a synthetic Zarr v2 directory (non-aligned slabs + NaN + tamper).
+    const Path zdir = dir / "field.zarr";
+    fs::create_directories(zdir);
+    const std::size_t nz = 20, ny = 32, nx = 32;
+    const std::size_t cz = 8, cy = 8, cx = 8; // grid: 3 x 4 x 4 = 48 chunks
+    {
+        std::ofstream mf(zdir / ".zarray", std::ios::binary);
+        mf << "{\"chunks\":[8,8,8],\"compressor\":null,\"dtype\":\"<f4\",\"fill_value\":0.0,"
+           << "\"filters\":null,\"order\":\"C\",\"shape\":[20,32,32],\"zarr_format\":2}\n";
+    }
+    // Write raw uncompressed float32 chunks with linear ramp in X: W(z,y,x) = -20.0 + 0.5 * x (range [-20, -4.5])
+    // Put a NaN in chunk (2, 3, 3) to verify non-finite chunks are never skipped.
+    Array full{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+    for (std::size_t z = 0; z < nz; ++z) {
+        for (std::size_t y = 0; y < ny; ++y) {
+            for (std::size_t x = 0; x < nx; ++x) {
+                double v = -20.0 + 0.5 * static_cast<double>(x);
+                if (z == 19 && y == 31 && x == 31) v = std::numeric_limits<double>::quiet_NaN();
+                full.data[(z * ny + y) * nx + x] = v;
+            }
+        }
+    }
+    const std::size_t gz = (nz + cz - 1) / cz, gy = (ny + cy - 1) / cy, gx = (nx + cx - 1) / cx;
+    for (std::size_t iz = 0; iz < gz; ++iz) {
+        for (std::size_t iy = 0; iy < gy; ++iy) {
+            for (std::size_t ix = 0; ix < gx; ++ix) {
+                std::vector<float> buf(cz * cy * cx, 0.0f);
+                for (std::size_t dz = 0; dz < cz; ++dz) {
+                    const std::size_t fz = iz * cz + dz;
+                    if (fz >= nz) continue;
+                    for (std::size_t dy = 0; dy < cy; ++dy) {
+                        const std::size_t fy = iy * cy + dy;
+                        if (fy >= ny) continue;
+                        for (std::size_t dx = 0; dx < cx; ++dx) {
+                            const std::size_t fx = ix * cx + dx;
+                            if (fx >= nx) continue;
+                            buf[(dz * cy + dy) * cx + dx] = static_cast<float>(full.data[(fz * ny + fy) * nx + fx]);
+                        }
+                    }
+                }
+                const std::string key = std::to_string(iz) + "." + std::to_string(iy) + "." + std::to_string(ix);
+                std::ofstream cf(zdir / key, std::ios::binary);
+                cf.write(reinterpret_cast<const char*>(buf.data()), static_cast<std::streamsize>(buf.size() * sizeof(float)));
+            }
+        }
+    }
+
+    auto builder = ChunkMinMaxIndex::create_for_zarr(zdir, {nz, ny, nx}, {cz, cy, cx});
+    check(builder.has_value() && !builder->is_complete(), "control14 builder created unpopulated");
+    // Feed in 2 non-chunk-aligned slabs: [0, 11) and [11, 20)
+    for (const auto& [b0, b1] : std::array<std::pair<std::size_t, std::size_t>, 2>{{{0, 11}, {11, 20}}}) {
+        Array slab{{b1 - b0, ny, nx}, std::vector<double>((b1 - b0) * ny * nx, 0.0), "<f8"};
+        std::copy(full.data.begin() + static_cast<std::ptrdiff_t>(b0 * ny * nx),
+                  full.data.begin() + static_cast<std::ptrdiff_t>(b1 * ny * nx),
+                  slab.data.begin());
+        builder->update_from_slab(b0, b1, slab);
+    }
+    check(builder->is_complete(), "control14 non-aligned slabs must complete index");
+    check(builder->save_for_zarr(zdir), "control14 save_for_zarr succeeded");
+    check(fs::exists(ChunkMinMaxIndex::sidecar_path(zdir)), "control14 sidecar file exists");
+
+    auto loaded = ChunkMinMaxIndex::load_for_zarr(zdir, {nz, ny, nx}, {cz, cy, cx});
+    check(loaded.has_value() && loaded->is_complete(), "control14 load_for_zarr round-trip");
+    // Target [-19.5, -18.5] only hits ix=0 ([-20, -16.5]) + halo ix=1; ix=2 is strictly skipped,
+    // while chunk (2, 3, 3) has NaN so (2, 3, 3) and its 1-chunk halo remain active!
+    const auto active = loaded->active_chunks_for_range(-19.5, -18.5);
+    check(active[(0 * gy + 0) * gx + 0] == 1, "control14 overlapping chunk ix=0 active");
+    check(active[(0 * gy + 0) * gx + 1] == 1, "control14 1-chunk halo ix=1 active");
+    check(active[(0 * gy + 0) * gx + 2] == 0, "control14 far chunk (0,0,2) skipped");
+    check(active[(0 * gy + 0) * gx + 3] == 0, "control14 far chunk (0,0,3) skipped");
+    check(active[(2 * gy + 3) * gx + 3] == 1, "control14 NaN chunk (2,3,3) never skipped");
+
+    // Wrong shape or tampered metadata must cleanly invalidate index.
+    check(!ChunkMinMaxIndex::load_for_zarr(zdir, {nz + 1, ny, nx}, {cz, cy, cx}).has_value(),
+          "control14 mismatched shape rejected");
+    {
+        std::ofstream mf(zdir / ".zarray", std::ios::binary | std::ios::app);
+        mf << " ";
+    }
+    check(!ChunkMinMaxIndex::load_for_zarr(zdir, {nz, ny, nx}, {cz, cy, cx}).has_value(),
+          "control14 tampered metadata SHA-256 rejected");
+
+    // 2. End-to-end extract_sheet parity on a Zarr v2 spiral volume exercising coarse_stride=2:
+    //    First run builds <zarr_dir>.chunk_minmax_v1.bin; second run reads it and skips far chunks.
+    const Path e2e = dir / "e2e";
+    fs::create_directories(e2e);
+    // v_est = 1920 * 1.4 * (36 + 36) = 193,536 > 190,000 => coarse_stride == 2
+    const std::size_t bz = 1920, by = 36, bx = 36;
+    const std::size_t bcz = 480, bcy = 9, bcx_c = 9;
+    const double bsp = 10.0;
+    const double bcx = 18.0 * bsp, bcy_m = 18.0 * bsp;
+    const Path fzarr = e2e / "wf.zarr";
+    fs::create_directories(fzarr);
+    {
+        std::ofstream mf(fzarr / ".zarray", std::ios::binary);
+        mf << "{\"chunks\":[480,9,9],\"compressor\":null,\"dtype\":\"<f4\",\"fill_value\":0.0,"
+           << "\"filters\":null,\"order\":\"C\",\"shape\":[1920,36,36],\"zarr_format\":2}\n";
+    }
+    Array bct{{bz, by, bx}, std::vector<double>(bz * by * bx, 30.0), "<u1"};
+    std::vector<float> bwf(bz * by * bx, 0.0f);
+    for (std::size_t y = 0; y < by; ++y) {
+        for (std::size_t x = 0; x < bx; ++x) {
+            const double dx = static_cast<double>(x) * bsp - bcx;
+            const double dy = static_cast<double>(y) * bsp - bcy_m;
+            const double rr = std::hypot(dx, dy);
+            const double th = std::atan2(dy, dx);
+            const double w = -12.0 + rr / 22.0 + th / (2.0 * kPi);
+            const double d8 = std::abs(w - (-8.0 + th / (2.0 * kPi)));
+            const double ct_v = d8 < 0.2 ? 210.0 : 30.0;
+            for (std::size_t z = 0; z < bz; ++z) {
+                bwf[(z * by + y) * bx + x] = static_cast<float>(w);
+                bct.data[(z * by + y) * bx + x] = ct_v;
+            }
+        }
+    }
+    for (std::size_t iz = 0; iz < bz / bcz; ++iz) {
+        for (std::size_t iy = 0; iy < by / bcy; ++iy) {
+            for (std::size_t ix = 0; ix < bx / bcx_c; ++ix) {
+                std::vector<float> buf(bcz * bcy * bcx_c, 0.0f);
+                for (std::size_t dz = 0; dz < bcz; ++dz)
+                    for (std::size_t dy = 0; dy < bcy; ++dy)
+                        for (std::size_t dx = 0; dx < bcx_c; ++dx)
+                            buf[(dz * bcy + dy) * bcx_c + dx] =
+                                bwf[((iz * bcz + dz) * by + (iy * bcy + dy)) * bx + (ix * bcx_c + dx)];
+                std::ofstream cf(fzarr / (std::to_string(iz) + "." + std::to_string(iy) + "." + std::to_string(ix)),
+                                 std::ios::binary);
+                cf.write(reinterpret_cast<const char*>(buf.data()), static_cast<std::streamsize>(buf.size() * sizeof(float)));
+            }
+        }
+    }
+    save_array(e2e / "ct.npy", bct, "<u1");
+    const Path cfg_p = e2e / "cfg.json";
+    {
+        std::ofstream f(cfg_p);
+        f << "{\n"
+          << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+          << "  \"field\": \"wf.zarr\", \"ct\": \"ct.npy\",\n"
+          << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+          << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+          << "  \"sheet_step\": 1.0, \"level\": -8,\n"
+          << "  \"turn\": {\"umbilicus\": [[" << bcx << "," << bcy_m << ",0],[" << bcx << "," << bcy_m << ","
+          << (static_cast<double>(bz - 1) * bsp) << "]], \"h\": 1, \"phase\": 0},\n"
+          << "  \"flattening\": \"turn-slim\", \"require_mask\": false,\n"
+          << "  \"z_band_planes\": 960, \"pitch_um\": 40.0, \"offsets_um\": [0.0],\n"
+          << "  \"write_npy\": false, \"tiff_compression_level\": 1,\n"
+          << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.25}\n"
+          << "}\n";
+    }
+    // Run 1: builds sidecar index automatically.
+    check(!fs::exists(ChunkMinMaxIndex::sidecar_path(fzarr)), "control14 sidecar absent before run 1");
+    const Json r1 = parse_json(extract_sheet(cfg_p, e2e / "out1"));
+    check(fs::exists(ChunkMinMaxIndex::sidecar_path(fzarr)), "control14 run 1 persisted sidecar index");
+    // Run 2: uses sidecar index to skip far chunks and must match Run 1 identically.
+    const Json r2 = parse_json(extract_sheet(cfg_p, e2e / "out2"));
+    check(r1.at("covered_pixels").size_value() == r2.at("covered_pixels").size_value(),
+          "control14 indexed vs unindexed covered_pixels parity");
+    check(r1.at("vertices").size_value() == r2.at("vertices").size_value(),
+          "control14 indexed vs unindexed vertices parity");
+    check(std::abs(r1.at("sheet_lock").at("ct_gain_mean").number() -
+                   r2.at("sheet_lock").at("ct_gain_mean").number()) < 1e-9,
+          "control14 indexed vs unindexed ct_gain_mean parity");
+    std::cout << "control14 PASS: ChunkMinMaxIndex persistence, invalidation, halo & extract_sheet parity\n";
+}
+
 }  // namespace
 
 int main() {
@@ -3139,6 +3308,7 @@ int main() {
         test_control11_single_turn_flattening(tmp.path);
         test_control12_bricksampler_and_activeset(tmp.path);
         test_control13_batch_multilevel(tmp.path);
+        test_control14_chunk_minmax_index(tmp.path);
         std::cout << "workflow-sheet_extract: PASS\n";
         return 0;
     } catch (const std::exception& e) {

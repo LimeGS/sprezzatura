@@ -323,7 +323,7 @@ void configure_easy(CURL* handle, const std::string& url, Buffer& buffer) {
         require(curl_easy_setopt(handle, option, value) == CURLE_OK, "unsupported libcurl option");
     };
     set(CURLOPT_URL, url.c_str());
-    set(CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_2TLS));
+    (void)curl_easy_setopt(handle, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_2TLS));
     set(CURLOPT_FOLLOWLOCATION, 0L);
 #if defined(LIBCURL_VERSION_NUM) && LIBCURL_VERSION_NUM >= 0x075500
     set(CURLOPT_PROTOCOLS_STR, "https");
@@ -335,8 +335,9 @@ void configure_easy(CURL* handle, const std::string& url, Buffer& buffer) {
     set(CURLOPT_SSL_VERIFYPEER, 1L);
     set(CURLOPT_SSL_VERIFYHOST, 2L);
     set(CURLOPT_NOSIGNAL, 1L);
-    set(CURLOPT_TCP_NODELAY, 1L);
-    set(CURLOPT_BUFFERSIZE, static_cast<long>(512u << 10));
+    (void)curl_easy_setopt(handle, CURLOPT_TCP_NODELAY, 1L);
+    // Performance hint only: libcurl 8.5.x may reject changing CURLOPT_BUFFERSIZE on reused handles.
+    (void)curl_easy_setopt(handle, CURLOPT_BUFFERSIZE, static_cast<long>(512u << 10));
     set(CURLOPT_CONNECTTIMEOUT, 15L);
     set(CURLOPT_TIMEOUT, 300L);
     set(CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(buffer.limit));

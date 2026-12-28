@@ -8,6 +8,9 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+- Add a native two-turn PHerc1447 benchmark with shared streaming cache,
+  a common E24 scalar, turn-slim controls and local E21 strip audits.
+
 - Refine the final turn-slim grid by default and report principal stretch.
   Update fibre weighting and GPU convergence checks. Keep paired material
   fitting and recto edge fitting optional. Add offline full-turn UV fits,

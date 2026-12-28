@@ -1,4 +1,161 @@
 {
+  "e25_native_pair": {
+    "baseline": "de1319824e562ee50d69b93b6b067e70e3923903",
+    "scope": "Two PHerc1447 native sites in -90 and -91. CPU. No continuous turn or whole-turn comparison.",
+    "protocol": "benchmarks/lower_fold/native_pair/PROTOCOL.md",
+    "replay": "benchmarks/lower_fold/native_pair/README.md",
+    "sites": [
+      "D -90",
+      "D -91",
+      "100 -90",
+      "100 -91"
+    ],
+    "rms_percent_raw": [
+      36.598,
+      12.352,
+      4.068,
+      3.89
+    ],
+    "rms_percent_e24": [
+      35.873,
+      12.054,
+      4.294,
+      4.061
+    ],
+    "retained_within_two_voxels_percent": [
+      99.282,
+      99.944,
+      99.48,
+      98.383
+    ],
+    "e21_independent_strips": 1710,
+    "unresolved_after_at_two_voxels": 2052,
+    "blocks_in_plan": 8494,
+    "complete": false,
+    "decision": "Keep experimental. All four p95 edge errors increase. GPU, seams, full output and anatomical coverage remain unverified."
+  },
+  "e24_fold_reconstruction": {
+    "baseline": "e666468216ccdb87dbf5d047513c3e3125d21172",
+    "scope": "PHerc1447 -90 and -91, D only on archived E23 surfaces and local field contours",
+    "protocol": "benchmarks/lower_fold/reconstruction/PROTOCOL.md",
+    "replay": "benchmarks/lower_fold/reconstruction/README.md",
+    "crossing_pairs": [
+      868,
+      0
+    ],
+    "self_pairs": [
+      1171,
+      0
+    ],
+    "odd_ct80_seven_point_pct": {
+      "-90": [
+        83.6446,
+        92.2135
+      ],
+      "-91": [
+        89.4441,
+        94.3925
+      ]
+    },
+    "unique_bright_positions": 20612,
+    "within_two_voxels": 18395,
+    "unresolved": 2217,
+    "whole_sheet_replaced": false,
+    "anatomical_recto_verified": false,
+    "physical_coverage_verified": false,
+    "default_changed": false,
+    "release_qualified": false
+  },
+  "e23_lower_connectivity": {
+    "baseline": "2b0f7ce30a2b397c4a04df5b686ef82b8b59e23a",
+    "scope": "PHerc1447 -90 and -91, lower-fold CT and overlapping extension",
+    "protocol": "benchmarks/lower_fold/connectivity/PROTOCOL.md",
+    "replay": "benchmarks/lower_fold/connectivity/README.md",
+    "unique_crossing_pairs": [
+      2256,
+      1080
+    ],
+    "new_crossings": 0,
+    "new_self_on_changed_faces": 0,
+    "moved_anchors": 10614,
+    "affected_faces": 22033,
+    "ct80": [
+      8429,
+      9181
+    ],
+    "ct80_losses": 280,
+    "stable_endpoint_switches_at_B": [
+      5,
+      0
+    ],
+    "matched_coarse_tangent_conflicts": [
+      1131,
+      1133
+    ],
+    "affected_final_uv_max_pct": 99.523946,
+    "anatomical_recto_verified": false,
+    "physical_coverage_verified": false,
+    "default_changed": false,
+    "release_qualified": false
+  },
+  "e22_lower_fold": {
+    "baseline": "7edeb127505a0f97bc7318c91f8c7998cfa83241",
+    "scope": "PHerc1447 -90 and -91, full width from row 21120, joint native CT crop only",
+    "default_changed": false,
+    "protocol": "benchmarks/lower_fold/PROTOCOL.md",
+    "replay": "benchmarks/lower_fold/README.md",
+    "paired_faces": 139707626,
+    "uv_flips": 0,
+    "local_moves": 4397,
+    "crop_probes": 8480848,
+    "new_ray_losses": 0,
+    "new_ray_ambiguities": 0,
+    "sector_rms_degrees_before_after": [
+      [
+        16.3069,
+        12.9511
+      ],
+      [
+        14.31,
+        12.17
+      ]
+    ],
+    "sector_median_pct_before_after": [
+      [
+        17.3504,
+        13.6786
+      ],
+      [
+        17.71935,
+        13.6467
+      ]
+    ],
+    "crop_orientation": "inconclusive across scales",
+    "maximum_one_percent_met": false,
+    "anatomical_recto_verified": false,
+    "release_qualified": false
+  },
+  "material_fit_experiment": {
+    "main": "62838cfd1f8a75babc9822c1363df62cf464c258",
+    "baseline": "fc5cb6cb100fa3b9ab06285dff7e1c995909b242",
+    "scope": "Eight PHerc1447 CT crops with a fixed recto sampler",
+    "triangles": 480792,
+    "uncut_lower_exclusive": 0.7156,
+    "uncut_upper_inclusive": 0.71652650,
+    "independent_recto_charts": 4649,
+    "single_sheet_pass": false,
+    "gpu_validated": false
+  },
+  "turn_metric": {
+    "baseline": "21bc038843ddd3549f12563992e65f77ca6bbc29",
+    "scope": "Single and batch turn-slim final grid",
+    "status": "experimental",
+    "principal_error_limit": 0.01,
+    "real_crop_passes": 0,
+    "real_crops": 8,
+    "gpu_validated": false,
+    "fixed_fan_verifier": "benchmarks/turn_slim/fan_bound.py"
+  },
   "joint_turns": {
     "baseline": "c851d644eb28039faf5aef7c86dbd4dceec308ae",
     "scope": "opt-in notebook extraction, audit and automatic internal cuts",

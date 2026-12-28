@@ -6,6 +6,29 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- [E25](../../benchmarks/lower_fold/native_pair/README.md) repeats the
+  PHerc1447 native extraction at D and block (100,5,4). The paired CT
+  update reduces continuous RMS at D and raises it in the other block.
+  All four p95 edge errors increase. Keep the update experimental.
+  The full plan has 8,494 candidate blocks. GPU execution, continuous
+  whole-turn flattening and cross-block coverage remain open.
+
+- [E24](../../benchmarks/lower_fold/reconstruction/README.md) reconstructs
+  the two PHerc1447 levels together in zone D. Local proper crossing pairs
+  fall from 868 to zero. Of 20,612 old bright positions, 2,217 remain more
+  than two voxels away. Keep the E23 whole-sheet views. Physical coverage
+  and anatomical identity remain open.
+
+- [E23](../../benchmarks/lower_fold/connectivity/README.md) checks the
+  lower-fold CT and geometry on PHerc1447 turns -90 and -91. Experimental
+  patches remove 1,176 of 2,256 crossing pairs. Layer identity, physical
+  coverage and recto accuracy remain open. Keep production defaults.
+
+- [E22](../../benchmarks/lower_fold/README.md) compares CT fibre directions,
+  three charts and coupled local extraction on the lower sectors of PHerc1447
+  turns -90 and -91. The sector metrics improve. Core orientation remains
+  inconclusive. The 1% maximum fails. Recto accuracy and release qualification
+  remain open. Production defaults stay unchanged.
 - [E21](../../benchmarks/turn_slim/patch_turn.md) retains all E20 faces
   on PHerc1447 w058 and w060. Both continuous fits meet the distribution
   targets with zero new seams. Only the strict strip atlases meet the 1%

@@ -1,0 +1,75 @@
+<!doctype html>
+<html lang="es">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PHerc1447 · Núcleo del pliegue</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#0c1317;color:#eef5f6;font:16px/1.4 system-ui,sans-serif;max-width:1240px;padding:2.5vw}h1{letter-spacing:-.04em;line-height:1.08;margin:4px 0 10px;font-size:clamp(26px,4vw,46px)}h2{font-size:18px;margin:4px 0 10px}p{color:#b6c8d0;margin:6px 0 16px}header{font-size:13px;text-transform:uppercase;letter-spacing:.15em;color:#9ce0cc;font-weight:650}b{font-variant-numeric:tabular-nums}button,.chip{font:inherit;background:#1c2c33;color:inherit;border:1px solid #39515c;border-radius:7px;padding:6px 12px;cursor:pointer}button:hover,button[aria-pressed=true]{background:#315059;color:white}button:disabled{opacity:.25}.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:12px 0}.nav{flex-wrap:nowrap}input{accent-color:#9ce0cc;cursor:pointer}input[type=range]{flex:auto;min-width:40px}.figures{display:grid;grid-template-columns:1fr 1fr;gap:14px}canvas{width:100%;display:block;background:black;border-radius:6px}small{font-size:14px;color:#b6c8d0}#plane{font-size:19px;min-width:90px}#sel{margin-left:auto}footer{border-top:1px solid #32434c;margin-top:16px;padding-top:14px}label{user-select:none}.chip:has(input:not(:checked)){opacity:.65}.chip input{vertical-align:middle;margin:0 3px 2px 0}#meta{font-size:14px;color:#b6c8d0}
+@media(max-width:650px){body{padding:15px}.figures{grid-template-columns:1fr}.chip,button{padding:6px 9px}#sel{margin:0;width:100%}small{font-size:13px}h2{margin:0 0 6px}}
+</style>
+<header>PHerc1447 &nbsp; / &nbsp; Vueltas −90 y −91</header>
+<h1>Núcleo del pliegue inferior</h1>
+<p>Recorré los 129 cortes del CT original. Los dos paneles muestran los mismos vóxeles con distintas mallas.</p>
+<div class="bar nav">
+<b id="plane"></b><button id="back" aria-label="Corte anterior">−</button>
+<input aria-label="Coordenada X del corte" type="range" min="2891" max="3019" value="2931" id="slice">
+<button id="next" aria-label="Corte siguiente">+</button>
+</div>
+<div class="bar"><small>Ir a X</small><button data-x="2931">2931</button><button data-x="2941">2941</button><button data-x="2963">2963</button><button data-x="2981">2981</button>
+<small id="sel"></small></div>
+<div class="bar">
+<label class="chip" style="color:#27e6ec"><input id="n90" type="checkbox" checked> −90</label>
+<label class="chip" style="color:#ffad36"><input id="n91" type="checkbox" checked> −91</label>
+<label class="chip" style="color:#f997c6"><input id="lost" type="checkbox"> Puntos pendientes</label>
+<button id="hide" aria-pressed="false">Solo CT</button>
+</div>
+<div class="figures">
+<div><h2>Antes &nbsp; <small>E23</small></h2><canvas id="a" width="996" height="996"></canvas></div>
+<div><h2>Después &nbsp; <small>E24 local</small></h2><canvas id="b" width="996" height="996"></canvas></div>
+</div>
+<div class="bar"><span id="meta"></span></div>
+<footer><b>Cómo leer la comparación</b>
+<p>Las líneas indican la intersección de cada malla con el plano. La barra blanca mide 100 µm. El centro está en Y = 5146 y Z = 21639. Y aumenta hacia la derecha y Z hacia arriba. Cada vóxel mide 8,64 µm.</p>
+<p>Los círculos marcan los puntos brillantes de E23 a más de dos vóxeles de ambas superficies de E24. Se asignan al corte X más cercano. Hay 2.217 de 20.612 posiciones únicas. La causa puede ser material omitido o una asignación anterior incorrecta.</p>
+<p>E24 usa un único campo para separar ambas vueltas. El ajuste local usa los planos pares. Los impares sirven de control. La prueba cubre la zona D y no demuestra la identidad del recto.</p></footer>
+<script>
+const rows=/*DATA*/null;
+const el=id=>document.getElementById(id), slider=el('slice');
+const bytes=s=>Uint8Array.from(atob(s),c=>c.charCodeAt(0));
+const floats=s=>new Float32Array(bytes(s).buffer);
+const canvas=document.createElement("canvas");
+canvas.width=canvas.height=83;
+const base=canvas.getContext('2d'), im=base.createImageData(83,83);
+function draw(){
+ const x=Number(slider.value), row=rows[x-2891], raw=bytes(row[0]), pts=floats(row[1]);
+ el("plane").textContent="X = "+x;
+ el("sel").textContent=x%2?"Plano impar · control":"Plano par · ajuste";
+ el("back").disabled=x===2891;el("next").disabled=x===3019;
+ document.querySelectorAll('[data-x]').forEach(b=>b.setAttribute('aria-pressed',String(Number(b.dataset.x)===x)));
+ for(let j=0;j<83;j++)for(let i=0;i<83;i++){
+ const v=(raw[(82-j)*83+i]-30)*255/152, k=4*(j*83+i);
+ im.data[k]=im.data[k+1]=im.data[k+2]=v;im.data[k+3]=255;}
+ base.putImageData(im,0,0);
+ for(let i=0;i<2;i++){
+ const ctx=el(i?"b":"a").getContext("2d");
+ ctx.imageSmoothingEnabled=false;ctx.drawImage(canvas,0,0,996,996);
+ ctx.save();ctx.translate(498,498);ctx.scale(12,-12);
+ if(el("hide").getAttribute("aria-pressed")==="false"){
+ for(let k=0;k<2;k++)if(el(k?"n91":"n90").checked){
+ const data=floats(row[2+2*i+k]);ctx.lineWidth=.28;ctx.strokeStyle=k?"#ffad36":"#27e6ec";ctx.lineCap="round";ctx.beginPath();
+ for(let j=0;j<data.length;j+=4){ctx.moveTo(data[j],data[j+1]);ctx.lineTo(data[j+2],data[j+3])}ctx.stroke();}
+ if(el("lost").checked){ctx.lineWidth=.19;ctx.strokeStyle="#ff64b2";ctx.beginPath();
+ for(let j=0;j<pts.length;j+=2){ctx.moveTo(pts[j]+.56,pts[j+1]);ctx.arc(pts[j],pts[j+1],.56,0,2*Math.PI)}ctx.stroke()}}
+ ctx.restore();ctx.fillStyle="#000a";ctx.fillRect(808,944,167,32);ctx.fillStyle="white";ctx.fillRect(822,957,1200/8.64,6);
+ }
+ el("meta").textContent=pts.length/2+" puntos pendientes en este corte   ·   Ventana de 83 × 83 vóxeles   ·   100 µm por barra";
+}
+slider.oninput=draw;
+document.querySelectorAll('[data-x]').forEach(b=>b.onclick=()=>{slider.value=b.dataset.x;draw()});
+el("back").onclick=()=>{slider.stepDown();draw()};el("next").onclick=()=>{slider.stepUp();draw()};
+el("hide").onclick=()=>{const b=el("hide");b.setAttribute("aria-pressed",String(b.getAttribute("aria-pressed")!=="true"));draw()};
+document.querySelectorAll('[type=checkbox]').forEach(b=>b.onchange=draw);
+document.onkeydown=e=>{if(document.activeElement===slider)return;
+if(e.key==="ArrowLeft")el("back").click();if(e.key==="ArrowRight")el("next").click()};
+draw();
+</script></html>

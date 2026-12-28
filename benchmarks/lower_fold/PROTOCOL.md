@@ -1,0 +1,9 @@
+# Lower fold of PHerc1447
+
+Experimental, local CPU replay on the two archived turns. Physical acceptance remains unverified.
+
+* Keep the full width from source row 21120 to the end, at source pitch. Compare the same complete quads and the same diagonal for every arm. Count mask samples without a face separately. Test joint reconstruction only where both the native field and CT are available. Keep the original sample if evidence is insufficient.
+* Estimate horizontal and vertical line directions from CT. Use alternate 128-pixel squares for fitting and verification. Hold out their texture from the fit and from seam selection. Test torsion by the RMS residual direction of the verification windows, modulo 90 degrees after a single global orientation offset. This definition does not count uniform rotation as improvement. Report window counts. Verify by mapped directions in the source domain to avoid raster resampling bias.
+* Compare unchanged UV, fibre-guided UV, cut-only UV and the combination. Include local single and joint re-extractions. Measure local distortion as the larger absolute difference of the two principal scales from one. Report the median, 95th percentile, RMS and maximum. A rotation of an independent chart cannot change this metric. Do not treat a gap as a triangle.
+* Require equal cell counts and physical vertex IDs across UV arms, zero UV flips, and equal XYZ and CT samples for UV-only changes. Measure joint XYZ and CT changes separately. Reject claims about anatomical recto accuracy without independent references. Check an independent CT edge proxy on the same physical samples. Report regressions and the number of samples without evidence.
+* Test a planar lattice, known frame rotations, a severed lattice with duplicated seam vertices, degenerate texture and conflicting layers. Use separate output paths. Never treat an empty set as a passing result.

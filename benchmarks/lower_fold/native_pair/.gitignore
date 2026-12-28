@@ -1,0 +1,5 @@
+*.so
+*.npy
+*.npz
+pherc1447_umbilicus_smooth.json
+field_wsm_fibres.zarr.chunk_minmax_v1.bin

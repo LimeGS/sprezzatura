@@ -91,3 +91,6 @@ $(BIN)/hv_boundaries_test: tests/unit/hv_boundaries_test.cpp benchmarks/hv_bound
 .PHONY: check-hv
 check-hv: $(BIN)/hv_boundaries_test
 	"$(BIN)/hv_boundaries_test"
+
+$(BIN)/recto_native: benchmarks/hv_boundaries/recto_native.cpp $(WORKFLOW) | $(BIN)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 "$<" $(WORKFLOW) $(LDLIBS) -lcurl -lz -ldl -o "$@"

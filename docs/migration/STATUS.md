@@ -6,6 +6,12 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- The [E4 to E8 recto benchmark](../../benchmarks/hv_boundaries/RECTO_RESULTS.md)
+  compares native recto locking and four-depth estimates on PHerc1447.
+  On 6,261 visible CT edges the mean error fell from 26.93 to 10.57 µm for
+  E8 and 10.08 µm for open-only training. Simulated contacts lost to a
+  constant when the seam was erased. Keep physical acceptance off.
+
 - The [dense H/V follow-up](../../benchmarks/hv_boundaries/DENSE_RESULTS.md)
   retested 1,104 transitions against the PHerc1447 CT. Only 41 had both
   bilateral CT support and a dense match. Local error against visible CT gaps

@@ -1,5 +1,8 @@
 # Signed fibre transitions in PHerc1447
 
+See [E4 through E8](RECTO_RESULTS.md) for native recto locking, paired mesh
+errors against visible CT edges and simulated contacts.
+
 See the [dense follow-up](DENSE_RESULTS.md) for the raw CT audit of all 1,104
 transitions and the local surface comparison. The results below describe the
 original sparse trace experiment.

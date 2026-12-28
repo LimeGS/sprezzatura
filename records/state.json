@@ -14,7 +14,13 @@
       "evaluation": "189/11503 CT gaps near a dense V-to-H change. Of 1104 frozen events, 641 matched, 70 had bilateral CT support, 41 had both and 35 had incomplete CT windows.",
       "local_surface": "5265 visible references with eligible fits. Mean absolute error in micrometres was 11.42051 for CT, 11.49199 with V-to-H and 11.72324 with H-to-V."
     },
-    "pending": "Independent fused-interface labels and full repository verification"
+    "recto_alignment": {
+      "baseline": "c31b206e93c08a9c7b33fe2ada9efd1ba8e4d48b",
+      "evidence": ["benchmarks/hv_boundaries/RECTO_PROTOCOL.md", "benchmarks/hv_boundaries/RECTO_RESULTS.md", "benchmarks/hv_boundaries/recto_native.cpp", "benchmarks/hv_boundaries/recto_mesh.py", "benchmarks/hv_boundaries/recto_layers.py", "benchmarks/hv_boundaries/recto_geometry.py", "benchmarks/hv_boundaries/recto_run.py", "benchmarks/hv_boundaries/recto_verify.py", "benchmarks/hv_boundaries/test_recto.py"],
+      "evaluation": "6261 visible edge references on eight native patches, 5407 profile simulations. Local half-height MAE in micrometres was 26.932 native, 10.083 open only, 10.962 E6 with E5 and 10.573 E8.",
+      "scope": "CPU Stage 1 only. No independent anatomical or fused-contact reference. No production changes."
+    },
+    "pending": "Independent physical recto and fused-interface labels and full repository verification"
   },
   "joint_turns": {
     "baseline": "c851d644eb28039faf5aef7c86dbd4dceec308ae",

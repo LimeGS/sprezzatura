@@ -648,6 +648,10 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
         GpuRealSpdSolver s_solver(2 * n, topo.csr, topo.cols, in->precision_mode, true, true, true);
         GpuBuf<double> d_grad_n2(1);
         constexpr double kProx = 1e-5;
+        double sum_area2 = 0.0;
+        for (int fi = 0; fi < nf; ++fi) sum_area2 += in->area2[fi];
+        const double ideal_e = 4.0 * std::max(sum_area2, 1e-12);
+        int small_rel_streak = 0;
         uint32_t iters_done = 0;
         bool converged = false;
 
@@ -697,7 +701,15 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
             }
             const double rel = (e_cur - e_next) / std::max(e_cur, 1.0);
             e_cur = e_next;
-            if (rel <= in->rtol) { converged = true; break; }
+            if (rel <= in->rtol) {
+                ++small_rel_streak;
+                if (e_cur <= 16.0 * ideal_e || (iter >= 20 && small_rel_streak >= 3)) {
+                    converged = true;
+                    break;
+                }
+            } else {
+                small_rel_streak = 0;
+            }
         }
 
         d_uv.download(out->out_uv, static_cast<size_t>(2 * n));

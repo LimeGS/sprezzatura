@@ -10768,17 +10768,21 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
 
             Geometry cgeo = build_coarse_geo(coarse_stride);
             ExtractedSurface c_ext = extract_surface_nets(cfield, {}, cgeo, level, make_coarse_sn(coarse_stride));
-            // Keep coarse 3D manifold inside the direct-Cholesky sweet spot even on full-length scrolls.
+            // Keep coarse 3D manifold inside the direct-Cholesky / GPU-VRAM sweet spot even on wide outer turns.
             if (c_ext.mesh.vertices.size() > 260'000 && cZ >= 12 && cY >= 32 && cX >= 32) {
-                const std::size_t nZ = (cZ + 1) / 2, nY = (cY + 1) / 2, nX = (cX + 1) / 2;
+                const std::size_t dec = (c_ext.mesh.vertices.size() > 1'040'000 && cZ >= 18 && cY >= 48 && cX >= 48) ? 3 : 2;
+                const std::size_t nZ = (cZ + dec - 1) / dec;
+                const std::size_t nY = (cY + dec - 1) / dec;
+                const std::size_t nX = (cX + dec - 1) / dec;
                 Array cfield2{{nZ, nY, nX}, std::vector<double>(nZ * nY * nX, 0.0), "<f8"};
                 for (std::size_t z = 0; z < nZ; ++z)
                     for (std::size_t y = 0; y < nY; ++y)
                         for (std::size_t x = 0; x < nX; ++x)
-                            cfield2.data[(z * nY + y) * nX + x] = cfield.data[((z * 2) * cY + (y * 2)) * cX + (x * 2)];
+                            cfield2.data[(z * nY + y) * nX + x] =
+                                cfield.data[((z * dec) * cY + (y * dec)) * cX + (x * dec)];
                 cfield = std::move(cfield2);
                 cZ = nZ; cY = nY; cX = nX;
-                coarse_stride *= 2;
+                coarse_stride *= dec;
                 cgeo = build_coarse_geo(coarse_stride);
                 c_ext = extract_surface_nets(cfield, {}, cgeo, level, make_coarse_sn(coarse_stride));
             }

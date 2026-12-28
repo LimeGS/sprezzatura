@@ -64,15 +64,24 @@ def sobolev(shape):
     return apply
 
 
-def solve(xyz, mask, normal, lib, iterations, multiscale=False):
+def solve(
+    xyz, mask, normal, lib, iterations, multiscale=False, *, cells=None, seed=None
+):
     v, t = grid(xyz, mask)
     ids = source(xyz, mask, xyz)
+    if cells is not None:
+        if cells.shape != ids.shape or not np.all(
+            (cells == ids).all(1) | (cells == ids[:, [1, 3, 0, 2]]).all(1)
+        ):
+            raise ValueError("Expected either diagonal on each original cell")
+        ids = cells
+        t = np.concatenate([ids[:, [0, 1, 2]], ids[:, [3, 2, 1]]])
     c = differential(v, t)
     pre = 1 / np.sqrt(
         np.maximum(1, np.bincount(t.ravel(), (abs(c) ** 2).ravel(), minlength=len(v)))
     )
     apply = sobolev(mask.shape) if multiscale else lambda z: z * pre
-    uv = raster_uv(mask)
+    uv = raster_uv(mask) if seed is None else seed.copy()
     best = score(xyz, uv, t, normal)
     history = []
     zeros = np.zeros(len(ids), dtype=np.int64)

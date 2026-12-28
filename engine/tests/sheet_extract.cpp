@@ -1,6 +1,7 @@
 #include "wf/arrays.hpp"
 #include "../src/workflow/turn_metric.hpp"
 #include "../src/workflow/material_fit.hpp"
+#include "../src/workflow/recto_edges.hpp"
 #include "wf/json.hpp"
 #include "wf/render.hpp"
 #include "wf/sheet_extract.hpp"
@@ -3003,6 +3004,29 @@ void test_control12_bricksampler_and_activeset(const Path& root) {
     std::cout << "control12 PASS: BrickSampler sparse negative/fractional fill + active-set lock guard\n";
 }
 
+void test_recto_profiles() {
+    using recto_edges::measure;
+    recto_edges::Profile x{};
+    std::fill(x.begin() + 13, x.begin() + 19, 160.0);
+    auto p = measure(x, 80);
+    check(p && p->contains_origin && p->recto == -2.5 && p->verso == 3.5, "recto opposed half heights");
+    std::fill(x.begin() + 5, x.begin() + 10, 220.0);
+    p = measure(x, 80);
+    check(p && p->recto == -2.5 && p->gap_lower_bound == 2, "recto avoids brighter adjacent band");
+    x[11] = 150;
+    check(!measure(x, 80), "recto rejects contact");
+    x[11] = std::numeric_limits<double>::quiet_NaN();
+    check(!measure(x, 80), "recto rejects invalid samples");
+    x.fill(0);
+    std::fill(x.begin() + 11, x.begin() + 14, 160.0);
+    p = measure(x, 80);
+    check(p && !p->contains_origin, "recto reports source outside band");
+    std::fill(x.begin() + 17, x.begin() + 20, 160.0);
+    check(!measure(x, 80), "recto rejects tied bands");
+    x.fill(160);
+    check(!measure(x, 80), "recto rejects profiles without edges");
+}
+
 // Control 13: Verify multi-level batch mode (levels, level_range, batch_size, write_npy=false,
 // tiff_compression_level=1), empty-level resilience, exact single-vs-batch parity, and validation.
 void test_control13_batch_multilevel(const Path& root) {
@@ -3157,6 +3181,49 @@ void test_control13_batch_multilevel(const Path& root) {
         }
         verify_tifxyz(d1 / "out_batch" / "sheet-0000" / "tifxyz");
         verify_tifxyz(d1 / "out_batch" / "sheet-0001" / "tifxyz");
+
+        // Native recto mode uses the same field, with one isolated CT band.
+        Array isolated = ct;
+        for (std::size_t i = 0; i < isolated.data.size(); ++i) {
+            const double dx = static_cast<double>(i % nx) * sp - cx;
+            const double dy = static_cast<double>((i / nx) % ny) * sp - cy;
+            isolated.data[i] = std::abs(std::hypot(dx, dy) - 100.0) < 21.0 ? 180 : 0;
+        }
+        save_array(d1 / "isolated.npy", isolated);
+        auto recto_recipe = [&](const std::string& name, const std::string& mode, bool pixel, int stride) {
+            Json::Object obj = read_json(write_s1_cfg(name, R"("level": 0)")).object();
+            obj["ct"] = Json(std::string("isolated.npy"));
+            obj["turn_metric"] = Json(Json::Object{{"coarse_stride", Json(Json::Number{std::to_string(stride)})}});
+            obj["sheet_lock"] = Json(Json::Object{
+                {"surface_side", Json(std::string("recto"))}, {"pixel_lock", Json(pixel)}, {"recto_edges", Json(mode)}});
+            std::ofstream(d1 / name) << Json(std::move(obj)).dump();
+            return d1 / name;
+        };
+        check(!ref0.at("sheet_lock").has("recto_edges"), "legacy output must omit recto diagnostics");
+        for (const std::string mode : {"pair", "guarded"}) {
+            const auto config = recto_recipe(mode + ".json", mode, false, 1);
+            const auto out = parse_json(extract_sheet(config, d1 / ("out_" + mode)));
+            const auto& lock = out.at("sheet_lock");
+            const auto& record = lock.at("recto_edges");
+            check(record.at("mode").str() == mode && record.at("pairs").size_value() > 0 &&
+                  record.at("moved").size_value() > 0 && record.at("thickness_median_um").number() > 25 &&
+                  lock.at("pixels_refined").size_value() == 0, "native opposed edges with no pixel relock");
+            check(out.at("faces").size_value() == ref0.at("faces").size_value(), "recto preserves face count");
+            check((mode == "guarded") == (record.at("perimeter_pinned").size_value() > 0),
+                  "guarded mode pins the perimeter");
+        }
+        for (const auto& cfg : {recto_recipe("bad_pixel.json", "pair", true, 1),
+                                recto_recipe("bad_stride.json", "guarded", false, 2),
+                                recto_recipe("bad_mode.json", "unknown", false, 1)}) {
+            bool rejected = false;
+            const Path destination = d1 / ("bad_" + cfg.filename().string());
+            try {
+                (void)extract_sheet(cfg, destination);
+            } catch (const std::invalid_argument& e) {
+                rejected = std::string(e.what()).find("recto_edges") != std::string::npos;
+            }
+            check(rejected && !fs::exists(destination), "reject unsupported native recto configuration");
+        }
 
         // Descending level_range [1, 0] preserves requested order.
         const Json bat_desc = parse_json(extract_sheet(
@@ -3485,6 +3552,7 @@ int main() {
     try {
         TempDir tmp("all");
         test_turn_metric();
+        test_recto_profiles();
         test_control1_surface_nets();
         test_control2_multiturn_spiral();
         test_control3_sheet_lock(tmp.path);

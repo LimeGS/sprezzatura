@@ -14,6 +14,7 @@
 #include "surface_pool.hpp"
 #include "turn_metric.hpp"
 #include "material_fit.hpp"
+#include "recto_edges.hpp"
 #include "surface_amg.hpp"
 #include "surface_cuda_loader.hpp"
 #include "surface_solver.hpp"
@@ -4643,12 +4644,13 @@ double tri_rel_stretch_parts(const Vec& q0, const Vec& q1, const Vec& q2,
 
 }  // namespace
 
-SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
+static SheetLockReport lock_mesh_impl(Mesh& mesh, std::vector<Vec>& normals,
                                    const Array& field, const Geometry& field_geometry,
                                    double sheet_step, const SheetEvidence& evidence,
                                    const SheetLockOptions& opt,
                                    const std::optional<TurnOptions>& turn,
-                                   std::optional<double> target_level) {
+                                   std::optional<double> target_level,
+                                   recto_edges::Report* recto) {
     validate_field_array(field, {}, field_geometry);
     require_arg(std::isfinite(sheet_step) && sheet_step > 0.0, "sheet_step must be positive");
     require_arg(opt.surface_side == "mid" || opt.surface_side == "recto" || opt.surface_side == "verso",
@@ -4894,6 +4896,9 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
     std::vector<std::uint8_t> ct_hit(nv, 0), fib_hit(nv, 0), peak_clamped(nv, 0);
     std::vector<std::uint8_t> ct_attempted(nv, 0), ct_measured(nv, 0);
     std::vector<double> ct_gain(nv, 0.0);
+    const bool guard = recto && recto->guarded;
+    std::vector<double> thickness(recto ? nv : 0), gap(recto ? nv : 0);
+    std::vector<std::uint8_t> outside(recto ? nv : 0), conflicts(recto ? nv : 0);
     std::vector<double> hv_diff(nv, std::numeric_limits<double>::quiet_NaN());
     const double fibre_r2 = fibre_radius * fibre_radius;
     report.surface_side = opt.surface_side;
@@ -4923,6 +4928,76 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
             s_hi[i] = hi;
             if (hi - lo < 1e-9) continue;
 
+            if (recto) {
+                // E16. Keep both edges on a single normal and use the field only to
+                // orient the profile and limit travel. A fibre maximum lies inside
+                // the material and must not replace either density edge.
+                ct_attempted[i] = 1;
+                s_lo[i] = s_hi[i] = 0;
+                double value = 0;
+                Vec grad{};
+                if (!sample_field_grad(field, field_geometry, p0, value, grad)) continue;
+                const double alignment = dot(grad, n);
+                if (!(std::abs(alignment) > 1e-12)) continue;
+                const double sign = alignment > 0 ? 1.0 : -1.0;
+                recto_edges::Profile profile{};
+                bool complete = true;
+                for (std::size_t j = 0; j < profile.size(); ++j) {
+                    const double d = (static_cast<double>(j) - 15.0) * sign * min_ct_sp;
+                    if (!ct.sample(add(p0, scale(n, d)), ct_state, profile[j])) {
+                        complete = false;
+                        break;
+                    }
+                }
+                if (!complete) continue;
+                ct_measured[i] = 1;
+                const auto pair = recto_edges::measure(profile, recto->threshold);
+                if (!pair) continue;
+                const double r = pair->recto * min_ct_sp, v = pair->verso * min_ct_sp;
+                thickness[i] = v - r;
+                gap[i] = pair->gap_lower_bound * min_ct_sp;
+                if (!fibre_grid.empty() && opt.fibre_weight > 0) {
+                    d_h.clear();
+                    d_v.clear();
+                    fibre_grid.query_box(p0, std::hypot(fibre_radius, std::max(std::abs(r), std::abs(v))),
+                                         [&](const FibrePointSample& sp) {
+                        const Vec rel = sub(sp.pos, p0);
+                        const double dn = dot(rel, n);
+                        if (sign * dn < r || sign * dn > v || norm2(sub(rel, scale(n, dn))) > fibre_r2) return;
+                        (sp.family == 0 ? d_v : d_h).push_back(dn);
+                    });
+                    if (!d_h.empty() && !d_v.empty()) {
+                        hv_diff[i] = median_inplace(d_h) - median_inplace(d_v);
+                        conflicts[i] = sign * hv_diff[i] > 0.5 * min_ct_sp;
+                    }
+                }
+                // E17. Reject conflicts, gaps and movements past the selected edge.
+                // This interval also constrains every later IRLS and anti-fold update.
+                double shift = std::clamp(sign * r, lo, hi);
+                outside[i] = !pair->contains_origin;
+                if (guard) {
+                    if (conflicts[i] || outside[i]) continue;
+                    // Check the segment at quarter-voxel spacing. Stay above the
+                    // threshold until the final edge transition. A second bright
+                    // run, even inside the allowed phase window, is a different band.
+                    const int steps = std::max(1, static_cast<int>(std::ceil(4 * std::abs(shift) / min_ct_sp)));
+                    double prev = 0, intensity = 0;
+                    for (int j = 1; j <= steps; ++j) {
+                        const double t = (static_cast<double>(j) / steps) * shift;
+                        if (!ct.sample(add(p0, scale(n, t)), ct_state, intensity) || intensity < recto->threshold) break;
+                        prev = t;
+                    }
+                    shift = prev;
+                }
+                s_lo[i] = std::min(0.0, shift);
+                s_hi[i] = std::max(0.0, shift);
+                peak_clamped[i] = shift != sign * r;
+                target[i] = shift;
+                obs_w[i] = opt.ct_weight;
+                ct_hit[i] = 1;
+                fib_hit[i] = std::isfinite(hv_diff[i]);
+                continue;
+            }
             // Decouple CT profile measurement window from the applied shift clamp so a
             // strict displacement bound (e.g. 0.005 turns) still samples >= 3 CT points.
             const double scan_sheets = std::max(opt.max_shift_sheets, 0.35);
@@ -5063,6 +5138,33 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
         }
     }
 
+    if (recto) {
+        std::vector<double> widths, gaps;
+        std::vector<std::size_t> degree(nv), incidence(nv);
+        for (const auto& e : edges) {
+            ++degree[e[0]];
+            ++degree[e[1]];
+        }
+        for (const auto& face : mesh.faces) for (auto i : face) ++incidence[i];
+        for (std::size_t i = 0; i < nv; ++i) {
+            if (thickness[i] > 0) {
+                widths.push_back(thickness[i]);
+                gaps.push_back(gap[i]);
+            }
+            recto->outside += outside[i];
+            recto->hv_conflicts += conflicts[i];
+            if (guard && degree[i] != incidence[i]) {
+                ++recto->perimeter;
+                s_lo[i] = s_hi[i] = target[i] = obs_w[i] = 0;
+                ct_hit[i] = fib_hit[i] = 0;
+            }
+        }
+        recto->pairs = widths.size();
+        if (!widths.empty()) {
+            recto->thickness_median_um = percentile(widths, 0.5);
+            recto->gap_lower_median_um = percentile(gaps, 0.5);
+        }
+    }
     std::vector<double> edge_w(edges.size(), 1.0);
     if (!edges.empty()) {
         const std::size_t ne = edges.size();
@@ -5529,9 +5631,38 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
                     }
                 });
             }
+            if (recto) {
+                // A pinned neighbour can leave a residual violation after
+                // smoothing. Backtrack only offending faces. Recheck the
+                // full mesh since adjacent triangles share the moved points.
+                for (int pass = 0; scan_bad_faces(48) != 0; ++pass) {
+                    require(pass < 48, "recto_edges could not satisfy the native mesh guards");
+                    std::fill(bad_v.begin(), bad_v.end(), std::uint8_t{0});
+                    for (std::size_t fi = 0; fi < nf; ++fi) {
+                        if (face_flag[fi]) {
+                            for (auto i : mesh.faces[fi]) bad_v[i] = 1;
+                        }
+                    }
+                    for (std::size_t i = 0; i < nv; ++i) {
+                        if (!bad_v[i]) continue;
+                        s_applied[i] *= 0.5;
+                        mesh.vertices[i] = add(p0_all[i], scale(n_all[i], s_applied[i]));
+                    }
+                }
+            }
         }
     }
 
+    if (recto) {
+        BrickSampler::ReaderState state;
+        for (std::size_t i = 0; i < nv; ++i) {
+            if (s_applied[i] == 0) continue;
+            ++recto->moved;
+            double before = 0, after = 0;
+            if (ct.sample(p0_all[i], state, before) && ct.sample(mesh.vertices[i], state, after))
+                ct_gain[i] = after - before;
+        }
+    }
     std::vector<double> abs_shifts(nv, 0.0);
     std::vector<double> max_ds_v(nv, 0.0);
     lk_pool.parallel_chunks(nv, 4096, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
@@ -5609,6 +5740,16 @@ SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
         report.side_orientation_status = "unassessed";
     }
     return report;
+}
+
+SheetLockReport lock_mesh_to_sheet(Mesh& mesh, std::vector<Vec>& normals,
+                                   const Array& field, const Geometry& field_geometry,
+                                   double sheet_step, const SheetEvidence& evidence,
+                                   const SheetLockOptions& opt,
+                                   const std::optional<TurnOptions>& turn,
+                                   std::optional<double> target_level) {
+    return lock_mesh_impl(mesh, normals, field, field_geometry, sheet_step, evidence, opt,
+                          turn, target_level, nullptr);
 }
 
 static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& normals,
@@ -9538,6 +9679,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
     }
 
     SheetLockOptions sl_opt;
+    std::optional<recto_edges::Report> recto;
     if (cfg.has("sheet_lock")) {
         const auto& sl = cfg.at("sheet_lock");
         if (sl.is_bool()) {
@@ -9548,9 +9690,21 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                         "ct_sigma_um", "sample_step_um", "ct_weight", "prob_weight", "fibre_weight",
                         "smoothness", "huber_um", "irls_iterations", "anchor_weight",
                         "surface_side", "side_offset_um", "fibre_lateral_radius_um",
+                        "recto_edges", "recto_threshold",
                         "pixel_lock", "pixel_max_shift_um", "pixel_smoothness", "pixel_iterations",
                         "pixel_max_stretch", "anti_fold_min_cos", "mesh_max_stretch"},
                        "sheet_lock");
+            if (sl.has("recto_edges")) {
+                const auto mode = sl.at("recto_edges").str();
+                require_arg(mode == "pair" || mode == "guarded", "recto_edges must be pair or guarded");
+                recto.emplace();
+                recto->guarded = mode == "guarded";
+                recto->threshold = read_number(sl, "recto_threshold", 80.0);
+                require_arg(std::isfinite(recto->threshold) && recto->threshold > 0,
+                            "recto_threshold must be positive and finite");
+            } else {
+                require_arg(!sl.has("recto_threshold"), "recto_threshold requires recto_edges");
+            }
             sl_opt.enabled = read_bool(sl, "enabled", sl_opt.enabled);
             sl_opt.max_shift_sheets = read_number(sl, "max_shift_sheets", sl_opt.max_shift_sheets);
             sl_opt.max_shift_um = read_number(sl, "max_shift_um", sl_opt.max_shift_um);
@@ -9747,6 +9901,18 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         require_arg(metric_options.limit > 0 && metric_options.limit < 1, "turn_metric.limit must be in (0,1)");
         require_arg(requested_stride <= 24, "turn_metric.coarse_stride exceeds 24");
     }
+    if (recto) {
+        require_arg(effective_flattening == "turn-slim" && !batch_mode && !ct_path.empty() && prob_path.empty() &&
+                    sl_opt.enabled && !sl_opt.pixel_lock && sl_opt.surface_side == "recto" && sl_opt.side_offset_um == 0,
+                    "recto_edges requires single-level turn-slim with CT, no surface probability, "
+                    "active recto sheet_lock, pixel_lock=false and zero side offset");
+        require_arg(sl_opt.max_shift_sheets > 0 && sl_opt.max_shift_sheets < 0.5 && sl_opt.max_shift_um > 0 &&
+                    sl_opt.min_pitch_um > 0 && sl_opt.max_pitch_um >= sl_opt.min_pitch_um &&
+                    sl_opt.anti_fold_min_cos > 0 && sl_opt.mesh_max_stretch > 0 &&
+                    sl_opt.ct_weight > 0 && sl_opt.smoothness >= 0 && sl_opt.anchor_weight > 0 &&
+                    sl_opt.sample_step_um == 0, "recto_edges requires standard step, positive CT and anchor weights, "
+                    "nonnegative smoothness, valid pitch, positive bounds below half a turn and active mesh guards");
+    }
     const bool use_spiral_turn = (effective_flattening != "fibre-slim");
     if (use_spiral_turn) {
         require_arg(sn_opt.turn.has_value() && !sn_opt.multi_turn && !joint,
@@ -9814,7 +9980,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         const double ds_eff = sl_opt.sample_step_um > 0.0 ? sl_opt.sample_step_um : 0.5 * min_vsp;
         const double min_scan_half_um = std::max(3.5 * ds_eff, 2.0 * sl_opt.ct_sigma_um);
         const double lock_pad = sl_opt.enabled
-            ? (std::max(sl_opt.max_shift_um, min_scan_half_um) +
+            ? (std::max({sl_opt.max_shift_um, min_scan_half_um, recto ? 15.0 * min_vsp : 0.0}) +
                (sl_opt.pixel_lock ? sl_opt.pixel_max_shift_um : 0.0) +
                std::abs(sl_opt.side_offset_um))
             : 0.0;
@@ -10063,7 +10229,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
     };
 
     auto build_lock_json = [&](const SheetLockReport& lr) -> Json {
-        return Json(Json::Object{
+        Json::Object result{
             {"enabled", Json(sl_opt.enabled)},
             {"surface_side", Json(lr.surface_side)},
             {"ct_profiles_attempted", json_size(lr.ct_profiles_attempted)},
@@ -10083,7 +10249,22 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             {"ct_gain_mean", json_num(lr.ct_gain_mean)},
             {"pixels_refined", json_size(lr.pixels_refined)},
             {"pixel_shift_um_p95", json_num(lr.pixel_shift_um_p95)},
-        });
+        };
+        if (recto) {
+            result.emplace("recto_edges", Json(Json::Object{
+                {"mode", Json(std::string(recto->guarded ? "guarded" : "pair"))},
+                {"direction", Json(std::string("negative-W"))},
+                {"threshold", json_num(recto->threshold)},
+                {"pairs", json_size(recto->pairs)},
+                {"hv_conflicts", json_size(recto->hv_conflicts)},
+                {"outside", json_size(recto->outside)},
+                {"perimeter_pinned", json_size(recto->perimeter)},
+                {"moved", json_size(recto->moved)},
+                {"thickness_median_um", json_num(recto->thickness_median_um)},
+                {"gap_lower_median_um", json_num(recto->gap_lower_median_um)},
+            }));
+        }
+        return Json(std::move(result));
     };
 
     auto build_align_json = [&](const FibreAlignReport& ar) -> Json {
@@ -10158,6 +10339,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             require_arg((nz_tot-1)/coarse_stride >= 1 && (ny_tot-1)/coarse_stride >= 1 &&
                         (nx_tot-1)/coarse_stride >= 1, "turn_metric.coarse_stride leaves no cells");
         }
+        require_arg(!recto || coarse_stride == 1, "recto_edges requires turn_metric.coarse_stride=1");
         FibreAlignOptions turn_fa = fa_opt;
         const bool fa_has_obj = cfg.has("fibre_align") && cfg.at("fibre_align").is_object();
         const bool user_set_aw = fa_has_obj && cfg.at("fibre_align").has("align_weight");
@@ -10902,8 +11084,9 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             extracted = extract_band(field, mask, b_geo);
             if (ct_cache) ensure_surface_chunks(ct_cache, ct_geo, extracted.mesh);
             if (prob_cache) ensure_surface_chunks(prob_cache, prob_geo, extracted.mesh);
-            lock_report = lock_mesh_to_sheet(
-                extracted.mesh, extracted.normals, field, b_geo, sheet_step, evidence, sl_opt, sn_opt.turn, lock_level);
+            lock_report = lock_mesh_impl(
+                extracted.mesh, extracted.normals, field, b_geo, sheet_step, evidence, sl_opt, sn_opt.turn, lock_level,
+                recto ? &*recto : nullptr);
             align_report = flatten_turn(extracted.mesh, extracted.normals);
             if (align_report.components > 1 || extracted.normals.size() != extracted.mesh.vertices.size()) {
                 extracted.normals = compute_smooth_normals(extracted.mesh, 2, &field, &b_geo);

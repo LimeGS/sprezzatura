@@ -458,3 +458,75 @@ Check the sheet-lock receipt before interpreting anatomical accuracy.
 The [material experiments](../../../benchmarks/turn_slim/material.md)
 also include offline forward UV and cut atlas solvers. These solvers do
 not change the default CLI renderer.
+
+## Experimental opposed CT edges
+
+For the E16 and E17 experiments, merge these settings into a single-level
+turn recipe with calibrated CT. Omit both new keys for the previous path.
+
+```json
+{
+  "flattening": "turn-slim",
+  "turn_metric": {"coarse_stride": 1},
+  "sheet_lock": {
+    "enabled": true,
+    "surface_side": "recto",
+    "recto_edges": "guarded",
+    "recto_threshold": 80,
+    "pixel_lock": false
+  }
+}
+```
+
+Use `pair` for E16 and `guarded` for E17. Both operate on the native mesh
+before flattening. They require a unit field stride, no probability volume,
+no side offset, automatic step size, active mesh guards and a positive phase
+limit below half a turn. A unit stride can require more RAM than the automatic
+stride. Use a crop first. Batch extraction and a second density lock are
+unsupported. CT uses the existing resident or chunked reader.
+
+The signed profile has 31 samples separated by the smallest CT spacing,
+from −15 to +15 along the increasing-field normal. The profile uses the
+negative-W edge as the recto hypothesis. The field sign and the inferred
+side need independent confirmation for each scan. The default threshold
+is 80 on the tested 8-bit CT. Recalibrate this positive intensity threshold
+for other scans.
+
+The estimator selects the nearest unambiguous band center within three
+samples. It requires at least three bright samples and two dark samples
+on each side. It interpolates both half heights against the local background.
+The minimum contrast is 35 at threshold 80. It scales linearly with the
+configured threshold. The accepted thickness is two to fourteen sample
+spacings. Unsupported vertices stay fixed. The native solver regularizes
+the displacements, bounded between zero and each proposed edge. The
+existing phase, stretch and normal checks remain active.
+
+Guarded mode also requires the starting point inside the fitted band.
+It pins the mesh perimeter and rejects conflicting H/V medians in that
+band when H lies more than half a sample toward increasing W from V.
+It samples motion in steps of at most one quarter of a CT spacing,
+stopping before a dark sample. These local guards do not establish global
+sheet identity. This mode does not jointly reconstruct adjacent turns.
+
+The `sheet_lock.recto_edges` receipt reports the threshold, direction,
+observed pairs, median thickness and median lower bound on the smaller dark
+gap. Those estimates precede motion. Counts of conflicts, outside origins
+and pinned perimeter vertices can overlap. The `moved` count measures final
+native mesh motion. The raster can differ in shape and physical support
+after flattening. Compare both surfaces with fixed physical rays and check
+the exported metric before using any candidate.
+
+For the paired PHerc1447 study, use a parent with one folder per crop
+and a sibling extraction recipe for each folder. Run the following command
+with a new output path, using the same CPU build for the three extractions.
+
+```sh
+python benchmarks/turn_slim/recto_native.py "$BASE" "$OUT" --cli "$CLI"
+```
+
+The benchmark compares native OBJ motion to unlocked Surface Nets at
+identical vertex indices. It also compares the new raster to the original
+export on the original CT rays. The two measurements have different
+reference surfaces. Each crop uses the 8-bit threshold of 80. Native mode
+backs off residual stretch and orientation violations on each offending
+face. It fails extraction if the backtracking budget is exhausted.

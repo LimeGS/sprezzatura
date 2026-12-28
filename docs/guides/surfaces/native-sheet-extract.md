@@ -411,3 +411,50 @@ Zero frame smoothing passes preserve raw measurements.
 To test if an intact triangulation can meet a requested maximum, use the
 [fan certificate](../../../benchmarks/turn_slim/README.md). A bound applies
 only to the specified vertices, metric and incident faces.
+
+## Paired material surface
+
+For single or batched turn-slim extraction, add these top-level keys to a
+recipe with CT and a physical pitch. Both sheet lock stages must be active.
+Use the normal JSON syntax of the existing extraction recipe.
+
+```json
+{
+  "flattening": "turn-slim",
+  "write_npy": true,
+  "sheet_lock": {"enabled": true, "pixel_lock": true, "surface_side": "recto"},
+  "material_fit": {"iterations": 32, "max_shift_px": 0.5, "tether": 0.025, "normal_weight": 0.12}
+}
+```
+
+Omit `material_fit` to keep the original path. Set its iterations to 0 for
+E9. The reference is the raster immediately before pixel lock. Mesh lock
+has already run. Whenever the final turn metric accepts an inverse UV
+mapping, it transports this reference with the same triangle and weights.
+For E10 the solver adjusts the resulting material XYZ at fixed pixels.
+It minimizes a regularized symmetric Dirichlet energy with a position
+penalty and a penalty on the normal components of both tangents.
+Four vertex colors allow independent updates. Each accepted step decreases
+the local energy. The radius is measured from E9 in units of output pitch.
+It does not bound distance to the CT. The sampler stays fixed.
+
+Each nonempty export adds `material_xyz.npy` and
+`material_to_sample_um.npy`. Both have the shape of `xyz.npy`. Their sum
+recovers the CT sample in micrometres on the shared mask. Use `xyz.npy`
+and `normals.npy` for rendering. The material arrays do not replace the
+mesh OBJ or the TIFXYZ. The extra peak storage for the three dense float64
+XYZ buffers is 72 bytes per raster position, plus block and solver storage.
+Account for concurrent batch slots.
+
+The receipt field `turn_metric.material_fit` gives `before`, `after`,
+`reverted` and the parameters. A regular input reverts if peak or squared
+error rises. The solver also rejects an increase in singularities or normal
+disagreements. Strict mode checks the material output and retains every
+previous check on the locked map and sampler exports. The pre-existing
+`material_uv` score still refers to the locked 3D surface before inverse
+rasterization. A request for `recto` can have unassessed side orientation.
+Check the sheet-lock receipt before interpreting anatomical accuracy.
+
+The [material experiments](../../../benchmarks/turn_slim/material.md)
+also include offline forward UV and cut atlas solvers. These solvers do
+not change the default CLI renderer.

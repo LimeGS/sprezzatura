@@ -1,5 +1,6 @@
 #include "wf/arrays.hpp"
 #include "../src/workflow/turn_metric.hpp"
+#include "../src/workflow/material_fit.hpp"
 #include "wf/json.hpp"
 #include "wf/render.hpp"
 #include "wf/sheet_extract.hpp"
@@ -203,6 +204,29 @@ void test_turn_metric() {
     grid.xyz.data[3*(5*w+261)]-=0.18;
     grid.mask.data[4*w+60]=0;
     const auto mask=grid.mask.data;
+    {
+        namespace mf = wf::flow::material_fit;
+        auto material = grid;
+        mf::solve(material, 1, {32, 0.05});
+        const auto stats = tm::audit(material, 1, 0.01);
+        check(stats.peak < 0.22 && stats.peak >= 0.11 && !stats.normal_disagreements,
+              "material improvement or displacement budget");
+        for (std::size_t j = 0; j < h*w; ++j) {
+            const auto d = tm::diff(tm::xyz(material.xyz, j), tm::xyz(grid.xyz, j));
+            check(tm::dot3(d, d) <= 0.002500000001, "material trust region escaped");
+        }
+        check(material.mask.data == grid.mask.data && material.normals.data == grid.normals.data,
+              "fit changed mask or sample normals");
+        auto paired_grid = grid;
+        auto pair = grid.xyz;
+        for (std::size_t j = 0; j < h*w; ++j) pair.data[3*j+2] += 2;
+        const auto paired_report = tm::refine(paired_grid,1,{},&pair);
+        check(paired_report.changed >= 2, "paired transport not exercised");
+        for (std::size_t j = 0; j < h*w; ++j) {
+            const auto d = tm::diff(tm::xyz(pair, j), tm::xyz(paired_grid.xyz, j));
+            check(d[0] == 0 && d[1] == 0 && std::abs(d[2]-2)<1.e-10, "paired barycentric map drift");
+        }
+    }
     const auto result=tm::refine(grid,1,{});
     check(result.blocks>=2 && result.changed>=2 && result.after.triangles==2*((h-1)*(w-1)-4),
           "missing block boundary or hole");
@@ -3074,6 +3098,23 @@ void test_control13_batch_multilevel(const Path& root) {
               metric.at("export_xyz").at("passed").boolean() && metric.at("tifxyz").at("passed").boolean()),
               "control13 gate must include material and both exports");
 
+        for (const auto* coarse : {"1","2"}) {
+            const std::string opt = std::string(R"(, "material_fit":{"iterations":4},"turn_metric":{"coarse_stride":)") + coarse + "}";
+            const auto path = d1 / (std::string("paired_") + coarse);
+            const auto summary = parse_json(extract_sheet(
+                write_s1_cfg("paired.json", R"("level": 0)", opt), path));
+            const auto batch = parse_json(extract_sheet(
+                write_s1_cfg("paired_b.json", R"("levels": [0,1])", opt), path.string() + "_b"));
+            const auto& paired = summary.at("turn_metric");
+            check(batch.at("sheets").array()[0].at("turn_metric").dump() == paired.dump(),
+                  "material single/batch mismatch");
+            const auto sample = load_array(path / "xyz.npy"), offset = load_array(path / "material_to_sample_um.npy");
+            const auto material = load_array(path / "material_xyz.npy"), valid = load_array(path / "mask.npy");
+            check(sample.shape == offset.shape && offset.shape == material.shape && paired.has("material_fit"),
+                  "paired receipt or array shape incorrect");
+            for (std::size_t j = 0; j < sample.data.size(); ++j) if (valid.data[j/3])
+                check(std::abs(material.data[j]+offset.data[j]-sample.data[j]) < 1.e-9, "sample drift");
+        }
         // Disable optimization for a reproducible gate test on the locked cylinder.
         const Json warned = parse_json(extract_sheet(
             write_s1_cfg("warn.json", R"("level": 0)", R"(, "turn_metric":{"iterations":0,"limit":1e-6,"strict":false})"),
@@ -3135,6 +3176,8 @@ void test_control13_batch_multilevel(const Path& root) {
             }
             check(threw, "control13 expected throw for " + fname);
         };
+        expect_throw("fit_invalid.json", R"("level": 0)", R"(, "material_fit":{"max_shift_px":-1})");
+        expect_throw("fit_npy.json", R"("level": 0)", R"(, "write_npy":false, "material_fit":{})");
         expect_throw("zero_limit.json", R"("level": 0)", R"(, "turn_metric":{"limit":0})");
         expect_throw("unit_limit.json", R"("level": 0)", R"(, "turn_metric":{"limit":1})");
         expect_throw("dup.json", "\"levels\": [0, 0]", "");

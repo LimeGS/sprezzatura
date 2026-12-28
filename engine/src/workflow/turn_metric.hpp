@@ -265,7 +265,8 @@ struct Block {
     }
     // Evaluate the inverse piecewise affine map at the original pixel centres.
     // Interpolate XYZ and normals on a single face. Never inpaint a missing cell.
-    bool raster(std::vector<Sample> &out) const {
+    bool raster(std::vector<Sample> &out, const Array *paired, std::vector<Vec> &mapped) const {
+        if (paired) mapped.resize(h * w);
         out.assign(h * w, {});
         for (Index i = 0; i < h * w; ++i)
             if (incident[i] != 6)
@@ -306,6 +307,7 @@ struct Block {
                     for (double &val : n)
                         val /= len;
                     out[i] = {blend(g.xyz), n, true};
+                    if (paired) mapped[i] = blend(*paired);
                 }
         }
         return std::all_of(out.begin(), out.end(), [](const Sample &s) { return s.filled; });
@@ -321,7 +323,7 @@ struct Block {
         });
         return s;
     }
-    void solve(Grid &dst, Report &report) {
+    void solve(Grid &dst, Report &report, Array *paired) {
         const Stats &base = input;
         report.material = base;
         report.material.normal_disagreements = 0;
@@ -340,6 +342,7 @@ struct Block {
         if (base.passes())
             return;
         std::vector<Sample> candidate, best;
+        std::vector<Vec> mapped, paired_best;
         double peak = base.peak, energy = base.squared;
         for (Index it = 1; it <= opt.iterations; ++it) {
             if (!step(it <= 2 * opt.iterations / 3 ? 0.0 : 8.0))
@@ -348,7 +351,7 @@ struct Block {
             if (it > 2 && it % 4 && it != opt.iterations)
                 continue;
             const Stats m = material();
-            if (m.singular || m.peak > base.peak || m.squared > base.squared || !raster(candidate))
+            if (m.singular || m.peak > base.peak || m.squared > base.squared || !raster(candidate, paired, mapped))
                 continue;
             const Stats s = sampled(candidate);
             if (s.normal_disagreements > base.normal_disagreements || s.singular || s.peak > peak ||
@@ -358,6 +361,7 @@ struct Block {
             energy = s.squared;
             report.material = m;
             best.swap(candidate);
+            paired_best.swap(mapped);
             if (s.passes() && m.passes())
                 break;
         }
@@ -368,12 +372,13 @@ struct Block {
             if (incident[i] == 6) {
                 for (Index k = 0; k < 3; ++k) {
                     dst.xyz.data[3 * global(i) + k] = best[i].p[k];
+                    if (paired) paired->data[3 * global(i) + k] = paired_best[i][k];
                     dst.normals.data[3 * global(i) + k] = best[i].n[k];
                 }
             }
     }
 };
-inline Report refine(Grid &g, double pitch, Options opt) {
+inline Report refine(Grid &g, double pitch, Options opt, Array *paired = nullptr) {
     Report r;
     r.before = audit(g, pitch, opt.limit);
     r.material = r.after = r.before;
@@ -387,7 +392,7 @@ inline Report refine(Grid &g, double pitch, Options opt) {
         for (Index i = first; i < last; ++i) {
             const Index row = (i / nc) * side, col = (i % nc) * side;
             Block b(g, row, col, std::min(h - row, side + 1), std::min(w - col, side + 1), pitch, opt);
-            b.solve(g, blocks[i]);
+            b.solve(g, blocks[i], paired);
         }
     });
     r.blocks = blocks.size();

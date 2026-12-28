@@ -13,6 +13,7 @@
 #include "mesh_detail.hpp"
 #include "surface_pool.hpp"
 #include "turn_metric.hpp"
+#include "material_fit.hpp"
 #include "surface_amg.hpp"
 #include "surface_cuda_loader.hpp"
 #include "surface_solver.hpp"
@@ -6032,17 +6033,26 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
             fout.out_uv = h_out_uv.data();
             char err[512]{};
             if (plugin.fibre_slim(&fin, &fout, err, sizeof(err)) == 0) {
-                for (std::size_t i = 0; i < nv; ++i) uv[i] = {h_out_uv[2 * i], h_out_uv[2 * i + 1]};
-                ++flattened_charts;
-                report.initial_energy += fout.initial_energy;
-                report.final_energy += fout.final_energy;
-                report.iterations = std::max<std::size_t>(report.iterations, fout.iterations);
-                report.converged = report.converged && (fout.converged != 0);
-                if (report.stop_reason == "not_run" || fout.converged == 0)
-                    report.stop_reason = fout.converged ? "gpu_converged" :
-                        (fout.iterations < opt.iterations ? "gpu_step_exhausted" : "gpu_max_iterations");
-                if (!fout.used_poisson_seed) report.used_poisson_seed = false;
-                gpu_done = true;
+                const bool gpu_finite =
+                    std::isfinite(fout.initial_energy) && std::isfinite(fout.final_energy);
+                const bool gpu_stalled_early =
+                    fout.converged == 0 && fout.iterations < opt.iterations && fout.iterations <= 2 &&
+                    fout.initial_energy > 0.0 && fout.final_energy >= 0.999 * fout.initial_energy;
+                if (gpu_finite && !gpu_stalled_early) {
+                    for (std::size_t i = 0; i < nv; ++i) uv[i] = {h_out_uv[2 * i], h_out_uv[2 * i + 1]};
+                    ++flattened_charts;
+                    report.initial_energy += fout.initial_energy;
+                    report.final_energy += fout.final_energy;
+                    report.iterations = std::max<std::size_t>(report.iterations, fout.iterations);
+                    report.converged = report.converged && (fout.converged != 0);
+                    if (report.stop_reason == "not_run" || fout.converged == 0) {
+                        report.stop_reason = fout.converged
+                            ? "gpu_converged"
+                            : (fout.iterations < opt.iterations ? "gpu_step_exhausted" : "gpu_max_iterations");
+                    }
+                    if (!fout.used_poisson_seed) report.used_poisson_seed = false;
+                    gpu_done = true;
+                }
             }
         }
 
@@ -6849,21 +6859,28 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                 fout.out_uv = h_out_uv.data();
                 char err[512]{};
                 if (plugin.fibre_slim(&fin, &fout, err, sizeof(err)) == 0) {
-                    uv.resize(nv);
-                    tris.resize(nf);
-                    tp = tris.data();
-                    for (std::size_t i = 0; i < nv; ++i) uv[i] = {h_out_uv[2 * i], h_out_uv[2 * i + 1]};
-                    const double e_real_fin = compute_energy(uv);
-                    report.initial_energy += std::isfinite(e_real_init_gpu) ? e_real_init_gpu : fout.initial_energy;
-                    report.final_energy += std::isfinite(e_real_fin) ? e_real_fin : fout.final_energy;
-                    report.iterations = std::max<std::size_t>(report.iterations, fout.iterations);
-                    report.converged = report.converged && (fout.converged != 0);
-                    if (report.stop_reason == "not_run" || fout.converged == 0) {
-                        report.stop_reason = fout.converged
-                            ? "gpu_converged"
-                            : (fout.iterations < opt.iterations ? "gpu_step_exhausted" : "gpu_max_iterations");
+                    const bool gpu_finite =
+                        std::isfinite(fout.initial_energy) && std::isfinite(fout.final_energy);
+                    const bool gpu_stalled_early =
+                        fout.converged == 0 && fout.iterations < opt.iterations && fout.iterations <= 2 &&
+                        fout.initial_energy > 0.0 && fout.final_energy >= 0.999 * fout.initial_energy;
+                    if (gpu_finite && !gpu_stalled_early) {
+                        uv.resize(nv);
+                        tris.resize(nf);
+                        tp = tris.data();
+                        for (std::size_t i = 0; i < nv; ++i) uv[i] = {h_out_uv[2 * i], h_out_uv[2 * i + 1]};
+                        const double e_real_fin = compute_energy(uv);
+                        report.initial_energy += std::isfinite(e_real_init_gpu) ? e_real_init_gpu : fout.initial_energy;
+                        report.final_energy += std::isfinite(e_real_fin) ? e_real_fin : fout.final_energy;
+                        report.iterations = std::max<std::size_t>(report.iterations, fout.iterations);
+                        report.converged = report.converged && (fout.converged != 0);
+                        if (report.stop_reason == "not_run" || fout.converged == 0) {
+                            report.stop_reason = fout.converged
+                                ? "gpu_converged"
+                                : (fout.iterations < opt.iterations ? "gpu_step_exhausted" : "gpu_max_iterations");
+                        }
+                        tier2_gpu_done = true;
                     }
-                    tier2_gpu_done = true;
                 }
             }
         }
@@ -9373,7 +9390,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
     check_keys(cfg,
                {"schema", "frame", "calibration", "field", "mask", "grid", "sheet_step",
                 "level", "levels", "level_range", "batch_size", "write_npy", "tiff_compression_level",
-                "turn", "turn_end", "multi_turn", "flattening", "turn_metric", "joint_checks", "joint_tile_side", "require_mask",
+                "turn", "turn_end", "multi_turn", "flattening", "turn_metric", "material_fit", "joint_checks", "joint_tile_side", "require_mask",
                 "local_calibration", "jump_guard_turns",
                 "guide_smooth_sigma", "min_component_faces", "min_component_fraction",
                 "z_range", "z_band_planes", "z_overlap_planes",
@@ -9698,6 +9715,22 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         return extract_surface_nets(guide,mask,geo,level,sn_opt);
     };
     const bool use_z_bands = (z_band_planes > 0) && (z_hi - z_lo > z_band_planes);
+    Array paired_xyz;
+    const bool paired = cfg.has("material_fit");
+    material_fit::Options fit;
+    if (paired) {
+        require_arg(effective_flattening == "turn-slim" && write_npy && sl_opt.enabled && sl_opt.pixel_lock,
+                    "material_fit requires turn-slim, write_npy, sheet_lock and pixel_lock");
+        const auto& m = cfg.at("material_fit");
+        check_keys(m, {"iterations", "max_shift_px", "tether", "normal_weight"}, "material_fit");
+        fit.iterations = read_size(m, "iterations", fit.iterations);
+        fit.radius = read_number(m, "max_shift_px", fit.radius);
+        fit.tether = read_number(m, "tether", fit.tether);
+        fit.normal_weight = read_number(m, "normal_weight", fit.normal_weight);
+        require_arg(fit.iterations <= 512 && fit.radius >= 0 && fit.radius <= 8 &&
+                    fit.tether >= 0 && fit.tether <= 100 && fit.normal_weight >= 0 && fit.normal_weight <= 100,
+                    "material_fit requires 0..512 iterations, 0..8 px and weights in [0,100]");
+    }
     turn_metric::Options metric_options;
     std::size_t requested_stride = 0;
     if (cfg.has("turn_metric")) {
@@ -9883,7 +9916,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         ct_cache->ensure_chunks(coords);
     };
 
-    auto metric_json = [&](const turn_metric::Report& report, std::size_t width, std::size_t stride) {
+    auto metric_json = [&](const turn_metric::Report& report, std::size_t width, std::size_t stride,
+                           const turn_metric::Stats& before, const turn_metric::Stats& after, bool reverted) {
         auto stats = [&](const turn_metric::Stats& v) {
             if (!v.triangles) return Json{};
             Json::Object a{
@@ -9899,30 +9933,60 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 json_size(v.worst/2/width), json_size(v.worst/2%width), json_size(v.worst%2)});
             return Json(std::move(a));
         };
-        return Json(Json::Object{
+        Json::Object result{
             {"coarse_stride", json_size(stride)}, {"limit", json_num(metric_options.limit)},
-            {"passed", Json(report.passed())}, {"iterations_max", json_size(report.steps)},
+            {"passed", Json(report.passed() && (!paired || after.passes()))}, {"iterations_max", json_size(report.steps)},
             {"pinned_face_lower_bound", json_num(report.pinned_lower_bound)},
             {"blocks", json_size(report.blocks)}, {"blocks_changed", json_size(report.changed)},
             {"locked_xyz", stats(report.before)}, {"material_uv", stats(report.material)},
             {"export_xyz", stats(report.after)}, {"tifxyz", stats(report.tif)}
-        });
+        };
+        if (paired) result["material_fit"] = Json(Json::Object{
+            {"before", stats(before)}, {"after", stats(after)}, {"reverted", Json(reverted)},
+            {"iterations", json_size(fit.iterations)}, {"max_shift_px", json_num(fit.radius)},
+            {"tether", json_num(fit.tether)}, {"normal_weight", json_num(fit.normal_weight)}});
+        return Json(std::move(result));
     };
     auto export_sheet_dir = [&](const Path& target_dir, const ExtractedSurface& ext, Grid& g_in,
-                                Json::List& tiles_out, std::string& tif_sha_out, std::size_t stride_used) -> Json {
+                                Json::List& tiles_out, std::string& tif_sha_out, std::size_t stride_used,
+                                Array* material) -> Json {
         turn_metric::Report report;
+        turn_metric::Stats before, after;
+        bool reverted = false;
         const bool audit = effective_flattening == "turn-slim";
         if (audit) {
-            report = turn_metric::refine(g_in, pitch_um, metric_options);
+            if (paired) require(material && material->shape == g_in.xyz.shape, "material_fit: missing pairs");
+            report = turn_metric::refine(g_in, pitch_um, metric_options, paired ? material : nullptr);
+            if (paired) {
+                // The sampling grid and its normals are immutable during the fit.
+                std::swap(g_in.xyz, *material);
+                before = turn_metric::audit(g_in, pitch_um, metric_options.limit);
+                Array initial = g_in.xyz;
+                material_fit::solve(g_in, pitch_um, fit);
+                after = turn_metric::audit(g_in, pitch_um, metric_options.limit);
+                require(after.triangles == report.after.triangles, "material_fit: support changed");
+                if (after.singular > before.singular || after.normal_disagreements > before.normal_disagreements ||
+                    (!before.singular && (after.peak > before.peak || after.squared > before.squared))) {
+                    g_in.xyz = std::move(initial);
+                    after = before;
+                    reverted = true;
+                }
+                std::swap(g_in.xyz, *material);
+                save_array(target_dir / "material_xyz.npy", *material);
+                for (std::size_t i = 0; i < material->data.size(); ++i)
+                    material->data[i] = g_in.xyz.data[i] - material->data[i];
+                save_array(target_dir / "material_to_sample_um.npy", *material);
+                *material = Array{};
+            }
             require(report.before.triangles == report.after.triangles &&
                     report.before.triangles == report.material.triangles,
                     "turn_metric: support changed");
         }
         auto finish = [&]() {
             if (!audit) return Json{};
-            require(!metric_options.strict || report.passed(),
+            require(!metric_options.strict || (report.passed() && (!paired || after.passes())),
                     "turn_metric: distortion, orientation or support check failed");
-            return metric_json(report, g_in.mask.shape[1], stride_used);
+            return metric_json(report, g_in.mask.shape[1], stride_used, before, after, reverted);
         };
         if (write_npy) {
             write_obj_fast(target_dir / "mesh.obj", ext.mesh, &ext.normals);
@@ -10284,7 +10348,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             auto emit_batch_sheet = [&](std::size_t global_idx, double lv, bool is_empty,
                                         const ExtractedSurface& ext, Grid& g_in,
                                         const SheetLockReport& lr, const FibreAlignReport& ar,
-                                        const Json::List& z_bands_lv, std::size_t stride_used = 1) {
+                                        const Json::List& z_bands_lv, std::size_t stride_used = 1, Array* material = nullptr) {
                 const std::string dir_name = format_sheet_dir(global_idx);
                 const Path sheet_dir = stage / dir_name;
                 fs::create_directory(sheet_dir);
@@ -10309,7 +10373,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 std::string tif_sha_lv;
                 Json metric;
                 if (!empty_eff) {
-                    metric = export_sheet_dir(sheet_dir, ext, g_in, tiles_lv, tif_sha_lv, stride_used);
+                    metric = export_sheet_dir(sheet_dir, ext, g_in, tiles_lv, tif_sha_lv, stride_used, material);
                     ++sheets_complete;
                 } else {
                     ++sheets_empty;
@@ -10403,8 +10467,10 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                         lv_ext.normals = compute_smooth_normals(lv_ext.mesh, 2, &field, &b_geo);
                     }
                     lv_grid = rasterize_smooth_grid(lv_ext.mesh, lv_ext.normals, pitch_um, kStitchedMaxPixels, rast_cuda_ptr);
+                    Array lv_pair;
+                    if (paired) lv_pair = lv_grid.xyz;
                     refine_grid_to_sheet(lv_grid, field, b_geo, sheet_step, evidence, sl_opt, lv_lock, sn_opt.turn, lv_lock_level, pitch_um);
-                    emit_batch_sheet(li, lv, false, lv_ext, lv_grid, lv_lock, lv_align, {});
+                    emit_batch_sheet(li, lv, false, lv_ext, lv_grid, lv_lock, lv_align, {}, 1, &lv_pair);
                 }
             } else {
                 // 1. Build coarse 3D field ONCE for all levels and all waves (using chunk min/max index when available).
@@ -10465,6 +10531,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                                          evidence.surface_prob || !evidence.surface_prob_path.empty() || evidence.surface_prob_cache);
 
                 struct BatchSlot {
+                    Array material;
                     std::size_t global_idx = 0;
                     double level = 0.0;
                     double target_base = 0.0;
@@ -10703,6 +10770,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                     for (auto& slot : wave) {
                         Json::List z_bands_lv;
                         if (!slot.empty) {
+                            if (paired) slot.material = slot.grid.xyz;
                             if (slot.do_px_lock) {
                                 slot.lock_report.ct_profiles_attempted = slot.accum->attempted.load();
                                 slot.lock_report.ct_profiles_measured = slot.accum->measured.load();
@@ -10751,7 +10819,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                             }
                         }
                         emit_batch_sheet(slot.global_idx, slot.level, slot.empty,
-                                         slot.extracted, slot.grid, slot.lock_report, slot.align_report, z_bands_lv, slot.stride_used);
+                                         slot.extracted, slot.grid, slot.lock_report, slot.align_report, z_bands_lv, slot.stride_used, &slot.material);
                         slot = BatchSlot{};
                     }
                 }
@@ -10841,6 +10909,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 extracted.normals = compute_smooth_normals(extracted.mesh, 2, &field, &b_geo);
             }
             grid = rasterize_smooth_grid(extracted.mesh, extracted.normals, pitch_um, kStitchedMaxPixels, rast_cuda_ptr);
+            if (paired) paired_xyz = grid.xyz;
             refine_grid_to_sheet(grid, field, b_geo, sheet_step, evidence, sl_opt, lock_report, sn_opt.turn, lock_level, pitch_um);
         } else {
             // 1. Stream field slabs and build coarse 3D field array (using chunk min/max index when available).
@@ -11083,6 +11152,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             ct_slab.reset();
             prob_slab.reset();
 
+            if (paired) paired_xyz = grid.xyz;
             if (do_px_lock) {
                 lock_report.ct_profiles_attempted = slab_accum.attempted.load();
                 lock_report.ct_profiles_measured = slab_accum.measured.load();
@@ -12221,7 +12291,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
 
     Json::List tiles_json;
     std::string tifxyz_sha256;
-    const Json metric = export_sheet_dir(stage, extracted, grid, tiles_json, tifxyz_sha256, actual_stride);
+    const Json metric = export_sheet_dir(stage, extracted, grid, tiles_json, tifxyz_sha256, actual_stride, &paired_xyz);
 
     Json::Object input_hashes;
     for (const auto& [p, d] : pins) {

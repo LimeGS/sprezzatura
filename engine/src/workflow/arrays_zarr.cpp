@@ -679,6 +679,10 @@ struct ArrayReader::Impl {
     }
 };
 ArrayReader::ArrayReader(const Path& path) : impl_(std::make_unique<Impl>(path)) {}
+ArrayReader::ArrayReader(const Path& path, std::size_t budget_bytes) : ArrayReader(path) {
+    if (!detail::surface_address_constrained())
+        impl_->cache.max_bytes = std::max(impl_->cache.max_bytes, budget_bytes);
+}
 ArrayReader::~ArrayReader() = default;
 const arrays::Dims& ArrayReader::shape() const { return impl_->extent; }
 const arrays::Dims& ArrayReader::chunks() const { return impl_->chunks; }

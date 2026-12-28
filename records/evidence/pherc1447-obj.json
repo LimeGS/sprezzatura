@@ -1,0 +1,23 @@
+{
+  "baseline": "61314adb9f7d67a9a457aec1fd49365a040e855e",
+  "scope": "Complete PHerc1447 segment 20250502182142. Whole-volume Zarr sources, local block processing, original input OBJ as comparator.",
+  "evidence": [
+    "benchmarks/hv_boundaries/OBJ_PROTOCOL.md",
+    "benchmarks/hv_boundaries/OBJ_RESULTS.md",
+    "benchmarks/hv_boundaries/obj_quality.py",
+    "benchmarks/hv_boundaries/test_obj_recto.py"
+  ],
+  "physical_acceptance": false,
+  "output_sha256": "85386368d0ef75bc5bfa1c4b9ff399def259c6ce5290a768c1fba6bbca364d2b",
+  "vertices": 12631,
+  "moved": 5054,
+  "visible": 268,
+  "mae_um": [
+    32.996501,
+    10.541218
+  ],
+  "local_median_seconds": 6.697415,
+  "offline_median_seconds": 8.322551,
+  "cold_seconds": 181.804,
+  "cold_payload_bytes": 2172258713
+}

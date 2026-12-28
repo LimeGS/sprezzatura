@@ -189,6 +189,7 @@ void print_help(std::ostream& out,const std::string& selected) {
         out<<entry.at("summary").str()<<" See "<<entry.at("guide").str()<<".\n";
         if (options.contains("config") && options.contains("source"))
             out<<"Choose --config or inline --source --voxel-um --frame --sheet-step --calibration.\n";
+        if (name=="correct-mesh") out<<"Use --mesh --ct --field or --config for a local patch.\n";
         if (name=="scroll verify") out<<"Use --config for a sweep, --chunk only for a merge.\n";
         if (name=="worker") out<<"Choose --assignment or --queue. --once requires --queue.\n";
         if (options.contains("iterations")) out<<"Alias: --native-iterations.\n";
@@ -278,12 +279,7 @@ struct Args {
     }
 };
 
-// The model worker of the fibre and the winding stream when no --provider is given: the
-// native worker sprezzatura-nn beside this program, or in the bin directory beside its
-// directory. SPREZZATURA_PROVIDER names another worker.
-std::string model_worker(Args& args) {
-    if (args.has("--provider")) return args.take("--provider");
-    if (const char* named=std::getenv("SPREZZATURA_PROVIDER"); named && *named) return named;
+Path program_home() {
     Path self;
 #ifdef SPREZZATURA_SDK
     Dl_info info{};
@@ -298,7 +294,28 @@ std::string model_worker(Args& args) {
 #endif
     std::error_code error;
     const Path home=fs::canonical(self,error).parent_path();
-    if (!error)
+    return error ? Path{} : home;
+}
+
+Path e6_forest(Args& args) {
+    if (args.has("--forest")) return args.take("--forest");
+    if (const char* named=std::getenv("SPREZZATURA_E6_MODEL"); named && *named) return named;
+    const auto home=program_home();
+    if (!home.empty())
+        for (const Path& path : {home/"e6.npy",home.parent_path()/"share"/"sprezzatura"/"e6.npy"})
+            if (fs::is_regular_file(path)) return path;
+    throw Error("E6 model missing. Install WF_E6_MODEL or specify --forest");
+}
+
+// The model worker of the fibre and the winding stream when no --provider is given: the
+// native worker sprezzatura-nn beside this program, or in the bin directory beside its
+// directory. SPREZZATURA_PROVIDER names another worker.
+std::string model_worker(Args& args) {
+    if (args.has("--provider")) return args.take("--provider");
+    if (const char* named=std::getenv("SPREZZATURA_PROVIDER"); named && *named) return named;
+    const auto home=program_home();
+    std::error_code error;
+    if (!home.empty())
         for (const Path& worker : {home/"sprezzatura-nn", home.parent_path()/"bin"/"sprezzatura-nn"})
             if (fs::is_regular_file(worker,error)) return worker.string();
     throw Error("missing --provider: no sprezzatura-nn beside this program");
@@ -834,6 +851,28 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
         events::log_info(command,"completed handle cuts",res);
         watched.done("ok");
         return emit(res);
+    }
+    if (command=="correct-mesh" && !args.has("--config")) {
+        RectoObjOptions job;
+        job.mesh=args.take("--mesh");
+        job.ct=args.take("--ct");
+        job.field=args.take("--field");
+        if (args.has("--method") && args.take("--method")!="e6") throw Error("expected --method e6");
+        if (args.has("--units")) job.units=args.take("--units");
+        if (args.has("--field-origin-vox")) job.field_origin_vox=args.take("--field-origin-vox");
+        if (args.has("--field-step")) job.field_step=args.take("--field-step");
+        if (args.has("--block-size")) job.block_size=parse_json(args.take("--block-size")).size_value();
+        if (args.has("--max-cache-bytes")) job.max_cache_bytes=parse_json(args.take("--max-cache-bytes")).size_value();
+        if (args.has("--cache-dir")) job.cache_dir=args.take("--cache-dir");
+        else job.cache_dir=o.output.parent_path()/".sprezzatura-zarr";
+        if (args.has("--online")) {args.take("--online"); job.online=true;}
+        job.forest=e6_forest(args);
+        args.check();
+        events::Stage watched(command);
+        const auto result=correct_obj(job,o.output);
+        events::log_info(command,"completed OBJ correction",result);
+        watched.done("ok");
+        return emit(result);
     }
     if (auto op=operations.find(command); op!=operations.end()) {
         const auto config=args.take("--config");

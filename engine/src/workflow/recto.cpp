@@ -1,11 +1,14 @@
 // Local E6 experiment. XYZ coordinates are relative to the CT patch.
+#include "recto_obj_io.hpp"
 #include "transactions.hpp"
 #include "wf/arrays.hpp"
 #include "wf/correction.hpp"
 #include "wf/mesh.hpp"
 #include "wf/pipeline.hpp"
+#include "wf/volume_source.hpp"
 #include <algorithm>
 #include <cmath>
+#include <future>
 #include <set>
 
 namespace wf::flow {
@@ -115,26 +118,31 @@ struct Winding {
   Volume w;
   Vec origin;
   double level;
+  double step = 2;
   Vec grid(Vec p) const { return plus({}, diff(p, origin), 0.5); }
   bool allowed(double v, double seed, double eps) const {
     return std::abs(v - seed) <= 0.35 + eps &&
            std::abs(v - level) <= std::max(0.35, std::abs(seed - level)) + eps;
   }
-  double bound(Vec q, Vec n, double target) const {
+  Vec gradient(Vec q) const {
     Vec g{};
     for (I j = 0; j < 3; ++j) {
       Vec a = q;
       a[j] = std::min(std::floor(q[j]), w.last(j) - 1);
       Vec b = a;
       b[j] += 1;
-      g[j] = (w.sample(b) - w.sample(a)) / (2 * um);
+      g[j] = (w.sample(b) - w.sample(a)) / (step * um);
     }
+    return g;
+  }
+  double bound(Vec q, Vec n, double target) const {
+    auto g = gradient(q);
     const double pitch = std::clamp(1 / std::max(1e-12, length(g)), 40., 600.);
     const double seed = w.sample(q), sign = std::copysign(1., target);
     double t = 0;
     for (double s = 0.5; s * um <= std::min(120., 0.35 * pitch) + 1e-12;
          s += 0.5) {
-      if (!allowed(w.sample(plus(q, n, sign * s / 2)), seed, 1e-12))
+      if (!allowed(w.sample(plus(q, n, sign * s / step)), seed, 1e-12))
         break;
       t = s;
     }
@@ -160,7 +168,7 @@ bool unsafe(const Points &seed, const Points &v, Face f) {
 }
 
 I guard(Mesh &mesh, const Points &seed, const Points &change,
-        const std::vector<bool> &valid, const Winding &field) {
+        const std::vector<bool> &valid, const Winding *field) {
   const Points locked = mesh.vertices;
   const I count = seed.size();
   std::vector<double> scale(count, 1), mag(count);
@@ -178,9 +186,9 @@ I guard(Mesh &mesh, const Points &seed, const Points &change,
     std::vector<bool> off(count);
     for (I i = 0; i < count; ++i) {
       auto v = mesh.vertices[i] = plus(locked[i], change[i], scale[i]);
-      if (valid[i] && scale[i] > 0)
-        off[i] = !field.allowed(field.w.sample(field.grid(v)),
-                                field.w.sample(field.grid(seed[i])), 1e-7);
+      if (field && valid[i] && scale[i] > 0)
+        off[i] = !field->allowed(field->w.sample(field->grid(v)),
+                                 field->w.sample(field->grid(seed[i])), 1e-7);
     }
     for (auto f : check)
       if (unsafe(seed, mesh.vertices, f)) {
@@ -372,7 +380,7 @@ std::string correct(const Path &config, const Path &output, bool field_mode) {
     conflicts = protect_gradient(w, base, diagnostic);
     save_array(stage.path() / "corrected.npy", w);
   } else {
-    reduced = guard(mesh, seed, change, valid, field);
+    reduced = guard(mesh, seed, change, valid, &field);
     Array out{{count, 3}, {}};
     for (auto &p : mesh.vertices)
       for (auto &x : p) {
@@ -405,5 +413,338 @@ std::string correct_mesh(const Path &config, const Path &output) {
 }
 std::string correct_recto_field(const Path &config, const Path &output) {
   return correct(config, output, true);
+}
+namespace {
+namespace fs = std::filesystem;
+Json count_json(I n) { return Json(Json::Number{std::to_string(n)}); }
+VolumeSource source(const std::string &name, const RectoObjOptions &opt,
+                    const Path &dest) {
+  Json spec(name);
+  if (name.starts_with("https://") || name.starts_with("s3://"))
+    spec = Json(Json::Object{{"url", Json(name)}});
+  else if (fs::is_directory(name) && fs::is_directory(Path(name) / "0") &&
+           !fs::exists(Path(name) / ".zarray") &&
+           (fs::exists(Path(name) / ".zgroup") ||
+            (fs::exists(Path(name) / "zarr.json") &&
+             read_json(Path(name) / "zarr.json").at("node_type").str() ==
+                 "group")))
+    spec = Json((Path(name) / "0").string());
+  VolumeOpenOptions open;
+  open.pin_local = false; // Never hash a multi-terabyte local array.
+  open.forbidden_output = dest;
+  auto src = VolumeSource::open_spec(
+      spec, "E6 volume", fs::current_path(),
+      {opt.cache_dir, opt.online, opt.max_cache_bytes}, open);
+  require(src.shape().size() == 3, "E6 needs a ZYX array");
+  for (auto n : src.shape())
+    require(n >= 2 && n <= (std::uint64_t(1) << 40),
+            "invalid E6 volume dimensions");
+  return src;
+}
+
+struct Frame {
+  Vec origin{};
+  double step = 2;
+  Vec grid(Vec p) const { return plus({}, diff(p, origin), 1 / step); }
+};
+Frame field_frame(const VolumeSource &src, const RectoObjOptions &opt) {
+  Frame f;
+  auto root = src.path();
+  Json meta(Json::Object{});
+  if (fs::exists(root / "zarr.json")) {
+    const auto z = read_json(root / "zarr.json");
+    if (z.has("attributes"))
+      meta = z.at("attributes");
+  } else if (fs::exists(root / ".zattrs"))
+    meta = read_json(root / ".zattrs");
+  auto vector = [](const Json &v) {
+    require(v.array().size() == 3, "expected XYZ vector");
+    return Vec{v.array()[0].number(), v.array()[1].number(),
+               v.array()[2].number()};
+  };
+  if (meta.has("ct_voxel_um"))
+    require(std::abs(meta.at("ct_voxel_um").number() - um) < 1e-6,
+            "E6 needs 8.64 um CT");
+  if (!opt.field_origin_vox.empty())
+    f.origin = vector(parse_json("[" + opt.field_origin_vox + "]"));
+  else if (meta.has("origin_xyz_um")) {
+    Vec ct{};
+    if (meta.has("ct_origin_xyz_um"))
+      ct = vector(meta.at("ct_origin_xyz_um"));
+    f.origin = plus({}, diff(vector(meta.at("origin_xyz_um")), ct), 1 / um);
+  }
+  if (!opt.field_step.empty())
+    f.step = parse_json(opt.field_step).number();
+  else if (meta.has("spacing_xyz_um")) {
+    auto d = vector(meta.at("spacing_xyz_um"));
+    require(d[0] == d[1] && d[0] == d[2],
+            "E6 requires isotropic field spacing");
+    f.step = d[0] / um;
+  }
+  require(f.step >= 0.5 && f.step <= 64, "invalid field cell size");
+  for (auto &x : f.origin)
+    if (std::abs(x - std::round(x)) < 1e-10)
+      x = std::round(x);
+  return f;
+}
+
+struct Window {
+  Shape lo{}, hi{};
+  Vec local(Vec p) const {
+    for (I j = 0; j < 3; ++j)
+      p[j] -= lo[2 - j];
+    return p;
+  }
+};
+bool window(VolumeSource &src, Vec p, I radius, Window &a) {
+  for (I j = 0; j < 3; ++j) {
+    const I d = 2 - j;
+    if (!(p[j] >= 0 && p[j] <= src.shape()[d] - 1))
+      return false;
+    I center = static_cast<I>(p[j]);
+    a.lo[d] = center < radius ? 0 : center - radius;
+    a.hi[d] = std::min(src.shape()[d], center + radius + 2);
+  }
+  return true;
+}
+struct TileReader {
+  VolumeSource &src;
+  ArrayReader reader;
+  std::set<Shape> requested;
+  explicit TileReader(VolumeSource &s, I budget = 0)
+      : src(s), reader(s.path(), budget) {}
+  void queue(const Window &a) {
+    if (!src.cache())
+      return;
+    auto &c = src.chunks();
+    for (I z = a.lo[0] / c[0]; z <= (a.hi[0] - 1) / c[0]; ++z)
+      for (I y = a.lo[1] / c[1]; y <= (a.hi[1] - 1) / c[1]; ++y)
+        for (I x = a.lo[2] / c[2]; x <= (a.hi[2] - 1) / c[2]; ++x)
+          requested.insert({z, y, x});
+  }
+  void prepare() {
+    if (!src.cache())
+      return;
+    src.cache()->ensure_chunks({requested.begin(), requested.end()});
+    requested.clear();
+  }
+  Array read(const Window &a) { return reader.crop(a.lo, a.hi); }
+};
+struct Work {
+  I id;
+  Window c, w;
+};
+struct Estimate {
+  I supported = 0, excluded = 0, weak = 0, ambiguous = 0, blocks = 0,
+    reduced = 0;
+};
+Vec normal(const Points &vertices, Face f) {
+  return cross(diff(vertices[f[1]], vertices[f[0]]),
+               diff(vertices[f[2]], vertices[f[0]]));
+}
+
+Estimate refine(Mesh &mesh, const Forest &model, VolumeSource &ct,
+                VolumeSource &w, const Frame &frame, I edge) {
+  const Points seed = mesh.vertices;
+  const I count = seed.size();
+  Points normals(count), change(count);
+  std::vector<bool> valid(count), degenerate(count);
+  for (auto f : mesh.faces) {
+    Vec g = normal(seed, f);
+    for (auto i : f) {
+      normals[i] = plus(normals[i], g);
+      if (length(g) <= 1e-12)
+        degenerate[i] = true;
+    }
+  }
+  Estimate stats;
+  // Group by decoded field chunk before the CT block to bound
+  // decompression churn when a field chunk spans many CT blocks.
+  std::map<std::pair<Shape, Shape>, std::vector<I>> groups;
+  for (I i = 0; i < count; ++i) {
+    Vec p = seed[i];
+    if (degenerate[i] || length(normals[i]) < 1e-12) {
+      ++stats.ambiguous;
+      continue;
+    }
+    Shape key{}, brick{};
+    Vec q = frame.grid(p);
+    bool ok = true;
+    for (I j = 0; j < 3; ++j) {
+      const I d = 2 - j;
+      if (p[j] < 8 || p[j] > double(ct.shape()[d]) - 9) {
+        ok = false;
+        break;
+      }
+      if (!(q[j] >= 0 && q[j] <= w.shape()[d] - 1)) {
+        ok = false;
+        break;
+      }
+      if (!w.chunks().empty())
+        brick[d] = static_cast<I>(q[j]) / w.chunks()[d];
+      key[d] = static_cast<I>(p[j]) / edge;
+    }
+    if (ok)
+      groups[{brick, key}].push_back(i);
+    else
+      ++stats.excluded;
+  }
+  stats.blocks = groups.size();
+  // A single interpolated sample can span eight 16 MiB field chunks.
+  TileReader image(ct), field(w, 192u << 20);
+  std::vector<Work> batch;
+  const I radius = I(std::ceil(14 / frame.step));
+  auto process = [&]() {
+    if (ct.is_remote() && w.is_remote() && ct.path() != w.path()) {
+      auto next = std::async(std::launch::async, [&] { field.prepare(); });
+      image.prepare();
+      next.get();
+    } else {
+      image.prepare();
+      field.prepare();
+    }
+    for (auto &job : batch) {
+      const I i = job.id;
+      Vec p = seed[i], q = job.w.local(frame.grid(p));
+      Vec n = plus({}, normals[i], 1 / length(normals[i]));
+      // Contrast is invariant under normal reversal. Skip the expensive
+      // field decode on masked or unsupported profiles.
+      const Array patch = image.read(job.c);
+      double low = 256, high = -1;
+      Vec local = job.c.local(p);
+      for (int k = -8; k <= 8; ++k) {
+        double x = Volume{patch}.sample(plus(local, n, k));
+        require(x >= 0 && x <= 255.000001, "E6 needs CT intensities in 0..255");
+        low = std::min(x, low);
+        high = std::max(x, high);
+      }
+      if (high - low < 35 || high < 80) {
+        ++stats.weak;
+        continue;
+      }
+      const Array grid = field.read(job.w);
+      Volume volume{grid};
+      const double level = volume.sample(q);
+      Winding wf{volume, {}, level, frame.step};
+      Vec gradient = wf.gradient(q);
+      double orientation = dot(n, gradient);
+      if (!std::isfinite(level) || !std::isfinite(orientation) ||
+          std::abs(orientation) < std::max(1e-10, 0.2 * length(gradient))) {
+        ++stats.ambiguous;
+        continue;
+      }
+      if (orientation < 0)
+        n = plus({}, n, -1);
+      double shift = wf.bound(q, n, model.predict({patch}, local, n).first);
+      // The global guard may shrink moves. Check its complete discrete
+      // scale sequence while the W halo is resident.
+      for (double t = 1; t >= 1e-4; t *= 0.8) {
+        if (!wf.allowed(volume.sample(plus(q, n, t * shift / frame.step)),
+                        level, 1e-7)) {
+          shift = 0;
+          break;
+        }
+      }
+      change[i] = plus({}, n, shift);
+      valid[i] = true;
+      ++stats.supported;
+    }
+    batch.clear();
+  };
+
+  for (auto &[key, ids] : groups) {
+    for (auto i : ids) {
+      Work job{i, {}, {}};
+      if (!window(ct, seed[i], 8, job.c) ||
+          !window(w, frame.grid(seed[i]), radius, job.w)) {
+        ++stats.excluded;
+        continue;
+      }
+      image.queue(job.c);
+      field.queue(job.w);
+      batch.push_back(job);
+      if (batch.size() >= 4096 || image.requested.size() >= 96 ||
+          field.requested.size() >= 32)
+        process();
+    }
+  }
+  if (!batch.empty())
+    process();
+  require(stats.supported > 0,
+          "no E6 support: check volume frame, units, CT signal and normals");
+  // All vertices have a single owner. Check faces across block boundaries.
+  stats.reduced = guard(mesh, seed, change, valid, nullptr);
+  return stats;
+}
+} // namespace
+
+std::string correct_obj(const RectoObjOptions &opt, const Path &output) {
+  const auto dest = fs::absolute(output);
+  require(!output.empty() && !fs::exists(fs::symlink_status(dest)),
+          "expected a new OBJ output");
+  require(opt.units == "um" || opt.units == "voxel",
+          "expected --units voxel or um");
+  require(opt.block_size >= 16 && opt.block_size <= 256,
+          "invalid block size (16..256)");
+  const double units = opt.units == "um" ? um : 1.;
+  require(fs::is_regular_file(opt.mesh) && fs::is_regular_file(opt.forest),
+          "expected OBJ and E6 model files");
+  const auto mesh_hash = artifact_hash(opt.mesh),
+             model_hash = artifact_hash(opt.forest);
+  auto obj = recto_io::read(opt.mesh, units);
+  auto trees = load_array(opt.forest);
+  for (double x : trees.data)
+    require(std::isfinite(x), "nonfinite E6 forest");
+  Forest model(trees);
+  auto ct = source(opt.ct, opt, dest), w = source(opt.field, opt, dest);
+  require(ct.path() != w.path(), "expected different field and CT volumes");
+  auto frame = field_frame(w, opt);
+  auto &mesh = obj.mesh;
+  auto stats = refine(mesh, model, ct, w, frame, opt.block_size);
+  Points computed(obj.input_normals.size());
+  for (I k = 0; k < obj.normals.size(); ++k) {
+    auto g = normal(mesh.vertices, mesh.faces[k]);
+    for (I id : obj.normals[k])
+      if (id != recto_io::absent)
+        computed[id] = plus(computed[id], g);
+  }
+  for (I i = 0; i < computed.size(); ++i) {
+    const double mag = length(computed[i]);
+    if (mag > 1e-12)
+      computed[i] =
+          plus({}, computed[i],
+               (dot(computed[i], obj.input_normals[i]) < 0 ? -1. : 1.) / mag);
+    else
+      computed[i] = obj.input_normals[i];
+  }
+  transaction::Staging temp(dest.parent_path());
+  auto file = temp.path() / "mesh.obj";
+  recto_io::write(opt.mesh, file, mesh, computed, units);
+  ct.verify_pin();
+  w.verify_pin();
+  require(artifact_hash(opt.mesh) == mesh_hash &&
+              artifact_hash(opt.forest) == model_hash,
+          "changed E6 input");
+  Json report(Json::Object{{"method", Json(std::string("e6"))},
+                           {"physical_acceptance", Json(false)},
+                           {"mesh_sha256", Json(mesh_hash)},
+                           {"forest_sha256", Json(model_hash)},
+                           {"output_sha256", Json(artifact_hash(file))},
+                           {"units", Json(opt.units)},
+                           {"vertices", count_json(mesh.vertices.size())},
+                           {"triangles", count_json(mesh.faces.size())},
+                           {"blocks", count_json(stats.blocks)},
+                           {"block_size", count_json(opt.block_size)},
+                           {"supported", count_json(stats.supported)},
+                           {"outside", count_json(stats.excluded)},
+                           {"weak_ct", count_json(stats.weak)},
+                           {"ambiguous_normal", count_json(stats.ambiguous)},
+                           {"backtracked", count_json(stats.reduced)},
+                           {"ct", ct.remote_receipt_json()},
+                           {"field", w.remote_receipt_json()}});
+  require(::link(file.c_str(), dest.c_str()) == 0,
+          "cannot publish new OBJ without replacement");
+  transaction::sync_path(dest.parent_path());
+  return report.dump();
 }
 } // namespace wf::flow

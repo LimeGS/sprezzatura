@@ -6,6 +6,12 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- The [whole-OBJ replay](../../benchmarks/hv_boundaries/OBJ_RESULTS.md)
+  uses a complete PHerc1447 segment and streams the CT and field.
+  Of 12,631 vertices, 5,054 moved. The 268 visible CT edges showed
+  a mean error reduction from 33.00 to 10.54 µm. Keep physical
+  acceptance off. The legacy native patch configuration remains available.
+
 - The [paired E6 replay](../../benchmarks/hv_boundaries/FACTORIAL_RESULTS.md)
   tests the new correct-mesh command and an opt-in correct-field mode.
   On 4,976 common visible CT edges the native, mesh, field and combined

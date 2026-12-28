@@ -2572,21 +2572,57 @@ def correct_field(
 
 def correct_mesh(
     *,
-    config: str | os.PathLike[str] | Mapping[str, Any],
     output: str | os.PathLike[str],
+    config: str | os.PathLike[str] | Mapping[str, Any] | None = None,
+    mesh: str | os.PathLike[str] | None = None,
+    ct: str | None = None,
+    field: str | None = None,
+    method: str | None = None,
+    units: str | None = None,
+    forest: str | os.PathLike[str] | None = None,
+    block_size: int | None = None,
+    field_origin_vox: str | None = None,
+    field_step: float | None = None,
+    cache_dir: str | os.PathLike[str] | None = None,
+    max_cache_bytes: int | None = None,
+    online: bool = False,
     check: bool = True,
     config_dir: str | os.PathLike[str] | None = None,
 ) -> Result:
-    """`sprezzatura correct-mesh`: Refine a native recto mesh patch with E6.
+    """`sprezzatura correct-mesh`: Refine a whole OBJ or native patch against CT with E6.
     Configuration: correct-mesh.
     Guide: docs/guides/surfaces/native-recto.md.
 
-    config: --config. Configuration JSON (correct-mesh). Required.
-    output: --output. New output directory. Required.
+    config: --config. Legacy native patch JSON instead of OBJ options.
+    mesh: --mesh. Polygonal OBJ in the CT frame.
+    ct: --ct. Local Zarr array or a supported remote array URL.
+    field: --field. Winding field array path or URL.
+    method: --method. Recto estimator. Use e6.
+    units: --units. OBJ coordinates in voxel (default) or um.
+    forest: --forest. Override the installed E6 model.
+    block_size: --block-size. Spatial block edge in CT voxels (16 to 256).
+    field_origin_vox: --field-origin-vox. Field origin in CT voxels as x,y,z.
+    field_step: --field-step. Isotropic CT voxels per field cell.
+    cache_dir: --cache-dir. Persistent cache for remote Zarr chunks.
+    max_cache_bytes: --max-cache-bytes. Disk cache budget per remote source. Zero keeps fetched chunks.
+    online: --online. Enable remote chunk downloads. The default is cache only.
+    output: --output. New OBJ file or legacy patch directory. Required.
     """
     return _run(
         "correct-mesh",
         config=config,
+        mesh=mesh,
+        ct=ct,
+        field=field,
+        method=method,
+        units=units,
+        forest=forest,
+        block_size=block_size,
+        field_origin_vox=field_origin_vox,
+        field_step=field_step,
+        cache_dir=cache_dir,
+        max_cache_bytes=max_cache_bytes,
+        online=online,
         output=output,
         check=check,
         config_dir=config_dir,

@@ -8,6 +8,11 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+- Add whole-OBJ E6 correction with local or cached remote Zarr inputs.
+  Keep the original native patch configuration. See the
+  [recto guide](docs/guides/surfaces/native-recto.md) for the model,
+  coordinate frame, block settings and limits.
+
 - Add an optional hybrid raster that preserves paired samples and records connected CT additions.
 
 - Add an experimental CT and H/V surface graph to the joint notebooks.

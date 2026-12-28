@@ -2989,17 +2989,77 @@
    "command": [
     "correct-mesh"
    ],
-   "summary": "Refine a native recto mesh patch with E6.",
+   "summary": "Refine a whole OBJ or native patch against CT with E6.",
    "options": {
     "config": {
      "type": "path",
-     "required": true,
-     "description": "Configuration JSON (correct-mesh)."
+     "required": false,
+     "description": "Legacy native patch JSON instead of OBJ options."
+    },
+    "mesh": {
+     "type": "path",
+     "required": false,
+     "description": "Polygonal OBJ in the CT frame."
+    },
+    "ct": {
+     "type": "string",
+     "required": false,
+     "description": "Local Zarr array or a supported remote array URL."
+    },
+    "field": {
+     "type": "string",
+     "required": false,
+     "description": "Winding field array path or URL."
+    },
+    "method": {
+     "type": "string",
+     "required": false,
+     "description": "Recto estimator. Use e6."
+    },
+    "units": {
+     "type": "string",
+     "required": false,
+     "description": "OBJ coordinates in voxel (default) or um."
+    },
+    "forest": {
+     "type": "path",
+     "required": false,
+     "description": "Override the installed E6 model."
+    },
+    "block-size": {
+     "type": "integer",
+     "required": false,
+     "description": "Spatial block edge in CT voxels (16 to 256)."
+    },
+    "field-origin-vox": {
+     "type": "string",
+     "required": false,
+     "description": "Field origin in CT voxels as x,y,z."
+    },
+    "field-step": {
+     "type": "number",
+     "required": false,
+     "description": "Isotropic CT voxels per field cell."
+    },
+    "cache-dir": {
+     "type": "path",
+     "required": false,
+     "description": "Persistent cache for remote Zarr chunks."
+    },
+    "max-cache-bytes": {
+     "type": "integer",
+     "required": false,
+     "description": "Disk cache budget per remote source. Zero keeps fetched chunks."
+    },
+    "online": {
+     "type": "flag",
+     "required": false,
+     "description": "Enable remote chunk downloads. The default is cache only."
     },
     "output": {
      "type": "path",
      "required": true,
-     "description": "New output directory."
+     "description": "New OBJ file or legacy patch directory."
     }
    },
    "config": "correct-mesh",

@@ -40,6 +40,9 @@ class ArrayReader {
 public:
     /// Open an NPY file or a local Zarr v2 or regular unsharded v3 array.
     explicit ArrayReader(const Path& path);
+    /// Raise the decoded chunk LRU budget for working sets that cross
+    /// several chunk boundaries. Keep the constrained-address cap.
+    ArrayReader(const Path& path, std::size_t budget_bytes);
     ~ArrayReader();
     ArrayReader(const ArrayReader&) = delete;
     ArrayReader& operator=(const ArrayReader&) = delete;

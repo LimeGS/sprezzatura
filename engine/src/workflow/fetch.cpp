@@ -334,6 +334,8 @@ void configure_easy(CURL* handle, const std::string& url, Buffer& buffer) {
 #endif
     set(CURLOPT_SSL_VERIFYPEER, 1L);
     set(CURLOPT_SSL_VERIFYHOST, 2L);
+    // Honor the system CA bundle override also used by the curl CLI.
+    if (const char* ca = std::getenv("SSL_CERT_FILE"); ca && *ca) set(CURLOPT_CAINFO, ca);
     set(CURLOPT_NOSIGNAL, 1L);
     set(CURLOPT_TCP_NODELAY, 1L);
     set(CURLOPT_BUFFERSIZE, static_cast<long>(512u << 10));

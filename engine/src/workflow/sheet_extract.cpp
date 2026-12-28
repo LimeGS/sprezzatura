@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <charconv>
 #include <cmath>
 #include <condition_variable>
@@ -8641,12 +8642,17 @@ void finalize_banded_grid_lock(Grid& grid, const std::vector<double>& s_lo,
 
         const std::size_t max_nt = detail::surface_max_threads(16);
         std::vector<std::vector<BadTri>> tl_bad(max_nt);
+        bool full_sweep = true;
+        // Dense frontier threshold: when bad triangles exceed ~1.5% of the grid, a 16-thread
+        // cache-friendly parallel row-sweep is orders of magnitude faster than building
+        // random-access active-set lists single-threaded on 300M+ pixel sheets.
+        const std::size_t dense_threshold = std::max<std::size_t>(65536, pixels / 64);
 
         for (int pass = 0; pass < 48; ++pass) {
             for (auto& v : tl_bad) v.clear();
 
-            if (pass == 0) {
-                // Full parallel pass 0: compute exact per-vertex normals and find initial bad quads.
+            if (full_sweep) {
+                // Full parallel sweep: compute exact per-vertex normals and evaluate all quads.
                 detail::parallel_chunks(h, 8, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
                     for (std::size_t r = rb; r < re; ++r) {
                         for (std::size_t c = 0; c < w; ++c) {
@@ -8699,6 +8705,72 @@ void finalize_banded_grid_lock(Grid& grid, const std::vector<double>& s_lo,
             std::size_t n_bad = 0;
             for (const auto& v : tl_bad) n_bad += v.size();
             if (n_bad == 0) break;
+
+            if (n_bad >= dense_threshold) {
+                // Parallel dense update: mark bad_px/shrink_px, smooth 4-neighborhood into s_cur,
+                // apply to grid.xyz, and clear flags — all in cache-friendly parallel row sweeps.
+                detail::parallel_chunks(tl_bad.size(), 1, [&](std::size_t, std::size_t, std::size_t tb, std::size_t te) {
+                    for (std::size_t t = tb; t < te; ++t) {
+                        for (const auto& bt : tl_bad[t]) {
+                            for (const std::size_t pid : {bt.i0, bt.i1, bt.i2}) {
+                                std::atomic_ref<std::uint8_t>(bad_px[pid]).store(1, std::memory_order_relaxed);
+                                if (bt.shrink) {
+                                    std::atomic_ref<std::uint8_t>(shrink_px[pid]).store(1, std::memory_order_relaxed);
+                                }
+                            }
+                        }
+                    }
+                });
+                detail::parallel_chunks(h, 8, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
+                    for (std::size_t r = rb; r < re; ++r) {
+                        for (std::size_t c = 0; c < w; ++c) {
+                            const std::size_t pid = r * w + c;
+                            if (!(grid.mask.data[pid] > 0.0)) continue;
+                            const bool in_smooth =
+                                bad_px[pid] != 0 ||
+                                (c > 0 && bad_px[pid - 1] != 0) ||
+                                (c + 1 < w && bad_px[pid + 1] != 0) ||
+                                (r > 0 && bad_px[pid - w] != 0) ||
+                                (r + 1 < h && bad_px[pid + w] != 0);
+                            if (!in_smooth) continue;
+                            smooth_px[pid] = 1;
+                            double sum_nbr = 0.0;
+                            int cnt_nbr = 0;
+                            if (c > 0 && grid.mask.data[pid - 1] > 0.0) { sum_nbr += s_applied[pid - 1]; ++cnt_nbr; }
+                            if (c + 1 < w && grid.mask.data[pid + 1] > 0.0) { sum_nbr += s_applied[pid + 1]; ++cnt_nbr; }
+                            if (r > 0 && grid.mask.data[pid - w] > 0.0) { sum_nbr += s_applied[pid - w]; ++cnt_nbr; }
+                            if (r + 1 < h && grid.mask.data[pid + w] > 0.0) { sum_nbr += s_applied[pid + w]; ++cnt_nbr; }
+                            double s_cand = cnt_nbr > 0
+                                                ? (0.5 * s_applied[pid] + 0.5 * (sum_nbr / static_cast<double>(cnt_nbr)))
+                                                : s_applied[pid];
+                            if (shrink_px[pid]) s_cand *= 0.85;
+                            s_cur[pid] = std::clamp(s_cand, s_lo[pid], s_hi[pid]);
+                        }
+                    }
+                });
+                detail::parallel_chunks(h, 8, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
+                    for (std::size_t r = rb; r < re; ++r) {
+                        for (std::size_t c = 0; c < w; ++c) {
+                            const std::size_t pid = r * w + c;
+                            if (smooth_px[pid]) {
+                                s_applied[pid] = s_cur[pid];
+                                const Vec p1 = add(p0_all[pid], scale(prev_normals[pid], s_applied[pid]));
+                                grid.xyz.data[pid * 3 + 0] = p1[0];
+                                grid.xyz.data[pid * 3 + 1] = p1[1];
+                                grid.xyz.data[pid * 3 + 2] = p1[2];
+                                smooth_px[pid] = 0;
+                            }
+                            if (bad_px[pid]) {
+                                bad_px[pid] = 0;
+                                shrink_px[pid] = 0;
+                            }
+                        }
+                    }
+                });
+                full_sweep = true;
+                continue;
+            }
+            full_sweep = false;
 
             bad_list.clear();
             for (const auto& v : tl_bad) {

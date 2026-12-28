@@ -6,6 +6,13 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- The opt-in [H/V boundary experiment](../../benchmarks/hv_boundaries/README.md)
+  compares CT gap candidates with signed fibre transitions in 18 PHerc1447 crops.
+  The eight follow-up crops show a higher dark-sample rate for V to H than for
+  H to V. Only 148 of 11,503 CT gaps have a V to H match within two voxels.
+  The trace ranges are sparse. Physical separation at fused contacts remains
+  unverified. The experiment does not change the solver or tracking defaults.
+
 - On branch `fix/multi-turn-peer-review` (derived from `96d6547`), the multi-turn
   peer-review remediation promotes tracking, CT surfaces, cuts and hybrid fusion
   into `engine/include/wf/multi_turn.hpp` and `engine/src/workflow/multi_turn.cpp`,

@@ -80,3 +80,14 @@ $(BIN)/paris4_wsm_ridge_global_cuda: benchmarks/paris4/wsm_ridge_global_cuda.cu 
 # Opt-in blind 3-turn physical validation and audit harness (C++20, zero Python).
 $(BIN)/paris4_validate_scroll_physical: benchmarks/paris4/validate_scroll_physical.cpp benchmarks/paris4/wsm_ridge_common.hpp $(WORKFLOW) | $(BIN)
 	$(CXX) $(CPPFLAGS) -Ibenchmarks/paris4 $(CXXFLAGS) -std=c++20 -fopenmp "$<" $(WORKFLOW) $(LDLIBS) -lz -ldl -o "$@"
+
+# Read-only, crop-scale H/V interface experiment. No change to tracking or production defaults.
+$(BIN)/hv_boundaries: benchmarks/hv_boundaries/main.cpp benchmarks/hv_boundaries/profile.hpp $(WORKFLOW) | $(BIN)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 "$<" $(WORKFLOW) $(LDLIBS) -lz -ldl -o "$@"
+
+$(BIN)/hv_boundaries_test: tests/unit/hv_boundaries_test.cpp benchmarks/hv_boundaries/profile.hpp | $(BIN)
+	$(CXX) $(CPPFLAGS) $(CXXFLAGS) -std=c++20 "$<" -o "$@"
+
+.PHONY: check-hv
+check-hv: $(BIN)/hv_boundaries_test
+	"$(BIN)/hv_boundaries_test"

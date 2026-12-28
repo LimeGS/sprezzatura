@@ -1,4 +1,14 @@
 {
+  "hv_boundaries_experiment": {
+    "baseline": "6baeb5022f4e0e7385cb7e8167d9198de32f591e",
+    "branch": "experiment/hv-boundaries-e0-e3",
+    "scope": "Read-only E0-E3 profile candidates. No change to tracking or the field solver.",
+    "evidence": ["benchmarks/hv_boundaries/README.md", "benchmarks/hv_boundaries/crops.json", "benchmarks/hv_boundaries/replay.py", "tests/unit/hv_boundaries_test.cpp", "benchmarks/hv_boundaries/test_cli.py"],
+    "dataset": "LimeGS/PHerc.1447-winding-field@c58fda022e2522da49bc8affa3eebdbbef437ad5",
+    "evaluation": "18 CT crops, 46308 profiles. In eight follow-up crops 322/1518 V-to-H and 164/1818 H-to-V changes had at least two dark samples. Only 148/11503 baseline CT gaps had a nearby V-to-H change.",
+    "physical_acceptance": false,
+    "pending": "Independent fused-interface labels, complete dense maps and full repository verification"
+  },
   "joint_turns": {
     "baseline": "c851d644eb28039faf5aef7c86dbd4dceec308ae",
     "scope": "opt-in notebook extraction, audit and automatic internal cuts",

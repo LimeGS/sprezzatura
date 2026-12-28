@@ -1,0 +1,308 @@
+{
+  "900": {
+    "ct_sha256": "9c737d36db38d17a1206aaae76438a7666c30cd4ed9ef7a2a772d38e88e24c4c",
+    "fibre_bytes": 8388608,
+    "fibre_sha256": "ec93ecc2fa73b6e821a91d6806b20ef8308397abf9c55cbfcc9afee197dc7fb6",
+    "field_range": [
+      592086847,
+      600869341
+    ],
+    "field_sha256": "cbf07c1292206a76ad98f7eb2c2890fc1f01fa79f81fe05f2f6ef3ae2c5e3700",
+    "start": 40,
+    "stop": 8385484,
+    "xyz_chunk": [
+      22,
+      43,
+      24
+    ]
+  },
+  "2100": {
+    "ct_sha256": "982a58f3c35c32f7fe0e66a0feebb24cf9b2cfa291042ac19eaf2140962f93cc",
+    "fibre_bytes": 8388608,
+    "fibre_sha256": "fea1e3510817861e646c1223089736b97b65304fbd0a157cd520f663669531fc",
+    "field_range": [
+      529253751,
+      538723235
+    ],
+    "field_sha256": "261620717a2a0fd2f2ff7e631aeb263212daed5e0ea8f31dfdca692d16ffcb32",
+    "start": 1087,
+    "stop": 8387933,
+    "xyz_chunk": [
+      17,
+      37,
+      44
+    ]
+  },
+  "2600": {
+    "ct_sha256": "af73b91122cc28f5aba8d0b35c04aa00c91aac68ecd648e6dffd9b049ec7d889",
+    "fibre_bytes": 8388608,
+    "fibre_sha256": "289ee9354fa31db025c315c94a1f23680f695b436e47c6779c3b2643dcfb87f6",
+    "field_range": [
+      262276046,
+      271313224
+    ],
+    "field_sha256": "be284473e568a6d713d7d26e68643a3048170495fcc99e2615d264f72c3cb5e1",
+    "start": 2057,
+    "stop": 8388527,
+    "xyz_chunk": [
+      36,
+      31,
+      56
+    ]
+  },
+  "3300": {
+    "ct_sha256": "8abf69a16f42162af6e54740df2dea36cd6704f42a5a2a26e981694580c08b87",
+    "fibre_bytes": 8388608,
+    "fibre_sha256": "a34dd411cb1c1864fc7f644faad1e6340fbfbdd53145b1748670d0628c2a6377",
+    "field_range": [
+      813500709,
+      822452951
+    ],
+    "field_sha256": "0726149e885249fbb160d0d1e7168ea1c057d466fed20e068cf2392718171194",
+    "start": 1425,
+    "stop": 8386347,
+    "xyz_chunk": [
+      23,
+      28,
+      68
+    ]
+  },
+  "3650": {
+    "ct_sha256": "3f237df5a532458dd4edb7031eac4cc08432304cb4043dd8acfdddbbb44e77cf",
+    "fibre_bytes": 8388608,
+    "fibre_sha256": "894b5fa611b52e43decb8bcd30f30409321fd635ca2dfa67f791bbb558d743ca",
+    "field_range": [
+      210127358,
+      219556907
+    ],
+    "field_sha256": "769f43c21245d104838de4d18cec4289fa52f9b695da89cc5869c51acc27e6c1",
+    "start": 3947,
+    "stop": 8384502,
+    "xyz_chunk": [
+      33,
+      23,
+      75
+    ]
+  },
+  "4000": {
+    "ct_sha256": "59e9c9a6b31d63b2d98001912c8519e27c697fda9584e87a467929809c44a203",
+    "fibre_bytes": 4194304,
+    "fibre_sha256": "0ca2ed30018fe947ad5a3cf9d4a3531821f6d599c2197818963cf59b13f0a98b",
+    "field_range": [
+      353298288,
+      362562275
+    ],
+    "field_sha256": "c9d3b7a851c84196899e7ea4ffdc9cac309f8542a8f13855dd93b28474637a03",
+    "start": 382,
+    "stop": 4193220,
+    "xyz_chunk": [
+      14,
+      20,
+      85
+    ]
+  },
+  "4400": {
+    "ct_sha256": "ba7bcfaf254ec1c6dc93b1eed8d26005a126470fb1c0f67b84a8a8eb472b63a6",
+    "fibre_bytes": 8388608,
+    "fibre_sha256": "2b3037af0502701a54bb49eb7cdf64aca6f58c5a9d4d36a4ae7d36abbddb91a1",
+    "field_range": [
+      947271227,
+      956089126
+    ],
+    "field_sha256": "f3ac1befdf5ed8d6cd5679c7d397c8b2ffebe2e3c3b397a1eee249c880e176fa",
+    "start": 2095,
+    "stop": 8388349,
+    "xyz_chunk": [
+      24,
+      32,
+      87
+    ]
+  },
+  "4750": {
+    "ct_sha256": "47b08490a480cd589ba7a5001cf3df89278e0eaf62b3e7eb973342c8efd04f34",
+    "fibre_bytes": 8388608,
+    "fibre_sha256": "009ad88236619a8ca5eef391c387459d3021348832309629dfc4f498b0cf4359",
+    "field_range": [
+      612419475,
+      621397807
+    ],
+    "field_sha256": "47ad8d1d9a4bdd208be5b3c9d0668cdfd05a1063a7871421bbdb7c4aff4723bd",
+    "start": 1534,
+    "stop": 8387882,
+    "xyz_chunk": [
+      48,
+      19,
+      95
+    ]
+  },
+  "5100": {
+    "ct_sha256": "d60ef526eb8648ee1089f2c966bfb0e2cf1ee83b1818fc1446f939d1a69cb5a7",
+    "fibre_bytes": 4194304,
+    "fibre_sha256": "021c6b71d601c8f4966430684c68cb3cda9d18b72ab7a4963973a9312d7c19ec",
+    "field_range": [
+      369671148,
+      378588745
+    ],
+    "field_sha256": "ab89e623281a9fbbe7be7735f3b71c3a9a562b1edc74efcb7461d13694b62434",
+    "start": 1158,
+    "stop": 4192912,
+    "xyz_chunk": [
+      38,
+      30,
+      99
+    ]
+  },
+  "5550": {
+    "ct_sha256": "55e89982f3cd76b783df89173421a4b9b416adee90994fe2fe59c12174677719",
+    "fibre_bytes": 8388608,
+    "fibre_sha256": "3f38a6da34e91ef92d9391db3c6f92a411a4ab96482a0b509074929455491643",
+    "field_range": [
+      479319203,
+      488892461
+    ],
+    "field_sha256": "7930d4137dcf80129ae2c0cb2e277d780490d09e23a6ca50c3d09c935e2d0494",
+    "start": 1179,
+    "stop": 8388551,
+    "xyz_chunk": [
+      40,
+      31,
+      107
+    ]
+  },
+  "6000": {
+    "ct_sha256": "199a9b7eeb75c5241027f7c7e5c4f7ae962917fdaae7e6df3f55b9e614cd3bcd",
+    "fibre_bytes": 4194304,
+    "fibre_sha256": "ec9a8b522e2666e9efe40b34496f038eab9d2d01da362160fb33773f211a6129",
+    "field_range": [
+      798741784,
+      808078559
+    ],
+    "field_sha256": "45759e73204e402e9a9d55ab1eeb9483ce3eef22f84dab02d4280eb9bf15b10b",
+    "start": 269,
+    "stop": 4190343,
+    "xyz_chunk": [
+      51,
+      21,
+      121
+    ]
+  },
+  "6500": {
+    "ct_sha256": "4008be599ea18b44cd085d9a0374cd7ca72f58c67e143f167834339650526ed0",
+    "fibre_bytes": 8388608,
+    "fibre_sha256": "5ec552dacf9c06acb46ec7ffe69cfec264c6813565df1d063e1a850cc278c661",
+    "field_range": [
+      850753668,
+      859529337
+    ],
+    "field_sha256": "d69a6d7040dd5040f0d3c8b6908c31f678d00fcf86be57bf36bcf82eca72477e",
+    "start": 152,
+    "stop": 8387889,
+    "xyz_chunk": [
+      29,
+      33,
+      128
+    ]
+  },
+  "6900": {
+    "ct_sha256": "92177bbac2c551d00ddd888e8b6ee75fba8b58a1b1dcf1a89fdc2d3740a9b5e8",
+    "fibre_bytes": 8388608,
+    "fibre_sha256": "09199df1cd1e1664e2bd6a0b83bf7689f4ffa17b15daa7f04b6cec37d9dcf0a1",
+    "field_range": [
+      358239674,
+      366971166
+    ],
+    "field_sha256": "6f50e9464d7e2d8d77bf39e995ca1a4b28f6f330cb32937646c8c845b0774497",
+    "start": 689,
+    "stop": 8386722,
+    "xyz_chunk": [
+      39,
+      32,
+      136
+    ]
+  },
+  "7600": {
+    "ct_sha256": "ada4eb79809fada33c6a735856d3ed26ba6c8970ea5567f011808b2083927a7f",
+    "fibre_bytes": 8388608,
+    "fibre_sha256": "a83784d365c0885367f7c3a037ed0c2543fc7fb57bb8cb2af4f5b6359b011d05",
+    "field_range": [
+      944481652,
+      953934699
+    ],
+    "field_sha256": "87c61ca9e9c02a88f6d78cdb74701bfe888925874b71ceffbb11a8bccbad112f",
+    "start": 33,
+    "stop": 8388561,
+    "xyz_chunk": [
+      48,
+      32,
+      147
+    ]
+  },
+  "8050": {
+    "ct_sha256": "58835bf6bc22f93470a04f31ecd452e6df22122e45a657dc8bcc6949a8e26837",
+    "fibre_bytes": 8388608,
+    "fibre_sha256": "485848f9a028a98f4f0b95d5388170b1539cb0789c763f1fe7acb9d0c34874c0",
+    "field_range": [
+      97774446,
+      106870366
+    ],
+    "field_sha256": "11b605264d8615565dda13e56f9dbda8788f15ff93708ff979e488a2f1fbd034",
+    "start": 2240,
+    "stop": 8388341,
+    "xyz_chunk": [
+      35,
+      48,
+      151
+    ]
+  },
+  "8700": {
+    "ct_sha256": "7d5ccb0bfe0bbd946c0a5c436c7c2fe7cb22119ba841b731908ae637a13339de",
+    "fibre_bytes": 8388608,
+    "fibre_sha256": "ff8aa73984668744ec246228dd29b440c8838bada49db2f0375c09f312832367",
+    "field_range": [
+      88272434,
+      97278394
+    ],
+    "field_sha256": "61622d5403e4d5d426a65da42b57ae3f5b56280385543a4e0f40dade9b8b2c91",
+    "start": 121,
+    "stop": 8387933,
+    "xyz_chunk": [
+      33,
+      48,
+      160
+    ]
+  },
+  "9200": {
+    "ct_sha256": "266e9a111e4539c6b88e5cd1de1715a886818c790b81c1c055a31d7ff7657229",
+    "fibre_bytes": 4194304,
+    "fibre_sha256": "cdb669dd71cbecdc8176dc5b76cf78438515f8d19b329de8ee30850421093f7f",
+    "field_range": [
+      367884381,
+      376890798
+    ],
+    "field_sha256": "a4b001974fcee3534c79a611b3d6c4229eed8808908fd5647e6bd282e328cc76",
+    "start": 130,
+    "stop": 4192056,
+    "xyz_chunk": [
+      39,
+      29,
+      166
+    ]
+  },
+  "9600": {
+    "ct_sha256": "8974c9e7d99f97d3b755b4c33dd116fd42f988b2d751f977dcf22c3eec35b2d9",
+    "fibre_bytes": 8388608,
+    "fibre_sha256": "e6d7d563f37134a35fd24961921b5a123df1cb3ee45b23d61990fac6cb413563",
+    "field_range": [
+      869490919,
+      878911544
+    ],
+    "field_sha256": "3c1a268222b8425ec96ea24fe2869eb5b16bf638975cd4b40edad47ee7b02c96",
+    "start": 223,
+    "stop": 8381105,
+    "xyz_chunk": [
+      52,
+      32,
+      172
+    ]
+  }
+}

@@ -7089,6 +7089,8 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
         std::size_t comp_iters = 0;
         bool comp_conv = false;
         double comp_grad_norm = 0.0;
+        const double ideal_e = 8.0 * std::max(total_area, 1e-12);
+        int small_rel_streak = 0;
         std::vector<std::array<double, 6>> face_rhs(nf_s);
 
         for (std::size_t iter = 0; iter < opt.iterations; ++iter) {
@@ -7235,9 +7237,16 @@ FibreAlignReport flatten_fibre_aligned(Mesh& mesh, const std::vector<Vec>& norma
             const double rel = (e_cur - e_next) / std::max(e_cur, 1.0);
             e_cur = e_next;
             if (rel <= opt.rtol) {
-                comp_conv = true;
-                if (report.stop_reason == "not_run") report.stop_reason = "rtol";
-                break;
+                ++small_rel_streak;
+                // Do not falsely stop after a couple of iterations when a handful of extreme
+                // Tutte sliver triangles dominate e_cur (>> 16 * ideal isometric energy).
+                if (e_cur <= 16.0 * ideal_e || (iter >= 20 && small_rel_streak >= 3)) {
+                    comp_conv = true;
+                    if (report.stop_reason == "not_run") report.stop_reason = "rtol";
+                    break;
+                }
+            } else {
+                small_rel_streak = 0;
             }
         }
         // Discard virtual hole-cap scaffold vertices and faces before metrics and output packing.
@@ -9996,7 +10005,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         if (evidence.fibres.empty() && !user_set_aw) {
             turn_fa.align_weight = 0.0;
         }
-        if (!user_set_it) turn_fa.iterations = std::max<std::size_t>(turn_fa.iterations, 150);
+        if (!user_set_it) turn_fa.iterations = std::max<std::size_t>(turn_fa.iterations, 300);
         if (!user_set_rt) turn_fa.rtol = std::min(turn_fa.rtol, 1e-5);
 
         const std::size_t slab_h = use_z_bands ? z_band_planes : 256;

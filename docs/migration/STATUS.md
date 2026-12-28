@@ -6,6 +6,12 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- The [dense H/V follow-up](../../benchmarks/hv_boundaries/DENSE_RESULTS.md)
+  retested 1,104 transitions against the PHerc1447 CT. Only 41 had both
+  bilateral CT support and a dense match. Local error against visible CT gaps
+  changed from 11.42 to 11.49 µm with signed anchors. Keep physical acceptance
+  off. Independent labels and full repository verification remain open.
+
 - The opt-in [H/V boundary experiment](../../benchmarks/hv_boundaries/README.md)
   compares CT gap candidates with signed fibre transitions in 18 PHerc1447 crops.
   The eight follow-up crops show a higher dark-sample rate for V to H than for

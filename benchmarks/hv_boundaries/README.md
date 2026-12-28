@@ -1,5 +1,9 @@
 # Signed fibre transitions in PHerc1447
 
+See the [dense follow-up](DENSE_RESULTS.md) for the raw CT audit of all 1,104
+transitions and the local surface comparison. The results below describe the
+original sparse trace experiment.
+
 **Experimental. Physical acceptance is false.** This CPU study tests whether the
 order of the two families helps identify candidate boundaries. It does not
 move vertices, split sheets, change the winding field or approve a surface.

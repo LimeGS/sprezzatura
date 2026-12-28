@@ -7,7 +7,14 @@
     "dataset": "LimeGS/PHerc.1447-winding-field@c58fda022e2522da49bc8affa3eebdbbef437ad5",
     "evaluation": "18 CT crops, 46308 profiles. In eight follow-up crops 322/1518 V-to-H and 164/1818 H-to-V changes had at least two dark samples. Only 148/11503 baseline CT gaps had a nearby V-to-H change.",
     "physical_acceptance": false,
-    "pending": "Independent fused-interface labels, complete dense maps and full repository verification"
+    "dense_followup": {
+      "baseline": "48e59efb02212c19ba96954d41e1f9e09317d2a0",
+      "evidence": ["benchmarks/hv_boundaries/DENSE_RESULTS.md", "benchmarks/hv_boundaries/PROTOCOL.md", "benchmarks/hv_boundaries/dense.py", "benchmarks/hv_boundaries/validate_dense.py", "benchmarks/hv_boundaries/local_surface.py", "benchmarks/hv_boundaries/test_local_surface.py"],
+      "model": "Qualzz20/afv_fiber_9um_v2@2a8a26a70754a5d90aeca91f9ef8e7130e6e4f81",
+      "evaluation": "189/11503 CT gaps near a dense V-to-H change. Of 1104 frozen events, 641 matched, 70 had bilateral CT support, 41 had both and 35 had incomplete CT windows.",
+      "local_surface": "5265 visible references with eligible fits. Mean absolute error in micrometres was 11.42051 for CT, 11.49199 with V-to-H and 11.72324 with H-to-V."
+    },
+    "pending": "Independent fused-interface labels and full repository verification"
   },
   "joint_turns": {
     "baseline": "c851d644eb28039faf5aef7c86dbd4dceec308ae",

@@ -33,6 +33,7 @@
 #include <mutex>
 #include <numbers>
 #include <numeric>
+#include <set>
 #include <sstream>
 #include <stdexcept>
 #include <unordered_map>
@@ -8877,6 +8878,394 @@ void finalize_banded_grid_lock(Grid& grid, const std::vector<double>& s_lo,
     }
 }
 
+std::string format_sheet_dir(std::size_t idx) {
+    char buf[32]{};
+    (void)std::snprintf(buf, sizeof buf, "sheet-%04zu", idx);
+    return std::string(buf);
+}
+
+std::vector<std::vector<std::size_t>> partition_grid_into_z_slabs(
+    Grid& grid, const Geometry& field_geo, std::size_t z_lo, std::size_t slab_h, std::size_t num_slabs) {
+    const std::size_t g_pixels = grid.mask.data.size();
+    const double nan_v = std::numeric_limits<double>::quiet_NaN();
+    std::vector<std::vector<std::size_t>> slab_pids_all(num_slabs);
+    for (std::size_t pid = 0; pid < g_pixels; ++pid) {
+        if (!(grid.mask.data[pid] > 0.0)) continue;
+        const double pz = grid.xyz.data[pid * 3 + 2];
+        if (!std::isfinite(pz)) {
+            grid.mask.data[pid] = 0.0;
+            for (int d = 0; d < 3; ++d) {
+                grid.xyz.data[pid * 3 + d] = nan_v;
+                grid.normals.data[pid * 3 + d] = nan_v;
+            }
+            continue;
+        }
+        const double z_rel = (pz - field_geo.origin[2]) / field_geo.spacing[2] - static_cast<double>(z_lo);
+        std::size_t bi = 0;
+        if (z_rel > 0.0) {
+            const double bf = std::floor(z_rel / static_cast<double>(slab_h));
+            bi = (bf >= static_cast<double>(num_slabs))
+                     ? (num_slabs - 1)
+                     : static_cast<std::size_t>(bf);
+        }
+        slab_pids_all[bi].push_back(pid);
+    }
+    return slab_pids_all;
+}
+
+void project_slab_pixels_to_isosurface(
+    Grid& grid, const std::vector<std::size_t>& slab_pids,
+    const Array& b_field, const Array& b_mask, const Geometry& b_geo,
+    double sheet_step, double target_base, const SurfaceNetsOptions& sn_opt,
+    double h_fd, double max_iso_shift) {
+    if (slab_pids.empty()) return;
+    const double nan_v = std::numeric_limits<double>::quiet_NaN();
+    const std::size_t bnz = b_field.shape[0], bny = b_field.shape[1], bnx = b_field.shape[2];
+    detail::parallel_chunks(slab_pids.size(), 4096, [&](std::size_t, std::size_t, std::size_t ib, std::size_t ie) {
+        for (std::size_t k = ib; k < ie; ++k) {
+            const std::size_t pid = slab_pids[k];
+            Vec p{grid.xyz.data[pid * 3 + 0],
+                  grid.xyz.data[pid * 3 + 1],
+                  grid.xyz.data[pid * 3 + 2]};
+            if (!(std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]))) {
+                grid.mask.data[pid] = 0.0;
+                for (int d = 0; d < 3; ++d) {
+                    grid.xyz.data[pid * 3 + d] = nan_v;
+                    grid.normals.data[pid * 3 + d] = nan_v;
+                }
+                continue;
+            }
+            Vec n = normalize_or(Vec{grid.normals.data[pid * 3 + 0],
+                                     grid.normals.data[pid * 3 + 1],
+                                     grid.normals.data[pid * 3 + 2]},
+                                 {1.0, 0.0, 0.0});
+            double total_s = 0.0;
+            for (int it = 0; it < 6; ++it) {
+                double w0 = 0.0;
+                if (!sample_field_only(b_field, b_geo, p, w0)) break;
+                const double th0 = turn_angle_raw(p, sn_opt.turn->umbilicus);
+                const double err = (w0 / sheet_step) -
+                                   static_cast<double>(sn_opt.turn->h) * (th0 / kTau) - target_base;
+                if (!std::isfinite(err) || std::abs(err) < 1e-4 || std::abs(err) > 0.75) break;
+                const double dp = field_delta_sheets(
+                    b_field, b_geo, sheet_step, w0, th0, add(p, scale(n, h_fd)), sn_opt.turn);
+                const double dm = field_delta_sheets(
+                    b_field, b_geo, sheet_step, w0, th0, add(p, scale(n, -h_fd)), sn_opt.turn);
+                if (!std::isfinite(dp) || !std::isfinite(dm)) break;
+                const double dw_ds = (dp - dm) / (2.0 * h_fd);
+                if (std::abs(dw_ds) < 1e-6) break;
+                double ds = std::clamp(-err / dw_ds, -25.0, 25.0);
+                if (std::abs(total_s + ds) > max_iso_shift) {
+                    ds = std::clamp(total_s + ds, -max_iso_shift, max_iso_shift) - total_s;
+                }
+                const Vec cand = add(p, scale(n, ds));
+                const double err_cand = target_sheet_deviation(
+                    b_field, b_geo, sheet_step, cand, target_base, sn_opt.turn);
+                if (!std::isfinite(err_cand) || std::abs(err_cand) >= std::abs(err)) break;
+                p = cand;
+                total_s += ds;
+            }
+
+            // Full-res 1x cell checks for finiteness, require_mask, and jump_guard_turns.
+            bool veto = false;
+            const double gx = (p[0] - b_geo.origin[0]) / b_geo.spacing[0];
+            const double gy = (p[1] - b_geo.origin[1]) / b_geo.spacing[1];
+            const double gz = (p[2] - b_geo.origin[2]) / b_geo.spacing[2];
+            const bool in_bounds = std::isfinite(gx) && std::isfinite(gy) && std::isfinite(gz) &&
+                                   gx >= 0.0 && gy >= 0.0 && gz >= 0.0 &&
+                                   gx <= static_cast<double>(bnx - 1) &&
+                                   gy <= static_cast<double>(bny - 1) &&
+                                   gz <= static_cast<double>(bnz - 1);
+            if (!in_bounds) {
+                if (sn_opt.require_mask) veto = true;
+            } else {
+                const std::size_t ix0 = std::min(static_cast<std::size_t>(gx), bnx - 2);
+                const std::size_t iy0 = std::min(static_cast<std::size_t>(gy), bny - 2);
+                const std::size_t iz0 = std::min(static_cast<std::size_t>(gz), bnz - 2);
+                const double th_ref = turn_angle_raw(p, sn_opt.turn->umbilicus);
+                double wmin = std::numeric_limits<double>::infinity();
+                double wmax = -std::numeric_limits<double>::infinity();
+                for (std::size_t dz = 0; dz < 2 && !veto; ++dz) {
+                    const double cz_um = b_geo.origin[2] + static_cast<double>(iz0 + dz) * b_geo.spacing[2];
+                    const Vec ax = umbilicus_at(sn_opt.turn->umbilicus, cz_um);
+                    for (std::size_t dy = 0; dy < 2 && !veto; ++dy) {
+                        const double cy_um = b_geo.origin[1] + static_cast<double>(iy0 + dy) * b_geo.spacing[1];
+                        for (std::size_t dx = 0; dx < 2; ++dx) {
+                            const std::size_t cidx = ((iz0 + dz) * bny + (iy0 + dy)) * bnx + (ix0 + dx);
+                            const double fv = b_field.data[cidx];
+                            if (!std::isfinite(fv)) {
+                                veto = true;
+                                break;
+                            }
+                            if (sn_opt.require_mask && !b_mask.data.empty() && !(b_mask.data[cidx] > 0.0)) {
+                                veto = true;
+                                break;
+                            }
+                            if (sn_opt.jump_guard_turns > 0.0) {
+                                const double cx_um = b_geo.origin[0] + static_cast<double>(ix0 + dx) * b_geo.spacing[0];
+                                double th_c = std::atan2(cy_um - ax[1], cx_um - ax[0]);
+                                if (th_c < 0.0) th_c += kTau;
+                                const double th_u = th_ref + std::remainder(th_c - th_ref, kTau);
+                                const double wc = fv / sheet_step -
+                                                  static_cast<double>(sn_opt.turn->h) * (th_u / kTau);
+                                if (!std::isfinite(wc)) { veto = true; break; }
+                                wmin = std::min(wmin, wc);
+                                wmax = std::max(wmax, wc);
+                            }
+                        }
+                    }
+                }
+                if (!veto && sn_opt.jump_guard_turns > 0.0 && (wmax - wmin) > sn_opt.jump_guard_turns) {
+                    veto = true;
+                }
+            }
+            if (veto) {
+                grid.mask.data[pid] = 0.0;
+                for (int d = 0; d < 3; ++d) {
+                    grid.xyz.data[pid * 3 + d] = nan_v;
+                    grid.normals.data[pid * 3 + d] = nan_v;
+                }
+                continue;
+            }
+
+            // Recompute analytical full-res W_local gradient aligned with prior normal.
+            double wv = 0.0;
+            Vec gw{};
+            if (sample_field_grad(b_field, b_geo, p, wv, gw)) {
+                const Vec ax = umbilicus_at(sn_opt.turn->umbilicus, p[2]);
+                const double dx = p[0] - ax[0], dy = p[1] - ax[1];
+                const double r2 = dx * dx + dy * dy;
+                Vec g_loc{gw[0] / sheet_step, gw[1] / sheet_step, gw[2] / sheet_step};
+                if (r2 > 1e-6) {
+                    const double c_th = static_cast<double>(sn_opt.turn->h) / (kTau * r2);
+                    g_loc[0] -= c_th * (-dy);
+                    g_loc[1] -= c_th * (dx);
+                }
+                if (norm2(g_loc) > 1e-18) {
+                    Vec gn = normalize_or(g_loc, n);
+                    if (dot(gn, n) < 0.0) gn = scale(gn, -1.0);
+                    n = gn;
+                }
+            }
+            for (int d = 0; d < 3; ++d) {
+                grid.xyz.data[pid * 3 + d] = p[d];
+                grid.normals.data[pid * 3 + d] = n[d];
+            }
+        }
+    });
+}
+
+void collect_slab_prefetch_coords(
+    const Grid& grid, const std::vector<std::size_t>& slab_pids,
+    const ZarrCache* vc, const Geometry& vgeo, double max_lock_um,
+    std::vector<Shape>& coords, std::unordered_set<std::uint64_t>& seen) {
+    if (!vc || slab_pids.empty()) return;
+    const auto& vs = vc->shape();
+    const auto& cs = vc->chunks();
+    const std::size_t ny_c = (vs[1] + cs[1] - 1) / cs[1];
+    const std::size_t nx_c = (vs[2] + cs[2] - 1) / cs[2];
+    const double max_vsp = std::max({vgeo.spacing[0], vgeo.spacing[1], vgeo.spacing[2]});
+    const double pad_um = std::max(max_lock_um, 60.0) + 2.0 * max_vsp;
+    std::array<std::size_t, 3> prev_c{kAbsentSz, kAbsentSz, kAbsentSz};
+    for (const std::size_t pid : slab_pids) {
+        if (!(grid.mask.data[pid] > 0.0)) continue;
+        const double px = grid.xyz.data[pid * 3 + 0];
+        const double py = grid.xyz.data[pid * 3 + 1];
+        const double pz = grid.xyz.data[pid * 3 + 2];
+        if (!(std::isfinite(px) && std::isfinite(py) && std::isfinite(pz))) continue;
+        const std::array<double, 3> p_zyx{pz, py, px};
+        std::size_t c_lo[3], c_hi[3];
+        bool oob = false;
+        for (int d = 0; d < 3; ++d) {
+            const int gd = 2 - d;
+            const double g0 = (p_zyx[d] - pad_um - vgeo.origin[gd]) / vgeo.spacing[gd];
+            const double g1 = (p_zyx[d] + pad_um - vgeo.origin[gd]) / vgeo.spacing[gd];
+            const double vmax = static_cast<double>(vs[d] - 1);
+            if (!std::isfinite(g0) || !std::isfinite(g1) || g1 < 0.0 || g0 > vmax) {
+                oob = true;
+                break;
+            }
+            const std::size_t i0 = static_cast<std::size_t>(std::clamp(std::floor(g0), 0.0, vmax));
+            const std::size_t i1 = static_cast<std::size_t>(std::clamp(std::ceil(g1), 0.0, vmax));
+            c_lo[d] = i0 / cs[d];
+            c_hi[d] = i1 / cs[d];
+        }
+        if (oob) continue;
+        if (c_lo[0] == c_hi[0] && c_lo[1] == c_hi[1] && c_lo[2] == c_hi[2] &&
+            c_lo[0] == prev_c[0] && c_lo[1] == prev_c[1] && c_lo[2] == prev_c[2]) continue;
+        prev_c = {c_lo[0], c_lo[1], c_lo[2]};
+        for (std::size_t cz = c_lo[0]; cz <= c_hi[0]; ++cz) {
+            for (std::size_t cy = c_lo[1]; cy <= c_hi[1]; ++cy) {
+                for (std::size_t cx = c_lo[2]; cx <= c_hi[2]; ++cx) {
+                    const std::uint64_t key =
+                        (static_cast<std::uint64_t>(cz) * ny_c + cy) * nx_c + cx;
+                    if (seen.insert(key).second) coords.push_back({cz, cy, cx});
+                }
+            }
+        }
+    }
+}
+
+struct SlabLockAccum {
+    std::atomic<std::size_t> attempted{0}, measured{0}, locked{0}, clamped{0};
+    double gain_sum = 0.0;
+    double max_delta_sheets = 0.0;
+    std::mutex mu;
+};
+
+void scan_slab_ct_profiles(
+    const Grid& grid, const std::vector<std::size_t>& slab_pids,
+    const Array& b_field, const Geometry& b_geo, double sheet_step, double target_base,
+    const SurfaceNetsOptions& sn_opt, const SheetLockOptions& sl_opt,
+    double max_lock_um, double total_side_offset,
+    const BrickSampler& ct, const BrickSampler& prob,
+    std::vector<double>& s_lo, std::vector<double>& s_hi,
+    std::vector<double>& target_arr, std::vector<double>& data_w,
+    SlabLockAccum& accum) {
+    if (slab_pids.empty()) return;
+    const bool scan_vol = ct.valid() || prob.valid();
+    const double min_ct_sp = ct.valid()
+        ? std::min({ct.geometry().spacing[0], ct.geometry().spacing[1], ct.geometry().spacing[2]})
+        : std::min({b_geo.spacing[0], b_geo.spacing[1], b_geo.spacing[2]});
+    const double ds = sl_opt.sample_step_um > 0.0 ? sl_opt.sample_step_um : 0.5 * min_ct_sp;
+    const double min_px_scan_half = std::max(3.5 * ds, 2.0 * sl_opt.ct_sigma_um);
+    GaussianKernelLut g_lut;
+    if (scan_vol) {
+        const std::size_t max_scan_pts =
+            static_cast<std::size_t>(std::ceil(
+                2.0 * std::max(max_lock_um, min_px_scan_half) / std::max(ds, 1e-6))) + 16;
+        g_lut.build(ds, sl_opt.ct_sigma_um, std::max<std::size_t>(128, max_scan_pts));
+    }
+    const std::optional<double> tb_opt(target_base);
+
+    const Geometry& sort_geo = ct.valid() ? ct.geometry() : (prob.valid() ? prob.geometry() : b_geo);
+    std::vector<std::pair<std::uint64_t, std::size_t>> keyed_pids;
+    keyed_pids.reserve(slab_pids.size());
+    for (const std::size_t pid : slab_pids) {
+        if (!(grid.mask.data[pid] > 0.0)) continue;
+        const double px = grid.xyz.data[pid * 3 + 0];
+        const double py = grid.xyz.data[pid * 3 + 1];
+        const double pz = grid.xyz.data[pid * 3 + 2];
+        if (!(std::isfinite(px) && std::isfinite(py) && std::isfinite(pz))) continue;
+        const double gx = std::clamp((px - sort_geo.origin[0]) / sort_geo.spacing[0], 0.0, 1e12);
+        const double gy = std::clamp((py - sort_geo.origin[1]) / sort_geo.spacing[1], 0.0, 1e12);
+        const double gz = std::clamp((pz - sort_geo.origin[2]) / sort_geo.spacing[2], 0.0, 1e12);
+        const std::uint64_t cx = (static_cast<std::uint64_t>(gx) >> 7) & 0xFFFFFu;
+        const std::uint64_t cy = (static_cast<std::uint64_t>(gy) >> 7) & 0xFFFFFu;
+        const std::uint64_t cz = (static_cast<std::uint64_t>(gz) >> 7) & 0xFFFFFu;
+        keyed_pids.emplace_back((cz << 40) | (cy << 20) | cx, pid);
+    }
+    std::sort(keyed_pids.begin(), keyed_pids.end(),
+              [](const auto& a, const auto& b) { return a.first < b.first; });
+
+    detail::parallel_chunks(keyed_pids.size(), 4096, [&](std::size_t, std::size_t, std::size_t ib, std::size_t ie) {
+        BrickSampler::ReaderState ct_state, pr_state;
+        ProfileScratch prof_sc;
+        std::size_t loc_att = 0, loc_meas = 0, loc_lk = 0, loc_clamp = 0;
+        double loc_gain = 0.0, loc_max_ds = 0.0;
+        for (std::size_t k = ib; k < ie; ++k) {
+            const std::size_t pid = keyed_pids[k].second;
+            if (!(grid.mask.data[pid] > 0.0)) continue;
+            const Vec p0{grid.xyz.data[pid * 3 + 0],
+                         grid.xyz.data[pid * 3 + 1],
+                         grid.xyz.data[pid * 3 + 2]};
+            const Vec n = normalize_or(Vec{grid.normals.data[pid * 3 + 0],
+                                           grid.normals.data[pid * 3 + 1],
+                                           grid.normals.data[pid * 3 + 2]},
+                                       {0.0, 0.0, 1.0});
+            const double loc_pitch = find_local_pitch(
+                b_field, b_geo, sheet_step, p0, sl_opt.min_pitch_um, sl_opt.max_pitch_um);
+            const double s_max = std::min(max_lock_um, sl_opt.max_shift_sheets * loc_pitch);
+            double lo = 0.0, hi = 0.0;
+            find_contiguous_bounds(b_field, b_geo, sheet_step, p0, n, s_max, ds,
+                                   sl_opt.max_shift_sheets, sn_opt.turn, tb_opt, lo, hi);
+            double w0 = 0.0;
+            double th0 = 0.0;
+            bool has_w0_loc = false;
+            if (sample_field_only(b_field, b_geo, p0, w0)) {
+                has_w0_loc = true;
+                th0 = turn_angle_raw(p0, sn_opt.turn->umbilicus);
+                const double d0_t = target_sheet_deviation(b_field, b_geo, sheet_step, p0, target_base, sn_opt.turn);
+                const double t_bnd = std::isfinite(d0_t) ? std::max(sl_opt.max_shift_sheets, std::abs(d0_t))
+                                                         : sl_opt.max_shift_sheets;
+                bool unused = false;
+                lo = clamp_shift_continuous(b_field, b_geo, sheet_step, p0, n, w0, th0, lo,
+                                            sl_opt.max_shift_sheets, sn_opt.turn, tb_opt, t_bnd, unused);
+                hi = clamp_shift_continuous(b_field, b_geo, sheet_step, p0, n, w0, th0, hi,
+                                            sl_opt.max_shift_sheets, sn_opt.turn, tb_opt, t_bnd, unused);
+            }
+            s_lo[pid] = lo;
+            s_hi[pid] = hi;
+            if (scan_vol) {
+                const double scan_sheets = std::max(sl_opt.max_shift_sheets, 0.35);
+                const double s_scan_max = std::max(s_max, std::min(0.35 * loc_pitch, min_px_scan_half));
+                double scan_lo = lo, scan_hi = hi;
+                if (scan_hi - scan_lo < 2.5 * ds && s_scan_max > s_max) {
+                    find_contiguous_bounds(b_field, b_geo, sheet_step, p0, n, s_scan_max, ds,
+                                           scan_sheets, sn_opt.turn, tb_opt, scan_lo, scan_hi);
+                }
+                ++loc_att;
+                const PeakEstimate pk = scan_normal_profile_fast(
+                    p0, n, scan_lo, scan_hi, ds, ct, ct_state, prob, pr_state, sl_opt, g_lut, prof_sc);
+                if (pk.measured) ++loc_meas;
+                if (pk.valid) {
+                    const double raw_tgt = pk.shift_um + total_side_offset;
+                    const double tgt = std::clamp(raw_tgt, lo, hi);
+                    if (pk.clamped || tgt != raw_tgt) ++loc_clamp;
+                    ++loc_lk;
+                    if (ct.valid()) {
+                        double c0 = 0.0, c1 = 0.0;
+                        if (ct.sample(p0, ct_state, c0) &&
+                            ct.sample(add(p0, scale(n, tgt)), ct_state, c1)) {
+                            loc_gain += (c1 - c0);
+                        }
+                    }
+                    target_arr[pid] = tgt;
+                    data_w[pid] = 1.0;
+                } else if (std::abs(total_side_offset) > 1e-9) {
+                    target_arr[pid] = std::clamp(total_side_offset, lo, hi);
+                    data_w[pid] = 0.5;
+                }
+            } else if (std::abs(total_side_offset) > 1e-9) {
+                target_arr[pid] = std::clamp(total_side_offset, lo, hi);
+                data_w[pid] = 1.0;
+            }
+            if (has_w0_loc) {
+                const double d_lo = std::abs(field_delta_sheets(
+                    b_field, b_geo, sheet_step, w0, th0, add(p0, scale(n, lo)), sn_opt.turn));
+                const double d_hi = std::abs(field_delta_sheets(
+                    b_field, b_geo, sheet_step, w0, th0, add(p0, scale(n, hi)), sn_opt.turn));
+                if (std::isfinite(d_lo)) loc_max_ds = std::max(loc_max_ds, d_lo);
+                if (std::isfinite(d_hi)) loc_max_ds = std::max(loc_max_ds, d_hi);
+            }
+        }
+        accum.attempted.fetch_add(loc_att, std::memory_order_relaxed);
+        accum.measured.fetch_add(loc_meas, std::memory_order_relaxed);
+        accum.locked.fetch_add(loc_lk, std::memory_order_relaxed);
+        accum.clamped.fetch_add(loc_clamp, std::memory_order_relaxed);
+        std::lock_guard<std::mutex> lk(accum.mu);
+        accum.gain_sum += loc_gain;
+        accum.max_delta_sheets = std::max(accum.max_delta_sheets, loc_max_ds);
+    });
+}
+
+bool try_extract_surface_nets_nonempty(
+    const Array& field, const Array& mask, const Geometry& geo,
+    double level, const SurfaceNetsOptions& opt, ExtractedSurface& out) {
+    try {
+        out = extract_surface_nets(field, mask, geo, level, opt);
+        return !out.mesh.faces.empty();
+    } catch (const std::runtime_error& e) {
+        const std::string_view msg(e.what());
+        if (msg.find("empty surface") != std::string_view::npos ||
+            msg.find("zero faces") != std::string_view::npos) {
+            out = ExtractedSurface{};
+            return false;
+        }
+        throw;
+    }
+}
+
 std::string extract_sheet_impl(const Path& config_path, const Path& output,
                                const detail::StatusBatchTransport* test_transport) {
     require_arg(output.has_filename() && output.filename() != "." && output.filename() != "..",
@@ -8886,7 +9275,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
     const Json cfg = read_json(abs_cfg);
     check_keys(cfg,
                {"schema", "frame", "calibration", "field", "mask", "grid", "sheet_step",
-                "level", "turn", "turn_end", "multi_turn", "flattening", "joint_checks", "joint_tile_side", "require_mask",
+                "level", "levels", "level_range", "batch_size", "write_npy", "tiff_compression_level",
+                "turn", "turn_end", "multi_turn", "flattening", "joint_checks", "joint_tile_side", "require_mask",
                 "local_calibration", "jump_guard_turns",
                 "guide_smooth_sigma", "min_component_faces", "min_component_fraction",
                 "z_range", "z_band_planes", "z_overlap_planes",
@@ -8952,7 +9342,52 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
     const Geometry field_geo = parse_geometry_json(cfg.at("grid"), "grid");
     const double sheet_step = cfg.at("sheet_step").number();
     require_arg(std::isfinite(sheet_step) && sheet_step > 0.0, "sheet_step must be positive");
-    const double level = cfg.at("level").number();
+    const int level_specs =
+        (cfg.has("level") ? 1 : 0) + (cfg.has("levels") ? 1 : 0) + (cfg.has("level_range") ? 1 : 0);
+    require_arg(level_specs == 1, "specify exactly one of level, levels, or level_range");
+    const bool batch_mode = cfg.has("levels") || cfg.has("level_range");
+    std::vector<double> batch_levels;
+    double level = 0.0;
+    if (cfg.has("level")) {
+        level = cfg.at("level").number();
+        require_arg(std::isfinite(level), "level must be finite");
+    } else if (cfg.has("levels")) {
+        const auto& arr = cfg.at("levels").array();
+        require_arg(!arr.empty() && arr.size() <= 1024, "levels must contain 1 to 1024 entries");
+        std::set<double> seen_lv;
+        batch_levels.reserve(arr.size());
+        for (const auto& entry : arr) {
+            const double v = entry.number();
+            require_arg(std::isfinite(v), "levels must be finite");
+            require_arg(seen_lv.insert(v).second, "levels must contain unique values");
+            batch_levels.push_back(v);
+        }
+        level = batch_levels.front();
+    } else {
+        const auto& rng = cfg.at("level_range").array();
+        require_arg(rng.size() == 2, "level_range must be an inclusive [start, end] integer pair");
+        const std::int64_t lo_i = rng[0].integer();
+        const std::int64_t hi_i = rng[1].integer();
+        const std::uint64_t span = (hi_i >= lo_i)
+            ? (static_cast<std::uint64_t>(hi_i) - static_cast<std::uint64_t>(lo_i))
+            : (static_cast<std::uint64_t>(lo_i) - static_cast<std::uint64_t>(hi_i));
+        require_arg(span < 1024, "level_range exceeds 1024 levels");
+        batch_levels.reserve(static_cast<std::size_t>(span + 1));
+        for (std::uint64_t k = 0; k <= span; ++k) {
+            const std::int64_t val = (hi_i >= lo_i)
+                ? (lo_i + static_cast<std::int64_t>(k))
+                : (lo_i - static_cast<std::int64_t>(k));
+            batch_levels.push_back(static_cast<double>(val));
+        }
+        level = batch_levels.front();
+    }
+    const bool write_npy = read_bool(cfg, "write_npy", true);
+    const std::size_t tiff_comp_sz = read_size(cfg, "tiff_compression_level", 6);
+    require_arg(tiff_comp_sz >= 1 && tiff_comp_sz <= 9, "tiff_compression_level must be in [1, 9]");
+    const int tiff_comp = static_cast<int>(tiff_comp_sz);
+    const std::size_t batch_size_cfg = read_size(cfg, "batch_size", 0);
+    require_arg(!cfg.has("batch_size") || (batch_mode && batch_size_cfg >= 1),
+                "batch_size requires batch mode (levels/level_range) and must be >= 1");
     const Geometry ct_geo = cfg.has("ct_grid")
                                 ? parse_geometry_json(cfg.at("ct_grid"), "ct_grid")
                                 : field_geo;
@@ -9166,6 +9601,15 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         require_arg(sn_opt.turn.has_value() && !sn_opt.multi_turn && !joint,
                     "turn-slim, isospiral, and spiral flattening require single-turn extraction (turn set, multi_turn=false)");
     }
+    require_arg(write_npy || (!ct_path.empty() && !joint),
+                "write_npy=false requires ct and cannot be used with joint_checks");
+    if (batch_mode) {
+        require_arg(sn_opt.turn.has_value() && !sn_opt.multi_turn && !joint,
+                    "batch mode (levels/level_range) requires single-turn configuration (turn set, multi_turn=false, joint_checks=false)");
+        require_arg(effective_flattening == "turn-slim",
+                    "batch mode (levels/level_range) requires flattening=auto or flattening=turn-slim");
+        for (double lv : batch_levels) (void)turn_level(lv, *sn_opt.turn);
+    }
 
     ExtractedSurface extracted;
     SheetLockReport lock_report;
@@ -9266,6 +9710,173 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         vc->ensure_chunks(coords);
     };
 
+    auto ensure_grid_chunks = [&](const Grid& g_in) {
+        if (!ct_cache) return;
+        const auto& csh = ct_cache->shape();
+        const auto& cch = ct_cache->chunks();
+        double max_off = 0.0;
+        for (double o : offsets) max_off = std::max(max_off, std::abs(o));
+        std::array<double, 3> pad_um{};
+        for (std::size_t axis = 0; axis < 3; ++axis) {
+            pad_um[axis] = max_off + 2.0 * ct_geo.spacing[axis];
+        }
+        std::vector<Shape> coords;
+        std::unordered_set<std::uint64_t> seen;
+        const std::size_t ny_c = (csh[1] + cch[1] - 1) / cch[1];
+        const std::size_t nx_c = (csh[2] + cch[2] - 1) / cch[2];
+        const std::size_t np = g_in.mask.data.size();
+        for (std::size_t i = 0; i < np; ++i) {
+            if (!(g_in.mask.data[i] > 0.0)) continue;
+            const double px = g_in.xyz.data[i * 3 + 0];
+            const double py = g_in.xyz.data[i * 3 + 1];
+            const double pz = g_in.xyz.data[i * 3 + 2];
+            if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz)) continue;
+            const double pt[3] = {px, py, pz};
+            std::size_t c0[3]{}, c1[3]{};
+            bool oob = false;
+            for (std::size_t d = 0; d < 3; ++d) {
+                const std::size_t axis = 2 - d; // ZYX -> XYZ
+                const std::ptrdiff_t i0 = static_cast<std::ptrdiff_t>(
+                    std::floor((pt[axis] - pad_um[axis] - ct_geo.origin[axis]) / ct_geo.spacing[axis]));
+                const std::ptrdiff_t i1 = static_cast<std::ptrdiff_t>(
+                    std::ceil((pt[axis] + pad_um[axis] - ct_geo.origin[axis]) / ct_geo.spacing[axis]));
+                if (i1 < 0 || i0 >= static_cast<std::ptrdiff_t>(csh[d])) {
+                    oob = true;
+                    break;
+                }
+                const std::size_t v0 = static_cast<std::size_t>(std::max<std::ptrdiff_t>(0, i0));
+                const std::size_t v1 = static_cast<std::size_t>(
+                    std::min<std::ptrdiff_t>(static_cast<std::ptrdiff_t>(csh[d] - 1), i1));
+                c0[d] = v0 / cch[d];
+                c1[d] = v1 / cch[d];
+            }
+            if (oob) continue;
+            for (std::size_t cz = c0[0]; cz <= c1[0]; ++cz) {
+                for (std::size_t cy = c0[1]; cy <= c1[1]; ++cy) {
+                    for (std::size_t cx = c0[2]; cx <= c1[2]; ++cx) {
+                        const std::uint64_t key =
+                            (static_cast<std::uint64_t>(cz) * ny_c + cy) * nx_c + cx;
+                        if (seen.insert(key).second) coords.push_back(Shape{cz, cy, cx});
+                    }
+                }
+            }
+        }
+        std::sort(coords.begin(), coords.end());
+        ct_cache->ensure_chunks(coords);
+    };
+
+    auto export_sheet_dir = [&](const Path& target_dir, const ExtractedSurface& ext, const Grid& g_in,
+                                Json::List& tiles_out, std::string& tif_sha_out) {
+        if (write_npy) {
+            write_obj_fast(target_dir / "mesh.obj", ext.mesh, &ext.normals);
+            save_array(target_dir / "xyz.npy", g_in.xyz);
+            save_array(target_dir / "normals.npy", g_in.normals);
+            save_array(target_dir / "mask.npy", g_in.mask, "|b1");
+        }
+        if (ct_path.empty()) return;
+        const std::size_t gh = g_in.mask.shape[0];
+        const std::size_t gw = g_in.mask.shape[1];
+        if (gh * gw <= kTifxyzMaxPixels && (!cfg.has("joint_tile_side") || std::max(gh, gw) <= tile_side)) {
+            ensure_grid_chunks(g_in);
+            const Path tif_dir = target_dir / "tifxyz";
+            fs::create_directory(tif_dir);
+            export_tifxyz(tif_dir, g_in, ct_geo, ct_path, offsets, tiff_comp);
+            verify_tifxyz(tif_dir);
+            if (joint) tif_sha_out = artifact_hash(tif_dir);
+        } else {
+            const Path tiles_root = target_dir / "tiles";
+            fs::create_directory(tiles_root);
+            // Include every cross-tile raster cell in exactly one tile audit.
+            const std::size_t stride = joint ? tile_side - 1 : tile_side;
+            for (std::size_t r0 = 0; r0 + 1 < gh; r0 += stride) {
+                const std::size_t r1 = std::min(r0 + tile_side, gh);
+                for (std::size_t c0 = 0; c0 + 1 < gw; c0 += stride) {
+                    const std::size_t c1 = std::min(c0 + tile_side, gw);
+                    const std::size_t th = r1 - r0;
+                    const std::size_t tw = c1 - c0;
+                    if (th < 2 || tw < 2) continue;
+                    Grid tile;
+                    tile.xyz = {{th, tw, 3}, std::vector<double>(th * tw * 3), "<f8"};
+                    tile.normals = {{th, tw, 3}, std::vector<double>(th * tw * 3), "<f8"};
+                    tile.mask = {{th, tw}, std::vector<double>(th * tw), "|b1"};
+                    for (std::size_t r = 0; r < th; ++r) {
+                        const std::size_t src_row = (r0 + r) * gw + c0;
+                        const std::size_t dst_row = r * tw;
+                        std::copy_n(g_in.xyz.data.data() + src_row * 3, tw * 3,
+                                    tile.xyz.data.data() + dst_row * 3);
+                        std::copy_n(g_in.normals.data.data() + src_row * 3, tw * 3,
+                                    tile.normals.data.data() + dst_row * 3);
+                        std::copy_n(g_in.mask.data.data() + src_row, tw,
+                                    tile.mask.data.data() + dst_row);
+                    }
+                    if ((joint || batch_mode || effective_flattening == "turn-slim") &&
+                        std::none_of(tile.mask.data.begin(), tile.mask.data.end(),
+                                     [](double m) { return m > 0.0; })) {
+                        continue;
+                    }
+                    ensure_grid_chunks(tile);
+                    char name[64]{};
+                    (void)std::snprintf(name, sizeof name, "tile_%04zu_%04zu", r0 / stride, c0 / stride);
+                    const Path tdir = tiles_root / name / "tifxyz";
+                    fs::create_directories(tdir);
+                    export_tifxyz(tdir, tile, ct_geo, ct_path, offsets, tiff_comp);
+                    verify_tifxyz(tdir);
+                    Json::Object tile_entry{
+                        {"name", Json(std::string(name))},
+                        {"row_range", Json(Json::List{json_size(r0), json_size(r1)})},
+                        {"col_range", Json(Json::List{json_size(c0), json_size(c1)})},
+                    };
+                    if (joint) tile_entry["sha256"] = Json(artifact_hash(tdir));
+                    tiles_out.emplace_back(std::move(tile_entry));
+                }
+            }
+        }
+    };
+
+    auto build_lock_json = [&](const SheetLockReport& lr) -> Json {
+        return Json(Json::Object{
+            {"enabled", Json(sl_opt.enabled)},
+            {"surface_side", Json(lr.surface_side)},
+            {"ct_profiles_attempted", json_size(lr.ct_profiles_attempted)},
+            {"ct_profiles_measured", json_size(lr.ct_profiles_measured)},
+            {"ct_lock_active", Json(lr.ct_lock_active)},
+            {"vertices_ct_locked", json_size(lr.vertices_ct_locked)},
+            {"vertices_fibre_locked", json_size(lr.vertices_fibre_locked)},
+            {"vertices_clamped", json_size(lr.vertices_clamped)},
+            {"hv_paired_vertices", json_size(lr.hv_paired_vertices)},
+            {"hv_normal_offset_um_median", json_num(lr.hv_normal_offset_um_median)},
+            {"normal_inward_fraction", json_num(lr.normal_inward_fraction)},
+            {"side_orientation_status", Json(lr.side_orientation_status)},
+            {"shift_um_median", json_num(lr.shift_um_median)},
+            {"shift_um_p95", json_num(lr.shift_um_p95)},
+            {"shift_um_max", json_num(lr.shift_um_max)},
+            {"max_abs_delta_sheets", json_num(lr.max_abs_delta_sheets)},
+            {"ct_gain_mean", json_num(lr.ct_gain_mean)},
+            {"pixels_refined", json_size(lr.pixels_refined)},
+            {"pixel_shift_um_p95", json_num(lr.pixel_shift_um_p95)},
+        });
+    };
+
+    auto build_align_json = [&](const FibreAlignReport& ar) -> Json {
+        return Json(Json::Object{
+            {"components", json_size(ar.components)},
+            {"iterations", json_size(ar.iterations)},
+            {"flipped_faces", json_size(ar.flipped_faces)},
+            {"used_poisson_seed", Json(ar.used_poisson_seed)},
+            {"initial_energy", json_num(ar.initial_energy)},
+            {"final_energy", json_num(ar.final_energy)},
+            {"stretch_median", json_num(ar.stretch_median)},
+            {"stretch_p95", json_num(ar.stretch_p95)},
+            {"stretch_max", json_num(ar.stretch_max)},
+            {"ortho_error_deg_p95", json_num(ar.ortho_error_deg_p95)},
+            {"aspect_error_p95", json_num(ar.aspect_error_p95)},
+            {"frame_angle_deg_p95", json_num(ar.frame_angle_deg_p95)},
+            {"converged", Json(ar.converged)},
+            {"stop_reason", Json(ar.stop_reason)},
+            {"grad_norm", json_num(ar.grad_norm)},
+        });
+    };
+
     if (effective_flattening == "turn-slim") {
         // Intrinsic Coarse-to-Fine 3D Mesh SLIM for single-turn scrolls:
         // Unfolds arbitrary 3D S-folds, hairpins, and buckles directly on the 3D manifold mesh
@@ -9319,6 +9930,523 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         std::vector<SlabRange> slabs;
         for (std::size_t b0 = z_lo; b0 < z_hi; b0 += slab_h) {
             slabs.push_back({b0, std::min(z_hi, b0 + slab_h)});
+        }
+
+        if (batch_mode) {
+            const Path parent = fs::canonical(fs::absolute(output).parent_path());
+            const Path final_out = parent / output.filename();
+            require(!fs::exists(fs::symlink_status(final_out)), "output directory already exists");
+            transaction::Staging txn(parent);
+            const Path stage = txn.path();
+
+            const std::size_t default_batch = detail::surface_address_constrained() ? 2 : 8;
+            const std::size_t eff_batch_size =
+                batch_size_cfg > 0 ? std::min(batch_size_cfg, batch_levels.size())
+                                   : std::min(default_batch, batch_levels.size());
+
+            Json::List sheets_json;
+            sheets_json.reserve(batch_levels.size());
+            std::size_t sheets_complete = 0, sheets_empty = 0;
+
+            auto emit_batch_sheet = [&](std::size_t global_idx, double lv, bool is_empty,
+                                        const ExtractedSurface& ext, const Grid& g_in,
+                                        const SheetLockReport& lr, const FibreAlignReport& ar,
+                                        const Json::List& z_bands_lv) {
+                const std::string dir_name = format_sheet_dir(global_idx);
+                const Path sheet_dir = stage / dir_name;
+                fs::create_directory(sheet_dir);
+                std::size_t gh = 0, gw = 0, cov = 0;
+                if (!is_empty && g_in.mask.shape.size() == 2) {
+                    gh = g_in.mask.shape[0];
+                    gw = g_in.mask.shape[1];
+                    cov = static_cast<std::size_t>(
+                        std::count(g_in.mask.data.begin(), g_in.mask.data.end(), 1.0));
+                }
+                const bool empty_eff = is_empty || cov == 0;
+                if (empty_eff) {
+                    gh = 0;
+                    gw = 0;
+                }
+                SheetLockReport empty_lr;
+                empty_lr.surface_side = sl_opt.surface_side;
+                const SheetLockReport& lr_out = empty_eff ? empty_lr : lr;
+                const FibreAlignReport empty_ar;
+                const FibreAlignReport& ar_out = empty_eff ? empty_ar : ar;
+                Json::List tiles_lv;
+                std::string tif_sha_lv;
+                if (!empty_eff) {
+                    export_sheet_dir(sheet_dir, ext, g_in, tiles_lv, tif_sha_lv);
+                    ++sheets_complete;
+                } else {
+                    ++sheets_empty;
+                }
+                Json::Object sub_rec{
+                    {"schema", Json(std::string("sprezzatura-sheet-extract-v1"))},
+                    {"status", Json(std::string(empty_eff ? "EMPTY" : "COMPLETE"))},
+                    {"level", json_num(lv)},
+                    {"flattening", Json(effective_flattening)},
+                    {"physical_acceptance", Json(false)},
+                    {"physical_review", Json(std::string("unassessed"))},
+                    {"config_sha256", Json(cfg_sha)},
+                    {"vertices", json_size(empty_eff ? 0 : ext.mesh.vertices.size())},
+                    {"faces", json_size(empty_eff ? 0 : ext.mesh.faces.size())},
+                    {"grid_shape", Json(Json::List{json_size(gh), json_size(gw)})},
+                    {"covered_pixels", json_size(cov)},
+                    {"pitch_um", json_num(pitch_um)},
+                    {"sheet_lock", build_lock_json(lr_out)},
+                    {"partial_mesh", Json(false)},
+                    {"fibre_align", build_align_json(ar_out)},
+                };
+                if (!tiles_lv.empty()) sub_rec["tiles"] = Json(tiles_lv);
+                if (!empty_eff && !z_bands_lv.empty()) sub_rec["z_bands"] = Json(z_bands_lv);
+                if (cfg.has("frame")) sub_rec["frame"] = cfg.at("frame");
+                if (cfg.has("calibration")) sub_rec["calibration"] = cfg.at("calibration");
+                write_receipt_file(sheet_dir / "SHEET-EXTRACT.json", Json(std::move(sub_rec)));
+
+                Json::Object summary{
+                    {"index", json_size(global_idx)},
+                    {"level", json_num(lv)},
+                    {"dir", Json(dir_name)},
+                    {"status", Json(std::string(empty_eff ? "EMPTY" : "COMPLETE"))},
+                    {"vertices", json_size(empty_eff ? 0 : ext.mesh.vertices.size())},
+                    {"faces", json_size(empty_eff ? 0 : ext.mesh.faces.size())},
+                    {"grid_shape", Json(Json::List{json_size(gh), json_size(gw)})},
+                    {"covered_pixels", json_size(cov)},
+                    {"ct_gain_mean", json_num(lr_out.ct_gain_mean)},
+                    {"stretch_median", json_num(ar_out.stretch_median)},
+                    {"stretch_p95", json_num(ar_out.stretch_p95)},
+                    {"flipped_faces", json_size(ar_out.flipped_faces)},
+                    {"components", json_size(ar_out.components)},
+                };
+                if (!tiles_lv.empty()) summary["tiles"] = Json(std::move(tiles_lv));
+                sheets_json.emplace_back(std::move(summary));
+            };
+
+            if (coarse_stride == 1) {
+                // Single shared full-resolution read for all batch levels.
+                Geometry b_geo = field_geo;
+                b_geo.origin[2] += static_cast<double>(z_lo) * field_geo.spacing[2];
+                const Shape lo{z_lo, 0, 0};
+                const Shape hi{z_hi, ny_tot, nx_tot};
+                if (field_cache) field_cache->ensure_crop(lo, hi);
+                if (mask_cache) mask_cache->ensure_crop(lo, hi);
+                const Array field = (z_lo == 0 && z_hi == full_field_shape[0])
+                                        ? load_array(field_path)
+                                        : load_crop(field_path, lo, hi);
+                const Array mask = mask_path.empty()
+                                       ? Array{}
+                                       : ((z_lo == 0 && z_hi == full_field_shape[0])
+                                              ? load_array(mask_path)
+                                              : load_crop(mask_path, lo, hi));
+                validate_field_array(field, mask, b_geo);
+                Array guide_scaled;
+                if (scale_field) {
+                    guide_scaled = field;
+                    for (double& x : guide_scaled.data) x /= sheet_step;
+                }
+                const Array& extract_src = scale_field ? guide_scaled : field;
+
+                for (std::size_t li = 0; li < batch_levels.size(); ++li) {
+                    const double lv = batch_levels[li];
+                    ExtractedSurface lv_ext;
+                    SheetLockReport lv_lock;
+                    lv_lock.surface_side = sl_opt.surface_side;
+                    FibreAlignReport lv_align;
+                    Grid lv_grid;
+                    if (!try_extract_surface_nets_nonempty(extract_src, mask, b_geo, lv, sn_opt, lv_ext)) {
+                        emit_batch_sheet(li, lv, true, lv_ext, lv_grid, lv_lock, lv_align, {});
+                        continue;
+                    }
+                    if (ct_cache) ensure_surface_chunks(ct_cache, ct_geo, lv_ext.mesh);
+                    if (prob_cache) ensure_surface_chunks(prob_cache, prob_geo, lv_ext.mesh);
+                    const std::optional<double> lv_lock_level(lv);
+                    lv_lock = lock_mesh_to_sheet(
+                        lv_ext.mesh, lv_ext.normals, field, b_geo, sheet_step, evidence, sl_opt, sn_opt.turn, lv_lock_level);
+                    lv_align = flatten_fibre_aligned(
+                        lv_ext.mesh, lv_ext.normals, turn_fa, evidence.fibres);
+                    if (lv_align.components > 1 || lv_ext.normals.size() != lv_ext.mesh.vertices.size()) {
+                        lv_ext.normals = compute_smooth_normals(lv_ext.mesh, 2, &field, &b_geo);
+                    }
+                    lv_grid = rasterize_smooth_grid(lv_ext.mesh, lv_ext.normals, pitch_um, kStitchedMaxPixels, rast_cuda_ptr);
+                    refine_grid_to_sheet(lv_grid, field, b_geo, sheet_step, evidence, sl_opt, lv_lock, sn_opt.turn, lv_lock_level, pitch_um);
+                    emit_batch_sheet(li, lv, false, lv_ext, lv_grid, lv_lock, lv_align, {});
+                }
+            } else {
+                // 1. Build coarse 3D field ONCE for all levels and all waves.
+                const std::size_t cZ = (nz_tot + coarse_stride - 1) / coarse_stride;
+                const std::size_t cY = (ny_tot + coarse_stride - 1) / coarse_stride;
+                const std::size_t cX = (nx_tot + coarse_stride - 1) / coarse_stride;
+                Array cfield{{cZ, cY, cX}, std::vector<double>(cZ * cY * cX, 0.0), "<f8"};
+                for (std::size_t bi = 0; bi < slabs.size(); ++bi) {
+                    const auto [b0, b1] = slabs[bi];
+                    if (bi > 0 && field_cache) field_cache->wait_prefetch();
+                    if (field_cache) field_cache->ensure_crop({b0, 0, 0}, {b1, ny_tot, nx_tot});
+                    const Array slab = load_crop(field_path, {b0, 0, 0}, {b1, ny_tot, nx_tot});
+                    if (bi + 1 < slabs.size() && field_cache) {
+                        field_cache->prefetch_crop({slabs[bi + 1].b0, 0, 0}, {slabs[bi + 1].b1, ny_tot, nx_tot});
+                    }
+                    for (std::size_t cz = 0; cz < cZ; ++cz) {
+                        const std::size_t fz = z_lo + cz * coarse_stride;
+                        if (fz < b0 || fz >= b1) continue;
+                        const std::size_t lz = fz - b0;
+                        for (std::size_t cy = 0; cy < cY; ++cy) {
+                            const std::size_t fy = cy * coarse_stride;
+                            for (std::size_t cx = 0; cx < cX; ++cx) {
+                                const std::size_t fx = cx * coarse_stride;
+                                cfield.data[(cz * cY + cy) * cX + cx] =
+                                    slab.data[(lz * ny_tot + fy) * nx_tot + fx] / sheet_step;
+                            }
+                        }
+                    }
+                }
+                if (field_cache) field_cache->wait_prefetch();
+
+                auto build_coarse_geo = [&](std::size_t s) {
+                    Geometry cg = field_geo;
+                    cg.origin[2] += static_cast<double>(z_lo) * field_geo.spacing[2];
+                    for (int d = 0; d < 3; ++d) cg.spacing[d] *= static_cast<double>(s);
+                    return cg;
+                };
+                auto make_coarse_sn = [&](std::size_t s) {
+                    SurfaceNetsOptions csn = sn_opt;
+                    csn.require_mask = false;
+                    csn.jump_guard_turns = 0.0;
+                    csn.guide_smooth_sigma = sn_opt.guide_smooth_sigma > 0.0
+                                                 ? (sn_opt.guide_smooth_sigma / static_cast<double>(s))
+                                                 : 0.0;
+                    csn.min_component_faces = sn_opt.min_component_faces > 0
+                                                  ? std::max<std::size_t>(1, sn_opt.min_component_faces / (s * s))
+                                                  : 0;
+                    return csn;
+                };
+                const Geometry cgeo_base = build_coarse_geo(coarse_stride);
+                const SurfaceNetsOptions csn_base = make_coarse_sn(coarse_stride);
+
+                // Lazily built 2x-decimated coarse field shared by any level exceeding 260k coarse vertices.
+                std::optional<Array> cfield_2x;
+                Geometry cgeo_2x;
+                SurfaceNetsOptions csn_2x;
+                auto ensure_cfield_2x = [&]() -> bool {
+                    if (cfield_2x.has_value()) return true;
+                    if (!(cZ >= 12 && cY >= 32 && cX >= 32)) return false;
+                    const std::size_t nZ = (cZ + 1) / 2, nY = (cY + 1) / 2, nX = (cX + 1) / 2;
+                    Array cf2{{nZ, nY, nX}, std::vector<double>(nZ * nY * nX, 0.0), "<f8"};
+                    for (std::size_t z = 0; z < nZ; ++z)
+                        for (std::size_t y = 0; y < nY; ++y)
+                            for (std::size_t x = 0; x < nX; ++x)
+                                cf2.data[(z * nY + y) * nX + x] = cfield.data[((z * 2) * cY + (y * 2)) * cX + (x * 2)];
+                    cfield_2x.emplace(std::move(cf2));
+                    cgeo_2x = build_coarse_geo(coarse_stride * 2);
+                    csn_2x = make_coarse_sn(coarse_stride * 2);
+                    return true;
+                };
+
+                const double h_fd = 0.25 * std::min({field_geo.spacing[0], field_geo.spacing[1], field_geo.spacing[2]});
+                const double max_lock_um = sl_opt.pixel_lock
+                                               ? std::max(sl_opt.pixel_max_shift_um, sl_opt.max_shift_um)
+                                               : sl_opt.max_shift_um;
+                const bool has_vol_ev = (evidence.ct || !evidence.ct_path.empty() || evidence.ct_cache ||
+                                         evidence.surface_prob || !evidence.surface_prob_path.empty() || evidence.surface_prob_cache);
+
+                struct BatchSlot {
+                    std::size_t global_idx = 0;
+                    double level = 0.0;
+                    double target_base = 0.0;
+                    double max_iso_shift = 80.0;
+                    double total_side_offset = 0.0;
+                    bool empty = false;
+                    bool do_px_lock = false;
+                    ExtractedSurface extracted;
+                    SheetLockReport lock_report;
+                    FibreAlignReport align_report;
+                    Grid grid;
+                    std::vector<std::vector<std::size_t>> slab_pids_all;
+                    std::vector<double> s_lo, s_hi, target_arr, data_w;
+                    std::unique_ptr<SlabLockAccum> accum;
+                };
+
+                // 2. Process levels in memory-bounded waves sharing full-res Z-slab reads & CT BrickSampler LRU.
+                for (std::size_t w0 = 0; w0 < batch_levels.size(); w0 += eff_batch_size) {
+                    const std::size_t w1 = std::min(w0 + eff_batch_size, batch_levels.size());
+                    const std::size_t wn = w1 - w0;
+                    std::vector<BatchSlot> wave(wn);
+                    bool any_active = false;
+                    bool any_px_lock = false;
+                    double wave_max_iso_shift = 80.0;
+
+                    for (std::size_t si = 0; si < wn; ++si) {
+                        auto& slot = wave[si];
+                        slot.global_idx = w0 + si;
+                        slot.level = batch_levels[slot.global_idx];
+                        slot.target_base = turn_level(slot.level, *sn_opt.turn);
+                        slot.lock_report.surface_side = sl_opt.surface_side;
+
+                        ExtractedSurface c_ext;
+                        const Array* cf_used = &cfield;
+                        const Geometry* cg_used = &cgeo_base;
+                        if (!try_extract_surface_nets_nonempty(cfield, {}, cgeo_base, slot.level, csn_base, c_ext)) {
+                            slot.empty = true;
+                            continue;
+                        }
+                        if (c_ext.mesh.vertices.size() > 260'000 && ensure_cfield_2x()) {
+                            cf_used = &(*cfield_2x);
+                            cg_used = &cgeo_2x;
+                            if (!try_extract_surface_nets_nonempty(*cf_used, {}, *cg_used, slot.level, csn_2x, c_ext)) {
+                                slot.empty = true;
+                                continue;
+                            }
+                        }
+
+                        double side_offset_extra = 0.0;
+                        if (sl_opt.enabled && !evidence.fibres.empty()) {
+                            SheetLockOptions sl_fib = sl_opt;
+                            sl_fib.ct_weight = 0.0;
+                            sl_fib.prob_weight = 0.0;
+                            Mesh tmp_m = c_ext.mesh;
+                            std::vector<Vec> tmp_n = c_ext.normals;
+                            const std::optional<double> lv_opt(slot.level);
+                            const SheetLockReport fib_rep = lock_mesh_to_sheet(
+                                tmp_m, tmp_n, *cf_used, *cg_used, 1.0, evidence, sl_fib, sn_opt.turn, lv_opt);
+                            slot.lock_report.hv_paired_vertices = fib_rep.hv_paired_vertices;
+                            slot.lock_report.hv_normal_offset_um_median = fib_rep.hv_normal_offset_um_median;
+                            slot.lock_report.side_orientation_status = fib_rep.side_orientation_status;
+                            slot.lock_report.normal_inward_fraction = fib_rep.normal_inward_fraction;
+                            slot.lock_report.surface_side = fib_rep.surface_side;
+                            if (sl_opt.surface_side == "recto" && fib_rep.hv_paired_vertices > 0) {
+                                side_offset_extra = 0.5 * fib_rep.hv_normal_offset_um_median;
+                            } else if (sl_opt.surface_side == "verso" && fib_rep.hv_paired_vertices > 0) {
+                                side_offset_extra = -0.5 * fib_rep.hv_normal_offset_um_median;
+                            }
+                        }
+                        slot.total_side_offset = sl_opt.side_offset_um + side_offset_extra;
+                        slot.do_px_lock = sl_opt.enabled && (has_vol_ev || std::abs(slot.total_side_offset) > 1e-9);
+                        const double coarse_sp_max = std::max({cg_used->spacing[0], cg_used->spacing[1], cg_used->spacing[2]});
+                        slot.max_iso_shift = std::max(1.5 * coarse_sp_max, 80.0);
+                        wave_max_iso_shift = std::max(wave_max_iso_shift, slot.max_iso_shift);
+
+                        slot.align_report = flatten_fibre_aligned(c_ext.mesh, c_ext.normals, turn_fa, evidence.fibres);
+                        if (slot.align_report.components > 1 || c_ext.normals.size() != c_ext.mesh.vertices.size()) {
+                            c_ext.normals = compute_smooth_normals(c_ext.mesh, 2, cf_used, cg_used);
+                        }
+                        slot.extracted = std::move(c_ext);
+                        slot.grid = rasterize_smooth_grid(slot.extracted.mesh, slot.extracted.normals,
+                                                          pitch_um, kStitchedMaxPixels, rast_cuda_ptr);
+                        slot.slab_pids_all = partition_grid_into_z_slabs(
+                            slot.grid, field_geo, z_lo, slab_h, slabs.size());
+                        const std::size_t g_pixels = slot.grid.mask.data.size();
+                        if (slot.do_px_lock) {
+                            slot.s_lo.assign(g_pixels, 0.0);
+                            slot.s_hi.assign(g_pixels, 0.0);
+                            slot.target_arr.assign(g_pixels, 0.0);
+                            slot.data_w.assign(g_pixels, 0.0);
+                            slot.accum = std::make_unique<SlabLockAccum>();
+                            any_px_lock = true;
+                        }
+                        any_active = true;
+                    }
+
+                    if (any_active) {
+                        const std::size_t z_pad =
+                            static_cast<std::size_t>(std::ceil(
+                                (wave_max_iso_shift + std::max(max_lock_um, 60.0)) / std::max(field_geo.spacing[2], 1e-6))) + 2;
+                        std::optional<BrickSampler> ct_slab, prob_slab;
+                        if (any_px_lock) {
+                            ct_slab.emplace(evidence.ct, evidence.ct_path, evidence.ct_geometry, evidence.ct_cache);
+                            prob_slab.emplace(evidence.surface_prob, evidence.surface_prob_path,
+                                              evidence.surface_prob_geometry, evidence.surface_prob_cache);
+                        }
+
+                        // Identify non-empty Z-slabs for this wave so unused slabs are never read from disk.
+                        std::vector<std::size_t> active_slabs;
+                        active_slabs.reserve(slabs.size());
+                        for (std::size_t bi = 0; bi < slabs.size(); ++bi) {
+                            bool has_px = false;
+                            for (const auto& slot : wave) {
+                                if (!slot.empty && !slot.slab_pids_all[bi].empty()) {
+                                    has_px = true;
+                                    break;
+                                }
+                            }
+                            if (has_px) active_slabs.push_back(bi);
+                        }
+
+                        for (std::size_t ai = 0; ai < active_slabs.size(); ++ai) {
+                            const std::size_t bi = active_slabs[ai];
+                            const auto [b0, b1] = slabs[bi];
+                            const std::size_t pad0 = (b0 >= z_lo + z_pad) ? (b0 - z_pad) : z_lo;
+                            const std::size_t pad1 = std::min(z_hi, b1 + z_pad);
+                            Geometry b_geo = field_geo;
+                            b_geo.origin[2] += static_cast<double>(pad0) * field_geo.spacing[2];
+                            const Shape plo{pad0, 0, 0};
+                            const Shape phi{pad1, ny_tot, nx_tot};
+                            if (ai > 0) {
+                                if (field_cache) field_cache->wait_prefetch();
+                                if (mask_cache) mask_cache->wait_prefetch();
+                            }
+                            if (field_cache) field_cache->ensure_crop(plo, phi);
+                            if (mask_cache) mask_cache->ensure_crop(plo, phi);
+                            const Array b_field = load_crop(field_path, plo, phi);
+                            const Array b_mask = mask_path.empty() ? Array{} : load_crop(mask_path, plo, phi);
+                            if (ai + 1 < active_slabs.size()) {
+                                const auto [nb0, nb1] = slabs[active_slabs[ai + 1]];
+                                const std::size_t np0 = (nb0 >= z_lo + z_pad) ? (nb0 - z_pad) : z_lo;
+                                const std::size_t np1 = std::min(z_hi, nb1 + z_pad);
+                                if (field_cache) field_cache->prefetch_crop({np0, 0, 0}, {np1, ny_tot, nx_tot});
+                                if (mask_cache) mask_cache->prefetch_crop({np0, 0, 0}, {np1, ny_tot, nx_tot});
+                            }
+                            validate_field_array(b_field, b_mask, b_geo);
+
+                            // 2a. Newton 1x snap + vetoes for every active slot in this slab.
+                            for (auto& slot : wave) {
+                                if (slot.empty || slot.slab_pids_all[bi].empty()) continue;
+                                project_slab_pixels_to_isosurface(
+                                    slot.grid, slot.slab_pids_all[bi], b_field, b_mask, b_geo,
+                                    sheet_step, slot.target_base, sn_opt, h_fd, slot.max_iso_shift);
+                            }
+
+                            // 2b. Unified sparse CT/prob prefetch + shared-LRU profile scan across all wave slots.
+                            if (any_px_lock) {
+                                auto prefetch_wave = [&](ZarrCache* vc, const Geometry& vgeo) {
+                                    if (!vc) return;
+                                    std::vector<Shape> coords;
+                                    std::unordered_set<std::uint64_t> seen;
+                                    for (const auto& slot : wave) {
+                                        if (slot.empty || !slot.do_px_lock || slot.slab_pids_all[bi].empty()) continue;
+                                        collect_slab_prefetch_coords(
+                                            slot.grid, slot.slab_pids_all[bi], vc, vgeo, max_lock_um, coords, seen);
+                                    }
+                                    std::sort(coords.begin(), coords.end());
+                                    vc->ensure_chunks(coords);
+                                };
+                                prefetch_wave(ct_cache, ct_geo);
+                                prefetch_wave(prob_cache, prob_geo);
+
+                                for (auto& slot : wave) {
+                                    if (slot.empty || !slot.do_px_lock || slot.slab_pids_all[bi].empty()) continue;
+                                    scan_slab_ct_profiles(
+                                        slot.grid, slot.slab_pids_all[bi], b_field, b_geo,
+                                        sheet_step, slot.target_base, sn_opt, sl_opt,
+                                        max_lock_um, slot.total_side_offset,
+                                        *ct_slab, *prob_slab,
+                                        slot.s_lo, slot.s_hi, slot.target_arr, slot.data_w, *slot.accum);
+                                }
+                            }
+                        }
+                        field_vol.wait_prefetch();
+                        mask_vol.wait_prefetch();
+                        ct_slab.reset();
+                        prob_slab.reset();
+                    }
+
+                    // 2c. Finalize, export, and immediately release each slot's RAM.
+                    for (auto& slot : wave) {
+                        Json::List z_bands_lv;
+                        if (!slot.empty) {
+                            if (slot.do_px_lock) {
+                                slot.lock_report.ct_profiles_attempted = slot.accum->attempted.load();
+                                slot.lock_report.ct_profiles_measured = slot.accum->measured.load();
+                                slot.lock_report.vertices_clamped = slot.accum->clamped.load();
+                                const std::size_t n_lk = slot.accum->locked.load();
+                                slot.lock_report.ct_lock_active = (slot.lock_report.ct_profiles_measured > 0);
+                                slot.lock_report.ct_gain_mean =
+                                    (n_lk > 0) ? (slot.accum->gain_sum / static_cast<double>(n_lk)) : 0.0;
+                                slot.lock_report.max_abs_delta_sheets = slot.accum->max_delta_sheets;
+                                finalize_banded_grid_lock(slot.grid, slot.s_lo, slot.s_hi,
+                                                          slot.target_arr, slot.data_w,
+                                                          sl_opt, pitch_um, slot.lock_report);
+                            }
+                            // Release lock/partition scratch buffers before TIFXYZ export allocates render buffers.
+                            slot.slab_pids_all.clear();
+                            slot.slab_pids_all.shrink_to_fit();
+                            slot.s_lo.clear();
+                            slot.s_lo.shrink_to_fit();
+                            slot.s_hi.clear();
+                            slot.s_hi.shrink_to_fit();
+                            slot.target_arr.clear();
+                            slot.target_arr.shrink_to_fit();
+                            slot.data_w.clear();
+                            slot.data_w.shrink_to_fit();
+                            slot.accum.reset();
+                            if (use_z_bands) {
+                                for (std::size_t bi = 0; bi < slabs.size(); ++bi) {
+                                    z_bands_lv.push_back(Json(Json::Object{
+                                        {"band_id", json_size(bi)},
+                                        {"z_range", Json(Json::List{json_size(slabs[bi].b0), json_size(slabs[bi].b1)})},
+                                        {"vertices", json_size(bi == 0 ? slot.extracted.mesh.vertices.size() : 0)},
+                                        {"faces", json_size(bi == 0 ? slot.extracted.mesh.faces.size() : 0)},
+                                        {"components", json_size(slot.align_report.components)},
+                                        {"converged", Json(slot.align_report.converged)},
+                                        {"flipped_faces", json_size(slot.align_report.flipped_faces)},
+                                        {"stretch_p95", json_num(slot.align_report.stretch_p95)},
+                                        {"seam_matches", json_size(0)},
+                                        {"seam_outliers", json_size(0)},
+                                        {"seam_chasm_skipped", json_size(0)},
+                                        {"seam_rot_deg", json_num(0.0)},
+                                        {"seam_err_um_med", json_num(0.0)},
+                                        {"seam_err_um_p95", json_num(0.0)},
+                                        {"seam_err_um_max", json_num(0.0)},
+                                    }));
+                                }
+                            }
+                        }
+                        emit_batch_sheet(slot.global_idx, slot.level, slot.empty,
+                                         slot.extracted, slot.grid, slot.lock_report, slot.align_report, z_bands_lv);
+                        slot = BatchSlot{};
+                    }
+                }
+            }
+
+            // Re-verify every input pin ONCE for the entire batch.
+            Json::Object input_hashes;
+            for (const auto& [p, d] : pins) {
+                require(artifact_hash(p) == d, "input changed during extract-sheet: " + p.string());
+                input_hashes[p.string()] = Json(d);
+            }
+            Json::Object remote_json;
+            auto record_vol = [&](const char* name, const VolumeSource& vs) {
+                if (vs.empty()) return;
+                vs.verify_pin();
+                if (vs.is_remote()) {
+                    remote_json[name] = vs.remote_receipt_json();
+                } else {
+                    input_hashes[vs.path().string()] = Json(vs.local_sha256());
+                }
+            };
+            record_vol("field", field_vol);
+            record_vol("mask", mask_vol);
+            record_vol("ct", ct_vol);
+            record_vol("surface_prob", prob_vol);
+
+            Json::List levels_json;
+            levels_json.reserve(batch_levels.size());
+            for (double lv : batch_levels) levels_json.push_back(json_num(lv));
+
+            Json::Object batch_receipt{
+                {"schema", Json(std::string("sprezzatura-sheet-extract-v1"))},
+                {"mode", Json(std::string("batch"))},
+                {"status", Json(std::string("COMPLETE"))},
+                {"flattening", Json(effective_flattening)},
+                {"physical_acceptance", Json(false)},
+                {"physical_review", Json(std::string("unassessed"))},
+                {"config_sha256", Json(cfg_sha)},
+                {"inputs", Json(std::move(input_hashes))},
+                {"pitch_um", json_num(pitch_um)},
+                {"batch_size", json_size(eff_batch_size)},
+                {"write_npy", Json(write_npy)},
+                {"tiff_compression_level", json_size(static_cast<std::size_t>(tiff_comp))},
+                {"levels", Json(std::move(levels_json))},
+                {"sheets_complete", json_size(sheets_complete)},
+                {"sheets_empty", json_size(sheets_empty)},
+                {"sheets", Json(std::move(sheets_json))},
+            };
+            if (!remote_json.empty()) batch_receipt["remote_sources"] = Json(std::move(remote_json));
+            if (cfg.has("frame")) batch_receipt["frame"] = cfg.at("frame");
+            if (cfg.has("calibration")) batch_receipt["calibration"] = cfg.at("calibration");
+
+            const Json batch_doc(std::move(batch_receipt));
+            write_receipt_file(stage / "SHEET-EXTRACT.json", batch_doc);
+            txn.publish(final_out);
+            return batch_doc.dump();
         }
 
         if (coarse_stride == 1) {
@@ -9458,7 +10586,6 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             const std::size_t gh = grid.mask.shape[0];
             const std::size_t gw = grid.mask.shape[1];
             const std::size_t g_pixels = gh * gw;
-            const double nan_v = std::numeric_limits<double>::quiet_NaN();
             const double target_base = turn_level(level, *sn_opt.turn);
             const double coarse_sp_max = std::max({cgeo.spacing[0], cgeo.spacing[1], cgeo.spacing[2]});
             const double max_iso_shift = std::max(1.5 * coarse_sp_max, 80.0);
@@ -9480,10 +10607,6 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 target_arr.assign(g_pixels, 0.0);
                 data_w.assign(g_pixels, 0.0);
             }
-            std::atomic<std::size_t> ct_attempted{0}, ct_measured{0}, ct_locked{0}, ct_clamped{0};
-            double ct_gain_sum = 0.0;
-            double max_delta_sheets_seen = 0.0;
-            std::mutex stats_mu;
             // Share decoded chunk LRU across consecutive Z-slabs only when pixel lock is enabled,
             // and release cached bricks before finalize_banded_grid_lock allocates lock buffers.
             std::optional<BrickSampler> ct_slab, prob_slab;
@@ -9492,31 +10615,11 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 prob_slab.emplace(evidence.surface_prob, evidence.surface_prob_path,
                                   evidence.surface_prob_geometry, evidence.surface_prob_cache);
             }
+            SlabLockAccum slab_accum;
 
             // Pre-partition covered pixels into disjoint Z-slabs once before in-place Newton updates
             // so slab-boundary pixels can never be processed twice.
-            std::vector<std::vector<std::size_t>> slab_pids_all(slabs.size());
-            for (std::size_t pid = 0; pid < g_pixels; ++pid) {
-                if (!(grid.mask.data[pid] > 0.0)) continue;
-                const double pz = grid.xyz.data[pid * 3 + 2];
-                if (!std::isfinite(pz)) {
-                    grid.mask.data[pid] = 0.0;
-                    for (int d = 0; d < 3; ++d) {
-                        grid.xyz.data[pid * 3 + d] = nan_v;
-                        grid.normals.data[pid * 3 + d] = nan_v;
-                    }
-                    continue;
-                }
-                const double z_rel = (pz - field_geo.origin[2]) / field_geo.spacing[2] - static_cast<double>(z_lo);
-                std::size_t bi = 0;
-                if (z_rel > 0.0) {
-                    const double bf = std::floor(z_rel / static_cast<double>(slab_h));
-                    bi = (bf >= static_cast<double>(slabs.size()))
-                             ? (slabs.size() - 1)
-                             : static_cast<std::size_t>(bf);
-                }
-                slab_pids_all[bi].push_back(pid);
-            }
+            auto slab_pids_all = partition_grid_into_z_slabs(grid, field_geo, z_lo, slab_h, slabs.size());
 
             for (std::size_t bi = 0; bi < slabs.size(); ++bi) {
                 const auto [b0, b1] = slabs[bi];
@@ -9545,318 +10648,27 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 const auto& slab_pids = slab_pids_all[bi];
 
                 // 3a. Full-res 1x branch-cut-free Newton snap + finiteness / require_mask / jump_guard_turns check.
-                const std::size_t bnz = b_field.shape[0], bny = b_field.shape[1], bnx = b_field.shape[2];
-                detail::parallel_chunks(slab_pids.size(), 4096, [&](std::size_t, std::size_t, std::size_t ib, std::size_t ie) {
-                    for (std::size_t k = ib; k < ie; ++k) {
-                        const std::size_t pid = slab_pids[k];
-                        Vec p{grid.xyz.data[pid * 3 + 0],
-                              grid.xyz.data[pid * 3 + 1],
-                              grid.xyz.data[pid * 3 + 2]};
-                        if (!(std::isfinite(p[0]) && std::isfinite(p[1]) && std::isfinite(p[2]))) {
-                            grid.mask.data[pid] = 0.0;
-                            for (int d = 0; d < 3; ++d) {
-                                grid.xyz.data[pid * 3 + d] = nan_v;
-                                grid.normals.data[pid * 3 + d] = nan_v;
-                            }
-                            continue;
-                        }
-                        Vec n = normalize_or(Vec{grid.normals.data[pid * 3 + 0],
-                                                 grid.normals.data[pid * 3 + 1],
-                                                 grid.normals.data[pid * 3 + 2]},
-                                             {1.0, 0.0, 0.0});
-                        double total_s = 0.0;
-                        for (int it = 0; it < 6; ++it) {
-                            double w0 = 0.0;
-                            if (!sample_field_only(b_field, b_geo, p, w0)) break;
-                            const double th0 = turn_angle_raw(p, sn_opt.turn->umbilicus);
-                            const double err = (w0 / sheet_step) -
-                                               static_cast<double>(sn_opt.turn->h) * (th0 / kTau) - target_base;
-                            if (!std::isfinite(err) || std::abs(err) < 1e-4 || std::abs(err) > 0.75) break;
-                            const double dp = field_delta_sheets(
-                                b_field, b_geo, sheet_step, w0, th0, add(p, scale(n, h_fd)), sn_opt.turn);
-                            const double dm = field_delta_sheets(
-                                b_field, b_geo, sheet_step, w0, th0, add(p, scale(n, -h_fd)), sn_opt.turn);
-                            if (!std::isfinite(dp) || !std::isfinite(dm)) break;
-                            const double dw_ds = (dp - dm) / (2.0 * h_fd);
-                            if (std::abs(dw_ds) < 1e-6) break;
-                            double ds = std::clamp(-err / dw_ds, -25.0, 25.0);
-                            if (std::abs(total_s + ds) > max_iso_shift) {
-                                ds = std::clamp(total_s + ds, -max_iso_shift, max_iso_shift) - total_s;
-                            }
-                            const Vec cand = add(p, scale(n, ds));
-                            const double err_cand = target_sheet_deviation(
-                                b_field, b_geo, sheet_step, cand, target_base, sn_opt.turn);
-                            if (!std::isfinite(err_cand) || std::abs(err_cand) >= std::abs(err)) break;
-                            p = cand;
-                            total_s += ds;
-                        }
-
-                        // Full-res 1x cell checks for finiteness, require_mask, and jump_guard_turns.
-                        bool veto = false;
-                        const double gx = (p[0] - b_geo.origin[0]) / b_geo.spacing[0];
-                        const double gy = (p[1] - b_geo.origin[1]) / b_geo.spacing[1];
-                        const double gz = (p[2] - b_geo.origin[2]) / b_geo.spacing[2];
-                        const bool in_bounds = std::isfinite(gx) && std::isfinite(gy) && std::isfinite(gz) &&
-                                               gx >= 0.0 && gy >= 0.0 && gz >= 0.0 &&
-                                               gx <= static_cast<double>(bnx - 1) &&
-                                               gy <= static_cast<double>(bny - 1) &&
-                                               gz <= static_cast<double>(bnz - 1);
-                        if (!in_bounds) {
-                            if (sn_opt.require_mask) veto = true;
-                        } else {
-                            const std::size_t ix0 = std::min(static_cast<std::size_t>(gx), bnx - 2);
-                            const std::size_t iy0 = std::min(static_cast<std::size_t>(gy), bny - 2);
-                            const std::size_t iz0 = std::min(static_cast<std::size_t>(gz), bnz - 2);
-                            const double th_ref = turn_angle_raw(p, sn_opt.turn->umbilicus);
-                            double wmin = std::numeric_limits<double>::infinity();
-                            double wmax = -std::numeric_limits<double>::infinity();
-                            for (std::size_t dz = 0; dz < 2 && !veto; ++dz) {
-                                const double cz_um = b_geo.origin[2] + static_cast<double>(iz0 + dz) * b_geo.spacing[2];
-                                const Vec ax = umbilicus_at(sn_opt.turn->umbilicus, cz_um);
-                                for (std::size_t dy = 0; dy < 2 && !veto; ++dy) {
-                                    const double cy_um = b_geo.origin[1] + static_cast<double>(iy0 + dy) * b_geo.spacing[1];
-                                    for (std::size_t dx = 0; dx < 2; ++dx) {
-                                        const std::size_t cidx = ((iz0 + dz) * bny + (iy0 + dy)) * bnx + (ix0 + dx);
-                                        const double fv = b_field.data[cidx];
-                                        if (!std::isfinite(fv)) {
-                                            veto = true;
-                                            break;
-                                        }
-                                        if (sn_opt.require_mask && !b_mask.data.empty() && !(b_mask.data[cidx] > 0.0)) {
-                                            veto = true;
-                                            break;
-                                        }
-                                        if (sn_opt.jump_guard_turns > 0.0) {
-                                            const double cx_um = b_geo.origin[0] + static_cast<double>(ix0 + dx) * b_geo.spacing[0];
-                                            double th_c = std::atan2(cy_um - ax[1], cx_um - ax[0]);
-                                            if (th_c < 0.0) th_c += kTau;
-                                            const double th_u = th_ref + std::remainder(th_c - th_ref, kTau);
-                                            const double wc = fv / sheet_step -
-                                                              static_cast<double>(sn_opt.turn->h) * (th_u / kTau);
-                                            if (!std::isfinite(wc)) { veto = true; break; }
-                                            wmin = std::min(wmin, wc);
-                                            wmax = std::max(wmax, wc);
-                                        }
-                                    }
-                                }
-                            }
-                            if (!veto && sn_opt.jump_guard_turns > 0.0 && (wmax - wmin) > sn_opt.jump_guard_turns) {
-                                veto = true;
-                            }
-                        }
-                        if (veto) {
-                            grid.mask.data[pid] = 0.0;
-                            for (int d = 0; d < 3; ++d) {
-                                grid.xyz.data[pid * 3 + d] = nan_v;
-                                grid.normals.data[pid * 3 + d] = nan_v;
-                            }
-                            continue;
-                        }
-
-                        // Recompute analytical full-res W_local gradient aligned with prior normal.
-                        double wv = 0.0;
-                        Vec gw{};
-                        if (sample_field_grad(b_field, b_geo, p, wv, gw)) {
-                            const Vec ax = umbilicus_at(sn_opt.turn->umbilicus, p[2]);
-                            const double dx = p[0] - ax[0], dy = p[1] - ax[1];
-                            const double r2 = dx * dx + dy * dy;
-                            Vec g_loc{gw[0] / sheet_step, gw[1] / sheet_step, gw[2] / sheet_step};
-                            if (r2 > 1e-6) {
-                                const double c_th = static_cast<double>(sn_opt.turn->h) / (kTau * r2);
-                                g_loc[0] -= c_th * (-dy);
-                                g_loc[1] -= c_th * (dx);
-                            }
-                            if (norm2(g_loc) > 1e-18) {
-                                Vec gn = normalize_or(g_loc, n);
-                                if (dot(gn, n) < 0.0) gn = scale(gn, -1.0);
-                                n = gn;
-                            }
-                        }
-                        for (int d = 0; d < 3; ++d) {
-                            grid.xyz.data[pid * 3 + d] = p[d];
-                            grid.normals.data[pid * 3 + d] = n[d];
-                        }
-                    }
-                });
+                project_slab_pixels_to_isosurface(
+                    grid, slab_pids, b_field, b_mask, b_geo,
+                    sheet_step, target_base, sn_opt, h_fd, max_iso_shift);
 
                 // 3b. Sparse CT/prob prefetch + Phase-1 Stage-2 sheet-lock profile scan for this Z-slab.
                 if (do_px_lock) {
-                    auto prefetch_slab_chunks = [&](ZarrCache* vc, const Geometry& vgeo) {
+                    auto prefetch_one = [&](ZarrCache* vc, const Geometry& vgeo) {
                         if (!vc) return;
-                        const auto& vs = vc->shape();
-                        const auto& cs = vc->chunks();
-                        const double max_vsp = std::max({vgeo.spacing[0], vgeo.spacing[1], vgeo.spacing[2]});
-                        const double pad_um = std::max(max_lock_um, 60.0) + 2.0 * max_vsp;
                         std::vector<Shape> coords;
-                        std::array<std::size_t, 3> prev_c{kAbsentSz, kAbsentSz, kAbsentSz};
-                        for (const std::size_t pid : slab_pids) {
-                            if (!(grid.mask.data[pid] > 0.0)) continue;
-                            const double px = grid.xyz.data[pid * 3 + 0];
-                            const double py = grid.xyz.data[pid * 3 + 1];
-                            const double pz = grid.xyz.data[pid * 3 + 2];
-                            if (!(std::isfinite(px) && std::isfinite(py) && std::isfinite(pz))) continue;
-                            const std::array<double, 3> p_zyx{pz, py, px};
-                            std::size_t c_lo[3], c_hi[3];
-                            bool oob = false;
-                            for (int d = 0; d < 3; ++d) {
-                                const int gd = 2 - d;
-                                const double g0 = (p_zyx[d] - pad_um - vgeo.origin[gd]) / vgeo.spacing[gd];
-                                const double g1 = (p_zyx[d] + pad_um - vgeo.origin[gd]) / vgeo.spacing[gd];
-                                const double vmax = static_cast<double>(vs[d] - 1);
-                                if (!std::isfinite(g0) || !std::isfinite(g1) || g1 < 0.0 || g0 > vmax) {
-                                    oob = true;
-                                    break;
-                                }
-                                const std::size_t i0 = static_cast<std::size_t>(std::clamp(std::floor(g0), 0.0, vmax));
-                                const std::size_t i1 = static_cast<std::size_t>(std::clamp(std::ceil(g1), 0.0, vmax));
-                                c_lo[d] = i0 / cs[d];
-                                c_hi[d] = i1 / cs[d];
-                            }
-                            if (oob) continue;
-                            if (c_lo[0] == c_hi[0] && c_lo[1] == c_hi[1] && c_lo[2] == c_hi[2] &&
-                                c_lo[0] == prev_c[0] && c_lo[1] == prev_c[1] && c_lo[2] == prev_c[2]) continue;
-                            prev_c = {c_lo[0], c_lo[1], c_lo[2]};
-                            for (std::size_t cz = c_lo[0]; cz <= c_hi[0]; ++cz)
-                                for (std::size_t cy = c_lo[1]; cy <= c_hi[1]; ++cy)
-                                    for (std::size_t cx = c_lo[2]; cx <= c_hi[2]; ++cx)
-                                        coords.push_back({cz, cy, cx});
-                        }
+                        std::unordered_set<std::uint64_t> seen;
+                        collect_slab_prefetch_coords(grid, slab_pids, vc, vgeo, max_lock_um, coords, seen);
                         std::sort(coords.begin(), coords.end());
-                        coords.erase(std::unique(coords.begin(), coords.end()), coords.end());
                         vc->ensure_chunks(coords);
                     };
-                    prefetch_slab_chunks(ct_cache, ct_geo);
-                    prefetch_slab_chunks(prob_cache, prob_geo);
+                    prefetch_one(ct_cache, ct_geo);
+                    prefetch_one(prob_cache, prob_geo);
 
-                    const BrickSampler& ct = *ct_slab;
-                    const BrickSampler& prob = *prob_slab;
-                    const bool scan_vol = ct.valid() || prob.valid();
-                    const double min_ct_sp = ct.valid()
-                        ? std::min({ct.geometry().spacing[0], ct.geometry().spacing[1], ct.geometry().spacing[2]})
-                        : std::min({b_geo.spacing[0], b_geo.spacing[1], b_geo.spacing[2]});
-                    const double ds = sl_opt.sample_step_um > 0.0 ? sl_opt.sample_step_um : 0.5 * min_ct_sp;
-                    const double min_px_scan_half = std::max(3.5 * ds, 2.0 * sl_opt.ct_sigma_um);
-                    GaussianKernelLut g_lut;
-                    if (scan_vol) {
-                        const std::size_t max_scan_pts =
-                            static_cast<std::size_t>(std::ceil(
-                                2.0 * std::max(max_lock_um, min_px_scan_half) / std::max(ds, 1e-6))) + 16;
-                        g_lut.build(ds, sl_opt.ct_sigma_um, std::max<std::size_t>(128, max_scan_pts));
-                    }
-                    const std::optional<double> tb_opt(target_base);
-
-                    // Sort slab pixels by CT chunk (cz, cy, cx) so each worker's BrickSampler LRU
-                    // hits every CT chunk sequentially (~200x fewer disk/cache re-reads).
-                    const Geometry& sort_geo = ct.valid() ? ct.geometry() : (prob.valid() ? prob.geometry() : b_geo);
-                    std::vector<std::pair<std::uint64_t, std::size_t>> keyed_pids;
-                    keyed_pids.reserve(slab_pids.size());
-                    for (const std::size_t pid : slab_pids) {
-                        if (!(grid.mask.data[pid] > 0.0)) continue;
-                        const double px = grid.xyz.data[pid * 3 + 0];
-                        const double py = grid.xyz.data[pid * 3 + 1];
-                        const double pz = grid.xyz.data[pid * 3 + 2];
-                        if (!(std::isfinite(px) && std::isfinite(py) && std::isfinite(pz))) continue;
-                        const double gx = std::clamp((px - sort_geo.origin[0]) / sort_geo.spacing[0], 0.0, 1e12);
-                        const double gy = std::clamp((py - sort_geo.origin[1]) / sort_geo.spacing[1], 0.0, 1e12);
-                        const double gz = std::clamp((pz - sort_geo.origin[2]) / sort_geo.spacing[2], 0.0, 1e12);
-                        const std::uint64_t cx = (static_cast<std::uint64_t>(gx) >> 7) & 0xFFFFFu;
-                        const std::uint64_t cy = (static_cast<std::uint64_t>(gy) >> 7) & 0xFFFFFu;
-                        const std::uint64_t cz = (static_cast<std::uint64_t>(gz) >> 7) & 0xFFFFFu;
-                        keyed_pids.emplace_back((cz << 40) | (cy << 20) | cx, pid);
-                    }
-                    std::sort(keyed_pids.begin(), keyed_pids.end(),
-                              [](const auto& a, const auto& b) { return a.first < b.first; });
-
-                    detail::parallel_chunks(keyed_pids.size(), 4096, [&](std::size_t, std::size_t, std::size_t ib, std::size_t ie) {
-                        BrickSampler::ReaderState ct_state, pr_state;
-                        ProfileScratch prof_sc;
-                        std::size_t loc_att = 0, loc_meas = 0, loc_lk = 0, loc_clamp = 0;
-                        double loc_gain = 0.0, loc_max_ds = 0.0;
-                        for (std::size_t k = ib; k < ie; ++k) {
-                            const std::size_t pid = keyed_pids[k].second;
-                            if (!(grid.mask.data[pid] > 0.0)) continue;
-                            const Vec p0{grid.xyz.data[pid * 3 + 0],
-                                         grid.xyz.data[pid * 3 + 1],
-                                         grid.xyz.data[pid * 3 + 2]};
-                            const Vec n = normalize_or(Vec{grid.normals.data[pid * 3 + 0],
-                                                           grid.normals.data[pid * 3 + 1],
-                                                           grid.normals.data[pid * 3 + 2]},
-                                                       {0.0, 0.0, 1.0});
-                            const double loc_pitch = find_local_pitch(
-                                b_field, b_geo, sheet_step, p0, sl_opt.min_pitch_um, sl_opt.max_pitch_um);
-                            const double s_max = std::min(max_lock_um, sl_opt.max_shift_sheets * loc_pitch);
-                            double lo = 0.0, hi = 0.0;
-                            find_contiguous_bounds(b_field, b_geo, sheet_step, p0, n, s_max, ds,
-                                                   sl_opt.max_shift_sheets, sn_opt.turn, tb_opt, lo, hi);
-                            // Continuously tighten both endpoints so every s in [lo, hi] strictly obeys max_shift_sheets.
-                            double w0 = 0.0;
-                            double th0 = 0.0;
-                            bool has_w0_loc = false;
-                            if (sample_field_only(b_field, b_geo, p0, w0)) {
-                                has_w0_loc = true;
-                                th0 = turn_angle_raw(p0, sn_opt.turn->umbilicus);
-                                const double d0_t = target_sheet_deviation(b_field, b_geo, sheet_step, p0, target_base, sn_opt.turn);
-                                const double t_bnd = std::isfinite(d0_t) ? std::max(sl_opt.max_shift_sheets, std::abs(d0_t))
-                                                                         : sl_opt.max_shift_sheets;
-                                bool unused = false;
-                                lo = clamp_shift_continuous(b_field, b_geo, sheet_step, p0, n, w0, th0, lo,
-                                                            sl_opt.max_shift_sheets, sn_opt.turn, tb_opt, t_bnd, unused);
-                                hi = clamp_shift_continuous(b_field, b_geo, sheet_step, p0, n, w0, th0, hi,
-                                                            sl_opt.max_shift_sheets, sn_opt.turn, tb_opt, t_bnd, unused);
-                            }
-                            s_lo[pid] = lo;
-                            s_hi[pid] = hi;
-                            if (scan_vol) {
-                                const double scan_sheets = std::max(sl_opt.max_shift_sheets, 0.35);
-                                const double s_scan_max = std::max(s_max, std::min(0.35 * loc_pitch, min_px_scan_half));
-                                double scan_lo = lo, scan_hi = hi;
-                                if (scan_hi - scan_lo < 2.5 * ds && s_scan_max > s_max) {
-                                    find_contiguous_bounds(b_field, b_geo, sheet_step, p0, n, s_scan_max, ds,
-                                                           scan_sheets, sn_opt.turn, tb_opt, scan_lo, scan_hi);
-                                }
-                                ++loc_att;
-                                const PeakEstimate pk = scan_normal_profile_fast(
-                                    p0, n, scan_lo, scan_hi, ds, ct, ct_state, prob, pr_state, sl_opt, g_lut, prof_sc);
-                                if (pk.measured) ++loc_meas;
-                                if (pk.valid) {
-                                    const double raw_tgt = pk.shift_um + total_side_offset;
-                                    const double tgt = std::clamp(raw_tgt, lo, hi);
-                                    if (pk.clamped || tgt != raw_tgt) ++loc_clamp;
-                                    ++loc_lk;
-                                    if (ct.valid()) {
-                                        double c0 = 0.0, c1 = 0.0;
-                                        if (ct.sample(p0, ct_state, c0) &&
-                                            ct.sample(add(p0, scale(n, tgt)), ct_state, c1)) {
-                                            loc_gain += (c1 - c0);
-                                        }
-                                    }
-                                    target_arr[pid] = tgt;
-                                    data_w[pid] = 1.0;
-                                } else if (std::abs(total_side_offset) > 1e-9) {
-                                    target_arr[pid] = std::clamp(total_side_offset, lo, hi);
-                                    data_w[pid] = 0.5;
-                                }
-                            } else if (std::abs(total_side_offset) > 1e-9) {
-                                target_arr[pid] = std::clamp(total_side_offset, lo, hi);
-                                data_w[pid] = 1.0;
-                            }
-                            if (has_w0_loc) {
-                                const double d_lo = std::abs(field_delta_sheets(
-                                    b_field, b_geo, sheet_step, w0, th0, add(p0, scale(n, lo)), sn_opt.turn));
-                                const double d_hi = std::abs(field_delta_sheets(
-                                    b_field, b_geo, sheet_step, w0, th0, add(p0, scale(n, hi)), sn_opt.turn));
-                                if (std::isfinite(d_lo)) loc_max_ds = std::max(loc_max_ds, d_lo);
-                                if (std::isfinite(d_hi)) loc_max_ds = std::max(loc_max_ds, d_hi);
-                            }
-                        }
-                        ct_attempted.fetch_add(loc_att, std::memory_order_relaxed);
-                        ct_measured.fetch_add(loc_meas, std::memory_order_relaxed);
-                        ct_locked.fetch_add(loc_lk, std::memory_order_relaxed);
-                        ct_clamped.fetch_add(loc_clamp, std::memory_order_relaxed);
-                        std::lock_guard<std::mutex> lk(stats_mu);
-                        ct_gain_sum += loc_gain;
-                        max_delta_sheets_seen = std::max(max_delta_sheets_seen, loc_max_ds);
-                    });
+                    scan_slab_ct_profiles(
+                        grid, slab_pids, b_field, b_geo, sheet_step, target_base,
+                        sn_opt, sl_opt, max_lock_um, total_side_offset,
+                        *ct_slab, *prob_slab, s_lo, s_hi, target_arr, data_w, slab_accum);
                 }
 
                 if (use_z_bands) {
@@ -9885,13 +10697,13 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             prob_slab.reset();
 
             if (do_px_lock) {
-                lock_report.ct_profiles_attempted = ct_attempted.load();
-                lock_report.ct_profiles_measured = ct_measured.load();
-                lock_report.vertices_clamped = ct_clamped.load();
-                const std::size_t n_lk = ct_locked.load();
+                lock_report.ct_profiles_attempted = slab_accum.attempted.load();
+                lock_report.ct_profiles_measured = slab_accum.measured.load();
+                lock_report.vertices_clamped = slab_accum.clamped.load();
+                const std::size_t n_lk = slab_accum.locked.load();
                 lock_report.ct_lock_active = (lock_report.ct_profiles_measured > 0);
-                lock_report.ct_gain_mean = (n_lk > 0) ? (ct_gain_sum / static_cast<double>(n_lk)) : 0.0;
-                lock_report.max_abs_delta_sheets = max_delta_sheets_seen;
+                lock_report.ct_gain_mean = (n_lk > 0) ? (slab_accum.gain_sum / static_cast<double>(n_lk)) : 0.0;
+                lock_report.max_abs_delta_sheets = slab_accum.max_delta_sheets;
                 finalize_banded_grid_lock(grid, s_lo, s_hi, target_arr, data_w, sl_opt, pitch_um, lock_report);
             }
         }
@@ -11018,121 +11830,9 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
     transaction::Staging txn(parent);
     const Path stage = txn.path();
 
-    write_obj_fast(stage / "mesh.obj", extracted.mesh, &extracted.normals);
-    save_array(stage / "xyz.npy", grid.xyz);
-    save_array(stage / "normals.npy", grid.normals);
-    save_array(stage / "mask.npy", grid.mask, "|b1");
-
     Json::List tiles_json;
     std::string tifxyz_sha256;
-    if (!ct_path.empty()) {
-        auto ensure_grid_chunks = [&](const Grid& g_in) {
-            if (!ct_cache) return;
-            const auto& csh = ct_cache->shape();
-            const auto& cch = ct_cache->chunks();
-            double max_off = 0.0;
-            for (double o : offsets) max_off = std::max(max_off, std::abs(o));
-            std::array<double, 3> pad_um{};
-            for (std::size_t axis = 0; axis < 3; ++axis) {
-                pad_um[axis] = max_off + 2.0 * ct_geo.spacing[axis];
-            }
-            std::vector<Shape> coords;
-            std::unordered_set<std::uint64_t> seen;
-            const std::size_t ny_c = (csh[1] + cch[1] - 1) / cch[1];
-            const std::size_t nx_c = (csh[2] + cch[2] - 1) / cch[2];
-            const std::size_t np = g_in.mask.data.size();
-            for (std::size_t i = 0; i < np; ++i) {
-                if (!(g_in.mask.data[i] > 0.0)) continue;
-                const double px = g_in.xyz.data[i * 3 + 0];
-                const double py = g_in.xyz.data[i * 3 + 1];
-                const double pz = g_in.xyz.data[i * 3 + 2];
-                if (!std::isfinite(px) || !std::isfinite(py) || !std::isfinite(pz)) continue;
-                const double pt[3] = {px, py, pz};
-                std::size_t c0[3]{}, c1[3]{};
-                bool oob = false;
-                for (std::size_t d = 0; d < 3; ++d) {
-                    const std::size_t axis = 2 - d; // ZYX -> XYZ
-                    const std::ptrdiff_t i0 = static_cast<std::ptrdiff_t>(
-                        std::floor((pt[axis] - pad_um[axis] - ct_geo.origin[axis]) / ct_geo.spacing[axis]));
-                    const std::ptrdiff_t i1 = static_cast<std::ptrdiff_t>(
-                        std::ceil((pt[axis] + pad_um[axis] - ct_geo.origin[axis]) / ct_geo.spacing[axis]));
-                    if (i1 < 0 || i0 >= static_cast<std::ptrdiff_t>(csh[d])) {
-                        oob = true;
-                        break;
-                    }
-                    const std::size_t v0 = static_cast<std::size_t>(std::max<std::ptrdiff_t>(0, i0));
-                    const std::size_t v1 = static_cast<std::size_t>(
-                        std::min<std::ptrdiff_t>(static_cast<std::ptrdiff_t>(csh[d] - 1), i1));
-                    c0[d] = v0 / cch[d];
-                    c1[d] = v1 / cch[d];
-                }
-                if (oob) continue;
-                for (std::size_t cz = c0[0]; cz <= c1[0]; ++cz) {
-                    for (std::size_t cy = c0[1]; cy <= c1[1]; ++cy) {
-                        for (std::size_t cx = c0[2]; cx <= c1[2]; ++cx) {
-                            const std::uint64_t key =
-                                (static_cast<std::uint64_t>(cz) * ny_c + cy) * nx_c + cx;
-                            if (seen.insert(key).second) coords.push_back(Shape{cz, cy, cx});
-                        }
-                    }
-                }
-            }
-            std::sort(coords.begin(), coords.end());
-            ct_cache->ensure_chunks(coords);
-        };
-        if (h * w <= kTifxyzMaxPixels && (!cfg.has("joint_tile_side") || std::max(h,w)<=tile_side)) {
-            ensure_grid_chunks(grid);
-            const Path tif_dir = stage / "tifxyz";
-            fs::create_directory(tif_dir);
-            export_tifxyz(tif_dir, grid, ct_geo, ct_path, offsets);
-            verify_tifxyz(tif_dir);
-            if (joint) tifxyz_sha256 = artifact_hash(tif_dir);
-        } else {
-            const Path tiles_root = stage / "tiles";
-            fs::create_directory(tiles_root);
-            // Include every cross-tile raster cell in exactly one tile audit.
-            const std::size_t stride = joint ? tile_side - 1 : tile_side;
-            for (std::size_t r0 = 0; r0 + 1 < h; r0 += stride) {
-                const std::size_t r1 = std::min(r0 + tile_side, h);
-                for (std::size_t c0 = 0; c0 + 1 < w; c0 += stride) {
-                    const std::size_t c1 = std::min(c0 + tile_side, w);
-                    const std::size_t th = r1 - r0;
-                    const std::size_t tw = c1 - c0;
-                    if (th < 2 || tw < 2) continue;
-                    Grid tile;
-                    tile.xyz = {{th, tw, 3}, std::vector<double>(th * tw * 3), "<f8"};
-                    tile.normals = {{th, tw, 3}, std::vector<double>(th * tw * 3), "<f8"};
-                    tile.mask = {{th, tw}, std::vector<double>(th * tw), "|b1"};
-                    for (std::size_t r = 0; r < th; ++r) {
-                        const std::size_t src_row = (r0 + r) * w + c0;
-                        const std::size_t dst_row = r * tw;
-                        std::copy_n(grid.xyz.data.data() + src_row * 3, tw * 3,
-                                    tile.xyz.data.data() + dst_row * 3);
-                        std::copy_n(grid.normals.data.data() + src_row * 3, tw * 3,
-                                    tile.normals.data.data() + dst_row * 3);
-                        std::copy_n(grid.mask.data.data() + src_row, tw,
-                                    tile.mask.data.data() + dst_row);
-                    }
-                    if (joint && std::none_of(tile.mask.data.begin(),tile.mask.data.end(),
-                                             [](double m) { return m>0; })) continue;
-                    ensure_grid_chunks(tile);
-                    char name[64]{};
-                    (void)std::snprintf(name, sizeof name, "tile_%04zu_%04zu", r0 / stride, c0 / stride);
-                    const Path tdir = tiles_root / name / "tifxyz";
-                    fs::create_directories(tdir);
-                    export_tifxyz(tdir, tile, ct_geo, ct_path, offsets);
-                    verify_tifxyz(tdir);
-                    Json::Object tile_entry{
-                        {"name", Json(std::string(name))},
-                        {"row_range", Json(Json::List{json_size(r0), json_size(r1)})},
-                        {"col_range", Json(Json::List{json_size(c0), json_size(c1)})},
-                    };
-                    if (joint) tile_entry["sha256"] = Json(artifact_hash(tdir));
-                    tiles_json.emplace_back(std::move(tile_entry));
-                }
-            }
-        }
-    }
+    export_sheet_dir(stage, extracted, grid, tiles_json, tifxyz_sha256);
 
     Json::Object input_hashes;
     for (const auto& [p, d] : pins) {
@@ -11167,45 +11867,9 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         {"grid_shape", Json(Json::List{json_size(h), json_size(w)})},
         {"covered_pixels", json_size(covered)},
         {"pitch_um", json_num(pitch_um)},
-        {"sheet_lock", Json(Json::Object{
-            {"enabled", Json(sl_opt.enabled)},
-            {"surface_side", Json(sl_opt.surface_side)},
-            {"ct_profiles_attempted", json_size(lock_report.ct_profiles_attempted)},
-            {"ct_profiles_measured", json_size(lock_report.ct_profiles_measured)},
-            {"ct_lock_active", Json(lock_report.ct_lock_active)},
-            {"vertices_ct_locked", json_size(lock_report.vertices_ct_locked)},
-            {"vertices_fibre_locked", json_size(lock_report.vertices_fibre_locked)},
-            {"vertices_clamped", json_size(lock_report.vertices_clamped)},
-            {"hv_paired_vertices", json_size(lock_report.hv_paired_vertices)},
-            {"hv_normal_offset_um_median", json_num(lock_report.hv_normal_offset_um_median)},
-            {"normal_inward_fraction", json_num(lock_report.normal_inward_fraction)},
-            {"side_orientation_status", Json(lock_report.side_orientation_status)},
-            {"shift_um_median", json_num(lock_report.shift_um_median)},
-            {"shift_um_p95", json_num(lock_report.shift_um_p95)},
-            {"shift_um_max", json_num(lock_report.shift_um_max)},
-            {"max_abs_delta_sheets", json_num(lock_report.max_abs_delta_sheets)},
-            {"ct_gain_mean", json_num(lock_report.ct_gain_mean)},
-            {"pixels_refined", json_size(lock_report.pixels_refined)},
-            {"pixel_shift_um_p95", json_num(lock_report.pixel_shift_um_p95)},
-        })},
+        {"sheet_lock", build_lock_json(lock_report)},
         {"partial_mesh", Json(partial_mesh)},
-        {"fibre_align", Json(Json::Object{
-            {"components", json_size(align_report.components)},
-            {"iterations", json_size(align_report.iterations)},
-            {"flipped_faces", json_size(align_report.flipped_faces)},
-            {"used_poisson_seed", Json(align_report.used_poisson_seed)},
-            {"initial_energy", json_num(align_report.initial_energy)},
-            {"final_energy", json_num(align_report.final_energy)},
-            {"stretch_median", json_num(align_report.stretch_median)},
-            {"stretch_p95", json_num(align_report.stretch_p95)},
-            {"stretch_max", json_num(align_report.stretch_max)},
-            {"ortho_error_deg_p95", json_num(align_report.ortho_error_deg_p95)},
-            {"aspect_error_p95", json_num(align_report.aspect_error_p95)},
-            {"frame_angle_deg_p95", json_num(align_report.frame_angle_deg_p95)},
-            {"converged", Json(align_report.converged)},
-            {"stop_reason", Json(align_report.stop_reason)},
-            {"grad_norm", json_num(align_report.grad_norm)},
-        })},
+        {"fibre_align", build_align_json(align_report)},
     };
     if (joint) receipt["joint_checks"] = Json(Json::Object{
         {"require_mask",Json(sn_opt.require_mask)},{"adaptive_hv",Json(fa_opt.adaptive_hv)},

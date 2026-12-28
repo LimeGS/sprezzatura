@@ -115,7 +115,7 @@
   "extract-range": {"inputs":["field","mask"],"products":"RANGE\\.json|data/(mesh\\.obj|(vertices|cells)\\.csv|nodes/-?[0-9]+\\.tsv)"},
   "join-ranges": {"inputs":["inputs"],"products":"RANGE\\.json|data/(mesh\\.obj|(vertices|cells)\\.csv|nodes/-?[0-9]+\\.tsv)"},
   "cut-range": {"inputs":["input"],"products":"piece-[0-9]+/(mesh\\.obj|(vertices|cells)\\.csv)"},
-  "extract-sheet": {"inputs":["field","mask","ct","surface_prob","fibres"],"products":"mesh\\.obj|(xyz|normals|mask)\\.npy|SHEET-EXTRACT\\.json|(tiles/tile_[0-9]{4}_[0-9]{4}/)?tifxyz/(((normal-)?[xyz]|mask|layers/[0-9]{4}(-mask)?)\\.tif|(meta|VERIFIED)\\.json)"}
+  "extract-sheet": {"inputs":["field","mask","ct","surface_prob","fibres"],"products":"(sheet-[0-9]{4,}/)?(mesh\\.obj|(xyz|normals|mask)\\.npy|SHEET-EXTRACT\\.json|(tiles/tile_[0-9]{4}_[0-9]{4}/)?tifxyz/(((normal-)?[xyz]|mask|layers/[0-9]{4}(-mask)?)\\.tif|(meta|VERIFIED)\\.json))"}
  },
  "note": "Every command reads its configuration strictly: unknown keys are refused. Each guide documents the keys.",
  "excluded": [

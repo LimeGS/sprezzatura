@@ -106,7 +106,12 @@ directory, reconfirms every input hash before publishing, and writes
 | `max_cache_bytes` | no | Optional LRU disk cache budget in bytes per remote Zarr input (default `0`, retain all cached chunks). |
 | `grid` | yes | Field placement (`origin_xyz`, `spacing_xyz`). |
 | `sheet_step` | yes | Positive field change per sheet. |
-| `level` | yes | Target isosurface level (or starting integer turn). |
+| `level` | yes* | Target isosurface level (or starting integer turn). Specify exactly one of `level`, `levels`, or `level_range`. |
+| `levels` | no | Ordered list of 1..1024 unique integer turn indices for shared multi-level batch extraction (`turn` set, `multi_turn: false`, `joint_checks: false`, `turn-slim`). Shares one input pin/hash, one coarse `field` pass, and waved full-resolution Z-slab + CT LRU passes across levels; outputs `sheet-0000/`, `sheet-0001/`, ... and a root `SHEET-EXTRACT.json` with `mode: "batch"`. |
+| `level_range` | no | Inclusive integer pair `[start, end]` (up to 1024 levels, ascending or descending) expanded into `levels` for batch extraction. |
+| `batch_size` | no | Optional positive integer (`>= 1`) specifying how many levels share each full-resolution Z-slab wave in batch mode (omit for auto: up to 8 levels per wave, or 2 under tight `RLIMIT_AS`). |
+| `write_npy` | no | Write `mesh.obj`, `xyz.npy`, `normals.npy`, and `mask.npy` alongside TIFXYZ (default `true`). Set `false` (requires `ct`, disallowed with `joint_checks`) to export TIFXYZ only and avoid bulk FP64 disk writes during full-scroll batches. |
+| `tiff_compression_level` | no | Zlib deflate level in `[1, 9]` for exported TIFXYZ tiles (default `6`; use `1` for ~3x faster batch export). |
 | `turn` | no | Spiral turn specification (`umbilicus`, `h`, `phase`). |
 | `turn_end` | no | Inclusive final integer turn when `multi_turn` is `true`. |
 | `multi_turn` | no | Enable branch-cut-free multi-turn stitching (default `false`). |

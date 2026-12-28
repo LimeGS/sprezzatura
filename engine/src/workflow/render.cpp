@@ -228,7 +228,8 @@ void decode(const Path& path, Size s, T padding, Visit visit) {
 
 // Note: Sample may be invoked concurrently from worker threads for disjoint pixel indices p.
 template <typename T, class Sample>
-void plane(const Path& path, Size s, T padding, Sample sample) {
+void plane(const Path& path, Size s, T padding, int compression_level, Sample sample) {
+    require(compression_level >= 1 && compression_level <= 9, "TIFF compression level must be in [1, 9]");
     auto f = open_file(path, true);
     std::vector<std::uint32_t> lengths;
     lengths.reserve(s.tiles());
@@ -247,7 +248,7 @@ void plane(const Path& path, Size s, T padding, Sample sample) {
                 else put(raw, std::bit_cast<std::uint32_t>(value));
             }
             uLong length = encoded.size();
-            require(compress2(encoded.data(), &length, raw.data(), raw.size(), 6) == Z_OK,
+            require(compress2(encoded.data(), &length, raw.data(), raw.size(), compression_level) == Z_OK,
                     "deflate failed");
             lengths.push_back(static_cast<std::uint32_t>(length));
             write(f, encoded.data(), length);
@@ -274,7 +275,7 @@ void plane(const Path& path, Size s, T padding, Sample sample) {
                     auto& encoded = enc_batch[k];
                     encoded.resize(bound);
                     uLong length = bound;
-                    require(compress2(encoded.data(), &length, raw.data(), raw.size(), 6) == Z_OK,
+                    require(compress2(encoded.data(), &length, raw.data(), raw.size(), compression_level) == Z_OK,
                             "deflate failed");
                     encoded.resize(length);
                 }
@@ -540,7 +541,9 @@ struct CropSource {
 
 template <class Sample>
 void render(const Path& directory, const Grid& grid, const Geometry& ct_geometry,
-            const std::vector<Index>& dims, const std::vector<double>& offsets, Sample sample) {
+            const std::vector<Index>& dims, const std::vector<double>& offsets,
+            int compression_level, Sample sample) {
+    require(compression_level >= 1 && compression_level <= 9, "TIFF compression level must be in [1, 9]");
     require(grid.mask.shape.size() == 2, "expected H x W mask");
     const Size s(grid.mask.shape[0], grid.mask.shape[1]);
     validate_offsets(offsets);
@@ -549,14 +552,14 @@ void render(const Path& directory, const Grid& grid, const Geometry& ct_geometry
     fs::create_directories(directory);
     require(fs::is_directory(fs::symlink_status(directory)) && fs::is_empty(directory)
             && fs::create_directory(directory / "layers"), "output must be a fresh directory");
-    plane(directory / "mask.tif", s, std::uint8_t{0}, [&](Index i) {
+    plane(directory / "mask.tif", s, std::uint8_t{0}, compression_level, [&](Index i) {
         return grid.mask.data[i] ? 255 : 0;
     });
     for (Index k = 0; k < 3; ++k) {
-        plane(directory / axes[k], s, -1.f, [&](Index i) {
+        plane(directory / axes[k], s, -1.f, compression_level, [&](Index i) {
             return grid.mask.data[i] ? as_float((grid.xyz.data[3*i+k] - origin[k]) / step) : -1.f;
         });
-        plane(directory / (std::string("normal-") + axes[k]), s, 0.f, [&](Index i) {
+        plane(directory / (std::string("normal-") + axes[k]), s, 0.f, compression_level, [&](Index i) {
             return grid.mask.data[i] ? as_float(grid.normals.data[3*i+k]) : 0.f;
         });
     }
@@ -599,8 +602,8 @@ void render(const Path& directory, const Grid& grid, const Geometry& ct_geometry
             });
         }
         kept[k] = std::count(valid.begin(), valid.end(), 1);
-        plane(directory / layer(k, false), s, 0.f, [&](Index i) { return values[i]; });
-        plane(directory / layer(k, true), s, std::uint8_t{0}, [&](Index i) {
+        plane(directory / layer(k, false), s, 0.f, compression_level, [&](Index i) { return values[i]; });
+        plane(directory / layer(k, true), s, std::uint8_t{0}, compression_level, [&](Index i) {
             return valid[i] ? 255 : 0;
         });
     }
@@ -613,7 +616,7 @@ void render(const Path& directory, const Grid& grid, const Geometry& ct_geometry
 }  // namespace
 
 void export_tifxyz(const Path& directory, const Grid& grid, const Geometry& ct_geometry,
-                   const Array& ct, const std::vector<double>& offsets) {
+                   const Array& ct, const std::vector<double>& offsets, int compression_level) {
     validate_ct(ct_geometry, ct.shape);
     Index elements = 1;
     for (auto n : ct.shape) {
@@ -621,7 +624,7 @@ void export_tifxyz(const Path& directory, const Grid& grid, const Geometry& ct_g
         elements *= n;
     }
     require(elements == ct.data.size(), "invalid CT storage size");
-    render(directory, grid, ct_geometry, ct.shape, offsets,
+    render(directory, grid, ct_geometry, ct.shape, offsets, compression_level,
            [&](std::size_t, const Grid& g, double offset, float* values, std::uint8_t* valid) {
         require(wf_ct_stack_v1(ct.data.data(), WF_F64, ct.shape.data(), nullptr,
                                ct_geometry.origin.data(), ct_geometry.spacing.data(),
@@ -631,7 +634,7 @@ void export_tifxyz(const Path& directory, const Grid& grid, const Geometry& ct_g
 }
 
 void export_tifxyz(const Path& directory, const Grid& grid, const Geometry& ct_geometry,
-                   const Path& ct_path, const std::vector<double>& offsets) {
+                   const Path& ct_path, const std::vector<double>& offsets, int compression_level) {
     const ArrayReader probe(ct_path);
     const auto& dims = probe.shape();
     validate_ct(ct_geometry, dims);
@@ -639,7 +642,7 @@ void export_tifxyz(const Path& directory, const Grid& grid, const Geometry& ct_g
     require(chunks.size() == 3, "invalid CT chunk dimensions");
     const std::size_t max_nt = detail::surface_max_threads(16);
     std::vector<std::unique_ptr<ArrayReader>> readers(max_nt);
-    render(directory, grid, ct_geometry, dims, offsets,
+    render(directory, grid, ct_geometry, dims, offsets, compression_level,
            [&](std::size_t tid, const Grid& g, double offset, float* values, std::uint8_t* valid) {
         auto& rdr = readers[tid];
         if (!rdr) rdr = std::make_unique<ArrayReader>(ct_path);

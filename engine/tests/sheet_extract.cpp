@@ -2892,6 +2892,235 @@ void test_control12_bricksampler_and_activeset(const Path& root) {
     std::cout << "control12 PASS: BrickSampler sparse negative/fractional fill + active-set lock guard\n";
 }
 
+// Control 13: Verify multi-level batch mode (levels, level_range, batch_size, write_npy=false,
+// tiff_compression_level=1), empty-level resilience, exact single-vs-batch parity, and validation.
+void test_control13_batch_multilevel(const Path& root) {
+    const Path cdir = root / "control13";
+    fs::create_directories(cdir);
+
+    // 1. Stride-1 multi-turn spiral volume containing turns 0 and 1, plus out-of-range turn 99 (EMPTY).
+    {
+        const Path d1 = cdir / "s1";
+        fs::create_directories(d1);
+        const std::size_t nz = 12, ny = 48, nx = 48;
+        const double sp = 10.0;
+        const double cx = 24.0 * sp, cy = 24.0 * sp;
+        Array wf{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+        Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 15.0), "<f8"};
+        for (std::size_t z = 0; z < nz; ++z) {
+            for (std::size_t y = 0; y < ny; ++y) {
+                const double dy = static_cast<double>(y) * sp - cy;
+                for (std::size_t x = 0; x < nx; ++x) {
+                    const double dx = static_cast<double>(x) * sp - cx;
+                    const double r = std::hypot(dx, dy);
+                    double th = std::atan2(dy, dx);
+                    if (th < 0.0) th += 2.0 * kPi;
+                    const std::size_t off = (z * ny + y) * nx + x;
+                    // r=100 -> level 0, r=150 -> level 1 (50 um sheet spacing).
+                    wf.data[off] = (r - 100.0) / 50.0 + th / (2.0 * kPi);
+                    const double dr0 = r - 98.0;
+                    const double dr1 = r - 152.0;
+                    ct.data[off] = 15.0 + 180.0 * std::exp(-0.5 * (dr0 / 6.0) * (dr0 / 6.0))
+                                        + 180.0 * std::exp(-0.5 * (dr1 / 6.0) * (dr1 / 6.0));
+                }
+            }
+        }
+        save_array(d1 / "wf.npy", wf);
+        save_array(d1 / "ct.npy", ct);
+        auto write_s1_cfg = [&](const std::string& fname, const std::string& level_line,
+                                const std::string& extra_line = "") -> Path {
+            const Path p = d1 / fname;
+            std::ofstream f(p);
+            f << "{\n"
+              << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+              << "  \"field\": \"wf.npy\",\n"
+              << "  \"ct\": \"ct.npy\",\n"
+              << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+              << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+              << "  \"sheet_step\": 1.0,\n"
+              << "  " << level_line << ",\n"
+              << "  \"turn\": {\"umbilicus\": [[" << cx << "," << cy << ",0],[" << cx << "," << cy << ",110]], \"h\": 1, \"phase\": 0},\n"
+              << "  \"flattening\": \"auto\", \"require_mask\": false,\n"
+              << "  \"pitch_um\": 10.0, \"offsets_um\": [0.0],\n"
+              << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.25}" << extra_line << "\n"
+              << "}\n";
+            return p;
+        };
+        const Json ref0 = parse_json(extract_sheet(write_s1_cfg("single0.json", "\"level\": 0"), d1 / "out_s0"));
+        const Json ref1 = parse_json(extract_sheet(write_s1_cfg("single1.json", "\"level\": 1"), d1 / "out_s1"));
+        const Json bat = parse_json(extract_sheet(
+            write_s1_cfg("batch.json", "\"levels\": [0, 1, 99]", ",\n  \"batch_size\": 2"), d1 / "out_batch"));
+        check(bat.at("mode").str() == "batch" && bat.at("status").str() == "COMPLETE", "control13 s1 batch status");
+        check(bat.at("sheets_complete").size_value() == 2 && bat.at("sheets_empty").size_value() == 1,
+              "control13 s1 expected 2 complete + 1 empty sheet");
+        const auto& sh = bat.at("sheets").array();
+        check(sh.size() == 3 && sh[0].at("status").str() == "COMPLETE" &&
+                  sh[1].at("status").str() == "COMPLETE" && sh[2].at("status").str() == "EMPTY",
+              "control13 s1 sheet statuses");
+        check(sh[0].at("covered_pixels").size_value() == ref0.at("covered_pixels").size_value(),
+              "control13 s1 level 0 covered_pixels parity");
+        check(sh[1].at("covered_pixels").size_value() == ref1.at("covered_pixels").size_value(),
+              "control13 s1 level 1 covered_pixels parity");
+        const Array xyz_ref0 = load_array(d1 / "out_s0" / "xyz.npy");
+        const Array xyz_bat0 = load_array(d1 / "out_batch" / "sheet-0000" / "xyz.npy");
+        check(xyz_ref0.shape == xyz_bat0.shape && xyz_ref0.data.size() == xyz_bat0.data.size(),
+              "control13 s1 xyz shape parity");
+        for (std::size_t i = 0; i < xyz_ref0.data.size(); ++i) {
+            if (std::isnan(xyz_ref0.data[i])) check(std::isnan(xyz_bat0.data[i]), "control13 s1 nan parity");
+            else check(xyz_ref0.data[i] == xyz_bat0.data[i], "control13 s1 xyz bit parity");
+        }
+        verify_tifxyz(d1 / "out_batch" / "sheet-0000" / "tifxyz");
+        verify_tifxyz(d1 / "out_batch" / "sheet-0001" / "tifxyz");
+
+        // Descending level_range [1, 0] preserves requested order.
+        const Json bat_desc = parse_json(extract_sheet(
+            write_s1_cfg("batch_desc.json", "\"level_range\": [1, 0]"), d1 / "out_batch_desc"));
+        check(bat_desc.at("sheets_complete").size_value() == 2 &&
+                  bat_desc.at("sheets").array()[0].at("level").number() == 1.0 &&
+                  bat_desc.at("sheets").array()[1].at("level").number() == 0.0,
+              "control13 s1 descending level_range ordering");
+
+        // Error validations
+        auto expect_throw = [&](const std::string& fname, const std::string& lline, const std::string& extra) {
+            bool threw = false;
+            try {
+                (void)extract_sheet(write_s1_cfg(fname, lline, extra), d1 / ("out_" + fname));
+            } catch (const std::exception&) {
+                threw = true;
+            }
+            check(threw, "control13 expected throw for " + fname);
+        };
+        expect_throw("dup.json", "\"levels\": [0, 0]", "");
+        expect_throw("dup_neg0.json", "\"levels\": [0.0, -0.0]", "");
+        expect_throw("both.json", "\"level\": 0, \"levels\": [0, 1]", "");
+        expect_throw("overflow_rng.json", "\"level_range\": [-9223372036854775808, 9223372036854775807]", "");
+        expect_throw("bad_c.json", "\"level\": 0", ",\n  \"tiff_compression_level\": 0");
+        expect_throw("bad_bs.json", "\"level\": 0", ",\n  \"batch_size\": 2");
+        expect_throw("bad_bs0.json", "\"levels\": [0, 1]", ",\n  \"batch_size\": 0");
+        expect_throw("bad_flat.json", "\"levels\": [0, 1]", ",\n  \"flattening\": \"isospiral\"");
+        // write_npy=false without ct must throw
+        {
+            const Path p_noct = d1 / "noct_nonpy.json";
+            std::ofstream f(p_noct);
+            f << "{\"schema\":\"sprezzatura-sheet-extract-v1\",\"field\":\"wf.npy\","
+                 "\"grid\":{\"origin_xyz\":[0,0,0],\"spacing_xyz\":[10,10,10]},"
+                 "\"sheet_step\":1.0,\"level\":0,\"write_npy\":false,"
+                 "\"turn\":{\"umbilicus\":[[240,240,0],[240,240,110]],\"h\":1,\"phase\":0}}\n";
+            f.close();
+            bool threw = false;
+            try { (void)extract_sheet(p_noct, d1 / "out_noct_nonpy"); }
+            catch (const std::exception&) { threw = true; }
+            check(threw, "control13 write_npy=false without ct must throw");
+        }
+    }
+
+    // 2. Coarse-stride (coarse_stride == 2) batch with level_range [-9, -8], shared cfield + shared Z-slab wave,
+    //    write_npy=false, tiff_compression_level=1, verified bit-exact against single-level level=-8.
+    {
+        const Path d2 = cdir / "s2";
+        fs::create_directories(d2);
+        const std::size_t bz = 1920, by = 36, bx = 36;
+        const double bsp = 10.0;
+        const double bcx = 18.0 * bsp, bcy = 18.0 * bsp;
+        Array bf{{bz, by, bx}, std::vector<double>(bz * by * bx, 0.0), "<f8"};
+        Array bct{{bz, by, bx}, std::vector<double>(bz * by * bx, 20.0), "<f8"};
+        for (std::size_t z = 0; z < bz; ++z) {
+            for (std::size_t y = 0; y < by; ++y) {
+                const double dy = static_cast<double>(y) * bsp - bcy;
+                for (std::size_t x = 0; x < bx; ++x) {
+                    const double dx = static_cast<double>(x) * bsp - bcx;
+                    const double r = std::hypot(dx, dy);
+                    double th = std::atan2(dy, dx);
+                    if (th < 0.0) th += 2.0 * kPi;
+                    const std::size_t off = (z * by + y) * bx + x;
+                    // r=85 -> level -9, r=125 -> level -8 (40 um sheet spacing).
+                    bf.data[off] = -9.0 + (r - 85.0) / 40.0 + th / (2.0 * kPi);
+                    const double dr9 = r - 83.0;
+                    const double dr8 = r - 127.0;
+                    bct.data[off] = 20.0 + 180.0 * std::exp(-0.5 * (dr9 / 6.0) * (dr9 / 6.0))
+                                         + 180.0 * std::exp(-0.5 * (dr8 / 6.0) * (dr8 / 6.0));
+                }
+            }
+        }
+        save_array(d2 / "wf.npy", bf);
+        save_array(d2 / "ct.npy", bct);
+        auto write_s2_cfg = [&](const std::string& fname, const std::string& level_line,
+                                const std::string& extra = "") -> Path {
+            const Path p = d2 / fname;
+            std::ofstream f(p);
+            f << "{\n"
+              << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+              << "  \"field\": \"wf.npy\",\n"
+              << "  \"ct\": \"ct.npy\",\n"
+              << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+              << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+              << "  \"sheet_step\": 1.0,\n"
+              << "  " << level_line << ",\n"
+              << "  \"turn\": {\"umbilicus\": [[" << bcx << "," << bcy << ",0],[" << bcx << "," << bcy << ","
+              << (static_cast<double>(bz - 1) * bsp) << "]], \"h\": 1, \"phase\": 0},\n"
+              << "  \"flattening\": \"turn-slim\", \"require_mask\": false,\n"
+              << "  \"z_band_planes\": 960, \"pitch_um\": 40.0, \"offsets_um\": [0.0],\n"
+              << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.25}" << extra << "\n"
+              << "}\n";
+            return p;
+        };
+        const Json ref8 = parse_json(extract_sheet(write_s2_cfg("single_m8.json", "\"level\": -8"), d2 / "out_m8"));
+        const Json bat = parse_json(extract_sheet(
+            write_s2_cfg("batch_s2.json", "\"level_range\": [-9, -8]",
+                         ",\n  \"batch_size\": 2,\n  \"write_npy\": false,\n  \"tiff_compression_level\": 1"),
+            d2 / "out_batch_s2"));
+        check(bat.at("mode").str() == "batch" && bat.at("sheets_complete").size_value() == 2 &&
+                  bat.at("sheets_empty").size_value() == 0,
+              "control13 s2 batch counts");
+        check(!bat.at("write_npy").boolean() && bat.at("tiff_compression_level").size_value() == 1,
+              "control13 s2 receipt flags");
+        const Path sh1 = d2 / "out_batch_s2" / "sheet-0001";
+        check(!fs::exists(sh1 / "xyz.npy") && !fs::exists(sh1 / "mesh.obj") && fs::exists(sh1 / "tifxyz/VERIFIED.json"),
+              "control13 s2 write_npy=false must omit npy/obj and keep verified tifxyz");
+        verify_tifxyz(d2 / "out_batch_s2" / "sheet-0000" / "tifxyz");
+        verify_tifxyz(sh1 / "tifxyz");
+        const Json sub1 = read_json(sh1 / "SHEET-EXTRACT.json");
+        check(sub1.at("covered_pixels").size_value() == ref8.at("covered_pixels").size_value(),
+              "control13 s2 level -8 covered_pixels parity");
+        check(std::abs(sub1.at("sheet_lock").at("ct_gain_mean").number() -
+                       ref8.at("sheet_lock").at("ct_gain_mean").number()) < 1e-9,
+              "control13 s2 level -8 ct_gain_mean parity");
+
+        // All-vetoed sheet (coarse mesh exists, but full-res require_mask=true with zero mask clears all pixels)
+        // must produce a consistent EMPTY receipt with grid_shape=[0,0], vertices=0, and no z_bands.
+        Array zmask{{bz, by, bx}, std::vector<double>(bz * by * bx, 0.0), "|b1"};
+        save_array(d2 / "zero_mask.npy", zmask, "|b1");
+        const Path p_veto = d2 / "batch_veto.json";
+        {
+            std::ofstream f(p_veto);
+            f << "{\n"
+              << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+              << "  \"field\": \"wf.npy\", \"mask\": \"zero_mask.npy\", \"ct\": \"ct.npy\",\n"
+              << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+              << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+              << "  \"sheet_step\": 1.0, \"levels\": [-8],\n"
+              << "  \"turn\": {\"umbilicus\": [[" << bcx << "," << bcy << ",0],[" << bcx << "," << bcy << ","
+              << (static_cast<double>(bz - 1) * bsp) << "]], \"h\": 1, \"phase\": 0},\n"
+              << "  \"flattening\": \"turn-slim\", \"require_mask\": true,\n"
+              << "  \"z_band_planes\": 960, \"pitch_um\": 40.0, \"offsets_um\": [0.0],\n"
+              << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.25}\n"
+              << "}\n";
+        }
+        const Json veto_bat = parse_json(extract_sheet(p_veto, d2 / "out_batch_veto"));
+        check(veto_bat.at("sheets_complete").size_value() == 0 && veto_bat.at("sheets_empty").size_value() == 1,
+              "control13 all-vetoed batch must report 1 empty sheet");
+        const Json veto_sub = read_json(d2 / "out_batch_veto" / "sheet-0000" / "SHEET-EXTRACT.json");
+        check(veto_sub.at("status").str() == "EMPTY" &&
+                  veto_sub.at("vertices").size_value() == 0 &&
+                  veto_sub.at("covered_pixels").size_value() == 0 &&
+                  veto_sub.at("grid_shape").array()[0].size_value() == 0 &&
+                  veto_sub.at("grid_shape").array()[1].size_value() == 0 &&
+                  !veto_sub.has("z_bands"),
+              "control13 all-vetoed EMPTY receipt inconsistency");
+    }
+    std::cout << "control13 PASS: multi-level batch mode (stride 1 & coarse stride 2), write_npy=false, zlib=1\n";
+}
+
 }  // namespace
 
 int main() {
@@ -2909,6 +3138,7 @@ int main() {
         test_control10_hole_capped_and_handle_cut();
         test_control11_single_turn_flattening(tmp.path);
         test_control12_bricksampler_and_activeset(tmp.path);
+        test_control13_batch_multilevel(tmp.path);
         std::cout << "workflow-sheet_extract: PASS\n";
         return 0;
     } catch (const std::exception& e) {

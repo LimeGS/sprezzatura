@@ -347,6 +347,18 @@ void parallel_tiles(const Path& root) {
     reject([&] { verify_tifxyz(out_zarr); });
     replace(layer0, orig);
     verify_tifxyz(out_zarr);
+
+    // Fast zlib level 1 must decode identically to default level 6; invalid levels must be rejected.
+    const auto out_fast = root / "parallel_fast_c1";
+    export_tifxyz(out_fast, g, geo, zarr, {0.0, 0.25}, 1);
+    const auto dec_fast = read_tifxyz(out_fast);
+    check(dec_fast.mask.data == dec_mem.mask.data);
+    for (std::size_t i = 0; i < dec_mem.xyz.data.size(); ++i) {
+        if (std::isnan(dec_mem.xyz.data[i])) check(std::isnan(dec_fast.xyz.data[i]));
+        else check(dec_fast.xyz.data[i] == dec_mem.xyz.data[i]);
+    }
+    reject([&] { export_tifxyz(root / "bad_c0", g, geo, zarr, {0.0}, 0); });
+    reject([&] { export_tifxyz(root / "bad_c10", g, geo, zarr, {0.0}, 10); });
 }
 } // namespace
 

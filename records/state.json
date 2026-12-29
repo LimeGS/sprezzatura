@@ -10040,6 +10040,20 @@
           "check_fast": "FAIL at first check sources (active tree drift studio, pre-existing on origin/main 90de4ca from 86e5c3e/286d999 modifying studio/ without refreshing provenance/studio.json); checks after sources not reached"
         },
         "independent_diff_review": "Scroll Phase Calibration v2 Diff Reviewer: APPROVE (Round 1 M1-M5 and Minor 1-10 resolved and rechecked; 6 non-blocking notes recorded)"
+      },
+      "sheet_extract_phase_calibration_v21_guards": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "4ee1117",
+        "summary": "Hardened native phase_calibration to v2.1 driven by Astra D0-D8 post-mortem on 4ee1117: in scroll mode added anchor-first Prim MST (16*dphi^2 penalty, 0.10 2-hop bridges), 0.01 downweighting of MST-vetoed Laplacian edges, warm-started cycle-consistent Huber Edge-IRLS (delta_e=max(0.08,huber_turns), SGS-preconditioned CG up to 3000 iters guarded by finiteness and Huber-cost monotonicity with MST fallback), robust weighted_median centering (external anchors keep mean), open-anchor IRLS jump protection, lap_has_data BFS zeroing isolated zero-probe components, Stage-3A one-sided local monotonicity guard (local stiffening + cyclic GS projection, zero global lam_esc/damp_s), Stage-3B single weighted_median recentering with 3-condition 0.60 minimax gate, and Stage-3C local 1-Lipschitz tail clamping; in cartesian mode protected open anchors and aligned recenter_global() weighted mean with the same 0.60 minimax gate; removed noexcept from weighted_median; added 14 stage diagnostic fields across bundle (optional defaults + domain/ordering validation), receipt, and docs",
+        "tests": {
+          "workflow_sheet_extract_clean_release": "PASS (control1-control16h, WF_CURL=ON, 0 warnings, 19.54 s; 16h-1 unwrapped bulk err 0.0155/0.0310 and rms 0.3886->0.0193, 16h-2 k_pick=0/tail_clamped=45/iso_zero=9/conn_extrap=15, 16h-3 edges=15/max_slope=0.2213/rms 0.3118->0.0629, 16h-4 exp=0 vs cmp=171, 16h-5 14 nonzero sentinels + legacy omit + 5 negative checks + receipt keys, 16h-6 scroll/cart minimax triggers + cart 0.60 non-trigger + Stage-3A anchor pin)",
+          "docs_audit_and_bench_check": "PASS (state.json valid; bench-check OK; docs-audit-test OK; docs-audit: 0 errors, 43 advisory findings, 20 tests passed)",
+          "check_fast": "FAIL at first check sources (active tree drift studio, pre-existing on origin/main 4ee1117 from 86e5c3e/286d999 modifying studio/ without refreshing provenance/studio.json); checks after sources not reached"
+        },
+        "independent_diff_review": "Phase Calibration v2.1 Diff Reviewer: APPROVE (all 3 Major findings and requested Minor fixes resolved and rechecked; non-blocking trade-offs recorded)"
       }
     }
   }

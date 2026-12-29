@@ -6,6 +6,52 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- **Phase calibration v2.1 — cycle-consistent scroll unwrapping, open-anchor protection & local monotonicity/tail guards (`extract-sheet`):**
+  - Hardened `phase_calibration` (`engine/include/wf/sheet_extract.hpp`,
+    `engine/src/workflow/sheet_extract.cpp`, `docs/guides/surfaces/native-sheet-extract.md`)
+    in response to the instrumented `D0–D8` post-mortem on `4ee1117`:
+    - In `"scroll"` mode, Stage 1 partitions active nodes via anchor-first Prim MST
+      (`16 * dphi^2` edge penalty, 2-hop bridges at factor `0.10`), downweights
+      MST-vetoed Laplacian edges by `0.01`, unwraps cyclic components (`n_c >= 4`)
+      with warm-started cycle-consistent Huber Edge-IRLS (`delta_e = max(0.08, huber_turns)`,
+      SGS-preconditioned CG up to `3000` iters guarded by full finiteness and exact
+      Huber-cost monotonicity with rollback/MST fallback), and centers components by
+      robust `weighted_median` of open-sheet anchors (external anchors keep weighted mean).
+    - Stage 2 protects both external and open-sheet anchors from nodal IRLS integer
+      reassignments and keeps isolated zero-probe Laplacian components (`lap_has_data`)
+      strictly at `0.0`; Stage 3A replaces global smoothing escalation and global
+      contraction with a one-sided local monotonicity guard (local edge stiffening plus
+      cyclic Gauss-Seidel projection); Stage 3B runs a single `weighted_median`
+      recentering allowing minimax override only when feasible within
+      `max_correction_turns` and within `0.60` turns of the anchor center; Stage 3C
+      applies local 1-Lipschitz tail clamping for `|delta_phi| > max_correction_turns`.
+    - In `"cartesian"` mode, open-sheet anchors are protected from nodal IRLS integer
+      reassignments and `recenter_global()` uses the weighted mean with the same `0.60`
+      minimax gate, retaining global escalation / two-sided slope damping / global
+      contraction (`slope_edges_clamped = 0`, `tail_nodes_clamped = 0`).
+    - Added 14 stage diagnostic fields (`irls_int_jumps`, `irls_anchor_int_jumps`,
+      `unwrapped_outside_limit_nodes`, `slope_edges_clamped`, `tail_nodes_clamped`,
+      `unwrapped_min`, `unwrapped_max`, `irls_wrapped_error_rms`, `recenter_r_bar`,
+      `recenter_k_pick`, `open_anchor_dp_median`, `open_anchor_dp_p05`,
+      `open_anchor_dp_p95`, `open_anchor_abs_gt_half_frac`) across
+      `PhaseCalibrationLattice`, `phase_lattice.json` (optional backward-compatible
+      defaults plus domain/ordering validation), and `SHEET-EXTRACT.json` receipts.
+  - Verified with clean zero-warning Release build (`WF_CURL=ON`, GNU 14.2.0,
+    `sprezzatura` + `workflow_sheet_extract_test`), `workflow-sheet_extract`
+    (`control1`–`control16h`, 100% PASS in `19.54 s`, including `16h-1` unwrapped
+    bulk error `0.0155/0.0310` turns and RMS `0.3886->0.0193`, `16h-2` `k_pick=0`,
+    `tail_clamped=45`, `iso_zero=9`, `conn_extrap=15`, `16h-3` local slope clamp
+    `edges=15`, `max_slope=0.2213`, RMS `0.3118->0.0629`, `16h-4` one-sided expansion
+    `0` vs compression `171`, `16h-5` 14 nonzero sentinels, legacy omit defaults, 5
+    negative checks and receipt keys, and `16h-6` minimax triggers and Stage-3A anchor
+    pinning), independent diff review (`Phase Calibration v2.1 Diff Reviewer`:
+    `APPROVE` after resolving all 3 Major findings and requested Minor fixes), and
+    repo checks (`state.json` valid, `bench-check OK`, `docs-audit-test OK`,
+    `docs-audit`: 0 errors / 43 advisory findings / 20 tests passed; `make check-fast`
+    stopped at pre-existing `sources: active tree drift studio` from `86e5c3e`/`286d999`
+    without touching `provenance/studio.json`). Physical validation on PHerc1447 and
+    full-scroll qualification remain pending; `physical_acceptance` stays `false`.
+
 - **Phase calibration v2 — scroll-adapted `W / sheet_step` contour lattice, open-sheet/external anchors, MST veto & frozen SHA-256 bundle (`extract-sheet`):**
   - Extended `phase_calibration` (`engine/include/wf/sheet_extract.hpp`,
     `engine/src/workflow/sheet_extract.cpp`, `docs/guides/surfaces/native-sheet-extract.md`)

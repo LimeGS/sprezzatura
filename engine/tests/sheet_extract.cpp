@@ -6100,6 +6100,503 @@ void test_control16g_phase_calibration_frozen_bundle_and_errors(const Path& dir)
     std::cout << "control16g PASS: exact 0.0 um batch invariance, tamper/mismatch/traversal & invalid config rejections (cartesian & scroll)\n";
 }
 
+void test_control16h_phase_calibration_v21_unwrapping_and_local_guards(const Path& dir) {
+    const Path sub = dir / "phase_cal_v21";
+    fs::create_directories(sub);
+    constexpr double sp = 10.0;
+    constexpr double pitch = 100.0;
+    constexpr double sheet_step = 1.016;
+    constexpr double target_phase = 0.68;
+    const std::size_t nz = 14, ny = 72, nx = 72;
+    const double cx = 360.0, cy = 360.0;
+    const Geometry geo{{0.0, 0.0, 0.0}, {sp, sp, sp}};
+    TurnOptions turn;
+    turn.umbilicus = {{cx, cy, -sp}, {cx, cy, static_cast<double>(nz) * sp}};
+    turn.h = -1;
+    turn.phase = target_phase;
+
+    auto make_base_scroll = [&](auto&& dp_fn, auto&& ct_mod_fn, Array& fld, Array& ct) {
+        fld = Array{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+        ct = Array{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            const double z = static_cast<double>(iz) * sp;
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                const double y = static_cast<double>(iy) * sp;
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const double x = static_cast<double>(ix) * sp;
+                    const double dx = x - cx, dy = y - cy;
+                    const double r = std::hypot(dx, dy);
+                    double th = std::atan2(dy, dx);
+                    if (th < 0.0) th += kTau;
+                    const double a = th / kTau;
+                    const double L_true = -12.0 + r / pitch + a;
+                    const double dp = dp_fn(x, y, z, r, th, L_true);
+                    const double W_raw = sheet_step * (L_true + dp + static_cast<double>(turn.h) * a);
+                    double ctv = std::round(std::clamp(110.0 + 55.0 * std::cos(kTau * (L_true - target_phase)), 5.0, 250.0));
+                    ctv = ct_mod_fn(x, y, z, r, th, ctv);
+                    const std::size_t idx = (iz * ny + iy) * nx + ix;
+                    fld.data[idx] = W_raw;
+                    ct.data[idx] = ctv;
+                }
+            }
+        }
+    };
+
+    auto base_scroll_opt = [&]() {
+        PhaseCalibrationOptions opt;
+        opt.enabled = true;
+        opt.lattice_type = "scroll";
+        opt.mode = "ct";
+        opt.scroll_step_turns = 1.0;
+        opt.scroll_tangent_step_um = 60.0;
+        opt.scroll_z_step_um = 50.0;
+        opt.band_turns = 0.0;
+        opt.smoothness = 0.35;
+        opt.max_slope_ratio = 0.40;
+        opt.max_correction_turns = 1.5;
+        return opt;
+    };
+
+    // 16h-1: Noisy residue scroll -> cycle-consistent Edge-IRLS prevents multivuelta drift & protects anchors.
+    {
+        Array fld, ct;
+        make_base_scroll(
+            [&](double, double, double, double, double th, double) {
+                return 0.55 * std::sin(th);
+            },
+            [&](double, double, double z, double r, double th, double ctv) {
+                // Corrupt ~10% localized residue pockets in CT phase to stress unwrapping.
+                if (th > 0.4 && th < 0.75 && r > 180.0 && r < 270.0) {
+                    return 255.0 - ctv;
+                }
+                if (th > 3.2 && th < 3.55 && z > 30.0 && z < 90.0 && r > 190.0 && r < 260.0) {
+                    return std::round(std::clamp(110.0 + 55.0 * std::sin(0.25 * r + 7.0 * th), 5.0, 250.0));
+                }
+                return ctv;
+            },
+            fld, ct);
+        SheetEvidence ev;
+        ev.ct = &ct;
+        ev.ct_geometry = geo;
+        const auto opt = base_scroll_opt();
+        const auto lat = calibrate_field_phase_3d(
+            &fld, {}, nullptr, geo, Shape{nz, ny, nx}, 0, nz, sheet_step, turn, ev, opt);
+        check(lat.unwrapped_outside_limit_nodes == 0,
+              "control16h-1 expected 0 unwrapped nodes outside limit, got " +
+                  std::to_string(lat.unwrapped_outside_limit_nodes));
+        check(lat.wrapped_error_after_rms < 0.12 &&
+                  lat.wrapped_error_after_rms < lat.wrapped_error_before_rms,
+              "control16h-1 residual did not drop below 0.12: " +
+                  std::to_string(lat.wrapped_error_before_rms) + " -> " +
+                  std::to_string(lat.wrapped_error_after_rms));
+        check(lat.irls_anchor_int_jumps == 0,
+              "control16h-1 open anchors suffered IRLS int jumps");
+        check(lat.anchors_detected > 0 && std::abs(lat.open_anchor_dp_median) <= 0.50,
+              "control16h-1 open anchor median escaped [-0.5, 0.5]: " +
+                  std::to_string(lat.open_anchor_dp_median));
+        // Verify unwrapped accuracy against ground truth 0.55*sin(th) on uncorrupted bulk nodes.
+        std::vector<double> diffs, abs_errs;
+        for (std::size_t nid = 0; nid < lat.scroll.node_dp.size(); ++nid) {
+            if (lat.scroll.node_mask[nid] < 2) continue;
+            const double x = lat.scroll.node_xyz[3 * nid + 0];
+            const double y = lat.scroll.node_xyz[3 * nid + 1];
+            const double z = lat.scroll.node_xyz[3 * nid + 2];
+            const double r = std::hypot(x - cx, y - cy);
+            double th = std::atan2(y - cy, x - cx);
+            if (th < 0.0) th += kTau;
+            const bool in_p1 = (th > 0.35 && th < 0.80 && r > 170.0 && r < 280.0);
+            const bool in_p2 = (th > 3.15 && th < 3.60 && z > 25.0 && z < 95.0 && r > 180.0 && r < 270.0);
+            if (in_p1 || in_p2) continue;
+            diffs.push_back(lat.scroll.node_dp[nid] - 0.55 * std::sin(th));
+        }
+        check(diffs.size() >= 50, "control16h-1 expected >= 50 uncorrupted bulk nodes");
+        const double int_off = std::round(percentile(diffs, 0.5));
+        for (double d : diffs) abs_errs.push_back(std::abs(d - int_off));
+        const double err_med = percentile(abs_errs, 0.5);
+        const double err_p95 = percentile(abs_errs, 0.95);
+        check(err_med < 0.10 && err_p95 < 0.25,
+              "control16h-1 unwrapped error too large (med=" + std::to_string(err_med) +
+                  ", p95=" + std::to_string(err_p95) + ")");
+        std::cout << "control16h-1 PASS: noisy residue scroll rms " << lat.wrapped_error_before_rms
+                  << " -> " << lat.wrapped_error_after_rms
+                  << ", unwrapped=[" << lat.unwrapped_min << "," << lat.unwrapped_max
+                  << "], oa_med=" << lat.open_anchor_dp_median
+                  << ", bulk_err med/p95=" << err_med << "/" << err_p95 << "\n";
+    }
+
+    // 16h-2: Extreme +1.9 tail + isolated zero-probe pocket -> no minimax flip, isolated stays 0.0, local tail clamp.
+    {
+        Array fld, ct;
+        make_base_scroll(
+            [&](double, double, double, double, double th, double) {
+                // Clean bulk sits at +0.25 turns; pure-tangential triangle lobe on the 135-deg diagonal peaks at +1.90.
+                const double dth = std::abs(std::remainder(th - 2.356194490192345, kTau));
+                if (dth < 1.10) return 0.25 + 1.65 * (1.0 - dth / 1.10);
+                return 0.25;
+            },
+            [&](double x, double y, double, double, double, double ctv) {
+                // Keep Q1 corner island flat CT (isolated by NaN moat) and an unmoated Q4 flat corner
+                // wide enough for the radial probe scan so connected inactive nodes extrapolate smoothly.
+                if (x >= 575.0 && y >= 575.0) return 110.0;
+                if (x >= 530.0 && y <= 190.0) return 110.0;
+                return ctv;
+            },
+            fld, ct);
+        // Carve a NaN moat isolating the flat-CT corner island (x >= 615 && y >= 615) both tangentially
+        // (along k=-8) and radially (blocking k=-9 at r=275 um) from the active scroll.
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                const double y = static_cast<double>(iy) * sp;
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const double x = static_cast<double>(ix) * sp;
+                    const double r = std::hypot(x - cx, y - cy);
+                    double th = std::atan2(y - cy, x - cx);
+                    if (th < 0.0) th += kTau;
+                    const bool tang_moat = (x >= 575.0 && y >= 575.0 && (x < 615.0 || y < 615.0));
+                    const bool rad_moat = (r >= 245.0 && r <= 305.0 && th >= 0.48 && th <= 1.09);
+                    if (tang_moat || rad_moat) {
+                        fld.data[(iz * ny + iy) * nx + ix] = std::numeric_limits<double>::quiet_NaN();
+                    }
+                }
+            }
+        }
+        SheetEvidence ev;
+        ev.ct = &ct;
+        ev.ct_geometry = geo;
+        auto opt = base_scroll_opt();
+        opt.scroll_tangent_step_um = 35.0;
+        opt.max_correction_turns = 1.5;
+        opt.max_slope_ratio = 0.45;
+        opt.max_edge_dphi_turns = 0.50;
+        const auto lat = calibrate_field_phase_3d(
+            &fld, {}, nullptr, geo, Shape{nz, ny, nx}, 0, nz, sheet_step, turn, ev, opt);
+        check(lat.anchors_detected > 0, "control16h-2 expected open anchors > 0");
+        check(lat.recenter_k_pick == 0.0,
+              "control16h-2 minimax flipped recenter_k_pick to " + std::to_string(lat.recenter_k_pick));
+        check(std::abs(lat.open_anchor_dp_median - 0.25) < 0.12,
+              "control16h-2 open anchor median drifted from +0.25: " +
+                  std::to_string(lat.open_anchor_dp_median));
+        check(lat.open_anchor_abs_gt_half_frac < 0.48,
+              "control16h-2 too many open anchors > 0.5: " +
+                  std::to_string(lat.open_anchor_abs_gt_half_frac));
+        check(lat.tail_nodes_clamped > 0,
+              "control16h-2 expected local tail clamping on +1.9 pocket");
+        check(lat.correction_turns_max_abs <= 1.5 + 1e-9,
+              "control16h-2 max_abs exceeded 1.5: " + std::to_string(lat.correction_turns_max_abs));
+        // Confirm isolated zero-probe corner-island nodes stay strictly 0.0 and connected inactive nodes extrapolate.
+        std::size_t iso_count = 0, conn_inact_count = 0;
+        for (std::size_t nid = 0; nid < lat.scroll.node_dp.size(); ++nid) {
+            const double x = lat.scroll.node_xyz[3 * nid + 0];
+            const double y = lat.scroll.node_xyz[3 * nid + 1];
+            if (lat.scroll.node_mask[nid] != 0) continue;
+            if (x >= 620.0 && y >= 620.0) {
+                ++iso_count;
+                check(lat.scroll.node_dp[nid] == 0.0,
+                      "control16h-2 isolated zero-probe node leaked nonzero dp=" +
+                          std::to_string(lat.scroll.node_dp[nid]));
+            } else if (x >= 580.0 && y <= 140.0) {
+                ++conn_inact_count;
+                check(lat.scroll.node_dp[nid] != 0.0 &&
+                          std::abs(lat.scroll.node_dp[nid] - 0.25) < 0.15,
+                      "control16h-2 connected inactive node failed smooth extrapolation dp=" +
+                          std::to_string(lat.scroll.node_dp[nid]));
+            }
+        }
+        check(iso_count > 0, "control16h-2 expected isolated zero-probe nodes > 0");
+        check(conn_inact_count > 0, "control16h-2 expected connected inactive nodes > 0");
+        std::cout << "control16h-2 PASS: no minimax jump (k_pick=" << lat.recenter_k_pick
+                  << ", oa_med=" << lat.open_anchor_dp_median
+                  << ", tail_clamped=" << lat.tail_nodes_clamped
+                  << ", iso_zero=" << iso_count
+                  << ", conn_extrap=" << conn_inact_count << ")\n";
+    }
+
+    // 16h-3: Single localized steep radial compression edge -> local guard enforces <= 0.25 without global RMS collapse.
+    PhaseCalibrationLattice lat_16h3;
+    {
+        Array fld, ct;
+        make_base_scroll(
+            [&](double, double, double, double r, double th, double) {
+                double dp = 0.45 * std::sin(th);
+                // Smooth step inside a narrow diagonal sector creating >0.40 compression jump across 1 turn while keeping loc_pitch >= 50 um.
+                if (th > 0.55 && th < 1.00 && r > 220.0) {
+                    const double s = std::clamp((r - 220.0) / 65.0, 0.0, 1.0);
+                    dp += 0.65 * s;
+                }
+                return dp;
+            },
+            [&](double, double, double, double, double, double ctv) { return ctv; },
+            fld, ct);
+        SheetEvidence ev;
+        ev.ct = &ct;
+        ev.ct_geometry = geo;
+        auto opt = base_scroll_opt();
+        opt.max_slope_ratio = 0.25;
+        opt.max_edge_dphi_turns = 0.50;
+        lat_16h3 = calibrate_field_phase_3d(
+            &fld, {}, nullptr, geo, Shape{nz, ny, nx}, 0, nz, sheet_step, turn, ev, opt);
+        check(lat_16h3.max_slope_ratio <= 0.25 + 1e-9,
+              "control16h-3 slope exceeded 0.25: " + std::to_string(lat_16h3.max_slope_ratio));
+        check(lat_16h3.damped && lat_16h3.slope_edges_clamped > 0,
+              "control16h-3 expected local slope clamp to fire");
+        check(lat_16h3.wrapped_error_after_rms < 0.12 &&
+                  lat_16h3.wrapped_error_after_rms < lat_16h3.wrapped_error_before_rms,
+              "control16h-3 global RMS collapsed: " +
+                  std::to_string(lat_16h3.wrapped_error_before_rms) + " -> " +
+                  std::to_string(lat_16h3.wrapped_error_after_rms));
+        std::cout << "control16h-3 PASS: local slope clamp (edges=" << lat_16h3.slope_edges_clamped
+                  << ", max_slope=" << lat_16h3.max_slope_ratio
+                  << ", rms " << lat_16h3.wrapped_error_before_rms
+                  << " -> " << lat_16h3.wrapped_error_after_rms << ")\n";
+    }
+
+    // 16h-4: One-sided radial expansion (-0.35/turn) stays undamped; compression (+0.50/turn) clamps locally.
+    {
+        auto run_ramp = [&](double slope_per_turn) {
+            Array fld, ct;
+            make_base_scroll(
+                [&](double, double, double, double r, double, double) {
+                    const double w_rel = std::clamp((r - 120.0) / pitch, 0.0, 2.0);
+                    return slope_per_turn * (w_rel - 1.0);
+                },
+                [&](double, double, double, double, double, double ctv) { return ctv; },
+                fld, ct);
+            SheetEvidence ev;
+            ev.ct = &ct;
+            ev.ct_geometry = geo;
+            auto opt = base_scroll_opt();
+            opt.max_slope_ratio = 0.25;
+            opt.max_edge_dphi_turns = 0.50;
+            opt.smoothness = 0.10;
+            return calibrate_field_phase_3d(
+                &fld, {}, nullptr, geo, Shape{nz, ny, nx}, 0, nz, sheet_step, turn, ev, opt);
+        };
+        const auto lat_exp = run_ramp(-0.35);
+        const auto lat_cmp = run_ramp(+0.50);
+        check(!lat_exp.damped && lat_exp.slope_edges_clamped == 0 &&
+                  lat_exp.wrapped_error_after_rms < 0.12,
+              "control16h-4 radial expansion erroneously triggered slope guard or lost fit: damped=" +
+                  std::to_string(lat_exp.damped) + " edges=" + std::to_string(lat_exp.slope_edges_clamped) +
+                  " rms=" + std::to_string(lat_exp.wrapped_error_after_rms));
+        check(lat_cmp.damped && lat_cmp.slope_edges_clamped > 0 &&
+                  lat_cmp.max_slope_ratio <= 0.25 + 1e-9,
+              "control16h-4 radial compression failed to trigger local slope guard: damped=" +
+                  std::to_string(lat_cmp.damped) + " edges=" + std::to_string(lat_cmp.slope_edges_clamped) +
+                  " slope=" + std::to_string(lat_cmp.max_slope_ratio));
+        std::cout << "control16h-4 PASS: one-sided expansion undamped (0) vs compression clamped ("
+                  << lat_cmp.slope_edges_clamped << ", max_slope=" << lat_cmp.max_slope_ratio << ")\n";
+    }
+
+    // 16h-5: Distinct nonzero sentinel round-trip, legacy omit defaults, negative validation & receipt keys.
+    {
+        const Path bdir = sub / "bundle_v21";
+        fs::create_directories(bdir);
+        PhaseCalibrationLattice lat_sent = lat_16h3;
+        lat_sent.irls_int_jumps = 7;
+        lat_sent.irls_anchor_int_jumps = 2;
+        lat_sent.unwrapped_outside_limit_nodes = 13;
+        lat_sent.slope_edges_clamped = 19;
+        lat_sent.tail_nodes_clamped = 5;
+        lat_sent.unwrapped_min = -0.73;
+        lat_sent.unwrapped_max = 1.42;
+        lat_sent.irls_wrapped_error_rms = 0.043;
+        lat_sent.recenter_r_bar = -0.07;
+        lat_sent.recenter_k_pick = 1.0;
+        lat_sent.open_anchor_dp_p05 = -0.31;
+        lat_sent.open_anchor_dp_median = 0.14;
+        lat_sent.open_anchor_dp_p95 = 0.62;
+        lat_sent.open_anchor_abs_gt_half_frac = 0.19;
+        save_phase_lattice_bundle(bdir, lat_sent, sheet_step, turn,
+                                  std::make_pair(-12.0, -7.0), std::make_pair(std::size_t{0}, nz));
+        const auto rt = load_phase_lattice_bundle(bdir / "phase_lattice.json", sheet_step, turn);
+        check(rt.irls_int_jumps == 7 &&
+                  rt.irls_anchor_int_jumps == 2 &&
+                  rt.unwrapped_outside_limit_nodes == 13 &&
+                  rt.slope_edges_clamped == 19 &&
+                  rt.tail_nodes_clamped == 5 &&
+                  std::abs(rt.unwrapped_min - (-0.73)) < 1e-12 &&
+                  std::abs(rt.unwrapped_max - 1.42) < 1e-12 &&
+                  std::abs(rt.irls_wrapped_error_rms - 0.043) < 1e-12 &&
+                  std::abs(rt.recenter_r_bar - (-0.07)) < 1e-12 &&
+                  std::abs(rt.recenter_k_pick - 1.0) < 1e-12 &&
+                  std::abs(rt.open_anchor_dp_median - 0.14) < 1e-12 &&
+                  std::abs(rt.open_anchor_dp_p05 - (-0.31)) < 1e-12 &&
+                  std::abs(rt.open_anchor_dp_p95 - 0.62) < 1e-12 &&
+                  std::abs(rt.open_anchor_abs_gt_half_frac - 0.19) < 1e-12,
+              "control16h-5 sentinel stage diagnostics round-trip mismatch");
+
+        const std::vector<std::string> kDiagKeys = {
+            "irls_int_jumps", "irls_anchor_int_jumps", "unwrapped_outside_limit_nodes",
+            "slope_edges_clamped", "tail_nodes_clamped", "unwrapped_min", "unwrapped_max",
+            "irls_wrapped_error_rms", "recenter_r_bar", "recenter_k_pick",
+            "open_anchor_dp_median", "open_anchor_dp_p05", "open_anchor_dp_p95",
+            "open_anchor_abs_gt_half_frac"
+        };
+        const std::string man_raw = [&]() {
+            std::ifstream mf(bdir / "phase_lattice.json");
+            std::ostringstream ss;
+            ss << mf.rdbuf();
+            return ss.str();
+        }();
+        const Json base_doc = parse_json(man_raw);
+        {
+            Json::Object leg = base_doc.object();
+            for (const auto& k : kDiagKeys) leg.erase(k);
+            const Path leg_p = bdir / "legacy_manifest.json";
+            std::ofstream of(leg_p);
+            of << Json(std::move(leg)).dump();
+            of.close();
+            const auto rl = load_phase_lattice_bundle(leg_p, sheet_step, turn);
+            check(rl.irls_int_jumps == 0 && rl.irls_anchor_int_jumps == 0 &&
+                      rl.unwrapped_outside_limit_nodes == 0 && rl.slope_edges_clamped == 0 &&
+                      rl.tail_nodes_clamped == 0 && rl.unwrapped_min == 0.0 &&
+                      rl.unwrapped_max == 0.0 && rl.irls_wrapped_error_rms == 0.0 &&
+                      rl.recenter_r_bar == 0.0 && rl.recenter_k_pick == 0.0 &&
+                      rl.open_anchor_dp_median == 0.0 && rl.open_anchor_dp_p05 == 0.0 &&
+                      rl.open_anchor_dp_p95 == 0.0 && rl.open_anchor_abs_gt_half_frac == 0.0,
+                  "control16h-5 legacy omit defaults mismatch");
+        }
+        auto expect_bad_man = [&](const std::string& tag, auto&& mutate) {
+            Json::Object obj = base_doc.object();
+            mutate(obj);
+            const Path bp = bdir / ("bad_" + tag + ".json");
+            std::ofstream of(bp);
+            of << Json(std::move(obj)).dump();
+            of.close();
+            bool threw = false;
+            try {
+                (void)load_phase_lattice_bundle(bp, sheet_step, turn);
+            } catch (const std::invalid_argument&) {
+                threw = true;
+            }
+            check(threw, "control16h-5 expected invalid_argument for " + tag);
+        };
+        expect_bad_man("neg_rms", [](Json::Object& o) { o["irls_wrapped_error_rms"] = Json(Json::Number{"-0.1"}); });
+        expect_bad_man("frac_gt_1", [](Json::Object& o) { o["open_anchor_abs_gt_half_frac"] = Json(Json::Number{"1.2"}); });
+        expect_bad_man("unw_order", [](Json::Object& o) {
+            o["unwrapped_min"] = Json(Json::Number{"2.0"});
+            o["unwrapped_max"] = Json(Json::Number{"1.0"});
+        });
+        expect_bad_man("oa_order", [](Json::Object& o) {
+            o["open_anchor_dp_p05"] = Json(Json::Number{"0.5"});
+            o["open_anchor_dp_median"] = Json(Json::Number{"0.1"});
+        });
+        expect_bad_man("r_bar_range", [](Json::Object& o) { o["recenter_r_bar"] = Json(Json::Number{"0.75"}); });
+
+        // Verify SHEET-EXTRACT.json receipt emits all 14 stage diagnostic keys.
+        Array rfld, rct;
+        make_base_scroll(
+            [&](double, double, double, double, double th, double) { return 0.25 * std::sin(th); },
+            [&](double, double, double, double, double, double ctv) { return ctv; },
+            rfld, rct);
+        save_array(sub / "rfld.npy", rfld);
+        save_array(sub / "rct.npy", rct);
+        const Path cfg_r = sub / "cfg_receipt.json";
+        {
+            std::ofstream cf(cfg_r);
+            cf << "{\n  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+               << "  \"field\": \"rfld.npy\", \"ct\": \"rct.npy\",\n"
+               << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+               << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+               << "  \"sheet_step\": 1.016, \"pitch_um\": 10.0, \"offsets_um\": [0.0], \"level\": -9,\n"
+               << "  \"turn\": {\"umbilicus\": [[" << cx << "," << cy << ",-10],["
+               << cx << "," << cy << "," << (static_cast<double>(nz) * sp) << "]], \"h\": -1, \"phase\": 0.68},\n"
+               << "  \"flattening\": \"turn-slim\", \"require_mask\": false, \"sheet_lock\": false,\n"
+               << "  \"phase_calibration\": {\"enabled\": true, \"mode\": \"ct\", \"lattice_type\": \"scroll\",\n"
+               << "    \"scroll_step_turns\": 1.0, \"scroll_tangent_step_um\": 60.0, \"scroll_z_step_um\": 50.0,\n"
+               << "    \"band_turns\": 0, \"smoothness\": 0.35}\n}\n";
+        }
+        const Json rec = parse_json(extract_sheet(cfg_r, sub / "receipt_out"));
+        const auto& pcj = rec.at("phase_calibration");
+        for (const auto& k : kDiagKeys) {
+            check(pcj.has(k), "control16h-5 receipt missing phase_calibration." + k);
+        }
+        std::cout << "control16h-5 PASS: 14 nonzero sentinels, legacy omit defaults, negative checks & receipt keys OK\n";
+    }
+
+    // 16h-6: Positive minimax gate (scroll & cartesian), cartesian 0.60 non-trigger, and Stage-3A anchor pinning.
+    {
+        auto run_mm = [&](const std::string& ltype, double bulk, double peak, double lim) {
+            Array fld, ct;
+            make_base_scroll(
+                [&](double, double, double, double, double th, double) {
+                    const double dth = std::abs(std::remainder(th - 2.356194490192345, kTau));
+                    if (dth < 0.85) return bulk + (peak - bulk) * (1.0 - dth / 0.85);
+                    return bulk;
+                },
+                [&](double, double, double, double, double, double ctv) { return ctv; },
+                fld, ct);
+            SheetEvidence ev;
+            ev.ct = &ct;
+            ev.ct_geometry = geo;
+            auto opt = base_scroll_opt();
+            opt.lattice_type = ltype;
+            opt.lattice_spacing_um = 50.0;
+            opt.scroll_tangent_step_um = 35.0;
+            opt.smoothness = 0.05;
+            opt.max_correction_turns = lim;
+            opt.max_slope_ratio = 0.50;
+            opt.max_edge_dphi_turns = 0.50;
+            return calibrate_field_phase_3d(
+                &fld, {}, nullptr, geo, Shape{nz, ny, nx}, 0, nz, sheet_step, turn, ev, opt);
+        };
+        auto fmt_diag = [](const PhaseCalibrationLattice& l) {
+            return "k_pick=" + std::to_string(l.recenter_k_pick) +
+                   " oa_med=" + std::to_string(l.open_anchor_dp_median) +
+                   " max_abs=" + std::to_string(l.correction_turns_max_abs) +
+                   " unw=[" + std::to_string(l.unwrapped_min) + "," +
+                   std::to_string(l.unwrapped_max) + "]" +
+                   " damped=" + std::to_string(l.damped) +
+                   " tail=" + std::to_string(l.tail_nodes_clamped);
+        };
+        const auto sc_trig = run_mm("scroll", 0.44, 1.12, 0.95);
+        check(sc_trig.recenter_k_pick == 1.0 && !sc_trig.damped && sc_trig.tail_nodes_clamped == 0,
+              "control16h-6 scroll positive minimax failed: " + fmt_diag(sc_trig));
+        const auto ct_trig = run_mm("cartesian", 0.32, 0.96, 0.80);
+        check(ct_trig.recenter_k_pick == 1.0 && ct_trig.correction_turns_max_abs <= 0.80 + 1e-9 &&
+                  std::abs(ct_trig.open_anchor_dp_median - (-0.68)) < 0.08,
+              "control16h-6 cartesian positive minimax failed: " + fmt_diag(ct_trig));
+        const auto ct_keep = run_mm("cartesian", 0.12, 0.96, 0.80);
+        check(ct_keep.recenter_k_pick == 0.0,
+              "control16h-6 cartesian 0.60 gate erroneously flipped: " + fmt_diag(ct_keep));
+
+        // Stage-3A compliance==0 external anchor pinning inside a steep compression zone.
+        Array fld, ct;
+        make_base_scroll(
+            [&](double, double, double, double r, double, double) {
+                const double w_rel = std::clamp((r - 120.0) / pitch, 0.0, 2.0);
+                return 0.50 * (w_rel - 1.0);
+            },
+            [&](double, double, double, double, double, double ctv) { return ctv; },
+            fld, ct);
+        SheetEvidence ev;
+        ev.ct = &ct;
+        ev.ct_geometry = geo;
+        auto opt = base_scroll_opt();
+        opt.max_slope_ratio = 0.25;
+        opt.max_edge_dphi_turns = 0.50;
+        opt.smoothness = 0.10;
+        PhaseAnchor anc;
+        anc.xyz = {cx + 220.0, cy, 0.5 * static_cast<double>(nz) * sp};
+        anc.target_level = -12.0 + 220.0 / pitch;
+        anc.weight = 1.0;
+        opt.anchors.push_back(anc);
+        const auto lat_pin = calibrate_field_phase_3d(
+            &fld, {}, nullptr, geo, Shape{nz, ny, nx}, 0, nz, sheet_step, turn, ev, opt);
+        check(lat_pin.anchors_external == 1 && lat_pin.slope_edges_clamped > 0 &&
+                  lat_pin.anchor_integer_residual_rms < 0.05,
+              "control16h-6 external anchor slipped under Stage-3A: ext=" +
+                  std::to_string(lat_pin.anchors_external) + " edges=" +
+                  std::to_string(lat_pin.slope_edges_clamped) + " ares=" +
+                  std::to_string(lat_pin.anchor_integer_residual_rms));
+        std::cout << "control16h-6 PASS: minimax gate (scroll=" << sc_trig.recenter_k_pick
+                  << ", cart_trig=" << ct_trig.recenter_k_pick
+                  << ", cart_keep=" << ct_keep.recenter_k_pick
+                  << ") & Stage-3A anchor pin (edges=" << lat_pin.slope_edges_clamped
+                  << ", ares=" << lat_pin.anchor_integer_residual_rms << ")\n";
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -6125,6 +6622,7 @@ int main() {
         test_control16_phase_calibration_3d(tmp.path);
         test_control16f_phase_calibration_v2_scroll_and_anchors(tmp.path);
         test_control16g_phase_calibration_frozen_bundle_and_errors(tmp.path);
+        test_control16h_phase_calibration_v21_unwrapping_and_local_guards(tmp.path);
         std::cout << "workflow-sheet_extract: PASS\n";
         return 0;
     } catch (const std::exception& e) {

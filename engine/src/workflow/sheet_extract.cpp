@@ -9006,6 +9006,29 @@ inline double wrap_half_turn(double d) noexcept {
     return r;
 }
 
+double weighted_median(std::vector<std::pair<double, double>>& vw) {
+    std::size_t n = 0;
+    double sum_w = 0.0;
+    for (const auto& p : vw) {
+        if (p.second > 0.0 && std::isfinite(p.first) && std::isfinite(p.second)) {
+            vw[n++] = p;
+            sum_w += p.second;
+        }
+    }
+    if (n == 0 || !(sum_w > 0.0)) return 0.0;
+    vw.resize(n);
+    std::sort(vw.begin(), vw.end(), [](const auto& a, const auto& b) {
+        return a.first != b.first ? (a.first < b.first) : (a.second < b.second);
+    });
+    const double half = 0.5 * sum_w;
+    double acc = 0.0;
+    for (std::size_t i = 0; i < n; ++i) {
+        acc += vw[i].second;
+        if (acc >= half) return vw[i].first;
+    }
+    return vw.back().first;
+}
+
 // Joint 4x4 Hann-windowed WLS harmonic fit:
 //   y_m ~= c0 + c1 * dL_m + a * cos(2*pi*L_m) + b * sin(2*pi*L_m)
 // Eliminates DC and linear intensity-ramp leakage identically over exact integer cycles
@@ -10903,6 +10926,7 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
             double w;
             double dist;
             std::uint8_t type;  // 0=tan, 1=axial, 2=radial
+            bool vetoed = false;
         };
         struct RawBridge {
             std::uint32_t u, v;
@@ -10928,13 +10952,13 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
             if (u == v) continue;
             const double d = node_dist(u, v);
             const double ratio = eff_sheet_ref / std::max(d, 1e-3);
-            raw_edges.push_back({u, v, std::clamp(ratio * ratio, 0.1, 10.0), d, 0});
+            raw_edges.push_back({u, v, std::clamp(ratio * ratio, 0.1, 10.0), d, 0, false});
         }
         for (const auto& e : tan_bridges_g) {
             const std::uint32_t u = std::min(e.first, e.second);
             const std::uint32_t v = std::max(e.first, e.second);
             if (u == v) continue;
-            raw_bridges.push_back({u, v, 0.5, node_dist(u, v)});
+            raw_bridges.push_back({u, v, 0.10, node_dist(u, v)});
         }
 
         auto find_nearest_in = [&](std::uint32_t u, std::size_t tz, std::size_t tw,
@@ -10984,6 +11008,7 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
             return best_v;
         };
 
+        std::vector<std::uint32_t> node_iw(M, 0);
         const double ax_lim = 1.25 * eff_ds;
         const double rad_lim = 1.8 * eff_wstep * opt.max_pitch_um;
         for (std::size_t iz = 0; iz < nz_s; ++iz) {
@@ -10991,13 +11016,14 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
                 const std::uint32_t b0 = out.scroll.slice_level_offsets[iz * nw_s + iw];
                 const std::uint32_t b1 = out.scroll.slice_level_offsets[iz * nw_s + iw + 1];
                 for (std::uint32_t u = b0; u < b1; ++u) {
+                    node_iw[u] = static_cast<std::uint32_t>(iw);
                     if (iz + 1 < nz_s) {
                         const std::uint32_t v = find_nearest_in(u, iz + 1, iw, ax_lim, false);
                         if (v != kAbsent32) {
                             const double d = node_dist(u, v);
                             const double ratio = eff_sheet_ref / std::max(d, 1e-3);
                             raw_edges.push_back({std::min(u, v), std::max(u, v),
-                                                 std::clamp(ratio * ratio, 0.1, 10.0), d, 1});
+                                                 std::clamp(ratio * ratio, 0.1, 10.0), d, 1, false});
                         }
                     }
                     if (iz > 0) {
@@ -11006,27 +11032,27 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
                             const double d = node_dist(u, v);
                             const double ratio = eff_sheet_ref / std::max(d, 1e-3);
                             raw_edges.push_back({std::min(u, v), std::max(u, v),
-                                                 std::clamp(ratio * ratio, 0.1, 10.0), d, 1});
+                                                 std::clamp(ratio * ratio, 0.1, 10.0), d, 1, false});
                         }
                     }
                     if (iz + 2 < nz_s) {
                         const std::uint32_t v = find_nearest_in(u, iz + 2, iw, ax_lim, false);
-                        if (v != kAbsent32) raw_bridges.push_back({std::min(u, v), std::max(u, v), 0.5, node_dist(u, v)});
+                        if (v != kAbsent32) raw_bridges.push_back({std::min(u, v), std::max(u, v), 0.10, node_dist(u, v)});
                     }
                     if (iz >= 2) {
                         const std::uint32_t v = find_nearest_in(u, iz - 2, iw, ax_lim, false);
-                        if (v != kAbsent32) raw_bridges.push_back({std::min(u, v), std::max(u, v), 0.5, node_dist(u, v)});
+                        if (v != kAbsent32) raw_bridges.push_back({std::min(u, v), std::max(u, v), 0.10, node_dist(u, v)});
                     }
                     if (iw + 1 < nw_s) {
                         const std::uint32_t v = find_nearest_in(u, iz, iw + 1, rad_lim, true);
                         if (v != kAbsent32) {
-                            raw_edges.push_back({std::min(u, v), std::max(u, v), rad_lap_w, node_dist(u, v), 2});
+                            raw_edges.push_back({std::min(u, v), std::max(u, v), rad_lap_w, node_dist(u, v), 2, false});
                         }
                     }
                     if (iw > 0) {
                         const std::uint32_t v = find_nearest_in(u, iz, iw - 1, rad_lim, true);
                         if (v != kAbsent32) {
-                            raw_edges.push_back({std::min(u, v), std::max(u, v), rad_lap_w, node_dist(u, v), 2});
+                            raw_edges.push_back({std::min(u, v), std::max(u, v), rad_lap_w, node_dist(u, v), 2, false});
                         }
                     }
                 }
@@ -11063,6 +11089,22 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
             mst_bridges.push_back(b);
         }
 
+        // Mark MST-vetoed edges before building Laplacian CSR so vetoed phase discontinuities
+        // are downweighted by 0.01 in the smooth solve while retaining edge indices for local stiffening.
+        for (auto& e : csr_edges) {
+            if (w_drv[e.u] > 0.0 && w_drv[e.v] > 0.0 &&
+                std::abs(wrap_half_turn(phi_drv[e.v] - phi_drv[e.u])) > eff_max_edge_dphi) {
+                e.vetoed = true;
+                ++out.mst_edges_rejected_dphi;
+            }
+        }
+        for (const auto& b : mst_bridges) {
+            if (w_drv[b.u] > 0.0 && w_drv[b.v] > 0.0 &&
+                std::abs(wrap_half_turn(phi_drv[b.v] - phi_drv[b.u])) > eff_max_edge_dphi) {
+                ++out.mst_edges_rejected_dphi;
+            }
+        }
+
         // Build symmetric CSR adjacency for PCG Laplacian and MST traversal.
         std::vector<std::uint32_t> lap_deg(M, 0), mst_deg(M, 0);
         for (const auto& e : csr_edges) {
@@ -11080,25 +11122,28 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
             lap_off[i + 1] = lap_off[i] + lap_deg[i];
             mst_off[i + 1] = mst_off[i] + mst_deg[i];
         }
-        std::vector<std::uint32_t> lap_nbr(lap_off[M]), mst_nbr(mst_off[M]);
+        std::vector<std::uint32_t> lap_nbr(lap_off[M]), lap_edge_idx(lap_off[M]), mst_nbr(mst_off[M]);
         std::vector<double> lap_w(lap_off[M]), mst_fac(mst_off[M]);
+        std::vector<std::uint8_t> mst_is_bridge(mst_off[M], 0);
         std::vector<std::uint32_t> lap_cur = lap_off, mst_cur = mst_off;
-        for (const auto& e : csr_edges) {
+        for (std::uint32_t ei = 0; ei < static_cast<std::uint32_t>(csr_edges.size()); ++ei) {
+            const auto& e = csr_edges[ei];
             const double mfac = (e.type == 2) ? eff_rad_scale : 1.0;
+            const double ew_lap = e.vetoed ? (0.01 * e.w) : e.w;
             const std::uint32_t pu = lap_cur[e.u]++, pv = lap_cur[e.v]++;
-            lap_nbr[pu] = e.v; lap_w[pu] = e.w;
-            lap_nbr[pv] = e.u; lap_w[pv] = e.w;
+            lap_nbr[pu] = e.v; lap_w[pu] = ew_lap; lap_edge_idx[pu] = ei;
+            lap_nbr[pv] = e.u; lap_w[pv] = ew_lap; lap_edge_idx[pv] = ei;
             const std::uint32_t mu = mst_cur[e.u]++, mv = mst_cur[e.v]++;
-            mst_nbr[mu] = e.v; mst_fac[mu] = mfac;
-            mst_nbr[mv] = e.u; mst_fac[mv] = mfac;
+            mst_nbr[mu] = e.v; mst_fac[mu] = mfac; mst_is_bridge[mu] = 0;
+            mst_nbr[mv] = e.u; mst_fac[mv] = mfac; mst_is_bridge[mv] = 0;
         }
         for (const auto& b : mst_bridges) {
             const std::uint32_t mu = mst_cur[b.u]++, mv = mst_cur[b.v]++;
-            mst_nbr[mu] = b.v; mst_fac[mu] = b.fac;
-            mst_nbr[mv] = b.u; mst_fac[mv] = b.fac;
+            mst_nbr[mu] = b.v; mst_fac[mu] = b.fac; mst_is_bridge[mu] = 1;
+            mst_nbr[mv] = b.u; mst_fac[mv] = b.fac; mst_is_bridge[mv] = 1;
         }
 
-        // Active node accounting & unique undirected MST edge-inconsistency veto count.
+        // Active node accounting.
         std::vector<std::size_t> active_nodes;
         active_nodes.reserve(M);
         double w_drv_sum = 0.0, err_before_sq = 0.0;
@@ -11114,23 +11159,12 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
         if (out.probes_accepted == 0 || !(w_drv_sum > 1e-12)) return out;
         out.wrapped_error_before_rms = std::sqrt(err_before_sq / w_drv_sum);
 
-        for (const auto& e : csr_edges) {
-            if (w_drv[e.u] > 0.0 && w_drv[e.v] > 0.0 &&
-                std::abs(wrap_half_turn(phi_drv[e.v] - phi_drv[e.u])) > eff_max_edge_dphi) {
-                ++out.mst_edges_rejected_dphi;
-            }
-        }
-        for (const auto& b : mst_bridges) {
-            if (w_drv[b.u] > 0.0 && w_drv[b.v] > 0.0 &&
-                std::abs(wrap_half_turn(phi_drv[b.v] - phi_drv[b.u])) > eff_max_edge_dphi) {
-                ++out.mst_edges_rejected_dphi;
-            }
-        }
-
-        // Stage 1: Anchor-first deterministic Prim MST unwrapping with edge veto.
+        // Stage 1: Anchor-first deterministic Prim MST component partitioning, followed by
+        // cycle-consistent Huber Edge-IRLS potential unwrapping inside each cyclic component.
         struct MstEdge {
             double q;
             std::size_t u, v;
+            std::uint8_t is_bridge;
             bool operator<(const MstEdge& o) const noexcept {
                 if (q != o.q) return q < o.q;
                 if (u != o.u) return u > o.u;
@@ -11147,6 +11181,7 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
         std::vector<std::uint8_t> unw_vis(M, 0);
         std::vector<double> u_target(M, 0.0);
         std::vector<std::vector<std::size_t>> comp_lists;
+        std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> comp_tree_bridges;
         std::vector<double> comp_weights;
         std::vector<std::uint8_t> comp_anchored, comp_has_ext;
         std::priority_queue<MstEdge> pq;
@@ -11157,8 +11192,8 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
                 if (unw_vis[v] || !(w_drv[v] > 0.0)) continue;
                 const double dphi = wrap_half_turn(phi_drv[v] - phi_drv[u]);
                 if (std::abs(dphi) > eff_max_edge_dphi) continue;
-                const double q = mst_fac[ei] * std::min(w_drv[u], w_drv[v]) / (1.0 + 4.0 * dphi * dphi);
-                pq.push({q, u, v});
+                const double q = mst_fac[ei] * std::min(w_drv[u], w_drv[v]) / (1.0 + 16.0 * dphi * dphi);
+                pq.push({q, u, v, mst_is_bridge[ei]});
             }
         };
 
@@ -11167,6 +11202,7 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
             if (unw_vis[seed]) continue;
             ++out.components;
             std::vector<std::size_t> comp_nodes;
+            std::vector<std::pair<std::uint32_t, std::uint32_t>> tree_bridges;
             unw_vis[seed] = 1;
             u_target[seed] = wrap_half_turn(phi_drv[seed] - turn.phase);
             comp_nodes.push_back(seed);
@@ -11177,42 +11213,22 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
                 if (unw_vis[e.v]) continue;
                 unw_vis[e.v] = 1;
                 u_target[e.v] = u_target[e.u] + wrap_half_turn(phi_drv[e.v] - phi_drv[e.u]);
+                if (e.is_bridge) {
+                    const std::uint32_t ba = static_cast<std::uint32_t>(std::min(e.u, e.v));
+                    const std::uint32_t bb = static_cast<std::uint32_t>(std::max(e.u, e.v));
+                    tree_bridges.push_back({ba, bb});
+                }
                 comp_nodes.push_back(e.v);
                 push_scroll_nb(e.v);
             }
-            double cw = 0.0, cm = 0.0, ext_cw = 0.0, ext_diff_sum = 0.0, cw_a = 0.0, cm_a = 0.0;
+            double cw = 0.0, ext_cw = 0.0, cw_a = 0.0;
             for (std::size_t idx : comp_nodes) {
                 cw += w_drv[idx];
-                cm += w_drv[idx] * u_target[idx];
-                if (ext_w_sum[idx] > 0.0) {
-                    ext_cw += ext_w_sum[idx];
-                    ext_diff_sum += ext_w_sum[idx] * ((ext_dp_sum[idx] / ext_w_sum[idx]) - u_target[idx]);
-                }
-                if (is_open_anchor[idx]) {
-                    cw_a += w_drv[idx];
-                    cm_a += w_drv[idx] * u_target[idx];
-                }
+                if (ext_w_sum[idx] > 0.0) ext_cw += ext_w_sum[idx];
+                if (is_open_anchor[idx]) cw_a += w_drv[idx];
             }
-            bool is_anch = false, has_ext = false;
-            if (ext_cw > 0.0) {
-                const double m_c = std::round(ext_diff_sum / ext_cw);
-                if (m_c != 0.0) {
-                    for (std::size_t idx : comp_nodes) u_target[idx] += m_c;
-                }
-                is_anch = true;
-                has_ext = true;
-            } else if (cw_a > 1e-12) {
-                const double int_shift = std::round(cm_a / cw_a);
-                if (int_shift != 0.0) {
-                    for (std::size_t idx : comp_nodes) u_target[idx] -= int_shift;
-                }
-                is_anch = true;
-            } else if (cw > 1e-12) {
-                const double int_shift = std::round(cm / cw);
-                if (int_shift != 0.0) {
-                    for (std::size_t idx : comp_nodes) u_target[idx] -= int_shift;
-                }
-            }
+            const bool has_ext = (ext_cw > 0.0);
+            const bool is_anch = has_ext || (cw_a > 1e-12);
             if (is_anch) ++out.anchored_components;
             else {
                 ++out.unanchored_components;
@@ -11223,6 +11239,7 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
                 else out.scroll.node_mask[idx] = is_anch ? 2 : 1;
             }
             comp_lists.push_back(std::move(comp_nodes));
+            comp_tree_bridges.push_back(std::move(tree_bridges));
             comp_weights.push_back(cw);
             comp_anchored.push_back(is_anch ? 1 : 0);
             comp_has_ext.push_back(has_ext ? 1 : 0);
@@ -11258,6 +11275,340 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
                 return out;
             }
             out.wrapped_error_before_rms = std::sqrt(err_before_sq / w_drv_sum);
+        }
+
+        // Cycle-consistent Huber Edge-IRLS unwrapping per component (replaces bare MST drift),
+        // solved with Symmetric Gauss-Seidel (SGS) preconditioned CG from a zero start,
+        // followed by robust weighted-median component centering (external anchors keep mean).
+        {
+            struct LocEdge {
+                std::uint32_t a, b;
+                double w0, dphi, we;
+            };
+            std::vector<std::uint32_t> g2l(M, kAbsent32);
+            std::vector<std::pair<double, double>> med_buf;
+            const double delta_e = std::max(0.08, opt.huber_turns);
+            for (std::size_t c = 0; c < comp_lists.size(); ++c) {
+                if (opt.unanchored_policy == "zero" && !comp_anchored[c]) continue;
+                const auto& comp_nodes = comp_lists[c];
+                const std::size_t n_c = comp_nodes.size();
+                if (n_c >= 4) {
+                    for (std::size_t li = 0; li < n_c; ++li) g2l[comp_nodes[li]] = static_cast<std::uint32_t>(li);
+                    std::vector<LocEdge> loc_edges;
+                    loc_edges.reserve(n_c * 3);
+                    for (std::size_t li = 0; li < n_c; ++li) {
+                        const std::size_t gu = comp_nodes[li];
+                        for (std::uint32_t p = lap_off[gu]; p < lap_off[gu + 1]; ++p) {
+                            const auto& e = csr_edges[lap_edge_idx[p]];
+                            if (e.vetoed || static_cast<std::size_t>(e.u) != gu) continue;
+                            const std::uint32_t lb = g2l[e.v];
+                            if (lb == kAbsent32) continue;
+                            const double w0 = e.w * std::min(w_drv[e.u], w_drv[e.v]);
+                            if (!(w0 > 0.0)) continue;
+                            const double dphi = wrap_half_turn(phi_drv[e.v] - phi_drv[e.u]);
+                            loc_edges.push_back({static_cast<std::uint32_t>(li), lb, w0, dphi, w0});
+                        }
+                    }
+                    for (const auto& br : comp_tree_bridges[c]) {
+                        const std::uint32_t la = g2l[br.first];
+                        const std::uint32_t lb = g2l[br.second];
+                        if (la == kAbsent32 || lb == kAbsent32) continue;
+                        const double w0 = 0.10 * std::min(w_drv[br.first], w_drv[br.second]);
+                        if (!(w0 > 0.0)) continue;
+                        const double dphi = wrap_half_turn(phi_drv[br.second] - phi_drv[br.first]);
+                        loc_edges.push_back({la, lb, w0, dphi, w0});
+                    }
+                    if (loc_edges.size() >= n_c) {
+                        // Build symmetric local CSR with neighbors sorted ascending for exact SGS splits.
+                        std::vector<std::uint32_t> ldeg(n_c, 0);
+                        for (const auto& e : loc_edges) {
+                            ++ldeg[e.a];
+                            ++ldeg[e.b];
+                        }
+                        std::vector<std::uint32_t> loff(n_c + 1, 0);
+                        for (std::size_t i = 0; i < n_c; ++i) loff[i + 1] = loff[i] + ldeg[i];
+                        struct LSlot {
+                            std::uint32_t nbr;
+                            std::uint32_t eidx;
+                        };
+                        std::vector<LSlot> lslots(loff[n_c]);
+                        std::vector<std::uint32_t> lcur = loff;
+                        for (std::uint32_t ei = 0; ei < static_cast<std::uint32_t>(loc_edges.size()); ++ei) {
+                            const auto& e = loc_edges[ei];
+                            lslots[lcur[e.a]++] = {e.b, ei};
+                            lslots[lcur[e.b]++] = {e.a, ei};
+                        }
+                        for (std::size_t i = 0; i < n_c; ++i) {
+                            std::sort(lslots.begin() + loff[i], lslots.begin() + loff[i + 1],
+                                      [](const LSlot& x, const LSlot& y) { return x.nbr < y.nbr; });
+                        }
+                        std::vector<std::uint32_t> lsplit(n_c, 0);
+                        for (std::size_t i = 0; i < n_c; ++i) {
+                            std::uint32_t sp = loff[i];
+                            while (sp < loff[i + 1] && lslots[sp].nbr < i) ++sp;
+                            lsplit[i] = sp;
+                        }
+                        std::vector<double> uc(n_c, 0.0), uc_prev(n_c, 0.0), diag_pin(n_c, 1e-11);
+                        std::vector<double> ext_pin_w(n_c, 0.0), ext_target(n_c, 0.0), diag_tot(n_c, 1.0);
+                        std::vector<double> inv_d(n_c, 1.0), erhs(n_c, 0.0), er(n_c, 0.0);
+                        std::vector<double> ey(n_c, 0.0), ez(n_c, 0.0), ep(n_c, 0.0), eap(n_c, 0.0);
+                        const double u0_pin = wrap_half_turn(phi_drv[comp_nodes[0]] - turn.phase);
+                        double pin_rhs0 = 0.0;
+                        if (comp_has_ext[c]) {
+                            double ext_cw = 0.0, ext_diff_sum = 0.0;
+                            for (std::size_t li = 0; li < n_c; ++li) {
+                                const std::size_t g = comp_nodes[li];
+                                if (ext_w_sum[g] > 0.0) {
+                                    ext_pin_w[li] = 25.0 * ext_w_sum[g];
+                                    ext_target[li] = ext_dp_sum[g] / ext_w_sum[g];
+                                    diag_pin[li] += ext_pin_w[li];
+                                    ext_cw += ext_w_sum[g];
+                                    ext_diff_sum += ext_w_sum[g] * (ext_target[li] - u_target[g]);
+                                }
+                            }
+                            const double m_init = (ext_cw > 0.0) ? std::round(ext_diff_sum / ext_cw) : 0.0;
+                            for (std::size_t li = 0; li < n_c; ++li) uc[li] = u_target[comp_nodes[li]] + m_init;
+                        } else {
+                            diag_pin[0] += 1e-3;
+                            pin_rhs0 = 1e-3 * u0_pin;
+                            for (std::size_t li = 0; li < n_c; ++li) uc[li] = u_target[comp_nodes[li]];
+                        }
+                        auto eval_huber_cost = [&](const std::vector<double>& u) -> double {
+                            double cost = 0.0;
+                            for (const auto& e : loc_edges) {
+                                const double r = std::abs((u[e.b] - u[e.a]) - e.dphi);
+                                if (!std::isfinite(r)) return std::numeric_limits<double>::infinity();
+                                const double h = (r <= delta_e) ? (0.5 * r * r) : (delta_e * (r - 0.5 * delta_e));
+                                cost += e.w0 * h;
+                            }
+                            if (comp_has_ext[c]) {
+                                for (std::size_t li = 0; li < n_c; ++li) {
+                                    if (ext_pin_w[li] > 0.0) {
+                                        const double d = u[li] - ext_target[li];
+                                        cost += 0.5 * ext_pin_w[li] * d * d;
+                                    }
+                                }
+                            } else {
+                                const double d0 = u[0] - u0_pin;
+                                cost += 0.5 * 1e-3 * d0 * d0;
+                            }
+                            return cost;
+                        };
+                        const double mst_cost = eval_huber_cost(uc);
+                        double prev_cost = mst_cost;
+                        bool any_pass_accepted = false;
+                        const std::size_t sgs_budget =
+                            std::clamp<std::size_t>(std::max<std::size_t>(400, n_c / 4), 400, 3000);
+                        for (int pass = 0; pass < 3; ++pass) {
+                            uc_prev = uc;
+                            std::fill(erhs.begin(), erhs.end(), 0.0);
+                            std::fill(diag_tot.begin(), diag_tot.end(), 0.0);
+                            if (comp_has_ext[c]) {
+                                for (std::size_t li = 0; li < n_c; ++li) {
+                                    const std::size_t g = comp_nodes[li];
+                                    if (ext_w_sum[g] > 0.0) erhs[li] += 25.0 * ext_dp_sum[g];
+                                }
+                            } else {
+                                erhs[0] += pin_rhs0;
+                            }
+                            for (auto& e : loc_edges) {
+                                if (pass == 0) {
+                                    e.we = e.w0;
+                                } else {
+                                    const double res = std::abs((uc[e.b] - uc[e.a]) - e.dphi);
+                                    e.we = (res <= delta_e) ? e.w0 : (e.w0 * (delta_e / res));
+                                }
+                                diag_tot[e.a] += e.we;
+                                diag_tot[e.b] += e.we;
+                                erhs[e.a] -= e.we * e.dphi;
+                                erhs[e.b] += e.we * e.dphi;
+                            }
+                            for (std::size_t i = 0; i < n_c; ++i) {
+                                const double d = diag_pin[i] + diag_tot[i];
+                                diag_tot[i] = d;
+                                inv_d[i] = (d > 1e-18) ? (1.0 / d) : 1.0;
+                            }
+                            auto apply_eA = [&](const std::vector<double>& v, std::vector<double>& ov) {
+                                auto work = [&](std::size_t b, std::size_t e) {
+                                    for (std::size_t i = b; i < e; ++i) {
+                                        const double vi = v[i];
+                                        double sum = 0.0;
+                                        for (std::uint32_t p = loff[i]; p < loff[i + 1]; ++p) {
+                                            sum += loc_edges[lslots[p].eidx].we * v[lslots[p].nbr];
+                                        }
+                                        ov[i] = diag_tot[i] * vi - sum;
+                                    }
+                                };
+                                if (n_c >= 8192) {
+                                    detail::parallel_chunks(n_c, 256, [&](std::size_t, std::size_t, std::size_t b, std::size_t e) {
+                                        work(b, e);
+                                    });
+                                } else {
+                                    work(0, n_c);
+                                }
+                            };
+                            auto apply_sgs = [&](const std::vector<double>& rin, std::vector<double>& zout) {
+                                for (std::size_t i = 0; i < n_c; ++i) {
+                                    double s = rin[i];
+                                    const std::uint32_t sp = lsplit[i];
+                                    for (std::uint32_t p = loff[i]; p < sp; ++p) {
+                                        s += loc_edges[lslots[p].eidx].we * ey[lslots[p].nbr];
+                                    }
+                                    ey[i] = s * inv_d[i];
+                                }
+                                for (std::size_t ri = n_c; ri > 0; --ri) {
+                                    const std::size_t i = ri - 1;
+                                    double s = 0.0;
+                                    const std::uint32_t eend = loff[i + 1];
+                                    for (std::uint32_t p = lsplit[i]; p < eend; ++p) {
+                                        s += loc_edges[lslots[p].eidx].we * zout[lslots[p].nbr];
+                                    }
+                                    zout[i] = ey[i] + s * inv_d[i];
+                                }
+                            };
+                            // Warm-start residual er = erhs - A * uc from MST (pass 0) or previous Huber iterate.
+                            apply_eA(uc, eap);
+                            double b_norm2 = 0.0, r0_norm2 = 0.0, rz_old = 0.0;
+                            for (std::size_t i = 0; i < n_c; ++i) {
+                                er[i] = erhs[i] - eap[i];
+                                b_norm2 += erhs[i] * erhs[i];
+                                r0_norm2 += er[i] * er[i];
+                            }
+                            const double tol2 = 1e-12 * std::max(b_norm2, 1.0);
+                            bool pass_converged = std::isfinite(r0_norm2) && (r0_norm2 <= tol2);
+                            bool pass_finite = std::isfinite(b_norm2) && std::isfinite(r0_norm2);
+                            if (pass_finite && !pass_converged) {
+                                apply_sgs(er, ez);
+                                for (std::size_t i = 0; i < n_c; ++i) {
+                                    ep[i] = ez[i];
+                                    rz_old += er[i] * ez[i];
+                                }
+                                if (std::isfinite(rz_old) && rz_old > 1e-30) {
+                                    for (std::size_t it = 0; it < sgs_budget; ++it) {
+                                        apply_eA(ep, eap);
+                                        double pAp = 0.0;
+                                        for (std::size_t i = 0; i < n_c; ++i) pAp += ep[i] * eap[i];
+                                        if (!std::isfinite(pAp) || !(pAp > 1e-30)) {
+                                            pass_finite = std::isfinite(pAp);
+                                            break;
+                                        }
+                                        const double alpha = rz_old / pAp;
+                                        if (!std::isfinite(alpha)) {
+                                            pass_finite = false;
+                                            break;
+                                        }
+                                        double r_norm2 = 0.0;
+                                        for (std::size_t i = 0; i < n_c; ++i) {
+                                            uc[i] += alpha * ep[i];
+                                            er[i] -= alpha * eap[i];
+                                            r_norm2 += er[i] * er[i];
+                                        }
+                                        if (!std::isfinite(r_norm2)) {
+                                            pass_finite = false;
+                                            break;
+                                        }
+                                        if (r_norm2 <= tol2) {
+                                            pass_converged = true;
+                                            break;
+                                        }
+                                        apply_sgs(er, ez);
+                                        double rz_new = 0.0;
+                                        for (std::size_t i = 0; i < n_c; ++i) rz_new += er[i] * ez[i];
+                                        if (!std::isfinite(rz_new) || !(rz_new > 1e-30)) {
+                                            pass_finite = std::isfinite(rz_new);
+                                            break;
+                                        }
+                                        const double beta = rz_new / rz_old;
+                                        if (!std::isfinite(beta)) {
+                                            pass_finite = false;
+                                            break;
+                                        }
+                                        for (std::size_t i = 0; i < n_c; ++i) ep[i] = ez[i] + beta * ep[i];
+                                        rz_old = rz_new;
+                                    }
+                                } else if (!std::isfinite(rz_old)) {
+                                    pass_finite = false;
+                                }
+                            }
+                            if (pass_finite) {
+                                for (double v : uc) {
+                                    if (!std::isfinite(v)) {
+                                        pass_finite = false;
+                                        break;
+                                    }
+                                }
+                            }
+                            const double cand_cost = pass_finite ? eval_huber_cost(uc)
+                                                                 : std::numeric_limits<double>::infinity();
+                            if (!pass_finite || !std::isfinite(cand_cost) ||
+                                (!pass_converged && cand_cost > prev_cost + 1e-12)) {
+                                uc = uc_prev;
+                                break;
+                            }
+                            prev_cost = cand_cost;
+                            any_pass_accepted = true;
+                        }
+                        if (any_pass_accepted && prev_cost <= mst_cost + 1e-12) {
+                            for (std::size_t li = 0; li < n_c; ++li) {
+                                const std::size_t g = comp_nodes[li];
+                                u_target[g] = uc[li] + wrap_half_turn((phi_drv[g] - turn.phase) - uc[li]);
+                            }
+                        }
+                    }
+                    for (std::size_t g : comp_nodes) g2l[g] = kAbsent32;
+                }
+
+                // Robust component integer centering (external mean > open-anchor median > component median).
+                if (comp_has_ext[c]) {
+                    double ext_cw = 0.0, ext_diff_sum = 0.0;
+                    for (std::size_t idx : comp_nodes) {
+                        if (ext_w_sum[idx] > 0.0) {
+                            ext_cw += ext_w_sum[idx];
+                            ext_diff_sum += ext_w_sum[idx] * ((ext_dp_sum[idx] / ext_w_sum[idx]) - u_target[idx]);
+                        }
+                    }
+                    const double m_c = (ext_cw > 0.0) ? std::round(ext_diff_sum / ext_cw) : 0.0;
+                    if (m_c != 0.0) {
+                        for (std::size_t idx : comp_nodes) u_target[idx] += m_c;
+                    }
+                } else {
+                    med_buf.clear();
+                    for (std::size_t idx : comp_nodes) {
+                        if (is_open_anchor[idx]) med_buf.push_back({u_target[idx], w_drv[idx]});
+                    }
+                    if (med_buf.empty()) {
+                        for (std::size_t idx : comp_nodes) med_buf.push_back({u_target[idx], w_drv[idx]});
+                    }
+                    const double int_shift = std::round(weighted_median(med_buf));
+                    if (int_shift != 0.0) {
+                        for (std::size_t idx : comp_nodes) u_target[idx] -= int_shift;
+                    }
+                }
+            }
+        }
+
+        // Identify Laplacian connected components containing at least one active driving probe or
+        // external anchor so isolated zero-probe components stay strictly at 0.0.
+        std::vector<std::uint8_t> lap_has_data(M, 0);
+        {
+            std::vector<std::uint32_t> bfs;
+            bfs.reserve(active_nodes.size());
+            for (std::size_t i = 0; i < M; ++i) {
+                if (w_drv[i] > 0.0 || ext_w_sum[i] > 0.0) {
+                    lap_has_data[i] = 1;
+                    bfs.push_back(static_cast<std::uint32_t>(i));
+                }
+            }
+            for (std::size_t qh = 0; qh < bfs.size(); ++qh) {
+                const std::uint32_t u = bfs[qh];
+                for (std::uint32_t p = lap_off[u]; p < lap_off[u + 1]; ++p) {
+                    const std::uint32_t v = lap_nbr[p];
+                    if (!lap_has_data[v]) {
+                        lap_has_data[v] = 1;
+                        bfs.push_back(v);
+                    }
+                }
+            }
         }
 
         // Stage 2: CSR Jacobi-PCG Weighted Huber-IRLS solve.
@@ -11308,25 +11659,29 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
                 rz_old += r_vec[i] * z_vec[i];
             }
             const double tol2 = 1e-14 * std::max(b_norm2, 1.0);
-            if (rz_old <= 1e-30) return;
-            for (std::size_t it = 0; it < max_iters; ++it) {
-                apply_A(p_vec, ap_vec);
-                double pAp = 0.0;
-                for (std::size_t i = 0; i < M; ++i) pAp += p_vec[i] * ap_vec[i];
-                if (!(pAp > 1e-30)) break;
-                const double alpha = rz_old / pAp;
-                double r_norm2 = 0.0, rz_new = 0.0;
-                for (std::size_t i = 0; i < M; ++i) {
-                    x_sol[i] += alpha * p_vec[i];
-                    r_vec[i] -= alpha * ap_vec[i];
-                    z_vec[i] = inv_diag[i] * r_vec[i];
-                    r_norm2 += r_vec[i] * r_vec[i];
-                    rz_new += r_vec[i] * z_vec[i];
+            if (rz_old > 1e-30) {
+                for (std::size_t it = 0; it < max_iters; ++it) {
+                    apply_A(p_vec, ap_vec);
+                    double pAp = 0.0;
+                    for (std::size_t i = 0; i < M; ++i) pAp += p_vec[i] * ap_vec[i];
+                    if (!(pAp > 1e-30)) break;
+                    const double alpha = rz_old / pAp;
+                    double r_norm2 = 0.0, rz_new = 0.0;
+                    for (std::size_t i = 0; i < M; ++i) {
+                        x_sol[i] += alpha * p_vec[i];
+                        r_vec[i] -= alpha * ap_vec[i];
+                        z_vec[i] = inv_diag[i] * r_vec[i];
+                        r_norm2 += r_vec[i] * r_vec[i];
+                        rz_new += r_vec[i] * z_vec[i];
+                    }
+                    if (r_norm2 <= tol2 || rz_new <= 1e-30) break;
+                    const double beta = rz_new / rz_old;
+                    for (std::size_t i = 0; i < M; ++i) p_vec[i] = z_vec[i] + beta * p_vec[i];
+                    rz_old = rz_new;
                 }
-                if (r_norm2 <= tol2 || rz_new <= 1e-30) break;
-                const double beta = rz_new / rz_old;
-                for (std::size_t i = 0; i < M; ++i) p_vec[i] = z_vec[i] + beta * p_vec[i];
-                rz_old = rz_new;
+            }
+            for (std::size_t i = 0; i < M; ++i) {
+                if (!lap_has_data[i]) x_sol[i] = 0.0;
             }
         };
 
@@ -11367,17 +11722,33 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
             std::fill(x_sol.begin(), x_sol.end(), 0.0);
         }
 
+        // Record Stage-1 unwrapped target diagnostics (after component extrapolation).
+        {
+            double umin = std::numeric_limits<double>::infinity();
+            double umax = -std::numeric_limits<double>::infinity();
+            std::size_t uout = 0;
+            for (std::size_t i : active_nodes) {
+                umin = std::min(umin, u_cur[i]);
+                umax = std::max(umax, u_cur[i]);
+                if (std::abs(u_cur[i]) > opt.max_correction_turns) ++uout;
+            }
+            out.unwrapped_min = std::isfinite(umin) ? umin : 0.0;
+            out.unwrapped_max = std::isfinite(umax) ? umax : 0.0;
+            out.unwrapped_outside_limit_nodes = uout;
+        }
+
         for (std::size_t it = 0; it < opt.irls_iterations; ++it) {
             std::fill(w_eff.begin(), w_eff.end(), 0.0);
             std::fill(rhs.begin(), rhs.end(), 0.0);
             for (std::size_t i : active_nodes) {
-                if (it > 0 && ext_w_sum[i] == 0.0) {
+                if (it > 0 && ext_w_sum[i] == 0.0 && !is_open_anchor[i]) {
                     const double w_err = wrap_half_turn(phi_drv[i] - turn.phase - x_sol[i]);
                     const double u_cand = x_sol[i] + w_err;
                     const double int_jump = std::round(u_cand - u_cur[i]);
                     if (int_jump != 0.0 && std::abs(w_err) < 0.20 &&
                         std::abs(x_sol[i] - u_cur[i]) > 0.70) {
                         u_cur[i] = u_cand;
+                        ++out.irls_int_jumps;
                     }
                 }
                 const double res = (it == 0) ? 0.0 : std::abs(x_sol[i] - u_cur[i]);
@@ -11392,48 +11763,34 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
             solve_csr_pcg(opt.smoothness, pcg_budget);
         }
 
-        auto recenter_scroll = [&]() {
-            if (out.anchors_external > 0) return;
-            double s_sin = 0.0, s_cos = 0.0;
+        {
+            double irls_err_sq = 0.0;
             for (std::size_t i : active_nodes) {
-                const double r = wrap_half_turn(phi_drv[i] - turn.phase - x_sol[i]);
-                s_sin += w_drv[i] * std::sin(kTau * r);
-                s_cos += w_drv[i] * std::cos(kTau * r);
+                const double ea = wrap_half_turn(phi_drv[i] - turn.phase - x_sol[i]);
+                irls_err_sq += w_drv[i] * ea * ea;
             }
-            const double r_bar = std::atan2(s_sin, s_cos) / kTau;
-            double mean_dp = 0.0, mean_w = 0.0;
-            for (std::size_t i : active_nodes) {
-                if (!is_open_anchor[i]) continue;
-                mean_dp += w_drv[i] * (x_sol[i] + r_bar);
-                mean_w += w_drv[i];
+            out.irls_wrapped_error_rms = std::sqrt(irls_err_sq / w_drv_sum);
+        }
+
+        // Stage 3A: One-sided local monotonicity guard (no global smoothness escalation or global damp_s).
+        auto edge_pos_slope = [&](const RawEdge& e) noexcept -> double {
+            const double d_um = std::max(e.dist, 1e-3);
+            if (e.type == 2) {
+                const std::uint32_t lo = (node_iw[e.u] <= node_iw[e.v]) ? e.u : e.v;
+                const std::uint32_t hi = (node_iw[e.u] <= node_iw[e.v]) ? e.v : e.u;
+                return std::max(0.0, (x_sol[hi] - x_sol[lo]) / std::max(eff_wstep, 1e-6));
             }
-            if (!(mean_w > 1e-12)) {
-                mean_dp = 0.0;
-                for (std::size_t i : active_nodes) mean_dp += w_drv[i] * (x_sol[i] + r_bar);
-                mean_dp /= w_drv_sum;
-            } else {
-                mean_dp /= mean_w;
-            }
-            double min_v = std::numeric_limits<double>::infinity();
-            double max_v = -std::numeric_limits<double>::infinity();
-            for (double v : x_sol) {
-                const double vr = v + r_bar;
-                min_v = std::min(min_v, vr);
-                max_v = std::max(max_v, vr);
-            }
-            double k_pick = std::round(mean_dp);
-            const double max_abs_mean = std::max(std::abs(min_v - k_pick), std::abs(max_v - k_pick));
-            if (max_abs_mean > opt.max_correction_turns) {
-                const double k_mm = std::round(0.5 * (min_v + max_v));
-                const double max_abs_mm = std::max(std::abs(min_v - k_mm), std::abs(max_v - k_mm));
-                if (max_abs_mm < max_abs_mean) k_pick = k_mm;
-            }
-            const double shift = r_bar - k_pick;
-            if (std::isfinite(shift) && std::abs(shift) > 0.0) {
-                for (double& v : x_sol) v += shift;
-            }
+            const bool hu = (probes[e.u].loc_pitch > 0.0);
+            const bool hv = (probes[e.v].loc_pitch > 0.0);
+            if (!hu && !hv) return 0.0;
+            const auto& pr_e = hu ? probes[e.u] : probes[e.v];
+            const Vec duv{sxyz[3 * e.v + 0] - sxyz[3 * e.u + 0],
+                          sxyz[3 * e.v + 1] - sxyz[3 * e.u + 1],
+                          sxyz[3 * e.v + 2] - sxyz[3 * e.u + 2]};
+            const double proj_n = dot(duv, pr_e.g_hat);
+            return std::max(0.0, (x_sol[e.v] - x_sol[e.u]) * proj_n /
+                                     std::max(d_um * d_um, 1e-6) * pr_e.loc_pitch);
         };
-        recenter_scroll();
 
         auto measure_scroll_bounds = [&](double& out_min_v, double& out_max_v, double& out_max_abs,
                                          double& out_max_grad_mm, double& out_max_slope) {
@@ -11442,66 +11799,162 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
             out_max_abs = 0.0;
             out_max_grad_mm = 0.0;
             out_max_slope = 0.0;
-            for (double v : x_sol) {
+            for (std::size_t i = 0; i < M; ++i) {
+                if (!lap_has_data[i]) continue;
+                const double v = x_sol[i];
                 out_min_v = std::min(out_min_v, v);
                 out_max_v = std::max(out_max_v, v);
                 out_max_abs = std::max(out_max_abs, std::abs(v));
             }
+            if (!std::isfinite(out_min_v)) {
+                out_min_v = 0.0;
+                out_max_v = 0.0;
+            }
             for (const auto& e : csr_edges) {
+                if (!lap_has_data[e.u] || !lap_has_data[e.v]) continue;
                 const double dv = std::abs(x_sol[e.v] - x_sol[e.u]);
                 const double d_um = std::max(e.dist, 1e-3);
                 out_max_grad_mm = std::max(out_max_grad_mm, dv / (d_um * 1e-3));
-                if (e.type == 2) {
-                    out_max_slope = std::max(out_max_slope, dv / std::max(eff_wstep, 1e-6));
-                } else {
-                    const bool hu = (probes[e.u].loc_pitch > 0.0);
-                    const bool hv = (probes[e.v].loc_pitch > 0.0);
-                    if (hu || hv) {
-                        const auto& pr_e = hu ? probes[e.u] : probes[e.v];
-                        const Vec duv{sxyz[3 * e.v + 0] - sxyz[3 * e.u + 0],
-                                      sxyz[3 * e.v + 1] - sxyz[3 * e.u + 1],
-                                      sxyz[3 * e.v + 2] - sxyz[3 * e.u + 2]};
-                        const double dn = std::abs(dot(duv, pr_e.g_hat));
-                        out_max_slope = std::max(
-                            out_max_slope,
-                            dv * dn / std::max(d_um * d_um, 1e-6) * pr_e.loc_pitch);
-                    }
-                }
+                out_max_slope = std::max(out_max_slope, edge_pos_slope(e));
             }
         };
 
         double min_val = 0.0, max_val = 0.0, max_abs = 0.0, max_grad_mm = 0.0, max_slope = 0.0;
         measure_scroll_bounds(min_val, max_val, max_abs, max_grad_mm, max_slope);
-        double lam_esc = opt.smoothness;
-        for (int esc = 0; esc < 4 && (max_slope > opt.max_slope_ratio ||
-                                      0.5 * (max_val - min_val) > opt.max_correction_turns);
-             ++esc) {
+        std::vector<std::uint8_t> edge_clamped(csr_edges.size(), 0);
+        for (int round = 0; round < 3 && max_slope > opt.max_slope_ratio; ++round) {
+            std::vector<std::uint8_t> stiffen_now(csr_edges.size(), 0);
+            bool any = false;
+            for (std::size_t ei = 0; ei < csr_edges.size(); ++ei) {
+                const auto& e = csr_edges[ei];
+                if (!lap_has_data[e.u] || !lap_has_data[e.v]) continue;
+                if (edge_pos_slope(e) > opt.max_slope_ratio) {
+                    stiffen_now[ei] = 1;
+                    edge_clamped[ei] = 1;
+                    any = true;
+                }
+            }
+            if (!any) break;
             out.damped = true;
-            lam_esc *= 2.5;
-            solve_csr_pcg(lam_esc, pcg_budget);
-            recenter_scroll();
+            for (std::size_t i = 0; i < M; ++i) {
+                for (std::uint32_t p = lap_off[i]; p < lap_off[i + 1]; ++p) {
+                    if (stiffen_now[lap_edge_idx[p]]) {
+                        lap_w[p] = std::min(256.0, lap_w[p] * 4.0);
+                    }
+                }
+            }
+            for (std::size_t i = 0; i < M; ++i) {
+                double ws = 0.0;
+                for (std::uint32_t p = lap_off[i]; p < lap_off[i + 1]; ++p) ws += lap_w[p];
+                lap_wsum[i] = ws;
+            }
+            solve_csr_pcg(opt.smoothness, pcg_budget);
             measure_scroll_bounds(min_val, max_val, max_abs, max_grad_mm, max_slope);
         }
         if (max_slope > opt.max_slope_ratio) {
             out.damped = true;
-            double mean_dp = 0.0, mw = 0.0;
-            if (out.anchors_external > 0) {
-                for (const auto& ra : resolved_anchors) {
-                    mean_dp += ra.weight * x_sol[ra.nid];
-                    mw += ra.weight;
+            auto compliance = [&](std::uint32_t idx) noexcept -> double {
+                if (ext_w_sum[idx] > 0.0) return 0.0;
+                return (w_drv[idx] > 0.0) ? (1.0 / (1.0 + w_drv[idx])) : 10.0;
+            };
+            for (int sweep = 0; sweep < 64; ++sweep) {
+                double max_excess = 0.0;
+                for (std::size_t ei = 0; ei < csr_edges.size(); ++ei) {
+                    const auto& e = csr_edges[ei];
+                    if (!lap_has_data[e.u] || !lap_has_data[e.v]) continue;
+                    std::uint32_t lo = e.u, hi = e.v;
+                    double excess = 0.0;
+                    if (e.type == 2) {
+                        lo = (node_iw[e.u] <= node_iw[e.v]) ? e.u : e.v;
+                        hi = (node_iw[e.u] <= node_iw[e.v]) ? e.v : e.u;
+                        const double cap = opt.max_slope_ratio * std::max(eff_wstep, 1e-6);
+                        excess = (x_sol[hi] - x_sol[lo]) - cap;
+                    } else {
+                        const bool hu = (probes[e.u].loc_pitch > 0.0);
+                        const bool hv = (probes[e.v].loc_pitch > 0.0);
+                        if (!hu && !hv) continue;
+                        const auto& pr_e = hu ? probes[e.u] : probes[e.v];
+                        const Vec duv{sxyz[3 * e.v + 0] - sxyz[3 * e.u + 0],
+                                      sxyz[3 * e.v + 1] - sxyz[3 * e.u + 1],
+                                      sxyz[3 * e.v + 2] - sxyz[3 * e.u + 2]};
+                        const double proj_n = dot(duv, pr_e.g_hat);
+                        const double d_um = std::max(e.dist, 1e-3);
+                        const double denom = std::abs(proj_n) * pr_e.loc_pitch / std::max(d_um * d_um, 1e-6);
+                        if (!(denom > 1e-12)) continue;
+                        lo = (proj_n >= 0.0) ? e.u : e.v;
+                        hi = (proj_n >= 0.0) ? e.v : e.u;
+                        const double cap = opt.max_slope_ratio / denom;
+                        excess = (x_sol[hi] - x_sol[lo]) - cap;
+                    }
+                    if (excess > 1e-12) {
+                        const double m_lo = compliance(lo);
+                        const double m_hi = compliance(hi);
+                        const double m_sum = m_lo + m_hi;
+                        if (m_sum > 0.0) {
+                            x_sol[lo] += excess * (m_lo / m_sum);
+                            x_sol[hi] -= excess * (m_hi / m_sum);
+                            edge_clamped[ei] = 1;
+                            max_excess = std::max(max_excess, excess);
+                        }
+                    }
                 }
+                if (max_excess <= 1e-12) break;
             }
-            if (mw > 1e-12) {
-                mean_dp /= mw;
-            } else {
-                mean_dp = 0.0;
-                for (std::size_t i : active_nodes) mean_dp += w_drv[i] * x_sol[i];
-                mean_dp /= w_drv_sum;
-            }
-            const double damp_s = opt.max_slope_ratio / max_slope;
-            for (double& v : x_sol) v = mean_dp + (v - mean_dp) * damp_s;
             measure_scroll_bounds(min_val, max_val, max_abs, max_grad_mm, max_slope);
         }
+        out.slope_edges_clamped = 0;
+        for (std::uint8_t fl : edge_clamped) out.slope_edges_clamped += fl;
+
+        // Stage 3B: Single safe recentering using weighted median of open anchors; minimax may
+        // only break near-half-integer ties when it actually makes the whole field feasible.
+        if (out.anchors_external == 0) {
+            double s_sin = 0.0, s_cos = 0.0;
+            for (std::size_t i : active_nodes) {
+                const double r = wrap_half_turn(phi_drv[i] - turn.phase - x_sol[i]);
+                s_sin += w_drv[i] * std::sin(kTau * r);
+                s_cos += w_drv[i] * std::cos(kTau * r);
+            }
+            const double r_bar = std::atan2(s_sin, s_cos) / kTau;
+            std::vector<std::pair<double, double>> ac_buf;
+            ac_buf.reserve(active_nodes.size());
+            for (std::size_t i : active_nodes) {
+                if (is_open_anchor[i]) ac_buf.push_back({x_sol[i] + r_bar, w_drv[i]});
+            }
+            if (ac_buf.empty()) {
+                for (std::size_t i : active_nodes) ac_buf.push_back({x_sol[i] + r_bar, w_drv[i]});
+            }
+            const double anchor_center = weighted_median(ac_buf);
+            double min_v = std::numeric_limits<double>::infinity();
+            double max_v = -std::numeric_limits<double>::infinity();
+            for (std::size_t i = 0; i < M; ++i) {
+                if (!lap_has_data[i]) continue;
+                const double vr = x_sol[i] + r_bar;
+                min_v = std::min(min_v, vr);
+                max_v = std::max(max_v, vr);
+            }
+            double k_pick = std::round(anchor_center);
+            if (std::isfinite(min_v) && std::isfinite(max_v)) {
+                const double max_abs_mean = std::max(std::abs(min_v - k_pick), std::abs(max_v - k_pick));
+                const double k_mm = std::round(0.5 * (min_v + max_v));
+                const double max_abs_mm = std::max(std::abs(min_v - k_mm), std::abs(max_v - k_mm));
+                if (max_abs_mean > opt.max_correction_turns &&
+                    max_abs_mm <= opt.max_correction_turns &&
+                    std::abs(anchor_center - k_mm) <= 0.60) {
+                    k_pick = k_mm;
+                }
+            }
+            out.recenter_r_bar = r_bar;
+            out.recenter_k_pick = k_pick;
+            const double shift = r_bar - k_pick;
+            if (std::isfinite(shift) && std::abs(shift) > 0.0) {
+                for (std::size_t i = 0; i < M; ++i) {
+                    if (lap_has_data[i]) x_sol[i] += shift;
+                }
+            }
+            measure_scroll_bounds(min_val, max_val, max_abs, max_grad_mm, max_slope);
+        }
+
+        // Stage 3C: Local 1-Lipschitz tail clamping for |delta_phi| > max_correction_turns.
         if (max_abs > opt.max_correction_turns) {
             if (out.anchors_external > 0) {
                 double mean_dp = 0.0, mw = 0.0;
@@ -11514,35 +11967,40 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
                     throw std::runtime_error(
                         "phase_calibration: external anchors require |delta_phi| exceeding max_correction_turns");
                 }
-                double damp_a = 1.0;
-                for (double v : x_sol) {
-                    if (v > opt.max_correction_turns) {
-                        damp_a = std::min(damp_a, (opt.max_correction_turns - mean_dp) / (v - mean_dp));
-                    } else if (v < -opt.max_correction_turns) {
-                        damp_a = std::min(damp_a, (opt.max_correction_turns + mean_dp) / (mean_dp - v));
-                    }
-                }
-                damp_a = std::clamp(damp_a, 0.0, 1.0);
-                out.damped = true;
-                for (double& v : x_sol) v = mean_dp + (v - mean_dp) * damp_a;
-            } else {
-                out.damped = true;
-                const double damp_a = opt.max_correction_turns / max_abs;
-                for (double& v : x_sol) v *= damp_a;
             }
+            for (std::size_t i = 0; i < M; ++i) {
+                if (!lap_has_data[i]) continue;
+                if (std::abs(x_sol[i]) > opt.max_correction_turns) {
+                    x_sol[i] = std::clamp(x_sol[i], -opt.max_correction_turns, opt.max_correction_turns);
+                    ++out.tail_nodes_clamped;
+                }
+            }
+            if (out.tail_nodes_clamped > 0) out.damped = true;
             measure_scroll_bounds(min_val, max_val, max_abs, max_grad_mm, max_slope);
         }
 
         double err_after_sq = 0.0;
-        std::vector<double> signed_corrs, abs_corrs;
+        std::vector<double> signed_corrs, abs_corrs, oa_corrs;
         signed_corrs.reserve(active_nodes.size());
         abs_corrs.reserve(active_nodes.size());
+        std::size_t oa_gt_half = 0;
         for (std::size_t i : active_nodes) {
             const double dp = x_sol[i];
             signed_corrs.push_back(dp);
             abs_corrs.push_back(std::abs(dp));
+            if (is_open_anchor[i]) {
+                oa_corrs.push_back(dp);
+                if (std::abs(dp) > 0.5) ++oa_gt_half;
+            }
             const double ea = wrap_half_turn(phi_drv[i] - turn.phase - dp);
             err_after_sq += w_drv[i] * ea * ea;
+        }
+        if (!oa_corrs.empty()) {
+            out.open_anchor_dp_median = percentile(oa_corrs, 0.5);
+            out.open_anchor_dp_p05 = percentile(oa_corrs, 0.05);
+            out.open_anchor_dp_p95 = percentile(oa_corrs, 0.95);
+            out.open_anchor_abs_gt_half_frac =
+                static_cast<double>(oa_gt_half) / static_cast<double>(oa_corrs.size());
         }
         if (!resolved_anchors.empty()) {
             double a_sq = 0.0;
@@ -12192,21 +12650,37 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
         std::fill(x_sol.begin(), x_sol.end(), 0.0);
     }
 
+    // Record Stage-1 unwrapped target diagnostics (after component extrapolation).
+    {
+        double umin = std::numeric_limits<double>::infinity();
+        double umax = -std::numeric_limits<double>::infinity();
+        std::size_t uout = 0;
+        for (std::size_t i : active_nodes) {
+            umin = std::min(umin, u_cur[i]);
+            umax = std::max(umax, u_cur[i]);
+            if (std::abs(u_cur[i]) > opt.max_correction_turns) ++uout;
+        }
+        out.unwrapped_min = std::isfinite(umin) ? umin : 0.0;
+        out.unwrapped_max = std::isfinite(umax) ? umax : 0.0;
+        out.unwrapped_outside_limit_nodes = uout;
+    }
+
     for (std::size_t it = 0; it < opt.irls_iterations; ++it) {
         std::fill(w_eff.begin(), w_eff.end(), 0.0);
         std::fill(rhs.begin(), rhs.end(), 0.0);
         for (std::size_t i : active_nodes) {
-            if (it > 0 && ext_w_sum[i] == 0.0) {
+            if (it > 0 && ext_w_sum[i] == 0.0 && !is_open_anchor[i]) {
                 // Only snap an isolated MST branch slip when the smooth field already agrees
                 // closely with the wrapped probe (|w_err| < 0.20 turns) while differing from
                 // the old branch by an integer turn; never collapse attenuated wave peaks or
-                // shift externally anchored nodes.
+                // shift externally anchored or open-sheet anchor nodes.
                 const double w_err = wrap_half_turn(phi_drv[i] - turn.phase - x_sol[i]);
                 const double u_cand = x_sol[i] + w_err;
                 const double int_jump = std::round(u_cand - u_cur[i]);
                 if (int_jump != 0.0 && std::abs(w_err) < 0.20 &&
                     std::abs(x_sol[i] - u_cur[i]) > 0.70) {
                     u_cur[i] = u_cand;
+                    ++out.irls_int_jumps;
                 }
             }
             const double res = (it == 0) ? 0.0 : std::abs(x_sol[i] - u_cur[i]);
@@ -12221,9 +12695,18 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
         solve_spd_pcg(opt.smoothness, pcg_budget);
     }
 
+    {
+        double irls_err_sq = 0.0;
+        for (std::size_t i : active_nodes) {
+            const double ea = wrap_half_turn(phi_drv[i] - turn.phase - x_sol[i]);
+            irls_err_sq += w_drv[i] * ea * ea;
+        }
+        out.irls_wrapped_error_rms = std::sqrt(irls_err_sq / w_drv_sum);
+    }
+
     // Align global constant phase offset modulo 1 when no external anchors fix the integer branch;
-    // pick round(mean_dp) over anchored active nodes (or all active nodes) unless minimax centering
-    // is needed to keep max |delta_phi| within max_correction_turns without spurious damping.
+    // pick round(weighted mean) over anchored active nodes (or all active nodes) unless minimax
+    // centering both restores feasibility within max_correction_turns and stays near the center.
     auto recenter_global = [&]() {
         if (out.anchors_external > 0) return;
         double s_sin = 0.0, s_cos = 0.0;
@@ -12233,18 +12716,18 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
             s_cos += w_drv[i] * std::cos(kTau * r);
         }
         const double r_bar = std::atan2(s_sin, s_cos) / kTau;
-        double mean_dp = 0.0, mean_w = 0.0;
+        double center_dp = 0.0, mean_w = 0.0;
         for (std::size_t i : active_nodes) {
             if (!is_open_anchor[i]) continue;
-            mean_dp += w_drv[i] * (x_sol[i] + r_bar);
+            center_dp += w_drv[i] * (x_sol[i] + r_bar);
             mean_w += w_drv[i];
         }
         if (!(mean_w > 1e-12)) {
-            mean_dp = 0.0;
-            for (std::size_t i : active_nodes) mean_dp += w_drv[i] * (x_sol[i] + r_bar);
-            mean_dp /= w_drv_sum;
+            center_dp = 0.0;
+            for (std::size_t i : active_nodes) center_dp += w_drv[i] * (x_sol[i] + r_bar);
+            center_dp /= w_drv_sum;
         } else {
-            mean_dp /= mean_w;
+            center_dp /= mean_w;
         }
         double min_v = std::numeric_limits<double>::infinity();
         double max_v = -std::numeric_limits<double>::infinity();
@@ -12253,13 +12736,17 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
             min_v = std::min(min_v, vr);
             max_v = std::max(max_v, vr);
         }
-        double k_pick = std::round(mean_dp);
+        double k_pick = std::round(center_dp);
         const double max_abs_mean = std::max(std::abs(min_v - k_pick), std::abs(max_v - k_pick));
-        if (max_abs_mean > opt.max_correction_turns) {
-            const double k_mm = std::round(0.5 * (min_v + max_v));
-            const double max_abs_mm = std::max(std::abs(min_v - k_mm), std::abs(max_v - k_mm));
-            if (max_abs_mm < max_abs_mean) k_pick = k_mm;
+        const double k_mm = std::round(0.5 * (min_v + max_v));
+        const double max_abs_mm = std::max(std::abs(min_v - k_mm), std::abs(max_v - k_mm));
+        if (max_abs_mean > opt.max_correction_turns &&
+            max_abs_mm <= opt.max_correction_turns &&
+            std::abs(center_dp - k_mm) <= 0.60) {
+            k_pick = k_mm;
         }
+        out.recenter_r_bar = r_bar;
+        out.recenter_k_pick = k_pick;
         const double shift = r_bar - k_pick;
         if (std::isfinite(shift) && std::abs(shift) > 0.0) {
             for (double& v : x_sol) v += shift;
@@ -12384,15 +12871,27 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
 
     // 8. Final non-stale diagnostics on the delivered delta_phi lattice.
     double err_after_sq = 0.0;
-    std::vector<double> signed_corrs, abs_corrs;
+    std::vector<double> signed_corrs, abs_corrs, oa_corrs;
     signed_corrs.reserve(active_nodes.size());
     abs_corrs.reserve(active_nodes.size());
+    std::size_t oa_gt_half = 0;
     for (std::size_t i : active_nodes) {
         const double dp = x_sol[i];
         signed_corrs.push_back(dp);
         abs_corrs.push_back(std::abs(dp));
+        if (is_open_anchor[i]) {
+            oa_corrs.push_back(dp);
+            if (std::abs(dp) > 0.5) ++oa_gt_half;
+        }
         const double ea = wrap_half_turn(phi_drv[i] - turn.phase - dp);
         err_after_sq += w_drv[i] * ea * ea;
+    }
+    if (!oa_corrs.empty()) {
+        out.open_anchor_dp_median = percentile(oa_corrs, 0.5);
+        out.open_anchor_dp_p05 = percentile(oa_corrs, 0.05);
+        out.open_anchor_dp_p95 = percentile(oa_corrs, 0.95);
+        out.open_anchor_abs_gt_half_frac =
+            static_cast<double>(oa_gt_half) / static_cast<double>(oa_corrs.size());
     }
     if (!resolved_anchors.empty()) {
         double a_sq = 0.0;
@@ -12458,6 +12957,20 @@ void save_phase_lattice_bundle(const Path& dir, const PhaseCalibrationLattice& l
         {"max_slope_ratio", json_num(lattice.max_slope_ratio)},
         {"components", json_size(lattice.components)},
         {"damped", Json(lattice.damped)},
+        {"irls_int_jumps", json_size(lattice.irls_int_jumps)},
+        {"irls_anchor_int_jumps", json_size(lattice.irls_anchor_int_jumps)},
+        {"unwrapped_outside_limit_nodes", json_size(lattice.unwrapped_outside_limit_nodes)},
+        {"slope_edges_clamped", json_size(lattice.slope_edges_clamped)},
+        {"tail_nodes_clamped", json_size(lattice.tail_nodes_clamped)},
+        {"unwrapped_min", json_num(lattice.unwrapped_min)},
+        {"unwrapped_max", json_num(lattice.unwrapped_max)},
+        {"irls_wrapped_error_rms", json_num(lattice.irls_wrapped_error_rms)},
+        {"recenter_r_bar", json_num(lattice.recenter_r_bar)},
+        {"recenter_k_pick", json_num(lattice.recenter_k_pick)},
+        {"open_anchor_dp_median", json_num(lattice.open_anchor_dp_median)},
+        {"open_anchor_dp_p05", json_num(lattice.open_anchor_dp_p05)},
+        {"open_anchor_dp_p95", json_num(lattice.open_anchor_dp_p95)},
+        {"open_anchor_abs_gt_half_frac", json_num(lattice.open_anchor_abs_gt_half_frac)},
     };
     Json::List umb_json;
     umb_json.reserve(turn.umbilicus.size());
@@ -12817,6 +13330,31 @@ PhaseCalibrationLattice load_phase_lattice_bundle(const Path& manifest_path,
     out.max_slope_ratio = read_fin("max_slope_ratio", 0.0);
     out.components = read_size(doc, "components", 0);
     out.damped = read_bool(doc, "damped", false);
+    out.irls_int_jumps = read_size(doc, "irls_int_jumps", 0);
+    out.irls_anchor_int_jumps = read_size(doc, "irls_anchor_int_jumps", 0);
+    out.unwrapped_outside_limit_nodes = read_size(doc, "unwrapped_outside_limit_nodes", 0);
+    out.slope_edges_clamped = read_size(doc, "slope_edges_clamped", 0);
+    out.tail_nodes_clamped = read_size(doc, "tail_nodes_clamped", 0);
+    out.unwrapped_min = read_fin("unwrapped_min", 0.0);
+    out.unwrapped_max = read_fin("unwrapped_max", 0.0);
+    out.irls_wrapped_error_rms = read_fin("irls_wrapped_error_rms", 0.0);
+    out.recenter_r_bar = read_fin("recenter_r_bar", 0.0);
+    out.recenter_k_pick = read_fin("recenter_k_pick", 0.0);
+    out.open_anchor_dp_median = read_fin("open_anchor_dp_median", 0.0);
+    out.open_anchor_dp_p05 = read_fin("open_anchor_dp_p05", 0.0);
+    out.open_anchor_dp_p95 = read_fin("open_anchor_dp_p95", 0.0);
+    out.open_anchor_abs_gt_half_frac = read_fin("open_anchor_abs_gt_half_frac", 0.0);
+    require_arg(out.irls_wrapped_error_rms >= 0.0,
+                "phase_lattice irls_wrapped_error_rms must be nonnegative");
+    require_arg(out.open_anchor_abs_gt_half_frac >= 0.0 && out.open_anchor_abs_gt_half_frac <= 1.0,
+                "phase_lattice open_anchor_abs_gt_half_frac must be in [0, 1]");
+    require_arg(out.unwrapped_min <= out.unwrapped_max,
+                "phase_lattice unwrapped_min must be <= unwrapped_max");
+    require_arg(out.open_anchor_dp_p05 <= out.open_anchor_dp_median &&
+                    out.open_anchor_dp_median <= out.open_anchor_dp_p95,
+                "phase_lattice open_anchor_dp quantiles must satisfy p05 <= median <= p95");
+    require_arg(out.recenter_r_bar >= -0.5 - 1e-12 && out.recenter_r_bar <= 0.5 + 1e-12,
+                "phase_lattice recenter_r_bar must be in [-0.5, 0.5]");
     out.loaded_from_file = true;
     return out;
 }
@@ -13006,7 +13544,6 @@ void apply_phase_calibration(Array& field, const Geometry& field_geo,
     }
 
     if ((!lattice.loaded_from_file && lattice.probes_accepted == 0) || lattice.delta_phi.data.empty()) return;
-    require_arg(std::isfinite(value_scale), "phase_calibration value_scale must be finite");
     require_arg(field.shape.size() == 3, "apply_phase_calibration requires rank-3 ZYX field");
     require_arg(lattice.delta_phi.shape.size() == 3, "phase lattice must be rank-3 ZYX");
     const std::size_t nz = field.shape[0];
@@ -14950,6 +15487,20 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             {"max_slope_ratio", json_num(lat.max_slope_ratio)},
             {"components", json_size(lat.components)},
             {"damped", Json(lat.damped)},
+            {"irls_int_jumps", json_size(lat.irls_int_jumps)},
+            {"irls_anchor_int_jumps", json_size(lat.irls_anchor_int_jumps)},
+            {"unwrapped_outside_limit_nodes", json_size(lat.unwrapped_outside_limit_nodes)},
+            {"slope_edges_clamped", json_size(lat.slope_edges_clamped)},
+            {"tail_nodes_clamped", json_size(lat.tail_nodes_clamped)},
+            {"unwrapped_min", json_num(lat.unwrapped_min)},
+            {"unwrapped_max", json_num(lat.unwrapped_max)},
+            {"irls_wrapped_error_rms", json_num(lat.irls_wrapped_error_rms)},
+            {"recenter_r_bar", json_num(lat.recenter_r_bar)},
+            {"recenter_k_pick", json_num(lat.recenter_k_pick)},
+            {"open_anchor_dp_median", json_num(lat.open_anchor_dp_median)},
+            {"open_anchor_dp_p05", json_num(lat.open_anchor_dp_p05)},
+            {"open_anchor_dp_p95", json_num(lat.open_anchor_dp_p95)},
+            {"open_anchor_abs_gt_half_frac", json_num(lat.open_anchor_abs_gt_half_frac)},
         };
         if (lat.lattice_type == "scroll") {
             obj["scroll_nodes"] = json_size(lat.scroll.node_dp.size());

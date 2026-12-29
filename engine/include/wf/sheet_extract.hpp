@@ -329,9 +329,23 @@ struct PhaseCalibrationLattice {
     double correction_turns_p95_abs = 0.0;  ///< 95th-percentile |delta_phi| (turns) across accepted probes.
     double correction_turns_max_abs = 0.0;  ///< Maximum |delta_phi| (turns) across the lattice.
     double max_grad_turns_per_mm = 0.0;  ///< Maximum |grad(delta_phi)| in turns/mm across the lattice.
-    double max_slope_ratio = 0.0;  ///< Maximum realized |grad(delta_phi) . g_hat| / |grad(L)| across accepted probes.
+    double max_slope_ratio = 0.0;  ///< Cartesian: max |grad(delta_phi) . g_hat| / |grad(L)| across accepted probes; scroll: max one-sided positive compression ratio across connected lap_has_data edges.
     std::size_t components = 0;  ///< Connected unwrapped probe components.
     bool damped = false;  ///< True when monotonicity or max-correction safeguard damped delta_phi.
+    std::size_t irls_int_jumps = 0;  ///< Non-anchor nodal integer branch reassignments during IRLS.
+    std::size_t irls_anchor_int_jumps = 0;  ///< Open-sheet anchor integer reassignments during IRLS (always 0 when protected).
+    std::size_t unwrapped_outside_limit_nodes = 0;  ///< Active probes with |u_cur| > max_correction_turns after Stage-1 unwrapping.
+    std::size_t slope_edges_clamped = 0;  ///< Unique edges touched by local one-sided monotonicity stiffening/projection.
+    std::size_t tail_nodes_clamped = 0;  ///< Nodes locally clamped to +/- max_correction_turns.
+    double unwrapped_min = 0.0;  ///< Minimum Stage-1 unwrapped target u_cur across active probes.
+    double unwrapped_max = 0.0;  ///< Maximum Stage-1 unwrapped target u_cur across active probes.
+    double irls_wrapped_error_rms = 0.0;  ///< Weighted circular RMS error right after Stage-2 IRLS (before guards/recenter).
+    double recenter_r_bar = 0.0;  ///< Circular mean phase residual r_bar applied by recentering.
+    double recenter_k_pick = 0.0;  ///< Global integer branch k_pick subtracted by recentering.
+    double open_anchor_dp_median = 0.0;  ///< Median final delta_phi across active open-sheet anchors.
+    double open_anchor_dp_p05 = 0.0;  ///< 5th-percentile final delta_phi across active open-sheet anchors.
+    double open_anchor_dp_p95 = 0.0;  ///< 95th-percentile final delta_phi across active open-sheet anchors.
+    double open_anchor_abs_gt_half_frac = 0.0;  ///< Fraction of active open-sheet anchors with |delta_phi| > 0.5 turns.
     bool loaded_from_file = false;  ///< True when loaded from a frozen phase_lattice.json bundle.
     std::string lattice_sha256;  ///< SHA-256 hex digest of delta_phi array file when saved or loaded.
     std::optional<std::pair<double, double>> level_band;  ///< Provenance calibration level band [L_lo, L_hi] when recorded or loaded.

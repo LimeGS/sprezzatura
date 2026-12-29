@@ -6,6 +6,34 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- **Native masked 2D Gaussian XYZ smoothing & continuous outward normal propagation (`extract-sheet`):**
+  - Added `wf::flow::smooth_grid_and_orient_normals` (`engine/include/wf/sheet_extract.hpp`,
+    `engine/src/workflow/sheet_extract.cpp`) and optional JSON config keys
+    `grid_smooth_sigma_px` (`[0, 64]`, default `0`, disabled) and
+    `orient_grid_normals` (defaults to `true` when `grid_smooth_sigma_px > 0`,
+    honors explicit `false`; incompatible with `material_fit`).
+  - Runs post-`turn_metric::refine` immediately before `xyz.npy`/`normals.npy`/TIFXYZ
+    export using exact strip-streamed separable `G_sigma(mask * XYZ) / G_sigma(mask)`,
+    centered-difference unit normal recomputation, and `< 1 GB` scratch FIFO bucketed
+    Prim MST normal orientation with strong umbilicus outward voting (`d < 0` toward
+    umbilicus/recto, `d > 0` outward/verso).
+  - Re-audits `turn_metric.export_xyz` and `turn_metric.tifxyz` on the delivered grid
+    (using `uv_normal_sign` so outward-oriented `dW/dr < 0` charts preserve consistent
+    orientation checks without weakening default `+1` strict audits) and records
+    deterministic bounded `grid_smooth` diagnostics (`uv_normal_sign`,
+    `displacement_um_*`, `negative_edges_*`, `normal_outward_fraction`,
+    `d_normal_5x_*`) in single-sheet and batch receipts.
+  - Verified with clean Release build (`sprezzatura` + `workflow_sheet_extract_test`),
+    `workflow-sheet_extract` (`control1–control15`, including `15a–15f` strip/sigma64
+    parity, inward-gradient `dW/dr < 0` strict `turn_metric`, `.npy` readback, batch
+    mode, and degenerate/Möbius/wide-band checks), independent diff review (`Grid Smooth
+    & Normal Propagation Reviewer`: `APPROVE` after resolving all 6 findings and test
+    gaps), and `make check-fast` (21/22 checks plus `docs-audit` and `bench-check`
+    passed, including `cpu-package` and `sheet-replay`; only `paths` failed pre-existing
+    on `origin/main` `398dd8b` due to tracked `benchmarks/turn_slim/*.py`);
+    GPU/full-scroll physical validation remains pending and `physical_acceptance` stays
+    `false`.
+
 - [E21](../../benchmarks/turn_slim/patch_turn.md) retains all E20 faces
   on PHerc1447 w058 and w060. Both continuous fits meet the distribution
   targets with zero new seams. Only the strict strip atlases meet the 1%

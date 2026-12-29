@@ -81,9 +81,9 @@ inline void measure(Stats &s, Vec u, Vec v, double pitch, double limit, Index id
     else
         s.add(pitch / hi, pitch * hi / area, limit, id);
 }
-inline bool disagrees(Vec a, Vec b, Vec c, Vec n0, Vec n1, Vec n2) {
+inline bool disagrees(Vec a, Vec b, Vec c, Vec n0, Vec n1, Vec n2, double normal_sign = 1.0) {
     const Vec n = cross3(diff(b, a), diff(c, a));
-    return !(dot3(n, n0) + dot3(n, n1) + dot3(n, n2) > 0);
+    return !(normal_sign * (dot3(n, n0) + dot3(n, n1) + dot3(n, n2)) > 0);
 }
 template <class Fn> void cells(const Grid &g, Index r0, Index c0, Index h, Index w, Fn fn) {
     const Index stride = g.mask.shape[1];
@@ -97,7 +97,8 @@ template <class Fn> void cells(const Grid &g, Index r0, Index c0, Index h, Index
 }
 // The optional geometry reproduces render.cpp's float32 TIFXYZ encoding.
 // Compute the origin per exported tile, including when it precedes the CT.
-inline Stats audit(const Grid &g, double pitch, double limit, const Geometry *ct = nullptr) {
+inline Stats audit(const Grid &g, double pitch, double limit, const Geometry *ct = nullptr,
+                   double normal_sign = 1.0) {
     const Index w = g.mask.shape[1], h = g.mask.shape[0];
     Vec origin{};
     double unit = 1;
@@ -128,8 +129,8 @@ inline Stats audit(const Grid &g, double pitch, double limit, const Geometry *ct
                             v = static_cast<double>(static_cast<float>(v));
                     return normal;
                 };
-                rows[y].normal_disagreements += disagrees(a, b, c, n(i), n(i + 1), n(i + w));
-                rows[y].normal_disagreements += disagrees(d, c, b, n(i + w + 1), n(i + w), n(i + 1));
+                rows[y].normal_disagreements += disagrees(a, b, c, n(i), n(i + 1), n(i + w), normal_sign);
+                rows[y].normal_disagreements += disagrees(d, c, b, n(i + w + 1), n(i + w), n(i + 1), normal_sign);
                 measure(rows[y], diff(b, a), diff(c, a), pitch, limit, 2 * i);
                 measure(rows[y], diff(c, d), diff(b, d), pitch, limit, 2 * i + 1);
             });

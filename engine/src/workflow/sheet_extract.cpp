@@ -30,6 +30,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <deque>
 #include <fstream>
 #include <limits>
 #include <list>
@@ -8432,6 +8433,569 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
     report.pixel_shift_um_p95 = percentile(abs_px, 0.95);
 }
 
+GridSmoothReport smooth_grid_and_orient_normals(Grid& grid, const GridSmoothOptions& opt,
+                                                const std::vector<Vec>* umbilicus) {
+    require_arg(std::isfinite(opt.sigma_px) && opt.sigma_px >= 0.0 && opt.sigma_px <= 64.0,
+                "grid_smooth_sigma_px must be finite and in [0, 64]");
+    require_arg(std::isfinite(opt.radial_seed_min_cos) && opt.radial_seed_min_cos >= 0.0 &&
+                    opt.radial_seed_min_cos <= 0.99,
+                "radial_seed_min_cos must be finite and in [0, 0.99]");
+    require_arg(grid.mask.shape.size() == 2, "smooth_grid_and_orient_normals requires 2D mask");
+    const std::size_t h = grid.mask.shape[0];
+    const std::size_t w = grid.mask.shape[1];
+    require_arg(w == 0 || h <= grid.mask.data.size() / w, "grid mask size mismatch");
+    const std::size_t pixels = h * w;
+    require_arg(grid.mask.data.size() == pixels, "grid mask size mismatch");
+    require_arg(pixels <= std::numeric_limits<std::size_t>::max() / 3, "grid xyz size overflow");
+    const std::vector<std::size_t> expected_vec_shape{h, w, 3};
+    require_arg(grid.xyz.shape == expected_vec_shape && grid.xyz.data.size() == pixels * 3,
+                "grid xyz shape mismatch");
+    require_arg(grid.normals.shape == expected_vec_shape && grid.normals.data.size() == pixels * 3,
+                "grid normals shape mismatch");
+    const bool has_axis = (umbilicus != nullptr && !umbilicus->empty());
+    if (has_axis) {
+        require_arg(umbilicus->size() >= 2, "umbilicus requires at least two points");
+        for (std::size_t i = 0; i < umbilicus->size(); ++i) {
+            for (double v : (*umbilicus)[i]) require_arg(std::isfinite(v), "nonfinite umbilicus point");
+            if (i > 0) {
+                require_arg((*umbilicus)[i - 1][2] < (*umbilicus)[i][2],
+                            "umbilicus Z must strictly increase");
+            }
+        }
+    }
+
+    GridSmoothReport report;
+    report.sigma_px = opt.sigma_px;
+    const bool do_smooth = opt.sigma_px > 0.0;
+    const bool do_orient = opt.orient_normals;
+    if ((!do_smooth && !do_orient) || h == 0 || w == 0) return report;
+    require(pixels <= static_cast<std::size_t>(std::numeric_limits<std::uint32_t>::max()),
+            "grid exceeds 32-bit pixel index limit for normal orientation");
+
+    const double* mp = grid.mask.data.data();
+    double* xp = grid.xyz.data.data();
+    double* np = grid.normals.data.data();
+
+    auto is_valid = [&](std::size_t pid) noexcept -> bool {
+        return mp[pid] > 0.0 &&
+               std::isfinite(xp[pid * 3 + 0]) &&
+               std::isfinite(xp[pid * 3 + 1]) &&
+               std::isfinite(xp[pid * 3 + 2]);
+    };
+    auto get_xyz = [&](std::size_t pid) noexcept -> Vec {
+        return {xp[pid * 3 + 0], xp[pid * 3 + 1], xp[pid * 3 + 2]};
+    };
+    auto get_nrm = [&](std::size_t pid) noexcept -> Vec {
+        return {np[pid * 3 + 0], np[pid * 3 + 1], np[pid * 3 + 2]};
+    };
+    auto get_unit_nrm = [&](std::size_t pid) noexcept -> Vec {
+        const Vec v = get_nrm(pid);
+        if (!(std::isfinite(v[0]) && std::isfinite(v[1]) && std::isfinite(v[2]))) return {0.0, 0.0, 0.0};
+        const double len = std::hypot(v[0], std::hypot(v[1], v[2]));
+        if (!(len > 1e-12 && std::isfinite(len))) return {0.0, 0.0, 0.0};
+        return {v[0] / len, v[1] / len, v[2] / len};
+    };
+
+    auto count_neg_edges = [&]() -> std::size_t {
+        const std::size_t max_nt = detail::surface_max_threads(16);
+        std::vector<std::size_t> tl_neg(max_nt, 0);
+        detail::parallel_chunks(h, 16, [&](std::size_t tid, std::size_t, std::size_t rb, std::size_t re) {
+            std::size_t local = 0;
+            for (std::size_t r = rb; r < re; ++r) {
+                const std::size_t row_off = r * w;
+                for (std::size_t c = 0; c < w; ++c) {
+                    const std::size_t pid = row_off + c;
+                    if (!is_valid(pid)) continue;
+                    const Vec na = get_unit_nrm(pid);
+                    if (!(norm2(na) > 0.5)) continue;
+                    if (c + 1 < w && is_valid(pid + 1)) {
+                        const Vec nb = get_unit_nrm(pid + 1);
+                        if (norm2(nb) > 0.5 && dot(na, nb) < 0.0) ++local;
+                    }
+                    if (r + 1 < h && is_valid(pid + w)) {
+                        const Vec nb = get_unit_nrm(pid + w);
+                        if (norm2(nb) > 0.5 && dot(na, nb) < 0.0) ++local;
+                    }
+                }
+            }
+            tl_neg[tid] = local;
+        });
+        std::size_t total = 0;
+        for (std::size_t v : tl_neg) total += v;
+        return total;
+    };
+
+    // Count valid pixels and 4-neighbor interior pixels per row for deterministic bounded subsampling.
+    std::vector<std::size_t> row_valid_counts(h, 0);
+    std::vector<std::size_t> row_dn_counts(h, 0);
+    detail::parallel_chunks(h, 16, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
+        for (std::size_t r = rb; r < re; ++r) {
+            const std::size_t row_off = r * w;
+            std::size_t vc = 0;
+            std::size_t dc = 0;
+            const bool interior_r = (r > 0 && r + 1 < h);
+            for (std::size_t c = 0; c < w; ++c) {
+                const std::size_t pid = row_off + c;
+                if (!is_valid(pid)) continue;
+                ++vc;
+                if (interior_r && c > 0 && c + 1 < w &&
+                    is_valid(pid - 1) && is_valid(pid + 1) &&
+                    is_valid(pid - w) && is_valid(pid + w)) {
+                    ++dc;
+                }
+            }
+            row_valid_counts[r] = vc;
+            row_dn_counts[r] = dc;
+        }
+    });
+    std::vector<std::size_t> row_valid_prefix(h, 0);
+    std::vector<std::size_t> row_dn_prefix(h, 0);
+    std::size_t total_dn_pixels = 0;
+    for (std::size_t r = 0; r < h; ++r) {
+        row_valid_prefix[r] = report.pixels_smoothed;
+        report.pixels_smoothed += row_valid_counts[r];
+        row_dn_prefix[r] = total_dn_pixels;
+        total_dn_pixels += row_dn_counts[r];
+    }
+    report.negative_edges_before = count_neg_edges();
+    if (report.pixels_smoothed == 0) {
+        report.normals_oriented = do_orient;
+        return report;
+    }
+
+    constexpr std::size_t kMaxStatSamples = 2'000'000ULL;
+    const std::size_t disp_stride = std::max<std::size_t>(
+        1, (report.pixels_smoothed + kMaxStatSamples - 1) / kMaxStatSamples);
+    const std::size_t dn_stride = std::max<std::size_t>(
+        1, (total_dn_pixels + kMaxStatSamples - 1) / kMaxStatSamples);
+
+    // 1. Exact separable masked 2D Gaussian smoothing: G_sigma(mask * XYZ) / G_sigma(mask),
+    //    executed in horizontal row strips to cap peak scratch memory below ~1 GB on 500M-px sheets.
+    if (do_smooth) {
+        const std::size_t rad = std::max<std::size_t>(
+            1, static_cast<std::size_t>(std::ceil(4.0 * opt.sigma_px)));
+        std::vector<double> kern(2 * rad + 1, 0.0);
+        for (std::size_t i = 0; i <= 2 * rad; ++i) {
+            if (i == rad) {
+                kern[i] = 1.0;
+            } else {
+                const double u = (static_cast<double>(i) - static_cast<double>(rad)) / opt.sigma_px;
+                kern[i] = std::isfinite(u) ? std::exp(-0.5 * u * u) : 0.0;
+            }
+        }
+
+        const std::size_t strip_h = std::max<std::size_t>(512, 2 * rad + 1);
+        std::vector<double> h_xyz;
+        std::vector<double> h_w;
+        std::vector<double> v_out;
+        std::vector<double> pending_tail;
+        std::size_t pending_r0 = 0;
+        std::size_t pending_rows = 0;
+        std::vector<double> disp_samples;
+        disp_samples.reserve(std::min<std::size_t>(report.pixels_smoothed, kMaxStatSamples));
+
+        for (std::size_t r0 = 0; r0 < h; r0 += strip_h) {
+            const std::size_t r1 = std::min(h, r0 + strip_h);
+            const std::size_t out_h = r1 - r0;
+            const std::size_t in0 = (r0 > rad) ? (r0 - rad) : 0;
+            const std::size_t in1 = std::min(h, r1 + rad);
+            const std::size_t in_h = in1 - in0;
+
+            h_xyz.resize(in_h * w * 3);
+            h_w.resize(in_h * w);
+            v_out.resize(out_h * w * 3);
+
+            // Horizontal unnormalized convolution over [in0, in1).
+            detail::parallel_chunks(in_h, 8, [&](std::size_t, std::size_t, std::size_t ib, std::size_t ie) {
+                for (std::size_t ir = ib; ir < ie; ++ir) {
+                    const std::size_t r = in0 + ir;
+                    const std::size_t src_row = r * w;
+                    const std::size_t dst_row = ir * w;
+                    for (std::size_t c = 0; c < w; ++c) {
+                        const std::size_t c_lo = (c > rad) ? (c - rad) : 0;
+                        const std::size_t c_hi = std::min(w - 1, c + rad);
+                        double sw = 0.0, sx = 0.0, sy = 0.0, sz = 0.0;
+                        for (std::size_t cc = c_lo; cc <= c_hi; ++cc) {
+                            const std::size_t pid = src_row + cc;
+                            if (!is_valid(pid)) continue;
+                            const double kw = kern[cc + rad - c];
+                            sw += kw;
+                            sx += kw * xp[pid * 3 + 0];
+                            sy += kw * xp[pid * 3 + 1];
+                            sz += kw * xp[pid * 3 + 2];
+                        }
+                        h_w[dst_row + c] = sw;
+                        h_xyz[(dst_row + c) * 3 + 0] = sx;
+                        h_xyz[(dst_row + c) * 3 + 1] = sy;
+                        h_xyz[(dst_row + c) * 3 + 2] = sz;
+                    }
+                }
+            });
+
+            // Vertical convolution + mask-preserving normalization over [r0, r1).
+            std::vector<std::vector<double>> row_disps(out_h);
+            detail::parallel_chunks(out_h, 8, [&](std::size_t, std::size_t, std::size_t ob, std::size_t oe) {
+                for (std::size_t or_i = ob; or_i < oe; ++or_i) {
+                    const std::size_t r = r0 + or_i;
+                    const std::size_t src_row = r * w;
+                    const std::size_t dst_row = or_i * w;
+                    const std::size_t rr_lo = (r > rad) ? (r - rad) : 0;
+                    const std::size_t rr_hi = std::min(h - 1, r + rad);
+                    std::size_t vidx = row_valid_prefix[r];
+                    const std::size_t rv_cnt = row_valid_counts[r];
+                    auto& rdisp = row_disps[or_i];
+                    if (rv_cnt > 0) {
+                        const std::size_t first_rem = vidx % disp_stride;
+                        const std::size_t first_off = (first_rem == 0) ? 0 : (disp_stride - first_rem);
+                        if (first_off < rv_cnt) {
+                            rdisp.reserve((rv_cnt - 1 - first_off) / disp_stride + 1);
+                        }
+                    }
+
+                    for (std::size_t c = 0; c < w; ++c) {
+                        const std::size_t pid = src_row + c;
+                        if (!is_valid(pid)) {
+                            v_out[(dst_row + c) * 3 + 0] = xp[pid * 3 + 0];
+                            v_out[(dst_row + c) * 3 + 1] = xp[pid * 3 + 1];
+                            v_out[(dst_row + c) * 3 + 2] = xp[pid * 3 + 2];
+                            continue;
+                        }
+                        const std::size_t cur_vidx = vidx++;
+                        double vw = 0.0, vx = 0.0, vy = 0.0, vz = 0.0;
+                        for (std::size_t rr = rr_lo; rr <= rr_hi; ++rr) {
+                            const std::size_t h_idx = (rr - in0) * w + c;
+                            const double sw = h_w[h_idx];
+                            if (!(sw > 0.0)) continue;
+                            const double kw = kern[rr + rad - r];
+                            vw += kw * sw;
+                            vx += kw * h_xyz[h_idx * 3 + 0];
+                            vy += kw * h_xyz[h_idx * 3 + 1];
+                            vz += kw * h_xyz[h_idx * 3 + 2];
+                        }
+                        double nx_v = xp[pid * 3 + 0];
+                        double ny_v = xp[pid * 3 + 1];
+                        double nz_v = xp[pid * 3 + 2];
+                        if (vw > 0.0) {
+                            const double inv_w = 1.0 / vw;
+                            nx_v = vx * inv_w;
+                            ny_v = vy * inv_w;
+                            nz_v = vz * inv_w;
+                        }
+                        v_out[(dst_row + c) * 3 + 0] = nx_v;
+                        v_out[(dst_row + c) * 3 + 1] = ny_v;
+                        v_out[(dst_row + c) * 3 + 2] = nz_v;
+                        if (cur_vidx % disp_stride == 0) {
+                            const double dx = nx_v - xp[pid * 3 + 0];
+                            const double dy = ny_v - xp[pid * 3 + 1];
+                            const double dz = nz_v - xp[pid * 3 + 2];
+                            rdisp.push_back(std::sqrt(dx * dx + dy * dy + dz * dz));
+                        }
+                    }
+                }
+            });
+
+            for (std::size_t or_i = 0; or_i < out_h; ++or_i) {
+                if (!row_disps[or_i].empty()) {
+                    disp_samples.insert(disp_samples.end(), row_disps[or_i].begin(), row_disps[or_i].end());
+                }
+            }
+
+            // Now that [in0, in1) has been consumed, safely commit previous strip's tail.
+            if (pending_rows > 0) {
+                std::copy_n(pending_tail.data(), pending_rows * w * 3, xp + pending_r0 * w * 3);
+                pending_rows = 0;
+            }
+            const std::size_t commit_end = (r1 < h) ? (r1 > rad ? (r1 - rad) : r0) : r1;
+            const std::size_t commit_rows = (commit_end > r0) ? (commit_end - r0) : 0;
+            if (commit_rows > 0) {
+                std::copy_n(v_out.data(), commit_rows * w * 3, xp + r0 * w * 3);
+            }
+            if (commit_end < r1) {
+                pending_r0 = commit_end;
+                pending_rows = r1 - commit_end;
+                pending_tail.resize(pending_rows * w * 3);
+                std::copy_n(v_out.data() + commit_rows * w * 3, pending_rows * w * 3, pending_tail.data());
+            }
+        }
+        if (pending_rows > 0) {
+            std::copy_n(pending_tail.data(), pending_rows * w * 3, xp + pending_r0 * w * 3);
+        }
+        if (!disp_samples.empty()) {
+            report.displacement_um_median = percentile(disp_samples, 0.5);
+            report.displacement_um_p95 = percentile(disp_samples, 0.95);
+        }
+
+        // 2. Recompute unit geometric normals via centered finite differences on smoothed XYZ.
+        detail::parallel_chunks(h, 16, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
+            for (std::size_t r = rb; r < re; ++r) {
+                const std::size_t row_off = r * w;
+                for (std::size_t c = 0; c < w; ++c) {
+                    const std::size_t pid = row_off + c;
+                    if (!is_valid(pid)) continue;
+                    const Vec prev_n = get_unit_nrm(pid);
+                    const Vec p = get_xyz(pid);
+                    Vec du{0.0, 0.0, 0.0}, dv{0.0, 0.0, 0.0};
+                    bool has_du = false, has_dv = false;
+                    const bool v_l = (c > 0 && is_valid(pid - 1));
+                    const bool v_r = (c + 1 < w && is_valid(pid + 1));
+                    if (v_l && v_r) {
+                        du = scale(sub(get_xyz(pid + 1), get_xyz(pid - 1)), 0.5);
+                        has_du = true;
+                    } else if (v_r) {
+                        du = sub(get_xyz(pid + 1), p);
+                        has_du = true;
+                    } else if (v_l) {
+                        du = sub(p, get_xyz(pid - 1));
+                        has_du = true;
+                    }
+                    const bool v_u = (r > 0 && is_valid(pid - w));
+                    const bool v_d = (r + 1 < h && is_valid(pid + w));
+                    if (v_u && v_d) {
+                        dv = scale(sub(get_xyz(pid + w), get_xyz(pid - w)), 0.5);
+                        has_dv = true;
+                    } else if (v_d) {
+                        dv = sub(get_xyz(pid + w), p);
+                        has_dv = true;
+                    } else if (v_u) {
+                        dv = sub(p, get_xyz(pid - w));
+                        has_dv = true;
+                    }
+                    Vec n = (norm2(prev_n) > 0.5) ? prev_n : Vec{0.0, 0.0, 1.0};
+                    if (has_du && has_dv) {
+                        const Vec cr = cross(du, dv);
+                        const double cr_len = std::hypot(cr[0], std::hypot(cr[1], cr[2]));
+                        if (cr_len > 1e-12 && std::isfinite(cr_len)) {
+                            n = {cr[0] / cr_len, cr[1] / cr_len, cr[2] / cr_len};
+                            if (norm2(prev_n) > 0.5 && dot(n, prev_n) < 0.0) {
+                                n = scale(n, -1.0);
+                            }
+                        }
+                    }
+                    np[pid * 3 + 0] = n[0];
+                    np[pid * 3 + 1] = n[1];
+                    np[pid * 3 + 2] = n[2];
+                }
+            }
+        });
+    } else {
+        // Ensure valid pixels carry finite unit normals before orientation propagation.
+        detail::parallel_chunks(h, 16, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
+            for (std::size_t r = rb; r < re; ++r) {
+                const std::size_t row_off = r * w;
+                for (std::size_t c = 0; c < w; ++c) {
+                    const std::size_t pid = row_off + c;
+                    if (!is_valid(pid)) continue;
+                    Vec n = get_unit_nrm(pid);
+                    if (!(norm2(n) > 0.5)) n = {0.0, 0.0, 1.0};
+                    np[pid * 3 + 0] = n[0];
+                    np[pid * 3 + 1] = n[1];
+                    np[pid * 3 + 2] = n[2];
+                }
+            }
+        });
+    }
+
+    // 3. Globally continuous normal orientation propagation per 4-connected component
+    //    via FIFO bucketed Maximum-Spanning-Tree (Prim) ordered by |dot(n_u, n_v)|, followed by
+    //    component-wide strong radial outward voting against the umbilicus (d < 0 toward
+    //    umbilicus/recto, d > 0 outward/verso). FIFO deques + two-state visited (2 -> 1)
+    //    keep peak scratch memory O(pixels) (~0.5 GB on 500M-px sheets).
+    bool any_radial_oriented = false;
+    if (do_orient) {
+        report.normals_oriented = true;
+        constexpr int kBuckets = 64;
+        struct PropEdge {
+            std::uint32_t u;
+            std::uint32_t v;
+        };
+        auto edge_bucket = [](double abs_cos) noexcept -> int {
+            const double d = std::sqrt(std::max(0.0, 1.0 - std::clamp(abs_cos, 0.0, 1.0)));
+            return std::clamp(static_cast<int>(d * static_cast<double>(kBuckets - 1) + 0.5), 0, kBuckets - 1);
+        };
+
+        std::vector<std::uint8_t> visited(pixels, 0);  // 0 = unvisited, 2 = active component, 1 = finalized
+        std::array<std::deque<PropEdge>, kBuckets> buckets;
+        std::deque<std::uint32_t> finalize_q;
+
+        for (std::size_t seed = 0; seed < pixels; ++seed) {
+            if (visited[seed] != 0 || !is_valid(seed)) continue;
+            int min_b = kBuckets;
+            double radial_vote = 0.0;
+            std::size_t radial_strong = 0;
+            double preserve_vote = 0.0;
+
+            auto visit_pixel = [&](std::uint32_t pid, bool flipped) {
+                visited[pid] = 2;
+                const std::size_t pid_sz = static_cast<std::size_t>(pid);
+                if (flipped) {
+                    np[pid_sz * 3 + 0] = -np[pid_sz * 3 + 0];
+                    np[pid_sz * 3 + 1] = -np[pid_sz * 3 + 1];
+                    np[pid_sz * 3 + 2] = -np[pid_sz * 3 + 2];
+                }
+                preserve_vote += flipped ? -1.0 : 1.0;
+                const Vec n = get_nrm(pid_sz);
+                if (has_axis) {
+                    const Vec p = get_xyz(pid_sz);
+                    const Vec c_ax = umbilicus_at(*umbilicus, p[2]);
+                    const double rx = p[0] - c_ax[0];
+                    const double ry = p[1] - c_ax[1];
+                    const double rn = std::hypot(rx, ry);
+                    if (rn > 1e-6) {
+                        const double proj = (n[0] * rx + n[1] * ry) / rn;
+                        if (std::abs(proj) >= opt.radial_seed_min_cos) {
+                            radial_vote += proj;
+                            ++radial_strong;
+                        }
+                    }
+                }
+                const std::size_t r = pid_sz / w;
+                const std::size_t c = pid_sz % w;
+                auto push_nb = [&](std::size_t nb) {
+                    if (visited[nb] != 0 || !is_valid(nb)) return;
+                    const double c_abs = std::abs(dot(n, get_nrm(nb)));
+                    const int b = edge_bucket(c_abs);
+                    buckets[static_cast<std::size_t>(b)].push_back(
+                        PropEdge{pid, static_cast<std::uint32_t>(nb)});
+                    if (b < min_b) min_b = b;
+                };
+                if (c > 0) push_nb(pid_sz - 1);
+                if (c + 1 < w) push_nb(pid_sz + 1);
+                if (r > 0) push_nb(pid_sz - w);
+                if (r + 1 < h) push_nb(pid_sz + w);
+            };
+
+            visit_pixel(static_cast<std::uint32_t>(seed), false);
+            while (min_b < kBuckets) {
+                auto& q = buckets[static_cast<std::size_t>(min_b)];
+                if (q.empty()) {
+                    ++min_b;
+                    continue;
+                }
+                const PropEdge e = q.front();
+                q.pop_front();
+                if (visited[e.v] != 0) continue;
+                const bool flip = dot(get_nrm(static_cast<std::size_t>(e.u)),
+                                      get_nrm(static_cast<std::size_t>(e.v))) < 0.0;
+                visit_pixel(e.v, flip);
+            }
+
+            if (radial_strong > 0) any_radial_oriented = true;
+            const bool flip_comp = (radial_strong > 0) ? (radial_vote < 0.0) : (preserve_vote < 0.0);
+            visited[seed] = 1;
+            finalize_q.push_back(static_cast<std::uint32_t>(seed));
+            while (!finalize_q.empty()) {
+                const std::size_t pid = static_cast<std::size_t>(finalize_q.front());
+                finalize_q.pop_front();
+                if (flip_comp) {
+                    const std::size_t idx = pid * 3;
+                    np[idx + 0] = -np[idx + 0];
+                    np[idx + 1] = -np[idx + 1];
+                    np[idx + 2] = -np[idx + 2];
+                }
+                const std::size_t r = pid / w;
+                const std::size_t c = pid % w;
+                auto enqueue_nb = [&](std::size_t nb) {
+                    if (visited[nb] == 2) {
+                        visited[nb] = 1;
+                        finalize_q.push_back(static_cast<std::uint32_t>(nb));
+                    }
+                };
+                if (c > 0) enqueue_nb(pid - 1);
+                if (c + 1 < w) enqueue_nb(pid + 1);
+                if (r > 0) enqueue_nb(pid - w);
+                if (r + 1 < h) enqueue_nb(pid + w);
+            }
+        }
+    }
+
+    // 4. Final diagnostics: negative edges, outward radial agreement, UV chart radial handedness,
+    //    and deterministic bounded 5 * d_normal percentiles.
+    report.negative_edges_after = count_neg_edges();
+    {
+        const std::size_t max_nt = detail::surface_max_threads(16);
+        std::vector<std::size_t> tl_out(max_nt, 0), tl_rad(max_nt, 0);
+        std::vector<double> tl_uv_rad_vote(max_nt, 0.0);
+        std::vector<std::size_t> tl_uv_rad_strong(max_nt, 0);
+        std::vector<std::vector<double>> tl_dn(max_nt);
+        detail::parallel_chunks(h, 16, [&](std::size_t tid, std::size_t, std::size_t rb, std::size_t re) {
+            std::size_t l_out = 0, l_rad = 0, l_uv_strong = 0;
+            double l_uv_vote = 0.0;
+            auto& l_dn = tl_dn[tid];
+            for (std::size_t r = rb; r < re; ++r) {
+                const std::size_t row_off = r * w;
+                const bool interior_r = (r > 0 && r + 1 < h);
+                std::size_t dn_idx = row_dn_prefix[r];
+                for (std::size_t c = 0; c < w; ++c) {
+                    const std::size_t pid = row_off + c;
+                    if (!is_valid(pid)) continue;
+                    const Vec n = get_unit_nrm(pid);
+                    if (has_axis) {
+                        const Vec p = get_xyz(pid);
+                        const Vec c_ax = umbilicus_at(*umbilicus, p[2]);
+                        const double rx = p[0] - c_ax[0];
+                        const double ry = p[1] - c_ax[1];
+                        const double rn = std::hypot(rx, ry);
+                        if (rn > 1e-6) {
+                            ++l_rad;
+                            if (n[0] * rx + n[1] * ry > 0.0) ++l_out;
+                            if (do_orient && any_radial_oriented &&
+                                r + 1 < h && c + 1 < w && is_valid(pid + 1) && is_valid(pid + w)) {
+                                const Vec gn = cross(sub(get_xyz(pid + 1), p), sub(get_xyz(pid + w), p));
+                                const double gnl = std::hypot(gn[0], std::hypot(gn[1], gn[2]));
+                                if (gnl > 1e-12 && std::isfinite(gnl)) {
+                                    const double gproj = (gn[0] * rx + gn[1] * ry) / (gnl * rn);
+                                    if (std::abs(gproj) >= opt.radial_seed_min_cos) {
+                                        l_uv_vote += gproj;
+                                        ++l_uv_strong;
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if (interior_r && c > 0 && c + 1 < w &&
+                        is_valid(pid - 1) && is_valid(pid + 1) &&
+                        is_valid(pid - w) && is_valid(pid + w)) {
+                        const std::size_t cur_dn = dn_idx++;
+                        if (cur_dn % dn_stride == 0) {
+                            const Vec dnu = scale(sub(get_unit_nrm(pid + 1), get_unit_nrm(pid - 1)), 0.5);
+                            const Vec dnv = scale(sub(get_unit_nrm(pid + w), get_unit_nrm(pid - w)), 0.5);
+                            const double dn5 = 5.0 * std::sqrt(norm2(dnu) + norm2(dnv));
+                            if (std::isfinite(dn5)) l_dn.push_back(dn5);
+                        }
+                    }
+                }
+            }
+            tl_out[tid] = l_out;
+            tl_rad[tid] = l_rad;
+            tl_uv_rad_vote[tid] = l_uv_vote;
+            tl_uv_rad_strong[tid] = l_uv_strong;
+        });
+        std::size_t tot_out = 0, tot_rad = 0, tot_dn = 0, tot_uv_strong = 0;
+        double tot_uv_vote = 0.0;
+        for (std::size_t t = 0; t < max_nt; ++t) {
+            tot_out += tl_out[t];
+            tot_rad += tl_rad[t];
+            tot_dn += tl_dn[t].size();
+            tot_uv_strong += tl_uv_rad_strong[t];
+            tot_uv_vote += tl_uv_rad_vote[t];
+        }
+        report.normal_outward_fraction =
+            (tot_rad > 0) ? (static_cast<double>(tot_out) / static_cast<double>(tot_rad)) : 0.0;
+        report.uv_normal_sign =
+            (do_orient && has_axis && any_radial_oriented && tot_uv_strong > 0 && tot_uv_vote < 0.0)
+                ? -1
+                : 1;
+        std::vector<double> all_dn;
+        all_dn.reserve(tot_dn);
+        for (auto& v : tl_dn) all_dn.insert(all_dn.end(), v.begin(), v.end());
+        if (!all_dn.empty()) {
+            report.d_normal_5x_median = percentile(all_dn, 0.5);
+            report.d_normal_5x_p95 = percentile(all_dn, 0.95);
+        }
+    }
+    return report;
+}
+
 namespace {
 
 FibreAlignReport compute_grid_distortion_report(const Grid& grid, double pitch_um,
@@ -9533,7 +10097,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 "level", "levels", "level_range", "batch_size", "write_npy", "tiff_compression_level",
                 "turn", "turn_end", "multi_turn", "flattening", "turn_metric", "material_fit", "joint_checks", "joint_tile_side", "require_mask",
                 "local_calibration", "jump_guard_turns",
-                "guide_smooth_sigma", "min_component_faces", "min_component_fraction",
+                "guide_smooth_sigma", "grid_smooth_sigma_px", "orient_grid_normals",
+                "min_component_faces", "min_component_fraction",
                 "z_range", "z_band_planes", "z_overlap_planes",
                 "ct", "ct_grid", "offsets_um", "surface_prob", "surface_prob_grid",
                 "fibres", "fibre_family", "pitch_um", "sheet_lock", "fibre_align",
@@ -9654,6 +10219,13 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
     sn_opt.require_mask = read_bool(cfg, "require_mask", false);
     sn_opt.multi_turn = read_bool(cfg, "multi_turn", false);
     sn_opt.guide_smooth_sigma = read_number(cfg, "guide_smooth_sigma", sn_opt.guide_smooth_sigma);
+    GridSmoothOptions grid_smooth_opt;
+    grid_smooth_opt.sigma_px = read_number(cfg, "grid_smooth_sigma_px", 0.0);
+    require_arg(std::isfinite(grid_smooth_opt.sigma_px) && grid_smooth_opt.sigma_px >= 0.0 &&
+                    grid_smooth_opt.sigma_px <= 64.0,
+                "grid_smooth_sigma_px must be finite and in [0, 64]");
+    grid_smooth_opt.orient_normals = read_bool(cfg, "orient_grid_normals", grid_smooth_opt.sigma_px > 0.0);
+    const bool grid_smooth_active = (grid_smooth_opt.sigma_px > 0.0 || grid_smooth_opt.orient_normals);
     sn_opt.min_component_faces = read_size(cfg, "min_component_faces", sn_opt.min_component_faces);
     sn_opt.min_component_fraction = read_number(cfg, "min_component_fraction", sn_opt.min_component_fraction);
     sn_opt.jump_guard_turns = read_number(cfg, "jump_guard_turns", 0.0);
@@ -9873,6 +10445,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
     const bool paired = cfg.has("material_fit");
     material_fit::Options fit;
     if (paired) {
+        require_arg(!grid_smooth_active,
+                    "grid_smooth_sigma_px and orient_grid_normals cannot be combined with material_fit");
         require_arg(effective_flattening == "turn-slim" && write_npy && sl_opt.enabled && sl_opt.pixel_lock,
                     "material_fit requires turn-slim, write_npy, sheet_lock and pixel_lock");
         const auto& m = cfg.at("material_fit");
@@ -10113,9 +10687,30 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             {"tether", json_num(fit.tether)}, {"normal_weight", json_num(fit.normal_weight)}});
         return Json(std::move(result));
     };
+    const std::vector<Vec>* smooth_axis =
+        (sn_opt.turn && sn_opt.turn->umbilicus.size() >= 2)
+            ? &sn_opt.turn->umbilicus
+            : (fa_opt.umbilicus.size() >= 2 ? &fa_opt.umbilicus : nullptr);
+
+    auto build_grid_smooth_json = [&](const GridSmoothReport& gs) -> Json {
+        return Json(Json::Object{
+            {"sigma_px", json_num(gs.sigma_px)},
+            {"normals_oriented", Json(gs.normals_oriented)},
+            {"uv_normal_sign", Json(Json::Number{std::to_string(gs.uv_normal_sign)})},
+            {"pixels_smoothed", json_size(gs.pixels_smoothed)},
+            {"displacement_um_median", json_num(gs.displacement_um_median)},
+            {"displacement_um_p95", json_num(gs.displacement_um_p95)},
+            {"negative_edges_before", json_size(gs.negative_edges_before)},
+            {"negative_edges_after", json_size(gs.negative_edges_after)},
+            {"normal_outward_fraction", json_num(gs.normal_outward_fraction)},
+            {"d_normal_5x_median", json_num(gs.d_normal_5x_median)},
+            {"d_normal_5x_p95", json_num(gs.d_normal_5x_p95)},
+        });
+    };
+
     auto export_sheet_dir = [&](const Path& target_dir, const ExtractedSurface& ext, Grid& g_in,
                                 Json::List& tiles_out, std::string& tif_sha_out, std::size_t stride_used,
-                                Array* material) -> Json {
+                                Array* material, GridSmoothReport* smooth_rep_out = nullptr) -> Json {
         turn_metric::Report report;
         turn_metric::Stats before, after;
         bool reverted = false;
@@ -10148,6 +10743,20 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                     report.before.triangles == report.material.triangles,
                     "turn_metric: support changed");
         }
+        double audit_normal_sign = 1.0;
+        if (grid_smooth_active) {
+            const GridSmoothReport gs_rep = smooth_grid_and_orient_normals(g_in, grid_smooth_opt, smooth_axis);
+            if (smooth_rep_out) *smooth_rep_out = gs_rep;
+            if (grid_smooth_opt.orient_normals && smooth_axis != nullptr && gs_rep.uv_normal_sign < 0) {
+                audit_normal_sign = -1.0;
+            }
+            if (audit) {
+                report.after = turn_metric::audit(g_in, pitch_um, metric_options.limit, nullptr, audit_normal_sign);
+                require(report.before.triangles == report.after.triangles &&
+                        report.before.triangles == report.material.triangles,
+                        "turn_metric: support changed");
+            }
+        }
         auto finish = [&]() {
             if (!audit) return Json{};
             require(!metric_options.strict || (report.passed() && (!paired || after.passes())),
@@ -10167,7 +10776,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             ensure_grid_chunks(g_in);
             const Path tif_dir = target_dir / "tifxyz";
             fs::create_directory(tif_dir);
-            if (audit) report.tif = turn_metric::audit(g_in, pitch_um, metric_options.limit, &ct_geo);
+            if (audit) report.tif = turn_metric::audit(g_in, pitch_um, metric_options.limit, &ct_geo, audit_normal_sign);
             export_tifxyz(tif_dir, g_in, ct_geo, ct_path, offsets, tiff_comp);
             verify_tifxyz(tif_dir);
             if (joint) tif_sha_out = artifact_hash(tif_dir);
@@ -10208,7 +10817,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                     const Path tdir = tiles_root / name / "tifxyz";
                     fs::create_directories(tdir);
                     if (audit) {
-                        auto t = turn_metric::audit(tile, pitch_um, metric_options.limit, &ct_geo);
+                        auto t = turn_metric::audit(tile, pitch_um, metric_options.limit, &ct_geo, audit_normal_sign);
                         t.worst = 2*((r0+t.worst/2/tw)*gw+c0+t.worst/2%tw)+t.worst%2;
                         report.tif.merge(t);
                     }
@@ -10554,8 +11163,9 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 Json::List tiles_lv;
                 std::string tif_sha_lv;
                 Json metric;
+                GridSmoothReport smooth_lv;
                 if (!empty_eff) {
-                    metric = export_sheet_dir(sheet_dir, ext, g_in, tiles_lv, tif_sha_lv, stride_used, material);
+                    metric = export_sheet_dir(sheet_dir, ext, g_in, tiles_lv, tif_sha_lv, stride_used, material, &smooth_lv);
                     ++sheets_complete;
                 } else {
                     ++sheets_empty;
@@ -10577,6 +11187,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                     {"partial_mesh", Json(false)},
                     {"fibre_align", build_align_json(ar_out)},
                 };
+                if (!empty_eff && grid_smooth_active) sub_rec["grid_smooth"] = build_grid_smooth_json(smooth_lv);
                 if (!empty_eff) sub_rec["turn_metric"] = metric;
                 if (!tiles_lv.empty()) sub_rec["tiles"] = Json(tiles_lv);
                 if (!empty_eff && !z_bands_lv.empty()) sub_rec["z_bands"] = Json(z_bands_lv);
@@ -10599,6 +11210,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                     {"flipped_faces", json_size(ar_out.flipped_faces)},
                     {"components", json_size(ar_out.components)},
                 };
+                if (!empty_eff && grid_smooth_active) summary["grid_smooth"] = build_grid_smooth_json(smooth_lv);
                 if (!empty_eff) summary["turn_metric"] = metric;
                 if (!tiles_lv.empty()) summary["tiles"] = Json(std::move(tiles_lv));
                 sheets_json.emplace_back(std::move(summary));
@@ -12474,7 +13086,9 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
 
     Json::List tiles_json;
     std::string tifxyz_sha256;
-    const Json metric = export_sheet_dir(stage, extracted, grid, tiles_json, tifxyz_sha256, actual_stride, &paired_xyz);
+    GridSmoothReport grid_smooth_rep;
+    const Json metric = export_sheet_dir(stage, extracted, grid, tiles_json, tifxyz_sha256,
+                                         actual_stride, &paired_xyz, &grid_smooth_rep);
 
     Json::Object input_hashes;
     for (const auto& [p, d] : pins) {
@@ -12513,6 +13127,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         {"partial_mesh", Json(partial_mesh)},
         {"fibre_align", build_align_json(align_report)},
     };
+    if (grid_smooth_active) receipt["grid_smooth"] = build_grid_smooth_json(grid_smooth_rep);
     if (!metric.is_null()) receipt["turn_metric"] = metric;
     if (joint) receipt["joint_checks"] = Json(Json::Object{
         {"require_mask",Json(sn_opt.require_mask)},{"adaptive_hv",Json(fa_opt.adaptive_hv)},

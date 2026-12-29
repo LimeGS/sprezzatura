@@ -196,6 +196,35 @@ void refine_grid_to_sheet(Grid& grid, const Array& field, const Geometry& field_
                           std::optional<double> target_level = std::nullopt,
                           double pitch_um = 0.0);
 
+/// Options controlling post-lock masked Gaussian XYZ smoothing and continuous normal propagation.
+struct GridSmoothOptions {
+    double sigma_px = 0.0;  ///< Separable masked 2D Gaussian XYZ smoothing sigma in pixels (0 disables; valid [0, 64]).
+    bool orient_normals = false;  ///< Propagate globally continuous outward normal orientation (JSON config defaults true when sigma_px > 0 unless explicitly set false).
+    double radial_seed_min_cos = 0.3;  ///< Minimum |n . r_hat| radial alignment for umbilicus outward voting in [0, 0.99].
+};
+
+/// Diagnostics produced by masked grid smoothing and continuous normal orientation.
+struct GridSmoothReport {
+    double sigma_px = 0.0;  ///< Effective Gaussian sigma in pixels.
+    bool normals_oriented = false;  ///< True when continuous normal orientation ran.
+    int uv_normal_sign = 1;  ///< Expected sign (+1 or -1) of dot(du x dv, n) after orientation (-1 when outward orientation flips an inward-wound UV chart).
+    std::size_t pixels_smoothed = 0;  ///< Valid covered grid pixels processed.
+    double displacement_um_median = 0.0;  ///< Median 3D |xyz_smooth - xyz_orig| displacement in micrometres.
+    double displacement_um_p95 = 0.0;  ///< 95th-percentile 3D displacement in micrometres.
+    std::size_t negative_edges_before = 0;  ///< Valid 4-neighbor normal pairs with dot < 0 before orientation.
+    std::size_t negative_edges_after = 0;  ///< Valid 4-neighbor normal pairs with dot < 0 after orientation.
+    double normal_outward_fraction = 0.0;  ///< Fraction of valid pixels with normals pointing away from the umbilicus (0 without axis).
+    double d_normal_5x_median = 0.0;  ///< Median 5 * sqrt(|du n|^2 + |dv n|^2) centered normal variation.
+    double d_normal_5x_p95 = 0.0;  ///< 95th-percentile 5 * sqrt(|du n|^2 + |dv n|^2) centered normal variation.
+};
+
+/// Apply exact separable masked 2D Gaussian smoothing G_sigma(mask * XYZ) / G_sigma(mask)
+/// in UV space, recompute unit geometric normals via centered finite differences, and
+/// propagate globally continuous outward normal orientation (d < 0 toward umbilicus/recto,
+/// d > 0 outward/verso) via bucketed maximum-spanning-tree traversal.
+GridSmoothReport smooth_grid_and_orient_normals(Grid& grid, const GridSmoothOptions& opt,
+                                                const std::vector<Vec>* umbilicus = nullptr);
+
 /// Run the transactional extract-sheet workflow configured by a
 /// sprezzatura-sheet-extract-v1 JSON file and publish outputs into output.
 std::string extract_sheet(const Path& config, const Path& output);

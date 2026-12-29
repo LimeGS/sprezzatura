@@ -3546,6 +3546,755 @@ void test_control14_chunk_minmax_index(const Path& root) {
     std::cout << "control14 PASS: ChunkMinMaxIndex persistence, invalidation, halo & extract_sheet parity\n";
 }
 
+void test_control15_grid_smooth_and_normal_orientation(const Path& dir) {
+    // 1. Exact 2D masked Gaussian parity (with hole + unmasked NaN) and multi-strip boundary parity (h > 512).
+    {
+        const std::size_t h = 40, w = 48;
+        Grid g;
+        g.mask = {{h, w}, std::vector<double>(h * w, 1.0), "|b1"};
+        g.xyz = {{h, w, 3}, std::vector<double>(h * w * 3, 0.0), "<f8"};
+        g.normals = {{h, w, 3}, std::vector<double>(h * w * 3, 0.0), "<f8"};
+        const double nan_v = std::numeric_limits<double>::quiet_NaN();
+        for (std::size_t r = 0; r < h; ++r) {
+            for (std::size_t c = 0; c < w; ++c) {
+                const std::size_t pid = r * w + c;
+                const bool hole = (r >= 15 && r <= 21 && c >= 18 && c <= 25);
+                if (hole) {
+                    g.mask.data[pid] = 0.0;
+                    g.xyz.data[pid * 3 + 0] = nan_v;
+                    g.xyz.data[pid * 3 + 1] = nan_v;
+                    g.xyz.data[pid * 3 + 2] = nan_v;
+                    continue;
+                }
+                const double x = static_cast<double>(c) * 8.64;
+                const double y = static_cast<double>(r) * 8.64;
+                const double z = 5.0 * std::sin(0.35 * static_cast<double>(c)) *
+                                 std::cos(0.25 * static_cast<double>(r));
+                g.xyz.data[pid * 3 + 0] = x;
+                g.xyz.data[pid * 3 + 1] = y;
+                g.xyz.data[pid * 3 + 2] = z;
+                g.normals.data[pid * 3 + 2] = 1.0;
+            }
+        }
+        const Array orig_xyz = g.xyz;
+        const double sigma = 3.0;
+        GridSmoothOptions opt;
+        opt.sigma_px = sigma;
+        opt.orient_normals = true;
+        const GridSmoothReport rep = smooth_grid_and_orient_normals(g, opt, nullptr);
+        check(rep.normals_oriented && rep.negative_edges_after == 0,
+              "control15a expected zero negative edges after smoothing");
+        check(rep.pixels_smoothed == h * w - 7 * 8, "control15a covered pixel count mismatch");
+
+        const int rad = static_cast<int>(std::ceil(4.0 * sigma));
+        const double inv_2s2 = 0.5 / (sigma * sigma);
+        double max_err = 0.0;
+        for (std::size_t r = 0; r < h; ++r) {
+            for (std::size_t c = 0; c < w; ++c) {
+                const std::size_t pid = r * w + c;
+                if (!(g.mask.data[pid] > 0.0)) {
+                    check(std::isnan(g.xyz.data[pid * 3 + 0]), "control15a unmasked pixel must stay untouched");
+                    continue;
+                }
+                double sw = 0.0, sx = 0.0, sy = 0.0, sz = 0.0;
+                for (int dr = -rad; dr <= rad; ++dr) {
+                    const int rr = static_cast<int>(r) + dr;
+                    if (rr < 0 || rr >= static_cast<int>(h)) continue;
+                    for (int dc = -rad; dc <= rad; ++dc) {
+                        const int cc = static_cast<int>(c) + dc;
+                        if (cc < 0 || cc >= static_cast<int>(w)) continue;
+                        const std::size_t q = static_cast<std::size_t>(rr) * w + static_cast<std::size_t>(cc);
+                        if (!(g.mask.data[q] > 0.0)) continue;
+                        const double kw = std::exp(-(dr * dr + dc * dc) * inv_2s2);
+                        sw += kw;
+                        sx += kw * orig_xyz.data[q * 3 + 0];
+                        sy += kw * orig_xyz.data[q * 3 + 1];
+                        sz += kw * orig_xyz.data[q * 3 + 2];
+                    }
+                }
+                max_err = std::max(max_err, std::abs(g.xyz.data[pid * 3 + 0] - sx / sw));
+                max_err = std::max(max_err, std::abs(g.xyz.data[pid * 3 + 1] - sy / sw));
+                max_err = std::max(max_err, std::abs(g.xyz.data[pid * 3 + 2] - sz / sw));
+            }
+        }
+        check(max_err < 1e-11, "control15a exact 2D masked Gaussian mismatch: " + std::to_string(max_err));
+    }
+
+    // 1b. Multi-strip boundary exactness: 3+ strips (h=1150), short final strip (h=515), and max sigma=64.
+    {
+        auto verify_strip_case = [&](std::size_t h, std::size_t w, double sigma,
+                                     const std::vector<std::pair<std::size_t, std::size_t>>& row_ranges,
+                                     double tol, const std::string& label) {
+            Grid g;
+            g.mask = {{h, w}, std::vector<double>(h * w, 1.0), "|b1"};
+            g.xyz = {{h, w, 3}, std::vector<double>(h * w * 3, 0.0), "<f8"};
+            g.normals = {{h, w, 3}, std::vector<double>(h * w * 3, 0.0), "<f8"};
+            for (std::size_t r = 0; r < h; ++r) {
+                for (std::size_t c = 0; c < w; ++c) {
+                    const std::size_t pid = r * w + c;
+                    g.xyz.data[pid * 3 + 0] = static_cast<double>(c) * 10.0 +
+                                              1.5 * std::cos(0.13 * static_cast<double>(r));
+                    g.xyz.data[pid * 3 + 1] = static_cast<double>(r) * 10.0 +
+                                              1.2 * std::sin(0.19 * static_cast<double>(c));
+                    g.xyz.data[pid * 3 + 2] = 4.0 * std::sin(0.21 * static_cast<double>(r) +
+                                                             0.17 * static_cast<double>(c));
+                    g.normals.data[pid * 3 + 2] = 1.0;
+                }
+            }
+            const Array orig_xyz = g.xyz;
+            GridSmoothOptions opt;
+            opt.sigma_px = sigma;
+            opt.orient_normals = true;
+            const GridSmoothReport rep = smooth_grid_and_orient_normals(g, opt, nullptr);
+            check(rep.negative_edges_after == 0, label + " expected 0 negative edges");
+
+            const int rad = static_cast<int>(std::ceil(4.0 * sigma));
+            const double inv_2s2 = 0.5 / (sigma * sigma);
+            double seam_err = 0.0;
+            for (const auto& [rb, re] : row_ranges) {
+                for (std::size_t r = rb; r <= re; ++r) {
+                    for (std::size_t c = 0; c < w; ++c) {
+                        const std::size_t pid = r * w + c;
+                        double sw = 0.0, sx = 0.0, sy = 0.0, sz = 0.0;
+                        for (int dr = -rad; dr <= rad; ++dr) {
+                            const int rr = static_cast<int>(r) + dr;
+                            if (rr < 0 || rr >= static_cast<int>(h)) continue;
+                            for (int dc = -rad; dc <= rad; ++dc) {
+                                const int cc = static_cast<int>(c) + dc;
+                                if (cc < 0 || cc >= static_cast<int>(w)) continue;
+                                const std::size_t q = static_cast<std::size_t>(rr) * w + static_cast<std::size_t>(cc);
+                                const double kw = std::exp(-(dr * dr + dc * dc) * inv_2s2);
+                                sw += kw;
+                                sx += kw * orig_xyz.data[q * 3 + 0];
+                                sy += kw * orig_xyz.data[q * 3 + 1];
+                                sz += kw * orig_xyz.data[q * 3 + 2];
+                            }
+                        }
+                        const double rx = sx / sw, ry = sy / sw, rz = sz / sw;
+                        seam_err = std::max(seam_err, std::abs(g.xyz.data[pid * 3 + 0] - rx) / std::max(1.0, std::abs(rx)));
+                        seam_err = std::max(seam_err, std::abs(g.xyz.data[pid * 3 + 1] - ry) / std::max(1.0, std::abs(ry)));
+                        seam_err = std::max(seam_err, std::abs(g.xyz.data[pid * 3 + 2] - rz) / std::max(1.0, std::abs(rz)));
+                    }
+                }
+            }
+            std::ostringstream oss;
+            oss << std::scientific << seam_err;
+            check(seam_err < tol, label + " relative seam error: " + oss.str());
+        };
+        // 3 strips (0..512, 512..1024, 1024..1150) exercising middle-strip commit + re-stage.
+        verify_strip_case(1150, 24, 4.0, {{490, 535}, {1000, 1045}}, 1e-11, "control15b_3strip");
+        // Short final strip (out_h = 3 < rad = 16).
+        verify_strip_case(515, 20, 4.0, {{495, 514}}, 1e-11, "control15b_short_tail");
+        // Max sigma = 64.0 (rad = 256, strip_h = 513).
+        verify_strip_case(540, 10, 64.0, {{505, 539}}, 1e-10, "control15b_sigma64");
+    }
+
+    // 2. High-frequency radial jitter suppression on R=1500 um cylinder (d_normal_5x: >0.30 -> <0.05),
+    //    explicit orient_normals=false behavior, and S-fold overhang continuity.
+    {
+        const std::size_t h = 160, w = 200;
+        const double R = 1500.0;
+        const double pitch = 8.64;
+        const std::vector<Vec> axis{{0.0, 0.0, 0.0}, {0.0, 0.0, 2000.0}};
+
+        Grid g_jit;
+        g_jit.mask = {{h, w}, std::vector<double>(h * w, 1.0), "|b1"};
+        g_jit.xyz = {{h, w, 3}, std::vector<double>(h * w * 3, 0.0), "<f8"};
+        g_jit.normals = {{h, w, 3}, std::vector<double>(h * w * 3, 0.0), "<f8"};
+        for (std::size_t r = 0; r < h; ++r) {
+            const double z = static_cast<double>(r) * pitch;
+            for (std::size_t c = 0; c < w; ++c) {
+                const std::size_t pid = r * w + c;
+                const double th = (static_cast<double>(c) * pitch) / R;
+                // Deterministic pseudo-random +/- 3.5 um sandpaper jitter like pixel_lock noise.
+                const std::uint64_t hsh = (pid * 6364136223846793005ULL + 1442695040888963407ULL) >> 33;
+                const double jitter = (static_cast<double>(hsh % 1001) / 500.0 - 1.0) * 3.5;
+                const double rad_p = R + jitter;
+                g_jit.xyz.data[pid * 3 + 0] = rad_p * std::cos(th);
+                g_jit.xyz.data[pid * 3 + 1] = rad_p * std::sin(th);
+                g_jit.xyz.data[pid * 3 + 2] = z;
+            }
+        }
+        // Compute unsmoothed centered-difference normals to measure raw 5 * d_normal.
+        for (std::size_t r = 0; r < h; ++r) {
+            for (std::size_t c = 0; c < w; ++c) {
+                const std::size_t pid = r * w + c;
+                const std::size_t cl = c > 0 ? c - 1 : c;
+                const std::size_t cr = c + 1 < w ? c + 1 : c;
+                const std::size_t ru = r > 0 ? r - 1 : r;
+                const std::size_t rd = r + 1 < h ? r + 1 : r;
+                const Vec du{
+                    g_jit.xyz.data[(r * w + cr) * 3 + 0] - g_jit.xyz.data[(r * w + cl) * 3 + 0],
+                    g_jit.xyz.data[(r * w + cr) * 3 + 1] - g_jit.xyz.data[(r * w + cl) * 3 + 1],
+                    g_jit.xyz.data[(r * w + cr) * 3 + 2] - g_jit.xyz.data[(r * w + cl) * 3 + 2],
+                };
+                const Vec dv{
+                    g_jit.xyz.data[(rd * w + c) * 3 + 0] - g_jit.xyz.data[(ru * w + c) * 3 + 0],
+                    g_jit.xyz.data[(rd * w + c) * 3 + 1] - g_jit.xyz.data[(ru * w + c) * 3 + 1],
+                    g_jit.xyz.data[(rd * w + c) * 3 + 2] - g_jit.xyz.data[(ru * w + c) * 3 + 2],
+                };
+                Vec n{du[1] * dv[2] - du[2] * dv[1], du[2] * dv[0] - du[0] * dv[2], du[0] * dv[1] - du[1] * dv[0]};
+                const double len = std::hypot(n[0], std::hypot(n[1], n[2]));
+                if (len > 1e-12) {
+                    n[0] /= len; n[1] /= len; n[2] /= len;
+                }
+                // Deliberately invert ~35% of normals (including seed pixel 0) to test propagation.
+                const double sgn = (pid == 0 || (pid % 3 == 0)) ? -1.0 : 1.0;
+                g_jit.normals.data[pid * 3 + 0] = sgn * n[0];
+                g_jit.normals.data[pid * 3 + 1] = sgn * n[1];
+                g_jit.normals.data[pid * 3 + 2] = sgn * n[2];
+            }
+        }
+        const Array orig_xyz_jit = g_jit.xyz;
+
+        Grid g_raw = g_jit;
+        GridSmoothOptions opt_orient;
+        opt_orient.sigma_px = 0.0;
+        opt_orient.orient_normals = true;
+        const GridSmoothReport rep_raw = smooth_grid_and_orient_normals(g_raw, opt_orient, &axis);
+        check(g_raw.xyz.data == orig_xyz_jit.data, "control15c orient-only must not modify XYZ");
+        check(rep_raw.displacement_um_median == 0.0, "control15c orient-only displacement must be 0");
+        check(rep_raw.negative_edges_before > 1000, "control15c expected injected flipped edges");
+        check(rep_raw.negative_edges_after == 0, "control15c orient-only must eliminate negative edges");
+        check(rep_raw.normal_outward_fraction > 0.99, "control15c outward vote failed");
+        check(rep_raw.d_normal_5x_median > 0.30,
+              "control15c raw jittered d_normal_5x expected >0.30, got " + std::to_string(rep_raw.d_normal_5x_median));
+
+        // Explicit orient_normals=false with sigma>0 must NOT run MST orientation.
+        Grid g_noor = g_jit;
+        GridSmoothOptions opt_noor;
+        opt_noor.sigma_px = 4.0;
+        opt_noor.orient_normals = false;
+        const GridSmoothReport rep_noor = smooth_grid_and_orient_normals(g_noor, opt_noor, &axis);
+        check(!rep_noor.normals_oriented, "control15c orient_normals=false must stay false");
+        check(rep_noor.uv_normal_sign == 1, "control15c orient_normals=false must keep uv_normal_sign=1");
+        check(rep_noor.negative_edges_after > 1000,
+              "control15c orient_normals=false should preserve locally flipped signs");
+
+        GridSmoothOptions opt_s8;
+        opt_s8.sigma_px = 8.0;
+        opt_s8.orient_normals = true;
+        const GridSmoothReport rep_s8 = smooth_grid_and_orient_normals(g_jit, opt_s8, &axis);
+        check(rep_s8.negative_edges_after == 0, "control15c sigma=8 expected 0 negative edges");
+        check(rep_s8.normal_outward_fraction > 0.999,
+              "control15c sigma=8 expected outward normals, got " + std::to_string(rep_s8.normal_outward_fraction));
+        check(rep_s8.d_normal_5x_median < 0.05,
+              "control15c sigma=8 d_normal_5x should drop near physical ~0.03, got " +
+                  std::to_string(rep_s8.d_normal_5x_median));
+        // Measure interior displacement (outside the 4*sigma=32 px free boundary halo) and overall median.
+        std::vector<double> interior_disp;
+        for (std::size_t r = 32; r + 32 < h; ++r) {
+            for (std::size_t c = 32; c + 32 < w; ++c) {
+                const std::size_t pid = r * w + c;
+                const double dx = g_jit.xyz.data[pid * 3 + 0] - orig_xyz_jit.data[pid * 3 + 0];
+                const double dy = g_jit.xyz.data[pid * 3 + 1] - orig_xyz_jit.data[pid * 3 + 1];
+                const double dz = g_jit.xyz.data[pid * 3 + 2] - orig_xyz_jit.data[pid * 3 + 2];
+                interior_disp.push_back(std::sqrt(dx * dx + dy * dy + dz * dz));
+            }
+        }
+        const double int_disp_med = percentile(interior_disp, 0.5);
+        check(int_disp_med < 3.5, "control15c sigma=8 interior median displacement too large: " +
+                                      std::to_string(int_disp_med));
+        check(rep_s8.displacement_um_median < 6.0,
+              "control15c sigma=8 overall median displacement too large: " +
+                  std::to_string(rep_s8.displacement_um_median));
+
+        // 2b. S-fold overhang test: normal bends backward in middle of strip so per-pixel radial sign
+        //     would flip, yet MST propagation must keep 0 negative edges and outward open majority.
+        Grid g_sfold;
+        const std::size_t sh = 24, sw = 96;
+        g_sfold.mask = {{sh, sw}, std::vector<double>(sh * sw, 1.0), "|b1"};
+        g_sfold.xyz = {{sh, sw, 3}, std::vector<double>(sh * sw * 3, 0.0), "<f8"};
+        g_sfold.normals = {{sh, sw, 3}, std::vector<double>(sh * sw * 3, 0.0), "<f8"};
+        for (std::size_t c = 0; c < sw; ++c) {
+            const double t = static_cast<double>(c) / static_cast<double>(sw - 1);
+            // Smooth S-curve in (r, theta) that briefly reverses orientation in the middle fold.
+            const double th = -0.35 + 0.70 * t - 0.14 * std::sin(2.0 * kPi * std::clamp((t - 0.35) / 0.30, 0.0, 1.0));
+            const double rr = 400.0 + 40.0 * std::sin(kPi * std::clamp((t - 0.35) / 0.30, 0.0, 1.0));
+            for (std::size_t r = 0; r < sh; ++r) {
+                const std::size_t pid = r * sw + c;
+                g_sfold.xyz.data[pid * 3 + 0] = rr * std::cos(th);
+                g_sfold.xyz.data[pid * 3 + 1] = rr * std::sin(th);
+                g_sfold.xyz.data[pid * 3 + 2] = static_cast<double>(r) * 10.0;
+                g_sfold.normals.data[pid * 3 + 0] = ((c % 4 == 0) ? -1.0 : 1.0) * std::cos(th);
+                g_sfold.normals.data[pid * 3 + 1] = ((c % 4 == 0) ? -1.0 : 1.0) * std::sin(th);
+            }
+        }
+        GridSmoothOptions opt_sf;
+        opt_sf.sigma_px = 1.5;
+        opt_sf.orient_normals = true;
+        const GridSmoothReport rep_sf = smooth_grid_and_orient_normals(g_sfold, opt_sf, &axis);
+        check(rep_sf.negative_edges_after == 0, "control15d S-fold must maintain 0 negative edges");
+        check(rep_sf.normal_outward_fraction > 0.65 && rep_sf.normal_outward_fraction < 0.95,
+              "control15d S-fold expected outward majority with inward overhang, got " +
+                  std::to_string(rep_sf.normal_outward_fraction));
+        std::cout << "control15a-d PASS: d_normal_5x " << rep_raw.d_normal_5x_median
+                  << " -> " << rep_s8.d_normal_5x_median
+                  << " (int_disp=" << int_disp_med
+                  << ", neg_edges " << rep_raw.negative_edges_before << " -> " << rep_s8.negative_edges_after
+                  << ", sfold_out=" << rep_sf.normal_outward_fraction << ")\n";
+    }
+
+    // 3. End-to-end extract_sheet integration (dW/dr > 0, inward dW/dr < 0 + turn_metric strict,
+    //    npy readback verification, orient_grid_normals=false / alone, batch mode, validation).
+    {
+        const Path sub = dir / "grid_smooth_e2e";
+        fs::create_directories(sub);
+        const std::size_t nz = 24, ny = 36, nx = 36;
+        const double sp = 10.0;
+        const double cx = 18.0 * sp, cy = 18.0 * sp;
+        Array fld_pos{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+        Array fld_neg{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+        Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 30.0), "<u1"};
+        for (std::size_t y = 0; y < ny; ++y) {
+            for (std::size_t x = 0; x < nx; ++x) {
+                const double dx = static_cast<double>(x) * sp - cx;
+                const double dy = static_cast<double>(y) * sp - cy;
+                const double rr = std::hypot(dx, dy);
+                const double th = std::atan2(dy, dx);
+                const double wv_pos = -12.0 + rr / 22.0 + th / (2.0 * kPi);
+                const double wv_neg = 12.0 - rr / 22.0 + th / (2.0 * kPi);
+                const double d8 = std::abs(wv_pos - (-8.0 + th / (2.0 * kPi)));
+                const double ctv = d8 < 0.25 ? 200.0 : 30.0;
+                for (std::size_t z = 0; z < nz; ++z) {
+                    const std::size_t idx = (z * ny + y) * nx + x;
+                    fld_pos.data[idx] = wv_pos;
+                    fld_neg.data[idx] = wv_neg;
+                    ct.data[idx] = ctv;
+                }
+            }
+        }
+        save_array(sub / "field.npy", fld_pos);
+        save_array(sub / "field_neg.npy", fld_neg);
+        save_array(sub / "ct.npy", ct, "<u1");
+
+        auto write_cfg = [&](const Path& p, const std::string& fld_name, const std::string& level_spec,
+                             const std::string& extra) {
+            std::ofstream f(p);
+            f << "{\n"
+              << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+              << "  \"field\": \"" << fld_name << "\", \"ct\": \"ct.npy\",\n"
+              << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+              << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+              << "  \"sheet_step\": 1.0, " << level_spec << ",\n"
+              << "  \"turn\": {\"umbilicus\": [[" << cx << "," << cy << ",0],[" << cx << "," << cy << ","
+              << (static_cast<double>(nz - 1) * sp) << "]], \"h\": 1, \"phase\": 0},\n"
+              << "  \"flattening\": \"turn-slim\", \"require_mask\": false,\n"
+              << "  \"pitch_um\": 10.0, \"offsets_um\": [-10.0, 0.0, 10.0],\n"
+              << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.25}"
+              << extra << "\n}\n";
+        };
+
+        auto verify_exported_npy = [&](const Path& out_dir, const Json& gs, const std::string& tag) {
+            const Array xyz = load_array(out_dir / "xyz.npy");
+            const Array nrm = load_array(out_dir / "normals.npy");
+            const Array msk = load_array(out_dir / "mask.npy");
+            const std::size_t gh = msk.shape[0];
+            const std::size_t gw = msk.shape[1];
+            std::size_t valid_cnt = 0, neg_edges = 0, rad_cnt = 0, out_cnt = 0;
+            std::vector<double> dn_vals;
+            auto unit_n = [&](std::size_t pid) -> Vec {
+                const double nx_v = nrm.data[pid * 3 + 0];
+                const double ny_v = nrm.data[pid * 3 + 1];
+                const double nz_v = nrm.data[pid * 3 + 2];
+                const double len = std::hypot(nx_v, std::hypot(ny_v, nz_v));
+                check(std::abs(len - 1.0) < 1e-6, tag + " non-unit exported normal");
+                return {nx_v / len, ny_v / len, nz_v / len};
+            };
+            for (std::size_t r = 0; r < gh; ++r) {
+                for (std::size_t c = 0; c < gw; ++c) {
+                    const std::size_t pid = r * gw + c;
+                    if (!(msk.data[pid] > 0.0)) continue;
+                    ++valid_cnt;
+                    const Vec na = unit_n(pid);
+                    const double rx = xyz.data[pid * 3 + 0] - cx;
+                    const double ry = xyz.data[pid * 3 + 1] - cy;
+                    if (std::hypot(rx, ry) > 1e-6) {
+                        ++rad_cnt;
+                        if (na[0] * rx + na[1] * ry > 0.0) ++out_cnt;
+                    }
+                    if (c + 1 < gw && msk.data[pid + 1] > 0.0) {
+                        const Vec nb = unit_n(pid + 1);
+                        if (na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2] < 0.0) ++neg_edges;
+                    }
+                    if (r + 1 < gh && msk.data[pid + gw] > 0.0) {
+                        const Vec nb = unit_n(pid + gw);
+                        if (na[0] * nb[0] + na[1] * nb[1] + na[2] * nb[2] < 0.0) ++neg_edges;
+                    }
+                    if (r > 0 && r + 1 < gh && c > 0 && c + 1 < gw &&
+                        msk.data[pid - 1] > 0.0 && msk.data[pid + 1] > 0.0 &&
+                        msk.data[pid - gw] > 0.0 && msk.data[pid + gw] > 0.0) {
+                        const Vec nl = unit_n(pid - 1), nr = unit_n(pid + 1);
+                        const Vec nu = unit_n(pid - gw), nd = unit_n(pid + gw);
+                        double s2 = 0.0;
+                        for (int k = 0; k < 3; ++k) {
+                            const double d1 = 0.5 * (nr[k] - nl[k]);
+                            const double d2 = 0.5 * (nd[k] - nu[k]);
+                            s2 += d1 * d1 + d2 * d2;
+                        }
+                        dn_vals.push_back(5.0 * std::sqrt(s2));
+                    }
+                }
+            }
+            check(valid_cnt == gs.at("pixels_smoothed").size_value(),
+                  tag + " pixels_smoothed mismatch vs xyz/mask readback");
+            check(neg_edges == gs.at("negative_edges_after").size_value(),
+                  tag + " negative_edges_after mismatch vs normals.npy readback");
+            const double out_frac = rad_cnt > 0 ? static_cast<double>(out_cnt) / static_cast<double>(rad_cnt) : 0.0;
+            check(std::abs(out_frac - gs.at("normal_outward_fraction").number()) < 1e-6,
+                  tag + " normal_outward_fraction mismatch vs readback");
+            if (!dn_vals.empty()) {
+                const double med_dn = percentile(dn_vals, 0.5);
+                check(std::abs(med_dn - gs.at("d_normal_5x_median").number()) < 1e-6,
+                      tag + " d_normal_5x_median mismatch vs readback");
+            }
+        };
+
+        // 3a) Default disabled omits grid_smooth.
+        const Path cfg_default = sub / "cfg_default.json";
+        write_cfg(cfg_default, "field.npy", "\"level\": -8", "");
+        const Json r_def = parse_json(extract_sheet(cfg_default, sub / "out_default"));
+        check(!r_def.has("grid_smooth"), "control15e default receipt must omit grid_smooth");
+
+        // 3b) dW/dr > 0 with grid_smooth_sigma_px=4.0 + readback parity against receipt.
+        const Path cfg_sm = sub / "cfg_smooth.json";
+        write_cfg(cfg_sm, "field.npy", "\"level\": -8", ",\n  \"grid_smooth_sigma_px\": 4.0");
+        const Path out_sm = sub / "out_smooth";
+        const Json r_sm = parse_json(extract_sheet(cfg_sm, out_sm));
+        check(r_sm.has("grid_smooth"), "control15e receipt missing grid_smooth");
+        const auto& gs = r_sm.at("grid_smooth");
+        check(std::abs(gs.at("sigma_px").number() - 4.0) < 1e-12, "control15e sigma_px mismatch");
+        check(gs.at("normals_oriented").boolean(), "control15e normals_oriented should default true");
+        check(gs.at("uv_normal_sign").integer() == 1, "control15e dW/dr>0 expected uv_normal_sign=1");
+        check(gs.at("negative_edges_after").size_value() == 0, "control15e negative_edges_after must be 0");
+        check(gs.at("normal_outward_fraction").number() > 0.95,
+              "control15e normal_outward_fraction expected >0.95");
+        check(r_sm.at("turn_metric").at("export_xyz").at("normal_disagreements").size_value() == 0,
+              "control15e export_xyz normal_disagreements must be 0");
+        check(r_sm.at("turn_metric").at("tifxyz").at("normal_disagreements").size_value() == 0,
+              "control15e tifxyz normal_disagreements must be 0");
+        verify_exported_npy(out_sm, gs, "control15e_pos");
+
+        // 3c) Explicit orient_grid_normals=false with sigma>0, and orient_grid_normals=true alone.
+        const Path cfg_noor = sub / "cfg_noor.json";
+        write_cfg(cfg_noor, "field.npy", "\"level\": -8",
+                  ",\n  \"grid_smooth_sigma_px\": 4.0,\n  \"orient_grid_normals\": false");
+        const Json r_noor = parse_json(extract_sheet(cfg_noor, sub / "out_noor"));
+        check(r_noor.has("grid_smooth") && !r_noor.at("grid_smooth").at("normals_oriented").boolean(),
+              "control15e explicit orient_grid_normals=false must be honored");
+        check(r_noor.at("grid_smooth").at("uv_normal_sign").integer() == 1,
+              "control15e orient_grid_normals=false must report uv_normal_sign=1");
+
+        const Path cfg_oronly = sub / "cfg_oronly.json";
+        write_cfg(cfg_oronly, "field.npy", "\"level\": -8", ",\n  \"orient_grid_normals\": true");
+        const Json r_oronly = parse_json(extract_sheet(cfg_oronly, sub / "out_oronly"));
+        check(r_oronly.has("grid_smooth") &&
+                  r_oronly.at("grid_smooth").at("sigma_px").number() == 0.0 &&
+                  r_oronly.at("grid_smooth").at("normals_oriented").boolean() &&
+                  r_oronly.at("grid_smooth").at("displacement_um_median").number() == 0.0 &&
+                  r_oronly.at("grid_smooth").at("negative_edges_after").size_value() == 0,
+              "control15e orient_grid_normals-only check failed");
+
+        // 3d) Inward-gradient (dW/dr < 0) + turn-slim + turn_metric strict: true!
+        const Path cfg_neg_or = sub / "cfg_neg_orient.json";
+        write_cfg(cfg_neg_or, "field_neg.npy", "\"level\": 8",
+                  ",\n  \"orient_grid_normals\": true,\n  \"turn_metric\": {\"limit\": 0.35, \"strict\": true}");
+        const Path out_neg_or = sub / "out_neg_orient";
+        const Json r_neg_or = parse_json(extract_sheet(cfg_neg_or, out_neg_or));
+        check(r_neg_or.at("turn_metric").at("passed").boolean(),
+              "control15e dW/dr<0 orient-only strict turn_metric must pass");
+        check(r_neg_or.at("turn_metric").at("export_xyz").at("normal_disagreements").size_value() == 0 &&
+                  r_neg_or.at("turn_metric").at("tifxyz").at("normal_disagreements").size_value() == 0,
+              "control15e dW/dr<0 orient-only normal_disagreements must be 0");
+        check(r_neg_or.at("grid_smooth").at("uv_normal_sign").integer() == -1,
+              "control15e dW/dr<0 expected uv_normal_sign=-1");
+        check(r_neg_or.at("grid_smooth").at("normal_outward_fraction").number() > 0.95,
+              "control15e dW/dr<0 normals must face outward");
+        verify_exported_npy(out_neg_or, r_neg_or.at("grid_smooth"), "control15e_neg_or");
+
+        // Inward-gradient with gentle sigma=0.5 passes strict turn_metric with 0 normal_disagreements.
+        const Path cfg_neg_sm_strict = sub / "cfg_neg_smooth_strict.json";
+        write_cfg(cfg_neg_sm_strict, "field_neg.npy", "\"level\": 8",
+                  ",\n  \"grid_smooth_sigma_px\": 0.5,\n  \"orient_grid_normals\": true,"
+                  "\n  \"turn_metric\": {\"limit\": 0.50, \"strict\": true}");
+        const Path out_neg_sm_strict = sub / "out_neg_smooth_strict";
+        const Json r_neg_sm_strict = parse_json(extract_sheet(cfg_neg_sm_strict, out_neg_sm_strict));
+        check(r_neg_sm_strict.at("turn_metric").at("passed").boolean(),
+              "control15e dW/dr<0 sigma=0.5 strict turn_metric must pass");
+        check(r_neg_sm_strict.at("turn_metric").at("export_xyz").at("normal_disagreements").size_value() == 0 &&
+                  r_neg_sm_strict.at("turn_metric").at("tifxyz").at("normal_disagreements").size_value() == 0,
+              "control15e dW/dr<0 sigma=0.5 normal_disagreements must be 0");
+        check(r_neg_sm_strict.at("grid_smooth").at("uv_normal_sign").integer() == -1 &&
+                  r_neg_sm_strict.at("grid_smooth").at("displacement_um_median").number() > 0.0,
+              "control15e dW/dr<0 sigma=0.5 expected uv_normal_sign=-1 and positive smoothing displacement");
+        verify_exported_npy(out_neg_sm_strict, r_neg_sm_strict.at("grid_smooth"), "control15e_neg_sm_strict");
+
+        // Inward-gradient with larger sigma=2.0 has 0 normal_disagreements and 0 singular faces,
+        // while honestly reporting boundary shrinkage in turn_metric.export_xyz.
+        const Path cfg_neg_sm = sub / "cfg_neg_smooth.json";
+        write_cfg(cfg_neg_sm, "field_neg.npy", "\"level\": 8",
+                  ",\n  \"grid_smooth_sigma_px\": 2.0,\n  \"orient_grid_normals\": true,"
+                  "\n  \"turn_metric\": {\"limit\": 0.50, \"strict\": false}");
+        const Path out_neg_sm = sub / "out_neg_smooth";
+        const Json r_neg_sm = parse_json(extract_sheet(cfg_neg_sm, out_neg_sm));
+        check(r_neg_sm.at("turn_metric").at("export_xyz").at("normal_disagreements").size_value() == 0 &&
+                  r_neg_sm.at("turn_metric").at("tifxyz").at("normal_disagreements").size_value() == 0 &&
+                  r_neg_sm.at("turn_metric").at("export_xyz").at("singular").size_value() == 0,
+              "control15e dW/dr<0 sigma=2.0 normal_disagreements and singular must be 0");
+        check(r_neg_sm.at("grid_smooth").at("uv_normal_sign").integer() == -1 &&
+                  r_neg_sm.at("grid_smooth").at("normal_outward_fraction").number() > 0.95,
+              "control15e dW/dr<0 sigma=2.0 expected uv_normal_sign=-1 and outward normals");
+        verify_exported_npy(out_neg_sm, r_neg_sm.at("grid_smooth"), "control15e_neg_sm");
+
+        // 3e) Batch mode with nonempty + empty levels.
+        const Path cfg_batch = sub / "cfg_batch.json";
+        write_cfg(cfg_batch, "field.npy", "\"levels\": [-8, 50]", ",\n  \"grid_smooth_sigma_px\": 2.0");
+        const Path out_batch = sub / "out_batch";
+        const Json r_batch = parse_json(extract_sheet(cfg_batch, out_batch));
+        const auto& b_sheets = r_batch.at("sheets").array();
+        check(b_sheets.size() == 2, "control15e batch expected 2 sheets");
+        check(b_sheets[0].at("status").str() == "COMPLETE" && b_sheets[0].has("grid_smooth") &&
+                  b_sheets[0].at("grid_smooth").at("negative_edges_after").size_value() == 0,
+              "control15e batch nonempty summary missing valid grid_smooth");
+        check(b_sheets[1].at("status").str() == "EMPTY" && !b_sheets[1].has("grid_smooth"),
+              "control15e batch empty summary must omit grid_smooth");
+        const Json sub0 = read_json(out_batch / "sheet-0000" / "SHEET-EXTRACT.json");
+        const Json sub1 = read_json(out_batch / "sheet-0001" / "SHEET-EXTRACT.json");
+        check(sub0.has("grid_smooth") && !sub1.has("grid_smooth"),
+              "control15e batch per-sheet receipts grid_smooth mismatch");
+        verify_exported_npy(out_batch / "sheet-0000", sub0.at("grid_smooth"), "control15e_batch0");
+
+        // 3f) Validation rejections (CLI JSON + direct C++ API).
+        auto expect_cfg_throw = [&](const std::string& name, const std::string& extra) {
+            const Path cp = sub / (name + ".json");
+            write_cfg(cp, "field.npy", "\"level\": -8", extra);
+            bool threw = false;
+            try {
+                (void)extract_sheet(cp, sub / ("out_" + name));
+            } catch (const std::invalid_argument&) {
+                threw = true;
+            }
+            check(threw, "control15e expected invalid_argument for " + name);
+        };
+        expect_cfg_throw("bad_neg_sigma", ",\n  \"grid_smooth_sigma_px\": -1.0");
+        expect_cfg_throw("bad_big_sigma", ",\n  \"grid_smooth_sigma_px\": 64.5");
+        expect_cfg_throw("bad_sigma_mat", ",\n  \"grid_smooth_sigma_px\": 4.0,\n  \"material_fit\": {}");
+        expect_cfg_throw("bad_orient_mat", ",\n  \"orient_grid_normals\": true,\n  \"material_fit\": {}");
+
+        auto expect_api_throw = [&](Grid g_bad, GridSmoothOptions o_bad, const std::string& label) {
+            bool threw = false;
+            try {
+                (void)smooth_grid_and_orient_normals(g_bad, o_bad, nullptr);
+            } catch (const std::invalid_argument&) {
+                threw = true;
+            }
+            check(threw, "control15e API expected invalid_argument for " + label);
+        };
+        Grid tiny_g;
+        tiny_g.mask = {{2, 2}, std::vector<double>(4, 1.0), "|b1"};
+        tiny_g.xyz = {{2, 2, 3}, std::vector<double>(12, 0.0), "<f8"};
+        tiny_g.normals = {{2, 2, 3}, std::vector<double>(12, 0.0), "<f8"};
+        expect_api_throw(tiny_g, {std::numeric_limits<double>::quiet_NaN(), true, 0.3}, "NaN sigma");
+        expect_api_throw(tiny_g, {std::numeric_limits<double>::infinity(), true, 0.3}, "+inf sigma");
+        expect_api_throw(tiny_g, {65.0, true, 0.3}, "sigma > 64");
+        expect_api_throw(tiny_g, {1.0, true, 1.0}, "radial_seed_min_cos > 0.99");
+        Grid ovf_g = tiny_g;
+        ovf_g.mask.shape = {std::numeric_limits<std::size_t>::max() / 2, 4};
+        expect_api_throw(ovf_g, {1.0, true, 0.3}, "h*w overflow");
+        std::cout << "control15e PASS: extract_sheet e2e (+/-/batch/readback/validation)\n";
+    }
+
+    // 4. Degenerate, numerical, and topological boundary cases (control15f).
+    {
+        const double nan_v = std::numeric_limits<double>::quiet_NaN();
+        const std::vector<Vec> axis{{0.0, 0.0, -100.0}, {0.0, 0.0, 500.0}};
+
+        // 4a) h==1, w==1, h<rad, pixels_smoothed==0, disabled no-op bit-exactness.
+        for (const auto& [dh, dw] : std::vector<std::pair<std::size_t, std::size_t>>{{1, 20}, {20, 1}, {5, 5}}) {
+            Grid g;
+            g.mask = {{dh, dw}, std::vector<double>(dh * dw, 1.0), "|b1"};
+            g.xyz = {{dh, dw, 3}, std::vector<double>(dh * dw * 3, 0.0), "<f8"};
+            g.normals = {{dh, dw, 3}, std::vector<double>(dh * dw * 3, 0.0), "<f8"};
+            for (std::size_t i = 0; i < dh * dw; ++i) {
+                g.xyz.data[i * 3 + 0] = 100.0 + static_cast<double>(i % dw) * 10.0;
+                g.xyz.data[i * 3 + 1] = static_cast<double>(i / dw) * 10.0;
+                g.xyz.data[i * 3 + 2] = 5.0 * std::sin(0.3 * static_cast<double>(i));
+                g.normals.data[i * 3 + 0] = (i % 2 == 0) ? 1.0 : -1.0;
+            }
+            Grid g_noop = g;
+            const auto rep_noop = smooth_grid_and_orient_normals(g_noop, {0.0, false, 0.3}, &axis);
+            check(g_noop.xyz.data == g.xyz.data && g_noop.normals.data == g.normals.data &&
+                      !rep_noop.normals_oriented && rep_noop.pixels_smoothed == 0,
+                  "control15f disabled no-op altered grid");
+            const auto rep = smooth_grid_and_orient_normals(g, {4.0, true, 0.3}, &axis);
+            check(rep.pixels_smoothed == dh * dw && rep.negative_edges_after == 0,
+                  "control15f small/1D grid failed");
+            for (double v : g.xyz.data) check(std::isfinite(v), "control15f small grid nonfinite xyz");
+            for (double v : g.normals.data) check(std::isfinite(v), "control15f small grid nonfinite nrm");
+        }
+        {
+            Grid g_empty;
+            g_empty.mask = {{8, 8}, std::vector<double>(64, 0.0), "|b1"};
+            g_empty.xyz = {{8, 8, 3}, std::vector<double>(192, nan_v), "<f8"};
+            g_empty.normals = {{8, 8, 3}, std::vector<double>(192, nan_v), "<f8"};
+            const auto rep = smooth_grid_and_orient_normals(g_empty, {4.0, true, 0.3}, &axis);
+            check(rep.pixels_smoothed == 0 && rep.normals_oriented, "control15f empty mask failed");
+        }
+
+        // 4b) mask>0 with NaN xyz, constant-XYZ degenerate tangents + NaN normals, large 1e200 normal, tiny sigma.
+        {
+            Grid g;
+            g.mask = {{6, 6}, std::vector<double>(36, 1.0), "|b1"};
+            g.xyz = {{6, 6, 3}, std::vector<double>(108, 42.0), "<f8"};
+            g.normals = {{6, 6, 3}, std::vector<double>(108, nan_v), "<f8"};
+            // Corrupt center pixel xyz with NaN while mask > 0.
+            g.xyz.data[(3 * 6 + 3) * 3 + 0] = nan_v;
+            // Put a huge finite normal {1e200, 0, 0} on pixel (0, 0).
+            g.normals.data[0] = 1e200;
+            g.normals.data[1] = 0.0;
+            g.normals.data[2] = 0.0;
+            Grid g_tiny = g;
+            const auto rep_tiny = smooth_grid_and_orient_normals(g_tiny, {1e-200, false, 0.3}, nullptr);
+            check(rep_tiny.pixels_smoothed == 35, "control15f NaN-xyz pixel must be excluded");
+            check(std::abs(g_tiny.normals.data[0] - 1.0) < 1e-12 && g_tiny.normals.data[1] == 0.0 &&
+                      g_tiny.normals.data[2] == 0.0,
+                  "control15f 1e200 normal failed to normalize to {1,0,0}");
+            // Neighbor of NaN-xyz pixel must remain finite 42.0 (no NaN leak, no kernel NaN).
+            check(std::abs(g_tiny.xyz.data[(3 * 6 + 2) * 3 + 0] - 42.0) < 1e-12,
+                  "control15f tiny sigma or NaN-xyz polluted neighbor");
+            // Constant-XYZ + NaN normal falls back cleanly to {0, 0, 1}.
+            check(std::abs(g_tiny.normals.data[(1 * 6 + 1) * 3 + 2] - 1.0) < 1e-12,
+                  "control15f degenerate tangent + NaN normal fallback failed");
+        }
+
+        // 4c) Disconnected multi-component grid with opposite initial signs -> both oriented outward.
+        {
+            Grid g;
+            g.mask = {{10, 20}, std::vector<double>(200, 0.0), "|b1"};
+            g.xyz = {{10, 20, 3}, std::vector<double>(600, 0.0), "<f8"};
+            g.normals = {{10, 20, 3}, std::vector<double>(600, 0.0), "<f8"};
+            for (std::size_t r = 1; r < 9; ++r) {
+                for (std::size_t c = 1; c < 19; ++c) {
+                    if (c >= 8 && c <= 11) continue;  // 4-column gap separating two components
+                    const std::size_t pid = r * 20 + c;
+                    g.mask.data[pid] = 1.0;
+                    const double th = static_cast<double>(c) * 0.05;
+                    g.xyz.data[pid * 3 + 0] = 200.0 * std::cos(th);
+                    g.xyz.data[pid * 3 + 1] = 200.0 * std::sin(th);
+                    g.xyz.data[pid * 3 + 2] = static_cast<double>(r) * 10.0;
+                    const double sgn = (c < 8) ? 1.0 : -1.0;
+                    g.normals.data[pid * 3 + 0] = sgn * std::cos(th);
+                    g.normals.data[pid * 3 + 1] = sgn * std::sin(th);
+                }
+            }
+            const auto rep = smooth_grid_and_orient_normals(g, {0.0, true, 0.3}, &axis);
+            check(rep.negative_edges_after == 0 && rep.normal_outward_fraction == 1.0,
+                  "control15f multi-component outward orientation failed");
+        }
+
+        // 4d) Horizontal Z-plane with umbilicus (radial_strong == 0 fallback -> preserve_vote, uv_normal_sign=1).
+        {
+            Grid g;
+            g.mask = {{12, 12}, std::vector<double>(144, 1.0), "|b1"};
+            g.xyz = {{12, 12, 3}, std::vector<double>(432, 0.0), "<f8"};
+            g.normals = {{12, 12, 3}, std::vector<double>(432, 0.0), "<f8"};
+            for (std::size_t r = 0; r < 12; ++r) {
+                for (std::size_t c = 0; c < 12; ++c) {
+                    const std::size_t pid = r * 12 + c;
+                    g.xyz.data[pid * 3 + 0] = 50.0 + static_cast<double>(c) * 10.0;
+                    g.xyz.data[pid * 3 + 1] = 50.0 + static_cast<double>(r) * 10.0;
+                    g.xyz.data[pid * 3 + 2] = 100.0;
+                    // Majority +Z (except 20% flipped -Z).
+                    g.normals.data[pid * 3 + 2] = (pid % 5 == 0) ? -1.0 : 1.0;
+                }
+            }
+            const auto rep = smooth_grid_and_orient_normals(g, {0.0, true, 0.3}, &axis);
+            check(rep.negative_edges_after == 0 && rep.uv_normal_sign == 1,
+                  "control15f horizontal Z-plane fallback failed");
+            for (std::size_t i = 0; i < 144; ++i) {
+                check(g.normals.data[i * 3 + 2] > 0.99, "control15f horizontal plane must preserve majority +Z");
+            }
+        }
+
+        // 4e) Non-orientable normal loop around a mask hole (180-deg twist along a closed 1-px ring).
+        {
+            // 5x5 grid with 3x3 hole in center => 16-pixel closed 4-connected ring.
+            Grid g;
+            g.mask = {{5, 5}, std::vector<double>(25, 0.0), "|b1"};
+            g.xyz = {{5, 5, 3}, std::vector<double>(75, 0.0), "<f8"};
+            g.normals = {{5, 5, 3}, std::vector<double>(75, 0.0), "<f8"};
+            const std::vector<std::pair<std::size_t, std::size_t>> ring{
+                {0,0},{0,1},{0,2},{0,3},{0,4},
+                {1,4},{2,4},{3,4},{4,4},
+                {4,3},{4,2},{4,1},{4,0},
+                {3,0},{2,0},{1,0}
+            };
+            for (std::size_t k = 0; k < ring.size(); ++k) {
+                const std::size_t pid = ring[k].first * 5 + ring[k].second;
+                g.mask.data[pid] = 1.0;
+                g.xyz.data[pid * 3 + 0] = static_cast<double>(ring[k].second) * 10.0;
+                g.xyz.data[pid * 3 + 1] = static_cast<double>(ring[k].first) * 10.0;
+                const double ang = kPi * static_cast<double>(k) / static_cast<double>(ring.size());
+                g.normals.data[pid * 3 + 0] = std::cos(ang);
+                g.normals.data[pid * 3 + 1] = std::sin(ang);
+                g.normals.data[pid * 3 + 2] = 0.0;
+            }
+            const auto rep = smooth_grid_and_orient_normals(g, {0.0, true, 0.3}, nullptr);
+            // Any 180-deg continuous twist on a cycle must leave exactly 1 negative edge on the loop cut.
+            check(rep.negative_edges_after == 1,
+                  "control15f Mobius ring expected 1 minimal cut edge, got " +
+                      std::to_string(rep.negative_edges_after));
+        }
+
+        // 4f) Short/wide grid (h=3, w=4000) and sparse horizontal band must report non-zero d_normal_5x & disp.
+        {
+            const std::size_t sh = 3, sw = 4000;
+            Grid g;
+            g.mask = {{sh, sw}, std::vector<double>(sh * sw, 1.0), "|b1"};
+            g.xyz = {{sh, sw, 3}, std::vector<double>(sh * sw * 3, 0.0), "<f8"};
+            g.normals = {{sh, sw, 3}, std::vector<double>(sh * sw * 3, 0.0), "<f8"};
+            for (std::size_t r = 0; r < sh; ++r) {
+                for (std::size_t c = 0; c < sw; ++c) {
+                    const std::size_t pid = r * sw + c;
+                    const double th = static_cast<double>(c) * 0.004;
+                    g.xyz.data[pid * 3 + 0] = 500.0 * std::cos(th);
+                    g.xyz.data[pid * 3 + 1] = 500.0 * std::sin(th);
+                    g.xyz.data[pid * 3 + 2] = static_cast<double>(r) * 10.0;
+                    g.normals.data[pid * 3 + 0] = std::cos(th);
+                    g.normals.data[pid * 3 + 1] = std::sin(th);
+                }
+            }
+            const auto rep = smooth_grid_and_orient_normals(g, {2.0, true, 0.3}, &axis);
+            check(rep.d_normal_5x_median > 0.01 && rep.displacement_um_median > 0.0,
+                  "control15f short/wide grid silently zeroed d_normal_5x or displacement");
+        }
+        {
+            const std::size_t sh = 300, sw = 40;
+            Grid g;
+            g.mask = {{sh, sw}, std::vector<double>(sh * sw, 0.0), "|b1"};
+            g.xyz = {{sh, sw, 3}, std::vector<double>(sh * sw * 3, nan_v), "<f8"};
+            g.normals = {{sh, sw, 3}, std::vector<double>(sh * sw * 3, nan_v), "<f8"};
+            for (std::size_t r = 150; r <= 152; ++r) {
+                for (std::size_t c = 0; c < sw; ++c) {
+                    const std::size_t pid = r * sw + c;
+                    const double th = static_cast<double>(c) * 0.05;
+                    g.mask.data[pid] = 1.0;
+                    g.xyz.data[pid * 3 + 0] = 200.0 * std::cos(th);
+                    g.xyz.data[pid * 3 + 1] = 200.0 * std::sin(th);
+                    g.xyz.data[pid * 3 + 2] = static_cast<double>(r) * 10.0;
+                    g.normals.data[pid * 3 + 0] = std::cos(th);
+                    g.normals.data[pid * 3 + 1] = std::sin(th);
+                    g.normals.data[pid * 3 + 2] = 0.0;
+                }
+            }
+            const auto rep = smooth_grid_and_orient_normals(g, {2.0, true, 0.3}, &axis);
+            check(rep.d_normal_5x_median > 0.05 && rep.displacement_um_median > 0.0,
+                  "control15f sparse horizontal band silently zeroed stats");
+        }
+        std::cout << "control15f PASS: degenerate, numerical, multi-comp, Mobius, and wide/sparse stats\n";
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -3567,6 +4316,7 @@ int main() {
         test_control12_bricksampler_and_activeset(tmp.path);
         test_control13_batch_multilevel(tmp.path);
         test_control14_chunk_minmax_index(tmp.path);
+        test_control15_grid_smooth_and_normal_orientation(tmp.path);
         std::cout << "workflow-sheet_extract: PASS\n";
         return 0;
     } catch (const std::exception& e) {

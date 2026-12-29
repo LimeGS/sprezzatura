@@ -10000,6 +10000,19 @@
           "check_fast": "PASS"
         },
         "independent_diff_review": "R14 Pairs Filter Diff Reviewer: APPROVE (all 2 High, 3 Medium, 4 Low findings resolved and rechecked)"
+      },
+      "sheet_extract_grid_smooth_and_normal_orient": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "398dd8b",
+        "summary": "Added native post-refinement strip-streamed masked 2D Gaussian XYZ smoothing (grid_smooth_sigma_px in [0, 64]) and FIFO bucketed Prim MST continuous outward normal propagation (orient_grid_normals) in wf::flow::smooth_grid_and_orient_normals, reconciled inward-wound (dW/dr < 0) UV handedness with turn_metric::audit via GridSmoothReport::uv_normal_sign without weakening default +1 checks, emitted deterministic bounded grid_smooth receipt diagnostics in single and batch modes, documented stage ordering in docs/guides/surfaces/native-sheet-extract.md, and added control15a-15f unit/e2e tests",
+        "tests": {
+          "workflow_sheet_extract_clean_release": "PASS (control1-control15 including 15a-15f)",
+          "check_fast": "21/22 PASS + docs-audit + bench-check PASS (paths FAIL pre-existing on origin/main 398dd8b due to tracked benchmarks/turn_slim/*.py)"
+        },
+        "independent_diff_review": "Grid Smooth & Normal Propagation Reviewer: APPROVE (1 Critical, 3 Major, 1 Moderate, 1 Minor, and 6 test gaps resolved and rechecked)"
       }
     }
   }

@@ -5,6 +5,7 @@
 #include "wf/fibre_stream.hpp"
 #include "wf/prepare_grid.hpp"
 #include "wf/render.hpp"
+#include "wf/sheet_extract.hpp"
 #include "wf/sheets.hpp"
 #include "wf/spiral_quality.hpp"
 #include "wf/surface_audit.hpp"
@@ -218,18 +219,40 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     require(o.guards == "off" || o.guards == "safe", "guards must be off or safe");
     require(o.tracer == "ridge" || o.tracer == "qual", "tracer must be ridge or qual");
     require(o.flattening == "lscm" || o.flattening == "slim" || o.flattening == "cuda-slim" ||
-                o.flattening == "fibre-slim",
-            "flattening must be lscm, slim, cuda-slim or fibre-slim");
+                o.flattening == "fibre-slim" || o.flattening == "turn-slim" || o.flattening == "isospiral",
+            "flattening must be lscm, slim, cuda-slim, fibre-slim, turn-slim or isospiral");
+    require(o.surface_side == "mid" || o.surface_side == "recto" || o.surface_side == "verso",
+            "surface_side must be mid, recto or verso");
+    require(o.tiff_compression_level >= 1 && o.tiff_compression_level <= 9,
+            "tiff_compression_level must be in [1, 9]");
+    require(o.recto_edges.empty() || o.recto_edges == "pair" || o.recto_edges == "guarded",
+            "recto_edges must be pair or guarded");
+    require(!o.recto_threshold || !o.recto_edges.empty(), "recto_threshold requires recto_edges");
+    require(!o.turn_metric_limit || (std::isfinite(*o.turn_metric_limit) &&
+                                     *o.turn_metric_limit > 0.0 && *o.turn_metric_limit < 1.0),
+            "turn_metric_limit must be in (0, 1)");
     require(!(o.z_range && o.crop), "specify at most one of z_range and crop");
     require(!(!o.fibres_model.empty() && !o.fibres_afv.empty()),
             "specify at most one of fibres_model and fibres_afv");
     require(!(!o.fibres_geometry.empty() && o.fibres_afv.empty()),
             "fibres_geometry requires fibres_afv");
-    require(!(o.level && !o.levels.empty()), "specify at most one of level and levels");
+    const int level_specs =
+        (o.level ? 1 : 0) + (!o.levels.empty() ? 1 : 0) + (o.level_range ? 1 : 0);
+    require(level_specs <= 1, "specify at most one of level, levels and level_range");
     require(!(o.level && o.spiral), "cannot combine level with spiral");
     require(!(o.spiral && o.pitch_um), "spiral projection does not accept --pitch-um");
     require(!(o.spiral && o.flattening == "cuda-slim"), "spiral projection does not use --cudss");
     require(!(o.spiral && o.flattening == "fibre-slim"), "spiral projection cannot be combined with fibre-slim");
+    const bool use_extract_sheet =
+        (o.flattening == "turn-slim" || o.flattening == "isospiral" || o.level_range.has_value() ||
+         o.batch_size > 0 || !o.write_npy || !o.recto_edges.empty() ||
+         o.turn_metric_limit.has_value() || o.turn_metric_strict);
+    if (use_extract_sheet) {
+        require(!o.stitch, "extract-sheet flattening options cannot be combined with --stitch");
+        if (o.flattening == "turn-slim" || o.flattening == "isospiral")
+            require(o.spiral || !o.umbilicus.empty(),
+                    "turn-slim and isospiral require --spiral or --umbilicus with --handedness");
+    }
     require(!o.handedness || (*o.handedness == 1 || *o.handedness == -1),
             "handedness must be +1 or -1");
     require(o.columns >= 20, "columns must be at least 20");
@@ -242,8 +265,8 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
         require(false, "stitch with spiral requires at least two turns");
     if (o.flattening == "cuda-slim")
         require(!o.cudss.empty() || !o.surface_cuda.empty(), "cuda-slim requires --cudss or --surface-cuda");
-    else if (o.flattening != "fibre-slim")
-        require(o.cudss.empty(), "--cudss applies only to cuda-slim or fibre-slim");
+    else if (o.flattening != "fibre-slim" && o.flattening != "turn-slim")
+        require(o.cudss.empty(), "--cudss applies only to cuda-slim, fibre-slim or turn-slim");
     require(o.surface_precision == "auto" || o.surface_precision == "fp64" ||
                 o.surface_precision == "mixed",
             "surface_precision must be auto, fp64 or mixed");
@@ -715,8 +738,134 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     }
 
     // --- Stage 5: Surface extraction, flattening & rendering ------------------
+    struct ScopedEnv {
+        std::string key;
+        std::optional<std::string> prev;
+        bool active = false;
+        ScopedEnv(const char* k, const Path& val) : key(k) {
+            if (val.empty()) return;
+            if (const char* old = std::getenv(k)) prev = std::string(old);
+            ::setenv(k, val.c_str(), 1);
+            active = true;
+        }
+        ~ScopedEnv() {
+            if (!active) return;
+            if (prev) ::setenv(key.c_str(), prev->c_str(), 1);
+            else ::unsetenv(key.c_str());
+        }
+        ScopedEnv(const ScopedEnv&) = delete;
+        ScopedEnv& operator=(const ScopedEnv&) = delete;
+    };
     std::vector<double> eff_levels = o.levels;
     std::optional<double> eff_level = o.level;
+    const bool need_ct_grid = cropped || use_wsm || (ct_shape != field_shape);
+    const double eff_pitch = o.pitch_um.value_or((o.sheet_lock || use_extract_sheet) ? o.voxel_um : field_spacing);
+    const Path products_dir = root / "products";
+    Path tifxyz_dir;
+    bool batch = !eff_levels.empty() || o.level_range.has_value();
+
+    if (use_extract_sheet) {
+        if (!o.level_range && !eff_level && eff_levels.empty()) {
+            eff_level = std::round(median_observed_field(field_path, mask_path));
+        }
+        const std::string es_flat =
+            (o.flattening == "turn-slim" || o.flattening == "isospiral" || o.flattening == "fibre-slim")
+                ? o.flattening
+                : (o.spiral ? std::string("turn-slim") : std::string("fibre-slim"));
+        Object es_cfg{
+            {"schema", Json(std::string("sprezzatura-sheet-extract-v1"))},
+            {"frame", Json(o.frame)},
+            {"calibration", Json(cal_label)},
+            {"field", pin_entry(field_path, field_sha)},
+            {"mask", pin_entry(mask_path, mask_sha)},
+            {"ct", pin_entry(ct_abs, artifact_hash(ct_abs))},
+            {"grid", Json(Object{
+                {"origin_xyz", vec3(field_origin)},
+                {"spacing_xyz", Json(List{num(field_spacing), num(field_spacing), num(field_spacing)})},
+            })},
+            {"sheet_step", num(o.sheet_step)},
+            {"flattening", Json(es_flat)},
+            {"pitch_um", num(eff_pitch)},
+            {"write_npy", Json(o.write_npy)},
+            {"tiff_compression_level", whole(static_cast<std::size_t>(o.tiff_compression_level))},
+        };
+        if (need_ct_grid) {
+            es_cfg["ct_grid"] = Json(Object{
+                {"origin_xyz", vec3(o.origin_xyz)},
+                {"spacing_xyz", Json(List{num(o.voxel_um), num(o.voxel_um), num(o.voxel_um)})},
+            });
+        }
+        if (o.level_range) {
+            es_cfg["level_range"] = Json(List{
+                Json(Json::Number{std::to_string((*o.level_range)[0])}),
+                Json(Json::Number{std::to_string((*o.level_range)[1])}),
+            });
+            batch = true;
+        } else if (!eff_levels.empty()) {
+            List lv;
+            for (double v : eff_levels) lv.push_back(num(v));
+            es_cfg["levels"] = Json(std::move(lv));
+            batch = true;
+        } else {
+            es_cfg["level"] = num(*eff_level);
+            batch = false;
+        }
+        if (o.batch_size > 0) es_cfg["batch_size"] = whole(o.batch_size);
+        {
+            List offs;
+            for (double d : o.offsets_um) offs.push_back(num(d));
+            es_cfg["offsets_um"] = Json(std::move(offs));
+        }
+        if (o.jump_guard_turns) es_cfg["jump_guard_turns"] = num(*o.jump_guard_turns);
+        else if (safe) es_cfg["jump_guard_turns"] = num(0.5);
+        if (!axis.empty() && eff_h.has_value()) {
+            List axis_json;
+            for (const auto& p : axis) axis_json.push_back(vec3(p));
+            es_cfg["turn"] = Json(Object{
+                {"umbilicus", Json(std::move(axis_json))},
+                {"h", num(*eff_h)},
+                {"phase", num(eff_phase)},
+            });
+        }
+        if (o.sheet_lock || o.pixel_lock || o.surface_side != "mid" || !o.recto_edges.empty()) {
+            Object sl{
+                {"enabled", Json(true)},
+                {"surface_side", Json(o.surface_side)},
+                {"pixel_lock", Json(o.pixel_lock)},
+            };
+            if (!o.recto_edges.empty()) sl["recto_edges"] = Json(o.recto_edges);
+            if (o.recto_threshold) sl["recto_threshold"] = num(*o.recto_threshold);
+            es_cfg["sheet_lock"] = Json(std::move(sl));
+        }
+        if (o.turn_metric_limit || o.turn_metric_strict) {
+            Object tm;
+            if (o.turn_metric_limit) tm["limit"] = num(*o.turn_metric_limit);
+            if (o.turn_metric_strict) tm["strict"] = Json(true);
+            es_cfg["turn_metric"] = Json(std::move(tm));
+        }
+        if (!cudss_abs.empty()) es_cfg["cudss"] = Json(file_hash(cudss_abs));
+        if (!surface_cuda_abs.empty()) {
+            es_cfg["surface_cuda"] = Json(file_hash(surface_cuda_abs));
+            if (o.surface_precision != "auto") es_cfg["surface_precision"] = Json(o.surface_precision);
+        }
+        const Path es_cfg_path = configs / "extract_sheet.json";
+        write_immutable_json(configs, "extract_sheet.json", Json(std::move(es_cfg)));
+        ScopedEnv env_cudss("WF_SLIM_LIBRARY", cudss_abs);
+        ScopedEnv env_surface_cuda("WF_SURFACE_CUDA_LIBRARY", surface_cuda_abs);
+        if (!present(products_dir / "SHEET-EXTRACT.json")) {
+            events::Stage watched("surfaces");
+            (void)extract_sheet(es_cfg_path, products_dir);
+            watched.done("ok");
+        }
+        tifxyz_dir = batch ? (products_dir / format_sheet_dir(0) / "tifxyz") : (products_dir / "tifxyz");
+        stages_summary["surfaces"] = Json(Object{
+            {"status", Json(std::string("COMPLETE"))},
+            {"flattening", Json(es_flat)},
+            {"output", Json(products_dir.string())},
+            {"tifxyz", Json(tifxyz_dir.string())},
+        });
+        if (run.until == "surfaces") return finish("COMPLETE", "surfaces");
+    } else {
     if (o.spiral && eff_levels.empty()) {
         const double med = median_observed_field(field_path, mask_path);
         const double center = std::round(med);
@@ -726,7 +875,7 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     } else if (!o.spiral && !eff_level && eff_levels.empty()) {
         eff_level = median_observed_field(field_path, mask_path);
     }
-    const bool batch = !eff_levels.empty();
+    batch = !eff_levels.empty();
 
     Object surf_obj;
     if (batch) {
@@ -743,7 +892,15 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     if (o.sheet_lock) {
         surf_obj["extractor"] = Json(std::string("surface-nets"));
         surf_obj["unmasked_guide"] = Json(true);
-        surf_obj["sheet_lock"] = Json(true);
+        if (o.surface_side != "mid" || o.pixel_lock) {
+            surf_obj["sheet_lock"] = Json(Object{
+                {"enabled", Json(true)},
+                {"surface_side", Json(o.surface_side)},
+                {"pixel_lock", Json(o.pixel_lock)},
+            });
+        } else {
+            surf_obj["sheet_lock"] = Json(true);
+        }
     }
     const std::string eff_flattening = o.spiral ? std::string("spiral") : o.flattening;
     surf_obj["flattening"] = Json(eff_flattening);
@@ -755,7 +912,9 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
         surf_obj["surface_cuda"] = Json(file_hash(surface_cuda_abs));
         if (o.surface_precision != "auto") surf_obj["surface_precision"] = Json(o.surface_precision);
     }
-    const double eff_pitch = o.pitch_um.value_or(o.sheet_lock ? o.voxel_um : field_spacing);
+    if (o.tiff_compression_level != 6) {
+        surf_obj["tiff_compression_level"] = whole(static_cast<std::size_t>(o.tiff_compression_level));
+    }
     if (!o.spiral && (o.pitch_um || o.sheet_lock || o.audit || run.until == "audit"))
         surf_obj["pitch_um"] = num(eff_pitch);
     {
@@ -804,7 +963,6 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
         {"ct", pin_entry(ct_abs, artifact_hash(ct_abs))},
         {"surface", Json(std::move(surf_obj))},
     };
-    const bool need_ct_grid = cropped || use_wsm || (ct_shape != field_shape);
     if (need_ct_grid) {
         surf_recipe["ct_grid"] = Json(Object{
             {"origin_xyz", vec3(o.origin_xyz)},
@@ -816,27 +974,8 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     const Path surf_cfg = configs / "surfaces.json";
     const Json surf_recipe_json(std::move(surf_recipe));
     write_immutable_json(configs, "surfaces.json", surf_recipe_json);
-    struct ScopedEnv {
-        std::string key;
-        std::optional<std::string> prev;
-        bool active = false;
-        ScopedEnv(const char* k, const Path& val) : key(k) {
-            if (val.empty()) return;
-            if (const char* old = std::getenv(k)) prev = std::string(old);
-            ::setenv(k, val.c_str(), 1);
-            active = true;
-        }
-        ~ScopedEnv() {
-            if (!active) return;
-            if (prev) ::setenv(key.c_str(), prev->c_str(), 1);
-            else ::unsetenv(key.c_str());
-        }
-        ScopedEnv(const ScopedEnv&) = delete;
-        ScopedEnv& operator=(const ScopedEnv&) = delete;
-    };
     ScopedEnv env_cudss("WF_SLIM_LIBRARY", cudss_abs);
     ScopedEnv env_surface_cuda("WF_SURFACE_CUDA_LIBRARY", surface_cuda_abs);
-    const Path products_dir = root / "products";
     child.output = products_dir;
     child.iterations.reset();
     Json prod_res;
@@ -849,7 +988,6 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
     }
     if (prod_res.at("status").str() != "COMPLETE") return finish("PAUSED", "surfaces");
 
-    Path tifxyz_dir;
     if (o.stitch) {
         tifxyz_dir = products_dir / "complete" / "stitched" / "tifxyz";
         verify_tifxyz(tifxyz_dir);
@@ -868,6 +1006,7 @@ std::string reconstruct(const ReconstructOptions& o, const RunOptions& run) {
         {"tifxyz", Json(tifxyz_dir.string())},
     });
     if (run.until == "surfaces") return finish("COMPLETE", "surfaces");
+    }
 
     // --- Stage 6: Audit / spiral quality --------------------------------------
     if (o.audit || run.until == "audit") {

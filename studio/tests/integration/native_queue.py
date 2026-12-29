@@ -362,6 +362,11 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
             "extract-range",
             "join-ranges",
             "cut-range",
+            "extract-sheet",
+            "resources inspect",
+            "multi-turn",
+            "reconstruct",
+            "benchmark",
         }
         assert catalog["runtime_identity"]["binary_sha256"] == settings().engine_sha256
         info = client.get("/v1/capabilities", headers=headers).json()["engine"]
@@ -468,6 +473,21 @@ def test_native_queue(client, headers, project_id, monkeypatch, tmp_path):
     assert status()["exit_code"] == 3
     paused = status()["attempt_id"]
     assert events(paused, "PAUSED")[-1]["event"] == "run.end"
+    logs_http = client.get(route + f"/attempts/{paused}/logs", headers=headers, params={"level": "INFO"})
+    assert logs_http.status_code == 200 and str(root) not in logs_http.text
+    logs_mcp = call(
+        client,
+        "engine_attempt_logs",
+        {"path": {**path, "attempt_id": paused}, "query": {"level": "INFO"}},
+    )
+    schemas["engine_attempt_logs"].validate(logs_mcp["structuredContent"])
+    assert logs_mcp["structuredContent"]["body"] == logs_http.json()
+    report_http = client.get(route + f"/attempts/{paused}/report", headers=headers)
+    assert report_http.status_code == 200 and str(root) not in report_http.text
+    report_mcp = call(client, "engine_attempt_report", {"path": {**path, "attempt_id": paused}})
+    schemas["engine_attempt_report"].validate(report_mcp["structuredContent"])
+    assert report_mcp["structuredContent"]["body"] == report_http.json()
+    assert report_http.json()["event_count"] >= 2
     from studio_api.services import idempotency
 
     begin = idempotency.begin

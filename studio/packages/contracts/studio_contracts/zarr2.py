@@ -1,8 +1,9 @@
-"""Portable Zarr v2 region reader used for bounded previews.
+"""Portable Zarr v2 and Zarr v3 region reader used for bounded previews.
 
 Absent chunks are reported as missing, never silently treated as measured air.
 Only the requested region is decoded, so a preview can never stream a whole CT
-volume into the API process.
+volume into the API process. Mixed directories containing both ``.zarray`` and
+``zarr.json`` are refused.
 """
 
 from __future__ import annotations
@@ -36,6 +37,164 @@ class ArrayMeta:
     fill_value: Any
     order: str
     separator: str
+    zarr_format: int = 2
+    prefix_c: bool = False
+    v3_codecs: tuple[dict[str, Any], ...] = ()
+    shard_shape: tuple[int, ...] | None = None
+    shard_index_location: str = "end"
+    shard_index_crc32c: bool = False
+
+
+_V3_DTYPES = {
+    "bool": "|b1",
+    "int8": "|i1",
+    "uint8": "|u1",
+    "int16": "<i2",
+    "uint16": "<u2",
+    "int32": "<i4",
+    "uint32": "<u4",
+    "int64": "<i8",
+    "uint64": "<u8",
+    "float32": "<f4",
+    "float64": "<f8",
+}
+
+
+def _crc32c(data: bytes) -> int:
+    crc = 0xFFFFFFFF
+    for b in data:
+        crc ^= b
+        for _ in range(8):
+            crc = (crc >> 1) ^ (0x82F63B78 if (crc & 1) else 0)
+    return (~crc) & 0xFFFFFFFF
+
+
+def _read_v3_meta(payload: dict[str, Any]) -> ArrayMeta:
+    if type(payload.get("zarr_format")) is not int or payload["zarr_format"] != 3:
+        raise ZarrError("expected Zarr v3 array metadata")
+    if payload.get("node_type") != "array":
+        raise ZarrError("expected Zarr v3 array node")
+    shape_raw = payload.get("shape")
+    grid = payload.get("chunk_grid")
+    if (
+        not isinstance(shape_raw, list)
+        or not isinstance(grid, dict)
+        or grid.get("name") != "regular"
+        or not isinstance(grid.get("configuration"), dict)
+        or not isinstance(grid["configuration"].get("chunk_shape"), list)
+    ):
+        raise ZarrError("invalid Zarr v3 shape or chunk_grid")
+    shape = tuple(shape_raw)
+    outer_chunks = tuple(grid["configuration"]["chunk_shape"])
+    if len(shape) != len(outer_chunks) or len(shape) not in (2, 3):
+        raise ZarrError("array must be 2D or 3D with matching chunk rank")
+    if any(type(c) is not int or not 0 < c <= 1 << 52 for c in shape + outer_chunks):
+        raise ZarrError("invalid Zarr v3 dimension")
+    dtype_name = payload.get("data_type")
+    if not isinstance(dtype_name, str) or dtype_name not in _V3_DTYPES:
+        raise ZarrError("unsupported Zarr v3 data_type")
+    dtype_str = _V3_DTYPES[dtype_name]
+
+    enc = payload.get("chunk_key_encoding")
+    if not isinstance(enc, dict) or enc.get("name") not in ("default", "v2"):
+        raise ZarrError("unsupported Zarr v3 chunk_key_encoding")
+    prefix_c = enc["name"] == "default"
+    cfg = enc.get("configuration") or {}
+    if not isinstance(cfg, dict):
+        raise ZarrError("invalid Zarr v3 chunk_key_encoding configuration")
+    separator = cfg.get("separator", "/" if prefix_c else ".")
+    if separator not in ("/", "."):
+        raise ZarrError("unsupported Zarr v3 separator")
+
+    codecs = payload.get("codecs")
+    if not isinstance(codecs, list) or not codecs or not all(isinstance(c, dict) for c in codecs):
+        raise ZarrError("invalid Zarr v3 codecs")
+
+    shard_shape: tuple[int, ...] | None = None
+    shard_index_location = "end"
+    shard_index_crc32c = False
+    chunks = outer_chunks
+    effective_codecs = codecs
+
+    if len(codecs) == 1 and codecs[0].get("name") == "sharding_indexed":
+        scfg = codecs[0].get("configuration")
+        if not isinstance(scfg, dict) or not isinstance(scfg.get("chunk_shape"), list):
+            raise ZarrError("invalid Zarr v3 sharding_indexed configuration")
+        inner = tuple(scfg["chunk_shape"])
+        if len(inner) != len(outer_chunks) or any(
+            type(c) is not int or not 0 < c <= 1 << 52 for c in inner
+        ):
+            raise ZarrError("invalid Zarr v3 inner chunk_shape")
+        total_inner = 1
+        for o, i in zip(outer_chunks, inner):
+            if o < i or o % i != 0:
+                raise ZarrError("Zarr v3 shard_shape must be a multiple of inner chunk_shape")
+            total_inner *= o // i
+        if total_inner > 65536:
+            raise ZarrError("Zarr v3 shard has too many inner chunks")
+        iloc = scfg.get("index_location", "end")
+        if iloc not in ("end", "start"):
+            raise ZarrError("unsupported Zarr v3 index_location")
+        icodecs = scfg.get("index_codecs")
+        if (
+            not isinstance(icodecs, list)
+            or not 1 <= len(icodecs) <= 2
+            or icodecs[0].get("name") != "bytes"
+            or (icodecs[0].get("configuration") or {}).get("endian", "little") != "little"
+        ):
+            raise ZarrError("unsupported Zarr v3 sharding_indexed index_codecs")
+        if len(icodecs) == 2:
+            if icodecs[1].get("name") != "crc32c":
+                raise ZarrError("unsupported Zarr v3 sharding_indexed index checksum")
+            shard_index_crc32c = True
+        inner_codecs = scfg.get("codecs")
+        if not isinstance(inner_codecs, list) or not inner_codecs:
+            raise ZarrError("invalid Zarr v3 inner codecs")
+        shard_shape = outer_chunks
+        shard_index_location = iloc
+        chunks = inner
+        effective_codecs = inner_codecs
+
+    order = "C"
+    for codec in effective_codecs:
+        cname = codec.get("name")
+        ccfg = codec.get("configuration") or {}
+        if cname == "bytes":
+            endian = ccfg.get("endian", "little")
+            if endian not in ("little", "big"):
+                raise ZarrError("unsupported Zarr v3 bytes endianness")
+            if dtype_str[0] in "<>":
+                dtype_str = ("<" if endian == "little" else ">") + dtype_str[1:]
+        elif cname == "transpose":
+            perm = ccfg.get("order")
+            if perm == list(range(len(shape))):
+                order = "C"
+            elif perm == list(reversed(range(len(shape)))):
+                order = "F"
+            else:
+                raise ZarrError("unsupported Zarr v3 transpose order")
+        elif cname not in ("gzip", "zstd", "blosc", "crc32c"):
+            raise ZarrError(f"unsupported Zarr v3 codec: {cname}")
+
+    fill = payload.get("fill_value", 0)
+    if isinstance(fill, str) and fill in ("NaN", "Infinity", "-Infinity"):
+        fill = float(fill)
+    return ArrayMeta(
+        shape=shape,
+        chunks=chunks,
+        dtype=dtype_str,
+        compressor=None,
+        filters=None,
+        fill_value=fill,
+        order=order,
+        separator=separator,
+        zarr_format=3,
+        prefix_c=prefix_c,
+        v3_codecs=tuple(effective_codecs),
+        shard_shape=shard_shape,
+        shard_index_location=shard_index_location,
+        shard_index_crc32c=shard_index_crc32c,
+    )
 
 
 def read_meta(path: Path) -> ArrayMeta:
@@ -53,10 +212,17 @@ def read_meta(path: Path) -> ArrayMeta:
             raise ZarrError("duplicate key in Zarr metadata")
         return obj
 
-    other = path / "zarr.json"
-    metadata = path / ".zarray"
-    if other.exists() or other.is_symlink() or metadata.resolve() != metadata.absolute() or not metadata.is_file():
-        raise ZarrError("expected a single local Zarr v2 array")
+    v3_meta = path / "zarr.json"
+    v2_meta = path / ".zarray"
+    has_v3 = v3_meta.exists() or v3_meta.is_symlink()
+    has_v2 = v2_meta.exists() or v2_meta.is_symlink()
+    if has_v2 and has_v3:
+        raise ZarrError("ambiguous directory containing both .zarray and zarr.json")
+    if not has_v2 and not has_v3:
+        raise ZarrError("expected a single local Zarr v2 or v3 array")
+    metadata = v3_meta if has_v3 else v2_meta
+    if metadata.resolve() != metadata.absolute() or not metadata.is_file():
+        raise ZarrError("expected a single local Zarr array metadata file")
     with metadata.open("rb") as stream:
         raw = stream.read((1 << 20) + 1)
     if len(raw) > 1 << 20:
@@ -64,7 +230,11 @@ def read_meta(path: Path) -> ArrayMeta:
     payload = json.loads(
         raw.decode("utf-8"), object_pairs_hook=unique, parse_constant=number, parse_float=number, parse_int=number
     )
-    if not isinstance(payload, dict) or type(payload.get("zarr_format")) is not int or payload["zarr_format"] != 2:
+    if not isinstance(payload, dict):
+        raise ZarrError("expected a JSON object for Zarr metadata")
+    if has_v3:
+        return _read_v3_meta(payload)
+    if type(payload.get("zarr_format")) is not int or payload["zarr_format"] != 2:
         raise ZarrError("only portable Zarr v2 arrays are supported")
     if not {"order", "filters", "compressor"} <= payload.keys():
         raise ZarrError("missing Zarr layout or codec metadata")
@@ -91,6 +261,7 @@ def read_meta(path: Path) -> ArrayMeta:
         fill_value=payload.get("fill_value", 0),
         order=payload["order"],
         separator=payload.get("dimension_separator", "."),
+        zarr_format=2,
     )
 
 
@@ -149,6 +320,49 @@ def _zstd():
     return lib
 
 
+def _decode_v3(codecs: tuple[dict[str, Any], ...], data: bytes, size: int) -> bytes | np.ndarray:
+    from numcodecs import get_codec
+
+    buf: Any = data
+    for codec in reversed(codecs):
+        name = codec.get("name")
+        if name in ("bytes", "transpose"):
+            continue
+        if name == "crc32c":
+            raw = bytes(buf)
+            if len(raw) < 4:
+                raise ZarrError("truncated Zarr v3 crc32c payload")
+            stored = int.from_bytes(raw[-4:], "little")
+            if _crc32c(raw[:-4]) != stored:
+                raise ZarrError("Zarr v3 crc32c checksum mismatch")
+            buf = raw[:-4]
+        elif name == "gzip":
+            stream = zlib.decompressobj(31)
+            raw = stream.decompress(buf, size + 1)
+            if not stream.eof or stream.unused_data:
+                raise ZarrError("invalid Zarr v3 gzip stream")
+            buf = raw
+        elif name == "zstd":
+            raw_in = bytes(buf)
+            lib = _zstd()
+            if lib.ZSTD_findFrameCompressedSize(raw_in, len(raw_in)) != len(raw_in):
+                raise ZarrError("invalid Zarr v3 zstd frame")
+            out = np.empty(size, dtype=np.uint8)
+            if lib.ZSTD_decompress(out.ctypes.data, size, raw_in, len(raw_in)) != size:
+                raise ZarrError("invalid Zarr v3 zstd payload")
+            buf = out
+        elif name == "blosc":
+            raw_in = bytes(buf)
+            if len(raw_in) < 16 or int.from_bytes(raw_in[12:16], "little") != len(raw_in):
+                raise ZarrError("invalid Zarr v3 blosc frame")
+            if int.from_bytes(raw_in[4:8], "little") != size:
+                raise ZarrError("wrong Zarr v3 blosc chunk extent")
+            buf = get_codec({"id": "blosc"}).decode(raw_in)
+        else:
+            raise ZarrError(f"unsupported Zarr v3 codec: {name}")
+    return buf
+
+
 def _decode(codec, data, size: int):
     # Bound expansion before the codec allocates its output.
     name = codec.codec_id
@@ -180,21 +394,83 @@ def _decode(codec, data, size: int):
     return codec.decode(data)
 
 
-def _chunk_path(root: Path, key: tuple[int, ...], separator: str) -> Path:
+def _chunk_path(root: Path, key: tuple[int, ...], separator: str, *, prefix_c: bool = False) -> Path:
+    parts = (["c"] if prefix_c else []) + [str(item) for item in key]
     if separator == "/":
-        return root.joinpath(*[str(item) for item in key])
-    return root / ".".join(str(item) for item in key)
+        return root.joinpath(*parts)
+    return root / ".".join(parts)
 
 
-def _indices(meta, start, stop):
+def _indices(meta: ArrayMeta, start, stop):
     return product(*(range(lo // c, (hi - 1) // c + 1) for lo, hi, c in zip(start, stop, meta.chunks)))
+
+
+def _shard_coords(meta: ArrayMeta, index: tuple[int, ...]) -> tuple[tuple[int, ...], int]:
+    assert meta.shard_shape is not None
+    per_shard = tuple(s // c for s, c in zip(meta.shard_shape, meta.chunks))
+    shard_idx = tuple(i // p for i, p in zip(index, per_shard))
+    local_idx = tuple(i % p for i, p in zip(index, per_shard))
+    flat = 0
+    for loc, dim in zip(local_idx, per_shard):
+        flat = flat * dim + loc
+    return shard_idx, flat
+
+
+def _read_sharded_chunk(directory: Path, meta: ArrayMeta, index: tuple[int, ...]) -> bytes | None:
+    assert meta.shard_shape is not None
+    per_shard = tuple(s // c for s, c in zip(meta.shard_shape, meta.chunks))
+    total_inner = math.prod(per_shard)
+    idx_bytes = total_inner * 16 + (4 if meta.shard_index_crc32c else 0)
+    shard_idx, flat = _shard_coords(meta, index)
+    shard_path = _chunk_path(directory, shard_idx, meta.separator, prefix_c=meta.prefix_c)
+    if shard_path.resolve() != shard_path.absolute():
+        raise ZarrError("invalid Zarr shard path")
+    try:
+        info = shard_path.stat()
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise ZarrError("invalid Zarr shard path") from exc
+    if not shard_path.is_file() or info.st_size < idx_bytes:
+        raise ZarrError("invalid Zarr shard")
+    with shard_path.open("rb") as fh:
+        idx_offset = (info.st_size - idx_bytes) if meta.shard_index_location == "end" else 0
+        fh.seek(idx_offset)
+        raw_idx = fh.read(idx_bytes)
+        if len(raw_idx) != idx_bytes:
+            raise ZarrError("truncated Zarr shard index")
+        if meta.shard_index_crc32c:
+            stored = int.from_bytes(raw_idx[-4:], "little")
+            if _crc32c(raw_idx[:-4]) != stored:
+                raise ZarrError("Zarr shard index crc32c mismatch")
+        entry_off = flat * 16
+        off = int.from_bytes(raw_idx[entry_off : entry_off + 8], "little")
+        nbytes = int.from_bytes(raw_idx[entry_off + 8 : entry_off + 16], "little")
+        sentinel = (1 << 64) - 1
+        if off == sentinel and nbytes == sentinel:
+            return None
+        if nbytes > (257 << 20) or off + nbytes > info.st_size:
+            raise ZarrError("invalid Zarr shard entry bounds")
+        fh.seek(off)
+        payload = fh.read(nbytes)
+        if len(payload) != nbytes:
+            raise ZarrError("truncated Zarr shard chunk")
+        return payload
 
 
 def region_version(directory: Path, meta: ArrayMeta, start, stop) -> tuple:
     """Include changed, added and removed chunks in the preview cache key."""
     versions = []
+    seen_shards: set[tuple[int, ...]] = set()
     for index in _indices(meta, start, stop):
-        path = _chunk_path(directory, index, meta.separator)
+        if meta.shard_shape is not None:
+            shard_idx, _ = _shard_coords(meta, index)
+            if shard_idx in seen_shards:
+                continue
+            seen_shards.add(shard_idx)
+            path = _chunk_path(directory, shard_idx, meta.separator, prefix_c=meta.prefix_c)
+        else:
+            path = _chunk_path(directory, index, meta.separator, prefix_c=meta.prefix_c)
         if path.resolve() != path.absolute():
             raise ZarrError("invalid Zarr chunk path")
         try:
@@ -228,7 +504,7 @@ def read_region(
     size = math.prod(meta.chunks) * dtype.itemsize
     if size > 256 << 20:
         raise ZarrError("Zarr chunk exceeds 256 MiB")
-    decoders = _decoders(meta, dtype, size)
+    decoders = [] if meta.zarr_format == 3 else _decoders(meta, dtype, size)
     values = np.full(shape, meta.fill_value if meta.fill_value is not None else 0, dtype=dtype)
     present = np.zeros(shape, dtype=bool)
     for index in _indices(meta, start, stop):
@@ -238,25 +514,39 @@ def read_region(
         overlap_stop = tuple(min(chunk_stop[a], stop[a]) for a in range(len(stop)))
         if any(lo >= hi for lo, hi in zip(overlap_start, overlap_stop)):
             continue
-        chunk_path = _chunk_path(directory, index, meta.separator)
-        if chunk_path.resolve() != chunk_path.absolute():
-            raise ZarrError("invalid Zarr chunk path")
-        try:
-            info = chunk_path.stat()
-        except FileNotFoundError:
-            continue
-        except OSError as exc:
-            raise ZarrError("invalid Zarr chunk path") from exc
-        if not chunk_path.is_file() or info.st_size > 257 << 20:
-            raise ZarrError("invalid Zarr chunk")
-        data = chunk_path.read_bytes()
-        for decoder in decoders:
+        if meta.shard_shape is not None:
+            raw_chunk = _read_sharded_chunk(directory, meta, index)
+            if raw_chunk is None:
+                continue
+            data: Any = raw_chunk
+        else:
+            chunk_path = _chunk_path(directory, index, meta.separator, prefix_c=meta.prefix_c)
+            if chunk_path.resolve() != chunk_path.absolute():
+                raise ZarrError("invalid Zarr chunk path")
             try:
-                data = _decode(decoder, data, size)
+                info = chunk_path.stat()
+            except FileNotFoundError:
+                continue
+            except OSError as exc:
+                raise ZarrError("invalid Zarr chunk path") from exc
+            if not chunk_path.is_file() or info.st_size > 257 << 20:
+                raise ZarrError("invalid Zarr chunk")
+            data = chunk_path.read_bytes()
+        if meta.zarr_format == 3:
+            try:
+                data = _decode_v3(meta.v3_codecs, data, size)
+            except ZarrError:
+                raise
             except Exception as exc:
-                raise ZarrError("invalid encoded Zarr chunk") from exc
-            if memoryview(data).nbytes != size:
-                raise ZarrError("wrong decoded Zarr chunk length")
+                raise ZarrError("invalid encoded Zarr v3 chunk") from exc
+        else:
+            for decoder in decoders:
+                try:
+                    data = _decode(decoder, data, size)
+                except Exception as exc:
+                    raise ZarrError("invalid encoded Zarr chunk") from exc
+                if memoryview(data).nbytes != size:
+                    raise ZarrError("wrong decoded Zarr chunk length")
         if memoryview(data).nbytes != size:
             raise ZarrError("expected a full padded Zarr chunk")
         chunk = np.frombuffer(data, dtype=dtype).reshape(meta.chunks, order=meta.order)
@@ -278,7 +568,11 @@ def read_region(
 
 def levels(root: Path) -> list[str]:
     return sorted(
-        (item.name for item in Path(root).iterdir() if item.is_dir() and (item / ".zarray").is_file()),
+        (
+            item.name
+            for item in Path(root).iterdir()
+            if item.is_dir() and ((item / ".zarray").is_file() != (item / "zarr.json").is_file())
+        ),
         key=lambda name: (len(name), name),
     )
 

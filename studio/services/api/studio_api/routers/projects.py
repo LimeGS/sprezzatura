@@ -57,6 +57,8 @@ def native_catalog():
         "runtime_identity": {
             "binary_sha256": settings().engine_sha256,
             "cuda_sha256": settings().engine_cuda_sha256,
+            "surface_cuda_sha256": settings().engine_surface_cuda_sha256,
+            "cudss_sha256": settings().engine_cudss_sha256,
             "provider_sha256": settings().engine_provider_sha256,
         },
     }

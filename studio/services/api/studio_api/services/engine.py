@@ -278,6 +278,8 @@ def queue():
         provider_sha256=cfg.engine_provider_sha256,
         inference_cuda=cfg.engine_inference_cuda,
         online_fetch=cfg.engine_online_fetch,
+        surface_cuda_sha256=cfg.engine_surface_cuda_sha256,
+        cudss_sha256=cfg.engine_cudss_sha256,
     )
 
 
@@ -372,7 +374,15 @@ def start(payload, context, session, idempotency_key):
                 recipe_bytes = raw
             revisions[key] = doc["revision_id"]
     controls = Controls(payload.iterations, payload.until, keep_sweeps=payload.keep_sweeps)
-    validate(payload.operation, payload.recipe, payload.source, controls)
+    cfg = settings()
+    validate(
+        payload.operation,
+        payload.recipe,
+        payload.source,
+        controls,
+        surface_cuda_sha256=cfg.engine_surface_cuda_sha256,
+        cudss_sha256=cfg.engine_cudss_sha256,
+    )
     names = project_inputs(payload.operation, payload.recipe)
     if names is None and not payload.inputs:
         raise invalid("Bind at least one project revision")

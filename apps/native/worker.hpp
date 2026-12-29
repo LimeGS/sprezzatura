@@ -14,6 +14,7 @@ std::string project_operation(const std::string& operation,const Json& request,
 Json expand_inline(const Json& request,const std::filesystem::path& base);
 bool geometry_operation(const std::string& operation);
 std::string queue_cuda_probe(const std::filesystem::path& root);
+std::string queue_surface_cuda_probe(const std::filesystem::path& root);
 Json queue_policy(const std::filesystem::path& root);
 std::string engine_identity(const std::string& binary);
 std::string project_rows(const Json& request,const std::filesystem::path& base,

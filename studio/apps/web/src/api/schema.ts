@@ -38,6 +38,20 @@ export interface EngineAttempt {
   submitted_at: string;
 }
 
+export interface EngineAttemptReport {
+  attempt_id: string;
+  status: string;
+  terminal: boolean;
+  event_count: number;
+  stages: Array<string>;
+  counts_by_level: Record<string, number>;
+  warnings: Array<string>;
+  errors: Array<string>;
+  elapsed_s: number | null;
+  exit_code: number | null;
+  diagnostic: Record<string, string> | null;
+}
+
 export interface EngineAttempts {
   attempts: Array<EngineAttempt>;
   next_cursor: string | null;
@@ -46,6 +60,10 @@ export interface EngineAttempts {
 export interface EngineEvent {
   event: string;
   seq?: number | null;
+  ts?: string | null;
+  level?: "DEBUG" | "INFO" | "WARN" | "ERROR" | "CRITICAL" | null;
+  component?: string | null;
+  message?: string | null;
   elapsed_s?: number | null;
   stage?: string | null;
   done?: number | null;
@@ -59,6 +77,15 @@ export interface EngineEvents {
   status: string;
   terminal: boolean;
   events: Array<EngineEvent>;
+  next_cursor: number | null;
+  diagnostic: Record<string, string> | null;
+}
+
+export interface EngineLogs {
+  attempt_id: string;
+  status: string;
+  terminal: boolean;
+  logs: Array<EngineEvent>;
   next_cursor: number | null;
   diagnostic: Record<string, string> | null;
 }
@@ -227,7 +254,7 @@ export interface RuntimeProfileCreate {
 }
 
 export interface StartEngine {
-  operation?: "run" | "prepared build" | "sheets" | "scroll prepare" | "scroll solve" | "scroll run" | "scroll tiles" | "scroll merge" | "consensus" | "classify-predicates" | "orient-grid" | "micrometre-mesh" | "mesh-ct-chunks" | "choose-human-seed" | "save-cuts" | "materialize-predictions" | "mesh-store" | "stream-triangles" | "build-ranges" | "query-ranges" | "assemble-patches" | "scroll site" | "hash" | "inspect" | "verify-tifxyz" | "plan" | "scroll plan" | "doctor" | "wfrows" | "fetch-zarr" | "infer" | "infer-tiles" | "fibres" | "winding" | "demo" | "prepare-chart" | "split-charts" | "recover-chart" | "recover-tiles" | "recover-field" | "decimate-obj" | "cut-handles" | "build-pyramid" | "tifxyz-guide" | "field-topology" | "solve-arrival" | "query-uvw" | "export-uvw" | "export-lasagna" | "split-afv" | "export-afv" | "split-fibres" | "split-geometry" | "calibrate-spiral" | "correct-field" | "export-spiral-crossings" | "spiral-quality" | "splice-turns" | "audit-surface" | "extract-range" | "join-ranges" | "cut-range";
+  operation?: "run" | "prepared build" | "sheets" | "scroll prepare" | "scroll solve" | "scroll run" | "scroll tiles" | "scroll merge" | "consensus" | "classify-predicates" | "orient-grid" | "micrometre-mesh" | "mesh-ct-chunks" | "choose-human-seed" | "save-cuts" | "materialize-predictions" | "mesh-store" | "stream-triangles" | "build-ranges" | "query-ranges" | "assemble-patches" | "scroll site" | "hash" | "inspect" | "verify-tifxyz" | "plan" | "scroll plan" | "doctor" | "wfrows" | "fetch-zarr" | "infer" | "infer-tiles" | "fibres" | "winding" | "demo" | "prepare-chart" | "split-charts" | "recover-chart" | "recover-tiles" | "recover-field" | "decimate-obj" | "cut-handles" | "build-pyramid" | "tifxyz-guide" | "field-topology" | "solve-arrival" | "query-uvw" | "export-uvw" | "export-lasagna" | "split-afv" | "export-afv" | "split-fibres" | "split-geometry" | "calibrate-spiral" | "correct-field" | "export-spiral-crossings" | "spiral-quality" | "splice-turns" | "audit-surface" | "extract-range" | "join-ranges" | "cut-range" | "extract-sheet" | "resources inspect" | "multi-turn" | "reconstruct" | "benchmark";
   recipe: Record<string, JsonValue>;
   inputs: Record<string, string>;
   source?: Record<string, JsonValue> | null;
@@ -299,6 +326,8 @@ export const endpoints = {
   continue_engine_run_v1_projects__project_id__engine_runs__run_id__post: { method: "post", path: "/v1/projects/{project_id}/engine/runs/{run_id}", body: "ContinueEngine", pathParams: ["project_id", "run_id"], query: [] },
   list_engine_attempts_v1_projects__project_id__engine_runs__run_id__attempts_get: { method: "get", path: "/v1/projects/{project_id}/engine/runs/{run_id}/attempts", body: null, pathParams: ["project_id", "run_id"], query: ["cursor", "limit"] },
   engine_attempt_events_v1_projects__project_id__engine_runs__run_id__attempts__attempt_id__events_get: { method: "get", path: "/v1/projects/{project_id}/engine/runs/{run_id}/attempts/{attempt_id}/events", body: null, pathParams: ["attempt_id", "project_id", "run_id"], query: ["cursor", "limit"] },
+  engine_attempt_logs_v1_projects__project_id__engine_runs__run_id__attempts__attempt_id__logs_get: { method: "get", path: "/v1/projects/{project_id}/engine/runs/{run_id}/attempts/{attempt_id}/logs", body: null, pathParams: ["attempt_id", "project_id", "run_id"], query: ["component", "cursor", "heartbeats", "level", "limit", "stage"] },
+  engine_attempt_report_v1_projects__project_id__engine_runs__run_id__attempts__attempt_id__report_get: { method: "get", path: "/v1/projects/{project_id}/engine/runs/{run_id}/attempts/{attempt_id}/report", body: null, pathParams: ["attempt_id", "project_id", "run_id"], query: [] },
   list_engine_products_v1_projects__project_id__engine_runs__run_id__products_get: { method: "get", path: "/v1/projects/{project_id}/engine/runs/{run_id}/products", body: null, pathParams: ["project_id", "run_id"], query: ["cursor", "limit"] },
   download_engine_product_v1_projects__project_id__engine_runs__run_id__products__name__get: { method: "get", path: "/v1/projects/{project_id}/engine/runs/{run_id}/products/{name}", body: null, pathParams: ["name", "project_id", "run_id"], query: [] },
   list_experiments_v1_projects__project_id__experiments_get: { method: "get", path: "/v1/projects/{project_id}/experiments", body: null, pathParams: ["project_id"], query: [] },

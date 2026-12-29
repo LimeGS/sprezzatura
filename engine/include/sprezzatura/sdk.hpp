@@ -57,6 +57,14 @@ private:
     return Result{code, out ? out : "", err ? err : ""};
 }
 
+/// True when an option name is a valueless CLI flag in `sprezzatura`.
+[[nodiscard]] inline bool is_flag_option(const std::string& key) {
+    return key == "online" || key == "once" || key == "spiral" || key == "stitch" ||
+           key == "spill-rows" || key == "audit" || key == "sheet-lock" || key == "keep" ||
+           key == "json" || key == "heartbeats" || key == "no-write-npy" ||
+           key == "pixel-lock" || key == "turn-metric-strict";
+}
+
 /// Run a command given as its words and a map of options. Each key is an option
 /// name without the leading dashes. Flag options take the value "true".
 [[nodiscard]] inline Result run(const std::vector<std::string>& command,
@@ -64,7 +72,7 @@ private:
     auto words = command;
     for (const auto& [key, value] : options) {
         words.push_back("--" + key);
-        if (key != "online" && key != "once") words.push_back(value);
+        if (!is_flag_option(key)) words.push_back(value);
         else if (value != "true") throw Error(SZ_INVALID, "--" + key + " takes no value");
     }
     return run(words);

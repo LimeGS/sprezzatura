@@ -46,7 +46,7 @@ read_answers
 check "${answers[0]}" '"code":-32600'
 check "${answers[1]}" '"protocolVersion":"2025-06-18"'
 check "${answers[2]}" '"id":"test"'
-for tool in plan run resume verify status doctor; do
+for tool in plan run resume verify status doctor resources-inspect logs monitor report extract-sheet multi-turn reconstruct benchmark; do
     check "${answers[3]}" "\"name\":\"$tool\""
 done
 check "${answers[4]}" 'C++20'
@@ -102,6 +102,28 @@ $initialized
 EOF
 read_answers
 check "${answers[1]}" 'path outside MCP root'
+
+# Verify newly exposed local offline MCP tools and tightened surface_cuda/online preflight.
+printf '{"schema":"sprezzatura-sheet-extract-v1","surface_cuda":"/tmp/evil.so"}\n' > "$root/surf_cuda.json"
+printf '{"schema":"sprezzatura-sheet-extract-v1","online":true}\n' > "$root/online_es.json"
+"$binary" mcp --root "$root" > "$parent/answers" <<EOF
+$initialize
+$initialized
+{"jsonrpc":"2.0","id":14,"method":"tools/call","params":{"name":"resources-inspect"}}
+{"jsonrpc":"2.0","id":15,"method":"tools/call","params":{"name":"hash","arguments":{"source":"ct.npy"}}}
+{"jsonrpc":"2.0","id":16,"method":"tools/call","params":{"name":"extract-sheet","arguments":{"config":"surf_cuda.json","output":"es_gpu"}}}
+{"jsonrpc":"2.0","id":17,"method":"tools/call","params":{"name":"extract-sheet","arguments":{"config":"online_es.json","output":"es_online"}}}
+EOF
+read_answers
+[[ ${#answers[@]} == 5 ]]
+check "${answers[1]}" '"isError":false'
+check "${answers[1]}" 'threads'
+check "${answers[2]}" '"isError":false'
+check "${answers[2]}" 'sha256'
+check "${answers[3]}" '"isError":true'
+check "${answers[3]}" 'CUDA'
+check "${answers[4]}" '"isError":true'
+check "${answers[4]}" 'offline'
 
 # An oversized message is discarded exactly once and the next request works.
 {

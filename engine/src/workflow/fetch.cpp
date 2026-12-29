@@ -733,7 +733,9 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
 
 struct ParsedManifest {
     std::string url;
-    std::string zarray_sha;
+    bool is_v3 = false;
+    std::string meta_name = ".zarray";
+    std::string meta_sha;
     Shape lo;
     Shape hi;
     std::map<std::string, std::string> pins;
@@ -743,22 +745,31 @@ struct ParsedManifest {
 
 ParsedManifest parse_manifest(const Path& manifest) {
     const auto spec = parse_json(contents(manifest, 16 << 20));
-    const std::set<std::string> allowed{"schema", "source", "zarray_sha256", "lo_zyx", "hi_zyx",
-                                        "chunks", "max_bytes"};
+    const std::set<std::string> allowed{"schema", "source", "zarray_sha256", "zarr_json_sha256",
+                                        "lo_zyx", "hi_zyx", "chunks", "max_bytes"};
     for (const auto& item : spec.object())
         require(allowed.contains(item.first), "unexpected fetch setting");
     require(spec.at("schema").str() == "sprezzatura-zarr-fetch-v1", "unsupported fetch schema");
+    require(spec.has("zarray_sha256") != spec.has("zarr_json_sha256"),
+            "specify exactly one of zarray_sha256 or zarr_json_sha256");
     ParsedManifest out;
     out.url = base_url(spec.at("source").str());
-    digest_format(spec.at("zarray_sha256"));
-    out.zarray_sha = spec.at("zarray_sha256").str();
+    out.is_v3 = spec.has("zarr_json_sha256");
+    out.meta_name = out.is_v3 ? "zarr.json" : ".zarray";
+    const auto& meta_pin = spec.at(out.is_v3 ? "zarr_json_sha256" : "zarray_sha256");
+    digest_format(meta_pin);
+    out.meta_sha = meta_pin.str();
     out.lo = coordinate(spec.at("lo_zyx"));
     out.hi = coordinate(spec.at("hi_zyx"));
     for (unsigned d = 0; d < 3; ++d) require(out.lo[d] < out.hi[d], "empty Zarr crop");
     const auto& pins = spec.at("chunks").object();
     require(!pins.empty() && pins.size() <= 100000, "invalid chunk count");
     for (const auto& [key, sha] : pins) {
-        require(key.size() <= 64 && key.find_first_not_of("0123456789./") == std::string::npos,
+        const std::string_view sv = key;
+        const std::string_view tail =
+            (out.is_v3 && (sv.starts_with("c/") || sv.starts_with("c."))) ? sv.substr(2) : sv;
+        require(!tail.empty() && key.size() <= 64 &&
+                    tail.find_first_not_of("0123456789./") == std::string_view::npos,
                 "invalid Zarr key");
         digest_format(sha);
         out.pins.emplace(key, sha.str());
@@ -771,7 +782,7 @@ ParsedManifest parse_manifest(const Path& manifest) {
 }
 
 std::set<std::string> validate_chunk_inventory(const Path& root, const ParsedManifest& m,
-                                               const std::string& sep) {
+                                               const std::string& sep, bool prefix_c) {
     const ArrayReader reader(root);
     require(reader.shape().size() == 3, "fetch requires a 3D ZYX array");
     Shape first{}, last{};
@@ -784,12 +795,15 @@ std::set<std::string> validate_chunk_inventory(const Path& root, const ParsedMan
         count *= last[i] - first[i];
     }
     require(count == m.pins.size(), "unexpected chunk inventory");
-    std::set<std::string> inventory{".zarray", "FETCH.json"};
+    std::set<std::string> inventory{m.meta_name, "FETCH.json"};
+    if (prefix_c && sep == "/") inventory.insert("c");
     for (auto z = first[0]; z < last[0]; ++z)
         for (auto y = first[1]; y < last[1]; ++y) {
-            const auto prefix = std::to_string(z) + sep + std::to_string(y);
+            const std::string pfx_c = prefix_c ? ("c" + sep) : std::string{};
+            const auto z_part = pfx_c + std::to_string(z);
+            const auto prefix = z_part + sep + std::to_string(y);
             if (sep == "/") {
-                inventory.insert(std::to_string(z));
+                inventory.insert(z_part);
                 inventory.insert(prefix);
             }
             for (auto x = first[2]; x < last[2]; ++x) {
@@ -799,6 +813,41 @@ std::set<std::string> validate_chunk_inventory(const Path& root, const ParsedMan
             }
         }
     return inventory;
+}
+
+void parse_manifest_encoding(const Json& meta, bool is_v3, std::string& sep, bool& prefix_c) {
+    if (!is_v3) {
+        prefix_c = false;
+        sep = meta.has("dimension_separator") ? meta.at("dimension_separator").str() : ".";
+        require(sep == "." || sep == "/", "invalid Zarr dimension_separator");
+        return;
+    }
+    require(meta.at("zarr_format").integer() == 3 && meta.at("node_type").str() == "array",
+            "expected Zarr v3 array metadata");
+    const auto& enc = meta.at("chunk_key_encoding");
+    const std::string enc_name = enc.at("name").str();
+    require(enc_name == "default" || enc_name == "v2", "unsupported Zarr v3 chunk_key_encoding");
+    prefix_c = (enc_name == "default");
+    sep = (enc.has("configuration") && enc.at("configuration").has("separator"))
+              ? enc.at("configuration").at("separator").str()
+              : (prefix_c ? "/" : ".");
+    require(sep == "." || sep == "/", "invalid Zarr v3 chunk separator");
+}
+
+void ensure_chunk_parents(const Path& root, const std::string& rel_name, bool existing,
+                          std::set<Path>* touched = nullptr, bool sync_each = true) {
+    const Path rel_parent = Path(rel_name).parent_path();
+    if (rel_parent.empty()) return;
+    Path cur = root;
+    for (const auto& part : rel_parent) {
+        cur /= part;
+        if (!existing) {
+            ensure_directory(cur, sync_each);
+            if (touched) touched->insert(cur);
+        } else {
+            require(fs::is_directory(fs::symlink_status(cur)), "invalid cached Zarr path");
+        }
+    }
 }
 
 } // namespace
@@ -838,22 +887,18 @@ void detail::stage_zarr(const Path& manifest, const Path& output, const Transpor
         if (!cached) publish(cache, path, bytes);
         budget -= bytes.size();
     };
-    get(".zarray", m.zarray_sha, metadata_limit);
-    const auto meta = parse_json(contents(root / ".zarray", metadata_limit));
-    const auto sep = meta.has("dimension_separator") ? meta.at("dimension_separator").str() : ".";
-    auto inventory = validate_chunk_inventory(root, m, sep);
+    get(m.meta_name, m.meta_sha, metadata_limit);
+    const auto meta = parse_json(contents(root / m.meta_name, metadata_limit));
+    std::string sep;
+    bool prefix_c = false;
+    parse_manifest_encoding(meta, m.is_v3, sep, prefix_c);
+    auto inventory = validate_chunk_inventory(root, m, sep, prefix_c);
     events::Stage watched("fetch");
     std::size_t done = 0;
     const std::size_t total = m.pins.size();
     const std::size_t step = std::max<std::size_t>(1, total / 20);
     for (const auto& [name, sha] : m.pins) {
-        if (sep == "/") {
-            auto p = (root / name).parent_path();
-            for (const auto& dir : {p.parent_path(), p}) {
-                if (!existing) ensure_directory(dir);
-                else require(fs::is_directory(fs::symlink_status(dir)), "invalid cached Zarr path");
-            }
-        }
+        if (sep == "/") ensure_chunk_parents(root, name, existing);
         get(name, sha, chunk_limit);
         ++done;
         if (done % step == 0 || done == total) events::progress("fetch", done, total);
@@ -897,9 +942,9 @@ void detail::stage_zarr_batch(const Path& manifest, const Path& output, const Ba
     require(::flock(lock.fd, (existing ? LOCK_SH : LOCK_EX) | LOCK_NB) == 0, "fetch cache is busy");
     if (!existing) ensure_directory(root);
 
-    // 1. Fetch or verify .zarray first so inventory is validated before any chunk request (VOL-007).
+    // 1. Fetch or verify metadata (.zarray or zarr.json) first so inventory is validated before any chunk request (VOL-007).
     {
-        const auto zpath = root / ".zarray";
+        const auto zpath = root / m.meta_name;
         const std::size_t zlimit = std::min(metadata_limit, remaining_budget.load(std::memory_order_acquire));
         require(zlimit > 0, "fetch exceeds byte budget");
         const bool cached = fs::exists(fs::symlink_status(zpath));
@@ -909,41 +954,32 @@ void detail::stage_zarr_batch(const Path& manifest, const Path& output, const Ba
             bytes = contents(zpath, zlimit);
         } else {
             bool got = false;
-            transport({{".zarray", m.url + ".zarray", zlimit}}, [&](const std::string& key, std::string&& data) {
-                require(key == ".zarray" && !got, "unexpected metadata batch response");
+            transport({{m.meta_name, m.url + m.meta_name, zlimit}}, [&](const std::string& key, std::string&& data) {
+                require(key == m.meta_name && !got, "unexpected metadata batch response");
                 bytes = std::move(data);
                 got = true;
             });
-            require(got, "missing .zarray response");
+            require(got, "missing Zarr metadata response");
         }
         require(!bytes.empty() && bytes.size() <= zlimit, "fetched object outside budget");
-        if (sha256(bytes) != m.zarray_sha) throw std::runtime_error("SHA-256 mismatch for .zarray");
+        if (sha256(bytes) != m.meta_sha) throw std::runtime_error("SHA-256 mismatch for " + m.meta_name);
         require(deduct_budget(remaining_budget, bytes.size()), "fetch exceeds byte budget");
         if (!cached) publish(cache, zpath, bytes);
     }
 
-    const auto meta = parse_json(contents(root / ".zarray", metadata_limit));
-    const auto sep = meta.has("dimension_separator") ? meta.at("dimension_separator").str() : ".";
-    auto inventory = validate_chunk_inventory(root, m, sep);
+    const auto meta = parse_json(contents(root / m.meta_name, metadata_limit));
+    std::string sep;
+    bool prefix_c = false;
+    parse_manifest_encoding(meta, m.is_v3, sep, prefix_c);
+    auto inventory = validate_chunk_inventory(root, m, sep, prefix_c);
 
     // 2. Pre-create or validate slash-separated parent directories once (avoiding O(N) dir fsyncs).
     std::set<Path> touched_dirs;
     if (!existing) touched_dirs.insert(root);
     if (sep == "/") {
-        std::set<Path> level1, level2;
         for (const auto& [name, sha] : m.pins) {
             (void)sha;
-            auto p = (root / name).parent_path();
-            level1.insert(p.parent_path());
-            level2.insert(p);
-        }
-        for (const auto& dir : level1) {
-            if (!existing) { ensure_directory(dir, false); touched_dirs.insert(dir); }
-            else require(fs::is_directory(fs::symlink_status(dir)), "invalid cached Zarr path");
-        }
-        for (const auto& dir : level2) {
-            if (!existing) { ensure_directory(dir, false); touched_dirs.insert(dir); }
-            else require(fs::is_directory(fs::symlink_status(dir)), "invalid cached Zarr path");
+            ensure_chunk_parents(root, name, existing, &touched_dirs, false);
         }
     }
 

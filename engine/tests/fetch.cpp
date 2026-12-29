@@ -1011,6 +1011,40 @@ void test(const Path& base) {
                         "nondiv", e2e, {}, {.pin_local = false}, &nondiv_tr);
                 });
             }
+
+            // Zarr v3 manifest support in fetch-zarr (stage_zarr_batch with zarr_json_sha256 and c/... keys)
+            {
+                const std::string v3_meta =
+                    R"({"zarr_format":3,"node_type":"array","shape":[1,2,4],"data_type":"uint8",)"
+                    R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[1,2,2]}},)"
+                    R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+                    R"("codecs":[{"name":"bytes","configuration":{"endian":"little"}}],"fill_value":0})";
+                const Path v3_meta_file = base / "v3_meta_hash.json";
+                write(v3_meta_file, v3_meta);
+                const std::string v3_sha = file_hash(v3_meta_file);
+                const Path v3_manifest = base / "v3_fetch.json";
+                write(v3_manifest,
+                      std::string(R"({"schema":"sprezzatura-zarr-fetch-v1","source":")") + source +
+                          R"(","zarr_json_sha256":")" + v3_sha +
+                          R"(","lo_zyx":[0,0,1],"hi_zyx":[1,2,3],"max_bytes":2048,"chunks":{)" +
+                          R"("c/0/0/0":"88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589",)" +
+                          R"("c/0/0/1":"03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7c846f4"}})");
+                const Path v3_out = base / "staged_v3.zarr";
+                detail::stage_zarr_batch(
+                    v3_manifest, v3_out,
+                    [&](const std::vector<detail::FetchRequest>& reqs, const detail::BatchSink& sink) {
+                        for (const auto& r : reqs) {
+                            if (r.key == "zarr.json") sink(r.key, std::string(v3_meta));
+                            else if (r.key == "c/0/0/0") sink(r.key, "abcd");
+                            else if (r.key == "c/0/0/1") sink(r.key, "1234");
+                            else throw std::runtime_error("unexpected v3 key: " + r.key);
+                        }
+                    });
+                check(load_crop(v3_out, {0, 0, 1}, {1, 2, 3}).data == std::vector<double>{98, 49, 100, 51},
+                      "staged Zarr v3 fetch crop mismatch");
+                // Offline re-verification of staged Zarr v3 directory succeeds!
+                fetch_zarr(v3_manifest, v3_out, false);
+            }
         }
     }
 }

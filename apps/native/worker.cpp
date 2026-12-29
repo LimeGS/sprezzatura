@@ -3,14 +3,17 @@
 #include "cuda_field.hpp"
 #include "safe_io.hpp"
 #include "stream_devices.hpp"
+#include "surface_cuda_loader.hpp"
 #include "system_error.hpp"
 #include "winding_pages.hpp"
 #include "transactions.hpp"
 #include "wf/arrays.hpp"
+#include "wf/benchmark.hpp"
 #include "wf/fetch.hpp"
 #include "wf/fibre_stream.hpp"
 #include "wf/inference.hpp"
 #include "wf/infer_tiles.hpp"
+#include "wf/reconstruct.hpp"
 #include "wf/winding_stream.hpp"
 #include "wf/render.hpp"
 #include <iostream>
@@ -65,6 +68,30 @@ bool inference(const std::string& op) {
     return op=="infer" || op=="infer-tiles" || op=="fibres" || op=="winding";
 }
 
+bool volume_source_op(const std::string& op) {
+    return op=="extract-sheet" || op=="fibres" || op=="winding" ||
+           op=="calibrate-spiral" || op=="audit-surface";
+}
+
+bool is_sha256_hex(std::string_view text) {
+    return text.size()==64 && text.find_first_not_of("0123456789abcdef")==std::string_view::npos;
+}
+
+struct ScopedEnvFlag {
+    std::string key;
+    std::optional<std::string> prev;
+    ScopedEnvFlag(const char* k, const char* value) : key(k) {
+        if (const char* old = std::getenv(k)) prev = std::string(old);
+        ::setenv(k, value, 1);
+    }
+    ~ScopedEnvFlag() {
+        if (prev) ::setenv(key.c_str(), prev->c_str(), 1);
+        else ::unsetenv(key.c_str());
+    }
+    ScopedEnvFlag(const ScopedEnvFlag&) = delete;
+    ScopedEnvFlag& operator=(const ScopedEnvFlag&) = delete;
+};
+
 // As in the stdio server the supervisor exclusively owns the root and its
 // ancestors. No concurrent rename or mutation is allowed except STOP.
 Path clean(const Path& path) {
@@ -83,6 +110,12 @@ Path clean(const Path& path) {
 struct Scope {
     Path root;
     bool cuda=false;
+    bool surface_cuda=false;
+    bool cudss=false;
+    std::string surface_cuda_pin;
+    std::string cudss_pin;
+    Path surface_cuda_lib;
+    Path cudss_lib;
 
     explicit Scope(const Path& path) : root(clean(path)) {
         require(root!=root.root_path() && fs::is_directory(root) && fs::canonical(root)==root,
@@ -95,6 +128,15 @@ struct Scope {
         const auto rel=result.lexically_relative(root);
         require(!rel.empty() && *rel.begin()!="..","path outside worker root");
         return result;
+    }
+
+    Path inside_relative_dir(const Path& base, const std::string& name) const {
+        const Path p(name);
+        require(!name.empty() && p.is_relative() && name.find('\0')==name.npos &&
+                name.find("//")==name.npos,"expected relative cache_dir");
+        for (const auto& part : p)
+            require(!part.empty() && part!="." && part!="..","unsafe relative cache_dir");
+        return inside(base / p);
     }
 
     Path input(const Path& base,const Json& value) const {
@@ -122,16 +164,85 @@ struct Scope {
         return result;
     }
 
-    void project_inputs(const std::string& op,const Json& request,const Path& base) const {
+    void check_surface_plugins(const Json& obj) const {
+        if (!obj.is_object()) return;
+        if (obj.has("surface_cuda")) {
+            require(surface_cuda && obj.at("surface_cuda").is_string() &&
+                    is_sha256_hex(obj.at("surface_cuda").str()) &&
+                    obj.at("surface_cuda").str()==surface_cuda_pin,
+                    "external backends are disabled");
+        }
+        if (obj.has("cudss")) {
+            require(cudss && obj.at("cudss").is_string() &&
+                    is_sha256_hex(obj.at("cudss").str()) &&
+                    obj.at("cudss").str()==cudss_pin,
+                    "external backends are disabled");
+        }
+        if (obj.has("flattening") && obj.at("flattening").is_string() &&
+            obj.at("flattening").str()=="cuda-slim") {
+            require(cudss || surface_cuda,"external backends are disabled");
+        }
+        if (obj.has("flatten") && obj.at("flatten").is_string() &&
+            obj.at("flatten").str()=="cuda-slim") {
+            require(cudss || surface_cuda,"external backends are disabled");
+        }
+    }
+
+    void check_volume_spec(const Json& spec,const Path& base,bool top_online,
+                           const std::string& top_cache_dir,const Json* policy,Names& checked,
+                           bool require_child) const {
+        if (spec.is_object() && spec.has("url")) {
+            require(!spec.at("url").str().empty(),"expected remote Zarr URL");
+            const bool entry_online = spec.has("online") ? spec.at("online").boolean() : top_online;
+            require(!entry_online || (policy && policy->at("online_fetch").boolean()),
+                    "online fetch disabled");
+            if (spec.has("cache_dir")) {
+                const Path cdir = inside_relative_dir(base, spec.at("cache_dir").str());
+                if (!entry_online) {
+                    require(present(cdir),"missing local Zarr cache_dir");
+                    tree(cdir,false);
+                }
+            } else {
+                require(!top_cache_dir.empty(),"remote VolumeSource requires relative cache_dir");
+                if (!entry_online) {
+                    const Path cdir = inside_relative_dir(base, top_cache_dir);
+                    require(present(cdir),"missing local Zarr cache_dir");
+                    tree(cdir,false);
+                }
+            }
+            return;
+        }
+        bind_input(base,spec.is_object() ? spec.at("path") : spec,checked,require_child);
+    }
+
+    void project_inputs(const std::string& op,const Json& request,const Path& base,
+                        const Json* policy=nullptr) const {
+        check_surface_plugins(request);
         if (op=="recover-field" && request.has("restart_solver")) {
             const auto& solver=request.at("restart_solver");
             require(!solver.has("device") || solver.at("device").str()=="cpu","expected CPU restart");
+        }
+        const bool is_vol = volume_source_op(op);
+        const Json& vol_owner = (op=="fibres" || op=="winding") ? request.at("config") : request;
+        bool top_online = false;
+        std::string top_cache_dir;
+        if (is_vol && vol_owner.is_object()) {
+            if (vol_owner.has("online")) {
+                top_online = vol_owner.at("online").boolean();
+                require(!top_online || (policy && policy->at("online_fetch").boolean()),
+                        "online fetch disabled");
+            }
+            if (vol_owner.has("cache_dir")) {
+                top_cache_dir = vol_owner.at("cache_dir").str();
+                (void)inside_relative_dir(base, top_cache_dir);
+            }
         }
         Names checked;
         if (op=="export-uvw" && request.at("reference").has("original"))
             bind_input(base,request.at("reference").at("original"),checked,true);
         const auto bind=[&](const Json& spec) {
-            bind_input(base,spec.is_object() ? spec.at("path") : spec,checked,op=="recover-tiles");
+            if (is_vol) check_volume_spec(spec,base,top_online,top_cache_dir,policy,checked,op=="recover-tiles");
+            else bind_input(base,spec.is_object() ? spec.at("path") : spec,checked,op=="recover-tiles");
         };
         const auto visit=[&](const Json& item) {
             for (const auto& field:project_files().at(op).at("inputs").array()) {
@@ -145,12 +256,37 @@ struct Scope {
             }
         };
         visit(request);
+        if (op=="multi-turn" && request.has("manifest")) {
+            const Path mpath = inside(base / request.at("manifest").str());
+            const auto mdoc = safe_io::read_confined_json(root, mpath, true);
+            const Path mdir = mpath.parent_path();
+            if (mdoc.has("online")) require(!mdoc.at("online").boolean(),"online fetch disabled in multi-turn");
+            if (mdoc.has("cache_dir")) (void)inside_relative_dir(mdir, mdoc.at("cache_dir").str());
+            for (const char* mkey : {"ct","field","mask","fibres"}) {
+                if (!mdoc.has(mkey)) continue;
+                const auto& mv = mdoc.at(mkey);
+                require(!(mv.is_object() && mv.has("url")),"remote VolumeSource disabled in multi-turn");
+                const auto& rel = (mv.is_object() ? mv.at("path") : mv).str();
+                require(!rel.empty() && Path(rel).is_relative(),"multi-turn manifest path must be relative");
+                tree(inside(mdir / rel), false);
+            }
+            if (mdoc.has("sheets")) {
+                for (const auto& sh : mdoc.at("sheets").array()) {
+                    const auto& t = sh.at("tifxyz").str();
+                    require(!t.empty() && Path(t).is_relative(),"multi-turn tile path must be relative");
+                    tree(inside(mdir / t), false);
+                }
+            }
+        }
         if (op=="materialize-predictions" || op=="mesh-store")
             for (const auto& tile:request.at("tiles").array()) visit(tile);
         if (inference(op)) {
             const auto& config=request.at("config");
             visit(config);
-            if (config.has("surface")) visit(config.at("surface"));
+            if (config.has("surface")) {
+                check_surface_plugins(config.at("surface"));
+                visit(config.at("surface"));
+            }
             sources(config,base);
         }
         if (op=="query-uvw" || op=="export-uvw") visit(request.at("reference"));
@@ -176,14 +312,47 @@ struct Scope {
         cuda=true;
     }
 
+    void authorize_surface_cuda(const Json& job,const Path& queue) {
+        const auto* pinned=std::getenv("STUDIO_ENGINE_SURFACE_CUDA_SHA256");
+        const auto* lib=std::getenv("WF_SURFACE_CUDA_LIBRARY");
+        require(pinned && lib && *lib && is_sha256_hex(pinned) &&
+                job.at("surface_cuda_sha256").str()==pinned,
+                "GPU surface plugin is not authorized");
+        const auto path=clean(lib);
+        const auto rel=path.lexically_relative(queue);
+        require(path==Path(lib) && !rel.empty() && *rel.begin()==".." &&
+                fs::is_regular_file(path) && fs::hard_link_count(path)==1 && file_hash(path)==pinned,
+                "invalid GPU surface plugin");
+        surface_cuda=true;
+        surface_cuda_pin=pinned;
+        surface_cuda_lib=path;
+    }
+
+    void authorize_cudss(const Json& job,const Path& queue) {
+        const auto* pinned=std::getenv("STUDIO_ENGINE_CUDSS_SHA256");
+        const auto* lib=std::getenv("WF_SLIM_LIBRARY");
+        require(pinned && lib && *lib && is_sha256_hex(pinned) &&
+                job.at("cudss_sha256").str()==pinned,
+                "cuDSS plugin is not authorized");
+        const auto path=clean(lib);
+        const auto rel=path.lexically_relative(queue);
+        require(path==Path(lib) && !rel.empty() && *rel.begin()==".." &&
+                fs::is_regular_file(path) && fs::hard_link_count(path)==1 && file_hash(path)==pinned,
+                "invalid cuDSS plugin");
+        cudss=true;
+        cudss_pin=pinned;
+        cudss_lib=path;
+    }
+
     void check_solver(const Json& recipe) const {
         if (!cuda) return;
         const auto& solver=recipe.at("solver");
+        const std::string precond = solver.has("preconditioner") ? solver.at("preconditioner").str() : "jacobi";
         require(solver.at("device").str()=="cuda:0" && solver.at("mode").str()=="resident" &&
                 (!solver.has("method") || solver.at("method").str()=="pcg") &&
                 (!solver.has("dtype") || solver.at("dtype").str()=="float64") &&
-                (!solver.has("preconditioner") || solver.at("preconditioner").str()=="jacobi"),
-                "expected resident FP64 Jacobi PCG on cuda:0");
+                (precond=="jacobi" || precond=="geometric"),
+                "expected resident FP64 Jacobi or geometric PCG on cuda:0");
     }
 
     // Validate every named source before the workflow reads, hashes or
@@ -199,14 +368,16 @@ struct Scope {
         if (value.is_array()) {
             for (const auto& part : value.array()) sources(part,base);
         } else if (value.is_object()) {
+            check_surface_plugins(value);
             for (const auto& [key,item] : value.object()) {
                 if ((key=="phase" || key=="cos" || key=="grad_mag") && item.is_number()) continue;
                 if (key=="device") require(item.str()=="cpu" || (cuda && item.str()=="cuda:0"),
                                            "unauthorized worker device");
-                if (key=="cudss" || (key=="flattening" && item.str()=="cuda-slim"))
-                    throw std::invalid_argument("worker: external backends are disabled");
+                if (key=="cudss" || key=="surface_cuda") continue;
+                if (key=="flattening" && item.is_string() && item.str()=="cuda-slim") continue;
                 if (keys.contains(key) || (key=="presence" && (item.is_string() ||
                     (item.is_object() && item.has("path"))))) {
+                    if (item.is_object() && item.has("url")) continue;
                     check_afv_path(key,item);
                     const auto& name=(item.is_string() ? item : item.at("path")).str();
                     require(!name.empty() && *Path(name).begin()!="STOP","invalid input path");
@@ -359,6 +530,251 @@ std::string fetch_project(const Json& request,const Path& work,const Path& data,
     return R"({"status":"PASS","source":"pinned-zarr"})";
 }
 
+Json scrub_workspace_paths(const Json& node, const Path& data, const Path& work) {
+    if (node.is_string()) {
+        const auto& s = node.str();
+        if (!s.empty() && s[0] == '/') {
+            const Path p(s);
+            const auto rel_d = p.lexically_relative(data);
+            if (!rel_d.empty() && *rel_d.begin() != "..") return Json("data/" + rel_d.generic_string());
+            const auto rel_w = p.lexically_relative(work);
+            if (!rel_w.empty() && *rel_w.begin() != "..") return Json(rel_w.generic_string());
+        }
+        return node;
+    }
+    if (node.is_array()) {
+        Json::List out;
+        for (const auto& item : node.array()) out.push_back(scrub_workspace_paths(item, data, work));
+        return Json(std::move(out));
+    }
+    if (node.is_object()) {
+        Object out;
+        for (const auto& [k, v] : node.object()) out.emplace(k, scrub_workspace_paths(v, data, work));
+        return Json(std::move(out));
+    }
+    return node;
+}
+
+std::string project_reconstruct(const Json& request, const Path& work, const Scope& scope,
+                                const Json* policy, RunOptions options) {
+    static const Names allowed{
+        "schema","ct","voxel_um","z_range","crop","origin","frame","calibration","sheet_step","threshold",
+        "device","solver_device","wsm","wsm_sha256","wsm_window","wsm_overlap","wsm_batch","wsm_ratio",
+        "wsm_air_max","fibres_model","fibres_sha256","tracer","fibres_window","fibres_border","fibres_batch",
+        "fibres_precision","sheet_spacing_um","pair_lags","fibres_afv","fibres_geometry","field_spacing_um",
+        "chunk","halo","preconditioner","rtol","maxiter","local_rtol","local_maxiter","sweeps","spill_rows",
+        "guards","robust_delta","min_normal_rate","unobserved_weight","jump_guard_turns","min_target_cosine",
+        "max_sheet_fraction","level","levels","level_range","batch_size","spiral","turns","umbilicus",
+        "handedness","phase","columns","stitch","stitch_tolerance_um","flatten","sheet_lock","surface_side",
+        "pixel_lock","recto_edges","recto_threshold","turn_metric_limit","turn_metric_strict","cudss",
+        "surface_cuda","surface_precision","pitch_um","offsets","tiff_compression_level","write_npy",
+        "slab_cells","audit","max_error_sheets","max_stretch","until"
+    };
+    for (const auto& [k, v] : request.object()) { (void)v; require(allowed.contains(k), "unexpected reconstruct option"); }
+    require(request.at("schema").str()=="sprezzatura-reconstruct-v1","schema must be sprezzatura-reconstruct-v1");
+    ReconstructOptions r;
+    r.ct = scope.inside(work / request.at("ct").str());
+    r.voxel_um = request.at("voxel_um").number();
+    if (request.has("z_range")) {
+        const auto& a = request.at("z_range").array();
+        require(a.size()==2,"invalid z_range");
+        r.z_range = {a[0].size_value(), a[1].size_value()};
+    }
+    if (request.has("crop")) {
+        const auto& a = request.at("crop").array();
+        require(a.size()==6,"invalid crop");
+        r.crop = {a[0].size_value(), a[1].size_value(), a[2].size_value(),
+                  a[3].size_value(), a[4].size_value(), a[5].size_value()};
+    }
+    if (request.has("origin")) {
+        const auto& a = request.at("origin").array();
+        require(a.size()==3,"invalid origin");
+        r.origin_xyz = {a[0].number(), a[1].number(), a[2].number()};
+    }
+    if (request.has("frame")) r.frame = request.at("frame").str();
+    if (request.has("calibration")) r.calibration = request.at("calibration").str();
+    if (request.has("sheet_step")) r.sheet_step = request.at("sheet_step").number();
+    if (request.has("threshold")) r.threshold = request.at("threshold").number();
+    if (request.has("device")) r.device = request.at("device").str();
+    if (request.has("solver_device")) r.solver_device = request.at("solver_device").str();
+    require(r.solver_device=="cpu" || (scope.cuda && r.solver_device=="cuda:0"), "unauthorized solver_device");
+    if (request.has("wsm")) r.wsm = scope.inside(work / request.at("wsm").str());
+    if (request.has("fibres_model")) r.fibres_model = scope.inside(work / request.at("fibres_model").str());
+    if (!r.wsm.empty() || !r.fibres_model.empty()) {
+        require(policy && policy->at("provider_sha256").is_string(), "model checkpoints require authorized provider");
+        const auto* exe = std::getenv("SPREZZATURA_PROVIDER");
+        require(exe && *exe && clean(exe)==Path(exe) && file_hash(exe)==policy->at("provider_sha256").str(),
+                "invalid model provider");
+        r.provider = exe;
+        require(r.device=="cpu" || policy->at("inference_cuda").boolean(), "unauthorized inference device");
+    } else {
+        require(r.device=="cpu", "unauthorized device");
+    }
+    if (request.has("wsm_sha256")) r.wsm_sha256 = request.at("wsm_sha256").str();
+    if (request.has("wsm_window")) r.wsm_window = request.at("wsm_window").size_value();
+    if (request.has("wsm_overlap")) r.wsm_overlap = request.at("wsm_overlap").size_value();
+    if (request.has("wsm_batch")) r.wsm_batch = request.at("wsm_batch").size_value();
+    if (request.has("wsm_ratio")) r.wsm_ratio = request.at("wsm_ratio").size_value();
+    if (request.has("wsm_air_max")) r.wsm_air_max = request.at("wsm_air_max").number();
+    if (request.has("fibres_sha256")) r.fibres_sha256 = request.at("fibres_sha256").str();
+    if (request.has("tracer")) r.tracer = request.at("tracer").str();
+    if (request.has("fibres_window")) r.fibres_window = request.at("fibres_window").size_value();
+    if (request.has("fibres_border")) r.fibres_border = request.at("fibres_border").size_value();
+    if (request.has("fibres_batch")) r.fibres_batch = request.at("fibres_batch").size_value();
+    if (request.has("fibres_precision")) r.fibres_precision = request.at("fibres_precision").str();
+    if (request.has("sheet_spacing_um")) r.sheet_spacing_um = request.at("sheet_spacing_um").number();
+    if (request.has("pair_lags")) for (const auto& v : request.at("pair_lags").array()) r.pair_lags_um.push_back(v.number());
+    if (request.has("fibres_afv")) r.fibres_afv = scope.inside(work / request.at("fibres_afv").str());
+    if (request.has("fibres_geometry")) r.fibres_geometry = scope.inside(work / request.at("fibres_geometry").str());
+    if (request.has("field_spacing_um")) r.field_spacing_um = request.at("field_spacing_um").number();
+    if (request.has("chunk")) r.chunk = request.at("chunk").size_value();
+    if (request.has("halo")) r.halo = request.at("halo").size_value();
+    if (request.has("preconditioner")) r.preconditioner = request.at("preconditioner").str();
+    if (request.has("rtol")) r.rtol = request.at("rtol").number();
+    if (request.has("maxiter")) r.maxiter = request.at("maxiter").size_value();
+    if (request.has("local_rtol")) r.local_rtol = request.at("local_rtol").number();
+    if (request.has("local_maxiter")) r.local_maxiter = request.at("local_maxiter").size_value();
+    if (request.has("sweeps")) options.iterations = request.at("sweeps").size_value();
+    if (request.has("spill_rows")) r.spill_rows = request.at("spill_rows").boolean();
+    if (request.has("guards")) r.guards = request.at("guards").str();
+    if (request.has("robust_delta")) r.robust_delta = request.at("robust_delta").number();
+    if (request.has("min_normal_rate")) r.min_normal_rate = request.at("min_normal_rate").number();
+    if (request.has("unobserved_weight")) r.unobserved_weight = request.at("unobserved_weight").number();
+    if (request.has("jump_guard_turns")) r.jump_guard_turns = request.at("jump_guard_turns").number();
+    if (request.has("min_target_cosine")) r.min_target_cosine = request.at("min_target_cosine").number();
+    if (request.has("max_sheet_fraction")) r.max_sheet_fraction = request.at("max_sheet_fraction").number();
+    if (request.has("level")) r.level = request.at("level").number();
+    if (request.has("levels")) for (const auto& v : request.at("levels").array()) r.levels.push_back(v.number());
+    if (request.has("level_range")) {
+        const auto& a = request.at("level_range").array();
+        require(a.size()==2,"invalid level_range");
+        r.level_range = {a[0].integer(), a[1].integer()};
+    }
+    if (request.has("batch_size")) r.batch_size = request.at("batch_size").size_value();
+    if (request.has("spiral")) r.spiral = request.at("spiral").boolean();
+    if (request.has("turns")) r.turns = request.at("turns").size_value();
+    if (request.has("umbilicus")) {
+        for (const auto& pt : request.at("umbilicus").array()) {
+            const auto& a = pt.array();
+            require(a.size()==3,"invalid umbilicus point");
+            r.umbilicus.push_back({a[0].number(), a[1].number(), a[2].number()});
+        }
+    }
+    if (request.has("handedness")) r.handedness = static_cast<int>(request.at("handedness").integer());
+    if (request.has("phase")) r.phase = request.at("phase").number();
+    if (request.has("columns")) r.columns = request.at("columns").size_value();
+    if (request.has("stitch")) r.stitch = request.at("stitch").boolean();
+    if (request.has("stitch_tolerance_um")) r.stitch_tolerance_um = request.at("stitch_tolerance_um").number();
+    if (request.has("flatten")) r.flattening = request.at("flatten").str();
+    if (request.has("sheet_lock")) r.sheet_lock = request.at("sheet_lock").boolean();
+    if (request.has("surface_side")) r.surface_side = request.at("surface_side").str();
+    if (request.has("pixel_lock")) r.pixel_lock = request.at("pixel_lock").boolean();
+    if (request.has("recto_edges")) r.recto_edges = request.at("recto_edges").str();
+    if (request.has("recto_threshold")) r.recto_threshold = request.at("recto_threshold").number();
+    if (request.has("turn_metric_limit")) r.turn_metric_limit = request.at("turn_metric_limit").number();
+    if (request.has("turn_metric_strict")) r.turn_metric_strict = request.at("turn_metric_strict").boolean();
+    if (request.has("cudss")) r.cudss = scope.cudss_lib;
+    if (request.has("surface_cuda")) r.surface_cuda = scope.surface_cuda_lib;
+    if (request.has("surface_precision")) r.surface_precision = request.at("surface_precision").str();
+    if (request.has("pitch_um")) r.pitch_um = request.at("pitch_um").number();
+    if (request.has("offsets")) {
+        r.offsets_um.clear();
+        for (const auto& v : request.at("offsets").array()) r.offsets_um.push_back(v.number());
+    }
+    if (request.has("tiff_compression_level")) {
+        const auto lvl = request.at("tiff_compression_level").size_value();
+        require(lvl>=1 && lvl<=9,"tiff_compression_level must be in 1..9");
+        r.tiff_compression_level = static_cast<int>(lvl);
+    }
+    if (request.has("write_npy")) r.write_npy = request.at("write_npy").boolean();
+    if (request.has("slab_cells")) r.slab_cells = request.at("slab_cells").size_value();
+    if (request.has("audit")) r.audit = request.at("audit").boolean();
+    if (request.has("max_error_sheets")) r.max_error_sheets = request.at("max_error_sheets").number();
+    if (request.has("max_stretch")) r.max_stretch = request.at("max_stretch").number();
+    if (request.has("until")) options.until = request.at("until").str();
+    const auto raw = reconstruct(r, options);
+    return scrub_workspace_paths(parse_json(raw), options.output, work).dump();
+}
+
+std::string project_benchmark(const Json& request, const Path& work, const Scope& scope,
+                              const Json* policy, RunOptions options) {
+    static const Names allowed{
+        "schema","mode","stages","seconds","ct","at","voxel_um","field_spacing_um","scroll_shape",
+        "scroll_turns","occupied","air","device","solver_device","wsm","wsm_sha256","wsm_window",
+        "wsm_stride","wsm_ratio","wsm_batch","fibres_model","fibres_sha256","tracer","fibres_crop",
+        "fibres_window","fibres_border","fibres_batch","fibres_precision","field_nodes","preconditioner",
+        "scroll_iterations","mesh_nodes","sheet_lock","flatten","cudss","surface_cuda","surface_precision",
+        "pitch_um","keep"
+    };
+    for (const auto& [k, v] : request.object()) { (void)v; require(allowed.contains(k), "unexpected benchmark option"); }
+    require(request.at("schema").str()=="sprezzatura-benchmark-v1","schema must be sprezzatura-benchmark-v1");
+    BenchmarkOptions b;
+    b.cuda_solver = "none";
+    if (request.has("mode")) b.mode = request.at("mode").str();
+    if (request.has("stages")) {
+        b.stages.clear();
+        for (const auto& s : request.at("stages").array()) b.stages.push_back(s.str());
+    }
+    if (request.has("seconds")) b.seconds = request.at("seconds").number();
+    require(std::isfinite(b.seconds) && b.seconds>0.0 && b.seconds<=600.0,"benchmark seconds must be in (0, 600]");
+    if (request.has("ct")) b.ct = scope.inside(work / request.at("ct").str());
+    if (request.has("at")) {
+        const auto& a = request.at("at").array();
+        require(a.size()==3,"invalid at");
+        b.at = {a[0].size_value(), a[1].size_value(), a[2].size_value()};
+    }
+    if (request.has("voxel_um")) b.voxel_um = request.at("voxel_um").number();
+    if (request.has("field_spacing_um")) b.field_spacing_um = request.at("field_spacing_um").number();
+    if (request.has("scroll_shape")) {
+        const auto& a = request.at("scroll_shape").array();
+        require(a.size()==3,"invalid scroll_shape");
+        b.scroll_shape = {a[0].size_value(), a[1].size_value(), a[2].size_value()};
+    }
+    if (request.has("scroll_turns")) b.scroll_turns = request.at("scroll_turns").size_value();
+    if (request.has("occupied")) b.occupied = request.at("occupied").number();
+    if (request.has("air")) b.air = static_cast<int>(request.at("air").integer());
+    if (request.has("device")) b.device = request.at("device").str();
+    if (request.has("solver_device")) b.solver_device = request.at("solver_device").str();
+    require(b.solver_device=="cpu" || (scope.cuda && b.solver_device=="cuda:0"), "unauthorized solver_device");
+    if (request.has("wsm")) b.wsm = scope.inside(work / request.at("wsm").str());
+    if (request.has("fibres_model")) b.fibres_model = scope.inside(work / request.at("fibres_model").str());
+    if (!b.wsm.empty() || !b.fibres_model.empty()) {
+        require(policy && policy->at("provider_sha256").is_string(), "model checkpoints require authorized provider");
+        const auto* exe = std::getenv("SPREZZATURA_PROVIDER");
+        require(exe && *exe && clean(exe)==Path(exe) && file_hash(exe)==policy->at("provider_sha256").str(),
+                "invalid model provider");
+        b.provider = exe;
+        require(b.device=="cpu" || policy->at("inference_cuda").boolean(), "unauthorized inference device");
+    } else {
+        require(b.device=="cpu", "unauthorized device");
+    }
+    if (request.has("wsm_sha256")) b.wsm_sha256 = request.at("wsm_sha256").str();
+    if (request.has("wsm_window")) b.wsm_window = request.at("wsm_window").size_value();
+    if (request.has("wsm_stride")) b.wsm_stride = request.at("wsm_stride").size_value();
+    if (request.has("wsm_ratio")) b.wsm_ratio = request.at("wsm_ratio").size_value();
+    if (request.has("wsm_batch")) b.wsm_batch = request.at("wsm_batch").size_value();
+    if (request.has("fibres_sha256")) b.fibres_sha256 = request.at("fibres_sha256").str();
+    if (request.has("tracer")) b.tracer = request.at("tracer").str();
+    if (request.has("fibres_crop")) b.fibres_crop = request.at("fibres_crop").size_value();
+    if (request.has("fibres_window")) b.fibres_window = request.at("fibres_window").size_value();
+    if (request.has("fibres_border")) b.fibres_border = request.at("fibres_border").size_value();
+    if (request.has("fibres_batch")) b.fibres_batch = request.at("fibres_batch").size_value();
+    if (request.has("fibres_precision")) b.fibres_precision = request.at("fibres_precision").str();
+    if (request.has("field_nodes")) b.field_nodes = request.at("field_nodes").size_value();
+    if (request.has("preconditioner")) b.preconditioner = request.at("preconditioner").str();
+    if (request.has("scroll_iterations")) b.scroll_iterations = request.at("scroll_iterations").size_value();
+    if (request.has("mesh_nodes")) b.mesh_nodes = request.at("mesh_nodes").size_value();
+    if (request.has("sheet_lock")) b.sheet_lock = request.at("sheet_lock").boolean();
+    if (request.has("flatten")) b.flattening = request.at("flatten").str();
+    if (request.has("cudss")) b.cudss = scope.cudss_lib;
+    if (request.has("surface_cuda")) b.surface_cuda = scope.surface_cuda_lib;
+    if (request.has("surface_precision")) b.surface_precision = request.at("surface_precision").str();
+    if (request.has("pitch_um")) b.pitch_um = request.at("pitch_um").number();
+    if (request.has("keep")) b.keep = request.at("keep").boolean();
+    const auto raw = benchmark(b, options);
+    return scrub_workspace_paths(parse_json(raw), options.output, work).dump();
+}
+
 struct Command {
     std::string name,digest;
     std::map<std::string,std::string> args;
@@ -380,7 +796,7 @@ struct Command {
         require(raw[0].str()=="sprezzatura",
                 "unexpected executable");
         std::size_t at=2;
-        if (name=="scroll" || prepared) name+=" "+raw[at++].str();
+        if (name=="scroll" || prepared || name=="resources") name+=" "+raw[at++].str();
         static const Names allowed{"run","resume","verify","cancel","sheets","scroll prepare",
                                    "scroll solve","scroll run","scroll tiles","scroll verify","scroll merge",
                                    "prepared build","prepared resume","prepared verify","consensus",
@@ -581,10 +997,27 @@ Json queue_policy(const Path& root) {
     }
     const bool cuda=enabled("STUDIO_ENGINE_INFERENCE_CUDA");
     const auto visible=cuda && !approved.empty() ? host::discover().devices.size() : 0;
+    const auto check_lib_pin=[&](const char* env_pin, const char* env_lib) -> Json {
+        const auto* p=std::getenv(env_pin);
+        const auto* l=std::getenv(env_lib);
+        if (!p || !*p || !l || !*l || !is_sha256_hex(p)) return Json();
+        try {
+            const auto path=clean(l);
+            const auto rel=path.lexically_relative(root);
+            if (path==Path(l) && !rel.empty() && *rel.begin()==".." &&
+                fs::is_regular_file(path) && fs::hard_link_count(path)==1 && file_hash(path)==p)
+                return Json(std::string(p));
+        } catch (const std::exception&) {}
+        return Json();
+    };
+    const Json surface_cuda_pin=check_lib_pin("STUDIO_ENGINE_SURFACE_CUDA_SHA256","WF_SURFACE_CUDA_LIBRARY");
+    const Json cudss_pin=check_lib_pin("STUDIO_ENGINE_CUDSS_SHA256","WF_SLIM_LIBRARY");
     return Json(Object{{"provider_sha256",provider},{"checkpoints",Json(std::move(approved))},
                        {"inference_cuda",Json(cuda)},
                        {"inference_cuda_count",Json(Json::Number{std::to_string(visible)})},
-                       {"online_fetch",Json(WF_ONLINE_FETCH && enabled("STUDIO_ENGINE_ONLINE_FETCH"))}});
+                       {"online_fetch",Json(WF_ONLINE_FETCH && enabled("STUDIO_ENGINE_ONLINE_FETCH"))},
+                       {"surface_cuda_sha256",surface_cuda_pin},
+                       {"cudss_sha256",cudss_pin}});
 }
 
 std::string queue_cuda_probe(const Path& root) {
@@ -603,15 +1036,37 @@ std::string queue_cuda_probe(const Path& root) {
     }
 }
 
+std::string queue_surface_cuda_probe(const Path& root) {
+    const auto* pin=std::getenv("STUDIO_ENGINE_SURFACE_CUDA_SHA256");
+    if (!pin || !*pin) return {};
+    try {
+        const Json job(Object{{"surface_cuda_sha256",Json(std::string(pin))}});
+        Scope scope(root);
+        scope.authorize_surface_cuda(job,root);
+        detail::SurfaceCudaPlugin plugin(scope.surface_cuda_lib);
+        wf_surface_cuda_info_v1 info{};
+        info.struct_size = sizeof(info);
+        char err[256]{};
+        if (plugin.info(0, &info, err, sizeof(err)) != 0) return {};
+        scope.authorize_surface_cuda(job,root);
+        return pin;
+    } catch (const std::exception&) {
+        return {};
+    }
+}
+
 std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignment,
                                          const std::string& binary,const std::function<bool()>& stop,const Json* policy) {
+    ScopedEnvFlag confined_plugins("WF_CONFINED_PLUGINS","1");
+    ScopedEnvFlag explicit_plugins("WF_REQUIRE_EXPLICIT_PLUGINS","1");
     const Scope queue(root);
     const auto file=queue.inside(queue.root/assignment);
     const auto assignment_bytes=safe_io::read_confined_bytes(queue.root,file,true,1048576);
     const auto digest=wf::sha256(assignment_bytes);
     const auto job=parse_json(assignment_bytes);
     static const Names keys{"schema","attempt_id","workspace","output_path","argv",
-                            "binary_sha256","config_sha256","source_sha256","manifest_sha256","env","workspace_only","cuda_sha256",
+                            "binary_sha256","config_sha256","source_sha256","manifest_sha256","env","workspace_only",
+                            "cuda_sha256","surface_cuda_sha256","cudss_sha256",
                             "provider_sha256","checkpoint_sha256","precision_profile_sha256"};
     for (const auto& [key,value] : job.object()) require(keys.contains(key),"unexpected assignment field");
     require(job.at("schema").str()=="sprezzatura-attempt-v1" && job.at("binary_sha256").str()==binary,
@@ -635,8 +1090,21 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
                    !job.has("precision_profile_sha256"),"unexpected inference identity");
     if (op=="fetch-zarr") require(policy && isolated,"fetch requires the private queue");
     if (job.has("cuda_sha256")) {
-        require(isolated && (op=="run" || op=="verify" || op=="resume"),"invalid CUDA operation");
+        require(isolated && (op=="run" || op=="verify" || op=="resume" || op=="reconstruct" || op=="benchmark"),
+                "invalid CUDA operation");
         scope.authorize_cuda(job,queue.root);
+    }
+    if (job.has("surface_cuda_sha256")) {
+        require(isolated && (op=="run" || op=="verify" || op=="resume" || op=="sheets" ||
+                             op=="extract-sheet" || op=="reconstruct" || op=="benchmark"),
+                "invalid GPU surface operation");
+        scope.authorize_surface_cuda(job,queue.root);
+    }
+    if (job.has("cudss_sha256")) {
+        require(isolated && (op=="run" || op=="verify" || op=="resume" || op=="sheets" ||
+                             op=="extract-sheet" || op=="reconstruct" || op=="benchmark"),
+                "invalid cuDSS operation");
+        scope.authorize_cudss(job,queue.root);
     }
     RunOptions o;
     o.binary_sha256=binary;
@@ -674,7 +1142,7 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
         if (project) {
             require(isolated && config==work/"recipe.json" && o.output==work/"product",
                     "project operations require an isolated assignment");
-            scope.project_inputs(op,request,work);
+            scope.project_inputs(op,request,work,policy);
         } else if (geometry_operation(op) || op=="consensus") {
             Names checked;
             const auto input=[&](const Json& name) { scope.bind_input(config.parent_path(),name,checked); };
@@ -755,6 +1223,8 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
     } else require(!job.has("manifest_sha256"),"unexpected workspace digest");
     auto check=[&] {
         if (scope.cuda) scope.authorize_cuda(job,queue.root);
+        if (scope.surface_cuda) scope.authorize_surface_cuda(job,queue.root);
+        if (scope.cudss) scope.authorize_cudss(job,queue.root);
         if (inference(op)) require(queue_policy(queue.root).dump()==policy->dump(),"provider policy changed");
         require(safe_io::hash_confined_file(queue.root,file,true,1048576)==digest,"assignment changed");
         if (config_required)
@@ -818,6 +1288,8 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
         auto result=parse_json(inference(op) ? predict(op,request,job,work,*policy,options) :
                                op=="fetch-zarr" ? fetch_project(request,work,options.output,*policy) :
                                op=="wfrows" ? project_rows(request,work,options.output,o.stop) :
+                               op=="reconstruct" ? project_reconstruct(request,work,scope,policy,options) :
+                               op=="benchmark" ? project_benchmark(request,work,scope,policy,options) :
                                project_operation(op,request,config,options.output,binary)).object();
         if (op=="recover-field" && result.contains("restart")) {
             auto recipe=read_json(options.output/"solve.json").object();
@@ -905,6 +1377,8 @@ std::pair<std::string,int> workflow_worker(const Path& root,const Path& assignme
                       {"killed",Json(false)},{"stop_requested",Json(op=="cancel" || o.stop() || present(o.output/"STOP"))},
                       {"result",result}};
     if (scope.cuda) completion.emplace("cuda_sha256",job.at("cuda_sha256"));
+    if (scope.surface_cuda) completion.emplace("surface_cuda_sha256",job.at("surface_cuda_sha256"));
+    if (scope.cudss) completion.emplace("cudss_sha256",job.at("cudss_sha256"));
     if (op=="wfrows" && fs::is_directory(o.output/"data/session"))
         completion.emplace("session_sha256",Json(artifact_hash(o.output/"data/session")));
     for (const auto key:{"provider_sha256","checkpoint_sha256","precision_profile_sha256"})

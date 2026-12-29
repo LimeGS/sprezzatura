@@ -345,7 +345,13 @@ COVERAGE = record(
 )
 
 # Catalogues and plans. Parameter names are chosen by the adapter, never by the transport.
-NATIVE_IDENTITY = record(binary_sha256=TEXT, cuda_sha256=TEXT, provider_sha256=TEXT)
+NATIVE_IDENTITY = record(
+    binary_sha256=TEXT,
+    cuda_sha256=TEXT,
+    surface_cuda_sha256=TEXT,
+    cudss_sha256=TEXT,
+    provider_sha256=TEXT,
+)
 NATIVE_OPERATION = record(
     operation_id=STRING,
     invocation=STRING,
@@ -375,6 +381,9 @@ ENGINE = record(
         cuda_probe_succeeded=BOOLEAN,
         cuda_probe_matches=BOOLEAN,
         cuda_slim_authorized=BOOLEAN,
+        surface_cuda_authorized=BOOLEAN,
+        surface_cuda_probe_matches=BOOLEAN,
+        cudss_authorized=BOOLEAN,
         online_fetch_compiled=BOOLEAN,
         online_fetch_authorized=BOOLEAN,
         provider_identity_matches=BOOLEAN,
@@ -815,7 +824,13 @@ ENGINE_RUN = record(
         document_revisions=mapping(STRING),
         source_sha256=SHA256,
         cuda_sha256=SHA256,
+        surface_cuda_sha256=SHA256,
+        cudss_sha256=SHA256,
         provider_sha256=SHA256,
+        checkpoint_sha256=SHA256,
+        precision_profile_sha256=SHA256,
+        inference_cuda=BOOLEAN,
+        online=BOOLEAN,
         manifest_sha256=SHA256,
         session_sha256=SHA256,
         publication_attempt_id=STRING,
@@ -978,7 +993,13 @@ DOWNLOADS = {
 }
 IMAGES = {"artifact_tile", "revision_tile", "render_artifact"}
 EMPTY = {"delete_membership", "delete_pin", "delete_bookmark"}
-MODELED = {"list_engine_attempts", "engine_attempt_events", "list_engine_products"}
+MODELED = {
+    "list_engine_attempts",
+    "engine_attempt_events",
+    "engine_attempt_logs",
+    "engine_attempt_report",
+    "list_engine_products",
+}
 JSON = "application/json"
 BINARY = {"type": "string", "format": "binary"}
 

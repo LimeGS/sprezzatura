@@ -276,6 +276,7 @@ Outcome workflow_queue(const Path& root_arg,const Path& queue_arg,bool once,
     for (const auto& name : {"inbox","claimed","events","results","rejected"}) private_directory(queue/name,true);
     // Publish the identity under the consumer lease, before accepting work.
     const auto cuda=queue_cuda_probe(root);
+    const auto surface_cuda=queue_surface_cuda_probe(root);
     const auto policy=queue_policy(root);
     const auto identity=Json(Object{
         {"schema",Json(std::string("sprezzatura-queue-runtime-v1"))},
@@ -283,7 +284,8 @@ Outcome workflow_queue(const Path& root_arg,const Path& queue_arg,bool once,
         {"catalogue_sha256",Json(std::string(WF_CATALOGUE_SHA256))},
         {"online_fetch_compiled",Json(bool(WF_ONLINE_FETCH))},
         {"policy",policy},
-        {"cuda_probe_sha256",cuda.empty() ? Json() : Json(cuda)}
+        {"cuda_probe_sha256",cuda.empty() ? Json() : Json(cuda)},
+        {"surface_cuda_probe_sha256",surface_cuda.empty() ? Json() : Json(surface_cuda)}
     });
     {
         transaction::Staging stage(queue);

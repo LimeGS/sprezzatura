@@ -260,7 +260,7 @@ void parse_surface(Recipe& r, const Json& j) {
     keys(j,{"level","pitch_um","width","height","offsets_um","flattening","seed","iterations","rtol","cudss",
             "surface_cuda","surface_precision","spiral","turn","recover_cut","slab_cells",
             "jump_guard_turns","min_target_cosine","target","max_sheet_fraction",
-            "extractor","unmasked_guide","sheet_lock","fibre_align"});
+            "extractor","unmasked_guide","sheet_lock","fibre_align","tiff_compression_level"});
     auto& s = r.surface;
     if (j.has("level")) s.level = j.at("level").number();
     if (j.has("slab_cells")) {
@@ -445,6 +445,12 @@ void parse_surface(Recipe& r, const Json& j) {
         s.surface_precision = j.at("surface_precision").str();
         if (s.surface_precision != "auto" && s.surface_precision != "fp64" && s.surface_precision != "mixed")
             throw Error("surface.surface_precision must be auto, fp64, or mixed");
+    }
+    if (j.has("tiff_compression_level")) {
+        const auto lvl = j.at("tiff_compression_level").size_value();
+        if (lvl < 1 || lvl > 9)
+            throw Error("surface.tiff_compression_level must be in [1, 9]");
+        s.tiff_compression_level = static_cast<int>(lvl);
     }
     if (j.has("spiral")) {
         const auto& spec=j.at("spiral");

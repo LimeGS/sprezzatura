@@ -10148,10 +10148,36 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
     ZarrCache* mask_cache = mask_vol.cache();
     ZarrCache* ct_cache = ct_vol.cache();
     ZarrCache* prob_cache = prob_vol.cache();
-    Path surface_cuda_path = resolve_pin("surface_cuda");
-    if (surface_cuda_path.empty()) surface_cuda_path = detail::resolve_env_library("WF_SURFACE_CUDA_LIBRARY");
-    Path cudss_path = resolve_pin("cudss");
-    if (cudss_path.empty()) cudss_path = detail::resolve_env_library("WF_SLIM_LIBRARY");
+    auto is_sha256_hex = [](std::string_view text) -> bool {
+        return text.size() == 64 && text.find_first_not_of("0123456789abcdef") == std::string_view::npos;
+    };
+    auto resolve_library = [&](const char* key, const char* env_name) -> Path {
+        const char* confined = std::getenv("WF_CONFINED_PLUGINS");
+        const bool is_confined = confined && std::string_view(confined) == "1";
+        const char* explicit_only = std::getenv("WF_REQUIRE_EXPLICIT_PLUGINS");
+        const bool require_explicit = explicit_only && std::string_view(explicit_only) == "1";
+        if (!cfg.has(key)) {
+            return require_explicit ? Path{} : detail::resolve_env_library(env_name);
+        }
+        const auto& spec = cfg.at(key);
+        if (spec.is_string() && is_sha256_hex(spec.str())) {
+            const char* env_lib = std::getenv(env_name);
+            require_arg(env_lib && *env_lib,
+                        std::string(key) + " SHA-256 pin requires trusted " + env_name);
+            const Path raw = fs::canonical(env_lib);
+            require_arg(raw == Path(env_lib),
+                        std::string(env_name) + " must be a canonical absolute path");
+            const std::string actual = file_hash(raw);
+            require(actual == spec.str(), std::string(key) + ": library SHA-256 hash mismatch");
+            pins[raw] = actual;
+            return raw;
+        }
+        require_arg(!is_confined,
+                    std::string(key) + ": expected a lowercase 64-hex SHA-256 digest");
+        return resolve_pin(key);
+    };
+    Path surface_cuda_path = resolve_library("surface_cuda", "WF_SURFACE_CUDA_LIBRARY");
+    Path cudss_path = resolve_library("cudss", "WF_SLIM_LIBRARY");
     std::string surface_prec = read_str(cfg, "surface_precision", "");
     if (surface_prec.empty()) {
         if (const char* env_p = std::getenv("WF_SURFACE_PRECISION"); env_p && *env_p) surface_prec = env_p;

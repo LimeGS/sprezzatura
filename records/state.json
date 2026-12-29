@@ -10026,6 +10026,20 @@
           "check_fast": "21/22 PASS + docs-audit + bench-check PASS (paths FAIL pre-existing on origin/main 398dd8b due to tracked benchmarks/turn_slim/*.py)"
         },
         "independent_diff_review": "3D Phase Calibration Diff Reviewer: APPROVE (1 Critical, 4 Major, 3 Moderate, 6 Minor findings, 1 non-blocking nit, and all test gaps resolved and rechecked)"
+      },
+      "sheet_extract_phase_calibration_v2_scroll": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "90de4ca",
+        "summary": "Upgraded native phase_calibration to v2 driven by diagnostico_fase_90de4ca: added scroll-adapted W/sheet_step contour lattice (lattice_type=scroll, default 1 turn x 500 um tangent x 250 um Z, anisotropic radial_smoothness_scale, node_g_xy unit 2D contour normals for S-fold isolation, global-voxel-anchored blk x blk tiles with per-voxel fallback for n_lv > 8), removed hv_smooth_sigma_px (raw Scharr only), added reinforced multi-ray open_sheet_anchors distinct from explicit external PhaseAnchor constraints (hard branch enforcement vs throw), hard MST edge veto (max_edge_dphi_turns, exact unique mst_edges_rejected_dphi), fixed level_band (band_turns=0 disables pruning), unanchored_policy (extrapolate/zero/fail), and SHA-256-verified frozen phase_lattice.json bundles (sprezzatura-phase-lattice-v1) with level_band/z_range provenance and overflow/finiteness validation",
+        "tests": {
+          "workflow_sheet_extract_clean_release": "PASS (control1-control16g, 0 warnings, 22.06 s; 16f-1..4 scroll/S-fold/anchors/mst_veto/wstep=2.0 + 16g 0.0 um stride=1 invariance, 1.14e-13 1-ULP stride=2 blk=4, tamper/overflow/removed-key rejections)",
+          "docs_audit_and_bench_check": "PASS (docs-audit: 0 errors, 43 advisory warnings, 20 tests passed; docs-audit-test PASS; bench-check PASS; state.json valid)",
+          "check_fast": "FAIL at first check sources (active tree drift studio, pre-existing on origin/main 90de4ca from 86e5c3e/286d999 modifying studio/ without refreshing provenance/studio.json); checks after sources not reached"
+        },
+        "independent_diff_review": "Scroll Phase Calibration v2 Diff Reviewer: APPROVE (Round 1 M1-M5 and Minor 1-10 resolved and rechecked; 6 non-blocking notes recorded)"
       }
     }
   }

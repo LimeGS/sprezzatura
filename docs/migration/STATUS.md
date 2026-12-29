@@ -6,6 +6,46 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- **Phase calibration v2 — scroll-adapted `W / sheet_step` contour lattice, open-sheet/external anchors, MST veto & frozen SHA-256 bundle (`extract-sheet`):**
+  - Extended `phase_calibration` (`engine/include/wf/sheet_extract.hpp`,
+    `engine/src/workflow/sheet_extract.cpp`, `docs/guides/surfaces/native-sheet-extract.md`)
+    in response to the blind PHerc1447 diagnostic (`diagnostico_fase_90de4ca`, which
+    measured radial phase aliasing at 1 mm `0.252/0.251`, raw Scharr outperforming
+    Gaussian pre-smoothing in both open and contact zones, and batch-dependent level-band
+    shifts in `90de4ca`).
+  - Added `lattice_type: "scroll"` (`scroll_step_turns`, `scroll_tangent_step_um = 500`,
+    `scroll_z_step_um = 250`, anisotropic `radial_smoothness_scale`, `ScrollPhaseLattice`
+    with unit 2D contour normals `node_g_xy` / `phase_scroll_gxy.npy`, global-voxel-anchored
+    `blk × blk` tiles with per-voxel fallback when `n_lv > 8`, and expanded
+    `ChunkMinMaxIndex` margins with `band_turns: 0` disabling pruning when `level_band` is
+    unset), removed `hv_smooth_sigma_px` (raw Scharr only), added reinforced multi-ray
+    `open_sheet_anchors` (strictly `>= 3/5` tangent rays, mean flanking air troughs,
+    material-center agreement, `|c_r|` and CT–H/V gating) distinct from explicit external
+    `PhaseAnchor` constraints (preserving external anchor branch under `max_correction_turns`
+    or throwing), added hard MST edge-inconsistency veto (`max_edge_dphi_turns`, exact
+    unique undirected `mst_edges_rejected_dphi`), and added fixed `level_band`,
+    `unanchored_policy` (`"extrapolate"|"zero"|"fail"`), and SHA-256-verified frozen
+    `phase_lattice.json` bundles (`sprezzatura-phase-lattice-v1`, supporting `"cartesian"`
+    and `"scroll"`, `level_band`/`z_range` provenance, overflow/finiteness validation, and
+    provenance preservation on re-save).
+  - Verified with clean zero-warning Release build (`workflow_sheet_extract_test`),
+    `workflow-sheet_extract` (`control1`–`control16g`, 100% PASS in `22.06 s`, including
+    `16f-1..4` scroll shear+contact, 3-limb S-fold + tight 178 µm S-fold `blk=4`,
+    external anchor `+1.15`/`+1.35` lock and `+2.15` throw, `wstep=2.0` anisotropic
+    `30 vs 90`, `mst_veto=160`, `unanchored_policy`, and `16g` exact `0.0 µm`
+    `coarse_stride=1` batch invariance, `stride=2 blk=4` `1.14e-13` 1-ULP parity,
+    `pins.size() == 6`, tamper/mismatch/overflow/traversal/removed-key rejections), and
+    independent diff review (`Scroll Phase Calibration v2 Diff Reviewer`: `APPROVE` after
+    resolving all 5 Major `M1`–`M5` and 10 Minor findings, with 6 non-blocking notes
+    recorded); `make check-fast` ran `docs-audit` (0 errors, 43 advisory findings,
+    20 tests passed) then stopped at `sources` (`active tree drift studio`, pre-existing
+    on `origin/main` `90de4ca` from `86e5c3e`/`286d999` modifying `studio/` without
+    refreshing `provenance/studio.json`), while `bench-check`, `docs-audit-test`, and
+    `records/state.json` JSON validation passed (remaining `check-fast` checks after
+    `sources` not reached; physical validation on PHerc1447 reusing `cache_90de4ca` and
+    GPU/full-scroll qualification remain pending, and `physical_acceptance` stays
+    `false`).
+
 - **Native 3D complex-harmonic CT + H/V fibre-transition quadrature phase calibration (`extract-sheet`):**
   - Added `wf::flow::PhaseCalibrationOptions`, `wf::flow::PhaseCalibrationLattice`,
     `wf::flow::calibrate_field_phase_3d`, and `wf::flow::apply_phase_calibration`

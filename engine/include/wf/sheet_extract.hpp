@@ -7,8 +7,10 @@
 #include "wf/turn.hpp"
 #include "wf/workflow.hpp"
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
@@ -225,35 +227,81 @@ struct GridSmoothReport {
 GridSmoothReport smooth_grid_and_orient_normals(Grid& grid, const GridSmoothOptions& opt,
                                                 const std::vector<Vec>* umbilicus = nullptr);
 
+/// Explicit 3D physical anchor constraining unwrapped winding level independently of ink.
+struct PhaseAnchor {
+    Vec xyz{0.0, 0.0, 0.0};     ///< Physical 3D anchor coordinate in micrometres.
+    double target_level = 0.0;  ///< Unwrapped target sheet level k_a + phase at xyz.
+    double weight = 1.0;        ///< Positive anchor weight (> 0).
+};
+
 /// Options controlling 3D complex-harmonic CT + H/V quadrature phase calibration and weighted
 /// phase unwrapping on the winding field prior to surface extraction and sheet locking.
 struct PhaseCalibrationOptions {
     bool enabled = false;  ///< Enable 3D CT/HV phase calibration.
     std::string mode = "ct";  ///< Phase evidence mode: "ct", "validate" (CT + H/V audit), "fuse" (CT + H/V fusion), or "hv" (H/V quadrature only).
-    double lattice_spacing_um = 1000.0;  ///< Coarse 3D calibration lattice spacing in micrometres ([40, 20000]).
-    std::size_t max_lattice_nodes = 250'000;  ///< Hard node budget for the coarse 3D lattice ([8, 2'000'000]).
+    std::string lattice_type = "cartesian";  ///< Calibration lattice topology: "cartesian" (default) or "scroll" (sheet-adapted W_turns contour graph).
+    double lattice_spacing_um = 1000.0;  ///< Coarse 3D Cartesian calibration lattice spacing in micrometres ([40, 20000]).
+    std::optional<std::array<double, 3>> lattice_spacing_xyz_um;  ///< Optional per-axis [sx, sy, sz] Cartesian spacing in micrometres ([40, 20000]), overriding lattice_spacing_um.
+    double scroll_step_turns = 1.0;  ///< Radial level step in turns for "scroll" contour extraction ([0.25, 4.0]).
+    double scroll_tangent_step_um = 500.0;  ///< Tangential arc-length resampling step in micrometres for "scroll" ([20, 20000]).
+    double scroll_z_step_um = 250.0;  ///< Axial Z-slice spacing in micrometres for "scroll" ([20, 20000]).
+    std::size_t max_lattice_nodes = 250'000;  ///< Hard node budget for the calibration lattice ([8, 2'000'000]).
     double band_turns = 6.0;  ///< Half-width in turns around the requested level range to probe (0 probes full field).
+    std::optional<std::pair<double, double>> level_band;  ///< Optional fixed [L_lo, L_hi] calibration level domain independent of requested extraction levels.
     double min_pitch_um = 40.0;  ///< Minimum valid local sheet pitch in micrometres.
     double max_pitch_um = 600.0;  ///< Maximum valid local sheet pitch in micrometres.
     double min_coherence = 0.15;  ///< Minimum 1st-harmonic R^2 coherence in (0, 0.99] to accept a CT probe.
     double hv_min_coherence = 0.15;  ///< Minimum 1st-harmonic R^2 coherence in (0, 0.99] to accept an H/V quadrature probe.
     double hv_weight = 0.5;  ///< Relative weight of H/V quadrature vs CT density in "fuse" mode ([0, 10]).
-    double hv_min_radial_cos = 0.3;  ///< Minimum global mean |g_hat . r_hat| radial polarity cosine for H/V quadrature ([0, 0.99]).
+    double hv_min_radial_cos = 0.3;  ///< Minimum global mean |g_hat . r_hat| radial polarity cosine for H/V quadrature and reinforced open-sheet anchors ([0, 0.99]).
     std::size_t hv_patch_radius = 4;  ///< Half-width in CT voxels of tangent Scharr patch for H/V anisotropy ([2, 8]).
-    double smoothness = 1.0;  ///< 3D Laplacian smoothness weight on the coarse lattice ([0.01, 1e6]).
+    double smoothness = 1.0;  ///< Laplacian smoothness weight on the calibration lattice ([0.01, 1e6]).
+    std::optional<double> radial_smoothness_scale;  ///< Optional anisotropic cross-sheet radial coupling scale in [0.01, 1.0] (defaults to 1.0 cartesian, 0.25 scroll).
+    std::optional<double> max_edge_dphi_turns;  ///< Optional MST edge-inconsistency veto |wrap(phi_v - phi_u)| in (0.05, 0.50] (defaults to 0.50 cartesian, 0.30 scroll).
     double huber_turns = 0.15;  ///< Huber transition threshold in turns for robust IRLS phase fitting (> 0).
     std::size_t irls_iterations = 4;  ///< Outer re-wrapped Huber-IRLS passes ([1, 16]).
     double max_correction_turns = 1.5;  ///< Maximum allowed |delta_phi| correction magnitude in turns ((0, 10]).
     double max_slope_ratio = 0.25;  ///< Maximum allowed |grad(delta_phi) . g_hat| / |grad(L)| ratio in (0, 0.5].
     bool tangent_rays = true;  ///< Average complex 1st harmonic over a 5-ray tangent bundle to suppress fibre-pore noise.
-    bool save_lattice = false;  ///< Write phase_lattice.npy into the output directory for inspection.
+    bool open_sheet_anchors = true;  ///< Detect reinforced multi-ray air-material-air open-sheet anchors to keep components on the nearest-to-raw-W integer branch.
+    double anchor_air_ct_max = 80.0;  ///< Maximum CT intensity for flanking air troughs in open-sheet anchors ([0, 255]).
+    double anchor_material_ct_min = 100.0;  ///< Minimum peak CT intensity inside an open-sheet anchor ([anchor_air_ct_max, 255]).
+    double anchor_min_contrast = 25.0;  ///< Minimum peak-to-trough CT contrast for an open-sheet anchor ([1, 255]).
+    double anchor_min_coherence = 0.35;  ///< Minimum 1st-harmonic R^2 for an open-sheet anchor ((0, 0.99]).
+    std::vector<PhaseAnchor> anchors;  ///< Optional explicit 3D geometric anchor constraints fixing absolute integer turn identity independently of ink.
+    std::string unanchored_policy = "extrapolate";  ///< Handling of components without physical anchors: "extrapolate", "zero" (zeroes driving weights on unanchored components; yields delta_phi=0 if none are anchored, smoothly extends anchored components in mixed volumes), or "fail".
+    Path lattice_path;  ///< Optional frozen phase_lattice.json bundle path to load instead of re-solving.
+    bool save_lattice = false;  ///< Write frozen phase-lattice array files and phase_lattice.json manifest into the output directory.
 };
 
-/// Calibrated coarse 3D phase-shift lattice delta_phi(z, y, x) in turns, applied as
+/// Sheet-adapted 3D contour lattice extracted from W / sheet_step isocontours on Z slices.
+struct ScrollPhaseLattice {
+    std::size_t nz = 0;  ///< Number of Z slices.
+    std::size_t nw = 0;  ///< Number of radial W_turns contour levels.
+    double z_origin = 0.0;  ///< Z coordinate of slice 0 in micrometres.
+    double z_step = 0.0;  ///< Axial spacing between consecutive Z slices in micrometres.
+    double w_origin = 0.0;  ///< W / sheet_step level of index 0 in turns.
+    double w_step = 1.0;  ///< Radial level spacing in turns.
+    double tangent_step_um = 500.0;  ///< Effective tangential arc-length resampling step in micrometres.
+    double max_pitch_um = 600.0;  ///< Maximum valid local sheet pitch in micrometres used for edge gating.
+    std::vector<double> node_xyz;  ///< Flat [M * 3] node XYZ coordinates in micrometres.
+    std::vector<double> node_g_xy;  ///< Flat [M * 2] unit 2D contour normal (gx, gy) from W_2d gradient per node.
+    std::vector<double> node_dp;  ///< Flat [M] solved phase corrections delta_phi in turns.
+    std::vector<std::uint8_t> node_mask;  ///< Flat [M] node mask (0=unprobed, 1=unanchored, 2=anchored, 3=anchor).
+    std::vector<std::uint32_t> slice_level_offsets;  ///< CSR offsets of length (nz * nw + 1) per (iz, iw).
+};
+
+/// Calibrated 3D phase-shift lattice delta_phi in turns, applied as
 /// W_cal(p) = W(p) - sheet_step * delta_phi(p) (or L_cal(p) = L(p) - delta_phi(p)).
+/// Automatic open_sheet_anchors anchor MST components to the nearest-to-raw-W integer branch
+/// on clean open sheets, whereas external anchors (anchors_external) fix absolute integer turn
+/// identity independently of ink.
 struct PhaseCalibrationLattice {
-    Array delta_phi;  ///< Rank-3 ZYX float64 lattice of unwrapped smooth phase corrections in turns.
-    Geometry geometry;  ///< Physical XYZ origin and spacing of the coarse lattice.
+    std::string lattice_type = "cartesian";  ///< Active lattice topology ("cartesian" or "scroll").
+    Array delta_phi;  ///< Rank-3 ZYX float64 lattice of unwrapped phase corrections (cartesian mode).
+    Array anchor_mask;  ///< Rank-3 ZYX uint8 lattice (0=unprobed, 1=unanchored component, 2=anchored component, 3=anchor node).
+    Geometry geometry;  ///< Physical XYZ origin and spacing of the coarse Cartesian lattice.
+    ScrollPhaseLattice scroll;  ///< Sheet-adapted contour lattice data (scroll mode).
     std::string mode = "ct";  ///< Active mode ("ct", "validate", "fuse", or "hv").
     std::size_t probes_attempted = 0;  ///< Active in-band lattice nodes probed.
     std::size_t probes_accepted = 0;  ///< Active driving probes passing monotonicity, pitch, and coherence gates.
@@ -262,6 +310,13 @@ struct PhaseCalibrationLattice {
     std::size_t hv_probes_accepted = 0;  ///< Probes passing H/V quadrature coherence & amplitude gates.
     std::size_t hv_ct_paired = 0;  ///< Nodes where both CT and H/V probes passed independently.
     std::size_t hv_rescued_nodes = 0;  ///< Nodes where CT failed coherence/contrast and H/V passed (rescued in "fuse", rescuable in "validate").
+    std::size_t anchors_detected = 0;  ///< Reinforced automatic open-sheet air-material-air anchors accepted.
+    std::size_t anchors_external = 0;  ///< External 3D geometric anchors resolved against the field.
+    std::size_t anchored_components = 0;  ///< MST components anchored by external or open-sheet physical anchors.
+    std::size_t unanchored_components = 0;  ///< MST components lacking any physical anchor.
+    std::size_t mst_edges_rejected_dphi = 0;  ///< Unique undirected active MST edges vetoed by max_edge_dphi_turns.
+    double unanchored_probe_fraction = 0.0;  ///< Fraction of unwrapped driving probes belonging to unanchored components.
+    double anchor_integer_residual_rms = 0.0;  ///< RMS (L_raw - delta_phi - target_level) over resolved external anchors.
     double coherence_r2_median = 0.0;  ///< Median 1st-harmonic R^2 across accepted driving probes.
     double contrast_median = 0.0;  ///< Median 1st-harmonic peak-to-peak CT contrast (2 * |z1|) across accepted CT probes.
     double hv_coherence_r2_median = 0.0;  ///< Median H/V quadrature 1st-harmonic R^2 across accepted H/V probes.
@@ -277,7 +332,25 @@ struct PhaseCalibrationLattice {
     double max_slope_ratio = 0.0;  ///< Maximum realized |grad(delta_phi) . g_hat| / |grad(L)| across accepted probes.
     std::size_t components = 0;  ///< Connected unwrapped probe components.
     bool damped = false;  ///< True when monotonicity or max-correction safeguard damped delta_phi.
+    bool loaded_from_file = false;  ///< True when loaded from a frozen phase_lattice.json bundle.
+    std::string lattice_sha256;  ///< SHA-256 hex digest of delta_phi array file when saved or loaded.
+    std::optional<std::pair<double, double>> level_band;  ///< Provenance calibration level band [L_lo, L_hi] when recorded or loaded.
+    std::optional<std::pair<std::size_t, std::size_t>> z_range;  ///< Provenance Z slice range [z_lo, z_hi) when recorded or loaded.
 };
+
+/// Save a frozen phase-lattice bundle (phase_lattice.npy, optional phase_anchor_mask.npy,
+/// and SHA-256-verified phase_lattice.json manifest) into dir.
+void save_phase_lattice_bundle(const Path& dir, const PhaseCalibrationLattice& lattice,
+                               double sheet_step, const TurnOptions& turn,
+                               std::optional<std::pair<double, double>> level_band = std::nullopt,
+                               std::optional<std::pair<std::size_t, std::size_t>> z_range = std::nullopt);
+
+/// Load and strictly verify a frozen phase_lattice.json bundle against sheet_step and turn
+/// (umbilicus, h, phase), optionally recording all bundle file hashes in pins.
+PhaseCalibrationLattice load_phase_lattice_bundle(const Path& manifest_path,
+                                                  double sheet_step,
+                                                  const TurnOptions& turn,
+                                                  std::map<Path, std::string>* pins = nullptr);
 
 /// Estimate a globally continuous 3D phase-shift lattice delta_phi(x, y, z) from 1st-harmonic
 /// CT intensity oscillations along grad(W), unwrapped via quality-guided MST + re-wrapped

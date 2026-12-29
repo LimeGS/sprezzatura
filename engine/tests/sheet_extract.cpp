@@ -5225,6 +5225,881 @@ void test_control16_phase_calibration_3d(const Path& dir) {
     }
 }
 
+void test_control16f_phase_calibration_v2_scroll_and_anchors(const Path&) {
+    const double sp = 10.0;
+    const std::size_t nz = 24, ny = 84, nx = 84;
+    const Geometry geo{{0.0, 0.0, 0.0}, {sp, sp, sp}};
+    const double cx = 41.5 * sp, cy = 41.5 * sp;
+    const double pitch = 50.0;
+    const double sheet_step = 1.016;
+    const double target_phase = 0.68;
+    const double H_z = static_cast<double>(nz - 1) * sp;
+    TurnOptions turn;
+    turn.umbilicus = {{cx, cy, -sp}, {cx, cy, H_z + sp}};
+    turn.h = -1;
+    turn.phase = target_phase;
+
+    auto wrap_h = [](double d) -> double {
+        double r = std::remainder(d, 1.0);
+        if (r >= 0.5) r -= 1.0;
+        if (r < -0.5) r += 1.0;
+        return r;
+    };
+
+    // 16f-1) Scroll-adapted lattice: radial per-turn shear + angular warp + touching contact sector.
+    {
+        Array fld{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+        Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            const double z = static_cast<double>(iz) * sp;
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                const double y = static_cast<double>(iy) * sp;
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const double x = static_cast<double>(ix) * sp;
+                    const double dx = x - cx, dy = y - cy;
+                    const double r = std::hypot(dx, dy);
+                    double th = std::atan2(dy, dx);
+                    if (th < 0.0) th += kTau;
+                    const double a = th / kTau;
+                    const double L_true = -12.0 + r / pitch + a;
+                    const double dp_true = 0.25 * std::sin(th) + 0.15 * std::sin(kTau * L_true / 4.0);
+                    const double L_raw = L_true + dp_true;
+                    const double W_raw = sheet_step * (L_raw + static_cast<double>(turn.h) * a);
+
+                    const double u = wrap_h(L_true - target_phase);
+                    const double w_h = std::max(0.0, -std::sin(kTau * u));
+                    const double w_v = std::max(0.0,  std::sin(kTau * u));
+                    const double h_tex = std::cos(kTau * z / 32.0);
+                    const double v_tex = std::cos(36.0 * th);
+                    const bool is_touching = (th < 0.5 * kPi);
+                    const double ct_base = is_touching ? 120.0 : (105.0 + 55.0 * std::cos(kTau * u));
+                    const double ctv = is_touching
+                                           ? 120.0
+                                           : std::round(std::clamp(
+                                                 ct_base + 28.0 * w_h * h_tex + 28.0 * w_v * v_tex, 5.0, 250.0));
+                    const std::size_t idx = (iz * ny + iy) * nx + ix;
+                    fld.data[idx] = W_raw;
+                    ct.data[idx] = ctv;
+                }
+            }
+        }
+        SheetEvidence ev;
+        ev.ct = &ct;
+        ev.ct_geometry = geo;
+        PhaseCalibrationOptions opt;
+        opt.enabled = true;
+        opt.lattice_type = "scroll";
+        opt.mode = "ct";
+        opt.scroll_step_turns = 1.0;
+        opt.scroll_tangent_step_um = 60.0;
+        opt.scroll_z_step_um = 50.0;
+        opt.band_turns = 0.0;
+        opt.smoothness = 0.35;
+        opt.max_slope_ratio = 0.40;
+        opt.hv_patch_radius = 3;
+
+        const auto lat = calibrate_field_phase_3d(
+            &fld, {}, nullptr, geo, Shape{nz, ny, nx}, 0, nz, sheet_step, turn, ev, opt);
+        check(lat.lattice_type == "scroll", "control16f-1 expected scroll lattice_type");
+        check(lat.probes_accepted > 150,
+              "control16f-1 too few accepted probes: " + std::to_string(lat.probes_accepted));
+        check(lat.anchors_detected > 0 && lat.anchored_components >= 1,
+              "control16f-1 expected reinforced open-sheet anchors > 0, got " +
+                  std::to_string(lat.anchors_detected));
+        check(lat.wrapped_error_after_rms < 0.05,
+              "control16f-1 high residual after_rms=" + std::to_string(lat.wrapped_error_after_rms));
+        check(lat.max_slope_ratio <= opt.max_slope_ratio + 1e-9,
+              "control16f-1 slope ratio exceeded bound");
+
+        Array fld_cal = fld;
+        apply_phase_calibration(fld_cal, geo, lat, sheet_step);
+        std::vector<double> errs;
+        for (std::size_t iz = 3; iz + 3 < nz; ++iz) {
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                const double y = static_cast<double>(iy) * sp;
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const double x = static_cast<double>(ix) * sp;
+                    const double r = std::hypot(x - cx, y - cy);
+                    if (r < 120.0 || r > 340.0) continue;
+                    double th = std::atan2(y - cy, x - cx);
+                    if (th < 0.0) th += kTau;
+                    const double a = th / kTau;
+                    const double L_true = -12.0 + r / pitch + a;
+                    const double L_cal = fld_cal.data[(iz * ny + iy) * nx + ix] / sheet_step -
+                                         static_cast<double>(turn.h) * a;
+                    errs.push_back(std::abs(wrap_h(L_cal - L_true)));
+                }
+            }
+        }
+        check(!errs.empty(), "control16f-1 empty error sample");
+        const double med_err = percentile(errs, 0.5);
+        check(med_err < 0.06,
+              "control16f-1 calibrated median L error too high: " + std::to_string(med_err));
+
+        // Also check reinforced anchors with H/V validation active.
+        PhaseCalibrationOptions opt_v = opt;
+        opt_v.mode = "validate";
+        const auto lat_v = calibrate_field_phase_3d(
+            &fld, {}, nullptr, geo, Shape{nz, ny, nx}, 0, nz, sheet_step, turn, ev, opt_v);
+        check(lat_v.anchors_detected > 0 && lat_v.hv_consistent_fraction > 0.70,
+              "control16f-1 validate anchors=" + std::to_string(lat_v.anchors_detected) +
+                  " hv_cons=" + std::to_string(lat_v.hv_consistent_fraction));
+        std::cout << "control16f-1 PASS: scroll shear+contact rms " << lat.wrapped_error_before_rms
+                  << " -> " << lat.wrapped_error_after_rms << ", med_L_err=" << med_err
+                  << ", anchors=" << lat.anchors_detected << ", hv_cons=" << lat_v.hv_consistent_fraction << "\n";
+    }
+
+    // 16f-2) S-fold / hairpin multi-limb injectivity: 3 limbs of level -7 with distinct dp_true.
+    {
+        const std::size_t fz = 16, fy = 64, fx = 96;
+        const Geometry fgeo{{0.0, 0.0, 0.0}, {sp, sp, sp}};
+        const double x0_mid = 475.0;
+        const double Hz_f = static_cast<double>(fz - 1) * sp;
+        TurnOptions turn_f;
+        turn_f.umbilicus = {{-2000.0, -500.0, -sp}, {-2000.0, -500.0, Hz_f + sp}};
+        turn_f.h = -1;
+        turn_f.phase = target_phase;
+
+        Array fld{{fz, fy, fx}, std::vector<double>(fz * fy * fx, 0.0), "<f8"};
+        Array ct{{fz, fy, fx}, std::vector<double>(fz * fy * fx, 0.0), "<f8"};
+        auto fold_L = [&](double x) {
+            const double u = (x - x0_mid) / 180.0;
+            return -7.0 + u - 2.2 * std::sin(1.6 * u);
+        };
+        auto fold_dp = [&](double x) {
+            return 0.25 * (x - x0_mid) / 266.0;
+        };
+        for (std::size_t iz = 0; iz < fz; ++iz) {
+            for (std::size_t iy = 0; iy < fy; ++iy) {
+                const double y = static_cast<double>(iy) * sp;
+                for (std::size_t ix = 0; ix < fx; ++ix) {
+                    const double x = static_cast<double>(ix) * sp;
+                    const double dx = x - turn_f.umbilicus[0][0];
+                    const double dy = y - turn_f.umbilicus[0][1];
+                    double th = std::atan2(dy, dx);
+                    if (th < 0.0) th += kTau;
+                    const double a = th / kTau;
+                    const double L_true = fold_L(x);
+                    const double dp_true = fold_dp(x);
+                    const double W_raw = sheet_step * (L_true + dp_true + static_cast<double>(turn_f.h) * a);
+                    const double ctv = std::round(
+                        std::clamp(110.0 + 45.0 * std::cos(kTau * (L_true - target_phase)), 5.0, 250.0));
+                    const std::size_t idx = (iz * fy + iy) * fx + ix;
+                    fld.data[idx] = W_raw;
+                    ct.data[idx] = ctv;
+                }
+            }
+        }
+        SheetEvidence ev;
+        ev.ct = &ct;
+        ev.ct_geometry = fgeo;
+        PhaseCalibrationOptions opt;
+        opt.enabled = true;
+        opt.lattice_type = "scroll";
+        opt.mode = "ct";
+        opt.min_pitch_um = 25.0;
+        opt.max_pitch_um = 600.0;
+        opt.scroll_step_turns = 1.0;
+        opt.scroll_tangent_step_um = 60.0;
+        opt.scroll_z_step_um = 50.0;
+        opt.band_turns = 0.0;
+        opt.smoothness = 0.20;
+        opt.max_slope_ratio = 0.40;
+        opt.open_sheet_anchors = false;
+
+        const auto lat = calibrate_field_phase_3d(
+            &fld, {}, nullptr, fgeo, Shape{fz, fy, fx}, 0, fz, sheet_step, turn_f, ev, opt);
+        check(lat.probes_accepted > 50,
+              "control16f-2 too few S-fold probes accepted: " + std::to_string(lat.probes_accepted));
+        Array fld_cal = fld;
+        apply_phase_calibration(fld_cal, fgeo, lat, sheet_step);
+
+        // Verify all 3 distinct limbs crossing L_true == -7 (near x=209, 475, 741) recover distinct dp.
+        const double limb_xs[3] = {209.0, 475.0, 741.0};
+        const std::size_t iz_m = fz / 2;
+        const std::size_t iy_m = fy / 2;
+        double rec_dp[3]{};
+        for (int li = 0; li < 3; ++li) {
+            const std::size_t ix = static_cast<std::size_t>(std::round(limb_xs[li] / sp));
+            const double x = static_cast<double>(ix) * sp;
+            const std::size_t idx = (iz_m * fy + iy_m) * fx + ix;
+            rec_dp[li] = (fld.data[idx] - fld_cal.data[idx]) / sheet_step;
+            const double err = std::abs(rec_dp[li] - fold_dp(x));
+            check(err < 0.08,
+                  "control16f-2 S-fold limb " + std::to_string(li) + " err=" + std::to_string(err) +
+                      " rec=" + std::to_string(rec_dp[li]) + " exp=" + std::to_string(fold_dp(x)));
+        }
+        check(rec_dp[2] - rec_dp[0] > 0.35,
+              "control16f-2 S-fold limbs collapsed to shared dp: " +
+                  std::to_string(rec_dp[0]) + " vs " + std::to_string(rec_dp[2]));
+
+        // M1 regression: tight S-fold (~178 um limb gap) with blk=4 (tangent_step_um=200 & 400).
+        {
+            auto tight_L = [&](double x) {
+                const double u = (x - x0_mid) / 120.0;
+                return -7.0 + u - 2.2 * std::sin(1.6 * u);
+            };
+            auto tight_dp = [&](double x) {
+                return 0.25 * (x - x0_mid) / 178.0;
+            };
+            Array tfld{{fz, fy, fx}, std::vector<double>(fz * fy * fx, 0.0), "<f8"};
+            Array tct{{fz, fy, fx}, std::vector<double>(fz * fy * fx, 0.0), "<f8"};
+            for (std::size_t iz = 0; iz < fz; ++iz) {
+                for (std::size_t iy = 0; iy < fy; ++iy) {
+                    const double y = static_cast<double>(iy) * sp;
+                    for (std::size_t ix = 0; ix < fx; ++ix) {
+                        const double x = static_cast<double>(ix) * sp;
+                        const double dx = x - turn_f.umbilicus[0][0];
+                        const double dy = y - turn_f.umbilicus[0][1];
+                        double th = std::atan2(dy, dx);
+                        if (th < 0.0) th += kTau;
+                        const double a = th / kTau;
+                        const double Lt = tight_L(x);
+                        const std::size_t idx = (iz * fy + iy) * fx + ix;
+                        tfld.data[idx] = sheet_step * (Lt + tight_dp(x) + static_cast<double>(turn_f.h) * a);
+                        tct.data[idx] = std::round(
+                            std::clamp(110.0 + 45.0 * std::cos(kTau * (Lt - target_phase)), 5.0, 250.0));
+                    }
+                }
+            }
+            SheetEvidence tev;
+            tev.ct = &tct;
+            tev.ct_geometry = fgeo;
+            const double t_xs[3] = {297.0, 475.0, 653.0};
+            for (double ts : {200.0, 400.0}) {
+                PhaseCalibrationOptions topt = opt;
+                topt.min_pitch_um = 20.0;
+                topt.scroll_tangent_step_um = ts;  // blk=4 on sp=10!
+                const auto tlat = calibrate_field_phase_3d(
+                    &tfld, {}, nullptr, fgeo, Shape{fz, fy, fx}, 0, fz, sheet_step, turn_f, tev, topt);
+                Array tfld_cal = tfld;
+                apply_phase_calibration(tfld_cal, fgeo, tlat, sheet_step);
+                for (int li = 0; li < 3; ++li) {
+                    const std::size_t ix = static_cast<std::size_t>(std::round(t_xs[li] / sp));
+                    const double x = static_cast<double>(ix) * sp;
+                    const std::size_t idx = (iz_m * fy + iy_m) * fx + ix;
+                    const double rdp = (tfld.data[idx] - tfld_cal.data[idx]) / sheet_step;
+                    const double err = std::abs(rdp - tight_dp(x));
+                    check(err < 0.08,
+                          "control16f-2 M1 tight S-fold (ts=" + std::to_string(ts) +
+                              ") limb " + std::to_string(li) + " bleed err=" + std::to_string(err) +
+                              " rdp=" + std::to_string(rdp) + " exp=" + std::to_string(tight_dp(x)));
+                }
+            }
+        }
+        std::cout << "control16f-2 PASS: S-fold 3-limb dp=" << rec_dp[0] << "/" << rec_dp[1] << "/" << rec_dp[2]
+                  << " + M1 tight S-fold blk=4 (ts=200/400) OK\n";
+    }
+
+    // 16f-3) External 3D geometric anchors lock +1.15-turn integer branch (vs +0.15 wrapped).
+    {
+        const double offset_turns = 1.15;
+        Array fld{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+        Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                const double y = static_cast<double>(iy) * sp;
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const double x = static_cast<double>(ix) * sp;
+                    const double dx = x - cx, dy = y - cy;
+                    const double r = std::hypot(dx, dy);
+                    double th = std::atan2(dy, dx);
+                    if (th < 0.0) th += kTau;
+                    const double a = th / kTau;
+                    const double L_true = -12.0 + r / pitch + a;
+                    const double W_raw = sheet_step * (L_true + offset_turns + static_cast<double>(turn.h) * a);
+                    const double ctv = std::round(
+                        std::clamp(105.0 + 55.0 * std::cos(kTau * (L_true - target_phase)), 5.0, 250.0));
+                    const std::size_t idx = (iz * ny + iy) * nx + ix;
+                    fld.data[idx] = W_raw;
+                    ct.data[idx] = ctv;
+                }
+            }
+        }
+        std::vector<PhaseAnchor> ext_anchors;
+        for (int k = 0; k < 3; ++k) {
+            const double th = static_cast<double>(k) * (kTau / 3.0);
+            const double r = 220.0;
+            const double ax = cx + r * std::cos(th);
+            const double ay = cy + r * std::sin(th);
+            const double az = 0.5 * H_z;
+            const double L_true_a = -12.0 + r / pitch + th / kTau;
+            ext_anchors.push_back({{ax, ay, az}, L_true_a, 1.0});
+        }
+        SheetEvidence ev;
+        ev.ct = &ct;
+        ev.ct_geometry = geo;
+
+        for (const std::string ltype : {"cartesian", "scroll"}) {
+            PhaseCalibrationOptions opt_no_a;
+            opt_no_a.enabled = true;
+            opt_no_a.lattice_type = ltype;
+            opt_no_a.lattice_spacing_um = 50.0;
+            opt_no_a.scroll_step_turns = 1.0;
+            opt_no_a.scroll_tangent_step_um = 60.0;
+            opt_no_a.scroll_z_step_um = 50.0;
+            opt_no_a.band_turns = 0.0;
+            opt_no_a.smoothness = 0.35;
+            const auto lat_no = calibrate_field_phase_3d(
+                &fld, {}, nullptr, geo, Shape{nz, ny, nx}, 0, nz, sheet_step, turn, ev, opt_no_a);
+            check(std::abs(lat_no.correction_turns_median - 0.15) < 0.06,
+                  "control16f-3 periodic-only control unexpected median (" + ltype + "): " +
+                      std::to_string(lat_no.correction_turns_median));
+
+            PhaseCalibrationOptions opt_a = opt_no_a;
+            opt_a.anchors = ext_anchors;
+            const auto lat_a = calibrate_field_phase_3d(
+                &fld, {}, nullptr, geo, Shape{nz, ny, nx}, 0, nz, sheet_step, turn, ev, opt_a);
+            check(lat_a.anchors_external == 3,
+                  "control16f-3 expected 3 external anchors (" + ltype + "), got " +
+                      std::to_string(lat_a.anchors_external));
+            check(std::abs(lat_a.correction_turns_median - offset_turns) < 0.05,
+                  "control16f-3 failed +1.15 turn lock (" + ltype + "): got " +
+                      std::to_string(lat_a.correction_turns_median));
+            check(lat_a.anchor_integer_residual_rms < 0.05,
+                  "control16f-3 high anchor residual (" + ltype + "): " +
+                      std::to_string(lat_a.anchor_integer_residual_rms));
+        }
+        std::cout << "control16f-3 PASS: external anchors lock +1.15 turn branch (cartesian & scroll)\n";
+
+        // M2 regression: external anchors beyond max_correction_turns MUST throw (never scale to 0),
+        // and +1.35 +/- 0.30 under max_correction_turns=1.5 contracts deviations around mean_dp.
+        {
+            Array fld2{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+            Array fld135{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+            for (std::size_t iz = 0; iz < nz; ++iz) {
+                for (std::size_t iy = 0; iy < ny; ++iy) {
+                    const double y = static_cast<double>(iy) * sp;
+                    for (std::size_t ix = 0; ix < nx; ++ix) {
+                        const double x = static_cast<double>(ix) * sp;
+                        const double dx = x - cx, dy = y - cy;
+                        const double r = std::hypot(dx, dy);
+                        double th = std::atan2(dy, dx);
+                        if (th < 0.0) th += kTau;
+                        const double a = th / kTau;
+                        const double L_true = -12.0 + r / pitch + a;
+                        const std::size_t idx = (iz * ny + iy) * nx + ix;
+                        fld2.data[idx] = sheet_step * (L_true + 2.15 + static_cast<double>(turn.h) * a);
+                        fld135.data[idx] = sheet_step * (L_true + 1.35 + 0.30 * std::sin(th) + static_cast<double>(turn.h) * a);
+                    }
+                }
+            }
+            for (const std::string ltype : {"cartesian", "scroll"}) {
+                PhaseCalibrationOptions opt_m2;
+                opt_m2.enabled = true;
+                opt_m2.lattice_type = ltype;
+                opt_m2.lattice_spacing_um = 50.0;
+                opt_m2.scroll_step_turns = 1.0;
+                opt_m2.scroll_tangent_step_um = 60.0;
+                opt_m2.scroll_z_step_um = 50.0;
+                opt_m2.band_turns = 0.0;
+                opt_m2.smoothness = 0.35;
+                opt_m2.max_correction_turns = 1.5;
+                opt_m2.anchors = ext_anchors;
+                bool threw_m2 = false;
+                try {
+                    (void)calibrate_field_phase_3d(
+                        &fld2, {}, nullptr, geo, Shape{nz, ny, nx}, 0, nz, sheet_step, turn, ev, opt_m2);
+                } catch (const std::runtime_error&) {
+                    threw_m2 = true;
+                }
+                check(threw_m2, "control16f-3 M2 +2.15 external anchor > max_correction_turns did not throw (" + ltype + ")");
+
+                const auto lat135 = calibrate_field_phase_3d(
+                    &fld135, {}, nullptr, geo, Shape{nz, ny, nx}, 0, nz, sheet_step, turn, ev, opt_m2);
+                check(lat135.correction_turns_max_abs <= 1.5 + 1e-9 &&
+                          std::abs(lat135.correction_turns_median - 1.35) < 0.08,
+                      "control16f-3 M2 +1.35+/-0.30 anchor lock violated (" + ltype + "): med=" +
+                          std::to_string(lat135.correction_turns_median) +
+                          " max=" + std::to_string(lat135.correction_turns_max_abs));
+            }
+        }
+
+        // M4 regression: scroll_step_turns=2.0 + anisotropic z_step=30 != tangent_step=90.
+        {
+            Array fld_m4{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+            Array ct_m4{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+            for (std::size_t iz = 0; iz < nz; ++iz) {
+                const double z = static_cast<double>(iz) * sp;
+                for (std::size_t iy = 0; iy < ny; ++iy) {
+                    const double y = static_cast<double>(iy) * sp;
+                    for (std::size_t ix = 0; ix < nx; ++ix) {
+                        const double x = static_cast<double>(ix) * sp;
+                        const double dx = x - cx, dy = y - cy;
+                        const double r = std::hypot(dx, dy);
+                        double th = std::atan2(dy, dx);
+                        if (th < 0.0) th += kTau;
+                        const double a = th / kTau;
+                        const double L_true = -12.0 + r / pitch + a;
+                        const double dp_true = 0.25 * std::sin(th) + 0.08 * std::cos(kPi * z / H_z);
+                        const std::size_t idx = (iz * ny + iy) * nx + ix;
+                        fld_m4.data[idx] = sheet_step * (L_true + dp_true + static_cast<double>(turn.h) * a);
+                        ct_m4.data[idx] = std::round(
+                            std::clamp(105.0 + 55.0 * std::cos(kTau * (L_true - target_phase)), 5.0, 250.0));
+                    }
+                }
+            }
+            SheetEvidence ev_m4;
+            ev_m4.ct = &ct_m4;
+            ev_m4.ct_geometry = geo;
+            PhaseCalibrationOptions opt_m4;
+            opt_m4.enabled = true;
+            opt_m4.lattice_type = "scroll";
+            opt_m4.scroll_step_turns = 2.0;
+            opt_m4.scroll_tangent_step_um = 90.0;
+            opt_m4.scroll_z_step_um = 30.0;
+            opt_m4.band_turns = 0.0;
+            opt_m4.smoothness = 0.35;
+            opt_m4.max_slope_ratio = 0.40;
+            const auto lat_m4 = calibrate_field_phase_3d(
+                &fld_m4, {}, nullptr, geo, Shape{nz, ny, nx}, 0, nz, sheet_step, turn, ev_m4, opt_m4);
+            check(lat_m4.probes_accepted > 80 && lat_m4.wrapped_error_after_rms < 0.06,
+                  "control16f-3 M4 wstep=2.0 anisotropic failed: acc=" +
+                      std::to_string(lat_m4.probes_accepted) +
+                      " rms=" + std::to_string(lat_m4.wrapped_error_after_rms));
+            Array cal_m4 = fld_m4;
+            apply_phase_calibration(cal_m4, geo, lat_m4, sheet_step);
+            std::vector<double> m4_errs;
+            for (std::size_t iz = 3; iz + 3 < nz; ++iz) {
+                for (std::size_t iy = 0; iy < ny; ++iy) {
+                    const double y = static_cast<double>(iy) * sp;
+                    for (std::size_t ix = 0; ix < nx; ++ix) {
+                        const double x = static_cast<double>(ix) * sp;
+                        const double r = std::hypot(x - cx, y - cy);
+                        if (r < 120.0 || r > 340.0) continue;
+                        double th = std::atan2(y - cy, x - cx);
+                        if (th < 0.0) th += kTau;
+                        const double a = th / kTau;
+                        const double L_true = -12.0 + r / pitch + a;
+                        const double L_cal = cal_m4.data[(iz * ny + iy) * nx + ix] / sheet_step -
+                                             static_cast<double>(turn.h) * a;
+                        m4_errs.push_back(std::abs(wrap_h(L_cal - L_true)));
+                    }
+                }
+            }
+            check(percentile(m4_errs, 0.5) < 0.07,
+                  "control16f-3 M4 median L err too high: " + std::to_string(percentile(m4_errs, 0.5)));
+        }
+    }
+
+    // 16f-4) Edge-inconsistency veto & unanchored_policy ("fail" / "zero").
+    {
+        // Outlier quadrant (+0.45 turn jump) vetoed by max_edge_dphi_turns=0.25.
+        Array fld{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+        Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                const double y = static_cast<double>(iy) * sp;
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const double x = static_cast<double>(ix) * sp;
+                    const double dx = x - cx, dy = y - cy;
+                    const double r = std::hypot(dx, dy);
+                    double th = std::atan2(dy, dx);
+                    if (th < 0.0) th += kTau;
+                    const double a = th / kTau;
+                    const double L_true = -12.0 + r / pitch + a;
+                    const double W_raw = sheet_step * (L_true + static_cast<double>(turn.h) * a);
+                    const double outlier = (th < 0.5 * kPi) ? 0.45 : 0.0;
+                    const double ctv = std::round(
+                        std::clamp(105.0 + 55.0 * std::cos(kTau * (L_true - outlier - target_phase)), 5.0, 250.0));
+                    const std::size_t idx = (iz * ny + iy) * nx + ix;
+                    fld.data[idx] = W_raw;
+                    ct.data[idx] = ctv;
+                }
+            }
+        }
+        SheetEvidence ev;
+        ev.ct = &ct;
+        ev.ct_geometry = geo;
+        PhaseCalibrationOptions opt_veto;
+        opt_veto.enabled = true;
+        opt_veto.lattice_type = "scroll";
+        opt_veto.scroll_step_turns = 1.0;
+        opt_veto.scroll_tangent_step_um = 60.0;
+        opt_veto.scroll_z_step_um = 50.0;
+        opt_veto.band_turns = 0.0;
+        opt_veto.smoothness = 0.5;
+        opt_veto.max_edge_dphi_turns = 0.25;
+        const auto lat_veto = calibrate_field_phase_3d(
+            &fld, {}, nullptr, geo, Shape{nz, ny, nx}, 0, nz, sheet_step, turn, ev, opt_veto);
+        check(lat_veto.mst_edges_rejected_dphi > 0,
+              "control16f-4 expected mst_edges_rejected_dphi > 0");
+        check(lat_veto.correction_turns_median < 0.08 && lat_veto.correction_turns_median > -0.08,
+              "control16f-4 outlier corrupted main component median: " +
+                  std::to_string(lat_veto.correction_turns_median));
+
+        // Unanchored volume (CT always >= 85 -> valid CT probes, zero air-material-air anchors).
+        Array ct_no_air{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+        for (std::size_t iz = 0; iz < nz; ++iz) {
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                const double y = static_cast<double>(iy) * sp;
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const double x = static_cast<double>(ix) * sp;
+                    const double dx = x - cx, dy = y - cy;
+                    const double r = std::hypot(dx, dy);
+                    double th = std::atan2(dy, dx);
+                    if (th < 0.0) th += kTau;
+                    const double L_true = -12.0 + r / pitch + th / kTau;
+                    ct_no_air.data[(iz * ny + iy) * nx + ix] =
+                        std::round(115.0 + 30.0 * std::cos(kTau * (L_true - 0.15 - target_phase)));
+                }
+            }
+        }
+        SheetEvidence ev_na;
+        ev_na.ct = &ct_no_air;
+        ev_na.ct_geometry = geo;
+        PhaseCalibrationOptions opt_u = opt_veto;
+        opt_u.max_edge_dphi_turns = 0.30;
+        opt_u.unanchored_policy = "fail";
+        bool threw_fail = false;
+        try {
+            (void)calibrate_field_phase_3d(
+                &fld, {}, nullptr, geo, Shape{nz, ny, nx}, 0, nz, sheet_step, turn, ev_na, opt_u);
+        } catch (const std::runtime_error&) {
+            threw_fail = true;
+        }
+        check(threw_fail, "control16f-4 unanchored_policy=fail did not throw");
+
+        opt_u.unanchored_policy = "zero";
+        const auto lat_z = calibrate_field_phase_3d(
+            &fld, {}, nullptr, geo, Shape{nz, ny, nx}, 0, nz, sheet_step, turn, ev_na, opt_u);
+        check(lat_z.anchors_detected == 0 && lat_z.unanchored_components > 0 &&
+                  lat_z.correction_turns_max_abs == 0.0,
+              "control16f-4 unanchored_policy=zero unexpected state: anc=" +
+                  std::to_string(lat_z.anchors_detected) +
+                  " unanc=" + std::to_string(lat_z.unanchored_components) +
+                  " max_abs=" + std::to_string(lat_z.correction_turns_max_abs));
+        std::cout << "control16f-4 PASS: mst_veto=" << lat_veto.mst_edges_rejected_dphi
+                  << ", unanchored fail/zero OK\n";
+    }
+}
+
+void test_control16g_phase_calibration_frozen_bundle_and_errors(const Path& dir) {
+    const Path sub = dir / "phase_cal_frozen";
+    fs::create_directories(sub);
+    const double sp = 10.0;
+    const std::size_t nz = 20, ny = 72, nx = 72;
+    const double cx = 35.5 * sp, cy = 35.5 * sp;
+    const double pitch = 50.0;
+    const double sheet_step = 1.016;
+    const double target_phase = 0.68;
+    const double H_z = static_cast<double>(nz - 1) * sp;
+    TurnOptions turn;
+    turn.umbilicus = {{cx, cy, -sp}, {cx, cy, H_z + sp}};
+    turn.h = -1;
+    turn.phase = target_phase;
+
+    Array fld{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+    Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+    for (std::size_t iz = 0; iz < nz; ++iz) {
+        const double z = static_cast<double>(iz) * sp;
+        for (std::size_t iy = 0; iy < ny; ++iy) {
+            const double y = static_cast<double>(iy) * sp;
+            for (std::size_t ix = 0; ix < nx; ++ix) {
+                const double x = static_cast<double>(ix) * sp;
+                const double dx = x - cx, dy = y - cy;
+                const double r = std::hypot(dx, dy);
+                double th = std::atan2(dy, dx);
+                if (th < 0.0) th += kTau;
+                const double a = th / kTau;
+                const double L_true = -10.0 + r / pitch + a;
+                const double dp_true = 0.30 * std::sin(th) + 0.12 * std::cos(kPi * z / H_z);
+                const double W_raw = sheet_step * (L_true + dp_true + static_cast<double>(turn.h) * a);
+                const double ctv = std::round(
+                    std::clamp(105.0 + 55.0 * std::cos(kTau * (L_true - target_phase)), 5.0, 250.0));
+                const std::size_t idx = (iz * ny + iy) * nx + ix;
+                fld.data[idx] = W_raw;
+                ct.data[idx] = ctv;
+            }
+        }
+    }
+    save_array(sub / "field.npy", fld);
+    save_array(sub / "ct.npy", ct);
+
+    auto write_cfg = [&](const Path& p, const std::string& body) {
+        std::ofstream f(p);
+        f << "{\n  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+          << "  \"field\": \"field.npy\",\n"
+          << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+          << "  \"sheet_step\": 1.016, \"pitch_um\": 10.0, \"offsets_um\": [0.0],\n"
+          << "  \"turn\": {\"umbilicus\": [[" << cx << "," << cy << ",-10],["
+          << cx << "," << cy << "," << (H_z + 10.0) << "]], \"h\": -1, \"phase\": 0.68},\n"
+          << "  \"flattening\": \"turn-slim\", \"require_mask\": false, \"sheet_lock\": false,\n"
+          << body << "\n}\n";
+    };
+
+    // 16g-1 & 16g-2 for both cartesian and scroll bundles.
+    for (const std::string ltype : {"cartesian", "scroll"}) {
+        const std::string pc_save =
+            "  \"ct\": \"ct.npy\", \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+            "  \"level\": -7,\n"
+            "  \"phase_calibration\": {\"enabled\": true, \"mode\": \"ct\", \"lattice_type\": \"" + ltype + "\",\n"
+            "    \"level_band\": [-10.0, -4.0], \"lattice_spacing_um\": 60.0,\n"
+            "    \"scroll_step_turns\": 1.0, \"scroll_tangent_step_um\": 60.0, \"scroll_z_step_um\": 50.0,\n"
+            "    \"smoothness\": 0.35, \"save_lattice\": true}";
+        const Path bdir = sub / ("bundle_" + ltype);
+        const Path cfg_b = sub / ("cfg_bundle_" + ltype + ".json");
+        write_cfg(cfg_b, pc_save);
+        const Json r_b = parse_json(extract_sheet(cfg_b, bdir));
+        const Path man_path = bdir / "phase_lattice.json";
+        check(fs::exists(man_path), "control16g missing phase_lattice.json for " + ltype);
+        const std::string b_sha = r_b.at("phase_calibration").at("lattice_sha256").str();
+        check(!b_sha.empty(), "control16g empty bundle lattice_sha256 for " + ltype);
+
+        // Single & batch runs loading frozen bundle WITHOUT ct!
+        const Path cfg_s = sub / ("cfg_single_" + ltype + ".json");
+        write_cfg(cfg_s, "  \"level\": -7,\n  \"phase_calibration\": {\"enabled\": true, \"lattice\": \"bundle_" +
+                             ltype + "/phase_lattice.json\"}");
+        const Path out_s = sub / ("out_single_" + ltype);
+        const Json r_s = parse_json(extract_sheet(cfg_s, out_s));
+
+        const Path cfg_m = sub / ("cfg_batch_" + ltype + ".json");
+        write_cfg(cfg_m, "  \"levels\": [-7, -6],\n  \"phase_calibration\": {\"enabled\": true, \"lattice\": \"bundle_" +
+                             ltype + "/phase_lattice.json\"}");
+        const Path out_m = sub / ("out_batch_" + ltype);
+        const Json r_m = parse_json(extract_sheet(cfg_m, out_m));
+
+        check(r_s.at("phase_calibration").at("loaded_from_file").boolean(),
+              "control16g single missing loaded_from_file for " + ltype);
+        check(r_m.at("phase_calibration").at("loaded_from_file").boolean(),
+              "control16g batch missing loaded_from_file for " + ltype);
+        check(r_s.at("phase_calibration").at("lattice_sha256").str() == b_sha &&
+                  r_m.at("phase_calibration").at("lattice_sha256").str() == b_sha,
+              "control16g SHA-256 mismatch across receipts for " + ltype);
+
+        const Array xyz_s = load_array(out_s / "xyz.npy");
+        const Array xyz_m = load_array(out_m / "sheet-0000" / "xyz.npy");
+        check(xyz_s.shape == xyz_m.shape && xyz_s.data.size() == xyz_m.data.size(),
+              "control16g shape mismatch single vs batch for " + ltype);
+        double max_diff = 0.0;
+        for (std::size_t i = 0; i < xyz_s.data.size(); ++i) {
+            max_diff = std::max(max_diff, std::abs(xyz_s.data[i] - xyz_m.data[i]));
+        }
+        check(max_diff == 0.0,
+              "control16g expected exact 0.0 um batch invariance for " + ltype +
+                  ", got " + std::to_string(max_diff));
+
+        // Verify pins recorded all bundle files.
+        std::map<Path, std::string> pins;
+        const auto loaded = load_phase_lattice_bundle(man_path, sheet_step, turn, &pins);
+        check(loaded.loaded_from_file, "control16g loaded_from_file false");
+        check(ltype == "scroll" ? (pins.size() == 6) : (pins.size() >= 2),
+              "control16g unexpected pin count for " + ltype + ": " + std::to_string(pins.size()));
+
+        // Security & integrity rejections helper.
+        auto expect_inv = [&](auto&& fn, const std::string& label) {
+            bool threw = false;
+            try {
+                fn();
+            } catch (const std::invalid_argument&) {
+                threw = true;
+            }
+            check(threw, "control16g expected invalid_argument for " + ltype + "/" + label);
+        };
+
+        // M5 regression: coarse_stride=2 streaming batch invariance with blk=4 (scroll_tangent_step_um=160).
+        if (ltype == "scroll") {
+            const Path b4dir = sub / "bundle_scroll_b4";
+            const Path cfg_b4 = sub / "cfg_bundle_scroll_b4.json";
+            write_cfg(cfg_b4,
+                      "  \"ct\": \"ct.npy\", \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+                      "  \"level\": -7,\n"
+                      "  \"phase_calibration\": {\"enabled\": true, \"mode\": \"ct\", \"lattice_type\": \"scroll\",\n"
+                      "    \"level_band\": [-10.0, -4.0], \"scroll_step_turns\": 1.0,\n"
+                      "    \"scroll_tangent_step_um\": 160.0, \"scroll_z_step_um\": 50.0,\n"
+                      "    \"smoothness\": 0.35, \"save_lattice\": true}");
+            (void)extract_sheet(cfg_b4, b4dir);
+
+            const Path cfg_s2 = sub / "cfg_single_scroll_s2.json";
+            write_cfg(cfg_s2, "  \"level\": -7, \"turn_metric\": {\"coarse_stride\": 2},\n"
+                              "  \"phase_calibration\": {\"enabled\": true, \"lattice\": \"bundle_scroll_b4/phase_lattice.json\"}");
+            const Path out_s2 = sub / "out_single_scroll_s2";
+            (void)extract_sheet(cfg_s2, out_s2);
+
+            const Path cfg_m2 = sub / "cfg_batch_scroll_s2.json";
+            write_cfg(cfg_m2, "  \"levels\": [-7, -6], \"turn_metric\": {\"coarse_stride\": 2},\n"
+                              "  \"phase_calibration\": {\"enabled\": true, \"lattice\": \"bundle_scroll_b4/phase_lattice.json\"}");
+            const Path out_m2 = sub / "out_batch_scroll_s2";
+            (void)extract_sheet(cfg_m2, out_m2);
+
+            const Array xs2 = load_array(out_s2 / "xyz.npy");
+            const Array xm2 = load_array(out_m2 / "sheet-0000" / "xyz.npy");
+            check(xs2.shape == xm2.shape && xs2.data.size() == xm2.data.size(),
+                  "control16g M5 coarse_stride=2 shape mismatch");
+            double md2 = 0.0;
+            std::size_t nan_mis = 0, nz_cnt = 0;
+            for (std::size_t i = 0; i < xs2.data.size(); ++i) {
+                const bool na = !std::isfinite(xs2.data[i]), nb = !std::isfinite(xm2.data[i]);
+                if (na != nb) { ++nan_mis; continue; }
+                if (na) continue;
+                const double d = std::abs(xs2.data[i] - xm2.data[i]);
+                if (d > 0.0) ++nz_cnt;
+                md2 = std::max(md2, d);
+            }
+            std::ostringstream md_oss;
+            md_oss << std::scientific << md2 << " (nz=" << nz_cnt << ", nan_mis=" << nan_mis << ")";
+            check(md2 < 1e-10 && nan_mis == 0,
+                  "control16g M5 expected <=1e-10 um invariance at stride=2 blk=4, got " + md_oss.str());
+            std::cout << "control16g M5 PASS: stride=2 blk=4 max_diff=" << md_oss.str() << "\n";
+
+            // M3: malformed/non-monotonic/bad-endpoint scroll_offsets & crafted overflow scroll_nz/scroll_nw.
+            const Path odir = sub / "bad_offsets_scroll";
+            fs::create_directories(odir);
+            for (const auto& entry : fs::directory_iterator(b4dir)) {
+                if (entry.is_regular_file()) fs::copy_file(entry.path(), odir / entry.path().filename());
+            }
+            Array bad_off = load_array(odir / "phase_scroll_offsets.npy");
+            bad_off.data.back() = 0.0;  // bad endpoint & non-monotonic
+            fs::remove(odir / "phase_scroll_offsets.npy");
+            save_array(odir / "phase_scroll_offsets.npy", bad_off, "<u4");
+            const std::string man_b4_txt = [&]() {
+                std::ifstream mf(b4dir / "phase_lattice.json");
+                std::ostringstream ss;
+                ss << mf.rdbuf();
+                return ss.str();
+            }();
+            const Json b4_doc = parse_json(man_b4_txt);
+            Json::Object ovf_obj = b4_doc.object();
+            ovf_obj["scroll_nz"] = Json(Json::Number{"1000000000000"});
+            ovf_obj["scroll_nw"] = Json(Json::Number{"1000000000000"});
+            const Path ovf_p = b4dir / "ovf_manifest.json";
+            {
+                std::ofstream of(ovf_p);
+                of << Json(std::move(ovf_obj)).dump();
+            }
+            expect_inv([&] { (void)load_phase_lattice_bundle(ovf_p, sheet_step, turn); }, "scroll_overflow");
+
+            // Save malformed scroll_offsets with valid SHA-256 via save_phase_lattice_bundle, then reload.
+            const Path bad_sdir = sub / "bad_off_valid_sha";
+            fs::create_directories(bad_sdir);
+            PhaseCalibrationLattice bad_lat = loaded;
+            bad_lat.scroll.slice_level_offsets.back() = 0;
+            save_phase_lattice_bundle(bad_sdir, bad_lat, sheet_step, turn);
+            expect_inv([&] { (void)load_phase_lattice_bundle(bad_sdir / "phase_lattice.json", sheet_step, turn); },
+                       "scroll_offsets_nonmonotonic_endpoint");
+
+            // Check tampered value_scale <= 0 rejection on scroll.
+            Array tmp_f = fld;
+            const Geometry g0{{0.0, 0.0, 0.0}, {sp, sp, sp}};
+            expect_inv([&] { apply_phase_calibration(tmp_f, g0, loaded, 0.0); }, "value_scale_zero");
+            expect_inv([&] { apply_phase_calibration(tmp_f, g0, loaded, -1.0); }, "value_scale_neg");
+
+            bool threw_off = false;
+            try {
+                (void)load_phase_lattice_bundle(odir / "phase_lattice.json", sheet_step, turn);
+            } catch (const std::runtime_error&) {
+                threw_off = true;
+            }
+            check(threw_off, "control16g M3 tampered scroll_offsets did not throw");
+        } else {
+            // M3: Cartesian anchor_mask tamper & value_scale <= 0 rejection.
+            const Path am_dir = sub / "tamper_am_cartesian";
+            fs::create_directories(am_dir);
+            for (const auto& entry : fs::directory_iterator(bdir)) {
+                if (entry.is_regular_file()) fs::copy_file(entry.path(), am_dir / entry.path().filename());
+            }
+            const Path am_p = am_dir / "phase_anchor_mask.npy";
+            {
+                std::fstream af(am_p, std::ios::in | std::ios::out | std::ios::binary);
+                af.seekg(-1, std::ios::end);
+                char byte = 0;
+                af.read(&byte, 1);
+                byte ^= 0x01;
+                af.seekp(-1, std::ios::end);
+                af.write(&byte, 1);
+            }
+            bool threw_am = false;
+            try {
+                (void)load_phase_lattice_bundle(am_dir / "phase_lattice.json", sheet_step, turn);
+            } catch (const std::runtime_error&) {
+                threw_am = true;
+            }
+            check(threw_am, "control16g M3 tampered anchor_mask did not throw");
+            Array tmp_f = fld;
+            const Geometry g0{{0.0, 0.0, 0.0}, {sp, sp, sp}};
+            expect_inv([&] { apply_phase_calibration(tmp_f, g0, loaded, 0.0); }, "value_scale_zero");
+            expect_inv([&] { apply_phase_calibration(tmp_f, g0, loaded, -1.0); }, "value_scale_neg");
+        }
+
+        // Security & integrity rejections.
+        expect_inv([&] { (void)load_phase_lattice_bundle(man_path, sheet_step + 0.01, turn); }, "sheet_step");
+        TurnOptions bad_h = turn;
+        bad_h.h = 1;
+        expect_inv([&] { (void)load_phase_lattice_bundle(man_path, sheet_step, bad_h); }, "turn.h");
+        TurnOptions bad_ph = turn;
+        bad_ph.phase = 0.25;
+        expect_inv([&] { (void)load_phase_lattice_bundle(man_path, sheet_step, bad_ph); }, "turn.phase");
+        TurnOptions bad_u = turn;
+        bad_u.umbilicus[0][0] += 1.0;
+        expect_inv([&] { (void)load_phase_lattice_bundle(man_path, sheet_step, bad_u); }, "umbilicus");
+
+        // Tamper 1 byte in array file -> MUST throw std::runtime_error SHA-256 mismatch.
+        const Path tdir = sub / ("tamper_" + ltype);
+        fs::create_directories(tdir);
+        for (const auto& entry : fs::directory_iterator(bdir)) {
+            if (entry.is_regular_file()) fs::copy_file(entry.path(), tdir / entry.path().filename());
+        }
+        const Path arr_p = tdir / (ltype == "scroll" ? "phase_scroll_dp.npy" : "phase_lattice.npy");
+        {
+            std::fstream af(arr_p, std::ios::in | std::ios::out | std::ios::binary);
+            af.seekg(-1, std::ios::end);
+            char byte = 0;
+            af.read(&byte, 1);
+            byte ^= 0x01;
+            af.seekp(-1, std::ios::end);
+            af.write(&byte, 1);
+        }
+        bool threw_sha = false;
+        try {
+            (void)load_phase_lattice_bundle(tdir / "phase_lattice.json", sheet_step, turn);
+        } catch (const std::runtime_error&) {
+            threw_sha = true;
+        }
+        check(threw_sha, "control16g tampered array did not throw for " + ltype);
+
+        // Path traversal filename in manifest -> MUST throw invalid_argument.
+        const std::string man_txt = [&]() {
+            std::ifstream mf(man_path);
+            std::ostringstream ss;
+            ss << mf.rdbuf();
+            return ss.str();
+        }();
+        const std::string target_fn = (ltype == "scroll" ? "phase_scroll_dp.npy" : "phase_lattice.npy");
+        std::string trav_txt = man_txt;
+        const auto pos = trav_txt.find(target_fn);
+        check(pos != std::string::npos, "control16g filename not found in manifest");
+        trav_txt.replace(pos, target_fn.size(), "../" + target_fn);
+        const Path trav_p = bdir / ("trav_" + ltype + ".json");
+        {
+            std::ofstream tf(trav_p);
+            tf << trav_txt;
+        }
+        expect_inv([&] { (void)load_phase_lattice_bundle(trav_p, sheet_step, turn); }, "path_traversal");
+    }
+
+    // Invalid config keys (including removed hv_smooth_sigma_px!).
+    auto expect_cfg_inv = [&](const std::string& name, const std::string& pc_json) {
+        const Path cp = sub / ("bad_" + name + ".json");
+        write_cfg(cp, "  \"ct\": \"ct.npy\", \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+                      "  \"level\": -7, \"phase_calibration\": " + pc_json);
+        bool threw = false;
+        try {
+            (void)extract_sheet(cp, sub / ("out_bad_" + name));
+        } catch (const std::invalid_argument&) {
+            threw = true;
+        }
+        check(threw, "control16g expected invalid_argument for config " + name);
+    };
+    expect_cfg_inv("lattice_type", "{\"lattice_type\": \"hex\"}");
+    expect_cfg_inv("scroll_step_zero", "{\"lattice_type\": \"scroll\", \"scroll_step_turns\": 0}");
+    expect_cfg_inv("max_edge_dphi", "{\"max_edge_dphi_turns\": 0.8}");
+    expect_cfg_inv("radial_scale", "{\"radial_smoothness_scale\": 2.0}");
+    expect_cfg_inv("unanchored", "{\"unanchored_policy\": \"skip\"}");
+    expect_cfg_inv("hv_smooth_removed", "{\"hv_smooth_sigma_px\": 1.0}");
+
+    std::cout << "control16g PASS: exact 0.0 um batch invariance, tamper/mismatch/traversal & invalid config rejections (cartesian & scroll)\n";
+}
+
 }  // namespace
 
 int main() {
@@ -5248,6 +6123,8 @@ int main() {
         test_control14_chunk_minmax_index(tmp.path);
         test_control15_grid_smooth_and_normal_orientation(tmp.path);
         test_control16_phase_calibration_3d(tmp.path);
+        test_control16f_phase_calibration_v2_scroll_and_anchors(tmp.path);
+        test_control16g_phase_calibration_frozen_bundle_and_errors(tmp.path);
         std::cout << "workflow-sheet_extract: PASS\n";
         return 0;
     } catch (const std::exception& e) {

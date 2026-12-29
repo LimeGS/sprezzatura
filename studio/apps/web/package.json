@@ -8,6 +8,8 @@
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
     "preview": "vite preview",
+    "test:unit": "node tests/run_unit_coverage.mjs",
+    "test:coverage": "node tests/run_unit_coverage.mjs --coverage",
     "test:e2e": "playwright test",
     "test:visual": "playwright test --config=playwright.visual.config.ts",
     "format": "prettier --write .",

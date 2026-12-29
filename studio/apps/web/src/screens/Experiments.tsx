@@ -24,16 +24,7 @@ import {
 import { Link } from "../router";
 import { FlaskConical, Play, Snowflake } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../components/ui/table";
-
-function parseObject(text: string, label: string): Record<string, unknown> {
-  const trimmed = text.trim();
-  if (!trimmed) return {};
-  const value = JSON.parse(trimmed) as unknown;
-  if (typeof value !== "object" || value === null || Array.isArray(value)) {
-    throw new Error(`${label} must be a JSON object`);
-  }
-  return value as Record<string, unknown>;
-}
+import { parseObject } from "./screenHelpers";
 
 export function ExperimentsScreen() {
   const { project, role } = useProject();

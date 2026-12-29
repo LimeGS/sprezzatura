@@ -134,3 +134,240 @@ read_answers
 [[ ${#answers[@]} == 2 ]]
 check "${answers[0]}" 'Message too large'
 check "${answers[1]}" '"id":5'
+
+# Generate a logged workflow run for logs/monitor/report tools, plus configs for all local MCP tool kinds.
+"$binary" run --config "$root/recipe.json" --output "$root/logged" > /dev/null
+cat > "$root/square.obj" <<'OBJ'
+v 0 0 0
+v 2 0 0
+v 2 2 0
+v 0 2 0
+v 1 1 0
+f 1 2 5
+f 2 3 5
+f 3 4 5
+f 4 1 5
+OBJ
+cat > "$root/ct_schwarz.json" <<'JSON'
+{"schema":"sprezzatura-native-v1","frame":"synthetic/planar","calibration":"four voxels per period",
+ "sheet_step":1,"grid":{"shape_zyx":[6,8,32],"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,3.75]},
+ "ct":"ct.npy","solver":{"method":"schwarz","chunk":32,"rtol":1e-8}}
+JSON
+cat > "$root/vol_mcp.json" <<'JSON'
+{"schema":"sprezzatura-volume-v1","source":"ct_schwarz.json",
+ "surface":{"level":2.15,"slab_cells":2,"pitch_um":1.0,"offsets_um":[0]}}
+JSON
+cat > "$root/scroll_tiles_mcp.json" <<'JSON'
+{"schema":"sprezzatura-scroll-v1","shape_zyx":[6,8,32],"origin_xyz":[0,0,0],
+ "level_spacing_um":1,"field_spacing_um":1,"tile_nodes":64,"overlap_nodes":16,
+ "frame":"synthetic/planar","calibration":"four voxels per period","sheet_step":1,
+ "observations":{"target":"run/prepare/data/target.npy","weights":"run/prepare/data/weights.npy",
+                 "observed":"run/prepare/data/observed.npy"},"solver":{"mode":"session","maxiter":1000}}
+JSON
+cat > "$root/merge_mcp.json" <<'JSON'
+{"schema":"sprezzatura-native-v1","frame":"synthetic/planar","calibration":"four voxels per period",
+ "sheet_step":1,"grid":{"shape_zyx":[6,8,32],"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,3.75]},
+ "merge":{"join":"none","overlap":0,"tiles":[{"lo":[0,0,0],"field":"run/field/data/field.npy"}]}}
+JSON
+cat > "$root/prepared_mcp.json" <<'JSON'
+{"schema":"sprezzatura-native-v1","frame":"synthetic/planar","calibration":"four voxels per period",
+ "sheet_step":1,"grid":{"shape_zyx":[6,8,32],"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,3.75]},
+ "observations":{"target":"run/prepare/data/target.npy","weights":"run/prepare/data/weights.npy",
+                 "observed":"run/prepare/data/observed.npy"},"solver":{"mode":"session","maxiter":1000}}
+JSON
+sed 's/"mode":"session"/"method":"schwarz"/' "$root/prepared_mcp.json" > "$root/grid_schwarz_mcp.json"
+sed -e 's/"spacing_xyz"/"origin_xyz":[0,0,0],"spacing_xyz"/' -e 's/"level":2.15/"levels":[2.15,3.15]/' \
+    "$root/recipe.json" > "$root/sheets_mcp.json"
+cat > "$root/orient_mcp.json" <<'JSON'
+{"schema":"grid-orientation-v1","grid":"ct.npy","spiral_outward_sense":"CW",
+ "z_direction_is_top_to_bottom":false,"column_ranges":[[0,2],[2,8]]}
+JSON
+cat > "$root/mesh_store_mcp.json" <<'JSON'
+{"schema":"mesh-store-v1","tiles":[{"mesh":"square.obj","keys":["a","b","c","d","e"]}]}
+JSON
+cat > "$root/chart_mcp.json" <<'JSON'
+{"schema":"sprezzatura-chart-v1","mesh":"square.obj","method":"mvc"}
+JSON
+cat > "$root/audit_mcp.json" <<'JSON'
+{"schema":"sprezzatura-surface-audit-v1","tifxyz":"run/render/data/tifxyz","ct":"ct.npy",
+ "field":"run/field/data/field.npy","mask":"run/field/data/observed.npy",
+ "grid":{"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,3.75]},
+ "level":2.15,"sheet_step":1,"pitch_um":1,"max_error_sheets":0.001,"max_stretch":1.01}
+JSON
+cat > "$root/cal_mcp.json" <<'JSON'
+{"field":"run/field/data/field.npy","spacing_xyz_um":[1.5,2.75,3.75],
+ "umbilicus":[[0,0,0],[0,0,18.75]],"sheet_step":1,"h":1}
+JSON
+cat > "$root/cross_mcp.json" <<'JSON'
+{"schema":"sprezzatura-native-crossings-v1","field":"run/field/data/field.npy",
+ "grid":{"shape_zyx":[6,8,32],"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,3.75]},
+ "sheet_step":1,"fit_voxel_um":1,"seed_spacing":4,"max_ray_um":80,"edge_trim":0}
+JSON
+cat > "$root/extract_mcp.json" <<'JSON'
+{"schema":"sprezzatura-sheet-extract-v1","online":false,"cache_dir":"local_cache",
+ "field":"run/field/data/field.npy","mask":"run/field/data/observed.npy","ct":"ct.npy",
+ "grid":{"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,3.75]},
+ "sheet_step":1,"level":2.15,"pitch_um":1,"offsets_um":[0],"write_npy":false}
+JSON
+cat > "$root/mt_bad_mcp.json" <<'JSON'
+{"schema":"sprezzatura-multi-turn-v1","action":"bogus","manifest":"recipe.json"}
+JSON
+cat > "$root/recover_bad_mcp.json" <<'JSON'
+{"schema":"invalid-recover-v1","source":"ct.npy"}
+JSON
+cat > "$root/consensus_bad_mcp.json" <<'JSON'
+{"field":"run/field/data/field.npy","constraints":"ct.npy"}
+JSON
+mkdir "$root/pyr_empty"
+
+# Exercise every remaining ToolKind in mcp.cpp (observability, source_inspect, demo, scroll,
+# sheets, prepared, reconstruct, benchmark, decimate-obj, cut-handles, build-pyramid,
+# recover-field, consensus, geometry, project_config).
+"$binary" mcp --root "$root" > "$parent/answers" <<EOF
+{"jsonrpc":"2.0","id":100,"method":"initialize","params":{"protocolVersion":"1999-01-01","clientInfo":{"name":"t","version":"1"},"capabilities":{}}}
+$initialized
+{"jsonrpc":"2.0","id":101,"method":"tools/call","params":{"name":"inspect","arguments":{"source":"ct.npy"}}}
+{"jsonrpc":"2.0","id":102,"method":"tools/call","params":{"name":"verify-tifxyz","arguments":{"source":"run/render/data/tifxyz"}}}
+{"jsonrpc":"2.0","id":103,"method":"tools/call","params":{"name":"logs","arguments":{"output":"logged","level":"DEBUG","attempt":"all","stage":"prepare","component":"pipeline.prepare","json":true,"heartbeats":true}}}
+{"jsonrpc":"2.0","id":104,"method":"tools/call","params":{"name":"logs","arguments":{"log":"logged.events.jsonl","attempt":"1"}}}
+{"jsonrpc":"2.0","id":105,"method":"tools/call","params":{"name":"logs","arguments":{"output":"logged","log":"logged.events.jsonl"}}}
+{"jsonrpc":"2.0","id":106,"method":"tools/call","params":{"name":"monitor","arguments":{"output":"logged"}}}
+{"jsonrpc":"2.0","id":107,"method":"tools/call","params":{"name":"report","arguments":{"log":"logged.events.jsonl"}}}
+{"jsonrpc":"2.0","id":108,"method":"tools/call","params":{"name":"demo","arguments":{"output":"mcp_demo"}}}
+{"jsonrpc":"2.0","id":109,"method":"tools/call","params":{"name":"scroll-plan","arguments":{"config":"scroll_tiles_mcp.json"}}}
+{"jsonrpc":"2.0","id":110,"method":"tools/call","params":{"name":"scroll-prepare","arguments":{"config":"ct_schwarz.json","output":"mcp_sprep"}}}
+{"jsonrpc":"2.0","id":111,"method":"tools/call","params":{"name":"scroll-solve","arguments":{"config":"grid_schwarz_mcp.json","output":"mcp_ssolve","sweeps":1,"keep_sweeps":1}}}
+{"jsonrpc":"2.0","id":112,"method":"tools/call","params":{"name":"scroll-verify","arguments":{"output":"mcp_ssolve","config":"grid_schwarz_mcp.json"}}}
+{"jsonrpc":"2.0","id":113,"method":"tools/call","params":{"name":"scroll-run","arguments":{"config":"vol_mcp.json","output":"mcp_srun","sweeps":2,"keep_sweeps":1}}}
+{"jsonrpc":"2.0","id":114,"method":"tools/call","params":{"name":"scroll-tiles","arguments":{"config":"scroll_tiles_mcp.json","output":"mcp_stiles","iterations":500}}}
+{"jsonrpc":"2.0","id":115,"method":"tools/call","params":{"name":"scroll-verify","arguments":{"output":"mcp_stiles","chunk":3}}}
+{"jsonrpc":"2.0","id":116,"method":"tools/call","params":{"name":"scroll-merge","arguments":{"config":"merge_mcp.json","output":"mcp_smerge"}}}
+{"jsonrpc":"2.0","id":117,"method":"tools/call","params":{"name":"sheets","arguments":{"config":"sheets_mcp.json","output":"mcp_sheets"}}}
+{"jsonrpc":"2.0","id":118,"method":"tools/call","params":{"name":"prepared-build","arguments":{"config":"prepared_mcp.json","output":"mcp_pbuild","iterations":0}}}
+{"jsonrpc":"2.0","id":119,"method":"tools/call","params":{"name":"prepared-resume","arguments":{"output":"mcp_pbuild","until":"field","iterations":1000}}}
+{"jsonrpc":"2.0","id":120,"method":"tools/call","params":{"name":"prepared-verify","arguments":{"output":"mcp_pbuild","chunk":3}}}
+{"jsonrpc":"2.0","id":121,"method":"tools/call","params":{"name":"reconstruct","arguments":{"ct":"ct.npy","voxel_um":1,"output":"mcp_recon","guards":"safe","flatten":"fibre-slim","sheet_lock":true,"spiral":false,"audit":false,"level":2.15,"pitch_um":1,"tiff_compression_level":3,"write_npy":false,"until":"surfaces"}}}
+{"jsonrpc":"2.0","id":122,"method":"tools/call","params":{"name":"benchmark","arguments":{"output":"mcp_bench","mode":"synthetic","seconds":0.5,"mesh_nodes":24,"sheet_lock":true,"keep":false}}}
+{"jsonrpc":"2.0","id":123,"method":"tools/call","params":{"name":"decimate-obj","arguments":{"input":"square.obj","factor":2,"output":"mcp_dec"}}}
+{"jsonrpc":"2.0","id":124,"method":"tools/call","params":{"name":"cut-handles","arguments":{"input":"square.obj","output":"mcp_cut","collar":0.25}}}
+{"jsonrpc":"2.0","id":125,"method":"tools/call","params":{"name":"build-pyramid","arguments":{"component":"pyr_empty","output":"mcp_pyr"}}}
+{"jsonrpc":"2.0","id":126,"method":"tools/call","params":{"name":"recover-field","arguments":{"config":"recover_bad_mcp.json","output":"mcp_rec"}}}
+{"jsonrpc":"2.0","id":127,"method":"tools/call","params":{"name":"consensus","arguments":{"config":"consensus_bad_mcp.json","output":"mcp_cons"}}}
+{"jsonrpc":"2.0","id":128,"method":"tools/call","params":{"name":"orient-grid","arguments":{"config":"orient_mcp.json","output":"mcp_orient"}}}
+{"jsonrpc":"2.0","id":129,"method":"tools/call","params":{"name":"mesh-store","arguments":{"config":"mesh_store_mcp.json","output":"mcp_mstore"}}}
+{"jsonrpc":"2.0","id":130,"method":"tools/call","params":{"name":"prepare-chart","arguments":{"config":"chart_mcp.json","output":"mcp_chart"}}}
+{"jsonrpc":"2.0","id":131,"method":"tools/call","params":{"name":"audit-surface","arguments":{"config":"audit_mcp.json","output":"mcp_audit"}}}
+{"jsonrpc":"2.0","id":132,"method":"tools/call","params":{"name":"calibrate-spiral","arguments":{"config":"cal_mcp.json","output":"mcp_cal"}}}
+{"jsonrpc":"2.0","id":133,"method":"tools/call","params":{"name":"export-spiral-crossings","arguments":{"config":"cross_mcp.json","output":"mcp_cross"}}}
+{"jsonrpc":"2.0","id":134,"method":"tools/call","params":{"name":"extract-sheet","arguments":{"config":"extract_mcp.json","output":"mcp_es"}}}
+{"jsonrpc":"2.0","id":135,"method":"tools/call","params":{"name":"multi-turn","arguments":{"config":"mt_bad_mcp.json","output":"mcp_mt"}}}
+{"jsonrpc":"2.0","id":136,"method":"tools/call","params":{"name":"benchmark","arguments":{"output":"mcp_bench_ct","mode":"real","ct":"ct.npy","seconds":0.1}}}
+EOF
+read_answers
+[[ ${#answers[@]} == 37 ]]
+check "${answers[0]}" '"protocolVersion":"2025-11-25"'
+check "${answers[1]}" '"isError":false'
+check "${answers[1]}" '[6,8,32]'
+check "${answers[2]}" '"isError":false'
+check "${answers[2]}" 'PASS'
+check "${answers[3]}" '"isError":false'
+check "${answers[4]}" '"isError":false'
+check "${answers[5]}" '"isError":true'
+check "${answers[6]}" '"isError":false'
+check "${answers[7]}" '"isError":false'
+check "${answers[8]}" '"isError":false'
+check "${answers[8]}" 'COMPLETE'
+check "${answers[9]}" '"isError":false'
+check "${answers[10]}" '"isError":false'
+check "${answers[11]}" '"isError":false'
+check "${answers[12]}" '"isError":false'
+check "${answers[13]}" '"isError":false'
+check "${answers[14]}" '"isError":false'
+check "${answers[15]}" '"isError":false'
+check "${answers[16]}" '"isError":false'
+check "${answers[17]}" '"isError":false'
+check "${answers[18]}" '"isError":false'
+check "${answers[18]}" 'PAUSED'
+check "${answers[19]}" '"isError":false'
+check "${answers[19]}" 'COMPLETE'
+check "${answers[20]}" '"isError":false'
+check "${answers[21]}" '"isError":false'
+check "${answers[21]}" 'COMPLETE'
+check "${answers[22]}" '"isError":false'
+check "${answers[23]}" '"isError":false'
+check "${answers[24]}" '"isError":false'
+check "${answers[25]}" '"isError":true'
+check "${answers[26]}" '"isError":true'
+check "${answers[27]}" '"isError":true'
+check "${answers[28]}" '"isError":false'
+check "${answers[29]}" '"isError":false'
+check "${answers[30]}" '"isError":false'
+check "${answers[31]}" '"isError":false'
+check "${answers[32]}" '"isError":false'
+check "${answers[33]}" '"isError":false'
+check "${answers[34]}" '"isError":false'
+check "${answers[35]}" '"isError":true'
+check "${answers[36]}" '"isError":true'
+
+# Exercise EVERY preflight() security block and JSON-RPC error code in mcp.cpp.
+printf '{"schema":"sprezzatura-sheet-extract-v1","field":{"url":"https://example.com/a.zarr"}}\n' > "$root/pf_url.json"
+printf '{"schema":"sprezzatura-sheet-extract-v1","cache_dir":"/tmp/abs_cache"}\n' > "$root/pf_abs_cache.json"
+printf '{"schema":"sprezzatura-sheet-extract-v1","cache_dir":"../escape_cache"}\n' > "$root/pf_esc_cache.json"
+printf '{"solver_device":"cuda:0"}\n' > "$root/pf_sdev.json"
+printf '{"cudss":"/tmp/libcudss.so"}\n' > "$root/pf_cudss.json"
+printf '{"surface":{"flattening":"cuda-slim"}}\n' > "$root/pf_cslim1.json"
+printf '{"flatten":"cuda-slim"}\n' > "$root/pf_cslim2.json"
+printf '{"provider":"/bin/sh"}\n' > "$root/pf_prov.json"
+printf '{"cuda_solver":"/bin/sh"}\n' > "$root/pf_csolv.json"
+printf '{"inputs":["../outside.json"]}\n' > "$root/pf_arr_str.json"
+printf '{"inputs":[{"path":"../outside.json"}]}\n' > "$root/pf_arr_obj.json"
+printf '{"inputs":[{"path":""}]}\n' > "$root/pf_arr_empty.json"
+printf '{"ct":""}\n' > "$root/pf_empty_str.json"
+printf '{"ct":{"path":""}}\n' > "$root/pf_empty_obj.json"
+printf '{"phase":0.5,"grad_mag":1.0,"cos":0.9,"c_parallel":1.0,"c_perp":2.0,"presence":{"path":"../outside.json"}}\n' > "$root/pf_pres.json"
+"$binary" mcp --root "$root" > "$parent/answers" <<EOF
+$initialize
+$initialized
+{"jsonrpc":"1.0","id":200,"method":"ping"}
+{"jsonrpc":"2.0","id":201,"method":"unknown/method"}
+{"jsonrpc":"2.0","id":202,"method":"tools/call","params":[]}
+{"jsonrpc":"2.0","id":203,"method":"tools/call","params":{"name":"doctor","arguments":[]}}
+{"jsonrpc":"2.0","id":204,"method":"tools/call","params":{"name":"doctor","arguments":{"bogus":1}}}
+{"jsonrpc":"2.0","id":205,"method":"tools/call","params":{"name":"extract-sheet","arguments":{"config":"pf_url.json","output":"o_url"}}}
+{"jsonrpc":"2.0","id":206,"method":"tools/call","params":{"name":"extract-sheet","arguments":{"config":"pf_abs_cache.json","output":"o_ac"}}}
+{"jsonrpc":"2.0","id":207,"method":"tools/call","params":{"name":"extract-sheet","arguments":{"config":"pf_esc_cache.json","output":"o_ec"}}}
+{"jsonrpc":"2.0","id":208,"method":"tools/call","params":{"name":"plan","arguments":{"config":"pf_sdev.json"}}}
+{"jsonrpc":"2.0","id":209,"method":"tools/call","params":{"name":"plan","arguments":{"config":"pf_cudss.json"}}}
+{"jsonrpc":"2.0","id":210,"method":"tools/call","params":{"name":"plan","arguments":{"config":"pf_cslim1.json"}}}
+{"jsonrpc":"2.0","id":211,"method":"tools/call","params":{"name":"plan","arguments":{"config":"pf_cslim2.json"}}}
+{"jsonrpc":"2.0","id":212,"method":"tools/call","params":{"name":"plan","arguments":{"config":"pf_prov.json"}}}
+{"jsonrpc":"2.0","id":213,"method":"tools/call","params":{"name":"plan","arguments":{"config":"pf_csolv.json"}}}
+{"jsonrpc":"2.0","id":214,"method":"tools/call","params":{"name":"plan","arguments":{"config":"pf_arr_str.json"}}}
+{"jsonrpc":"2.0","id":215,"method":"tools/call","params":{"name":"plan","arguments":{"config":"pf_arr_obj.json"}}}
+{"jsonrpc":"2.0","id":216,"method":"tools/call","params":{"name":"plan","arguments":{"config":"pf_arr_empty.json"}}}
+{"jsonrpc":"2.0","id":217,"method":"tools/call","params":{"name":"plan","arguments":{"config":"pf_empty_str.json"}}}
+{"jsonrpc":"2.0","id":218,"method":"tools/call","params":{"name":"plan","arguments":{"config":"pf_empty_obj.json"}}}
+{"jsonrpc":"2.0","id":219,"method":"tools/call","params":{"name":"plan","arguments":{"config":"pf_pres.json"}}}
+EOF
+read_answers
+[[ ${#answers[@]} == 21 ]]
+check "${answers[1]}" '-32600'
+check "${answers[2]}" '-32601'
+check "${answers[3]}" '-32602'
+check "${answers[4]}" '-32602'
+check "${answers[5]}" 'invalid tool argument'
+check "${answers[6]}" 'remote URLs'
+check "${answers[7]}" 'cache_dir must be relative'
+check "${answers[8]}" 'invalid local path'
+check "${answers[9]}" 'requires CPU'
+check "${answers[10]}" 'CUDA'
+check "${answers[11]}" 'CUDA'
+check "${answers[12]}" 'CUDA'
+check "${answers[13]}" 'external executables'
+check "${answers[14]}" 'external executables'
+check "${answers[15]}" 'invalid local path'
+check "${answers[16]}" 'invalid local path'
+check "${answers[17]}" 'missing local input'
+check "${answers[18]}" 'missing local input'
+check "${answers[19]}" 'missing local input'
+check "${answers[20]}" 'invalid local path'

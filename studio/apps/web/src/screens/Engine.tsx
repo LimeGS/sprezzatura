@@ -14,83 +14,31 @@ import { navigate, useSearchParam, Link } from "../router";
 import { Button, ErrorNotice, Input, PageHeader, useProject } from "../ui";
 
 import { ModelView } from "./Viewer";
-import type { MeshModel } from "../mesh/geometry";
-const productEndpoint = "download_engine_product_v1_projects__project_id__engine_runs__run_id__products__name__get";
+import {
+  allowZeroInputsForOperation,
+  assertProductMatchesReceipt,
+  buildEngineActionOptions,
+  buildEngineContinueBody,
+  buildEngineStartPayload,
+  buildInlineRecipe,
+  buildNativeMeshModel,
+  canVerifyChunkForOperation,
+  filterCompletedWfrowsRuns,
+  GPU_SAMPLE_RECIPE as gpuSample,
+  initialFormStateForOperation,
+  needsCapabilitiesForOperation,
+  PRODUCT_ENDPOINT as productEndpoint,
+  SAMPLE_RECIPE as sample,
+  sortObjProducts,
+  type EngineOperation as Operation,
+  type EngineRun,
+} from "./engineHelpers";
 
-function documentText(text: string) {
-  // Check the syntax, then let the server validate duplicate keys and exact numbers.
-  const value = JSON.parse(text);
-  if (!value || typeof value !== "object" || Array.isArray(value)) throw new Error("Expected a JSON object.");
-  return text;
-}
-
-type Operation = {
-  invocation: string;
-  summary: string;
-  budget: string | null;
-  stages: boolean;
-  resume: boolean;
-  resume_stages: boolean;
-  keep_sweeps: boolean;
-  verify: boolean;
-  requires_provider?: boolean;
-  inline_options?: Record<string, string> | null;
-  input_fields?: string[] | null;
-};
-const sample = {
-  schema: "sprezzatura-native-v1",
-  frame: "synthetic/planar",
-  calibration: "Two bright and two dark samples per period",
-  sheet_step: 1,
-  grid: { shape_zyx: [6, 8, 32], spacing_xyz: [1.5, 2.75, 3.75] },
-  ct: "ct.npy",
-  solver: { mode: "session", maxiter: 1000 },
-  surface: { level: 2.15, pitch_um: 1, offsets_um: [-1.5, 0, 1.5] },
-};
-
-const gpuSample = {
-  ...sample,
-  solver: {
-    device: "cuda:0",
-    mode: "resident",
-    dtype: "float64",
-    method: "pcg",
-    preconditioner: "jacobi",
-    rtol: 1e-10,
-    maxiter: 4000,
-  },
-};
-
-interface EngineRun {
-  run_id: string;
-  attempt_id: string;
-  publication_attempt_id?: string;
-  operation: string;
-  command: string;
-  status: string;
-  result?: Record<string, unknown>;
-  manifest_sha256?: string;
-  products?: Record<string, string>;
-  partial?: boolean;
-  diagnostic?: { category: string; field: string; hint: string };
-  binary_sha256: string;
-  cuda_sha256?: string;
-  surface_cuda_sha256?: string;
-  cudss_sha256?: string;
-}
-
-function EngineProducts({ project, run }: { project: string; run: EngineRun }) {
+export function EngineProducts({ project, run }: { project: string; run: EngineRun }) {
   const [error, setError] = useState<unknown>(null);
   const [expanded, setExpanded] = useState(false);
   const [cursor, setCursor] = useState<string | null>(null);
-  const objNames = useMemo(() => {
-    const names = Object.keys(run.products ?? {}).filter((name) => name.endsWith(".obj"));
-    names.sort((a, b) => {
-      const rank = (n: string) => (n === "mesh.obj" ? 0 : n === "data~mesh.obj" ? 1 : n.endsWith("~mesh.obj") ? 2 : 3);
-      return rank(a) - rank(b) || a.localeCompare(b);
-    });
-    return names;
-  }, [run.products]);
+  const objNames = useMemo(() => sortObjProducts(run.products), [run.products]);
   const [chosenMesh, setChosenMesh] = useState<string>("");
   const activeMesh = objNames.includes(chosenMesh) ? chosenMesh : (objNames[0] ?? "");
   const products = useQuery({
@@ -104,26 +52,12 @@ function EngineProducts({ project, run }: { project: string; run: EngineRun }) {
     retry: false,
   });
   const binding = activeMesh ? run.products?.[activeMesh] : undefined;
-  const model = useMemo<MeshModel | undefined>(() => {
-    if (!binding || !activeMesh) return;
-    const disabled = { available: false, reason: null };
-    return {
-      id: "native",
-      binding,
-      name: activeMesh,
-      path: activeMesh,
-      format: "obj",
-      bytes: 0,
-      modes: { "3d": { available: true, reason: null }, flat: disabled, "3d-ct": disabled, "flat-ct": disabled },
-    };
-  }, [binding, activeMesh]);
+  const model = useMemo(() => buildNativeMeshModel(activeMesh, binding), [binding, activeMesh]);
   const url = (name: string) => apiUrl(productEndpoint, { path: { project_id: project, run_id: run.run_id, name } });
   const download = async (name: string, sha256: string, bytes: number) => {
     try {
       setError(null);
-      const attempt = run.publication_attempt_id ?? run.attempt_id;
-      if (sha256 !== run.products?.[name] || products.data?.attempt_id !== attempt)
-        throw new Error("Product no longer matches the completion receipt.");
+      assertProductMatchesReceipt(name, sha256, run, products.data?.attempt_id);
       await downloadBoundFile(url(name), name, sha256, true, bytes);
     } catch (reason) {
       setError(reason);
@@ -187,10 +121,18 @@ function EngineProducts({ project, run }: { project: string; run: EngineRun }) {
   );
 }
 
-function AttemptHistory({ project, run }: { project: string; run: EngineRun }) {
+export function AttemptHistory({
+  project,
+  run,
+  initialView = "events",
+}: {
+  project: string;
+  run: EngineRun;
+  initialView?: "events" | "logs" | "report";
+}) {
   const [cursor, setCursor] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(run.attempt_id);
-  const [view, setView] = useState<"events" | "logs" | "report">("events");
+  const [view, setView] = useState<"events" | "logs" | "report">(initialView);
   const [offset, setOffset] = useState(0);
   const [logLevel, setLogLevel] = useState("");
   const [logStage, setLogStage] = useState("");
@@ -417,7 +359,7 @@ function AttemptHistory({ project, run }: { project: string; run: EngineRun }) {
   );
 }
 
-function EngineHistory({ project }: { project: string }) {
+export function EngineHistory({ project }: { project: string }) {
   const [cursor, setCursor] = useState<string | null>(null);
   const history = useQuery({
     queryKey: ["engine-history", project, cursor],
@@ -448,11 +390,11 @@ function EngineHistory({ project }: { project: string }) {
   );
 }
 
-export function EngineScreen() {
+export function EngineScreen({ initialOperation = "run" }: { initialOperation?: string } = {}) {
   const { project } = useProject();
   const path = { project_id: project.id };
   const runId = useSearchParam("run");
-  const [operation, setOperation] = useState("run");
+  const [operation, setOperation] = useState(initialOperation);
   const retry = useRef<{ fingerprint: string; key: string } | null>(null);
   const [until, setUntil] = useState("");
   const [recipe, setRecipe] = useState("");
@@ -492,15 +434,7 @@ export function EngineScreen() {
   });
   const capabilities = useQuery({
     queryKey: ["engine-capabilities"],
-    enabled:
-      !runId &&
-      (!!runtime.data?.runtime_identity?.cuda_sha256 ||
-        !!runtime.data?.runtime_identity?.surface_cuda_sha256 ||
-        !!runtime.data?.runtime_identity?.cudss_sha256 ||
-        ["fetch-zarr", "extract-sheet", "reconstruct", "benchmark", "calibrate-spiral", "audit-surface"].includes(
-          operation,
-        ) ||
-        !!runtime.data?.operations.find((item) => item.invocation === operation)?.requires_provider),
+    enabled: !runId && needsCapabilitiesForOperation(operation, runtime.data),
     queryFn: () =>
       api<{
         engine?: {
@@ -529,11 +463,7 @@ export function EngineScreen() {
   });
   const submit = useMutation({
     mutationFn: async (action: "start" | "verify" | "resume" | "stop") => {
-      const options = {
-        ...(selected?.budget && budget !== "" ? { iterations: Number(budget) } : {}),
-        ...(selected?.keep_sweeps && keep !== "" ? { keep_sweeps: Number(keep) } : {}),
-        ...((runId ? selected?.resume_stages : selected?.stages) && until ? { until } : {}),
-      };
+      const options = buildEngineActionOptions(selected, { budget, keep, until, isRunView: Boolean(runId) });
       const fingerprint = JSON.stringify([
         project.id,
         runId,
@@ -552,21 +482,17 @@ export function EngineScreen() {
         return api<EngineRun>("continue_engine_run_v1_projects__project_id__engine_runs__run_id__post", {
           path: { ...path, run_id: runId! },
           headers,
-          body:
-            action === "stop"
-              ? { action, expected_attempt_id: run.data?.attempt_id }
-              : action === "verify"
-                ? { action, ...(canChunk && chunk ? { chunk: Number(chunk) } : {}) }
-                : { action, ...options },
+          body: buildEngineContinueBody(action, {
+            expectedAttemptId: run.data?.attempt_id,
+            canChunk,
+            chunk,
+            options,
+          }),
         });
-      const bindings = Object.fromEntries(inputs.map(({ name, id }) => [name, id]));
-      if (Object.keys(bindings).length !== inputs.length) throw new Error("Use a distinct filename for every input.");
-      const fields = JSON.stringify({ operation, inputs: bindings, ...options }).slice(0, -1);
-      const volume = operation === "scroll run" ? `,"source":${documentText(source)}` : "";
       return apiJson<EngineRun>(
         "start_engine_run_v1_projects__project_id__engine_runs_post",
         { path, headers },
-        `${fields},"recipe":${documentText(recipe)}${volume}}`,
+        buildEngineStartPayload(operation, inputs, options, recipe, source),
       );
     },
     onSuccess: async (result) => {
@@ -583,20 +509,9 @@ export function EngineScreen() {
   const operations = runtime.data?.native_operations ?? runtime.data?.operations ?? [];
   const selected = operations.find((op) => op.invocation === (data?.operation ?? operation));
   const unavailable = selected?.requires_provider && !capabilities.data?.engine?.inference_authorized;
-  const canChunk = ["run", "prepared build", "scroll tiles", "scroll merge"].includes(data?.operation ?? "");
-  const allowZeroInputs = [
-    "scroll plan",
-    "fetch-zarr",
-    "benchmark",
-    "extract-sheet",
-    "fibres",
-    "winding",
-    "calibrate-spiral",
-    "audit-surface",
-  ].includes(operation);
-  const wfrowsSessions = (priorRuns.data?.runs ?? []).filter(
-    (r) => r.operation === "wfrows" && r.status === "SUCCEEDED",
-  );
+  const canChunk = canVerifyChunkForOperation(data?.operation);
+  const allowZeroInputs = allowZeroInputsForOperation(operation);
+  const wfrowsSessions = filterCompletedWfrowsRuns(priorRuns.data?.runs);
   const style = "min-w-0 w-full rounded border bg-background p-3 font-mono text-sm";
   const stages = (
     <label className="block text-sm">
@@ -727,13 +642,10 @@ export function EngineScreen() {
                 setUntil("");
                 setOperation(nextOp);
                 setKeep("");
-                const fields = operations.find((op) => op.invocation === nextOp)?.input_fields;
-                const emptyInputs =
-                  fields?.length === 0 ||
-                  ["scroll plan", "demo", "doctor", "resources inspect", "benchmark"].includes(nextOp);
-                setRecipe(["demo", "doctor", "resources inspect"].includes(nextOp) ? "{}" : "");
+                const nextState = initialFormStateForOperation(nextOp, operations);
+                setRecipe(nextState.recipe);
                 setSource("");
-                setInputs(emptyInputs ? [] : [{ name: fields ? "" : "ct.npy", id: "" }]);
+                setInputs(nextState.inputs);
                 setBudget("");
               }}
             >
@@ -857,23 +769,7 @@ export function EngineScreen() {
               <Button
                 type="button"
                 variant="subtle"
-                onClick={() =>
-                  setRecipe(
-                    JSON.stringify(
-                      {
-                        schema: "sprezzatura-inline-v1",
-                        source: inputs[0]?.name,
-                        "voxel-um": 1,
-                        "sheet-step": sample.sheet_step,
-                        frame: sample.frame,
-                        calibration: sample.calibration,
-                        mode: "session",
-                      },
-                      null,
-                      2,
-                    ),
-                  )
-                }
+                onClick={() => setRecipe(JSON.stringify(buildInlineRecipe(inputs[0]?.name), null, 2))}
               >
                 Load inline CT example
               </Button>

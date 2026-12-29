@@ -1,10 +1,12 @@
 import { useState } from "react";
 import { Tabs } from "radix-ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { api, ApiError, digest, uploadChunk } from "../api/client";
+import { api } from "../api/client";
+import { resumeUpload } from "../api/uploads";
 import { listResources } from "../api/resources";
 import { Link } from "../router";
 import { PUBLIC_SCANS, publicScanKey } from "../publicScans";
+import { componentKind } from "./screenHelpers";
 import type { ImportJob, Resource, ResourceDetail } from "../api/types";
 import {
   Badge,
@@ -68,7 +70,6 @@ const KINDS = [
   "receipt",
   "directory_bundle",
 ];
-const CHUNK = 8 * 1024 * 1024;
 const KIND_LABELS: Record<string, string> = {
   ct: "CT",
   image_volume: "Image volumes",
@@ -87,7 +88,6 @@ const KIND_LABELS: Record<string, string> = {
   directory_bundle: "Directory bundles (including Lasagna)",
   run_bundle: "Run bundles",
 };
-const COMPONENT_KINDS = ["fibres_afv", "lasagna", "field_array", "mesh", "tifxyz_tiff", "render", "ct", "other"];
 const ASSET_TABS = [
   ["fibres_afv", "Fibers"],
   ["lasagna", "Lasagna"],
@@ -98,68 +98,6 @@ const ASSET_TABS = [
   ["render", "Renders"],
   ["other", "Other"],
 ];
-const COMPONENT_ALIASES: Record<string, string> = {
-  afv_descriptor: "fibres_afv",
-  field_blocks_checkpoint: "field_array",
-  image_tiff: "render",
-  image_volume: "ct",
-};
-
-function componentKind(resource: Resource): string {
-  return (
-    resource.component_kind ??
-    COMPONENT_ALIASES[resource.kind] ??
-    (COMPONENT_KINDS.includes(resource.kind) ? resource.kind : "other")
-  );
-}
-
-type Upload = { id: string; state: string; offset: number; expected_sha256: string };
-
-async function resumeUpload(project: string, file: File, progress: (message: string) => void) {
-  const expectedSha = await digest(file);
-  const key = `studio.upload:${project}:${expectedSha}:${file.name}`;
-  const id = sessionStorage.getItem(key);
-  let session: Upload | undefined;
-  if (id) {
-    try {
-      const previous = await api<Upload>("get_upload_v1_projects__project_id__uploads__upload_id__get", {
-        path: { project_id: project, upload_id: id },
-      });
-      if (previous.expected_sha256 === expectedSha && ["OPEN", "COMPLETE"].includes(previous.state)) session = previous;
-      if (previous.state === "IMPORTING") throw new Error("This upload is already being imported.");
-      if (previous.state === "CONSUMED" && !window.confirm("This file was already imported. Import a second copy?")) {
-        throw new Error("Already imported. Check Import jobs for the result.");
-      }
-    } catch (error) {
-      if (!(error instanceof ApiError && error.status === 404)) throw error;
-    }
-  }
-  if (!session) {
-    session = await api<Upload>("begin_upload_v1_projects__project_id__uploads_post", {
-      path: { project_id: project },
-      body: { filename: file.name, expected_bytes: file.size, expected_sha256: expectedSha },
-    });
-    sessionStorage.setItem(key, session.id);
-  }
-  let offset = session.offset;
-  while (offset < file.size) {
-    const chunk = file.slice(offset, offset + CHUNK);
-    await uploadChunk(project, session.id, offset, chunk);
-    offset += chunk.size;
-    progress(`Uploading ${formatBytes(offset)} / ${formatBytes(file.size)}`);
-  }
-  if (session.state !== "COMPLETE") {
-    try {
-      await api("complete_upload_v1_projects__project_id__uploads__upload_id__complete_post", {
-        path: { project_id: project, upload_id: session.id },
-      });
-    } catch (error) {
-      if (error instanceof ApiError && error.code === "UPLOAD_HASH_MISMATCH") sessionStorage.removeItem(key);
-      throw error;
-    }
-  }
-  return { id: session.id, key };
-}
 
 export function ResourcesScreen() {
   const { project, role } = useProject();

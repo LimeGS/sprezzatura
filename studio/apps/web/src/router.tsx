@@ -2,7 +2,7 @@ import { useSyncExternalStore } from "react";
 
 const listeners = new Set<() => void>();
 
-function subscribe(callback: () => void): () => void {
+export function subscribe(callback: () => void): () => void {
   listeners.add(callback);
   window.addEventListener("popstate", callback);
   return () => {
@@ -16,7 +16,7 @@ function snapshot(): string {
 }
 
 export function useLocation(): string {
-  return useSyncExternalStore(subscribe, snapshot);
+  return useSyncExternalStore(subscribe, snapshot, snapshot);
 }
 
 export function navigate(to: string): void {

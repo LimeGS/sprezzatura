@@ -1,0 +1,722 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  allowZeroInputsForOperation,
+  assertProductMatchesReceipt,
+  buildEngineActionOptions,
+  buildEngineContinueBody,
+  buildEngineStartPayload,
+  buildInlineRecipe,
+  buildNativeMeshModel,
+  canVerifyChunkForOperation,
+  documentText,
+  filterCompletedWfrowsRuns,
+  GPU_SAMPLE_RECIPE,
+  initialFormStateForOperation,
+  needsCapabilitiesForOperation,
+  SAMPLE_RECIPE,
+  sortObjProducts,
+  type EngineOperation,
+  type EngineRun,
+} from "../src/screens/engineHelpers";
+import { AttemptHistory, EngineHistory, EngineProducts, EngineScreen } from "../src/screens/Engine";
+import { ProjectProvider } from "../src/ui";
+import type { Project, Resource } from "../src/api/types";
+import { installBrowserEnv, makeQueryClient, renderWithQuery } from "./test_env";
+
+const PROJECT: Project = {
+  id: "proj-1",
+  slug: "proj-1",
+  name: "Test Project",
+  description: null,
+  created_by: "dev",
+  created_at: "2026-01-01T00:00:00Z",
+  role: "admin",
+};
+
+const OPERATIONS: EngineOperation[] = [
+  {
+    invocation: "run",
+    summary: "Run full native pipeline",
+    budget: "iterations",
+    stages: true,
+    resume: true,
+    resume_stages: true,
+    keep_sweeps: true,
+    verify: true,
+    inline_options: { source: "filename", "voxel-um": "number" },
+  },
+  {
+    invocation: "scroll run",
+    summary: "Run tiled scroll pipeline",
+    budget: "sweeps",
+    stages: true,
+    resume: true,
+    resume_stages: false,
+    keep_sweeps: false,
+    verify: false,
+    input_fields: ["ct.npy", "fibres.afv"],
+  },
+  {
+    invocation: "demo",
+    summary: "Offline demo",
+    budget: null,
+    stages: false,
+    resume: false,
+    resume_stages: false,
+    keep_sweeps: false,
+    verify: false,
+    input_fields: [],
+  },
+  {
+    invocation: "infer",
+    summary: "Run provider inference",
+    budget: null,
+    stages: false,
+    resume: false,
+    resume_stages: false,
+    keep_sweeps: false,
+    verify: false,
+    requires_provider: true,
+  },
+];
+
+/* --------------------------------------------------------- engineHelpers.ts */
+
+test("engineHelpers validates JSON documents, sorts mesh products, and builds native MeshModels", () => {
+  assert.equal(documentText('{"a":1}'), '{"a":1}');
+  assert.throws(() => documentText("[1,2]"), /Expected a JSON object/);
+  assert.throws(() => documentText("null"), /Expected a JSON object/);
+  assert.throws(() => documentText("42"), /Expected a JSON object/);
+  assert.throws(() => documentText("{bad"));
+
+  assert.deepEqual(
+    sortObjProducts({
+      "z.obj": "h1",
+      "alpha~mesh.obj": "h2",
+      "data~mesh.obj": "h3",
+      "mesh.obj": "h4",
+      "notes.txt": "h5",
+      "a.obj": "h6",
+    }),
+    ["mesh.obj", "data~mesh.obj", "alpha~mesh.obj", "a.obj", "z.obj"],
+  );
+  assert.deepEqual(sortObjProducts(undefined), []);
+
+  assert.equal(buildNativeMeshModel("", "sha"), undefined);
+  assert.equal(buildNativeMeshModel("mesh.obj", undefined), undefined);
+  const model = buildNativeMeshModel("mesh.obj", "sha-123");
+  assert.equal(model?.id, "native");
+  assert.equal(model?.binding, "sha-123");
+  assert.equal(model?.modes["3d"].available, true);
+  assert.equal(model?.modes.flat.available, false);
+
+  const inline = buildInlineRecipe("ct.npy");
+  assert.equal(inline.schema, "sprezzatura-inline-v1");
+  assert.equal(inline.source, "ct.npy");
+  assert.equal(SAMPLE_RECIPE.schema, "sprezzatura-native-v1");
+  assert.equal(GPU_SAMPLE_RECIPE.solver.device, "cuda:0");
+});
+
+test("engineHelpers validates receipts, capabilities predicates, form state, and request payloads", () => {
+  const run: EngineRun = {
+    run_id: "r1",
+    attempt_id: "a1",
+    publication_attempt_id: "a0",
+    operation: "run",
+    command: "sprezzatura run",
+    status: "SUCCEEDED",
+    products: { "mesh.obj": "sha-ok" },
+    binary_sha256: "bin1",
+  };
+  assert.doesNotThrow(() => assertProductMatchesReceipt("mesh.obj", "sha-ok", run, "a0"));
+  assert.doesNotThrow(() =>
+    assertProductMatchesReceipt("mesh.obj", "sha-ok", { ...run, publication_attempt_id: undefined }, "a1"),
+  );
+  assert.throws(() => assertProductMatchesReceipt("mesh.obj", "sha-bad", run, "a0"), /completion receipt/);
+  assert.throws(() => assertProductMatchesReceipt("mesh.obj", "sha-ok", run, "wrong-att"), /completion receipt/);
+
+  assert.equal(canVerifyChunkForOperation("run"), true);
+  assert.equal(canVerifyChunkForOperation("scroll tiles"), true);
+  assert.equal(canVerifyChunkForOperation("demo"), false);
+  assert.equal(canVerifyChunkForOperation(undefined), false);
+
+  assert.equal(allowZeroInputsForOperation("fetch-zarr"), true);
+  assert.equal(allowZeroInputsForOperation("run"), false);
+
+  assert.equal(needsCapabilitiesForOperation("run", { operations: OPERATIONS }), false);
+  assert.equal(
+    needsCapabilitiesForOperation("run", { operations: OPERATIONS, runtime_identity: { cuda_sha256: "c1" } }),
+    true,
+  );
+  assert.equal(
+    needsCapabilitiesForOperation("run", { operations: OPERATIONS, runtime_identity: { surface_cuda_sha256: "s1" } }),
+    true,
+  );
+  assert.equal(
+    needsCapabilitiesForOperation("run", { operations: OPERATIONS, runtime_identity: { cudss_sha256: "d1" } }),
+    true,
+  );
+  assert.equal(needsCapabilitiesForOperation("extract-sheet", { operations: OPERATIONS }), true);
+  assert.equal(needsCapabilitiesForOperation("infer", { operations: OPERATIONS }), true);
+
+  assert.deepEqual(initialFormStateForOperation("demo", OPERATIONS), { recipe: "{}", inputs: [] });
+  assert.deepEqual(initialFormStateForOperation("scroll run", OPERATIONS), {
+    recipe: "",
+    inputs: [{ name: "", id: "" }],
+  });
+  assert.deepEqual(initialFormStateForOperation("run", OPERATIONS), {
+    recipe: "",
+    inputs: [{ name: "ct.npy", id: "" }],
+  });
+  assert.deepEqual(initialFormStateForOperation("benchmark", OPERATIONS), { recipe: "", inputs: [] });
+
+  assert.deepEqual(
+    buildEngineActionOptions(OPERATIONS[0], { budget: "500", keep: "2", until: "mesh", isRunView: false }),
+    { iterations: 500, keep_sweeps: 2, until: "mesh" },
+  );
+  assert.deepEqual(
+    buildEngineActionOptions(OPERATIONS[1], { budget: "", keep: "2", until: "mesh", isRunView: true }),
+    {},
+  );
+
+  assert.deepEqual(
+    buildEngineContinueBody("stop", { expectedAttemptId: "a1", canChunk: true, chunk: "8", options: {} }),
+    { action: "stop", expected_attempt_id: "a1" },
+  );
+  assert.deepEqual(
+    buildEngineContinueBody("verify", { expectedAttemptId: "a1", canChunk: true, chunk: "16", options: {} }),
+    { action: "verify", chunk: 16 },
+  );
+  assert.deepEqual(
+    buildEngineContinueBody("verify", { expectedAttemptId: "a1", canChunk: false, chunk: "16", options: {} }),
+    { action: "verify" },
+  );
+  assert.deepEqual(
+    buildEngineContinueBody("resume", {
+      expectedAttemptId: "a1",
+      canChunk: true,
+      chunk: "",
+      options: { iterations: 200 },
+    }),
+    { action: "resume", iterations: 200 },
+  );
+
+  const startPayload = buildEngineStartPayload(
+    "run",
+    [{ name: "ct.npy", id: "rev-1" }],
+    { iterations: 100 },
+    '{"schema":"sprezzatura-native-v1"}',
+    "",
+  );
+  assert.deepEqual(JSON.parse(startPayload), {
+    operation: "run",
+    inputs: { "ct.npy": "rev-1" },
+    iterations: 100,
+    recipe: { schema: "sprezzatura-native-v1" },
+  });
+
+  const scrollPayload = buildEngineStartPayload(
+    "scroll run",
+    [{ name: "ct.npy", id: "rev-1" }],
+    {},
+    '{"a":1}',
+    '{"volume":"s1"}',
+  );
+  assert.deepEqual(JSON.parse(scrollPayload), {
+    operation: "scroll run",
+    inputs: { "ct.npy": "rev-1" },
+    recipe: { a: 1 },
+    source: { volume: "s1" },
+  });
+
+  assert.throws(
+    () =>
+      buildEngineStartPayload(
+        "run",
+        [
+          { name: "ct.npy", id: "r1" },
+          { name: "ct.npy", id: "r2" },
+        ],
+        {},
+        "{}",
+        "",
+      ),
+    /distinct filename/,
+  );
+
+  const filtered = filterCompletedWfrowsRuns([
+    { ...run, run_id: "w1", operation: "wfrows", status: "SUCCEEDED" },
+    { ...run, run_id: "w2", operation: "wfrows", status: "FAILED" },
+    { ...run, run_id: "r2", operation: "run", status: "SUCCEEDED" },
+  ]);
+  assert.deepEqual(
+    filtered.map((r) => r.run_id),
+    ["w1"],
+  );
+  assert.deepEqual(filterCompletedWfrowsRuns(undefined), []);
+});
+
+/* ----------------------------------------------------- Engine.tsx SSR tests */
+
+test("EngineProducts, AttemptHistory, and EngineHistory render populated, paginated, and error states", async () => {
+  const env = installBrowserEnv("http://localhost:5173/engine?run=r1");
+  try {
+    const baseRun: EngineRun = {
+      run_id: "r1",
+      attempt_id: "a2",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "SUCCEEDED",
+      partial: true,
+      binary_sha256: "bin-sha",
+      products: { "mesh.obj": "sha-m1", "other.obj": "sha-m2", "summary.json": "sha-s1" },
+    };
+
+    // Empty products returns empty markup.
+    assert.equal(renderWithQuery(<EngineProducts project="proj-1" run={{ ...baseRun, products: {} }} />), "");
+
+    const qc = makeQueryClient();
+    qc.setQueryData(["engine-products", "proj-1", "r1", "a2", null], {
+      attempt_id: "a2",
+      items: [
+        { name: "mesh.obj", sha256: "sha-m1", bytes: 100 },
+        { name: "other.obj", sha256: "sha-m2", bytes: 200 },
+      ],
+      next_cursor: "next-p",
+    });
+    const prodHtml = renderWithQuery(<EngineProducts project="proj-1" run={baseRun} />, qc);
+    assert.ok(prodHtml.includes("Partial results from committed stages"));
+    assert.ok(prodHtml.includes("Next products"));
+    assert.ok(prodHtml.includes("Mesh viewer (mesh.obj)"));
+    assert.ok(prodHtml.includes("Mesh product"));
+
+    // AttemptHistory with attempts & events + diagnostic + pagination
+    qc.setQueryData(["engine-attempts", "proj-1", "r1", "a2", null], {
+      attempts: [{ attempt_id: "a2", command: "sprezzatura run", submitted_at: "2026-01-01T00:00:00Z" }],
+      next_cursor: "older-a",
+    });
+    qc.setQueryData(["engine-events", "proj-1", "r1", "a2", 0], {
+      status: "FAILED",
+      terminal: true,
+      diagnostic: { field: "recipe.ct", hint: "missing file" },
+      events: [{ seq: 1, type: "error" }],
+      next_cursor: 2,
+    });
+    const attHtml = renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} />, qc);
+    assert.ok(attHtml.includes("Attempt history"));
+    assert.ok(attHtml.includes("Older attempts"));
+    assert.ok(attHtml.includes("recipe.ct: missing file"));
+    assert.ok(attHtml.includes("Next events"));
+
+    // AttemptHistory in structured logs & report views + error states
+    qc.setQueryData(["engine-logs", "proj-1", "r1", "a2", 0, "", "", "", false], {
+      status: "RUNNING",
+      terminal: false,
+      logs: [{ seq: 1, ts: "12:00:00", level: "INFO", component: "solver", message: "converged" }, { seq: 2 }],
+      next_cursor: 5,
+    });
+    const logsHtml = renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="logs" />, qc);
+    assert.ok(logsHtml.includes("Log level"));
+    assert.ok(logsHtml.includes("[12:00:00] [INFO] [solver] converged"));
+    assert.ok(logsHtml.includes("Next logs"));
+
+    qc.setQueryData(["engine-report", "proj-1", "r1", "a2"], {
+      terminal: true,
+      summary: { elapsed_s: 12.5 },
+    });
+    const reportHtml = renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="report" />, qc);
+    assert.ok(reportHtml.includes("elapsed_s"));
+
+    const errAttQc = makeQueryClient();
+    await errAttQc
+      .fetchQuery({
+        queryKey: ["engine-attempts", "proj-1", "r1", "a2", null],
+        queryFn: () => Promise.reject(new Error("att err")),
+      })
+      .catch(() => {});
+    await errAttQc
+      .fetchQuery({
+        queryKey: ["engine-events", "proj-1", "r1", "a2", 0],
+        queryFn: () => Promise.reject(new Error("evt err")),
+      })
+      .catch(() => {});
+    await errAttQc
+      .fetchQuery({
+        queryKey: ["engine-logs", "proj-1", "r1", "a2", 0, "", "", "", false],
+        queryFn: () => Promise.reject(new Error("log err")),
+      })
+      .catch(() => {});
+    await errAttQc
+      .fetchQuery({
+        queryKey: ["engine-report", "proj-1", "r1", "a2"],
+        queryFn: () => Promise.reject(new Error("rep err")),
+      })
+      .catch(() => {});
+    await errAttQc
+      .fetchQuery({
+        queryKey: ["engine-products", "proj-1", "r1", "a2", null],
+        queryFn: () => Promise.reject(new Error("prod err")),
+      })
+      .catch(() => {});
+    assert.ok(renderWithQuery(<EngineProducts project="proj-1" run={baseRun} />, errAttQc).includes("prod err"));
+    assert.ok(
+      renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="events" />, errAttQc).includes(
+        "evt err",
+      ),
+    );
+    assert.ok(
+      renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="logs" />, errAttQc).includes(
+        "log err",
+      ),
+    );
+    assert.ok(
+      renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} initialView="report" />, errAttQc).includes(
+        "rep err",
+      ),
+    );
+
+    // EngineHistory: empty returns null, populated renders links + pagination, error renders notice
+    const emptyHistQc = makeQueryClient();
+    emptyHistQc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
+    assert.equal(renderWithQuery(<EngineHistory project="proj-1" />, emptyHistQc), "");
+
+    qc.setQueryData(["engine-history", "proj-1", null], {
+      runs: [baseRun],
+      next_cursor: "p2",
+    });
+    const histHtml = renderWithQuery(<EngineHistory project="proj-1" />, qc);
+    assert.ok(histHtml.includes("Project runs"));
+    assert.ok(histHtml.includes("/engine?run=r1"));
+    assert.ok(histHtml.includes("Next page"));
+
+    const errHistQc = makeQueryClient();
+    await errHistQc
+      .fetchQuery({
+        queryKey: ["engine-history", "proj-1", null],
+        queryFn: () => Promise.reject(new Error("hist err")),
+      })
+      .catch(() => {});
+    assert.ok(renderWithQuery(<EngineHistory project="proj-1" />, errHistQc).includes("hist err"));
+  } finally {
+    env.restore();
+  }
+});
+
+test("EngineScreen renders form view (capabilities, inline options, CUDA sample) and run detail states", async () => {
+  const env = installBrowserEnv("http://localhost:5173/engine");
+  try {
+    const qc = makeQueryClient();
+    qc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    qc.setQueryData(["engine-runtime"], {
+      operations: OPERATIONS,
+      native_operations: OPERATIONS,
+      runtime_identity: { cuda_sha256: "cuda1", surface_cuda_sha256: "surf1", cudss_sha256: "cudss1" },
+    });
+    qc.setQueryData<{ resources: Resource[] }>(["engine-inputs", "proj-1"], {
+      resources: [
+        {
+          id: "res-1",
+          project_id: "proj-1",
+          name: "scroll-ct.npy",
+          kind: "ct",
+          status: "AVAILABLE",
+          tags: [],
+          created_by: "dev",
+          created_at: "2026-01-01",
+          updated_at: "2026-01-01",
+          latest_revision_id: "rev-1",
+          latest_revision_no: 3,
+          verification_scope: null,
+        },
+      ],
+    });
+    qc.setQueryData(["engine-capabilities"], {
+      engine: {
+        cuda_probe_matches: true,
+        surface_cuda_authorized: true,
+        surface_cuda_probe_matches: true,
+        cudss_authorized: true,
+        worker_status: "ONLINE",
+        inference_authorized: true,
+        inference_cuda_authorized: true,
+        online_fetch_authorized: true,
+      },
+    });
+    qc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
+
+    const formHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(formHtml.includes("Run a C++ workflow"));
+    assert.ok(formHtml.includes("scroll-ct.npy · v3"));
+    assert.ok(formHtml.includes("Load synthetic CT example"));
+    assert.ok(formHtml.includes("Inline CT options"));
+    assert.ok(formHtml.includes("Load CUDA field example"));
+    assert.ok(formHtml.includes("Stop after stage"));
+    assert.ok(formHtml.includes("Latest sweep fields to keep"));
+    assert.ok(formHtml.includes("Queue native run"));
+
+    // Additional operation-specific UI sections: scroll run, fetch-zarr, extract-sheet, wfrows, provider op
+    const extraOps: EngineOperation[] = [
+      ...OPERATIONS,
+      {
+        invocation: "fetch-zarr",
+        summary: "Fetch remote zarr",
+        budget: null,
+        stages: false,
+        resume: false,
+        resume_stages: false,
+        keep_sweeps: false,
+        verify: false,
+      },
+      {
+        invocation: "extract-sheet",
+        summary: "Extract surface sheet",
+        budget: null,
+        stages: false,
+        resume: false,
+        resume_stages: false,
+        keep_sweeps: false,
+        verify: false,
+      },
+      {
+        invocation: "wfrows",
+        summary: "Run WFROWS session",
+        budget: null,
+        stages: false,
+        resume: false,
+        resume_stages: false,
+        keep_sweeps: false,
+        verify: false,
+      },
+    ];
+    qc.setQueryData(["engine-runtime"], {
+      operations: extraOps,
+      native_operations: extraOps,
+      runtime_identity: { cuda_sha256: "cuda1", surface_cuda_sha256: "surf1", cudss_sha256: "cudss1" },
+    });
+    qc.setQueryData(["engine-wfrows-runs", "proj-1"], {
+      runs: [
+        {
+          run_id: "wf-1",
+          attempt_id: "a1",
+          operation: "wfrows",
+          command: "sprezzatura wfrows",
+          status: "SUCCEEDED",
+          binary_sha256: "b1",
+        },
+      ],
+      next_cursor: null,
+    });
+
+    const scrollHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen initialOperation="scroll run" />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(scrollHtml.includes("source.json"));
+    assert.ok(scrollHtml.includes("Input fields: ct.npy, fibres.afv"));
+
+    const fetchZarrHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen initialOperation="fetch-zarr" />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(fetchZarrHtml.includes("or set online to true"));
+
+    const extractHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen initialOperation="extract-sheet" />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(extractHtml.includes("GPU surface plugin: authorized (surf1)"));
+    assert.ok(extractHtml.includes("cuDSS: authorized (cudss1)"));
+    assert.ok(extractHtml.includes("Remote Zarr: authorized"));
+
+    const wfrowsHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen initialOperation="wfrows" />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(wfrowsHtml.includes("Completed WFROWS sessions"));
+    assert.ok(wfrowsHtml.includes("wfrows:wf-1"));
+
+    const inferOkHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen initialOperation="infer" />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(inferOkHtml.includes("CPU and CUDA requests are authorized"));
+
+    const demoHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen initialOperation="demo" />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(demoHtml.includes("No input revisions required"));
+
+    // Disabled capabilities branches
+    qc.setQueryData(["engine-capabilities"], {
+      engine: {
+        cuda_probe_matches: false,
+        surface_cuda_authorized: false,
+        surface_cuda_probe_matches: false,
+        cudss_authorized: false,
+        worker_status: "OFFLINE",
+        inference_authorized: false,
+        inference_cuda_authorized: false,
+        online_fetch_authorized: false,
+      },
+    });
+    assert.ok(
+      renderWithQuery(
+        <ProjectProvider>
+          <EngineScreen initialOperation="infer" />
+        </ProjectProvider>,
+        qc,
+      ).includes("no matching authorized provider"),
+    );
+    const extractDisabled = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen initialOperation="extract-sheet" />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(extractDisabled.includes("GPU surface plugin: disabled"));
+    assert.ok(extractDisabled.includes("Remote Zarr: cache-only"));
+    assert.ok(
+      renderWithQuery(
+        <ProjectProvider>
+          <EngineScreen initialOperation="fetch-zarr" />
+        </ProjectProvider>,
+        qc,
+      ).includes("Online fetch is disabled"),
+    );
+
+    // Loading operations state & error banners (runtime, resources, run)
+    const loadingQc = makeQueryClient();
+    loadingQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    assert.ok(
+      renderWithQuery(
+        <ProjectProvider>
+          <EngineScreen />
+        </ProjectProvider>,
+        loadingQc,
+      ).includes("Loading operations"),
+    );
+
+    const errFormQc = makeQueryClient();
+    errFormQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    await errFormQc
+      .fetchQuery({ queryKey: ["engine-runtime"], queryFn: () => Promise.reject(new Error("runtime err")) })
+      .catch(() => {});
+    await errFormQc
+      .fetchQuery({ queryKey: ["engine-inputs", "proj-1"], queryFn: () => Promise.reject(new Error("inputs err")) })
+      .catch(() => {});
+    const errFormHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      errFormQc,
+    );
+    assert.ok(errFormHtml.includes("runtime err"));
+    assert.ok(errFormHtml.includes("inputs err"));
+
+    env.setUrl("http://localhost:5173/engine?run=run-missing");
+    const errRunQc = makeQueryClient();
+    errRunQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    await errRunQc
+      .fetchQuery({
+        queryKey: ["engine", "proj-1", "run-missing"],
+        queryFn: () => Promise.reject(new Error("run err")),
+      })
+      .catch(() => {});
+    assert.ok(
+      renderWithQuery(
+        <ProjectProvider>
+          <EngineScreen />
+        </ProjectProvider>,
+        errRunQc,
+      ).includes("run err"),
+    );
+
+    // Run detail view: RUNNING with plugins, result, manifest_sha256 (resume/verify/chunk/stop)
+    env.setUrl("http://localhost:5173/engine?run=run-42");
+    qc.setQueryData<EngineRun>(["engine", "proj-1", "run-42"], {
+      run_id: "run-42",
+      attempt_id: "att-1",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "RUNNING",
+      result: { converged: true },
+      manifest_sha256: "man-sha",
+      products: { "mesh.obj": "sha-1" },
+      binary_sha256: "bin-sha",
+      cuda_sha256: "cuda-sha",
+      surface_cuda_sha256: "surf-sha",
+      cudss_sha256: "cudss-sha",
+    });
+    const runningHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(runningHtml.includes("Native run"));
+    assert.ok(runningHtml.includes("Engine SHA-256 · bin-sha"));
+    assert.ok(runningHtml.includes("CUDA field plugin SHA-256 · cuda-sha"));
+    assert.ok(runningHtml.includes("GPU surface plugin SHA-256 · surf-sha"));
+    assert.ok(runningHtml.includes("cuDSS plugin SHA-256 · cudss-sha"));
+    assert.ok(runningHtml.includes("Request stop"));
+    assert.ok(runningHtml.includes("Verification chunk"));
+    assert.ok(runningHtml.includes("Resume"));
+    assert.ok(runningHtml.includes("Verify"));
+
+    // FAILED run with diagnostic
+    qc.setQueryData<EngineRun>(["engine", "proj-1", "run-42"], {
+      run_id: "run-42",
+      attempt_id: "att-2",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "FAILED",
+      diagnostic: { category: "input", field: "ct", hint: "shape mismatch" },
+      binary_sha256: "bin-sha",
+    });
+    const failedDiagHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(failedDiagHtml.includes("ct: shape mismatch"));
+
+    // FAILED run without diagnostic
+    qc.setQueryData<EngineRun>(["engine", "proj-1", "run-42"], {
+      run_id: "run-42",
+      attempt_id: "att-3",
+      operation: "run",
+      command: "sprezzatura run",
+      status: "FAILED",
+      binary_sha256: "bin-sha",
+    });
+    const failedGenericHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(failedGenericHtml.includes("Check the input revisions and recipe"));
+  } finally {
+    env.restore();
+  }
+});

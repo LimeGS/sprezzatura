@@ -20,8 +20,7 @@ import {
 } from "../ui";
 import { Link, useLocation } from "../router";
 import { Database, Layers, SlidersHorizontal, Scan, Box, RotateCcw } from "lucide-react";
-
-type Plane = "xy" | "xz" | "yz";
+import { arrayShapeName, AXES, clampInt as clamp, initialWindow, type Plane, type WindowValues } from "./screenHelpers";
 
 interface ArrayInfo {
   level: string;
@@ -29,35 +28,6 @@ interface ArrayInfo {
   shape_zyx: number[];
   chunks_zyx: number[];
   dtype: string;
-}
-
-interface WindowValues {
-  row0: number;
-  row1: number;
-  col0: number;
-  col1: number;
-}
-
-const MAX_DISPLAY = 512;
-
-const AXES: Record<Plane, { index: number; row: number; col: number; title: string }> = {
-  xy: { index: 0, row: 1, col: 2, title: "Y across · X down at Z" },
-  xz: { index: 1, row: 0, col: 2, title: "Z across · X down at Y" },
-  yz: { index: 2, row: 0, col: 1, title: "Z across · Y down at X" },
-};
-
-function initialWindow(shape: number[], plane: Plane): WindowValues {
-  const axes = AXES[plane];
-  return {
-    row0: 0,
-    row1: Math.min(shape[axes.row], MAX_DISPLAY),
-    col0: 0,
-    col1: Math.min(shape[axes.col], MAX_DISPLAY),
-  };
-}
-
-function arrayShapeName(shape: number[]): string {
-  return shape.length === 3 ? "ZYX" : "YX";
 }
 
 export function ExplorerScreen() {
@@ -434,9 +404,4 @@ export function ExplorerScreen() {
       </div>
     </div>
   );
-}
-
-function clamp(value: number, low: number, high: number): number {
-  if (Number.isNaN(value)) return low;
-  return Math.min(high, Math.max(low, Math.trunc(value)));
 }

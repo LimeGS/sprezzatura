@@ -46,12 +46,7 @@ import {
   Pause,
   Play,
 } from "lucide-react";
-
-const displayState = (value: string) =>
-  value
-    .toLowerCase()
-    .replaceAll("_", " ")
-    .replace(/^./, (c) => c.toUpperCase());
+import { displayState } from "./screenHelpers";
 
 interface ActionRecord {
   id: string;

@@ -185,6 +185,284 @@ void test_validations(const Path& dir) {
         run.output = dir / "bad-wsm-overlap";
         reject([&] { (void)reconstruct(o, run); }, "WSM overlap must be smaller", "wsm_overlap >= wsm_window");
     }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        run.output = dir / ".";
+        reject([&] { (void)reconstruct(o, run); }, "named output directory", "dot output");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        RunOptions bad_sha = run;
+        bad_sha.binary_sha256 = "short";
+        bad_sha.output = dir / "bad-sha";
+        reject([&] { (void)reconstruct(o, bad_sha); }, "executable SHA-256", "bad binary_sha256");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 0.0;
+        run.output = dir / "bad-vox";
+        reject([&] { (void)reconstruct(o, run); }, "voxel_um must be positive", "zero voxel_um");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.sheet_step = -1.0;
+        run.output = dir / "bad-step";
+        reject([&] { (void)reconstruct(o, run); }, "sheet_step must be positive", "neg sheet_step");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.tracer = "magic";
+        run.output = dir / "bad-tracer";
+        reject([&] { (void)reconstruct(o, run); }, "tracer must be ridge or qual", "bad tracer");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.flattening = "bogus";
+        run.output = dir / "bad-flat";
+        reject([&] { (void)reconstruct(o, run); }, "flattening must be", "bad flattening");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.surface_side = "top";
+        run.output = dir / "bad-side";
+        reject([&] { (void)reconstruct(o, run); }, "surface_side must be", "bad surface_side");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.tiff_compression_level = 0;
+        run.output = dir / "bad-tiff";
+        reject([&] { (void)reconstruct(o, run); }, "tiff_compression_level", "bad tiff_compression_level");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.recto_edges = "weird";
+        run.output = dir / "bad-recto-edges";
+        reject([&] { (void)reconstruct(o, run); }, "recto_edges must be", "bad recto_edges");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.recto_threshold = 50.0;
+        run.output = dir / "bad-recto-thresh";
+        reject([&] { (void)reconstruct(o, run); }, "recto_threshold requires", "recto_threshold without recto_edges");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.turn_metric_limit = 1.0;
+        run.output = dir / "bad-tml";
+        reject([&] { (void)reconstruct(o, run); }, "turn_metric_limit must be in (0, 1)", "bad turn_metric_limit");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.fibres_geometry = ct;
+        run.output = dir / "bad-afv-geo";
+        reject([&] { (void)reconstruct(o, run); }, "fibres_geometry requires fibres_afv", "fibres_geometry without afv");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.level = 1.0;
+        o.levels = {1.0, 2.0};
+        run.output = dir / "bad-level-multi";
+        reject([&] { (void)reconstruct(o, run); }, "at most one of level", "level and levels");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.level = 1.0;
+        o.spiral = true;
+        run.output = dir / "bad-level-spiral";
+        reject([&] { (void)reconstruct(o, run); }, "cannot combine level with spiral", "level with spiral");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.spiral = true;
+        o.flattening = "cuda-slim";
+        run.output = dir / "bad-spiral-cuda";
+        reject([&] { (void)reconstruct(o, run); }, "does not use --cudss", "spiral cuda-slim");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.write_npy = false;
+        o.stitch = true;
+        o.levels = {1.0, 2.0};
+        run.output = dir / "bad-es-stitch";
+        reject([&] { (void)reconstruct(o, run); }, "cannot be combined with --stitch", "extract-sheet stitch");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.flattening = "turn-slim";
+        run.output = dir / "bad-turn-slim-axis";
+        reject([&] { (void)reconstruct(o, run); }, "require --spiral or --umbilicus", "turn-slim without axis");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.handedness = 2;
+        run.output = dir / "bad-h";
+        reject([&] { (void)reconstruct(o, run); }, "handedness must be", "bad handedness");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.columns = 10;
+        run.output = dir / "bad-cols";
+        reject([&] { (void)reconstruct(o, run); }, "columns must be at least 20", "bad columns");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.turns = 0;
+        run.output = dir / "bad-turns";
+        reject([&] { (void)reconstruct(o, run); }, "turns must be at least 1", "bad turns");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.stitch_tolerance_um = 0.0;
+        run.output = dir / "bad-stitch-tol";
+        reject([&] { (void)reconstruct(o, run); }, "stitch_tolerance_um", "bad stitch_tolerance_um");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.spiral = true;
+        o.stitch = true;
+        o.turns = 1;
+        run.output = dir / "bad-spiral-stitch-1";
+        reject([&] { (void)reconstruct(o, run); }, "at least two turns", "spiral stitch 1 turn");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.flattening = "cuda-slim";
+        run.output = dir / "bad-cuda-slim";
+        reject([&] { (void)reconstruct(o, run); }, "cuda-slim requires", "cuda-slim without cudss");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.flattening = "lscm";
+        o.cudss = ct;
+        run.output = dir / "bad-lscm-cudss";
+        reject([&] { (void)reconstruct(o, run); }, "--cudss applies only", "cudss with lscm");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.surface_precision = "fp16";
+        run.output = dir / "bad-prec";
+        reject([&] { (void)reconstruct(o, run); }, "surface_precision", "bad surface_precision");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.offsets_um.clear();
+        run.output = dir / "bad-offs";
+        reject([&] { (void)reconstruct(o, run); }, "offsets_um must not be empty", "empty offsets");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.z_range = {0, 99};
+        run.output = dir / "bad-bounds";
+        reject([&] { (void)reconstruct(o, run); }, "outside CT bounds", "z_range out of bounds");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.z_range = {0, 1};
+        run.output = dir / "bad-extent";
+        reject([&] { (void)reconstruct(o, run); }, "extent must be at least 2", "z_range extent < 2");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        run.until = "fibres";
+        run.output = dir / "bad-until-fib";
+        reject([&] { (void)reconstruct(o, run); }, "until=fibres requires", "until fibres without model");
+        run.until = "winding";
+        run.output = dir / "bad-until-wsm";
+        reject([&] { (void)reconstruct(o, run); }, "until=winding requires", "until winding without wsm");
+        run.until = "calibrate";
+        run.output = dir / "bad-until-cal";
+        reject([&] { (void)reconstruct(o, run); }, "until=calibrate requires", "until calibrate without spiral");
+        run.until.clear();
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.field_spacing_um = 1.5;
+        run.output = dir / "bad-fspacing";
+        reject([&] { (void)reconstruct(o, run); }, "integer multiple", "non-integer field_spacing_um");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.wsm = ct;
+        run.output = dir / "bad-no-prov";
+        reject([&] { (void)reconstruct(o, run); }, "missing model worker provider", "wsm missing provider");
+        o.provider = "relative_worker";
+        reject([&] { (void)reconstruct(o, run); }, "absolute executable path", "wsm relative provider");
+        o.provider = "/bin/sh";
+        o.wsm_sha256 = "nothex";
+        reject([&] { (void)reconstruct(o, run); }, "invalid 64-hex", "wsm bad sha256");
+        o.wsm_sha256 = "wsm-v3";
+        reject([&] { (void)reconstruct(o, run); }, "SHA-256 mismatch", "wsm-v3 alias mismatch");
+    }
+    {
+        const Path ct2d = dir / "bad2d.npy";
+        save_array(ct2d, Array{{4, 4}, std::vector<double>(16, 1.0)}, "|u1");
+        ReconstructOptions o;
+        o.ct = ct2d;
+        o.voxel_um = 1.0;
+        run.output = dir / "bad-rank2";
+        reject([&] { (void)reconstruct(o, run); }, "rank-3 ZYX", "2D ct");
+    }
 }
 
 void test_classical_replay_and_continue(const Path& dir) {
@@ -359,6 +637,344 @@ void test_sheet_lock_fibre_slim(const Path& dir) {
           "sheet-lock must emit sheet_lock=true");
     check(fs::is_regular_file(run.output / "products" / "render" / "data" / "tifxyz" / "VERIFIED.json"),
           "verified tifxyz created for sheet-lock fibre-slim");
+}
+
+void test_extract_sheet_and_advanced_options(const Path& dir) {
+    const Path ct = write_planar_ct(dir / "planar_adv.npy", 6, 8, 32);
+
+    // 1) Extract-sheet path via write_npy=false + solver knobs + guards + audit + replay + config-change reject.
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.origin_xyz = {1.0, 2.0, 3.0};
+        o.frame = "synthetic/adv-es";
+        o.calibration = "custom calibration";
+        o.sheet_step = 1.0;
+        o.threshold = 128.0;
+        o.field_spacing_um = 1.0;
+        o.chunk = 16;
+        o.halo = 1;
+        o.preconditioner = "amg";
+        o.rtol = 1e-6;
+        o.maxiter = 50;
+        o.local_rtol = 1e-8;
+        o.local_maxiter = 200;
+        o.guards = "safe";
+        o.robust_delta = 0.5;
+        o.min_normal_rate = 0.1;
+        o.jump_guard_turns = 0.5;
+        o.min_target_cosine = 0.5;
+        o.max_sheet_fraction = 0.45;
+        o.flattening = "fibre-slim";
+        o.sheet_lock = true;
+        o.surface_side = "verso";
+        o.pixel_lock = true;
+        o.tiff_compression_level = 3;
+        o.write_npy = false;
+        o.offsets_um = {-0.5, 0.0, 0.5};
+
+        RunOptions run;
+        run.output = dir / "es_planar";
+        run.binary_sha256 = dummy_binary_sha();
+        run.until = "surfaces";
+
+        const auto r1 = parse_json(reconstruct(o, run));
+        check(r1.at("status").str() == "COMPLETE" && r1.at("stage").str() == "surfaces",
+              "es_planar until=surfaces");
+        const auto es_cfg = read_json(run.output / "configs" / "extract_sheet.json");
+        check(!es_cfg.at("write_npy").boolean(), "extract_sheet write_npy=false");
+        check(es_cfg.at("tiff_compression_level").size_value() == 3, "extract_sheet tiff_compression_level=3");
+        check(es_cfg.at("sheet_lock").at("surface_side").str() == "verso", "extract_sheet surface_side=verso");
+        check(es_cfg.at("sheet_lock").at("pixel_lock").boolean(), "extract_sheet pixel_lock=true");
+        check(fs::is_regular_file(run.output / "products" / "SHEET-EXTRACT.json"), "SHEET-EXTRACT.json written");
+        check(!fs::exists(run.output / "products" / "xyz.npy"), "write_npy=false omits xyz.npy");
+
+        // Replay with audit=true reuses SHEET-EXTRACT.json and runs audit-surface.
+        run.until.clear();
+        o.audit = true;
+        o.max_error_sheets = 0.4;
+        o.max_stretch = 3.0;
+        const auto r2 = parse_json(reconstruct(o, run));
+        check(r2.at("status").str() == "COMPLETE", "es_planar replay with audit");
+        check(r2.at("stages").at("audit").at("kind").str() == "audit-surface", "es_planar audit-surface");
+
+        // Replay again reuses existing AUDIT.json.
+        const auto r3 = parse_json(reconstruct(o, run));
+        check(r3.at("status").str() == "COMPLETE", "es_planar second replay");
+
+        // Mutating an option in the same output directory triggers write_immutable_json rejection.
+        o.frame = "synthetic/mutated";
+        reject([&] { (void)reconstruct(o, run); }, "reconstruct config changed", "mutated config replay");
+    }
+
+    // 2) Standard (non-extract-sheet) sheet_lock object form (surface_side + pixel_lock) + tiff_compression_level.
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.frame = "synthetic/std-sl-obj";
+        o.level = 2.15;
+        o.flattening = "fibre-slim";
+        o.sheet_lock = true;
+        o.surface_side = "verso";
+        o.pixel_lock = true;
+        o.tiff_compression_level = 2;
+        o.offsets_um = {0.0};
+        o.guards = "safe";
+        o.jump_guard_turns = 0.5;
+        o.min_target_cosine = 0.5;
+        o.max_sheet_fraction = 0.45;
+        o.slab_cells = 2;
+
+        RunOptions run;
+        run.output = dir / "std_sl_obj";
+        run.binary_sha256 = dummy_binary_sha();
+        run.until = "surfaces";
+        const auto r1 = parse_json(reconstruct(o, run));
+        check(r1.at("status").str() == "COMPLETE", "std_sl_obj until=surfaces");
+        const auto scfg = read_json(run.output / "configs" / "surfaces.json");
+        check(scfg.at("surface").at("sheet_lock").is_object(), "sheet_lock object emitted");
+        check(scfg.at("surface").at("tiff_compression_level").size_value() == 2, "tiff_compression_level emitted");
+
+        // Continue with audit=true reuses existing render via verify(child).
+        run.until.clear();
+        o.audit = true;
+        o.max_error_sheets = 0.4;
+        o.max_stretch = 3.0;
+        const auto r2 = parse_json(reconstruct(o, run));
+        check(r2.at("status").str() == "COMPLETE", "std_sl_obj replay verify + audit");
+    }
+
+    // 3) Multi-level non-spiral batch with audit=true -> hits verify-tifxyz audit branch.
+    {
+        ReconstructOptions o;
+        o.ct = ct;
+        o.voxel_um = 1.0;
+        o.frame = "synthetic/batch-levels";
+        o.levels = {1.65, 2.65};
+        o.pitch_um = 1.0;
+        o.offsets_um = {0.0};
+        o.slab_cells = 2;
+        o.audit = true;
+
+        RunOptions run;
+        run.output = dir / "batch_nonspiral";
+        run.binary_sha256 = dummy_binary_sha();
+        const auto res = parse_json(reconstruct(o, run));
+        check(res.at("status").str() == "COMPLETE", "batch nonspiral status");
+        check(res.at("stages").at("audit").at("kind").str() == "verify-tifxyz", "batch audit verify-tifxyz");
+    }
+
+    // 4) Smooth radial ramp CT for turn-slim, isospiral, level_range, batch_size, recto_edges, turn_metric,
+    //    and spiral auto-calibration / auto-turns / spiral-quality replay.
+    const std::size_t nz = 6, ny = 48, nx = 48;
+    Array ramp{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+    const double cy = 0.5 * static_cast<double>(ny - 1);
+    const double cx = 0.5 * static_cast<double>(nx - 1);
+    for (std::size_t z = 0; z < nz; ++z) {
+        for (std::size_t y = 0; y < ny; ++y) {
+            for (std::size_t x = 0; x < nx; ++x) {
+                const double r = std::hypot(static_cast<double>(x) - cx, static_cast<double>(y) - cy);
+                ramp.data[(z * ny + y) * nx + x] = std::round(std::clamp(r * 8.0, 0.0, 255.0));
+            }
+        }
+    }
+    const Path ramp_ct = dir / "radial_adv.npy";
+    save_array(ramp_ct, ramp, "|u1");
+
+    // 4a) turn-slim with recto_edges="pair", recto_threshold, turn_metric_limit, turn_metric_strict=false, write_npy=false
+    {
+        ReconstructOptions o;
+        o.ct = ramp_ct;
+        o.voxel_um = 1.0;
+        o.z_range = {1, 5};
+        o.frame = "synthetic/turn-slim";
+        o.sheet_step = 1.0;
+        o.umbilicus = {{23.5, 23.5, 0.0}, {23.5, 23.5, 6.0}};
+        o.handedness = 1;
+        o.phase = 0.25;
+        o.level = -1.0;
+        o.flattening = "turn-slim";
+        o.sheet_lock = true;
+        o.surface_side = "recto";
+        o.pixel_lock = false;
+        o.recto_edges = "pair";
+        o.recto_threshold = 40.0;
+        o.turn_metric_limit = 0.5;
+        o.turn_metric_strict = false;
+        o.write_npy = false;
+        o.tiff_compression_level = 1;
+        o.offsets_um = {0.0};
+
+        RunOptions run;
+        run.output = dir / "es_turn_slim";
+        run.binary_sha256 = dummy_binary_sha();
+        run.until = "surfaces";
+        const auto res = parse_json(reconstruct(o, run));
+        check(res.at("status").str() == "COMPLETE", "turn-slim reconstruct");
+        check(res.at("stages").at("surfaces").at("flattening").str() == "turn-slim", "turn-slim flattening");
+        const auto es_cfg = read_json(run.output / "configs" / "extract_sheet.json");
+        check(es_cfg.at("sheet_lock").at("recto_edges").str() == "pair", "recto_edges emitted");
+        check(es_cfg.at("turn_metric").at("limit").number() == 0.5, "turn_metric limit emitted");
+    }
+
+    // 4b) turn-slim batch via level_range + batch_size + audit=true
+    {
+        ReconstructOptions o;
+        o.ct = ramp_ct;
+        o.voxel_um = 1.0;
+        o.z_range = {1, 5};
+        o.frame = "synthetic/level-range";
+        o.sheet_step = 1.0;
+        o.umbilicus = {{23.5, 23.5, 0.0}, {23.5, 23.5, 6.0}};
+        o.handedness = 1;
+        o.phase = 0.25;
+        o.level_range = {-1, -1};
+        o.batch_size = 1;
+        o.flattening = "turn-slim";
+        o.write_npy = false;
+        o.offsets_um = {0.0};
+        o.audit = true;
+
+        RunOptions run;
+        run.output = dir / "es_level_range";
+        run.binary_sha256 = dummy_binary_sha();
+        const auto res = parse_json(reconstruct(o, run));
+        check(res.at("status").str() == "COMPLETE", "level_range reconstruct");
+        check(res.at("stages").at("audit").at("kind").str() == "verify-tifxyz", "level_range audit verify-tifxyz");
+        const auto es_cfg = read_json(run.output / "configs" / "extract_sheet.json");
+        check(es_cfg.at("batch_size").size_value() == 1, "batch_size emitted");
+        check(es_cfg.at("level_range").array().size() == 2, "level_range emitted");
+    }
+
+    // 4c) isospiral flattening via levels
+    {
+        ReconstructOptions o;
+        o.ct = ramp_ct;
+        o.voxel_um = 1.0;
+        o.z_range = {1, 5};
+        o.frame = "synthetic/isospiral";
+        o.sheet_step = 1.0;
+        o.umbilicus = {{23.5, 23.5, 0.0}, {23.5, 23.5, 6.0}};
+        o.handedness = 1;
+        o.phase = 0.25;
+        o.level = -1.0;
+        o.flattening = "isospiral";
+        o.write_npy = false;
+        o.offsets_um = {0.0};
+
+        RunOptions run;
+        run.output = dir / "es_isospiral";
+        run.binary_sha256 = dummy_binary_sha();
+        run.until = "surfaces";
+        const auto res = parse_json(reconstruct(o, run));
+        check(res.at("status").str() == "COMPLETE", "isospiral reconstruct");
+        check(res.at("stages").at("surfaces").at("flattening").str() == "isospiral", "isospiral flattening");
+    }
+
+    // 4d) Spiral with supplied umbilicus + handedness, until="calibrate" -> then replay with auto-levels (turns=2) + stitch + audit + audit replay!
+    const Path rings_ct = dir / "radial_rings.npy";
+    {
+        Array rings{{nz, ny, nx}, std::vector<double>(nz * ny * nx)};
+        for (std::size_t z = 0; z < nz; ++z)
+            for (std::size_t y = 0; y < ny; ++y)
+                for (std::size_t x = 0; x < nx; ++x) {
+                    const double r = std::hypot(static_cast<double>(x) - cx, static_cast<double>(y) - cy);
+                    rings.data[(z * ny + y) * nx + x] =
+                        std::sin(2.0 * std::numbers::pi * r / 8.0) > 0.0 ? 255.0 : 0.0;
+                }
+        save_array(rings_ct, rings, "|u1");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = rings_ct;
+        o.voxel_um = 1.0;
+        o.z_range = {1, 5};
+        o.frame = "synthetic/spiral-cal";
+        o.sheet_step = 1.0;
+        o.spiral = true;
+        o.umbilicus = {{23.5, 23.5, 0.0}, {23.5, 23.5, 6.0}};
+        o.handedness = 1;
+        o.phase = 0.25;
+        o.turns = 2;
+        o.columns = 64;
+        o.stitch = false;
+        o.offsets_um = {0.0};
+        o.audit = true;
+
+        RunOptions run;
+        run.output = dir / "spiral_cal_supplied";
+        run.binary_sha256 = dummy_binary_sha();
+        run.until = "calibrate";
+        const auto r_cal = parse_json(reconstruct(o, run));
+        check(r_cal.at("status").str() == "COMPLETE" && r_cal.at("stage").str() == "calibrate",
+              "spiral until=calibrate");
+        check(r_cal.at("stages").at("calibration").at("status").str() == "SUPPLIED", "calibration SUPPLIED");
+
+        // Continue with empty levels (auto-computed from median_observed_field) through surfaces + spiral-quality audit.
+        run.until.clear();
+        const auto r_full = parse_json(reconstruct(o, run));
+        check(r_full.at("status").str() == "COMPLETE", "spiral auto-level full");
+        check(r_full.at("stages").at("audit").at("kind").str() == "spiral-quality", "spiral-quality audit");
+        // Replay reuses SPIRAL-QUALITY.json.
+        const auto r_rep = parse_json(reconstruct(o, run));
+        check(r_rep.at("status").str() == "COMPLETE", "spiral-quality replay");
+    }
+
+    // 4e) Spiral auto-calibration: (i) umbilicus omitted with handedness=1 succeeds + replays;
+    //     (ii) handedness omitted without fibres hits calibration-did-not-determine-handedness error.
+    const Path cal_ct = dir / "radial_cal80.npy";
+    {
+        const std::size_t cnz = 6, cny = 80, cnx = 80;
+        Array r80{{cnz, cny, cnx}, std::vector<double>(cnz * cny * cnx)};
+        for (std::size_t z = 0; z < cnz; ++z)
+            for (std::size_t y = 0; y < cny; ++y)
+                for (std::size_t x = 0; x < cnx; ++x) {
+                    const double r = std::hypot(static_cast<double>(x) - 39.5, static_cast<double>(y) - 39.5);
+                    r80.data[(z * cny + y) * cnx + x] =
+                        std::sin(2.0 * std::numbers::pi * r / 4.0) > 0.0 ? 255.0 : 0.0;
+                }
+        save_array(cal_ct, r80, "|u1");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = cal_ct;
+        o.voxel_um = 1000.0;
+        o.chunk = 80;
+        o.frame = "synthetic/spiral-autocal";
+        o.sheet_step = 1.0;
+        o.spiral = true;
+        o.handedness = 1;
+        o.phase = 0.25;
+
+        RunOptions run;
+        run.output = dir / "spiral_autocal";
+        run.binary_sha256 = dummy_binary_sha();
+        run.until = "calibrate";
+        const auto r1 = parse_json(reconstruct(o, run));
+        check(r1.at("status").str() == "COMPLETE" &&
+                  r1.at("stages").at("calibration").at("status").str() == "COMPLETE",
+              "spiral auto calibration");
+        // Replay reuses SPIRAL-CALIBRATION.json.
+        const auto r2 = parse_json(reconstruct(o, run));
+        check(r2.at("status").str() == "COMPLETE", "spiral auto calibration replay");
+    }
+    {
+        ReconstructOptions o;
+        o.ct = rings_ct;
+        o.voxel_um = 1.0;
+        o.z_range = {1, 5};
+        o.frame = "synthetic/spiral-no-h";
+        o.sheet_step = 1.0;
+        o.spiral = true;
+        o.umbilicus = {{23.5, 23.5, 0.0}, {23.5, 23.5, 6.0}};
+        RunOptions run;
+        run.output = dir / "spiral_no_h";
+        run.binary_sha256 = dummy_binary_sha();
+        run.until = "calibrate";
+        reject([&] { (void)reconstruct(o, run); }, "did not determine handedness", "autocal without handedness");
+    }
 }
 
 void test_nn_pipeline(const Path& cli, const Path& worker) {
@@ -542,6 +1158,7 @@ int main(int argc, char** argv) try {
     test_classical_replay_and_continue(tmp.path);
     test_spiral_slice(tmp.path);
     test_sheet_lock_fibre_slim(tmp.path);
+    test_extract_sheet_and_advanced_options(tmp.path);
     return 0;
 } catch (const std::exception& e) {
     std::cerr << e.what() << '\n';

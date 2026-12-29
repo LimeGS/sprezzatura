@@ -7,6 +7,15 @@ import type { MeshGeometry, MeshModel, ViewMode } from "../mesh/geometry";
 import { admitTexture, readBounded } from "../mesh/geometry";
 import { useSearchParam } from "../router";
 import { Badge, Button, Empty, ErrorNotice, Field, Loading, PageHeader, Panel, Select, useProject } from "../ui";
+import {
+  collectModeReasons,
+  fetchAllCursorPages,
+  mergeAvailableRuns,
+  normalizeLinkedMeshPath,
+  resolveActiveModel,
+  resolveActiveRunId,
+  validatePngTextureHeader,
+} from "./viewerHelpers";
 
 const names: Record<ViewMode, string> = {
   "3d": "3D",
@@ -34,22 +43,14 @@ function MeshViewer({ projectId }: { projectId: string }) {
   }, [linkedRunId, linkedMesh]);
   const runs = useQuery({
     queryKey: ["mesh-viewer-runs", projectId],
-    queryFn: async ({ signal }) => {
-      const result: Run[] = [],
-        cursors = new Set<string>();
-      let cursor: string | null = null;
-      do {
-        const page: { runs: Run[]; next_cursor: string | null } = await api(
+    queryFn: ({ signal }) =>
+      fetchAllCursorPages<Run>(async (cursor) => {
+        const page = await api<{ runs: Run[]; next_cursor: string | null }>(
           "list_runs_v1_projects__project_id__runs_get",
           { path: { project_id: projectId }, query: { limit: 100, cursor }, signal },
         );
-        result.push(...page.runs);
-        cursor = page.next_cursor;
-        if (cursor && cursors.has(cursor)) throw new Error("Run pagination repeated a cursor.");
-        if (cursor) cursors.add(cursor);
-      } while (cursor);
-      return result;
-    },
+        return { items: page.runs, next_cursor: page.next_cursor };
+      }, "Run pagination repeated a cursor."),
     gcTime: 0,
   });
   const linkedRun = useQuery({
@@ -62,44 +63,23 @@ function MeshViewer({ projectId }: { projectId: string }) {
     enabled: Boolean(linkedRunId && runs.data && !runs.data.some((run) => run.id === linkedRunId)),
     gcTime: 0,
   });
-  const availableRuns =
-    linkedRun.data?.project_id === projectId && !runs.data?.some((run) => run.id === linkedRun.data!.id)
-      ? [linkedRun.data, ...(runs.data ?? [])]
-      : (runs.data ?? []);
-  const runId =
-    pickedRun ||
-    (linkedRunId
-      ? availableRuns.some((run) => run.id === linkedRunId)
-        ? linkedRunId
-        : ""
-      : (availableRuns[0]?.id ?? ""));
+  const availableRuns = mergeAvailableRuns(projectId, runs.data, linkedRun.data);
+  const runId = resolveActiveRunId(pickedRun, linkedRunId, availableRuns);
   const models = useQuery({
     queryKey: ["mesh-viewer-models", projectId, runId],
-    queryFn: async ({ signal }) => {
-      const result: MeshModel[] = [],
-        cursors = new Set<string>();
-      let cursor: string | null = null;
-      do {
-        const page: { models: MeshModel[]; next_cursor: string | null } = await api(
+    queryFn: ({ signal }) =>
+      fetchAllCursorPages<MeshModel>(async (cursor) => {
+        const page = await api<{ models: MeshModel[]; next_cursor: string | null }>(
           "list_mesh_models_v1_projects__project_id__runs__run_id__mesh_models_get",
           { path: { project_id: projectId, run_id: runId }, query: { cursor, limit: 100 }, signal },
         );
-        result.push(...page.models);
-        cursor = page.next_cursor;
-        if (cursor && cursors.has(cursor)) throw new Error("Model pagination repeated a cursor.");
-        if (cursor) cursors.add(cursor);
-      } while (cursor);
-      return result;
-    },
+        return { items: page.models, next_cursor: page.next_cursor };
+      }, "Model pagination repeated a cursor."),
     enabled: Boolean(runId),
     gcTime: 0,
   });
-  const linkedPath = linkedMesh?.endsWith("-flat.obj") ? linkedMesh.slice(0, -9) + ".obj" : linkedMesh;
-  const model = pickedModel
-    ? models.data?.find((item) => item.id === pickedModel)
-    : linkedPath && !pickedRun
-      ? models.data?.find((item) => item.path === linkedPath)
-      : models.data?.[0];
+  const linkedPath = normalizeLinkedMeshPath(linkedMesh);
+  const model = resolveActiveModel(models.data, pickedModel, pickedRun, linkedPath);
   return (
     <div className="space-y-6 pt-3">
       <PageHeader
@@ -251,14 +231,7 @@ export function ModelView({
       if (!response.ok || response.headers.get("X-Studio-Mesh-Binding") !== model.binding)
         throw new Error("CT texture changed or is unavailable.");
       const bytes = await readBounded(response, 80 << 20);
-      const header = new DataView(bytes);
-      if (
-        header.byteLength < 24 ||
-        header.getUint32(16) !== model.texture?.width ||
-        header.getUint32(20) !== model.texture?.height ||
-        Math.max(header.getUint32(16), header.getUint32(20)) > 4096
-      )
-        throw new Error("CT texture dimensions differ from its publication.");
+      validatePngTextureHeader(bytes, model.texture.width, model.texture.height);
       image = await createImageBitmap(new Blob([bytes], { type: "image/png" }), {
         imageOrientation: "none",
         premultiplyAlpha: "none",
@@ -314,13 +287,7 @@ export function ModelView({
           </Button>
         ))}
       </div>
-      {[
-        ...new Set(
-          Object.values(model.modes)
-            .map((item) => item.reason)
-            .filter(Boolean),
-        ),
-      ].map((reason) => (
+      {collectModeReasons(model).map((reason) => (
         <p key={reason} className="text-sm text-muted-foreground">
           {reason}
         </p>

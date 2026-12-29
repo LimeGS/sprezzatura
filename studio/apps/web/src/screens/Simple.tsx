@@ -12,6 +12,7 @@ import { RadioGroup, RadioGroupItem } from "../components/ui/radio-group";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "../components/ui/collapsible";
 import { ActiveRuns } from "./Runs";
 import { Check, ChevronDown, ArrowRight, TriangleAlert } from "lucide-react";
+import { defaultRunName } from "./screenHelpers";
 
 type TaskId = "full" | "section" | "demo";
 type Source = "scan" | "demo";
@@ -27,10 +28,6 @@ const CUSTOM_RECIPES: Partial<Record<CustomKind, string>> = {
   both: "ct.run.afv-lasagna.qual-v2.native",
   prepared: "ct.run.afv-lasagna.qual-v2.native",
 };
-
-function defaultRunName(title: string): string {
-  return `${title} · ${new Date().toISOString().slice(11, 19)}`;
-}
 
 /** One numbered step of the builder; its summary shows once the step is complete. */
 function Step({

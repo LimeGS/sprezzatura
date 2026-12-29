@@ -225,6 +225,81 @@ struct GridSmoothReport {
 GridSmoothReport smooth_grid_and_orient_normals(Grid& grid, const GridSmoothOptions& opt,
                                                 const std::vector<Vec>* umbilicus = nullptr);
 
+/// Options controlling 3D complex-harmonic CT + H/V quadrature phase calibration and weighted
+/// phase unwrapping on the winding field prior to surface extraction and sheet locking.
+struct PhaseCalibrationOptions {
+    bool enabled = false;  ///< Enable 3D CT/HV phase calibration.
+    std::string mode = "ct";  ///< Phase evidence mode: "ct", "validate" (CT + H/V audit), "fuse" (CT + H/V fusion), or "hv" (H/V quadrature only).
+    double lattice_spacing_um = 1000.0;  ///< Coarse 3D calibration lattice spacing in micrometres ([40, 20000]).
+    std::size_t max_lattice_nodes = 250'000;  ///< Hard node budget for the coarse 3D lattice ([8, 2'000'000]).
+    double band_turns = 6.0;  ///< Half-width in turns around the requested level range to probe (0 probes full field).
+    double min_pitch_um = 40.0;  ///< Minimum valid local sheet pitch in micrometres.
+    double max_pitch_um = 600.0;  ///< Maximum valid local sheet pitch in micrometres.
+    double min_coherence = 0.15;  ///< Minimum 1st-harmonic R^2 coherence in (0, 0.99] to accept a CT probe.
+    double hv_min_coherence = 0.15;  ///< Minimum 1st-harmonic R^2 coherence in (0, 0.99] to accept an H/V quadrature probe.
+    double hv_weight = 0.5;  ///< Relative weight of H/V quadrature vs CT density in "fuse" mode ([0, 10]).
+    double hv_min_radial_cos = 0.3;  ///< Minimum global mean |g_hat . r_hat| radial polarity cosine for H/V quadrature ([0, 0.99]).
+    std::size_t hv_patch_radius = 4;  ///< Half-width in CT voxels of tangent Scharr patch for H/V anisotropy ([2, 8]).
+    double smoothness = 1.0;  ///< 3D Laplacian smoothness weight on the coarse lattice ([0.01, 1e6]).
+    double huber_turns = 0.15;  ///< Huber transition threshold in turns for robust IRLS phase fitting (> 0).
+    std::size_t irls_iterations = 4;  ///< Outer re-wrapped Huber-IRLS passes ([1, 16]).
+    double max_correction_turns = 1.5;  ///< Maximum allowed |delta_phi| correction magnitude in turns ((0, 10]).
+    double max_slope_ratio = 0.25;  ///< Maximum allowed |grad(delta_phi) . g_hat| / |grad(L)| ratio in (0, 0.5].
+    bool tangent_rays = true;  ///< Average complex 1st harmonic over a 5-ray tangent bundle to suppress fibre-pore noise.
+    bool save_lattice = false;  ///< Write phase_lattice.npy into the output directory for inspection.
+};
+
+/// Calibrated coarse 3D phase-shift lattice delta_phi(z, y, x) in turns, applied as
+/// W_cal(p) = W(p) - sheet_step * delta_phi(p) (or L_cal(p) = L(p) - delta_phi(p)).
+struct PhaseCalibrationLattice {
+    Array delta_phi;  ///< Rank-3 ZYX float64 lattice of unwrapped smooth phase corrections in turns.
+    Geometry geometry;  ///< Physical XYZ origin and spacing of the coarse lattice.
+    std::string mode = "ct";  ///< Active mode ("ct", "validate", "fuse", or "hv").
+    std::size_t probes_attempted = 0;  ///< Active in-band lattice nodes probed.
+    std::size_t probes_accepted = 0;  ///< Active driving probes passing monotonicity, pitch, and coherence gates.
+    std::size_t ct_probes_accepted = 0;  ///< Probes passing CT 1st-harmonic coherence & contrast gates.
+    std::size_t hv_probes_attempted = 0;  ///< Probes with strong radial polarity where H/V quadrature was evaluated.
+    std::size_t hv_probes_accepted = 0;  ///< Probes passing H/V quadrature coherence & amplitude gates.
+    std::size_t hv_ct_paired = 0;  ///< Nodes where both CT and H/V probes passed independently.
+    std::size_t hv_rescued_nodes = 0;  ///< Nodes where CT failed coherence/contrast and H/V passed (rescued in "fuse", rescuable in "validate").
+    double coherence_r2_median = 0.0;  ///< Median 1st-harmonic R^2 across accepted driving probes.
+    double contrast_median = 0.0;  ///< Median 1st-harmonic peak-to-peak CT contrast (2 * |z1|) across accepted CT probes.
+    double hv_coherence_r2_median = 0.0;  ///< Median H/V quadrature 1st-harmonic R^2 across accepted H/V probes.
+    double hv_ct_agreement_rms = 0.0;  ///< Circular RMS of wrap(phi_hv - phi_ct) in turns over paired nodes.
+    double hv_ct_bias_turns = 0.0;  ///< Circular mean signed bias wrap(phi_hv - phi_ct) in turns over paired nodes.
+    double hv_consistent_fraction = 0.0;  ///< Fraction of paired nodes with |wrap(phi_hv - phi_ct)| <= 0.15 turns.
+    double wrapped_error_before_rms = 0.0;  ///< Weighted circular RMS phase error (turns) before calibration.
+    double wrapped_error_after_rms = 0.0;  ///< Weighted circular RMS phase error (turns) after calibration.
+    double correction_turns_median = 0.0;  ///< Median signed delta_phi (turns) across accepted probes.
+    double correction_turns_p95_abs = 0.0;  ///< 95th-percentile |delta_phi| (turns) across accepted probes.
+    double correction_turns_max_abs = 0.0;  ///< Maximum |delta_phi| (turns) across the lattice.
+    double max_grad_turns_per_mm = 0.0;  ///< Maximum |grad(delta_phi)| in turns/mm across the lattice.
+    double max_slope_ratio = 0.0;  ///< Maximum realized |grad(delta_phi) . g_hat| / |grad(L)| across accepted probes.
+    std::size_t components = 0;  ///< Connected unwrapped probe components.
+    bool damped = false;  ///< True when monotonicity or max-correction safeguard damped delta_phi.
+};
+
+/// Estimate a globally continuous 3D phase-shift lattice delta_phi(x, y, z) from 1st-harmonic
+/// CT intensity oscillations along grad(W), unwrapped via quality-guided MST + re-wrapped
+/// 3D Huber-IRLS smoothing.
+PhaseCalibrationLattice calibrate_field_phase_3d(
+    const Array* resident_field, const Path& field_path, ZarrCache* field_cache,
+    const Geometry& field_geo, const Shape& full_field_shape,
+    std::size_t z_lo, std::size_t z_hi, double sheet_step,
+    const TurnOptions& turn, const SheetEvidence& evidence,
+    const PhaseCalibrationOptions& opt,
+    const Array* coarse_filter = nullptr, const Geometry* coarse_geo = nullptr,
+    std::optional<std::pair<double, double>> level_band = std::nullopt,
+    const Array* resident_mask = nullptr, const Path& mask_path = {}, ZarrCache* mask_cache = nullptr,
+    bool require_mask = false);
+
+/// Subtract value_scale * delta_phi(p) from every finite node of a rank-3 ZYX field array
+/// using trilinear interpolation on the calibrated phase lattice (pass value_scale = sheet_step
+/// for raw W arrays, or 1.0 for pre-scaled W / sheet_step arrays).
+void apply_phase_calibration(Array& field, const Geometry& field_geo,
+                             const PhaseCalibrationLattice& lattice,
+                             double value_scale);
+
 /// Run the transactional extract-sheet workflow configured by a
 /// sprezzatura-sheet-extract-v1 JSON file and publish outputs into output.
 std::string extract_sheet(const Path& config, const Path& output);

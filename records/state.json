@@ -10013,6 +10013,19 @@
           "check_fast": "21/22 PASS + docs-audit + bench-check PASS (paths FAIL pre-existing on origin/main 398dd8b due to tracked benchmarks/turn_slim/*.py)"
         },
         "independent_diff_review": "Grid Smooth & Normal Propagation Reviewer: APPROVE (1 Critical, 3 Major, 1 Moderate, 1 Minor, and 6 test gaps resolved and rechecked)"
+      },
+      "sheet_extract_phase_calibration_3d": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "eb4db31",
+        "summary": "Added native 3D complex-harmonic CT + H/V fibre-transition quadrature phase calibration (phase_calibration with modes ct/validate/fuse/hv) in wf::flow::calibrate_field_phase_3d and wf::flow::apply_phase_calibration on a cell-centered coarse 3D lattice with 4x4 Hann WLS 1st-harmonic estimation, global topological S-fold-safe H/V quadrature rotation, two-stage sparse remote ZarrCache prefetching, deterministic Prim MST unwrapping with disconnected-component integer alignment, branch-preserving 3D Huber-IRLS PCG smoothing, minimax modulo-1 recentering, and one-sided trilinear slope/magnitude guards wired across all extract-sheet routes (turn-slim single/batch stride 1 & >1, isospiral, spiral, fibre-slim single/banded), plus phase_lattice.npy export, receipt diagnostics, docs, and control16a-16e regression tests",
+        "tests": {
+          "workflow_sheet_extract_clean_release": "PASS (control1-control16 including 16a-16e)",
+          "check_fast": "21/22 PASS + docs-audit + bench-check PASS (paths FAIL pre-existing on origin/main 398dd8b due to tracked benchmarks/turn_slim/*.py)"
+        },
+        "independent_diff_review": "3D Phase Calibration Diff Reviewer: APPROVE (1 Critical, 4 Major, 3 Moderate, 6 Minor findings, 1 non-blocking nit, and all test gaps resolved and rechecked)"
       }
     }
   }

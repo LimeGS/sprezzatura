@@ -6,6 +6,45 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- **Native 3D complex-harmonic CT + H/V fibre-transition quadrature phase calibration (`extract-sheet`):**
+  - Added `wf::flow::PhaseCalibrationOptions`, `wf::flow::PhaseCalibrationLattice`,
+    `wf::flow::calibrate_field_phase_3d`, and `wf::flow::apply_phase_calibration`
+    (`engine/include/wf/sheet_extract.hpp`, `engine/src/workflow/sheet_extract.cpp`),
+    optional JSON config key `phase_calibration` (boolean or tuning object, disabled by
+    default; requires `turn` and `ct`, incompatible with `local_calibration`), and
+    documentation in `docs/guides/surfaces/native-sheet-extract.md`.
+  - Supports four modes (`"ct"`, `"validate"`, `"fuse"`, `"hv"`) on a cell-centered
+    coarse 3D lattice (`delta_phi(z, y, x)` applied globally once as
+    `W_cal = W - sheet_step * delta_phi` before extraction, projection, and sheet locking
+    across `turn-slim` single/batch stride 1 & `> 1`, `isospiral`, `spiral`, and
+    `fibre-slim` single/banded routes, with `ChunkMinMaxIndex` margin expansion and
+    two-stage sparse remote `ZarrCache` prefetching).
+  - Combines exact 4×4 Hann-windowed WLS 1st-harmonic fitting (eliminating DC/linear-ramp
+    leakage with 2nd-harmonic rejection), optional 5-ray tangent bundling, tangent Scharr
+    H/V fibre-transition quadrature rotated by a single global topological radial polarity
+    (preserving in-phase H/V alignment on reversed S-fold/hairpin limbs and rescuing
+    zero-air-gap touching-layer contacts in `"fuse"` mode), deterministic quality-guided
+    Prim MST unwrapping with disconnected-component integer alignment, branch-preserving
+    3D weighted Huber-IRLS Jacobi-PCG smoothing, minimax modulo-1 recentering, and a hard
+    one-sided trilinear monotonicity/magnitude guard (`max_slope_ratio`, `max_correction_turns`).
+  - Emits bounded `phase_calibration` diagnostics in single and batch receipts (plus
+    optional `phase_lattice.npy` when `save_lattice: true`).
+  - Verified with clean zero-warning Release build (`sprezzatura` +
+    `workflow_sheet_extract_test`), `workflow-sheet_extract` (`control1`–`control16`,
+    including `16a–16e` covering 1.9-turn 3D warps, CT+H/V quadrature across `+/- dW/dr`,
+    `h = +1` genuine spirals, S-fold global polarity, touching-contact rescue, offline
+    mock remote `ZarrCache` sparse CT prefetch, thin-slab default spacing, minimax
+    recentering, one-sided slope/magnitude damping, 2nd-harmonic rejection, disconnected
+    MST alignment, `z_range` `z_lo > 0`, batch `coarse_stride = 2`, `isospiral`/`spiral`/
+    `fibre-slim`, `sheet_lock` + `require_mask`, and config/API rejections), independent
+    diff review (`3D Phase Calibration Diff Reviewer`: `APPROVE` after resolving 1 Critical,
+    4 Major, 3 Moderate, 6 Minor findings, and all test gaps), and `make check-fast`
+    (21/22 checks plus `docs-audit` and `bench-check` passed, including `cpu-package` and
+    `sheet-replay`; only `paths` failed pre-existing on `origin/main` `398dd8b` due to
+    tracked `benchmarks/turn_slim/*.py`); physical validation on PHerc1447 `w058`/`w060`/
+    `-90` and GPU/full-scroll qualification remain pending and `physical_acceptance` stays
+    `false`.
+
 - **Native masked 2D Gaussian XYZ smoothing & continuous outward normal propagation (`extract-sheet`):**
   - Added `wf::flow::smooth_grid_and_orient_normals` (`engine/include/wf/sheet_extract.hpp`,
     `engine/src/workflow/sheet_extract.cpp`) and optional JSON config keys

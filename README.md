@@ -12,7 +12,7 @@
 [![Docs: ASD-STE100](https://img.shields.io/badge/docs-ASD--STE100-6E40C9)](docs/specification.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 
-[Documentation portal](docs/README.md) · [Operator manual](docs/operator/README.md) · [Pipeline](docs/pipeline/README.md) · [Reference](docs/ref/README.md) · [One Field](#one-field-every-sheet) · [Spiral Fit vs. Sprezzatura](#use-it-instead-of-or-with-spiral-fit) · [Pipeline](#how-the-pipeline-works) · [60-Second Quickstart](#60-second-quickstart) · [Measured Speed](#measured-speed-and-quality) · [All Guides](docs/README.md)
+[Documentation portal](docs/README.md) · [Operator manual](docs/operator/README.md) · [Pipeline](docs/pipeline/README.md) · [Reference](docs/ref/README.md) · [One Field](#one-field-every-sheet) · [Spiral Fit vs. Sprezzatura](#use-it-instead-of-or-with-spiral-fit) · [Pipeline](#how-the-pipeline-works) · [Measured Speed](#measured-speed-and-quality) · [Documentation](#quick-start)
 
 </div>
 
@@ -100,51 +100,6 @@ flowchart TD
 
 ---
 
-<a id="quick-start"></a>
-
-## 60-second quickstart
-
-### 1. Reconstruct and verify a sheet on CPU
-
-Build the native CLI on Linux without Python, model weights, external data, or a GPU.
-
-```sh
-cmake -S . -B build/cpp -DCMAKE_BUILD_TYPE=Release -DWF_WORKFLOW=ON -DWF_CT=ON
-cmake --build build/cpp --target sprezzatura --parallel 2
-build/cpp/sprezzatura demo --output scan
-build/cpp/sprezzatura verify --output scan/run
-build/cpp/sprezzatura verify-tifxyz --source scan/run/render/data/tifxyz
-```
-
-Check the JSON output from each command.
-Both `demo` and `verify` print `"status":"COMPLETE"`, and `verify-tifxyz` prints `"status":"PASS"`.
-Follow the [full installation tutorial](docs/tutorials/quick-start.md) for system packages, then [replay a real CT crop](docs/tutorials/native-real-crop.md).
-
-### 2. Run one flag-driven command on a real CT volume
-
-Use [`sprezzatura reconstruct`](docs/guides/field/native-reconstruct.md) to chain fibre tracing, WSM v3 inference, field solving, spiral calibration, flattening, and audit in one command.
-
-```sh
-sprezzatura reconstruct \
-  --ct scan.zarr/2 --voxel-um 9.6 --z-range 11392:11456 \
-  --wsm winding_surface_model_v3.pt \
-  --fibres-model checkpoint_final.pth \
-  --device auto --spiral --turns 5 --stitch \
-  --flatten slim --guards safe --audit --output slice_run
-```
-
-Run the same command again to resume a paused job or check finished stages.
-Follow the [calibrated CT workflow](docs/tutorials/native-volume.md) for full recipe details.
-
-### 3. Pick your interface
-
-- **Google Colab GPUs:** Run six whole-scroll and per-stage workflows on L4, A100, or T4 runtimes in the [notebook collection](notebooks/README.md).
-- **Web UI and worker queue:** Plan jobs and view meshes in [Studio](studio/README.md), or operate [queued workers](docs/ref/native-worker.md) with the [Studio runbook](docs/guides/studio/runbook.md).
-- **C, C++, and Python SDK:** Call native stages directly from your code through the [workflow SDK](docs/ref/workflow-sdk.md).
-- **Agent automation:** Connect tools to the [local Model Context Protocol (MCP) server](docs/ref/native-mcp.md) or the Studio HTTP MCP endpoint.
-
----
-
 ## Measured speed and quality
 
 All numbers below come from recorded benchmarks on pinned revisions, with each baseline stated explicitly.
@@ -172,6 +127,19 @@ All numbers below come from recorded benchmarks on pinned revisions, with each b
 - **CPU speedups and drift:** Tiled CPU kernels cut Qual 64³ by `8.71×` and Winding 32³ by `7.04×` on EPYC 9V74 ([CPU measurements](docs/guides/field/native-networks.md#cpu-measurements)). On i7-6700K, Surface Nets runs `10.34×` faster and CPU SLIM runs `3.77–4.15×` faster ([performance audit](docs/explanation/surface-extraction-flattening-performance.md)). Four of 12 synthetic drift tests held 29 fibres each, below the minimum of 30; physical sheet identity requires real scans.
 
 </details>
+
+---
+
+<a id="quick-start"></a>
+
+## Documentation
+
+Read the full documentation at <https://limegs.github.io/sprezzatura/> or start with a guide below.
+
+- **Install and first run:** [Installation and CPU demo](docs/tutorials/quick-start.md) · [Replay a real CT crop](docs/tutorials/native-real-crop.md) · [Calibrated CT workflow](docs/tutorials/native-volume.md)
+- **CLI and GPU workflows:** [Flag-driven `reconstruct` guide](docs/guides/field/native-reconstruct.md) · [Google Colab GPU notebooks](notebooks/README.md) · [Native C++20 engine](apps/native/README.md)
+- **Interfaces and automation:** [C, C++, and Python SDK](docs/ref/workflow-sdk.md) · [Studio Web UI](studio/README.md) · [Queued workers](docs/ref/native-worker.md) · [Local Model Context Protocol (MCP) server](docs/ref/native-mcp.md)
+- **Complete index:** [All tutorials, guides, and references](docs/README.md)
 
 ---
 

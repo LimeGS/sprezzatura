@@ -98,6 +98,7 @@ Supply a registered CT for the lock adjustment. Keep a separate result without a
 | One spiral turn | [Calibrate](../guides/surfaces/native-calibration.md) and [extract](../guides/surfaces/native-turn.md) an integer turn | Examine the axis and the cut. The next turn depends on handedness. |
 | Consecutive open turns | [Stitch projected turns](../guides/surfaces/native-stitch.md) | Examine overlap and spacing across each seam after projection. |
 | CT-guided adjustment | [Sheet-locked extraction](../guides/surfaces/native-sheet-extract.md) | Examine movement, local support and crossings. This command can include flattening and rendering. |
+| Whole-scroll multi-level batch | [Whole-scroll CUDA solver](../guides/field/native-whole-scroll-cuda.md) | Runs `scroll whole-extract` from `PHASE_A_RECEIPT.json` with optional audits. |
 
 ## Check and recover
 

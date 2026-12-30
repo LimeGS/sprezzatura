@@ -12,7 +12,9 @@
 [![Docs: ASD-STE100](https://img.shields.io/badge/docs-ASD--STE100-6E40C9)](docs/specification.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 
-[One Field](#one-field-every-sheet) · [Spiral Fit vs. Sprezzatura](#use-it-instead-of-or-with-spiral-fit) · [Pipeline](#how-the-pipeline-works) · [Measured Speed](#measured-speed-and-quality) · [Documentation](#quick-start)
+[One Field](#one-field-every-sheet) · [Spiral Fit vs. Sprezzatura](#use-it-instead-of-or-with-spiral-fit) · [Architecture](#how-the-pipeline-works) · [Measured Speed](#measured-speed-and-quality) · [Documentation](#quick-start)
+
+[Documentation portal](docs/README.md) · [Operator manual](docs/operator/README.md) · [Pipeline](docs/pipeline/README.md) · [Reference](docs/ref/README.md)
 
 </div>
 
@@ -121,7 +123,7 @@ All numbers below come from recorded benchmarks on pinned revisions, with each b
 <summary><b>Additional benchmarks, methodology, and scope limits</b></summary>
 
 - **WSM v3 inference:** On RTX 5090, throughput rose from `1.06` windows per second (Dec 21 Paris4 FP32) to `5.45` (`sprezzatura benchmark` BF16; `~3.01 h` PHerc1447 ETA). Real Paris4 WSM v3 on one RTX 4090 reached `3.78–4.21` non-air windows per second (`579.4 s` across 3,552 windows; [PARIS4_REPORT.md](docs/migration/PARIS4_REPORT.md)). An updated paired benchmark against `villa` PyTorch on SM 80+ GPUs remains pending; see [STATUS.md](docs/migration/STATUS.md) and [v2 checkpoint notes](docs/guides/field/native-networks.md#the-published-v2-checkpoint).
-- **Fibre inference and tracing:** On RTX 5090, `sprezzatura benchmark` measured `39.62` windows per second (`~1.94 h` PHerc1447 ETA; [STATUS.md](docs/migration/STATUS.md)). On A100, retired Qual V2 FP32 ran in `48 ms` vs `63 ms` (`1.31×`) and found [56,432 ridge points](docs/guides/field/native-networks.md#the-published-v2-checkpoint) vs 56,693 in PyTorch. On Paris4 512³, `qual` took `234 s` locked (`174 s` unlocked), while `ridge` took `77 s` initially and `78–121 s` after updates ([fibre benchmark](docs/guides/models/fibre-quality.md)). Use [compatible, independently pinned weights](docs/guides/field/native-networks.md) for current runs.
+- **Fibre inference and tracing:** On RTX 5090, `sprezzatura benchmark` measured `39.62` windows per second (`~1.94 h` PHerc1447 ETA; [STATUS.md](docs/migration/STATUS.md)). On A100, published Qual V2 FP32 ran in `48 ms` vs `63 ms` (`1.31×`) and found [56,432 ridge points](docs/guides/field/native-networks.md#the-published-v2-checkpoint) vs 56,693 in PyTorch. On Paris4 512³, `qual` took `234 s` locked (`174 s` unlocked), while `ridge` took `77 s` initially and `78–121 s` after updates ([fibre benchmark](docs/guides/models/fibre-quality.md)). The native worker accepts [explicitly pinned Qual V2 weights](docs/guides/field/native-networks.md#qual-v2) without production qualification.
 - **3D field solve (RTX 4090):** On 331.6M Paris4 nodes at `19.2 µm`, CUDA MG-PCG finished in `56.0 s` wall (`35.5 s` PCG) vs `1,995.2 s` on CPU ([PARIS4_REPORT.md](docs/migration/PARIS4_REPORT.md)).
 - **SLIM solving (NVIDIA L4):** PHerc 1447 ran in `1.124 s` vs `12.185 s` (`10.84×`), and PHerc 0306B ran in `2.334 s` vs `23.389 s` (`10.02×`). Both runs used three warm medians with one CPU thread, excluding startup, CT sampling, and TIFXYZ export. Both solvers hit the 200-step limit on native PHerc 0306B. See [recorded L4 measurements](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda.md#measured-results-2026-12-10-colab-l4) and [L4 scope limits](docs/migration/slim.md#recorded-l4-runs). Whole-scroll performance remains unmeasured.
 - **CPU speedups and drift:** Tiled CPU kernels cut Qual 64³ by `8.71×` and Winding 32³ by `7.04×` on EPYC 9V74 ([CPU measurements](docs/guides/field/native-networks.md#cpu-measurements)). On i7-6700K, Surface Nets runs `10.34×` faster and CPU SLIM runs `3.77–4.15×` faster ([performance audit](docs/explanation/surface-extraction-flattening-performance.md)). Four of 12 synthetic drift tests held 29 fibres each, below the minimum of 30; physical sheet identity requires real scans.
@@ -136,10 +138,10 @@ All numbers below come from recorded benchmarks on pinned revisions, with each b
 
 Read the full documentation at <https://limegs.github.io/sprezzatura/> or start with a guide below.
 
+- **Manuals:** [Documentation portal](docs/README.md) · [Operator manual](docs/operator/README.md) · [Advanced operation](docs/advanced/README.md) · [Pipeline](docs/pipeline/README.md) · [Science](docs/science/README.md) · [Developers](docs/developers/README.md) · [Reference](docs/ref/README.md)
 - **Install and first run:** [Installation and CPU demo](docs/tutorials/quick-start.md) · [Replay a real CT crop](docs/tutorials/native-real-crop.md) · [Calibrated CT workflow](docs/tutorials/native-volume.md)
 - **CLI and GPU workflows:** [Flag-driven `reconstruct` guide](docs/guides/field/native-reconstruct.md) · [Google Colab GPU notebooks](notebooks/README.md) · [Native C++20 engine](apps/native/README.md)
 - **Interfaces and automation:** [C, C++, and Python SDK](docs/ref/workflow-sdk.md) · [Studio Web UI](studio/README.md) · [Queued workers](docs/ref/native-worker.md) · [Local Model Context Protocol (MCP) server](docs/ref/native-mcp.md)
-- **Complete index:** [All tutorials, guides, and references](docs/README.md)
 
 ---
 

@@ -10969,6 +10969,20 @@
           "check_fast": "FAIL at first check sources (active tree drift studio, pre-existing on origin/main from 86e5c3e/286d999 modifying studio/ without refreshing provenance/studio.json); checks after sources not reached"
         },
         "independent_diff_review": "Bulk Pre-Scale Diff Reviewer: Round 1 CHANGES_REQUESTED (production math PASS; test setup fixes requested), Round 2 APPROVE."
+      },
+      "sheet_extract_stage2_sparse_bricksampler": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "fix/sheet-extract-vast-perf-robustness",
+        "baseline_commit": "0a2ae4b",
+        "summary": "Eliminated dense Stage-2 load_crop(field) and unused load_crop(mask) bottlenecks via sparse Zarr FieldBrickSampler (max_brick_dim=256, BrickTransform post-load phase calibration, compact float32 packing with <f8 overflow fallback, lossless <f8 retention, z_limit_hi strict Z clamp, warm_bricks floor capped at 3072 MiB), fast uint8 ZarrCache::bytes() path, caller-owned ArrayReader reuse, async ZarrCache::prefetch_chunks, coarse SheetLockOptions::pixel_lock_stride [1,8], separate field_cache chunk vs brick coordinates, tightened active_w_rng and look_pad, deterministic parallel slab partitioning/coord collectors, stage2 slab summary timing log, and wf::flow::sheet_detail::separate_float32_collapsed_neighbors matching render.cpp encoding without weakening render.cpp.",
+        "tests": {
+          "release_cuda_and_unit_tests": "PASS (Release + CUDA sm_89, -DWF_WERROR=ON, 0 warnings across 166 targets; workflow-fetch 1.17 s, workflow-render 2.26 s, workflow-surface_cuda 1.66 s, workflow-sheet_extract 41.94 s incl. control18/18b/18c)",
+          "benchmark_pherc1447_turn_m81": "PASS (210 mm z_band_planes=256 pixel_lock_stride=4 sparse FieldBrickSampler concurrent with 2 old workers: 572.58 s vs 913.6 s dense stride=4 vs ~1500-2100 s baseline; Stage 2 205.1 s; max_rss 39.55 GB vs 62.3 GB / 95.3 GB; field.chunks_hit 26626 vs 56350, mask.chunks_hit 0 vs 43937, ct.bytes_downloaded 0; 0 flips, CT>=80 82.4% vs 81.5%, ct_gain_mean 25.8640 vs 25.8625, stretch P50/P95 5.67%/27.59% vs 5.66%/27.50%, neg_edges_after 269 vs 307, disp_um_med/p95 5.79/19.78 vs 6.64/21.80, VERIFIED TIFXYZ, visually inspected sharp 90-deg H/V fibres)",
+          "docs_spec_bench_checks": "PASS (spec-check, spec-selftest 20 tests, docs-audit 0 errors / 43 advisory findings, bench-check)"
+        },
+        "independent_diff_review": "Sparse FieldBrickSampler & Stage2 Diff Reviewer: Round 1 REQUEST_CHANGES (0 Critical, 5 Important, 5 Minor — all resolved), Round 2 APPROVE."
       }
     }
   },

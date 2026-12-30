@@ -7039,6 +7039,478 @@ void test_control17_lattice_out_and_stage2_and_chunk_index(const Path& dir) {
     }
 }
 
+void test_pixel_lock_stride_and_parallel_partition(const Path& dir) {
+    const Path d = dir / "c18_pixel_lock_stride";
+    fs::create_directories(d);
+    // Synthetic cylindrical scroll shell with a radial CT peak displaced by +10 um from W=0.
+    constexpr std::size_t nz = 18, ny = 48, nx = 48;
+    constexpr double sp = 10.0;
+    constexpr double cx = 240.0, cy = 240.0, r0 = 120.0, pitch = 80.0;
+    Array wf{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+    Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 20.0), "<f8"};
+    for (std::size_t z = 0; z < nz; ++z) {
+        for (std::size_t y = 0; y < ny; ++y) {
+            for (std::size_t x = 0; x < nx; ++x) {
+                const double px = static_cast<double>(x) * sp;
+                const double py = static_cast<double>(y) * sp;
+                const double dx = px - cx, dy = py - cy;
+                const double r = std::hypot(dx, dy);
+                double th = std::atan2(dy, dx);
+                if (th < 0.0) th += 6.28318530717958647692;
+                const double wv = (r - r0) / pitch + th / 6.28318530717958647692;
+                const std::size_t idx = (z * ny + y) * nx + x;
+                wf.data[idx] = wv;
+                // Place CT layer peak +12 um outward from W_local == 0.
+                const double dr = (r - r0) - 12.0;
+                ct.data[idx] = 20.0 + 180.0 * std::exp(-0.5 * (dr / 14.0) * (dr / 14.0));
+            }
+        }
+    }
+    save_array(d / "wf.npy", wf);
+    save_array(d / "ct.npy", ct);
+
+    auto write_cfg = [&](const std::string& name, const std::string& lv_line,
+                         const std::string& lock_extra, const std::string& z_extra = "") -> Path {
+        const Path p = d / name;
+        std::ofstream f(p);
+        f << "{\n"
+          << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+          << "  \"field\": \"wf.npy\",\n"
+          << "  \"ct\": \"ct.npy\",\n"
+          << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+          << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+          << "  \"sheet_step\": 1.0,\n"
+          << "  " << lv_line << ",\n"
+          << "  \"turn\": {\"umbilicus\": [[" << cx << "," << cy << ",0],[" << cx << "," << cy << ",200]], \"h\": 1, \"phase\": 0},\n"
+          << "  \"flattening\": \"turn-slim\", \"require_mask\": false,\n"
+          << "  \"pitch_um\": 10.0, \"offsets_um\": [0.0]" << z_extra << ",\n"
+          << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.35, \"max_shift_um\": 35.0, "
+          << "\"pixel_lock\": true, \"pixel_max_shift_um\": 35.0" << lock_extra << "}\n"
+          << "}\n";
+        return p;
+    };
+
+    // Full-res reference (stride=1)
+    const Path out1 = d / "out_s1";
+    const Json r1 = parse_json(extract_sheet(write_cfg("s1.json", "\"level\": 0", ", \"pixel_lock_stride\": 1"), out1));
+    const Array xyz1 = load_array(out1 / "xyz.npy");
+    const Array m1 = load_array(out1 / "mask.npy");
+    const std::size_t cov1 = r1.at("covered_pixels").size_value();
+    check(cov1 > 0 && r1.at("sheet_lock").at("ct_lock_active").boolean() &&
+              r1.at("sheet_lock").at("ct_gain_mean").number() > 0.0,
+          "c18 stride=1 reference lock failed");
+
+    for (const int stride : {2, 4, 8}) {
+        const std::string extra = ", \"pixel_lock_stride\": " + std::to_string(stride);
+        const Path os_single = d / ("out_s" + std::to_string(stride));
+        const Json rs = parse_json(extract_sheet(
+            write_cfg("s" + std::to_string(stride) + ".json", "\"level\": 0", extra,
+                      ", \"z_band_planes\": 8, \"z_overlap_planes\": 4"),
+            os_single));
+        const auto& sl = rs.at("sheet_lock");
+        check(sl.at("ct_lock_active").boolean() && sl.at("ct_gain_mean").number() > 0.0,
+              "c18 stride=" + std::to_string(stride) + " CT lock inactive");
+        check(rs.at("covered_pixels").size_value() == cov1 &&
+                  sl.at("pixels_refined").size_value() == cov1,
+              "c18 stride=" + std::to_string(stride) + " pixels_refined mismatch");
+        check(sl.at("max_abs_delta_sheets").number() <= 0.3501,
+              "c18 stride=" + std::to_string(stride) + " exceeded max_shift_sheets");
+
+        const Array xyzs = load_array(os_single / "xyz.npy");
+        const Array ms = load_array(os_single / "mask.npy");
+        check(xyzs.shape == xyz1.shape && ms.shape == m1.shape, "c18 shape mismatch");
+        std::vector<double> diffs;
+        for (std::size_t pid = 0; pid < m1.data.size(); ++pid) {
+            if (!(m1.data[pid] > 0.0 && ms.data[pid] > 0.0)) continue;
+            const double dx = xyzs.data[pid * 3 + 0] - xyz1.data[pid * 3 + 0];
+            const double dy = xyzs.data[pid * 3 + 1] - xyz1.data[pid * 3 + 1];
+            const double dz = xyzs.data[pid * 3 + 2] - xyz1.data[pid * 3 + 2];
+            diffs.push_back(std::sqrt(dx * dx + dy * dy + dz * dz));
+        }
+        check(!diffs.empty(), "c18 empty diffs");
+        std::nth_element(diffs.begin(), diffs.begin() + static_cast<std::ptrdiff_t>(diffs.size() / 2), diffs.end());
+        const double med_diff = diffs[diffs.size() / 2];
+        const double max_med = (stride == 8) ? 10.0 : 5.0;
+        check(med_diff < max_med,
+              "c18 stride=" + std::to_string(stride) + " median XYZ diff too large: " + std::to_string(med_diff));
+
+        // Batch mode parity check
+        const Path os_bat = d / ("out_b" + std::to_string(stride));
+        const Json rb = parse_json(extract_sheet(
+            write_cfg("b" + std::to_string(stride) + ".json", "\"levels\": [0]", extra,
+                      ", \"batch_size\": 1, \"z_band_planes\": 8, \"z_overlap_planes\": 4"),
+            os_bat));
+        const auto& bsh = rb.at("sheets").array()[0];
+        const Json bsub = read_json(os_bat / bsh.at("dir").str() / "SHEET-EXTRACT.json");
+        check(bsh.at("status").str() == "COMPLETE" &&
+                  bsh.at("covered_pixels").size_value() == cov1 &&
+                  bsub.at("sheet_lock").at("pixels_refined").size_value() == cov1 &&
+                  bsub.at("sheet_lock").at("ct_gain_mean").number() > 0.0,
+              "c18 batch stride=" + std::to_string(stride) + " failed");
+    }
+
+    // Direct non-banded refine_grid_to_sheet path with pixel_lock_stride=4.
+    {
+        const Path os_nb4 = d / "out_nb4";
+        const Json rnb4 = parse_json(extract_sheet(
+            write_cfg("nb4.json", "\"level\": 0", ", \"pixel_lock_stride\": 4"), os_nb4));
+        check(rnb4.at("covered_pixels").size_value() == cov1 &&
+                  rnb4.at("sheet_lock").at("pixels_refined").size_value() == cov1 &&
+                  rnb4.at("sheet_lock").at("ct_lock_active").boolean(),
+              "c18 non-banded pixel_lock_stride=4 failed");
+    }
+
+    // Reject invalid strides (0, 9) and recto_edges + pixel_lock_stride > 1.
+    for (const int bad : {0, 9}) {
+        bool rejected = false;
+        try {
+            (void)extract_sheet(
+                write_cfg("bad_" + std::to_string(bad) + ".json", "\"level\": 0",
+                          ", \"pixel_lock_stride\": " + std::to_string(bad)),
+                d / ("out_bad_" + std::to_string(bad)));
+        } catch (const std::exception&) {
+            rejected = true;
+        }
+        check(rejected, "c18 invalid pixel_lock_stride=" + std::to_string(bad) + " must be rejected");
+    }
+    {
+        bool rejected = false;
+        const Path p = d / "bad_recto.json";
+        std::ofstream f(p);
+        f << "{\n"
+          << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+          << "  \"field\": \"wf.npy\", \"ct\": \"ct.npy\",\n"
+          << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+          << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+          << "  \"level\": 0, \"pitch_um\": 10.0, \"flattening\": \"turn-slim\",\n"
+          << "  \"turn\": {\"umbilicus\": [[" << cx << "," << cy << ",0],[" << cx << "," << cy << ",200]], \"h\": 1, \"phase\": 0},\n"
+          << "  \"sheet_lock\": {\"enabled\": true, \"pixel_lock\": false, \"surface_side\": \"recto\", \"recto_edges\": \"pair\", \"pixel_lock_stride\": 2}\n"
+          << "}\n";
+        try {
+            (void)extract_sheet(p, d / "out_bad_recto");
+        } catch (const std::exception&) {
+            rejected = true;
+        }
+        check(rejected, "c18 recto_edges + pixel_lock_stride>1 must be rejected");
+    }
+    std::cout << "control18 pixel_lock_stride (1/2/4 single+batch, bounds, rejections) PASS\n";
+
+    // control18b: Sparse Zarr v3 FieldBrickSampler exact parity vs dense NPY (full Z, z_range sub-crop, stride 1/4, batch, phase_cal).
+    {
+        const Path zdir = d / "wf.zarr";
+        fs::create_directories(zdir);
+        constexpr std::size_t cz_sz = 6, cy_sz = 16, cx_sz = 16;
+        {
+            std::ofstream mz(zdir / "zarr.json");
+            mz << R"({"zarr_format":3,"node_type":"array","shape":[18,48,48],"data_type":"float64",)"
+               << R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[6,16,16]}},)"
+               << R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+               << R"("codecs":[{"name":"bytes","configuration":{"endian":"little"}}],"fill_value":0.0})";
+        }
+        for (std::size_t zc = 0; zc < nz / cz_sz; ++zc) {
+            for (std::size_t yc = 0; yc < ny / cy_sz; ++yc) {
+                for (std::size_t xc = 0; xc < nx / cx_sz; ++xc) {
+                    const Path cp = zdir / "c" / std::to_string(zc) / std::to_string(yc) / std::to_string(xc);
+                    fs::create_directories(cp.parent_path());
+                    std::ofstream out(cp, std::ios::binary);
+                    for (std::size_t dz = 0; dz < cz_sz; ++dz) {
+                        for (std::size_t dy = 0; dy < cy_sz; ++dy) {
+                            for (std::size_t dx = 0; dx < cx_sz; ++dx) {
+                                const std::size_t idx =
+                                    ((zc * cz_sz + dz) * ny + (yc * cy_sz + dy)) * nx + (xc * cx_sz + dx);
+                                const double v = wf.data[idx];
+                                out.write(reinterpret_cast<const char*>(&v), sizeof(double));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        auto write_zcfg = [&](const std::string& name, const std::string& lv_line,
+                              const std::string& lock_extra, const std::string& extra = "") -> Path {
+            const Path p = d / name;
+            std::ofstream f(p);
+            f << "{\n"
+              << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+              << "  \"field\": \"wf.zarr\",\n"
+              << "  \"ct\": \"ct.npy\",\n"
+              << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+              << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+              << "  \"sheet_step\": 1.0,\n"
+              << "  " << lv_line << ",\n"
+              << "  \"turn\": {\"umbilicus\": [[" << cx << "," << cy << ",0],[" << cx << "," << cy << ",200]], \"h\": 1, \"phase\": 0},\n"
+              << "  \"flattening\": \"turn-slim\", \"require_mask\": false,\n"
+              << "  \"pitch_um\": 10.0, \"offsets_um\": [0.0]" << extra << ",\n"
+              << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.35, \"max_shift_um\": 35.0, "
+              << "\"pixel_lock\": true, \"pixel_max_shift_um\": 35.0" << lock_extra << "}\n"
+              << "}\n";
+            return p;
+        };
+
+        // Full Z-range exact parity (stride=1 sparse Zarr vs dense NPY).
+        const Path oz1 = d / "out_z1";
+        const Json rz1 = parse_json(extract_sheet(write_zcfg("z1.json", "\"level\": 0", ", \"pixel_lock_stride\": 1"), oz1));
+        check(rz1.at("covered_pixels").size_value() == cov1, "c18b sparse Zarr covered_pixels mismatch");
+        check(std::abs(rz1.at("sheet_lock").at("ct_gain_mean").number() -
+                       r1.at("sheet_lock").at("ct_gain_mean").number()) < 1e-9,
+              "c18b sparse Zarr ct_gain_mean mismatch");
+        {
+            const Array xyzz = load_array(oz1 / "xyz.npy");
+            const Array mz = load_array(oz1 / "mask.npy");
+            double max_d = 0.0;
+            for (std::size_t pid = 0; pid < m1.data.size(); ++pid) {
+                if (!(m1.data[pid] > 0.0)) continue;
+                check(mz.data[pid] > 0.0, "c18b mask mismatch");
+                const double dx = xyzz.data[pid * 3 + 0] - xyz1.data[pid * 3 + 0];
+                const double dy = xyzz.data[pid * 3 + 1] - xyz1.data[pid * 3 + 1];
+                const double dz = xyzz.data[pid * 3 + 2] - xyz1.data[pid * 3 + 2];
+                max_d = std::max(max_d, std::sqrt(dx * dx + dy * dy + dz * dz));
+            }
+            check(max_d < 1e-6, "c18b sparse Zarr vs dense NPY max |dXYZ|=" + std::to_string(max_d));
+        }
+
+        // Sub-range z_range=[2, 16] exact parity (sparse Zarr vs dense NPY) + stride=4 + batch.
+        const Path od_zr = d / "out_d_zr";
+        const Json rd_zr = parse_json(extract_sheet(
+            write_cfg("d_zr.json", "\"level\": 0", ", \"pixel_lock_stride\": 1", ", \"z_range\": [2, 16], \"z_band_planes\": 8, \"z_overlap_planes\": 4"),
+            od_zr));
+        const Path oz_zr = d / "out_z_zr";
+        const Json rz_zr = parse_json(extract_sheet(
+            write_zcfg("z_zr.json", "\"level\": 0", ", \"pixel_lock_stride\": 1", ", \"z_range\": [2, 16], \"z_band_planes\": 8, \"z_overlap_planes\": 4"),
+            oz_zr));
+        check(rz_zr.at("covered_pixels").size_value() == rd_zr.at("covered_pixels").size_value(),
+              "c18b z_range covered_pixels mismatch");
+        {
+            const Array xyzd = load_array(od_zr / "xyz.npy");
+            const Array md = load_array(od_zr / "mask.npy");
+            const Array xyzz = load_array(oz_zr / "xyz.npy");
+            const Array mz = load_array(oz_zr / "mask.npy");
+            double max_d = 0.0;
+            for (std::size_t pid = 0; pid < md.data.size(); ++pid) {
+                check((md.data[pid] > 0.0) == (mz.data[pid] > 0.0), "c18b z_range mask mismatch");
+                if (!(md.data[pid] > 0.0)) continue;
+                const double dx = xyzz.data[pid * 3 + 0] - xyzd.data[pid * 3 + 0];
+                const double dy = xyzz.data[pid * 3 + 1] - xyzd.data[pid * 3 + 1];
+                const double dz = xyzz.data[pid * 3 + 2] - xyzd.data[pid * 3 + 2];
+                max_d = std::max(max_d, std::sqrt(dx * dx + dy * dy + dz * dz));
+            }
+            check(max_d < 1e-6, "c18b z_range sparse vs dense max |dXYZ|=" + std::to_string(max_d));
+        }
+        const Path oz_b4 = d / "out_z_b4";
+        const Json rz_b4 = parse_json(extract_sheet(
+            write_zcfg("z_b4.json", "\"levels\": [0]", ", \"pixel_lock_stride\": 4",
+                       ", \"batch_size\": 1, \"z_range\": [2, 16], \"z_band_planes\": 8, \"z_overlap_planes\": 4, \"phase_calibration\": {\"enabled\": true, \"mode\": \"ct\", \"lattice_spacing_um\": 100.0}"),
+            oz_b4));
+        const auto& zbsh = rz_b4.at("sheets").array()[0];
+        const Json zbsub = read_json(oz_b4 / zbsh.at("dir").str() / "SHEET-EXTRACT.json");
+        check(zbsh.at("status").str() == "COMPLETE" &&
+                  zbsub.at("sheet_lock").at("ct_lock_active").boolean() &&
+                  zbsub.at("sheet_lock").at("pixels_refined").size_value() == zbsh.at("covered_pixels").size_value(),
+              "c18b batch sparse Zarr + phase_cal + stride=4 failed");
+
+        // Float32 Zarr v3 sparse + phase_calibration compact f32 brick packing parity vs dense float32 NPY (< 1e-3 um).
+        const Path zdir32 = d / "wf32.zarr";
+        fs::create_directories(zdir32);
+        {
+            std::ofstream mz(zdir32 / "zarr.json");
+            mz << R"({"zarr_format":3,"node_type":"array","shape":[18,48,48],"data_type":"float32",)"
+               << R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[6,16,16]}},)"
+               << R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+               << R"("codecs":[{"name":"bytes","configuration":{"endian":"little"}}],"fill_value":0.0})";
+        }
+        Array wf32{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f4"};
+        for (std::size_t i = 0; i < wf.data.size(); ++i) wf32.data[i] = static_cast<double>(static_cast<float>(wf.data[i]));
+        save_array(d / "wf32.npy", wf32, "<f4");
+        for (std::size_t zc = 0; zc < nz / cz_sz; ++zc) {
+            for (std::size_t yc = 0; yc < ny / cy_sz; ++yc) {
+                for (std::size_t xc = 0; xc < nx / cx_sz; ++xc) {
+                    const Path cp = zdir32 / "c" / std::to_string(zc) / std::to_string(yc) / std::to_string(xc);
+                    fs::create_directories(cp.parent_path());
+                    std::ofstream out(cp, std::ios::binary);
+                    for (std::size_t dz = 0; dz < cz_sz; ++dz) {
+                        for (std::size_t dy = 0; dy < cy_sz; ++dy) {
+                            for (std::size_t dx = 0; dx < cx_sz; ++dx) {
+                                const std::size_t idx =
+                                    ((zc * cz_sz + dz) * ny + (yc * cy_sz + dy)) * nx + (xc * cx_sz + dx);
+                                const float v = static_cast<float>(wf32.data[idx]);
+                                out.write(reinterpret_cast<const char*>(&v), sizeof(float));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        auto write_f32_cfg = [&](const std::string& name, const std::string& field_name) -> Path {
+            const Path p = d / name;
+            std::ofstream f(p);
+            f << "{\n"
+              << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+              << "  \"field\": \"" << field_name << "\", \"ct\": \"ct.npy\",\n"
+              << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+              << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+              << "  \"sheet_step\": 1.0, \"level\": 0,\n"
+              << "  \"turn\": {\"umbilicus\": [[" << cx << "," << cy << ",0],[" << cx << "," << cy << ",200]], \"h\": 1, \"phase\": 0},\n"
+              << "  \"flattening\": \"turn-slim\", \"require_mask\": false,\n"
+              << "  \"pitch_um\": 10.0, \"offsets_um\": [0.0],\n"
+              << "  \"z_range\": [2, 16], \"z_band_planes\": 8, \"z_overlap_planes\": 4,\n"
+              << "  \"phase_calibration\": {\"enabled\": true, \"mode\": \"ct\", \"lattice_spacing_um\": 100.0},\n"
+              << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.35, \"max_shift_um\": 35.0, "
+              << "\"pixel_lock\": true, \"pixel_max_shift_um\": 35.0, \"pixel_lock_stride\": 1}\n"
+              << "}\n";
+            return p;
+        };
+        const Path od32 = d / "out_d32";
+        const Path oz32 = d / "out_z32";
+        const Json rd32 = parse_json(extract_sheet(write_f32_cfg("d32.json", "wf32.npy"), od32));
+        const Json rz32 = parse_json(extract_sheet(write_f32_cfg("z32.json", "wf32.zarr"), oz32));
+        check(rz32.at("covered_pixels").size_value() == rd32.at("covered_pixels").size_value(),
+              "c18b f32 sparse+phase_cal covered_pixels mismatch");
+        {
+            const Array xyzd = load_array(od32 / "xyz.npy");
+            const Array md = load_array(od32 / "mask.npy");
+            const Array xyzz = load_array(oz32 / "xyz.npy");
+            const Array mz = load_array(oz32 / "mask.npy");
+            double max_d = 0.0;
+            for (std::size_t pid = 0; pid < md.data.size(); ++pid) {
+                check((md.data[pid] > 0.0) == (mz.data[pid] > 0.0), "c18b f32 mask mismatch");
+                if (!(md.data[pid] > 0.0)) continue;
+                const double dx = xyzz.data[pid * 3 + 0] - xyzd.data[pid * 3 + 0];
+                const double dy = xyzz.data[pid * 3 + 1] - xyzd.data[pid * 3 + 1];
+                const double dz = xyzz.data[pid * 3 + 2] - xyzd.data[pid * 3 + 2];
+                max_d = std::max(max_d, std::sqrt(dx * dx + dy * dy + dz * dz));
+            }
+            check(max_d < 1e-3, "c18b f32 sparse+phase_cal vs dense max |dXYZ|=" + std::to_string(max_d));
+        }
+
+        // ZarrCache-backed field_cache with chunk_shape [6,16,16] (< 32, clamped in BrickSampler to [32,32,32]):
+        // verifies field_cache->ensure_chunks / prefetch_chunks use chunk indices, NOT brick indices.
+        {
+            const std::string z_url =
+                "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/c18b/wf.zarr";
+            const std::string z_meta = [&]() {
+                std::ifstream mf(zdir / "zarr.json");
+                return std::string((std::istreambuf_iterator<char>(mf)), std::istreambuf_iterator<char>());
+            }();
+            std::map<std::string, std::string> store;
+            store["zarr.json"] = z_meta;
+            for (std::size_t zc = 0; zc < nz / cz_sz; ++zc) {
+                for (std::size_t yc = 0; yc < ny / cy_sz; ++yc) {
+                    for (std::size_t xc = 0; xc < nx / cx_sz; ++xc) {
+                        const std::string key =
+                            "c/" + std::to_string(zc) + "/" + std::to_string(yc) + "/" + std::to_string(xc);
+                        std::ifstream cf(zdir / key, std::ios::binary);
+                        store[key] = std::string((std::istreambuf_iterator<char>(cf)),
+                                                 std::istreambuf_iterator<char>());
+                    }
+                }
+            }
+            std::size_t field_chunk_dls = 0;
+            const detail::StatusBatchTransport tr = [&](const std::vector<detail::FetchRequest>& reqs,
+                                                        const detail::StatusBatchSink& sink) {
+                for (const auto& r : reqs) {
+                    const auto it = store.find(r.key);
+                    if (it == store.end()) sink(r.key, detail::FetchResponse{404, {}});
+                    else {
+                        if (r.key != "zarr.json") ++field_chunk_dls;
+                        sink(r.key, detail::FetchResponse{200, it->second});
+                    }
+                }
+            };
+            const Path p_rem = d / "z_remote.json";
+            {
+                std::ofstream f(p_rem);
+                f << "{\n"
+                  << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+                  << "  \"cache_dir\": \"z_rem_cache\", \"online\": true,\n"
+                  << "  \"field\": {\"url\": \"" << z_url << "\", \"format\": \"v3\"},\n"
+                  << "  \"ct\": \"ct.npy\",\n"
+                  << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+                  << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+                  << "  \"sheet_step\": 1.0, \"level\": 0, \"pitch_um\": 10.0,\n"
+                  << "  \"turn\": {\"umbilicus\": [[" << cx << "," << cy << ",0],[" << cx << "," << cy << ",200]], \"h\": 1, \"phase\": 0},\n"
+                  << "  \"flattening\": \"turn-slim\", \"require_mask\": false,\n"
+                  << "  \"z_range\": [2, 16], \"z_band_planes\": 8, \"z_overlap_planes\": 4,\n"
+                  << "  \"offsets_um\": [0.0],\n"
+                  << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.35, \"max_shift_um\": 35.0, "
+                  << "\"pixel_lock\": true, \"pixel_max_shift_um\": 35.0, \"pixel_lock_stride\": 1}\n"
+                  << "}\n";
+            }
+            const Path o_rem = d / "out_z_rem";
+            const Json r_rem = parse_json(detail::extract_sheet_with_transport(p_rem, o_rem, tr));
+            check(field_chunk_dls > 0 && r_rem.at("covered_pixels").size_value() == rd_zr.at("covered_pixels").size_value(),
+                  "c18b remote ZarrCache chunk-vs-brick mismatch");
+            const Array xyzd = load_array(od_zr / "xyz.npy");
+            const Array md = load_array(od_zr / "mask.npy");
+            const Array xyzr = load_array(o_rem / "xyz.npy");
+            const Array mr = load_array(o_rem / "mask.npy");
+            double max_d = 0.0;
+            for (std::size_t pid = 0; pid < md.data.size(); ++pid) {
+                check((md.data[pid] > 0.0) == (mr.data[pid] > 0.0), "c18b remote mask mismatch");
+                if (!(md.data[pid] > 0.0)) continue;
+                const double dx = xyzr.data[pid * 3 + 0] - xyzd.data[pid * 3 + 0];
+                const double dy = xyzr.data[pid * 3 + 1] - xyzd.data[pid * 3 + 1];
+                const double dz = xyzr.data[pid * 3 + 2] - xyzd.data[pid * 3 + 2];
+                max_d = std::max(max_d, std::sqrt(dx * dx + dy * dy + dz * dz));
+            }
+            check(max_d < 1e-6, "c18b remote ZarrCache vs dense max |dXYZ|=" + std::to_string(max_d));
+        }
+        std::cout << "control18b sparse FieldBrickSampler (full Z, z_range, stride=1/4, batch+phase_cal, f32 compact, ZarrCache chunk!=brick) PASS\n";
+    }
+
+    // control18c: real float32 neighbor collapse separation (anisotropic spacing, min(origin, min_covered),
+    // sign preservation, unique count, and zero collisions after separation).
+    {
+        Geometry ct_geo;
+        ct_geo.origin = {100.0, 200.0, 300.0};
+        ct_geo.spacing = {10.0, 8.64, 12.0};  // min_element = 8.64 (anisotropic test!)
+        const double step = 8.64;
+        // Include a covered pixel below ct_geo.origin[0] to exercise origin = min(ct_geo.origin, min_covered).
+        Grid g;
+        g.mask = {{2, 3}, std::vector<double>(6, 1.0), "|b1"};
+        const double bx = 50.0, by = 5440.5 * step + 200.0, bz = 20640.0 * step + 300.0;
+        g.xyz = {{2, 3, 3}, {
+            bx, by, bz,                         // (0,0): below ct_geo.origin[0]!
+            bx + 100.0, by, bz,                 // (0,1): colliding pair A
+            bx + 100.0, by, bz,                 // (0,2): identical to (0,1)
+            bx, by + 50.0, bz,                  // (1,0): colliding pair B (1/100 ULP apart!)
+            bx, by + 50.0 + 0.0001, bz,         // (1,1): rounds equal to (1,0) in float32
+            bx + 100.0, by + 50.0, bz,          // (1,2): clean neighbor
+        }, "<f8"};
+        std::size_t passes = 0;
+        double max_nudge = 0.0;
+        const std::size_t n_sep = sheet_detail::separate_float32_collapsed_neighbors(g, ct_geo, &passes, &max_nudge);
+        check(n_sep == 2 && passes >= 1 && max_nudge > 0.0 && max_nudge < 1.0,
+              "c18c unexpected separation count/nudge: n=" + std::to_string(n_sep) +
+                  " passes=" + std::to_string(passes) + " max_nudge=" + std::to_string(max_nudge));
+        // Verify encoding matches render.cpp (origin = min(ct_geo.origin, min_covered), step = min_element(spacing)).
+        std::array<double, 3> orig = {
+            std::min(ct_geo.origin[0], g.xyz.data[0]),
+            ct_geo.origin[1],
+            ct_geo.origin[2],
+        };
+        auto enc = [&](std::size_t pid) {
+            return std::array<float, 3>{
+                static_cast<float>((g.xyz.data[pid * 3 + 0] - orig[0]) / step),
+                static_cast<float>((g.xyz.data[pid * 3 + 1] - orig[1]) / step),
+                static_cast<float>((g.xyz.data[pid * 3 + 2] - orig[2]) / step),
+            };
+        };
+        for (std::size_t r = 0; r < 2; ++r) {
+            for (std::size_t c = 0; c < 3; ++c) {
+                const std::size_t pid = r * 3 + c;
+                const auto e = enc(pid);
+                check(e[0] >= 0.0f && e[1] >= 0.0f && e[2] >= 0.0f, "c18c sign preservation violated");
+                if (c > 0) check(e != enc(pid - 1), "c18c horizontal neighbor still collapsed");
+                if (r > 0) check(e != enc(pid - 3), "c18c vertical neighbor still collapsed");
+            }
+        }
+        // Second call must be a zero-op.
+        check(sheet_detail::separate_float32_collapsed_neighbors(g, ct_geo) == 0,
+              "c18c second pass was not a no-op");
+        std::cout << "control18c float32 collapse separation (anisotropic, origin<ct, sign, no-op) PASS\n";
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -7066,6 +7538,7 @@ int main() {
         test_control16g_phase_calibration_frozen_bundle_and_errors(tmp.path);
         test_control16h_phase_calibration_v21_unwrapping_and_local_guards(tmp.path);
         test_control17_lattice_out_and_stage2_and_chunk_index(tmp.path);
+        test_pixel_lock_stride_and_parallel_partition(tmp.path);
         std::cout << "workflow-sheet_extract: PASS\n";
         return 0;
     } catch (const std::exception& e) {

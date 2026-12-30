@@ -86,6 +86,7 @@ struct SheetLockOptions {
     double pixel_max_shift_um = 25.0;  ///< Maximum per-pixel refinement shift in micrometres.
     double pixel_smoothness = 2.0;  ///< Red-Black Gauss-Seidel smoothness weight during pixel refinement.
     std::size_t pixel_iterations = 24;  ///< Number of Red-Black Gauss-Seidel Huber-IRLS sweeps.
+    std::size_t pixel_lock_stride = 1;  ///< Subsampling stride in pixels for Stage-2 CT/prob pixel_lock profile scan and Huber-IRLS solve (1 = full resolution, valid [1, 8]; when > 1, shifts and contiguous bounds are bilinearly upsampled to full resolution).
     double anti_fold_min_cos = 0.35;  ///< Minimum cosine between displaced and pre-lock face normals (0 disables).
     double pixel_max_stretch = 1.45;  ///< Maximum allowed Stage-2 grid triangle stretch relative to pitch_um (0 disables; valid 0 or [1.05, 10.0]).
     double mesh_max_stretch = 1.45;  ///< Maximum allowed Stage-1 relative triangle stretch during mesh locking (0 disables; valid 0 or [1.05, 10.0]).
@@ -387,6 +388,15 @@ PhaseCalibrationLattice calibrate_field_phase_3d(
 void apply_phase_calibration(Array& field, const Geometry& field_geo,
                              const PhaseCalibrationLattice& lattice,
                              double value_scale);
+
+namespace sheet_detail {
+/// Separate masked grid neighbor pairs that collapse to identical float32 TIFXYZ voxel
+/// coordinates (matching render.cpp encoding: min_element(ct_geo.spacing) and
+/// min(ct_geo.origin, min_covered_xyz)). Returns the count of unique pixels nudged.
+std::size_t separate_float32_collapsed_neighbors(Grid& grid, const Geometry& ct_geo,
+                                                   std::size_t* passes_out = nullptr,
+                                                   double* max_nudge_um_out = nullptr);
+}  // namespace sheet_detail
 
 /// Run the transactional extract-sheet workflow configured by a
 /// sprezzatura-sheet-extract-v1 JSON file and publish outputs into output.

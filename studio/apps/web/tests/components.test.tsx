@@ -78,6 +78,7 @@ import {
   SchwarzProgress,
 } from "../src/components/FieldProgress";
 import { RunMonitor } from "../src/components/RunMonitor";
+import { NativeRunMonitor } from "../src/components/NativeRunMonitor";
 import { installBrowserEnv, makeQueryClient, renderWithQuery } from "./test_env";
 
 /* ----------------------------------------------------- src/components/ui/* */
@@ -347,6 +348,8 @@ test("ui.tsx components, ProjectProvider, useProject, and Shell render across mo
     setStudioView("simple");
     const nativeSimple = renderToStaticMarkup(<Shell>content</Shell>);
     assert.ok(nativeSimple.includes("C++ engine"));
+    assert.ok(nativeSimple.includes("Mesh extractor"));
+    assert.ok(nativeSimple.includes("Mesh flattener"));
     assert.ok(!nativeSimple.includes("WF Builder"));
 
     env.env.VITE_NATIVE_ENGINE = "0";
@@ -1415,6 +1418,114 @@ test("RunMonitor renders pending, error, empty, resuming, mesh, runtime, field, 
       );
       assert.ok(html.includes(stage.label));
     }
+  } finally {
+    env.restore();
+  }
+});
+
+/* ----------------------------------------------------- NativeRunMonitor.tsx */
+
+test("NativeRunMonitor renders loading, active progress, role-gated stop action, and succeeded details", () => {
+  const env = installBrowserEnv("http://localhost:5173/mesh-extractor");
+  const makeProjects = (role: "operator" | "viewer") => [
+    {
+      id: "p1",
+      slug: "p1",
+      name: "P1",
+      description: null,
+      created_by: "u",
+      created_at: "2026-01-01",
+      role,
+    },
+  ];
+  try {
+    const loadingQc = makeQueryClient();
+    loadingQc.setQueryData(["projects", "dev"], { projects: makeProjects("operator") });
+    const loadingHtml = renderWithQuery(
+      <ProjectProvider>
+        <NativeRunMonitor projectId="p1" runId="r1" title="Native job" />
+      </ProjectProvider>,
+      loadingQc,
+    );
+    assert.ok(loadingHtml.includes("Loading native run status"));
+
+    for (const role of ["operator", "viewer"] as const) {
+      const activeQc = makeQueryClient();
+      activeQc.setQueryData(["projects", "dev"], { projects: makeProjects(role) });
+      activeQc.setQueryData(["engine", "p1", "r1"], {
+        run_id: "r1",
+        attempt_id: "a1",
+        operation: "run",
+        command: "run",
+        status: "RUNNING",
+        binary_sha256: "b".repeat(64),
+        cuda_sha256: "c".repeat(64),
+        surface_cuda_sha256: "d".repeat(64),
+        cudss_sha256: "e".repeat(64),
+        products: {},
+        diagnostic: { field: "solver", hint: "Check residual" },
+      });
+      activeQc.setQueryData(["engine-runtime"], {
+        operations: [{ invocation: "run", resume: true }],
+      });
+      activeQc.setQueryData(["engine-report", "p1", "r1", "a1"], {
+        terminal: false,
+        elapsed_s: 120,
+        stages: ["field", "mesh"],
+        warnings: ["slow"],
+        errors: [],
+      });
+      activeQc.setQueryData(["engine-events-monitor", "p1", "r1", "a1", 0], {
+        terminal: false,
+        events: [{ event: "progress", seq: 1, stage: "mesh", done: 3, total: 10, elapsed_s: 30 }],
+      });
+      const activeHtml = renderWithQuery(
+        <ProjectProvider>
+          <NativeRunMonitor projectId="p1" runId="r1" title="Extraction job" />
+        </ProjectProvider>,
+        activeQc,
+      );
+      assert.ok(activeHtml.includes("Extraction job"));
+      assert.ok(activeHtml.includes("RUNNING"));
+      assert.equal(activeHtml.includes("Request stop"), role === "operator");
+      assert.ok(activeHtml.includes("1 warnings"));
+      assert.ok(activeHtml.includes("3 / 10"));
+      assert.ok(activeHtml.includes("About 1m 10s remaining"));
+      assert.ok(activeHtml.includes("Check residual"));
+      assert.ok(activeHtml.includes("CUDA field plugin SHA-256"));
+      assert.ok(activeHtml.includes("GPU surface plugin SHA-256"));
+      assert.ok(activeHtml.includes("cuDSS plugin SHA-256"));
+    }
+
+    const okQc = makeQueryClient();
+    okQc.setQueryData(["projects", "dev"], { projects: makeProjects("operator") });
+    okQc.setQueryData(["engine", "p1", "r2"], {
+      run_id: "r2",
+      attempt_id: "a2",
+      operation: "run",
+      command: "run",
+      status: "SUCCEEDED",
+      binary_sha256: "b".repeat(64),
+      products: {},
+      result: { last_stage: "flatten" },
+    });
+    okQc.setQueryData(["engine-report", "p1", "r2", "a2"], {
+      terminal: true,
+      elapsed_s: 45,
+      stages: ["mesh", "flatten"],
+      warnings: [],
+      errors: [],
+    });
+    const okHtml = renderWithQuery(
+      <ProjectProvider>
+        <NativeRunMonitor projectId="p1" runId="r2" title="Flattening job" />
+      </ProjectProvider>,
+      okQc,
+    );
+    assert.ok(okHtml.includes("SUCCEEDED"));
+    assert.ok(okHtml.includes("Verified result JSON"));
+    assert.ok(okHtml.includes("flatten"));
+    assert.ok(!okHtml.includes("Request stop"));
   } finally {
     env.restore();
   }

@@ -158,9 +158,14 @@ export interface MembershipUpdate {
 }
 
 export interface MeshFlattenCreate {
-  run_id: string;
-  solver?: "native" | "slim" | "lscm";
-  scope?: "sheet" | "patches";
+  run_id?: string | null;
+  product?: string | null;
+  mesh_revision_id?: string | null;
+  ct_revision_id?: string | null;
+  flattening?: "cuda-slim" | "fibre-slim" | "slim" | "lscm";
+  pitch_um?: number;
+  offsets_um?: Array<number> | null;
+  frame?: string;
 }
 
 export interface MeshGeometryDeclare {

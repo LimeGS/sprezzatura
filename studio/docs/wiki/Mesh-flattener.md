@@ -1,29 +1,38 @@
 # Mesh flattener
 
-Sidebar → **Mesh flattener** (`/mesh-flattener`). Flattens the meshes of a finished [[Mesh extractor]] run and
-exports flattened sheets (**TIFXYZ**) with the CT render. It runs as its own job; the source meshes are never
-modified.
+Sidebar → **Mesh flattener** (`/mesh-flattener`). Flattens an `.obj` mesh directly through the native C++
+`sprezzatura` engine (`operation: "run"`), without invoking the `winding-field` Python CLI. It runs as its own
+engine job; the source mesh is never modified.
 
 ## Steps
 
-1. **Mesh extraction**: pick a finished (Completed or Partial) Mesh extractor run. Every level's OBJ is flattened.
-2. **Flattening**:
+1. **Source mesh**: pick either:
+   - a succeeded or paused native C++ engine run and one of its `.obj` products (`engine:<run_id>/<product>`), or
+   - a registered `.obj` `mesh` asset revision from [[Assets]].
+2. **Optional CT texture volume**: pick a registered CT revision to sample `offsets_um` (in µm) onto the flattened
+   sheet.
+3. **Flattening options**:
 
-| Flattening algorithm | Variable sent | Domain | Recipe used |
-|---|---|---|---|
-| Native sheet · CUDA SLIM (FP64) | `solver=native` | Whole sheet | `export.sheets.native` |
-| Experimental · LSCM matrix | `solver=lscm` | Whole sheet or patches | Explicit LSCM with the selected scope |
+| Mode | Description |
+|---|---|
+| `slim` | CPU SLIM flattening in `sprezzatura` |
+| `lscm` | CPU LSCM flattening in `sprezzatura` |
+| `fibre-slim` | Fibre-aligned SLIM (pins `surface_cuda` when configured on the worker) |
+| `cuda-slim` | CUDA SLIM (requires `cudss` or `surface_cuda` configured on the C++ worker) |
 
-3. **Launch**. Studio fills `source` (the field run's original CT), `voxel_um` and `mesh_bundle`. The page
-then shows the flattening job and its outputs.
+Set `pitch_um` (default `19.2`) and `frame` (default `native/mesh`).
 
-The native sheet route uses FP64 CUDA SLIM. LSCM runs on CPU. Studio rejects new matrix SLIM requests with `FLATTEN_BACKEND_UNSUPPORTED`.
+4. **Launch**. Studio submits `POST /v1/projects/{project_id}/mesh-flatten` (MCP `flatten_mesh`), which queues a
+   native C++ engine run and opens the live `NativeRunMonitor` view.
 
-API: `POST /v1/projects/{project_id}/mesh-flatten` with `{"run_id": "<extraction run>", "solver": "native",
-"scope": "sheet"}` (MCP `flatten_mesh`).
+API body (`POST /v1/projects/{project_id}/mesh-flatten`):
 
-Errors: `MESH_NOT_READY` (the extraction has not finished or has no receipt), `FLATTEN_CT_UNAVAILABLE` (the original
-CT of the field run is not available), `FLATTEN_RUNTIME_UNAVAILABLE` (SLIM needs the CUDA FP64 solver and cuDSS in the CLI
-image), `FLATTEN_OPTIONS_INVALID`.
+```json
+{"run_id": "<32-hex engine run id>", "product": "mesh.obj", "flattening": "slim", "pitch_um": 19.2, "frame": "native/mesh"}
+```
 
-Every `export-sheets` variable: [Export](Recipes-Export).
+or pass `"mesh_revision_id": "<asset revision id>"` instead of `run_id` / `product`.
+
+Errors: `FLATTEN_SOURCE_INVALID` (must supply exactly one of `run_id` or `mesh_revision_id`), `ENGINE_NOT_FOUND`,
+`MESH_NOT_READY` (engine run not succeeded/paused or has no matching `.obj` product), `FLATTEN_RUNTIME_UNAVAILABLE`
+(`cuda-slim` requested without `cudss`/`surface_cuda` configured), `FLATTEN_OPTIONS_INVALID`.

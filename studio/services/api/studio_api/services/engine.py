@@ -65,22 +65,26 @@ def _revision_file(path: Path, expected: int):
         yield source
 
 
-def _stage_file(path: Path, destination: Path, expected: int) -> str:
+def _stage_stream(source, destination: Path, expected_size: int) -> str:
     sha = hashlib.sha256()
-    with _revision_file(path, expected) as source:
-        with destination.open("xb") as target:
-            size = 0
-            while block := source.read(1 << 20):
-                size += len(block)
-                if size > expected:
-                    raise invalid("Revision size changed")
-                sha.update(block)
-                target.write(block)
-            if size != expected:
-                raise invalid("Revision size changed")
-            target.flush()
-            os.fsync(target.fileno())
+    with destination.open("xb") as target:
+        size = 0
+        while block := source.read(1 << 20):
+            size += len(block)
+            if size > expected_size:
+                raise invalid("Input size changed")
+            sha.update(block)
+            target.write(block)
+        if size != expected_size:
+            raise invalid("Input size changed")
+        target.flush()
+        os.fsync(target.fileno())
     return sha.hexdigest()
+
+
+def _stage_file(path: Path, destination: Path, expected: int) -> str:
+    with _revision_file(path, expected) as source:
+        return _stage_stream(source, destination, expected)
 
 
 def _document_names(recipe):
@@ -147,6 +151,10 @@ def stage_inputs(session, project_id, work, bindings, rows_session=None):
         }:
             raise invalid("Bind a distinct local data name to each revision")
         prior = name == rows_session and re.fullmatch(r"wfrows:[0-9a-f]{32}", revision_id)
+        engine_match = (
+            None if prior else re.fullmatch(r"engine:([0-9a-f]{32})/([A-Za-z0-9][A-Za-z0-9_.~-]{0,255})", revision_id)
+        )
+        engine_ref = None
         if prior:
             parent = project_dir(project_id) / revision_id[7:]
             state = queue().status(parent)
@@ -158,6 +166,26 @@ def stage_inputs(session, project_id, work, bindings, rows_session=None):
             tree = True
             expected = state["session_sha256"]
             size = sum(n for _, _, n in _tree_files(path, max_bytes=settings().max_import_bytes))
+        elif engine_match:
+            parent_run_id, product_name = engine_match.groups()
+            if ".." in product_name:
+                raise invalid("Invalid native engine product name")
+            parent = project_dir(project_id) / parent_run_id
+            if not (parent / "current.json").is_file():
+                raise ApiError(404, "ENGINE_NOT_FOUND", "Unknown native run")
+            state = queue().status(parent)
+            if state["status"] not in {"SUCCEEDED", "PAUSED"} or product_name not in (state.get("products") or {}):
+                raise invalid("Expected a completed native engine product")
+            stream, expected = queue().open_product(parent, product_name)
+            try:
+                size = os.fstat(stream.fileno()).st_size
+            finally:
+                stream.close()
+            path = parent
+            tree = False
+            engine_ref = (parent, product_name)
+        elif revision_id.startswith("engine:"):
+            raise invalid("Invalid native engine product reference")
         else:
             path = resolve_revision_path(session, project_id, revision_id)
             revision = session.get(ResourceRevision, revision_id)
@@ -166,7 +194,7 @@ def stage_inputs(session, project_id, work, bindings, rows_session=None):
                 raise invalid("Revision type differs from the recorded file or directory")
             expected, size = revision.content_sha256, revision.bytes
         if not tree and (
-            not path.is_file()
+            (engine_ref is None and not path.is_file())
             or not re.fullmatch(
                 r".+\.(npy|npz|bin|tif|tiff|obj|ply|json|afv|sqlite|db|rows|wfrows|wfseed|safetensors|pt|pth|ckpt)",
                 name,
@@ -178,9 +206,9 @@ def stage_inputs(session, project_id, work, bindings, rows_session=None):
             raise invalid("Expected bounded local revisions without links")
         if total > available:
             raise ApiError(409, "INSUFFICIENT_STORAGE", "Insufficient unreserved space for native inputs")
-        inputs.append((name, path, expected, size, tree, prior))
+        inputs.append((name, path, expected, size, tree, prior, engine_ref))
     remaining = MAX_WALK_FILES
-    for name, path, expected, length, tree, prior in inputs:
+    for name, path, expected, length, tree, prior, engine_ref in inputs:
         destination = work / name
         if tree:
             make_directory(destination)
@@ -213,6 +241,18 @@ def stage_inputs(session, project_id, work, bindings, rows_session=None):
             index = work.parent / f"{name}.members.json"
             reserve_entry(index, len(inventory))
             write(index, inventory)
+        elif engine_ref is not None:
+            if not remaining:
+                raise invalid("Exceeded the native file limit")
+            remaining -= 1
+            reserve_entry(destination, length)
+            stream, stream_expected = queue().open_product(*engine_ref)
+            try:
+                if stream_expected != expected:
+                    raise invalid("Engine product checksum changed")
+                actual = _stage_stream(stream, destination, length)
+            finally:
+                stream.close()
         else:
             if not remaining:
                 raise invalid("Exceeded the native file limit")

@@ -1,4 +1,4 @@
-import type { Plan } from "../api/types";
+import type { MeshSource, Plan } from "../api/types";
 
 export function numbers(raw: string, label = "Values"): number[] {
   if (!raw.trim() || raw.split(",").some((part) => !part.trim()))
@@ -76,4 +76,152 @@ export const EXECUTION_LABELS: Record<keyof typeof EXECUTION_DEFAULTS, string> =
 
 export function expiresAt(plan: Pick<Plan, "expires_at">): number {
   return Date.parse(/[Zz]|[+-]\d\d:\d\d$/.test(plan.expires_at) ? plan.expires_at : `${plan.expires_at}Z`);
+}
+
+export type NativeFlatteningMode = "cuda-slim" | "fibre-slim" | "slim" | "lscm";
+export type NativeExtractorMode = "surface-nets" | "tetra";
+
+export interface NativeExtractionInput {
+  source: MeshSource;
+  geometry: {
+    frame: string;
+    voxel_um: number;
+    origin_xyz: number[];
+    spacing_xyz: number[];
+    shape_zyx: number[];
+    sheet_step: number;
+  };
+  levels: number[];
+  extractor: NativeExtractorMode;
+  chain: boolean;
+  sheetLock: boolean;
+  flattening: NativeFlatteningMode;
+  pitchUm: number;
+  ctRevisionId?: string;
+  cudssSha256?: string;
+  surfaceCudaSha256?: string;
+  cudssAuthorized?: boolean;
+  surfaceCudaAuthorized?: boolean;
+  onlineFetchAuthorized?: boolean;
+}
+
+export interface NativeExtractionPayload {
+  operation: "run" | "sheets" | "extract-sheet";
+  inputs: Record<string, string>;
+  recipe: Record<string, unknown>;
+  until?: "mesh";
+}
+
+function fieldInputBinding(source: MeshSource): string {
+  return source.id.startsWith("asset:") ? source.id.slice("asset:".length) : source.id;
+}
+
+export function buildNativeExtractionSubmission(input: NativeExtractionInput): NativeExtractionPayload {
+  const { source, geometry, levels, extractor, chain, sheetLock, flattening, pitchUm } = input;
+  if (!levels.length) throw new Error("Select at least one winding level.");
+  if (!Number.isFinite(pitchUm) || pitchUm <= 0) throw new Error("Pixel pitch must be a positive finite number.");
+
+  const inputs: Record<string, string> = {};
+  if (input.ctRevisionId) {
+    inputs["ct.npy"] = input.ctRevisionId;
+  }
+
+  if (source.kind === "zarr" || sheetLock) {
+    if (levels.length > 1) {
+      throw new Error(
+        "Multi-level extract-sheet requires turn configuration; select a single level or uncheck sheet-lock.",
+      );
+    }
+    if (flattening !== "fibre-slim") {
+      throw new Error("extract-sheet supports fibre-slim only; uncheck sheet-lock or choose Fibre-aligned SLIM.");
+    }
+    if (source.kind === "zarr") {
+      if (!source.url) throw new Error("Streamed Zarr source is missing its URL descriptor.");
+      if (!input.onlineFetchAuthorized) {
+        throw new Error("Remote Zarr streaming requires online fetch authorization on the C++ worker.");
+      }
+    } else {
+      inputs["field.npy"] = fieldInputBinding(source);
+    }
+    const recipe: Record<string, unknown> = {
+      schema: "sprezzatura-sheet-extract-v1",
+      field: source.kind === "zarr" ? { url: source.url, cache_dir: "zarr-cache", online: true } : "field.npy",
+      grid: {
+        origin_xyz: geometry.origin_xyz,
+        spacing_xyz: geometry.spacing_xyz,
+      },
+      sheet_step: geometry.sheet_step,
+      sheet_lock: sheetLock,
+      pitch_um: pitchUm,
+      flattening: "fibre-slim",
+      level: levels[0],
+    };
+    if (input.surfaceCudaAuthorized && input.surfaceCudaSha256) {
+      recipe.surface_cuda = input.surfaceCudaSha256;
+    }
+    if (input.ctRevisionId) recipe.ct = "ct.npy";
+    return { operation: "extract-sheet", inputs, recipe };
+  }
+
+  inputs["field.npy"] = fieldInputBinding(source);
+  const surface: Record<string, unknown> = {
+    extractor,
+    pitch_um: pitchUm,
+  };
+  if (chain) {
+    surface.flattening = flattening;
+    if (flattening === "cuda-slim") {
+      if (input.cudssAuthorized && input.cudssSha256) surface.cudss = input.cudssSha256;
+      else if (input.surfaceCudaAuthorized && input.surfaceCudaSha256) surface.surface_cuda = input.surfaceCudaSha256;
+      else throw new Error("CUDA SLIM is not authorized on this C++ worker.");
+    } else if (flattening === "fibre-slim" && input.surfaceCudaAuthorized && input.surfaceCudaSha256) {
+      surface.surface_cuda = input.surfaceCudaSha256;
+    }
+    if (input.ctRevisionId) surface.offsets_um = [0.0];
+  } else {
+    surface.flattening = "lscm";
+  }
+
+  if (levels.length > 1) {
+    if (!chain) throw new Error("Multi-level mesh extraction without flattening requires sheet-lock (extract-sheet).");
+    if (!input.ctRevisionId) throw new Error("Multi-level C++ sheets extraction requires a CT volume revision.");
+    surface.levels = [...levels].sort((a, b) => a - b);
+    const recipe: Record<string, unknown> = {
+      schema: "sprezzatura-native-v1",
+      frame: geometry.frame,
+      calibration: "mesh-extractor",
+      sheet_step: geometry.sheet_step,
+      grid: {
+        shape_zyx: geometry.shape_zyx,
+        origin_xyz: geometry.origin_xyz,
+        spacing_xyz: geometry.spacing_xyz,
+      },
+      field: "field.npy",
+      ct: "ct.npy",
+      surface,
+    };
+    return { operation: "sheets", inputs, recipe };
+  }
+
+  surface.level = levels[0];
+  const recipe: Record<string, unknown> = {
+    schema: "sprezzatura-native-v1",
+    frame: geometry.frame,
+    calibration: "mesh-extractor",
+    sheet_step: geometry.sheet_step,
+    grid: {
+      shape_zyx: geometry.shape_zyx,
+      origin_xyz: geometry.origin_xyz,
+      spacing_xyz: geometry.spacing_xyz,
+    },
+    field: "field.npy",
+    ...(input.ctRevisionId ? { ct: "ct.npy" } : {}),
+    surface,
+  };
+  return {
+    operation: "run",
+    inputs,
+    recipe,
+    ...(chain ? {} : { until: "mesh" }),
+  };
 }

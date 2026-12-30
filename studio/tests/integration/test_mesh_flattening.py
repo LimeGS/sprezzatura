@@ -1,247 +1,274 @@
-"""Mesh extraction can chain a Studio-configured flattening export."""
+"""Native C++ sprezzatura mesh flattening submission and real C++ end-to-end execution."""
 
 from __future__ import annotations
 
+import hashlib
 import json
+import os
+import subprocess
 from pathlib import Path
 
+import numpy as np
 import pytest
 from studio_api.db import SessionLocal
-from studio_api.models import Attempt, Run
+from studio_api.models import Resource, ResourceLocation, ResourceRevision
+from studio_api.services import engine as engine_service
+from studio_api.settings import settings
+from test_mesh_extraction import make_engine_run
 
 
-def flatten_request(source, **followups):
-    from test_mesh_extraction import request
-
-    body = request(source)
-    body["parameters"]["followups"] = followups
-    return body
-
-
-def test_followups_require_flatten_before_tifxyz(client, headers, project_id):
-    from test_mesh_extraction import asset
-
-    source, _ = asset(project_id)
-    body = flatten_request(source, flatten=False, tifxyz=True)
-    response = client.post(f"/v1/projects/{project_id}/plans", headers=headers, json=body)
-    assert response.status_code == 422, response.text
-    assert response.json()["error"]["code"] == "MESH_FOLLOWUPS_INVALID"
-
-
-def test_completed_mesh_creates_the_export_run_with_a_studio_config(client, headers, project_id, worker, monkeypatch):
-    from studio_adapters.mesh_extract import run_mesh
-    from studio_api.services import capabilities, flattening
-    from test_mesh_extraction import asset, claim
-
-    monkeypatch.setattr(capabilities, "cuda_slim_sha256", lambda: None)
-    source, _ = asset(project_id)
-    body = flatten_request(source, flatten=True, tifxyz=True, solver="lscm", scope="sheet")
-    created = client.post(
-        f"/v1/projects/{project_id}/runs",
-        headers={**headers, "Idempotency-Key": "flatten-once"},
-        json={**body, "name": "Flatten chain"},
-    )
-    assert created.status_code == 202, created.text
-    run = created.json()
-    assignment = claim(client, worker)
+def _register_asset(project_id: str, path: Path, kind: str, name: str, meta: dict) -> str:
+    data = path.read_bytes()
+    sha = hashlib.sha256(data).hexdigest()
     with SessionLocal() as session:
-        config = session.get(Run, run["id"]).frozen_request["config"]
-    run_mesh(config, assignment["output_path"])
-    monkeypatch.setattr(flattening, "ct_source", lambda session, source_run: ("https://example.org/ct.zarr", 8.64))
-    response = client.post(
-        f"/v1/workers/attempts/{assignment['attempt_id']}/complete", headers=worker, json={"exit_code": 0}
-    )
-    assert response.status_code == 200, response.text
-    assert response.json()["run_state"] == "COMPLETED"
-
-    with SessionLocal() as session:
-        attempt = session.get(Attempt, assignment["attempt_id"])
-        record = (attempt.supervisor or {})["followups"]
-        assert record["status"] == "created", record
-        export = session.get(Run, record["run_id"])
-        parameters = export.request["parameters"]
-        assert parameters["flattening_solver"] == "lscm" and parameters["scope"] == "sheet"
-        assert "export_tifxyz" not in parameters  # CLI 2.0 always writes TIFXYZ
-        assert parameters["source"] == "https://example.org/ct.zarr" and parameters["voxel_um"] == 8.64
-        assert parameters["mesh_bundle"].endswith("cli-output")
-        matrix = json.loads(Path(parameters["flattening_config"]).read_text())
-        assert matrix["output_frame"]["voxel_um"] == 1
-        assert matrix["pitch_um"] == 19.2 and matrix["disk_reserve_gib"] == 8
-        assert "app_run" not in matrix
-        assert export.state == "QUEUED"
-
-
-def test_mesh_without_a_ct_source_records_why_flattening_was_not_created(
-    client, headers, project_id, worker, monkeypatch
-):
-    from studio_adapters.mesh_extract import run_mesh
-    from studio_api.services import capabilities
-    from test_mesh_extraction import asset, claim
-
-    monkeypatch.setattr(capabilities, "cuda_slim_sha256", lambda: "1" * 64)
-    source, _ = asset(project_id)
-    body = flatten_request(source, flatten=True)
-    created = client.post(
-        f"/v1/projects/{project_id}/runs",
-        headers={**headers, "Idempotency-Key": "flatten-no-ct"},
-        json={**body, "name": "Flatten without CT"},
-    )
-    assert created.status_code == 202, created.text
-    assignment = claim(client, worker)
-    with SessionLocal() as session:
-        config = session.get(Run, created.json()["id"]).frozen_request["config"]
-    run_mesh(config, assignment["output_path"])
-    response = client.post(
-        f"/v1/workers/attempts/{assignment['attempt_id']}/complete", headers=worker, json={"exit_code": 0}
-    )
-    assert response.status_code == 200 and response.json()["run_state"] == "COMPLETED"
-    with SessionLocal() as session:
-        record = (session.get(Attempt, assignment["attempt_id"]).supervisor or {})["followups"]
-        assert record["status"] == "failed" and "original CT" in record["reason"]
+        resource = Resource(project_id=project_id, name=name, kind=kind, status="AVAILABLE", created_by="dev")
+        session.add(resource)
+        session.flush()
+        revision = ResourceRevision(
+            resource_id=resource.id,
+            revision_no=1,
+            content_sha256=sha,
+            bytes=len(data),
+            scientific_meta={"resource_kind": kind, "verification_scope": "FULL_FILE_SHA256", **meta},
+            created_by="dev",
+        )
+        session.add(revision)
+        session.flush()
+        session.add(
+            ResourceLocation(
+                revision_id=revision.id,
+                path=str(path),
+                size=len(data),
+                is_managed=True,
+                read_only=True,
+                verified_sha256=sha,
+            )
+        )
+        session.commit()
+        return revision.id
 
 
-def test_config_is_content_addressed_and_rejects_missing_frame(tmp_path):
-    from studio_api.errors import ApiError
-    from studio_api.services import flattening
+def test_flatten_mesh_validation_and_error_codes(client, headers, project_id, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings(), "data_root", tmp_path)
+    monkeypatch.setattr(settings(), "engine_sha256", "a" * 64)
+    monkeypatch.setattr(settings(), "engine_cudss_sha256", None)
+    monkeypatch.setattr(settings(), "engine_surface_cuda_sha256", None)
+    (tmp_path / "engine").mkdir(mode=0o700, exist_ok=True)
+    other = client.post("/v1/projects", headers=headers, json={"name": "OtherF", "slug": "other-flat"}).json()["id"]
 
-    value = flattening.config({"frame": "frame", "origin_xyz": [0, 0, 1.5], "voxel_um": 1.0})
-    first = flattening.publish(value, tmp_path)
-    second = flattening.publish(value, tmp_path)
-    assert first == second and first.parent.name == "flattening-configs"
-    assert json.loads(first.read_text())["output_frame"]["origin_xyz_um"] == [0, 0, 1.5]
-    with pytest.raises(ApiError):
-        flattening.config({"frame": "", "origin_xyz": [0, 0, 0], "voxel_um": 1.0})
+    ok_id = "1" * 32
+    no_obj_id = "2" * 32
+    running_id = "3" * 32
+    other_id = "4" * 32
+    obj_path = tmp_path / "mesh.obj"
+    obj_path.write_bytes(b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    raw = obj_path.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    make_engine_run(project_id, ok_id, status="SUCCEEDED", products={"mesh.obj": raw})
+    make_engine_run(project_id, no_obj_id, status="SUCCEEDED", products={"field.npy": b"abc"})
+    make_engine_run(project_id, running_id, status="RUNNING", products={"mesh.obj": raw})
+    make_engine_run(other, other_id, status="SUCCEEDED", products={"mesh.obj": raw})
 
+    class FakeQueue:
+        def status(self, folder):
+            return {
+                ok_id: {"status": "SUCCEEDED", "products": {"mesh.obj": sha}},
+                no_obj_id: {"status": "SUCCEEDED", "products": {"field.npy": sha}},
+                running_id: {"status": "RUNNING", "products": {"mesh.obj": sha}},
+                other_id: {"status": "SUCCEEDED", "products": {"mesh.obj": sha}},
+            }[folder.name]
 
-def completed_mesh(client, headers, project_id, worker, key):
-    from studio_adapters.mesh_extract import run_mesh
-    from test_mesh_extraction import asset, claim, request
-
-    source, _ = asset(project_id)
-    created = client.post(
-        f"/v1/projects/{project_id}/runs",
-        headers={**headers, "Idempotency-Key": key},
-        json={**request(source), "name": "Extract only"},
-    )
-    assert created.status_code == 202, created.text
-    assignment = claim(client, worker)
-    with SessionLocal() as session:
-        config = session.get(Run, created.json()["id"]).frozen_request["config"]
-    run_mesh(config, assignment["output_path"])
-    response = client.post(
-        f"/v1/workers/attempts/{assignment['attempt_id']}/complete", headers=worker, json={"exit_code": 0}
-    )
-    assert response.status_code == 200 and response.json()["run_state"] == "COMPLETED", response.text
-    return created.json()["id"]
-
-
-def test_standalone_flattener_flattens_a_finished_extraction(client, headers, project_id, worker, monkeypatch):
-    from studio_api.services import flattening
-
-    mesh_run = completed_mesh(client, headers, project_id, worker, "extract-then-flatten")
-    monkeypatch.setattr(flattening, "ct_source", lambda session, source_run: ("https://example.org/ct.zarr", 8.64))
-    body = {"run_id": mesh_run, "solver": "lscm", "scope": "patches"}
+    monkeypatch.setattr(engine_service, "queue", lambda: FakeQueue())
     url = f"/v1/projects/{project_id}/mesh-flatten"
-    first = client.post(url, headers={**headers, "Idempotency-Key": "flatten-standalone"}, json=body)
-    assert first.status_code == 202, first.text
-    again = client.post(url, headers={**headers, "Idempotency-Key": "flatten-standalone"}, json=body)
-    assert again.status_code == 202 and again.json()["id"] == first.json()["id"]
-    with SessionLocal() as session:
-        export = session.get(Run, first.json()["id"])
-        parameters = export.request["parameters"]
-        assert export.state == "QUEUED"
-        assert parameters["flattening_solver"] == "lscm" and parameters["scope"] == "patches"
-        assert "export_tifxyz" not in parameters and parameters["mesh_bundle"].endswith("cli-output")
-        assert "app_run" not in json.loads(Path(parameters["flattening_config"]).read_text())
+    mesh_rev = _register_asset(project_id, obj_path, "mesh", "sample.obj", {"inspection": {"kind": "mesh_obj"}})
+
+    assert client.post(url, headers=headers, json={}).status_code == 422
+    both = client.post(url, headers=headers, json={"run_id": ok_id, "mesh_revision_id": mesh_rev})
+    assert both.status_code == 422 and both.json()["error"]["code"] == "FLATTEN_SOURCE_INVALID"
+    bad_id = client.post(url, headers=headers, json={"run_id": "nope"})
+    assert bad_id.status_code == 422
+    prod_asset = client.post(url, headers=headers, json={"mesh_revision_id": mesh_rev, "product": "mesh.obj"})
+    assert prod_asset.status_code == 422 and prod_asset.json()["error"]["code"] == "FLATTEN_SOURCE_INVALID"
+    missing = client.post(url, headers=headers, json={"run_id": "9" * 32})
+    assert missing.status_code == 404 and missing.json()["error"]["code"] == "ENGINE_NOT_FOUND"
+    cross = client.post(url, headers=headers, json={"run_id": other_id})
+    assert cross.status_code == 404 and cross.json()["error"]["code"] == "ENGINE_NOT_FOUND"
+    not_ready = client.post(url, headers=headers, json={"run_id": running_id})
+    assert not_ready.status_code == 409 and not_ready.json()["error"]["code"] == "MESH_NOT_READY"
+    no_obj = client.post(url, headers=headers, json={"run_id": no_obj_id})
+    assert no_obj.status_code == 409 and no_obj.json()["error"]["code"] == "MESH_NOT_READY"
+    bad_prod = client.post(url, headers=headers, json={"run_id": ok_id, "product": "absent.obj"})
+    assert bad_prod.status_code == 404 and bad_prod.json()["error"]["code"] == "MESH_NOT_READY"
+    no_ct_offsets = client.post(url, headers=headers, json={"run_id": ok_id, "offsets_um": [0.0]})
+    assert no_ct_offsets.status_code == 422 and no_ct_offsets.json()["error"]["code"] == "FLATTEN_OPTIONS_INVALID"
+    no_cuda = client.post(url, headers=headers, json={"run_id": ok_id, "flattening": "cuda-slim"})
+    assert no_cuda.status_code == 409 and no_cuda.json()["error"]["code"] == "FLATTEN_RUNTIME_UNAVAILABLE"
+    field_path = tmp_path / "wrong-kind.npy"
+    np.save(field_path, np.zeros((4, 4, 4), dtype="float32"))
+    wrong_mesh_rev = _register_asset(
+        project_id, field_path, "field_array", "not-a-mesh.npy", {"inspection": {"kind": "npy", "shape": [4, 4, 4]}}
+    )
+    bad_kind = client.post(url, headers=headers, json={"mesh_revision_id": wrong_mesh_rev})
+    assert bad_kind.status_code == 422 and bad_kind.json()["error"]["code"] == "FLATTEN_SOURCE_INVALID"
+    bad_ct = client.post(url, headers=headers, json={"mesh_revision_id": mesh_rev, "ct_revision_id": mesh_rev})
+    assert bad_ct.status_code == 422 and bad_ct.json()["error"]["code"] == "FLATTEN_OPTIONS_INVALID"
 
 
-def test_flattener_defaults_to_the_cli_default_sheet_route(client, headers, project_id, worker, monkeypatch):
-    from studio_api.services import capabilities, flattening
+def test_flatten_mesh_dispatches_pins_asset_ct_and_is_idempotent(client, headers, project_id, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings(), "data_root", tmp_path)
+    monkeypatch.setattr(settings(), "engine_sha256", "a" * 64)
+    monkeypatch.setattr(settings(), "engine_cudss_sha256", "c" * 64)
+    monkeypatch.setattr(settings(), "engine_surface_cuda_sha256", "d" * 64)
+    monkeypatch.setattr(settings(), "native_only", True)
+    (tmp_path / "engine").mkdir(mode=0o700, exist_ok=True)
 
-    monkeypatch.setattr(capabilities, "cuda_slim_sha256", lambda: "1" * 64)
-    mesh_run = completed_mesh(client, headers, project_id, worker, "extract-then-default")
-    monkeypatch.setattr(flattening, "ct_source", lambda session, source_run: ("https://example.org/ct.zarr", 8.64))
+    obj_path = tmp_path / "sample.obj"
+    obj_path.write_bytes(b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    ct_path = tmp_path / "ct.npy"
+    np.save(ct_path, np.zeros((4, 4, 4), dtype="uint8"))
+    mesh_rev = _register_asset(project_id, obj_path, "mesh", "sample.obj", {"inspection": {"kind": "mesh_obj"}})
+    ct_rev = _register_asset(
+        project_id,
+        ct_path,
+        "ct",
+        "sample-ct.npy",
+        {
+            "inspection": {
+                "kind": "npy",
+                "shape": [4, 4, 4],
+                "geometry": {"origin_xyz": [1.0, 2.0, 3.0], "spacing_xyz": [9.0, 9.0, 9.0]},
+            }
+        },
+    )
+
+    captured: list[tuple] = []
+
+    def fake_start(start_payload, context, session, idempotency_key):
+        captured.append((start_payload, idempotency_key))
+        return {"run_id": "f" * 32, "status": "QUEUED", "operation": start_payload.operation}
+
+    monkeypatch.setattr(engine_service, "start", fake_start)
     url = f"/v1/projects/{project_id}/mesh-flatten"
-    created = client.post(url, headers={**headers, "Idempotency-Key": "flatten-default"}, json={"run_id": mesh_run})
-    assert created.status_code == 202, created.text
-    with SessionLocal() as session:
-        export = session.get(Run, created.json()["id"])
-        parameters = export.request["parameters"]
-        assert export.request["recipe_id"] == flattening.NATIVE_RECIPE
-        # No matrix selection and no matrix config: export-sheets takes its default route.
-        assert not {"flattening_solver", "scope", "flattening_method", "flattening_config"} & set(parameters)
-        assert parameters["source"] == "https://example.org/ct.zarr" and parameters["voxel_um"] == 8.64
-    from test_mesh_extraction import claim
 
-    assignment = claim(client, worker)
-    assert assignment["env"]["STUDIO_CUDA_SLIM_SHA256"] == "1" * 64
-    refused = client.post(url, headers=headers, json={"run_id": mesh_run, "solver": "native", "scope": "patches"})
-    assert refused.status_code == 422
-
-
-def test_standalone_flattener_refuses_runs_it_cannot_flatten(client, headers, project_id, worker):
-    mesh_run = completed_mesh(client, headers, project_id, worker, "extract-no-ct")
-    url = f"/v1/projects/{project_id}/mesh-flatten"
-    missing = client.post(url, headers=headers, json={"run_id": "nope"})
-    assert missing.status_code == 404
-    invalid = client.post(url, headers=headers, json={"run_id": mesh_run, "solver": "arap"})
-    assert invalid.status_code == 422
-    legacy = client.post(url, headers=headers, json={"run_id": mesh_run, "tifxyz": False})
-    assert legacy.status_code == 422
-    no_ct = client.post(url, headers=headers, json={"run_id": mesh_run, "solver": "lscm"})
-    assert no_ct.status_code == 409 and no_ct.json()["error"]["code"] == "FLATTEN_CT_UNAVAILABLE"
-
-
-def test_follow_up_always_exports_tifxyz(client, headers, project_id, worker, monkeypatch):
-    from studio_adapters.mesh_extract import run_mesh
-    from studio_api.services import flattening
-    from test_mesh_extraction import asset, claim
-
-    source, _ = asset(project_id)
-    created = client.post(
-        f"/v1/projects/{project_id}/runs",
-        headers={**headers, "Idempotency-Key": "flatten-no-tif"},
-        json={**flatten_request(source, flatten=True, tifxyz=False, solver="lscm"), "name": "Chain"},
+    r1 = client.post(
+        url,
+        headers={**headers, "Idempotency-Key": "flat-1"},
+        json={
+            "mesh_revision_id": mesh_rev,
+            "ct_revision_id": ct_rev,
+            "flattening": "cuda-slim",
+            "pitch_um": 12.5,
+            "offsets_um": [-8.0, 0.0, 8.0],
+            "frame": "pherc/turn-1",
+        },
     )
-    assert created.status_code == 202, created.text
-    assignment = claim(client, worker)
-    with SessionLocal() as session:
-        config = session.get(Run, created.json()["id"]).frozen_request["config"]
-    run_mesh(config, assignment["output_path"])
-    monkeypatch.setattr(flattening, "ct_source", lambda session, source_run: ("https://example.org/ct.zarr", 8.64))
-    response = client.post(
-        f"/v1/workers/attempts/{assignment['attempt_id']}/complete", headers=worker, json={"exit_code": 0}
+    assert r1.status_code == 202, r1.text
+    payload1, key1 = captured[-1]
+    assert key1 == "flat-1"
+    assert payload1.operation == "run"
+    assert payload1.inputs == {"mesh.obj": mesh_rev, "ct.npy": ct_rev}
+    assert payload1.recipe["frame"] == "pherc/turn-1"
+    assert payload1.recipe["ct"] == "ct.npy"
+    assert payload1.recipe["grid"] == {
+        "shape_zyx": [4, 4, 4],
+        "origin_xyz": [1.0, 2.0, 3.0],
+        "spacing_xyz": [9.0, 9.0, 9.0],
+    }
+    assert payload1.recipe["surface"] == {
+        "flattening": "cuda-slim",
+        "pitch_um": 12.5,
+        "cudss": "c" * 64,
+        "offsets_um": [-8.0, 0.0, 8.0],
+    }
+
+    r2 = client.post(
+        url,
+        headers={**headers, "Idempotency-Key": "flat-2"},
+        json={"mesh_revision_id": mesh_rev, "flattening": "fibre-slim"},
     )
-    assert response.status_code == 200, response.text
-    with SessionLocal() as session:
-        record = (session.get(Attempt, assignment["attempt_id"]).supervisor or {})["followups"]
-        assert record["status"] == "created", record
-        assert "export_tifxyz" not in session.get(Run, record["run_id"]).request["parameters"]
+    assert r2.status_code == 202, r2.text
+    assert captured[-1][0].recipe["surface"]["surface_cuda"] == "d" * 64
 
 
-def test_mesh_cpu_with_historical_flatboi_refuses_native_slim(client, headers, project_id, monkeypatch):
-    from studio_api.services import capabilities
-    from test_mesh_extraction import asset
+def test_real_cpp_extract_then_mesh_flatten_end_to_end(client, headers, project_id, monkeypatch, tmp_path):
+    engine_env = os.environ.get("STUDIO_TEST_ENGINE", "")
+    if not engine_env:
+        pytest.skip("STUDIO_TEST_ENGINE is not configured")
+    binary = Path(engine_env).resolve(strict=True)
+    monkeypatch.setattr(settings(), "data_root", tmp_path)
+    monkeypatch.setattr(settings(), "engine_sha256", hashlib.sha256(binary.read_bytes()).hexdigest())
+    monkeypatch.setattr(settings(), "engine_cudss_sha256", None)
+    monkeypatch.setattr(settings(), "engine_surface_cuda_sha256", None)
+    monkeypatch.setattr(settings(), "native_only", True)
+    settings().ensure_directories()
+    root = tmp_path / "engine"
+    root.mkdir(mode=0o700)
+    worker_env = {"PATH": "/nonexistent", "HOME": str(tmp_path)}
 
-    source, _ = asset(project_id)
-    monkeypatch.setattr(capabilities, "runtime", lambda: {"flatboi": "/historical/AppRun", "gpus": []})
-    response = client.post(
-        f"/v1/projects/{project_id}/plans", headers=headers, json=flatten_request(source, flatten=True)
+    def tick(expected: int = 0) -> dict:
+        proc = subprocess.run(
+            [str(binary), "worker", "--root", str(root), "--queue", "pending", "--once"],
+            capture_output=True,
+            timeout=60,
+            env=worker_env,
+        )
+        assert proc.returncode == expected, (proc.stdout, proc.stderr)
+        return json.loads(proc.stdout)
+
+    assert tick()["status"] == "IDLE"
+
+    field_path = tmp_path / "field.npy"
+    np.save(field_path, np.indices((8, 8, 8))[2].astype("float32"))
+    field_rev = _register_asset(
+        project_id,
+        field_path,
+        "field_array",
+        "synthetic-field.npy",
+        {"inspection": {"kind": "npy", "shape": [8, 8, 8], "dtype": "float32"}},
     )
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "FLATTEN_RUNTIME_UNAVAILABLE"
 
-
-def test_mesh_matrix_slim_never_changes_algorithm(client, headers, project_id, monkeypatch):
-    from studio_api.services import capabilities
-    from test_mesh_extraction import asset
-
-    source, _ = asset(project_id)
-    monkeypatch.setattr(capabilities, "runtime", lambda: {"flatboi": "/historical/AppRun"})
-    response = client.post(
-        f"/v1/projects/{project_id}/plans",
-        headers=headers,
-        json=flatten_request(source, flatten=True, solver="slim", scope="patches"),
+    extract_resp = client.post(
+        f"/v1/projects/{project_id}/engine/runs",
+        headers={**headers, "Idempotency-Key": "e2e-extract"},
+        json={
+            "operation": "run",
+            "until": "mesh",
+            "inputs": {"field.npy": field_rev},
+            "recipe": {
+                "schema": "sprezzatura-native-v1",
+                "frame": "test/mesh",
+                "calibration": "mesh-extractor",
+                "sheet_step": 1.0,
+                "grid": {"shape_zyx": [8, 8, 8], "origin_xyz": [0.0, 0.0, 0.0], "spacing_xyz": [10.0, 10.0, 10.0]},
+                "field": "field.npy",
+                "surface": {"level": 3.5, "extractor": "surface-nets", "flattening": "lscm", "pitch_um": 19.2},
+            },
+        },
     )
-    assert response.status_code == 422
-    assert response.json()["error"]["code"] == "FLATTEN_BACKEND_UNSUPPORTED"
+    assert extract_resp.status_code == 202, extract_resp.text
+    extract_id = extract_resp.json()["run_id"]
+    assert tick(expected=3)["status"] == "PAUSED"
+
+    extract_state = client.get(f"/v1/projects/{project_id}/engine/runs/{extract_id}", headers=headers)
+    assert extract_state.status_code == 200, extract_state.text
+    extract_body = extract_state.json()
+    assert extract_body["status"] == "PAUSED", extract_body
+    obj_products = [name for name in extract_body["products"] if name.endswith(".obj")]
+    assert obj_products, extract_body["products"]
+
+    flat_resp = client.post(
+        f"/v1/projects/{project_id}/mesh-flatten",
+        headers={**headers, "Idempotency-Key": "e2e-flatten"},
+        json={"run_id": extract_id, "flattening": "lscm", "pitch_um": 19.2, "frame": "test/flat"},
+    )
+    assert flat_resp.status_code == 202, flat_resp.text
+    flat_id = flat_resp.json()["run_id"]
+    assert tick()["status"] == "SUCCEEDED"
+
+    flat_state = client.get(f"/v1/projects/{project_id}/engine/runs/{flat_id}", headers=headers)
+    assert flat_state.status_code == 200, flat_state.text
+    flat_body = flat_state.json()
+    assert flat_body["status"] == "SUCCEEDED", flat_body
+    products = set(flat_body["products"])
+    assert any(p.endswith("uv.obj") for p in products), products
+    assert any(p.endswith("xyz.npy") for p in products), products

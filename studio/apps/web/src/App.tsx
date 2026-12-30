@@ -35,8 +35,7 @@ function Screen() {
   }
   if (
     import.meta.env.VITE_NATIVE_ENGINE !== "0" &&
-    (["catalog", "simple", "plan", "runs"].includes(match.screen) ||
-      ["/mesh-extractor", "/mesh-flattener", "/experiments"].includes(pathname))
+    (["catalog", "simple", "plan", "runs"].includes(match.screen) || ["/experiments"].includes(pathname))
   ) {
     return <EngineScreen key={project.id} />;
   }

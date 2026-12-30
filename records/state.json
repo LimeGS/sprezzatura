@@ -21,7 +21,13 @@
       "runtime_variables": 55,
       "scope": "Standalone workflow, row solver, supported recipes and runtime variables. Repeated fields count once in each reader.",
       "review": "Independent CLI, JSON reader, scientific and vocabulary review. The editorial record retains unresolved terms.",
-      "checks": ["make docs-portal-test", "make docs-examples", "make docs-notebooks", "make docs-ste", "make docs-browser-test"],
+      "checks": [
+        "make docs-portal-test",
+        "make docs-examples",
+        "make docs-notebooks",
+        "make docs-ste",
+        "make docs-browser-test"
+      ],
       "limits": "Executable help and selected examples do not exercise every combination. GPU, remote services and physical acceptance require separate evidence."
     },
     "real_ct_example": {
@@ -29,7 +35,11 @@
       "fixture": "tests/scripts/native-real-crop.sh",
       "scope": "Private PHerc0139 rectified crop, classical CPU reconstruction and separate WSM v3 inference",
       "geometry_pixels": 4800,
-      "ct_pixels": [4453, 4800, 4796],
+      "ct_pixels": [
+        4453,
+        4800,
+        4796
+      ],
       "unobserved_centers": 1,
       "physical_review": "unassessed"
     },
@@ -38,13 +48,21 @@
       "exercise": "docs/notebooks/patch.ipynb",
       "stages": 9,
       "previews": 10,
-      "checks": ["make docs-portal-test", "make docs-site", "make docs-notebooks PYTHON=python3.12 BUILD=build/tutorial"],
+      "checks": [
+        "make docs-portal-test",
+        "make docs-site",
+        "make docs-notebooks PYTHON=python3.12 BUILD=build/tutorial"
+      ],
       "scope": "Synthetic illustrations, both SDK examples and six Bash workflows on Linux ARM64. See real_ct_example for the separate private replay.",
       "portal": {
         "decision": "docs/adr/0012-interactive-guides.md",
         "source": "tools/docs-ui/",
         "acceptance": "tools/docs-ui/tests/portal.spec.mjs",
-        "checks": ["make docs-browser-test", "make docs-real-ct", "make docs-ste"],
+        "checks": [
+          "make docs-browser-test",
+          "make docs-real-ct",
+          "make docs-ste"
+        ],
         "browser": "Chromium passed 13 checks on each site under /sprezzatura/. Both builds support synthetic failures. The private replay also supports measured CT controls.",
         "boundary": "The public site excludes the PHerc0139 figures, mesh and numeric arrays. The local preview uses the notebook outputs outside Git.",
         "language": "634 documents. No additional grammar allowances. The review retains 7119 grammar candidates.",
@@ -58,13 +76,28 @@
       "observed": {
         "platform": "Linux ARM64",
         "level": 0.75,
-        "field_row": [0, 0.5, 1, 1.5, 2],
-        "depth_values": [40, 70, 100],
+        "field_row": [
+          0,
+          0.5,
+          1,
+          1.5,
+          2
+        ],
+        "depth_values": [
+          40,
+          70,
+          100
+        ],
         "audit": "NUMERICAL_CHECKS_PASSED",
         "wrong_level": 1,
         "refusal": "projection error exceeds sheet tolerance"
       },
-      "language_screen": {"pipeline_pages": 10, "grammar_candidates": 0, "new_grammar_allowances": 0, "vocabulary_review": "Counts include the synthetic example, technical terms and words that need contextual review."},
+      "language_screen": {
+        "pipeline_pages": 10,
+        "grammar_candidates": 0,
+        "new_grammar_allowances": 0,
+        "vocabulary_review": "Counts include the synthetic example, technical terms and words that need contextual review."
+      },
       "limits": "This calculation cannot validate inference, CT acquisition or physical sheet identity."
     },
     "language_review": {
@@ -73,12 +106,18 @@
       "rules": "docs/engineering/writing.md#review-all-53-rules",
       "check": "make docs-ste",
       "review_record": "records/ste-review.json",
-      "ci": ["ci-fast", "pages"],
+      "ci": [
+        "ci-fast",
+        "pages"
+      ],
       "screen": {
         "corpus_units": 603,
         "source_markdown": 343,
         "generated_pages": 114,
-        "pdf_pages": [149, 434],
+        "pdf_pages": [
+          149,
+          434
+        ],
         "dictionary_rows": 2198,
         "grammar_candidates_before": 8671,
         "grammar_candidates_after": 7122,
@@ -91,14 +130,31 @@
       "limits": "The comparison preserves open findings. Check meanings, grammatical functions, technical categories, safety text and numerical claims independently. No certification."
     },
     "documentation_audit": {
-      "original_advisories": {"response": 24, "length": 6, "terminology": 1, "reachability": 11},
+      "original_advisories": {
+        "response": 24,
+        "length": 6,
+        "terminology": 1,
+        "reachability": 11
+      },
       "remaining_spec_advisories": 0,
       "contracts": 88,
       "retained_requirement_ids": 441,
-      "additional_requirements": ["CLI-056", "NUM-040", "NUM-041", "OPS-100", "OPS-101", "OPS-102", "SDK-133"],
+      "additional_requirements": [
+        "CLI-056",
+        "NUM-040",
+        "NUM-041",
+        "OPS-100",
+        "OPS-101",
+        "OPS-102",
+        "SDK-133"
+      ],
       "lock_review": "Baseline comparison reports 9 edited contract records and 31 edited requirements. All original IDs and modalities are present.",
       "independent_review": "Operator guides, technical references, pipeline science and governance. Automated inventory and focused manual checks against source and fixtures.",
-      "syntax_examples": {"shell": 209, "json": 54, "python": 25},
+      "syntax_examples": {
+        "shell": 209,
+        "json": 54,
+        "python": 25
+      },
       "regressions": [
         "The Python logs wrapper accepts default arguments and both Boolean switches. A native demo supplies the event log.",
         "A continuous queue consumer processes a valid assignment after rejecting an invalid file name.",
@@ -890,7 +946,11 @@
     "baseline": "c851d644eb28039faf5aef7c86dbd4dceec308ae",
     "scope": "opt-in notebook extraction, audit and automatic internal cuts",
     "cut_control": "same TIFXYZ atlas, positive_x versus auto, both signs, support and geometry per join",
-    "evidence": ["engine/tests/sheet_extract.cpp", "engine/tests/surface_audit.cpp", "tests/integration/colab_workflow.sh"],
+    "evidence": [
+      "engine/tests/sheet_extract.cpp",
+      "engine/tests/surface_audit.cpp",
+      "tests/integration/colab_workflow.sh"
+    ],
     "cpu": "synthetic three-turn atlas, both signs, Z overlap and tiled CT reassembly",
     "physical_acceptance": false,
     "diagnostic": "PHerc1447 field Z [6036,6054), both signs, continuous extraction, CT calibration, adaptive H/V and boundary constraints, REVIEW_REQUIRED",
@@ -900,15 +960,44 @@
     "tracking_pair": "Experimental ordered CT pairs with H/V segment support. PHerc1447 flank assignments conflict. REVIEW_REQUIRED.",
     "hybrid": "Optional connected CT additions to strict paired tracking. PHerc1447 contact unresolved. REVIEW_REQUIRED.",
     "ct_first": "Optional CT and H/V charts before winding checks. PHerc1447 contact unresolved. REVIEW_REQUIRED.",
-    "tracking_checks": ["tests/integration/track_3d.cpp", "tests/integration/colab_workflow.sh", "engine/tests/multi_turn.cpp"],
+    "tracking_checks": [
+      "tests/integration/track_3d.cpp",
+      "tests/integration/colab_workflow.sh",
+      "engine/tests/multi_turn.cpp"
+    ],
     "peer_review_remediation": {
       "branch": "fix/multi-turn-peer-review",
       "baseline": "96d6547e93f8f2f9535a6df03abf34fd1e1fdc3c",
       "scope": "native promotion of multi_turn headers, cross-tile contact audit, streaming DDA, decoupled CT sheet-lock, unbridged contact and gradual drift vetoes, triangle-connected H/V support, OBSERVED/INFERRED/FORBIDDEN states, validated vs exploratory hybrid rasters, post-tracking NO_VALID_CUT gate, unified VolumeSource helper for local and remote cached Zarr v2/v3 streaming across extract-sheet, audit-surface, calibrate-spiral, multi_turn, winding, and fibres",
-      "verified_cpu": ["workflow-multi_turn", "workflow-sheet_extract", "workflow-surface_audit", "workflow-arrays", "workflow-fetch", "workflow-turn", "workflow-calibration", "workflow-spiral", "workflow-crossings", "workflow-reconstruct", "workflow-winding_stream", "workflow-fibre_stream", "tests/integration/track_3d.cpp", "tests/integration/colab_workflow.sh", "tests/unit/notebooks_test.sh"],
-      "pending": ["off-Git PHerc1447 A/B/C/D matrix (wsm_only vs wsm_fibres, baseline vs remediated)", "independent CT visual review", "Colab GPU parity"]
+      "verified_cpu": [
+        "workflow-multi_turn",
+        "workflow-sheet_extract",
+        "workflow-surface_audit",
+        "workflow-arrays",
+        "workflow-fetch",
+        "workflow-turn",
+        "workflow-calibration",
+        "workflow-spiral",
+        "workflow-crossings",
+        "workflow-reconstruct",
+        "workflow-winding_stream",
+        "workflow-fibre_stream",
+        "tests/integration/track_3d.cpp",
+        "tests/integration/colab_workflow.sh",
+        "tests/unit/notebooks_test.sh"
+      ],
+      "pending": [
+        "off-Git PHerc1447 A/B/C/D matrix (wsm_only vs wsm_fibres, baseline vs remediated)",
+        "independent CT visual review",
+        "Colab GPU parity"
+      ]
     },
-    "pending": ["independent CT registration and winding checks", "physical sheet identity", "Colab GPU", "off-Git PHerc1447 A/B/C/D matrix"]
+    "pending": [
+      "independent CT registration and winding checks",
+      "physical sheet identity",
+      "Colab GPU",
+      "off-Git PHerc1447 A/B/C/D matrix"
+    ]
   },
   "parity_b16108f": {
     "baseline": "b16108f80dea160f6d28823ca16be6e94774fe1f",
@@ -10126,8 +10215,16 @@
       "stage3_structured_mg_cuda_sm89": "PASS (6/6, proj=1: tiny_1pt geo=1/jac=55 rel_err=6.354e-14; tiny_6face geo=1/jac=19 rel_err=1.765e-13; med_32x64x64_1pt geo=19/jac=670 rel_err=7.103e-14; med_32x64x64_6face geo=16/jac=267 rel_err=5.964e-13; odd_13x17x31_int_fixed geo=34/jac=136 rel_err=2.973e-13; even_fixed_16x16x16 geo=61/jac=61 rel_err=1.926e-16)",
       "stage2c_mesh_audit_p12_cuda_800": {
         "full_slab_runs": "FAIL on levels -62, -38, -18 (nonmanifold vertex fan)",
-        "full_slab_crossing_cells": {"lvl_62": 339858, "lvl_38": 487074, "lvl_18": 541432},
-        "full_slab_est_area_mm2": {"lvl_62": 79.83, "lvl_38": 113.84, "lvl_18": 138.27},
+        "full_slab_crossing_cells": {
+          "lvl_62": 339858,
+          "lvl_38": 487074,
+          "lvl_18": 541432
+        },
+        "full_slab_est_area_mm2": {
+          "lvl_62": 79.83,
+          "lvl_38": 113.84,
+          "lvl_18": 138.27
+        },
         "crop_lvl_62_s64_516_1007": "run_rc=0 verts=1892 faces=2178 comps=109 area_mm2=0.0737 trilinear_med=4.26e-5 trilinear_max=0.01066 max_edge_um=27.98 obs8=0.660 audit=FAIL(covered pixel outside the triangulation)",
         "crop_lvl_38_s64_1566_2493": "run_rc=0 verts=8500 faces=15290 comps=25 area_mm2=0.5936 trilinear_med=3.75e-4 trilinear_max=0.01336 max_edge_um=31.98 obs8=0.916 audit=FAIL(surface distortion exceeds limit at 1.5; diag 10.0: inconsistent normal or folded UV cell)",
         "crop_lvl_18": "FAIL (18/18 cropped attempts: overlapping or touching nonlocal UV triangles or nonmanifold vertex fan)"
@@ -10153,15 +10250,31 @@
           "vertices": 343469,
           "faces": 668101,
           "charts": 89,
-          "grid_shape": [68, 5640],
+          "grid_shape": [
+            68,
+            5640
+          ],
           "covered_pixels": 234781,
           "flipped_faces": 0,
           "converged": false,
-          "mesh_stretch_med_p95_max": [0.011035, 0.059472, 110.24],
-          "grid_stretch_med_p95_max": [0.031444, 0.159081, 4.7110],
+          "mesh_stretch_med_p95_max": [
+            0.011035,
+            0.059472,
+            110.24
+          ],
+          "grid_stretch_med_p95_max": [
+            0.031444,
+            0.159081,
+            4.711
+          ],
           "ct_gain_mean": 30.4118,
           "mesh_max_abs_delta_sheets": 0.349625,
-          "field_err_med_p95_rms_max_sheets": [0.156911, 0.369921, 0.205241, 0.580502],
+          "field_err_med_p95_rms_max_sheets": [
+            0.156911,
+            0.369921,
+            0.205241,
+            0.580502
+          ],
           "tifxyz_verified": true,
           "audit_surface_0_05_1_5": "FAIL (projection error exceeds sheet tolerance)"
         },
@@ -10170,13 +10283,29 @@
           "vertices": 343106,
           "faces": 668101,
           "charts": 84,
-          "grid_shape": [65, 5495],
+          "grid_shape": [
+            65,
+            5495
+          ],
           "covered_pixels": 229460,
           "flipped_faces": 0,
           "converged": false,
-          "mesh_stretch_med_p95_max": [0.006972, 0.043193, 283.05],
-          "grid_stretch_med_p95_max": [0.006700, 0.038180, 4.6250],
-          "field_err_med_p95_rms_max_sheets": [0.000554, 0.005167, 0.003140, 0.105885],
+          "mesh_stretch_med_p95_max": [
+            0.006972,
+            0.043193,
+            283.05
+          ],
+          "grid_stretch_med_p95_max": [
+            0.0067,
+            0.03818,
+            4.625
+          ],
+          "field_err_med_p95_rms_max_sheets": [
+            0.000554,
+            0.005167,
+            0.00314,
+            0.105885
+          ],
           "tifxyz_verified": true,
           "audit_surface_0_05_1_5": "FAIL (surface distortion exceeds limit)"
         },
@@ -10186,15 +10315,31 @@
           "vertices": 504070,
           "faces": 964128,
           "charts": 807,
-          "grid_shape": [85, 12528],
+          "grid_shape": [
+            85,
+            12528
+          ],
           "covered_pixels": 345983,
           "flipped_faces": 0,
           "converged": false,
-          "mesh_stretch_med_p95_max": [0.011344, 0.128991, 165.59],
-          "grid_stretch_med_p95_max": [0.033185, 0.190133, 18.228],
+          "mesh_stretch_med_p95_max": [
+            0.011344,
+            0.128991,
+            165.59
+          ],
+          "grid_stretch_med_p95_max": [
+            0.033185,
+            0.190133,
+            18.228
+          ],
           "ct_gain_mean": 30.0722,
           "mesh_max_abs_delta_sheets": 0.347149,
-          "field_err_med_p95_rms_max_sheets": [0.137702, 0.341962, 0.185490, 0.564488],
+          "field_err_med_p95_rms_max_sheets": [
+            0.137702,
+            0.341962,
+            0.18549,
+            0.564488
+          ],
           "tifxyz_verified": true,
           "audit_surface_0_05_1_5": "FAIL (projection error exceeds sheet tolerance)"
         },
@@ -10230,14 +10375,33 @@
             "converged": true,
             "iterations": 15,
             "flipped_faces": 0,
-            "grid_shape": [64, 5064],
+            "grid_shape": [
+              64,
+              5064
+            ],
             "covered_pixels": 226656,
-            "mesh_stretch_med_p95_max": [0.0059, 0.0328, 0.2018],
-            "grid_stretch_med_p95_max": [1.0057, 1.0319, 1.2364],
+            "mesh_stretch_med_p95_max": [
+              0.0059,
+              0.0328,
+              0.2018
+            ],
+            "grid_stretch_med_p95_max": [
+              1.0057,
+              1.0319,
+              1.2364
+            ],
             "grid_stretch_gt_1_5": 0,
-            "field_err_med_p95_max_sheets": [0.0179, 0.0848, 0.2545],
+            "field_err_med_p95_max_sheets": [
+              0.0179,
+              0.0848,
+              0.2545
+            ],
             "field_err_gt_0_35": 0,
-            "normal_align_pos_neg_min": [1329318, 0, 0.9512],
+            "normal_align_pos_neg_min": [
+              1329318,
+              0,
+              0.9512
+            ],
             "audit_strict_0_05_1_5": "FAIL (projection error exceeds sheet tolerance)",
             "audit_diag035_0_35_1_5": "NUMERICAL_CHECKS_PASSED (diagnostic-only; 443106 tris, 108454 nonlocal box overlaps separated, physical_acceptance=false)"
           },
@@ -10255,15 +10419,34 @@
             "converged": true,
             "iterations": 50,
             "flipped_faces": 0,
-            "grid_shape": [69, 5108],
+            "grid_shape": [
+              69,
+              5108
+            ],
             "covered_pixels": 230326,
             "ct_gain_mean": 31.24,
-            "mesh_stretch_med_p95_max": [0.0087, 0.0485, 0.4260],
-            "grid_stretch_med_p95_max": [1.0255, 1.1340, 1.9261],
+            "mesh_stretch_med_p95_max": [
+              0.0087,
+              0.0485,
+              0.426
+            ],
+            "grid_stretch_med_p95_max": [
+              1.0255,
+              1.134,
+              1.9261
+            ],
             "grid_stretch_gt_1_5": "59 (0.0131%)",
-            "field_err_med_p95_max_sheets": [0.1336, 0.2987, 0.3481],
+            "field_err_med_p95_max_sheets": [
+              0.1336,
+              0.2987,
+              0.3481
+            ],
             "field_err_gt_0_35": 0,
-            "normal_align_pos_neg_min": [1351080, 0, 0.2985],
+            "normal_align_pos_neg_min": [
+              1351080,
+              0,
+              0.2985
+            ],
             "audit_strict_0_05_1_5": "FAIL (projection error exceeds sheet tolerance)",
             "audit_diag035_0_35_1_5": "FAIL (surface distortion exceeds limit)"
           },
@@ -10278,14 +10461,33 @@
             "converged": true,
             "iterations": 16,
             "flipped_faces": 0,
-            "grid_shape": [81, 7169],
+            "grid_shape": [
+              81,
+              7169
+            ],
             "covered_pixels": 321191,
-            "mesh_stretch_med_p95_max": [0.0046, 0.0304, 0.3473],
-            "grid_stretch_med_p95_max": [1.0043, 1.0288, 1.3051],
+            "mesh_stretch_med_p95_max": [
+              0.0046,
+              0.0304,
+              0.3473
+            ],
+            "grid_stretch_med_p95_max": [
+              1.0043,
+              1.0288,
+              1.3051
+            ],
             "grid_stretch_gt_1_5": 0,
-            "field_err_med_p95_max_sheets": [0.0502, 0.1574, 0.4194],
+            "field_err_med_p95_max_sheets": [
+              0.0502,
+              0.1574,
+              0.4194
+            ],
             "field_err_gt_0_35": "27 (0.0084%)",
-            "normal_align_pos_neg_min": [1883907, 0, 0.9457],
+            "normal_align_pos_neg_min": [
+              1883907,
+              0,
+              0.9457
+            ],
             "audit_strict_0_05_1_5": "FAIL (projection error exceeds sheet tolerance)",
             "audit_diag045_0_45_1_5": "NUMERICAL_CHECKS_PASSED (diagnostic-only; 627969 tris, 152108 nonlocal box overlaps separated, physical_acceptance=false)"
           },
@@ -10303,15 +10505,34 @@
             "converged": true,
             "iterations": 60,
             "flipped_faces": 0,
-            "grid_shape": [98, 7213],
+            "grid_shape": [
+              98,
+              7213
+            ],
             "covered_pixels": 324663,
             "ct_gain_mean": 32.97,
-            "mesh_stretch_med_p95_max": [0.0073, 0.0451, 0.3590],
-            "grid_stretch_med_p95_max": [1.0264, 1.1309, 2.9058],
+            "mesh_stretch_med_p95_max": [
+              0.0073,
+              0.0451,
+              0.359
+            ],
+            "grid_stretch_med_p95_max": [
+              1.0264,
+              1.1309,
+              2.9058
+            ],
             "grid_stretch_gt_1_5": "103 (0.0162%)",
-            "field_err_med_p95_max_sheets": [0.1222, 0.2885, 0.3689],
+            "field_err_med_p95_max_sheets": [
+              0.1222,
+              0.2885,
+              0.3689
+            ],
             "field_err_gt_0_35": "4 (0.0012%)",
-            "normal_align_pos_neg_min": [1904461, 2, -0.1062],
+            "normal_align_pos_neg_min": [
+              1904461,
+              2,
+              -0.1062
+            ],
             "audit_strict_0_05_1_5": "FAIL (projection error exceeds sheet tolerance)",
             "audit_diag035_0_35_1_5": "FAIL (projection error exceeds sheet tolerance)",
             "audit_diag045_0_45_1_5": "FAIL (surface distortion exceeds limit)"
@@ -10327,14 +10548,33 @@
             "converged": true,
             "iterations": 18,
             "flipped_faces": 0,
-            "grid_shape": [81, 8353],
+            "grid_shape": [
+              81,
+              8353
+            ],
             "covered_pixels": 359549,
-            "mesh_stretch_med_p95_max": [0.0031, 0.0335, 0.7465],
-            "grid_stretch_med_p95_max": [1.0029, 1.0307, 1.5046],
+            "mesh_stretch_med_p95_max": [
+              0.0031,
+              0.0335,
+              0.7465
+            ],
+            "grid_stretch_med_p95_max": [
+              1.0029,
+              1.0307,
+              1.5046
+            ],
             "grid_stretch_gt_1_5": "2 (0.0003%)",
-            "field_err_med_p95_max_sheets": [0.0371, 0.1384, 0.5397],
+            "field_err_med_p95_max_sheets": [
+              0.0371,
+              0.1384,
+              0.5397
+            ],
             "field_err_gt_0_35": "704 (0.1958%)",
-            "normal_align_pos_neg_min": [2106948, 0, 0.9418],
+            "normal_align_pos_neg_min": [
+              2106948,
+              0,
+              0.9418
+            ],
             "audit_note": "N/A (no CT; /workspace/paris4_ct/2 lacks air chunk 68/13/43)"
           }
         },
@@ -10357,8 +10597,15 @@
         "milestone_2_p12_physical_validation": {
           "triplet_63_62_61_polar_cross": "0/720 both pairs",
           "triplet_39_38_37_3d_neg_sep": "0/15947 and 1/16234",
-          "lvl_62_le20um_nolock_nopx_lock": [67.8, 83.7, 89.4],
-          "lvl_38_le20um_nolock_lock": [77.4, 93.1],
+          "lvl_62_le20um_nolock_nopx_lock": [
+            67.8,
+            83.7,
+            89.4
+          ],
+          "lvl_38_le20um_nolock_lock": [
+            77.4,
+            93.1
+          ],
           "artifacts": [
             "paris4_ct_3turns_overlay.png",
             "paris4_flattened_ct_compare.png"
@@ -10375,7 +10622,11 @@
           },
           "aliasing_race_fix": "normalize_f64_to_f32_kernel x_in zero moved to cudaMemsetAsync (Control 5 iters 744->571)",
           "coarse_38_4um": {
-            "shape": [96, 1280, 1472],
+            "shape": [
+              96,
+              1280,
+              1472
+            ],
             "vram_gb": 7.03,
             "gpu_solve_s": 9.35,
             "wall_s": 125,
@@ -10384,18 +10635,42 @@
             "relative_windings_med_slope": 0.9101
           },
           "naive_uncoupled": {
-            "seam_abs_res_p95": [1.1461, 0.7396, 0.9780],
+            "seam_abs_res_p95": [
+              1.1461,
+              0.7396,
+              0.978
+            ],
             "same_windings_cross_med": 0.8124,
             "same_windings_gt050": "21/23",
             "relative_windings_med_slope": 0.9381
           },
           "coupled_pass2_zero_shift_cosine": {
-            "shape": [192, 2560, 2944],
-            "seam_0_1_med_p95": [0.005691, 0.049895],
-            "seam_1_2_med_p95": [0.005080, 0.044023],
-            "seam_2_3_med_p95": [0.005890, 0.046753],
-            "same_windings_all_med_p95_max": [0.1750, 0.3370, 0.5803],
-            "same_windings_cross_med_gt050": [0.1790, "1/23"],
+            "shape": [
+              192,
+              2560,
+              2944
+            ],
+            "seam_0_1_med_p95": [
+              0.005691,
+              0.049895
+            ],
+            "seam_1_2_med_p95": [
+              0.00508,
+              0.044023
+            ],
+            "seam_2_3_med_p95": [
+              0.00589,
+              0.046753
+            ],
+            "same_windings_all_med_p95_max": [
+              0.175,
+              0.337,
+              0.5803
+            ],
+            "same_windings_cross_med_gt050": [
+              0.179,
+              "1/23"
+            ],
             "same_windings_z8704_8792_med": 0.0675,
             "relative_windings_med_slope": 0.9073,
             "relative_windings_adj_med": 0.1548,
@@ -10408,40 +10683,70 @@
           "tall_sheets": {
             "lvl_88_eq_lock": {
               "level": -92.0,
-              "z_nodes": [40, 151],
+              "z_nodes": [
+                40,
+                151
+              ],
               "height_mm": 2.15,
-              "seams_crossed": ["0-1", "1-2", "2-3"],
+              "seams_crossed": [
+                "0-1",
+                "1-2",
+                "2-3"
+              ],
               "wall_s": 234,
               "vertices": 490403,
-              "grid_shape": [136, 2960],
+              "grid_shape": [
+                136,
+                2960
+              ],
               "components": 1,
               "converged": true,
               "flipped_faces": 0,
               "st_gt15": "7 (0.0010%, max=1.799)",
               "align_neg": 0,
               "ct_gain_mean": 36.17,
-              "z_seam_step_med_um": [4.96, 3.46, 4.02],
+              "z_seam_step_med_um": [
+                4.96,
+                3.46,
+                4.02
+              ],
               "z_interior_step_med_um": 4.18,
               "ct_z8750_le20um_pct": 80.7,
               "ct_z8860_le20um_pct": 85.7,
-              "same_windings_col21_perp_med_p95_max_um": [69.02, 85.35, 93.89],
+              "same_windings_col21_perp_med_p95_max_um": [
+                69.02,
+                85.35,
+                93.89
+              ],
               "audit_strict": "FAIL (projection error)",
               "audit_diag035_045": "FAIL (surface distortion exceeds limit)"
             },
             "lvl_62_eq_nolock": {
               "level": -65.0,
-              "z_nodes": [44, 127],
+              "z_nodes": [
+                44,
+                127
+              ],
               "height_mm": 1.61,
-              "seams_crossed": ["0-1", "1-2"],
+              "seams_crossed": [
+                "0-1",
+                "1-2"
+              ],
               "wall_s": 215,
               "vertices": 654772,
-              "grid_shape": [134, 5091],
+              "grid_shape": [
+                134,
+                5091
+              ],
               "components": 1,
               "converged": true,
               "flipped_faces": 0,
               "st_gt15": "7 (0.0008%, max=1.596)",
               "align_neg": 0,
-              "z_seam_step_med_um": [5.04, 4.00],
+              "z_seam_step_med_um": [
+                5.04,
+                4.0
+              ],
               "z_interior_step_med_um": 4.57,
               "ct_z8750_le20um_pct": 70.8,
               "ct_z8750_contrast_med": 41.2,
@@ -10449,19 +10754,31 @@
             },
             "lvl_62_eq_lock": {
               "level": -65.0,
-              "z_nodes": [44, 127],
+              "z_nodes": [
+                44,
+                127
+              ],
               "height_mm": 1.61,
-              "seams_crossed": ["0-1", "1-2"],
+              "seams_crossed": [
+                "0-1",
+                "1-2"
+              ],
               "wall_s": 265,
               "vertices": 654772,
-              "grid_shape": [139, 5124],
+              "grid_shape": [
+                139,
+                5124
+              ],
               "components": 1,
               "converged": true,
               "flipped_faces": 0,
               "st_gt15": "16 (0.0018%, max=3.898)",
               "align_neg": 0,
-              "ct_gain_mean": 28.30,
-              "z_seam_step_med_um": [5.87, 5.24],
+              "ct_gain_mean": 28.3,
+              "z_seam_step_med_um": [
+                5.87,
+                5.24
+              ],
               "z_interior_step_med_um": 5.39,
               "ct_z8750_le20um_pct": 88.4,
               "ct_z8750_contrast_med": 69.8,
@@ -10522,7 +10839,11 @@
         "spzobs1_and_fp32": {
           "record_bytes_per_obs": 12,
           "header_bytes": 80,
-          "flags": ["--pack-compact", "--from-compact", "--out-dtype fp64|fp32"],
+          "flags": [
+            "--pack-compact",
+            "--from-compact",
+            "--out-dtype fp64|fp32"
+          ],
           "cpu_benchmark_build": "paris4_wsm_ridge_global (-Wall -Wextra -Werror) PASS",
           "cuda_self_test_sm75": "13/13 SELF_TEST=PASS",
           "cuda_control_13": "f32_err=0 band_diff=0.000195324 ds_diff=0.000123739 PASS",
@@ -10559,11 +10880,18 @@
           "spzobs1_bytes": 4749050679,
           "spzobs1_compression_ratio": 16.4,
           "schwarz_bands": 5,
-          "schwarz_seam_p95_range": [0.038810, 0.042172],
+          "schwarz_seam_p95_range": [
+            0.03881,
+            0.042172
+          ],
           "relative_windings_n_cols": 21,
           "relative_windings_med_slope": 0.9862,
           "relative_windings_adj_med": 0.1274,
-          "relative_windings_pair_med_p95_max": [0.2544, 0.7580, 1.4370],
+          "relative_windings_pair_med_p95_max": [
+            0.2544,
+            0.758,
+            1.437
+          ],
           "same_windings_cross_seam_med": 0.1971,
           "turn_mid_amg_L100": {
             "wall_s": 253,
@@ -10584,7 +10912,10 @@
           "sheet_extract.cpp: fold-free 1D-along-U residual warp + branch-cut chasm guards for z_band_planes"
         ],
         "post_fix_rtx4090_smoke": {
-          "instances_destroyed": [67899901, 67901852],
+          "instances_destroyed": [
+            67899901,
+            67901852
+          ],
           "active_instances_after": 0,
           "nn_cuda_bf16_test": "PASS (first & last, batch=2 vs batch=1 BF16 SDPA parity, FP32 fine interop)",
           "selftest_bf16_first": "33/33 PASS",
@@ -10768,7 +11099,11 @@
         },
         "gtx1660_paris4_cuda_verification": {
           "solver_backend": "paris4_cuda_mg_pcg",
-          "grid_zyx": [64, 512, 512],
+          "grid_zyx": [
+            64,
+            512,
+            512
+          ],
           "node_iterations_per_second": 824433219,
           "stream_gbps": 164.3,
           "effective_gbps": 115.3,
@@ -10982,7 +11317,7 @@
           "benchmark_pherc1447_turn_m81": "PASS (210 mm z_band_planes=256 pixel_lock_stride=4 sparse FieldBrickSampler concurrent with 2 old workers: 572.58 s vs 913.6 s dense stride=4 vs ~1500-2100 s baseline; Stage 2 205.1 s; max_rss 39.55 GB vs 62.3 GB / 95.3 GB; field.chunks_hit 26626 vs 56350, mask.chunks_hit 0 vs 43937, ct.bytes_downloaded 0; 0 flips, CT>=80 82.4% vs 81.5%, ct_gain_mean 25.8640 vs 25.8625, stretch P50/P95 5.67%/27.59% vs 5.66%/27.50%, neg_edges_after 269 vs 307, disp_um_med/p95 5.79/19.78 vs 6.64/21.80, VERIFIED TIFXYZ, visually inspected sharp 90-deg H/V fibres)",
           "docs_spec_bench_checks": "PASS (spec-check, spec-selftest 20 tests, docs-audit 0 errors / 43 advisory findings, bench-check)"
         },
-        "independent_diff_review": "Sparse FieldBrickSampler & Stage2 Diff Reviewer: Round 1 REQUEST_CHANGES (0 Critical, 5 Important, 5 Minor — all resolved), Round 2 APPROVE."
+        "independent_diff_review": "Sparse FieldBrickSampler & Stage2 Diff Reviewer: Round 1 REQUEST_CHANGES (0 Critical, 5 Important, 5 Minor \u2014 all resolved), Round 2 APPROVE."
       }
     }
   },
@@ -11069,5 +11404,23 @@
       "make docs-ste: build/ste/issue9.pdf absent",
       "sdk-unit: 3 tests require numpy (absent in system python3.12)"
     ]
+  },
+  "studio_native_mesh_refactor": {
+    "branch": "feat/studio-native-mesh-extractor-flattener",
+    "baseline": "111e061",
+    "studio_commit": "d198359",
+    "studio_tree": "97f1a027ea86da6adcb4b9497699626266702ef0",
+    "scope": "Keep /mesh-extractor and /mesh-flattener screens; remove winding-field Python CLI usage; route extraction and flattening solely through native C++ sprezzatura.",
+    "verification": {
+      "generate_client_check": "PASS",
+      "wiki_check": "PASS",
+      "ruff_check": "PASS",
+      "ruff_format_check": "301/302 already formatted (only untouched frozen packages/contracts/studio_contracts/zarr2.py unformatted)",
+      "web_checks": "PASS (typecheck, prettier format:check, 52/52 unit tests after removing 2 duplicate tests, vite build)",
+      "pytest_full": "PASS on all tests incl. test_real_cpp_extract_then_mesh_flatten_end_to_end and test_mesh_extract_runner.py against matching CPU sprezzatura + libwf_solver.so build; 1 host-env failure: tests/unit/test_service_profiles.py::test_frozen_requirements_and_selected_modules (FileNotFoundError: uv)",
+      "independent_diff_review": "Studio Native Mesh Diff Reviewer (7563b211): CHANGES_REQUESTED -> all 10 Critical/Important findings fixed in d964112 and re-verified"
+    },
+    "physical_acceptance": false,
+    "studio_fix_commit": "d964112"
   }
 }

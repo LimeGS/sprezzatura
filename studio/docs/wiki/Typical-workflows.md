@@ -24,17 +24,18 @@ Use [[Expert view]] → **Plan a run** with the same recipe ([CT runs](Recipes-C
 
 ## Extract meshes from a field
 
-1. [[Mesh extractor]] → **Field source**: the finished field run (or an imported field or a public stream).
-2. Check the geometry (sheet step, spacing).
+1. [[Mesh extractor]] → **Field source**: a completed/paused native C++ engine field (`engine:<run_id>/field.npy`),
+   an imported field asset, or a public stream descriptor.
+2. Check the geometry (sheet step, origin, spacing).
 3. **Which layers?**: W start, end and step, or exact raw phi values.
-4. Optionally tick **Continue with flattening and CT render**.
-5. Preflight and launch. Meshes (OBJ per level) appear on the page and in [[Mesh viewer]].
+4. Optionally select a CT asset, meshing mode, and flattening mode.
+5. Launch through the native C++ `sprezzatura` engine and follow progress in `NativeRunMonitor`.
 
-## Flatten meshes into TIFXYZ sheets
+## Flatten meshes into sheets
 
-1. [[Mesh flattener]] → pick the finished extraction.
-2. Keep **Default sheet route · SLIM (render-ct)** unless you are comparing lanes.
-3. Launch. The run writes TIFXYZ sheets and the CT render per level.
+1. [[Mesh flattener]] → pick a completed/paused native C++ engine run's `.obj` product or a registered `.obj` asset.
+2. Optionally pick a CT revision (`offsets_um` is supported via the `POST /v1/projects/{project_id}/mesh-flatten` API).
+3. Pick `slim`, `lscm`, `fibre-slim`, or `cuda-slim` and launch via `POST /v1/projects/{project_id}/mesh-flatten`.
 
 ## Flatten straight from a field run (no separate extraction)
 

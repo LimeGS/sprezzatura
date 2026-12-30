@@ -597,17 +597,6 @@ def apply_action(
             (consumer.frozen_request or {}).get("__reuse_source", {}).get("run_id") == run.id for consumer in consumers
         ):
             raise ApiError(409, "REUSE_SOURCE_IN_USE", "an active run is consuming these stages; retry after it exits")
-        mesh_consumers = session.scalars(
-            select(Run).where(
-                Run.project_id == run.project_id,
-                Run.state.in_(ACTIVE_RUN_STATES | {"QUEUED", "RECONCILIATION_REQUIRED"}),
-            )
-        )
-        if any(
-            (consumer.frozen_request or {}).get("__mesh_source", {}).get("binding", {}).get("run_id") == run.id
-            for consumer in mesh_consumers
-        ):
-            raise ApiError(409, "MESH_SOURCE_IN_USE", "A queued or active mesh job is reading this checkpoint.")
     if name == "cancel":
         run.state = "CANCELLED"
         run.execution_state = "CANCELLED"

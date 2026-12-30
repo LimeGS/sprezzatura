@@ -19,6 +19,7 @@ export interface MeshSource {
   reason: string | null;
   diagnostic: boolean;
   shape_zyx: number[] | null;
+  url?: string | null;
   geometry: {
     frame: string;
     voxel_um: number;

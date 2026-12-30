@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-import fcntl
 import hashlib
 import io
 import itertools
@@ -1576,17 +1575,6 @@ def test_mesh_extraction_validation_publishing_and_errors(client, project_id, tm
     with pytest.raises(ValueError, match="invalid metadata"):
         mesh_extraction.metadata(lst)
 
-    # check_writer with active exclusive flock
-    lock_file = tmp_path / ".writer.lock"
-    lock_file.write_text("")
-    with lock_file.open("r+b") as handle:
-        fcntl.flock(handle.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        with pytest.raises(ApiError) as err:
-            mesh_extraction.check_writer(tmp_path / "CHECKPOINT.json")
-        assert err.value.code == "MESH_SOURCE_ACTIVE"
-        fcntl.flock(handle.fileno(), fcntl.LOCK_UN)
-    mesh_extraction.check_writer(tmp_path / "CHECKPOINT.json")
-
     # geometry validation branches
     for bad in (
         "not-dict",
@@ -1619,26 +1607,47 @@ def test_mesh_extraction_validation_publishing_and_errors(client, project_id, tm
         with pytest.raises(ApiError):
             mesh_extraction.geometry(bad, [4, 4, 4])
 
-    # observe_mesh branches
-    obs = _obs(execution_state="EXITED", publication_state="NONE", publications=[])
-    assert mesh_extraction.observe_mesh(obs, tmp_path / "no-status", 1).execution_state == "FAILED"
-    st_dir = tmp_path / "stop_out"
-    st_dir.mkdir()
-    (st_dir / "STATUS.json").write_text(json.dumps({"status": "CHECKPOINTED_STOP"}))
-    assert mesh_extraction.observe_mesh(obs, st_dir, 0).execution_state == "STOPPED"
+    # _engine_field_products ordering and filtering
+    assert mesh_extraction._engine_field_products({}) == []
+    assert mesh_extraction._engine_field_products({"products": "bad"}) == []
+    assert mesh_extraction._engine_field_products(
+        {"products": {"b~field.npy": "1", "mesh.obj": "2", "field.npy": "3", "a~field.npy": "4"}}
+    ) == ["field.npy", "a~field.npy", "b~field.npy"]
 
-    # compile_mesh with resume=True
-    cmd = CompiledCommand(
-        argv=[],
-        env={},
-        output_path="/tmp/out",
-        writes=[],
-        effective_parameters={},
-        parameter_digest="d",
-        stable_namespace="ns",
+    # _engine_recipe_geometry branches
+    no_work = tmp_path / "no-work"
+    assert mesh_extraction._engine_recipe_geometry(no_work) == (None, None)
+    bad_rec = tmp_path / "bad-rec"
+    (bad_rec / "work").mkdir(parents=True)
+    (bad_rec / "work/recipe.json").write_text("{not json")
+    assert mesh_extraction._engine_recipe_geometry(bad_rec) == (None, None)
+    no_grid = tmp_path / "no-grid"
+    (no_grid / "work").mkdir(parents=True)
+    (no_grid / "work/recipe.json").write_text(json.dumps({"sheet_step": 1.0}))
+    assert mesh_extraction._engine_recipe_geometry(no_grid) == (None, None)
+    bad_geom = tmp_path / "bad-geom"
+    (bad_geom / "work").mkdir(parents=True)
+    (bad_geom / "work/recipe.json").write_text(
+        json.dumps(
+            {
+                "frame": "f",
+                "sheet_step": 1.0,
+                "grid": {"shape_zyx": [4, 4, 4], "origin_xyz": [0, 0, 0], "spacing_xyz": [1, 1, 1]},
+            }
+        )
     )
-    compiled = mesh_extraction.compile_mesh(cmd, {"config": "/tmp/cfg.json", "resume": True})
-    assert "--resume" in compiled.argv
+    geom, shape = mesh_extraction._engine_recipe_geometry(bad_geom)
+    assert geom is not None and shape == [4, 4, 4]
+    (bad_geom / "work/recipe.json").write_text(
+        json.dumps(
+            {
+                "frame": "f",
+                "sheet_step": -1.0,
+                "grid": {"shape_zyx": [4, 4, 4], "origin_xyz": [0, 0, 0], "spacing_xyz": [1, 1, 1]},
+            }
+        )
+    )
+    assert mesh_extraction._engine_recipe_geometry(bad_geom) == (None, [4, 4, 4])
 
     with SessionLocal() as session:
         # resolve_source invalid formats & unsupported types
@@ -1646,7 +1655,10 @@ def test_mesh_extraction_validation_publishing_and_errors(client, project_id, tm
             ("nocolon", "MESH_SOURCE_REQUIRED"),
             ("bogus:123", "MESH_SOURCE_UNSUPPORTED"),
             ("asset:missing", "MESH_SOURCE_NOT_FOUND"),
-            ("run:missing", "MESH_SOURCE_NOT_FOUND"),
+            ("run:legacy", "MESH_SOURCE_UNSUPPORTED"),
+            ("engine:bad/field.npy", "MESH_SOURCE_UNSUPPORTED"),
+            (f"engine:{'1' * 32}/mesh.obj", "MESH_SOURCE_UNSUPPORTED"),
+            (f"engine:{'1' * 32}/..field.npy", "MESH_SOURCE_UNSUPPORTED"),
         ):
             with pytest.raises(ApiError) as err:
                 mesh_extraction.resolve_source(session, project_id, bad_id)
@@ -1658,22 +1670,7 @@ def test_mesh_extraction_validation_publishing_and_errors(client, project_id, tm
             mesh_extraction.resolve_source(session, project_id, f"asset:{mesh_rev.id}")
         assert err.value.code == "MESH_SOURCE_UNSUPPORTED"
 
-        # Non-field run & active run
-        non_field_run = _make_run_row(
-            session, project_id, name="nf", operation_id="wf.demo_classical", state="COMPLETED"
-        )
-        session.add(Attempt(run_id=non_field_run.id, attempt_no=1, action="start", state="EXITED", compiled={}))
-        session.flush()
-        with pytest.raises(ApiError) as err:
-            mesh_extraction.resolve_source(session, project_id, f"run:{non_field_run.id}")
-        assert err.value.code == "MESH_SOURCE_UNSUPPORTED"
-
-        active_run = _make_run_row(session, project_id, name="act", operation_id="wf.run", state="RUNNING")
-        with pytest.raises(ApiError) as err:
-            mesh_extraction.resolve_source(session, project_id, f"run:{active_run.id}")
-        assert err.value.code == "MESH_SOURCE_ACTIVE"
-
-        # Bare .npy asset: field_range branches, prepare errors, declare_geometry errors, check_frozen
+        # Bare .npy asset: field_range branches, declare_geometry errors
         npy_dir = managed_data_root(project_id) / "npy-unit"
         npy_dir.mkdir(parents=True, exist_ok=True)
         npy_file = npy_dir / "field.npy"
@@ -1690,7 +1687,6 @@ def test_mesh_extraction_validation_publishing_and_errors(client, project_id, tm
         )
         src_id = f"asset:{npy_rev.id}"
 
-        # field_range science failure & None values
         monkeypatch.setattr(science, "call", lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("bad")))
         assert mesh_extraction.field_range(session, project_id, src_id)["available"] is False
         monkeypatch.setattr(science, "call", lambda *_a, **_kw: (None, None))
@@ -1700,21 +1696,6 @@ def test_mesh_extraction_validation_publishing_and_errors(client, project_id, tm
         assert fr["available"] is True and fr["phi_min"] == -1.0
         monkeypatch.undo()
 
-        # prepare validation errors
-        with pytest.raises(ApiError) as err:
-            mesh_extraction.prepare(session, project_id, {"unknown_param": 1})
-        assert err.value.code == "MESH_PARAMETERS_INVALID"
-
-        with pytest.raises(ApiError) as err:
-            mesh_extraction.prepare(
-                session, project_id, {"source_id": src_id, "followups": {"flatten": False, "tifxyz": True}}
-            )
-        assert err.value.code == "MESH_FOLLOWUPS_INVALID"
-
-        with pytest.raises(ApiError) as err:
-            mesh_extraction.prepare(session, project_id, {"source_id": src_id, "levels": [1.0]})
-        assert err.value.code == "MESH_DIAGNOSTIC_ACK_REQUIRED"
-
         valid_geom = {
             "frame": "ct:test",
             "voxel_um": 9.0,
@@ -1723,57 +1704,6 @@ def test_mesh_extraction_validation_publishing_and_errors(client, project_id, tm
             "shape_zyx": [4, 4, 4],
             "sheet_step": 1.0,
         }
-        with pytest.raises(ApiError) as err:
-            mesh_extraction.prepare(
-                session,
-                project_id,
-                {"source_id": src_id, "diagnostic_ack": True, "levels": [1.0, 1.0], "geometry": valid_geom},
-            )
-        assert err.value.code == "MESH_LEVELS_INVALID"
-
-        with pytest.raises(ApiError) as err:
-            mesh_extraction.prepare(
-                session,
-                project_id,
-                {
-                    "source_id": src_id,
-                    "diagnostic_ack": True,
-                    "levels": [1.0],
-                    "geometry": valid_geom,
-                    "support_policy": "observed",
-                },
-            )
-        assert err.value.code == "MESH_SUPPORT_INVALID"
-
-        with pytest.raises(ApiError) as err:
-            mesh_extraction.prepare(
-                session,
-                project_id,
-                {
-                    "source_id": src_id,
-                    "diagnostic_ack": True,
-                    "levels": [1.0],
-                    "geometry": valid_geom,
-                    "execution": "bad",
-                },
-            )
-        assert err.value.code == "MESH_BUDGET_INVALID"
-
-        with pytest.raises(ApiError) as err:
-            mesh_extraction.prepare(
-                session,
-                project_id,
-                {
-                    "source_id": src_id,
-                    "diagnostic_ack": True,
-                    "levels": [1.0],
-                    "geometry": valid_geom,
-                    "execution": {"tile": 9999},
-                },
-            )
-        assert err.value.code == "MESH_BUDGET_INVALID"
-
-        # declare_geometry errors & idempotency
         with pytest.raises(ApiError) as err:
             mesh_extraction.declare_geometry(session, project_id, "dev", src_id, "not-a-dict")
         assert err.value.code == "MESH_GEOMETRY_REQUIRED"
@@ -1788,21 +1718,12 @@ def test_mesh_extraction_validation_publishing_and_errors(client, project_id, tm
 
         declared = mesh_extraction.declare_geometry(session, project_id, "dev", src_id, valid_geom)
         assert declared["geometry"] == valid_geom
-        # Idempotent repeat
         assert (
             mesh_extraction.declare_geometry(session, project_id, "dev", src_id, valid_geom)["geometry"] == valid_geom
         )
-        # Conflicting geometry -> 409 MESH_GEOMETRY_KNOWN
         with pytest.raises(ApiError) as err:
             mesh_extraction.declare_geometry(session, project_id, "dev", src_id, {**valid_geom, "voxel_um": 12.0})
         assert err.value.code == "MESH_GEOMETRY_KNOWN"
-
-        # check_frozen detects change
-        snap = mesh_extraction.resolve_source(session, project_id, src_id)
-        snap["geometry"] = {**valid_geom, "voxel_um": 99.0}
-        with pytest.raises(ApiError) as err:
-            mesh_extraction.check_frozen(session, project_id, snap)
-        assert err.value.code == "MESH_SOURCE_CHANGED"
 
         # register_stream error & oversized descriptor
         monkeypatch.setattr(science, "call", lambda *_a, **_kw: (_ for _ in ()).throw(ValueError("bad stream")))
@@ -1815,36 +1736,6 @@ def test_mesh_extraction_validation_publishing_and_errors(client, project_id, tm
             mesh_extraction.register_stream(session, project_id, "dev", "https://example.org/x", "s")
         assert err.value.code == "MESH_STREAM_TOO_LARGE"
         monkeypatch.undo()
-
-        # publish_mesh_assets & backfill edge cases
-        mrun = _make_run_row(session, project_id, name="mesh-pub", operation_id="wf.prepared_mesh", state="COMPLETED")
-        assert mesh_extraction.publish_mesh_assets(session, mrun) == 0  # no attempt
-        mout = run_output_path(mrun.id)
-        mout.mkdir(parents=True, exist_ok=True)
-        session.add(
-            Attempt(run_id=mrun.id, attempt_no=1, action="start", state="EXITED", compiled={"output_path": str(mout)})
-        )
-        session.flush()
-        assert mesh_extraction.publish_mesh_assets(session, mrun) == 0  # no MESH.json
-        (mout / "MESH.json").write_text(json.dumps({"status": "FAILED"}))
-        assert mesh_extraction.publish_mesh_assets(session, mrun) == 0
-        (mout / "level-0001.obj").write_text("v 0 0 0\n")
-        os.symlink(mout / "level-0001.obj", mout / "level-0002.obj")
-        (mout / "MESH.json").write_text(
-            json.dumps(
-                {
-                    "status": "MESH_READY",
-                    "levels": [
-                        "bad",
-                        {"id": 99},  # missing file
-                        {"id": 2},  # symlink skipped
-                        {"id": 1, "level": 0.5, "faces": 1, "vertices": 3},
-                    ],
-                }
-            )
-        )
-        assert mesh_extraction.backfill(session, project_id=project_id) == 1
-        assert mesh_extraction.backfill(session) == 0  # idempotent
 
 
 # ------------------------------------------------------------------ services/mesh_viewer.py & flattening.py
@@ -1932,64 +1823,71 @@ def test_mesh_viewer_and_flattening_branches(client, project_id, tmp_path, monke
         assert models_err == []
         monkeypatch.undo()
 
-        # Flattening service unit branches
+        # Native C++ flattening service unit branches
+        assert flattening.choose_obj_product({"z.obj": "1", "data~mesh.obj": "2", "mesh.obj": "3"}) == "mesh.obj"
+        assert flattening.choose_obj_product({"z.obj": "1", "data~mesh.obj": "2"}) == "data~mesh.obj"
+        assert flattening.choose_obj_product({"z.obj": "1", "a~mesh.obj": "2"}) == "a~mesh.obj"
+        assert flattening.choose_obj_product({"z.obj": "1", "a.obj": "2"}) == "a.obj"
+        assert flattening.choose_obj_product({"z.obj": "1"}, "z.obj") == "z.obj"
         with pytest.raises(ApiError) as err:
-            flattening.config({"frame": "", "origin_xyz": [0, 0], "voxel_um": -1})
-        assert err.value.code == "MESH_GEOMETRY_REQUIRED"
-        cfg_val = flattening.config({"frame": "f", "origin_xyz": [0, 0, 0], "voxel_um": 9.0})
-        p1 = flattening.publish(cfg_val, tmp_path)
-        p2 = flattening.publish(cfg_val, tmp_path)
-        assert p1 == p2 and p1.is_file()
-
-        for bad_opt in (
-            "bad",
-            {"solver": "native", "extra": 1},
-            {"solver": "native", "scope": "patches"},
-            {"solver": "x"},
-        ):
-            with pytest.raises(ApiError) as err:
-                flattening.options(bad_opt)
-            assert err.value.code == "FLATTEN_OPTIONS_INVALID"
-        assert flattening.options({"solver": "lscm", "scope": "patches"}) == {"solver": "lscm", "scope": "patches"}
-
-        # ct_source branches
-        assert flattening.ct_source(session, run) is None
-        field_run = _make_run_row(
-            session,
-            project_id,
-            name="f-http",
-            request={"parameters": {"source": "https://example.org/ct.zarr", "voxel_um": 7.91}},
-        )
-        run.request = {"parameters": {"source_id": f"run:{field_run.id}"}}
-        assert flattening.ct_source(session, run) == ("https://example.org/ct.zarr", 7.91)
-        field_run.request = {"parameters": {"source": "/local/path"}}
-        assert flattening.ct_source(session, run) is None
-
-        # flatten_mesh_run errors
+            flattening.choose_obj_product({"z.obj": "1"}, "missing.obj")
+        assert err.value.code == "MESH_NOT_READY"
         with pytest.raises(ApiError) as err:
-            flattening.flatten_mesh_run(
-                session, project_id, "missing", {}, actor="dev", settings=settings(), correlation_id=""
-            )
-        assert err.value.code == "RUN_NOT_FOUND"
-        with pytest.raises(ApiError) as err:
-            flattening.flatten_mesh_run(
-                session, project_id, field_run.id, {}, actor="dev", settings=settings(), correlation_id=""
-            )
-        assert err.value.code == "FLATTEN_SOURCE_INVALID"
-        run.state = "RUNNING"
-        with pytest.raises(ApiError) as err:
-            flattening.flatten_mesh_run(
-                session, project_id, run.id, {}, actor="dev", settings=settings(), correlation_id=""
-            )
+            flattening.choose_obj_product({"field.npy": "1"})
         assert err.value.code == "MESH_NOT_READY"
 
-        # schedule captures ApiError into attempt.supervisor["followups"]
-        run.state = "COMPLETED"
-        run.request = {"parameters": {"followups": {"flatten": False}}}
-        assert flattening.schedule(session, run, att, settings=settings(), correlation_id="") is None
-        run.request = {"parameters": {"followups": {"flatten": True}}}
-        assert flattening.schedule(session, run, att, settings=settings(), correlation_id="") is None
-        assert att.supervisor["followups"]["status"] == "failed"
+        ct_file = tmp_path / "ct-grid.npy"
+        np.save(ct_file, np.zeros((3, 4, 5), dtype=np.uint8))
+        ct_sha = hashlib.sha256(ct_file.read_bytes()).hexdigest()
+        _, ct_rev = _make_resource_revision(
+            session,
+            project_id,
+            name="ct-bad-grid",
+            kind="ct",
+            path=str(ct_file),
+            sha=ct_sha,
+            scientific_meta={
+                "verification_scope": "FULL_FILE_SHA256",
+                "inspection": {
+                    "shape": [1],
+                    "geometry": {"origin_xyz": [float("nan"), 0, 0], "spacing_xyz": [0, -1, 1]},
+                },
+            },
+        )
+        with pytest.raises(ApiError) as err:
+            flattening._ct_grid(session, project_id, ct_rev.id)
+        assert err.value.code == "MESH_GEOMETRY_REQUIRED"
+        with pytest.raises(ApiError) as err:
+            flattening._ct_grid(session, project_id, "missing")
+        assert err.value.status_code == 404
+
+        from types import SimpleNamespace
+
+        ctx = SimpleNamespace(project=SimpleNamespace(id=project_id), principal=SimpleNamespace(subject="dev"))
+        for bad_kw, code in (
+            ({"run_id": None, "mesh_revision_id": None}, "FLATTEN_SOURCE_INVALID"),
+            ({"run_id": "1" * 32, "mesh_revision_id": "m"}, "FLATTEN_SOURCE_INVALID"),
+            ({"mesh_revision_id": "m", "flattening": "arap"}, "FLATTEN_OPTIONS_INVALID"),
+            ({"mesh_revision_id": "m", "pitch_um": 0.0}, "FLATTEN_OPTIONS_INVALID"),
+            ({"mesh_revision_id": "m", "frame": "   "}, "FLATTEN_OPTIONS_INVALID"),
+            ({"mesh_revision_id": "m", "offsets_um": []}, "FLATTEN_OPTIONS_INVALID"),
+            ({"mesh_revision_id": "m", "offsets_um": [float("nan")]}, "FLATTEN_OPTIONS_INVALID"),
+            ({"mesh_revision_id": "m", "offsets_um": [0.0]}, "FLATTEN_OPTIONS_INVALID"),
+        ):
+            base = dict(
+                run_id=None,
+                product=None,
+                mesh_revision_id=None,
+                ct_revision_id=None,
+                flattening="slim",
+                pitch_um=flattening.PITCH_UM,
+                offsets_um=None,
+                frame="native/mesh",
+            )
+            base.update(bad_kw)
+            with pytest.raises(ApiError) as err:
+                flattening.flatten_mesh_native(session, ctx, SimpleNamespace(**base))
+            assert err.value.code == code
 
 
 # ------------------------------------------------------------------ field_continue, prepared_assets, lasagna_binding, coverage, admin, runs

@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { newIdempotencyKey } from "../api/idempotency";
-import type { Attempt, Run, RunOutputs } from "../api/types";
-import { RunMonitor } from "../components/RunMonitor";
+import { listResources } from "../api/resources";
+import { NativeRunMonitor } from "../components/NativeRunMonitor";
 import { Link, useSearchParam } from "../router";
 import {
   Badge,
@@ -11,95 +11,161 @@ import {
   Empty,
   ErrorNotice,
   Field,
+  Input,
   KeyValue,
   Loading,
   PageHeader,
   Panel,
   Select,
-  formatDate,
-  stateTone,
   useProject,
 } from "../ui";
-
-const MESH_OPERATION = "wf.prepared_mesh";
-const FINISHED = new Set(["COMPLETED", "PARTIAL"]);
+import { sortObjProducts, type EngineRun } from "./engineHelpers";
+import type { NativeFlatteningMode } from "./meshExtractorHelpers";
 
 export function MeshFlattenerScreen() {
   const { project, role } = useProject();
   const canOperate = role === "operator" || role === "admin";
   const linkedRun = useSearchParam("run");
+  const [sourceKind, setSourceKind] = useState<"engine" | "asset">("engine");
   const [runId, setRunId] = useState(linkedRun ?? "");
-  const [solver, setSolver] = useState("native");
-  const [scope, setScope] = useState("sheet");
+  const [product, setProduct] = useState("");
+  const [meshRevisionId, setMeshRevisionId] = useState("");
+  const [ctRevisionId, setCtRevisionId] = useState("");
+  const [flattening, setFlattening] = useState<NativeFlatteningMode>("slim");
+  const [pitchUm, setPitchUm] = useState("19.2");
+  const [frame, setFrame] = useState("native/mesh");
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<unknown>(null);
-  const [job, setJob] = useState<Run | null>(null);
+  const [activeJobId, setActiveJobId] = useState("");
   const submitLock = useRef(false);
   const alive = useRef(true);
+  const retryKey = useRef<{ fp: string; key: string } | null>(null);
+  const prevProjectId = useRef(project.id);
+
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
     };
   }, []);
+
   useEffect(() => {
-    if (linkedRun) setRunId(linkedRun);
-  }, [linkedRun]);
+    if (prevProjectId.current === project.id) return;
+    prevProjectId.current = project.id;
+    retryKey.current = null;
+    setSourceKind("engine");
+    setRunId("");
+    setProduct("");
+    setMeshRevisionId("");
+    setCtRevisionId("");
+    setActiveJobId("");
+    setError(null);
+  }, [project.id]);
 
-  const runs = useQuery({
-    queryKey: ["mesh-flattener-runs", project.id],
-    queryFn: async ({ signal }) => {
-      const result: Run[] = [],
-        cursors = new Set<string>();
-      let cursor: string | null = null;
-      do {
-        const page: { runs: Run[]; next_cursor: string | null } = await api(
-          "list_runs_v1_projects__project_id__runs_get",
-          { path: { project_id: project.id }, query: { operation_id: MESH_OPERATION, limit: 100, cursor }, signal },
-        );
-        result.push(...page.runs);
-        cursor = page.next_cursor;
-        if (cursor && cursors.has(cursor)) throw new Error("Run pagination repeated a cursor.");
-        if (cursor) cursors.add(cursor);
-      } while (cursor);
-      return result;
-    },
+  useEffect(() => {
+    if (linkedRun && prevProjectId.current === project.id) {
+      setSourceKind("engine");
+      setRunId(linkedRun);
+      setProduct("");
+    }
+  }, [linkedRun, project.id]);
+
+  const engineRuns = useQuery({
+    queryKey: ["mesh-flattener-engine-runs", project.id],
+    queryFn: () =>
+      api<{ runs: EngineRun[]; next_cursor: string | null }>(
+        "list_engine_runs_v1_projects__project_id__engine_runs_get",
+        { path: { project_id: project.id }, query: { limit: 50 } },
+      ),
     gcTime: 0,
   });
-  const meshRuns = runs.data ?? [];
-  const selected = meshRuns.find((run) => run.id === runId);
-  const outputs = useQuery({
-    queryKey: ["mesh-flattener-outputs", project.id, runId],
-    enabled: Boolean(selected && FINISHED.has(selected.state)),
-    queryFn: ({ signal }) =>
-      api<RunOutputs>("run_outputs_v1_projects__project_id__runs__run_id__outputs_get", {
+
+  const completedRuns = (engineRuns.data?.runs ?? []).filter((r) => ["SUCCEEDED", "PAUSED"].includes(r.status));
+  const selectedRunDetail = useQuery({
+    queryKey: ["engine", project.id, runId],
+    enabled: sourceKind === "engine" && Boolean(runId),
+    queryFn: () =>
+      api<EngineRun>("get_engine_run_v1_projects__project_id__engine_runs__run_id__get", {
         path: { project_id: project.id, run_id: runId },
-        signal,
       }),
-    gcTime: 0,
+    retry: false,
   });
+  const objProducts = sortObjProducts(selectedRunDetail.data?.products);
+  const effectiveProduct = objProducts.includes(product) ? product : (objProducts[0] ?? "");
 
+  const resources = useQuery({
+    queryKey: ["mesh-flattener-resources", project.id],
+    queryFn: () => listResources(project.id),
+  });
+  const availableResources = (resources.data?.resources ?? []).filter(
+    (r) => r.status === "AVAILABLE" && r.latest_revision_id,
+  );
+  const meshAssets = availableResources.filter((r) => r.kind === "mesh");
+  const ctAssets = availableResources.filter((r) => r.kind === "ct");
+
+  const capabilities = useQuery({
+    queryKey: ["engine-capabilities"],
+    queryFn: () =>
+      api<{
+        engine?: {
+          cudss_authorized?: boolean;
+          surface_cuda_authorized?: boolean;
+          surface_cuda_probe_matches?: boolean;
+        };
+      }>("capabilities_v1_capabilities_get"),
+    retry: false,
+  });
+  const cudssOk = Boolean(capabilities.data?.engine?.cudss_authorized);
+  const surfCudaOk = Boolean(
+    capabilities.data?.engine?.surface_cuda_authorized && capabilities.data?.engine?.surface_cuda_probe_matches,
+  );
+
+  const parsedPitch = Number(pitchUm);
   let validation = "";
-  if (!selected) validation = "Select a finished mesh extraction.";
-  else if (!FINISHED.has(selected.state))
-    validation = `This extraction is ${selected.state.toLowerCase()}; flatten it once it has finished.`;
-  else if (outputs.isError) validation = "Retry loading the extraction outputs before flattening.";
-  else if (!outputs.data || outputs.isFetching) validation = "Checking extraction outputs…";
-  else if (!outputs.data.meshes.length) validation = "This extraction has no OBJ meshes to flatten.";
+  if (sourceKind === "engine") {
+    if (!runId) validation = "Select a completed C++ engine run.";
+    else if (selectedRunDetail.isError) validation = "Retry loading the selected run details.";
+    else if (selectedRunDetail.isPending) validation = "Checking .obj products on selected run…";
+    else if (!objProducts.length) validation = "This engine run has no .obj mesh products to flatten.";
+  } else if (!meshRevisionId) {
+    validation = "Select a registered .obj mesh asset.";
+  }
+  if (!validation && (!Number.isFinite(parsedPitch) || parsedPitch <= 0)) {
+    validation = "Pixel pitch must be a positive finite number.";
+  }
+  if (!validation && !frame.trim()) {
+    validation = "Coordinate frame must not be blank.";
+  }
+  if (!validation && flattening === "cuda-slim" && !cudssOk && !surfCudaOk) {
+    validation = "CUDA SLIM is not authorized on this C++ worker.";
+  }
 
   const start = async () => {
-    if (!canOperate || validation || !selected || submitLock.current) return;
+    if (!canOperate || validation || starting || submitLock.current) return;
     submitLock.current = true;
     setStarting(true);
     setError(null);
+    const body = {
+      ...(sourceKind === "engine"
+        ? { run_id: runId, product: effectiveProduct || undefined }
+        : { mesh_revision_id: meshRevisionId }),
+      ...(ctRevisionId ? { ct_revision_id: ctRevisionId } : {}),
+      flattening,
+      pitch_um: parsedPitch,
+      frame: frame.trim(),
+    };
+    const fp = JSON.stringify([project.id, body]);
+    if (retryKey.current?.fp !== fp) retryKey.current = { fp, key: newIdempotencyKey() };
     try {
-      const run = await api<Run>("flatten_mesh_v1_projects__project_id__mesh_flatten_post", {
+      const result = await api<EngineRun>("flatten_mesh_v1_projects__project_id__mesh_flatten_post", {
         path: { project_id: project.id },
-        headers: { "Idempotency-Key": newIdempotencyKey() },
-        body: { run_id: selected.id, solver, scope: solver === "native" ? "sheet" : scope },
+        headers: { "Idempotency-Key": retryKey.current.key },
+        body,
       });
       if (alive.current) {
-        setJob(run);
+        retryKey.current = null;
+        setActiveJobId(result.run_id);
+        void engineRuns.refetch();
         window.scrollTo({ top: 0, behavior: "smooth" });
       }
     } catch (reason) {
@@ -113,145 +179,181 @@ export function MeshFlattenerScreen() {
   return (
     <div className="space-y-6">
       <PageHeader
+        eyebrow="Sprezzatura · C++"
         title="Mesh flattener"
-        description="Flatten the meshes of a finished extraction and export them as flattened sheets (TIFXYZ) with the CT render. Runs as its own job; the source meshes are never modified."
+        description="Flatten a native C++ engine mesh product or registered .obj asset directly with sprezzatura. Source meshes are never modified."
         actions={
           <Button asChild>
             <Link to="/mesh-extractor">Mesh extractor</Link>
           </Button>
         }
       />
-      {job ? <FlattenJob key={job.id} projectId={project.id} submitted={job} /> : null}
+
+      {activeJobId ? (
+        <section aria-label="Submitted flattening" className="space-y-4">
+          <NativeRunMonitor
+            key={`${project.id}:${activeJobId}`}
+            projectId={project.id}
+            runId={activeJobId}
+            title="Flattening job"
+            actions={
+              <Button asChild>
+                <Link to={`/engine?run=${encodeURIComponent(activeJobId)}`}>Open in C++ engine</Link>
+              </Button>
+            }
+          />
+        </section>
+      ) : null}
+
       <div className="grid gap-6 xl:grid-cols-2">
         <div className="min-w-0 space-y-6">
           <Panel
-            title="Meshes to flatten"
+            title="Mesh to flatten"
             actions={
-              <Button disabled={runs.isFetching} onClick={() => void runs.refetch()}>
+              <Button disabled={engineRuns.isFetching} onClick={() => void engineRuns.refetch()}>
                 Refresh
               </Button>
             }
           >
             <div className="space-y-4">
-              <Field label="Mesh extraction" hint="Finished Mesh extractor runs. Each level's OBJ is flattened.">
+              <Field label="Source type">
                 <Select
-                  aria-label="Mesh extraction"
-                  value={runId}
-                  onChange={(event) => {
-                    setRunId(event.target.value);
+                  aria-label="Source type"
+                  value={sourceKind}
+                  onChange={(e) => {
+                    setSourceKind(e.target.value as "engine" | "asset");
                     setError(null);
                   }}
                 >
-                  <option value="">Select an extraction…</option>
-                  {meshRuns.map((run) => (
-                    <option key={run.id} value={run.id} disabled={!FINISHED.has(run.state)}>
-                      {run.name} · {run.state.toLowerCase()} · {formatDate(run.created_at)}
+                  <option value="engine">Native C++ engine run</option>
+                  <option value="asset">Registered .obj mesh asset</option>
+                </Select>
+              </Field>
+
+              {sourceKind === "engine" ? (
+                <>
+                  <Field label="C++ engine run" hint="Succeeded or paused native runs containing an .obj product.">
+                    <Select
+                      aria-label="C++ engine run"
+                      value={runId}
+                      onChange={(e) => {
+                        setRunId(e.target.value);
+                        setProduct("");
+                        setError(null);
+                      }}
+                    >
+                      <option value="">Select an engine run…</option>
+                      {completedRuns.map((r) => (
+                        <option key={r.run_id} value={r.run_id}>
+                          {r.command} · {r.run_id} · {r.status}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  {engineRuns.isPending ? <Loading label="Loading C++ engine runs" /> : null}
+                  {engineRuns.error ? (
+                    <ErrorNotice error={engineRuns.error} onRetry={() => void engineRuns.refetch()} />
+                  ) : null}
+                  {engineRuns.data && !completedRuns.length ? (
+                    <Empty title="No completed C++ engine runs yet">
+                      Extract a mesh first in the{" "}
+                      <Link to="/mesh-extractor" className="underline">
+                        Mesh extractor
+                      </Link>
+                      .
+                    </Empty>
+                  ) : null}
+                  {objProducts.length > 0 ? (
+                    <Field label="OBJ product">
+                      <Select
+                        aria-label="OBJ product"
+                        value={effectiveProduct}
+                        onChange={(e) => setProduct(e.target.value)}
+                      >
+                        {objProducts.map((name) => (
+                          <option key={name} value={name}>
+                            {name}
+                          </option>
+                        ))}
+                      </Select>
+                    </Field>
+                  ) : null}
+                  {selectedRunDetail.error ? <ErrorNotice error={selectedRunDetail.error} /> : null}
+                </>
+              ) : (
+                <Field label="Mesh asset (.obj)">
+                  <Select
+                    aria-label="Mesh asset"
+                    value={meshRevisionId}
+                    onChange={(e) => {
+                      setMeshRevisionId(e.target.value);
+                      setError(null);
+                    }}
+                  >
+                    <option value="">Select a mesh asset…</option>
+                    {meshAssets.map((r) => (
+                      <option key={r.id} value={r.latest_revision_id!}>
+                        {r.name} · v{r.latest_revision_no}
+                      </option>
+                    ))}
+                  </Select>
+                </Field>
+              )}
+
+              <Field label="Optional CT volume" hint="Attach a CT asset to sample TIFXYZ texture layers.">
+                <Select
+                  aria-label="Optional CT volume"
+                  value={ctRevisionId}
+                  onChange={(e) => setCtRevisionId(e.target.value)}
+                >
+                  <option value="">None (UV + XYZ/normals/mask only)</option>
+                  {ctAssets.map((r) => (
+                    <option key={r.id} value={r.latest_revision_id!}>
+                      {r.name} · v{r.latest_revision_no}
                     </option>
                   ))}
                 </Select>
               </Field>
-              {runs.isPending ? <Loading label="Loading mesh extractions" /> : null}
-              {runs.error ? <ErrorNotice error={runs.error} onRetry={() => void runs.refetch()} /> : null}
-              {runs.data && !meshRuns.length ? (
-                <Empty title="No mesh extractions yet">
-                  Extract meshes first in the{" "}
-                  <Link to="/mesh-extractor" className="underline">
-                    Mesh extractor
-                  </Link>
-                  .
-                </Empty>
-              ) : null}
-              {linkedRun && runs.data && !selected ? (
-                <p className="text-sm text-amber-200">The linked run is not a mesh extraction of this project.</p>
-              ) : null}
-              {selected ? (
-                <KeyValue
-                  rows={[
-                    [
-                      "Run",
-                      <Link key="run" to={`/runs/${selected.id}`} className="underline">
-                        {selected.id}
-                      </Link>,
-                    ],
-                    [
-                      "State",
-                      <Badge key="state" tone={stateTone(selected.state)}>
-                        {selected.state}
-                      </Badge>,
-                    ],
-                    [
-                      "Meshes",
-                      outputs.isPending
-                        ? "…"
-                        : outputs.data
-                          ? `${outputs.data.meshes.length}${outputs.data.truncated ? "+" : ""} OBJ`
-                          : "unavailable",
-                    ],
-                  ]}
-                />
-              ) : null}
-              {outputs.error ? <ErrorNotice error={outputs.error} onRetry={() => void outputs.refetch()} /> : null}
             </div>
           </Panel>
+
           <Panel title="Flattening">
             <div className="space-y-3">
               <div className="grid gap-3 sm:grid-cols-2">
                 <Field label="Flattening algorithm">
                   <Select
                     aria-label="Flattening algorithm"
-                    value={solver}
-                    onChange={(event) => setSolver(event.target.value)}
+                    value={flattening}
+                    onChange={(e) => setFlattening(e.target.value as NativeFlatteningMode)}
                   >
-                    <option value="native">Native sheet · CUDA SLIM (FP64)</option>
-                    <option value="lscm">Experimental · LSCM matrix</option>
+                    <option value="slim">C++ CPU SLIM</option>
+                    <option value="lscm">C++ LSCM</option>
+                    <option value="fibre-slim">C++ Fibre-aligned SLIM</option>
+                    <option value="cuda-slim" disabled={!cudssOk && !surfCudaOk}>
+                      C++ CUDA SLIM (FP64){!cudssOk && !surfCudaOk ? " (unauthorized)" : ""}
+                    </option>
                   </Select>
                 </Field>
-                <Field label="Domain">
-                  <Select
-                    aria-label="Flattening domain"
-                    value={solver === "native" ? "sheet" : scope}
-                    disabled={solver === "native"}
-                    onChange={(event) => setScope(event.target.value)}
-                  >
-                    <option value="sheet">Whole sheet</option>
-                    <option value="patches">Patches</option>
-                  </Select>
+                <Field label="Pixel pitch (µm)">
+                  <Input
+                    aria-label="Pixel pitch"
+                    value={pitchUm}
+                    onChange={(e) => setPitchUm(e.target.value)}
+                    placeholder="19.2"
+                  />
                 </Field>
               </div>
+              <Field label="Coordinate frame">
+                <Input aria-label="Coordinate frame" value={frame} onChange={(e) => setFrame(e.target.value)} />
+              </Field>
               <p className="text-xs text-muted-foreground">
-                CUDA SLIM produces one UV map per connected piece and exports TIFXYZ in the CT voxel frame. The
-                experimental LSCM solver uses the mesh publication frame and runs on CPU.
+                Executed exclusively by the native C++ sprezzatura worker (no legacy Python winding-field CLI).
               </p>
             </div>
           </Panel>
         </div>
+
         <div className="min-w-0 space-y-6">
-          <Panel title="Outputs">
-            <div className="space-y-3">
-              <label className="flex items-start gap-2 text-sm">
-                <input type="checkbox" className="mt-1" checked disabled aria-describedby="tifxyz-hint" />
-                <span>
-                  <span className="font-medium">Save as TIFXYZ</span>
-                  <span id="tifxyz-hint" className="mt-0.5 block text-xs text-muted-foreground">
-                    Always on: XYZ TIFFs and a validity mask for every flattened sheet.
-                  </span>
-                </span>
-              </label>
-              <label className="flex items-start gap-2 text-sm">
-                <input type="checkbox" className="mt-1" checked disabled aria-describedby="ct-texture-hint" />
-                <span>
-                  <span className="font-medium">Render CT texture</span>
-                  <span id="ct-texture-hint" className="mt-0.5 block text-xs text-muted-foreground">
-                    Samples the original CT volume onto the flattened sheet. The pinned CLI always renders it;
-                    flattening without it needs a newer CLI.
-                  </span>
-                </span>
-              </label>
-              <p className="text-xs text-amber-200">
-                Flattening reads the original CT volume of the field run the meshes came from.
-              </p>
-            </div>
-          </Panel>
           <Panel title="Launch">
             <div className="space-y-4">
               {!canOperate ? (
@@ -266,11 +368,12 @@ export function MeshFlattenerScreen() {
               ) : null}
               <KeyValue
                 rows={[
+                  ["Flattening", `sprezzatura (${flattening})`],
+                  ["Pitch (µm)", String(pitchUm)],
                   [
-                    "Flattening",
-                    `${solver === "native" ? "Default sheet route" : `${solver.toUpperCase()} × ${scope}`}`,
+                    "Outputs",
+                    ctRevisionId ? "uv.obj + XYZ/normals/mask + TIFXYZ CT render" : "uv.obj + XYZ/normals/mask",
                   ],
-                  ["Outputs", "TIFXYZ + CT render"],
                 ]}
               />
               <Button
@@ -283,54 +386,32 @@ export function MeshFlattenerScreen() {
               {error ? <ErrorNotice error={error} /> : null}
             </div>
           </Panel>
+
+          {(engineRuns.data?.runs ?? []).length > 0 ? (
+            <Panel title="Recent C++ runs">
+              <div className="space-y-2">
+                {(engineRuns.data?.runs ?? []).slice(0, 10).map((r) => (
+                  <div key={r.run_id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                    <button
+                      type="button"
+                      className="underline"
+                      onClick={() => {
+                        setActiveJobId(r.run_id);
+                        window.scrollTo({ top: 0, behavior: "smooth" });
+                      }}
+                    >
+                      {r.command} · {r.run_id}
+                    </button>
+                    <Badge tone={r.status === "SUCCEEDED" ? "good" : r.status === "RUNNING" ? "info" : "neutral"}>
+                      {r.status}
+                    </Badge>
+                  </div>
+                ))}
+              </div>
+            </Panel>
+          ) : null}
         </div>
       </div>
     </div>
-  );
-}
-
-function FlattenJob({ projectId, submitted }: { projectId: string; submitted: Run }) {
-  const [attemptId, setAttemptId] = useState("");
-  const run = useQuery({
-    queryKey: ["run", projectId, submitted.id],
-    queryFn: ({ signal }) =>
-      api<Run & { attempts: Attempt[] }>("get_run_v1_projects__project_id__runs__run_id__get", {
-        path: { project_id: projectId, run_id: submitted.id },
-        signal,
-      }),
-    refetchInterval: 3_000,
-    gcTime: 0,
-  });
-  const current = run.data ?? submitted;
-  return (
-    <section aria-label="Submitted flattening" className="space-y-6">
-      <Panel
-        title="Flattening job"
-        actions={
-          <Button asChild>
-            <Link to={`/runs/${submitted.id}`}>Run detail</Link>
-          </Button>
-        }
-      >
-        <div className="space-y-3">
-          <p>
-            {current.name} <Badge tone={stateTone(current.state)}>{current.state}</Badge>
-          </p>
-          {run.error ? <ErrorNotice error={run.error} onRetry={() => void run.refetch()} /> : null}
-          {current.latest_attempt?.reason ? <ErrorNotice error={new Error(current.latest_attempt.reason)} /> : null}
-          <Button size="sm" asChild>
-            <Link to={`/viewer?run=${encodeURIComponent(submitted.id)}`}>Open in Mesh viewer</Link>
-          </Button>
-        </div>
-      </Panel>
-      <RunMonitor
-        key={`${projectId}:${submitted.id}`}
-        projectId={projectId}
-        runId={submitted.id}
-        attempts={run.data?.attempts ?? (current.latest_attempt ? [current.latest_attempt] : [])}
-        attemptId={attemptId}
-        onAttempt={setAttemptId}
-      />
-    </section>
   );
 }

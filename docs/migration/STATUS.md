@@ -6,6 +6,13 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- **Native C++ Mesh extractor and Mesh flattener in Studio (branch `feat/studio-native-mesh-extractor-flattener`, baseline `111e061`, studio commit `d198359`):**
+  - Kept the `/mesh-extractor` and `/mesh-flattener` Studio screens and removed all `winding-field` (`wf`) Python CLI execution from those paths, routing everything to native C++ `sprezzatura` (`run`, `sheets`, `extract-sheet`, and `POST /v1/projects/{id}/mesh-flatten`).
+  - Added project-isolated `engine:<run_id>/<product>` staging with SHA-256 verification in `studio/services/api/studio_api/services/engine.py`, `engine:` field product discovery in `mesh_extraction.py` (using `storage.npy_header` without importing `numpy` in the API, and exposing `descriptor["source"]["url"]` for Zarr streams), native `flatten_mesh_native` in `flattening.py` (no longer archived under `native_only`), and `NativeRunMonitor` + `nativeMonitorHelpers` in the web UI.
+  - Updated `apps/web/src/api/schema.ts`, Studio wiki pages (`Mesh-extractor.md`, `Mesh-flattener.md`, `API-and-MCP.md`, `Typical-workflows.md`, `WF-Builder.md`, `Home.md`), `IMPLEMENTATION_STATUS.md`, backend tests (including `test_real_cpp_extract_then_mesh_flatten_end_to_end` verified against a matching CPU `sprezzatura` + `libwf_solver.so` build), frontend unit tests (`54/54`), and Playwright specs.
+  - Verified: `generate_client.py --check` PASS, `wiki.py --check` PASS, `ruff check .` PASS (`301/302` formatted; untouched frozen `zarr2.py` pre-existing), `npm run typecheck && npm run format:check && npm run test:unit && npm run build` PASS (`54/54`), full Studio `pytest` PASS except pre-existing `tests/unit/test_service_profiles.py::test_frozen_requirements_and_selected_modules` (`uv` binary absent on host). Independent diff review pending at commit `d198359`.
+  - Refreshed `provenance/studio.json` to `586c14794d0ef962b29f09b16f1c7cf97c0b222f` (`HEAD:studio`). Physical acceptance stays `false`.
+
 - The documentation portal uses Fumadocs and React. It contains nine interactive stage guides and private PHerc0139 examples.
 - The command reference covers 90 catalogue entries. The recipe reference documents nested native settings and the environment reference lists runtime variables.
 - Local checks cover command help, notebook examples, browser navigation and the synthetic pipeline. Physical identity remains unassessed.

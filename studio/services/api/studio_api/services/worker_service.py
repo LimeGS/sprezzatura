@@ -32,7 +32,6 @@ INTERNAL_KEYS = {
     "__resume_parameters",
     "__clone_of",
     "__reuse_source",
-    "__mesh_source",
     "__stage",
 }
 
@@ -147,10 +146,6 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
                 {k: v for k, v in run.frozen_request.items() if k not in INTERNAL_KEYS},
                 str(module_output),
             )
-        if source := (run.frozen_request or {}).get("__mesh_source"):
-            from .mesh_extraction import check_frozen
-
-            check_frozen(session, run.project_id, source)
         frozen_keys = run.frozen_request or {}
         if (
             not frozen_keys.get("__resume_parameters")
@@ -199,7 +194,7 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
         parameters = {k: v for k, v in (run.frozen_request or {}).items() if k not in INTERNAL_KEYS}
         continuation = None
 
-    if run.operation_id == "wf.prepared_surfaces" or (run.frozen_request or {}).get("__mesh_source"):
+    if run.operation_id == "wf.prepared_surfaces":
         # Field geometry is baked into the frozen surface config; the operation
         # only accepts its own contract flags.
         parameters = {k: v for k, v in parameters.items() if k in adapter.contract["parameters"]}
@@ -296,10 +291,6 @@ def claim(session: Session, *, worker: Worker, config: Settings) -> dict | None:
             compiled.env["STUDIO_NATIVE_CONFIG_SHA256"] = hashlib.sha256(raw).hexdigest()
         if surface_sha:
             compiled.env["STUDIO_CUDA_SLIM_SHA256"] = surface_sha
-        if (run.frozen_request or {}).get("__mesh_source"):
-            from .mesh_extraction import compile_mesh
-
-            compiled = compile_mesh(compiled, parameters)
         if continuation:
             from .field_continue import compile_continuation
 
@@ -542,10 +533,6 @@ def complete(
         )
     else:
         observation = adapter.observe(output, {"status": "EXITED"})
-    if (run.frozen_request or {}).get("__mesh_source"):
-        from .mesh_extraction import observe_mesh
-
-        observation = observe_mesh(observation, output, exit_code)
     recorded = artifacts_service.record_observation(
         session, run=run, attempt=attempt, observation=observation, exit_code=exit_code
     )
@@ -558,12 +545,6 @@ def complete(
         log.warning("monitoring snapshot unavailable for run %s attempt %s", run.id, attempt.id, exc_info=True)
     if run.state in {"COMPLETED", "PARTIAL"}:
         artifacts_service.publish_run_bundle(session, run, attempt)
-        if run.operation_id == "wf.prepared_mesh":
-            from .flattening import schedule
-            from .mesh_extraction import publish_mesh_assets
-
-            publish_mesh_assets(session, run)
-            schedule(session, run, attempt, settings=config, correlation_id=f"mesh-followup:{run.id}")
     reason = payload.get("stop_reason")
     if reason:
         attempt.supervisor = {**(attempt.supervisor or {}), "stop_reason": str(reason)[:64]}

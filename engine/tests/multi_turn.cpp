@@ -950,6 +950,443 @@ void test_remote_zarr_streaming_extract_sheet(const Path& dir) {
               << online_fetches << " -> 0 network fetches)\n";
 }
 
+void test_multi_turn_operation(const Path& dir) {
+    // Exhaustive coverage of wf::flow::multi_turn_operation:
+    // schema/path/key/bound validation + turn-maps (positive_x & auto) + track-3d + ct-surfaces + hybrid.
+    const Path mt_dir = dir / "multi_turn_op";
+    fs::create_directories(mt_dir);
+
+    auto expect_throw = [](auto&& fn, const std::string& needle, const std::string& label) {
+        bool caught = false;
+        std::string got;
+        try {
+            fn();
+        } catch (const std::exception& e) {
+            got = e.what();
+            caught = got.find(needle) != std::string::npos;
+        }
+        must(caught, label + ": expected '" + needle + "', got '" + got + "'");
+    };
+
+    auto write_json_file = [](const Path& p, const Json& doc) {
+        std::ofstream f(p);
+        f.exceptions(std::ios::badbit | std::ios::failbit);
+        f << doc.dump() << '\n';
+    };
+
+    // --- 1. Build a small 2-turn spiral atlas for action="turn-maps" ---
+    const Path tm_root = mt_dir / "turn_maps_atlas";
+    fs::create_directories(tm_root);
+    Array tm_ct{{8, 36, 36}, std::vector<double>(8 * 36 * 36, 150.0)};
+    save_array(tm_root / "ct.npy", tm_ct, "<f4");
+    std::vector<double> turn_col;
+    for (double t = 1.0; t < 2.65;) {
+        turn_col.push_back(t);
+        const double rad = 8.0 + 2.0 * t;
+        t += 1.0 / std::hypot(2.0, kTau * rad);
+    }
+    const std::size_t tm_rows = 5, tm_cols = turn_col.size();
+    Grid tm_grid;
+    tm_grid.xyz = {{tm_rows, tm_cols, 3}, std::vector<double>(tm_rows * tm_cols * 3, 0.0)};
+    tm_grid.normals = {{tm_rows, tm_cols, 3}, std::vector<double>(tm_rows * tm_cols * 3, 0.0)};
+    tm_grid.mask = {{tm_rows, tm_cols}, std::vector<double>(tm_rows * tm_cols, 1.0)};
+    Array tm_owner{{tm_rows, tm_cols}, std::vector<double>(tm_rows * tm_cols, 1.0)};
+    Array tm_seam{{tm_rows, tm_cols}, std::vector<double>(tm_rows * tm_cols, NAN)};
+    Array tm_support{{tm_rows, tm_cols}, std::vector<double>(tm_rows * tm_cols, 1.0)};
+    Array tm_dist{{tm_rows, tm_cols}, std::vector<double>(tm_rows * tm_cols, 0.005)};
+    Array tm_ferr{{tm_rows, tm_cols}, std::vector<double>(tm_rows * tm_cols, 0.005)};
+    for (std::size_t r = 0; r < tm_rows; ++r) {
+        for (std::size_t c = 0; c < tm_cols; ++c) {
+            const double turns = turn_col[c];
+            const double theta = turns * kTau;
+            const double rad = 8.0 + 2.0 * turns;
+            const std::size_t idx = r * tm_cols + c;
+            tm_grid.xyz.data[3 * idx + 0] = rad * std::cos(theta);
+            tm_grid.xyz.data[3 * idx + 1] = rad * std::sin(theta);
+            tm_grid.xyz.data[3 * idx + 2] = 1.0 + double(r);
+            tm_grid.normals.data[3 * idx + 0] = std::cos(theta);
+            tm_grid.normals.data[3 * idx + 1] = std::sin(theta);
+            tm_grid.normals.data[3 * idx + 2] = 0.0;
+            tm_owner.data[idx] = std::floor(turns);
+            if (c > 0 && tm_owner.data[idx] != tm_owner.data[idx - 1]) {
+                const double dx = tm_grid.xyz.data[3 * idx + 0] - tm_grid.xyz.data[3 * (idx - 1) + 0];
+                const double dy = tm_grid.xyz.data[3 * idx + 1] - tm_grid.xyz.data[3 * (idx - 1) + 1];
+                const double dz = tm_grid.xyz.data[3 * idx + 2] - tm_grid.xyz.data[3 * (idx - 1) + 2];
+                tm_seam.data[idx] = std::abs(std::hypot(std::hypot(dx, dy), dz) - 1.0);
+            }
+        }
+    }
+    const Path tm_tifxyz = tm_root / "tifxyz";
+    fs::create_directories(tm_tifxyz);
+    export_tifxyz(tm_tifxyz, tm_grid, Geometry{{-18.0, -18.0, 0.0}, {1.0, 1.0, 1.0}},
+                  tm_root / "ct.npy", {0.0});
+    const Path tm_audit = tm_root / "tile0";
+    fs::create_directories(tm_audit);
+    write_json_file(tm_audit / "AUDIT.json", parse_json(R"({"error_limit_sheets": 0.05})"));
+    save_array(tm_audit / "turn_index.npy", tm_owner, "<f8");
+    save_array(tm_audit / "seam_error_px.npy", tm_seam, "<f4");
+    save_array(tm_audit / "support.npy", tm_support, "<f4");
+    save_array(tm_audit / "distortion.npy", tm_dist, "<f4");
+    save_array(tm_audit / "field_error.npy", tm_ferr, "<f4");
+
+    // Copy audits into a separate directory too so we test explicit audits_dir.
+    const Path tm_audits_alt = mt_dir / "alt_audits";
+    fs::create_directories(tm_audits_alt);
+    fs::copy(tm_audit, tm_audits_alt / "tile0");
+
+    const Path tm_manifest = tm_root / "manifest.json";
+    write_json_file(tm_manifest, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-joint-atlas-v1"))},
+        {"level", parse_json("1")},
+        {"turn_end", parse_json("2")},
+        {"pitch_um", parse_json("1.0")},
+        {"turn", parse_json(R"({"umbilicus":[[0,0,0],[0,0,8]],"h":1,"phase":0.0})")},
+        {"grid_shape", parse_json("[" + std::to_string(tm_rows) + "," + std::to_string(tm_cols) + "]")},
+        {"covered_pixels", parse_json(std::to_string(tm_rows * tm_cols))},
+        {"sheets", Json(Json::List{Json(Json::Object{
+            {"tag", Json(std::string("tile0"))},
+            {"tifxyz", Json(std::string("tifxyz"))},
+            {"sha256", Json(artifact_hash(tm_tifxyz))},
+            {"row_range", parse_json("[0," + std::to_string(tm_rows) + "]")},
+            {"col_range", parse_json("[0," + std::to_string(tm_cols) + "]")},
+        })})},
+    }));
+
+    // --- 2. Common & turn-maps validation errors ---
+    const Path cfg_tm_ok = mt_dir / "cfg_tm_ok.json";
+    write_json_file(cfg_tm_ok, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("turn-maps"))},
+        {"manifest", Json(std::string("turn_maps_atlas/manifest.json"))},
+    }));
+
+    expect_throw([&] { (void)multi_turn_operation(cfg_tm_ok, mt_dir / "."); },
+                 "named output directory", "dot output");
+    expect_throw([&] { (void)multi_turn_operation(cfg_tm_ok, mt_dir / ".."); },
+                 "named output directory", "dotdot output");
+    expect_throw([&] { (void)multi_turn_operation(cfg_tm_ok, Path(mt_dir.string() + "/")); },
+                 "named output directory", "trailing slash output");
+
+    const Path cfg_bad_schema = mt_dir / "cfg_bad_schema.json";
+    write_json_file(cfg_bad_schema, parse_json(R"({"schema":"wrong","action":"turn-maps","manifest":"x"})"));
+    expect_throw([&] { (void)multi_turn_operation(cfg_bad_schema, mt_dir / "out_err0"); },
+                 "schema must be sprezzatura-multi-turn-v1", "wrong schema");
+
+    const Path cfg_empty_man = mt_dir / "cfg_empty_man.json";
+    write_json_file(cfg_empty_man, parse_json(R"({"schema":"sprezzatura-multi-turn-v1","action":"turn-maps","manifest":""})"));
+    expect_throw([&] { (void)multi_turn_operation(cfg_empty_man, mt_dir / "out_err1"); },
+                 "invalid manifest", "empty manifest");
+
+    const Path existing_out = mt_dir / "existing_out";
+    fs::create_directories(existing_out);
+    expect_throw([&] { (void)multi_turn_operation(cfg_tm_ok, existing_out); },
+                 "output directory already exists", "existing output");
+
+    const Path cfg_bad_act = mt_dir / "cfg_bad_act.json";
+    write_json_file(cfg_bad_act, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("bogus"))},
+        {"manifest", Json(tm_manifest.string())},
+    }));
+    expect_throw([&] { (void)multi_turn_operation(cfg_bad_act, mt_dir / "out_err2"); },
+                 "action must be turn-maps, track-3d, ct-surfaces, or hybrid", "unknown action");
+
+    const Path cfg_tm_extra = mt_dir / "cfg_tm_extra.json";
+    write_json_file(cfg_tm_extra, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("turn-maps"))},
+        {"manifest", Json(tm_manifest.string())},
+        {"extra_key", Json(true)},
+    }));
+    expect_throw([&] { (void)multi_turn_operation(cfg_tm_extra, mt_dir / "out_err3"); },
+                 "unexpected key: extra_key", "turn-maps unexpected key");
+
+    const Path cfg_tm_bad_zero = mt_dir / "cfg_tm_bad_zero.json";
+    write_json_file(cfg_tm_bad_zero, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("turn-maps"))},
+        {"manifest", Json(tm_manifest.string())},
+        {"zero_layer", Json(std::string("abc"))},
+    }));
+    expect_throw([&] { (void)multi_turn_operation(cfg_tm_bad_zero, mt_dir / "out_err4"); },
+                 "zero_layer must be numeric", "turn-maps bad zero_layer");
+
+    const Path cfg_tm_bad_mode = mt_dir / "cfg_tm_bad_mode.json";
+    write_json_file(cfg_tm_bad_mode, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("turn-maps"))},
+        {"manifest", Json(tm_manifest.string())},
+        {"mode", Json(std::string("diagonal"))},
+    }));
+    expect_throw([&] { (void)multi_turn_operation(cfg_tm_bad_mode, mt_dir / "out_err5"); },
+                 "mode must be positive_x or auto", "turn-maps bad mode");
+
+    // Unsafe tile tag in manifest
+    const Path bad_tag_manifest = tm_root / "manifest_bad_tag.json";
+    write_json_file(bad_tag_manifest, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-joint-atlas-v1"))},
+        {"sheets", Json(Json::List{Json(Json::Object{{"tag", Json(std::string("../escape"))}})})},
+    }));
+    const Path cfg_tm_bad_tag = mt_dir / "cfg_tm_bad_tag.json";
+    write_json_file(cfg_tm_bad_tag, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("turn-maps"))},
+        {"manifest", Json(bad_tag_manifest.string())},
+    }));
+    expect_throw([&] { (void)multi_turn_operation(cfg_tm_bad_tag, mt_dir / "out_err6"); },
+                 "unsafe tile tag in manifest", "turn-maps unsafe tile tag");
+
+    // Missing tile audit file
+    const Path incomplete_audits = mt_dir / "incomplete_audits";
+    fs::create_directories(incomplete_audits / "tile0");
+    write_json_file(incomplete_audits / "tile0" / "AUDIT.json", parse_json(R"({"error_limit_sheets":0.05})"));
+    const Path cfg_tm_missing_audit = mt_dir / "cfg_tm_missing_audit.json";
+    write_json_file(cfg_tm_missing_audit, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("turn-maps"))},
+        {"manifest", Json(tm_manifest.string())},
+        {"audits_dir", Json(incomplete_audits.string())},
+    }));
+    expect_throw([&] { (void)multi_turn_operation(cfg_tm_missing_audit, mt_dir / "out_err7"); },
+                 "missing tile audit file", "turn-maps missing tile audit file");
+
+    // --- 3. Successful turn-maps (positive_x default + auto with explicit audits_dir & zero_layer) ---
+    const Path out_tm_pos = mt_dir / "out_tm_pos";
+    const auto rec_tm_pos = parse_json(multi_turn_operation(cfg_tm_ok, out_tm_pos));
+    must(rec_tm_pos.at("zero_layer_round_trip").boolean(), "turn-maps positive_x round trip");
+    must(rec_tm_pos.at("cut").at("mode").str() == "positive_x", "turn-maps mode positive_x");
+    must(fs::is_regular_file(out_tm_pos / "MULTI-TURN.json"), "turn-maps MULTI-TURN.json written");
+    must(fs::is_regular_file(out_tm_pos / "atlas_turn_index.npy"), "turn-maps atlas_turn_index.npy written");
+    must(fs::is_regular_file(out_tm_pos / "tile0" / "piece_index.npy"), "turn-maps piece_index.npy written");
+
+    const Path cfg_tm_auto = mt_dir / "cfg_tm_auto.json";
+    write_json_file(cfg_tm_auto, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("turn-maps"))},
+        {"manifest", Json(tm_manifest.string())},
+        {"zero_layer", Json(std::string("0000"))},
+        {"mode", Json(std::string("auto"))},
+        {"audits_dir", Json(std::string("alt_audits"))},
+    }));
+    const Path out_tm_auto = mt_dir / "out_tm_auto";
+    const auto rec_tm_auto = parse_json(multi_turn_operation(cfg_tm_auto, out_tm_auto));
+    must(rec_tm_auto.at("cut").at("mode").str() == "auto", "turn-maps mode auto");
+    must(fs::is_regular_file(out_tm_auto / "MULTI-TURN.json"), "turn-maps auto MULTI-TURN.json written");
+
+    // --- 4. Build a small single-sheet manifest for track-3d, ct-surfaces, and hybrid ---
+    const Path tr_root = mt_dir / "track_atlas";
+    fs::create_directories(tr_root);
+    const std::size_t nz = 11, ny = 22, nx = 24;
+    Array tr_ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0)};
+    Array tr_w{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0)};
+    Array tr_m{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 1.0)};
+    auto angle_at = [](double x, double y) {
+        double a = std::atan2(y - (-500.0), x - 12.0) / kTau;
+        return a < 0 ? a + 1.0 : a;
+    };
+    for (std::size_t z = 0; z < nz; ++z)
+        for (std::size_t y = 0; y < ny; ++y)
+            for (std::size_t x = 0; x < nx; ++x) {
+                if (y >= 9 && y <= 13) tr_ct.data[(z * ny + y) * nx + x] = 150.0 + 0.2 * double(x);
+                tr_w.data[(z * ny + y) * nx + x] = 2.0 + angle_at(double(x), double(y)) + (double(y) - 11.0) / 8.0;
+            }
+    save_array(tr_root / "ct.npy", tr_ct, "<f4");
+    save_array(tr_root / "field.npy", tr_w, "<f4");
+    save_array(tr_root / "mask.npy", tr_m, "|b1");
+    std::vector<std::pair<std::uint8_t, std::vector<std::array<float, 3>>>> tr_lines;
+    for (int z = 2; z <= 8; z += 2) {
+        std::vector<std::array<float, 3>> hl;
+        for (int x = 2; x <= 21; ++x) hl.push_back({float(x), 11.0f, float(z)});
+        tr_lines.push_back({1, hl});
+    }
+    for (int x = 3; x <= 20; x += 2) {
+        std::vector<std::array<float, 3>> vl;
+        for (int z = 2; z <= 8; ++z) vl.push_back({float(x), 11.0f, float(z)});
+        tr_lines.push_back({0, vl});
+    }
+    write_spzfibr1(tr_root / "fibres.bin", tr_lines);
+    const std::size_t tr_rows = 7, tr_cols = 19;
+    Grid tr_g;
+    tr_g.xyz = {{tr_rows, tr_cols, 3}, std::vector<double>(tr_rows * tr_cols * 3, 0.0)};
+    tr_g.normals = {{tr_rows, tr_cols, 3}, std::vector<double>(tr_rows * tr_cols * 3, 0.0)};
+    tr_g.mask = {{tr_rows, tr_cols}, std::vector<double>(tr_rows * tr_cols, 1.0)};
+    for (std::size_t r = 0; r < tr_rows; ++r)
+        for (std::size_t c = 0; c < tr_cols; ++c) {
+            const std::size_t i = r * tr_cols + c;
+            tr_g.xyz.data[3 * i + 0] = 2.0 + double(c);
+            tr_g.xyz.data[3 * i + 1] = 11.0;
+            tr_g.xyz.data[3 * i + 2] = 2.0 + double(r);
+            tr_g.normals.data[3 * i + 0] = 0.0;
+            tr_g.normals.data[3 * i + 1] = 1.0;
+            tr_g.normals.data[3 * i + 2] = 0.0;
+        }
+    const Path tr_tifxyz = tr_root / "tifxyz";
+    fs::create_directories(tr_tifxyz);
+    export_tifxyz(tr_tifxyz, tr_g, Geometry{{0, 0, 0}, {1, 1, 1}}, tr_root / "ct.npy", {0.0});
+    const Path tr_manifest = tr_root / "manifest.json";
+    write_json_file(tr_manifest, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-joint-atlas-v1"))},
+        {"ct", Json(Json::Object{{"path", Json((tr_root / "ct.npy").string())}, {"sha256", Json(artifact_hash(tr_root / "ct.npy"))}})},
+        {"field", Json(Json::Object{{"path", Json((tr_root / "field.npy").string())}, {"sha256", Json(artifact_hash(tr_root / "field.npy"))}})},
+        {"mask", Json(Json::Object{{"path", Json((tr_root / "mask.npy").string())}, {"sha256", Json(artifact_hash(tr_root / "mask.npy"))}})},
+        {"fibres", Json(Json::Object{{"path", Json((tr_root / "fibres.bin").string())}, {"sha256", Json(artifact_hash(tr_root / "fibres.bin"))}})},
+        {"grid", parse_json(R"({"origin_xyz":[0,0,0],"spacing_xyz":[1,1,1]})")},
+        {"ct_grid", parse_json(R"({"origin_xyz":[0,0,0],"spacing_xyz":[1,1,1]})")},
+        {"sheet_step", parse_json("1.0")},
+        {"pitch_um", parse_json("1.0")},
+        {"level", parse_json("1")},
+        {"turn_end", parse_json("3")},
+        {"turn", parse_json(R"({"umbilicus":[[12,-500,0],[12,-500,10]],"h":1,"phase":0.0})")},
+        {"grid_shape", parse_json("[" + std::to_string(tr_rows) + "," + std::to_string(tr_cols) + "]")},
+        {"covered_pixels", parse_json(std::to_string(tr_rows * tr_cols))},
+        {"sheets", Json(Json::List{Json(Json::Object{
+            {"tag", Json(std::string("full"))},
+            {"tifxyz", Json(std::string("tifxyz"))},
+            {"sha256", Json(artifact_hash(tr_tifxyz))},
+            {"row_range", parse_json("[0," + std::to_string(tr_rows) + "]")},
+            {"col_range", parse_json("[0," + std::to_string(tr_cols) + "]")},
+        })})},
+    }));
+
+    // --- 5. track-3d validation errors + success ---
+    const Path cfg_t3_extra = mt_dir / "cfg_t3_extra.json";
+    write_json_file(cfg_t3_extra, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("track-3d"))},
+        {"manifest", Json(tr_manifest.string())},
+        {"bad", Json(true)},
+    }));
+    expect_throw([&] { (void)multi_turn_operation(cfg_t3_extra, mt_dir / "out_t3_e0"); },
+                 "unexpected key: bad", "track-3d unexpected key");
+
+    const Path cfg_t3_neg = mt_dir / "cfg_t3_neg.json";
+    write_json_file(cfg_t3_neg, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("track-3d"))},
+        {"manifest", Json(tr_manifest.string())},
+        {"ct_floor_minimum", parse_json("-1")},
+    }));
+    expect_throw([&] { (void)multi_turn_operation(cfg_t3_neg, mt_dir / "out_t3_e1"); },
+                 "ct_floor_minimum must be finite and >= 0", "track-3d neg ct_floor");
+
+    const Path cfg_t3_lim = mt_dir / "cfg_t3_lim.json";
+    write_json_file(cfg_t3_lim, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("track-3d"))},
+        {"manifest", Json(tr_manifest.string())},
+        {"recovery_limit", parse_json("1.0")},
+    }));
+    expect_throw([&] { (void)multi_turn_operation(cfg_t3_lim, mt_dir / "out_t3_e2"); },
+                 "recovery_limit must be in (0, 1)", "track-3d bad recovery_limit");
+
+    const Path cfg_t3_ok = mt_dir / "cfg_t3_ok.json";
+    write_json_file(cfg_t3_ok, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("track-3d"))},
+        {"manifest", Json(std::string("track_atlas/manifest.json"))},
+        {"guard", Json(true)},
+        {"ct_floor_minimum", parse_json("80.0")},
+        {"recovery", Json(true)},
+        {"recovery_limit", parse_json("0.02")},
+        {"paired", Json(true)},
+    }));
+    const Path out_t3 = mt_dir / "out_track3d";
+    const auto rec_t3 = parse_json(multi_turn_operation(cfg_t3_ok, out_t3));
+    must(rec_t3.at("tracked").size_value() > 0, "track-3d tracked pixels > 0");
+    must(fs::is_regular_file(out_t3 / "tracking.json"), "track-3d tracking.json written");
+    must(fs::is_regular_file(out_t3 / "MULTI-TURN.json"), "track-3d MULTI-TURN.json written");
+
+    // --- 6. ct-surfaces validation errors + success ---
+    const Path cfg_cs_extra = mt_dir / "cfg_cs_extra.json";
+    write_json_file(cfg_cs_extra, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("ct-surfaces"))},
+        {"manifest", Json(tr_manifest.string())},
+        {"oops", Json(true)},
+    }));
+    expect_throw([&] { (void)multi_turn_operation(cfg_cs_extra, mt_dir / "out_cs_e0"); },
+                 "unexpected key: oops", "ct-surfaces unexpected key");
+
+    const Path cfg_cs_neg = mt_dir / "cfg_cs_neg.json";
+    write_json_file(cfg_cs_neg, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("ct-surfaces"))},
+        {"manifest", Json(tr_manifest.string())},
+        {"ct_floor_minimum", parse_json("-5")},
+    }));
+    expect_throw([&] { (void)multi_turn_operation(cfg_cs_neg, mt_dir / "out_cs_e1"); },
+                 "ct_floor_minimum must be finite and >= 0", "ct-surfaces neg ct_floor");
+
+    const Path cfg_cs_ok = mt_dir / "cfg_cs_ok.json";
+    write_json_file(cfg_cs_ok, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("ct-surfaces"))},
+        {"manifest", Json(std::string("track_atlas/manifest.json"))},
+        {"ct_floor_minimum", parse_json("80.0")},
+    }));
+    const Path out_cs = mt_dir / "out_ct_surfaces";
+    const auto rec_cs = parse_json(multi_turn_operation(cfg_cs_ok, out_cs));
+    must(rec_cs.is_object(), "ct-surfaces receipt is object");
+    must(fs::is_regular_file(out_cs / "report.json"), "ct-surfaces report.json written");
+    must(fs::is_regular_file(out_cs / "MULTI-TURN.json"), "ct-surfaces MULTI-TURN.json written");
+
+    // --- 7. hybrid validation errors + success (limit 0.02 & limit 0.06) ---
+    const Path cfg_hy_extra = mt_dir / "cfg_hy_extra.json";
+    write_json_file(cfg_hy_extra, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("hybrid"))},
+        {"manifest", Json(tr_manifest.string())},
+        {"base_dir", Json(out_t3.string())},
+        {"material_dir", Json(out_cs.string())},
+        {"bogus", Json(true)},
+    }));
+    expect_throw([&] { (void)multi_turn_operation(cfg_hy_extra, mt_dir / "out_hy_e0"); },
+                 "unexpected key: bogus", "hybrid unexpected key");
+
+    const Path cfg_hy_bad_lim = mt_dir / "cfg_hy_bad_lim.json";
+    write_json_file(cfg_hy_bad_lim, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("hybrid"))},
+        {"manifest", Json(tr_manifest.string())},
+        {"base_dir", Json(out_t3.string())},
+        {"material_dir", Json(out_cs.string())},
+        {"limit", parse_json("0.05")},
+    }));
+    expect_throw([&] { (void)multi_turn_operation(cfg_hy_bad_lim, mt_dir / "out_hy_e1"); },
+                 "limit must be 0.02 or 0.06", "hybrid invalid limit");
+
+    const Path cfg_hy_ok = mt_dir / "cfg_hy_ok.json";
+    write_json_file(cfg_hy_ok, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("hybrid"))},
+        {"manifest", Json(std::string("track_atlas/manifest.json"))},
+        {"base_dir", Json(std::string("out_track3d"))},
+        {"material_dir", Json(std::string("out_ct_surfaces"))},
+        {"limit", parse_json("0.02")},
+    }));
+    const Path out_hy = mt_dir / "out_hybrid";
+    const auto rec_hy = parse_json(multi_turn_operation(cfg_hy_ok, out_hy));
+    must(rec_hy.is_object(), "hybrid receipt is object");
+    must(fs::is_regular_file(out_hy / "report.json"), "hybrid report.json written");
+    must(fs::is_regular_file(out_hy / "MULTI-TURN.json"), "hybrid MULTI-TURN.json written");
+
+    const Path cfg_hy_06 = mt_dir / "cfg_hy_06.json";
+    write_json_file(cfg_hy_06, Json(Json::Object{
+        {"schema", Json(std::string("sprezzatura-multi-turn-v1"))},
+        {"action", Json(std::string("hybrid"))},
+        {"manifest", Json(tr_manifest.string())},
+        {"base_dir", Json(out_t3.string())},
+        {"material_dir", Json(out_cs.string())},
+        {"limit", parse_json("0.06")},
+    }));
+    const Path out_hy06 = mt_dir / "out_hybrid_06";
+    const auto rec_hy06 = parse_json(multi_turn_operation(cfg_hy_06, out_hy06));
+    must(rec_hy06.is_object() && fs::is_regular_file(out_hy06 / "MULTI-TURN.json"),
+         "hybrid 0.06 MULTI-TURN.json written");
+
+    std::cout << "[PASS] test_multi_turn_operation (turn-maps + track-3d + ct-surfaces + hybrid + validations)\n";
+}
+
 } // namespace
 
 int main() {
@@ -965,6 +1402,7 @@ int main() {
     test_contact_counterexamples_and_touchgrad_and_hybrid_integrity(dir);
     test_sheet_lock_decoupled_and_border_weight_sweep(dir);
     test_remote_zarr_streaming_extract_sheet(dir);
+    test_multi_turn_operation(dir);
     fs::remove_all(dir);
     std::cout << "ALL workflow-multi_turn REGRESSION TESTS PASSED.\n";
     return 0;

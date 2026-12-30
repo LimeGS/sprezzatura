@@ -311,7 +311,7 @@ _RECONSTRUCT: dict[str, tuple[str, str, str]] = {
         "Set the seam tolerance for `--stitch`. Before you increase this tolerance, examine the seam.",
     ),
     "flatten": (
-        "`lscm`, `slim`, `cuda-slim`, `fibre-slim`",
+        "`lscm`, `slim`, `cuda-slim`, `fibre-slim`, `turn-slim`, `isospiral`",
         "`lscm`",
         "Use LSCM for an initial chart, SLIM for refinement and fibre SLIM for alignment. CUDA SLIM needs a library. Spiral overrides LSCM or SLIM and rejects the other modes.",
     ),

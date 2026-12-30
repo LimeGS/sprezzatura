@@ -11,11 +11,13 @@
 #include <charconv>
 #include <chrono>
 #include <condition_variable>
+#include <cstdint>
 #include <cstdio>
 #include <cstdlib>
 #include <deque>
 #include <exception>
 #include <fcntl.h>
+#include <limits>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -231,24 +233,52 @@ std::size_t fetch_concurrency() {
 }
 
 struct Buffer {
+    static constexpr std::size_t max_non_payload_bytes = 1u << 20;
     std::size_t limit = 0;
     std::string data;
     bool oversized = false;
+    CURL* handle = nullptr;
+    std::size_t skipped_non_payload = 0;
+
+    static bool is_non_payload_status(const Buffer& b) noexcept {
+        long status = 0;
+        return b.handle && curl_easy_getinfo(b.handle, CURLINFO_RESPONSE_CODE, &status) == CURLE_OK &&
+               (status < 200 || status >= 300);
+    }
 
     static std::size_t write(char* p, std::size_t size, std::size_t count, void* ctx) noexcept {
         auto& b = *static_cast<Buffer*>(ctx);
-        if (!size || count > (b.limit - b.data.size()) / size) {
+        if (!size) return 0;
+        if (count > std::numeric_limits<std::size_t>::max() / size) {
             b.oversized = true;
             return 0;
         }
-        try { b.data.append(p, size * count); }
+        const std::size_t total = size * count;
+        if (is_non_payload_status(b)) {
+            if (total > max_non_payload_bytes - b.skipped_non_payload) {
+                b.oversized = true;
+                return 0;
+            }
+            b.skipped_non_payload += total;
+            return total;
+        }
+        if (total > b.limit - b.data.size()) {
+            b.oversized = true;
+            return 0;
+        }
+        try { b.data.append(p, total); }
         catch (...) { return 0; }
-        return size * count;
+        return total;
     }
 
     static std::size_t header(char* p, std::size_t size, std::size_t count, void* ctx) noexcept {
         auto& b = *static_cast<Buffer*>(ctx);
+        if (!size || count > std::numeric_limits<std::size_t>::max() / size) {
+            b.oversized = true;
+            return 0;
+        }
         const std::size_t total = size * count;
+        if (is_non_payload_status(b)) return total;
         std::string_view line(p, total);
         constexpr std::string_view prefix = "content-length:";
         if (line.size() >= prefix.size()) {
@@ -288,11 +318,12 @@ void ensure_curl_global_init() {
 }
 
 void configure_easy(CURL* handle, const std::string& url, Buffer& buffer) {
+    buffer.handle = handle;
     auto set = [&](CURLoption option, auto value) {
         require(curl_easy_setopt(handle, option, value) == CURLE_OK, "unsupported libcurl option");
     };
     set(CURLOPT_URL, url.c_str());
-    set(CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_2TLS));
+    (void)curl_easy_setopt(handle, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_2TLS));
     set(CURLOPT_FOLLOWLOCATION, 0L);
 #if defined(LIBCURL_VERSION_NUM) && LIBCURL_VERSION_NUM >= 0x075500
     set(CURLOPT_PROTOCOLS_STR, "https");
@@ -304,8 +335,9 @@ void configure_easy(CURL* handle, const std::string& url, Buffer& buffer) {
     set(CURLOPT_SSL_VERIFYPEER, 1L);
     set(CURLOPT_SSL_VERIFYHOST, 2L);
     set(CURLOPT_NOSIGNAL, 1L);
-    set(CURLOPT_TCP_NODELAY, 1L);
-    set(CURLOPT_BUFFERSIZE, static_cast<long>(512u << 10));
+    (void)curl_easy_setopt(handle, CURLOPT_TCP_NODELAY, 1L);
+    // Performance hint only: libcurl 8.5.x may reject changing CURLOPT_BUFFERSIZE on reused handles.
+    (void)curl_easy_setopt(handle, CURLOPT_BUFFERSIZE, static_cast<long>(512u << 10));
     set(CURLOPT_CONNECTTIMEOUT, 15L);
     set(CURLOPT_TIMEOUT, 300L);
     set(CURLOPT_MAXFILESIZE_LARGE, static_cast<curl_off_t>(buffer.limit));
@@ -589,6 +621,15 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
             require(curl_easy_setopt(sl.handle, CURLOPT_FOLLOWLOCATION, 1L) == CURLE_OK, "unsupported libcurl option");
             require(curl_easy_setopt(sl.handle, CURLOPT_MAXREDIRS, 5L) == CURLE_OK, "unsupported libcurl option");
             require(curl_easy_setopt(sl.handle, CURLOPT_UNRESTRICTED_AUTH, 0L) == CURLE_OK, "unsupported libcurl option");
+            // Disable CURLOPT_MAXFILESIZE_LARGE across redirects so intermediate 3xx redirect
+            // HTML bodies (e.g. 966-byte HF 302) do not abort small Range fetches (< 1 KB);
+            // Buffer::header / Buffer::write strictly enforce buffer.limit on 200/206 payloads.
+            require(curl_easy_setopt(sl.handle, CURLOPT_MAXFILESIZE_LARGE, curl_off_t{0}) == CURLE_OK,
+                    "unsupported libcurl option");
+        }
+        if (!requests[req_idx].range.empty()) {
+            require(curl_easy_setopt(sl.handle, CURLOPT_RANGE, requests[req_idx].range.c_str()) == CURLE_OK,
+                    "unsupported libcurl range option");
         }
         if (headers.list) {
             require(curl_easy_setopt(sl.handle, CURLOPT_HTTPHEADER, headers.list) == CURLE_OK, "unsupported libcurl option");
@@ -632,11 +673,12 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
             sl->active = false;
             --in_flight;
 
+            const long expected_ok = requests[sl->req_index].range.empty() ? 200L : 206L;
             if (http_code == 404) {
                 sink(requests[sl->req_index].key, detail::FetchResponse{404, {}});
                 continue;
             }
-            if (http_code != 0 && http_code != 200) {
+            if (http_code != 0 && http_code != expected_ok) {
                 if (is_transient_http_status(http_code) && sl->attempt < max_retries) {
                     const auto delay = std::chrono::milliseconds(100 << sl->attempt);
                     retry_queue.push({sl->req_index, sl->attempt + 1, Steady::now() + delay});
@@ -656,10 +698,10 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
                 }
                 throw std::runtime_error(std::string("HTTPS fetch failed: ") + curl_easy_strerror(result));
             }
-            if (http_code != 200) {
-                throw std::runtime_error("HTTPS response must be 200");
+            if (http_code != expected_ok) {
+                throw std::runtime_error("HTTPS response must be " + std::to_string(expected_ok));
             }
-            sink(requests[sl->req_index].key, detail::FetchResponse{200, std::move(sl->buffer.data)});
+            sink(requests[sl->req_index].key, detail::FetchResponse{http_code, std::move(sl->buffer.data)});
         }
         refill();
         if (in_flight == 0 && !retry_queue.empty()) {
@@ -691,7 +733,9 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
 
 struct ParsedManifest {
     std::string url;
-    std::string zarray_sha;
+    bool is_v3 = false;
+    std::string meta_name = ".zarray";
+    std::string meta_sha;
     Shape lo;
     Shape hi;
     std::map<std::string, std::string> pins;
@@ -701,22 +745,31 @@ struct ParsedManifest {
 
 ParsedManifest parse_manifest(const Path& manifest) {
     const auto spec = parse_json(contents(manifest, 16 << 20));
-    const std::set<std::string> allowed{"schema", "source", "zarray_sha256", "lo_zyx", "hi_zyx",
-                                        "chunks", "max_bytes"};
+    const std::set<std::string> allowed{"schema", "source", "zarray_sha256", "zarr_json_sha256",
+                                        "lo_zyx", "hi_zyx", "chunks", "max_bytes"};
     for (const auto& item : spec.object())
         require(allowed.contains(item.first), "unexpected fetch setting");
     require(spec.at("schema").str() == "sprezzatura-zarr-fetch-v1", "unsupported fetch schema");
+    require(spec.has("zarray_sha256") != spec.has("zarr_json_sha256"),
+            "specify exactly one of zarray_sha256 or zarr_json_sha256");
     ParsedManifest out;
     out.url = base_url(spec.at("source").str());
-    digest_format(spec.at("zarray_sha256"));
-    out.zarray_sha = spec.at("zarray_sha256").str();
+    out.is_v3 = spec.has("zarr_json_sha256");
+    out.meta_name = out.is_v3 ? "zarr.json" : ".zarray";
+    const auto& meta_pin = spec.at(out.is_v3 ? "zarr_json_sha256" : "zarray_sha256");
+    digest_format(meta_pin);
+    out.meta_sha = meta_pin.str();
     out.lo = coordinate(spec.at("lo_zyx"));
     out.hi = coordinate(spec.at("hi_zyx"));
     for (unsigned d = 0; d < 3; ++d) require(out.lo[d] < out.hi[d], "empty Zarr crop");
     const auto& pins = spec.at("chunks").object();
     require(!pins.empty() && pins.size() <= 100000, "invalid chunk count");
     for (const auto& [key, sha] : pins) {
-        require(key.size() <= 64 && key.find_first_not_of("0123456789./") == std::string::npos,
+        const std::string_view sv = key;
+        const std::string_view tail =
+            (out.is_v3 && (sv.starts_with("c/") || sv.starts_with("c."))) ? sv.substr(2) : sv;
+        require(!tail.empty() && key.size() <= 64 &&
+                    tail.find_first_not_of("0123456789./") == std::string_view::npos,
                 "invalid Zarr key");
         digest_format(sha);
         out.pins.emplace(key, sha.str());
@@ -729,7 +782,7 @@ ParsedManifest parse_manifest(const Path& manifest) {
 }
 
 std::set<std::string> validate_chunk_inventory(const Path& root, const ParsedManifest& m,
-                                               const std::string& sep) {
+                                               const std::string& sep, bool prefix_c) {
     const ArrayReader reader(root);
     require(reader.shape().size() == 3, "fetch requires a 3D ZYX array");
     Shape first{}, last{};
@@ -742,12 +795,15 @@ std::set<std::string> validate_chunk_inventory(const Path& root, const ParsedMan
         count *= last[i] - first[i];
     }
     require(count == m.pins.size(), "unexpected chunk inventory");
-    std::set<std::string> inventory{".zarray", "FETCH.json"};
+    std::set<std::string> inventory{m.meta_name, "FETCH.json"};
+    if (prefix_c && sep == "/") inventory.insert("c");
     for (auto z = first[0]; z < last[0]; ++z)
         for (auto y = first[1]; y < last[1]; ++y) {
-            const auto prefix = std::to_string(z) + sep + std::to_string(y);
+            const std::string pfx_c = prefix_c ? ("c" + sep) : std::string{};
+            const auto z_part = pfx_c + std::to_string(z);
+            const auto prefix = z_part + sep + std::to_string(y);
             if (sep == "/") {
-                inventory.insert(std::to_string(z));
+                inventory.insert(z_part);
                 inventory.insert(prefix);
             }
             for (auto x = first[2]; x < last[2]; ++x) {
@@ -757,6 +813,41 @@ std::set<std::string> validate_chunk_inventory(const Path& root, const ParsedMan
             }
         }
     return inventory;
+}
+
+void parse_manifest_encoding(const Json& meta, bool is_v3, std::string& sep, bool& prefix_c) {
+    if (!is_v3) {
+        prefix_c = false;
+        sep = meta.has("dimension_separator") ? meta.at("dimension_separator").str() : ".";
+        require(sep == "." || sep == "/", "invalid Zarr dimension_separator");
+        return;
+    }
+    require(meta.at("zarr_format").integer() == 3 && meta.at("node_type").str() == "array",
+            "expected Zarr v3 array metadata");
+    const auto& enc = meta.at("chunk_key_encoding");
+    const std::string enc_name = enc.at("name").str();
+    require(enc_name == "default" || enc_name == "v2", "unsupported Zarr v3 chunk_key_encoding");
+    prefix_c = (enc_name == "default");
+    sep = (enc.has("configuration") && enc.at("configuration").has("separator"))
+              ? enc.at("configuration").at("separator").str()
+              : (prefix_c ? "/" : ".");
+    require(sep == "." || sep == "/", "invalid Zarr v3 chunk separator");
+}
+
+void ensure_chunk_parents(const Path& root, const std::string& rel_name, bool existing,
+                          std::set<Path>* touched = nullptr, bool sync_each = true) {
+    const Path rel_parent = Path(rel_name).parent_path();
+    if (rel_parent.empty()) return;
+    Path cur = root;
+    for (const auto& part : rel_parent) {
+        cur /= part;
+        if (!existing) {
+            ensure_directory(cur, sync_each);
+            if (touched) touched->insert(cur);
+        } else {
+            require(fs::is_directory(fs::symlink_status(cur)), "invalid cached Zarr path");
+        }
+    }
 }
 
 } // namespace
@@ -796,22 +887,18 @@ void detail::stage_zarr(const Path& manifest, const Path& output, const Transpor
         if (!cached) publish(cache, path, bytes);
         budget -= bytes.size();
     };
-    get(".zarray", m.zarray_sha, metadata_limit);
-    const auto meta = parse_json(contents(root / ".zarray", metadata_limit));
-    const auto sep = meta.has("dimension_separator") ? meta.at("dimension_separator").str() : ".";
-    auto inventory = validate_chunk_inventory(root, m, sep);
+    get(m.meta_name, m.meta_sha, metadata_limit);
+    const auto meta = parse_json(contents(root / m.meta_name, metadata_limit));
+    std::string sep;
+    bool prefix_c = false;
+    parse_manifest_encoding(meta, m.is_v3, sep, prefix_c);
+    auto inventory = validate_chunk_inventory(root, m, sep, prefix_c);
     events::Stage watched("fetch");
     std::size_t done = 0;
     const std::size_t total = m.pins.size();
     const std::size_t step = std::max<std::size_t>(1, total / 20);
     for (const auto& [name, sha] : m.pins) {
-        if (sep == "/") {
-            auto p = (root / name).parent_path();
-            for (const auto& dir : {p.parent_path(), p}) {
-                if (!existing) ensure_directory(dir);
-                else require(fs::is_directory(fs::symlink_status(dir)), "invalid cached Zarr path");
-            }
-        }
+        if (sep == "/") ensure_chunk_parents(root, name, existing);
         get(name, sha, chunk_limit);
         ++done;
         if (done % step == 0 || done == total) events::progress("fetch", done, total);
@@ -855,9 +942,9 @@ void detail::stage_zarr_batch(const Path& manifest, const Path& output, const Ba
     require(::flock(lock.fd, (existing ? LOCK_SH : LOCK_EX) | LOCK_NB) == 0, "fetch cache is busy");
     if (!existing) ensure_directory(root);
 
-    // 1. Fetch or verify .zarray first so inventory is validated before any chunk request (VOL-007).
+    // 1. Fetch or verify metadata (.zarray or zarr.json) first so inventory is validated before any chunk request (VOL-007).
     {
-        const auto zpath = root / ".zarray";
+        const auto zpath = root / m.meta_name;
         const std::size_t zlimit = std::min(metadata_limit, remaining_budget.load(std::memory_order_acquire));
         require(zlimit > 0, "fetch exceeds byte budget");
         const bool cached = fs::exists(fs::symlink_status(zpath));
@@ -867,41 +954,32 @@ void detail::stage_zarr_batch(const Path& manifest, const Path& output, const Ba
             bytes = contents(zpath, zlimit);
         } else {
             bool got = false;
-            transport({{".zarray", m.url + ".zarray", zlimit}}, [&](const std::string& key, std::string&& data) {
-                require(key == ".zarray" && !got, "unexpected metadata batch response");
+            transport({{m.meta_name, m.url + m.meta_name, zlimit}}, [&](const std::string& key, std::string&& data) {
+                require(key == m.meta_name && !got, "unexpected metadata batch response");
                 bytes = std::move(data);
                 got = true;
             });
-            require(got, "missing .zarray response");
+            require(got, "missing Zarr metadata response");
         }
         require(!bytes.empty() && bytes.size() <= zlimit, "fetched object outside budget");
-        if (sha256(bytes) != m.zarray_sha) throw std::runtime_error("SHA-256 mismatch for .zarray");
+        if (sha256(bytes) != m.meta_sha) throw std::runtime_error("SHA-256 mismatch for " + m.meta_name);
         require(deduct_budget(remaining_budget, bytes.size()), "fetch exceeds byte budget");
         if (!cached) publish(cache, zpath, bytes);
     }
 
-    const auto meta = parse_json(contents(root / ".zarray", metadata_limit));
-    const auto sep = meta.has("dimension_separator") ? meta.at("dimension_separator").str() : ".";
-    auto inventory = validate_chunk_inventory(root, m, sep);
+    const auto meta = parse_json(contents(root / m.meta_name, metadata_limit));
+    std::string sep;
+    bool prefix_c = false;
+    parse_manifest_encoding(meta, m.is_v3, sep, prefix_c);
+    auto inventory = validate_chunk_inventory(root, m, sep, prefix_c);
 
     // 2. Pre-create or validate slash-separated parent directories once (avoiding O(N) dir fsyncs).
     std::set<Path> touched_dirs;
     if (!existing) touched_dirs.insert(root);
     if (sep == "/") {
-        std::set<Path> level1, level2;
         for (const auto& [name, sha] : m.pins) {
             (void)sha;
-            auto p = (root / name).parent_path();
-            level1.insert(p.parent_path());
-            level2.insert(p);
-        }
-        for (const auto& dir : level1) {
-            if (!existing) { ensure_directory(dir, false); touched_dirs.insert(dir); }
-            else require(fs::is_directory(fs::symlink_status(dir)), "invalid cached Zarr path");
-        }
-        for (const auto& dir : level2) {
-            if (!existing) { ensure_directory(dir, false); touched_dirs.insert(dir); }
-            else require(fs::is_directory(fs::symlink_status(dir)), "invalid cached Zarr path");
+            ensure_chunk_parents(root, name, existing, &touched_dirs, false);
         }
     }
 
@@ -1186,6 +1264,27 @@ void ensure_nested_dirs(const Path& root, const Path& rel_file, std::set<Path>& 
     }
 }
 
+std::uint32_t crc32c_bytes(const unsigned char* data, std::size_t n) {
+    static constexpr auto table = [] {
+        std::array<std::uint32_t, 256> entries{};
+        for (std::uint32_t i = 0; i < 256; ++i) {
+            std::uint32_t crc = i;
+            for (int j = 0; j < 8; ++j) crc = (crc >> 1) ^ ((crc & 1u) ? 0x82f63b78u : 0u);
+            entries[i] = crc;
+        }
+        return entries;
+    }();
+    std::uint32_t crc = 0xffffffffu;
+    for (std::size_t i = 0; i < n; ++i) crc = table[(crc ^ data[i]) & 255u] ^ (crc >> 8);
+    return ~crc;
+}
+
+std::uint64_t read_le64(const unsigned char* p) {
+    std::uint64_t v = 0;
+    for (unsigned i = 0; i < 8; ++i) v |= static_cast<std::uint64_t>(p[i]) << (8u * i);
+    return v;
+}
+
 } // namespace
 
 struct ZarrCache::Impl {
@@ -1196,15 +1295,26 @@ struct ZarrCache::Impl {
     Path local_root;
     Path staging_dir;
     Path absent_root;
+    Path shard_idx_root;
     std::string format; // "v2" or "v3"
     std::string meta_filename;
     std::string meta_sha256;
+    std::string local_meta_sha256;
     std::vector<std::size_t> shape;
     std::vector<std::size_t> chunks;
     std::string separator = "/";
     bool prefix_c = false;
     bool has_fill = false;
     bool byte_compatible = false;
+    bool sharded = false;
+    std::array<std::size_t, 3> chunks_per_shard{1, 1, 1};
+    std::size_t total_inner_chunks = 0;
+    std::size_t shard_index_bytes = 0;
+    bool shard_index_at_end = true;
+    bool shard_index_crc32c = false;
+    std::mutex shard_idx_mu;
+    std::condition_variable shard_idx_cv;
+    std::set<std::string> shard_idx_in_flight;
     std::unique_ptr<ArrayReader> byte_reader;
 
     mutable std::mutex io_mu;
@@ -1215,23 +1325,37 @@ struct ZarrCache::Impl {
     std::size_t chunks_downloaded = 0;
     std::size_t chunks_absent = 0;
     std::size_t bytes_downloaded = 0;
+    bool eviction_pending = false;
 
     std::mutex pf_mu;
     std::thread pf_thread;
 
-    std::vector<std::string> keys_for_crop(Shape lo, Shape hi) const {
+    struct ChunkCoord {
+        std::size_t cz = 0, cy = 0, cx = 0;
+        std::string key;
+    };
+
+    std::vector<ChunkCoord> coords_for_crop(Shape lo, Shape hi) const {
         for (std::size_t d = 0; d < 3; ++d) {
             require(lo[d] <= hi[d] && hi[d] <= shape[d], "remote Zarr crop out of bounds");
         }
-        std::vector<std::string> keys;
-        if (lo[0] == hi[0] || lo[1] == hi[1] || lo[2] == hi[2]) return keys;
+        std::vector<ChunkCoord> out;
+        if (lo[0] == hi[0] || lo[1] == hi[1] || lo[2] == hi[2]) return out;
         const std::size_t cz0 = lo[0] / chunks[0], cz1 = 1 + (hi[0] - 1) / chunks[0];
         const std::size_t cy0 = lo[1] / chunks[1], cy1 = 1 + (hi[1] - 1) / chunks[1];
         const std::size_t cx0 = lo[2] / chunks[2], cx1 = 1 + (hi[2] - 1) / chunks[2];
-        keys.reserve((cz1 - cz0) * (cy1 - cy0) * (cx1 - cx0));
+        out.reserve((cz1 - cz0) * (cy1 - cy0) * (cx1 - cx0));
         for (std::size_t cz = cz0; cz < cz1; ++cz)
             for (std::size_t cy = cy0; cy < cy1; ++cy)
-                for (std::size_t cx = cx0; cx < cx1; ++cx) keys.push_back(chunk_key(cz, cy, cx));
+                for (std::size_t cx = cx0; cx < cx1; ++cx) out.push_back({cz, cy, cx, chunk_key(cz, cy, cx)});
+        return out;
+    }
+
+    std::vector<std::string> keys_for_crop(Shape lo, Shape hi) const {
+        auto coords = coords_for_crop(lo, hi);
+        std::vector<std::string> keys;
+        keys.reserve(coords.size());
+        for (auto& c : coords) keys.push_back(std::move(c.key));
         return keys;
     }
 
@@ -1250,6 +1374,14 @@ struct ZarrCache::Impl {
     }
 
     bool fetch_single_metadata(const std::string& filename, std::string& out_bytes, long& out_status) {
+        if (filename == "zarr.json") {
+            const Path remote_pin = local_root / ".remote_zarr.json";
+            if (fs::exists(fs::symlink_status(remote_pin))) {
+                out_bytes = contents(remote_pin, metadata_limit);
+                out_status = 200;
+                return true;
+            }
+        }
         const Path target = local_root / filename;
         if (fs::exists(fs::symlink_status(target))) {
             out_bytes = contents(target, metadata_limit);
@@ -1259,7 +1391,7 @@ struct ZarrCache::Impl {
         if (!transport) return false;
         long got_status = 0;
         std::string got_bytes;
-        transport({detail::FetchRequest{filename, canonical_url + filename, metadata_limit}},
+        transport({detail::FetchRequest{filename, canonical_url + filename, metadata_limit, {}}},
                   [&](const std::string&, detail::FetchResponse&& resp) {
                       got_status = resp.http_status;
                       got_bytes = std::move(resp.bytes);
@@ -1282,6 +1414,7 @@ struct ZarrCache::Impl {
             require(digest == opt.metadata_sha256, "remote Zarr metadata SHA-256 mismatch");
         }
         const Json meta = parse_json(raw);
+        std::string local_meta_raw = raw;
         if (filename == "zarr.json") {
             require(meta.at("zarr_format").integer() == 3 && meta.at("node_type").str() == "array",
                     "expected Zarr v3 array metadata");
@@ -1300,9 +1433,69 @@ struct ZarrCache::Impl {
             require(separator == "/" || separator == ".", "invalid Zarr chunk separator");
             has_fill = meta.has("fill_value");
             format = "v3";
+
+            const auto& codecs = meta.at("codecs").array();
+            const Json::List* effective_codecs = &codecs;
+            if (codecs.size() == 1 && codecs[0].at("name").str() == "sharding_indexed") {
+                const auto& scfg = codecs[0].at("configuration");
+                for (const auto& [k, v] : scfg.object()) {
+                    (void)v;
+                    require(k == "chunk_shape" || k == "codecs" || k == "index_codecs" || k == "index_location",
+                            "unsupported sharding_indexed configuration key");
+                }
+                const auto& ich = scfg.at("chunk_shape").array();
+                require(ich.size() == 3, "sharding_indexed inner chunk_shape must be rank-3");
+                std::vector<std::size_t> inner_chunks{ich[0].size_value(), ich[1].size_value(), ich[2].size_value()};
+                std::size_t total = 1;
+                for (std::size_t d = 0; d < 3; ++d) {
+                    require(inner_chunks[d] > 0 && chunks[d] >= inner_chunks[d] &&
+                            chunks[d] % inner_chunks[d] == 0,
+                            "sharding_indexed shard_shape must be a positive multiple of inner chunk_shape");
+                    chunks_per_shard[d] = chunks[d] / inner_chunks[d];
+                    require(chunks_per_shard[d] <= 65536 / total, "too many inner chunks per Zarr shard");
+                    total *= chunks_per_shard[d];
+                }
+                const std::string iloc = scfg.has("index_location") ? scfg.at("index_location").str() : "end";
+                require(iloc == "end" || iloc == "start", "unsupported sharding_indexed index_location");
+                shard_index_at_end = (iloc == "end");
+                const auto& icodecs = scfg.at("index_codecs").array();
+                require(!icodecs.empty() && icodecs.size() <= 2 && icodecs[0].at("name").str() == "bytes",
+                        "unsupported sharding_indexed index_codecs");
+                require(icodecs[0].has("configuration") && icodecs[0].at("configuration").has("endian") &&
+                        icodecs[0].at("configuration").at("endian").str() == "little",
+                        "sharding_indexed index must declare little-endian bytes codec");
+                shard_index_crc32c = false;
+                if (icodecs.size() == 2) {
+                    require(icodecs[1].at("name").str() == "crc32c", "unsupported sharding_indexed index checksum");
+                    shard_index_crc32c = true;
+                }
+                sharded = true;
+                total_inner_chunks = total;
+                shard_index_bytes = total * 16u + (shard_index_crc32c ? 4u : 0u);
+                chunks = inner_chunks;
+                effective_codecs = &scfg.at("codecs").array();
+
+                // Materialize an equivalent unsharded local zarr.json at inner-chunk granularity so
+                // native ArrayReader/load_crop/LRU/PinGuard/.absent work unchanged per inner chunk!
+                Json::Object local_obj = meta.object();
+                Json::Object cg_obj = local_obj.at("chunk_grid").object();
+                Json::Object cg_cfg = cg_obj.at("configuration").object();
+                cg_cfg["chunk_shape"] = Json(Json::List{
+                    Json(Json::Number{std::to_string(inner_chunks[0])}),
+                    Json(Json::Number{std::to_string(inner_chunks[1])}),
+                    Json(Json::Number{std::to_string(inner_chunks[2])})});
+                cg_obj["configuration"] = Json(std::move(cg_cfg));
+                local_obj["chunk_grid"] = Json(std::move(cg_obj));
+                local_obj["codecs"] = scfg.at("codecs");
+                local_meta_raw = Json(std::move(local_obj)).dump() + "\n";
+                shard_idx_root = local_root / ".shard_idx";
+                ensure_directory(shard_idx_root, false);
+                ensure_directory(shard_idx_root / ".absent", false);
+            }
+
             byte_compatible = meta.has("data_type") && meta.at("data_type").str() == "uint8";
-            if (byte_compatible && meta.has("codecs")) {
-                for (const auto& c : meta.at("codecs").array()) {
+            if (byte_compatible) {
+                for (const auto& c : *effective_codecs) {
                     if (c.has("name") && c.at("name").str() == "transpose") {
                         byte_compatible = false;
                         break;
@@ -1334,12 +1527,21 @@ struct ZarrCache::Impl {
         for (std::size_t d = 0; d < 3; ++d) {
             require(shape[d] > 0 && chunks[d] > 0, "remote Zarr dimensions must be positive");
         }
-        meta_filename = filename;
+        meta_filename = sharded ? ".remote_zarr.json" : filename;
         meta_sha256 = digest;
+        local_meta_sha256 = sha256(local_meta_raw);
         const Path target = local_root / filename;
-        const bool newly_published = !fs::exists(fs::symlink_status(target));
-        if (newly_published) {
-            publish_replace(staging_dir, target, raw, true);
+        const Path pin_target = local_root / meta_filename;
+        const bool newly_published_pin = !fs::exists(fs::symlink_status(pin_target));
+        const bool newly_published_target = !fs::exists(fs::symlink_status(target));
+        if (sharded && newly_published_pin) {
+            publish_replace(staging_dir, pin_target, raw, true);
+        }
+        if (newly_published_target) {
+            publish_replace(staging_dir, target, local_meta_raw, true);
+        } else {
+            require(sha256(contents(target, metadata_limit)) == local_meta_sha256,
+                    "materialized cached Zarr metadata mismatch");
         }
         // Validate full codec / dtype support through native ArrayReader; clean up on failure.
         try {
@@ -1347,7 +1549,8 @@ struct ZarrCache::Impl {
             require(byte_reader->shape() == shape, "cached Zarr metadata failed native validation");
         } catch (...) {
             byte_reader.reset();
-            if (newly_published) (void)::unlink(target.c_str());
+            if (newly_published_target) (void)::unlink(target.c_str());
+            if (sharded && newly_published_pin) (void)::unlink(pin_target.c_str());
             throw;
         }
     }
@@ -1413,7 +1616,8 @@ struct ZarrCache::Impl {
             const Path rel = it->path().lexically_relative(local_root);
             if (rel.empty()) continue;
             const std::string top = rel.begin()->string();
-            if (top == ".staging" || top == ".absent" || top == "zarr.json" || top == ".zarray") {
+            if (top == ".staging" || top == ".absent" || top == ".shard_idx" ||
+                top == ".remote_zarr.json" || top == "zarr.json" || top == ".zarray") {
                 if (st_type == fs::file_type::directory) it.disable_recursion_pending();
                 continue;
             }
@@ -1444,47 +1648,170 @@ struct ZarrCache::Impl {
         }
     }
 
-    void ensure_crop(Shape lo, Shape hi, bool allow_evict = true) {
-        const auto all_keys = keys_for_crop(lo, hi);
-        if (all_keys.empty()) return;
+    void validate_shard_index_bytes(const std::string& bytes) const {
+        require(bytes.size() == shard_index_bytes, "truncated or invalid remote Zarr shard index");
+        if (shard_index_crc32c) {
+            const auto* raw = reinterpret_cast<const unsigned char*>(bytes.data());
+            const std::size_t payload = shard_index_bytes - 4u;
+            std::uint32_t stored = 0;
+            for (unsigned i = 0; i < 4; ++i)
+                stored |= static_cast<std::uint32_t>(raw[payload + i]) << (8u * i);
+            require(crc32c_bytes(raw, payload) == stored, "remote Zarr shard index CRC32C mismatch");
+        }
+    }
 
-        std::set<std::string> pinned(all_keys.begin(), all_keys.end());
-        std::vector<detail::FetchRequest> missing;
+    void ensure_shard_indices(const std::set<std::string>& shard_keys) {
+        const std::string idx_range = shard_index_at_end
+            ? ("-" + std::to_string(shard_index_bytes))
+            : ("0-" + std::to_string(shard_index_bytes - 1));
+        std::vector<detail::FetchRequest> needed;
+        std::set<std::string> expected;
+        {
+            std::unique_lock<std::mutex> lk(shard_idx_mu);
+            for (;;) {
+                needed.clear();
+                expected.clear();
+                bool wait_other = false;
+                for (const auto& sk : shard_keys) {
+                    if (fs::exists(fs::symlink_status(shard_idx_root / Path(sk))) ||
+                        fs::exists(fs::symlink_status(shard_idx_root / ".absent" / Path(sk)))) {
+                        continue;
+                    }
+                    if (shard_idx_in_flight.contains(sk)) {
+                        wait_other = true;
+                        break;
+                    }
+                    expected.insert(sk);
+                    needed.push_back(detail::FetchRequest{sk, canonical_url + sk, shard_index_bytes, idx_range});
+                }
+                if (wait_other) {
+                    shard_idx_cv.wait(lk);
+                    continue;
+                }
+                if (needed.empty()) return;
+                for (const auto& sk : expected) shard_idx_in_flight.insert(sk);
+                break;
+            }
+        }
+        struct IdxFlightGuard {
+            std::mutex& mu;
+            std::condition_variable& cv;
+            std::set<std::string>& flight;
+            const std::set<std::string>& mine;
+            ~IdxFlightGuard() {
+                {
+                    std::lock_guard<std::mutex> g(mu);
+                    for (const auto& k : mine) flight.erase(k);
+                }
+                cv.notify_all();
+            }
+        } idx_guard{shard_idx_mu, shard_idx_cv, shard_idx_in_flight, expected};
+
+        std::mutex cb_mu;
+        std::set<Path> touched_dirs;
+        std::set<std::string> delivered;
+        std::size_t dl_bytes = 0;
+        transport(needed, [&](const std::string& key, detail::FetchResponse&& resp) {
+            require(expected.contains(key), "unexpected shard index key in remote Zarr batch");
+            {
+                std::lock_guard<std::mutex> g(cb_mu);
+                require(delivered.insert(key).second, "duplicate shard index in remote Zarr batch");
+            }
+            if (resp.http_status == 404) {
+                require(opt.allow_sparse_404 && has_fill,
+                        "remote Zarr shard returned 404 without sparse fill support");
+                const Path ap = shard_idx_root / ".absent" / Path(key);
+                {
+                    std::lock_guard<std::mutex> g(cb_mu);
+                    ensure_nested_dirs(shard_idx_root / ".absent", Path(key), touched_dirs);
+                }
+                publish_replace(staging_dir, ap, "", false);
+                return;
+            }
+            require(resp.http_status == 206, "remote Zarr shard index requires HTTP 206 Partial Content");
+            validate_shard_index_bytes(resp.bytes);
+            const Path dst = shard_idx_root / Path(key);
+            {
+                std::lock_guard<std::mutex> g(cb_mu);
+                ensure_nested_dirs(shard_idx_root, Path(key), touched_dirs);
+            }
+            publish_replace(staging_dir, dst, resp.bytes, false);
+            std::lock_guard<std::mutex> g(cb_mu);
+            dl_bytes += resp.bytes.size();
+        });
+        require(delivered.size() == needed.size(), "incomplete remote Zarr shard index download");
+        for (const auto& dir : touched_dirs) sync(dir);
+        std::lock_guard<std::mutex> lk(io_mu);
+        bytes_downloaded += dl_bytes;
+    }
+
+    void ensure_crop(Shape lo, Shape hi, bool allow_evict = true) {
+        ensure_coords(coords_for_crop(lo, hi), allow_evict);
+    }
+
+    void ensure_chunks(const std::vector<Shape>& chunk_coords, bool allow_evict = true) {
+        if (chunk_coords.empty()) return;
+        std::vector<ChunkCoord> dedup;
+        dedup.reserve(chunk_coords.size());
+        std::set<std::string> seen;
+        const std::size_t nz_c = (shape[0] + chunks[0] - 1) / chunks[0];
+        const std::size_t ny_c = (shape[1] + chunks[1] - 1) / chunks[1];
+        const std::size_t nx_c = (shape[2] + chunks[2] - 1) / chunks[2];
+        for (const auto& sc : chunk_coords) {
+            if (sc[0] >= nz_c || sc[1] >= ny_c || sc[2] >= nx_c) continue;
+            std::string key = chunk_key(sc[0], sc[1], sc[2]);
+            if (seen.insert(key).second) {
+                dedup.push_back(ChunkCoord{sc[0], sc[1], sc[2], std::move(key)});
+            }
+        }
+        ensure_coords(dedup, allow_evict);
+    }
+
+    void ensure_coords(const std::vector<ChunkCoord>& all_coords, bool allow_evict = true) {
+        if (all_coords.empty()) return;
+
+        std::set<std::string> pinned;
+        for (const auto& c : all_coords) pinned.insert(c.key);
+        std::vector<ChunkCoord> missing_coords;
         std::set<std::string> expected_keys;
         {
             std::unique_lock<std::mutex> lk(io_mu);
             for (;;) {
-                missing.clear();
+                missing_coords.clear();
                 expected_keys.clear();
                 bool wait_other = false;
-                for (const auto& key : all_keys) {
-                    const Path p = local_root / Path(key);
+                for (const auto& c : all_coords) {
+                    const Path p = local_root / Path(c.key);
                     if (fs::exists(fs::symlink_status(p))) {
                         if (opt.max_cache_bytes > 0) {
                             (void)::utimensat(AT_FDCWD, p.c_str(), nullptr, AT_SYMLINK_NOFOLLOW);
                         }
                         continue;
                     }
-                    const Path ap = absent_root / Path(key);
+                    const Path ap = absent_root / Path(c.key);
                     if (fs::exists(fs::symlink_status(ap))) continue;
-                    if (in_flight.contains(key)) {
+                    if (in_flight.contains(c.key)) {
                         wait_other = true;
                         break;
                     }
-                    expected_keys.insert(key);
-                    missing.push_back(detail::FetchRequest{key, canonical_url + key, chunk_limit});
+                    expected_keys.insert(c.key);
+                    missing_coords.push_back(c);
                 }
                 if (wait_other) {
                     io_cv.wait(lk);
                     continue;
                 }
-                if (missing.empty()) {
-                    chunks_hit += all_keys.size();
+                if (missing_coords.empty()) {
+                    chunks_hit += all_coords.size();
+                    if (allow_evict && eviction_pending && opt.online) {
+                        evict_lru_locked(pinned);
+                        eviction_pending = false;
+                    }
                     return;
                 }
                 require(static_cast<bool>(transport),
                         "missing cached Zarr chunk(s) in offline mode; set online=true to stream");
-                chunks_hit += (all_keys.size() - missing.size());
+                chunks_hit += (all_coords.size() - missing_coords.size());
                 for (const auto& k : expected_keys) in_flight.insert(k);
                 break;
             }
@@ -1506,49 +1833,133 @@ struct ZarrCache::Impl {
             }
         } flight_guard{io_mu, io_cv, in_flight, expected_keys};
 
-        std::mutex sink_mu;
+        std::vector<detail::FetchRequest> missing;
+        std::map<std::string, std::size_t> expected_sizes;
         std::set<Path> touched_dirs;
-        std::set<std::string> delivered;
         std::size_t dl_ok = 0, dl_absent = 0, dl_bytes = 0;
-        transport(missing, [&](const std::string& key, detail::FetchResponse&& resp) {
-            require(expected_keys.contains(key), "unexpected chunk key in remote Zarr batch");
-            {
-                std::lock_guard<std::mutex> slk(sink_mu);
-                require(delivered.insert(key).second, "duplicate chunk in remote Zarr batch");
+
+        if (sharded) {
+            std::set<std::string> shard_keys;
+            for (const auto& c : missing_coords) {
+                shard_keys.insert(chunk_key(c.cz / chunks_per_shard[0],
+                                            c.cy / chunks_per_shard[1],
+                                            c.cx / chunks_per_shard[2]));
             }
-            if (resp.http_status == 404) {
-                require(opt.allow_sparse_404 && has_fill,
-                        "remote Zarr chunk returned 404 without sparse fill support");
-                const Path ap = absent_root / Path(key);
+            ensure_shard_indices(shard_keys);
+
+            std::map<std::string, std::string> loaded_idx;
+            for (const auto& sk : shard_keys) {
+                const Path ip = shard_idx_root / Path(sk);
+                if (fs::exists(fs::symlink_status(ip))) {
+                    std::string idx_bytes = contents(ip, shard_index_bytes);
+                    validate_shard_index_bytes(idx_bytes);
+                    loaded_idx.emplace(sk, std::move(idx_bytes));
+                } else {
+                    const Path ap = shard_idx_root / ".absent" / Path(sk);
+                    require(fs::is_regular_file(fs::symlink_status(ap)),
+                            "missing cached remote Zarr shard index");
+                }
+            }
+            for (const auto& c : missing_coords) {
+                const std::string sk = chunk_key(c.cz / chunks_per_shard[0],
+                                                 c.cy / chunks_per_shard[1],
+                                                 c.cx / chunks_per_shard[2]);
+                const auto it = loaded_idx.find(sk);
+                std::uint64_t off = std::numeric_limits<std::uint64_t>::max();
+                std::uint64_t nbytes = std::numeric_limits<std::uint64_t>::max();
+                if (it != loaded_idx.end()) {
+                    const std::size_t lz = c.cz % chunks_per_shard[0];
+                    const std::size_t ly = c.cy % chunks_per_shard[1];
+                    const std::size_t lx = c.cx % chunks_per_shard[2];
+                    const std::size_t linear = ((lz * chunks_per_shard[1]) + ly) * chunks_per_shard[2] + lx;
+                    const auto* raw = reinterpret_cast<const unsigned char*>(it->second.data()) + linear * 16u;
+                    off = read_le64(raw);
+                    nbytes = read_le64(raw + 8u);
+                }
+                if (off == std::numeric_limits<std::uint64_t>::max() &&
+                    nbytes == std::numeric_limits<std::uint64_t>::max()) {
+                    require(opt.allow_sparse_404 && has_fill,
+                            "remote Zarr sharded chunk is absent without sparse fill support");
+                    const Path ap = absent_root / Path(c.key);
+                    ensure_nested_dirs(absent_root, Path(c.key), touched_dirs);
+                    publish_replace(staging_dir, ap, "", false);
+                    ++dl_absent;
+                } else {
+                    require(nbytes > 0 && nbytes <= chunk_limit &&
+                            off <= std::numeric_limits<std::uint64_t>::max() - nbytes &&
+                            (shard_index_at_end || off >= shard_index_bytes),
+                            "invalid inner chunk byte range in remote Zarr shard index");
+                    const std::string rng = std::to_string(off) + "-" + std::to_string(off + nbytes - 1u);
+                    expected_sizes.emplace(c.key, static_cast<std::size_t>(nbytes));
+                    missing.push_back(detail::FetchRequest{c.key, canonical_url + sk,
+                                                           static_cast<std::size_t>(nbytes), rng});
+                }
+            }
+        } else {
+            missing.reserve(missing_coords.size());
+            for (const auto& c : missing_coords) {
+                missing.push_back(detail::FetchRequest{c.key, canonical_url + c.key, chunk_limit, {}});
+            }
+        }
+
+        if (!missing.empty()) {
+            std::mutex sink_mu;
+            std::set<std::string> delivered;
+            transport(missing, [&](const std::string& key, detail::FetchResponse&& resp) {
+                require(expected_keys.contains(key), "unexpected chunk key in remote Zarr batch");
                 {
                     std::lock_guard<std::mutex> slk(sink_mu);
-                    ensure_nested_dirs(absent_root, Path(key), touched_dirs);
+                    require(delivered.insert(key).second, "duplicate chunk in remote Zarr batch");
                 }
-                publish_replace(staging_dir, ap, "", false);
+                if (!sharded && resp.http_status == 404) {
+                    require(opt.allow_sparse_404 && has_fill,
+                            "remote Zarr chunk returned 404 without sparse fill support");
+                    const Path ap = absent_root / Path(key);
+                    {
+                        std::lock_guard<std::mutex> slk(sink_mu);
+                        ensure_nested_dirs(absent_root, Path(key), touched_dirs);
+                    }
+                    publish_replace(staging_dir, ap, "", false);
+                    std::lock_guard<std::mutex> slk(sink_mu);
+                    ++dl_absent;
+                    return;
+                }
+                if (sharded) {
+                    const auto exp_it = expected_sizes.find(key);
+                    require(exp_it != expected_sizes.end() &&
+                            resp.http_status == 206 &&
+                            resp.bytes.size() == exp_it->second,
+                            "invalid remote Zarr sharded chunk payload");
+                } else {
+                    require(resp.http_status == 200 && !resp.bytes.empty() && resp.bytes.size() <= chunk_limit,
+                            "invalid remote Zarr chunk payload");
+                }
+                const Path dst = local_root / Path(key);
+                {
+                    std::lock_guard<std::mutex> slk(sink_mu);
+                    ensure_nested_dirs(local_root, Path(key), touched_dirs);
+                }
+                publish_replace(staging_dir, dst, resp.bytes, false);
                 std::lock_guard<std::mutex> slk(sink_mu);
-                ++dl_absent;
-                return;
-            }
-            require(resp.http_status == 200 && !resp.bytes.empty() && resp.bytes.size() <= chunk_limit,
-                    "invalid remote Zarr chunk payload");
-            const Path dst = local_root / Path(key);
-            {
-                std::lock_guard<std::mutex> slk(sink_mu);
-                ensure_nested_dirs(local_root, Path(key), touched_dirs);
-            }
-            publish_replace(staging_dir, dst, resp.bytes, false);
-            std::lock_guard<std::mutex> slk(sink_mu);
-            ++dl_ok;
-            dl_bytes += resp.bytes.size();
-        });
-        require(delivered.size() == missing.size(), "incomplete remote Zarr chunk download");
+                ++dl_ok;
+                dl_bytes += resp.bytes.size();
+            });
+            require(delivered.size() == missing.size(), "incomplete remote Zarr chunk download");
+        }
         for (const auto& dir : touched_dirs) sync(dir);
         {
             std::lock_guard<std::mutex> lk(io_mu);
             chunks_downloaded += dl_ok;
             chunks_absent += dl_absent;
             bytes_downloaded += dl_bytes;
-            if (allow_evict) evict_lru_locked(pinned);
+            if (dl_ok > 0) {
+                if (allow_evict && opt.online) {
+                    evict_lru_locked(pinned);
+                    eviction_pending = false;
+                } else {
+                    eviction_pending = true;
+                }
+            }
         }
     }
 
@@ -1650,6 +2061,7 @@ const Path& ZarrCache::local_root() const { return impl_->local_root; }
 const std::vector<std::size_t>& ZarrCache::shape() const { return impl_->shape; }
 const std::vector<std::size_t>& ZarrCache::chunks() const { return impl_->chunks; }
 void ZarrCache::ensure_crop(Shape lo, Shape hi) { impl_->ensure_crop(lo, hi); }
+void ZarrCache::ensure_chunks(const std::vector<Shape>& chunk_coords) { impl_->ensure_chunks(chunk_coords); }
 void ZarrCache::prefetch_crop(Shape lo, Shape hi) { impl_->prefetch_crop(lo, hi); }
 void ZarrCache::wait_prefetch() { impl_->wait_prefetch(); }
 
@@ -1664,6 +2076,11 @@ void ZarrCache::bytes(Shape lo, Shape hi, unsigned char* output) {
 void ZarrCache::verify_metadata_pin() const {
     const std::string raw = contents(impl_->local_root / impl_->meta_filename, metadata_limit);
     require(sha256(raw) == impl_->meta_sha256, "cached Zarr metadata changed during execution");
+    if (impl_->sharded) {
+        const std::string local_raw = contents(impl_->local_root / "zarr.json", metadata_limit);
+        require(sha256(local_raw) == impl_->local_meta_sha256,
+                "materialized cached Zarr metadata changed during execution");
+    }
 }
 
 std::size_t ZarrCache::absent_chunk_reads() const {

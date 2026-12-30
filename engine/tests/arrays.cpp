@@ -347,6 +347,118 @@ void test_resident_limit() {
     reject([&] { (void)arrays::product(wide, arrays::resident_values()); }, "oversized shape accepted");
 }
 
+void test_zarr_parallel_multichunk(const Path& root) {
+    // Exercise parallel multi-chunk zarr_read (>= 65536 values, 8 chunks), unaligned sub-crop,
+    // confirmed sparse .absent/ chunk fill, ArrayReader multi-chunk LRU, and Zarr v3 transpose+CRC32C.
+    const auto folder = root / "parallel_v2.zarr";
+    std::filesystem::create_directory(folder);
+    const std::string meta = R"({"zarr_format":2,"shape":[4,128,128],"chunks":[2,64,64],)"
+        R"("dtype":"|u1","order":"C","filters":null,"fill_value":42,"compressor":{"id":"zlib"}})";
+    write_bytes(folder / ".zarray", meta);
+    std::vector<unsigned char> expected(4 * 128 * 128, 0);
+    for (std::size_t cz = 0; cz < 2; ++cz) {
+        for (std::size_t cy = 0; cy < 2; ++cy) {
+            for (std::size_t cx = 0; cx < 2; ++cx) {
+                std::string chunk_raw(2 * 64 * 64, '\0');
+                for (std::size_t lz = 0; lz < 2; ++lz) {
+                    for (std::size_t ly = 0; ly < 64; ++ly) {
+                        for (std::size_t lx = 0; lx < 64; ++lx) {
+                            const std::size_t z = cz * 2 + lz;
+                            const std::size_t y = cy * 64 + ly;
+                            const std::size_t x = cx * 64 + lx;
+                            const unsigned char val = static_cast<unsigned char>((z * 37 + y * 3 + x) & 255);
+                            chunk_raw[(lz * 64 + ly) * 64 + lx] = static_cast<char>(val);
+                            expected[(z * 128 + y) * 128 + x] = val;
+                        }
+                    }
+                }
+                const std::string key = std::to_string(cz) + "." + std::to_string(cy) + "." + std::to_string(cx);
+                write_bytes(folder / key, compress(chunk_raw, MAX_WBITS));
+            }
+        }
+    }
+    const auto loaded = load_array(folder);
+    check(loaded.shape == Dims{4, 128, 128} && loaded.data.size() == expected.size(),
+          "parallel Zarr shape");
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        check(loaded.data[i] == static_cast<double>(expected[i]), "parallel zarr_read value mismatch");
+    }
+    // Unaligned multi-chunk sub-crop via ArrayReader + LRU single-chunk hit check across multiple chunks.
+    {
+        ArrayReader rdr(folder);
+        const auto sub = rdr.crop({1, 30, 30}, {4, 120, 120});
+        check(sub.shape == Dims{3, 90, 90}, "unaligned parallel Zarr sub-crop shape");
+        for (std::size_t z = 1; z < 4; ++z)
+            for (std::size_t y = 30; y < 120; ++y)
+                for (std::size_t x = 30; x < 120; ++x)
+                    check(sub.data[((z - 1) * 90 + (y - 30)) * 90 + (x - 30)] ==
+                              static_cast<double>(expected[(z * 128 + y) * 128 + x]),
+                          "unaligned parallel Zarr sub-crop value mismatch");
+        // Repeated alternating single-chunk reads verify LRU holds multiple chunks simultaneously.
+        for (int rep = 0; rep < 3; ++rep) {
+            check(rdr.crop({0, 0, 0}, {1, 1, 1}).data[0] == static_cast<double>(expected[0]), "LRU hit c0");
+            check(rdr.crop({2, 64, 64}, {3, 65, 65}).data[0] ==
+                      static_cast<double>(expected[(2 * 128 + 64) * 128 + 64]), "LRU hit c7");
+        }
+    }
+    // Confirmed sparse .absent/ chunk with non-zero numeric fill_value under parallel zarr_read + zarr_bytes.
+    std::filesystem::remove(folder / "1.1.1");
+    reject([&]{ (void)load_array(folder); }, "unconfirmed missing chunk must fail parallel zarr_read");
+    std::filesystem::create_directories(folder / ".absent");
+    write_bytes(folder / ".absent/1.1.1", "");
+    for (std::size_t z = 2; z < 4; ++z)
+        for (std::size_t y = 64; y < 128; ++y)
+            for (std::size_t x = 64; x < 128; ++x)
+                expected[(z * 128 + y) * 128 + x] = 42;
+    const auto sparse_loaded = load_array(folder);
+    for (std::size_t i = 0; i < expected.size(); ++i) {
+        check(sparse_loaded.data[i] == static_cast<double>(expected[i]),
+              "parallel zarr_read confirmed .absent fill mismatch");
+    }
+    std::vector<unsigned char> got(expected.size(), 255);
+    ArrayReader reader(folder);
+    reader.bytes({0, 0, 0}, {4, 128, 128}, got.data());
+    check(got == expected && reader.absent_chunk_reads() == 1,
+          "zarr_bytes confirmed .absent fill or absent count mismatch");
+
+    // Multi-chunk Zarr v3 with transpose codec (order [2,1,0]) + zlib/gzip under parallel zarr_read.
+    const auto v3 = root / "parallel_v3.zarr";
+    std::filesystem::create_directories(v3 / "c/0/0");
+    std::filesystem::create_directories(v3 / "c/0/1");
+    std::filesystem::create_directories(v3 / "c/1/0");
+    std::filesystem::create_directories(v3 / "c/1/1");
+    write_bytes(v3 / "zarr.json",
+        R"({"zarr_format":3,"node_type":"array","shape":[4,128,128],)"
+        R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[2,64,64]}},)"
+        R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+        R"("data_type":"uint8","fill_value":0,"codecs":[)"
+        R"({"name":"transpose","configuration":{"order":[2,1,0]}},)"
+        R"({"name":"bytes"},{"name":"gzip","configuration":{"level":1}}]})");
+    std::vector<unsigned char> v3_exp(4 * 128 * 128, 0);
+    for (std::size_t cz = 0; cz < 2; ++cz) {
+        for (std::size_t cy = 0; cy < 2; ++cy) {
+            for (std::size_t cx = 0; cx < 2; ++cx) {
+                std::string raw(2 * 64 * 64, '\0');
+                for (std::size_t lz = 0; lz < 2; ++lz)
+                    for (std::size_t ly = 0; ly < 64; ++ly)
+                        for (std::size_t lx = 0; lx < 64; ++lx) {
+                            const unsigned char val = static_cast<unsigned char>((cz * 71 + cy * 19 + cx * 7 + lz + ly + lx) & 255);
+                            // order [2,1,0] stores [lx, ly, lz] in C-order
+                            raw[(lx * 64 + ly) * 2 + lz] = static_cast<char>(val);
+                            v3_exp[((cz * 2 + lz) * 128 + (cy * 64 + ly)) * 128 + (cx * 64 + lx)] = val;
+                        }
+                const auto p = v3 / "c" / std::to_string(cz) / std::to_string(cy) / std::to_string(cx);
+                write_bytes(p, compress(raw, MAX_WBITS + 16));
+            }
+        }
+    }
+    const auto v3_got = load_array(v3);
+    check(v3_got.shape == Dims{4, 128, 128}, "parallel Zarr v3 shape");
+    for (std::size_t i = 0; i < v3_exp.size(); ++i) {
+        check(v3_got.data[i] == static_cast<double>(v3_exp[i]), "parallel Zarr v3 transpose value mismatch");
+    }
+}
+
 int main(int argc, char** argv) {
     try {
         if (argc == 4 && std::string_view(argv[1]) == "--compare") {
@@ -373,6 +485,7 @@ int main(int argc, char** argv) {
         test_zarr_v3(test.root);
         test_zarr_transpose(test.root);
         test_zarr_filters(test.root);
+        test_zarr_parallel_multichunk(test.root);
     } catch (const std::exception& e) {
         std::cerr << e.what() << '\n';
         return 1;

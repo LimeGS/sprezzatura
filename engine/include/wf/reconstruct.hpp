@@ -72,6 +72,8 @@ struct ReconstructOptions {
 
     std::optional<double> level;  ///< Optional single surface level.
     std::vector<double> levels;  ///< Optional multi-level surface list.
+    std::optional<std::array<std::int64_t, 2>> level_range;  ///< Optional inclusive integer level range [start, end] (uses extract-sheet).
+    std::size_t batch_size = 0;  ///< Optional batch size when extracting multiple levels via extract-sheet.
     bool spiral = false;  ///< Enable spiral calibration and open-turn extraction.
     std::size_t turns = 2;  ///< Number of consecutive integer turns when levels is empty.
     std::vector<Vec> umbilicus;  ///< Optional measured XYZ axis points in micrometres.
@@ -80,13 +82,21 @@ struct ReconstructOptions {
     std::size_t columns = 256;  ///< Columns per spiral turn.
     bool stitch = false;  ///< Stitch consecutive turns or levels.
     double stitch_tolerance_um = 0.2;  ///< Stitch cut tolerance in micrometres.
-    std::string flattening = "lscm";  ///< Flattening method: "lscm", "slim", "cuda-slim" or "fibre-slim".
+    std::string flattening = "lscm";  ///< Flattening method: "lscm", "slim", "cuda-slim", "fibre-slim", "turn-slim", or "isospiral".
     bool sheet_lock = false;  ///< Use Surface Nets extraction and bounded CT sheet locking.
+    std::string surface_side = "mid";  ///< Target sheet layer for sheet-lock: "mid", "recto", or "verso".
+    bool pixel_lock = false;  ///< Enable Stage-2 pixel-level CT refinement during sheet locking.
+    std::string recto_edges;  ///< Optional recto-edge sheet-lock mode: "pair" or "guarded" (requires turn-slim).
+    std::optional<double> recto_threshold;  ///< Optional CT threshold for recto-edges.
+    std::optional<double> turn_metric_limit;  ///< Optional turn-metric stretch limit in (0, 1) for turn-slim.
+    bool turn_metric_strict = false;  ///< Fail turn-slim if turn-metric stretch exceeds turn_metric_limit.
     Path cudss;  ///< Optional cuDSS library for cuda-slim / fibre-slim.
     Path surface_cuda;  ///< Optional libwf_surface_cuda.so plugin for GPU surface extraction & flattening.
     std::string surface_precision = "auto";  ///< GPU sparse direct precision: "auto", "fp64", or "mixed".
     std::optional<double> pitch_um;  ///< Optional output raster pitch in micrometres.
     std::vector<double> offsets_um{0.0};  ///< CT render offsets along normal in micrometres.
+    int tiff_compression_level = 6;  ///< Zlib deflate level in [1, 9] for TIFXYZ export.
+    bool write_npy = true;  ///< Write xyz/normals/mask NPY arrays alongside TIFXYZ when using extract-sheet.
     std::optional<std::size_t> slab_cells;  ///< Optional Z slab height in cells.
 
     bool audit = false;  ///< Run surface audit or spiral quality checks.

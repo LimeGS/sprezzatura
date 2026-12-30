@@ -781,8 +781,8 @@ std::string render_stage(const Recipe& r,const RunOptions& o,const Path& dir) {
     }
     auto target=dir/"tifxyz";
     if (r.ct.key.empty() && r.ct.lo.empty())
-        export_tifxyz(target,grid,r.ct_geometry,r.ct.path,r.surface.offsets_um);
-    else export_tifxyz(target,grid,r.ct_geometry,r.ct.read(),r.surface.offsets_um);
+        export_tifxyz(target,grid,r.ct_geometry,r.ct.path,r.surface.offsets_um,r.surface.tiff_compression_level);
+    else export_tifxyz(target,grid,r.ct_geometry,r.ct.read(),r.surface.offsets_um,r.surface.tiff_compression_level);
     verify_tifxyz(target);
     return R"({"offsets_um":)" + numbers(r.surface.offsets_um) + R"(,"shape":)" + numbers(grid.mask.shape)
         + (cleared ? R"(,"cleared_pixels":)" + std::to_string(*cleared) : std::string()) + "}";

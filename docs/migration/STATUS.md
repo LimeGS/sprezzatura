@@ -6,221 +6,276 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
-- The [command index](../ref/commands.md) links each operation to a pipeline stage.
-  The [native recipe](../ref/recipe.md) and [runtime settings](../ref/environment.md) give values, defaults and selection criteria.
-  Use the [plane](../pipeline/README.md#run-one-stage-at-a-time) to test the limits for each stage. Then resume the run and verify the result.
-  A successful numerical test cannot establish physical identity.
+- The documentation portal uses Fumadocs and React. It contains nine interactive stage guides and private PHerc0139 examples.
+- The command reference covers 86 catalogue entries. The recipe reference documents nested native settings and the environment reference lists runtime variables.
+- Local checks cover command help, notebook examples, browser navigation and the synthetic pipeline. Physical identity remains unassessed.
 
-- The [site build](../api.md#build-the-documentation-site) uses Fumadocs and React.
-  The nine stage pages have interactive examples. Three.js displays the mesh.
-  The [private guide](../notebooks/README.md#replay-a-real-crop) reads measurements from the local replay.
-  The public build excludes the CT arrays and mesh.
+- **Bulk-only bounded anisotropic `(s_u, s_v)` pre-scaling guard on Tier-2 Tutte seeds (`extract-sheet`, branch `fix/sheet-extract-vast-perf-robustness`, baseline `987b008`):**
+  - Fixed a scale blow-up observed on real 210 mm PHerc1447 `turn_-0082`, where the new
+    area-based barrel width produced the exact physical width (`w_phys = 85244.4 µm`,
+    `d_z = 184798.3 µm`), but `987b008`'s `try_scale` evaluated full `compute_energy`
+    dominated by ~200 crushed boundary triangles (`cur_e = 8.475e27 -> best_e = 2.126e25`),
+    clamping both `su = 20.0` and `sv = 20.0` (`400x` area inflation, `158218 x 317398` px
+    exceeding `kStitchedMaxPixels`).
+  - Updated `engine/src/workflow/sheet_extract.cpp` to accumulate closed-form sums only over
+    well-conditioned bulk faces (`minor >= 0.05 && major <= 20.0`), require `n_blk * 2 >= nf`,
+    anchor area scaling to `s_area_ref = clamp(sqrt(total_area_3d / total_area_uv), 0.5, 2.0)`
+    with per-axis clamps `[0.25, 4.0]`, test both bounded optimal and pure area-preserving
+    candidates, enforce `min_minor_sv >= 1e-12`, finite full `compute_energy`, and strict
+    decrease of `compute_bulk_energy` (unweighted Symmetric Dirichlet; when
+    `align_weight > 0` or `border_weight > 0`, bulk SD may drop while initial full energy
+    rises), apply winning scales to both `uv` and `apex_uv`, and reset
+    `e_seed_cached = NaN`.
+  - Extended `control17` in `engine/tests/sheet_extract.cpp` with `bbox_ratio` bounds on the
+    jagged tall scroll and a flush `~1e-4`-aspect bottom-edge sliver regression on
+    `control10a`'s Tier-2 hole-capped overhang mesh (`!used_poisson_seed`).
+  - Verified with Release + CUDA 13.5 (`sm_75`, `-DWF_WERROR=ON`, zero warnings):
+    `workflow-sheet_extract` PASS (`17.35 s`; `control17 sliver Tier-2 PASS: poisson=0 med=0.0511571 p95=0.320714 bbox_ratio=1.08244`, jagged tall scroll `med=0.00127083 aspect95=0.00190805 bbox_ratio=1.14432`), `workflow-surface_cuda` PASS (`2.42 s`),
+    and repo checks (`spec-check`, `spec-selftest` `20` tests, `docs-audit`, `bench-check`:
+    PASS). On real PHerc1447 `turn_-0082` (Vast.ai `68963143`), flattening and row-striped
+    GPU rasterization succeeded under `1 GiB` VRAM with no `max_pixels` error (Stage-2
+    `sheet_lock` still running at handoff).
+  - Independent read-only review (`Bulk Pre-Scale Diff Reviewer`): Round 1
+    `CHANGES_REQUESTED` (production math PASS; test setup fixes requested), Round 2
+    `APPROVE`. `physical_acceptance` stays `false` and `physical_registration` stays
+    `PENDING`.
 
-- The [private CT notebook](../notebooks/README.md#replay-a-real-crop) uses the rectified PHerc0139 crop.
-  The CPU test counted 4,800 geometry pixels. The first layer lacked 347 samples.
-  The WSM comparison has a separate workspace. The classical solver uses the CT directly.
-  Physical identity remains unassessed.
+- **Vast.ai extraction robustness and CPU/CUDA scaling fixes (`extract-sheet`, branch `fix/sheet-extract-vast-perf-robustness`, baseline `153d44d`):**
+  - **Row-striped VRAM-bounded CUDA rasterization + CPU OOM fallback:**
+    Updated `engine/backends/cuda/surface/gpu_extraction.cu` to stripe `k_rast_bin_faces` and
+    `k_rast_shade` by rows using global row indices within 65% of free VRAM capped at `2 GiB`
+    (with `WF_CUDA_RAST_MAX_VRAM_BYTES`, overflow guards, and `cudaGetLastError()` checks), and
+    updated `rasterize_smooth_grid` in `engine/src/workflow/sheet_extract.cpp` to fall back
+    automatically to the CPU strip rasterizer on OOM with `events::log_warn` while rethrowing
+    non-OOM errors.
+  - **Early atomic `phase_calibration.lattice_out` persistence:**
+    Added `PhaseCalibrationOptions::lattice_out_path` (`engine/include/wf/sheet_extract.hpp`)
+    and `phase_calibration.lattice_out` (`engine/src/workflow/sheet_extract.cpp`,
+    `docs/guides/surfaces/native-sheet-extract.md`) to publish the frozen `phase_lattice`
+    bundle atomically via `transaction::Staging` immediately after `calibrate_field_phase_3d()`
+    completes, rejecting combination with `lattice`, existing paths, and component-wise path
+    overlaps with `output`.
+  - **Multi-core CPU scaling and Stage-2/render throughput:**
+    Raised the default `surface_thread_cap()` from `16` to `64` (`WF_SURFACE_THREADS`, max
+    `128`) in `engine/src/workflow/surface_pool.hpp` and removed hardcoded 16-thread caps
+    across `render.cpp`, `sheet_extract.cpp`, `mesh.cpp`, `slim_cpu.cpp`, and
+    `surface_solver.cpp`; parallelized `ChunkMinMaxIndex::update_from_slab`
+    (`engine/src/workflow/chunk_index.cpp`), coarse subsampling, `ensure_grid_chunks`, and
+    tile slice copy; cached `ScrollSpatialIndex` once with conservative `active_raw_w_range`
+    culling (including `max_shift_sheets` and `correction_turns_max_abs`) in Stage-2
+    `apply_phase_calibration`; scaled `BrickSampler::SharedCache` to available host RAM
+    (`WF_BRICK_CACHE_MB`); lowered Stage-2 slab grain from `4096` to `1024`; and parallelized
+    `render.cpp` (`kTileBatch = 256`, `validate_grid`, deterministic row-reduced `metadata`,
+    and `to_physical`) while keeping `plane()` readback and `verify_tifxyz()` intact.
+  - **Flattening aspect and anisotropic pre-scaling guard:**
+    Replaced perimeter-based barrel-rectangle width in `solve_convex_lens_tutte_with_holes`
+    with `total_area_3d / d_z` clamped to `[0.25, 2.0] * w_cyl` (with finiteness guard and
+    dead `sum_xy_arc` removed) and added guarded closed-form anisotropic `(s_u, s_v)`
+    Symmetric Dirichlet pre-scaling on Tier-2 Tutte seeds for both `uv` and `apex_uv`
+    (with `long double` fourth-root overflow hardening).
+  - **Verification and review:**
+    Clean zero-warning Release + CUDA 13.5 (`sm_75`, `-DWF_WERROR=ON`) build passed all
+    affected tests: `ctest` `9/9 PASS` in `28.48 s` (`workflow-arrays` `0.02 s`,
+    `workflow-fetch` `0.13 s`, `workflow-mesh` `0.14 s`, `workflow-slim_cpu` `0.10 s`,
+    `workflow-render` `3.17 s`, `workflow-turn` `0.35 s`, `workflow-sheet_extract`
+    `21.53 s` including `control17`, `workflow-multi_turn` `1.32 s`,
+    `workflow-surface_cuda` `1.71 s` including multi-strip `h_r >= 6`, CPU OOM fallback,
+    and GPU PCG jagged-border holed tall scroll), `ct_test` (`CT_TEST_OK`), and
+    `WF_SURFACE_THREADS=32 workflow_render_test` (`RENDER_T32_OK`).
+    Repository checks passed for `spec-check`, `spec-selftest` (`20 tests passed`),
+    `docs-audit` (`0` errors, `43` advisory findings), `docs-audit-test`, and
+    `bench-check`; `docs-check` (Doxygen) reported zero errors in `sheet_extract.hpp` /
+    `lattice_out_path` and failed only on pre-existing undocumented symbols in other headers
+    (`surface_cuda.h`, `benchmark.hpp`, `chunk_index.hpp`, `observations.hpp`).
+    `make check-fast` stops at pre-existing `sources: active tree drift studio` from
+    `86e5c3e`/`286d999` (no edits to `studio/` or `provenance/`).
+    Independent read-only review: Round 1 (`Independent Scientific Diff Reviewer`:
+    `CHANGES_REQUESTED`, zero critical/race/math defects; 3 Important hardening items and
+    actionable Nits resolved including digit-first env-var parsing in all 3 `strtoull` sites,
+    `max_shift_sheets` margin guard, and `long double` fourth-root safety), Round 2
+    (`Round 2 Scientific Diff Reviewer`: `APPROVE`).
+    Physical validation on PHerc1447 and full-scroll qualification remain pending;
+    `physical_acceptance` stays `false` and `physical_registration` stays `PENDING`.
 
-- Each of the nine stages has a diagram and a [notebook exercise](../notebooks/README.md).
-  The Linux ARM64 check ran both SDK examples and the six Bash workflows with synthetic data.
-  The check gives no evidence about Google Drive, trained inference or physical sheet identity.
+- **Phase calibration v2.1 — cycle-consistent scroll unwrapping, open-anchor protection & local monotonicity/tail guards (`extract-sheet`):**
+  - Hardened `phase_calibration` (`engine/include/wf/sheet_extract.hpp`,
+    `engine/src/workflow/sheet_extract.cpp`, `docs/guides/surfaces/native-sheet-extract.md`)
+    in response to the instrumented `D0–D8` post-mortem on `4ee1117`:
+    - In `"scroll"` mode, Stage 1 partitions active nodes via anchor-first Prim MST
+      (`16 * dphi^2` edge penalty, 2-hop bridges at factor `0.10`), downweights
+      MST-vetoed Laplacian edges by `0.01`, unwraps cyclic components (`n_c >= 4`)
+      with warm-started cycle-consistent Huber Edge-IRLS (`delta_e = max(0.08, huber_turns)`,
+      SGS-preconditioned CG up to `3000` iters guarded by full finiteness and exact
+      Huber-cost monotonicity with rollback/MST fallback), and centers components by
+      robust `weighted_median` of open-sheet anchors (external anchors keep weighted mean).
+    - Stage 2 protects both external and open-sheet anchors from nodal IRLS integer
+      reassignments and keeps isolated zero-probe Laplacian components (`lap_has_data`)
+      strictly at `0.0`; Stage 3A replaces global smoothing escalation and global
+      contraction with a one-sided local monotonicity guard (local edge stiffening plus
+      cyclic Gauss-Seidel projection); Stage 3B runs a single `weighted_median`
+      recentering allowing minimax override only when feasible within
+      `max_correction_turns` and within `0.60` turns of the anchor center; Stage 3C
+      applies local 1-Lipschitz tail clamping for `|delta_phi| > max_correction_turns`.
+    - In `"cartesian"` mode, open-sheet anchors are protected from nodal IRLS integer
+      reassignments and `recenter_global()` uses the weighted mean with the same `0.60`
+      minimax gate, retaining global escalation / two-sided slope damping / global
+      contraction (`slope_edges_clamped = 0`, `tail_nodes_clamped = 0`).
+    - Added 14 stage diagnostic fields (`irls_int_jumps`, `irls_anchor_int_jumps`,
+      `unwrapped_outside_limit_nodes`, `slope_edges_clamped`, `tail_nodes_clamped`,
+      `unwrapped_min`, `unwrapped_max`, `irls_wrapped_error_rms`, `recenter_r_bar`,
+      `recenter_k_pick`, `open_anchor_dp_median`, `open_anchor_dp_p05`,
+      `open_anchor_dp_p95`, `open_anchor_abs_gt_half_frac`) across
+      `PhaseCalibrationLattice`, `phase_lattice.json` (optional backward-compatible
+      defaults plus domain/ordering validation), and `SHEET-EXTRACT.json` receipts.
+  - Verified with clean zero-warning Release build (`WF_CURL=ON`, GNU 14.2.0,
+    `sprezzatura` + `workflow_sheet_extract_test`), `workflow-sheet_extract`
+    (`control1`–`control16h`, 100% PASS in `19.54 s`, including `16h-1` unwrapped
+    bulk error `0.0155/0.0310` turns and RMS `0.3886->0.0193`, `16h-2` `k_pick=0`,
+    `tail_clamped=45`, `iso_zero=9`, `conn_extrap=15`, `16h-3` local slope clamp
+    `edges=15`, `max_slope=0.2213`, RMS `0.3118->0.0629`, `16h-4` one-sided expansion
+    `0` vs compression `171`, `16h-5` 14 nonzero sentinels, legacy omit defaults, 5
+    negative checks and receipt keys, and `16h-6` minimax triggers and Stage-3A anchor
+    pinning), independent diff review (`Phase Calibration v2.1 Diff Reviewer`:
+    `APPROVE` after resolving all 3 Major findings and requested Minor fixes), and
+    repo checks (`state.json` valid, `bench-check OK`, `docs-audit-test OK`,
+    `docs-audit`: 0 errors / 43 advisory findings / 20 tests passed; `make check-fast`
+    stopped at pre-existing `sources: active tree drift studio` from `86e5c3e`/`286d999`
+    without touching `provenance/studio.json`). Physical validation on PHerc1447 and
+    full-scroll qualification remain pending; `physical_acceptance` stays `false`.
 
-- The [pipeline manual](../pipeline/README.md#follow-one-patch) traces one example through nine stages.
-  It distinguishes the target gradient from the field and the geometry mask from the layer masks.
-  The numerical exercise supplies prepared observations. It gives no evidence about model accuracy or physical sheet identity.
+- **Phase calibration v2 — scroll-adapted `W / sheet_step` contour lattice, open-sheet/external anchors, MST veto & frozen SHA-256 bundle (`extract-sheet`):**
+  - Extended `phase_calibration` (`engine/include/wf/sheet_extract.hpp`,
+    `engine/src/workflow/sheet_extract.cpp`, `docs/guides/surfaces/native-sheet-extract.md`)
+    in response to the blind PHerc1447 diagnostic (`diagnostico_fase_90de4ca`, which
+    measured radial phase aliasing at 1 mm `0.252/0.251`, raw Scharr outperforming
+    Gaussian pre-smoothing in both open and contact zones, and batch-dependent level-band
+    shifts in `90de4ca`).
+  - Added `lattice_type: "scroll"` (`scroll_step_turns`, `scroll_tangent_step_um = 500`,
+    `scroll_z_step_um = 250`, anisotropic `radial_smoothness_scale`, `ScrollPhaseLattice`
+    with unit 2D contour normals `node_g_xy` / `phase_scroll_gxy.npy`, global-voxel-anchored
+    `blk × blk` tiles with per-voxel fallback when `n_lv > 8`, and expanded
+    `ChunkMinMaxIndex` margins with `band_turns: 0` disabling pruning when `level_band` is
+    unset), removed `hv_smooth_sigma_px` (raw Scharr only), added reinforced multi-ray
+    `open_sheet_anchors` (strictly `>= 3/5` tangent rays, mean flanking air troughs,
+    material-center agreement, `|c_r|` and CT–H/V gating) distinct from explicit external
+    `PhaseAnchor` constraints (preserving external anchor branch under `max_correction_turns`
+    or throwing), added hard MST edge-inconsistency veto (`max_edge_dphi_turns`, exact
+    unique undirected `mst_edges_rejected_dphi`), and added fixed `level_band`,
+    `unanchored_policy` (`"extrapolate"|"zero"|"fail"`), and SHA-256-verified frozen
+    `phase_lattice.json` bundles (`sprezzatura-phase-lattice-v1`, supporting `"cartesian"`
+    and `"scroll"`, `level_band`/`z_range` provenance, overflow/finiteness validation, and
+    provenance preservation on re-save).
+  - Verified with clean zero-warning Release build (`workflow_sheet_extract_test`),
+    `workflow-sheet_extract` (`control1`–`control16g`, 100% PASS in `22.06 s`, including
+    `16f-1..4` scroll shear+contact, 3-limb S-fold + tight 178 µm S-fold `blk=4`,
+    external anchor `+1.15`/`+1.35` lock and `+2.15` throw, `wstep=2.0` anisotropic
+    `30 vs 90`, `mst_veto=160`, `unanchored_policy`, and `16g` exact `0.0 µm`
+    `coarse_stride=1` batch invariance, `stride=2 blk=4` `1.14e-13` 1-ULP parity,
+    `pins.size() == 6`, tamper/mismatch/overflow/traversal/removed-key rejections), and
+    independent diff review (`Scroll Phase Calibration v2 Diff Reviewer`: `APPROVE` after
+    resolving all 5 Major `M1`–`M5` and 10 Minor findings, with 6 non-blocking notes
+    recorded); `make check-fast` ran `docs-audit` (0 errors, 43 advisory findings,
+    20 tests passed) then stopped at `sources` (`active tree drift studio`, pre-existing
+    on `origin/main` `90de4ca` from `86e5c3e`/`286d999` modifying `studio/` without
+    refreshing `provenance/studio.json`), while `bench-check`, `docs-audit-test`, and
+    `records/state.json` JSON validation passed (remaining `check-fast` checks after
+    `sources` not reached; physical validation on PHerc1447 reusing `cache_90de4ca` and
+    GPU/full-scroll qualification remain pending, and `physical_acceptance` stays
+    `false`).
 
-    The Linux ARM64 run gave the expected intensities of 40, 70 and 100.
-    The surface audit passed at level 0.75. It rejected a request for level 1 on the same product.
+- **Native 3D complex-harmonic CT + H/V fibre-transition quadrature phase calibration (`extract-sheet`):**
+  - Added `wf::flow::PhaseCalibrationOptions`, `wf::flow::PhaseCalibrationLattice`,
+    `wf::flow::calibrate_field_phase_3d`, and `wf::flow::apply_phase_calibration`
+    (`engine/include/wf/sheet_extract.hpp`, `engine/src/workflow/sheet_extract.cpp`),
+    optional JSON config key `phase_calibration` (boolean or tuning object, disabled by
+    default; requires `turn` and `ct`, incompatible with `local_calibration`), and
+    documentation in `docs/guides/surfaces/native-sheet-extract.md`.
+  - Supports four modes (`"ct"`, `"validate"`, `"fuse"`, `"hv"`) on a cell-centered
+    coarse 3D lattice (`delta_phi(z, y, x)` applied globally once as
+    `W_cal = W - sheet_step * delta_phi` before extraction, projection, and sheet locking
+    across `turn-slim` single/batch stride 1 & `> 1`, `isospiral`, `spiral`, and
+    `fibre-slim` single/banded routes, with `ChunkMinMaxIndex` margin expansion and
+    two-stage sparse remote `ZarrCache` prefetching).
+  - Combines exact 4×4 Hann-windowed WLS 1st-harmonic fitting (eliminating DC/linear-ramp
+    leakage with 2nd-harmonic rejection), optional 5-ray tangent bundling, tangent Scharr
+    H/V fibre-transition quadrature rotated by a single global topological radial polarity
+    (preserving in-phase H/V alignment on reversed S-fold/hairpin limbs and rescuing
+    zero-air-gap touching-layer contacts in `"fuse"` mode), deterministic quality-guided
+    Prim MST unwrapping with disconnected-component integer alignment, branch-preserving
+    3D weighted Huber-IRLS Jacobi-PCG smoothing, minimax modulo-1 recentering, and a hard
+    one-sided trilinear monotonicity/magnitude guard (`max_slope_ratio`, `max_correction_turns`).
+  - Emits bounded `phase_calibration` diagnostics in single and batch receipts (plus
+    optional `phase_lattice.npy` when `save_lattice: true`).
+  - Verified with clean zero-warning Release build (`sprezzatura` +
+    `workflow_sheet_extract_test`), `workflow-sheet_extract` (`control1`–`control16`,
+    including `16a–16e` covering 1.9-turn 3D warps, CT+H/V quadrature across `+/- dW/dr`,
+    `h = +1` genuine spirals, S-fold global polarity, touching-contact rescue, offline
+    mock remote `ZarrCache` sparse CT prefetch, thin-slab default spacing, minimax
+    recentering, one-sided slope/magnitude damping, 2nd-harmonic rejection, disconnected
+    MST alignment, `z_range` `z_lo > 0`, batch `coarse_stride = 2`, `isospiral`/`spiral`/
+    `fibre-slim`, `sheet_lock` + `require_mask`, and config/API rejections), independent
+    diff review (`3D Phase Calibration Diff Reviewer`: `APPROVE` after resolving 1 Critical,
+    4 Major, 3 Moderate, 6 Minor findings, and all test gaps), and `make check-fast`
+    (21/22 checks plus `docs-audit` and `bench-check` passed, including `cpu-package` and
+    `sheet-replay`; only `paths` failed pre-existing on `origin/main` `398dd8b` due to
+    tracked `benchmarks/turn_slim/*.py`); physical validation on PHerc1447 `w058`/`w060`/
+    `-90` and GPU/full-scroll qualification remain pending and `physical_acceptance` stays
+    `false`.
 
-- The [language review](../engineering/writing.md#check-the-language) uses the Issue 9 PDF.
-  The fast and Pages workflows compare the complete scan with the [review record](../../records/ste-review.json).
-  The record includes open questions about words and grammar. It does not establish conformity.
+- **Native masked 2D Gaussian XYZ smoothing & continuous outward normal propagation (`extract-sheet`):**
+  - Added `wf::flow::smooth_grid_and_orient_normals` (`engine/include/wf/sheet_extract.hpp`,
+    `engine/src/workflow/sheet_extract.cpp`) and optional JSON config keys
+    `grid_smooth_sigma_px` (`[0, 64]`, default `0`, disabled) and
+    `orient_grid_normals` (defaults to `true` when `grid_smooth_sigma_px > 0`,
+    honors explicit `false`; incompatible with `material_fit`).
+  - Runs post-`turn_metric::refine` immediately before `xyz.npy`/`normals.npy`/TIFXYZ
+    export using exact strip-streamed separable `G_sigma(mask * XYZ) / G_sigma(mask)`,
+    centered-difference unit normal recomputation, and `< 1 GB` scratch FIFO bucketed
+    Prim MST normal orientation with strong umbilicus outward voting (`d < 0` toward
+    umbilicus/recto, `d > 0` outward/verso).
+  - Re-audits `turn_metric.export_xyz` and `turn_metric.tifxyz` on the delivered grid
+    (using `uv_normal_sign` so outward-oriented `dW/dr < 0` charts preserve consistent
+    orientation checks without weakening default `+1` strict audits) and records
+    deterministic bounded `grid_smooth` diagnostics (`uv_normal_sign`,
+    `displacement_um_*`, `negative_edges_*`, `normal_outward_fraction`,
+    `d_normal_5x_*`) in single-sheet and batch receipts.
+  - Verified with clean Release build (`sprezzatura` + `workflow_sheet_extract_test`),
+    `workflow-sheet_extract` (`control1–control15`, including `15a–15f` strip/sigma64
+    parity, inward-gradient `dW/dr < 0` strict `turn_metric`, `.npy` readback, batch
+    mode, and degenerate/Möbius/wide-band checks), independent diff review (`Grid Smooth
+    & Normal Propagation Reviewer`: `APPROVE` after resolving all 6 findings and test
+    gaps), and `make check-fast` (21/22 checks plus `docs-audit` and `bench-check`
+    passed, including `cpu-package` and `sheet-replay`; only `paths` failed pre-existing
+    on `origin/main` `398dd8b` due to tracked `benchmarks/turn_slim/*.py`);
+    GPU/full-scroll physical validation remains pending and `physical_acceptance` stays
+    `false`.
 
-    The Linux ARM64 checks passed for the pilot, distributions, documentation site and SDK examples.
-    The first clean PDF test identified a missing reader dependency. The pinned installation passed the same test.
+- [E21](../../benchmarks/turn_slim/patch_turn.md) retains all E20 faces
+  on PHerc1447 w058 and w060. Both continuous fits meet the distribution
+  targets with zero new seams. Only the strict strip atlases meet the 1%
+  maximum. They need 1,667 and 1,663 charts. The bounds cover straight
+  unit-width strips. Ink quality remains open. E21 is offline.
 
-    The historical [sheet locking study](../explanation/surface-extraction-flattening-performance.md) gives inconsistent times and implied face counts.
-    Do not use its 14.1× figure as evidence of a comparison with equal workloads.
+- [E16 through E20](../../benchmarks/turn_slim/recto_reconstruction.md)
+  test paired CT edges and a joint depth and UV fit on PHerc1447.
+  Native raster changes lose physical coverage. Keep this mode optional.
+  The offline fit retains all 11,069,260 previously unique vertex and
+  centroid rays on w058 and w060. The 1% target is impossible on intact
+  witness cells with up to 1.2 voxels of motion. Anatomical accuracy,
+  continuous coverage and GPU execution remain unverified.
 
-- The [documentation portal](../README.md) builds on `76cfe01`.
-  The [delivery plan](../getting-started/delivery.md) covers eight reader paths,
-  nine stages and six scientific chapters. The site build checked 322 pages and the engine API.
-  The pages include ten notebook previews, 86 command pages and 28 Python module pages.
+- The [E9 through E15 experiments](../../benchmarks/turn_slim/material.md)
+  incorporate main `62838cf`. Eight PHerc1447 CPU crops give an uncut
+  maximum between 71.56% exclusive and 71.652650% inclusive on fixed
+  sampler triangles. Only independent charts meet 1%. The optional paired
+  surface leaves the sampler unchanged. Full-turn scale, GPU execution
+  and anatomical accuracy remain open.
 
-    The Linux ARM64 pilot passed with the pinned Lean toolchain.
-    The four clients produced identical synthetic layer and mask files.
-    The recovery example resumed a paused job. The distribution checks passed.
-
-    The initial specification check reported 42 advisories. The subsequent review closed all 42.
-    It resolved 31 findings in 29 requirements and added [routes to 11 records](../archive/README.md#experimental-records).
-    The [register](../specification.md#preserve-identities) retains all 441 IDs and adds seven separate outcomes.
-    The new total is 448 requirements in 88 contracts. No obligation changed its modal verb.
-
-    Independent reviews covered operator procedures, science, deployment and generated interfaces.
-    The reviews corrected sparse air recovery, audit reuse, invalid CT coordinates and several SDK examples.
-    The Python `logs` wrapper now accepts both Boolean flags and the default call.
-
-    The portal tests check shell, JSON and Python syntax. The tutorial test exercises the real library.
-    The [writing profile](../engineering/writing.md) adapts ASD-STE100. Formal conformity remains unverified.
-
-    Keep OPS-012 open until a CPU-only verdict exercises the complete product gate.
-    For NUM-030, confirm the failure stage separately. A nonzero exit alone cannot identify the failed proof.
-
-    SDK-054 and SDK-055 describe the retired Python provider. The native fixture does not verify those Python exceptions.
-    The x86-64 scratch image
-    check, live Studio walkthrough, GPU execution and physical review remain open.
-
-- The qualification plan lists 40 steps. This delivery does not qualify a release.
-  See the [state record](../../records/state.json) for scope and review evidence.
-- [Collective fibre tracking](../../python/sprezzatura/benchmarks/fibre_curation/README.md#collective-fibre-tracking-contract)
-  at `adc0313` reproduced the segment reference at `ab6074f` on all 31
-  Dataset004 cubes and 136 CT-only WSM tiles without M7. Each paired
-  trial excludes both source trees. The tracker requires agreement
-  from two local trees or three wider neighbours where local trees
-  are scarce. It assessed 13.89% of previously kept length and withheld
-  19.445 mm. Coverage fell from 43.0701% to 43.0104%.
-  Accepted transfers fell from 253 to 246 of 2,471 at 24 bins and
-  from 428 to 415 of 2,333 at 36 bins. Straight transfers remained
-  at 10 of 2,493. Both gradual groups lost the same three originals.
-  Across all 2,261 previously accepted originals, 288 were assessable
-  and five lost supervision in the paired experiment. Four also lost
-  supervision in the real mask. One prior directed transfer was withheld
-  using three wider neighbours. None of the four had sufficient support
-  on the rotated field. Ten of the 31 changed controls repeated a
-  conflict. Nineteen were unassessable and two had no conflict.
-  Independent review identified a tie between branches. Excluding tied
-  trees fixed reversal on that example and preserved every measured
-  decision. The 47 tests, scientific review, fast, pilot and package
-  checks passed. Qualification was inspected in plan mode only.
-  Physical false positives and training impact remain unknown.
-
-- [Complete fibre segments](../../python/sprezzatura/benchmarks/fibre_curation/README.md#segment-texture-contract)
-  at `a421dfc` reproduced the 31 Dataset004 masks at `f721e91`.
-  The same 136 CT-only WSM tiles support the reference. No M7 input
-  was used. The new stage tracks 3D CT texture from both ends of each
-  unbranched segment. It assessed 76.65% of previously kept length.
-  Coverage fell from 43.1313% to 43.0701%. The 2,520 withdrawals span
-  19.911 mm in 874 runs. Of these centres, 1,783 also failed at one
-  or both additional sampling radii. These measurements share CT data.
-  On matched controls, accepted transfers fell from 287 to 253 of
-  2,471 at 24 bins and from 484 to 428 of 2,333 at 36 bins. Straight
-  transfers stayed at 10 of 2,493. The same five unmodified controls
-  lost supervision in both gradual cohorts. Of 2,266 previously kept
-  originals, 1,942 were assessable. The five withdrawals indicate
-  possible false rejections. One repeated at both additional radii.
-  All four prior directed transfers were assessable but still passed
-  at all three radii. They represent three distinct pairs.
-  These development controls cannot measure physical false positives.
-  The 19,296 control cores matched. Reversal preserved scores for
-  1,777,180 previously kept bins and 3,194 active directed controls.
-  The 38 benchmark tests and independent scientific review passed.
-  Fast, pilot and package checks passed. Qualification was inspected
-  in plan mode only.
-
-- [Competing fibre identities](../../python/sprezzatura/benchmarks/fibre_curation/README.md#fibre-identity-hypotheses-contract)
-  at `ebdb0d8` replayed `c6f4c7c` on all 31 Dataset004 cubes with the
-  same 136 CT-only WSM tiles and no M7. The tracker compared the through
-  path with two ordered continuations. It assessed 5.07% of previously
-  kept length and withheld 507 centres (4.006 mm) in 23 cubes. Coverage
-  fell from 43.1436% to 43.1313%. Previous reviews and exclusions stayed
-  intact. Accepted transfers fell from 294 to 287 of 2,471 at 24 bins
-  and from 491 to 484 of 2,333 at 36 bins. Straight transfers remained
-  at 10 of 2,493. The windows overlap. Requiring the 12 and 20 bin
-  radii together would have caught none of these additional transfers.
-  Two of six previous cases lost supervision. Both directions of this
-  one pair repeated the conflict in the rotated field. Two cases lacked
-  support and two missed the margins. Of 2,266 previously kept original
-  controls, 124 were assessable and none lost supervision. A rotated
-  native crop produced one conflict among 113 assessable originals.
-  The separate sample reproduced conflicts in 10 of 21 assessable
-  withdrawals and 0 of 29 retained centres. These checks measure
-  sensitivity. Physical false positives and training impact remain
-  unknown. Independent review found a threshold rounding defect.
-  Canonical orientation fixed it. All 633,145 real candidate scores
-  and 1,546 eligible control scores matched exactly under reversal.
-  The fix preserved every primary decision. The benchmark passed 32
-  tests. Fast, pilot and package checks passed. Qualification was
-  inspected in plan mode only.
-
-- [Multiscale fibre tracking](../../python/sprezzatura/benchmarks/fibre_curation/README.md#multiscale-tracking-contract)
-  at `3638a5c` reproduced the 31 Dataset004 masks from `66c71bd`.
-  The run used the same CT and WSM windows without M7. The five seed
-  distances range from 12 to 32 bins. The selected rule requires
-  agreement between forecasts from two non-overlapping seed segments.
-  Coverage fell from 43.63% to 43.14%. The largest loss per cube was
-  0.75 percentage points. On matched controls the accepted 24-bin
-  transfers fell from 384 to 294 of 2,471. The 36-bin result fell from
-  596 to 491 of 2,333. Straight transfers stayed at 10 of 2,493.
-  The 24-bin comparison lost 16 of 1,828 previously accepted originals.
-  Overlapping seed segments would have withheld 64. The physical false
-  positive rate remains unknown. These cohorts informed development.
-  Of 11 prior directed transfers, one remained excluded, four lost
-  supervision and six remained accepted. Three of the five conflicts
-  repeated at native CT spacing. Two lacked sufficient tracking support.
-  The separate rotated sample found phase alerts in 8 of 54 evaluable
-  withdrawals, 6 of 54 retained controls and 1 of 44 additions.
-  Independent review prompted an explicit veto on 922 uncertain centres
-  with prior conflicts. The final masks were unchanged. All 19,296
-  control cores and reversal checks matched. The benchmark passed
-  25 tests. Fast, pilot and distribution checks passed. We inspected
-  the qualification plan. Physical acceptance remains pending.
-
-- [Bidirectional fibre tracking](../../python/sprezzatura/benchmarks/fibre_curation/README.md#bidirectional-tracking-contract)
-  at `c32ddf2` replayed `ee3675a` on all 31 Dataset004 cubes without M7.
-  The previous masks, WSM field hashes and directed controls matched.
-  Coverage fell from 44.26% to 43.63% of 32.548 m. All cubes lost coverage.
-  Three lost over one percentage point. Two tracks had CT support for
-  75.43% of previously kept length. Joint conflicts moved 222.94 mm to
-  unknown. Joint support recovered 19.14 mm. All prior reviews remain.
-  Accepted 24-bin transfers fell from 692 to 384 among 2,471 matched pairs.
-  On the same pairs, 25 of 1,850 previously kept original centres lost
-  supervision and three gained it. Of the 11 transfers newly accepted
-  by recovery, one lost supervision. The 36-bin stress test saw a smaller
-  reduction from 723 to 596 among 2,333 pairs. These injections reuse
-  traces. The physical false positive rate remains unknown.
-  Rotated CT at native spacing produced phase alerts in 9 of 51 evaluable
-  withdrawals, 2 of 58 retained controls and 0 of 54 additions. The
-  sample comprised two bins per group per cube before assessment.
-  Independent review identified a sign error on local path reversals.
-  The correction changed no joint decisions. Reversal checks matched on
-  4,832 windows. The benchmark passed 19 tests. The fast, pilot and
-  distribution checks passed. We inspected the qualification plan.
-  This experiment does not qualify the labels for training.
-
-- [Fibre recovery](../../python/sprezzatura/benchmarks/fibre_curation/README.md#recovery-contract)
-  at `8d37ac5` replayed the 31 Dataset004 cubes from `b68a464`. The 136 CT-only
-  WSM windows, original alerts and prior control decisions matched. No M7
-  entered the run. Requiring two of three local tests raised retained length
-  from 42.58% to 44.26%. Every cube gained coverage. The mask returned
-  0.575 m of uncertain traces to the candidate set and withdrew 0.030 m.
-  Unknown length fell to 52.96%. Review covered 2.78%.
-  The 4,622 original alerts remain. The surface veto added 32 exchange
-  clusters. A rotated MLX prediction at CT spacing found a phase alert in
-  21 of 25 evaluable exchanges, 3 of 39 evaluable recovered bins and
-  3 of 56 evaluable retained bins. These counts do not confirm identity.
-  On 2,493 matched pairs, the common guards reduced accepted straight
-  bridge centres from 699 to 13. The combined rule raised switch alerts
-  from 1,030 to 1,034. Unmodified controls kept 108 alerts and lost two
-  prior acceptances. On 2,471 gradual pairs, the rule accepted 11 new
-  switch centres and withdrew two. Physical precision remains unknown.
-  Independent scientific review passed with a clarification of the veto.
-  All 13 benchmark tests, fast checks, pilot and distributions passed.
-  We inspected the qualification plan. Keep candidates separate for review.
-
-- [Dataset004 fibre curation](../../python/sprezzatura/benchmarks/fibre_curation/README.md)
-  on local branch `feat/fibre-curation` at `57d8113` audited all 31 CT/NML
-  pairs from Scrolls 1, 3 and 5. The PHerc1447 fields do not share these frames.
-  The run used 136 local WSM v3 windows with CT alone and no M7.
-  Of 4,622 phase alerts, 39 met the CT and stability criteria.
-  A rotated native-resolution CPU check could assess 27 of these,
-  repeated 20 alerts and repeated all criteria for 9.
-  The in-box length was 32.548 m. The strict mask kept 42.58%,
-  reserved 2.77% for review and withheld 54.65% as unknown.
-  These results measure consistency. They do not establish physical precision.
-  The independent diff review requested paired controls and registration tests.
-  Both changes passed review. The seven benchmark tests, fast checks, pilot,
-  and distribution checks passed. We inspected the qualification plan.
-  Physical acceptance remains pending.
+- The turn metric experiment on `21bc0388` measures the final CT grid.
+  The CPU sheet, multi-turn, SLIM and fan checks passed. All eight PHerc1447
+  crops missed the one percent maximum. Fixed triangulations of w058 and w060
+  have certified obstructions. This evidence does not qualify CUDA or a release.
+  See [Final turn metric](../guides/surfaces/native-sheet-extract.md#final-turn-metric).
 
 - On branch `fix/multi-turn-peer-review` (derived from `96d6547`), the multi-turn
   peer-review remediation promotes tracking, CT surfaces, cuts and hybrid fusion
@@ -235,7 +290,8 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   re-evaluation remain pending.
 - Added opt-in remote Zarr v2/v3 streaming with persistent local disk cache (`wf::flow::ZarrCache`)
   and unified `wf::flow::VolumeSource` helper (`engine/include/wf/volume_source.hpp`)
-  for Vesuvius S3 and HuggingFace `/resolve/` datasets (`HF_TOKEN` from environment only,
+  for Vesuvius S3 and HuggingFace `/resolve/` datasets, including Zarr v3 `sharding_indexed`
+  HTTP `Range:` inner-chunk streaming with CRC32C index verification (`HF_TOKEN` from environment only,
   HTTPS-only redirects with `CURLOPT_UNRESTRICTED_AUTH=0`, atomic chunk staging, `.absent/`
   sparse 404 negative cache, optional LRU `max_cache_bytes`, pinned `crop()`/`bytes()`, and
   prefetching). Imported across `extract-sheet`, `audit-surface`, `calibrate-spiral`,
@@ -243,7 +299,8 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
   with mock transports (`workflow-arrays`, `workflow-fetch`, `workflow-sheet_extract`,
   `workflow-surface_audit`, `workflow-calibration`, `workflow-multi_turn`,
   `workflow-winding_stream`, `workflow-fibre_stream`, `tests/integration/colab_workflow.sh`,
-  `WF_CURL=ON` and `WF_CURL=OFF`); live HTTPS streaming and GPU parity remain pending.
+  `WF_CURL=ON` and `WF_CURL=OFF`) and live against PHerc1447 HF sharded Zarr v3 (`wsm_fibres`
+  + `observed`) and Vesuvius S3 CT; GPU parity remains pending.
 
 - The experimental hybrid raster extends paired tracking with CT surfaces.
   The PHerc1447 contact still requires review.

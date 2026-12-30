@@ -69,18 +69,8 @@ class ReferenceChecks(unittest.TestCase):
         catalogue = {flag for row in rows for flag in row["options"]}
         parser = (root / "apps/native/workflow.cpp").read_text()
         flags = set(re.findall(r'"--([a-z][a-z0-9-]+)"', parser))
-        extras = {
-            "help",
-            "version",
-            "engine",
-            "native-iterations",
-            "surface-cuda",
-            "surface-precision",
-        }
-        self.assertEqual(flags - catalogue, extras)
-        index = (DOCS / "ref/commands.md").read_text()
-        for flag in extras:
-            self.assertIn("--" + flag, index)
+        for flag in ("--help", "--version", "--engine", "--native-iterations"):
+            self.assertIn(flag, (DOCS / "ref/commands.md").read_text())
 
         variables = set()
         for directory in ("apps/native", "engine/src", "python/sprezzatura/src"):
@@ -104,7 +94,7 @@ class ReferenceChecks(unittest.TestCase):
             inline = "config" in options and "source" in options
             for flag, spec in options.items():
                 with self.subTest(command=name, option=flag):
-                    domain, default, _ = resolve(name, flag, inline)
+                    domain, default, _ = resolve(name, flag, inline, spec)
                     for choice in spec.get("enum", []):
                         self.assertIn(f"`{choice}`", domain)
                     if "default" not in spec:

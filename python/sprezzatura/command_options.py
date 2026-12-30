@@ -197,8 +197,8 @@ ACTIONS = {
 }
 
 
-def resolve(command: str, name: str, inline: bool) -> Row:
-    if command in RECONSTRUCTION:
+def resolve(command: str, name: str, inline: bool, spec: dict | None = None) -> Row:
+    if command in RECONSTRUCTION and name in RECONSTRUCTION[command]:
         return RECONSTRUCTION[command][name]
     if name == "config":
         if inline:
@@ -325,4 +325,13 @@ def resolve(command: str, name: str, inline: bool) -> Row:
             "Recipe budget",
             "Limit the persistent shared solve. Omit for resident processing.",
         )
-    return COMMON[name]
+    if name in COMMON:
+        return COMMON[name]
+    if spec is not None:
+        kind = spec.get("type", "value")
+        choices = spec.get("enum", [])
+        domain = " or ".join(f"`{value}`" for value in choices) if choices else kind
+        default = str(spec["default"]) if "default" in spec else (REQUIRED if spec.get("required") else OPTIONAL)
+        advice = spec.get("description", "Use the value accepted by this command.")
+        return domain, default, advice
+    raise KeyError(name)

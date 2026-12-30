@@ -6,6 +6,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -281,6 +282,139 @@ void render_clearance(const Path& root) {
     }
     reject([&] { auto g = sgrid; clear_render_offsets(g, fp, mp, geometry, 1.0, {2.0}, 0.5, 0); });
 }
+
+void parallel_tiles(const Path& root) {
+    // Exercise parallel plane(), decode(), receipt(), and batched CT sampling across
+    // > 64 tiles (2 x 16500 -> 65 tiles, partial right edge, 2 tile batches) and > 1 sample batch.
+    constexpr std::size_t H = 4, W = 16500, N = H * W;  // 66,000 px (> 65536 sample batch), 65 tiles
+    Grid g;
+    g.xyz.shape = g.normals.shape = {H, W, 3};
+    g.mask.shape = {H, W};
+    g.xyz.data.resize(3 * N, 0.0);
+    g.normals.data.resize(3 * N, 0.0);
+    g.mask.data.assign(N, 1.0);
+    std::size_t expected_kept = 0;
+    for (std::size_t r = 0; r < H; ++r) {
+        for (std::size_t c = 0; c < W; ++c) {
+            const std::size_t i = r * W + c;
+            if ((c % 503 == 7) && r == 1) {
+                g.mask.data[i] = 0.0;
+                continue;
+            }
+            ++expected_kept;
+            g.xyz.data[3 * i + 0] = 0.25 + 2.5 * (double(c) / double(W - 1));
+            g.xyz.data[3 * i + 1] = 0.25 + 1.5 * (double(r) / double(H - 1));
+            g.xyz.data[3 * i + 2] = 0.5;
+            g.normals.data[3 * i + 2] = 1.0;
+        }
+    }
+    Array ct{{2, 3, 4}, {}};
+    for (int z = 0; z < 2; ++z)
+        for (int y = 0; y < 3; ++y)
+            for (int x = 0; x < 4; ++x) ct.data.push_back(100 * z + 10 * y + x);
+    const Geometry geo{{0, 0, 0}, {1, 1, 1}};
+    const auto out_mem = root / "parallel_mem";
+    export_tifxyz(out_mem, g, geo, ct, {0.0, 0.25});
+    const auto dec_mem = read_tifxyz(out_mem);
+    check(dec_mem.mask.data == g.mask.data);
+    const auto counts = read_json(out_mem / "meta.json").at("ct_pixels").array();
+    check(counts.size() == 2 && counts[0].size_value() == expected_kept && counts[1].size_value() == expected_kept);
+
+    // Zarr disk path with multiple chunks must produce bit-identical VERIFIED.json under parallel sampling.
+    const auto zarr = root / "parallel_ct.zarr";
+    check(fs::create_directory(zarr));
+    replace(zarr / ".zarray", R"({"zarr_format":2,"shape":[2,3,4],"chunks":[1,3,2],)"
+            R"("dtype":"|u1","order":"C","compressor":null,"filters":null,"fill_value":0})");
+    for (int cz = 0; cz < 2; ++cz) {
+        for (int cx = 0; cx < 2; ++cx) {
+            std::string raw;
+            for (int y = 0; y < 3; ++y)
+                for (int lx = 0; lx < 2; ++lx)
+                    raw.push_back(static_cast<char>(100 * cz + 10 * y + (cx * 2 + lx)));
+            replace(zarr / (std::to_string(cz) + ".0." + std::to_string(cx)), raw);
+        }
+    }
+    const auto out_zarr = root / "parallel_zarr";
+    export_tifxyz(out_zarr, g, geo, zarr, {0.0, 0.25});
+    verify_tifxyz(out_zarr);
+    check(bytes(out_mem / "VERIFIED.json") == bytes(out_zarr / "VERIFIED.json"));
+
+    // Corrupt a tile in the second batch (tile > 64) and verify parallel decode rejects it.
+    const Path layer0 = out_zarr / "layers/0000.tif";
+    const auto orig = bytes(layer0);
+    auto bad = orig;
+    bad[bad.size() - 8] ^= 0xFF;
+    replace(layer0, bad);
+    reject([&] { verify_tifxyz(out_zarr); });
+    replace(layer0, orig);
+    verify_tifxyz(out_zarr);
+
+    // Fast zlib level 1 must decode identically to default level 6; invalid levels must be rejected.
+    const auto out_fast = root / "parallel_fast_c1";
+    export_tifxyz(out_fast, g, geo, zarr, {0.0, 0.25}, 1);
+    const auto dec_fast = read_tifxyz(out_fast);
+    check(dec_fast.mask.data == dec_mem.mask.data);
+    for (std::size_t i = 0; i < dec_mem.xyz.data.size(); ++i) {
+        if (std::isnan(dec_mem.xyz.data[i])) check(std::isnan(dec_fast.xyz.data[i]));
+        else check(dec_fast.xyz.data[i] == dec_mem.xyz.data[i]);
+    }
+    reject([&] { export_tifxyz(root / "bad_c0", g, geo, zarr, {0.0}, 0); });
+    reject([&] { export_tifxyz(root / "bad_c10", g, geo, zarr, {0.0}, 10); });
+}
+
+void parallel_determinism(const Path& root) {
+    struct EnvGuard {
+        std::string key;
+        bool had_old = false;
+        std::string old_val;
+        explicit EnvGuard(const char* k, const char* v) : key(k) {
+            if (const char* prev = std::getenv(k)) {
+                had_old = true;
+                old_val = prev;
+            }
+            if (v) ::setenv(k, v, 1);
+            else ::unsetenv(k);
+        }
+        ~EnvGuard() {
+            if (had_old) ::setenv(key.c_str(), old_val.c_str(), 1);
+            else ::unsetenv(key.c_str());
+        }
+    };
+    const Geometry geo{{0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}};
+    Array ct{{8, 320, 320}, std::vector<double>(8 * 320 * 320, 100.0), "<f8"};
+    for (std::size_t z = 0; z < 8; ++z)
+        for (std::size_t y = 0; y < 320; ++y)
+            for (std::size_t x = 0; x < 320; ++x)
+                ct.data[(z * 320 + y) * 320 + x] = static_cast<double>((z * 17 + y * 3 + x) % 251);
+    const std::size_t h = 280, w = 280;
+    Grid g;
+    g.xyz = {{h, w, 3}, std::vector<double>(h * w * 3, 0.0), "<f8"};
+    g.normals = {{h, w, 3}, std::vector<double>(h * w * 3, 0.0), "<f8"};
+    g.mask = {{h, w}, std::vector<double>(h * w, 1.0), "|b1"};
+    for (std::size_t r = 0; r < h; ++r) {
+        for (std::size_t c = 0; c < w; ++c) {
+            const std::size_t i = r * w + c;
+            g.xyz.data[3 * i + 0] = 10.0 + static_cast<double>(c);
+            g.xyz.data[3 * i + 1] = 10.0 + static_cast<double>(r);
+            g.xyz.data[3 * i + 2] = 3.5 + 0.01 * std::sin(0.05 * static_cast<double>(r + c));
+            g.normals.data[3 * i + 2] = 1.0;
+        }
+    }
+    const Path out1 = root / "det_t1";
+    const Path out8 = root / "det_t8";
+    {
+        EnvGuard eg("WF_SURFACE_THREADS", "1");
+        export_tifxyz(out1, g, geo, ct, {0.0});
+        verify_tifxyz(out1);
+    }
+    {
+        EnvGuard eg("WF_SURFACE_THREADS", "8");
+        export_tifxyz(out8, g, geo, ct, {0.0});
+        verify_tifxyz(out8);
+    }
+    check(bytes(out1 / "meta.json") == bytes(out8 / "meta.json"));
+    check(bytes(out1 / "VERIFIED.json") == bytes(out8 / "VERIFIED.json"));
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -292,6 +426,8 @@ int main(int argc, char** argv) {
         else {
             translated_uv(root);
             render_clearance(root);
+            parallel_tiles(root);
+            parallel_determinism(root);
             run(root);
         }
         if (argc != 2) fs::remove_all(root);

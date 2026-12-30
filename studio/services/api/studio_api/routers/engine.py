@@ -146,6 +146,10 @@ def list_engine_attempts(
 class EngineEvent(BaseModel):
     event: str
     seq: int | None = None
+    ts: str | None = None
+    level: Literal["DEBUG", "INFO", "WARN", "ERROR", "CRITICAL"] | None = None
+    component: str | None = None
+    message: str | None = None
     elapsed_s: float | None = None
     stage: str | None = None
     done: int | None = None
@@ -160,6 +164,29 @@ class EngineEvents(BaseModel):
     terminal: bool
     events: list[EngineEvent]
     next_cursor: int | None
+    diagnostic: dict[str, str] | None
+
+
+class EngineLogs(BaseModel):
+    attempt_id: RunId
+    status: str
+    terminal: bool
+    logs: list[EngineEvent]
+    next_cursor: int | None
+    diagnostic: dict[str, str] | None
+
+
+class EngineAttemptReport(BaseModel):
+    attempt_id: RunId
+    status: str
+    terminal: bool
+    event_count: int
+    stages: list[str]
+    counts_by_level: dict[str, int]
+    warnings: list[str]
+    errors: list[str]
+    elapsed_s: float | None
+    exit_code: int | None
     diagnostic: dict[str, str] | None
 
 
@@ -182,6 +209,55 @@ def engine_attempt_events(
         project_dir(context.project.id) / run_id, submission.detail, cursor=cursor, limit=limit
     )
     return EngineEvents(**page)
+
+
+@router.get("/runs/{run_id}/attempts/{attempt_id}/logs")
+def engine_attempt_logs(
+    run_id: RunId,
+    attempt_id: RunId,
+    context: ViewerProject,
+    session: DbSession,
+    level: Literal["DEBUG", "INFO", "WARN", "ERROR", "CRITICAL"] | None = Query(None),
+    stage: str | None = Query(None, min_length=1, max_length=64),
+    component: str | None = Query(None, min_length=1, max_length=64),
+    heartbeats: bool = Query(False),
+    cursor: int = Query(0, ge=0, lt=2**63),
+    limit: int = Query(50, ge=1, le=100),
+) -> EngineLogs:
+    """Read filtered structured logs for one attempt, excluding private host paths."""
+    submission = session.scalar(
+        _submissions(context.project.id, run_id).where(AuditEvent.detail["attempt_id"].as_string() == attempt_id)
+    )
+    if submission is None:
+        raise QueueError("ENGINE_NOT_FOUND", "Unknown native attempt")
+    page = queue().attempt_logs(
+        project_dir(context.project.id) / run_id,
+        submission.detail,
+        level=level,
+        stage=stage,
+        component=component,
+        heartbeats=heartbeats,
+        cursor=cursor,
+        limit=limit,
+    )
+    return EngineLogs(**page)
+
+
+@router.get("/runs/{run_id}/attempts/{attempt_id}/report")
+def engine_attempt_report(
+    run_id: RunId,
+    attempt_id: RunId,
+    context: ViewerProject,
+    session: DbSession,
+) -> EngineAttemptReport:
+    """Summarise an attempt's event log into stage progression, severities, warnings and errors."""
+    submission = session.scalar(
+        _submissions(context.project.id, run_id).where(AuditEvent.detail["attempt_id"].as_string() == attempt_id)
+    )
+    if submission is None:
+        raise QueueError("ENGINE_NOT_FOUND", "Unknown native attempt")
+    summary = queue().attempt_report(project_dir(context.project.id) / run_id, submission.detail)
+    return EngineAttemptReport(**summary)
 
 
 class EngineProduct(BaseModel):

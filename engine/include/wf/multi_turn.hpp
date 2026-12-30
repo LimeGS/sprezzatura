@@ -29,4 +29,9 @@ void run_joint_ct_surfaces(const Path& manifest, double ct_floor_minimum = 0.0);
 void run_joint_hybrid(const Path& manifest, const Path& base_dir, const Path& material_dir,
                       double limit = 0.02);
 
+/// Execute a config-driven multi-turn operation (schema `sprezzatura-multi-turn-v1`)
+/// with `action` in {"turn-maps", "track-3d", "ct-surfaces", "hybrid"}, writing outputs
+/// strictly inside `output` and returning the JSON summary receipt.
+std::string multi_turn_operation(const Path& config, const Path& output);
+
 } // namespace wf::flow

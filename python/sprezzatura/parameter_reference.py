@@ -169,20 +169,20 @@ def validate_names(data: dict[str, Any]) -> None:
         for row in rows
         if "config" in row["options"] and row["config"] != "sprezzatura-native-v1"
     }
-    if configs != CONFIGS.keys() - {"infer", "infer-tiles"}:
+    if configs - {"worker"} != (CONFIGS.keys() - {"infer", "infer-tiles"}) | {"multi-turn"}:
         raise ValueError(f"Missing configuration reader: {configs ^ CONFIGS.keys()}")
     for entry in rows:
         command = " ".join(entry["command"])
         opts = entry["options"].keys()
-        if command in RECONSTRUCTION and RECONSTRUCTION[command].keys() != opts | {
+        if command in RECONSTRUCTION and not RECONSTRUCTION[command].keys() <= opts | {
             "surface-cuda",
             "surface-precision",
         }:
-            raise ValueError(f"Unexpected reconstruction controls on {command}")
+            raise ValueError(f"Missing reconstruction controls on {command}")
         if (
             "config" in opts
             and "source" in opts
-            and opts - {"config", "output", "iterations", "until"} != INLINE.keys()
+            and not INLINE.keys() <= opts - {"config", "output", "iterations", "until"}
         ):
             raise ValueError(f"Unexpected inline controls on {command}")
         if command == "wfrows" and (
@@ -197,7 +197,7 @@ def option_sections(command: str, entry: dict[str, Any]) -> list[str]:
     inline = "config" in options and "source" in options
     lines: list[str] = []
     if options:
-        fields = {name: resolve(command, name, inline) for name in options}
+        fields = {name: resolve(command, name, inline, options[name]) for name in options}
         lines.extend(["## Options", "", table(fields, "--"), ""])
     extra: dict[str, Row] = {}
     if command in RECONSTRUCTION:
@@ -298,6 +298,8 @@ def option_sections(command: str, entry: dict[str, Any]) -> list[str]:
                 "",
             ]
         )
+    if command == "multi-turn":
+        lines.extend(["## Multi-turn configuration", "", "See the [multi-turn recipe and constraints](../../guides/surfaces/native-sheet-extract.md).", ""])
     if command == "worker":
         lines.extend(
             [

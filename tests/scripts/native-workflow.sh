@@ -173,3 +173,233 @@ reject plan --config "$d/invalid.json"
 printf tampered >> "$d/ct.npy"
 reject verify --output "$original"
 reject resume --output "$original"
+
+# --- Expanded CLI coverage: help, resources, logs/monitor/report, inline options,
+#     reconstruct, benchmark, standalone geometry/mesh/scroll/prepared/project commands ---
+invoke demo --output "$temp/d2" > /dev/null
+d2=$temp/d2
+cat >"$d2/square.obj" <<'OBJ'
+v 0 0 0
+v 2 0 0
+v 2 2 0
+v 0 2 0
+v 1 1 0
+f 1 2 5
+f 2 3 5
+f 3 4 5
+f 4 1 5
+OBJ
+
+# Help and version paths
+invoke >"$temp/noarg-help"
+grep -q 'Sprezzatura' "$temp/noarg-help"
+invoke scroll verify --help | grep -q -- '--chunk'
+invoke worker --help | grep -q -- '--queue'
+invoke mcp --help | grep -q 'mcp --root'
+invoke run --help | grep -q -- '--config'
+reject nonexistent-cmd --help
+reject "two words" --help
+
+# Resources inspect (plain & --json & error)
+invoke resources inspect | grep -q '"cpu_threads"'
+invoke resources inspect --json | grep -q '"cpu_threads"'
+reject resources
+reject resources bogus
+
+# Logs, report, and monitor on a real CLI event log
+invoke run --config "$d2/recipe.json" --output "$temp/logged" > /dev/null
+invoke report --output "$temp/logged" | grep -q '"status"'
+invoke report --log "$temp/logged.events.jsonl" | grep -q '"status"'
+invoke logs --output "$temp/logged" > "$temp/logs_plain"
+test -s "$temp/logs_plain"
+invoke logs --log "$temp/logged.events.jsonl" --level DEBUG --attempt all \
+    --stage prepare --component pipeline.prepare --json --heartbeats > "$temp/logs_json"
+invoke logs --log "$temp/logged.events.jsonl" --attempt 1 > "$temp/logs_att1"
+reject logs --log "$temp/logged.events.jsonl" --attempt 0
+reject logs --output "$temp/logged" --log "$temp/logged.events.jsonl"
+reject logs
+invoke monitor --output "$temp/logged" --once | grep -q '"state"'
+invoke monitor --log "$temp/logged.events.jsonl" --interval 0.05 > "$temp/mon_desc"
+test -s "$temp/mon_desc"
+reject monitor --log "$temp/logged.events.jsonl" --interval 0.01
+
+# Inline CLI & inline JSON expansion with all new options
+invoke plan --source "$d2/ct.npy" --voxel-um 1 --sheet-step 1 --frame test --calibration synthetic \
+    --threshold 128 --level 2.15 --pitch-um 1 --flattening fibre-slim --extractor surface-nets \
+    --sheet-lock --slab-cells 2 --surface-precision fp64 --tiff-compression-level 3 \
+    --device cpu --preconditioner jacobi --dtype float64 --method schwarz --mode resident \
+    --rtol 1e-6 --maxiter 50 --workers 1 --chunk 16 --halo 1 --coarse-factor 2 \
+    --reserve-bytes 0 --local-rtol 1e-8 --local-maxiter 200 | grep -q 'PLANNED'
+invoke plan --source "$d2/ct.npy" --voxel-um 1 --sheet-step 1 --frame test --calibration synthetic \
+    --method relations --robust-delta 1.0 | grep -q 'PLANNED'
+invoke plan --source "$d2/ct.npy" --voxel-um 1 --sheet-step 1 --frame test --calibration synthetic \
+    --mode session --block-size 16 --spill-rows | grep -q 'PLANNED'
+cat >"$d2/inline_full.json" <<'EOF'
+{"schema":"sprezzatura-inline-v1","source":"ct.npy","voxel-um":1,"sheet-step":1,
+ "frame":"test","calibration":"synthetic","level":2.15,"pitch-um":1,
+ "flattening":"fibre-slim","extractor":"surface-nets","sheet-lock":true,
+ "slab-cells":2,"surface-precision":"fp64","tiff-compression-level":3,
+ "method":"schwarz","local-rtol":1e-8,"local-maxiter":200}
+EOF
+invoke plan --config "$d2/inline_full.json" | grep -q 'PLANNED'
+cat >"$d2/inline_spill.json" <<'EOF'
+{"schema":"sprezzatura-inline-v1","source":"ct.npy","voxel-um":1,"sheet-step":1,
+ "frame":"test","calibration":"synthetic","mode":"session","spill-rows":true}
+EOF
+invoke plan --config "$d2/inline_spill.json" | grep -q 'PLANNED'
+cat >"$d2/inline_bad_str.json" <<'EOF'
+{"schema":"sprezzatura-inline-v1","source":"--bad","voxel-um":1,"sheet-step":1,"frame":"t","calibration":"s"}
+EOF
+reject plan --config "$d2/inline_bad_str.json"
+cat >"$d2/inline_bad_num.json" <<'EOF'
+{"schema":"sprezzatura-inline-v1","source":"ct.npy","voxel-um":"notnum","sheet-step":1,"frame":"t","calibration":"s"}
+EOF
+reject plan --config "$d2/inline_bad_num.json"
+
+# Reconstruct CLI flags (happy paths + parser/validation coverage)
+invoke reconstruct --ct "$d2/ct.npy" --voxel-um 1 --z-range 0:6 --origin 0,0,0 \
+    --frame cli-recon --calibration synthetic --sheet-step 1 --threshold 128 \
+    --device cpu --solver-device cpu --field-spacing-um 1 --chunk 16 --halo 1 \
+    --preconditioner amg --rtol 1e-6 --maxiter 50 --local-rtol 1e-8 --local-maxiter 200 \
+    --sweeps 5 --guards safe --robust-delta 0.5 --min-normal-rate 0.1 \
+    --jump-guard-turns 0.5 --min-target-cosine 0.5 --max-sheet-fraction 0.45 \
+    --level 2.15 --flatten fibre-slim --sheet-lock --surface-side verso --pixel-lock \
+    --pitch-um 1 --offsets -0.5,0,0.5 --tiff-compression-level 3 --no-write-npy \
+    --slab-cells 2 --audit --max-error-sheets 0.4 --max-stretch 3.0 \
+    --until surfaces --output "$temp/cli_recon1" | grep -q '"status":"COMPLETE"'
+invoke reconstruct --ct "$d2/ct.npy" --voxel-um 1 --crop 0:6,0:8,0:32 \
+    --levels 1.65,2.65 --surface-precision fp64 --spill-rows --audit \
+    --output "$temp/cli_recon2" | grep -q '"status":"COMPLETE"'
+# Exercise all remaining reconstruct CLI flag parsers (rejected quickly inside reconstruct())
+reject reconstruct --ct "$d2/ct.npy" --voxel-um 1 --level-range -1:0 --batch-size 1 \
+    --spiral --turns 2 --umbilicus "0,0,0;0,0,6" --handedness +1 --phase 0.25 \
+    --columns 32 --stitch --stitch-tolerance-um 0.5 --recto-edges pair --recto-threshold 50 \
+    --turn-metric-limit 0.5 --turn-metric-strict --unobserved-weight 0.1 \
+    --wsm-window 32 --wsm-overlap 8 --wsm-batch 1 --wsm-ratio 2 --wsm-air-max 0 \
+    --tracer qual --fibres-window 64 --fibres-border 16 --fibres-batch 1 \
+    --fibres-precision fp32 --sheet-spacing-um 10 --pair-lags 16,32 \
+    --output "$temp/cli_recon_flags"
+reject reconstruct --ct "$d2/ct.npy" --voxel-um 1 --handedness -1 --stitch --output "$temp/cli_recon_h1"
+reject reconstruct --ct "$d2/ct.npy" --voxel-um 1 --handedness 0 --output "$temp/cli_recon_h0"
+reject reconstruct --ct "$d2/ct.npy" --voxel-um 1 --tiff-compression-level 0 --output "$temp/cli_recon_tl"
+reject reconstruct --ct "$d2/ct.npy" --voxel-um 1 --z-range 1 --output "$temp/cli_recon_zr"
+reject reconstruct --ct "$d2/ct.npy" --voxel-um 1 --level-range a:b --output "$temp/cli_recon_lr"
+reject reconstruct --ct "$d2/ct.npy" --voxel-um 1 --crop 0:1,0:1 --output "$temp/cli_recon_cr"
+reject reconstruct --ct "$d2/ct.npy" --voxel-um 1 --origin 1,2 --output "$temp/cli_recon_or"
+reject reconstruct --ct "$d2/ct.npy" --voxel-um 1 --umbilicus 0,0,0 --output "$temp/cli_recon_um"
+reject reconstruct --ct "$d2/ct.npy" --voxel-um 1 --chunk abc --output "$temp/cli_recon_ch"
+reject reconstruct --ct "$d2/ct.npy" --voxel-um 1 --offsets 1,,2 --output "$temp/cli_recon_of"
+
+# Benchmark CLI flags (fast synthetic run + parser/error coverage)
+invoke benchmark --mode synthetic --stages mesh,slim --seconds 0.5 \
+    --voxel-um 8.64 --field-spacing-um 17.28 --scroll-shape 64,64,64 --scroll-turns 2 \
+    --occupied 0.5 --air 0 --device cpu --solver-device cpu --field-nodes 16 \
+    --preconditioner jacobi --scroll-iterations 10 --mesh-nodes 24 --sheet-lock \
+    --flatten slim --surface-precision auto --pitch-um 8.64 --keep --cuda-solver none \
+    --output "$temp/cli_bench" | grep -q '"schema"'
+reject benchmark --mode synthetic --air 300 --output "$temp/cli_bench_air"
+reject benchmark --mode real --ct "$d2/ct.npy" --at 1,2 --output "$temp/cli_bench_at"
+reject benchmark --mode real --ct "$d2/ct.npy" --at 2,3,4 --seconds 0.1 \
+    --wsm-window 32 --wsm-stride 16 --wsm-ratio 2 --wsm-batch 1 \
+    --tracer ridge --fibres-crop 64 --fibres-window 32 --fibres-border 8 \
+    --fibres-batch 1 --fibres-precision fp32 --output "$temp/cli_bench_flags"
+
+# Standalone mesh, geometry, extract-sheet, multi-turn, scroll, prepared & stage commands
+invoke decimate-obj --input "$d2/square.obj" --factor 2 --output "$temp/cli_dec" | grep -q '"faces"'
+invoke cut-handles --input "$d2/square.obj" --collar 0.2 --output "$temp/cli_cut" | grep -q '"genus"'
+cat >"$d2/orient.json" <<'JSON'
+{"schema":"grid-orientation-v1","grid":"ct.npy","spiral_outward_sense":"CW",
+ "z_direction_is_top_to_bottom":false,"column_ranges":[[0,2],[2,8]]}
+JSON
+invoke orient-grid --config "$d2/orient.json" --output "$temp/cli_orient" | grep -q '"column_ranges"'
+cat >"$d2/es.json" <<'JSON'
+{"schema":"sprezzatura-sheet-extract-v1","field":"run/field/data/field.npy",
+ "mask":"run/field/data/observed.npy","ct":"ct.npy",
+ "grid":{"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,3.75]},
+ "sheet_step":1,"level":2.15,"pitch_um":1,"offsets_um":[0],"write_npy":false}
+JSON
+invoke extract-sheet --config "$d2/es.json" --output "$temp/cli_es" | grep -q '"status":"COMPLETE"'
+cat >"$d2/mt_bad.json" <<'JSON'
+{"schema":"sprezzatura-multi-turn-v1","action":"bogus","manifest":"recipe.json"}
+JSON
+reject multi-turn --config "$d2/mt_bad.json" --output "$temp/cli_mt_bad"
+
+cat >"$d2/scroll_tiles.json" <<'JSON'
+{"schema":"sprezzatura-scroll-v1","shape_zyx":[6,8,32],"origin_xyz":[0,0,0],
+ "level_spacing_um":1,"field_spacing_um":1,"tile_nodes":64,"overlap_nodes":16,
+ "frame":"synthetic/planar","calibration":"four voxels per period","sheet_step":1,
+ "observations":{"target":"run/prepare/data/target.npy","weights":"run/prepare/data/weights.npy",
+                 "observed":"run/prepare/data/observed.npy"},"solver":{"rtol":1e-6}}
+JSON
+invoke scroll plan --config "$d2/scroll_tiles.json" | grep -q '"tiles"'
+invoke scroll tiles --config "$d2/scroll_tiles.json" --output "$temp/cli_stiles" | grep -q '"status":"COMPLETE"'
+invoke scroll verify --output "$temp/cli_stiles" --chunk 3 | grep -q '"global_converged":true'
+reject scroll verify --output "$temp/cli_stiles" --chunk 0
+
+cat >"$d2/ct_schwarz.json" <<'JSON'
+{"schema":"sprezzatura-native-v1","frame":"synthetic/planar","calibration":"four voxels per period",
+ "sheet_step":1,"grid":{"shape_zyx":[6,8,32],"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,3.75]},
+ "ct":"ct.npy","solver":{"method":"schwarz","chunk":32,"rtol":1e-8}}
+JSON
+invoke scroll prepare --config "$d2/ct_schwarz.json" --output "$temp/cli_sprep" | grep -q '"status":"COMPLETE"'
+cat >"$d2/grid_schwarz.json" <<'JSON'
+{"schema":"sprezzatura-native-v1","frame":"synthetic/planar","calibration":"four voxels per period",
+ "sheet_step":1,"grid":{"shape_zyx":[6,8,32],"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,3.75]},
+ "observations":{"target":"run/prepare/data/target.npy","weights":"run/prepare/data/weights.npy",
+                 "observed":"run/prepare/data/observed.npy"},"solver":{"method":"schwarz","chunk":32,"rtol":1e-8}}
+JSON
+invoke scroll solve --config "$d2/grid_schwarz.json" --sweeps 1 --keep-sweeps 1 --output "$temp/cli_ssolve" | grep -q '"status":"COMPLETE"'
+invoke scroll verify --config "$d2/grid_schwarz.json" --output "$temp/cli_ssolve" | grep -q '"global_converged":true'
+reject scroll solve --config "$d2/grid_schwarz.json" --keep-sweeps 0 --output "$temp/cli_ssolve_bad"
+
+cat >"$d2/prep_obs.json" <<'JSON'
+{"schema":"sprezzatura-native-v1","frame":"synthetic/planar","calibration":"four voxels per period",
+ "sheet_step":1,"grid":{"shape_zyx":[6,8,32],"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,3.75]},
+ "observations":{"target":"run/prepare/data/target.npy","weights":"run/prepare/data/weights.npy",
+                 "observed":"run/prepare/data/observed.npy"},"solver":{"mode":"session","maxiter":1000}}
+JSON
+invoke prepared build --config "$d2/prep_obs.json" --engine native --iterations 0 --output "$temp/cli_pbuild" | grep -q '"status":"PAUSED"'
+invoke prepared resume --output "$temp/cli_pbuild" | grep -q '"status":"COMPLETE"'
+invoke prepared verify --output "$temp/cli_pbuild" | grep -q '"status":"COMPLETE"'
+reject prepared build --config "$d2/prep_obs.json" --engine python --output "$temp/cli_pbuild_bad"
+reject prepared bogus --output "$temp/cli_p_bogus"
+
+invoke export-sheets --config "$d2/recipe.json" --output "$temp/cli_exsheets" | grep -q '"status":"COMPLETE"'
+sed -e 's/"spacing_xyz"/"origin_xyz":[0,0,0],"spacing_xyz"/' -e 's/"level":2.15/"levels":[2.15,3.15]/' \
+    "$d2/recipe.json" > "$d2/sheets.json"
+invoke sheets --config "$d2/sheets.json" --output "$temp/cli_sheets" | grep -q '"status":"COMPLETE"'
+cat >"$d2/vol_cli.json" <<'JSON'
+{"schema":"sprezzatura-volume-v1","source":"ct_schwarz.json",
+ "surface":{"level":2.15,"slab_cells":2,"pitch_um":1.0,"offsets_um":[0]}}
+JSON
+invoke scroll run --config "$d2/vol_cli.json" --sweeps 2 --keep-sweeps 1 --output "$temp/cli_srun" | grep -q '"status":"COMPLETE"'
+cat >"$d2/merge_cli.json" <<'JSON'
+{"schema":"sprezzatura-native-v1","frame":"synthetic/planar","calibration":"four voxels per period",
+ "sheet_step":1,"grid":{"shape_zyx":[6,8,32],"origin_xyz":[0,0,0],"spacing_xyz":[1.5,2.75,3.75]},
+ "merge":{"join":"none","overlap":0,"tiles":[{"lo":[0,0,0],"field":"run/field/data/field.npy"}]}}
+JSON
+invoke scroll merge --config "$d2/merge_cli.json" --output "$temp/cli_smerge" | grep -q '"status":"COMPLETE"'
+mkdir "$temp/empty_pyr"
+reject build-pyramid --component "$temp/empty_pyr" --output "$temp/cli_pyr_bad"
+echo '{"schema":"bad"}' >"$d2/bad_rec.json"
+reject recover-field --config "$d2/bad_rec.json" --output "$temp/cli_rec_bad"
+
+# CLI rejection & error-handling branches
+reject remote
+reject remote bogus
+reject remote call --tool x --arguments '{}' --file "$d2/recipe.json"
+reject scroll
+reject scroll bogus
+reject infer --provider /bin/sh --config "$d2/recipe.json" --checkpoint "$d2/ct.npy" --model bogus --output "$temp/bad_inf"
+reject infer-tiles --provider /bin/sh --config "$d2/recipe.json" --checkpoint "$d2/ct.npy" --model fibre-maps --output "$temp/bad_it"
+reject fibres --provider /bin/sh --config "$d2/recipe.json" --checkpoint "$d2/ct.npy" --precision-profile "$d2/recipe.json" --output "$temp/bad_fib"
+reject winding --provider /bin/sh --config "$d2/recipe.json" --checkpoint "$d2/ct.npy" --output "$temp/bad_win"
+reject reconstruct --ct "$d2/ct.npy" --voxel-um 1 --wsm "$d2/ct.npy" --output "$temp/bad_mw"
+reject benchmark --mode synthetic --seconds 0.1 --output "$temp/bad_ocs"
+reject scroll merge --config "$d2/recipe.json" --output "$temp/bad_sm_nomerge"
+reject prepared build --config "$d2/recipe.json" --engine native --output "$temp/bad_pb_noobs"
+invoke prepare --config "$d2/recipe.json" --output "$temp/cli_prep_only" | grep -q '"last_stage":"prepare"'
+reject fetch-zarr --config "$d2/recipe.json" --output "$temp/bad_fz"
+reject run --config "$d2/recipe.json" --output "$temp/."
+reject unknown-cli-cmd --output "$temp/bad_u"
+reject prepare --config "$d2/recipe.json" --until field --output "$temp/bad_pu"

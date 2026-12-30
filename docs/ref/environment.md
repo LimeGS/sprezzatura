@@ -29,6 +29,12 @@ WF_FIELD_THREADS=2 SPREZZATURA_WATCHDOG=warn sprezzatura run --config recipe.jso
 | `WF_SLIM_LIBRARY` | SLIM plugin path | Supply the plugin required by the selected refinement route. Keep the field library separate. |
 | `WF_SURFACE_CUDA_LIBRARY` | Surface plugin path | If the reader permits a library from the environment, select it here for GPU surface solves. |
 | `WF_SURFACE_PRECISION` | `auto`, `fp64` or `mixed` | For sheet extraction, start with automatic selection. Compare mixed precision with FP64. |
+| `WF_SURFACE_THREADS` | Positive decimal count, up to 32 | Limit parallel surface sampling when memory or CPU contention requires it. |
+| `WF_BRICK_CACHE_MB` | Positive decimal mebibytes | Limit the brick cache for the native surface sampler. |
+| `WF_REQUIRE_EXPLICIT_PLUGINS` | `1` enables the restriction | Require explicit, pinned solver plugins in a managed worker. |
+| `WF_CONFINED_PLUGINS` | `1` enables confinement | Limit plugin lookup to approved paths in a managed worker. |
+| `STUDIO_ENGINE_SURFACE_CUDA_SHA256` | 64 lowercase SHA-256 hex digits | Pin the surface CUDA library selected for a managed job. |
+| `STUDIO_ENGINE_CUDSS_SHA256` | 64 lowercase SHA-256 hex digits | Pin the cuDSS library selected for a managed job. |
 | `SPREZZATURA_CUDA_SOLVER` | Executable path | If the adjacent executable is unavailable, select a compatible external solver. An explicit solver path takes precedence. |
 
 See [solver selection](field-dispatch.md), [the CPU team](../../engine/src/solvers/field_team.hpp) and [array sizing](../../engine/src/workflow/arrays.cpp).

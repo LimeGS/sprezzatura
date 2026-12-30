@@ -1282,7 +1282,7 @@ void build_parallel_buckets(SymbolicCholesky& sym) {
     sym.tail_begin = static_cast<std::uint32_t>(sym.num_sup);
     if (sym.num_sup == 0) return;
 
-    const std::size_t hw = surface_max_threads(16);
+    const std::size_t hw = surface_max_threads();
     if (hw <= 1 || sym.n < 1024 || sym.num_sup < 16) {
         sym.tail_begin = 0;
         return;
@@ -1753,7 +1753,7 @@ void RealCholesky::prepare(const SymbolicCholesky& sym, ScopedPool* ext_pool, bo
     solve_tmp0_.resize(max_m);
     solve_tmp1_.resize(max_m);
     if (!ws_) ws_ = std::make_unique<FactorWorkspace>();
-    const std::size_t max_t = ext_pool ? ext_pool->size() : surface_max_threads(16);
+    const std::size_t max_t = ext_pool ? ext_pool->size() : surface_max_threads();
     const std::size_t nt = (sym.leaf_buckets.empty() || max_t <= 1)
                                ? 1
                                : std::min<std::size_t>(sym.leaf_buckets.size(), max_t);
@@ -2391,7 +2391,7 @@ void HermitianCholesky::prepare(const SymbolicCholesky& sym, ScopedPool* ext_poo
     }
     solve_tmp_.resize(max_m);
     if (!ws_) ws_ = std::make_unique<FactorWorkspace>();
-    const std::size_t max_t = ext_pool ? ext_pool->size() : surface_max_threads(16);
+    const std::size_t max_t = ext_pool ? ext_pool->size() : surface_max_threads();
     const std::size_t nt = (sym.leaf_buckets.empty() || max_t <= 1)
                                ? 1
                                : std::min<std::size_t>(sym.leaf_buckets.size(), max_t);
@@ -2865,7 +2865,7 @@ void Block2x2Cholesky::prepare(const SymbolicCholesky& sym, ScopedPool* ext_pool
     }
     solve_tmp_.resize(max_m);
     if (!ws_) ws_ = std::make_unique<FactorWorkspace>();
-    const std::size_t max_t = ext_pool ? ext_pool->size() : surface_max_threads(16);
+    const std::size_t max_t = ext_pool ? ext_pool->size() : surface_max_threads();
     const std::size_t nt = (sym.leaf_buckets.empty() || max_t <= 1)
                                ? 1
                                : std::min<std::size_t>(sym.leaf_buckets.size(), max_t);

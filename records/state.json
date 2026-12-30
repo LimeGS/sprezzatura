@@ -10887,6 +10887,88 @@
           "check_fast": "PASS"
         },
         "independent_diff_review": "R14 Pairs Filter Diff Reviewer: APPROVE (all 2 High, 3 Medium, 4 Low findings resolved and rechecked)"
+      },
+      "sheet_extract_grid_smooth_and_normal_orient": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "398dd8b",
+        "summary": "Added native post-refinement strip-streamed masked 2D Gaussian XYZ smoothing (grid_smooth_sigma_px in [0, 64]) and FIFO bucketed Prim MST continuous outward normal propagation (orient_grid_normals) in wf::flow::smooth_grid_and_orient_normals, reconciled inward-wound (dW/dr < 0) UV handedness with turn_metric::audit via GridSmoothReport::uv_normal_sign without weakening default +1 checks, emitted deterministic bounded grid_smooth receipt diagnostics in single and batch modes, documented stage ordering in docs/guides/surfaces/native-sheet-extract.md, and added control15a-15f unit/e2e tests",
+        "tests": {
+          "workflow_sheet_extract_clean_release": "PASS (control1-control15 including 15a-15f)",
+          "check_fast": "21/22 PASS + docs-audit + bench-check PASS (paths FAIL pre-existing on origin/main 398dd8b due to tracked benchmarks/turn_slim/*.py)"
+        },
+        "independent_diff_review": "Grid Smooth & Normal Propagation Reviewer: APPROVE (1 Critical, 3 Major, 1 Moderate, 1 Minor, and 6 test gaps resolved and rechecked)"
+      },
+      "sheet_extract_phase_calibration_3d": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "eb4db31",
+        "summary": "Added native 3D complex-harmonic CT + H/V fibre-transition quadrature phase calibration (phase_calibration with modes ct/validate/fuse/hv) in wf::flow::calibrate_field_phase_3d and wf::flow::apply_phase_calibration on a cell-centered coarse 3D lattice with 4x4 Hann WLS 1st-harmonic estimation, global topological S-fold-safe H/V quadrature rotation, two-stage sparse remote ZarrCache prefetching, deterministic Prim MST unwrapping with disconnected-component integer alignment, branch-preserving 3D Huber-IRLS PCG smoothing, minimax modulo-1 recentering, and one-sided trilinear slope/magnitude guards wired across all extract-sheet routes (turn-slim single/batch stride 1 & >1, isospiral, spiral, fibre-slim single/banded), plus phase_lattice.npy export, receipt diagnostics, docs, and control16a-16e regression tests",
+        "tests": {
+          "workflow_sheet_extract_clean_release": "PASS (control1-control16 including 16a-16e)",
+          "check_fast": "21/22 PASS + docs-audit + bench-check PASS (paths FAIL pre-existing on origin/main 398dd8b due to tracked benchmarks/turn_slim/*.py)"
+        },
+        "independent_diff_review": "3D Phase Calibration Diff Reviewer: APPROVE (1 Critical, 4 Major, 3 Moderate, 6 Minor findings, 1 non-blocking nit, and all test gaps resolved and rechecked)"
+      },
+      "sheet_extract_phase_calibration_v2_scroll": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "90de4ca",
+        "summary": "Upgraded native phase_calibration to v2 driven by diagnostico_fase_90de4ca: added scroll-adapted W/sheet_step contour lattice (lattice_type=scroll, default 1 turn x 500 um tangent x 250 um Z, anisotropic radial_smoothness_scale, node_g_xy unit 2D contour normals for S-fold isolation, global-voxel-anchored blk x blk tiles with per-voxel fallback for n_lv > 8), removed hv_smooth_sigma_px (raw Scharr only), added reinforced multi-ray open_sheet_anchors distinct from explicit external PhaseAnchor constraints (hard branch enforcement vs throw), hard MST edge veto (max_edge_dphi_turns, exact unique mst_edges_rejected_dphi), fixed level_band (band_turns=0 disables pruning), unanchored_policy (extrapolate/zero/fail), and SHA-256-verified frozen phase_lattice.json bundles (sprezzatura-phase-lattice-v1) with level_band/z_range provenance and overflow/finiteness validation",
+        "tests": {
+          "workflow_sheet_extract_clean_release": "PASS (control1-control16g, 0 warnings, 22.06 s; 16f-1..4 scroll/S-fold/anchors/mst_veto/wstep=2.0 + 16g 0.0 um stride=1 invariance, 1.14e-13 1-ULP stride=2 blk=4, tamper/overflow/removed-key rejections)",
+          "docs_audit_and_bench_check": "PASS (docs-audit: 0 errors, 43 advisory warnings, 20 tests passed; docs-audit-test PASS; bench-check PASS; state.json valid)",
+          "check_fast": "FAIL at first check sources (active tree drift studio, pre-existing on origin/main 90de4ca from 86e5c3e/286d999 modifying studio/ without refreshing provenance/studio.json); checks after sources not reached"
+        },
+        "independent_diff_review": "Scroll Phase Calibration v2 Diff Reviewer: APPROVE (Round 1 M1-M5 and Minor 1-10 resolved and rechecked; 6 non-blocking notes recorded)"
+      },
+      "sheet_extract_phase_calibration_v21_guards": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "main",
+        "baseline_commit": "4ee1117",
+        "summary": "Hardened native phase_calibration to v2.1 driven by Astra D0-D8 post-mortem on 4ee1117: in scroll mode added anchor-first Prim MST (16*dphi^2 penalty, 0.10 2-hop bridges), 0.01 downweighting of MST-vetoed Laplacian edges, warm-started cycle-consistent Huber Edge-IRLS (delta_e=max(0.08,huber_turns), SGS-preconditioned CG up to 3000 iters guarded by finiteness and Huber-cost monotonicity with MST fallback), robust weighted_median centering (external anchors keep mean), open-anchor IRLS jump protection, lap_has_data BFS zeroing isolated zero-probe components, Stage-3A one-sided local monotonicity guard (local stiffening + cyclic GS projection, zero global lam_esc/damp_s), Stage-3B single weighted_median recentering with 3-condition 0.60 minimax gate, and Stage-3C local 1-Lipschitz tail clamping; in cartesian mode protected open anchors and aligned recenter_global() weighted mean with the same 0.60 minimax gate; removed noexcept from weighted_median; added 14 stage diagnostic fields across bundle (optional defaults + domain/ordering validation), receipt, and docs",
+        "tests": {
+          "workflow_sheet_extract_clean_release": "PASS (control1-control16h, WF_CURL=ON, 0 warnings, 19.54 s; 16h-1 unwrapped bulk err 0.0155/0.0310 and rms 0.3886->0.0193, 16h-2 k_pick=0/tail_clamped=45/iso_zero=9/conn_extrap=15, 16h-3 edges=15/max_slope=0.2213/rms 0.3118->0.0629, 16h-4 exp=0 vs cmp=171, 16h-5 14 nonzero sentinels + legacy omit + 5 negative checks + receipt keys, 16h-6 scroll/cart minimax triggers + cart 0.60 non-trigger + Stage-3A anchor pin)",
+          "docs_audit_and_bench_check": "PASS (state.json valid; bench-check OK; docs-audit-test OK; docs-audit: 0 errors, 43 advisory findings, 20 tests passed)",
+          "check_fast": "FAIL at first check sources (active tree drift studio, pre-existing on origin/main 4ee1117 from 86e5c3e/286d999 modifying studio/ without refreshing provenance/studio.json); checks after sources not reached"
+        },
+        "independent_diff_review": "Phase Calibration v2.1 Diff Reviewer: APPROVE (all 3 Major findings and requested Minor fixes resolved and rechecked; non-blocking trade-offs recorded)"
+      },
+      "sheet_extract_vast_perf_robustness": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "fix/sheet-extract-vast-perf-robustness",
+        "baseline_commit": "153d44d",
+        "summary": "Implemented four Vast.ai extraction robustness and performance fixes without weakening verification checks: (1) row-striped VRAM-bounded CUDA rasterization (65% free VRAM capped at 2 GiB, WF_CUDA_RAST_MAX_VRAM_BYTES) with automatic CPU strip OOM fallback and non-OOM rethrow; (2) early atomic phase_calibration.lattice_out bundle publication via transaction::Staging immediately after calibrate_field_phase_3d() with lattice mutual-exclusion, existing-path rejection, and component-wise output path-overlap guard; (3) multi-core CPU scaling (surface_thread_cap raised 16->64 with WF_SURFACE_THREADS up to 128 across render.cpp, sheet_extract.cpp, mesh.cpp, slim_cpu.cpp, surface_solver.cpp; parallel ChunkMinMaxIndex::update_from_slab, coarse subsampling, ensure_grid_chunks, and tile slice copy; cached ScrollSpatialIndex with conservative active_raw_w_range culling including max_shift_sheets; RAM-scaled BrickSampler::SharedCache with WF_BRICK_CACHE_MB; Stage-2 slab grain 4096->1024; parallel render.cpp validate_grid, deterministic row-reduced metadata, to_physical, and kTileBatch=256 while preserving plane() readback and verify_tifxyz()); (4) area-based barrel width (total_area_3d/d_z clamped [0.25, 2.0]*w_cyl) and guarded closed-form long-double anisotropic (s_u, s_v) Symmetric Dirichlet pre-scaling on Tier-2 Tutte seeds for uv and apex_uv. Hardened all three new strtoull env-var parsers with digit-first validation.",
+        "tests": {
+          "release_cuda_and_unit_tests": "PASS (Release + CUDA 13.5 sm_75, -DWF_WERROR=ON, 0 warnings; ctest 9/9 in 28.48 s: workflow-arrays 0.02 s, workflow-fetch 0.13 s, workflow-mesh 0.14 s, workflow-slim_cpu 0.10 s, workflow-render 3.17 s, workflow-turn 0.35 s, workflow-sheet_extract 21.53 s [control1-control17], workflow-multi_turn 1.32 s, workflow-surface_cuda 1.71 s; ct_test CT_TEST_OK; WF_SURFACE_THREADS=32 workflow_render_test RENDER_T32_OK)",
+          "docs_spec_bench_checks": "PASS (spec-check, spec-selftest 20 tests, docs-audit 0 errors / 43 advisory findings, docs-audit-test, bench-check); docs-check (Doxygen) reported 0 errors in sheet_extract.hpp / lattice_out_path and failed only on pre-existing undocumented symbols in surface_cuda.h, benchmark.hpp, chunk_index.hpp, observations.hpp",
+          "check_fast": "FAIL at first check sources (active tree drift studio, pre-existing on origin/main 153d44d from 86e5c3e/286d999 modifying studio/ without refreshing provenance/studio.json); checks after sources not reached"
+        },
+        "independent_diff_review": "Round 1 (Independent Scientific Diff Reviewer): CHANGES_REQUESTED (0 critical, 0 data races, 0 math defects; 3 Important hardening items + actionable Nits resolved). Round 2 (Round 2 Scientific Diff Reviewer): APPROVE."
+      },
+      "sheet_extract_tutte_prescale_bulk_guard": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "fix/sheet-extract-vast-perf-robustness",
+        "baseline_commit": "987b008",
+        "summary": "Fixed 400x UV area blow-up on Tier-2 Tutte seeds observed on real 210 mm PHerc1447 turn_-0082 (su=sv=20.0 driven by ~200 crushed boundary triangles yielding 158218x317398 px > kStitchedMaxPixels). Restricted closed-form anisotropic (s_u, s_v) Symmetric Dirichlet pre-scaling sums and acceptance to well-conditioned bulk faces (minor >= 0.05 && major <= 20.0, requiring n_blk*2 >= nf), anchored area scaling to physical 3D area via s_area_ref=clamp(sqrt(total_area_3d/total_area_uv),0.5,2.0) with s_geo clamped to [0.5,1.5]*s_area_ref and per-axis clamps [0.25,4.0], evaluated both bounded optimal and pure area-preserving candidates requiring min_minor_sv >= 1e-12 and finite full compute_energy, updated both uv and apex_uv, and reset e_seed_cached to NaN. Trade-off note: compute_bulk_energy is unweighted Symmetric Dirichlet (omitting align_weight/border_weight terms). Added Tier-2 overhang sliver boundary regression (!used_poisson_seed) and bbox_ratio bounds in control17.",
+        "tests": {
+          "release_cuda_and_unit_tests": "PASS (Release + CUDA 13.5 sm_75, -DWF_WERROR=ON, 0 warnings; workflow-sheet_extract 17.35 s: control17 sliver Tier-2 PASS poisson=0 med=0.0511571 p95=0.320714 bbox_ratio=1.08244, jagged tall scroll med=0.00127083 aspect95=0.00190805 bbox_ratio=1.14432; workflow-surface_cuda 2.42 s; real PHerc1447 turn_-0082 on Vast.ai 68963143 passed flattening and row-striped GPU raster under 1 GiB VRAM, Stage-2 sheet_lock in progress)",
+          "docs_spec_bench_checks": "PASS (spec-check, spec-selftest 20 tests, docs-audit 0 errors / 43 advisory findings, bench-check)",
+          "check_fast": "FAIL at first check sources (active tree drift studio, pre-existing on origin/main from 86e5c3e/286d999 modifying studio/ without refreshing provenance/studio.json); checks after sources not reached"
+        },
+        "independent_diff_review": "Bulk Pre-Scale Diff Reviewer: Round 1 CHANGES_REQUESTED (production math PASS; test setup fixes requested), Round 2 APPROVE."
       }
     }
   }

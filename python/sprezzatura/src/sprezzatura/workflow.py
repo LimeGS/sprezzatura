@@ -50,6 +50,9 @@ _FLAGS = frozenset(
         "spill-rows",
         "spiral",
         "stitch",
+        "no-write-npy",
+        "pixel-lock",
+        "turn-metric-strict",
     }
 )
 _INVALID, _BUSY, _NO_MEMORY = -1, -2, -3

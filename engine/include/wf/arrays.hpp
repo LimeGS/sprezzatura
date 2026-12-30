@@ -32,7 +32,8 @@ Array load_crop(const Path& path, std::span<const std::size_t> lo,
 
 /// Keep the source immutable. Use one consumer per reader, even for const crops.
 /// The reader owns the shape and chunk references. Each crop owns its data.
-/// The cache retains at most one decoded Zarr chunk between calls.
+/// The cache retains a byte-budgeted LRU of decoded Zarr chunks between calls
+/// (64 MiB default; 8 MiB under tight RLIMIT_AS, keeping at least one chunk).
 class ArrayReader {
     struct Impl;
     std::unique_ptr<Impl> impl_;

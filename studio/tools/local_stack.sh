@@ -28,6 +28,12 @@ solver=libwf_solver.so
 if [[ $(uname) == Darwin ]]; then solver=libwf_solver.dylib; fi
 export WF_SOLVER_LIBRARY="${WF_SOLVER_LIBRARY:-$(dirname "$STUDIO_ENGINE_BIN")/$solver}"
 export STUDIO_LOG_LEVEL="${STUDIO_LOG_LEVEL:-INFO}"
+export SPREZZATURA_LOG_LEVEL="${SPREZZATURA_LOG_LEVEL:-$STUDIO_LOG_LEVEL}"
+if [[ -n "${WF_SURFACE_CUDA_LIBRARY:-}" ]]; then export WF_SURFACE_CUDA_LIBRARY; fi
+if [[ -n "${WF_SLIM_LIBRARY:-}" ]]; then export WF_SLIM_LIBRARY; fi
+if [[ -n "${WF_SURFACE_PRECISION:-}" ]]; then export WF_SURFACE_PRECISION; fi
+if [[ -n "${STUDIO_ENGINE_SURFACE_CUDA_SHA256:-}" ]]; then export STUDIO_ENGINE_SURFACE_CUDA_SHA256; fi
+if [[ -n "${STUDIO_ENGINE_CUDSS_SHA256:-}" ]]; then export STUDIO_ENGINE_CUDSS_SHA256; fi
 started=()
 
 owned() {

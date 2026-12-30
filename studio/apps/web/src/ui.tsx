@@ -414,10 +414,14 @@ function viewSnapshot(): StudioView {
 }
 
 export function useStudioView(): StudioView {
-  return useSyncExternalStore((listener) => {
-    viewListeners.add(listener);
-    return () => viewListeners.delete(listener);
-  }, viewSnapshot);
+  return useSyncExternalStore(
+    (listener) => {
+      viewListeners.add(listener);
+      return () => viewListeners.delete(listener);
+    },
+    viewSnapshot,
+    viewSnapshot,
+  );
 }
 
 /* --------------------------------------------------------------------- nav */

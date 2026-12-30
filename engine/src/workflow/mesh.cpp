@@ -1297,7 +1297,7 @@ std::vector<UV> parameterize(const Mesh& mesh, const Topology& topo,
     terms.resize(mesh.faces.size(), Equation{});
     const Face* fp_p = mesh.faces.data();
     Equation* tp_p = terms.data();
-    detail::ScopedPool local_pool(pool ? 1 : 16);
+    detail::ScopedPool local_pool(pool ? 1 : 0);
     detail::ScopedPool* use_pool = pool ? pool : &local_pool;
     use_pool->parallel_chunks(mesh.faces.size(), 4096, [&](Index, Index, Index beg, Index end_i) {
         for (Index fi = beg; fi < end_i; ++fi) tp_p[fi] = Equation(mesh, fp_p[fi]);
@@ -2072,7 +2072,7 @@ Bounds validate_uv(const Mesh& mesh, const std::vector<UV>& uv, bool strict = tr
     const double eps = 1e-10 * std::max({1.0, span[0], span[1]});
     const Index nf = mesh.faces.size();
     std::vector<double> errors(nf);
-    detail::ScopedPool local_pool(pool ? 1 : 16);
+    detail::ScopedPool local_pool(pool ? 1 : 0);
     detail::ScopedPool* use_pool = pool ? pool : &local_pool;
     use_pool->parallel_chunks(nf, 8192, [&](Index, Index, Index beg, Index end) {
         for (Index i = beg; i < end; ++i) errors[i] = distortion(mesh, mesh.faces[i], uv, eps * eps);
@@ -2263,7 +2263,7 @@ void solve_lscm(Mesh& mesh, bool strict) {
 } // namespace
 
 detail::ValidatedChart detail::flatten_validated(Mesh& mesh, bool strict) {
-    detail::ScopedPool pool(16);
+    detail::ScopedPool pool;
     const auto topo = topology(mesh, &pool);
     auto uv = parameterize(mesh, topo, &pool);
     pack_charts(mesh, topo, uv);
@@ -2305,7 +2305,7 @@ void solve_lscm_cuda(Mesh& mesh, const Path& surface_cuda_library,
                      const std::string& precision, bool strict) {
     detail::SurfaceCudaPlugin plugin(surface_cuda_library);
     require(plugin.lscm != nullptr, "GPU surface plugin missing wf_cuda_lscm_v1");
-    detail::ScopedPool pool(16);
+    detail::ScopedPool pool;
     const auto topo = topology(mesh, &pool);
     const Index n = mesh.vertices.size();
     const Index nf = mesh.faces.size();
@@ -2389,7 +2389,7 @@ void flatten_cuda(Mesh& mesh, const Path& surface_cuda_library, const std::strin
 
 bool check_chart_cuda(const Mesh& mesh, const Path& surface_cuda_library, bool enforce_distortion) {
     detail::SurfaceCudaPlugin plugin(surface_cuda_library);
-    detail::ScopedPool pool(16);
+    detail::ScopedPool pool;
     (void)topology(mesh, &pool);
     return validate_uv(mesh, mesh.uv, enforce_distortion, &pool, &plugin).metric_pass;
 }
@@ -2532,7 +2532,7 @@ Disk cut_component(const Mesh& source) {
 
 detail::ChartCheck detail::check_chart_details(const Mesh& mesh, bool enforce_distortion,
                                                detail::ScopedPool* pool) {
-    detail::ScopedPool local_pool(pool ? 1 : 16);
+    detail::ScopedPool local_pool(pool ? 1 : 0);
     detail::ScopedPool* use_pool = pool ? pool : &local_pool;
     const auto edges = topology(mesh, use_pool).edges.size();
     return {edges, validate_uv(mesh, mesh.uv, enforce_distortion, use_pool).metric_pass};

@@ -38,7 +38,49 @@ def invalid(message: str, field_path: str | None = None) -> QueueError:
 
 
 INFERENCE = ("infer", "infer-tiles", "fibres", "winding")
+VOLUME_SOURCE_OPS = (
+    "extract-sheet",
+    "fibres",
+    "winding",
+    "calibrate-spiral",
+    "audit-surface",
+)
 PREDICTION_PINS = ("provider_sha256", "checkpoint_sha256", "precision_profile_sha256")
+SURFACE_PINS = ("surface_cuda_sha256", "cudss_sha256")
+LOG_LEVELS = {"DEBUG": 0, "INFO": 1, "WARN": 2, "ERROR": 3, "CRITICAL": 4}
+_PUBLIC_STAGES = frozenset(
+    {
+        "prepare",
+        "field",
+        "mesh",
+        "flatten",
+        "render",
+        "sweeps",
+        "windows",
+        "fetch",
+        "extract-sheet",
+        "reconstruct",
+        "benchmark",
+        "calibration",
+        "audit",
+        "surfaces",
+        "fibres",
+        "winding",
+        "multi-turn",
+        "calibrate-spiral",
+        "correct-field",
+        "audit-surface",
+        "spiral-quality",
+        "splice-turns",
+        "extract-range",
+        "join-ranges",
+        "cut-range",
+        "recover-field",
+        "decimate-obj",
+        "cut-handles",
+        "build-pyramid",
+    }
+)
 
 
 def capabilities() -> list[dict]:
@@ -145,7 +187,18 @@ def _inline_options(recipe: dict) -> dict:
         <= recipe.keys()
     ):
         raise invalid("Missing inline CT, spacing, sheet step, frame or calibration")
-    if ("pitch-um" in recipe or "flattening" in recipe) and "level" not in recipe:
+    surface_only = {
+        "pitch-um",
+        "flattening",
+        "extractor",
+        "sheet-lock",
+        "slab-cells",
+        "surface-cuda",
+        "surface-precision",
+        "cudss",
+        "tiff-compression-level",
+    }
+    if surface_only.intersection(recipe) and "level" not in recipe:
         raise invalid("Surface options require a level")
     if "fibres-geometry" in recipe and "fibres" not in recipe:
         raise invalid("Fibre geometry requires fibres")
@@ -153,7 +206,10 @@ def _inline_options(recipe: dict) -> dict:
         if key == "schema":
             continue
         kind = INLINE_TYPES.get(key)
-        if kind in ("path", "string"):
+        if kind == "flag":
+            if type(value) is not bool:
+                raise invalid("Invalid inline flag")
+        elif kind in ("path", "string"):
             if (
                 not isinstance(value, str)
                 or not value
@@ -168,10 +224,15 @@ def _inline_options(recipe: dict) -> dict:
                 raise invalid("Invalid inline integer")
         elif kind != "number" or type(value) not in (int, float):
             raise invalid("Unknown inline option or invalid number")
+    surface = dict(recipe)
+    if "surface-cuda" in recipe:
+        surface["surface_cuda"] = recipe["surface-cuda"]
+    if "surface-precision" in recipe:
+        surface["surface_precision"] = recipe["surface-precision"]
     return {
         "ct": recipe["source"],
         "solver": recipe,
-        "surface": recipe,
+        "surface": surface,
     }
 
 
@@ -331,9 +392,112 @@ def _geometry_inputs(operation: str, recipe: dict, spec: dict) -> set[str]:
     return names
 
 
+def _relative_cache_dir(value: Any) -> str:
+    if (
+        not isinstance(value, str)
+        or not value
+        or value.startswith("/")
+        or "\0" in value
+        or "//" in value
+        or any(part in ("", ".", "..") for part in value.split("/"))
+    ):
+        raise invalid("Expected a relative cache_dir inside workspace")
+    return value
+
+
+def _volume_online_requested(operation: str, recipe: dict) -> bool:
+    if operation == "fetch-zarr":
+        return bool(recipe.get("online", False))
+    if operation not in VOLUME_SOURCE_OPS:
+        return False
+    owner = recipe.get("config", {}) if operation in ("fibres", "winding") else recipe
+    if not isinstance(owner, dict):
+        return False
+    top_online = bool(owner.get("online", False))
+    for key in PROJECT_FILES[operation]["inputs"]:
+        val = owner.get(key)
+        if isinstance(val, dict) and "url" in val and bool(val.get("online", top_online)):
+            return True
+    return top_online
+
+
+def surface_plugin_pins(
+    operation: str,
+    recipe: dict,
+    source: dict | None,
+    *,
+    surface_cuda_sha256: str | None = None,
+    cudss_sha256: str | None = None,
+) -> tuple[str | None, str | None]:
+    """Validate GPU surface plugin / cuDSS requests and return required SHA-256 pins."""
+    if recipe.get("schema") == "sprezzatura-inline-v1":
+        recipe = _inline_options(recipe)
+    need_surf: str | None = None
+    need_cudss: str | None = None
+    containers: list[tuple[dict, str]] = []
+    for doc in (recipe, source):
+        if not isinstance(doc, dict):
+            continue
+        containers.append((doc, ""))
+        if isinstance(doc.get("surface"), dict):
+            containers.append((doc["surface"], "surface."))
+        if isinstance(doc.get("config"), dict):
+            containers.append((doc["config"], "config."))
+            if isinstance(doc["config"].get("surface"), dict):
+                containers.append((doc["config"]["surface"], "config.surface."))
+    for obj, prefix in containers:
+        if "cudss" in obj:
+            val = obj["cudss"]
+            if not cudss_sha256:
+                raise invalid(
+                    "CUDA SLIM is disabled on this queue (surface.cudss)",
+                    prefix + "cudss",
+                )
+            if not isinstance(val, str) or not re.fullmatch("[0-9a-f]{64}", val):
+                raise invalid(
+                    "Expected a lowercase SHA-256 digest for cudss", prefix + "cudss"
+                )
+            if val != cudss_sha256:
+                raise invalid(
+                    "CUDA SLIM plugin digest does not match authorized queue pin",
+                    prefix + "cudss",
+                )
+            need_cudss = val
+        if "surface_cuda" in obj:
+            val = obj["surface_cuda"]
+            if not surface_cuda_sha256:
+                raise invalid(
+                    "GPU surface plugin is disabled on this queue (surface_cuda)",
+                    prefix + "surface_cuda",
+                )
+            if not isinstance(val, str) or not re.fullmatch("[0-9a-f]{64}", val):
+                raise invalid(
+                    "Expected a lowercase SHA-256 digest for surface_cuda",
+                    prefix + "surface_cuda",
+                )
+            if val != surface_cuda_sha256:
+                raise invalid(
+                    "GPU surface plugin digest does not match authorized queue pin",
+                    prefix + "surface_cuda",
+                )
+            need_surf = val
+        flat = obj.get("flattening") or obj.get("flatten")
+        if flat == "cuda-slim" and not need_cudss and not need_surf:
+            if not cudss_sha256 and not surface_cuda_sha256:
+                raise invalid(
+                    "CUDA SLIM is disabled on this queue (surface.cudss)",
+                    prefix + "cudss",
+                )
+            raise invalid(
+                "cuda-slim requires an authorized cudss or surface_cuda SHA-256 pin",
+                prefix + "flattening",
+            )
+    return need_surf, need_cudss
+
+
 def project_inputs(operation: str, recipe: dict) -> set[str] | None:
     """Return the exact revision roots for inline or terminal project operations."""
-    if recipe.keys() & {"args", "argv", "output", "provider"}:
+    if recipe.keys() & {"args", "argv", "output", "provider", "cuda_solver"}:
         raise invalid("Worker arguments, output and provider are managed by the queue")
     if recipe.get("schema") == "sprezzatura-inline-v1":
         return {
@@ -345,10 +509,33 @@ def project_inputs(operation: str, recipe: dict) -> set[str] | None:
         return _terminal_inputs(operation, recipe)
     if "geometry" in PROJECT_FILES[operation]:
         return _geometry_inputs(operation, recipe, PROJECT_FILES[operation])
-    if operation in ("demo", "doctor") and recipe:
+    if operation in ("demo", "doctor", "resources inspect") and recipe:
         raise invalid("Expected an empty recipe")
     if operation == "wfrows":
         _rows_options(recipe)
+    if operation == "multi-turn" and (
+        recipe.get("schema") != "sprezzatura-multi-turn-v1"
+        or recipe.get("action")
+        not in ("turn-maps", "track-3d", "ct-surfaces", "hybrid")
+        or not isinstance(recipe.get("manifest"), str)
+    ):
+        raise invalid("Invalid sprezzatura-multi-turn-v1 configuration")
+    if operation == "reconstruct" and (
+        recipe.get("schema") != "sprezzatura-reconstruct-v1"
+        or not isinstance(recipe.get("ct"), str)
+        or type(recipe.get("voxel_um")) not in (int, float)
+        or recipe["voxel_um"] <= 0
+    ):
+        raise invalid("Invalid sprezzatura-reconstruct-v1 configuration")
+    if operation == "benchmark":
+        seconds = recipe.get("seconds", 120.0)
+        if (
+            recipe.get("schema") != "sprezzatura-benchmark-v1"
+            or recipe.get("mode", "synthetic") not in ("synthetic", "real")
+            or type(seconds) not in (int, float)
+            or not 0 < seconds <= 600
+        ):
+            raise invalid("Invalid sprezzatura-benchmark-v1 configuration")
     if operation == "fetch-zarr":
         online = recipe.get("online", False)
         if (
@@ -425,7 +612,19 @@ def project_inputs(operation: str, recipe: dict) -> set[str] | None:
             if not isinstance(entries, list):
                 raise invalid("Expected a list of turn inputs")
             objects.extend(entries)
+    is_vol_op = operation in VOLUME_SOURCE_OPS
+    vol_owner = recipe.get("config", {}) if operation in ("fibres", "winding") else recipe
+    top_online = False
+    top_cache_dir = None
+    if is_vol_op and isinstance(vol_owner, dict):
+        if "online" in vol_owner:
+            if type(vol_owner["online"]) is not bool:
+                raise invalid("Expected boolean online setting")
+            top_online = vol_owner["online"]
+        if "cache_dir" in vol_owner:
+            top_cache_dir = _relative_cache_dir(vol_owner["cache_dir"])
     names = set()
+    has_remote_volume = False
     for item in objects:
         if not isinstance(item, dict):
             raise invalid("Expected an input object")
@@ -436,12 +635,37 @@ def project_inputs(operation: str, recipe: dict) -> set[str] | None:
             if key in ("c_parallel", "c_perp") and type(value) in (int, float):
                 continue
             for entry in value if isinstance(value, list) else [value]:
+                if is_vol_op and isinstance(entry, dict) and "url" in entry:
+                    url = entry.get("url")
+                    if not isinstance(url, str) or not url:
+                        raise invalid("Expected a non-empty remote Zarr URL")
+                    entry_online = entry.get("online", top_online)
+                    if type(entry_online) is not bool:
+                        raise invalid("Expected boolean online setting")
+                    cache_dir = (
+                        _relative_cache_dir(entry["cache_dir"])
+                        if "cache_dir" in entry
+                        else top_cache_dir
+                    )
+                    if not cache_dir:
+                        raise invalid(
+                            "Remote VolumeSource requires a relative cache_dir"
+                        )
+                    has_remote_volume = True
+                    if not entry_online:
+                        names.add(_input_root(cache_dir))
+                    continue
                 name = entry.get("path") if isinstance(entry, dict) else entry
                 root = _input_root(name)
                 if operation == "recover-tiles" and root == name:
                     raise invalid("Bind the complete tile project")
                 names.add(root)
-    if PROJECT_FILES[operation]["inputs"] and not names:
+    if (
+        PROJECT_FILES[operation]["inputs"]
+        and not names
+        and not has_remote_volume
+        and operation != "benchmark"
+    ):
         raise invalid("Missing input revisions")
     return names
 
@@ -540,13 +764,26 @@ def _terminal_inputs(operation: str, recipe: dict) -> set[str] | None:
 
 
 def validate(
-    operation: Operation, recipe: dict, source: dict | None, controls: Controls
+    operation: Operation,
+    recipe: dict,
+    source: dict | None,
+    controls: Controls,
+    *,
+    surface_cuda_sha256: str | None = None,
+    cudss_sha256: str | None = None,
 ) -> bool:
     """Check the submission envelope and return whether a CUDA pin is required."""
     if operation not in get_args(Operation):
         raise invalid("Unknown start operation")
     controls.arguments(operation)
     project_inputs(operation, recipe)
+    surface_plugin_pins(
+        operation,
+        recipe,
+        source,
+        surface_cuda_sha256=surface_cuda_sha256,
+        cudss_sha256=cudss_sha256,
+    )
     if recipe.get("schema") == "sprezzatura-inline-v1":
         if operation not in ("run", "plan"):
             raise invalid("Inline options require run or plan")
@@ -576,13 +813,6 @@ def validate(
     ):
         if document is None:
             continue
-        surface = document.get("surface")
-        if isinstance(surface, dict) and (
-            "cudss" in surface or surface.get("flattening") == "cuda-slim"
-        ):
-            raise invalid(
-                "CUDA SLIM is disabled on this queue (surface.cudss)", "surface.cudss"
-            )
         if field not in document:
             continue
         settings = document[field]
@@ -663,6 +893,13 @@ def validate(
     solver = recipe.get("solver")
     if operation in ("run", "prepared build"):
         _workflow_controls(recipe, controls)
+    if operation in ("reconstruct", "benchmark"):
+        sdev = recipe.get("solver_device", "cpu")
+        if sdev == "cuda:0":
+            return True
+        if sdev != "cpu":
+            raise invalid("Expected solver_device cpu or cuda:0")
+        return False
     cuda = isinstance(solver, dict) and solver.get("device", "cpu") != "cpu"
     if cuda and (
         operation != "run"
@@ -670,9 +907,11 @@ def validate(
         or solver.get("mode") != "resident"
         or solver.get("method", "pcg") != "pcg"
         or solver.get("dtype", "float64") != "float64"
-        or solver.get("preconditioner", "jacobi") != "jacobi"
+        or solver.get("preconditioner", "jacobi") not in ("jacobi", "geometric")
     ):
-        raise invalid("CUDA requires run with resident FP64 Jacobi PCG on cuda:0")
+        raise invalid(
+            "CUDA requires run with resident FP64 Jacobi or geometric PCG on cuda:0"
+        )
     return cuda
 
 
@@ -1031,6 +1270,12 @@ def _diagnostic(result: dict) -> dict[str, str]:
     }
 
 
+def _sanitize_public_text(text: str, limit: int = 512) -> str:
+    cleaned = re.sub(r"/(?:[A-Za-z0-9_.~+-]+/)+[A-Za-z0-9_.~+-]*", "<path>", text)
+    cleaned = "".join(ch if 32 <= ord(ch) <= 126 else " " for ch in cleaned)
+    return cleaned[:limit]
+
+
 def _public_event(raw: bytes) -> dict:
     event = _record(raw)
     kind = event["event"]
@@ -1040,6 +1285,7 @@ def _public_event(raw: bytes) -> dict:
         "stage.start",
         "stage.end",
         "progress",
+        "log",
         "error",
         "warning",
         "heartbeat",
@@ -1048,23 +1294,29 @@ def _public_event(raw: bytes) -> dict:
         "crash",
     ):
         kind = "other"
-    public = {"event": kind}
-    if event.get("stage") in (
-        "prepare",
-        "field",
-        "mesh",
-        "flatten",
-        "render",
-        "sweeps",
-        "windows",
-    ):
-        public["stage"] = event["stage"]
+    public: dict[str, Any] = {"event": kind}
+    stage = event.get("stage")
+    if isinstance(stage, str) and stage in _PUBLIC_STAGES:
+        public["stage"] = stage
     for key in ("seq", "done", "total", "exit_code"):
         if type(event.get(key)) is int:
             public[key] = event[key]
     for key in ("elapsed_s", "residual"):
         if type(event.get(key)) in (float, int):
             public[key] = event[key]
+    ts = event.get("ts")
+    if isinstance(ts, str) and 8 <= len(ts) <= 64:
+        public["ts"] = ts
+    level = event.get("level")
+    if isinstance(level, str) and level in LOG_LEVELS:
+        public["level"] = level
+    component = event.get("component")
+    if isinstance(component, str) and component:
+        public["component"] = _sanitize_public_text(component, 64)
+    # Never expose raw exception messages from error/crash events; use diagnostic instead.
+    message = event.get("message")
+    if kind == "log" and isinstance(message, str) and message:
+        public["message"] = _sanitize_public_text(message, 512)
     return public
 
 
@@ -1078,6 +1330,8 @@ class WorkerQueue:
     provider_sha256: str | None = None
     inference_cuda: bool = False
     online_fetch: bool = False
+    surface_cuda_sha256: str | None = None
+    cudss_sha256: str | None = None
 
     def __post_init__(self):
         private(self.root)
@@ -1097,6 +1351,7 @@ class WorkerQueue:
             identity = _record(read_bytes(queue / "runtime.json"))
             online = identity.pop("online_fetch_compiled", None)
             probe = identity.pop("cuda_probe_sha256", None)
+            surface_probe = identity.pop("surface_cuda_probe_sha256", None)
             policy = identity.pop("policy", {})
             if not isinstance(policy, dict) or set(policy) - {
                 "provider_sha256",
@@ -1104,15 +1359,27 @@ class WorkerQueue:
                 "inference_cuda",
                 "inference_cuda_count",
                 "online_fetch",
+                "surface_cuda_sha256",
+                "cudss_sha256",
             }:
                 raise ValueError("Invalid worker policy")
             provider = policy.get("provider_sha256")
             pins = policy.get("checkpoints", [])
             visible = policy.get("inference_cuda_count", 0)
+            policy_surf = policy.get("surface_cuda_sha256")
+            policy_cudss = policy.get("cudss_sha256")
             if type(visible) is not int or visible < 0:
                 raise ValueError("Invalid CUDA device count")
             if (
                 (provider is not None and not re.fullmatch("[0-9a-f]{64}", provider))
+                or (
+                    policy_surf is not None
+                    and not re.fullmatch("[0-9a-f]{64}", policy_surf)
+                )
+                or (
+                    policy_cudss is not None
+                    and not re.fullmatch("[0-9a-f]{64}", policy_cudss)
+                )
                 or not isinstance(pins, list)
                 or any(not re.fullmatch("[0-9a-f]{64}", pin) for pin in pins)
                 or any(
@@ -1127,6 +1394,21 @@ class WorkerQueue:
                 raise ValueError("Invalid online capability")
             if probe is not None and not re.fullmatch("[0-9a-f]{64}", probe):
                 raise ValueError("Invalid CUDA probe")
+            if surface_probe is not None and not re.fullmatch(
+                "[0-9a-f]{64}", surface_probe
+            ):
+                raise ValueError("Invalid GPU surface probe")
+            surface_cuda_auth = bool(
+                self.surface_cuda_sha256 is not None
+                and policy_surf == self.surface_cuda_sha256
+            )
+            surface_cuda_probe_ok = bool(
+                surface_probe is not None
+                and surface_probe == self.surface_cuda_sha256
+            )
+            cudss_auth = bool(
+                self.cudss_sha256 is not None and policy_cudss == self.cudss_sha256
+            )
             if identity == {
                 "schema": "sprezzatura-queue-runtime-v1",
                 "binary_sha256": self.binary_sha256,
@@ -1146,10 +1428,15 @@ class WorkerQueue:
                         and policy.get("inference_cuda")
                     ),
                     "cuda_authorized": self.cuda_sha256 is not None,
-                    "cuda_slim_authorized": False,
+                    "cuda_slim_authorized": bool(
+                        cudss_auth or (surface_cuda_auth and surface_cuda_probe_ok)
+                    ),
                     "cuda_probe_succeeded": probe is not None,
                     "cuda_probe_matches": probe is not None
                     and probe == self.cuda_sha256,
+                    "surface_cuda_authorized": surface_cuda_auth,
+                    "surface_cuda_probe_matches": surface_cuda_probe_ok,
+                    "cudss_authorized": cudss_auth,
                     "release_qualified": False,
                 }, pins
         except (OSError, ValueError, TypeError, RecursionError, QueueError):
@@ -1159,15 +1446,23 @@ class WorkerQueue:
         )
 
     def _policy_inputs(self, work: Path, operation: str, recipe: dict) -> dict:
+        pins: dict[str, Any] = {}
         if operation == "fetch-zarr":
-            return {"online": recipe.get("online", False)}
+            pins["online"] = recipe.get("online", False)
+            return pins
+        if operation in VOLUME_SOURCE_OPS and _volume_online_requested(
+            operation, recipe
+        ):
+            pins["online"] = True
         if operation not in INFERENCE:
-            return {}
+            return pins
         device = recipe.get("device", "cpu")
-        pins = {
-            "inference_cuda": device == "auto" or "cuda:" in device,
-            "provider_sha256": self.provider_sha256,
-        }
+        pins.update(
+            {
+                "inference_cuda": device == "auto" or "cuda:" in device,
+                "provider_sha256": self.provider_sha256,
+            }
+        )
         for key in ("checkpoint", "precision_profile"):
             if key not in recipe:
                 continue
@@ -1191,7 +1486,14 @@ class WorkerQueue:
         controls = Controls()
         if meta["command"] != "verify" and "controls" in meta:
             controls = Controls(**meta["controls"])
-        cuda = validate("run", _record(raw), None, controls)
+        cuda = validate(
+            "run",
+            _record(raw),
+            None,
+            controls,
+            surface_cuda_sha256=meta.get("surface_cuda_sha256"),
+            cudss_sha256=meta.get("cudss_sha256"),
+        )
         if not cuda:
             return "cuda_sha256" not in meta
         pin = meta.get("cuda_sha256")
@@ -1203,8 +1505,8 @@ class WorkerQueue:
             raise QueueError("ENGINE_BUSY", "The worker queue is draining")
         operation = meta["operation"]
         if "cuda_sha256" in meta:
-            if operation != "run":
-                raise invalid("Only run workflows can pin a CUDA field plugin")
+            if operation not in ("run", "reconstruct", "benchmark"):
+                raise invalid("Only run, reconstruct or benchmark can pin a CUDA field plugin")
             if not self.cuda_sha256 or meta["cuda_sha256"] != self.cuda_sha256:
                 raise QueueError(
                     "ENGINE_CHANGED", "The original CUDA plugin is required"
@@ -1217,6 +1519,24 @@ class WorkerQueue:
                 raise invalid(
                     "The worker has no successful probe for this CUDA field plugin"
                 )
+        if "surface_cuda_sha256" in meta:
+            if not runtime["surface_cuda_authorized"] or meta[
+                "surface_cuda_sha256"
+            ] != self.surface_cuda_sha256:
+                raise QueueError(
+                    "ENGINE_CHANGED", "The original GPU surface plugin is required"
+                )
+            if not runtime["surface_cuda_probe_matches"]:
+                raise invalid(
+                    "The worker has no successful probe for this GPU surface plugin"
+                )
+        if "cudss_sha256" in meta and (
+            not runtime["cudss_authorized"]
+            or meta["cudss_sha256"] != self.cudss_sha256
+        ):
+            raise QueueError(
+                "ENGINE_CHANGED", "The original cuDSS plugin is required"
+            )
         if work is not None:
             raw = read_bytes(private(work) / "recipe.json")
             if digest(raw) != meta["config_sha256"]:
@@ -1283,7 +1603,21 @@ class WorkerQueue:
         work = private(folder / "work")
         if (work / "STOP").is_dir():
             raise invalid("STOP is reserved for the worker")
-        cuda = validate(operation, recipe, source, controls)
+        cuda = validate(
+            operation,
+            recipe,
+            source,
+            controls,
+            surface_cuda_sha256=self.surface_cuda_sha256,
+            cudss_sha256=self.cudss_sha256,
+        )
+        need_surf, need_cudss = surface_plugin_pins(
+            operation,
+            recipe,
+            source,
+            surface_cuda_sha256=self.surface_cuda_sha256,
+            cudss_sha256=self.cudss_sha256,
+        )
         if cuda and not self.cuda_sha256:
             raise invalid("This queue has no authorized CUDA field plugin")
         data = encode(recipe)
@@ -1307,11 +1641,15 @@ class WorkerQueue:
             "controls": asdict(controls),
         }
         meta.update(self._policy_inputs(work, operation, recipe))
-        if operation in INFERENCE or meta.get("online"):
-            self._admit(meta, recipe=recipe)
-        write(work / "recipe.json", data)
         if cuda:
             meta["cuda_sha256"] = self.cuda_sha256
+        if need_surf:
+            meta["surface_cuda_sha256"] = need_surf
+        if need_cudss:
+            meta["cudss_sha256"] = need_cudss
+        if operation in INFERENCE or meta.get("online") or need_surf or need_cudss:
+            self._admit(meta, recipe=recipe)
+        write(work / "recipe.json", data)
         if source is not None:
             data = encode(source)
             write(work / "source.json", data)
@@ -1404,7 +1742,10 @@ class WorkerQueue:
                     meta, recipe
                 ):
                     return False
-        elif "cuda_sha256" in meta:
+        elif "cuda_sha256" in meta and meta["operation"] not in (
+            "reconstruct",
+            "benchmark",
+        ):
             return False
         command = meta["command"].split()
         return (
@@ -1415,7 +1756,8 @@ class WorkerQueue:
             and ("controls" not in meta or job["argv"] == self._argv(meta))
             and digest("\0".join(job["argv"]).encode()) == meta["argv_sha256"]
             and all(
-                job.get(k) == meta.get(k) for k in ("cuda_sha256", *PREDICTION_PINS)
+                job.get(k) == meta.get(k)
+                for k in ("cuda_sha256", *SURFACE_PINS, *PREDICTION_PINS)
             )
             and (
                 "--config" not in job["argv"]
@@ -1617,7 +1959,7 @@ class WorkerQueue:
             "binary_sha256": self.binary_sha256,
             "argv": argv,
         }
-        for key in ("cuda_sha256", *PREDICTION_PINS):
+        for key in ("cuda_sha256", *SURFACE_PINS, *PREDICTION_PINS):
             if key in metadata:
                 assignment[key] = metadata[key]
         if "--config" in argv:
@@ -1910,7 +2252,7 @@ class WorkerQueue:
             result.get("schema") != "sprezzatura-completion-v1"
             or identity.get("binary_sha256") != meta["binary_sha256"]
             or result.get("cuda_sha256") != meta.get("cuda_sha256")
-            or any(result.get(k) != meta.get(k) for k in PREDICTION_PINS)
+            or any(result.get(k) != meta.get(k) for k in (*SURFACE_PINS, *PREDICTION_PINS))
             or identity.get("argv_sha256") != meta["argv_sha256"]
             or type(result.get("exit_code")) is not int
             or result.get("exit_code") != event.get("exit_code")
@@ -2028,6 +2370,191 @@ class WorkerQueue:
                 "terminal": terminal,
                 "events": items,
                 "next_cursor": cursor if more or not terminal else None,
+                "diagnostic": state.get("diagnostic"),
+            }
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            RecursionError,
+            AttributeError,
+        ) as exc:
+            raise QueueError("ENGINE_RECEIPT", "Invalid native event history") from exc
+
+    def attempt_logs(
+        self,
+        folder: Path,
+        metadata: dict,
+        *,
+        level: str | None = None,
+        stage: str | None = None,
+        component: str | None = None,
+        heartbeats: bool = False,
+        cursor: int = 0,
+        limit: int = 50,
+    ) -> dict:
+        """Read filtered structured logs for one attempt without leaking private paths."""
+        self._check(folder)
+        if (
+            type(limit) is not int
+            or not 1 <= limit <= 100
+            or type(cursor) is not int
+            or not 0 <= cursor < 2**63
+        ):
+            raise invalid("Invalid log cursor or limit")
+        min_rank = 0
+        if level is not None:
+            if level not in LOG_LEVELS:
+                raise invalid("Expected level in DEBUG, INFO, WARN, ERROR, CRITICAL")
+            min_rank = LOG_LEVELS[level]
+        try:
+            state = self._attempt(folder, metadata)
+            sha = metadata["assignment_sha256"]
+            attempt = metadata["attempt_id"]
+            if not re.fullmatch("[0-9a-f]{64}", sha):
+                raise ValueError("assignment identity")
+            terminal = state["status"] not in ("QUEUED", "RUNNING")
+            log = folder / "work" / (".events-" + sha + ".jsonl")
+            items = []
+            more = False
+            if os.path.lexists(log):
+                if (
+                    log.resolve() != log
+                    or not log.is_file()
+                    or log.stat().st_nlink != 1
+                ):
+                    raise ValueError("event log")
+                with log.open("rb") as stream:
+                    if cursor:
+                        stream.seek(cursor - 1)
+                        if stream.read(1) != b"\n":
+                            raise invalid("Cursor must follow a complete event")
+                    while len(items) < limit:
+                        line = stream.readline(65537)
+                        if len(line) > 65536:
+                            raise ValueError("oversize event")
+                        if not line.endswith(b"\n"):
+                            if line and terminal:
+                                raise ValueError("truncated event")
+                            break
+                        cursor = stream.tell()
+                        ev = _public_event(line)
+                        if not heartbeats and ev["event"] == "heartbeat":
+                            continue
+                        ev_level = ev.get("level")
+                        if level is not None:
+                            if ev_level is None:
+                                ev_rank = (
+                                    3
+                                    if ev["event"] in ("error", "crash")
+                                    else 2
+                                    if ev["event"] == "warning"
+                                    else 1
+                                )
+                            else:
+                                ev_rank = LOG_LEVELS[ev_level]
+                            if ev_rank < min_rank:
+                                continue
+                        if stage is not None and ev.get("stage") != stage:
+                            continue
+                        if component is not None and not (
+                            ev.get("component", "").startswith(component)
+                        ):
+                            continue
+                        items.append(ev)
+                    more = bool(stream.read(1))
+            elif cursor:
+                raise invalid("No logs at this cursor")
+            return {
+                "attempt_id": attempt,
+                "status": state["status"],
+                "terminal": terminal,
+                "logs": items,
+                "next_cursor": cursor if more or not terminal else None,
+                "diagnostic": state.get("diagnostic"),
+            }
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            TypeError,
+            RecursionError,
+            AttributeError,
+        ) as exc:
+            raise QueueError("ENGINE_RECEIPT", "Invalid native event history") from exc
+
+    def attempt_report(self, folder: Path, metadata: dict) -> dict:
+        """Summarise an attempt's event log into stage counts, severities and warnings."""
+        self._check(folder)
+        try:
+            state = self._attempt(folder, metadata)
+            sha = metadata["assignment_sha256"]
+            attempt = metadata["attempt_id"]
+            if not re.fullmatch("[0-9a-f]{64}", sha):
+                raise ValueError("assignment identity")
+            terminal = state["status"] not in ("QUEUED", "RUNNING")
+            log = folder / "work" / (".events-" + sha + ".jsonl")
+            counts = dict.fromkeys(LOG_LEVELS, 0)
+            stages_seen: list[str] = []
+            warnings: list[str] = []
+            errors: list[str] = []
+            event_count = 0
+            elapsed_s: float | None = None
+            exit_code: int | None = state.get("exit_code")
+            if os.path.lexists(log):
+                if (
+                    log.resolve() != log
+                    or not log.is_file()
+                    or log.stat().st_nlink != 1
+                ):
+                    raise ValueError("event log")
+                with log.open("rb") as stream:
+                    while True:
+                        line = stream.readline(65537)
+                        if len(line) > 65536:
+                            raise ValueError("oversize event")
+                        if not line.endswith(b"\n"):
+                            if line and terminal:
+                                raise ValueError("truncated event")
+                            break
+                        ev = _public_event(line)
+                        event_count += 1
+                        if "elapsed_s" in ev:
+                            elapsed_s = float(ev["elapsed_s"])
+                        if "exit_code" in ev:
+                            exit_code = int(ev["exit_code"])
+                        st = ev.get("stage")
+                        if st and st not in stages_seen:
+                            stages_seen.append(st)
+                        lvl = ev.get("level")
+                        if lvl in counts:
+                            counts[lvl] += 1
+                        elif ev["event"] in ("error", "crash"):
+                            counts["ERROR"] += 1
+                        elif ev["event"] == "warning":
+                            counts["WARN"] += 1
+                        else:
+                            counts["INFO"] += 1
+                        if ev["event"] == "warning" and len(warnings) < 50:
+                            warnings.append(
+                                ev.get("stage") or ev.get("component") or "warning"
+                            )
+                        if ev["event"] in ("error", "crash") and len(errors) < 50:
+                            errors.append(
+                                ev.get("stage") or ev.get("component") or ev["event"]
+                            )
+            return {
+                "attempt_id": attempt,
+                "status": state["status"],
+                "terminal": terminal,
+                "event_count": event_count,
+                "stages": stages_seen,
+                "counts_by_level": counts,
+                "warnings": warnings,
+                "errors": errors,
+                "elapsed_s": elapsed_s,
+                "exit_code": exit_code,
                 "diagnostic": state.get("diagnostic"),
             }
         except (

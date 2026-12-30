@@ -8,10 +8,12 @@
 
 #include <atomic>
 #include <cmath>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
 #include <iostream>
+#include <limits>
 #include <map>
 #include <stdexcept>
 #include <thread>
@@ -454,6 +456,53 @@ void test(const Path& base) {
                 check(tv.values.shape == std::vector<std::size_t>({4, 4, 4}) && tv.values.data[0] == 10.0,
                       "track_3d::Volume remote Zarr v3 load mismatch");
             }
+
+            // Surface-aware sparse ZarrCache::ensure_chunks downloads ONLY requested in-bounds chunks,
+            // skips OOB coordinates safely, and offline cache hits never evict cached files.
+            {
+                RemoteZarrOptions sp_opt;
+                sp_opt.url = source;
+                sp_opt.cache_dir = base / "zarr_sparse_chunks";
+                sp_opt.online = true;
+                ZarrCache sp_cache(sp_opt, mock_v2);
+                sp_cache.ensure_chunks({{0, 0, 1}, {0, 0, 1}, {99, 0, 0}, {0, 0, 99}});
+                const auto st = sp_cache.stats();
+                check(st.chunks_downloaded == 1 && st.chunks_hit == 0,
+                      "ensure_chunks should fetch only the deduplicated in-bounds sparse chunk list");
+                check(!fs::exists(sp_cache.local_root() / "0.0.0"),
+                      "ensure_chunks must not fetch unrequested chunks");
+                // Fetch 0.0.0 too so cache has 8 bytes total, then reopen offline with max_cache_bytes=4:
+                // offline cache hits must NEVER delete cached files.
+                sp_cache.ensure_chunks({{0, 0, 0}});
+                check(fs::exists(sp_cache.local_root() / "0.0.0") &&
+                      fs::exists(sp_cache.local_root() / "0.0.1"),
+                      "expected both chunks cached before offline test");
+                RemoteZarrOptions sp_off = sp_opt;
+                sp_off.online = false;
+                sp_off.max_cache_bytes = 4;
+                ZarrCache sp_off_cache(sp_off);
+                sp_off_cache.ensure_chunks({{0, 0, 1}});
+                check(fs::exists(sp_off_cache.local_root() / "0.0.0") &&
+                      fs::exists(sp_off_cache.local_root() / "0.0.1"),
+                      "offline ZarrCache hit must never evict cached chunks");
+                // Deferred eviction: online prefetch_crop (allow_evict=false) sets eviction_pending,
+                // and the next online crop() hit evicts excess chunks to honor max_cache_bytes.
+                RemoteZarrOptions sp_pf = sp_opt;
+                sp_pf.cache_dir = base / "zarr_pf_evict";
+                sp_pf.online = true;
+                sp_pf.max_cache_bytes = 4;
+                ZarrCache sp_pf_cache(sp_pf, mock_v2);
+                sp_pf_cache.ensure_chunks({{0, 0, 0}});
+                sp_pf_cache.prefetch_crop({0, 0, 2}, {1, 2, 4});
+                sp_pf_cache.wait_prefetch();
+                check(fs::exists(sp_pf_cache.local_root() / "0.0.0") &&
+                      fs::exists(sp_pf_cache.local_root() / "0.0.1"),
+                      "prefetch_crop should defer eviction until next allow_evict call");
+                (void)sp_pf_cache.crop({0, 0, 2}, {1, 2, 4});
+                check(!fs::exists(sp_pf_cache.local_root() / "0.0.0") &&
+                      fs::exists(sp_pf_cache.local_root() / "0.0.1"),
+                      "deferred LRU eviction should run on first allow_evict hit after prefetch");
+            }
         }
 
         // End-to-end offline mock-transport tests for audit-surface and calibrate-spiral via VolumeSource.
@@ -734,6 +783,267 @@ void test(const Path& base) {
                 std::vector<unsigned char> dummy(8, 0);
                 reject([&] { f32_vs.bytes({0, 0, 0}, {2, 2, 2}, dummy.data()); });
                 check(f32_chunk_fetches == 0, "Non-uint8 remote bytes() downloaded chunks before rejecting dtype");
+            }
+            // 6. Remote Zarr v3 sharding_indexed with HTTP Range index + CRC32C + inner chunk streaming + offline replay.
+            {
+                const std::string shard_meta =
+                    R"({"zarr_format":3,"node_type":"array","shape":[2,2,4],"data_type":"float32",)"
+                    R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[2,2,4]}},)"
+                    R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+                    R"("codecs":[{"name":"sharding_indexed","configuration":{"chunk_shape":[2,2,2],)"
+                    R"("codecs":[{"name":"bytes","configuration":{"endian":"little"}}],)"
+                    R"("index_codecs":[{"name":"bytes","configuration":{"endian":"little"}},{"name":"crc32c"}],)"
+                    R"("index_location":"end"}}],"fill_value":0.0})";
+                // Build shard c/0/0/0 with 2 inner chunks: chunk 0 = 32 bytes (values 42..49), chunk 1 = absent sentinel!
+                std::string shard_blob = pack_f32_chunk(42.0f); // offset 0, len 32
+                std::string idx(36, '\0');
+                auto put_le64 = [&](std::size_t pos, std::uint64_t v) {
+                    for (unsigned i = 0; i < 8; ++i) idx[pos + i] = static_cast<char>((v >> (8u * i)) & 0xffu);
+                };
+                put_le64(0, 0);
+                put_le64(8, 32);
+                put_le64(16, std::numeric_limits<std::uint64_t>::max());
+                put_le64(24, std::numeric_limits<std::uint64_t>::max());
+                // Castagnoli CRC32C over first 32 bytes of index.
+                std::uint32_t crc = 0xffffffffu;
+                for (std::size_t i = 0; i < 32; ++i) {
+                    crc ^= static_cast<unsigned char>(idx[i]);
+                    for (int b = 0; b < 8; ++b) crc = (crc >> 1) ^ ((crc & 1u) ? 0x82f63b78u : 0u);
+                }
+                crc = ~crc;
+                for (unsigned i = 0; i < 4; ++i) idx[32 + i] = static_cast<char>((crc >> (8u * i)) & 0xffu);
+                shard_blob += idx;
+
+                const std::string sh_url = "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/e2e/sharded.zarr";
+                std::vector<std::string> sh_ranges;
+                const detail::StatusBatchTransport sh_tr = [&](const std::vector<detail::FetchRequest>& reqs,
+                                                               const detail::StatusBatchSink& sink) {
+                    for (const auto& r : reqs) {
+                        if (r.key == "zarr.json") {
+                            sink(r.key, detail::FetchResponse{200, shard_meta});
+                            continue;
+                        }
+                        sh_ranges.push_back(r.range);
+                        if (!r.range.empty() && r.range[0] == '-') {
+                            const std::size_t n = std::stoull(r.range.substr(1));
+                            sink(r.key, detail::FetchResponse{206, shard_blob.substr(shard_blob.size() - n, n)});
+                        } else {
+                            const auto dash = r.range.find('-');
+                            const std::size_t a = std::stoull(r.range.substr(0, dash));
+                            const std::size_t b = std::stoull(r.range.substr(dash + 1));
+                            sink(r.key, detail::FetchResponse{206, shard_blob.substr(a, b - a + 1)});
+                        }
+                    }
+                };
+                const VolumeSource sh_vs = VolumeSource::open_spec(
+                    parse_json(std::string(R"({"url":")") + sh_url + R"(","cache_dir":"sh_cache","online":true})"),
+                    "sharded", e2e, {}, {.pin_local = false}, &sh_tr);
+                check(sh_vs.chunks() == std::vector<std::size_t>({2, 2, 2}), "Sharded Zarr inner chunk shape mismatch");
+                const Array sh_crop = sh_vs.crop({0, 0, 0}, {2, 2, 4});
+                check(sh_crop.data[0] == 42.0 && sh_crop.data[2] == 0.0, "Sharded Zarr crop/absent fill mismatch");
+                check(sh_ranges == std::vector<std::string>({"-36", "0-31"}), "Sharded Zarr Range sequence mismatch");
+                sh_vs.verify_pin();
+                // Offline replay from materialized inner-chunk cache + .remote_zarr.json pin!
+                const VolumeSource sh_off = VolumeSource::open_spec(
+                    parse_json(std::string(R"({"url":")") + sh_url + R"(","cache_dir":"sh_cache","online":false})"),
+                    "sharded", e2e, {}, {.pin_local = false});
+                const Array sh_crop2 = sh_off.crop({0, 0, 0}, {2, 2, 4});
+                check(sh_crop2.data[0] == 42.0 && sh_crop2.data[2] == 0.0, "Offline sharded Zarr replay failed");
+                sh_off.verify_pin();
+
+                // P1-3: Tampering materialized zarr.json must fail verify_pin() and reopen.
+                const Path mat_json = sh_vs.path() / "zarr.json";
+                const std::string orig_mat = [&] {
+                    std::ifstream f(mat_json, std::ios::binary);
+                    return std::string(std::istreambuf_iterator<char>(f), {});
+                }();
+                {
+                    std::ofstream f(mat_json, std::ios::binary | std::ios::trunc);
+                    f << orig_mat << " ";
+                }
+                reject([&] { sh_off.verify_pin(); });
+                reject([&] {
+                    (void)VolumeSource::open_spec(
+                        parse_json(std::string(R"({"url":")") + sh_url + R"(","cache_dir":"sh_cache","online":false})"),
+                        "sharded", e2e, {}, {.pin_local = false});
+                });
+                {
+                    std::ofstream f(mat_json, std::ios::binary | std::ios::trunc);
+                    f << orig_mat;
+                }
+                sh_off.verify_pin();
+
+                // P0-1: Truncated on-disk .shard_idx must fail cleanly (no heap over-read!).
+                const Path idx_file = sh_vs.path() / ".shard_idx/c/0/0/0";
+                const std::string orig_idx = [&] {
+                    std::ifstream f(idx_file, std::ios::binary);
+                    return std::string(std::istreambuf_iterator<char>(f), {});
+                }();
+                fs::remove(sh_vs.path() / "c/0/0/0");
+                {
+                    std::ofstream f(idx_file, std::ios::binary | std::ios::trunc);
+                    f << orig_idx.substr(0, 5);
+                }
+                reject([&] { (void)sh_vs.crop({0, 0, 0}, {2, 2, 2}); });
+                {
+                    std::ofstream f(idx_file, std::ios::binary | std::ios::trunc);
+                    f << orig_idx;
+                }
+
+                // P2-7: index_location="start" (no crc32c), 2x2x2 multi-axis inner chunks, uint8 bytes() + LRU,
+                // whole-shard 404, and invalid offset (< shard_index_bytes) rejection.
+                const std::string start_meta =
+                    R"({"zarr_format":3,"node_type":"array","shape":[4,4,8],"data_type":"uint8",)"
+                    R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[4,4,4]}},)"
+                    R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+                    R"("codecs":[{"name":"sharding_indexed","configuration":{"chunk_shape":[2,2,2],)"
+                    R"("codecs":[{"name":"bytes"}],)"
+                    R"("index_codecs":[{"name":"bytes","configuration":{"endian":"little"}}],)"
+                    R"("index_location":"start"}}],"fill_value":19})";
+                // 2x2x2 = 8 inner chunks -> 128-byte start index followed by 8 x 8-byte uint8 chunks (total 192 B).
+                std::string start_shard(128, '\0');
+                for (std::size_t i = 0; i < 8; ++i) {
+                    const std::uint64_t off = 128u + i * 8u;
+                    const std::uint64_t len = 8u;
+                    for (unsigned b = 0; b < 8; ++b) {
+                        start_shard[i * 16 + b] = static_cast<char>((off >> (8u * b)) & 0xffu);
+                        start_shard[i * 16 + 8 + b] = static_cast<char>((len >> (8u * b)) & 0xffu);
+                    }
+                }
+                for (std::size_t i = 0; i < 8; ++i) start_shard.append(8, static_cast<char>(10 + i));
+
+                const std::string st_url = "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/e2e/start_u8.zarr";
+                std::size_t idx_fetches = 0;
+                const detail::StatusBatchTransport st_tr = [&](const std::vector<detail::FetchRequest>& reqs,
+                                                               const detail::StatusBatchSink& sink) {
+                    for (const auto& r : reqs) {
+                        if (r.key == "zarr.json") {
+                            sink(r.key, detail::FetchResponse{200, start_meta});
+                            continue;
+                        }
+                        if (r.url.ends_with("/c/0/0/1")) {
+                            sink(r.key, detail::FetchResponse{404, {}}); // whole shard 404 -> fill_value 19!
+                            continue;
+                        }
+                        if (r.range == "0-127") ++idx_fetches;
+                        const auto dash = r.range.find('-');
+                        const std::size_t a = std::stoull(r.range.substr(0, dash));
+                        const std::size_t b = std::stoull(r.range.substr(dash + 1));
+                        sink(r.key, detail::FetchResponse{206, start_shard.substr(a, b - a + 1)});
+                    }
+                };
+                const VolumeSource st_vs = VolumeSource::open_spec(
+                    parse_json(std::string(R"({"url":")") + st_url + R"(","cache_dir":"st_cache","online":true,"max_cache_bytes":8})"),
+                    "start_u8", e2e, {}, {.pin_local = false}, &st_tr);
+                std::vector<unsigned char> sb1(8, 0), sb2(8, 0), sb3(8, 0);
+                // Inner chunk (lz=1, ly=1, lx=1) -> linear index 7 -> value 17!
+                st_vs.bytes({2, 2, 2}, {4, 4, 4}, sb1.data());
+                check(sb1[0] == 17, "Multi-axis 2x2x2 sharded inner chunk indexing mismatch");
+                // Inner chunk (0,0,0) -> value 10 (evicts chunk 7 under 8B LRU, keeps .shard_idx!).
+                st_vs.bytes({0, 0, 0}, {2, 2, 2}, sb2.data());
+                check(sb2[0] == 10 && idx_fetches == 1, "LRU evicted .shard_idx or re-fetched index");
+                // Whole-shard 404 at c/0/0/1 (x=4..6) -> fill_value 19!
+                st_vs.bytes({0, 0, 4}, {2, 2, 6}, sb3.data());
+                check(sb3[0] == 19 && st_vs.absent_chunk_reads() == 1, "Whole-shard 404 fill_value mismatch");
+
+                // Negative cases: bad CRC32C, off < shard_index_bytes on start index, HTTP 200 on ranged fetch,
+                // non-divisible shard_shape, big-endian index.
+                const std::string bad_crc_blob = [&] {
+                    std::string s = shard_blob;
+                    s.back() ^= 0xff;
+                    return s;
+                }();
+                const detail::StatusBatchTransport bad_crc_tr = [&](const std::vector<detail::FetchRequest>& reqs,
+                                                                    const detail::StatusBatchSink& sink) {
+                    for (const auto& r : reqs) {
+                        if (r.key == "zarr.json") sink(r.key, detail::FetchResponse{200, shard_meta});
+                        else sink(r.key, detail::FetchResponse{206, bad_crc_blob.substr(bad_crc_blob.size() - 36, 36)});
+                    }
+                };
+                const VolumeSource bad_crc_vs = VolumeSource::open_spec(
+                    parse_json(std::string(R"({"url":")") + sh_url + R"(","cache_dir":"bad_crc_cache","online":true})"),
+                    "bad_crc", e2e, {}, {.pin_local = false}, &bad_crc_tr);
+                reject([&] { (void)bad_crc_vs.crop({0, 0, 0}, {2, 2, 2}); });
+
+                // Reject HTTP 200 on ranged shard index fetch.
+                const detail::StatusBatchTransport http200_tr = [&](const std::vector<detail::FetchRequest>& reqs,
+                                                                    const detail::StatusBatchSink& sink) {
+                    for (const auto& r : reqs) {
+                        if (r.key == "zarr.json") sink(r.key, detail::FetchResponse{200, shard_meta});
+                        else sink(r.key, detail::FetchResponse{200, shard_blob.substr(shard_blob.size() - 36, 36)});
+                    }
+                };
+                const VolumeSource http200_vs = VolumeSource::open_spec(
+                    parse_json(std::string(R"({"url":")") + sh_url + R"(","cache_dir":"http200_cache","online":true})"),
+                    "http200", e2e, {}, {.pin_local = false}, &http200_tr);
+                reject([&] { (void)http200_vs.crop({0, 0, 0}, {2, 2, 2}); });
+
+                // Reject start-index inner chunk with off < shard_index_bytes (overlapping header).
+                std::string bad_off_idx(128, '\0');
+                bad_off_idx[8] = 8; // off=0 < 128, nbytes=8!
+                const detail::StatusBatchTransport bad_off_tr = [&](const std::vector<detail::FetchRequest>& reqs,
+                                                                    const detail::StatusBatchSink& sink) {
+                    for (const auto& r : reqs) {
+                        if (r.key == "zarr.json") sink(r.key, detail::FetchResponse{200, start_meta});
+                        else sink(r.key, detail::FetchResponse{206, bad_off_idx});
+                    }
+                };
+                const VolumeSource bad_off_vs = VolumeSource::open_spec(
+                    parse_json(std::string(R"({"url":")") + st_url + R"(","cache_dir":"bad_off_cache","online":true})"),
+                    "bad_off", e2e, {}, {.pin_local = false}, &bad_off_tr);
+                reject([&] { (void)bad_off_vs.crop({0, 0, 0}, {2, 2, 2}); });
+
+                // Reject non-divisible shard_shape and big-endian index_codecs.
+                const std::string nondiv_meta =
+                    R"({"zarr_format":3,"node_type":"array","shape":[3,3,3],"data_type":"float32",)"
+                    R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[3,3,3]}},)"
+                    R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+                    R"("codecs":[{"name":"sharding_indexed","configuration":{"chunk_shape":[2,2,2],)"
+                    R"("codecs":[{"name":"bytes","configuration":{"endian":"little"}}],)"
+                    R"("index_codecs":[{"name":"bytes","configuration":{"endian":"little"}}]}}],"fill_value":0.0})";
+                const detail::StatusBatchTransport nondiv_tr = [&](const std::vector<detail::FetchRequest>& reqs,
+                                                                   const detail::StatusBatchSink& sink) {
+                    for (const auto& r : reqs) sink(r.key, detail::FetchResponse{200, nondiv_meta});
+                };
+                reject([&] {
+                    (void)VolumeSource::open_spec(
+                        parse_json(std::string(R"({"url":")") + sh_url + R"(","cache_dir":"nondiv_cache","online":true})"),
+                        "nondiv", e2e, {}, {.pin_local = false}, &nondiv_tr);
+                });
+            }
+
+            // Zarr v3 manifest support in fetch-zarr (stage_zarr_batch with zarr_json_sha256 and c/... keys)
+            {
+                const std::string v3_meta =
+                    R"({"zarr_format":3,"node_type":"array","shape":[1,2,4],"data_type":"uint8",)"
+                    R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[1,2,2]}},)"
+                    R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+                    R"("codecs":[{"name":"bytes","configuration":{"endian":"little"}}],"fill_value":0})";
+                const Path v3_meta_file = base / "v3_meta_hash.json";
+                write(v3_meta_file, v3_meta);
+                const std::string v3_sha = file_hash(v3_meta_file);
+                const Path v3_manifest = base / "v3_fetch.json";
+                write(v3_manifest,
+                      std::string(R"({"schema":"sprezzatura-zarr-fetch-v1","source":")") + source +
+                          R"(","zarr_json_sha256":")" + v3_sha +
+                          R"(","lo_zyx":[0,0,1],"hi_zyx":[1,2,3],"max_bytes":2048,"chunks":{)" +
+                          R"("c/0/0/0":"88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589",)" +
+                          R"("c/0/0/1":"03ac674216f3e15c761ee1a5e255f067953623c8b388b4459e13f978d7c846f4"}})");
+                const Path v3_out = base / "staged_v3.zarr";
+                detail::stage_zarr_batch(
+                    v3_manifest, v3_out,
+                    [&](const std::vector<detail::FetchRequest>& reqs, const detail::BatchSink& sink) {
+                        for (const auto& r : reqs) {
+                            if (r.key == "zarr.json") sink(r.key, std::string(v3_meta));
+                            else if (r.key == "c/0/0/0") sink(r.key, "abcd");
+                            else if (r.key == "c/0/0/1") sink(r.key, "1234");
+                            else throw std::runtime_error("unexpected v3 key: " + r.key);
+                        }
+                    });
+                check(load_crop(v3_out, {0, 0, 1}, {1, 2, 3}).data == std::vector<double>{98, 49, 100, 51},
+                      "staged Zarr v3 fetch crop mismatch");
+                // Offline re-verification of staged Zarr v3 directory succeeds!
+                fetch_zarr(v3_manifest, v3_out, false);
             }
         }
     }

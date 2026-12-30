@@ -1,6 +1,7 @@
 // Fibre-Aligned SLIM + Real Poisson seed on cuDSS (reuses wf_cudss Factor with
 // optional diagonal-scaled FP32-factor / FP64-refined iterative refinement).
 #include "factor.hpp"
+#include "fibre_stop.hpp"
 #include "wf/surface_cuda.h"
 
 #include <cuda.h>
@@ -537,6 +538,7 @@ void run_fibre_slim_cudss(const wf_cuda_fibre_slim_in_v1& in, wf_cuda_fibre_slim
     // One symbolic analysis reused across all SLIM iterations!
     wf::slim_probe::Factor s_fac(2 * n, nnz, d_ptr.ptr, d_cols.ptr, d_vals.ptr, d_rhs.ptr, d_du.ptr, prec);
     constexpr double kProx = 1e-5;
+    wf::slim_probe::FibreStop stop(in.area2, nf);
     uint32_t iters_done = 0;
     bool converged = false;
 
@@ -575,10 +577,16 @@ void run_fibre_slim_cudss(const wf_cuda_fibre_slim_in_v1& in, wf_cuda_fibre_slim
             step *= 0.5;
         }
         iters_done = iter + 1;
-        if (!accepted) { converged = true; break; }
-        const double rel = (e_cur - e_next) / std::max(e_cur, 1.0);
+        if (!accepted) {
+            // Reuse the host seed buffer only on the final failed line search.
+            d_rhs.download(h_uv.data());
+            const double g2 = std::inner_product(h_uv.begin(), h_uv.end(), h_uv.begin(), 0.0);
+            converged = stop.stationary(g2, e_cur);
+            break;
+        }
+        converged = stop.accepted(iter, e_cur, e_next, in.rtol);
         e_cur = e_next;
-        if (rel <= in.rtol) { converged = true; break; }
+        if (converged) break;
     }
 
     d_uv.download(out.out_uv);

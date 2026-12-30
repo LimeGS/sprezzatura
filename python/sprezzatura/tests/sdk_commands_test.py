@@ -1348,7 +1348,13 @@ class GeneratedCommands(unittest.TestCase):
             commands.benchmark(
                 output="bench_out", seconds=10, sheet_lock=True, keep=False
             )
-            commands.benchmark(output="bench_keep", keep=True, solver_device="cuda:0")
+            commands.benchmark(
+                output="bench_keep",
+                keep=True,
+                solver_device="cuda:0",
+                surface_cuda="libwf_surface_cuda.so",
+                surface_precision="mixed",
+            )
         self.assertEqual(
             seen,
             [
@@ -1366,10 +1372,196 @@ class GeneratedCommands(unittest.TestCase):
                     "bench_keep",
                     "--solver-device",
                     "cuda:0",
+                    "--surface-cuda",
+                    "libwf_surface_cuda.so",
+                    "--surface-precision",
+                    "mixed",
                     "--keep",
                 ],
             ],
         )
+
+    def test_logs_resources_reconstruct_and_multi_turn_wrappers(self):
+        seen = []
+        with patch.object(
+            workflow, "run_words", lambda words, check: seen.append(words)
+        ):
+            commands.logs(output="run_dir")
+            commands.logs(log="run.events.jsonl", level="WARN", json=True, heartbeats=True)
+            commands.resources_inspect(json=True)
+            commands.reconstruct(
+                ct="ct.npy",
+                voxel_um=8.0,
+                output="rec_out",
+                flatten="turn-slim",
+                surface_cuda="libwf_surface_cuda.so",
+                surface_precision="fp64",
+                tiff_compression_level=3,
+                no_write_npy=True,
+                pixel_lock=True,
+                turn_metric_strict=True,
+            )
+            commands.multi_turn(config="mt.json", output="mt_out")
+        self.assertEqual(
+            seen,
+            [
+                ["logs", "--output", "run_dir"],
+                [
+                    "logs",
+                    "--log",
+                    "run.events.jsonl",
+                    "--level",
+                    "WARN",
+                    "--json",
+                    "--heartbeats",
+                ],
+                ["resources", "inspect", "--json"],
+                [
+                    "reconstruct",
+                    "--ct",
+                    "ct.npy",
+                    "--voxel-um",
+                    "8.0",
+                    "--output",
+                    "rec_out",
+                    "--flatten",
+                    "turn-slim",
+                    "--pixel-lock",
+                    "--turn-metric-strict",
+                    "--surface-cuda",
+                    "libwf_surface_cuda.so",
+                    "--surface-precision",
+                    "fp64",
+                    "--tiff-compression-level",
+                    "3",
+                    "--no-write-npy",
+                ],
+                ["multi-turn", "--config", "mt.json", "--output", "mt_out"],
+            ],
+        )
+
+    def test_worker_surface_cuda_confinement_products_and_public_logs(self):
+        from sprezzatura.worker import (
+            CATALOGUE_SHA256,
+            Controls,
+            QueueError,
+            WorkerQueue,
+            _product_name,
+            _public_event,
+            encode,
+        )
+
+        # New product regexes for extract-sheet (material_fit), audit-surface (diagnostic_maps), fetch-zarr (v3)
+        self.assertEqual(
+            _product_name("extract-sheet", "data/material_xyz.npy"),
+            "data~material_xyz.npy",
+        )
+        self.assertEqual(
+            _product_name("extract-sheet", "data/material_to_sample_um.npy"),
+            "data~material_to_sample_um.npy",
+        )
+        self.assertEqual(
+            _product_name("audit-surface", "data/distortion.npy"),
+            "data~distortion.npy",
+        )
+        self.assertEqual(
+            _product_name("fetch-zarr", "data/zarr.json"),
+            "data~zarr.json",
+        )
+        self.assertEqual(
+            _product_name("fetch-zarr", "data/c/0/0/1"),
+            "data~c~0~0~1",
+        )
+
+        # Structured log events preserve severity/component/ts and redact absolute host paths
+        ev = _public_event(
+            json.dumps(
+                {
+                    "event": "log",
+                    "seq": 3,
+                    "ts": "2026-12-29T00:00:00Z",
+                    "level": "WARN",
+                    "stage": "extract-sheet",
+                    "component": "sheet_extract",
+                    "message": "reading /secret/host/path/file.npy failed",
+                }
+            ).encode()
+        )
+        self.assertEqual(ev["event"], "log")
+        self.assertEqual(ev["level"], "WARN")
+        self.assertEqual(ev["stage"], "extract-sheet")
+        self.assertEqual(ev["component"], "sheet_extract")
+        self.assertNotIn("/secret/host", ev["message"])
+
+        # Surface CUDA confinement: unauthorized surface_cuda rejected, opt-in pin admitted!
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            pending = root / "pending"
+            inbox = pending / "inbox"
+            run = root / "run"
+            for folder in (pending, inbox, run, run / "work"):
+                folder.mkdir(mode=0o700)
+            base_es = {
+                "schema": "sprezzatura-sheet-extract-v1",
+                "field": "field.npy",
+                "grid": {"origin_xyz": [0, 0, 0], "spacing_xyz": [1, 1, 1]},
+                "sheet_step": 1.0,
+                "level": 1.0,
+            }
+            unauth = WorkerQueue(root, "b" * 64)
+            for bad in (
+                {"surface_cuda": "/tmp/evil.so"},
+                {"surface_cuda": "e" * 64},
+                {"cudss": "/tmp/evil.so"},
+            ):
+                with self.assertRaises(QueueError):
+                    unauth.prepare(run, "extract-sheet", {**base_es, **bad}, None, Controls())
+
+            # Opt-in authorized surface_cuda pin works when runtime probe matches
+            pin = "e" * 64
+            auth = WorkerQueue(root, "b" * 64, surface_cuda_sha256=pin)
+            runtime = {
+                "schema": "sprezzatura-queue-runtime-v1",
+                "binary_sha256": auth.binary_sha256,
+                "catalogue_sha256": CATALOGUE_SHA256,
+                "policy": {
+                    "provider_sha256": None,
+                    "checkpoints": [],
+                    "inference_cuda": False,
+                    "inference_cuda_count": 0,
+                    "online_fetch": False,
+                    "surface_cuda_sha256": pin,
+                    "cudss_sha256": None,
+                },
+                "surface_cuda_probe_sha256": pin,
+            }
+            (pending / "runtime.json").write_bytes(encode(runtime))
+            info = auth.check_runtime()
+            self.assertTrue(info["surface_cuda_authorized"])
+            self.assertTrue(info["surface_cuda_probe_matches"])
+            self.assertTrue(info["cuda_slim_authorized"])
+            meta = auth.prepare(
+                run, "extract-sheet", {**base_es, "surface_cuda": pin}, None, Controls()
+            )
+            self.assertEqual(meta["surface_cuda_sha256"], pin)
+
+    def test_surface_cuda_ctypes_module_loads(self):
+        import os
+
+        from sprezzatura import surface_cuda
+
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("WF_SURFACE_CUDA_LIBRARY", None)
+            with self.assertRaises(workflow.EngineError):
+                surface_cuda.surface_cuda_library_path()
+        self.assertEqual(surface_cuda._prec("auto"), 0)
+        self.assertEqual(surface_cuda._prec("fp64"), 1)
+        self.assertEqual(surface_cuda._prec("mixed"), 2)
+        with self.assertRaises(ValueError):
+            surface_cuda._prec("fp16")  # type: ignore[arg-type]
+        built = Path(__file__).resolve().parents[3] / "build/cuda-verify/libwf_surface_cuda.so"
+        if built.is_file():
+            self.assertEqual(surface_cuda.surface_cuda_library_path(built), built.resolve())
 
 
 if __name__ == "__main__":

@@ -38,6 +38,7 @@
 #include "wf/reconstruct.hpp"
 #include "wf/benchmark.hpp"
 #include "wf/sheet_extract.hpp"
+#include "wf/multi_turn.hpp"
 #include "worker.hpp"
 #include "worker_queue.hpp"
 
@@ -159,7 +160,7 @@ const std::map<std::string,Operation> operations{
     {"recover-tiles",continue_export}, {"solve-arrival",solve_arrival},
     {"query-uvw",query_uvw}, {"split-afv",split_afv}, {"export-afv",export_afv},
     {"split-fibres",split_fibres}, {"split-geometry",split_geometry}, {"splice-turns",splice_turns},
-    {"extract-sheet",extract_sheet},
+    {"extract-sheet",extract_sheet}, {"multi-turn",multi_turn_operation},
 };
 
 void print_help(std::ostream& out,const std::string& selected) {
@@ -197,10 +198,6 @@ void print_help(std::ostream& out,const std::string& selected) {
             if (option.has("default")) out<<" Default: "<<option.at("default").dump();
             out<<'\n';
         }
-    }
-    if (selected.empty() || selected=="resources" || selected=="resources inspect") {
-        out<<"  sprezzatura resources inspect --json\n";
-        found=true;
     }
 #ifndef SPREZZATURA_SDK
     if (selected.empty() || selected=="mcp") {
@@ -254,7 +251,8 @@ struct Args {
             if (key=="--online" || key=="--once" || key=="--spiral" ||
                 key=="--stitch" || key=="--spill-rows" || key=="--audit" ||
                 key=="--sheet-lock" || key=="--keep" || key=="--json" ||
-                key=="--heartbeats") value="true";
+                key=="--heartbeats" || key=="--no-write-npy" ||
+                key=="--pixel-lock" || key=="--turn-metric-strict") value="true";
             else {
                 if (!key.starts_with("--")) throw Error("expected --key value, got "+key);
                 ++i;
@@ -361,6 +359,19 @@ std::array<std::size_t,2> parse_range(const std::string& text) {
     return {parse_index(parts[0]),parse_index(parts[1])};
 }
 
+std::array<std::int64_t,2> parse_signed_range(const std::string& text) {
+    const auto parts=split_tokens(text,':');
+    if (parts.size()!=2) throw Error("expected signed integer range LO:HI, got "+text);
+    auto parse_one=[&](const std::string& tok) -> std::int64_t {
+        std::int64_t value=0;
+        const auto* end=tok.data()+tok.size();
+        const auto [ptr,ec]=std::from_chars(tok.data(),end,value);
+        if (ec!=std::errc{} || ptr!=end) throw Error("invalid signed integer: "+tok);
+        return value;
+    };
+    return {parse_one(parts[0]),parse_one(parts[1])};
+}
+
 std::array<std::size_t,6> parse_crop(const std::string& text) {
     const auto axes=split_tokens(text,',');
     if (axes.size()!=3) throw Error("expected crop Z0:Z1,Y0:Y1,X0:X1, got "+text);
@@ -409,6 +420,14 @@ Json inline_document(Args& args,const Path& base) {
         surface.emplace("level",parse_json(args.take("--level")));
         if (args.has("--pitch-um")) surface.emplace("pitch_um",parse_json(args.take("--pitch-um")));
         if (args.has("--flattening")) surface.emplace("flattening",Json(args.take("--flattening")));
+        if (args.has("--extractor")) surface.emplace("extractor",Json(args.take("--extractor")));
+        if (args.has("--sheet-lock")) { (void)args.take("--sheet-lock"); surface.emplace("sheet_lock",Json(true)); }
+        if (args.has("--slab-cells")) surface.emplace("slab_cells",parse_json(args.take("--slab-cells")));
+        if (args.has("--surface-cuda")) surface.emplace("surface_cuda",Json(args.take("--surface-cuda")));
+        if (args.has("--surface-precision")) surface.emplace("surface_precision",Json(args.take("--surface-precision")));
+        if (args.has("--cudss")) surface.emplace("cudss",Json(args.take("--cudss")));
+        if (args.has("--tiff-compression-level"))
+            surface.emplace("tiff_compression_level",parse_json(args.take("--tiff-compression-level")));
         data.emplace("surface",Json(std::move(surface)));
     }
     if (args.has("--fibres")) {
@@ -420,12 +439,14 @@ Json inline_document(Args& args,const Path& base) {
     Json::Object solver;
     for (std::string k:{"device","preconditioner","dtype","method","mode"})
         if (args.has("--"+k)) solver.emplace(k,Json(args.take("--"+k)));
-    for (std::string k:{"rtol","maxiter","workers","chunk","halo","block-size","coarse-factor","reserve-bytes"})
+    for (std::string k:{"rtol","maxiter","workers","chunk","halo","block-size","coarse-factor","reserve-bytes",
+                        "robust-delta","local-rtol","local-maxiter"})
         if (args.has("--"+k)) {
             auto value=parse_json(args.take("--"+k));
             std::replace(k.begin(),k.end(),'-','_');
             solver.emplace(k,std::move(value));
         }
+    if (args.has("--spill-rows")) { (void)args.take("--spill-rows"); solver.emplace("spill_rows",Json(true)); }
     data.emplace("solver",Json(std::move(solver)));
     args.check();
     return Json(std::move(data));
@@ -521,6 +542,11 @@ std::string wf::flow::project_operation(const std::string& operation,const Json&
         fs::create_directory(output);
         return engine_identity(binary);
     }
+    if (operation=="resources inspect") {
+        expect(0);
+        fs::create_directory(output);
+        return host::describe(host::inspect(),host::discover());
+    }
     if (operation=="demo") {
         expect(0);
         return demo(output);
@@ -549,12 +575,16 @@ wf::flow::Json wf::flow::expand_inline(const Json& request,const Path& base) {
     for (const auto& [key,value]:request.object()) {
         if (key=="schema") continue;
         static const std::set<std::string> strings{"source","calibration","frame","fibres","fibres-geometry",
-            "flattening","device","preconditioner","dtype","method","mode"};
+            "flattening","extractor","surface-cuda","surface-precision","cudss",
+            "device","preconditioner","dtype","method","mode"};
+        static const std::set<std::string> flags{"sheet-lock","spill-rows"};
         if (strings.contains(key)) {
             const auto& text=value.str();
             if (text.empty() || text.starts_with("--") || text.find('\0')!=std::string::npos)
                 throw std::invalid_argument("invalid inline value: "+key);
             args.values.emplace("--"+key,text);
+        } else if (flags.contains(key)) {
+            if (value.boolean()) args.values.emplace("--"+key,"true");
         } else {
             if (!value.is_number()) throw std::invalid_argument("expected inline number: "+key);
             args.values.emplace("--"+key,value.dump());
@@ -614,9 +644,14 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
 #endif
     }
     const auto emit=[&out,&reported](const std::string& json,int code=0) { return emit_to(out,reported,json,code); };
-    if (command=="resources" && argc==4 && std::string_view(argv[2])=="inspect" &&
-        std::string_view(argv[3])=="--json")
+    if (command=="resources") {
+        if (argc<3 || std::string_view(argv[2])!="inspect")
+            throw Error("expected resources inspect");
+        Args rargs(argc,argv,3);
+        if (rargs.has("--json")) (void)rargs.take("--json");
+        rargs.check();
         return emit(host::describe(host::inspect(),host::discover()));
+    }
     if (command=="mcp") {
 #ifdef SPREZZATURA_SDK
         throw Error("mcp is a stdio server, run it with the sprezzatura executable");
@@ -907,6 +942,8 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
         if (args.has("--max-sheet-fraction")) r.max_sheet_fraction=parse_json(args.take("--max-sheet-fraction")).number();
         if (args.has("--level")) r.level=parse_json(args.take("--level")).number();
         if (args.has("--levels")) r.levels=parse_doubles(args.take("--levels"));
+        if (args.has("--level-range")) r.level_range=parse_signed_range(args.take("--level-range"));
+        if (args.has("--batch-size")) r.batch_size=parse_index(args.take("--batch-size"));
         if (args.has("--spiral")) { (void)args.take("--spiral"); r.spiral=true; }
         if (args.has("--turns")) r.turns=parse_index(args.take("--turns"));
         if (args.has("--umbilicus")) r.umbilicus=parse_umbilicus(args.take("--umbilicus"));
@@ -922,11 +959,23 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
         if (args.has("--stitch-tolerance-um")) r.stitch_tolerance_um=parse_json(args.take("--stitch-tolerance-um")).number();
         if (args.has("--flatten")) r.flattening=args.take("--flatten");
         if (args.has("--sheet-lock")) { (void)args.take("--sheet-lock"); r.sheet_lock=true; }
+        if (args.has("--surface-side")) r.surface_side=args.take("--surface-side");
+        if (args.has("--pixel-lock")) { (void)args.take("--pixel-lock"); r.pixel_lock=true; }
+        if (args.has("--recto-edges")) r.recto_edges=args.take("--recto-edges");
+        if (args.has("--recto-threshold")) r.recto_threshold=parse_json(args.take("--recto-threshold")).number();
+        if (args.has("--turn-metric-limit")) r.turn_metric_limit=parse_json(args.take("--turn-metric-limit")).number();
+        if (args.has("--turn-metric-strict")) { (void)args.take("--turn-metric-strict"); r.turn_metric_strict=true; }
         if (args.has("--cudss")) r.cudss=args.take("--cudss");
         if (args.has("--surface-cuda")) r.surface_cuda=args.take("--surface-cuda");
         if (args.has("--surface-precision")) r.surface_precision=args.take("--surface-precision");
         if (args.has("--pitch-um")) r.pitch_um=parse_json(args.take("--pitch-um")).number();
         if (args.has("--offsets")) r.offsets_um=parse_doubles(args.take("--offsets"));
+        if (args.has("--tiff-compression-level")) {
+            const auto lvl=parse_index(args.take("--tiff-compression-level"));
+            if (lvl<1 || lvl>9) throw Error("--tiff-compression-level must be in 1..9");
+            r.tiff_compression_level=static_cast<int>(lvl);
+        }
+        if (args.has("--no-write-npy")) { (void)args.take("--no-write-npy"); r.write_npy=false; }
         if (args.has("--slab-cells")) r.slab_cells=parse_index(args.take("--slab-cells"));
         if (args.has("--audit")) { (void)args.take("--audit"); r.audit=true; }
         if (args.has("--max-error-sheets")) r.max_error_sheets=parse_json(args.take("--max-error-sheets")).number();

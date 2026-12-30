@@ -1,4 +1,5 @@
 #include "arrays_detail.hpp"
+#include "surface_pool.hpp"
 #include "wf/render.hpp"
 #include "system_error.hpp"
 #include "render_detail.hpp"
@@ -154,6 +155,7 @@ Bytes header(Size s, bool mask, const std::vector<std::uint32_t>& lengths) {
     return b;
 }
 
+// Note: Visit may be invoked concurrently from worker threads for disjoint pixel indices p.
 template <typename T, class Visit>
 void decode(const Path& path, Size s, T padding, Visit visit) {
     static_assert(std::is_same_v<T, float> || std::is_same_v<T, std::uint8_t>);
@@ -174,45 +176,115 @@ void decode(const Path& path, Size s, T padding, Visit visit) {
     }
     require(total == fs::file_size(path) && h == header(s, sizeof(T) == 1, lengths),
             "TIFF dimensions, offsets, tags or length mismatch");
-    Bytes raw(tile_pixels * sizeof(T));
-    for (Index i = 0; i < lengths.size(); ++i) {
-        Bytes encoded(lengths[i]);
-        read(encoded);
-        uLong encoded_len = encoded.size(), n = raw.size();
-        require(uncompress2(raw.data(), &n, encoded.data(), &encoded_len) == Z_OK
-                && encoded_len == encoded.size() && n == raw.size(), "bad deflate stream");
-        for (Index j = 0; j < tile_pixels; ++j) {
-            T value;
-            if constexpr (sizeof(T) == 1) value = raw[j];
-            else value = std::bit_cast<float>(get(&raw[4*j]));
-            const auto p = s.index(i, j);
-            if (p < s.pixels()) visit(p, value);
-            else require(value == padding, "invalid edge padding");
+    constexpr Index kTileBatch = 256;
+    if (lengths.size() < 4 || detail::surface_address_constrained()) {
+        Bytes raw(tile_pixels * sizeof(T));
+        for (Index i = 0; i < lengths.size(); ++i) {
+            Bytes encoded(lengths[i]);
+            read(encoded);
+            uLong encoded_len = encoded.size(), n = raw.size();
+            require(uncompress2(raw.data(), &n, encoded.data(), &encoded_len) == Z_OK
+                    && encoded_len == encoded.size() && n == raw.size(), "bad deflate stream");
+            for (Index j = 0; j < tile_pixels; ++j) {
+                T value;
+                if constexpr (sizeof(T) == 1) value = raw[j];
+                else value = std::bit_cast<float>(get(&raw[4*j]));
+                const auto p = s.index(i, j);
+                if (p < s.pixels()) visit(p, value);
+                else require(value == padding, "invalid edge padding");
+            }
         }
+        return;
+    }
+    std::vector<Bytes> enc_batch;
+    enc_batch.reserve(kTileBatch);
+    for (Index base = 0; base < lengths.size(); base += kTileBatch) {
+        const Index batch_n = std::min(kTileBatch, lengths.size() - base);
+        enc_batch.resize(batch_n);
+        for (Index k = 0; k < batch_n; ++k) {
+            enc_batch[k].resize(lengths[base + k]);
+            read(enc_batch[k]);
+        }
+        detail::parallel_chunks(batch_n, 1, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+            Bytes raw(tile_pixels * sizeof(T));
+            for (std::size_t k = beg; k < end; ++k) {
+                const Index i = base + k;
+                const auto& encoded = enc_batch[k];
+                uLong encoded_len = encoded.size(), n = raw.size();
+                require(uncompress2(raw.data(), &n, encoded.data(), &encoded_len) == Z_OK
+                        && encoded_len == encoded.size() && n == raw.size(), "bad deflate stream");
+                for (Index j = 0; j < tile_pixels; ++j) {
+                    T value;
+                    if constexpr (sizeof(T) == 1) value = raw[j];
+                    else value = std::bit_cast<float>(get(&raw[4*j]));
+                    const auto p = s.index(i, j);
+                    if (p < s.pixels()) visit(p, value);
+                    else require(value == padding, "invalid edge padding");
+                }
+            }
+        });
     }
 }
 
+// Note: Sample may be invoked concurrently from worker threads for disjoint pixel indices p.
 template <typename T, class Sample>
-void plane(const Path& path, Size s, T padding, Sample sample) {
+void plane(const Path& path, Size s, T padding, int compression_level, Sample sample) {
+    require(compression_level >= 1 && compression_level <= 9, "TIFF compression level must be in [1, 9]");
     auto f = open_file(path, true);
     std::vector<std::uint32_t> lengths;
-    Bytes raw;
-    raw.reserve(tile_pixels * sizeof(T));
-    Bytes encoded(compressBound(tile_pixels * sizeof(T)));
+    lengths.reserve(s.tiles());
     require(std::fseek(f.get(), static_cast<long>(header_size(s)), SEEK_SET) == 0, "TIFF seek failed");
-    for (Index i = 0; i < s.tiles(); ++i) {
-        raw.clear();
-        for (Index j = 0; j < tile_pixels; ++j) {
-            const auto p = s.index(i, j);
-            T value = p == s.pixels() ? padding : sample(p);
-            if constexpr (sizeof(T) == 1) raw.push_back(value);
-            else put(raw, std::bit_cast<std::uint32_t>(value));
+    constexpr Index kTileBatch = 256;
+    if (s.tiles() < 4 || detail::surface_address_constrained()) {
+        Bytes raw;
+        raw.reserve(tile_pixels * sizeof(T));
+        Bytes encoded(compressBound(tile_pixels * sizeof(T)));
+        for (Index i = 0; i < s.tiles(); ++i) {
+            raw.clear();
+            for (Index j = 0; j < tile_pixels; ++j) {
+                const auto p = s.index(i, j);
+                T value = p == s.pixels() ? padding : sample(p);
+                if constexpr (sizeof(T) == 1) raw.push_back(value);
+                else put(raw, std::bit_cast<std::uint32_t>(value));
+            }
+            uLong length = encoded.size();
+            require(compress2(encoded.data(), &length, raw.data(), raw.size(), compression_level) == Z_OK,
+                    "deflate failed");
+            lengths.push_back(static_cast<std::uint32_t>(length));
+            write(f, encoded.data(), length);
         }
-        uLong length = encoded.size();
-        require(compress2(encoded.data(), &length, raw.data(), raw.size(), 6) == Z_OK,
-                "deflate failed");
-        lengths.push_back(static_cast<std::uint32_t>(length));
-        write(f, encoded.data(), length);
+    } else {
+        const auto bound = compressBound(tile_pixels * sizeof(T));
+        std::vector<Bytes> enc_batch;
+        enc_batch.reserve(kTileBatch);
+        for (Index base = 0; base < s.tiles(); base += kTileBatch) {
+            const Index batch_n = std::min(kTileBatch, s.tiles() - base);
+            enc_batch.resize(batch_n);
+            detail::parallel_chunks(batch_n, 1, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+                Bytes raw;
+                raw.reserve(tile_pixels * sizeof(T));
+                for (std::size_t k = beg; k < end; ++k) {
+                    const Index i = base + k;
+                    raw.clear();
+                    for (Index j = 0; j < tile_pixels; ++j) {
+                        const auto p = s.index(i, j);
+                        T value = p == s.pixels() ? padding : sample(p);
+                        if constexpr (sizeof(T) == 1) raw.push_back(value);
+                        else put(raw, std::bit_cast<std::uint32_t>(value));
+                    }
+                    auto& encoded = enc_batch[k];
+                    encoded.resize(bound);
+                    uLong length = bound;
+                    require(compress2(encoded.data(), &length, raw.data(), raw.size(), compression_level) == Z_OK,
+                            "deflate failed");
+                    encoded.resize(length);
+                }
+            });
+            for (Index k = 0; k < batch_n; ++k) {
+                lengths.push_back(static_cast<std::uint32_t>(enc_batch[k].size()));
+                write(f, enc_batch[k].data(), enc_batch[k].size());
+            }
+        }
     }
     const auto h = header(s, sizeof(T) == 1, lengths);
     require(std::fseek(f.get(), 0, SEEK_SET) == 0, "TIFF rewind failed");
@@ -255,16 +327,33 @@ Vec validate_grid(Size s, const Grid& grid, const Geometry& ct) {
             && grid.mask.data.size() == s.pixels(), "invalid XYZ, normals or mask shape");
     auto origin = ct.origin;
     bool any = false;
-    for (Index i = 0; i < s.pixels(); ++i) {
-        if (grid.mask.data[i] == 0) continue;
-        require(grid.mask.data[i] == 1, "mask must contain only 0 or 1");
-        any = true;
-        require(std::abs(norm(&grid.normals.data[3*i]) - 1) <= 1e-7, "invalid unit normal");
-        for (Index k = 0; k < 3; ++k) {
-            const double v = grid.xyz.data[3*i+k];
-            require(std::isfinite(v), "nonfinite covered point");
-            origin[k] = std::min(origin[k], v);
+    const std::size_t max_nt = detail::surface_max_threads();
+    std::vector<std::uint8_t> tl_any(max_nt, 0);
+    std::vector<Vec> tl_origin(max_nt, ct.origin);
+    detail::parallel_chunks(s.h, 16, [&](std::size_t tid, std::size_t, std::size_t rb, std::size_t re) {
+        bool loc_any = false;
+        Vec loc_origin = ct.origin;
+        for (Index r = rb; r < re; ++r) {
+            const Index row_off = r * s.w;
+            for (Index c = 0; c < s.w; ++c) {
+                const Index i = row_off + c;
+                if (grid.mask.data[i] == 0) continue;
+                require(grid.mask.data[i] == 1, "mask must contain only 0 or 1");
+                loc_any = true;
+                require(std::abs(norm(&grid.normals.data[3*i]) - 1) <= 1e-7, "invalid unit normal");
+                for (Index k = 0; k < 3; ++k) {
+                    const double v = grid.xyz.data[3*i+k];
+                    require(std::isfinite(v), "nonfinite covered point");
+                    loc_origin[k] = std::min(loc_origin[k], v);
+                }
+            }
         }
+        tl_any[tid] = loc_any ? 1 : 0;
+        tl_origin[tid] = loc_origin;
+    });
+    for (std::size_t t = 0; t < max_nt; ++t) {
+        if (tl_any[t]) any = true;
+        for (Index k = 0; k < 3; ++k) origin[k] = std::min(origin[k], tl_origin[t][k]);
     }
     require(any, "empty geometry");
     return origin;
@@ -303,8 +392,14 @@ std::string list(const V& values) {
 }
 
 std::string receipt(const Path& dir, Index layers) {
+    const auto name_set = inventory(layers);
+    std::vector<std::string> names(name_set.begin(), name_set.end());
+    std::vector<std::string> hashes(names.size());
+    detail::parallel_chunks(names.size(), 1, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+        for (std::size_t i = beg; i < end; ++i) hashes[i] = checksum(dir / names[i]);
+    });
     Json::Object files;
-    for (const auto& name : inventory(layers)) files.emplace(name, Json(checksum(dir / name)));
+    for (std::size_t i = 0; i < names.size(); ++i) files.emplace(names[i], Json(std::move(hashes[i])));
     return "{\"schema\":\"sprezzatura-tifxyz-receipt-v1\","
            "\"status\":\"TIFXYZ_READBACK_VERIFIED\",\"physical_acceptance\":false,\"files\":"
          + Json(std::move(files)).dump() + "}\n";
@@ -326,28 +421,58 @@ std::string metadata(const Path& dir, const Grid& grid, Size s, const Vec& origi
         if (physical) return encoded_xyz(grid, i, origin, unit(ct));
         return {grid.xyz.data[3*i],grid.xyz.data[3*i+1],grid.xyz.data[3*i+2]};
     };
+    struct RowMeta {
+        Vec lo{std::numeric_limits<double>::infinity(),
+               std::numeric_limits<double>::infinity(),
+               std::numeric_limits<double>::infinity()};
+        Vec hi{0.0, 0.0, 0.0};
+        Index count = 0;
+        std::array<Index, 2> edges{};
+        std::array<double, 2> distance{};
+    };
+    std::vector<RowMeta> rows(s.h);
+    detail::parallel_chunks(s.h, 16, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
+        for (Index r = rb; r < re; ++r) {
+            RowMeta rm;
+            const Index row_off = r * s.w;
+            for (Index c = 0; c < s.w; ++c) {
+                const Index i = row_off + c;
+                if (!grid.mask.data[i]) continue;
+                ++rm.count;
+                const auto p = coordinates(i);
+                for (Index k = 0; k < 3; ++k) {
+                    rm.lo[k] = std::min(rm.lo[k], p[k]);
+                    rm.hi[k] = std::max(rm.hi[k], p[k]);
+                }
+                for (Index axis = 0; axis < 2; ++axis) {
+                    if (axis == 0 ? c == 0 : r == 0) continue;
+                    const auto j = i - (axis == 0 ? 1 : s.w);
+                    if (!grid.mask.data[j]) continue;
+                    const auto q = coordinates(j);
+                    const double d = std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+                    require(d > 0, "float32 output collapses neighbouring nodes");
+                    rm.distance[axis] += d;
+                    ++rm.edges[axis];
+                }
+            }
+            rows[r] = rm;
+        }
+    });
     Vec hi{}, lo{};
     lo.fill(std::numeric_limits<double>::infinity());
     Index count = 0;
     std::array<Index, 2> edges{};
     std::array<double, 2> distance{};
-    for (Index i = 0; i < s.pixels(); ++i) {
-        if (!grid.mask.data[i]) continue;
-        ++count;
-        const auto p = coordinates(i);
+    for (Index r = 0; r < s.h; ++r) {
+        const RowMeta& rm = rows[r];
+        count += rm.count;
         for (Index k = 0; k < 3; ++k) {
-            lo[k] = std::min(lo[k], p[k]);
-            hi[k] = std::max(hi[k], p[k]);
+            lo[k] = std::min(lo[k], rm.lo[k]);
+            hi[k] = std::max(hi[k], rm.hi[k]);
         }
         for (Index axis = 0; axis < 2; ++axis) {
-            if (axis == 0 ? i % s.w == 0 : i < s.w) continue;
-            auto j = i - (axis == 0 ? 1 : s.w);
-            if (!grid.mask.data[j]) continue;
-            const auto q = coordinates(j);
-            const double d = std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
-            require(d > 0, "float32 output collapses neighbouring nodes");
-            distance[axis] += d;
-            ++edges[axis];
+            edges[axis] += rm.edges[axis];
+            distance[axis] += rm.distance[axis];
         }
     }
     require(edges[0] && edges[1], "need covered neighbours in both raster directions");
@@ -367,8 +492,12 @@ std::string metadata(const Path& dir, const Grid& grid, Size s, const Vec& origi
         << ",\"depth_offsets_um\":" << list(offsets) << ",\"ct_pixels\":" << list(kept)
         << ",\"physical_acceptance\":false";
     std::string binding = out.str();
-    for (const auto* axis : axes) binding += checksum(dir / axis);
-    binding += checksum(dir / "mask.tif");
+    const std::array<const char*, 4> bind_names{axes[0], axes[1], axes[2], "mask.tif"};
+    std::array<std::string, 4> bind_hashes{};
+    detail::parallel_chunks(bind_names.size(), 1, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+        for (std::size_t i = beg; i < end; ++i) bind_hashes[i] = checksum(dir / bind_names[i]);
+    });
+    for (const auto& bh : bind_hashes) binding += bh;
     unsigned char digest[32];
     require(EVP_Digest(binding.data(), binding.size(), digest, nullptr, EVP_sha256(), nullptr) == 1,
             "cannot derive segment identifier");
@@ -406,17 +535,19 @@ Grid decode_grid(const Path& dir, Size s) {
 }
 
 void to_physical(Grid& grid, const Vec& origin, double voxel_um) {
-    for (Index p = 0; p < grid.mask.data.size(); ++p) {
-        if (!grid.mask.data[p]) continue;
-        const double n = norm(&grid.normals.data[3*p]);
-        require(std::abs(n - 1) <= 2e-7, "invalid encoded normal");
-        for (Index k = 0; k < 3; ++k) {
-            auto i = 3*p+k;
-            grid.normals.data[i] /= n;
-            grid.xyz.data[i] = grid.xyz.data[i] * voxel_um + origin[k];
-            require(std::isfinite(grid.xyz.data[i]), "nonfinite decoded XYZ");
+    detail::parallel_chunks(grid.mask.data.size(), 16384, [&](std::size_t, std::size_t, std::size_t pb, std::size_t pe) {
+        for (Index p = pb; p < pe; ++p) {
+            if (!grid.mask.data[p]) continue;
+            const double n = norm(&grid.normals.data[3*p]);
+            require(std::abs(n - 1) <= 2e-7, "invalid encoded normal");
+            for (Index k = 0; k < 3; ++k) {
+                auto i = 3*p+k;
+                grid.normals.data[i] /= n;
+                grid.xyz.data[i] = grid.xyz.data[i] * voxel_um + origin[k];
+                require(std::isfinite(grid.xyz.data[i]), "nonfinite decoded XYZ");
+            }
         }
-    }
+    });
 }
 
 Vec vector3(const Json& values) {
@@ -459,7 +590,9 @@ struct CropSource {
 
 template <class Sample>
 void render(const Path& directory, const Grid& grid, const Geometry& ct_geometry,
-            const std::vector<Index>& dims, const std::vector<double>& offsets, Sample sample) {
+            const std::vector<Index>& dims, const std::vector<double>& offsets,
+            int compression_level, Sample sample) {
+    require(compression_level >= 1 && compression_level <= 9, "TIFF compression level must be in [1, 9]");
     require(grid.mask.shape.size() == 2, "expected H x W mask");
     const Size s(grid.mask.shape[0], grid.mask.shape[1]);
     validate_offsets(offsets);
@@ -468,46 +601,58 @@ void render(const Path& directory, const Grid& grid, const Geometry& ct_geometry
     fs::create_directories(directory);
     require(fs::is_directory(fs::symlink_status(directory)) && fs::is_empty(directory)
             && fs::create_directory(directory / "layers"), "output must be a fresh directory");
-    plane(directory / "mask.tif", s, std::uint8_t{0}, [&](Index i) {
+    plane(directory / "mask.tif", s, std::uint8_t{0}, compression_level, [&](Index i) {
         return grid.mask.data[i] ? 255 : 0;
     });
     for (Index k = 0; k < 3; ++k) {
-        plane(directory / axes[k], s, -1.f, [&](Index i) {
+        plane(directory / axes[k], s, -1.f, compression_level, [&](Index i) {
             return grid.mask.data[i] ? as_float((grid.xyz.data[3*i+k] - origin[k]) / step) : -1.f;
         });
-        plane(directory / (std::string("normal-") + axes[k]), s, 0.f, [&](Index i) {
+        plane(directory / (std::string("normal-") + axes[k]), s, 0.f, compression_level, [&](Index i) {
             return grid.mask.data[i] ? as_float(grid.normals.data[3*i+k]) : 0.f;
         });
     }
 
     // Keep only one intensity plane and its support mask. The rounded
     // coordinates never need a second full-resolution double-precision grid.
-    Grid decoded;
     std::vector<Index> kept(offsets.size());
     std::vector<float> values(s.pixels());
     std::vector<std::uint8_t> valid(s.pixels());
+    const Index num_batches = (s.pixels() + tile_pixels - 1) / tile_pixels;
     for (Index k = 0; k < offsets.size(); ++k) {
-        for (Index base = 0; base < s.pixels(); base += tile_pixels) {
-            const Index count = std::min(tile_pixels, s.pixels() - base);
-            decoded.xyz.data.resize(3*count);
-            decoded.normals.data.resize(3*count);
-            decoded.mask.data.resize(count);
-            for (Index i=0; i<count; ++i) {
-                const bool covered = grid.mask.data[base+i] != 0;
-                decoded.mask.data[i] = covered;
-                const auto point = covered ? encoded_xyz(grid,base+i,origin,step) : Vec{hole,hole,hole};
-                for (Index d=0; d<3; ++d) {
-                    decoded.xyz.data[3*i+d] = point[d];
-                    decoded.normals.data[3*i+d] = covered ?
-                        as_float(grid.normals.data[3*(base+i)+d]) : hole;
+        auto run_batches = [&](std::size_t tid, std::size_t b_beg, std::size_t b_end) {
+            Grid decoded;
+            for (std::size_t b = b_beg; b < b_end; ++b) {
+                const Index base = b * tile_pixels;
+                const Index count = std::min(tile_pixels, s.pixels() - base);
+                decoded.xyz.data.resize(3 * count);
+                decoded.normals.data.resize(3 * count);
+                decoded.mask.data.resize(count);
+                for (Index i = 0; i < count; ++i) {
+                    const bool covered = grid.mask.data[base + i] != 0;
+                    decoded.mask.data[i] = covered;
+                    const auto point = covered ? encoded_xyz(grid, base + i, origin, step) : Vec{hole, hole, hole};
+                    for (Index d = 0; d < 3; ++d) {
+                        decoded.xyz.data[3 * i + d] = point[d];
+                        decoded.normals.data[3 * i + d] = covered ?
+                            as_float(grid.normals.data[3 * (base + i) + d]) : hole;
+                    }
                 }
+                to_physical(decoded, origin, step);
+                sample(tid, decoded, offsets[k], values.data() + base, valid.data() + base);
             }
-            to_physical(decoded, origin, step);
-            sample(decoded, offsets[k], values.data()+base, valid.data()+base);
+        };
+        if (num_batches < 2 || detail::surface_address_constrained()) {
+            run_batches(0, 0, num_batches);
+        } else {
+            detail::parallel_chunks(num_batches, 1,
+                                    [&](std::size_t tid, std::size_t, std::size_t b_beg, std::size_t b_end) {
+                run_batches(tid, b_beg, b_end);
+            });
         }
         kept[k] = std::count(valid.begin(), valid.end(), 1);
-        plane(directory / layer(k, false), s, 0.f, [&](Index i) { return values[i]; });
-        plane(directory / layer(k, true), s, std::uint8_t{0}, [&](Index i) {
+        plane(directory / layer(k, false), s, 0.f, compression_level, [&](Index i) { return values[i]; });
+        plane(directory / layer(k, true), s, std::uint8_t{0}, compression_level, [&](Index i) {
             return valid[i] ? 255 : 0;
         });
     }
@@ -520,7 +665,7 @@ void render(const Path& directory, const Grid& grid, const Geometry& ct_geometry
 }  // namespace
 
 void export_tifxyz(const Path& directory, const Grid& grid, const Geometry& ct_geometry,
-                   const Array& ct, const std::vector<double>& offsets) {
+                   const Array& ct, const std::vector<double>& offsets, int compression_level) {
     validate_ct(ct_geometry, ct.shape);
     Index elements = 1;
     for (auto n : ct.shape) {
@@ -528,8 +673,8 @@ void export_tifxyz(const Path& directory, const Grid& grid, const Geometry& ct_g
         elements *= n;
     }
     require(elements == ct.data.size(), "invalid CT storage size");
-    render(directory, grid, ct_geometry, ct.shape, offsets,
-           [&](const Grid& g, double offset, float* values, std::uint8_t* valid) {
+    render(directory, grid, ct_geometry, ct.shape, offsets, compression_level,
+           [&](std::size_t, const Grid& g, double offset, float* values, std::uint8_t* valid) {
         require(wf_ct_stack_v1(ct.data.data(), WF_F64, ct.shape.data(), nullptr,
                                ct_geometry.origin.data(), ct_geometry.spacing.data(),
                                g.xyz.data.data(), g.normals.data.data(), g.mask.data.size(),
@@ -538,15 +683,19 @@ void export_tifxyz(const Path& directory, const Grid& grid, const Geometry& ct_g
 }
 
 void export_tifxyz(const Path& directory, const Grid& grid, const Geometry& ct_geometry,
-                   const Path& ct_path, const std::vector<double>& offsets) {
-    const ArrayReader reader(ct_path);
-    const auto& dims = reader.shape();
+                   const Path& ct_path, const std::vector<double>& offsets, int compression_level) {
+    const ArrayReader probe(ct_path);
+    const auto& dims = probe.shape();
     validate_ct(ct_geometry, dims);
-    const auto& chunks = reader.chunks().empty() ? dims : reader.chunks();
+    const auto& chunks = probe.chunks().empty() ? dims : probe.chunks();
     require(chunks.size() == 3, "invalid CT chunk dimensions");
-    CropSource source{reader};
-    render(directory, grid, ct_geometry, dims, offsets,
-           [&](const Grid& g, double offset, float* values, std::uint8_t* valid) {
+    const std::size_t max_nt = detail::surface_max_threads();
+    std::vector<std::unique_ptr<ArrayReader>> readers(max_nt);
+    render(directory, grid, ct_geometry, dims, offsets, compression_level,
+           [&](std::size_t tid, const Grid& g, double offset, float* values, std::uint8_t* valid) {
+        auto& rdr = readers[tid];
+        if (!rdr) rdr = std::make_unique<ArrayReader>(ct_path);
+        CropSource source{*rdr};
         auto error = wf_ct_crop_stack_v1(CropSource::read, &source, dims.data(), chunks.data(),
                                          ct_geometry.origin.data(), ct_geometry.spacing.data(),
                                          g.xyz.data.data(), g.normals.data.data(), g.mask.data.size(),
@@ -583,8 +732,8 @@ Grid read_tifxyz(const Path& directory) {
         decode(directory / layer(k, true), s, std::uint8_t{0}, [&](Index i, std::uint8_t b) {
             require(b == 0 || (b == 255 && grid.mask.data[i] == 1), "invalid CT mask");
             valid[i] = b;
-            kept[k] += (b != 0);
         });
+        kept[k] = static_cast<Index>(std::count(valid.begin(), valid.end(), std::uint8_t{255}));
         decode(directory / layer(k, false), s, 0.f, [&](Index i, float v) {
             require(valid[i] ? std::isfinite(v) : std::isnan(v), "CT value and mask disagree");
         });

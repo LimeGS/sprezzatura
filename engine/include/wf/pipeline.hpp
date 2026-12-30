@@ -88,6 +88,7 @@ struct SurfaceRecipe {
     bool sheet_lock = false;  ///< Enable bounded CT/probability sheet locking on the extracted mesh and raster.
     SheetLockOptions sheet_lock_options{};  ///< Sheet-locking parameters when `sheet_lock` is true.
     FibreAlignOptions fibre_align_options{};  ///< Fibre-aligned SLIM parameters when `flattening` is `fibre-slim`.
+    int tiff_compression_level = 6;  ///< Zlib deflate level in [1, 9] for TIFXYZ export.
 };
 /// A validated recipe. read_recipe fills it from JSON (schema sprezzatura-native-v1 or winding-field-run-v1). See docs/native-workflow.md.
 struct Recipe {

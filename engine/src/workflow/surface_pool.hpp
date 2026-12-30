@@ -2,8 +2,11 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <cerrno>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdlib>
 #include <exception>
 #include <mutex>
 #include <thread>
@@ -39,19 +42,48 @@ inline bool surface_address_constrained() noexcept {
 #endif
 }
 
-inline std::size_t surface_max_threads(std::size_t cap = 16) noexcept {
+inline std::size_t surface_thread_cap() noexcept {
     if (surface_address_constrained()) return 1;
-    return std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, std::max<std::size_t>(1, cap));
+    if (const char* env = std::getenv("WF_SURFACE_THREADS")) {
+        if (std::isdigit(static_cast<unsigned char>(*env))) {
+            errno = 0;
+            char* end_p = nullptr;
+            const unsigned long long v = std::strtoull(env, &end_p, 10);
+            if (errno == 0 && end_p && *end_p == '\0' && v >= 1ULL) {
+                return static_cast<std::size_t>(std::min<unsigned long long>(v, 128ULL));
+            }
+        }
+    }
+    return std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 64);
+}
+
+inline std::size_t surface_max_threads(std::size_t cap = 0) noexcept {
+    const std::size_t base = surface_thread_cap();
+    return (cap == 0) ? base : std::min<std::size_t>(base, std::max<std::size_t>(1, cap));
 }
 
 inline std::size_t surface_threads(std::size_t work_items, std::size_t min_grain) {
     if (min_grain == 0 || work_items < 2 * min_grain) return 1;
-    const std::size_t hw = surface_max_threads(16);
+    const std::size_t hw = surface_max_threads();
     return std::clamp<std::size_t>(work_items / min_grain, 1, hw);
 }
 
+inline thread_local bool g_in_parallel_chunks = false;
+
+struct ScopedParallelGuard {
+    bool prev;
+    ScopedParallelGuard() noexcept : prev(g_in_parallel_chunks) { g_in_parallel_chunks = true; }
+    ~ScopedParallelGuard() noexcept { g_in_parallel_chunks = prev; }
+    ScopedParallelGuard(const ScopedParallelGuard&) = delete;
+    ScopedParallelGuard& operator=(const ScopedParallelGuard&) = delete;
+};
+
 template <class Fn>
 void parallel_chunks(std::size_t count, std::size_t min_grain, Fn&& fn) {
+    if (g_in_parallel_chunks) {
+        if (count > 0) fn(std::size_t{0}, std::size_t{1}, std::size_t{0}, count);
+        return;
+    }
     const std::size_t nt = surface_threads(count, min_grain);
     if (nt <= 1) {
         if (count > 0) fn(std::size_t{0}, std::size_t{1}, std::size_t{0}, count);
@@ -75,6 +107,7 @@ void parallel_chunks(std::size_t count, std::size_t min_grain, Fn&& fn) {
         const std::size_t begin = (count * tid) / nt;
         const std::size_t end = (count * (tid + 1)) / nt;
         workers.emplace_back([&, tid, begin, end]() {
+            ScopedParallelGuard guard;
             try {
                 if (begin < end) fn(tid, nt, begin, end);
             } catch (...) {
@@ -82,11 +115,14 @@ void parallel_chunks(std::size_t count, std::size_t min_grain, Fn&& fn) {
             }
         });
     }
-    try {
-        const std::size_t end0 = count / nt;
-        if (end0 > 0) fn(std::size_t{0}, nt, std::size_t{0}, end0);
-    } catch (...) {
-        errors[0] = std::current_exception();
+    {
+        ScopedParallelGuard guard;
+        try {
+            const std::size_t end0 = count / nt;
+            if (end0 > 0) fn(std::size_t{0}, nt, std::size_t{0}, end0);
+        } catch (...) {
+            errors[0] = std::current_exception();
+        }
     }
     for (auto& w : workers) {
         if (w.joinable()) w.join();
@@ -100,7 +136,7 @@ void parallel_chunks(std::size_t count, std::size_t min_grain, Fn&& fn) {
 // Uses low-latency atomic generation + bounded spin-then-sleep barrier.
 class ScopedPool {
 public:
-    explicit ScopedPool(std::size_t max_threads = 16)
+    explicit ScopedPool(std::size_t max_threads = 0)
         : nt_(surface_max_threads(max_threads)),
           errors_(nt_) {
         if (nt_ <= 1) return;
@@ -146,7 +182,7 @@ public:
     template <class Fn>
     void run(std::size_t active_threads, Fn&& fn) {
         const std::size_t active = std::clamp<std::size_t>(active_threads, 1, nt_);
-        if (active <= 1 || nt_ <= 1) {
+        if (active <= 1 || nt_ <= 1 || g_in_parallel_chunks) {
             fn(std::size_t{0}, std::size_t{1});
             return;
         }
@@ -163,10 +199,13 @@ public:
             std::lock_guard<std::mutex> lock(mtx_);
             cv_task_.notify_all();
         }
-        try {
-            fn(std::size_t{0}, active);
-        } catch (...) {
-            errors_[0] = std::current_exception();
+        {
+            ScopedParallelGuard guard;
+            try {
+                fn(std::size_t{0}, active);
+            } catch (...) {
+                errors_[0] = std::current_exception();
+            }
         }
         // Bounded spin wait for workers, then fall back to condvar if needed (lock-free fast path).
         int spins = 0;
@@ -235,6 +274,7 @@ private:
             auto inv = invoke_;
             void* ptr = fn_ptr_;
             if (inv && tid < ac) {
+                ScopedParallelGuard guard;
                 try {
                     inv(ptr, tid, ac);
                 } catch (...) {

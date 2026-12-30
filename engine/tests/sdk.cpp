@@ -350,6 +350,24 @@ int main(int argc, char** argv) {
                "SDK output did not leak into host std::cout");
     }
 
+    // Parity regressions: boolean flag map overload (json, heartbeats, etc.) and resources inspect.
+    {
+        const auto res = sprezzatura::run({"resources", "inspect"}, {{"json", "true"}});
+        expect(res.ok() && res.json.find("threads") != std::string::npos,
+               "resources inspect --json via map overload failed: " + res.error);
+        const auto logs_res = sprezzatura::run(
+            {"logs"}, {{"log", log.string()}, {"json", "true"}, {"heartbeats", "true"}});
+        expect(logs_res.ok() && logs_res.json.find("run.start") != std::string::npos,
+               "logs --json --heartbeats via map overload failed: " + logs_res.error);
+        bool bad_flag_threw = false;
+        try {
+            (void)sprezzatura::run({"logs"}, {{"log", log.string()}, {"json", "false"}});
+        } catch (const sprezzatura::Error& e) {
+            bad_flag_threw = (e.status() == SZ_INVALID);
+        }
+        expect(bad_flag_threw, "flag option with non-true value must throw SZ_INVALID");
+    }
+
     fs::remove_all(scratch);
     if (failures) return 1;
     std::cout << "sdk: " << commands.size() << " commands, PASS\n";

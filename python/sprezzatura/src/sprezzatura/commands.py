@@ -421,6 +421,17 @@ def plan(
     block_size: int | None = None,
     coarse_factor: int | None = None,
     reserve_bytes: int | None = None,
+    extractor: Literal["tetra", "surface-nets"] | None = None,
+    sheet_lock: bool = False,
+    slab_cells: int | None = None,
+    surface_cuda: str | None = None,
+    surface_precision: Literal["auto", "fp64", "mixed"] | None = None,
+    cudss: str | None = None,
+    tiff_compression_level: int | None = None,
+    spill_rows: bool = False,
+    robust_delta: float | None = None,
+    local_rtol: float | None = None,
+    local_maxiter: int | None = None,
     check: bool = True,
     config_dir: str | os.PathLike[str] | None = None,
 ) -> Result:
@@ -453,6 +464,17 @@ def plan(
     block_size: --block-size. Schwarz block size (inline recipe).
     coarse_factor: --coarse-factor. Coarse factor (inline recipe).
     reserve_bytes: --reserve-bytes. Reserved bytes (inline recipe).
+    extractor: --extractor. Surface extractor (inline recipe, needs --level).
+    sheet_lock: --sheet-lock. Enable bounded CT sheet locking (inline recipe, needs --level).
+    slab_cells: --slab-cells. Z slab depth in cells for surface extraction (inline recipe, needs --level).
+    surface_cuda: --surface-cuda. Pinned SHA-256 of trusted WF_SURFACE_CUDA_LIBRARY (inline recipe, needs --level).
+    surface_precision: --surface-precision. GPU sparse direct precision (inline recipe, needs --level).
+    cudss: --cudss. Pinned SHA-256 of trusted WF_SLIM_LIBRARY (inline recipe, needs --level).
+    tiff_compression_level: --tiff-compression-level. Zlib deflate level 1..9 for TIFXYZ export (inline recipe, needs --level).
+    spill_rows: --spill-rows. Page solver constraint rows to disk (inline recipe).
+    robust_delta: --robust-delta. Huber sweep delta for relations solver (inline recipe).
+    local_rtol: --local-rtol. Schwarz local relative tolerance (inline recipe).
+    local_maxiter: --local-maxiter. Schwarz local iteration limit (inline recipe).
     """
     return _run(
         "plan",
@@ -481,6 +503,17 @@ def plan(
         block_size=block_size,
         coarse_factor=coarse_factor,
         reserve_bytes=reserve_bytes,
+        extractor=extractor,
+        sheet_lock=sheet_lock,
+        slab_cells=slab_cells,
+        surface_cuda=surface_cuda,
+        surface_precision=surface_precision,
+        cudss=cudss,
+        tiff_compression_level=tiff_compression_level,
+        spill_rows=spill_rows,
+        robust_delta=robust_delta,
+        local_rtol=local_rtol,
+        local_maxiter=local_maxiter,
         check=check,
         config_dir=config_dir,
     )
@@ -516,6 +549,17 @@ def run(
     reserve_bytes: int | None = None,
     until: Literal["prepare", "field", "mesh", "flatten", "render"] | None = None,
     iterations: int | None = None,
+    extractor: Literal["tetra", "surface-nets"] | None = None,
+    sheet_lock: bool = False,
+    slab_cells: int | None = None,
+    surface_cuda: str | None = None,
+    surface_precision: Literal["auto", "fp64", "mixed"] | None = None,
+    cudss: str | None = None,
+    tiff_compression_level: int | None = None,
+    spill_rows: bool = False,
+    robust_delta: float | None = None,
+    local_rtol: float | None = None,
+    local_maxiter: int | None = None,
     check: bool = True,
     config_dir: str | os.PathLike[str] | None = None,
 ) -> Result:
@@ -551,6 +595,17 @@ def run(
     output: --output. New output directory. Required.
     until: --until. Last stage.
     iterations: --iterations. Iteration budget.
+    extractor: --extractor. Surface extractor (inline recipe, needs --level).
+    sheet_lock: --sheet-lock. Enable bounded CT sheet locking (inline recipe, needs --level).
+    slab_cells: --slab-cells. Z slab depth in cells for surface extraction (inline recipe, needs --level).
+    surface_cuda: --surface-cuda. Pinned SHA-256 of trusted WF_SURFACE_CUDA_LIBRARY (inline recipe, needs --level).
+    surface_precision: --surface-precision. GPU sparse direct precision (inline recipe, needs --level).
+    cudss: --cudss. Pinned SHA-256 of trusted WF_SLIM_LIBRARY (inline recipe, needs --level).
+    tiff_compression_level: --tiff-compression-level. Zlib deflate level 1..9 for TIFXYZ export (inline recipe, needs --level).
+    spill_rows: --spill-rows. Page solver constraint rows to disk (inline recipe).
+    robust_delta: --robust-delta. Huber sweep delta for relations solver (inline recipe).
+    local_rtol: --local-rtol. Schwarz local relative tolerance (inline recipe).
+    local_maxiter: --local-maxiter. Schwarz local iteration limit (inline recipe).
     """
     return _run(
         "run",
@@ -582,6 +637,17 @@ def run(
         output=output,
         until=until,
         iterations=iterations,
+        extractor=extractor,
+        sheet_lock=sheet_lock,
+        slab_cells=slab_cells,
+        surface_cuda=surface_cuda,
+        surface_precision=surface_precision,
+        cudss=cudss,
+        tiff_compression_level=tiff_compression_level,
+        spill_rows=spill_rows,
+        robust_delta=robust_delta,
+        local_rtol=local_rtol,
+        local_maxiter=local_maxiter,
         check=check,
         config_dir=config_dir,
     )
@@ -616,6 +682,17 @@ def prepare(
     coarse_factor: int | None = None,
     reserve_bytes: int | None = None,
     iterations: int | None = None,
+    extractor: Literal["tetra", "surface-nets"] | None = None,
+    sheet_lock: bool = False,
+    slab_cells: int | None = None,
+    surface_cuda: str | None = None,
+    surface_precision: Literal["auto", "fp64", "mixed"] | None = None,
+    cudss: str | None = None,
+    tiff_compression_level: int | None = None,
+    spill_rows: bool = False,
+    robust_delta: float | None = None,
+    local_rtol: float | None = None,
+    local_maxiter: int | None = None,
     check: bool = True,
     config_dir: str | os.PathLike[str] | None = None,
 ) -> Result:
@@ -650,6 +727,17 @@ def prepare(
     reserve_bytes: --reserve-bytes. Reserved bytes (inline recipe).
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
+    extractor: --extractor. Surface extractor (inline recipe, needs --level).
+    sheet_lock: --sheet-lock. Enable bounded CT sheet locking (inline recipe, needs --level).
+    slab_cells: --slab-cells. Z slab depth in cells for surface extraction (inline recipe, needs --level).
+    surface_cuda: --surface-cuda. Pinned SHA-256 of trusted WF_SURFACE_CUDA_LIBRARY (inline recipe, needs --level).
+    surface_precision: --surface-precision. GPU sparse direct precision (inline recipe, needs --level).
+    cudss: --cudss. Pinned SHA-256 of trusted WF_SLIM_LIBRARY (inline recipe, needs --level).
+    tiff_compression_level: --tiff-compression-level. Zlib deflate level 1..9 for TIFXYZ export (inline recipe, needs --level).
+    spill_rows: --spill-rows. Page solver constraint rows to disk (inline recipe).
+    robust_delta: --robust-delta. Huber sweep delta for relations solver (inline recipe).
+    local_rtol: --local-rtol. Schwarz local relative tolerance (inline recipe).
+    local_maxiter: --local-maxiter. Schwarz local iteration limit (inline recipe).
     """
     return _run(
         "prepare",
@@ -680,6 +768,17 @@ def prepare(
         reserve_bytes=reserve_bytes,
         output=output,
         iterations=iterations,
+        extractor=extractor,
+        sheet_lock=sheet_lock,
+        slab_cells=slab_cells,
+        surface_cuda=surface_cuda,
+        surface_precision=surface_precision,
+        cudss=cudss,
+        tiff_compression_level=tiff_compression_level,
+        spill_rows=spill_rows,
+        robust_delta=robust_delta,
+        local_rtol=local_rtol,
+        local_maxiter=local_maxiter,
         check=check,
         config_dir=config_dir,
     )
@@ -714,6 +813,17 @@ def field(
     coarse_factor: int | None = None,
     reserve_bytes: int | None = None,
     iterations: int | None = None,
+    extractor: Literal["tetra", "surface-nets"] | None = None,
+    sheet_lock: bool = False,
+    slab_cells: int | None = None,
+    surface_cuda: str | None = None,
+    surface_precision: Literal["auto", "fp64", "mixed"] | None = None,
+    cudss: str | None = None,
+    tiff_compression_level: int | None = None,
+    spill_rows: bool = False,
+    robust_delta: float | None = None,
+    local_rtol: float | None = None,
+    local_maxiter: int | None = None,
     check: bool = True,
     config_dir: str | os.PathLike[str] | None = None,
 ) -> Result:
@@ -748,6 +858,17 @@ def field(
     reserve_bytes: --reserve-bytes. Reserved bytes (inline recipe).
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
+    extractor: --extractor. Surface extractor (inline recipe, needs --level).
+    sheet_lock: --sheet-lock. Enable bounded CT sheet locking (inline recipe, needs --level).
+    slab_cells: --slab-cells. Z slab depth in cells for surface extraction (inline recipe, needs --level).
+    surface_cuda: --surface-cuda. Pinned SHA-256 of trusted WF_SURFACE_CUDA_LIBRARY (inline recipe, needs --level).
+    surface_precision: --surface-precision. GPU sparse direct precision (inline recipe, needs --level).
+    cudss: --cudss. Pinned SHA-256 of trusted WF_SLIM_LIBRARY (inline recipe, needs --level).
+    tiff_compression_level: --tiff-compression-level. Zlib deflate level 1..9 for TIFXYZ export (inline recipe, needs --level).
+    spill_rows: --spill-rows. Page solver constraint rows to disk (inline recipe).
+    robust_delta: --robust-delta. Huber sweep delta for relations solver (inline recipe).
+    local_rtol: --local-rtol. Schwarz local relative tolerance (inline recipe).
+    local_maxiter: --local-maxiter. Schwarz local iteration limit (inline recipe).
     """
     return _run(
         "field",
@@ -778,6 +899,17 @@ def field(
         reserve_bytes=reserve_bytes,
         output=output,
         iterations=iterations,
+        extractor=extractor,
+        sheet_lock=sheet_lock,
+        slab_cells=slab_cells,
+        surface_cuda=surface_cuda,
+        surface_precision=surface_precision,
+        cudss=cudss,
+        tiff_compression_level=tiff_compression_level,
+        spill_rows=spill_rows,
+        robust_delta=robust_delta,
+        local_rtol=local_rtol,
+        local_maxiter=local_maxiter,
         check=check,
         config_dir=config_dir,
     )
@@ -812,6 +944,17 @@ def mesh(
     coarse_factor: int | None = None,
     reserve_bytes: int | None = None,
     iterations: int | None = None,
+    extractor: Literal["tetra", "surface-nets"] | None = None,
+    sheet_lock: bool = False,
+    slab_cells: int | None = None,
+    surface_cuda: str | None = None,
+    surface_precision: Literal["auto", "fp64", "mixed"] | None = None,
+    cudss: str | None = None,
+    tiff_compression_level: int | None = None,
+    spill_rows: bool = False,
+    robust_delta: float | None = None,
+    local_rtol: float | None = None,
+    local_maxiter: int | None = None,
     check: bool = True,
     config_dir: str | os.PathLike[str] | None = None,
 ) -> Result:
@@ -846,6 +989,17 @@ def mesh(
     reserve_bytes: --reserve-bytes. Reserved bytes (inline recipe).
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
+    extractor: --extractor. Surface extractor (inline recipe, needs --level).
+    sheet_lock: --sheet-lock. Enable bounded CT sheet locking (inline recipe, needs --level).
+    slab_cells: --slab-cells. Z slab depth in cells for surface extraction (inline recipe, needs --level).
+    surface_cuda: --surface-cuda. Pinned SHA-256 of trusted WF_SURFACE_CUDA_LIBRARY (inline recipe, needs --level).
+    surface_precision: --surface-precision. GPU sparse direct precision (inline recipe, needs --level).
+    cudss: --cudss. Pinned SHA-256 of trusted WF_SLIM_LIBRARY (inline recipe, needs --level).
+    tiff_compression_level: --tiff-compression-level. Zlib deflate level 1..9 for TIFXYZ export (inline recipe, needs --level).
+    spill_rows: --spill-rows. Page solver constraint rows to disk (inline recipe).
+    robust_delta: --robust-delta. Huber sweep delta for relations solver (inline recipe).
+    local_rtol: --local-rtol. Schwarz local relative tolerance (inline recipe).
+    local_maxiter: --local-maxiter. Schwarz local iteration limit (inline recipe).
     """
     return _run(
         "mesh",
@@ -876,6 +1030,17 @@ def mesh(
         reserve_bytes=reserve_bytes,
         output=output,
         iterations=iterations,
+        extractor=extractor,
+        sheet_lock=sheet_lock,
+        slab_cells=slab_cells,
+        surface_cuda=surface_cuda,
+        surface_precision=surface_precision,
+        cudss=cudss,
+        tiff_compression_level=tiff_compression_level,
+        spill_rows=spill_rows,
+        robust_delta=robust_delta,
+        local_rtol=local_rtol,
+        local_maxiter=local_maxiter,
         check=check,
         config_dir=config_dir,
     )
@@ -910,6 +1075,17 @@ def flatten(
     coarse_factor: int | None = None,
     reserve_bytes: int | None = None,
     iterations: int | None = None,
+    extractor: Literal["tetra", "surface-nets"] | None = None,
+    sheet_lock: bool = False,
+    slab_cells: int | None = None,
+    surface_cuda: str | None = None,
+    surface_precision: Literal["auto", "fp64", "mixed"] | None = None,
+    cudss: str | None = None,
+    tiff_compression_level: int | None = None,
+    spill_rows: bool = False,
+    robust_delta: float | None = None,
+    local_rtol: float | None = None,
+    local_maxiter: int | None = None,
     check: bool = True,
     config_dir: str | os.PathLike[str] | None = None,
 ) -> Result:
@@ -944,6 +1120,17 @@ def flatten(
     reserve_bytes: --reserve-bytes. Reserved bytes (inline recipe).
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
+    extractor: --extractor. Surface extractor (inline recipe, needs --level).
+    sheet_lock: --sheet-lock. Enable bounded CT sheet locking (inline recipe, needs --level).
+    slab_cells: --slab-cells. Z slab depth in cells for surface extraction (inline recipe, needs --level).
+    surface_cuda: --surface-cuda. Pinned SHA-256 of trusted WF_SURFACE_CUDA_LIBRARY (inline recipe, needs --level).
+    surface_precision: --surface-precision. GPU sparse direct precision (inline recipe, needs --level).
+    cudss: --cudss. Pinned SHA-256 of trusted WF_SLIM_LIBRARY (inline recipe, needs --level).
+    tiff_compression_level: --tiff-compression-level. Zlib deflate level 1..9 for TIFXYZ export (inline recipe, needs --level).
+    spill_rows: --spill-rows. Page solver constraint rows to disk (inline recipe).
+    robust_delta: --robust-delta. Huber sweep delta for relations solver (inline recipe).
+    local_rtol: --local-rtol. Schwarz local relative tolerance (inline recipe).
+    local_maxiter: --local-maxiter. Schwarz local iteration limit (inline recipe).
     """
     return _run(
         "flatten",
@@ -974,6 +1161,17 @@ def flatten(
         reserve_bytes=reserve_bytes,
         output=output,
         iterations=iterations,
+        extractor=extractor,
+        sheet_lock=sheet_lock,
+        slab_cells=slab_cells,
+        surface_cuda=surface_cuda,
+        surface_precision=surface_precision,
+        cudss=cudss,
+        tiff_compression_level=tiff_compression_level,
+        spill_rows=spill_rows,
+        robust_delta=robust_delta,
+        local_rtol=local_rtol,
+        local_maxiter=local_maxiter,
         check=check,
         config_dir=config_dir,
     )
@@ -1008,6 +1206,17 @@ def render(
     coarse_factor: int | None = None,
     reserve_bytes: int | None = None,
     iterations: int | None = None,
+    extractor: Literal["tetra", "surface-nets"] | None = None,
+    sheet_lock: bool = False,
+    slab_cells: int | None = None,
+    surface_cuda: str | None = None,
+    surface_precision: Literal["auto", "fp64", "mixed"] | None = None,
+    cudss: str | None = None,
+    tiff_compression_level: int | None = None,
+    spill_rows: bool = False,
+    robust_delta: float | None = None,
+    local_rtol: float | None = None,
+    local_maxiter: int | None = None,
     check: bool = True,
     config_dir: str | os.PathLike[str] | None = None,
 ) -> Result:
@@ -1042,6 +1251,17 @@ def render(
     reserve_bytes: --reserve-bytes. Reserved bytes (inline recipe).
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
+    extractor: --extractor. Surface extractor (inline recipe, needs --level).
+    sheet_lock: --sheet-lock. Enable bounded CT sheet locking (inline recipe, needs --level).
+    slab_cells: --slab-cells. Z slab depth in cells for surface extraction (inline recipe, needs --level).
+    surface_cuda: --surface-cuda. Pinned SHA-256 of trusted WF_SURFACE_CUDA_LIBRARY (inline recipe, needs --level).
+    surface_precision: --surface-precision. GPU sparse direct precision (inline recipe, needs --level).
+    cudss: --cudss. Pinned SHA-256 of trusted WF_SLIM_LIBRARY (inline recipe, needs --level).
+    tiff_compression_level: --tiff-compression-level. Zlib deflate level 1..9 for TIFXYZ export (inline recipe, needs --level).
+    spill_rows: --spill-rows. Page solver constraint rows to disk (inline recipe).
+    robust_delta: --robust-delta. Huber sweep delta for relations solver (inline recipe).
+    local_rtol: --local-rtol. Schwarz local relative tolerance (inline recipe).
+    local_maxiter: --local-maxiter. Schwarz local iteration limit (inline recipe).
     """
     return _run(
         "render",
@@ -1072,6 +1292,17 @@ def render(
         reserve_bytes=reserve_bytes,
         output=output,
         iterations=iterations,
+        extractor=extractor,
+        sheet_lock=sheet_lock,
+        slab_cells=slab_cells,
+        surface_cuda=surface_cuda,
+        surface_precision=surface_precision,
+        cudss=cudss,
+        tiff_compression_level=tiff_compression_level,
+        spill_rows=spill_rows,
+        robust_delta=robust_delta,
+        local_rtol=local_rtol,
+        local_maxiter=local_maxiter,
         check=check,
         config_dir=config_dir,
     )
@@ -1106,6 +1337,17 @@ def export_sheets(
     coarse_factor: int | None = None,
     reserve_bytes: int | None = None,
     iterations: int | None = None,
+    extractor: Literal["tetra", "surface-nets"] | None = None,
+    sheet_lock: bool = False,
+    slab_cells: int | None = None,
+    surface_cuda: str | None = None,
+    surface_precision: Literal["auto", "fp64", "mixed"] | None = None,
+    cudss: str | None = None,
+    tiff_compression_level: int | None = None,
+    spill_rows: bool = False,
+    robust_delta: float | None = None,
+    local_rtol: float | None = None,
+    local_maxiter: int | None = None,
     check: bool = True,
     config_dir: str | os.PathLike[str] | None = None,
 ) -> Result:
@@ -1140,6 +1382,17 @@ def export_sheets(
     reserve_bytes: --reserve-bytes. Reserved bytes (inline recipe).
     output: --output. New output directory. Required.
     iterations: --iterations. Iteration budget.
+    extractor: --extractor. Surface extractor (inline recipe, needs --level).
+    sheet_lock: --sheet-lock. Enable bounded CT sheet locking (inline recipe, needs --level).
+    slab_cells: --slab-cells. Z slab depth in cells for surface extraction (inline recipe, needs --level).
+    surface_cuda: --surface-cuda. Pinned SHA-256 of trusted WF_SURFACE_CUDA_LIBRARY (inline recipe, needs --level).
+    surface_precision: --surface-precision. GPU sparse direct precision (inline recipe, needs --level).
+    cudss: --cudss. Pinned SHA-256 of trusted WF_SLIM_LIBRARY (inline recipe, needs --level).
+    tiff_compression_level: --tiff-compression-level. Zlib deflate level 1..9 for TIFXYZ export (inline recipe, needs --level).
+    spill_rows: --spill-rows. Page solver constraint rows to disk (inline recipe).
+    robust_delta: --robust-delta. Huber sweep delta for relations solver (inline recipe).
+    local_rtol: --local-rtol. Schwarz local relative tolerance (inline recipe).
+    local_maxiter: --local-maxiter. Schwarz local iteration limit (inline recipe).
     """
     return _run(
         "export-sheets",
@@ -1170,6 +1423,17 @@ def export_sheets(
         reserve_bytes=reserve_bytes,
         output=output,
         iterations=iterations,
+        extractor=extractor,
+        sheet_lock=sheet_lock,
+        slab_cells=slab_cells,
+        surface_cuda=surface_cuda,
+        surface_precision=surface_precision,
+        cudss=cudss,
+        tiff_compression_level=tiff_compression_level,
+        spill_rows=spill_rows,
+        robust_delta=robust_delta,
+        local_rtol=local_rtol,
+        local_maxiter=local_maxiter,
         check=check,
         config_dir=config_dir,
     )
@@ -3138,7 +3402,7 @@ def reconstruct(
     columns: int | None = None,
     stitch: bool = False,
     stitch_tolerance_um: float | None = None,
-    flatten: Literal["lscm", "slim", "cuda-slim", "fibre-slim"] | None = None,
+    flatten: Literal["lscm", "slim", "cuda-slim", "fibre-slim", "turn-slim", "isospiral"] | None = None,
     sheet_lock: bool = False,
     cudss: str | os.PathLike[str] | None = None,
     pitch_um: float | None = None,
@@ -3148,6 +3412,18 @@ def reconstruct(
     max_error_sheets: float | None = None,
     max_stretch: float | None = None,
     until: Literal["fibres", "winding", "field", "calibrate", "surfaces", "audit"] | None = None,
+    level_range: str | None = None,
+    batch_size: int | None = None,
+    surface_side: Literal["mid", "recto", "verso"] | None = None,
+    pixel_lock: bool = False,
+    recto_edges: Literal["pair", "guarded"] | None = None,
+    recto_threshold: float | None = None,
+    turn_metric_limit: float | None = None,
+    turn_metric_strict: bool = False,
+    surface_cuda: str | os.PathLike[str] | None = None,
+    surface_precision: Literal["auto", "fp64", "mixed"] | None = None,
+    tiff_compression_level: int | None = None,
+    no_write_npy: bool = False,
     check: bool = True,
 ) -> Result:
     """`sprezzatura reconstruct`: Run fibres, WSM, field solve, spiral calibration, surface extraction, flattening, render and audit from flags.
@@ -3221,6 +3497,18 @@ def reconstruct(
     max_error_sheets: --max-error-sheets. Surface audit error limit in sheets.
     max_stretch: --max-stretch. Surface audit stretch limit.
     until: --until. Stop after the named stage.
+    level_range: --level-range. Inclusive integer level range LO:HI (uses extract-sheet).
+    batch_size: --batch-size. Batch size when extracting multiple levels via extract-sheet.
+    surface_side: --surface-side. Target sheet layer for sheet-lock. Default mid.
+    pixel_lock: --pixel-lock. Enable Stage-2 pixel-level CT refinement during sheet locking.
+    recto_edges: --recto-edges. Recto-edge sheet-lock mode (requires turn-slim).
+    recto_threshold: --recto-threshold. CT threshold override for recto-edges.
+    turn_metric_limit: --turn-metric-limit. Turn-metric stretch limit in (0, 1) for turn-slim.
+    turn_metric_strict: --turn-metric-strict. Fail turn-slim when turn-metric stretch exceeds limit.
+    surface_cuda: --surface-cuda. Trusted libwf_surface_cuda.so plugin for GPU surface extraction and flattening.
+    surface_precision: --surface-precision. GPU sparse direct precision mode. Default auto.
+    tiff_compression_level: --tiff-compression-level. Zlib deflate level 1..9 for TIFXYZ export. Default 6.
+    no_write_npy: --no-write-npy. Skip writing xyz/normals/mask NPY arrays alongside TIFXYZ when using extract-sheet.
     """
     return _run(
         "reconstruct",
@@ -3292,6 +3580,18 @@ def reconstruct(
         max_error_sheets=max_error_sheets,
         max_stretch=max_stretch,
         until=until,
+        level_range=level_range,
+        batch_size=batch_size,
+        surface_side=surface_side,
+        pixel_lock=pixel_lock,
+        recto_edges=recto_edges,
+        recto_threshold=recto_threshold,
+        turn_metric_limit=turn_metric_limit,
+        turn_metric_strict=turn_metric_strict,
+        surface_cuda=surface_cuda,
+        surface_precision=surface_precision,
+        tiff_compression_level=tiff_compression_level,
+        no_write_npy=no_write_npy,
         check=check,
     )
 
@@ -3335,6 +3635,8 @@ def benchmark(
     sheet_lock: bool = False,
     flatten: Literal["fibre-slim", "slim", "cuda-slim", "lscm"] | None = None,
     cudss: str | os.PathLike[str] | None = None,
+    surface_cuda: str | os.PathLike[str] | None = None,
+    surface_precision: Literal["auto", "fp64", "mixed"] | None = None,
     pitch_um: float | None = None,
     keep: bool = False,
     check: bool = True,
@@ -3379,6 +3681,8 @@ def benchmark(
     sheet_lock: --sheet-lock. Include bounded CT sheet locking in the mesh stage.
     flatten: --flatten. Flattening method for the slim stage. Default fibre-slim.
     cudss: --cudss. Trusted libwf_cudss.so library for cuda-slim.
+    surface_cuda: --surface-cuda. Trusted libwf_surface_cuda.so plugin for GPU surface extraction, sheet-lock, LSCM, SLIM, overlap and rasterization.
+    surface_precision: --surface-precision. GPU sparse direct precision mode. Default auto.
     pitch_um: --pitch-um. Raster pitch in micrometres for SLIM rasterization timing.
     keep: --keep. Retain temporary scratch arrays and stage outputs.
     """
@@ -3421,9 +3725,51 @@ def benchmark(
         sheet_lock=sheet_lock,
         flatten=flatten,
         cudss=cudss,
+        surface_cuda=surface_cuda,
+        surface_precision=surface_precision,
         pitch_um=pitch_um,
         keep=keep,
         check=check,
+    )
+
+
+def resources_inspect(
+    *,
+    json: bool = False,
+    check: bool = True,
+) -> Result:
+    """`sprezzatura resources inspect`: Inspect local CPU, memory, disk and accelerator resources.
+    Guide: docs/guides/operations/native-events.md.
+
+    json: --json. Emit machine-readable JSON (default).
+    """
+    return _run(
+        "resources inspect",
+        json=json,
+        check=check,
+    )
+
+
+def multi_turn(
+    *,
+    config: str | os.PathLike[str] | Mapping[str, Any],
+    output: str | os.PathLike[str],
+    check: bool = True,
+    config_dir: str | os.PathLike[str] | None = None,
+) -> Result:
+    """`sprezzatura multi-turn`: Run joint multi-turn cut maps, 3D CT/HV tracking, CT-first surfaces, or hybrid fusion.
+    Configuration: sprezzatura-multi-turn-v1.
+    Guide: docs/guides/surfaces/native-sheet-extract.md.
+
+    config: --config. Configuration JSON (sprezzatura-multi-turn-v1). Required.
+    output: --output. New output directory. Required.
+    """
+    return _run(
+        "multi-turn",
+        config=config,
+        output=output,
+        check=check,
+        config_dir=config_dir,
     )
 
 
@@ -3467,6 +3813,7 @@ __all__ = [
     "mesh_store",
     "micrometre_mesh",
     "monitor",
+    "multi_turn",
     "orient_grid",
     "plan",
     "prepare",
@@ -3487,6 +3834,7 @@ __all__ = [
     "remote_list",
     "render",
     "report",
+    "resources_inspect",
     "resume",
     "run",
     "save_cuts",

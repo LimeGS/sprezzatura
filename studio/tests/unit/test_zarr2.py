@@ -265,3 +265,96 @@ def test_levels_are_sorted_by_resolution(tmp_path):
     write_array(tmp_path, np.zeros((2, 2, 2), dtype="<u2"), (2, 2, 2), level="0")
     write_array(tmp_path, np.zeros((1, 1, 1), dtype="<u2"), (1, 1, 1), level="1")
     assert zarr2.levels(tmp_path) == ["0", "1"]
+
+
+def test_zarr_v3_unsharded_and_levels(tmp_path):
+    data = np.arange(2 * 4 * 4, dtype="<u2").reshape(2, 4, 4)
+    level = tmp_path / "0"
+    level.mkdir(parents=True)
+    meta = {
+        "zarr_format": 3,
+        "node_type": "array",
+        "shape": [2, 4, 4],
+        "data_type": "uint16",
+        "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [1, 2, 2]}},
+        "chunk_key_encoding": {"name": "default", "configuration": {"separator": "/"}},
+        "fill_value": 0,
+        "codecs": [
+            {"name": "bytes", "configuration": {"endian": "little"}},
+            {"name": "gzip", "configuration": {"level": 1}},
+        ],
+    }
+    (level / "zarr.json").write_text(json.dumps(meta))
+    import gzip
+
+    for z in range(2):
+        for y in range(2):
+            for x in range(2):
+                if (z, y, x) == (1, 1, 1):
+                    continue
+                chunk = data[z : z + 1, y * 2 : (y + 1) * 2, x * 2 : (x + 1) * 2]
+                p = level / "c" / str(z) / str(y) / str(x)
+                p.parent.mkdir(parents=True, exist_ok=True)
+                p.write_bytes(gzip.compress(chunk.tobytes()))
+    assert zarr2.levels(tmp_path) == ["0"]
+    values, present = zarr2.read_region(tmp_path, (0, 0, 0), (2, 4, 4), level="0")
+    assert present[0].all()
+    assert not present[1, 2:4, 2:4].any()
+    assert np.array_equal(values[0], data[0])
+    assert np.array_equal(values[1, 0:2, :], data[1, 0:2, :])
+
+
+@pytest.mark.parametrize("index_location", ["end", "start"])
+def test_zarr_v3_sharding_indexed(tmp_path, index_location):
+    data = np.arange(2 * 4 * 4, dtype="uint8").reshape(2, 4, 4)
+    level = tmp_path / "0"
+    level.mkdir(parents=True)
+    meta = {
+        "zarr_format": 3,
+        "node_type": "array",
+        "shape": [2, 4, 4],
+        "data_type": "uint8",
+        "chunk_grid": {"name": "regular", "configuration": {"chunk_shape": [2, 4, 4]}},
+        "chunk_key_encoding": {"name": "default", "configuration": {"separator": "/"}},
+        "fill_value": 0,
+        "codecs": [
+            {
+                "name": "sharding_indexed",
+                "configuration": {
+                    "chunk_shape": [1, 2, 2],
+                    "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}],
+                    "index_codecs": [
+                        {"name": "bytes", "configuration": {"endian": "little"}},
+                        {"name": "crc32c"},
+                    ],
+                    "index_location": index_location,
+                },
+            }
+        ],
+    }
+    (level / "zarr.json").write_text(json.dumps(meta))
+    entries = []
+    payloads = []
+    idx_bytes = 8 * 16 + 4
+    cursor = idx_bytes if index_location == "start" else 0
+    for z in range(2):
+        for y in range(2):
+            for x in range(2):
+                if (z, y, x) == (0, 1, 1):
+                    entries.append(((1 << 64) - 1, (1 << 64) - 1))
+                else:
+                    raw = data[z : z + 1, y * 2 : (y + 1) * 2, x * 2 : (x + 1) * 2].tobytes()
+                    entries.append((cursor, len(raw)))
+                    payloads.append(raw)
+                    cursor += len(raw)
+    idx_raw = b"".join(off.to_bytes(8, "little") + n.to_bytes(8, "little") for off, n in entries)
+    idx_raw += zarr2._crc32c(idx_raw).to_bytes(4, "little")
+    shard = (idx_raw + b"".join(payloads)) if index_location == "start" else (b"".join(payloads) + idx_raw)
+    p = level / "c" / "0" / "0" / "0"
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_bytes(shard)
+    values, present = zarr2.read_region(tmp_path, (0, 0, 0), (2, 4, 4), level="0")
+    assert not present[0, 2:4, 2:4].any()
+    assert present[1].all()
+    assert np.array_equal(values[1], data[1])
+    assert np.array_equal(values[0, 0:2, :], data[0, 0:2, :])

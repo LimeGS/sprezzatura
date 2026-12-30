@@ -13,6 +13,14 @@ STAGES = {
     9: "review",
 }
 USE: dict[str, tuple[int, str]] = {
+    "resources inspect": (
+        1,
+        "Read the visible CPU and GPU resources before you select devices.",
+    ),
+    "multi-turn": (
+        5,
+        "Extract and compare consecutive turns when one raw level cannot identify the full sheet.",
+    ),
     "doctor": (
         1,
         "Record the engine identity before you compare results from different installations.",

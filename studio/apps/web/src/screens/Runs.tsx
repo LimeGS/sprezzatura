@@ -20,12 +20,7 @@ import {
 import { Link } from "../router";
 import { Table, TableHeader, TableHead, TableBody, TableRow, TableCell } from "../components/ui/table";
 import { Layers, Play, TriangleAlert, Plus, RefreshCw, Search, Check } from "lucide-react";
-
-const displayState = (value: string) =>
-  value
-    .toLowerCase()
-    .replaceAll("_", " ")
-    .replace(/^./, (c) => c.toUpperCase());
+import { displayState } from "./screenHelpers";
 
 const STATES = [
   "",

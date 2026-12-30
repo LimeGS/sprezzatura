@@ -189,9 +189,14 @@ setup() {
     printf '%s\n' "$SPREZZATURA_BIN" "$fixture" "$runtime" > "$state.bin"
 }
 compile() {
+    local extra=()
+    if { [[ -f $1/CMakeCache.txt ]] && grep -q '^WF_CURL:BOOL=ON$' "$1/CMakeCache.txt"; } ||
+       nm -u "$1/engine/src/workflow/libwf_workflow.a" 2>/dev/null | grep -q ' curl_multi_init'; then
+        extra+=(-lcurl)
+    fi
     "${CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror -Iengine/include notebooks/fixtures.cpp \
         "$1/engine/src/workflow/libwf_workflow.a" "$1/libwf_cpu.a" \
-        -lz -lcrypto -ldl -lpng -ltiff -lsqlite3 -pthread -o "$2"
+        -lz -lcrypto -ldl -lpng -ltiff -lsqlite3 "${extra[@]}" -pthread -o "$2"
 }
 
 state=$PWD/build/notebooks/$1

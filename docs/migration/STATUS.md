@@ -7,7 +7,7 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 ## Current workflow
 
 - The documentation portal uses Fumadocs and React. It contains nine interactive stage guides and private PHerc0139 examples.
-- The command reference covers 86 catalogue entries. The recipe reference documents nested native settings and the environment reference lists runtime variables.
+- The command reference covers 90 catalogue entries. The recipe reference documents nested native settings and the environment reference lists runtime variables.
 - Local checks cover command help, notebook examples, browser navigation and the synthetic pipeline. Physical identity remains unassessed.
 
 - **Native whole-scroll CLI commands (branch `feat/native-whole-scroll-cli`, baseline `111e061`):**

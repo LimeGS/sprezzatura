@@ -39,7 +39,8 @@ The CUDA self-test runs 14 controls. They check Galerkin symmetry, `bf16` FPCG p
 ## Sub-2 TB disk workflow (`SPZOBS1` + `fp32` field)
 
 Uncompressed `96^3` WSM NPZ tiles occupy `42.47 MB` each in `float64` or `31.85 MB` in `float32`.
-Packing observed voxels into `SPZOBS1` (`12 B` per observed voxel) and storing stitched `field.npy` in `fp32` keeps peak disk below `2 TB` for a 21 cm scroll.
+Packing observed voxels into `SPZOBS1` uses `12 B` per observed voxel.
+Together with `fp32` stitched output in `field.npy`, peak disk stays below `2 TB` for a 21 cm scroll.
 
 Use `sprezzatura scroll whole-solve` to run Phase A.
 It performs inference, super-band packing with `--align-sign`, multi-GPU 2-level Schwarz solves, and stitching.
@@ -58,6 +59,47 @@ build/release/sprezzatura scroll whole-extract \
   --audit --output /runs/scroll/sheets
 ```
 
+## Input modes (`scroll whole-solve`)
+
+Supply exactly one input source:
+
+| Flag | Format | Behavior |
+| --- | --- | --- |
+| `--plan` | `winding-surface-scroll-v1` `PLAN.json` | Runs WSM inference via `sprezzatura-nn`, packs `SPZOBS1`, and solves. Requires `--checkpoint` and a SHA-256 pin. |
+| `--winding-manifest` | `winding-tiles-v1` or `winding-tiles-paged-v1` | Skips inference, packs existing signed tiles into `SPZOBS1`, and solves. Requires `--ct-voxel-um`. |
+| `--compact-dir` | Existing `SPZOBS1` directory | Skips inference and packing, reads `compact_manifest.json`, and solves. Requires `--ct-voxel-um`. |
+
+When you start from an existing manifest or `SPZOBS1` directory, pass `--ct-voxel-um` and `--ct-origin-xyz`.
+
+```sh
+build/release/sprezzatura scroll whole-solve \
+  --winding-manifest /data/winding_tiles.json --ct /data/scan.zarr/0 \
+  --ct-voxel-um 7.91 --ct-origin-xyz 0,0,0 \
+  --output /runs/scroll --devices 0,1 --out-dtype fp32
+```
+
+```sh
+build/release/sprezzatura scroll whole-solve \
+  --compact-dir /runs/scroll/compact_obs --ct /data/scan.zarr/0 \
+  --ct-voxel-um 7.91 --ct-origin-xyz 0,0,0 \
+  --output /runs/scroll_resumed --devices 0,1 --out-dtype fp32
+```
+
+To add `SPZPAIR1` fibre constraints and Huber IRLS weights, pass `--pairs` and the Huber options.
+
+```sh
+build/release/sprezzatura scroll whole-solve \
+  --compact-dir /runs/scroll/compact_obs --ct /data/scan.zarr/0 \
+  --ct-voxel-um 7.91 --ct-origin-xyz 0,0,0 \
+  --pairs /data/pairs.bin --alpha-fib 50.0 --min-pair-weight 0.1 \
+  --huber-wsm 0.5 --huber-pairs 0.25 --max-lag 255 --irls-steps 2 \
+  --output /runs/scroll_fibres --devices 0,1 --out-dtype fp32
+```
+
+If scratch disk or host RAM runs low, set `--overlap-pack 0`.
+That setting finishes packing super-band `k` before inference starts on super-band `k+1`.
+With `--resume`, `scroll whole-solve` reads `compact_manifest.json` and skips super-bands already covered by stored slabs.
+
 To invoke the solver directly on a pre-packed `SPZOBS1` directory:
 
 ```sh
@@ -71,6 +113,46 @@ build/release/sprezzatura-scroll-cuda \
 
 `sprezzatura scroll whole-solve` and `sprezzatura benchmark` look for `sprezzatura-scroll-cuda` first and fall back to legacy `paris4_wsm_ridge_global_cuda`.
 Override the binary path with `--cuda-solver` or `SPREZZATURA_CUDA_SOLVER`.
+
+## Output files and receipts
+
+Both commands write receipts atomically via temporary files, `fsync`, and rename.
+
+| File | Schema | Contents |
+| --- | --- | --- |
+| `compact_obs/compact_manifest.json` | `SPZOBS1` manifest | Global grid geometry, origin, spacing, and packed slab Z ranges. |
+| `schwarz_<dtype>/field.npy` | Stitched NPY (`fp32` or `fp64`) | Global solved scalar winding field. |
+| `schwarz_<dtype>/observed.npy` | Stitched NPY (`uint8`) | Binary support mask of observed voxels. |
+| `field_range.json` | Observed range JSON | Sampled finite observed `count`, `min`, `p05`, `p50`, `p95`, `max`, and `span`. |
+| `PHASE_A_RECEIPT.json` | `sprezzatura-whole-scroll-phase-a-v1` | Pinned input digests, grid metadata, output digests, `field_range`, and optional `pairs`. |
+| `<extract_out>/EXTRACT_SUMMARY.json` | `sprezzatura-whole-scroll-phase-b-v1` | Per-level `tifxyz` paths, `verify` status, `audit` status, error, stretch, and `audit_failures`. |
+
+Both `PHASE_A_RECEIPT.json` and `EXTRACT_SUMMARY.json` record `physical_acceptance: false` and `physical_review: "unassessed"`.
+
+## Python SDK
+
+The generated wrappers in `sprezzatura.commands` invoke both commands in process through `libsprezzatura`.
+
+```python
+from sprezzatura import commands
+
+solve_res = commands.scroll_whole_solve(
+    ct="/data/scan.zarr/0",
+    compact_dir="/runs/scroll/compact_obs",
+    ct_voxel_um=7.91,
+    devices="0,1",
+    out_dtype="fp32",
+    output="/runs/scroll",
+)
+extract_res = commands.scroll_whole_extract(
+    run="/runs/scroll",
+    levels="auto:5",
+    z_band_planes=72,
+    z_overlap_planes=16,
+    audit=True,
+    output="/runs/scroll/sheets",
+)
+```
 
 ## Plan VRAM and multi-GPU Z bands
 

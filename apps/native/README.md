@@ -53,6 +53,7 @@ Paths start at the archive or repository root.
 | Select a recipe, check limits or restart | `docs/tutorials/native-workflow.md` |
 | Read Winding Surface NPZ inputs | `docs/guides/field/native-winding-import.md` |
 | Process calibrated tiles | `docs/guides/field/native-scroll.md` |
+| Run multi-GPU sub-2 TB whole-scroll solves and batch extraction | `docs/guides/field/native-whole-scroll-cuda.md` |
 | Extract turns | `docs/guides/surfaces/native-turn.md` |
 | Check global residuals | `docs/guides/field/native-stream-verify.md` |
 | Process CT on disk through sheet rendering | `docs/tutorials/native-volume.md` |

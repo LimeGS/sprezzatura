@@ -97,6 +97,7 @@ Use [sweep verification](verification.md#variants) before extraction.
 | Resident arrays | [CPU](../ref/field-cpu.md) or [CUDA](../ref/field-cuda.md) solve | A successful library call can return an unconverged field. |
 | One large objective | [Disk sweeps](../guides/field/native-sweeps.md) | The verifier evaluates all free nodes after a sweep. |
 | Independently solved regions | [Overlapping tiles](../guides/field/native-scroll.md) | A merged field needs a separate global check. |
+| Multi-GPU sub-2 TB scroll | [Whole-scroll CUDA solver](../guides/field/native-whole-scroll-cuda.md) | Runs `scroll whole-solve` with compact `SPZOBS1` slabs and 2-level Schwarz bands. |
 | Suspected slow drift | [Field correction](../guides/field/native-correction.md) | Keep the original and corrected fields separate. Examine held-out chains. |
 
 ## Check and recover

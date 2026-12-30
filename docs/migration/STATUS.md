@@ -6,6 +6,36 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- **Bulk-only bounded anisotropic `(s_u, s_v)` pre-scaling guard on Tier-2 Tutte seeds (`extract-sheet`, branch `fix/sheet-extract-vast-perf-robustness`, baseline `987b008`):**
+  - Fixed a scale blow-up observed on real 210 mm PHerc1447 `turn_-0082`, where the new
+    area-based barrel width produced the exact physical width (`w_phys = 85244.4 µm`,
+    `d_z = 184798.3 µm`), but `987b008`'s `try_scale` evaluated full `compute_energy`
+    dominated by ~200 crushed boundary triangles (`cur_e = 8.475e27 -> best_e = 2.126e25`),
+    clamping both `su = 20.0` and `sv = 20.0` (`400x` area inflation, `158218 x 317398` px
+    exceeding `kStitchedMaxPixels`).
+  - Updated `engine/src/workflow/sheet_extract.cpp` to accumulate closed-form sums only over
+    well-conditioned bulk faces (`minor >= 0.05 && major <= 20.0`), require `n_blk * 2 >= nf`,
+    anchor area scaling to `s_area_ref = clamp(sqrt(total_area_3d / total_area_uv), 0.5, 2.0)`
+    with per-axis clamps `[0.25, 4.0]`, test both bounded optimal and pure area-preserving
+    candidates, enforce `min_minor_sv >= 1e-12`, finite full `compute_energy`, and strict
+    decrease of `compute_bulk_energy` (unweighted Symmetric Dirichlet; when
+    `align_weight > 0` or `border_weight > 0`, bulk SD may drop while initial full energy
+    rises), apply winning scales to both `uv` and `apex_uv`, and reset
+    `e_seed_cached = NaN`.
+  - Extended `control17` in `engine/tests/sheet_extract.cpp` with `bbox_ratio` bounds on the
+    jagged tall scroll and a flush `~1e-4`-aspect bottom-edge sliver regression on
+    `control10a`'s Tier-2 hole-capped overhang mesh (`!used_poisson_seed`).
+  - Verified with Release + CUDA 13.5 (`sm_75`, `-DWF_WERROR=ON`, zero warnings):
+    `workflow-sheet_extract` PASS (`17.35 s`; `control17 sliver Tier-2 PASS: poisson=0 med=0.0511571 p95=0.320714 bbox_ratio=1.08244`, jagged tall scroll `med=0.00127083 aspect95=0.00190805 bbox_ratio=1.14432`), `workflow-surface_cuda` PASS (`2.42 s`),
+    and repo checks (`spec-check`, `spec-selftest` `20` tests, `docs-audit`, `bench-check`:
+    PASS). On real PHerc1447 `turn_-0082` (Vast.ai `68963143`), flattening and row-striped
+    GPU rasterization succeeded under `1 GiB` VRAM with no `max_pixels` error (Stage-2
+    `sheet_lock` still running at handoff).
+  - Independent read-only review (`Bulk Pre-Scale Diff Reviewer`): Round 1
+    `CHANGES_REQUESTED` (production math PASS; test setup fixes requested), Round 2
+    `APPROVE`. `physical_acceptance` stays `false` and `physical_registration` stays
+    `PENDING`.
+
 - **Vast.ai extraction robustness and CPU/CUDA scaling fixes (`extract-sheet`, branch `fix/sheet-extract-vast-perf-robustness`, baseline `153d44d`):**
   - **Row-striped VRAM-bounded CUDA rasterization + CPU OOM fallback:**
     Updated `engine/backends/cuda/surface/gpu_extraction.cu` to stripe `k_rast_bin_faces` and

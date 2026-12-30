@@ -6825,11 +6825,14 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
         if (!used_poisson) {
             run_local_1ring_inflation(nv, nf);
 
-            // Guarded closed-form anisotropic (s_u, s_v) Symmetric Dirichlet pre-scaling on Tier-2
-            // Tutte seeds: removes aspect-ratio distortion (e.g. jagged-crack barrel rectangles)
-            // while preserving every positive Jacobian determinant and strictly reducing energy.
-            long double sum_p_all = 0.0L, sum_s_all = 0.0L, sum_sid2_all = 0.0L, sum_pid2_all = 0.0L;
+            // Guarded bulk-only bounded anisotropic (s_u, s_v) Symmetric Dirichlet pre-scaling on
+            // Tier-2 Tutte seeds: removes aspect-ratio distortion (e.g. jagged-crack barrel
+            // rectangles) without letting crushed det~1e-13 boundary triangles trigger global area
+            // blow-up. Both area scale (relative to physical 3D area) and per-axis ratios are
+            // bounded, and candidates must preserve positivity and strictly reduce bulk energy.
             long double sum_p_blk = 0.0L, sum_s_blk = 0.0L, sum_sid2_blk = 0.0L, sum_pid2_blk = 0.0L;
+            double total_area_3d = 0.0, total_area_uv = 0.0;
+            std::vector<std::uint8_t> is_bulk(nf, 0);
             std::size_t n_blk = 0;
             bool stats_ok = true;
             for (std::size_t fi = 0; fi < nf; ++fi) {
@@ -6837,52 +6840,83 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                 const auto [a, b, c, d] = t.jacobian(uv);
                 const double det = a * d - b * c;
                 if (!(det > 0.0 && std::isfinite(det))) { stats_ok = false; break; }
+                total_area_3d += 0.5 * t.area2;
+                total_area_uv += 0.5 * t.area2 * det;
                 const double p_v = a * a + b * b;
                 const double s_v = c * c + d * d;
                 const double r_v = a * c + b * d;
                 const double major = std::sqrt(std::max(0.0, 0.5 * (p_v + s_v + std::hypot(p_v - s_v, 2.0 * r_v))));
                 const double minor = major > 0.0 ? det / major : 0.0;
-                const long double w = static_cast<long double>(t.area2);
-                const long double p_ld = static_cast<long double>(p_v);
-                const long double s_ld = static_cast<long double>(s_v);
-                const long double id2 = 1.0L / (static_cast<long double>(det) * static_cast<long double>(det));
-                sum_p_all += w * p_ld;
-                sum_s_all += w * s_ld;
-                sum_sid2_all += w * s_ld * id2;
-                sum_pid2_all += w * p_ld * id2;
-                if (minor >= 1e-2) {
+                if (minor >= 0.05 && major <= 20.0 && std::isfinite(minor) && std::isfinite(major)) {
+                    const long double w = static_cast<long double>(t.area2);
+                    const long double p_ld = static_cast<long double>(p_v);
+                    const long double s_ld = static_cast<long double>(s_v);
+                    const long double id2 = 1.0L / (static_cast<long double>(det) * static_cast<long double>(det));
                     sum_p_blk += w * p_ld;
                     sum_s_blk += w * s_ld;
                     sum_sid2_blk += w * s_ld * id2;
                     sum_pid2_blk += w * p_ld * id2;
+                    is_bulk[fi] = 1;
                     ++n_blk;
                 }
             }
-            if (stats_ok) {
-                const double cur_e = compute_energy(uv);
-                double best_e = cur_e;
-                double best_su = 1.0, best_sv = 1.0;
-                std::vector<UV> cand_uv(nv);
-                auto try_scale = [&](long double sp, long double ss, long double ssid2, long double spid2) {
-                    if (!(sp > 0.0L && ss > 0.0L && ssid2 > 0.0L && spid2 > 0.0L &&
-                          std::isfinite(sp) && std::isfinite(ss) &&
-                          std::isfinite(ssid2) && std::isfinite(spid2))) return;
-                    const double su = std::clamp(static_cast<double>(std::pow(ssid2 / sp, 0.25L)), 0.05, 20.0);
-                    const double sv = std::clamp(static_cast<double>(std::pow(spid2 / ss, 0.25L)), 0.05, 20.0);
-                    if (!std::isfinite(su) || !std::isfinite(sv) || !(su > 0.0 && sv > 0.0)) return;
-                    for (std::size_t i = 0; i < nv; ++i) cand_uv[i] = {su * uv[i][0], sv * uv[i][1]};
-                    if (!(min_minor_sv(cand_uv) >= 1e-12)) return;
-                    const double ce = compute_energy(cand_uv);
-                    if (std::isfinite(ce) && ce < best_e) {
-                        best_e = ce;
-                        best_su = su;
-                        best_sv = sv;
+            if (stats_ok && n_blk * 2 >= nf &&
+                sum_p_blk > 0.0L && sum_s_blk > 0.0L && sum_sid2_blk > 0.0L && sum_pid2_blk > 0.0L &&
+                std::isfinite(sum_p_blk) && std::isfinite(sum_s_blk) &&
+                std::isfinite(sum_sid2_blk) && std::isfinite(sum_pid2_blk)) {
+                auto compute_bulk_energy = [&](const std::vector<UV>& uvs) -> double {
+                    long double e_sum = 0.0L;
+                    long double w_sum = 0.0L;
+                    for (std::size_t fi = 0; fi < nf; ++fi) {
+                        if (!is_bulk[fi]) continue;
+                        const AlignTri& t = tp[fi];
+                        const auto [a, b, c, d] = t.jacobian(uvs);
+                        const double det = a * d - b * c;
+                        if (!(det > 0.0 && std::isfinite(det))) return std::numeric_limits<double>::infinity();
+                        const long double f2 = static_cast<long double>(a * a + b * b + c * c + d * d);
+                        const long double det_ld = static_cast<long double>(det);
+                        const long double w = static_cast<long double>(t.area2);
+                        e_sum += w * f2 * (1.0L + 1.0L / (det_ld * det_ld));
+                        w_sum += w;
                     }
+                    return (w_sum > 0.0L && std::isfinite(e_sum))
+                               ? static_cast<double>(e_sum / w_sum)
+                               : std::numeric_limits<double>::infinity();
                 };
-                if (std::isfinite(cur_e)) {
-                    try_scale(sum_p_all, sum_s_all, sum_sid2_all, sum_pid2_all);
-                    if (n_blk > 0) try_scale(sum_p_blk, sum_s_blk, sum_sid2_blk, sum_pid2_blk);
-                    if (best_e < cur_e) {
+                const double su_raw = static_cast<double>(std::pow(sum_sid2_blk / sum_p_blk, 0.25L));
+                const double sv_raw = static_cast<double>(std::pow(sum_pid2_blk / sum_s_blk, 0.25L));
+                const double cur_bulk_e = compute_bulk_energy(uv);
+                if (std::isfinite(su_raw) && std::isfinite(sv_raw) && su_raw > 0.0 && sv_raw > 0.0 &&
+                    std::isfinite(cur_bulk_e)) {
+                    const double s_area_ref =
+                        (total_area_uv > 0.0 && total_area_3d > 0.0 &&
+                         std::isfinite(total_area_uv) && std::isfinite(total_area_3d))
+                            ? std::clamp(std::sqrt(total_area_3d / total_area_uv), 0.5, 2.0)
+                            : 1.0;
+                    const double s_geo = std::sqrt(su_raw * sv_raw);
+                    double best_bulk_e = cur_bulk_e;
+                    double best_su = 1.0, best_sv = 1.0;
+                    std::vector<UV> cand_uv(nv);
+                    auto try_cand = [&](double su, double sv) {
+                        su = std::clamp(su, 0.25, 4.0);
+                        sv = std::clamp(sv, 0.25, 4.0);
+                        if (!std::isfinite(su) || !std::isfinite(sv) || !(su > 0.0 && sv > 0.0)) return;
+                        for (std::size_t i = 0; i < nv; ++i) cand_uv[i] = {su * uv[i][0], sv * uv[i][1]};
+                        if (!(min_minor_sv(cand_uv) >= 1e-12)) return;
+                        if (!std::isfinite(compute_energy(cand_uv))) return;
+                        const double be = compute_bulk_energy(cand_uv);
+                        if (std::isfinite(be) && be < best_bulk_e) {
+                            best_bulk_e = be;
+                            best_su = su;
+                            best_sv = sv;
+                        }
+                    };
+                    if (std::isfinite(s_geo) && s_geo > 0.0) {
+                        const double s_geo_clamped = std::clamp(s_geo, 0.5 * s_area_ref, 1.5 * s_area_ref);
+                        try_cand(su_raw * (s_geo_clamped / s_geo), sv_raw * (s_geo_clamped / s_geo));
+                        try_cand(su_raw / s_geo, sv_raw / s_geo);
+                    }
+                    if (best_bulk_e < cur_bulk_e) {
                         for (auto& pt : uv) {
                             pt[0] *= best_su;
                             pt[1] *= best_sv;
@@ -6891,7 +6925,7 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                             pt[0] *= best_su;
                             pt[1] *= best_sv;
                         }
-                        e_seed_cached = best_e;
+                        e_seed_cached = std::numeric_limits<double>::quiet_NaN();
                     }
                 }
             }

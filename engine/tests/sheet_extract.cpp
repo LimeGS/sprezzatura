@@ -6905,14 +6905,137 @@ void test_control17_lattice_out_and_stage2_and_chunk_index(const Path& dir) {
         jfa.align_weight = 0.0;
         jfa.umbilicus = {{0.0, 0.0, -1000.0}, {0.0, 0.0, 61000.0}};
         const auto jrep = flatten_fibre_aligned(jm, jn, jfa);
+        double jm_area_3d = 0.0;
+        for (const auto& f : jm.faces) {
+            const auto e1 = Vec{jm.vertices[f[1]][0] - jm.vertices[f[0]][0],
+                                jm.vertices[f[1]][1] - jm.vertices[f[0]][1],
+                                jm.vertices[f[1]][2] - jm.vertices[f[0]][2]};
+            const auto e2 = Vec{jm.vertices[f[2]][0] - jm.vertices[f[0]][0],
+                                jm.vertices[f[2]][1] - jm.vertices[f[0]][1],
+                                jm.vertices[f[2]][2] - jm.vertices[f[0]][2]};
+            const Vec cx = {e1[1] * e2[2] - e1[2] * e2[1],
+                            e1[2] * e2[0] - e1[0] * e2[2],
+                            e1[0] * e2[1] - e1[1] * e2[0]};
+            jm_area_3d += 0.5 * std::sqrt(cx[0] * cx[0] + cx[1] * cx[1] + cx[2] * cx[2]);
+        }
+        double ju_lo = 1e30, ju_hi = -1e30, jv_lo = 1e30, jv_hi = -1e30;
+        for (const auto& p : jm.uv) {
+            ju_lo = std::min(ju_lo, p[0]);
+            ju_hi = std::max(ju_hi, p[0]);
+            jv_lo = std::min(jv_lo, p[1]);
+            jv_hi = std::max(jv_hi, p[1]);
+        }
+        const double j_bbox_area = (ju_hi - ju_lo) * (jv_hi - jv_lo);
         check(jrep.components == 1 && jrep.flipped_faces == 0 &&
-                  jrep.stretch_median < 0.15 && jrep.aspect_error_p95 < 0.20,
+                  jrep.stretch_median < 0.15 && jrep.aspect_error_p95 < 0.20 &&
+                  j_bbox_area > 0.5 * jm_area_3d && j_bbox_area < 4.0 * jm_area_3d,
               "control17 jagged tall holed scroll failed: comps=" + std::to_string(jrep.components) +
                   " flips=" + std::to_string(jrep.flipped_faces) +
                   " med=" + std::to_string(jrep.stretch_median) +
-                  " aspect95=" + std::to_string(jrep.aspect_error_p95));
+                  " aspect95=" + std::to_string(jrep.aspect_error_p95) +
+                  " bbox_ratio=" + std::to_string(j_bbox_area / std::max(1.0, jm_area_3d)));
+
+        // Regression for bulk-only bounded (s_u, s_v) pre-scaling: reuse control10a(overhang)'s
+        // Tier-2 hole-capped Tutte mesh (!used_poisson_seed) plus a true ~1e-4-aspect sliver
+        // boundary triangle flush along the bottom edge of face 0 (zero orphan vertices), and
+        // confirm the sheet does NOT inflate globally.
+        {
+            const std::size_t nx = 36, ny = 36;
+            const double sp = 10.0;
+            Mesh sm;
+            sm.vertices.reserve(nx * ny + 1);
+            for (std::size_t iy = 0; iy < ny; ++iy) {
+                for (std::size_t ix = 0; ix < nx; ++ix) {
+                    const double x0 = static_cast<double>(ix) * sp;
+                    const double y0 = static_cast<double>(iy) * sp;
+                    const double dx = x0 - 175.0;
+                    const double dy = y0 - 175.0;
+                    const double env = std::exp(-(dx * dx + dy * dy) / (2.0 * 18.0 * 18.0));
+                    const double x = x0 + (iy == 18 ? 45.0 : 0.0) * std::sin(dx / 8.0) * env;
+                    const double z = (iy == 18 ? 55.0 : 4.0) * env;
+                    sm.vertices.push_back({x, z, y0});
+                }
+            }
+            auto is_hole_cell = [](std::size_t ix, std::size_t iy) {
+                if (ix >= 6 && ix <= 9 && iy >= 6 && iy <= 9) return true;
+                if (ix >= 24 && ix <= 27 && iy >= 8 && iy <= 11) return true;
+                if (ix >= 10 && ix <= 13 && iy >= 24 && iy <= 27) return true;
+                return false;
+            };
+            for (std::size_t iy = 0; iy + 1 < ny; ++iy) {
+                for (std::size_t ix = 0; ix + 1 < nx; ++ix) {
+                    if (is_hole_cell(ix, iy)) continue;
+                    const std::size_t a = iy * nx + ix;
+                    const std::size_t b = iy * nx + ix + 1;
+                    const std::size_t c = (iy + 1) * nx + ix + 1;
+                    const std::size_t d = (iy + 1) * nx + ix;
+                    sm.faces.push_back({a, b, c});
+                    sm.faces.push_back({a, c, d});
+                }
+            }
+            // Attach a flush ~1e-4-aspect sliver triangle along bottom edge {va, vb} of face 0.
+            const std::size_t va = sm.faces[0][0];
+            const std::size_t vb = sm.faces[0][1];
+            const Vec pa = sm.vertices[va];
+            const Vec pb = sm.vertices[vb];
+            const double edge_len = std::sqrt((pb[0] - pa[0]) * (pb[0] - pa[0]) +
+                                              (pb[1] - pa[1]) * (pb[1] - pa[1]) +
+                                              (pb[2] - pa[2]) * (pb[2] - pa[2]));
+            const Vec vc = {0.5 * (pa[0] + pb[0]),
+                            0.5 * (pa[1] + pb[1]),
+                            0.5 * (pa[2] + pb[2]) - std::max(1e-3, 1e-4 * edge_len)};
+            sm.faces.push_back({vb, va, sm.vertices.size()});
+            sm.vertices.push_back(vc);
+            std::vector<Vec> sn(sm.vertices.size(), {0.0, 0.0, 0.0});
+            double sm_area_3d = 0.0;
+            for (const auto& f : sm.faces) {
+                const Vec e1 = {sm.vertices[f[1]][0] - sm.vertices[f[0]][0],
+                                sm.vertices[f[1]][1] - sm.vertices[f[0]][1],
+                                sm.vertices[f[1]][2] - sm.vertices[f[0]][2]};
+                const Vec e2 = {sm.vertices[f[2]][0] - sm.vertices[f[0]][0],
+                                sm.vertices[f[2]][1] - sm.vertices[f[0]][1],
+                                sm.vertices[f[2]][2] - sm.vertices[f[0]][2]};
+                const Vec cx = {e1[1] * e2[2] - e1[2] * e2[1],
+                                e1[2] * e2[0] - e1[0] * e2[2],
+                                e1[0] * e2[1] - e1[1] * e2[0]};
+                sm_area_3d += 0.5 * std::sqrt(cx[0] * cx[0] + cx[1] * cx[1] + cx[2] * cx[2]);
+                for (std::size_t vi : f) {
+                    sn[vi][0] += cx[0];
+                    sn[vi][1] += cx[1];
+                    sn[vi][2] += cx[2];
+                }
+            }
+            for (auto& n : sn) {
+                const double ln = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+                if (ln > 1e-12) { n[0] /= ln; n[1] /= ln; n[2] /= ln; }
+            }
+            FibreAlignOptions sfa;
+            sfa.iterations = 80;
+            const auto srep = flatten_fibre_aligned(sm, sn, sfa);
+            double su_lo = 1e30, su_hi = -1e30, sv_lo = 1e30, sv_hi = -1e30;
+            for (const auto& p : sm.uv) {
+                su_lo = std::min(su_lo, p[0]);
+                su_hi = std::max(su_hi, p[0]);
+                sv_lo = std::min(sv_lo, p[1]);
+                sv_hi = std::max(sv_hi, p[1]);
+            }
+            const double s_bbox_area = (su_hi - su_lo) * (sv_hi - sv_lo);
+            check(!srep.used_poisson_seed && srep.components == 1 && srep.flipped_faces == 0 &&
+                      srep.stretch_median < 0.15 && srep.stretch_p95 < 0.35 &&
+                      s_bbox_area > 0.5 * sm_area_3d && s_bbox_area < 4.0 * sm_area_3d,
+                  "control17 sliver boundary triggered global UV blow-up: poisson=" +
+                      std::to_string(srep.used_poisson_seed) +
+                      " flips=" + std::to_string(srep.flipped_faces) +
+                      " med=" + std::to_string(srep.stretch_median) +
+                      " p95=" + std::to_string(srep.stretch_p95) +
+                      " bbox_ratio=" + std::to_string(s_bbox_area / std::max(1.0, sm_area_3d)));
+            std::cout << "control17 sliver Tier-2 PASS: poisson=" << srep.used_poisson_seed
+                      << " med=" << srep.stretch_median << " p95=" << srep.stretch_p95
+                      << " bbox_ratio=" << (s_bbox_area / std::max(1.0, sm_area_3d)) << "\n";
+        }
         std::cout << "control17 PASS: lattice_out (happy/crash/reject), range parity, ChunkMinMaxIndex parallel parity, jagged tall scroll (med="
-                  << jrep.stretch_median << ", aspect95=" << jrep.aspect_error_p95 << ")\n";
+                  << jrep.stretch_median << ", aspect95=" << jrep.aspect_error_p95 << ", bbox_ratio="
+                  << (j_bbox_area / std::max(1.0, jm_area_3d)) << ")\n";
     }
 }
 

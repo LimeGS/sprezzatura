@@ -10068,6 +10068,20 @@
           "check_fast": "FAIL at first check sources (active tree drift studio, pre-existing on origin/main 153d44d from 86e5c3e/286d999 modifying studio/ without refreshing provenance/studio.json); checks after sources not reached"
         },
         "independent_diff_review": "Round 1 (Independent Scientific Diff Reviewer): CHANGES_REQUESTED (0 critical, 0 data races, 0 math defects; 3 Important hardening items + actionable Nits resolved). Round 2 (Round 2 Scientific Diff Reviewer): APPROVE."
+      },
+      "sheet_extract_tutte_prescale_bulk_guard": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "fix/sheet-extract-vast-perf-robustness",
+        "baseline_commit": "987b008",
+        "summary": "Fixed 400x UV area blow-up on Tier-2 Tutte seeds observed on real 210 mm PHerc1447 turn_-0082 (su=sv=20.0 driven by ~200 crushed boundary triangles yielding 158218x317398 px > kStitchedMaxPixels). Restricted closed-form anisotropic (s_u, s_v) Symmetric Dirichlet pre-scaling sums and acceptance to well-conditioned bulk faces (minor >= 0.05 && major <= 20.0, requiring n_blk*2 >= nf), anchored area scaling to physical 3D area via s_area_ref=clamp(sqrt(total_area_3d/total_area_uv),0.5,2.0) with s_geo clamped to [0.5,1.5]*s_area_ref and per-axis clamps [0.25,4.0], evaluated both bounded optimal and pure area-preserving candidates requiring min_minor_sv >= 1e-12 and finite full compute_energy, updated both uv and apex_uv, and reset e_seed_cached to NaN. Trade-off note: compute_bulk_energy is unweighted Symmetric Dirichlet (omitting align_weight/border_weight terms). Added Tier-2 overhang sliver boundary regression (!used_poisson_seed) and bbox_ratio bounds in control17.",
+        "tests": {
+          "release_cuda_and_unit_tests": "PASS (Release + CUDA 13.5 sm_75, -DWF_WERROR=ON, 0 warnings; workflow-sheet_extract 17.35 s: control17 sliver Tier-2 PASS poisson=0 med=0.0511571 p95=0.320714 bbox_ratio=1.08244, jagged tall scroll med=0.00127083 aspect95=0.00190805 bbox_ratio=1.14432; workflow-surface_cuda 2.42 s; real PHerc1447 turn_-0082 on Vast.ai 68963143 passed flattening and row-striped GPU raster under 1 GiB VRAM, Stage-2 sheet_lock in progress)",
+          "docs_spec_bench_checks": "PASS (spec-check, spec-selftest 20 tests, docs-audit 0 errors / 43 advisory findings, bench-check)",
+          "check_fast": "FAIL at first check sources (active tree drift studio, pre-existing on origin/main from 86e5c3e/286d999 modifying studio/ without refreshing provenance/studio.json); checks after sources not reached"
+        },
+        "independent_diff_review": "Bulk Pre-Scale Diff Reviewer: Round 1 CHANGES_REQUESTED (production math PASS; test setup fixes requested), Round 2 APPROVE."
       }
     }
   }

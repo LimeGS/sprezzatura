@@ -1,4 +1,4 @@
-// Prepare a disposable MkDocs source tree without changing the checkout.
+// Prepare the temporary documentation source tree without changing the checkout.
 #include "docs_audit.hpp"
 
 #include <cctype>
@@ -17,6 +17,13 @@ const fs::path root = fs::current_path();
 const fs::path archive = "migration/status-history.md";
 const string repo = "https://github.com/LimeGS/sprezzatura/";
 const string cli = "d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2";
+// Last integrated tree before the comparison pages were removed.
+const string comparisons = "96e138a5f56aa31302bd81628b1c676ce1371262";
+const std::set<string> archived_guides = {
+    "docs/migration/catalog.md", "docs/migration/golden-cpu.md",
+    "docs/migration/operation-replay.md", "docs/migration/science-inventory.md",
+    "docs/migration/validation.md", "docs/guides/operations/remote-cpu.md",
+};
 const string auxiliary = "c5ec3d119280508e00774d982c7fabbbadad0b45";
 const std::set<string> retired = {
     "tests/unit/ci_runner_test.py", "tests/unit/gpu_launcher_test.py",
@@ -74,6 +81,9 @@ string destination(const fs::path& source, const string& url, const string& revi
         return "status-history.md" + suffix;
 
     auto relative = repository_path(target, source);
+    if (source == archive && (archived_guides.contains(relative) ||
+        (relative == "docs/migration/isolated-products.md" && suffix == "#hosted-cpu-dependency-cache")))
+        return repo + "blob/" + comparisons + "/" + quote(relative) + suffix;
     if (relative == "docs" || relative.starts_with("docs/")) return url;
     if (source == archive && !fs::exists(target)) {
         static const auto paths = moves();

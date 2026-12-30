@@ -1,7 +1,8 @@
 PYTHON ?= python3
 .PHONY: help doctor affected sources-check check-fast parity verify-pilot test-native test-packages bench bench-stages bench-report
 help:
-	@echo "spec-check spec-trace spec-selftest docs-audit docs-check docs-site"
+	@echo "spec-check spec-trace spec-selftest docs-audit docs-check docs-site docs-serve"
+	@echo "docs-audit-test docs-portal-test docs-ui-test docs-browser-test docs-ste docs-examples docs-notebooks docs-real-ct [BUILD=build/cpp]"
 	@echo "See README.md and docs/migration/qualification.md. PLAN=1 prints a campaign without running it."
 	@echo "doctor affected sources-check check-fast test-native parity verify-pilot"
 	@echo "test-packages OUT=... | bench LOCK=... OUT=... | bench-report OUT=..."
@@ -35,23 +36,44 @@ build/repo/docs-site: tools/repo/docs_site.cpp $(DOCS_OBJECTS)
 build/repo/docs-audit-test: tests/unit/docs_audit_test.cpp $(DOCS_OBJECTS)
 build/repo/docs-audit build/repo/docs-site build/repo/docs-audit-test:
 	@$(CXX) $(CPPFLAGS) $(CXXFLAGS) $(DOCS_FLAGS) $(LDFLAGS) $^ $$(pkg-config --libs libxml-2.0) -o $@
+.PHONY: docs-examples docs-real-ct docs-notebooks docs-portal-test docs-serve docs-ste
+STE_PDF ?= build/ste/issue9.pdf
+docs-ste:
+	@$(PYTHON) python/sprezzatura/ste_audit.py "$(STE_PDF)"
+docs-serve:
+	@test -f build/site/index.html || { echo "Run make docs-site first."; exit 1; }
+	@$(PYTHON) -m http.server "$(or $(PORT),8735)" --bind 127.0.0.1 --directory build/site
+docs-examples:
+	@PYTHON="$(PYTHON)" bash tests/integration/docs_examples.sh "$(or $(BUILD),build/cpp)"
+docs-real-ct:
+	@test -n "$(OUT)" || { echo "Set OUT to a new private path outside Git."; exit 1; }
+	@$(PYTHON) python/sprezzatura/real_ct_preview.py --out "$(OUT)" --build "$(or $(BUILD),build/release)" $(if $(CT_SITE),--site "$(CT_SITE)")
+docs-notebooks: docs-portal-test
+	@PYTHON="$(PYTHON)" bash tests/integration/docs_notebooks.sh "$(or $(BUILD),build/cpp)"
+docs-portal-test:
+	@$(PYTHON) python/sprezzatura/generate_commands.py --check
+	@$(PYTHON) python/sprezzatura/tests/portal_checks.py
+	@$(PYTHON) python/sprezzatura/tests/ct_data_checks.py
+	@$(PYTHON) python/sprezzatura/tests/ste_checks.py
 docs-audit: build/repo/docs-audit
 	@$<
-docs-audit-test: build/repo/docs-audit-test build/repo/docs-site
+docs-audit-test: build/repo/docs-audit-test build/repo/docs-site docs-portal-test
 	@$<
 	@bash tests/unit/docs_site_test.sh
-# Build the engine API reference into build/docs/api. Any undocumented public symbol fails.
+# Build the engine API reference and fail on configured Doxygen warnings.
 docs-check:
 	@command -v doxygen >/dev/null || { echo "docs-check needs Doxygen 1.9 or later"; exit 1; }
 	@mkdir -p build/docs
 	@doxygen docs/Doxyfile
-# Build the Pages site into build/site: docs/ with MkDocs, the API reference under reference/.
-# Install the tools first: pip install --require-hashes -r docs/requirements.txt
-docs-site: docs-check docs-audit build/repo/docs-site
+# Build the static Fumadocs portal and keep the generated C++ reference under reference/.
+.PHONY: docs-ui-test docs-browser-test
+docs-ui-test:
+	@$(PYTHON) python/sprezzatura/tests/article_checks.py
+	@node --test tools/docs-ui/tests/*.test.mjs
+docs-browser-test:
+	@cd tools/docs-ui && node node_modules/playwright/cli.js test
+docs-site: docs-check docs-audit build/repo/docs-site docs-portal-test docs-ui-test
 	@PYTHON="$(PYTHON)" bash tools/repo/docs_site.sh
-	@rm -rf build/site/reference
-	@cp -R build/docs/api build/site/reference
-	@build/repo/docs-audit --site build/site
 include tools/repo/specs.mk
 
 check-fast verify-pilot: spec-check spec-selftest

@@ -18,13 +18,18 @@ The only accepted sources begin with
 `https://vesuvius-challenge-open-data.s3.amazonaws.com/` and identify an
 array directory without a trailing slash. The fetcher requests all objects
 from the listed HTTPS host. Redirects, query parameters, credentials in the URL
-and arbitrary hosts are unsupported. An offline build can verify previously
-staged outputs. The current [transport](../../../engine/src/workflow/fetch.cpp)
-uses `curl_multi` with HTTP/2 over TLS, persistent keep-alive connections,
-512 KiB socket buffers, `Content-Length` pre-allocation, up to 32 concurrent
-chunk transfers (tunable via `WF_FETCH_CONCURRENCY` in `1..128`), transient
-retry with exponential backoff on network/429/5xx errors, parallel SHA-256
-verification and disk publishing, and batched directory `fsync`. It sets a
+and arbitrary hosts are unsupported.
+
+An offline build can verify previously
+staged outputs. The [transport](../../../engine/src/workflow/fetch.cpp) uses `curl_multi` with HTTP/2 over TLS.
+It keeps connections open, uses 512 KiB socket buffers and reserves space according to `Content-Length`.
+
+By default, it transfers up to 32 chunks concurrently.
+To change this limit, set `WF_FETCH_CONCURRENCY` to an integer in `1..128`.
+The transport retries transient network errors and HTTP 429 or 5xx responses with exponential backoff.
+It verifies SHA-256 digests and publishes files to disk in parallel.
+It batches directory `fsync` calls.
+It sets a
 15-second connection timeout and a 300-second total timeout per object, and
 accepts only HTTP status 200.
 
@@ -60,17 +65,18 @@ separate.
 
 ## Publication and recovery
 
-Use a fresh destination under a trusted private parent on Linux or macOS.
+Use a new destination under a trusted private parent on Linux or macOS.
 An interrupted run retains verified objects in an adjacent, manifest-bound
 cache. Repeat the same request. The fetcher verifies cached objects
-before reuse. It fetches missing objects only in online mode. A hash
-mismatch stops the request. The operation never overwrites an existing
-destination. For a damaged cache, preserve its contents for diagnosis.
+before reuse.
+
+It fetches missing objects only in online mode. A hash
+mismatch stops the request. The operation does not overwrite an existing
+destination. For a damaged cache, keep its contents for diagnosis.
 Stage the same request under a new parent.
 
 The fetcher publishes the crop by atomic rename. The directory includes
-the normalized manifest in `FETCH.json`. Repeating the request on an existing output
-checks its receipt, exact inventory and every hash without downloading
-anything. Treat the directory and its manifest as immutable. The arrays
+the normalized manifest in `FETCH.json`. If the output exists, the same request checks its receipt, exact inventory and each hash.
+It does not download data again. Treat the directory and its manifest as immutable. The arrays
 reader can load local data outside this fetcher, so authenticate the
-manifest independently before trusting the provenance it records.
+manifest independently before you trust its provenance record.

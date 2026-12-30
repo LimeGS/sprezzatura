@@ -9,7 +9,8 @@ The [schema](../../../schemas/events.json) defines each record.
 
 A command that takes `--output DIR` and can change it writes `DIR.events.jsonl` beside that path.
 The file stays outside the workflow directory. Receipts, hashes and `verify` exclude it.
-`status`, `verify`, `plan`, `doctor`, `hash`, `inspect`, `verify-tifxyz`, `monitor`, `report` and `mcp` write no log.
+`status`, `verify`, `plan`, `doctor`, `hash`, `inspect`, `verify-tifxyz`, `monitor`, `report`, `logs` and `mcp` write no log.
+
 A [worker](../../ref/native-worker.md) attempt that starts work writes `OUTPUT.events.jsonl` beside the job output inside its workspace.
 Its `command` member has the prefix `worker`. A refused assignment, `cancel` and the verification jobs write no log.
 
@@ -22,18 +23,19 @@ Its `command` member has the prefix `worker`. A refused assignment, `cancel` and
 | `SPREZZATURA_DISK_FREE_MIN` | Smallest accepted free fraction of the output filesystem. Zero disables the check. | 0.10 |
 | `SPREZZATURA_MEMORY_USED_MAX` | Largest accepted used fraction of host memory. Zero disables the check. | 0.90 |
 | `SPREZZATURA_RESIDUAL_RISING` | Consecutive residual increases that trigger a warning. Zero disables the check. | 5 |
-| `SPREZZATURA_GPU_IDLE_SECONDS` | Longest accepted time with every GPU below 5 % utilization. Zero disables the check. | 600 |
+| `SPREZZATURA_GPU_IDLE_SECONDS` | Maximum time with all GPUs below 5 % utilization. Zero disables the check. | 600 |
 | `SPREZZATURA_NVML` | Path of the NVIDIA management library | `libnvidia-ml.so.1` |
 | `SPREZZATURA_LOG_LEVEL` | Minimum severity for structured `log` records (`DEBUG`, `INFO`, `WARN`, `ERROR`, `CRITICAL`, `OFF`) | `INFO` |
 | `SPREZZATURA_LOG_STDERR` | Minimum severity mirrored to standard error in formatted text (`OFF`, `DEBUG`, `INFO`, `WARN`, `ERROR`, `CRITICAL`) | `OFF` |
 | `SPREZZATURA_LOG_FILE` | Optional human-readable text mirror file (`off`, `auto` for `DIR.log`, or an explicit path) | `off` |
 
 The command rejects an invalid value before it starts work.
-Keep the log in place while a process uses it. If you retain only the end
+Keep the log in place while a process uses it. If you keep only the end
 of a stopped log, numbering continues after the highest retained start.
 Concurrent processes share a short file lock while they assign the next
 attempt and append its start record. Other records can interleave.
 Group records by `run_id` and `attempt` before you check sequence numbers.
+
 The monitor shows the highest attempt number. The report keeps the
 first error in file order even when several attempts are active.
 If the lock stays busy for two seconds, the command reports a warning and
@@ -43,11 +45,12 @@ The log file has mode 0600. It contains host names and absolute paths. Keep it p
 
 ## Read a record
 
-Each line is one JSON object. The writer appends each record with one `write` call.
-A killed process therefore leaves complete lines. A full disk can cut the last line.
+Each complete line contains one JSON object. The writer retries short writes.
+An interruption or a full disk can leave a partial line. A write failure can disable logging.
 A reader MUST skip a line that is not a complete JSON object.
 
-Every record has `v`, `run_id`, `attempt`, `event` and standard severity `level` (`DEBUG`, `INFO`, `WARN`, `ERROR` or `CRITICAL`). All records also carry UTC millisecond `time`; all records except `crash` also carry `seq` and monotonic `elapsed_s`.
+Every record has `v`, `run_id`, `attempt`, `event` and standard severity `level` (`DEBUG`, `INFO`, `WARN`, `ERROR` or `CRITICAL`). Each record includes `time` in UTC milliseconds. All records except `crash` also include `seq` and monotonic `elapsed_s`.
+
 `run_id` identifies the log file history. `attempt` counts invocations on that file, starting at 1.
 `seq` restarts at zero in each attempt. `time` is UTC. `elapsed_s` uses a monotonic clock.
 A stage record names its `stage`.
@@ -67,10 +70,12 @@ A stage record names its `stage`.
 | `run.end` | `status`, `result`, `exit_code`, `seconds` | The invocation ended. |
 
 `run.end` reports `ok`, `incomplete`, `signal` or `error`. `result` repeats the status that the command printed, such as `COMPLETE` or `PAUSED`.
-An attempt without `run.end` or `crash` was killed or lost power.
+If both `run.end` and `crash` are absent, check the host and process ID before you restart.
+The process can still be active. Logging can also fail before the process ends.
 
-Current progress stages are `field` for prepared session iterations, `windows` for windows of one global sweep and `sweeps` for completed global sweeps.
-The `sweeps` record carries the global relative residual. Other stages report start and end only.
+The `field` stage can report prepared session or resident iterations.
+The `windows` stage counts windows in a global sweep. The `sweeps` stage reports completed sweeps and the global relative residual.
+Other progress stages include `prepare.blocks`, `scroll.tiles`, `sheets`, `fibres`, `fetch`, `winding` and `infer_tiles`.
 
 ## Interpret the watchdog
 
@@ -92,10 +97,10 @@ A `recovered` record ends the episode of `stall`, `residual_rising`, `disk_low`,
 
 The watchdog loads the NVIDIA management library when the driver provides it. A host without it reports no `gpus` member.
 Each `gpus` entry has `index`, `utilization` from 0 to 1, `memory_used_bytes` and `memory_total_bytes`.
-The counters cover every visible device, including devices that this run does not use.
+The counters cover each visible device, including devices that this run does not use.
 `gpu_idle` reports a cost. Its `action` is always `none`.
 
-With `SPREZZATURA_WATCHDOG=stop`, every other warning requests the same cooperative pause as a `STOP` file.
+With `SPREZZATURA_WATCHDOG=stop`, each other warning requests the same cooperative pause as a `STOP` file.
 The run then pauses at its next supported boundary and keeps its committed work.
 A process that never reaches a boundary cannot pause itself. Use the heartbeat age to detect this case.
 
@@ -144,6 +149,7 @@ The standalone command reports the complete text in its `error` record and on st
 
 Memory counters use `/proc` and exist on Linux only. GPU counters need the NVIDIA management library.
 The CUDA plugin and the cuDSS library still limit their own error text to their buffer size.
+
 The imported Python command and Studio do not write or read this format.
 A reused process identifier on the same host can hide a `lost` attempt.
 A log that cannot open is reported on standard error. The work continues without a log.
@@ -156,7 +162,7 @@ Standard error reads `sprezzatura: CLASS error: MESSAGE`. The exit code stays 1.
 | Class | Meaning | Action |
 | --- | --- | --- |
 | `resource` | Out of memory, disk space, quota or file descriptors | Free the resource, then resume. |
-| `io` | Another system or file error, with errno text and the path when known | Check the path and the device. |
+| `io` | Another system or file error, with errno text and the path when known | Examine the path and the device. |
 | `input` | A rejected argument, recipe or input | Correct the input. |
 | `failure` | Any other failure | Read the message. |
 

@@ -1,7 +1,7 @@
 # Freeze a candidate evaluation split
 
 Supply geometry and source identifiers. Omit labels, predictions and scores.
-Use the same coordinate frame for all inputs. Choose one command.
+Use the same coordinate frame for all inputs. Select one command.
 
 ```sh
 sprezzatura split-fibres --config fibres.json --output fibres
@@ -30,6 +30,7 @@ Replace the example digest with the digest of your AFV file. The command
 records the supplied digest. It cannot verify the AFV bytes from this input.
 Shared source pairs link fibres transitively. Calibration families and missing
 lineage stay in training. Each family uses its maximum length for stratification.
+
 The defaults are `seed=20261012` and `reserved_fraction=0.2`.
 The quota applies to families in each stratum. A small stratum can reserve none.
 

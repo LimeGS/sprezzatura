@@ -4,7 +4,8 @@ For mixed precision and native deployment, see the [profile guide](native-precis
 
 Historical procedure. The current benchmark accepts only `winding` with
 compatible EMA weights and a trusted `SPREZZATURA_NN_CHECKPOINT_SHA256`.
-The published weights in the examples below are retired and rejected.
+The retired winding weights in the examples are unavailable for current runs.
+Normal inference accepts [pinned Qual V2](native-networks.md#qual-v2).
 
 For Winding, pass `--surface-input scaled` (default) or `--surface-input raw`
 to compare each precision with BF16 on the same input scale. Use the
@@ -16,6 +17,7 @@ Use a [native build](native-networks.md) with `WF_NN` enabled.
 Build the [offline tools](native-precision.md#build-the-offline-tools). Supply one raw unsigned byte
 cube per file in ZYX order with X contiguous. All cubes must have the same side.
 Qual accepts multiples of 64. Winding accepts multiples of 16 from 32.
+
 The default device is CPU. Pass `--device cuda:0` for a CUDA build with BF16 support.
 
 ```sh
@@ -46,13 +48,14 @@ or GPU memory estimates.
 - Qual uses E4M3FN on the 74 encoder and decoder stage convolutions.
   The scale is the maximum absolute value divided by 448 per output channel
   for weights and per input tensor for activations. The stem, transposed
-  convolutions, biases, normalisation and segmentation head stay unchanged.
+  convolutions, biases, normalization and segmentation head stay unchanged.
 - Winding uses the EMA parameters and scaled CT input. Each of ten blocks
   rounds QKV, FC1 and FC2. The FP32 tensor scale is the absolute maximum
   divided by 2688. Each group of 16 consecutive reduction channels uses the
   E4M3FN rounding of its absolute maximum divided by six times that scale.
-  The data use E2M1. Rows are output channels or tokens. Other projections,
-  attention, decoder and refinement keep their original precision.
+
+    The data use E2M1. Rows are output channels or tokens. Other projections,
+    attention, decoder and refinement keep their original precision.
 
 Both formats saturate and use nearest-even rounding. Zero blocks map to zero.
 The backend stores the reconstructed operands in its usual format. CPU BF16
@@ -65,8 +68,11 @@ the accumulation order of hardware FP4 or FP8 kernels.
 Dice compares thresholded maps with BF16 (probability at least 0.5).
 Two empty masks give null. The Qual byte metric counts absolute differences
 above one level after rounding to 0–255. Winding metrics use the fixed BF16
-band mask. Phase error is in turns. Wrapped error removes the nearest integer
+band mask.
+
+Phase error is in turns. Wrapped error removes the nearest integer
 at each voxel. Level changes compare the nearest integers without alignment.
+
 The angle ignores normal sign. Empty bands omit phase and axis statistics.
 The report measures agreement with BF16. It cannot establish accuracy against
 labels or count sheet changes in reconstructed surfaces.
@@ -98,5 +104,5 @@ matched the native stream and surface-maps references on the first cube.
 | 70/35/35 | 0.061% | 0.00573 | 0.00573 | 0.225° |
 
 The median integer offset was zero in each window. These crops are smaller
-than the usual inference windows. They do not establish behaviour on a full
+than the usual inference windows. They do not establish behavior on a full
 scroll, CUDA agreement, or a speedup.

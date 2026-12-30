@@ -7,8 +7,15 @@ stage=$PWD/build/repo/docs-site
 revision=$(git rev-parse HEAD)
 repo=https://github.com/LimeGS/sprezzatura
 archive=migration/status-history.md
+comparison=$repo/blob/96e138a5f56aa31302bd81628b1c676ce1371262/docs
 
 "$stage" "$tmp/actual" "$revision"
+for target in migration/{catalog,golden-cpu,operation-replay,science-inventory,validation}.md \
+              guides/operations/remote-cpu.md migration/golden-cpu.md#private-linux-ci \
+              migration/golden-cpu.md#portable-numerical-comparison \
+              migration/isolated-products.md#hosted-cpu-dependency-cache; do
+    grep -Fq "]($comparison/$target)" "$tmp/actual/$archive"
+done
 cmp docs/specification.lock.json "$tmp/actual/specification.lock.json"
 grep -Fq '](status-history.md)' "$tmp/actual/migration/STATUS.md"
 grep -Fq '](STATUS.md)' "$tmp/actual/$archive"
@@ -48,7 +55,8 @@ EOF
 
     mkdir -p build/repo
     ln -s "$stage" build/repo/docs-site
-    cp "$OLDPWD/mkdocs.yml" .
+    mkdir -p tools/docs-ui
+    cp "$OLDPWD/tools/docs-ui/navigation.yml" tools/docs-ui/
     if PYTHON=false bash "$OLDPWD/tools/repo/docs_site.sh"; then exit 1; fi
     if compgen -G 'build/repo/docs-site.*' >/dev/null; then exit 1; fi
 

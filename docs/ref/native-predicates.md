@@ -16,18 +16,18 @@ or `commands.classify_predicates(config=..., output=...)`. For example:
 ```
 
 In Studio, bind `batch.npy` to a revision and start `classify-predicates`.
-Read `codes.npy` in input order. Check the `codes_sha256` digest.
+Read `codes.npy` in input order. Examine the `codes_sha256` digest.
 
 | Mode | Input columns |
 | --- | --- |
-| `Predicate::coverage` | 0–2 point XYZ, 3–5 origin, 6 coordinate scale, 7–9 box minimum, 10–12 box maximum, 13–14 interval for squared half extent, 15 radius |
+| `Predicate::coverage` | 0–2 point XYZ, 3–5 origin, 6 coordinate scale. 7–9 box minimum, 10–12 box maximum. 13–14 interval for squared half extent, 15 radius. |
 | `Predicate::orientation` | 0–8 triangle XYZ, 9 scale, 10–12 spacing XYZ, 13–20 scalar corner values in ZYX order with X fastest |
 | `Predicate::contact` | 0–8 first triangle XYZ, 9–17 second triangle XYZ, 18–20 shared vertex flags in first triangle order |
 
 The vector contains one signed byte per row. For coverage and orientation,
 1 means that the condition holds, 0 means that it fails and −1 means unresolved.
 The contact filter can rule out a forbidden intersection with 0.
-Use an exact predicate for every unresolved result. Never count −1 as success.
+Use an exact predicate for each unresolved result. Do not count −1 as success.
 An unsupported floating point environment or invalid batch causes an exception.
 
 This API uses the pinned CPU kernel in the source distribution. CUDA acceleration

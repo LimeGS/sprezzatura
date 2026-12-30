@@ -3,6 +3,7 @@
 The C++ coordinator reads local NPY or Zarr v2 CT, computes the sampling
 windows, owns borders and validates products. A trusted external provider
 loads a checkpoint once per invocation. The model environment is optional.
+
 For a single aligned model window see [infer](native-infer.md).
 Use the native executable and a trusted provider. Start with a new
 private output directory. The following example uses a resident grid.
@@ -22,8 +23,10 @@ Start with a [native CT recipe](../../tutorials/native-workflow.md). Supply expl
 `grid.shape_zyx`, `grid.origin_xyz`, `grid.spacing_xyz`, calibration and
 frame. Add a required top-level `inference_tiles` object. Set it to `{}`
 to use the defaults. The CT and inference grid share one sampling pitch.
+
 Optional `ct.lo` and `ct.hi` select half-open ZYX bounds. Set the grid
 origin to the first retained sample and its shape to the selected size.
+
 The coordinator reads through a single crop reader. It can hash an entire
 large input several times for integrity.
 
@@ -49,8 +52,7 @@ width and stride. The optional numeric `invalid_value` masks CT samples
 by setting the predicted probability to zero.
 
 The C++ writer packages `surface_prob`, `phase`, `normal_xyz` and
-`embedding` as uncompressed NPZ members, validates their contents and
-retains the FP16 embeddings supplied by the external batch provider. The
+`embedding` as uncompressed NPZ members. It checks their contents and keeps the FP16 embeddings supplied by the external batch provider. The
 [historical manifest](../field/native-winding-import.md) is
 `complete/winding_tiles.json`. The consumer computes feather weights
 and aligns normal and phase signs across overlapping windows. Inference
@@ -75,7 +77,9 @@ produces a boolean validity map.
 Use `--model fibre-maps` with a trusted batch provider that implements
 the Qual map protocol. This option applies to `infer-tiles` only. It uses
 128-sample windows with 48-sample cores. Only `invalid_value` is optional
-in `inference_tiles` for this model and `sd2`. The coordinator checks the
+in `inference_tiles` for this model and `sd2`.
+
+The coordinator checks the
 checkpoint identity before reuse. Qual additionally writes
 `complete/qual.npy` with two trailing fibre channels in vertical and
 horizontal order. Native reconstruction uses the assembled presence map
@@ -102,14 +106,15 @@ Qual inference reports `qual_fibres` in its result and receipt.
   indicates too many nodes for native fibre tracing.
   Inference still exports the probabilities and retains the fibre descriptor
   in the primary configs. Reconstructing with those configs fails explicitly.
-  Select a CT region within the limits, or request surface observations
-  alone by passing the separate `prepare_presence_only` path
-  (`complete/prepare-presence-only.json`) to `scroll prepare`.
-  Tracing a crop changes the origin of the pooling grid and local coverage.
+
+    Select a CT region in the permitted range.
+    Alternatively, you can request only surface observations.
+    To do this, give `scroll prepare` the separate `prepare_presence_only` path (`complete/prepare-presence-only.json`).
+    Tracing a crop changes the origin of the pooling grid and local coverage.
 
 For a cropped prediction, the result and receipt also include `ct_grid`
-for the original CT. Copy this geometry to the [volume](../../tutorials/native-volume.md)
-when using that CT for projection. The prediction grid origin is the
+for the source CT. If you use that CT for projection, copy this geometry to
+the [volume](../../tutorials/native-volume.md). The prediction grid origin is the
 physical position of the first selected voxel.
 
 ## Publication and recovery
@@ -122,19 +127,20 @@ and model, input and metadata checks.
 | --- | --- | --- |
 | Running | Create `frozen/STOP`. | The coordinator checks for the stop request during processing. |
 | `PAUSED` | Remove the marker. Repeat the original command. | The coordinator rechecks committed tiles and sampled CT digests. |
-| Interrupted window or final assembly | Preserve the tile workspace. Retry with the original inputs. | The coordinator recomputes missing windows and can rebuild final maps from retained tiles. |
-| `PREDICTED` | Repeat with the original executable, provider, recipe, CT and checkpoint available. | The coordinator verifies the completed batch without launching the model. |
+| Interrupted window or final assembly | Keep the tile workspace. Retry with the initial inputs. | The coordinator recomputes missing windows and can rebuild final maps from retained tiles. |
+| `PREDICTED` | Repeat with the original executable, provider, recipe, CT and checkpoint available. | The coordinator verifies the completed batch. It does not start the model. |
 
 Reconstruction of frozen maps requires neither checkpoint nor provider.
 Keep the CT in place for surface sampling.
 
 Every completed batch produces `complete/prepare.json` with the grid and frozen
 prediction descriptors, including any Qual fibre channels.
-The additional `complete/recipe.json` can preserve CPU solver and surface
+The additional `complete/recipe.json` can keep CPU solver and surface
 settings. It requires at most 22,369,621 nodes. For `fibre-maps`, the
 limit is 16,777,216 nodes with at least four samples on each axis.
 Outside the applicable range, omit `solver` and `surface` in this command.
 Pass `complete/prepare.json` to `scroll prepare` for bounded preparation.
+
 Select a solver within its documented grid and memory limits. Prediction batches
 are limited to 16,384 windows. The host retains one model window at a
 time plus validation buffers, per-window metadata and one decoded CT
@@ -147,7 +153,8 @@ Use a trusted executable and model environment. The provider inherits
 the caller's permissions. Arguments are the model name, device, absolute
 checkpoint, private staging directory, and `--tiles`. The coordinator sends one ASCII `P` per staged crop over a private
 duplex socket on file descriptor zero. The provider reads `ct.npy`.
-After closing every NPY output, the provider replies with one ASCII `Y`
+
+After the provider closes each NPY output, it replies with one ASCII `Y`
 over the same socket. It exits successfully when the host
 closes the socket. Winding adds `embedding.npy` with ZYX and trailing
 feature channels to the [single-window outputs](native-infer.md).

@@ -1,15 +1,15 @@
 # Native field solves from Python
 
 `sprezzatura.field.solve_field` runs the [field ABI](../../engine/include/wf/field.h)
-in the current process. The caller supplies an entire grid or an already
+in the current process. The caller supplies an full grid or an already
 restricted block. Each successful call returns a new NumPy field and a JSON-compatible
-solver receipt. The caller owns both outputs. The solver writes no
+solver receipt. The caller owns the two outputs. The solver writes no
 checkpoints. For durable WFROWS1 sessions see
 [the prepared SDK](sdk.md).
 
 For restartable scientific checkpoints, use the
 [native block workflow](../guides/field/native-sweeps.md). For a resident
-field, choose the linear solve below or the
+field, select the linear solve below or the
 [Schwarz and nonlinear solvers](#other-in-memory-cpu-solvers).
 
 ## CPU example
@@ -52,12 +52,16 @@ The positional parameters follow the historical Core field API. The
 [SDK entry point](../specs/sdk.md) defaults to `dtype="float64"` and
 `preconditioner="jacobi"`.
 Jacobi accepts `dtype="float32"` on CPU and CUDA. The SDK returns an FP64
-array in both modes to preserve the original hard values. In FP32 mode
+array in the two modes to keep the initial hard values.
+
+In FP32 mode
 the free values are exact widenings of FP32 iterates. The receipt's `dtype`
-identifies iteration precision. The solver checks the original system's
+identifies iteration precision. The solver checks the initial system's
 residual in FP64, including at zero budget. See [FP32 Jacobi](field-cpu.md#fp32-jacobi).
 FP64 CPU solves also support [AMG, spectral, geometric and automatic selection](../explanation/field-preconditioners.md).
-CUDA accepts Jacobi and resident FP64 geometric solves. The SDK rejects other precisions, a prepared
+CUDA accepts Jacobi and resident FP64 geometric solves.
+
+The SDK rejects other precisions, a prepared
 workspace, `return_tensor=True` and kernel overrides. It keeps the requested
 device and propagates failures. The former Core Python wrapper is not part of
 this checkout.
@@ -70,7 +74,8 @@ and `relations.solve_with_relations` accept `prepared=None` and
 - `target_xyz` has shape `(Z, Y, X, 3)`. The last axis gives the X, Y and Z
   components of a physical gradient. Use the same length unit for spacing
   and the gradient denominator. For calibrated CT, use raw field units per
-  micrometre and XYZ spacing in micrometres. `weights` has shape `(Z, Y, X)`.
+  micrometre and XYZ spacing in micrometres.
+- `weights` has shape `(Z, Y, X)`.
   Weights and the three XYZ spacings must be strictly positive. Spacing
   defaults to `(1, 1, 1)`.
 - Optional `pairs` is an integer array of shape `(M, 2)` in flat C-order
@@ -79,9 +84,8 @@ and `relations.solve_with_relations` accept `prepared=None` and
 - `constraints` accepts `sprezzatura.restrict.StencilConstraints(nodes, coefficients, shape_zyx, weights=1, targets=0, groups=None)`.
   Supply integer node indices and real coefficients in matching row-by-slot arrays.
   The host library folds repeated nodes into the first occupied slot. It rejects
-  a sum that cannot be represented exactly in binary64. Historical
-  `QuadraticConstraints` and `StencilConstraints` objects remain accepted.
-  Stencils must match the whole input grid. The host engine restricts them
+  a sum that cannot be represented exactly in binary64. The host library also accepts historical `QuadraticConstraints` and `StencilConstraints` objects.
+- Stencils must match the whole input grid. The host engine restricts them
   to that grid and produces a sparse CSR matrix. A group
   label of -1 keeps the absolute row target. Every other group eliminates
   its own weighted mean, including members with no local coefficients.
@@ -96,14 +100,15 @@ and `relations.solve_with_relations` accept `prepared=None` and
 
   Python and recipe callers MUST supply `pairs` when setting a weight,
   including zero. An empty pair array represents zero rows. In the C ABI
-  `pair_count` is explicit and the scalar weight applies to every row;
-  a count of zero gives no penalty. The same rule applies to an empty C++
-  pair array. Python treats `None` as omitted. Supply a finite ZYX reference
+  `pair_count` is explicit and the scalar weight applies to each row.
+  A count of zero gives no penalty. The same rule applies to an empty C++
+  pair array.
+- Python treats `None` as omitted. Supply a finite ZYX reference
   even for zero penalty. Python expands a scalar penalty to the nodal shape.
 - `fixed` is a ZYX array with finite values at hard anchors and NaN at
   free nodes. `reference_weight` can be a nonnegative scalar or a ZYX array.
   Hard anchors take precedence in the gauge receipt, then a positive
-  reference penalty, then absolute constraints. All active terms remain
+  reference penalty, then absolute constraints. All active terms stay
   in the objective. If none fixes the constant mode, flat node 0 is fixed
   to zero. A finite ZYX `initial` supplies the free starting values.
 - Integer and floating-point values in NumPy arrays, nested sequences and
@@ -112,7 +117,7 @@ and `relations.solve_with_relations` accept `prepared=None` and
   a solve. Leave their buffers unchanged until the call returns.
   The ABI uses contiguous host storage, so noncontiguous data and
   device tensors require staging.
-  Budget memory for the entire local problem and the solver workspace.
+  Budget memory for the full local problem and the solver workspace.
 
 The solver compares the recomputed free residual norm with
 `rtol * residual_scale`. The scale equals the reduced right-hand-side norm
@@ -134,9 +139,8 @@ can change low bits and the number of iterations relative to Core.
 
 ## Request an absolute error bound
 
-Pass a finite positive `field_atol` to `solve_field` on FP64 CPU to require a
-[bound on the maximum algebraic error](field-cpu.md#optional-absolute-field-error-bound)
-in field units. The SDK reports convergence only when the returned field
+On an FP64 CPU, `solve_field` accepts a [bound on the maximum algebraic error](field-cpu.md#optional-absolute-field-error-bound) in field units.
+To require this bound, pass a finite positive `field_atol`. The SDK reports convergence only when the returned field
 meets both the residual criterion and this bound. If the residual test
 passes but the bound fails, `info["reason"]` is `"field_accuracy"`.
 `info["field_error_bound"]` is `None` when no finite bound is available.
@@ -151,19 +155,21 @@ calibration.
 
 ## Other in-memory CPU solvers
 
-Both entry points use `WF_SOLVER_LIBRARY` and return a NumPy field and
-receipt. Budget for the whole field in memory. Both accept `field_atol`.
+The two entry points use `WF_SOLVER_LIBRARY` and return a NumPy field and
+receipt. Budget for the whole field in memory. Each entry point accepts `field_atol`.
 All three solvers accept `[]` or an empty integer array of shape `(0,)`
 or `(0, 2)` for `pairs`. Floating-point and boolean arrays are invalid
 even with zero rows or zero weight.
 
 - `sprezzatura.schwarz.solve_schwarz` runs flexible CG with one eight-color
   Schwarz sweep per outer step. Set `chunk` and `halo` explicitly. A
-  multi-block field needs a positive halo. Local solves default to AMG
-  and accepts `local_preconditioner="auto"`, `"geometric"` or `"jacobi"`. The optional coarse space uses trilinear interpolation
+  multi-block field needs a positive halo. Local solves default to AMG.
+  You can also select `local_preconditioner="auto"`, `"geometric"` or `"jacobi"`.
+- For Schwarz, the optional coarse space uses trilinear interpolation
   or aggregation. Set `coarse_factor=None` to disable it. This solver
-  accepts discrete pairs and fixed values. By default the host returns the
-  entire residual history in one call. If you request a Python progress
+  accepts discrete pairs and fixed values.
+- For Schwarz, the host returns the
+  full residual history in one call by default. If you request a Python progress
   callback, allow space for a snapshot of the target, weights and pins.
   Reusing input buffers in a callback cannot change the certified objective.
   Use `solve_field` for continuous
@@ -171,8 +177,8 @@ even with zero rows or zero weight.
 - `sprezzatura.relations.solve_with_relations` accepts CSR constraints,
   a positive `robust_delta` for Huber loss and ungrouped `separation` rows
   for soft lower bounds. C++ updates the weights and active set, then checks
-  stationarity of the original objective. Inspect `info["converged"]` even
-  when `info["inner_converged"]` is true. The error bound needs a persistent
+  stationarity of the initial objective. Even if `info["inner_converged"]` is true,
+  examine `info["converged"]`. The error bound needs a persistent
   quadratic anchor or a translation-invariant objective.
 
 The former Core Python wrappers are not part of this checkout. These SDK
@@ -194,16 +200,18 @@ To adapt the CPU example, omit `field_atol` and the bound assertion,
 keep Jacobi and use `device="cuda:0"` or another visible ordinal.
 `"cuda"` means `"cuda:0"`. The receipt records `backend="native"`, the
 resolved device, `kernel` (`native-cpu-v1` or `native-cuda-v1`) and
-`library_sha256`. CUDA block workflows require both library paths.
+`library_sha256`. CUDA block workflows require the two library paths.
+
 Standalone CUDA solves use the host library for stencil restriction and
 constraint gauge checks. Plain CUDA array solves can run with the device
-library alone. Keep loaded files immutable and restart the process when
-replacing a build.
+library alone. Do not change loaded files. After you replace a build,
+restart the process.
 
 Before reserving a GPU, `library_digest("cuda:0", probe=False)` hashes the
 configured file without loading the library. It cannot verify device
 availability. After admission, `library_digest("cuda:0")` exercises a
 two-node solve on that device. The first solve also performs this probe.
+
 Use `library_digest("cuda:0", dtype="float32")` to exercise the FP32
 entry point. Missing symbols fail the request. The process caches a
 successful probe per loaded library, device and precision.

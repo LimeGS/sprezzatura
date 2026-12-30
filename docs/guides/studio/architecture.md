@@ -31,4 +31,4 @@ deployment. Its Docker socket, parser snapshot and CLI image variables are
 historical. Do not mount the socket or install that CLI for this stack.
 Treat [wiki examples](../../../studio/docs/wiki/Home.md) and
 [design plans](../../../studio/docs/superpowers/) as historical sources.
-Retain them for reproducing their original revisions.
+Keep them for reproducing their original revisions.

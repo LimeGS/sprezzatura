@@ -7,23 +7,28 @@ Save the following recipe as `split.json` beside the original OBJ.
 ```
 
 Run `sprezzatura split-charts --config split.json --output parts`.
-Choose a new output directory. This command groups faces that share edges.
+Select a new output directory. This command groups faces that share edges.
+
 Each large component splits at the median along the principal direction of
-its triangle centres. The command finds connected components again after
+its triangle centers. The command finds connected components again after
 each split. The command stops if it needs more than the configured chart
 count or depth. The maximum values are eight charts and three cuts per path.
 
 Read `CHARTS.json`. Each numbered directory has a disk mesh, `faces.npy` and
 `vertices.npy`. The arrays map local indices to original indices. Seams can
-duplicate vertices. Each source face appears once unless optional filtering is
+duplicate vertices.
+
+Each source face appears once unless optional filtering is
 enabled. The full source mesh and the edge index must fit in RAM. Tied
 eigenvalues can change the cuts.
 
 Optional keys `max_stretch` (> 0) and `min_chart_faces` (>= 1) prune bridge
-necks and small islands before export. The command detaches nonmanifold pinch
-vertices into local corner fans, computes per-face LSCM distortion on each
-chart, excises faces above `max_stretch` over up to four rounds, and drops
-components below `min_chart_faces`. When either key is set, `CHARTS.json` adds
+necks and small islands before export. The command separates nonmanifold pinch vertices into local corner fans.
+It computes the LSCM distortion of each face on each chart.
+
+In up to four rounds, it removes faces with distortion above `max_stretch`.
+It drops components with fewer than `min_chart_faces` faces.
+When either key is set, `CHARTS.json` adds
 `excised_faces` and `dropped_faces`. Without them, `CHARTS.json` does not change.
 
 [Fit each disk](native-disk.md) and verify the UV maps before use.
@@ -34,7 +39,7 @@ partition uses a face budget. It cannot guarantee a distortion limit unless
 ## Check face ownership at median ties
 
 The cut uses the order in the [CLI atlas](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/src/winding_field/surface_atlas.py).
-For triangle centres that vary on two coordinate axes, the solver uses
+For triangle centers that vary on two coordinate axes, the solver uses
 the two-dimensional covariance directly. It rounds the first projection
 product and fuses the second product with the addition. It orders exact
 ties by source face ID. A one-ulp change can separate an isolated face
@@ -51,7 +56,9 @@ The historical independent comparison used archived Python wheels against a
 compiled executable. It is no longer part of this checkout. It added a
 disconnected island to the perforated grid and checked the three coordinate
 planes, a reflection and a curved grid. It compared the ordered face IDs,
-per-corner source IDs and XYZ positions exactly. It verified the receipt
+per-corner source IDs and XYZ positions exactly.
+
+It verified the receipt
 digests against the published files. Repeated eigenvalues in three
 dimensions and arbitrary near-ties remain outside this evidence. A matching
 partition does not establish physical sheet identity or the absence of

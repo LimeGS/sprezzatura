@@ -50,14 +50,14 @@ surface="$work/scan/run/render/data/tifxyz"
 printf 'Image path %s\n' "$surface/layers/0001.tif"
 ```
 
-**Check the result.** Both `demo` and `verify` report `"status":"COMPLETE"`.
+**Examine the result.** The `demo` and `verify` commands report `"status":"COMPLETE"`.
 The `verify-tifxyz` command reports `"status":"PASS"`. All three commands exit with code 0.
 
 Open the printed path in a TIFF viewer that supports 32-bit floating-point images.
-The demo image is 21 pixels wide and 20 pixels high. Zoom in to inspect it.
+The demo image is 21 pixels wide and 20 pixels high. Zoom in to examine it.
 The middle image samples the surface itself.
 The other two images sample the scan 1.5 µm to either side.
-Copy the temporary directory to permanent storage if you need the files later.
+If you must keep the files, copy the temporary directory to permanent storage.
 
 | File in the demo | What it contains |
 | --- | --- |
@@ -81,15 +81,15 @@ The `plan` command lists the stages. The `run` command writes a separate result.
 
 For a new scan, use a separate recipe and an unused output path.
 Keep the inputs and recipe unchanged during the run.
-Check the geometry against the original CT data before you interpret a flat image.
+Compare the geometry against the source CT data before you interpret a flat image.
 
 ## Use your own scan
 
-Check the calibration before you run the solver. Use XYZ for physical coordinates and ZYX for array indices.
+Examine the calibration before you run the solver. Use XYZ for physical coordinates and ZYX for array indices.
 Use micrometres for spacing and offsets in a native recipe.
 If the inputs use different grids, [align the maps](../guides/models/native-resample.md) first.
 The demo settings apply only to the synthetic scan.
-Check the [size and algorithm limits](native-workflow.md#scope-and-remaining-work) before you process a complete scroll.
+Examine the [size and algorithm limits](native-workflow.md#scope-and-remaining-work) before you process a complete scroll.
 
 For a complete example, follow [From a calibrated CT to a verified sheet](native-volume.md).
 For a small real scan, [replay the PHerc0139 crop](native-real-crop.md).
@@ -98,13 +98,13 @@ For a small real scan, [replay the PHerc0139 crop](native-real-crop.md).
 
 | Symptom | Action |
 | --- | --- |
-| The command rejects `demo`. | Use `build/cpp/sprezzatura` from the repository root. Check the executable with `build/cpp/sprezzatura doctor`. |
-| The output directory already exists. | Choose a new path. To continue the same job, follow the [resume procedure](native-workflow.md#solve-stop-and-resume). |
+| The command rejects `demo`. | Use `build/cpp/sprezzatura` from the repository root. Examine the executable with `build/cpp/sprezzatura doctor`. |
+| The output directory already exists. | Select a new path. To continue the same job, use the [resume procedure](native-workflow.md#solve-stop-and-resume). |
 | Workflow verification exits with code 3. | The workflow is paused. Read `reason` and `last_stage` in the JSON result. |
-| Prepared solver verification exits with code 2. | The solver has not converged. Check the iteration budget and [session settings](../ref/native.md). |
-| The result says `"physical_review":"unassessed"`. | Inspect the surface against the scan. File and numerical checks cannot establish physical sheet identity. |
+| Prepared solver verification exits with code 2. | The solver has not converged. Examine the iteration budget and [session settings](../ref/native.md). |
+| The result says `"physical_review":"unassessed"`. | Compare the surface with the scan. File and numerical checks cannot establish physical sheet identity. |
 
 For general help, [open an issue](https://github.com/LimeGS/sprezzatura/issues/new).
 Include the Git revision, command, platform, exit code and a redacted diagnostic.
 Keep scans, coordinates, credentials, model weights and bulk results out of Git.
-Follow the [security policy](https://github.com/LimeGS/sprezzatura/blob/main/SECURITY.md).
+Obey the [security policy](https://github.com/LimeGS/sprezzatura/blob/main/SECURITY.md).

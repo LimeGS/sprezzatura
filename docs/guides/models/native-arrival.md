@@ -5,7 +5,7 @@ a set of seeds. Reversing a director leaves the result unchanged. This CPU
 reference solver keeps the grid in memory. Use it on a bounded region.
 
 Save a recipe such as `arrival.json`. Paths are relative to the recipe.
-Use NPY files or Zarr v2 arrays. Choose a new output directory under an
+Use NPY files or Zarr v2 arrays. Select a new output directory under an
 existing parent directory outside all input arrays. Supply direct input paths.
 The solver rejects a symbolic link at the input path.
 
@@ -55,8 +55,8 @@ sprezzatura solve-arrival --config arrival.json --output trial
 
 ## Read the results
 
-Open `trial/receipt.json` first. Check `converged` before using the field.
-A complete update must preserve the set of reachable nodes and change
+Open `trial/receipt.json` first. Before you use the field, examine `converged`.
+A complete update must keep the set of reachable nodes and change
 each finite value by at most `tolerance`. The defaults allow 500 iterations
 and an absolute change of 0.00001. If the iteration limit is reached first,
 the command publishes the last estimate with `converged` set to false.

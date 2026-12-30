@@ -53,9 +53,9 @@ byte-exact rollback generation with the SDK. Never point a standalone solver
 directly at a historical scientific directory.
 For a trusted, stopped pilot run make a private copy, retain the known-good
 generation ID and exact binary, and follow [native recovery](../ref/native.md).
-The tested procedure restored a paused CURRENT on a copy of a completed
-session, verified the paused field, resumed it and compared CURRENT and the
-published result with the original. A checksum cannot authenticate an untrusted writer.
+The test restored a paused CURRENT on a copy of a completed session.
+It verified the paused field and resumed the session.
+It compared CURRENT and the published result with the original. A checksum cannot authenticate an untrusted writer.
 
 To start a separate prepared trajectory from a saved generation, use
 [native restart](../ref/native.md#start-a-new-session-from-a-saved-generation).
@@ -140,10 +140,9 @@ requeue and experiment guards.
 ## Guarded execution
 
 The historical private delivery includes the preceding `3343ea1` Linux executable under
-`evidence/guarded`. Its upgrade check creates new test directories using the
-coupled fixture, duplicates each two-step session, resumes only that copy
-with the guarded executable, and verifies byte-identical final generations
-against the preceding executable. It then restores the earlier generation in
+`evidence/guarded`. The upgrade check creates test directories with the coupled fixture.
+It duplicates each two-step session and resumes only the copy with the guarded executable.
+It requires final generations identical in bytes to those from the preceding executable. It then restores the earlier generation in
 the copy. This covers PCG and width-four Schwarz on this fixture and platform.
 It gives no interchange guarantee for Python BlockStore or other architectures.
 On an interrupted notification, read a snapshot before requesting an absolute

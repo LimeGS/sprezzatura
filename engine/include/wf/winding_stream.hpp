@@ -10,7 +10,7 @@ namespace wf::flow {
 /// Infers the whole-scroll winding-surface window grid of a scroll plan
 /// (`<output>/winding-surface/PLAN.json`, written by `scroll plan
 /// --winding-inference scroll`). The host reads uint8 CT windows, skips air,
-/// and streams batches to one trusted PyTorch worker per device. Each worker
+/// and streams batches to one trusted model worker per device. Each worker
 /// reduces its windows to field nodes on the device and returns the tile
 /// archives. The host writes them, synchronises the tile signs over the whole
 /// grid, turns the grid outward and publishes `winding_tiles.json`. Completed

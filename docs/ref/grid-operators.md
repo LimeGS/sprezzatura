@@ -10,7 +10,7 @@ See the [grid contract](../specs/science.md#c-num-001-grid-operators-and-physica
 ## Weighted field
 
 `wf::GridOperator(shape, weights, pairs, lambda)` builds the unanchored
-operator from the historical Core field implementation. It retains edge
+operator from the historical Core field implementation. It keeps edge
 weights and nontrivial pairs. It borrows inputs for the duration of each call.
 Output vectors are independent. The span returned by `edge_weights()`
 belongs to the operator. The working set is resident.
@@ -29,16 +29,16 @@ components in field units per unit length. Multiplication by the step
 converts gradients into increments in field units.
 
 - `gradient(x)` returns forward index differences on nonperiodic edges. The
-  order is Z, Y, X, with ascending lower-node indices within each axis.
+  order is Z, Y, X, with ascending lower-node indices in each axis.
   Singleton axes have no edges. `adjoint(flux)` applies the transpose.
 - Edge weights are the arithmetic means of positive endpoint weights.
   `matvec(x)` applies the positive semidefinite weighted Laplacian and
   the pair penalty. An undirected pair contributes lambda times the
   endpoint difference with opposite signs. Duplicates count individually.
-  Self-pairs vanish. `diagonal()` includes both terms.
+  Self-pairs vanish. `diagonal()` includes the two terms.
 - `rhs(target_xyz, spacing_xyz)` averages the two physical gradient
-  targets along each edge, multiplies by that axis's positive spacing
-  and edge weight, then applies the adjoint.
+  targets along each edge. It multiplies the mean by the positive spacing on that axis and the edge weight.
+  Then it applies the adjoint.
 
 The graph has no gauge or reference term. A constant field lies in its null
 space. Supply a [gauge](field-cpu.md#input-and-gauge) to solve the system.
@@ -49,7 +49,7 @@ uses the native solver's overflow and underflow checks.
 ## Physical interpolation
 
 `wf::PhysicalGrid{shape, origin, spacing}` implements the historical
-point and constraint stencils one XYZ point at a time. Each axis requires at least two nodes and a final index at most
+point and constraint stencils one XYZ point at a time. Each axis requires a minimum of two nodes and a final index at most
 `2^53`. A point outside the physical domain, a nonfinite point, or missing
 support for a nonzero corner gives `std::nullopt`. The optional boolean
 mask is flat ZYX. The last grid node uses the preceding cell. A physical
@@ -58,9 +58,8 @@ point one representable step outside the boundary stays invalid.
 `point_stencil` returns eight flat indices and coefficients, with Z as
 the fastest corner bit. `interpolate` uses these coefficients and returns
 `std::nullopt` for a nonfinite contributing field value or result.
-`constraint_stencil` uses the binary64 `2^-53` lattice, retaining at least
-one unit per positive coefficient and assigning the remainder to the first
-largest corner. This gives an exact unit sum for observation rows.
+`constraint_stencil` uses the binary64 `2^-53` lattice.
+It keeps at least one unit per positive coefficient and assigns the remainder to the first largest corner. This gives an exact unit sum for observation rows.
 
 ## Reproduction
 

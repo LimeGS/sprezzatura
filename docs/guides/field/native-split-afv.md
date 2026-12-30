@@ -8,9 +8,9 @@ source voxels. It does not clip or resample a curve.
 
 1. Close the AFV writer. Checkpoint any pending SQLite journal before
    you copy the archive. Keep the input files unchanged during the split.
-2. Check the [AFV frame and calibration](native-afv.md). If the file
-   has no embedded frame, supply the same geometry file for the split
-   and for each subsequent tile import.
+2. Examine the [AFV frame and calibration](native-afv.md). If the file
+   has no embedded frame, supply a geometry file for the split.
+   Use that same file for each subsequent tile import.
 3. Save a recipe such as `split.json`. Relative file paths start in the
    recipe directory. Each box contains a low corner and a high corner.
    Specify both in **XYZ micrometres** in the scan frame.
@@ -30,13 +30,13 @@ source voxels. It does not clip or resample a curve.
 
    Omit `geometry` if the archive includes the required frame. Add
    `sha256` with a trusted digest to check the input archive. The default
-   margin is zero. Use a nonnegative margin to extend each face of every
+   margin is zero. Use a nonnegative margin to extend each face of each
    box. Tile IDs can contain up to 200 ASCII letters, digits, underscores,
    periods and hyphens. Do not use `.` or `..` as IDs.
 
 ## Run the split
 
-Choose a new directory in an existing local workspace. Provide temporary
+Select a new directory in an existing local workspace. Provide temporary
 space for a SQLite index, sorted rows and all output files. A fibre can
 occur in more than one tile.
 
@@ -54,6 +54,7 @@ generation to clip the actual curve.
 The example creates `west.afv`, `east.afv` and `SPLIT.json` together.
 The report lists the relative path, SHA-256 and fibre, point and block
 counts for each tile. A tile with no matching fibre has an empty archive.
+
 Each archive includes updated counts and `scroll_split` metadata. The
 command rebuilds the spatial index from points when the input has
 `block_bounds`. It preserves fibre and block columns and copies the

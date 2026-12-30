@@ -1,7 +1,7 @@
 # Measure fibre tracer quality
 
 Use the native `fibre-quality` command to compare the outputs of several fibre tracers on one region.
-The benchmark ranks the tracers by sheet jumps first. It reports every measurement next to the rank.
+The benchmark ranks the tracers by sheet jumps first. It reports each measurement next to the rank.
 Status: PROPOSED. No acceptance threshold is approved.
 
 ## Run it
@@ -51,7 +51,7 @@ Trace and reference positions map to the common frame as `xyz * scale + offset`.
 The field transform maps common XYZ positions to field XYZ indices.
 The crop includes its lower bounds and excludes its upper bounds.
 For `eval_fibers/`, the reader first converts the organisers' L0 points to level-2
-voxel centres using the `spiralfiteval` rule. It then applies the scale and XYZ
+voxel centers using the `spiralfiteval` rule. It then applies the scale and XYZ
 offset before cropping. Use `--voxel-um 9.6` for the 2.4 µm Paris 4 scan at level 2.
 
 ### Optional spiral fit
@@ -68,7 +68,9 @@ Pass the parent of `w000/`, `w001/`, …, each containing `x.tif`, `y.tif` and
 `z.tif`. If `meta.json` contains a non-null `grid_orientation`, the reader
 reverses columns. It also reverses rows when `z_direction_is_top_to_bottom`
 is false. For NPZ, use `--spiral-fit grids.npz` with `w000`, `w001`, … arrays
-of shape `(3, height, width)` in XYZ order. The reader skips `_spliced` grids.
+of shape `(3, height, width)` in XYZ order.
+
+The reader skips `_spliced` grids.
 `--field` takes precedence over `--spiral-fit`. Field transforms apply only to fields.
 
 The [projection](../../../benchmarks/fibre_quality/README.md#spiral-fit-reference)
@@ -90,10 +92,15 @@ Only intervals with labels at both ends contribute to labelled length.
 | Sheet | Consensus floor on the reference fibres | Reference and `--sheet-spacing` | Same consensus measure run on reference paths |
 | Geometry | Length, N50, curves of 1 mm or more, turns over 60° per metre | Nothing | hyper-fibre suspect-turn audit |
 
-A sheet jump is a change of more than half a wrap between the median winding over 30 voxels before a point and over 30 voxels after it.
+Compare the median winding over the 30 voxels before a point with the median over the 30 voxels after it.
+A difference greater than half a wrap indicates a sheet jump.
 An excursion shorter than 15 voxels moves neither median. Slow change along a jump-free piece counts as drift, with transition half-windows around jump events excluded from the linear fit.
 
-Consensus works without a field. A neighbour trace that crosses the scored trace gives the sheet direction, smoothed along the curve via parallel transport and a 5-tap Gaussian kernel, with neighbour offsets taken inside the cross-sectional slab around the normal plane and checked symmetrically in backward and forward windows.
+Consensus works without a field. A neighbouring trace that crosses the scored trace gives the sheet direction.
+The algorithm smooths this direction along the curve with parallel transport and a 5-tap Gaussian kernel.
+It measures neighbour offsets inside the cross-sectional slab around the normal plane.
+It checks the offsets symmetrically in backward and forward windows.
+
 When the scored trace jumps one sheet, its neighbours move by one sheet spacing along the normal.
 In the size-120 test scene with seed 3, consensus reports 18 jumps for 20 planted jumps.
 In the default demo with seed 0, it reports 44 for 43 planted jumps.
@@ -101,7 +108,7 @@ These aggregate counts do not establish recall. The demo reports no consensus ju
 
 The reference measurements use radius 2 voxels, ambiguity margin 1 voxel and sustained support 8 voxels.
 The re-seed check follows one chain along each reference fibre. It re-seeds when the chain is more than 10 voxels away.
-Distances use points resampled every 0.5 voxel. A distance can be up to 0.25 voxel too large.
+Distances use points at intervals of 0.5 voxel after resampling. A distance can be up to 0.25 voxel too large.
 
 ## Ranking
 
@@ -120,12 +127,12 @@ Values are rounded to two significant figures before sorting.
 ## Compare tracers on Paris 4
 
 The organisers' evaluation fibres are traced on the ESRF scan `20260411134726`.
-Run every tracer on that scan. Qual's published AFV of Paris 4 is on the DLS scan `20230205180739`.
+Run each tracer on that scan. Qual's published AFV of Paris 4 is on the DLS scan `20230205180739`.
 The registration between the two scans has residuals up to 51 µm, so do not score that AFV against these fibres.
 
-1. Download every `*.json` in `https://dl.ash2txt.org/datasets/spiral_datasets/PHercParis4/eval_fibers/` to `eval_fibers/`.
+1. Download each `*.json` in `https://dl.ash2txt.org/datasets/spiral_datasets/PHercParis4/eval_fibers/` to `eval_fibers/`.
 2. Copy a crop of level 2 (9.6 µm) of `PHercParis4/volumes/20260411134726-2.400um*.zarr` to a uint8 ZYX NPY file.
-   Choose the crop where the evaluation fibres are densest.
+   Select the crop where the evaluation fibres are densest.
 3. Run [`sprezzatura fibres`](../field/native-fibres.md) once per tracer on the crop. Use `spacing_xyz` 9.6.
    Set `tracer` and `sheet_lock` per tracer, for example `qual` without the lock, `qual` with the lock and `ridge`.
 4. Score the runs. `fibres.bin` holds indices of the cropped array, so offset them by the crop origin in XYZ.
@@ -137,7 +144,7 @@ build/quality/fibre-quality score \
   --reference eval_fibers/ --voxel-um 9.6 --sheet-spacing 11 --out score
 ```
 
-Check that the coverage of at least one tracer is well above zero before you read the rank.
+Make sure that the coverage of at least one tracer is well above zero before you read the rank.
 A coverage near zero means a wrong frame, offset or axis order.
 
 ### First result
@@ -173,11 +180,13 @@ Three faults changed the counts. Each fix has a check in `tests/integration/fibr
 ### Consensus on the human fibres
 
 Score the human fibres for consensus jumps, with the fibres of one tracer as their neighbours.
-On the first crop the human fibres gave 135 jumps per metre with `qual` as neighbours, and 145 to 168
-before the order fix with any of the four tracers. On the second crop they gave 206.
+On the first crop, the human fibres gave 135 jumps per metre with `qual` traces as neighbours.
+Before the order fix, the count ranged from 145 to 168 per metre across the four tracers.
+
+On the second crop the human fibres gave 206 jumps per metre.
 Of 37 jumps of one long ridge trace on human fibres, 28 had both window ends on the same human fibre.
 The consensus count therefore grows with the trace length that it can score.
-A tracer that cuts at every flagged jump scores few jumps and loses continuity and re-seeds.
+A tracer that cuts at each flagged jump scores few jumps and loses continuity and re-seeds.
 Use a winding field or a spiral fit for sheet jumps where one exists.
 
 ### Second result
@@ -220,6 +229,6 @@ Wall time per `ridge` run was 78 to 121 s.
 - A tracer and the field it is scored against can share an error. Prefer a labelling made without that tracer.
 - Consensus loses recall where many neighbours jump at the same place.
 - Consensus flags human fibres at 135 to 206 jumps per metre on Paris 4. Treat it as a relative count only.
-- The trace readers load the curves before applying `--crop`. Restrict large archives to a region first.
+- The trace readers load the curves before they apply `--crop`. Restrict large archives to a region first.
 - The native JSON reader accepts up to 16 MiB and 500,000 values per file.
   NPZ `chain_ids` and `family` accept numeric arrays or fixed-width NumPy Unicode.

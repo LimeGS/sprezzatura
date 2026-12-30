@@ -1,14 +1,13 @@
-"""In-process native workflow: every `sprezzatura` command through libsprezzatura.
+"""Run native catalogue commands in process through libsprezzatura.
 
-Set SPREZZATURA_LIBRARY to the libsprezzatura shared library built from the
-same revision. Each command takes the options of the executable as keyword
-arguments: ``keep_sweeps=2`` becomes ``--keep-sweeps 2`` and a flag such as
-``once=True`` becomes ``--once``. A ``config`` given as a mapping is written
-to a content-addressed JSON file in ``config_dir`` (default: the current
-directory), so relative input paths in it resolve from that directory, as for
-a file the caller writes. The engine refuses unknown configuration keys.
+Set SPREZZATURA_LIBRARY to the matching shared library.
+Use the executable for the mcp stdio server.
+The typed wrappers in :mod:`sprezzatura.commands` accept keyword arguments.
+For example, ``keep_sweeps=2`` becomes ``--keep-sweeps 2`` and ``once=True`` becomes ``--once``.
 
-Typed wrappers for each command live in :mod:`sprezzatura.commands`.
+The adapter saves a mapping in a content-addressed JSON file in ``config_dir``.
+The default is the current directory. Relative inputs resolve from that directory.
+The configuration reader determines which keys it accepts.
 """
 
 from __future__ import annotations
@@ -39,7 +38,20 @@ __all__ = [
     "run_words",
 ]
 
-_FLAGS = frozenset({"online", "once", "spiral", "stitch", "spill-rows", "sheet-lock", "audit", "keep"})
+_FLAGS = frozenset(
+    {
+        "audit",
+        "heartbeats",
+        "json",
+        "keep",
+        "once",
+        "online",
+        "sheet-lock",
+        "spill-rows",
+        "spiral",
+        "stitch",
+    }
+)
 _INVALID, _BUSY, _NO_MEMORY = -1, -2, -3
 
 

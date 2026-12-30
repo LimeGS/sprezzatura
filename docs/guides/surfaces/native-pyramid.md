@@ -15,8 +15,8 @@ sprezzatura decimate-obj --input surface.obj --factor 4 --output reduced
 
 The output contains `mesh.obj` and `DECIMATION.json`. A factor of 4 sets the
 target to one quarter of the original face count, rounded down to at least
-one face. A collapse can remove two faces. Check the actual count in
-`faces`. Use a smaller factor if the target requires a topology change.
+one face. A collapse can remove two faces. Examine the actual count in
+`faces`. If the target requires a topology change, use a smaller factor.
 
 The C++ function `wf::flow::decimate_mesh` takes an indexed mesh directly.
 It removes triangles at or below one millionth of the median triangle area
@@ -27,12 +27,13 @@ a mesh that needs fan repair.
 
 The method uses quadric error costs and checks each edge link and triangle
 orientation. Independent contractions run in deterministic rounds. The
-historical libigl QSlim implementation can choose different edges.
+historical libigl QSlim implementation can select different edges.
+
 The receipt records the target factor, source and output counts, repairs,
 sample count and distances in micrometres. The distance is from each sampled
 source vertex to the nearest output triangle. The check uses all source
 vertices up to 200,000 and evenly spaced vertex indices above that limit.
-Check `deviation_um.p99` and `deviation_um.max` against your error budget.
+Compare `deviation_um.p99` and `deviation_um.max` with your error budget.
 This sample cannot establish a bound on the entire surface.
 
 ## Build the image pyramid
@@ -56,9 +57,11 @@ The tile size can be 1 to 4096 pixels. Crop edge tiles to the image bounds.
 The reader checks chunk checksums, dimensions and the compressed pixel stream.
 
 Open `zoom/w.dzi` in a Deep Zoom viewer. Keep `zoom/w_files` beside it.
+
 The top level retains the original PNG bytes. Each lower level halves each
 dimension and rounds up. The filter uses grayscale and premultiplied alpha.
 Absent children contribute transparent pixels. Empty branches stay absent.
+
 The builder processes one parent tile at a time and keeps the occupied tile
 indices for the current and next levels. `PYRAMID.json` records the image
 dimensions, tile size and descriptor name.

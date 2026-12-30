@@ -2,10 +2,11 @@
 
 Use [ChunkLedger](../../../engine/include/wf/chunk_ledger.hpp) from `wf_workflow`.
 The first database operation loads the system SQLite 3 shared library.
+
 Keep the database on a local filesystem. Give each worker its own object and
 connection. Workers can use the same ledger file.
 Within one process, use a single SQLite implementation for each file.
-Close readers that use a different SQLite build before accessing the cache.
+Before you access the cache, close readers that use a different SQLite build.
 
 Bind one ledger to a single source, metadata identity and chunk grid.
 The caller checks that identity on resume. The historical `chunks(key, sha)`
@@ -37,20 +38,22 @@ ChunkPins consume(const Path& ledger, const EncodedReader& read) {
    bytes, call `record` directly.
 4. Return the captured map to the coordinator. Call `merge_pins` on the
    coordinator ledger. A changed digest for an existing key stops the merge.
-   Call `validate_used` with a fresh reader to recheck the recorded chunks.
+   Call `validate_used` with a new reader to recheck the recorded chunks.
 5. Publish the consuming result only after the operations succeed.
    Discard the result after any exception.
 
 Each capture charges the key length plus 192 bytes once per distinct key.
 The maximum capture and merge budget is 16 MiB. A batch commits after 128 new
 pins or when a new pin arrives after two seconds. It also commits at normal
-scope exit. A failure rolls back the open transaction. Earlier commits remain
+scope exit.
+
+A failure rolls back the open transaction. Earlier commits remain
 durable. Propagate exceptions out of the callback. Do not nest two captures
 or two batches.
 
 ## Check a partial export
 
-Call `verify_missing_ct` with the level receipt and a fresh reader.
+Call `verify_missing_ct` with the level receipt and a new reader.
 For each key in `unavailable_ct_chunks`, a confirmed absence or a missing-file
 error preserves the recorded status. Any returned payload invalidates it.
 Other errors propagate. These checks cover individual reads. They cannot

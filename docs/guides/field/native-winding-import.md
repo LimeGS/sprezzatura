@@ -25,7 +25,7 @@ requires neither an inference runtime nor a model checkpoint.
 
 ## Reproducible example
 
-In a build with testing enabled, choose a new output directory.
+In a build with testing enabled, select a new output directory.
 
 ```sh
 build/engine/tests/workflow_winding_import_test --fixture planar
@@ -50,11 +50,14 @@ A digest in this metadata does not authenticate a model or a sampling CT.
 Each item in `tiles` must provide a unique nonblank `id`, relative `path`,
 `sha256`, physical `origin_xyz` and `shape_zyx`. The optional per-tile
 `spacing_xyz` must agree with the grid. Paths stay beneath the manifest
-directory. Parent traversal and symlink components are rejected. The recipe
-pins the manifest and every archive. Tile extents start at two nodes
+directory. Parent traversal and symlink components are rejected.
+
+The recipe
+pins the manifest and each archive. Tile extents start at two nodes
 per axis. Tile origins must map to integer offsets within `1e-8` lattice
-units. Tiles must jointly cover every node. A tile must fit inside the
+units. Tiles must jointly cover each node. A tile must fit inside the
 prediction lattice unless the manifest supplies global `tile_signs`.
+
 Globally signed tiles require `grad_phi_xyz` and `feather`. The reader
 clips them to the lattice and skips disjoint tiles. A retained crop can
 be one node thick. This import performs no interpolation across mismatched grids.
@@ -68,7 +71,9 @@ feather weights. A successful index alone cannot establish positive weights.
 NPZ archives contain `surface_prob` (alias `band_p`), `phase` and
 `normal_xyz` (alias `normal`). Scalars use ZYX with an optional leading
 singleton. Normals have three XYZ components. Channel-first and channel-last
-vectors both work. The reader chooses channel-last when both layouts fit.
+vectors both work.
+
+The reader chooses channel-last when both layouts fit.
 Phase uses turns. The historical archive reader tolerates roundoff up to
 `1e-6` outside [0, 1] for probability and feather values. It clamps those
 values to [0, 1] before FP32 conversion. [Observation preparation](../../ref/native-observations.md) aligns normals to

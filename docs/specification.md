@@ -55,7 +55,7 @@ Move rationale and illustrative examples outside the statement.
 
 Target 20 words per obligation or procedural instruction. Target 25 per descriptive sentence.
 Exclude identifiers, code, formulas and exact literals from the target.
-Keep extra words when necessary to preserve a domain, exception or numerical limit.
+If a domain, exception or numerical limit needs more words, keep those words.
 Replace vague adjectives with a measurement or observable outcome.
 Where no threshold exists, retain the intent and record the decision as unresolved.
 
@@ -145,7 +145,7 @@ Never assign an ID to narrative text. Never reuse a retired ID.
 Keep the ID for an editorial change. For a replacement, split, merge or retirement, record the mapping in this section.
 Record the revision, reason, approval source and affected checks. Reserve all retired IDs.
 This initial register introduced the table IDs without retiring any upstream identifiers.
-Keep the change history in Git. Compare against the previous reviewed register even if the proposed lock was regenerated.
+Keep the change history in Git. Even if you have a new lock, compare it with the previous reviewed register.
 
 The approved winding cache integrity repair (A1, baseline `7e345515`) splits the published-grid check.
 SDK-092 keeps the no-inference guarantee for validated grids.
@@ -171,6 +171,24 @@ The documentation audit against `b16108f` corrects the C-SDK-005 preconditions
 to match the [array SDK](ref/field-sdk.md) and its existing CUDA dispatch.
 SDK-014 through SDK-016 retain their statements and checks. Studio field
 admission still requires FP64 Jacobi PCG.
+
+The documentation review against `76cfe01` separates independent results without changing their force.
+The original requirement retains its first result. Each new row retains its original authority. OPS-100 retains the index test.
+OPS-099 cites the [isolated installation test](../tests/unit/isolated_products_test.sh) for the built wheels.
+The table records the additional verification IDs. No ID was retired.
+
+| Original | Additional result | Verification |
+| --- | --- | --- |
+| CLI-053 | CLI-056 continues polling in continuous mode after a rejection. | V-CLI-056 |
+| OPS-099 | OPS-100 rejects Core in the distribution index. | V-OPS-100 |
+| OPS-087 | OPS-101 reports the failure class on standard error. | V-OPS-101 |
+| OPS-089 | OPS-102 preserves the receipt chain after field pruning. | V-OPS-102 |
+| NUM-014 | NUM-040 compares final fields across device counts. | V-NUM-040 |
+| NUM-030 | NUM-041 rejects malformed witness bundles. | V-NUM-041 |
+| SDK-103 | SDK-133 stops the active command at a cancellation checkpoint. | V-SDK-133 |
+
+OPS-038 and OPS-039 now cite the [matrix tests](../tests/unit/matrix_test.cpp) that mutate checkpoint and field digests.
+The method and acceptance criteria remain unchanged.
 
 ## Scientific scope
 
@@ -248,7 +266,7 @@ A candidate and its own regenerated lock alone cannot demonstrate preservation.
 ## Attach evidence
 
 The trace emits `requirements`, `contracts` and reverse `by_path` maps.
-Look up the implementation, authority, check or contract file to recover related IDs.
+Find the implementation, authority, check or contract file to recover related IDs.
 Follow each ID to the contract and criterion. The derived verification ID selects its result.
 Keep run records separate from normative tables. The [audit](spec-audit.md) links a worked example.
 

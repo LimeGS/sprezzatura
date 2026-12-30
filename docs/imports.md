@@ -3,8 +3,11 @@
 Use the [repository rules](../AGENTS.md) for this checkout.
 Use the [component contracts](specs/imports.md) for the obligations that cross an import boundary.
 See [components/README.md](../components/README.md) for how the provenance-locked upstream copies are isolated from root CI.
-Keep the retained Core and Studio files intact. Git history preserves the
-retired Python CLI and historical Core Python files; the working tree omits
+Keep the retained Core and Studio files intact.
+
+Git history preserves the
+retired Python CLI and historical Core Python files.
+The working tree omits
 Core Python and its restoration tooling. See [components/README.md](../components/README.md).
 Use the [current Studio architecture](guides/studio/architecture.md) and
 [native runbook](guides/studio/runbook.md). References below to CLI images,
@@ -18,7 +21,7 @@ the parser and its installation apply only to historical comparisons.
 | What is in this checkout? | [Active revisions](../provenance/active.lock.json), [integrated blobs](../provenance/import.json), [source audit](../tools/repo/sources.cpp) | Compare the integrated files and modes against the import manifest. Upstream counts omit integration changes. |
 | Which distribution am I reviewing? | [Product boundaries](migration/isolated-products.md), [standalone C++ package](guides/operations/native-package.md), [qualification](migration/qualification.md) | Select the distribution before interpreting dependencies, installation instructions or test results. |
 | How does the numerical library work? | [Core index](../components/core/docs/README.md), [method](../components/core/docs/METHOD.md), [certificate coverage](../components/core/lean-verification/COVERAGE.md) | Check model assumptions, gauge, observation support and proof premises. Separate solver convergence from evidence of layer separation. |
-| How does the scientific CLI use Core? | Public imports, [CLI setup](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/README.md), [settings](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/CLI-FLAGS.md), [product formats](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/FORMATS.md) | Use the paired wheels. Check hashes even when versions match. Distinguish physical XYZ from array ZYX. |
+| How does the scientific CLI use Core? | Public imports, [CLI setup](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/README.md), [settings](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/CLI-FLAGS.md), [product formats](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/FORMATS.md) | Use the paired wheels. Even if the versions agree, examine the hashes. Distinguish physical XYZ from array ZYX. |
 | Which native path applies? | [Field dispatch](ref/field-dispatch.md), [prepared builds](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/PREPARED.md), [flattening](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/FLATTENING.md) | Distinguish the block kernel, explicit prepared CPU engine and GPU surface solver. Each selects different dependencies and receipts. |
 | What can Studio dispatch? | [Native queue](guides/studio/architecture.md), [worker](ref/native-worker.md), [MCP](../studio/README.md) | Check authenticated operations and capabilities on the selected deployment. |
 
@@ -35,7 +38,7 @@ For Studio, establish a trusted private channel before sending details. Rotate e
 ## Review a change
 
 1. Identify the product, changed paths, input revision and affected contracts.
-2. Check the [Core rules](../components/core/CLAUDE.md), [Core contribution guide](../components/core/CONTRIBUTING.md), [CLI rules](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/CLAUDE.md) or [Studio guide](../studio/CONTRIBUTING.md) as applicable.
+2. Examine the [Core rules](../components/core/CLAUDE.md), [Core contribution guide](../components/core/CONTRIBUTING.md), [CLI rules](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/CLAUDE.md) or [Studio guide](../studio/CONTRIBUTING.md) as applicable.
 3. Apply the [Core checklist](../components/core/REVIEW.md) and [CLI checklist](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/REVIEW.md) in their own scopes.
 4. Run the [root checks](../README.md) for this checkout. Preserve the prescribed root checks even when an upstream exception applies.
 5. Record command, baseline, warnings, approved differences and missing evidence. Distinguish local results from release qualification.
@@ -64,7 +67,7 @@ Use the component's configured Ruff checks. Format only changed files. Keep Core
 Run the Core `proofs-and-bridges` check for changes to mathematics, the checker or packaging.
 Exclude CLI vendor code from formatting.
 
-Check the [Core verifier guide](../components/core/.claude/skills/verify/SKILL.md) for evidence requirements.
+Examine the [Core verifier guide](../components/core/.claude/skills/verify/SKILL.md) for evidence requirements.
 Before each upstream commit intended for push, run `python tools/verify.py` from that component's root.
 Use `--baseline <ref>` to select a different comparison from `origin/main`.
 Review the base rules, candidate fixtures and `tools/verify-approved.json`.

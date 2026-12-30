@@ -7,7 +7,7 @@ These CPU functions use in-memory meshes. They do not change the inputs.
 ## Calibrate a native chart
 
 Use one XYZ frame and one length unit for the mesh, centerline and
-reference height. Use micrometres if you plan to build a native atlas.
+reference height. For a native atlas, use micrometres.
 The centerline must contain at least two finite XYZ points in order of
 strictly increasing Z.
 
@@ -34,7 +34,7 @@ frame. Save the calibrated mesh with `write_obj`.
   edges, inconsistent winding and duplicate or degenerate source faces.
 * `calibrate_sheet` also fits a linear height gradient by least squares.
   It rotates the UV coordinates to put that gradient along positive V.
-  Check the returned direction and Z correlation. A horizontal sheet has
+  Examine the returned direction and Z correlation. A horizontal sheet has
   no height direction and can use the scale operation alone.
 * `reference_anchor` intersects nonhorizontal edges with the requested Z.
   It interpolates the centerline and uses its nearest endpoint outside
@@ -44,7 +44,7 @@ frame. Save the calibrated mesh with `write_obj`.
 * `sheet_quality` computes two masks per triangle. Display requires a
   positive map, singular values from 0.5 to 2 and a ratio at most 1.25.
   The scientific mask requires both singular values within 0.02 of one.
-  Inspect area fractions and the 95th percentile of valid face errors.
+  Examine area fractions and the 95th percentile of valid face errors.
   These are geometric tests. They cannot establish physical acceptance.
 
 ## Check a prepared sheet against the source
@@ -54,7 +54,7 @@ frame. Save the calibrated mesh with `write_obj`.
    The reader checks the normalized W level, metadata and payload hashes.
    It compares `inputmesh.obj` with `initial-map.npz` and reads the
    disconnected source inventory.
-2. Independently authenticate the original mesh database and manifest
+2. Independently authenticate the source mesh database and manifest
    against the returned digests. Read that exact level in source order
    into a `SheetLevel`. Include the original vertex and face IDs. Keep
    the original orientation of each triangle.
@@ -89,6 +89,7 @@ Construct `SheetPixelBounds` with the mesh, top-left UV, positive pitch
 and canvas size. Call `batches` with the column, row, width, height and
 a callback. Each batch lists candidate faces in source order. The list
 can include false positives. Apply an exact coverage test before sampling.
+
 The leaf budget defaults to 8 MiB. Allow extra space for one block box per
 256 leaves and one output batch. Small budgets group adjacent source rows.
 
@@ -101,15 +102,17 @@ chunks fail the operation. See the [native tests](../../../engine/tests/sheet_ch
 ## Verify historical level data
 
 Call `verify_level(level_directory, expected_identity, current_ct_ledger)`
-before reusing a matrix level. It checks the identity in `LEVEL.json` and
-the digest of every listed file. It compares the `chunks` tables of
+before you reuse a matrix level. It checks the identity in `LEVEL.json` and
+the digest of each listed file. It compares the `chunks` tables of
 `ct-used.sqlite` and the current ledger in key order. The current table
-can contain extra rows. Every old key must retain its SHA-256.
+can contain extra rows. Every old key must keep its SHA-256.
 
 Use checkpointed SQLite snapshots without pending journal data. Keep both
 databases unchanged during verification. This check compares provenance
-records. Check the actual CT data separately. For a local historical
-export, call `verify_missing_ct(ct_root, level_record)` to confirm that
+records. Examine the actual CT data separately.
+
+For a local historical
+export, call `verify_missing_ct(ct_root, level_record)` to make sure that
 each chunk in `unavailable_ct_chunks` is still absent. Supply the root
 for the recorded relative paths. The command cannot check a remote store.
 
@@ -137,7 +140,7 @@ count from 1 through 200. Each new batch must advance the previous count.
 A converged batch is final. The writer holds an exclusive directory lease.
 Do not run other writers outside this protocol.
 
-The writer publishes a complete OBJ and batch receipt before replacing
+The writer publishes a complete OBJ and batch receipt before it replaces
 `LATEST.json`. After an interruption, repeat the same request if the
 latest pointer did not advance. The writer reuses an identical orphan
 batch. A conflicting batch fails. Use `load_checkpoint` from

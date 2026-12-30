@@ -1,31 +1,127 @@
-# Documentation map
+# Reconstruct a papyrus sheet
 
-The documents follow the [Diátaxis](https://diataxis.fr/) structure.
-Start with the [installation and CPU demo](tutorials/quick-start.md).
-Then choose the section that matches your task.
-Use the [current status](migration/STATUS.md) for release limits.
-Historical pages describe earlier revisions. Retired commands and weights
-are unavailable in the candidate. Experimental procedures need separate evidence.
-The same guides are published at <https://limegs.github.io/sprezzatura/>.
+Sprezzatura maps a curved surface inside a computed tomography (CT) scan to a flat image.
+Use the coordinates of each mapped pixel to find it again in the original volume.
+
+<div class="start-links" markdown="1">
+
+[Run the CPU demo](tutorials/quick-start.md)
+[Use Studio](operator/studio.md)
+[Run a notebook](notebooks/README.md)
+[Diagnose a problem](troubleshooting/README.md)
+
+</div>
+
+## Where are you starting?
+
+<div id="route-map" markdown="1">
+
+| Available input | Next step | Check before you continue |
+| --- | --- | --- |
+| No data yet | [Examine a synthetic sheet](operator/first-sheet.md) | Use Linux and a new private workspace. |
+| CT volume | [Select a calibrated crop](operator/scan.md) | Examine the frame, spacing and array order. |
+| Predictions or fibres | [Prepare observations](pipeline/preparation.md) | Register the inputs on a common grid. |
+| Prepared observations | [Solve the field](pipeline/field.md) | Examine the support and solver budget. |
+| Winding field | [Extract surfaces](pipeline/extraction.md) | Examine the previous solve and field calibration. |
+| Triangle mesh | [Flatten the mesh](pipeline/flattening.md) | Examine the topology, scale and orientation. |
+| TIFXYZ directory | [Examine the exported surface](operator/review.md) | Keep the original CT and the field for an audit. |
+| Interrupted job | [Recover a run](ref/recovery.md) | Preserve the original producer, inputs and receipts. |
+
+</div>
+
+## Choose a manual
+
+<div class="reader-paths" markdown="1">
+
+- [Get started](getting-started/README.md) Install a build and choose an example.
+- [Operator manual](operator/README.md) Run a job and inspect a candidate sheet.
+- [Advanced operation](advanced/README.md) Select a solver, manage storage and tune the result.
+- [Reconstruction pipeline](pipeline/README.md) Follow the inputs and outputs of nine stages.
+- [Scientific handbook](science/README.md) Study the assumptions and mathematics.
+- [Developer portal](developers/README.md) Compare a workflow in four clients.
+- [Technical reference](ref/README.md) Find commands, APIs and file formats.
+- [Engineering and qualification](engineering/README.md) Extend the engine and check the evidence.
+
+</div>
+
+**Private research software.** Keep the data and results private.
+A complete run leaves [physical review](pipeline/review.md) open.
+[Production qualification](qualification/README.md) remains open.
+
+## Complete documentation map
+
+Use the [glossary](glossary.md) for terminology and the [archive](archive/README.md) for earlier revisions.
+This index follows [Diátaxis](https://diataxis.fr/). Use the [writing guide](engineering/writing.md) to contribute a page.
+
+<details markdown="1">
+<summary>Browse all tutorials, task guides, references and records</summary>
 
 | Section | Use it to |
 | --- | --- |
 | [Tutorials](#tutorials) | Learn the workflow with a complete example |
 | [How-to guides](#how-to-guides-field) | Do one task with your own data |
-| [Reference](#reference) | Look up a command, function, format or contract |
+| [Reference](#reference) | Find a command, function, format or contract |
 | [Explanation](#explanation) | Understand a method or a design decision |
 | [Records](#records) | Read decisions, audits and handoff notes |
 
 ## Tutorials
 
-Learning paths. Each one runs from start to finish on data that the repository provides.
+Start with the synthetic CPU example. The real crop requires a separate fixture. GPU examples need compatible hardware.
 
 - [Install Sprezzatura and reconstruct a sheet on CPU](tutorials/quick-start.md)
 - [From a calibrated CT to a verified sheet](tutorials/native-volume.md)
 - [Standalone scientific workflow](tutorials/native-workflow.md)
 - [Native single-GPU smoke test](tutorials/native-gpu.md)
 - [Replay a real CT crop](tutorials/native-real-crop.md)
-- [Google Colab notebook collection](../notebooks/README.md)
+- [Pipeline exercises, SDK and Colab notebooks](notebooks/README.md)
+
+## Manuals and stage pages
+
+- [Operator manual](operator/README.md)
+- [Inspect your first sheet on CPU](operator/first-sheet.md)
+- [Monitor, pause and reopen a run](operator/monitor.md)
+- [Inspect and preserve a reconstructed sheet](operator/review.md)
+- [Select a calibrated CT crop](operator/scan.md)
+- [Run and reopen a Studio job](operator/studio.md)
+- [Advanced operator manual](advanced/README.md)
+- [Size a field solve and select the backend](advanced/compute.md)
+- [Compare two reconstructions reproducibly](advanced/experiments.md)
+- [Align observations and constrain the field](advanced/inputs.md)
+- [Select, flatten and sample a surface](advanced/surfaces.md)
+- [Reconstruction pipeline](pipeline/README.md)
+- [01 · Calibrate the CT volume](pipeline/calibration.md)
+- [02 · Predict orientation and trace fibres](pipeline/predictions.md)
+- [03 · Prepare observations](pipeline/preparation.md)
+- [04 · Solve the winding field](pipeline/field.md)
+- [05 · Extract a candidate sheet](pipeline/extraction.md)
+- [06 · Flatten or project the mesh](pipeline/flattening.md)
+- [07 · Render CT layers and export TIFXYZ](pipeline/rendering.md)
+- [08 · Verify the reconstruction](pipeline/verification.md)
+- [09 · Review the candidate on the original CT](pipeline/review.md)
+- [Scientific handbook](science/README.md)
+- [1 · From a CT sample to physical space](science/foundations.md)
+- [2 · From predictions to observations](science/observations.md)
+- [3 · Winding field equations and solvers](science/field.md)
+- [4 · Isosurfaces, turns and continuity](science/surfaces.md)
+- [5 · From a curved mesh to a CT image](science/flattening.md)
+- [6 · Evidence for a reconstructed sheet](science/validation.md)
+- [Diagnose a failed or paused job](troubleshooting/README.md)
+- [Illustrated failure atlas](troubleshooting/atlas.md)
+- [Developer portal](developers/README.md)
+- [Compare one workflow in four clients](developers/first-workflow.md)
+- [Integrate models and notebooks](developers/models.md)
+- [C and C++ SDK](developers/native.md)
+- [Python SDK](developers/python.md)
+- [Connect to a worker or Studio](developers/services.md)
+- [Engineering manual](engineering/README.md)
+- [Architecture and state](engineering/architecture.md)
+- [Extend the native workflow](engineering/extensions.md)
+- [Build, verify and hand off a change](engineering/verification.md)
+- [Get started](getting-started/README.md)
+- [Documentation delivery plan](getting-started/delivery.md)
+- [Research status and qualification](qualification/README.md)
+- [Historical material](archive/README.md)
+- [Writing guide](engineering/writing.md)
 
 ## How-to guides: field
 
@@ -62,13 +158,13 @@ Tasks around the winding field.
 Tasks that extract, flatten, check and export sheets.
 
 - [Render several levels of one field](guides/surfaces/native-sheets.md)
-- [Check a constant-W sheet](guides/surfaces/native-sheet-checks.md)
+- [Examine a constant-W sheet](guides/surfaces/native-sheet-checks.md)
 - [Bounded extraction along Z](guides/surfaces/native-slabs.md)
 - [CPU isosurfaces, charts and XYZ grids](guides/surfaces/native-mesh.md)
 - [Sheet-locked, fibre-aligned extraction](guides/surfaces/native-sheet-extract.md)
 - [Divide a mesh into connected charts](guides/surfaces/native-surface-charts.md)
 - [Prepare one chart from a triangle mesh](guides/surfaces/native-disk.md)
-- [Cut sheet handles before flattening](guides/surfaces/native-handles.md)
+- [Cut handles before you flatten a sheet](guides/surfaces/native-handles.md)
 - [Resume from a Flatboi chart](guides/surfaces/native-chart-recovery.md)
 - [Native SLIM refinement](guides/surfaces/native-slim-cpu.md)
 - [Historical GPU SLIM for sheet and chart export](migration/slim.md)
@@ -80,10 +176,10 @@ Tasks that extract, flatten, check and export sheets.
 - [Calibrate a spiral from a winding field](guides/surfaces/native-calibration.md)
 - [Export winding crossings for a spiral fit](guides/surfaces/native-crossings.md)
 - [Check spiral geometry](guides/surfaces/native-spiral-quality.md)
-- [Check a rendered surface against the field and CT](guides/surfaces/native-surface-audit.md)
+- [Examine a rendered surface against the field and CT](guides/surfaces/native-surface-audit.md)
 - [Inspect local charts and transverse profiles](guides/surfaces/native-topology.md)
 - [Project a TIFXYZ guide on a CPU](guides/surfaces/native-guide.md)
-- [Check a guide or query winding tiles](guides/surfaces/native-query-checks.md)
+- [Examine a guide or query winding tiles](guides/surfaces/native-query-checks.md)
 - [Export aligned UVW images](guides/surfaces/native-uvw.md)
 - [Query UVW and XYZ coordinates](guides/surfaces/native-uvw-query.md)
 - [Resampling CT from a saved surface grid](guides/surfaces/native-ct.md)
@@ -111,13 +207,11 @@ Install, verify, run CI and recover hosts.
 
 - [Private C++ source and binary archives](guides/operations/native-package.md)
 - [Independent CPU installation check](guides/operations/native-isolation.md)
-- Verify the delivery on a private Linux host
-- [Set up the private Linux runner](migration/ci-runner.md)
+- [Configure the private Linux runner](migration/ci-runner.md)
 - [Historical GPU checks for the Python CLI](migration/gpu-runner.md)
 - [Running a verification campaign](migration/qualification.md)
 - [Private Linux CPU pilot](migration/private-cpu.md)
 - [Local Studio worker image](migration/image.md)
-- Historical Studio operation replay
 - [Historical CLI and Studio loopback](migration/studio-loopback.md)
 - [Recovery and rollback](migration/rollback.md)
 - [Record encoded Zarr chunks for a resumable run](guides/operations/native-chunk-ledger.md)
@@ -133,8 +227,15 @@ Install, verify, run CI and recover hosts.
 
 ## Reference
 
-Interfaces, file formats and contracts. The [engine API reference](api.md) is generated from the public headers.
+Interfaces, file formats and contracts. Doxygen generates the [engine API reference](api.md) from the public headers.
 
+- [Technical reference](ref/README.md)
+- [Command catalogue](ref/commands.md)
+- [Native recipe fields](ref/recipe.md)
+- [Runtime environment variables](ref/environment.md)
+- [Python signatures](ref/python.md)
+- [Recipes and products](ref/formats.md)
+- [Recovery by interface](ref/recovery.md)
 - [Engine API reference](api.md)
 - [Sprezzatura SDK](ref/sdk.md)
 - [Native field solves from Python](ref/field-sdk.md)
@@ -180,8 +281,6 @@ Why the methods and boundaries are the way they are.
 - [Native exact-minimum witnesses](explanation/certificate.md)
 - [Specification and verification standard](specification.md)
 - [Working with the imported components](imports.md)
-- Core and CLI import boundary
-- Validation boundaries
 - [Paired CPU experiments](migration/benchmarks.md)
 - [Iterative C++ cuDSS comparison](migration/slim-direct.md)
 - [Specification migration audit](spec-audit.md)
@@ -194,10 +293,9 @@ Decisions, audits and the current handoff. Read them for history, not for instru
 - [Sprezzatura integration · 20261212-main-01](migration/STATUS.md)
 - [Paris4 34.56 um winding-field campaign report](migration/PARIS4_REPORT.md)
 - [Historical integration notes](migration/december-2026.md)
-- P00 static inventory
-- P01 CLI CPU golden comparison
 - [P02 isolated product installs](migration/isolated-products.md)
-- Find Python functions and possible C++ replacements
 - [Studio contract audit, 20261211-main-01](migration/studio.md)
 - [P03 web experiment, 20261211-main-01](migration/studio-web-radix.md)
 
+
+</details>

@@ -1,0 +1,140 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 504" width="720" height="504" role="img" aria-labelledby="title desc">
+<title id="title">From a CT index to a position</title>
+<desc id="desc">The crop starts at X = 24 µm. A second displacement moves the first sample to X = 38 µm.</desc>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<rect x="0" y="0" width="720" height="504" rx="14" fill="#e2ebed" stroke="none"/>
+<g transform="translate(8 8)">
+<rect x="0" y="0" width="348" height="240" rx="9" fill="#ffffff" stroke="none"/>
+<text x="18" y="25" font-size="14" font-weight="700" text-anchor="start" fill="#466374">01   INPUT</text>
+<text x="18" y="52" font-size="19" font-weight="700" text-anchor="start" fill="#143442">Locate the first sample</text>
+<g transform="translate(14 63)">
+<rect x="80" y="6" width="205" height="88" rx="2" fill="#eef4f6" stroke="#466374"/>
+<path d="M80 6L80 94" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M100 6L100 94" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M120 6L120 94" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M140 6L140 94" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M160 6L160 94" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M180 6L180 94" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M200 6L200 94" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M220 6L220 94" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M240 6L240 94" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M260 6L260 94" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M280 6L280 94" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M80 6L280 6" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M80 28L280 28" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M80 50L280 50" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M80 72L280 72" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M80 94L280 94" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<rect x="62" y="19" width="205" height="88" rx="2" fill="#eef4f6" stroke="#466374"/>
+<path d="M62 19L62 107" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M82 19L82 107" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M102 19L102 107" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M122 19L122 107" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M142 19L142 107" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M162 19L162 107" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M182 19L182 107" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M202 19L202 107" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M222 19L222 107" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M242 19L242 107" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M262 19L262 107" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M62 19L262 19" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M62 41L262 41" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M62 63L262 63" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M62 85L262 85" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M62 107L262 107" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<rect x="44" y="32" width="205" height="88" rx="2" fill="#eef4f6" stroke="#466374"/>
+<path d="M44 32L44 120" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M64 32L64 120" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M84 32L84 120" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M104 32L104 120" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M124 32L124 120" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M144 32L144 120" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M164 32L164 120" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M184 32L184 120" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M204 32L204 120" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M224 32L224 120" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M244 32L244 120" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M44 32L244 32" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M44 54L244 54" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M44 76L244 76" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M44 98L244 98" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M44 120L244 120" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<rect x="184" y="76" width="65" height="44" rx="1" fill="#98e1cd" stroke="#007064"/>
+<circle cx="184" cy="76" r="5" fill="#007064" stroke="#ffffff" stroke-width="2"/>
+<text x="283" y="92" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">X</text>
+<text x="32" y="47" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">Y</text>
+<text x="307" y="15" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">Z</text>
+</g>
+<text x="174" y="220" font-size="16" font-weight="600" text-anchor="middle" fill="#466374">ZYX index  [4, 2, 7]</text>
+</g>
+<g transform="translate(364 8)">
+<rect x="0" y="0" width="348" height="240" rx="9" fill="#ffffff" stroke="none"/>
+<text x="18" y="25" font-size="14" font-weight="700" text-anchor="start" fill="#295bb2">02   METHOD</text>
+<text x="18" y="52" font-size="19" font-weight="700" text-anchor="start" fill="#143442">Add each index × spacing</text>
+<g transform="translate(14 63)">
+<rect x="6" y="3" width="308" height="37" rx="5" fill="#edf3fc" stroke="none"/>
+<text x="24" y="27" font-size="18" font-weight="700" text-anchor="middle" fill="#295bb2">X</text>
+<text x="64" y="27" font-size="17" font-weight="500" text-anchor="start" fill="#143442">10 + 7 × 2 = 24 µm</text>
+<rect x="6" y="48" width="308" height="37" rx="5" fill="#edf3fc" stroke="none"/>
+<text x="24" y="72" font-size="18" font-weight="700" text-anchor="middle" fill="#295bb2">Y</text>
+<text x="64" y="72" font-size="17" font-weight="500" text-anchor="start" fill="#143442">20 + 2 × 3 = 26 µm</text>
+<rect x="6" y="93" width="308" height="37" rx="5" fill="#edf3fc" stroke="none"/>
+<text x="24" y="117" font-size="18" font-weight="700" text-anchor="middle" fill="#295bb2">Z</text>
+<text x="64" y="117" font-size="17" font-weight="500" text-anchor="start" fill="#143442">30 + 4 × 5 = 50 µm</text>
+</g>
+<text x="174" y="220" font-size="16" font-weight="600" text-anchor="middle" fill="#295bb2">Origin + displacement</text>
+</g>
+<g transform="translate(8 256)">
+<rect x="0" y="0" width="348" height="240" rx="9" fill="#f1fcf7" stroke="none"/>
+<text x="18" y="25" font-size="14" font-weight="700" text-anchor="start" fill="#007064">03   EXPECTED</text>
+<text x="18" y="52" font-size="19" font-weight="700" text-anchor="start" fill="#143442">Keep the full CT frame</text>
+<g transform="translate(14 63)">
+<path d="M34 96L282 96" fill="none" stroke="#466374" stroke-width="2"/>
+<path d="M34 92L34 100" fill="none" stroke="#466374" stroke-width="2"/>
+<text x="34" y="121" font-size="16" font-weight="500" text-anchor="middle" fill="#466374">10</text>
+<path d="M96 92L96 100" fill="none" stroke="#466374" stroke-width="2"/>
+<text x="96" y="121" font-size="16" font-weight="500" text-anchor="middle" fill="#466374">17</text>
+<path d="M158 92L158 100" fill="none" stroke="#466374" stroke-width="2"/>
+<text x="158" y="121" font-size="16" font-weight="500" text-anchor="middle" fill="#466374">24</text>
+<path d="M220 92L220 100" fill="none" stroke="#466374" stroke-width="2"/>
+<text x="220" y="121" font-size="16" font-weight="500" text-anchor="middle" fill="#466374">31</text>
+<path d="M282 92L282 100" fill="none" stroke="#466374" stroke-width="2"/>
+<text x="282" y="121" font-size="16" font-weight="500" text-anchor="middle" fill="#466374">38</text>
+<path d="M34 57L158 57" fill="none" stroke="#007064" stroke-width="3"/>
+<path d="M-10 -5L1 0L-10 5Z" transform="translate(158 57) rotate(0.0)" fill="#007064"/>
+<text x="96" y="42" font-size="16" font-weight="500" text-anchor="middle" fill="#007064">+14 µm</text>
+<path d="M158 57L158 96" fill="none" stroke="#007064" stroke-width="2" stroke-dasharray="4 4"/>
+<circle cx="158" cy="96" r="5" fill="#007064" stroke="#ffffff" stroke-width="2"/>
+<text x="224" y="26" font-size="16" font-weight="500" text-anchor="middle" fill="#466374">X axis (µm)</text>
+</g>
+<text x="174" y="220" font-size="16" font-weight="600" text-anchor="middle" fill="#007064">XYZ  (24, 26, 50) µm</text>
+</g>
+<g transform="translate(364 256)">
+<rect x="0" y="0" width="348" height="240" rx="9" fill="#fff6f1" stroke="none"/>
+<text x="18" y="25" font-size="14" font-weight="700" text-anchor="start" fill="#ac3426">04   FAILURE</text>
+<text x="18" y="52" font-size="19" font-weight="700" text-anchor="start" fill="#143442">Apply the crop twice</text>
+<g transform="translate(14 63)">
+<path d="M34 96L282 96" fill="none" stroke="#466374" stroke-width="2"/>
+<path d="M34 92L34 100" fill="none" stroke="#466374" stroke-width="2"/>
+<text x="34" y="121" font-size="16" font-weight="500" text-anchor="middle" fill="#466374">10</text>
+<path d="M96 92L96 100" fill="none" stroke="#466374" stroke-width="2"/>
+<text x="96" y="121" font-size="16" font-weight="500" text-anchor="middle" fill="#466374">17</text>
+<path d="M158 92L158 100" fill="none" stroke="#466374" stroke-width="2"/>
+<text x="158" y="121" font-size="16" font-weight="500" text-anchor="middle" fill="#466374">24</text>
+<path d="M220 92L220 100" fill="none" stroke="#466374" stroke-width="2"/>
+<text x="220" y="121" font-size="16" font-weight="500" text-anchor="middle" fill="#466374">31</text>
+<path d="M282 92L282 100" fill="none" stroke="#466374" stroke-width="2"/>
+<text x="282" y="121" font-size="16" font-weight="500" text-anchor="middle" fill="#466374">38</text>
+<path d="M34 57L158 57" fill="none" stroke="#007064" stroke-width="3"/>
+<path d="M-10 -5L1 0L-10 5Z" transform="translate(158 57) rotate(0.0)" fill="#007064"/>
+<path d="M158 57L282 57" fill="none" stroke="#ac3426" stroke-width="3"/>
+<path d="M-10 -5L1 0L-10 5Z" transform="translate(282 57) rotate(0.0)" fill="#ac3426"/>
+<text x="96" y="42" font-size="16" font-weight="500" text-anchor="middle" fill="#007064">+14 µm</text>
+<text x="220" y="42" font-size="16" font-weight="500" text-anchor="middle" fill="#ac3426">+14 µm</text>
+<circle cx="158" cy="96" r="5" fill="#007064" stroke="#ffffff" stroke-width="2"/>
+<path d="M276 90l12 12m0 -12l-12 12" fill="none" stroke="#ac3426" stroke-width="4"/>
+</g>
+<text x="174" y="220" font-size="16" font-weight="600" text-anchor="middle" fill="#ac3426">X = 38 µm   ·   14 µm too far</text>
+</g>
+</g>
+</svg>

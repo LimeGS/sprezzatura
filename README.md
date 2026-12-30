@@ -3,23 +3,25 @@
 **Virtually unwrap papyrus scrolls from CT scans.** Sprezzatura reconstructs the curved
 surfaces inside a scroll and turns them into flat images. Each mapped pixel retains its
 3D position. If a mark appears in a flat image, you can find it in the original scan
-and [sample nearby depths](docs/guides/surfaces/native-ct.md) without rebuilding the mesh.
+and [sample nearby depths](docs/guides/surfaces/native-ct.md) with the same mesh.
 
-[Installation and CPU demo](docs/tutorials/quick-start.md) · [What you can do](#what-you-can-do) · [Performance and quality](#performance-and-quality) · [All guides](docs/README.md)
+[Installation and CPU demo](docs/tutorials/quick-start.md) · [What you can do](#what-you-can-do) · [Performance and quality](#performance-and-quality) · [Documentation portal](docs/README.md)
 
-> **Private research software.** Check each candidate sheet against the original scan.
+[Operator manual](docs/operator/README.md) · [Advanced operation](docs/advanced/README.md) · [Pipeline](docs/pipeline/README.md) · [Science](docs/science/README.md) · [Developers](docs/developers/README.md) · [Reference](docs/ref/README.md)
+
+> **Private research software.** Compare each candidate sheet with the original scan.
 > [Production qualification](docs/migration/qualification.md) is still open. Do not deploy.
 
 ## One scan, many candidate sheets
 
-Sprezzatura estimates a **winding field**, a number that stays nearly constant along
-a sheet and rises by about one as you cross to the next layer. Once you have a field,
-you can extract several surfaces from it without solving the volume again.
+Sprezzatura estimates a **winding field**. Its value stays almost constant along a sheet.
+The value increases by approximately one from one layer to the next.
+One field can supply several surfaces.
 
 [![Paris4 at six winding levels. Each column shows a 3D surface, its CT texture and the flat image where available.](components/core/assets/paris4-six-surfaces-preview.jpg)](components/core/assets/paris4-six-surfaces.png)
 
 *Paris4, six winding levels.* Read each column from top to bottom. The flat image at
-W = −120 is unavailable. Blank regions are masked or unmapped. Physical sheet identity
+W = −120 is unavailable. Blank regions indicate a mask or an area with no mapping. Physical sheet identity
 remains unverified. [Paris4 CT by the Vesuvius Challenge, AFV v2 by Bruniss](components/core/DATA.md#readme-illustrations).
 
 ## What you can do
@@ -29,11 +31,11 @@ The [C++ engine](apps/native/README.md) runs on CPU and supports CUDA for select
 
 | Goal | What Sprezzatura gives you |
 | --- | --- |
-| Find the layers | [Trace papyrus fibres](docs/guides/field/native-fibres.md) and [predict surface orientation](docs/guides/field/native-winding.md) with trained models. You can also import [AFV traces](docs/guides/field/native-afv.md) and [prediction maps](docs/guides/models/native-prediction.md). |
+| Find the layers | [Trace papyrus fibres](docs/guides/field/native-fibres.md) and [predict surface orientation](docs/guides/field/native-winding.md) with trained models. The engine also accepts [AFV traces](docs/guides/field/native-afv.md) and [prediction maps](docs/guides/models/native-prediction.md). |
 | Reconstruct a large volume | [Solve overlapping tiles](docs/guides/field/native-scroll.md) or [keep a global field on disk](docs/guides/field/native-sweeps.md) when it exceeds RAM. Resume interrupted runs and check convergence across the volume. |
 | Follow a sheet through the roll | [Extract multiple levels](docs/guides/surfaces/native-sheets.md), isolate a [spiral turn](docs/guides/surfaces/native-turn.md) or [stitch adjacent turns](docs/guides/surfaces/native-stitch.md) into one continuous mesh. |
 | Examine a possible ink feature | [Flatten a mesh](docs/guides/surfaces/native-mesh.md), sample CT layers on either side of it and export [TIFXYZ images, coordinates and masks](docs/ref/native-render.md) for visual review or downstream ink detection. |
-| Check a reconstruction | Measure [drift along fibres](docs/guides/field/native-correction.md), [check spacing between turns](docs/guides/surfaces/native-spiral-quality.md) and [compare the exported surface with the field and CT](docs/guides/surfaces/native-surface-audit.md). |
+| Evaluate a reconstruction | Measure [drift along fibres](docs/guides/field/native-correction.md), [check spacing between turns](docs/guides/surfaces/native-spiral-quality.md) and [compare the exported surface with the field and CT](docs/guides/surfaces/native-surface-audit.md). |
 | Reuse and share results | [Map points between a flat sheet and the volume](docs/guides/surfaces/native-uvw-query.md), build [Deep Zoom images](docs/guides/surfaces/native-pyramid.md) or [export curves and predictions](docs/guides/surfaces/native-product-export.md) as AFV and Lasagna OME-Zarr. |
 
 ## Performance and quality
@@ -60,9 +62,9 @@ CT sampling and TIFXYZ export. [Whole-scroll performance remains unmeasured](doc
 
 ### Fibre detection against PyTorch
 
-These measurements used retired Qual V2 weights. For the current stream,
-use [compatible, independently pinned weights](docs/guides/field/native-networks.md).
-No replacement weights have production qualification.
+These historical measurements used the published Qual V2 checkpoint.
+The native worker accepts [explicitly pinned Qual V2 weights](docs/guides/field/native-networks.md#qual-v2).
+The checkpoint has no production qualification.
 
 Both workers ran Qual V2 in FP32 on the same NVIDIA A100. Across 16 windows from
 PHerc 175A, the native worker predicted fibre probabilities in **48 ms per window**

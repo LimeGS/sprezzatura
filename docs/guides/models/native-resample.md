@@ -2,12 +2,14 @@
 
 A [native recipe](../../tutorials/native-workflow.md) can specify an observation lattice
 using `map_grid`. The solver reads the physical field lattice from `grid`.
-Supply explicit XYZ origins and pitches in µm and array extents in ZYX
-for both grids, all in the same frame. The [sampling API](../../../engine/include/wf/resample.hpp)
+Use the same frame for the two grids.
+
+For each grid, supply the XYZ origin and pitches in µm.
+Give the array extents in ZYX order. The [sampling API](../../../engine/include/wf/resample.hpp)
 assumes matching field units. Resampling changes where the solver evaluates
-a gradient. The components retain raw field units per micrometre.
-Omitting `map_grid` uses `grid`
-for both purposes. The optional `lasagna.sampling` object describes the
+a gradient. The components keep raw field units per micrometre.
+
+If you do not supply `map_grid`, the solver uses `grid` for the two lattices. The optional `lasagna.sampling` object describes the
 independent source grids of encoded Lasagna products.
 
 The [CPU fixture](../../../engine/tests/resample.cpp) writes the following
@@ -53,9 +55,8 @@ build/sprezzatura verify --output result --chunk 2
 ## Prediction grid to field grid
 
 Classical CT, SD2 or Qual presence, Lasagna and Winding Surface first
-produce oriented physical observations at the prediction pitch. Use
-`map_grid` to keep that calibration when the solver has a different
-resolution or origin. Grid nodes must fit in the prediction volume, up to
+produce oriented physical observations at the prediction pitch. If the solver has a different
+resolution or origin, use `map_grid` to keep that calibration. Grid nodes must fit in the prediction volume, up to
 1e-8 sample units of roundoff. Calibrate a selected source crop by using
 the position of its first retained sample as the origin.
 
@@ -66,7 +67,7 @@ the position of its first retained sample as the origin.
 * [Qual fibre extraction](../field/native-qual-workflow.md) traces the masked
   vertical and horizontal channels in `2ZYX` order on their original
   lattice. Set `fibres.layout` to `ZYX2` for channels last. Use
-  `fibres.support` for an explicit boolean mask on the original grid.
+  `fibres.support` for an explicit boolean mask on the source grid.
   Without `fibres.support`, preparation preserves the source observation
   mask for solving and verification. The field receives trilinear constraints
   from the clipped physical curves. The separate C++ `resample_qual` helper interpolates
@@ -78,17 +79,20 @@ the position of its first retained sample as the origin.
 
 ## Lasagna channels to prediction grid
 
-Use `sampling` when products have different resolutions, origins or
-coverage from `map_grid`. Each channel level L must be an integer in
+If products differ from `map_grid` in resolution, origin or coverage, use
+`sampling`. Each channel level L must be an integer in
 [0,30]. Its sampling stride is 2^L and each extent is the corresponding
 base extent divided by the stride, rounded up. Both normal components
-use the same level. `validity` is a boolean array on the output map
+use the same level.
+
+`validity` is a boolean array on the output map
 grid. The optional `presence` array requires its own scaledown level.
 Use the base grid spacing for physical density and normal conversion.
 
 Each crop gives XYZ start and XYZ size in base nodes. At least one
 declared crop must contain the full requested map lattice. Interpolation
 uses only contributing corners. Each corner needs coverage by a declared crop.
+
 Omitting crops covers the base volume. Zero gradient or zero presence
 at any contributing corner clears support. Samples outside a decimated
 array's last node also lose support. To average unsigned normals, decode

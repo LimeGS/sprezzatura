@@ -2,10 +2,10 @@
 /// @file
 /// @brief In-process C ABI of the Sprezzatura workflow (libsprezzatura).
 ///
-/// Part of the versioned C SDK. libsprezzatura runs every command of the
-/// `sprezzatura` executable inside the calling process, with the same options,
-/// configuration files, results and exit codes. sz_catalogue_v1 lists the
-/// commands, their options and the configuration each one reads.
+/// Part of the versioned C SDK. libsprezzatura runs catalogue commands in the
+/// calling process. Use the executable for the mcp stdio server.
+/// sz_catalogue_v1 lists command options and configuration readers.
+///
 ///
 /// One call runs at a time in a process. A second concurrent call returns
 /// SZ_BUSY. Receipts bind the SHA-256 of the shared library, not that of an

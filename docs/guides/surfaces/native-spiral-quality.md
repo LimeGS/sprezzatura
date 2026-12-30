@@ -1,6 +1,6 @@
 # Check spiral geometry
 
-Use this CPU command to inspect open turns before you combine them.
+Use this CPU command to examine open turns before you combine them.
 It measures geometry. It cannot identify a physical sheet or approve a scan.
 
 ```sh
@@ -29,6 +29,7 @@ Use a common XYZ frame in micrometres. Provide at least two axis points
 with strictly increasing Z. The reader interpolates between points and
 uses the nearest endpoint outside the interval. Supply a positive row
 pitch and distinct integer turn indices. The program sorts the turns.
+
 Paths are relative to the recipe. You can replace a path string with
 `{"path": "name", "sha256": "digest"}`. Use `sprezzatura hash --source name`
 to get the digest.
@@ -36,7 +37,7 @@ to get the digest.
 Each entry uses one input form.
 
 * Set `tifxyz` to the [native product](../../ref/native-render.md). The reader
-  verifies the product before using its published XYZ coordinates.
+  verifies the product before it uses the published XYZ coordinates.
 * Set `xyz` and `mask` to numeric NPY or Zarr v2 arrays with shapes
   `[rows, columns, 3]` and `[rows, columns]`. The mask contains 0 or 1.
   Covered positions must be finite. For either native form, the optional
@@ -52,6 +53,7 @@ Each entry uses one input form.
 
 All grids must use the same angular cut, sampling and global row origin.
 Rows increase in Z. Columns advance around the axis from +X toward +Y.
+
 The caller is responsible for registration. Supply at most 32,768 turns,
 65,536 nodes per axis and 16,777,216 positions per grid. Use at least
 three columns. The program holds one grid, statistics buffers and the
@@ -73,7 +75,7 @@ digest of the corresponding input.
   pair has no common support or a missing turn. The signed radial gap
   equals the radius of the next turn minus the current radius. A crossing
   has a zero gap or a sign opposite to the median. A zero median selects
-  the positive direction. Examine the CT before accepting any change.
+  the positive direction. Before you accept a change, examine the CT.
 * A missing median, stretch distribution or edge share is JSON null.
   With no quads, the flipped share is zero. A post-export check measures
   the published precision. It can differ from pre-encoding metrics.

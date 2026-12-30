@@ -7,15 +7,16 @@ have X, Y, Z order. Distances use micrometres.
 ## Select Lasagna samples
 
 Call `input_geometry(source, roi_lo, sampled_shape, stride, sampled_spacing)`.
-Supply the source dimensions and the first ROI index on the original grid.
+Supply the source dimensions and the first ROI index on the source grid.
 Supply the ROI shape and spacing on the sampled grid. The result adds
 up to 16 samples on each side. It clips the margins to the volume and
 keeps the sampling phase. Use `source_start_zyx` for the first input
 index and `roi_offset_zyx` to locate the ROI in the staged volume.
 
-Call `check_ome(attributes, selected, scale, base)` before sampling a
+Call `check_ome(attributes, selected, scale, base)` before you sample a
 multiscale channel. Use the dataset path for `selected` and the scale
 factor for `scale`. For example, a channel at half resolution has scale 2.
+
 The check composes the dataset transformations before the transformations
 of the multiscale group. It accepts ZYX axes in pixels or micrometres.
 A conflict throws an exception. A false result means that the metadata
@@ -45,25 +46,28 @@ or export its components.
 
 Use `curve_arclength(points, scale)` for cumulative distances. The first
 entry is zero. The function multiplies each segment length by a positive
-scale before accumulating it. The default is one. Use millimetres per
+scale before it adds the length to the total. The default is one. Use millimetres per
 voxel for an isotropic voxel path in a millimetre calculation.
 
 Use `spline_samples(points, low, high, pitch)` for physical XYZ paths.
 The function clips each input edge separately to the closed box. It
-retains both endpoints of each nonzero clipped edge. Use `spline_pairs`
+retains both endpoints of each nonzero clipped edge.
+
+Use `spline_pairs`
 with the same arguments for ordered adjacent pairs. Neither function
 connects successive edges across a gap. Both accept a fifth argument
 that limits total pairs. The default is 1,048,576. A larger result fails.
 
 Use `supported_pieces(points, shape, mask)` on voxel XYZ coordinates
 before clipping. The flat mask follows ZYX order. The function samples
-every edge at intervals of at most a quarter voxel. It drops an entire
+each edge at intervals of at most a quarter voxel. It drops an entire
 edge when any sample lies outside the volume or a contributing corner
 lacks support. Each result is a half-open range of original point indices.
+
 The default budget counts up to 16,777,216 scheduled probes including
 both endpoints. Supply the fourth argument to change this limit.
 The [AFV importer](../field/native-afv.md) uses a separate cell traversal that
-can retain parts of a single edge.
+can keep parts of a single edge.
 
 The [fibre comparison](../field/native-field-inputs.md#compare-with-the-installed-sdk)
 checks samples, pair order, arclength and supported ranges. It also reads
@@ -85,8 +89,8 @@ they load. They do not update the source files.
   four NPY arrays. It checks the grid, hashes and endpoint postings.
   `candidates(lo, hi)` returns sorted unique IDs for a conservative
   neighborhood of the requested ZYX box. Use `read(ids)` to obtain XYZ
-  endpoint pairs in request order. Check actual stencil overlap before
-  applying a pair.
+  endpoint pairs in request order. Before you apply a pair, examine the actual
+  stencil overlap.
 - `open_pieces(root, digest)` verifies a historical `PIECES.json` and
   the pinned NPZ files. `piece_trace(root, name, digest)` returns node
   ticks and face cell indices for one piece. It checks cell membership

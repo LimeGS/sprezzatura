@@ -155,6 +155,7 @@ jobs:
           ctest --test-dir "$RUNNER_TEMP/cpu" --output-on-failure --no-tests=error -R 'grid'
           make verify-pilot PYTHON=python BINARY="$RUNNER_TEMP/cpu/sprezzatura-native"
           make bench-workflow-check BUILD="$RUNNER_TEMP/cpu"
+          make docs-examples PYTHON=python BUILD="$RUNNER_TEMP/cpu"
           make test-packages PYTHON=python OUT="$RUNNER_TEMP/distributions"
           test ! -e "$RUNNER_TEMP/distributions/core"
           test ! -e "$RUNNER_TEMP/distributions/reference.txt"

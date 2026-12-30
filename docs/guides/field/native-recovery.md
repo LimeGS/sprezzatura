@@ -52,8 +52,8 @@ tiles without a writer lock. It can only recover the field and mask.
 
 ## Start a fresh solve
 
-Use this option for a managed `winding-field-construction-v1` run when
-you have the original prepared NPY arrays. Add an `inputs` object to
+If you have the original prepared NPY arrays, use this option for a managed
+`winding-field-construction-v1` run. Add an `inputs` object to
 the request before you run `recover-field`. Include `fixed` and
 `constraints` only if the original run used those files.
 
@@ -71,7 +71,8 @@ The importer uses the paths you supply. It treats the original paths as
 receipt labels. It checks the input digests, crop receipts, observation
 mask and fixed values. As in the historical loader, it converts the
 target and weights to float32. It then runs a native check at sweep zero.
-It rejects a changed gauge or seed. Inspect the new residual and
+
+It rejects a changed gauge or seed. Examine the new residual and
 `zero_sweep_converged` in the `restart` section of `RECOVERY.json`.
 
 ```sh
@@ -83,7 +84,7 @@ at their current paths. The generated recipe pins them by absolute path
 and digest. The solver uses the old chunk size and the current native
 defaults, including a one-node halo. The sweep count starts at zero.
 The old solver history, device, tolerances and search directions do not
-transfer. Check the [new solve report](native-sweeps.md) before you use
+transfer. Examine the [new solve report](native-sweeps.md) before you use
 the output.
 
 ### Select restart resources
@@ -92,6 +93,7 @@ With managed `inputs`, add `restart_solver` at the top level of
 `recover.json` to select the new solver resources. For example,
 `"restart_solver": {"spill_rows": true, "preconditioner": "amg", "workers": 2}`
 selects two CPU lanes and [paged rows](native-sweeps.md#page-the-local-rows).
+
 The accepted keys are `spill_rows`, `preconditioner`, `workers` and
 `device`. The request cannot override the source chunk size or gauge.
 The importer applies the controls during the zero-sweep check and writes
@@ -108,13 +110,13 @@ at least one committed core.
 The reader keeps each committed core at its stored value. In the first
 sweep, it sets unvisited free nodes to zero and copies the prescribed
 values to fixed nodes. It takes the observation mask from the prepared
-inputs. In later sweeps, every core must exist. For a coarse solve, keep
+inputs. In later sweeps, each core must exist. For a coarse solve, keep
 the operator and correction files with the snapshot. The reader checks
 their digests and discards any pending update.
 
-Check for `SEED_RECOVERED` in `RECOVERY.json`. Check `source_next_block`,
+Look for `SEED_RECOVERED` in `RECOVERY.json`. Examine `source_next_block`,
 `initialized_cores` and `discarded_pending_correction` before you start
-the fresh solve. This seed can mix values from two sweeps. Use the new
+the new solve. This seed can mix values from two sweeps. Use the new
 residual to assess convergence.
 
 ## Compatibility and limits
@@ -139,12 +141,15 @@ See the [C++ entry point](../../../engine/include/wf/recovery.hpp) and
 On Linux, use a Release build and a C++ compiler. Run
 `tests/scripts/native-recovery-faults.sh build` as a regular user. The test
 injects a full-disk error and then a kill signal into separate test
-solves. Each solve writes to a temporary directory. The test checks
+solves. Each solve writes to a temporary directory.
+
+The test checks
 that the previous checkpoint stayed intact and compares the restarted
 output with an uninterrupted solve. The paged test interrupts a sweep
 with an 8,193-row NPZ archive and simulates a full disk during scratch
-regeneration. It checks for leftover stencil files and compares every
+regeneration. It checks for leftover stencil files and compares each
 restarted field and receipt with the uninterrupted result.
+
 A separate probe refuses to reserve
 the next field until the solver reclaims the oldest field. It repeats
 the solve with [retention](native-sweeps.md#reserve-storage) and compares

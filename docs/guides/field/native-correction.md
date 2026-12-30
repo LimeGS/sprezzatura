@@ -36,7 +36,7 @@ use micrometres. Array axes are Z, Y, X. Point coordinates are X, Y, Z.
 sprezzatura correct-field --config fit.json --output fit
 ```
 
-Use a fresh output directory outside all inputs. Keep the inputs immutable.
+Use a new output directory outside all inputs. Keep the inputs immutable.
 Relative paths start at the configuration directory. A path can also be
 an object with `path` and `sha256`. The command checks the supplied digest
 before use. It rechecks the input digests before it publishes the directory.
@@ -50,8 +50,8 @@ before use. It rechecks the input digests before it publishes the directory.
   X, Y, Z and an optional family code. Use integer IDs that are exact in
   binary64. Keep the points of each chain in traversal order. Family codes
   are 0 for unknown, 1 for H and 2 for V.
-- To read AFV v1, replace `chains` with `fibres_afv`. Add `fibres_geometry`
-  if the database lacks its grid. The optional `family` filter accepts
+- To read AFV v1, replace `chains` with `fibres_afv`. If the database has no
+  grid, add `fibres_geometry`. The optional `family` filter accepts
   `all` (default), `H`, `V` or `HV`.
 - You can also supply `verified_patches`, a list of native verified TIFXYZ
   directories. Patches can be the only training source. The score always
@@ -61,7 +61,7 @@ before use. It rechecks the input digests before it publishes the directory.
 
 With `apply` omitted or false, the command publishes a diagnostic fit and
 score for either status. With `apply: true`, it also writes `corrected.npy`
-on the original field grid. This file contains the original field plus
+on the source field grid. This file contains the source field plus
 `sheet_step` times the fitted correction at each finite node. Keep the
 original support mask for all subsequent work. A fit with status `NO_GAIN`
 and `apply: true` fails before publication unless `allow_no_gain: true`
@@ -76,7 +76,7 @@ explicitly permits a diagnostic field.
 
 The command splits chains by ID. Even IDs train the model. Odd IDs
 measure the effect. Each sample needs eight valid field corners and a
-valid axis centre. A gap or a turn greater than a quarter revolution
+valid axis center. A gap or a turn greater than a quarter revolution
 breaks a chain. Each remaining piece needs at least two samples.
 
 The fit reduces variation of `W / sheet_step - h * theta / (2 * pi)`
@@ -87,8 +87,8 @@ component if two paths to a point give inconsistent unwrapped angles.
 
 At each lag, the score compares median absolute changes before and after
 correction. Each bootstrap draw resamples entire held-out chains.
-`GAIN` requires at least 30 held-out chains with a pair at the decision lag,
-a lower median and a 95% interval for the difference strictly below zero.
+For `GAIN`, at least 30 held-out chains must have a pair at the decision lag.
+The median must decrease. The full 95% interval for the difference must be below zero.
 Every result records `physical_acceptance` as false.
 
 ## Adjust the fit
@@ -140,18 +140,22 @@ does not select coefficients or change the gain decision. Parallel lines
 can leave two directions unconstrained even when all three coefficients
 are present in the result.
 
-The fit retains the training samples and fit rows in memory. The hard limits
-are 8,388,608 resampled fibre points, 8,388,608 combined retained samples,
-20,000 lattice nodes, 256 distinct lags and 100,000 bootstrap draws.
+The fit retains the training samples and fit rows in memory. The limits for the fit are as follows.
+
+- 8,388,608 resampled fibre points
+- 8,388,608 combined retained samples
+- 20,000 lattice nodes
+- 256 distinct lags
+- 100,000 bootstrap draws
+
 Field sampling reads blocks of at most 65 nodes per axis. Application
 writes bounded row blocks. Use a little-endian host for field output.
 
 Run `ctest --test-dir build -R '^workflow-correction$' --output-on-failure`
-after the [native build](../../tutorials/native-workflow.md). The test checks known affine
-drift, an oblique family of parallel fibres with an analytic ridge
-solution, a lattice with an outlier, chain bootstrap intervals, patch-only
-training, replay, invalid inputs, diagnostic handling and publication.
-An independent scalar Huber fit checks the affine correction at every grid
+after the [native build](../../tutorials/native-workflow.md). The test checks known affine drift, an oblique family of parallel fibres with an analytic ridge solution and a lattice with an outlier.
+It also checks chain bootstrap intervals, patch-only training, replay, invalid inputs, diagnostic handling and publication.
+
+An independent scalar Huber fit checks the affine correction at each grid
 node for 58, 60 and 80 parallel chains. It allows `1e-12` sheets of absolute
 error and checks the rank and held-out gain decision.
 The pinned scientific reference supplied the expected robust fit and
@@ -164,9 +168,11 @@ The historical comparison used the pinned Python wheels with NumPy and SciPy
 and invoked the native executable with an empty search path. It is no longer
 part of this checkout. It tested affine and lattice correction on both helical
 and parallel fibres, including an isolated parallel-only comparison. Each
-model had three held-out splits. It compared the gain decision, training and
+model had three held-out splits.
+
+It compared the gain decision, training and
 holdout counts, lag diagnostics, bootstrap intervals, support, model values
-and publication behaviour. It checked the field correction within `1e-8`
+and publication behavior. It checked the field correction within `1e-8`
 sheets with zero relative tolerance. On Linux x86-64, all six helical cases
 passed. The maximum absolute difference was `5.90e-13` sheets.
 
@@ -204,15 +210,19 @@ The original pinned CLI has a known disagreement on parallel fibres. After
 the per-piece offsets are removed, these data cannot determine the
 transverse affine gradient. The QR and reference sparse
 factorizations both use a ridge term. At 58 chains with seed zero, their
-affine predictions differed by up to `1.716e-8` sheets. The comparison
+affine predictions differed by up to `1.716e-8` sheets.
+
+The comparison
 failed on 714 of 2,040 grid nodes. The other two affine cases and all
-three lattice cases passed. Retain this historical failure when comparing with the original CLI.
+three lattice cases passed. For comparisons with the initial CLI, include this historical failure.
 
 The axial test also computes the one-dimensional Huber solution directly
 from the fixture in physical units. In the 58-chain case, QR returned zero
 for the two transverse slopes. The installed SciPy 1.18.1 reference
 returned `1.841e-9` and `2.351e-9` sheets per micrometre. The axial slopes
-agreed within `1e-15` sheets per micrometre. Across the three axial cases,
+agreed within `1e-15` sheets per micrometre.
+
+Across the three axial cases,
 the maximum difference between QR and the scalar field prediction was below
 `1.12e-16` sheets on Linux x86-64. The scalar check uses a `1e-12` absolute
 limit. The full-grid comparison against the pinned historical CLI still fails at
@@ -232,6 +242,7 @@ native solver alone cannot satisfy both checks on this installation.
 The [archived proposal](../../../records/inventory/parallel-affine.patch) applies to
 the CLI source at `65511cfe5cbc10778f3ac7ca2677ec18270c90cf`.
 The integrated CLI implements the correction separately from this frozen reference.
+
 For a column constant within each piece, the piece offsets can absorb
 its full contribution at any weight. The positive ridge therefore selects
 a zero slope for that column. The integrated fit removes just these coordinates
@@ -239,7 +250,7 @@ from the sparse solve after computing the original ridge on all columns.
 It uses exact equality. It does not discard small nonzero variations.
 
 The launcher above checks the integrated wheel against `7f49022`.
-Use a separate environment and keep the original pinned environment unchanged.
+Use a separate environment. Keep the initial pinned environment unchanged.
 An isolated copy passed all six axial and six helical comparisons. The
 58-chain affine discrepancy fell to 1.67e-16 sheets. This experiment
 does not close the comparison with the pinned CLI.

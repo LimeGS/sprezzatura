@@ -1,4 +1,153 @@
 {
+  "documentation_portal": {
+    "baseline": "76cfe01e30bfa111b9c60bfc7f2b1037b6491e49",
+    "plan": "docs/getting-started/delivery.md",
+    "operator_reference": {
+      "commands": "docs/ref/commands.md",
+      "recipe": "docs/ref/recipe.md",
+      "environment": "docs/ref/environment.md",
+      "catalogue_entries": 86,
+      "option_uses": 579,
+      "distinct_catalogue_options": 117,
+      "catalogue_defaults": 46,
+      "catalogue_choice_sets": 15,
+      "wfrows_prefix_options": 6,
+      "wfrows_actions": 11,
+      "recipe_fields": 450,
+      "command_tables": 51,
+      "command_field_rows": 856,
+      "window_plan_rows": 16,
+      "assignment_rows": 15,
+      "runtime_variables": 55,
+      "scope": "Standalone workflow, row solver, supported recipes and runtime variables. Repeated fields count once in each reader.",
+      "review": "Independent CLI, JSON reader, scientific and vocabulary review. The editorial record retains unresolved terms.",
+      "checks": ["make docs-portal-test", "make docs-examples", "make docs-notebooks", "make docs-ste", "make docs-browser-test"],
+      "limits": "Executable help and selected examples do not exercise every combination. GPU, remote services and physical acceptance require separate evidence."
+    },
+    "real_ct_example": {
+      "source": "docs/notebooks/real-ct.ipynb",
+      "fixture": "tests/scripts/native-real-crop.sh",
+      "scope": "Private PHerc0139 rectified crop, classical CPU reconstruction and separate WSM v3 inference",
+      "geometry_pixels": 4800,
+      "ct_pixels": [4453, 4800, 4796],
+      "unobserved_centers": 1,
+      "physical_review": "unassessed"
+    },
+    "pipeline_visuals": {
+      "guide": "docs/notebooks/README.md",
+      "exercise": "docs/notebooks/patch.ipynb",
+      "stages": 9,
+      "previews": 10,
+      "checks": ["make docs-portal-test", "make docs-site", "make docs-notebooks PYTHON=python3.12 BUILD=build/tutorial"],
+      "scope": "Synthetic illustrations, both SDK examples and six Bash workflows on Linux ARM64. See real_ct_example for the separate private replay.",
+      "portal": {
+        "decision": "docs/adr/0012-interactive-guides.md",
+        "source": "tools/docs-ui/",
+        "acceptance": "tools/docs-ui/tests/portal.spec.mjs",
+        "checks": ["make docs-browser-test", "make docs-real-ct", "make docs-ste"],
+        "browser": "Chromium passed 13 checks on each site under /sprezzatura/. Both builds support synthetic failures. The private replay also supports measured CT controls.",
+        "boundary": "The public site excludes the PHerc0139 figures, mesh and numeric arrays. The local preview uses the notebook outputs outside Git.",
+        "language": "634 documents. No additional grammar allowances. The review retains 7119 grammar candidates.",
+        "limits": "Figures and controls illustrate the method. Run the notebooks in a separate kernel. No physical acceptance or publication."
+      }
+    },
+    "pipeline_method": {
+      "guide": "docs/pipeline/README.md#follow-one-patch",
+      "example": "docs/pipeline/README.md#reproduce-the-plane",
+      "scope": "Nine conceptual stages. The exercise starts with synthetic prepared observations and a registered CT.",
+      "observed": {
+        "platform": "Linux ARM64",
+        "level": 0.75,
+        "field_row": [0, 0.5, 1, 1.5, 2],
+        "depth_values": [40, 70, 100],
+        "audit": "NUMERICAL_CHECKS_PASSED",
+        "wrong_level": 1,
+        "refusal": "projection error exceeds sheet tolerance"
+      },
+      "language_screen": {"pipeline_pages": 10, "grammar_candidates": 0, "new_grammar_allowances": 0, "vocabulary_review": "Counts include the synthetic example, technical terms and words that need contextual review."},
+      "limits": "This calculation cannot validate inference, CT acquisition or physical sheet identity."
+    },
+    "language_review": {
+      "standard": "ASD-STE100 Issue 9",
+      "reader": "python/sprezzatura/ste_dictionary.py",
+      "rules": "docs/engineering/writing.md#review-all-53-rules",
+      "check": "make docs-ste",
+      "review_record": "records/ste-review.json",
+      "ci": ["ci-fast", "pages"],
+      "screen": {
+        "corpus_units": 603,
+        "source_markdown": 343,
+        "generated_pages": 114,
+        "pdf_pages": [149, 434],
+        "dictionary_rows": 2198,
+        "grammar_candidates_before": 8671,
+        "grammar_candidates_after": 7122,
+        "negative_only_matches": 46653,
+        "ambiguous_matches": 11476,
+        "unlisted_matches": 179426,
+        "comparison": "Same checker on the working tree immediately before and after the Issue 9 review. Counts include imported and historical sources. Word counts include repeat uses."
+      },
+      "verification": "Linux ARM64. All 22 fast checks and 25 pilot checks passed. Package tests, tutorial examples, CI workflow tests and the qualification plan passed. The first isolated PDF read needed the crypto extra. The hash-locked installation passed.",
+      "limits": "The comparison preserves open findings. Check meanings, grammatical functions, technical categories, safety text and numerical claims independently. No certification."
+    },
+    "documentation_audit": {
+      "original_advisories": {"response": 24, "length": 6, "terminology": 1, "reachability": 11},
+      "remaining_spec_advisories": 0,
+      "contracts": 88,
+      "retained_requirement_ids": 441,
+      "additional_requirements": ["CLI-056", "NUM-040", "NUM-041", "OPS-100", "OPS-101", "OPS-102", "SDK-133"],
+      "lock_review": "Baseline comparison reports 9 edited contract records and 31 edited requirements. All original IDs and modalities are present.",
+      "independent_review": "Operator guides, technical references, pipeline science and governance. Automated inventory and focused manual checks against source and fixtures.",
+      "syntax_examples": {"shell": 209, "json": 54, "python": 25},
+      "regressions": [
+        "The Python logs wrapper accepts default arguments and both Boolean switches. A native demo supplies the event log.",
+        "A continuous queue consumer processes a valid assignment after rejecting an invalid file name.",
+        "A malformed fibre JSON fragment and an invalid Python recipe failed the syntax checks before correction."
+      ],
+      "evidence_limits": [
+        "OPS-012 needs an explicit CPU-only comparison verdict. The CUDA image variant test does not exercise that case.",
+        "NUM-030 needs confirmation that each negative fixture fails at the intended owner proof.",
+        "The C++ fixture cannot verify the historical Python exception criteria in SDK-054 and SDK-055.",
+        "The editorial review preserves historical evidence. It does not certify dictionary use or full ASD-STE100 conformity."
+      ]
+    },
+    "entry": "docs/README.md",
+    "scope": "Controlled English for the private research build. ASD-STE100 Issue 9 is an editorial model. No conformity claim.",
+    "navigation": {
+      "sections": 8,
+      "stage_pages": 9,
+      "science_chapters": 6,
+      "fumadocs_pages": 325,
+      "ui": "Fumadocs Core, React, Three.js and static HTML",
+      "interactive_stages": 9,
+      "private_inputs": "PHerc0139 notebook replay outside Git",
+      "notebook_previews": 10,
+      "generated_commands": 86,
+      "generated_python_modules": 28,
+      "doxygen": "reference/"
+    },
+    "environment": "Isolated Linux ARM64 checkout, Python 3.12, CPU workflow, synthetic tutorial data",
+    "checks": {
+      "make docs-site": "PASS including the rendered link audit and Doxygen",
+      "make docs-portal-test": "PASS for wrapper consistency and fourteen portal tests, including shell, Python and JSON syntax",
+      "make docs-examples": "PASS for CLI, Python, C11 and C++20. Compared one TIFF layer and two masks byte for byte. Checked overwrite refusal, pause, resume and verification.",
+      "make check-fast": "PASS for 22 checks. The documentation audit reduced 42 specification advisories to zero.",
+      "make verify-pilot BINARY=build/cpp/sprezzatura-native": "PASS for 25 checks after adding Lean 4.19.0 and Lake to the isolated environment",
+      "make test-packages OUT=<fresh-directory>": "PASS",
+      "make qualify PLAN=1": "NOT_RUN. Inspected the 40-step plan only.",
+      "browser": "Followed links between stages. See pipeline_visuals.portal for the two browser test runs."
+    },
+    "review": [
+      "Independent science and operator review covered restart limits, interrupted traces, crop bounds and surface checks.",
+      "Independent tooling review covered generated references, archive redirects, CI and public header comments.",
+      "The eight edited headers retain their declaration tokens. The CLI reference records catalogue omissions for reconstruct and benchmark."
+    ],
+    "limits": [
+      "The scratch image check needs the Linux x86-64 loader.",
+      "Studio illustrations are schematic. No live Studio session, GPU run or physical acceptance review was performed.",
+      "Private preview only. Release qualification and publication remain separate."
+    ]
+  },
   "fibre_bundles": {
     "baseline": "ab6074f24378ed9de6ecc13e44689674b5903822",
     "implementation": "adc031380b7ca690fd204e73ab6bc72e88413ef6",

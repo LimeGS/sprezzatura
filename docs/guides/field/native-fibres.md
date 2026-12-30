@@ -2,9 +2,10 @@
 
 `sprezzatura fibres` predicts fibre presence and traces the fibres
 in one run. The default tracer is the [ridge graph](native-ridge.md). The
-worker measures fibre centres on its device and the coordinator links
-them. Windows, nodes and curves stay in memory. The
-run writes one fibre file and one receipt. Use it for a whole scan or for
+worker measures fibre centers on its device and the coordinator links
+them. Windows, nodes and curves stay in memory.
+
+The run writes a fibre file and a receipt. The ridge path with nonempty pair lags also writes `pairs.bin`. Use it for a whole scan or for
 a selection. For frozen probability maps on disk, use
 [tiled inference](../models/native-infer-tiles.md) and the [Qual tracer](native-qual-workflow.md).
 
@@ -40,8 +41,8 @@ The output directory must not exist.
 ```
 
 `ct` is a path or an object with `path` and optional half-open ZYX bounds
-`lo` and `hi`. The source is a rank-three C-order uint8 NPY file or Zarr v2
-array. `spacing_xyz` gives the sample pitch in micrometres. The
+`lo` and `hi`. Use a rank-three C-order uint8 NPY file or a supported Zarr v2/v3 array.
+For a [cached remote source](native-winding.md#remote-ct-input), use a URL and cache directory. `spacing_xyz` gives the sample pitch in micrometres. The
 [sheet lock](native-qual-workflow.md#lock-traces-to-a-sheet) reads its
 distances in the same unit.
 
@@ -57,7 +58,7 @@ distances in the same unit.
 | `tracers` | remaining CPU budget, at least one | Threads that trace blocks. |
 | `trace_block` | 256 | Nominal width of a trace block in tracing cells. |
 | `trace_halo` | 16 | Tracing cells that each block reads beyond its own cells. |
-| `tracer` | `ridge` | `ridge` links measured fibre centres. `qual` runs the pinned Qual tracer on the pooled lattice. |
+| `tracer` | `ridge` | `ridge` links measured fibre centers. `qual` runs the pinned Qual tracer on the pooled lattice. |
 | `pair_lags_um` | 250, 500, 1000, 2000 | Rising arc lengths of the [same-fibre pairs](native-ridge.md#write-same-fibre-pairs) of the tracer `ridge`. An empty list writes no pairs. |
 | `sheet_lock` | `true` | Applies the sheet lock with its default options. With `ridge` it applies the ridge consensus cut only. |
 | `source_check` | `true` | With `qual`: checks the fibre family of each segment on the unpooled probabilities also. |
@@ -67,7 +68,9 @@ distances in the same unit.
 Each window keeps its core, `window - 2 * border` samples per axis. The
 cores start at the first selected sample and step by one core. The last
 window of an axis moves back and ends at the last tracing cell. It supplies
-only the cells that no earlier core holds. A border beyond the selection
+only the cells that no earlier core holds.
+
+A border beyond the selection
 mirrors the selection about its edge sample and does not repeat that
 sample. The villa and fibrs predictors use the same window lattice and
 the same padding. With the defaults a window is 128 samples wide and
@@ -84,20 +87,24 @@ options in this object fail before the provider starts.
 
 - `ridge` accepts the members of `RidgeOptions` in `wf/ridge.hpp`. Lengths
   are acquisition samples. A zero `bridge_reach` excludes the other
-  `bridge_` keys. A zero offset limit requires an exact match. Such a
-  match contributes full confidence for that limit; the other limits
-  still apply. Near an offset boundary, Ridge compares the squared
-  projection with the squared limit before rounding the displacement.
-  The limit is `slope × distance + slack`. For links, distance is the
-  absolute displacement projected on the fibre direction. For bridges,
-  it is the Euclidean gap. The boundary comparison uses the represented
-  endpoints and coefficients without first rounding the distance or
-  limit to binary64. Equality is allowed.
-  `kink_flank_um`, `kink_degrees` and `min_length_um`
-  default to 69.12, 50 and 150. With the lock enabled, `consensus` defaults
-  to true. `passes` defaults to 3 (0 to 64). Positive passes enable
-  `radius`, `window`, `step`, `threshold` and `sustain` in sheet spacings,
-  `cross_degrees`, `min_common`, `drop` in sample steps and `cut_min_length_um`.
+  `bridge_` keys. A zero offset limit requires an exact match.
+
+    Such a
+    match gives full confidence for that limit. The other limits still apply. Near an offset boundary, Ridge compares the squared
+    projection with the squared limit before it rounds the displacement.
+    The limit is `slope × distance + slack`.
+
+    For links, distance is the
+    absolute displacement projected on the fibre direction. For bridges,
+    it is the Euclidean gap. The boundary comparison uses the represented
+    endpoints and coefficients without first rounding the distance or
+    limit to binary64. Equality is allowed.
+
+    `kink_flank_um`, `kink_degrees` and `min_length_um`
+    default to 69.12, 50 and 150. With the lock enabled, `consensus` defaults
+    to true. `passes` defaults to 3 (0 to 64). Positive passes enable
+    `radius`, `window`, `step`, `threshold` and `sustain` in sheet spacings,
+    `cross_degrees`, `min_common`, `drop` in sample steps and `cut_min_length_um`.
 - With `qual` and the lock enabled, use the `SheetLock` names in `wf/qual.hpp`
   for the normal and path rules. Lengths are tracing cells. `consensus` enables
   `radius_um`, `layer_um`, `shift_um`, `drop_length_um`, `sample_um`,
@@ -113,6 +120,7 @@ provider uses the same implementation for `eager` and `compile`. The
 receipt reports `effective_engine: "native"` when all workers confirm it
 and exit cleanly. The coordinator gives each worker a separate stage
 directory and reads only `timing-<pid>.json` for the process it launched.
+
 Repeated device names still require separate reports. An extra file cannot
 replace a missing report. A missing, linked or malformed report suppresses
 `worker_stages` and gives `effective_engine: null`. A valid timing report
@@ -142,12 +150,13 @@ A node takes 40 bytes, so the memory table below does not apply.
 4. A row of trace blocks starts when its layers are complete. Tracer
    threads run while the workers predict later layers.
 5. Each block reads its own cells and a halo, and traces them with
-   `qual_lattice_curves`. With `source_check` the tracer rejects a segment
-   whose family is not the stronger one on the unpooled probabilities, as
-   the reference Qual tracer and the resident adapter do. Each fibre point
-   goes to the block that owns its tracing cell. With the tracer `qual` a
-   fibre that crosses a block face becomes two fibres, and no fibre is
-   longer than one block.
+   `qual_lattice_curves`. With `source_check`, the tracer compares unpooled probabilities.
+   It rejects a segment unless its family has the higher probability.
+
+    The reference Qual tracer and the resident adapter use the same test.
+    Each fibre point goes to the block that owns its tracing cell.
+    The `qual` tracer splits a fibre in two at a block face.
+    No fibre extends beyond one block.
 6. The coordinator releases a layer when no pending block reads it.
 
 The coordinator holds two CT slabs of `window` planes, the live layers of
@@ -163,7 +172,9 @@ defaults that is 9 or 10 layers.
 A scan of 8,000 by 8,000 samples has about 7,000 windows per layer. Ten
 live layers of such a scan with no air hold about 15 GB without the source
 check. With it they hold at most 140 GB, divided by the packing ratio. On
-synthetic maps with 6 percent noise the ratio was 2.2 to 2.8. On
+synthetic maps with 6 percent noise the ratio was 2.2 to 2.8.
+
+On
 synthetic maps with saturated values it was 6 to 15. No output of the
 real model supports a ratio. A smaller `trace_block` holds fewer layers.
 The receipt reports `source_maps.plain_bytes` and `source_maps.held_bytes`
@@ -176,7 +187,7 @@ for the whole run, and the peak resident memory of the coordinator in
 family byte (0 vertical, 1 horizontal), a little-endian uint32 point
 count of at least two, then that many XYZ triples of little-endian FP32.
 Coordinates are sample indices of the source array. An integer value is
-the centre of a sample. The order of records can change between runs.
+the center of a sample. The order of records can change between runs.
 
 `fibres.json` records the selection, options, device count, window counts,
 fibre totals and SHA-256 digests of the recipe and the checkpoint. The
@@ -203,7 +214,7 @@ The receipt records these times in seconds.
 | `timing.read_seconds` | CT decoding, summed over layers. |
 | `timing.worker_seconds` | Round trips to the workers, summed over workers. |
 | `timing.trace_thread_seconds` | Block tracing, summed over tracer threads. |
-| `worker_stages` | Workers, batches and the seconds of each worker stage, summed over workers. Present when every worker wrote its stage times. |
+| `worker_stages` | Workers, batches and the seconds of each worker stage, summed over workers. Present when each worker wrote its stage times. |
 | `windows.per_second` | Predicted windows divided by the wall time. |
 
 ## Limits
@@ -216,8 +227,9 @@ The receipt records these times in seconds.
   predictor averages both predictions. The stream keeps the earlier core.
 * Windows start at the first selected sample. The tiled route anchors its
   cores at index zero of the source. Results at core faces can differ.
-* With the tracer `qual`, on seven synthetic scenes, blocks of 64 and of 32 cells kept 95 to 97
-  and 90 to 93 percent of the fibre length of one block. No trace changed
+* On seven synthetic scenes, the `qual` tracer used one block as the reference.
+  Blocks of 64 cells kept 95 to 97 percent of the reference fibre length.
+  Blocks of 32 cells kept 90 to 93 percent. No trace changed
   sheet. No real scan supports this.
 * A window other than 128 changes the statistics that the model normalizes
   with. No measurement of the effect on fibres exists.
@@ -258,9 +270,10 @@ allocator peaks and elapsed time per input shape. It tests larger microbatches
 up to the configured `batch` limit and backs off under pressure or lower
 throughput. A failed CUDA pool allocation retries a smaller group. Failure at
 one window stops the worker. This policy preserves the requested precision.
+
 For fixed batches set `SPREZZATURA_NN_ADAPTIVE=0`. With a manual CUDA list,
 set it to `1` to enable tuning. A custom provider controls its own batches.
-Keep the original device list when resuming.
+When you resume, keep the initial device list.
 
 Run `sprezzatura resources inspect --json` to read the host CPU estimate,
 available host bytes (null if unknown), probe status and visible GPU capacities.

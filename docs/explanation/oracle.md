@@ -12,15 +12,14 @@ bash tools/oracles/run.sh schwarz_oracle "$exe"
 
 For `oracle`, select one fixture with `--case ramp`, `--case coupled` or
 `--case constant`. Without `--native`, the native checker validates the
-fixtures and reports `NOT_RUN` for solver execution. Any failed comparison
-exits nonzero.
+fixtures and reports `NOT_RUN` for solver execution. If a comparison fails, the checker returns a nonzero exit code.
 
 ## Fixture domain
 
 Each full-support ZYX grid has shape 2 × 2 × 3. The XYZ spacing is
 (2, 3, 5) µm. At index (z, y, x), the weight is 1 + x + 2y + z.
 Row targets equal the physical gradient component times the corresponding
-step. The field unit is turns.
+step. The field unit is the turn.
 
 | Fixture | Distinguishing input |
 | --- | --- |
@@ -35,8 +34,7 @@ PCG only. They cover no block, codec, model, CT or physical validation claims.
 ## Independent comparison
 
 The [checker](../../tools/oracles/exact.cpp) eliminates hard anchors and assembles the
-reduced normal matrix A and right-hand side b independently. It computes
-the reference with exact rational Gauss-Jordan elimination. Define
+reduced normal matrix A and right-hand side b independently. It calculates the reference with exact rational Gauss-Jordan elimination. Define
 `scale = ‖b‖₂` for nonzero b and 1 otherwise. For residual r, the field
 error satisfies `e = A⁻¹r`. Apply the [oracle contract](../specs/science.md#c-num-009-rational-cpu-oracle)
 to each selected implementation.
@@ -45,21 +43,20 @@ to each selected implementation.
 | --- | --- |
 | Declared anchors | Exact equality |
 | Free residual | ‖r‖₂ / scale ≤ 1e-12 |
-| Every node | Absolute error ≤ ‖A⁻¹‖∞ × 1e-12 × scale. Relative tolerance is zero |
+| Each node | Absolute error ≤ ‖A⁻¹‖∞ × 1e-12 × scale. Relative tolerance is zero |
 | Native energy receipt | Relative tolerance 1e-12 or absolute tolerance 1e-20 near a zero-energy optimum |
 
-The checker reports the maximum difference between implementations
-separately. Percentiles use nearest rank. Norms and output statistics use
-binary64 rounding. For formal proof boundaries, see [exact-minimum witnesses](certificate.md).
+The checker gives the maximum difference between implementations in a separate result. Percentiles use nearest rank. Norms and output statistics use
+binary64 rounding. For the limits of the formal proof, refer to [exact-minimum witnesses](certificate.md).
 This pilot supplies regression evidence.
 
 ## Persistence checks
 
 The native run uses temporary copies of the prepared files. The evidence
 distinguishes input bytes from canonical problem hashes. The verifier
-decodes the published WFPCG1 field independently. It checks the SHA-256
-digest and agreement with the receipt. For each nonconstant case, the
-verifier compares two complete checkpoint payloads byte for byte.
-One run uses one iteration followed by a budget of 99 more iterations.
+decodes the published WFPCG1 field independently. It validates the SHA-256 digest and compares the field with the receipt. For each nonconstant case, the
+verifier compares two full checkpoint payloads byte for byte.
+
+One run uses one iteration and then has a budget of 99 more iterations.
 The continuous run has a budget of 100. No checkpoint persists outside
 the temporary work directory.

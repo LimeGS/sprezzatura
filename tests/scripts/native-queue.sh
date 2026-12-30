@@ -148,6 +148,8 @@ test "$(hash "$job/product/RUN.json")" = "$manifest"
 
 # Explicit recovery with a fresh pinned ID. Continuous polling uses no
 # networking, child process, Python, or lookup on PATH.
+# CLI-056: a misnamed entry cannot stop the continuous consumer.
+echo '{}' > "$queue/inbox/0invalid.json~"
 "${serve[@]}" > "$root/log" 2> "$root/err" &
 pid=$!
 cat > "$queue/inbox/.resume" <<EOF
@@ -161,6 +163,7 @@ for i in $(seq 1 600); do
     if ! kill -0 "$pid" 2>/dev/null; then cat "$root/err" >&2; exit 1; fi
     sleep .1
 done
+rejected 0invalid_json_ 'invalid assignment filename'
 check_result resume SUCCEEDED
 grep -Fq '"status":"COMPLETE"' "$queue/results/resume/result.json"
 cmp "$job/run/field/data/field.npy" "$job/product/field/data/field.npy"

@@ -48,7 +48,7 @@ sprezzatura scroll run --config scan/volume.json --output volume
 ```
 
 The initial zero budget exercises pause and restart on this fixture.
-Inspect the JSON status. `PAUSED` identifies the incomplete stage.
+Examine the JSON status. `PAUSED` identifies the incomplete stage.
 `COMPLETE` reports `global_converged` as `true`, the relative residual
 in `relative` and `physical_review` as `unassessed`.
 A numerical tolerance alone cannot establish segmentation accuracy.
@@ -65,11 +65,12 @@ A numerical tolerance alone cannot establish segmentation accuracy.
 * The volume takes a separate `ct` for rendering when there is no source
   CT. This path resolves relative to the volume file. Supply `ct_grid`
   with explicit XYZ origin and spacing in µm when the rendering CT has
-  different sampling. A shared CT must keep its original calibration.
-  For [tiled inference](../guides/models/native-infer-tiles.md) point `source` to the
-  exported preparation file and `ct` to the corresponding original CT.
-  Copy `ct_grid` from the prediction receipt for a cropped input.
-  Different array extents require explicit CT geometry.
+  different sampling. A shared CT must keep its initial calibration.
+
+    For [tiled inference](../guides/models/native-infer-tiles.md) point `source` to the
+    exported preparation file and `ct` to the corresponding source CT.
+    Copy `ct_grid` from the prediction receipt for a cropped input.
+    Different array extents require explicit CT geometry.
 * The surface uses the [regular surface settings](native-workflow.md).
   Specify `slab_cells` in 1 through Z minus one. Use one explicit
   `level` or an ordered `levels` array for [sheet batches](../guides/surfaces/native-sheets.md).
@@ -79,12 +80,12 @@ A numerical tolerance alone cannot establish segmentation accuracy.
   children are `prepare/` when needed, `solve/`, `surface_input/` and
   `products/`. Only a converged field reaches the product stage.
   The top-level `complete/receipt.json` links the verified stage receipts,
-  field hash and product recipe. Check `pair_rows` and `stencil_rows`
-  to confirm that the requested constraints reached the objective.
-  Keep the original files and paths.
+  field hash and product recipe. Examine `pair_rows` and `stencil_rows`
+  to make sure that the requested constraints reached the objective.
+  Keep the initial files and paths.
 * To request a stop at a checkpoint, run `touch volume/STOP`. To resume,
   remove that marker. Repeat the command. A changed recipe, input or binary
-  requires a fresh workspace. Each child enforces its own integrity checks.
+  requires a new workspace. Each child enforces its own integrity checks.
 
 ## Optional GPU flattening
 
@@ -92,7 +93,7 @@ For a single level or a batch, the standalone CLI can refine each mesh
 with [direct cuDSS SLIM](../guides/surfaces/native-slim-cpu.md#optional-direct-cuda-solver).
 This experimental option affects only UV refinement. It leaves the global
 field solver unchanged and needs no Python environment or CuPy.
-Choose a trusted library and compute its digest on the execution host.
+Select a trusted library and compute its digest on the execution host.
 
 ```sh
 export WF_SLIM_LIBRARY="$(realpath /path/to/libwf_cudss.so)"
@@ -101,10 +102,12 @@ sha256sum "$WF_SLIM_LIBRARY"
 
 In the example above, add `"flattening": "cuda-slim"` and
 `"cudss": "<64 lowercase hex digits>"` to `surface` using the printed digest.
-Use a fresh output directory. Keep the canonical library path and hash
+Use a new output directory. Keep the canonical library path and hash
 unchanged on resume and verification. The manifest pins both before any
-sweeps. Loading or solving errors stop projection and leave the volume
-incomplete. Inspect each `flatten/receipt.json` for `projection`, energy
+sweeps.
+
+Loading or solving errors stop projection and leave the volume
+incomplete. Examine each `flatten/receipt.json` for `projection`, energy
 and convergence. The spiral stitching profile still requires spiral projection.
 
 ## Capacity
@@ -112,10 +115,13 @@ and convergence. The spiral stitching profile still requires spiral projection.
 Observation preparation, field updates and field reads are blockwise.
 Budget disk for staging, preparation and solver generations. Reading a
 compressed archive can still require one complete tile in RAM. The [global solver](../guides/field/native-sweeps.md#objective-and-limits) reads sparse
-constraints and Qual inputs in pages. Allow disk space for pooled coverage
+constraints and Qual inputs in pages.
+
+Allow disk space for pooled coverage
 and sorted seed runs. Allow memory for the page cache and all local
 terms in each active window. The resulting mesh
 and raster still need memory. The renderer samples one layer in batches. Plan slab depth with the full XY
 plane size. A large Z dimension alone does not require a resident field.
-Inspect the [tests](../../tests/scripts/native-volume.sh) for corruption, restart
+
+Examine the [tests](../../tests/scripts/native-volume.sh) for corruption, restart
 and calibration cases. Real scrolls require independent physical review.

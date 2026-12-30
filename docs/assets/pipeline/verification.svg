@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 504" width="720" height="504" role="img" aria-labelledby="title desc">
+<title id="title">Independent field check</title>
+<desc id="desc">The level matches at X = 27 µm. A one micrometre error exceeds the example limit of 0.001 turns.</desc>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<rect x="0" y="0" width="720" height="504" rx="14" fill="#e2ebed" stroke="none"/>
+<g transform="translate(8 8)">
+<rect x="0" y="0" width="348" height="240" rx="9" fill="#ffffff" stroke="none"/>
+<text x="18" y="25" font-size="14" font-weight="700" text-anchor="start" fill="#466374">01   INPUT</text>
+<text x="18" y="52" font-size="19" font-weight="700" text-anchor="start" fill="#143442">Export and source field</text>
+<g transform="translate(14 63)">
+<rect x="16" y="6" width="288" height="56" rx="5" fill="#eef3f7" stroke="none"/>
+<text x="160" y="29" font-size="16" font-weight="500" text-anchor="middle" fill="#466374">Candidate XYZ</text>
+<text x="160" y="51" font-size="17" font-weight="700" text-anchor="middle" fill="#143442">(27, 29, 55) µm</text>
+<text x="160" y="92" font-size="16" font-weight="500" text-anchor="middle" fill="#295bb2">Requested W = 0.75</text>
+<text x="160" y="120" font-size="16" font-weight="500" text-anchor="middle" fill="#466374">2 raw units per turn</text>
+</g>
+<text x="174" y="220" font-size="16" font-weight="600" text-anchor="middle" fill="#466374">Start with the file checks</text>
+</g>
+<g transform="translate(364 8)">
+<rect x="0" y="0" width="348" height="240" rx="9" fill="#ffffff" stroke="none"/>
+<text x="18" y="25" font-size="14" font-weight="700" text-anchor="start" fill="#295bb2">02   METHOD</text>
+<text x="18" y="52" font-size="19" font-weight="700" text-anchor="start" fill="#143442">Sample W at the export</text>
+<g transform="translate(14 63)">
+<text x="160" y="30" font-size="21" font-weight="700" text-anchor="middle" fill="#295bb2">| W(XYZ) − 0.75 |</text>
+<path d="M61 43L259 43" fill="none" stroke="#295bb2" stroke-width="2"/>
+<text x="160" y="68" font-size="20" font-weight="700" text-anchor="middle" fill="#295bb2">2</text>
+<text x="160" y="110" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">Compare the error in turns</text>
+</g>
+<text x="174" y="220" font-size="16" font-weight="600" text-anchor="middle" fill="#295bb2">Example limit   ·   0.001 turns</text>
+</g>
+<g transform="translate(8 256)">
+<rect x="0" y="0" width="348" height="240" rx="9" fill="#f1fcf7" stroke="none"/>
+<text x="18" y="25" font-size="14" font-weight="700" text-anchor="start" fill="#007064">03   EXPECTED</text>
+<text x="18" y="52" font-size="19" font-weight="700" text-anchor="start" fill="#143442">W against X in µm</text>
+<g transform="translate(14 63)">
+<path d="M46 15L46 113" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M157 15L157 113" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M268 15L268 113" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M46 15L268 15" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M46 64L268 64" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M46 113L268 113" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M46 113L268 15" fill="none" stroke="#295bb2" stroke-width="3"/>
+<path d="M46 64L286 64" fill="none" stroke="#007064" stroke-width="1.5" stroke-dasharray="4 4"/>
+<text x="24" y="70" font-size="15" font-weight="500" text-anchor="middle" fill="#007064">0.75</text>
+<text x="26" y="20" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">1</text>
+<text x="26" y="118" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">0.5</text>
+<text x="46" y="135" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">26</text>
+<text x="157" y="135" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">27</text>
+<text x="268" y="135" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">28</text>
+<circle cx="157" cy="64" r="6" fill="#007064" stroke="#ffffff" stroke-width="2"/>
+</g>
+<text x="174" y="220" font-size="16" font-weight="600" text-anchor="middle" fill="#007064">At 27 µm   ·   zero error</text>
+</g>
+<g transform="translate(364 256)">
+<rect x="0" y="0" width="348" height="240" rx="9" fill="#fff6f1" stroke="none"/>
+<text x="18" y="25" font-size="14" font-weight="700" text-anchor="start" fill="#ac3426">04   FAILURE</text>
+<text x="18" y="52" font-size="19" font-weight="700" text-anchor="start" fill="#143442">Move the point by 1 µm</text>
+<g transform="translate(14 63)">
+<path d="M46 15L46 113" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M157 15L157 113" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M268 15L268 113" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M46 15L268 15" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M46 64L268 64" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M46 113L268 113" fill="none" stroke="#ccdce1" stroke-width="1"/>
+<path d="M46 113L268 15" fill="none" stroke="#295bb2" stroke-width="3"/>
+<path d="M46 64L286 64" fill="none" stroke="#007064" stroke-width="1.5" stroke-dasharray="4 4"/>
+<text x="24" y="70" font-size="15" font-weight="500" text-anchor="middle" fill="#007064">0.75</text>
+<text x="26" y="20" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">1</text>
+<text x="26" y="118" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">0.5</text>
+<text x="46" y="135" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">26</text>
+<text x="157" y="135" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">27</text>
+<text x="268" y="135" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">28</text>
+<circle cx="157" cy="64" r="6" fill="#007064" stroke="#ffffff" stroke-width="2"/>
+<circle cx="268" cy="15" r="6" fill="#ac3426" stroke="#ffffff" stroke-width="2"/>
+<path d="M268 22L268 62" fill="none" stroke="#ac3426" stroke-width="3"/>
+<path d="M-10 -5L1 0L-10 5Z" transform="translate(268 62) rotate(90.0)" fill="#ac3426"/>
+<text x="217" y="92" font-size="16" font-weight="700" text-anchor="middle" fill="#ac3426">ΔW = 0.25</text>
+</g>
+<text x="174" y="220" font-size="16" font-weight="600" text-anchor="middle" fill="#ac3426">At 28 µm   ·   0.125 turns</text>
+</g>
+</g>
+</svg>

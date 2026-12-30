@@ -1,10 +1,14 @@
 # In-process workflow SDK (C, C++ and Python)
 
+For a local integration, start with [Build and install](#build-and-install).
+Use the [C and C++ calls](#c-and-c) or [Python wrappers](#python).
+See [Commands and configuration](#commands-and-configuration) for cancellation and compatibility.
+Use [isolated jobs](#isolated-python-jobs) for a worker queue.
+
 ## Remote Studio projects
 
 Build the CLI and shared library with `WF_WORKFLOW=ON` and `WF_CURL=ON`.
-The default offline build lists both commands and rejects requests before
-connecting. These commands are clients of Studio's stateless MCP endpoint.
+The default offline build lists the two commands. It rejects requests before it connects. These commands are clients of Studio's stateless MCP endpoint.
 They do not add worker operations or start the local stdio server.
 
 Set `SPREZZATURA_STUDIO_URL` to a trusted HTTPS origin such as
@@ -13,11 +17,13 @@ the process environment. Use the raw bearer token without the `Bearer` prefix.
 For a private certificate authority, set `SPREZZATURA_STUDIO_CA_BUNDLE`
 in the client environment to the trusted PEM bundle path. The client
 still verifies the server certificate and hostname.
+
 For a development server on `http://127.0.0.1:PORT` or `http://[::1]:PORT`,
 set `SPREZZATURA_STUDIO_USER` instead of the token. HTTP loopback accepts
 only a development user. Bearer tokens require HTTPS. The client rejects
 incompatible identities before opening a connection.
-An optional `/mcp` suffix is accepted. The client verifies TLS, bypasses
+
+The client accepts an optional `/mcp` suffix. The client verifies TLS, bypasses
 proxies and refuses redirects. Keep the process environment stable during calls.
 Use separate processes for concurrent identities. Protect request and output files.
 
@@ -27,61 +33,67 @@ Use separate processes for concurrent identities. Protect request and output fil
    `{"path":{"project_id":"PROJECT_ID"}}`. Run
    `sprezzatura remote call --tool get_project --file request.json --correlation request-123`.
    `--arguments` accepts an inline JSON object visible in the process list.
-   Omit both options for `{}`. Use files for large uploads.
+   Omit the two options for `{}`. Use files for large uploads.
 3. Supply `path`, `query`, `headers`, `body` and `body_base64` as specified by
-   the tool. Preserve revision IDs, confirmations and idempotency keys.
+   the tool. Keep revision IDs, confirmations and idempotency keys.
    For `append_chunk`, send up to 1 MiB of decoded bytes and `X-Upload-Offset`.
-   Follow pagination cursors and use `Range` and `If-Range` for binary reads.
+4. Follow the pagination cursors. Use `Range` and `If-Range` for binary reads.
    Set correlation with `--correlation`. Identity overrides are refused.
 
 Calls return Studio's `structuredContent` with `status`, `headers` and
 `body` or `body_base64`. Binary responses, including status 206, require a
 canonical Base64 string with standard alphabet, padding and zero unused bits.
-For a single range with status 206, the decoded byte count must match the inclusive byte
-interval in `content-range`, and the interval must fit the reported total.
+For a single range with status 206, the decoded byte count must match the inclusive interval in `content-range`.
+The interval must fit the reported total.
+
 For multiple ranges, the client checks the total `content-length` and
 returns the complete multipart body. Parse each part using the boundary
 in `content-type`.
 Exit 1 includes Studio refusals. Read the result
-even on failure. A transport HTTP error returns `status` and `body` (null
-for non-JSON). A JSON-RPC error retains its envelope. A tool error without
-structured content retains the MCP result. Transport or parsing failures can
-leave the result empty. The MCP request limit is 4 MiB. The client accepts
+even on failure.
+
+A transport HTTP error returns `status` and `body` (null
+for non-JSON). A JSON-RPC error keeps its envelope. A tool error without
+structured content keeps the MCP result. Transport or parsing failures can
+leave the result empty.
+
+The MCP request limit is 4 MiB. The client accepts
 up to 16 MiB of response JSON, including the duplicate MCP text content.
 Connection and total timeouts are 15 and 120 seconds. There is no automatic
-retry. SIGINT, `sz_cancel_v1` and Python `workflow.cancel()` interrupt the
+retry.
+
+SIGINT, `sz_cancel_v1` and Python `workflow.cancel()` interrupt the
 transfer at the next curl progress callback and return 130. This does not
-cancel work already accepted by Studio. Check project state after an interrupted
-mutation before retrying.
+cancel work already accepted by Studio. If a mutation stops unexpectedly, examine the project state before you try again.
 
 | Interface | Discovery | One request |
 | --- | --- | --- |
-| C | `sz_run_v1` with `{"remote","list"}` | Pass `{"remote","call","--tool",name,"--arguments",json}` and count 6. Free both output slots with `sz_free_v1`. |
+| C | `sz_run_v1` with `{"remote","list"}` | Pass `{"remote","call","--tool",name,"--arguments",json}` and count 6. Free the two output slots with `sz_free_v1`. |
 | C++ | `sprezzatura::remote_list()` | `sprezzatura::remote_call(name, json, correlation)` returns `Result`. |
-| Python | `commands.remote_list().data` | `commands.remote_call(tool=name, arguments=mapping, correlation=cid, check=False)` returns `Result`. Inspect `code` and `data`. |
+| Python | `commands.remote_list().data` | `commands.remote_call(tool=name, arguments=mapping, correlation=cid, check=False)` returns `Result`. Examine `code` and `data`. |
 
 For named methods, save the authenticated list as `tools.json`. From the
 repository root run `python3 python/sprezzatura/generate_commands.py --studio tools.json NEW_DIRECTORY`.
 This writes `studio_client.h`, `studio_client.hpp` and `studio_client.py` in
 a new directory. For `get_project` the entry points are `sz_studio_get_project`,
-`sprezzatura::studio::call_get_project` and `call_get_project`. C and C++ take
-a per-tool argument structure with JSON and correlation (NULL or empty in C,
-empty in C++ for no correlation). Tools with hyphens use `encoded_` followed
-by the lowercase hexadecimal bytes of the original name in generated identifiers.
+`sprezzatura::studio::call_get_project` and `call_get_project`. C and C++ use an argument structure for each tool with JSON and correlation.
+
+For no correlation, use NULL or an empty value in C. In C++, use an empty value. Tools with hyphens use `encoded_` followed
+by the lowercase hexadecimal bytes of the initial name in generated identifiers.
+
 The generator also escapes names with that prefix and names that could conflict
-with generated types or reserved identifiers. Requests retain the original name.
+with generated types or reserved identifiers. Requests keep the initial name.
 Python uses a `TypedDict` for the tool's argument groups.
 Nested values follow the deployed schema. Regenerate after a server upgrade.
 
 ### Acceptance checks
 
-Run `python3 python/sprezzatura/generate_commands.py` before rebuilding both
-targets. Check the offline refusal with `WF_CURL=OFF`. With curl enabled,
+Before you rebuild the two targets, run `python3 python/sprezzatura/generate_commands.py`. Examine the offline refusal with `WF_CURL=OFF`. With curl enabled,
 set `SPREZZATURA_LIBRARY` and `SPREZZATURA_CLI` to the matching build and run
 `python3 python/sprezzatura/tests/remote_sdk.py` with the SDK on `PYTHONPATH`.
 The loopback fixture checks transport only.
 
-For deployment acceptance compare every listed schema to Studio `tools/list`
+For deployment acceptance compare each listed schema to Studio `tools/list`
 and the user routes in OpenAPI. Exclude `/v1/workers`. Use isolated project
 fixtures for each mutation and repeat with administrator, editor, viewer and
 outsider identities. Compare direct HTTP, MCP and all four local clients for
@@ -95,17 +107,19 @@ Studio Web and authenticated MCP share the project API. Studio authorizes and st
 revision files. `sprezzatura.worker.WorkerQueue` checks the consumer identity,
 builds the assignment, publishes it and verifies completion and product hashes.
 The C++ worker performs scientific validation and runs outside the HTTP process.
+
 Use `capabilities()` for the supported subset. The binding generator reads `queue`
 and `queue_excluded_options` from the native catalog. Rebuild the worker after changes.
 
 For `hash`, `inspect` and `verify-tifxyz`, use a recipe with a single
-`source` name and bind that name to a project revision. `plan` accepts CPU
+`source` name. Bind that name to a project revision. `plan` accepts CPU
 recipes and bindings for `run`. Studio reserves CUDA field solves for
 `run` with explicit `mode: "resident"` and `device: "cuda:0"` using
-FP64 Jacobi PCG. `scroll plan` computes the layout from
+FP64 Jacobi PCG.
+
+`scroll plan` computes the layout from
 the recipe and accepts an empty binding object. These queries and the
-[consensus evaluation](consensus.md) produce one terminal result. Check
-`resume` and `verify` in `capabilities()` before submitting a continuation.
+[consensus evaluation](consensus.md) produce one terminal result. Before you submit a continuation, look for `resume` and `verify` in `capabilities()`.
 
 ### Geometry operations
 
@@ -135,17 +149,17 @@ queries and consensus inputs. Empty path components, `.` and `..` are invalid.
 At `b16108f`, `estaticas-cpu.json` and `estaticas-curl.json` each record
 `PASS` for the same three sources linked against the installed
 `Sprezzatura::workflow` target. The SHA-256 of each source matches across
-both inventories. These results cover static C++ calls only. The command
+the two inventories. These results cover static C++ calls only. The command
 routes above come from the [geometry dispatcher](../../apps/native/geometry.cpp).
 
 | Source | Calls covered by a command | What to compare |
 | --- | --- | --- |
 | [orientation.cpp](../../engine/tests/orientation.cpp) | `orient-grid`, `scroll site` and the nine operations below | Compare sample order, half-open ranges and reversal flags. For the viewer, compare levels, DZI tiles and escaped title under `site/`. |
 | [patches.cpp](../../engine/tests/patches.cpp) | `assemble-patches` | Compare edge counts, links, component fits, translations and welded UV coordinates. |
-| [predicates.cpp](../../engine/tests/predicates.cpp) | `classify-predicates` | Compare every signed code for `coverage`, `orientation` and `contact` in input order. |
+| [predicates.cpp](../../engine/tests/predicates.cpp) | `classify-predicates` | Compare each signed code for `coverage`, `orientation` and `contact` in input order. |
 
 The following calls serve individual steps. The command controls the
-intermediate state. Use the static API to exercise each step separately.
+intermediate state. Use the static API to exercise each step independently.
 
 | C++ call | Command scope |
 | --- | --- |
@@ -171,7 +185,7 @@ into one directory before binding it to `stream-triangles`.
 | `save_cuts` | `save-cuts`: compare global edges, chart pairs and labels. |
 | `materialize_predictions` | `materialize-predictions`: compare V,H order, support and tile coverage. |
 | `MeshStore::add`, `MeshStore::finish` | `mesh-store`: add tiles in order, check shared keys and compare the receipt, OBJ and triangle blocks. |
-| `stream_triangles` | `stream-triangles`: compare one numbered array per callback. A failed final verification prevents publication of every batch. |
+| `stream_triangles` | `stream-triangles`: compare one numbered array per callback. A failed final verification prevents publication of each batch. |
 | `build_ranges` | `build-ranges`: compare the index, source hashes and receipt digest. |
 | `load_ranges`, `FieldRanges::tile_bounds`, `FieldRanges::validate_region` | `query-ranges`: verify the index, compute the union of intersecting chunk extrema and recheck source hashes and crop bounds. Empty support returns `null`. |
 
@@ -180,7 +194,7 @@ these recipes. The [worker tests](../../tests/scripts/native-worker.sh)
 compare the mesh store and exported batches with direct CPU files.
 
 The fixture uses `parse_json`, `read_json`, `load_array`, `save_array`
-and `read_obj` to prepare inputs or inspect products. These checks do
+and `read_obj` to prepare inputs or examine products. These checks do
 not establish standalone file conversion coverage.
 
 ### Project operations
@@ -189,6 +203,7 @@ Use `inputs` to bind local names to verified project revisions. A path
 inside a directory revision starts with its local name. The worker owns
 the output directory. Terminal operations return a result and list only
 the files approved for that operation. Download a file by its listed name.
+
 Studio limits incoming HTTP JSON and MCP messages to 4 MiB on the wire.
 Studio measures the supplied request body as compact UTF-8 JSON, including
 the input bindings and controls. The limit is 1,048,576 bytes. HTTP and MCP
@@ -196,10 +211,11 @@ omit spaces between keys and values for this measurement. If the envelope
 would exceed the limit, set `recipe` or `source` to
 `{"schema":"sprezzatura-revision-v1","revision_id":"ID"}`.
 Studio checks the project, file size and SHA-256 before decoding the file.
+
 Each file and its compact document must fit the same 1 MiB limit.
 The status records `document_revisions` and the digest of the compact
 document consumed by the worker. For an `export-afv` recipe revision,
-the worker consumes the original verified bytes. Their SHA-256 fixes
+the worker consumes the initial verified bytes. Their SHA-256 fixes
 `config_sha256`, `uuid` and `export_identity`. Nested revision references are invalid.
 
 For grid recipes, bind standalone JSON files by the names in
@@ -209,16 +225,20 @@ bind the directory containing the manifest and its pages. A matching
 frame name does not declare an input.
 
 The worker keeps restart files, configurations and internal manifests private.
-When `recover-field` creates a restart, Studio also publishes a portable
+When `recover-field` makes a restart, Studio also publishes a portable
 `data~restart.json` for `scroll solve`. Bind the recovered `field.npy`,
 `observed.npy`, `target.npy` and `weights.npy` under those names. If the
-recipe includes `fixed.npy` or `constraints.npz`, bind the original
-revisions under those names too. The recipe preserves all input SHA-256
+recipe includes `fixed.npy` or `constraints.npz`, bind the initial
+revisions under those names too.
+
+The recipe keeps all input SHA-256
 values. The private `solve.json` uses the worker's absolute paths.
 `list_products` checks file sizes and digests against the publication.
-The product `name` retains the sheet, tile or volume path. `stage` identifies
+
+The product `name` keeps the sheet, tile or volume path. `stage` identifies
 the producing stage, such as `mesh`, `render`, `solve` or `stitch`. A
 terminal operation without a stage uses the operation name.
+
 Use its `next_cursor` for the next page. A change of attempt requires a new
 listing. A partial listing can include data from committed stages before
 the pause. The final sweep requires a sealed solution. A sealed stitched
@@ -232,15 +252,14 @@ and `VERIFIED.json` for `verify-tifxyz`.
   `generation` for `restart` and `seed` for `seed`. For `solve`, `resume`
   and `resume-to`, supply `iterations` and optionally `events`. The latter
   two actions advance a private copy. `resume-to` uses an absolute target.
-  Use `amg`, `spill_rows`, `block_size`, `workers` and `coarse_factor`
+- For `wfrows`, use `amg`, `spill_rows`, `block_size`, `workers` and `coarse_factor`
   as applicable. `canonical` publishes `data~canonical.wfrows`.
-  In Studio, bind the session name in `inputs` to `wfrows:<run_id>` to
-  use a successful `solve`, `resume`, `resume-to`, `seed` or `restart`
-  from the same project. For example, use `"session":"prior"` in the
+- In Studio, select a successful `wfrows` action from the same project. Use `solve`, `resume`, `resume-to`, `seed` or `restart`.
+  In `inputs`, bind the session name to `wfrows:<run_id>`. For example, use `"session":"prior"` in the
   recipe and `"prior":"wfrows:<run_id>"` alongside the input revision.
   Studio checks the copy against `session_sha256` before admission.
   Snapshot and verification leave the source session unchanged.
-  For arrays of up to 65,536 elements, the result includes `field` or
+- For `wfrows` arrays of up to 65,536 elements, the result includes `field` or
   `batch_ends`. For larger arrays, `field_product` or `batch_ends_product`
   names a JSON array for download by byte range. A failed convergence
   check on `verify` returns `AUDIT_FAILED`. Its field is diagnostic data.
@@ -260,7 +279,9 @@ For `run` and `plan`, `recipe` can contain the inline CLI options.
 Use the option names without `--`. `inline_options` in the catalog lists
 the accepted names and types. Supply `source`, `voxel-um`, `sheet-step`,
 `frame` and `calibration`. Bind `source`, `fibres` and `fibres-geometry`
-to project revisions when present. Keep `iterations` and `until` outside
+to project revisions when present.
+
+Keep `iterations` and `until` outside
 the recipe. The worker owns the output directory.
 
 For a single-block Schwarz solve with zero halo, use an expanded recipe
@@ -279,8 +300,9 @@ for this limitation and the open inference and fetch response schema issues.
 The CLI and SDK accept this document as `--config`. The native reader
 derives the ZYX shape from the selected CT and uses the same translation
 as `--source`. The run stores the expanded `sprezzatura-native-v1` recipe.
-`Reconstruction` and `PreparedRun` check the effective recipe digest from
-the native plan before resuming or verifying a job with a source recipe.
+Before `Reconstruction` and `PreparedRun` resume or verify a job with a source recipe, they check the effective recipe digest.
+The native plan supplies this digest.
+
 Before advancing an unfinished session, they read the verified cursor
 and reject a lower absolute target without changing the log or staging.
 The file and direct options use the same source spelling relative to the
@@ -304,16 +326,18 @@ state = client.status(folder)
 `prepare` records the initial controls in the metadata. `submit` uses them
 when omitted and rejects conflicting controls before publication. Each
 continuation has its own controls. `keep_sweeps` selects the number of
-latest sweep fields to retain for `scroll solve` or `scroll run`. Use a
-positive integer up to 2⁵³−1 in the queue. Omission preserves all remaining
+latest sweep fields to keep for `scroll solve` or `scroll run`.
+
+Use a
+positive integer up to 2⁵³−1 in the queue. Omission keeps all remaining
 fields. Pruning cannot recover earlier fields.
 
 For a paused session, `session_cursor` records the committed `iterations`
 and the `default_iterations` target. A request to advance the field must
 reach at least the committed cursor. Verification and a continuation to
-`prepare` preserve the cursor. For `scroll solve` and `scroll run`, an
+`prepare` keep the cursor. For `scroll solve` and `scroll run`, an
 explicit target must reach `sweep_cursor`, the verified `sweeps` or
-`solve_sweeps` count. A refused verification preserves that cursor after
+`solve_sweeps` count. A refused verification keeps that cursor after
 validation of the previous receipt. The failed attempt has no result.
 
 Serialize submissions per folder. For a completed attempt use `client.submit(folder,
@@ -325,7 +349,9 @@ See the [worker protocol](native-worker.md) for recovery limits.
 inside the calling process. It takes the same options and configuration files,
 and returns command output and exit codes. Compare the scientific values
 under identical controls. Producer hashes, paths, timings, telemetry and
-digests that include them can differ. A continuation checks the original
+digests that include them can be different.
+
+A continuation checks the initial
 producer identity. The library also
 exports the whole host C ABI of the engine (`wf_*_v1`, see the
 [API reference](../api.md)). Only the CUDA library `libwf_cuda` exports
@@ -334,7 +360,7 @@ exports the whole host C ABI of the engine (`wf_*_v1`, see the
 
 ### Comparison rules for the b16108f audit
 
-`cat4-producers-v2` retains the `cat4-exceptions-v1` rules below and checks
+`cat4-producers-v2` keeps the `cat4-exceptions-v1` rules below and checks
 the producers of stable digests. Each exception is keyed by case, operation, response or
 relative product name, and JSON path. The frozen inventory identifies the
 permitted locations. Compare complete file inventories and JSON values.
@@ -345,20 +371,20 @@ and duplicate keys. No numerical tolerance applies to scientific values.
 |---|---|
 | Declared output paths | Resolve under each output root and compare relative paths. |
 | `binary_sha256`, `executable_sha256`, `identity.binary_sha256`, `process_identity.binary_sha256` | Hash the CLI executable or the loaded SDK library. |
-| `winding` response `timing` | Only `inference_seconds`, `model_load_seconds`, `read_seconds`, `sync_seconds` and `write_seconds` may vary. |
+| `winding` response `timing` | Only `inference_seconds`, `model_load_seconds`, `read_seconds`, `sync_seconds` and `write_seconds` can vary. |
 | `fibres` response and `fibres.json` | Only `model_load_seconds`, `peak_resident_bytes`, `windows.per_second`, `timing.read_seconds`, `timing.trace_thread_seconds`, `timing.wall_seconds` and `timing.worker_seconds` are variable metrics. |
 | `solve-arrival` response and `receipt.json` | `elapsed_s` is variable. |
-| Worker events | Check `run_id` throughout the stream, timestamps with zone, `elapsed_s` and `seconds`. Check the initial `pid`, `binary_sha256` and `output` against the producer. Bind the event filename to the assignment digest. |
+| Worker events | Check `run_id` throughout the stream, timestamps with zone, `elapsed_s` and `seconds`. Compare the initial `pid`, `binary_sha256` and `output` with the producer values. Bind the event filename to the assignment digest. |
 | `COMMITTED` | Compare the JSON string containing the adjacent receipt digest and its final newline. |
-| `split.json` | Recompute `manifest_sha256` over compact sorted JSON without the signature. For fibre splits also exclude the separately bound `afv_sha256`. |
-| AFV SQLite header | Only bytes 96–99 may encode writer 3045001 instead of 3046001. Compare the other bytes and verify derived parent and product digests separately. |
+| `split.json` | Recompute `manifest_sha256` over compact sorted JSON without the signature. For fibre splits also exclude the independently bound `afv_sha256`. |
+| AFV SQLite header | Only bytes 96–99 can encode writer 3045001 instead of 3046001. Compare the other bytes and verify derived parent and product digests independently. |
 | `recover-field` response and `RECOVERY.json` | Bind `checkpoint_sha256` and `run_sha256` to the source checkpoint and run documents. Detached tiles omit the run digest. |
 | `winding_receipt.json` | Compare `identity.runtime` with the pinned provider's identity response, including `implementation_sha256` and `devices.cpu.profile_sha256`. |
 | Original UVW export | Check `config.reference.map_sha256`, `inputs.map`, `reference.map_sha256` and each TIFXYZ `reference` against `map.npz`, `LEVEL.json` and `ORIGINAL.json`. |
 | Pruned `sweep-0/receipt.json` | Reproduce `field_sha256` with two retained sweeps. Require identical receipts and final field. |
 
 Metrics are finite and nonnegative. Byte counts are integers. A derived
-digest may differ only when its verified input changes under a declared
+digest can be different only when its verified input changes under a declared
 rule. A matching frozen file proves byte equality. It does not independently
 verify a signature. Compare diagnostic class and message after removing
 the CLI prefix `sprezzatura: ` and one final newline.
@@ -372,22 +398,22 @@ cmake --install build/cpp --prefix "$PREFIX" --component cpp-sdk
 ```
 
 The `cpp-sdk` component installs `lib/libsprezzatura.so`, the static engine
-libraries, every header under `include/wf` and `include/sprezzatura`,
+libraries, each header under `include/wf` and `include/sprezzatura`,
 `share/sprezzatura/catalogue.json` and the CMake package `Sprezzatura`.
 
 | Target | Contents |
 | --- | --- |
 | `Sprezzatura::sdk` | `libsprezzatura`: the workflow ABI `sz_*_v1` and the host C ABI `wf_*_v1` |
-| `Sprezzatura::workflow` | Static C++ engine: every function declared in `include/wf/*.hpp` |
+| `Sprezzatura::workflow` | Static C++ engine: each function declared in `include/wf/*.hpp` |
 | `Sprezzatura::cpu` | Static CPU solver core |
 
 ## Commands and configuration
 
-`sz_catalogue_v1` returns the catalogue in `apps/native/catalogue.json`. Each
-entry gives the command words, every option with its type, requirement and
-default, the configuration that `--config` reads and the guide that documents
-its keys. Every command reads its configuration strictly and refuses unknown
-keys. The `mcp` stdio server is not available in process.
+`sz_catalogue_v1` returns the [catalogue](commands.md) from `apps/native/catalogue.json`.
+Each entry identifies the command, declared options, available defaults and configuration reader.
+Examine the [coverage limits](commands.md#coverage-limits) before you use a parser option.
+The configuration reader determines which keys it accepts. Some readers keep extensions.
+Use the executable for the `mcp` stdio server.
 
 Historical `execution.chunk`, `execution.halo` and `execution.sweeps`
 are compatibility checks. Chunk size and sweep count must be positive.
@@ -404,12 +430,12 @@ precision profile digest against the provider response.
 The precision profile is a separate document. Unknown properties at its
 root and inside a known layer are extensions. They do not configure the
 calculation. Unknown layer names are rejected. The digest covers the
-entire file, so changing even an extension invalidates reuse.
+full file, so changing even an extension invalidates reuse.
 
 One command runs at a time in a process. A concurrent call returns `SZ_BUSY`.
-The library installs no signal handler: `sz_cancel_v1` asks the active
-command to stop at its next checkpoint, as the first SIGINT does for the
-executable, and the call returns 130. Receipts record the SHA-256 of the
+The library installs no signal handler.
+Call `sz_cancel_v1` to request a stop at the next supported checkpoint.
+If the command honors the request, the call returns 130. Receipts record the SHA-256 of the
 library (`sz_identity_v1`), so a run resumes only with the code that started it.
 
 The SDK leaves fatal signal handlers under host control throughout a command.
@@ -434,7 +460,7 @@ function returns a host FP64 array and rejects other execution devices.
 
 Use the same [WFROWS1 commands](native.md) after `wfrows`. Supply separate
 result and error slots. The library writes the result to a private stream.
-It preserves the host's standard output and its SIGINT, SIGTERM and SIGPIPE
+It keeps the host's standard output and its SIGINT, SIGTERM and SIGPIPE
 handlers. With `--events`, the library writes progress to standard error
 after each commit. If delivery fails, read the durable cursor with `snapshot`.
 
@@ -442,7 +468,9 @@ The `wfrows` catalogue entry lists each subcommand's ordered arguments
 and the options that precede the action. Python generates one function
 per action. `commands.wfrows_resume(path, directory, iterations=10)` adds
 up to ten iterations. `commands.wfrows_resume_to(path, directory, target=10)`
-sets an absolute target. With `block_size`, both budgets count Schwarz
+sets an absolute target.
+
+With `block_size`, the two budgets count Schwarz
 sweeps. The cumulative limit is 1,000,000. The variadic `commands.wfrows`
 continues to accept an explicit argument list.
 
@@ -453,9 +481,9 @@ the native result before reading or releasing either slot after Ctrl-C.
 
 ## C and C++
 
-Supply NUL-terminated words to the C interface. Both C++ overloads reject
+Supply NUL-terminated words to the C interface. The two C++ overloads reject
 embedded NUL bytes with `SZ_INVALID` before dispatch. Spaces and UTF-8
-are valid within a word.
+are valid in a word.
 
 For the numerical SDK, `wf_coarse_restrict_v1` returns the residual and
 reference L2 norms on free nodes. A missing reference gives zero.
@@ -470,6 +498,9 @@ int code = sz_run_v1(args, 8, &result, &error);
 sz_free_v1(result);
 sz_free_v1(error);
 ```
+
+The map overload accepts `"true"` for the flags `once` and `online`.
+For other flags, supply a vector of command words without a value after the flag.
 
 ```cpp
 #include <sprezzatura/sdk.hpp>
@@ -491,14 +522,21 @@ Set `SPREZZATURA_LIBRARY` to `libsprezzatura` from the same revision.
 `python/sprezzatura/generate_commands.py` generates it from the catalogue.
 
 ```python
-from sprezzatura import commands, workflow
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
-commands.scroll_solve(config="scroll.json", output="run", sweeps=10, keep_sweeps=2)
-audit = commands.scroll_verify(config="scroll.json", output="run")
-recipe = {"schema": "sprezzatura-native-v1", "ct": "ct.npy", ...}
-result = commands.run(config=recipe, output="out", until="field")
-print(result.code, result.data)
-workflow.run("prepared build", config="recipe.json", output="prep", iterations=100)
+from sprezzatura import commands
+
+with TemporaryDirectory() as directory:
+    root = Path(directory)
+    commands.demo(output=root / "demo")
+    recipe = json.loads((root / "demo/recipe.json").read_text())
+    recipe["ct"] = "demo/ct.npy"
+    result = commands.run(
+        config=recipe, config_dir=root, output=root / "out", until="field"
+    )
+    print(result.code, result.data)
 ```
 
 Options are keyword arguments: `keep_sweeps=2` becomes `--keep-sweeps 2`,
@@ -515,8 +553,9 @@ If `scroll_solve` used a mapping, pass that mapping and the same `config_dir`
 to `scroll_verify`. Verification reuses the existing `scroll-solve` configuration
 path. It fails if the file is missing.
 
-The same package also binds the host C functions: `relations.robust_weights`
-evaluates `wf_robust_weights_v1`, `field.cuda_identity` calls
-`wf_cuda_get_identity_v1`, and `field.solve_field(..., cells=FieldCells(...))`
-solves with `wf_field_solve_cells_v1` or its FP32 variant on CUDA.
-`field.error_text` expands a 256-byte error buffer with `wf_last_error_v1`.
+The package also has these bindings for the host C functions.
+
+- `relations.robust_weights` evaluates `wf_robust_weights_v1`.
+- `field.cuda_identity` calls `wf_cuda_get_identity_v1`.
+- `field.solve_field(..., cells=FieldCells(...))` solves with `wf_field_solve_cells_v1` or its FP32 variant on CUDA.
+- `field.error_text` expands a 256-byte error buffer with `wf_last_error_v1`.

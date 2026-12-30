@@ -21,6 +21,7 @@ auto curves = streamlines(presence, tangents, support, seeds, frame);
 
 The tracer steps 0.75 index units in both directions. It samples support
 at the nearest node. It interpolates probabilities and directions.
+
 The default threshold is 0.5. It follows each half for at most 128 steps
 by default. Set a positive step budget up to 1,048,576 per half.
 A turn over 60 degrees stops a trace after direction alignment.
@@ -31,6 +32,7 @@ The result omits curves with fewer than four points.
 Pass a byte-valued cosine volume to `density_normals`. The function
 thresholds at 127 and estimates unsigned directors from a structure
 tensor. It counts crossings on both sides and smooths the counts.
+
 Each density sample uses sheets per input voxel. The default halo removes
 40 samples from each face. Provide a larger input box than the requested
 core. A smaller halo can change the values near the edge.
@@ -40,10 +42,11 @@ Use `encode_density` to get three byte channels in the order
 scale and gradient factor. The function flips negative Z normals before
 encoding. Unsupported samples give zero in all channels.
 
-For raw network products, use `lasagna_raw`. Supply the full ZYX shape,
-the lower and exclusive upper bounds on the reduced grid, a power of
-two and a callback. The callback receives a full-grid ZYX origin and
-returns an eight-channel 32³ core with channels first. The function
+For raw network products, use `lasagna_raw`. Supply the full ZYX shape and the lower and exclusive upper bounds on the reduced grid.
+Also supply a power of two and a callback. The callback receives a full-grid ZYX origin and
+returns an eight-channel 32³ core with channels first.
+
+The function
 averages overlaps before each reduction. It reflects the outer samples
 and applies the five-tap filter. It returns an eight-channel crop.
 The callback owns model execution.
@@ -59,6 +62,7 @@ full solve, give an all-ones destination support mask.
 The function samples the prior where all eight corners have observations.
 It shifts fallback values by the median difference within each chunk.
 A chunk without valid prior values keeps its original fallback.
+
 The first valid prior node in the owned chunks fixes the gauge.
 Every node in an unowned chunk retains its initial value. NaN in the
 fixed array identifies a free node. No valid anchor raises an error.
@@ -80,7 +84,7 @@ The function verifies the manifest fingerprint and lattice payloads.
 It requires a gain by default. Enable `allow_no_gain` only for diagnostics.
 
 The result contains the manifest, correction values in sheets and support
-flags. Check the flags even when the value is finite. Coordinates outside
+flags. Even if the value is finite, examine the flags. Coordinates outside
 the model are clamped. A lattice point needs all eight supported corners.
 
 ## Check the implementation

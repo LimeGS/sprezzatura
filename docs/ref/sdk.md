@@ -1,9 +1,11 @@
 # Sprezzatura SDK
 
+[Choose an entry point](#choose-an-entry-point) before installing a profile.
+
 The private wheel supplies a typed Python interface and the `sprezzatura-sdk`
 command. The [SDK contracts](../specs/sdk.md) cover the session, scientific
-adapters and prediction inputs. The wheel and the native workflow executable
-share the name `sprezzatura`. Check the executable path before running examples.
+adapters and prediction inputs. The distribution name is `sprezzatura`.
+The standalone workflow executable uses that name. The Python console is `sprezzatura-sdk`.
 
 For the arrays SDK, install NumPy in a Python 3.12 environment. From the
 package output directory run:
@@ -42,12 +44,12 @@ with TemporaryDirectory() as directory:
 ```
 
 Use `PreparedRun(config, workspace).execute("build", 0)` with a native
-observations recipe. Use the same handle for `execute("resume", 1000)` and
+observations recipe in CPU session mode. Use the same handle for `execute("resume", 1000)` and
 `execute("verify")`. Configure spill storage and solver controls in the recipe.
 For global sweeps use `field = GlobalField(workspace)`, then
 `field.solve(recipe, max_sweeps=1)`, `field.resume(max_sweeps=2)` and
-`field.verify()`. Keep the original recipe and referenced inputs immutable.
-Check the returned status and global convergence before accepting a field.
+`field.verify()`. Keep the initial recipe and referenced inputs immutable.
+Examine the returned status and global convergence before accepting a field.
 
 The `scroll` and `surfaces` modules export typed native commands.
 Use `commands.mesh`, `commands.flatten` and `commands.export_sheets` with
@@ -59,9 +61,10 @@ the matching CT sampling library. Supply one OME-Zarr v2 image with ZYX
 axes in micrometres, a scale and an optional translation. Keep the source
 immutable. Use a private cache per dataset version. A changed cache entry
 or missing input chunk aborts sampling. The reader pins metadata and
-touched chunks and reports the C++ decoder digest. The new C function
-`sz_read_crop_f64_v1` takes a local array path, half-open ZYX bounds and a
-caller-owned buffer with exactly one double per sample.
+touched chunks and reports the C++ decoder digest.
+
+The C function `sz_read_crop_f64_v1` takes a local array path, half-open ZYX bounds and a caller-owned buffer.
+Supply exactly one double per sample in the buffer.
 
 ## Choose an entry point
 
@@ -89,8 +92,9 @@ that need multiple blocks use [field dispatch](field-dispatch.md) or the
 ## Install and check the standalone session
 
 Use Python 3.11 or 3.12 on POSIX. From the repository root, build and
-install the native pilot as documented. Then install the SDK in a fresh
+install the native pilot as documented. Then install the SDK in a new
 environment. The wheel has no mandatory Python runtime dependencies.
+
 The build requires Setuptools 84.2.1. Keep the virtual environment first
 on `PATH`. The full CMake install can also put a native `sprezzatura` in
 `build/runtime/bin` beside `sprezzatura-native`.
@@ -107,12 +111,14 @@ python -I python/sprezzatura/tests/sdk_integration.py tests/fixtures/oracle
 
 Install only the adapters you use. The base package and `[solver]` keep
 the standard-library path. Use `python -m pip install './python/sprezzatura[arrays]'`
-for NumPy buffers, block adapters and checkpoint arrays. Choose
+for NumPy buffers, block adapters and checkpoint arrays. Select
 `python -m pip install './python/sprezzatura[sparse]'` for NumPy and SciPy
-to exchange SciPy CSR matrices. The paged verifier projects each stencil
+to exchange SciPy CSR matrices.
+
+The paged verifier projects each stencil
 page with NumPy in CSR traversal order. The host library folds repeated
 stencil nodes, checks the gauge and validates decoded checkpoints. The
-arrays SDK runs without the Python Core, SciPy or Torch. Both options
+arrays SDK runs without the Python Core, SciPy or Torch. The two options
 require a matching native library for solver calls. Use the workflow library for
 `Reconstruction` and `scroll`.
 
@@ -120,8 +126,10 @@ Use `sprezzatura.coarse.CoarseSpace` to restore and solve a coarse system
 with Python's standard library and the native solver. Set `WF_SOLVER_LIBRARY`
 to the matching shared library. Supply one-dimensional contiguous buffers
 in native byte order. Use unsigned `size_t` indices and binary64 values.
-Sort each row by column and omit duplicate indices. The native solver
-copies the input. The exported arrays remain valid after the space closes.
+Sort each row by column and omit duplicate indices.
+
+The native solver
+copies the input. The exported arrays stay valid after the space closes.
 
 ```python
 from array import array
@@ -138,18 +146,19 @@ correction, step = space.solve_buffer(array("d", [2, 5]), False)
 
 Use `new_space.import_csr(*snapshot)` with the same grid and factor.
 The snapshot contains the operator. Keep the grid, factor and solver
-settings separately. The NumPy block and interpolation adapters still
+settings independently. The NumPy block and interpolation adapters still
 require the arrays profile.
 
 The native checkpoint identity includes the adapter source. Resume an
-existing native run with its original SDK. Use a fresh workspace when
-moving to a different binding.
+existing native run with its initial SDK. If you change the binding, use a new workspace.
 
 For full-support observations, supply gradients in turns per micrometre,
 flattened with X fastest. Use positive weights and positive XYZ spacing in
 micrometres. Each edge uses the arithmetic means of endpoint weights and
 gradients with physical axis spacing. Supply at least one hard anchor in
-turns. Anchor indices must be unique. Each optional pair connects distinct
+turns. Anchor indices must be unique.
+
+Each optional pair connects distinct
 nodes with a positive equality weight. The bounded converter supports up to
 65,536 nodes and 131,072 rows. It rejects subnormal inputs and underflowing
 edge targets. It publishes to a new path via a local hard link.
@@ -170,7 +179,9 @@ The session accepts integer budgets from 0 through 1,000,000.
 The cursor counts PCG iterations or committed Schwarz sweeps.
 For an ordered parallel run, set `block_size=4, workers=3, spill_rows=True`
 on a new CPU session. Worker count and temporary storage affect execution
-only. After a solve, `session.snapshot()` returns one immutable report with
+only.
+
+After a solve, `session.snapshot()` returns one immutable report with
 the generation SHA-256. `session.extend_budget(128)` advances to at most
 cursor 128 with a single locked request. `session.resume(128)` adds 128
 units to the committed cursor. The CLI equivalents are `snapshot`,
@@ -181,9 +192,10 @@ See [native recovery](native.md) for interrupted runs.
 Use a new session directory under an existing private parent. Keep the
 input and executable immutable during a run. Use the same trusted build
 across processes. The optional `executable=` argument accepts a specific path.
+
 A new session records SHA-256 identities for that process. Reopening a
-directory alone cannot establish binary continuity. Store the original
-binary digest separately. Compare that digest with `session.binary_sha256`
+directory alone cannot establish binary continuity. Store the initial
+binary digest independently. Compare that digest with `session.binary_sha256`
 before resuming.
 
 ```python
@@ -216,17 +228,18 @@ The SDK session commands follow the native argument order. Both `plan` and
 | Verify an incomplete session | Exit 2 with a JSON receipt | Return the incomplete report. |
 | Native execution or response validation fails | Exit 1 with an error on stderr | Raise `EngineError`. |
 
-Argument parsing can also return exit 2. Check the receipt and `converged`
+Argument parsing can also return exit 2. Examine the receipt and `converged`
 before using the field. Numerical convergence leaves physical review open.
 The engine can publish a checkpoint before the SDK detects a receipt error.
-On failure, preserve the directory and inspect a copy before proceeding.
+On failure, keep the directory and examine a copy before proceeding.
 
 ## Selecting the solver
 
 The `solver` extra names the standard-library WFROWS1 capability already
 included in the minimal installation. It has no additional Python requirements.
-The executable is installed separately. Use `amg=True` on `Session` or
+The executable is installed independently. Use `amg=True` on `Session` or
 `--amg` before the SDK command to request smoothed-aggregation AMG-PCG.
+
 Only resident anchored graphs within the [native limits](native.md) qualify.
 Use the same solver on resume. The AMG receipt includes its hierarchy depth.
 An unsupported graph, spill request or partition fails explicitly.
@@ -238,8 +251,8 @@ Use `spill_rows=True` and a block width for paged Schwarz.
 | --- | --- | --- |
 | Prepared WFROWS1 AMG | Anchored resident graph, at most 8,192 nodes and 32,768 rows | Reject spill, blocks, coarse factor and worker options. See [AMG](native.md) and SDK-006. |
 | Prepared Schwarz | Explicit block width, optional row spill | The prepared AMG restriction still applies. |
-| Global sweeps, CPU | FP64 windows with Jacobi, local AMG or supported spectral masks | Row pages bound the stream. The local AMG hierarchy and projections remain resident. |
-| Global sweeps, CUDA | Jacobi with the requested CUDA plugin | With row spill, CPU streams sparse rows. GPU handles grid products, PCG updates and reductions. |
+| Global sweeps, CPU | FP64 windows with Jacobi, AMG, geometric, automatic selection or supported spectral masks | Row pages bound the stream. The local AMG hierarchy and projections stay resident. |
+| Global sweeps, CUDA | Jacobi or geometric with the CUDA plugin. Geometric requires resident window rows. | With row spill, CPU streams sparse rows. GPU handles grid products, PCG updates and reductions. |
 
 See [window storage](../guides/field/native-sweeps.md) for the page index and group costs.
 A page limit does not bound memory for the full process.
@@ -253,7 +266,7 @@ Use a device run to qualify CUDA. A CPU refusal only verifies admission control.
 For a checkout, first install the CPU executable as in [native.md](native.md).
 Use a Python 3.12 test environment with NumPy and SciPy.
 Set `BUNDLE` to a new build directory. The SDK wheel installs without
-a historical Core environment; use `science.txt` from `make test-packages`.
+a historical Core environment. Use `science.txt` from `make test-packages`.
 
 ```sh
 make test-packages OUT="$BUNDLE/packages"
@@ -262,19 +275,19 @@ PYTHON=python bash tools/qualification/installed_identity.sh --root "$PWD"
 python -I python/sprezzatura/tests/sdk_rollback.py
 ```
 
-Run the following example in a new workspace using an original local
+Use a new workspace for this example. Supply the original local
 [winding-field-run-v1 recipe](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/PREPARED.md). The
 adapter accepts eager CPU FP64 data. Use `solver.preconditioner` equal to
 `amg` only for the bounded graph case. The default is Jacobi.
 
-Admission counts both grid nodes and forward edges before opening the
-observation arrays. The resident limits are 65,536 nodes and 131,072 rows.
+Before it opens the observation arrays, the admission check counts grid nodes and forward edges. The resident limits are 65,536 nodes and 131,072 rows.
 With `spill_rows=True` they are 16,777,216 nodes and 67,108,864 rows. A
 32 × 32 × 64 grid has 65,536 nodes and 191,488 edges, so it needs spill
 even before constraints. AMG is limited to 8,192 resident nodes.
+
 Each positive-weight plain constraint reserves one additional row and each
 group of k positive-weight members reserves k(k−1)/2. A group of 11,586
-already exceeds the entire spill budget even before charging grid edges.
+already exceeds the full spill budget even before charging grid edges.
 The adapter checks the NPZ members and normalized array sizes against the
 24 MiB or 8,704 MiB limit before loading constraints. The converter refuses the complete
 request when limits are exceeded. See [storage limits](../explanation/prepared-spill.md)
@@ -296,16 +309,19 @@ if receipt["status"] == "COMPLETE" and receipt["streamed"]["global_converged"]:
 The new iteration limit is absolute, with one unit per PCG iteration or
 committed Schwarz sweep. It replaces the reference solver's local sweep and
 iteration schedules. The native global objective has no local halo. Supply
-the same input, block width and coarse factor on every invocation. Do not
+the same input, block width and coarse factor on each invocation. Do not
 reuse a saved Python request, resource override or supervisor setting.
-The adapter preserves positive-weight gradients even where the observation
-mask is false. The mask travels separately. Each pair of positive-weight
+
+The adapter keeps positive-weight gradients even where the observation
+mask is false. The mask travels independently. Each pair of positive-weight
 members in a group contributes one contrast with weight `a * b / W`.
 Here `a` and `b` are the member weights and `W` is the group weight sum.
-This expansion preserves the weighted objective in exact arithmetic.
-Floating-point evaluation order can change low bits. The native solver
+This expansion keeps the weighted objective in exact arithmetic.
+Floating-point evaluation order can change low bits.
+
+The native solver
 checks its own residual. The adapter independently checks the decoded field
-against the original constraints and recipe tolerance.
+against the initial constraints and recipe tolerance.
 The [adapter decision](../adr/0008-prepared-cpu.md) defines the
 integrity and storage guarantees. The SDK command uses exit 2 on incomplete
 verification. The scientific CLI's `prepared verify` returns 3 in this case.
@@ -316,15 +332,17 @@ The [CPU mesh notebook](../../python/sprezzatura/examples/prepared_mesh.ipynb) b
 synthetic observations and checks the reconstructed field against an
 analytic ramp. Its demonstration stops at the mesh.
 
-Continue the prepared example with an explicit raw field level. For winding
-number `W`, use `W * sheet_step`. The value 1.7 below is from the installed
-integration fixture. Choose a level that intersects your supported field.
+Continue the prepared example with an explicit raw field level.
+For a normalized winding number `w` in turns, use `w * sheet_step`.
+Select a level that intersects your supported field.
 Use the native [mesh command](../guides/surfaces/native-mesh.md) or
 `commands.prepared_mesh` with a native surface recipe containing the field
-and mask. `PreparedRun` publishes no field until its field stage completes;
-a paused build reports `status="PAUSED"` on `execute("verify")` and publishes
+and mask.
+
+`PreparedRun` publishes the field only when the field stage succeeds.
+If the build pauses, it reports `status="PAUSED"` on `execute("verify")` and publishes
 no field directory. Keep the mesh directory separate from the solver
-workspace. Geometry previews are optional. CT sampling requires the original
+workspace. Geometry previews are optional. CT sampling requires the initial
 scan in the same spatial frame.
 
 For sheet export, use the native recipe and CLI described in the
@@ -335,38 +353,47 @@ CUDA_VISIBLE_DEVICES="GPU-..." \
   sprezzatura sheets --config sheets.json --output sheets-run
 ```
 
-The recipe selects the scan inputs, levels and CUDA SLIM settings. Missing
-CUDA fails a CUDA-configured export; the native workflow does not switch to
-another solver. Check the exit code and `sheets-run/SHEETS.json` together.
-Exit 4 means a pause or insufficient coverage. Inspect each
+The recipe selects the scan inputs, levels and CUDA SLIM settings. If the recipe specifies CUDA and CUDA is unavailable, the export fails.
+The native workflow does not select another solver. Examine the exit code and `sheets-run/SHEETS.json` together.
+Exit 4 means a pause or insufficient coverage.
+
+Examine each
 `sheet-*/render/receipt.json` and the component TIFXYZ files before use.
 Numerical convergence and a completed export leave physical acceptance open.
 
 ### Prepared storage and concurrent reads
 
+This section describes the internal Python conversion path.
+For `PreparedRun.execute`, set `solver.spill_rows` in the native session recipe.
+For the standalone solver, use `--spill-rows`.
+
 With `spill_rows=True` the converter visits at most 8,192 contiguous core
-nodes per batch. It reads a positive halo of one sample to preserve the
+nodes per batch. It reads a positive halo of one sample to keep the
 three forward edges. The loader validates each source crop, including
 unobserved gradients. Fixed values are read in the same order without
-a halo. Conversion preserves the exact WFROWS1 bytes across batch sizes.
-The observation mask and FP64 field use temporary file mappings. The adapter
-reads each native JSON receipt in batches of at most 64 KiB, verifies every
-field value against the locked snapshot and publishes standard NPY products.
-The public standalone `Session` still returns a tuple. Use `PreparedRun`
-with spill enabled for bounded readback. The adapter streams archive
+a halo. Conversion keeps the exact WFROWS1 bytes across batch sizes.
+
+The observation mask and FP64 field use temporary file mappings. The adapter reads each native JSON receipt in batches of at most 64 KiB.
+It verifies each field value against the locked snapshot and publishes standard NPY products.
+
+The standalone `Session` methods `solve`, `resume` and `verify` return a `VerificationReport` with a field tuple. Examine the native recipe for storage limits. The adapter streams archive
 members to temporary file mappings. Validation and projections use bounded
-source windows. The verification chunk in the recipe bounds local grid arrays.
+source windows.
+
+The verification chunk in the recipe bounds local grid arrays.
 See [constraint storage](../explanation/prepared-spill.md) and [native memory budgets](native.md#file-backed-jacobi-pcg-and-schwarz).
-Budget temporary disk space for the row file, a native JSON receipt, one byte
-per mask entry and eight bytes per field value, plus published products.
-Use a disk-backed temporary directory when RAM is limited. Memory mappings
+Reserve temporary space for the row file and a native JSON receipt.
+Allow one byte per mask entry and eight bytes per field value.
+Reserve more space for published products.
+
+If RAM is limited, use a disk-backed temporary directory. Memory mappings
 can still contribute to the process working set.
 
 Verification keeps a shared native state lock from the snapshot through
 independent residual evaluation and publication. A competing native writer
 must wait until the caller releases its lock or retry after a lock error.
-Use the original SDK and native binary for older NPY workspaces. Their
-implementation hashes change when the adapter changes. A fresh run uses
+Use the initial SDK and native binary for older NPY workspaces. Their
+implementation hashes change when the adapter changes. A new run uses
 a separate output directory.
 
 See [managed sweep recovery](../explanation/recovery.md) for a durable policy consumer on
@@ -376,12 +403,14 @@ Prepared builds stage the input identity and [initial native cursor](native.md)
 in a private sibling directory. A short parent lock protects a single rename
 before any solve steps. Keep the parent private and use a local filesystem
 with directory locks, atomic rename and fsync. If interrupted before the
-workspace appears, retry the build. A hard stop can leave an orphaned
-`.prepared-init-*` staging tree. Inspect it only after all writers stop.
-Once the workspace appears, check the source identity and `state/CURRENT`,
-then use `run.execute("resume", iterations=N)` with the original absolute
+workspace appears, retry the build.
+
+A hard stop can leave an orphaned
+`.prepared-init-*` staging tree. Examine it only after all writers stop.
+Once the workspace appears, examine the source identity and `state/CURRENT`,
+then use `run.execute("resume", iterations=N)` with the initial absolute
 target. A missing or damaged cursor in an existing workspace requires
-investigation. Preserve the directory and start a separate run.
+investigation. Keep the directory and start a separate run.
 The initial checkpoint does not imply numerical convergence.
 
 ## In-process CPU solve
@@ -465,9 +494,11 @@ with TemporaryDirectory() as directory:
 
 `PreparedRun(config, workspace).execute("build", iterations)` accepts a native
 observations recipe and returns the native status and generation receipts.
-Use the same handle for `execute("resume", iterations)` and
+Only a CPU session accepts an absolute iteration budget. Omit the budget for other modes.
+
+Use the same CPU session handle for `execute("resume", iterations)` and
 `execute("verify")`. Spill storage and solver controls are recipe fields.
-`GlobalField` manages a separate sweep workspace. Keep the original recipe
+`GlobalField` manages a separate sweep workspace. Keep the initial recipe
 and referenced inputs immutable and check global convergence before accepting
 a field.
 
@@ -478,15 +509,14 @@ a field.
 reconstruct the observation operator for an independent residual check.
 Keep the source and its inputs. Use
 [archive and rollback](../guides/field/checkpoint-migration.md#preserve-a-stopped-generation)
-with independent checkpoint and run digests to preserve a committed
+with independent checkpoint and run digests to keep a committed
 generation with the native checkpoint codec.
 
 ### Existing AFV and surface observations
 
 Use the native recipe fields for external AFV files and Lasagna v2 surface
 manifests. A Lasagna manifest needs scalar `grad_mag`, `nx`, `ny` and `cos`
-channels. Supply compatible external products; classical demo exports lack
-cos. See the [native AFV guide](../guides/field/native-afv.md) and the
+channels. Supply compatible external products. Classical demo exports lack the `cos` channel. See the [native AFV guide](../guides/field/native-afv.md) and the
 [workflow SDK](workflow-sdk.md) for the recipe keys.
 
 ### Spiral extraction and sheet export
@@ -509,8 +539,8 @@ SPREZZATURA_LIBRARY=/path/to/libsprezzatura.so \
 ## Whole-scroll reconstruction in Colab or Jupyter
 
 The current SDK exposes the native scroll commands through `sprezzatura.scroll`
-and `sprezzatura.surfaces`; see [the workflow SDK](workflow-sdk.md) and the
-notebook index in [notebooks/README.md](../../notebooks/README.md). The
+and `sprezzatura.surfaces`. See [the workflow SDK](workflow-sdk.md) and the
+notebook index in [notebooks/README.md](../notebooks/README.md). The
 historical standalone Python notebook comparison was removed with the
 historical Core runtime. Use `tests/unit/notebooks_test.sh` for notebook
 structure checks and `workflow_sdk.py` for the in-process scientific workflow.

@@ -8,7 +8,7 @@ from the producer. Keep the input and returned descriptor unchanged.
 ## Read one level
 
 1. Call `open_mesh(root, digest)`. Pin the outer `RANGE.json` for a
-   continuous range or `MESH.json` for a standalone mesh. Never open
+   continuous range or `MESH.json` for a standalone mesh. Do not open
    the inner mesh of a continuous range directly.
 2. Call `read_level(source, level, max_bytes)`. Select a stored level ID.
    A continuous range uses slot zero for the entire range. That slot does
@@ -23,15 +23,15 @@ state counts, vertex coordinates and face orientation. It does not replay
 the producer's per-tile audit. The native reader holds numeric rows in
 memory. On a 64-bit host, allow 32 bytes per vertex and 32 bytes per
 face. The budget excludes SQLite pages, strings and runtime overhead.
-Choose a smaller level or a larger budget if the read fails. There is
+
+If the read fails, select a smaller level or a larger budget. There is
 no disk-backed numeric scratch mode.
 
 ## Preserve source keys
 
 Call `iter_pairs(source, kind, ids, sink)` to read keys in ID order as
 supplied by the caller. Use `PatchKeyKind::vertices` or
-`PatchKeyKind::faces`. Copy a key inside the callback if you need it
-after the call. Missing IDs fail the operation.
+`PatchKeyKind::faces`. To use a key after the call, copy it in the callback. Missing IDs fail the operation.
 
 Call `write_key_mapping(source, level, map_npz, output)` to publish a new
 directory outside the source tree. It contains a copy of `map.npz`,
@@ -48,5 +48,5 @@ and streams the corresponding strings. A legacy NPZ file with only
 embedded strings requires a separate conversion.
 
 Run `ctest --test-dir build -R '^workflow-patch_keys$' --output-on-failure`
-to exercise scalar and continuous levels, Unicode keys, sparse IDs,
-budget rejection, omitted faces, changed inputs and atomic publication.
+to test scalar and continuous levels, Unicode keys and sparse IDs.
+The test also covers budget rejection, omitted faces, changed inputs and atomic publication.

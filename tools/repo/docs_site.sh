@@ -1,10 +1,16 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-# MkDocs resolves docs_dir relative to the configuration file.
+# Complete staging and validation before replacing the previous public build.
 stage=$(mktemp -d build/repo/docs-site.XXXXXXXX)
 trap 'rm -rf "$stage"' EXIT
-cp mkdocs.yml "$stage/"
+cp tools/docs-ui/navigation.yml "$stage/"
 revision=$(git rev-parse --verify HEAD)
 build/repo/docs-site "$stage/docs" "$revision"
-"${PYTHON:-python3}" -m mkdocs build --clean --config-file "$stage/mkdocs.yml" --site-dir "$PWD/build/site"
+"${PYTHON:-python3}" python/sprezzatura/generate_reference.py "$stage" "$revision"
+"${PYTHON:-python3}" python/sprezzatura/render_articles.py "$stage" "$stage/site"
+node tools/docs-ui/build.mjs "$stage" "$stage/site"
+cp -R build/docs/api "$stage/site/reference"
+build/repo/docs-audit --site "$stage/site"
+if [[ -e build/site ]]; then mv build/site "$stage/previous"; fi
+mv "$stage/site" build/site

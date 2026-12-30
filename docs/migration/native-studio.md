@@ -12,7 +12,8 @@
 - [x] Exercise the [scientific handles](../ref/sdk.md#native-scientific-workflows) through libsprezzatura without a CLI or installed science modules. Check CT, prepared observations, global sweeps, recipe mismatch and field corruption. Compare Zarr and NPY samples against a scalar reference, including a local HTTP server, offline replay and cache tampering.
 - [x] Check the SDK and Studio wheels in separate environments. Run the installed SDK field, grid, AMG and Zarr checks.
 - [x] Test the public rectified PHerc0139 crop on CPU with the pinned archive. The solver converged with a relative residual of 9.22e-11. The fixture produced 42,774 triangles and zero maximum XYZ deviation. Physical review is unassessed.
-- [x] Build the control, preview and CPU worker images. With networking disabled, check their executable digests, run the worker demo, load the Studio API as UID 10001 and confirm readiness fails when the worker is absent.
+- [x] Build the control, preview and CPU worker images. Disable networking. Check the executable digests. Run the worker demo.
+  Load the Studio API as UID 10001. Confirm that readiness fails without the worker.
 
 ## P0 checks after PR 81
 

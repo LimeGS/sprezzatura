@@ -33,11 +33,12 @@ Example surface settings for a 2 mm high region
 Provide at least two axis points in strictly increasing Z covering the
 requested rows. Use a positive `z_step` and nonnegative `smoothing_um`.
 The projector interpolates XY linearly at each Z. Row `r` has height
-`z_start + r * z_step`. Column `c` is centred at
+`z_start + r * z_step`. Column `c` is centered at
 `seam_radians + 2π * (c + 0.5) / columns`, measured from +X toward +Y.
+
 Keep the input cut clear of the intended region. The projector skips
 triangles spanning more than half an angular sweep. The raster preserves
-the full requested height. Empty nodes retain a zero mask and NaN
+the full requested height. Empty nodes keep a zero mask and NaN
 coordinates and normals.
 
 The [native implementation](../../../engine/src/workflow/spiral.cpp) excludes
@@ -49,15 +50,16 @@ outward. This convention determines the sign of CT layer offsets.
 
 When several surfaces intersect one node, the radius estimate uses the
 midpoints of observed ranges narrower than 25 µm. A normalized separable
-Gaussian uses nearest-edge padding and never crosses the cut. The Z filter
+Gaussian uses nearest-edge padding and does not cross the cut. The Z filter
 uses the first through last rows with accepted hits, as in the
 [reference rasterizer](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/src/winding_field/spiral_raster.py).
 Empty margins stay in the output. They do not influence sheet selection.
+
 An internal gap remains part of the filter domain. For filtered
 support at or below `1e-3`, the current implementation uses interpolated
 column medians, then the overall median. The smallest absolute radial
 error wins. Ties favour larger connected area, then earlier source order.
-Smoothing only guides this choice. It never fills a hole.
+Smoothing only guides this choice. It does not fill a hole.
 
 Each axis has at most 65,536 nodes and a grid has at most 16,777,216
 positions. Use at least three columns and two rows. If a projection exceeds
@@ -70,27 +72,26 @@ any limit below, reduce the region.
 
 The current projector estimates candidate cells by summing
 `(angular_span + 2) * (row_span + 2)` over retained faces in grid units.
-Gaussian filtering limits each sigma to 1,250,000 nodes. A kernel of
-radius `floor(4 * sigma + 0.5)` up to 32 uses symmetric pairs, starting
-with the centre and then working inward from the two ends, in the same
-order as SciPy ndimage. For larger kernels the projector applies a mixed-radix
+Gaussian filtering limits each sigma to 1,250,000 nodes. The projector uses symmetric pairs when the kernel radius `floor(4 * sigma + 0.5)` is at most 32.
+It starts at the center and works inward from both ends, in the same order as SciPy ndimage.
+
+For larger kernels the projector applies a mixed-radix
 real FFT to the finite portion and adds normalized tails at both edges.
 The effective radius is limited to the axis length minus one. The FFT pads
 each line to the first length divisible only by 2, 3 and 5 that covers
 the line plus its effective radius. Scratch storage scales with this length.
 Per axis, `grid_size * effective_kernel_radius` cannot exceed 4,000,000,000.
 
-[Native tests](../../../engine/tests/spiral.cpp) exercise a moving axis, reversed
-winding, folds, area and radius filters, missing columns, a shifted seam,
-invalid inputs and resuming a large batch of hits. Real scan validation,
-automatic turn segmentation and seam repair are outside this projection.
+[Native tests](../../../engine/tests/spiral.cpp) exercise a moving axis, reversed winding, folds, area and radius filters, missing columns and a shifted seam.
+They also check invalid inputs and the resumption of a large batch of hits.
+Real scan validation, automatic turn segmentation and seam repair are outside this projection.
 
 ## Compare synthetic CPU geometry
 
 The former Python comparison is no longer part of this checkout. The
 following table records the synthetic comparisons it performed. It used
 absolute differences with zero relative tolerance. The native checks above
-cover current projection behaviour.
+cover current projection behavior.
 
 | Input | Reference | Historical checked result |
 | --- | --- | --- |
@@ -102,7 +103,7 @@ cover current projection behaviour.
 The disk test used the numerical routines on meshes that already had a disk
 topology. It did not exercise the historical memory admission checks or cut
 selection. The ramp used the native triangulation for both LSCM solvers. The
-two extractors could return different faces. No general topology equivalence
+two extractors can return different faces. No general topology equivalence
 or physical acceptance followed.
 
 ### Symmetric folds

@@ -29,6 +29,7 @@ the first sample of that level. Bounds default to the full CT and use
 half-open Z, Y, X pairs. The ratio
 `field_spacing_um / level_spacing_um` must equal a positive integer
 within relative tolerance `1e-9`. The first selected voxel is the first node.
+
 The last node lies on the lattice inside the box. Each axis needs two
 nodes. Core and halo node limits in the plan are inclusive, and CT
 `roi` upper limits are exclusive.
@@ -44,7 +45,7 @@ and 96–255. The CT X ranges are [3,640) and [387,1024).
 Run `sprezzatura demo --output scan` once. Save the following as
 `scan/scroll.json` for a synthetic test that assigns a new isotropic
 calibration to the pattern. Real inputs need their own verified spacing,
-frame, origin and sheet calibration. For the first tile run, choose a new
+frame, origin and sheet calibration. For the first tile run, select a new
 output directory under an existing parent.
 
 ```json
@@ -74,35 +75,38 @@ sprezzatura scroll tiles --config scan/scroll.json --output batch
 The first execution requests a pause at iteration zero. The next resumes
 and the third verifies the completed run. The iteration limit applies to
 each CPU session as an absolute target. To request a pause, create
-`batch/STOP`. Before resuming, remove `batch/STOP`. Keep the binary,
+`batch/STOP`.
+
+Before you resume, remove `batch/STOP`. Keep the binary,
 config path and bytes, input paths and contents unchanged. A directory
 lock excludes concurrent batch writers.
 
 The root contains `SCROLL.json`, `tile-ZZZ-YYY-XXX` native workspaces,
 an optional `merged` workspace, and a terminal `complete/receipt.json`
-binding the plan and final stage hashes. Inspect the joined array at
+binding the plan and final stage hashes. Examine the joined array at
 `merged/field/data/field.npy` and the seam statistics and number of fitted
 overlaps in `merged/field/receipt.json`.
 The C++ entry point `verify_scroll_seal` takes a shared lock and requires
 the original config, inputs, executable identity and a terminal receipt.
-It never resumes an incomplete run.
+It does not resume an incomplete run.
 
 ## Other inputs and scope
 
-Paths resolve relative to the config. Supply a local NPY file or a
-selected Zarr v2 array directory as a string or as an object with `path`
-and optional `sha256`. See [array limits](../../ref/native-arrays.md).
+Paths resolve relative to the config. Supply a local NPY file or a selected Zarr v2 array directory.
+Use a string or an object with `path` and an optional `sha256`. See [array limits](../../ref/native-arrays.md).
 
 * Classical `ct` needs a full-level scalar volume. At ratio one the
   recipe reads the CT crop directly. At larger ratios each tile takes
   samples at `roi_lo + ratio * local_node` on all three axes. There is no
-  averaging or interpolation. Choose a CT level appropriate for this
-  sampling interval. NPY reads use bounded rows and Zarr reads reuse a
-  decoded chunk. Each sampled tile needs eight bytes per node on disk
-  plus its NPY header and checksum receipt in `sample-ZZZ-YYY-XXX`.
-  Verification checks this derived input and the original CT. Surface
-  sampling still uses the original CT at full resolution. Optional
-  `threshold` applies only to this route.
+  averaging or interpolation.
+
+    Select a CT level appropriate for this
+    sampling interval. NPY reads use bounded rows and Zarr reads reuse a
+    decoded chunk. Each sampled tile needs eight bytes per node on disk
+    plus its NPY header and checksum receipt in `sample-ZZZ-YYY-XXX`.
+    Verification checks this derived input and the source CT. Surface
+    sampling still uses the source CT at full resolution. Optional
+    `threshold` applies only to this route.
 * Instead, provide `observations` with `target`, `weights` and `observed`,
   or `winding` with `probability`, `normal`, `phase` and optional `sign`
   (+1 or −1). These are prealigned arrays on the **selected field grid**,
@@ -112,20 +116,23 @@ and optional `sha256`. See [array limits](../../ref/native-arrays.md).
   export winding arrays.
 * An optional [native surface](../../tutorials/native-workflow.md) requires an explicit
   `level` in field units. Add full-level `ct` to the prepared routes only
-  for surface sampling. CT coordinates retain the original level origin
+  for surface sampling. CT coordinates keep the original level origin
   and spacing.
 * `merge` defaults to true and requires positive overlap for multiple
   tiles. Set it to false to keep independent solves without a joined
   field or surface. A plan allows up to 8192 tiles. Vector arrays must fit
-  the [resident array limit](../../ref/native-arrays.md). The in-memory join needs all expanded
-  fields and masks plus the global grid of at most 67,108,864 nodes and
-  scratch storage. Budget memory separately. Crops bound numerical reads
-  while integrity checks hash whole sources repeatedly.
+  the [resident array limit](../../ref/native-arrays.md).
+
+    The in-memory join needs all expanded
+    fields and masks plus the global grid of at most 67,108,864 nodes and
+    scratch storage. Budget memory separately. Crops bound numerical reads
+    while integrity checks hash whole sources repeatedly.
 
 Each tile has a local gauge and local boundary conditions. A
 [merged field](../../ref/native-tile-merge.md) can contain separately gauged
 components when observed overlaps are sparse. Review overlap support,
-orientation, seam errors, and physical levels before using surfaces.
+orientation, seam errors, and physical levels before you use the surfaces.
+
 `COMPLETE` reports completed stages. Without refinement global convergence
 remains `null`. Physical review stays `unassessed`. Use a
 [streamed audit](native-stream-verify.md) to check a sealed merge against
@@ -133,8 +140,8 @@ its explicit observations.
 
 ## Global refinement
 
-For a bounded grid with explicit observations and a merge, set `refine`
-to true to solve the full problem after the join. This example uses the
+For a bounded grid with explicit observations and a merge, you can solve the full problem after the join.
+To do this, set `refine` to true. This example uses the
 same field grid for all arrays. Pairs can cross arbitrary tile boundaries.
 
 ```json
@@ -163,7 +170,9 @@ same field grid for all arrays. Pairs can cross arbitrary tile boundaries.
 All five global term settings in the example are optional and apply only
 to refinement. `fixed` contains hard values with NaN at free nodes.
 `pairs` contains N × 2 integer flat C-order indices on the selected ZYX
-grid. Its nonnegative equality penalty defaults to 3. `reference` requires
+grid. Its nonnegative equality penalty defaults to 3.
+
+`reference` requires
 `reference_weight`, a nonnegative scalar array or nodal volume. References
 and fixed values are in raw field units. The planner rejects global terms
 without refinement, classical or winding refinement, fibres and arbitrary
@@ -172,12 +181,11 @@ stencils.
 The ordinary `solver` handles individual tiles. The independent
 `refinement_solver` uses a [prepared CPU FP64 session](../../ref/native-solve.md)
 at relative tolerance 1e-12. The default profile permits up to 65,536
-nodes and 131,072 rows including edges. Set `spill_rows` to true for up
-to 16,777,216 nodes and 67,108,864 rows subject to the prepared byte
-and term limits. Arrays, the join and preparation still need RAM.
+nodes and 131,072 rows including edges. Set `spill_rows` to true for up to 16,777,216 nodes and 67,108,864 rows.
+The prepared byte and term limits also apply. Arrays, the join and preparation still need RAM.
 
 The merged field supplies the initial values. The warm start shifts its
-level to match the first hard anchor and imposes every anchor. With no
+level to match the first hard anchor and imposes each anchor. With no
 absolute term the global gauge fixes node zero. The solver rebuilds
 the recurrence for the shared equations and publishes the seed and first
 checkpoint together under `refined/state`. Use `--iterations` to pause and

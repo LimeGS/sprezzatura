@@ -37,6 +37,7 @@ sprezzatura spiral-quality --config spliced/quality.json --output checked
 Use a common XYZ frame in micrometres. Supply at least two umbilicus
 points in order of increasing Z. Use the Z coordinate of global row zero
 for `z_origin_um`. Give the positive pitch between rows in `z_step_um`.
+
 Each turn starts at the positive X axis. Column c has angle
 `2π (c + 0.5) / width` toward positive Y. A patch that crosses the last
 column of turn k continues on turn k + h. Set `h` to 1 or −1.
@@ -45,7 +46,9 @@ Rotated seams are unsupported.
 Use the [spiral quality input formats](native-spiral-quality.md) for turns.
 All turns must have the same width and at least two rows and three columns.
 Set `first_row` for a crop. For each patch, give a native TIFXYZ product
-or a pair of numeric NPY or Zarr v2 arrays. Use shape [rows, columns, 3]
+or a pair of numeric NPY or Zarr v2 arrays.
+
+Use shape [rows, columns, 3]
 for `xyz` and a binary [rows, columns] array for `mask`. Use at least
 two rows and two columns. Paths are relative to the recipe. You can pin
 a source with `{"path":"name","sha256":"digest"}`.
@@ -54,7 +57,7 @@ a source with `{"path":"name","sha256":"digest"}`.
 
 The command groups adjacent valid patch cells and unwraps the angle of
 each group. For each possible placement it measures distances between
-cell centres and the turn grid where both have data. The smallest median
+cell centers and the turn grid where both have data. The smallest median
 distance wins. Ties favour more overlap, then the lower turn index.
 
 At least `min_quad_fraction` of the overlapping cells must pass both tests.
@@ -76,16 +79,16 @@ four-connected holes that reach an edge or exceed the node limit.
 When both median edge lengths are available, it also skips rims whose
 bounding box diagonal exceeds four times the expected span.
 
-Inspect `SPLICE.json` for placement decisions, counts and hashes.
-The command always sets `physical_acceptance` to false. Check the geometry
-and inspect changes against the scan before you accept a surface.
+Examine `SPLICE.json` for placement decisions, counts and hashes.
+The command always sets `physical_acceptance` to false. Examine the geometry
+and compare changes with the scan before you accept a surface.
 
 For each turn K, the output includes these files.
 
 * `turn_K_xyz.npy` and `turn_K_valid.npy` hold the new grid.
 * `turn_K_splice.npy` marks untouched nodes with 0, the taper with 1–254
-  and patch nodes with 255. Check the separate `turn_K_filled.npy` mask
-  for harmonic repairs when enabled. A value of 1 marks a repair.
+  and patch nodes with 255. If you enabled harmonic repairs,
+  examine the `turn_K_filled.npy` mask. A value of 1 marks a repair.
 * `turn_K_recovered.npy` preserves any input recovery mask.
 * Set `write_mesh` to true to export `turn_K.obj` with an open seam.
   Mesh validation can reject an empty or invalid surface.

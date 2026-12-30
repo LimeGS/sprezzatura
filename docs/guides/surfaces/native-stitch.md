@@ -37,10 +37,10 @@ The first and last edges of the combined grid remain open.
   Columns follow the winding sense. For levels [2, 3] and `h = -1` the
   first block is turn 3 and the second is turn 2.
 * Use one set of physical XYZ axis samples, consecutive native Z planes
-  and the positive X cut. Before joining, check that both outside columns
+  and the positive X cut. Before you join the turns, make sure that the two outside columns
   of each native grid lack support. The signed contour recovery operates once
   per internal cut. Its eight anchor distances must be within
-  `tolerance_um`. Original samples retain their coordinates and normals.
+  `tolerance_um`. Original samples keep their coordinates and normals.
 * Each internal cut must contribute at least one complete, observed
   four-corner cell. Missing rows stay open. Gaps between overlapping turns
   must have a consistent nonzero radial sign. An invalid projection row,
@@ -52,8 +52,9 @@ The first and last edges of the combined grid remain open.
   The nominal edge limit is five times the median in its raster direction.
   The current [edge check](../../../engine/src/workflow/stitch.cpp) accepts finite
   lengths in µm with `0 < length <= 5 * max(1e-9, median)`.
-  The output mesh represents the projected raster. It has
-  distinct topology from the per-turn tetrahedral extraction meshes.
+
+    The output mesh represents the projected raster. It has
+    distinct topology from the per-turn tetrahedral extraction meshes.
 * Combined output limits are 65,536 columns, 16,777,216 grid positions,
   1,000,000 referenced vertices and 2,000,000 triangles. The combined
   [TIFXYZ stack](../../ref/native-render.md) permits 64,000,000 total samples.
@@ -65,5 +66,5 @@ normals, displaced nodes, coinciding radii and nonmanifold vertices.
 Run `workflow_stitch_test --fixture NEW_DIR` for OBJ round trips and
 NPY grids. On these two-turn fixtures the historical `grid_mesh`
 produced identical indexed triangles and vertices. These checks do not
-establish physical continuity in a real scan or detect every off-grid
+establish physical continuity in a real scan or detect each off-grid
 self-intersection.

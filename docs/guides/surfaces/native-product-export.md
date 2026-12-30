@@ -22,7 +22,7 @@ Run `sprezzatura export-afv --config curves.json --output curves`.
 ```
 
 Use positive unique integer identifiers and at least two physical XYZ
-points per curve. Choose `V`, `H` or `unknown`. The shape is ZYX. The source
+points per curve. Select `V`, `H` or `unknown`. The shape is ZYX. The source
 origin locates voxel zero. The exporter converts the points to the selected
 source level, rejects out-of-bounds points, writes blocks of at most 256
 segments and rebuilds the spatial index. Use the resulting `fibres.afv` with
@@ -49,14 +49,17 @@ Run `sprezzatura export-lasagna --config maps.json --output maps`.
 Supply local NPY files or Zarr v2 arrays. All inputs use the same ZYX
 shape. Normals and tangents have a final axis of three physical XYZ
 components. Supply nonnegative density and normalized support, presence
-and phase values. Omit both tangents and presence if you use external
-fibres. The phase channel is optional. Choose a chunk side from 1 to 64.
+and phase values.
+
+Omit both tangents and presence if you use external
+fibres. The phase channel is optional. Select a chunk side from 1 to 64.
 
 The exporter scales normals by voxel spacing and divides tangents by
 spacing. It orients both toward positive Z. The output has one OME 0.4
 group per channel and one resolution level, `0`. Read the stored scale
 and translation in ZYX order. The gradient magnitude uses float32.
+
 All other channels use unsigned bytes with nearest-even rounding and
-saturation. Compression uses zlib. Compare decoded values and coordinate
-metadata when the reference uses Blosc. The command processes one tile
+saturation. Compression uses zlib. If the reference uses Blosc, compare the
+decoded values and coordinate metadata. The command processes one tile
 at a time. It does not resume an interrupted export.

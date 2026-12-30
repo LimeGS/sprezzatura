@@ -1,0 +1,73 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 504" width="720" height="504" role="img" aria-labelledby="title desc">
+<title id="title">CT samples on both sides of a surface</title>
+<desc id="desc">The two adjacent samples have intensities 40 and 100. The middle value stays at 70 when the normal flips.</desc>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<rect x="0" y="0" width="720" height="504" rx="14" fill="#e2ebed" stroke="none"/>
+<g transform="translate(8 8)">
+<rect x="0" y="0" width="348" height="240" rx="9" fill="#ffffff" stroke="none"/>
+<text x="18" y="25" font-size="14" font-weight="700" text-anchor="start" fill="#466374">01   INPUT</text>
+<text x="18" y="52" font-size="19" font-weight="700" text-anchor="start" fill="#143442">CT along X</text>
+<g transform="translate(14 63)">
+<rect x="34" y="15" width="126" height="75" rx="0" fill="#223542" stroke="none"/>
+<rect x="160" y="15" width="126" height="75" rx="0" fill="#d0dadb" stroke="none"/>
+<text x="97" y="59" font-size="21" font-weight="700" text-anchor="middle" fill="#ffffff">40</text>
+<text x="223" y="59" font-size="21" font-weight="700" text-anchor="middle" fill="#143442">100</text>
+<text x="97" y="118" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">26 µm</text>
+<text x="223" y="118" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">28 µm</text>
+</g>
+<text x="174" y="220" font-size="16" font-weight="600" text-anchor="middle" fill="#466374">Surface between sample centers</text>
+</g>
+<g transform="translate(364 8)">
+<rect x="0" y="0" width="348" height="240" rx="9" fill="#ffffff" stroke="none"/>
+<text x="18" y="25" font-size="14" font-weight="700" text-anchor="start" fill="#295bb2">02   METHOD</text>
+<text x="18" y="52" font-size="19" font-weight="700" text-anchor="start" fill="#143442">Sample along the normal</text>
+<g transform="translate(14 63)">
+<path d="M160 6L160 136" fill="none" stroke="#466374" stroke-width="2" stroke-dasharray="4 4"/>
+<path d="M32 68L299 68" fill="none" stroke="#295bb2" stroke-width="3"/>
+<path d="M-10 -5L1 0L-10 5Z" transform="translate(299 68) rotate(0.0)" fill="#295bb2"/>
+<text x="248" y="46" font-size="17" font-weight="700" text-anchor="middle" fill="#295bb2">+X</text>
+<circle cx="58" cy="68" r="5" fill="#295bb2" stroke="#ffffff" stroke-width="2"/>
+<circle cx="160" cy="68" r="7" fill="#007064" stroke="#ffffff" stroke-width="2"/>
+<circle cx="262" cy="68" r="5" fill="#295bb2" stroke="#ffffff" stroke-width="2"/>
+<text x="58" y="103" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">40</text>
+<text x="135" y="103" font-size="17" font-weight="700" text-anchor="middle" fill="#007064">70</text>
+<text x="262" y="103" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">100</text>
+</g>
+<text x="174" y="220" font-size="16" font-weight="600" text-anchor="middle" fill="#295bb2">0.5 × 40 + 0.5 × 100 = 70</text>
+</g>
+<g transform="translate(8 256)">
+<rect x="0" y="0" width="348" height="240" rx="9" fill="#f1fcf7" stroke="none"/>
+<text x="18" y="25" font-size="14" font-weight="700" text-anchor="start" fill="#007064">03   EXPECTED</text>
+<text x="18" y="52" font-size="19" font-weight="700" text-anchor="start" fill="#143442">Read in offset order</text>
+<g transform="translate(14 63)">
+<rect x="15" y="9" width="88" height="85" rx="5" fill="#223542" stroke="none"/>
+<text x="59" y="60" font-size="24" font-weight="700" text-anchor="middle" fill="#ffffff">40</text>
+<text x="59" y="121" font-size="16" font-weight="500" text-anchor="middle" fill="#007064">−1 µm</text>
+<rect x="115" y="9" width="88" height="85" rx="5" fill="#788b92" stroke="none"/>
+<text x="159" y="60" font-size="24" font-weight="700" text-anchor="middle" fill="#091c27">70</text>
+<text x="159" y="121" font-size="16" font-weight="500" text-anchor="middle" fill="#007064">0 µm</text>
+<rect x="215" y="9" width="88" height="85" rx="5" fill="#d0dadb" stroke="none"/>
+<text x="259" y="60" font-size="24" font-weight="700" text-anchor="middle" fill="#091c27">100</text>
+<text x="259" y="121" font-size="16" font-weight="500" text-anchor="middle" fill="#007064">+1 µm</text>
+</g>
+<text x="174" y="220" font-size="16" font-weight="600" text-anchor="middle" fill="#007064">Increasing intensity along +X</text>
+</g>
+<g transform="translate(364 256)">
+<rect x="0" y="0" width="348" height="240" rx="9" fill="#fff6f1" stroke="none"/>
+<text x="18" y="25" font-size="14" font-weight="700" text-anchor="start" fill="#ac3426">04   FAILURE</text>
+<text x="18" y="52" font-size="19" font-weight="700" text-anchor="start" fill="#143442">Reverse the normal</text>
+<g transform="translate(14 63)">
+<rect x="15" y="9" width="88" height="85" rx="5" fill="#d0dadb" stroke="none"/>
+<text x="59" y="60" font-size="24" font-weight="700" text-anchor="middle" fill="#091c27">100</text>
+<text x="59" y="121" font-size="16" font-weight="500" text-anchor="middle" fill="#ac3426">−1 µm</text>
+<rect x="115" y="9" width="88" height="85" rx="5" fill="#788b92" stroke="none"/>
+<text x="159" y="60" font-size="24" font-weight="700" text-anchor="middle" fill="#091c27">70</text>
+<text x="159" y="121" font-size="16" font-weight="500" text-anchor="middle" fill="#ac3426">0 µm</text>
+<rect x="215" y="9" width="88" height="85" rx="5" fill="#223542" stroke="none"/>
+<text x="259" y="60" font-size="24" font-weight="700" text-anchor="middle" fill="#ffffff">40</text>
+<text x="259" y="121" font-size="16" font-weight="500" text-anchor="middle" fill="#ac3426">+1 µm</text>
+</g>
+<text x="174" y="220" font-size="16" font-weight="600" text-anchor="middle" fill="#ac3426">The outside layers exchange places</text>
+</g>
+</g>
+</svg>

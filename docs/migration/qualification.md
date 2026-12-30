@@ -91,31 +91,19 @@ make verify OUT=/tmp/sprezzatura-verification
 
 ## Hardware and services
 
-See [the private GPU runner](gpu-runner.md) for the two-device procedure.
+For hardware checks, follow the [current GPU procedure](#current-gpu-checks).
+The [earlier wrapper](gpu-runner.md) is a separate path.
 
-- `test-cuda` exercises eager and fused Schwarz on CUDA device 0, checks
-  the reported hardware, runs the installed FP64 SLIM planar solve, and
-  tests CUDA selection, cancellation and fresh-process resume. It never requests
-  the historical CPU launcher. No automatic provisioning occurs.
-- `test-multigpu` requires a clean checkout, a CUDA plugin build, and
-  `nvidia-smi` access to two distinct physical GPUs. The native
-  `workflow_sweeps_test --devices 2` replay and SDK field checks compare
-  one-device and two-device fields and restart receipts. The split CT crop
-  check runs a CUDA field solve and rejects a changed device order. It tests
-  reproducibility and recovery, not production scaling or the separate
-  [SLIM real crop and CT export checks](slim.md).
-- For Studio, set `WINDING_FIELD_CLI_IMAGE` to the candidate CUDA image
-  matching the verified contract. Provide Docker access.
-  [Capture the Studio contract](image.md#capture-the-studio-contract) in advance.
-  Activate the Studio toolchain including its
-  dedicated virtual environment and web dependencies. Set `PACKAGES`
-  to the verified distribution directory or let the campaign build one.
-  `runtime-check` delegates to Studio's image and runtime check.
-  `contract-check` also checks the generated client. `test-studio` runs
-  Studio verification and the explicit candidate API checks. `e2e`
-  requires the runtime and contract checks before starting Studio's
-  browser suite and live smoke test. Shut down the disposable stack with
-  `make -C studio dev-down` after examining the logs.
+- `test-cuda` selects the single-device profile of the [extended checks](ci-runner.md#extended-gpu-checks).
+- `test-multigpu` requires two idle, distinct physical GPUs.
+  It checks field agreement and restart behavior. Use a separate study for production scaling.
+- `runtime-check`, `contract-check` and `test-studio` use the same native API path.
+  The [campaign](../../tools/qualification/qualification.cpp) builds and tests the CT target.
+  It builds new distributions and checks them in isolated environments.
+  It validates the Compose configuration, installs Studio from its lock and runs the Studio tests.
+  It also installs the web dependencies, builds the client and runs `native_studio.sh --api-only`.
+  Supply Docker Compose, uv, Node.js and npm. This path does not capture a parser from a CUDA image.
+- `e2e`, `verify` and `qualify` install Chromium and run the [native Studio checks](../../tools/ci/native_studio.sh) with the browser.
 - `qualify` adds the GPU checks, Studio checks and the browser/worker path
   to local verification. It uses freshly built distributions. Before
   accepting any result it also checks the phase, component identities,
@@ -127,13 +115,14 @@ See [the private GPU runner](gpu-runner.md) for the two-device procedure.
 
 ### Reproduce the multi-GPU check
 
-Select two authorized physical GPU UUIDs in `CUDA_VISIBLE_DEVICES`.
-Set `RUN` to an existing private directory outside the checkout.
-Use the CUDA-enabled SDK environment. Export `SCIENCE_PYTHON` for the
-installed identity check. Select `CUDAARCHS` for the new build.
+Use a clean checkout of the authorized revision. Reserve physical GPUs 0 and 1.
+Set `REVIEWED_SHA` to the approved full commit ID. Set `RUN` to a private directory outside the checkout.
+Choose an unused output directory. The [launcher](../../tools/ci/ci_gpu.sh) checks device usage and selects the UUIDs.
+It sets device visibility and detects the supported GPU architectures.
 
 ```sh
-make test-multigpu OUT="$RUN/multigpu"
+test "$(git rev-parse HEAD)" = "${REVIEWED_SHA:?}" &&
+  SPREZZATURA_GPU_AUTHORIZATION="$REVIEWED_SHA:0,1" make test-multigpu OUT="${RUN:?}/multigpu"
 ```
 
 After a successful exit, check `result.json` and `SHA256` under `$RUN/multigpu`.
@@ -155,9 +144,9 @@ modes and file contents in the two source distributions. Archive timestamps
 can differ. Keep the first pair under `dist/` with `summary.json`.
 
 The wheel is installed with `--no-index --no-deps` into a fresh virtual
-environment. The check compares installed distributions to the bootstrap
-inventory, runs `pip check`, checks the type marker and CLI help, plans the
-coupled CPU fixture, and runs `python/sprezzatura/tests/sdk_integration.py` against that install.
+environment. The check compares installed distributions with the bootstrap inventory.
+It runs `pip check` and checks the type marker and CLI help.
+It plans the coupled CPU fixture and runs `python/sprezzatura/tests/sdk_integration.py` against that installation.
 A successful receipt covers only the minimal SDK and its native process.
 Science, CUDA and Studio have separate checks.
 
@@ -169,9 +158,9 @@ was omitted. Other SDK builds, including the macOS pilot, remain independent
 of Docker.
 
 The migration workflow checks the generated Studio client in the installed
-job. The separate web job uses Node 22 and `npm ci` in `studio/apps/web`,
-then runs Prettier, TypeScript, the Vite build and selected Chromium cases
-for retry identity, native inputs and mesh export against API fixtures.
+job. The separate web job uses Node 22 and `npm ci` in `studio/apps/web`.
+It runs Prettier, TypeScript and the Vite build.
+Chromium tests cover retry identity, native inputs and mesh export against API fixtures.
 Live browser and worker acceptance remains part of the release campaign.
 
 The receipt includes artifact and native file sizes, installed SDK file
@@ -206,8 +195,11 @@ The deployed snapshot's runtime identity must equal the adjacent
 against HEAD, its CUDA variant, the contract digest and the source trees
 for `core`, `engine`, `application` and `studio`. Use
 `bash tools/repo/sources.sh --core-tree HEAD`, `HEAD:engine`,
-`HEAD:apps/native` and `HEAD:studio`, respectively. The separate Studio
-contract check still rebuilds the capture from the actual image.
+`HEAD:apps/native` and `HEAD:studio`, respectively. The native `contract-check` does not produce this historical CUDA image capture.
+
+OPS-012 requires passing comparisons on both CPU and CUDA.
+The matrix fixture checks the CUDA image variant. That check alone does not exercise the CPU-only verdict in OPS-012.
+Keep this criterion open until a specific comparison supplies the missing evidence.
 
 ### Operation products
 
@@ -272,6 +264,12 @@ The release matrix requires a hashed `.json` receipt for each of
 `real-scroll-qualification`, `macos-arm64`, `playwright-oidc-stack`,
 `gpu-slim-hardware` and `multigpu`. Each receipt must name the gate in
 `check`, the full HEAD SHA in `candidate` and `PASS` in `status`.
+For `multigpu`, the [matrix](../../tools/qualification/matrix.cpp) checks the digest of `multigpu.log`.
+It checks four segments. Run from 0 to 3 on one device and on two devices.
+For the restart comparison, stop at 1 on one device. Resume from 1 to 3 on two devices.
+The checkpoint digests must link the two segments. All three final field digests must agree.
+A successful `gpu-multi` campaign alone does not supply this full release record.
+
 The artifact list may include logs and additional JSON results. All
 declared JSON files must parse with unique keys and every receipt naming
 the gate must agree. Keep previous attempts in separate campaigns. This stricter
@@ -299,32 +297,21 @@ the other installed jobs. The comparison requires successful package
 identity and CTest checks. CPU verification and release qualification also
 run this chain. See [local grid sampling](../guides/surfaces/native-ct.md).
 
-The nightly Linux migration job builds the full engine with CT, inference,
-workflow and offline suites enabled, runs the native CTest suite and the
-Colab workflow check, runs clang-tidy when installed, and exercises the
-installed Studio, worker, REST, MCP and browser checks against that build.
+The nightly Linux migration job builds the engine with CT, inference, workflow and offline suites enabled.
+It runs CTest and the Colab workflow check. It runs clang-tidy when available.
+The installed Studio, worker, REST, MCP and browser checks exercise that build.
 The Apple Silicon native and SDK job requires a separate manual run.
 See the [runner setup and dispatch instructions](ci-runner.md).
 A workflow definition does not establish that a remote job ran.
 
 ## Installed checks
 
-The Studio host suite runs in a disposable test environment with read access
-to the installed scientific packages for its in-process preview fixture. The
-candidate API test captures parsers using the isolated SDK environment.
-Neither fixture supplies a production image contract.
+The Studio suite uses the newly built native engine through `STUDIO_TEST_ENGINE`.
+The API path checks a disposable environment. It does not establish production readiness.
 
-Linux and Apple Silicon exercise the shared solver with the minimal installed
-SDK. Set `WF_SOLVER_LIBRARY` to the absolute path of the matching build when
-running `make test-profiles` locally. See the [SDK guide](../ref/sdk.md#in-process-cpu-solve).
-
-The reverse-order preparation fixture models three CPU slots.
-Its memory settings admit two worker processes. A separate admission test checks that reserving
-one parent slot on a two-CPU host limits this workload to one worker.
-The saved-run export case checks the precise missing-CuPy error and absence
-of a published sheet on the CPU-only runtime. CUDA campaigns set
-WINDING_REQUIRE_CUDA=1 and require both publication and resume. A CPU pass
-does not certify successful GPU rendering.
+For local `make test-profiles`, set `WF_SOLVER_LIBRARY` to the absolute path of the matching solver.
+See the [SDK guide](../ref/sdk.md#in-process-cpu-solve).
+A CPU pass does not certify GPU rendering.
 
 ## Incremental CI
 
@@ -343,9 +330,9 @@ start when the runner starts the job. Queue time is separate.
 The nightly run tests the tip of `main`. A failure there blocks the next release.
 GPU and Apple Silicon checks remain manual.
 Check the tested commit and individual results before promotion.
-The nightly pilot job builds the distributions, runs the SDK arrays checks
-in a fresh NumPy-only environment with hash-checked SDK installation, checks
-the isolated products and compares the Python-free runtime. The installed
+The nightly pilot job builds the distributions.
+It checks the SDK hashes before installation and runs the array checks in a fresh NumPy-only environment.
+It checks the isolated products and compares the Python-free runtime. The installed
 science job runs the full native suite and installed Studio/browser checks.
 A passing job result stands on the executed receipt, not a cached outcome.
 

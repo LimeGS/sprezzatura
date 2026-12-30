@@ -45,9 +45,9 @@ PYTHON=python bash tools/packaging/package_cpu.sh --build "$RUN/cpu" --profile "
 
 The packager checks the installed profile, [standalone restart](../ref/native.md#run-without-python-in-the-image)
 and oracle receipt, wheel payload against Git, executable and library hashes.
-It refuses an existing output directory. It unpacks its tar in a disposable
-directory, checks the hashes, installs the wheel offline in a clean venv,
-tests the shared solver and compares the SDK and native plans. The native
+It refuses an existing output directory. It unpacks the archive in a temporary directory and checks the hashes.
+It installs the wheel offline in a clean virtual environment.
+It tests the shared solver and compares the SDK and native plans. The native
 process stops after two sweeps. The packager verifies a copy before resuming
 it to an absolute budget of 128. It requires the same report as a continuous
 solve and the same checkpoint digest as the tested profile. The original

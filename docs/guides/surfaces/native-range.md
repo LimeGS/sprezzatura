@@ -16,8 +16,8 @@ masks and input range directories.
 
 Save this example as `extract.json`. Replace the values with the geometry
 and [calibration](native-calibration.md) of your field. The example uses a
-3 × 9 × 9 field. Use [corrected.npy](../field/native-correction.md) as the field if
-you have already applied a correction.
+3 × 9 × 9 field. If you already applied a correction, use
+[corrected.npy](../field/native-correction.md) as the field.
 
 ```json
 {
@@ -96,6 +96,7 @@ that contains their lower tick and row in its half-open core.
 Padding adds context on both W sides within the source bounds. Twice
 the overlap must be less than the tick limit. To select specific bands,
 add ordered, disjoint W intervals such as `"columns":[[-61,-60.5],[-60,-59]]`.
+
 Use `core_faces` to count faces once. One job can make up to 10,000
 pieces. Keep each JSON receipt below 16 MiB.
 
@@ -112,9 +113,11 @@ in `data`. Each piece has its own directory with the mesh and CSV files.
 | `vertices.csv` | One-based OBJ vertex ID, W tick and Z index |
 | `cells.csv` | Lower tick and Z index, state, core flag and first face ID. Zero means no face |
 
-`vertices` counts every unique root. `mesh_vertices` counts only vertices
+`vertices` counts each unique root. `mesh_vertices` counts only vertices
 used by faces. An `EMPTY` result has no OBJ. You can pass a valid OBJ to
-the [native mesh workflow](../../tutorials/native-workflow.md). Check the chart before
+the [native mesh workflow](../../tutorials/native-workflow.md).
+
+Examine the chart before
 rendering. A `RANGE_READY` result does not certify a physical sheet or
 exclude self-intersections. The native commands read their own range
 format. Historical SQLite range directories require a new extraction.

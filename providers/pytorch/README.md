@@ -7,9 +7,9 @@ See the [native workflow](../../docs/tutorials/native-workflow.md).
 
 ## Streamed Qual V2 presence
 
-This heading preserves historical links. The published checkpoint and command
-are retired. The generic residual U-Net reader requires a separate `fibre_unet`
-tensor group and an explicit `SPREZZATURA_NN_CHECKPOINT_SHA256` pin.
+The [streaming worker](../../docs/guides/field/native-networks.md#qual-v2) accepts the pinned Qual V2 `network_weights` group.
+The generic residual U-Net uses `fibre_unet`. Do not combine the groups.
+Set `SPREZZATURA_NN_CHECKPOINT_SHA256` to the trusted checkpoint digest.
 The synthetic [integration fixture](../../engine/tests/native_inference_chain.cpp)
 checks the stream, tracing and field constraints. No production replacement
 weights have been qualified. Historical reference probabilities and crossed-layer

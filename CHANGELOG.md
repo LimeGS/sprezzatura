@@ -8,6 +8,22 @@ The imported components keep their own logs, for example the [Core changelog](co
 
 ## [Unreleased]
 
+- Move the guides to Fumadocs and React. Add [interactive examples](docs/pipeline/README.md) for nine stages and a Three.js mesh viewer.
+
+- Add a private [real CT replay](docs/notebooks/README.md#replay-a-real-crop) with comparisons for all nine stages.
+
+- Add diagrams for all nine pipeline stages. Preview and test the [notebooks](docs/notebooks/README.md).
+
+- Explain each reconstruction stage with one example from CT calibration to physical review.
+
+- Add an Issue 9 dictionary and grammar review to the documentation checks.
+
+- Correct the Python `logs` command. It now accepts the default options and the `json` and `heartbeats` flags.
+- Separate independent requirements and link the benchmark records from the archive.
+
+- Add operator manuals, nine reconstruction stages, a scientific handbook and developer examples.
+  Generate CLI and Python references with the site. Check the synthetic workflow in four clients.
+
 - Add an optional hybrid raster that preserves paired samples and records connected CT additions.
 
 - Add an experimental CT and H/V surface graph to the joint notebooks.

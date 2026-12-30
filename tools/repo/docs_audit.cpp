@@ -1,4 +1,4 @@
-// Audit the repository's shell examples and the HTML that MkDocs publishes.
+// Audit the repository's shell examples and the published HTML.
 #include "docs_audit.hpp"
 #include "wf/json.hpp"
 
@@ -270,7 +270,9 @@ Errors sources() {
     };
     for (const fs::path path : {"README.md", "notebooks/README.md", "CONTRIBUTING.md"})
         check(path, path.filename().string());
-    for (const auto section : {"guides", "tutorials", "ref", "explanation"}) {
+    for (const auto section : {"guides", "tutorials", "ref", "explanation", "operator", "advanced",
+                               "pipeline", "science", "developers", "engineering", "troubleshooting",
+                               "getting-started", "qualification", "archive"}) {
         std::set<fs::path> paths;
         for (const auto& entry : fs::recursive_directory_iterator(docs / section))
             if (entry.path().extension() == ".md") paths.insert(entry.path());
@@ -316,7 +318,7 @@ Errors site(const fs::path& directory) {
             auto raw = unquote(url.substr(0, url.find_first_of("?#")));
             const auto hash = url.find('#');
             const auto fragment = hash == url.npos ? "" : unquote(url.substr(hash + 1));
-            // MkDocs renders absolute navigation URLs on the 404 page.
+            // Pages uses absolute navigation URLs on the 404 page.
             constexpr std::string_view prefix = "/sprezzatura/";
             auto target = raw.empty() ? path : path.parent_path() / raw;
             if (raw.starts_with(prefix)) target = root / raw.substr(prefix.size());

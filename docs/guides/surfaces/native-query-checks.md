@@ -33,6 +33,7 @@ Call `segment_value_interval` to bound the trilinear value minus the level.
 Supply eight finite double values in ZYX order, with X changing fastest.
 Pass two endpoints in local **ZYX** coordinates. Each coordinate is a closed
 interval in [0, 1]. For an exact binary64 coordinate, set both bounds to its value.
+
 For a rational coordinate, supply a binary64 enclosure. The parameter `t`
 runs from 0 at the first endpoint to 1 at the second.
 

@@ -1,14 +1,18 @@
-# Sprezzatura C++20 Engineering & Safety Standards
+# Review C++20 changes
 
-Sprezzatura implements deterministic, auditable 3D volumetric PDE solvers, surface extraction pipelines, and neural inference kernels. All audited production C++ under `engine/` and `apps/native/` follows a unified profile combining **C++ Core Guidelines**, **SEI CERT C++**, an explicit **MISRA C++** mission-critical deviation profile, and **ISO/IEC 25010** software quality controls.
+Use this project profile to examine the engine and native commands.
+The controls draw on the C++ Core Guidelines and safety guidance.
+They do not establish conformance with MISRA C++, SEI CERT C++ or ISO/IEC 25010.
 
 ## 1. Compiler & Static-Analysis Baseline
 
-Every hardened target links or applies `wf_flags()` (`engine/cmake/upstream.cmake`) and `wf_strict_conversions()` (`CMakeLists.txt`):
+Compare each target with `wf_flags()` and `wf_strict_conversions()`.
+The two functions are in [upstream.cmake](../../engine/cmake/upstream.cmake).
+Examine the effective compile command before attributing a control to a build.
 
 | Gate | Mechanism | Scope |
 | --- | --- | --- |
-| Strict language warnings | `-std=c++20 -Wall -Wextra -Wpedantic -Wformat=2 -Werror` | All C++ targets |
+| Strict language warnings | `-std=c++20 -Wall -Wextra -Wpedantic -Wformat=2 -Werror` | Targets that apply the warning profile |
 | Narrowing & sign checks | `-Wconversion -Wsign-conversion` (`WF_STRICT_CONVERSIONS=ON`) | `wf_cpu`, `wf_ct`, `wf_solver`, `wf_wf_io`, `wf_nn`, `apps/native/`, `engine/fuzz/` |
 | Static analysis | `.clang-tidy` + `tools/ci/run_clang_tidy.sh` (`bugprone-*`, `cert-*`, lifetime Core Guidelines) | Default `--scope hardened` (`apps/native/`, `solvers/`, `storage/`, `sampling/`, `nn/`, `wf_wf_io`), optional `--scope all`, `--warnings-as-errors='*'` |
 | Memory & UB runtime | `-DWF_SANITIZE=ON` (ASan + UBSan) | Unit tests + parser fuzzers |
@@ -19,30 +23,32 @@ Every hardened target links or applies `wf_flags()` (`engine/cmake/upstream.cmak
 
 ## 2. MISRA C++ Formal Deviation Profile
 
-Because Sprezzatura targets host Linux/macOS CPUs and GPUs rather than bare-metal microcontrollers without virtual memory, a bounded, auditable MISRA C++ subset is enforced with six documented project-wide deviations:
+The identifiers below refer to local review decisions. They do not identify external certification results.
 
-| ID | MISRA Principle | Approved Project Deviation & Compensating Control |
+| ID | Review area | Check |
 | --- | --- | --- |
-| `DEV-MISRA-001` | Exception handling restrictions | Internal C++ layers validate invariants via `std::invalid_argument`, `std::runtime_error`, and `std::overflow_error`. Every `extern "C"` ABI entrypoint in `engine/src/solvers/` and `apps/native/` MUST catch all exceptions and report errors through C status codes / `sz_last_error()`. |
-| `DEV-MISRA-002` | Dynamic heap allocation | Dynamically sized structures (`std::vector`, `std::unique_ptr`, `PagedVector`) are permitted at graph, grid, and tensor initialization. Inner numerical kernels, OpenMP hot loops, and signal handlers MUST NOT allocate or throw; signal handlers are async-signal-safe and omitted in `SPREZZATURA_SDK`. |
-| `DEV-MISRA-003` | `<iostream>` & standard containers | Host CLI entrypoints in `apps/native/` accept explicit `std::ostream&` sinks. Embedded SDK builds (`SPREZZATURA_SDK`) MUST NOT alter process-global `std::cout` / `std::cerr` buffers (`Capture` removed) or install signal handlers. |
-| `DEV-MISRA-004` | Low-level casts & binary serialization | `reinterpret_cast` / `std::bit_cast` are restricted to validated little-endian record decoders/encoders (`WFROWS1`, `WFSEED1`, `.npy`/`.npz`, `SPZPAIR1`, `.pth`, NN NPZ) guarded by `static_assert` IEEE-754 checks, bounds checks, and `O_NOFOLLOW` descriptor checks. |
-| `DEV-MISRA-005` | Indirect calls / function pointers | Callback pointers crossing C ABI boundaries (`wf_plan_callback_v1`, `PatchKeySink`) must be checked non-null at boundary entry and wrapped against throwing across `extern "C"`. |
-| `DEV-MISRA-006` | Floating-point precision & optimization | `-ffast-math`, `-Ofast`, and unsafe contraction flags are strictly prohibited. Energy/certificate reductions in `engine/src/solvers/` preserve exact deterministic ordering and outward interval rounding; `-Wconversion` cleanups MUST NOT alter floating-point values or evaluation order. |
+| `DEV-MISRA-001` | Exceptions | Keep exceptions inside C++. For `sz_run_v1`, examine the status and the result and error output slots. Use `wf_last_error_v1` for supported numerical calls. |
+| `DEV-MISRA-002` | Allocation | Allocate dynamic storage during setup. Check numerical loops and signal handlers for allocation and exceptions. Use only signal-safe operations in handlers. |
+| `DEV-MISRA-003` | Streams | Pass explicit output streams to command handlers. Make sure that the SDK keeps global stream buffers and host signal handlers. |
+| `DEV-MISRA-004` | Binary input | Check byte order, scalar representation, bounds and descriptor handling before a low-level cast. Examine each binary reader independently. |
+| `DEV-MISRA-005` | Callbacks | Validate the C callback `wf_plan_callback_v1` as specified by its [interface](../../engine/include/wf/plan.h). Keep exceptions inside C++. [PatchKeySink](../../engine/include/wf/patch_keys.hpp) is a C++ callable. |
+| `DEV-MISRA-006` | Floating point | Reject `-ffast-math`, `-Ofast` and unsafe contraction. Keep the evaluation order and outward rounding of certified reductions. Check numerical results after conversion changes. |
 
 ## 3. Modular Engine Partitioning
 
-The static `wf_workflow` archive (`engine/src/workflow/CMakeLists.txt`) preserves public ABI compatibility for `Sprezzatura::workflow` and `libsprezzatura.so` while internally isolating five cohesive `OBJECT` subsystems with explicit `POSITION_INDEPENDENT_CODE`:
+The [workflow build](../../engine/src/workflow/CMakeLists.txt) combines five object libraries into `wf_workflow`.
+The [native application build](../../apps/native/CMakeLists.txt) supplies the worker and queue.
 
 1. `wf_wf_solvers` — Linear/nonlinear CPU solver scheduling and workflow dispatch
 2. `wf_wf_io` — Strict-conversion-checked array, JSON, observation, retained curve, and patch-key codecs
 3. `wf_wf_field` — Multi-tile field setup, coarse transfer, and verification orchestration
 4. `wf_wf_surfaces` — Surface tracing, extraction, flattening, and TIFXYZ export
-5. `wf_wf_orchestration` — Recipe graphs, workers, queues, and run manifests
+5. `wf_wf_orchestration` — Recipe graphs, pipelines, sheet batches, reconstruction and benchmarks
 
 ## 4. External Infrastructure Checklist (Outside Repo)
 
-Two repository operations reside in GitHub / runner administration rather than source files:
-
-1. **Branch protection on `main`**: Require pull request reviews before merging, dismiss stale reviews on new pushes, require the `fast` check (Release build with strict conversions, seeded fuzz tests, `check-fast` and the oracle for native changes), and forbid force pushes. Review ASan+UBSan, TSan and `clang-tidy` results in the long Linux workflow before release.
-2. **Runner capacity & scheduled suites**: Maintain a second CPU CI runner for redundancy and schedule non-CPU-VM suites (`-DWF_CUDA=ON`, `macOS arm64`, `WF_LIBFUZZER=ON` corpus campaigns, and `make docs-check` Doxygen verification).
+1. Examine branch protection for `main` in the repository settings.
+2. Check review requirements, stale approvals, required jobs and force-push restrictions.
+3. Examine the [fast checks](../../.github/workflows/ci-fast.yml) and [scheduled checks](../../.github/workflows/migration.yml).
+4. Record actual sanitizer, coverage, static analysis and hardware results independently.
+5. Confirm runner capacity before scheduling concurrent campaigns. A workflow definition does not establish a successful run.

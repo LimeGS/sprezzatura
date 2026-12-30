@@ -51,6 +51,9 @@ reject() {
     jq "$1" "$work/workflows" > "$work/changed"
     expect 1 "$2" "$work/check" "$work/pins" < "$work/changed"
 }
+reject '.pages.jobs.site.steps[].run |= if . then sub("make docs-ste"; "echo skipped") else "" end' 'missing make docs-ste'
+reject '.pages.jobs.site.steps[].run |= if . then sub("make docs-site"; "echo skipped") else "" end' 'missing make docs-site'
+reject '."ci-fast".jobs.fast.steps[].run |= if . then sub("make docs-browser-test"; "echo skipped") else "" end' 'missing make docs-browser-test'
 reject '."ci-fast".jobs.fast."timeout-minutes" = "16"' 'fast budget'
 reject '."ci-fast".jobs.fast.steps[].run |= if . then sub("make -j4 docs-audit"; "make -j8 docs-audit") else "" end' 'missing make -j4'
 reject '."ci-fast".jobs.fast.steps[0].uses = "actions/checkout@main"' 'unpinned action'

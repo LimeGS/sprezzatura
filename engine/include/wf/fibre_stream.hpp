@@ -9,8 +9,9 @@
 namespace wf::flow {
 /// Streams uint8 CT through trusted Qual V2 workers and traces fibres from the
 /// pooled probabilities while later windows are predicted. Windows, pooled maps
-/// and curves stay in memory. Only `fibres.bin` and `fibres.json` reach the
-/// new output directory. Give one device per worker, separated by commas.
+/// and curves stay in memory. A completed run writes `fibres.bin` and
+/// `fibres.json`. The ridge tracer with nonempty pair lags also writes `pairs.bin`.
+/// Give one device per worker, separated by commas.
 /// The JSON result reports TRACED or STOPPED. A stopped run cannot resume.
 /// A nonempty precision_profile overrides the inherited file for this call only.
 std::string fibre_stream(const Path& config,const Path& provider,const Path& checkpoint,

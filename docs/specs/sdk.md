@@ -32,7 +32,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 ## C-SDK-002 Durable CPU sessions and SDK command
 
-**Scope** `Session` and the [SDK command](../ref/sdk.md#solve-resume-and-verify) invoke the standalone CPU executable. The C++ workflow executable also uses the name `sprezzatura`.
+**Scope** `Session` and the [SDK command](../ref/sdk.md#solve-resume-and-verify) invoke the standalone CPU executable. Use `sprezzatura-sdk` for the Python console. The C++ workflow executable is `sprezzatura`.
 
 **Inputs** Use WFROWS1, a private workspace and an integer budget from 0 to 1,000,000. Default Jacobi PCG uses FP64. AMG and ordered Schwarz require explicit selection.
 
@@ -322,7 +322,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 ## C-SDK-014 AFV constraint import
 
-**Scope** The [AFV reader](../guides/field/native-afv.md) converts AFV v1 curves to field equality constraints. Optional winding maps supply cut evidence.
+**Scope** The [AFV reader](../guides/field/native-afv.md) converts AFV v1 curves to field equality constraints. Optional winding maps supply cut evidence. The [pair reader](../guides/field/native-fibre-pairs.md) also accepts binary pairs. SDK-097 excludes zero weights, weights below the minimum, unselected lags, off-grid points and identical interpolation stencils. With `require_support`, exclude a stencil with an unobserved nonzero corner.
 
 **Inputs** Use a stopped SQLite database, selected-source geometry and a calibrated destination grid. Optional inputs include binary support, winding tiles and a cut-count destination. Pair weight defaults to 1.
 
@@ -330,13 +330,13 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Postconditions** The reader returns resident 16-slot rows with zero targets and group −1. Fully clipped curves yield empty arrays. The default pair budget is 1,048,576.
 
-**Invariants** Each retained interval requires supported positive-weight corners. The reader samples at most one minimum grid spacing apart and preserves the constant-field nullspace.
+**Invariants** AFV intervals require supported positive-weight corners. Binary pairs require support at nonzero stencil corners only with `require_support` enabled. The reader samples at most one minimum grid spacing apart and preserves the constant-field nullspace.
 
 **Failures** Conflicting source metadata, invalid blocks or excess pairs fail the entire import. On failure the optional cut counter retains its prior value.
 
 **Effects** The reader opens SQLite read-only and checks hashes. The caller owns the output. The reader stores no trace journal.
 
-**Implementation** `engine/src/workflow/afv.cpp`, `engine/include/wf/afv.hpp`
+**Implementation** `engine/src/workflow/afv.cpp`, `engine/include/wf/afv.hpp`, `engine/src/workflow/fibre_pairs.cpp`
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
@@ -345,8 +345,8 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | SDK-043 | `docs/guides/field/native-afv.md` | WHEN both endpoint probabilities reach 0.3, the default AFV rule MUST cut phase jumps of at least 0.45 turns. | With unit probabilities and the 0.6-turn jump, expect one cut and two remaining rows. | TEST | `engine/tests/afv.cpp` |
 | SDK-095 | `docs/guides/field/native-afv.md` | WHEN the caller confirms the AFV digest, the importer MUST return the same rows as the checked import. | Import the long-pair fixture with and without `caller_confirms`. Require equal row count, slots and coefficients. | TEST | `engine/tests/afv.cpp` |
 | SDK-096 | `docs/guides/field/native-fibre-pairs.md` | The pair reader MUST give one row per kept pair, in record order, with weight `weight` times the pair weight. | Read the six-pair fixture with lags 2 and 3. Require weights 250 and 125, the two node pairs and unit coefficients. Read 70,000 pairs and check the order. | TEST | `engine/tests/fibre_pairs.cpp` |
-| SDK-097 | `docs/guides/field/native-fibre-pairs.md` | The pair reader MUST NOT give a row for a weak pair, an unselected lag, a point outside the grid, an unobserved stencil or one repeated point. | Read the fixture with and without a one-node mask hole. Require one count for each case. | TEST | `engine/tests/fibre_pairs.cpp` |
-| SDK-098 | `docs/guides/field/native-fibre-pairs.md` | IF the magic, the size, a value, a weight or a tag is invalid, THEN the pair reader MUST reject the file. | Supply a wrong magic, a partial record, a NaN, weight 2, family 2 and a high tag bit. Require rejection of each. | TEST | `engine/tests/fibre_pairs.cpp` |
+| SDK-097 | `docs/guides/field/native-fibre-pairs.md` | The pair reader MUST NOT emit a row for a pair that fails an applicable selection check. | Test low weight, an unselected lag, an off-grid point, a repeated point and a stencil with a missing observation. With support required, check one exclusion per case. Repeat without the mask hole. | TEST | `engine/tests/fibre_pairs.cpp` |
+| SDK-098 | `docs/guides/field/native-fibre-pairs.md` | IF the magic, size, value, weight or tag is invalid, THEN the reader MUST reject the pair file. | Supply a wrong magic, a partial record, a NaN, weight 2, family 2 and a high tag bit. Require rejection of each. | TEST | `engine/tests/fibre_pairs.cpp` |
 | SDK-099 | `docs/guides/field/native-fibre-pairs.md` | WHEN a recipe names `fibre_pairs`, the resident workflow MUST build its rows from that file. | Read a recipe with the fixture. Require weights 250 and 125. Require rejection without `spacing_um`. | TEST | `engine/tests/fibre_pairs.cpp` |
 
 ## C-SDK-015 Qual fibre tracing and field transfer
@@ -432,7 +432,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 ## C-SDK-018 Optional PyTorch provider and model evidence
 
-**Scope** The [native worker](../../providers/pytorch/README.md) performs offline inference. The C++ workflow consumes frozen maps without a Python runtime.
+**Scope** These criteria describe the [retired Python provider](../../providers/pytorch/README.md). Its interpreter, exception checks and seed apply only to that historical profile. The current C++ fixture cannot establish SDK-054 or SDK-055 for Python. See the [native streaming worker](../guides/field/native-networks.md). External batch inference requires a separate provider.
 
 **Inputs** Supply an installed pinned model adapter, local checkpoint, explicit device and staged CT. Preprocessing, channel order, crop rules and precisions depend on the model.
 
@@ -455,13 +455,13 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 ## C-SDK-019 Streamed fibre presence and tracing
 
-**Scope** The [fibre stream](../guides/field/native-fibres.md) predicts fibre presence through trusted workers and traces fibres from the pooled probabilities in memory. With the source check it also reads the unpooled probabilities. `qual_lattice_curves` traces one block that already lies on the tracing lattice.
+**Scope** The [fibre stream](../guides/field/native-fibres.md) uses trusted workers. The default ridge tracer receives nodes. The `qual` tracer uses pooled probabilities in memory. With the source check it also reads the unpooled probabilities. `qual_lattice_curves` traces one block that already lies on the tracing lattice.
 
-**Inputs** Supply a rank-three C-order uint8 NPY or Zarr v2 source, an optional ZYX selection, the sample pitch and the stream options. Supply one device for each worker.
+**Inputs** Use a rank-three uint8 [volume](../guides/field/native-fibres.md). Supply a C-order NPY file or a supported Zarr v2 or v3 array. Specify the sample pitch, stream options and optional ZYX selection. Supply one device for each worker.
 
 **Preconditions** Use a trusted absolute provider path and a new output directory. Each selected axis has 4 to 16,777,216 samples. The window is a multiple of 64 and the border is even.
 
-**Postconditions** `TRACED` reports `fibres.bin` and `fibres.json`. Fibre coordinates are XYZ sample indices of the source. The receipt records window counts, fibre totals, block counters, absent chunk reads, the worker exit, digests, times, the size of the unpooled maps and the peak resident memory.
+**Postconditions** `TRACED` reports `fibres.bin` and `fibres.json`. Fibre coordinates are XYZ sample indices of the source. The receipt records window counts, fibre totals, block counters and absent chunk reads. It reports worker exit, digests, times, unpooled map size and peak resident memory.
 
 **Invariants** Cores step from the first selected sample. The last window of an axis ends at the last tracing cell and supplies only the cells that no earlier core holds. Borders beyond the selection mirror it about its edge sample. Each fibre point belongs to the block that owns its tracing cell. With the source check, blocks check the fibre family on the tracing lattice and on the unpooled probabilities.
 
@@ -493,7 +493,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Preconditions** Node values are finite. The sample pitch of the three axes agrees within 5 percent. The window border holds at least 8 samples.
 
-**Postconditions** `ridge_chains` returns the node indices of each chain of two or more nodes and, on request, a confidence for each node. The fibre stream writes the chains as fibres in source sample coordinates. It joins the parts of a chain across trace blocks. It writes same-fibre pairs with a weight to `pairs.bin`.
+**Postconditions** `ridge_chains` returns the node indices of each chain of two or more nodes and, on request, a confidence for each node. The fibre stream writes the chains as fibres in source sample coordinates. It joins the parts of a chain across trace blocks. With nonempty `pair_lags_um`, the ridge tracer writes weighted pairs to `pairs.bin`.
 
 **Invariants** A link exists only if both nodes pick each other. Each node has at most one link on each side. No link is longer than the reach. No step joins two chain ends.
 
@@ -521,17 +521,17 @@ C++ checks use the native CPU test build unless the criterion names a different 
 
 **Scope** The [winding stream](../guides/field/native-winding.md) infers the winding-surface window grid of a scroll plan once for the whole scroll. Trusted workers reduce each window to field nodes. The host writes the tile archives and publishes one manifest with global tile signs.
 
-**Inputs** Supply the scroll plan directory that holds `winding-surface/PLAN.json`, a rank-three C-order uint8 NPY or Zarr v2 source of the plan's CT level and the stream options. Supply one device for each worker.
+**Inputs** Supply the scroll plan directory that holds `winding-surface/PLAN.json`, a rank-three uint8 CT source at the plan's level and the stream options. Use a local C-order NPY file or a supported local or cached remote Zarr v2 or v3 array. Supply one device for each worker.
 
 **Preconditions** Use a trusted absolute provider path. Supply the binary SHA-256. Keep inputs, installed code and device settings immutable during a call. Use a private local plan directory. Every window lies inside the source and on the plan's field lattice.
 
-**Postconditions** `READY` reports `winding-surface/winding_tiles.json`. The manifest lists every window as a tile with its SHA-256, origin and node shape, the tile signs in manifest order and the synchronisation audit. Each record binds the CT window and archive SHA-256 to the worker device and run identity. A receipt binds that identity to the ordered records and the signed manifest. The last rename publishes the manifest.
+**Postconditions** `READY` reports `winding-surface/winding_tiles.json`. The manifest identifies each tile, its origin, shape and sign, directly or through signed pages. It reports the synchronisation audit. In the default profile, SDK-087 binds each tile to its archive digest. Each record identifies the CT window, device and run. With `sparse_air: true`, an air tile has `air: true`, an empty digest and no archive. A receipt binds that identity to the ordered records and the signed manifest. The last rename publishes the manifest.
 
-**Invariants** A window whose samples all equal the invalid value, or none exceeds the air limit, reaches the worker as an air window and receives the arrays of an empty window. Tile signs maximise the signed agreement of overlapping tiles. The grid is then turned so that the phase gradient points away from the probability-weighted centre in XY.
+**Invariants** A window contains air if all samples equal the invalid value or none exceeds the air limit. The default worker returns zero prediction maps of the planned shape with feather weights. Sparse air windows bypass the worker. The host estimates signs from weighted overlaps. With positive total weight, the global sign favors outward radial flux about the probability-weighted XY centre. Local conflicts can remain. At zero weight the outward rule does not apply.
 
 **Failures** An invalid option, a window outside the source, a worker that does not start and a malformed reply fail the run. A stop request returns `PAUSED`. Before publication, a rerun keeps each window whose record matches the run, CT and archive. After publication, a mismatch fails without replacing the grid.
 
-**Effects** One private duplex socket connects the host and each worker. CT windows and full-resolution maps do not reach the disk. Synchronisation holds two grid layers of tiles. Resident and disk grids skip tiles outside the grid and crop the rest. They use the stored gradients, feathers and signs without another synchronisation. No GPU run and no real scan support these statements.
+**Effects** One private duplex socket connects the host and each worker. The stream does not publish CT windows or full-resolution maps. A remote source can cache input chunks on disk. Synchronisation holds two grid layers of tiles. Resident and disk grids skip tiles outside the grid and crop the rest. They use the stored gradients, feathers and signs without another synchronisation. No GPU run and no real scan support these statements.
 
 **Implementation** `engine/src/workflow/winding_stream.cpp`, `engine/include/wf/winding_stream.hpp`, `engine/src/workflow/stream_worker.hpp`, `engine/src/workflow/winding_import.cpp`, `engine/src/workflow/observations.cpp`
 
@@ -539,21 +539,21 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | --- | --- | --- | --- | --- | --- |
 | SDK-087 | `docs/guides/field/native-winding.md` | The winding stream MUST publish one manifest tile for each plan window with the SHA-256 of its archive. | Stream 36 windows of the radial fixture with two workers. Expect 36 tiles, node shapes of 16 cubed and hashes that match the archives and the records. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-088 | `docs/guides/field/native-winding.md` | The winding stream MUST NOT send a window of invalid samples to the model. | Stream the fixture with 9 windows of invalid samples. Expect 9 air windows. | TEST | `engine/tests/winding_stream.cpp` |
-| SDK-089 | `docs/guides/field/native-winding.md` | The winding stream MUST give each tile the sign that undoes a turned-over prediction and points the phase gradient outward. | Use the stand-in worker that turns some windows over. Expect no frustrated edge and sign minus one exactly for the turned windows. | TEST | `engine/tests/winding_stream.cpp` |
+| SDK-089 | `docs/guides/field/native-winding.md` | The winding stream MUST assign each tile a sign that corrects reversed predictions for an outward phase gradient. | Use the stand-in worker that turns some windows over. Expect no frustrated edge and sign minus one exactly for the turned windows. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-090 | `docs/guides/field/native-winding.md` | WHEN a run resumes, the winding stream MUST infer only the windows without a matching record. | Remove one archive, corrupt one record or change one window of CT. Expect one inferred window per case. Change the weights or script package. Expect all windows to run again. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-128 | `docs/guides/field/native-winding.md` | WHEN a partial archive contains a nonfinite embedding, the stream MUST recompute the affected window. | Inject a NaN with a valid CRC in the last slot. Expect one inference and 35 reused windows. | TEST | `engine/tests/winding_stream.cpp` |
-| SDK-091 | `docs/guides/field/native-winding.md` | IF an option is outside its domain, the provider is relative, the worker fails or a window lies outside the source, THEN the winding stream MUST fail. | Supply another schema, an unknown key, a relative provider, the failing stand-in worker and a window at Z 90 of 96. Expect a refusal each time. | TEST | `engine/tests/winding_stream.cpp` |
+| SDK-091 | `docs/guides/field/native-winding.md` | IF options, provider paths or window bounds are invalid or a worker fails, THEN the winding stream MUST fail. | Test an invalid option, a relative provider path, a failed worker and a window outside the source. Use a wrong schema, an unknown key and a window at Z 90 of 96. Expect refusal in each case. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-092 | `docs/guides/field/native-winding.md` | WHEN the published grid matches all inputs and the receipt, the winding stream MUST return READY without starting inference. | Disable the model worker and reopen the intact grid. Expect READY. A script can report its identity without loading a model. | TEST | `engine/tests/winding_stream.cpp` |
-| SDK-093 | `docs/guides/field/native-winding.md` | WHEN a resident field grid imports a globally signed manifest, the observations at each node MUST equal those of the grid of every window at that node. | Observe a box of 20 by 18 by 22 nodes that cuts windows, then the node lattice of all windows. Expect the same mask and weights and targets within one part per million. | TEST | `engine/tests/winding_stream.cpp` |
+| SDK-093 | `docs/guides/field/native-winding.md` | WHEN importing a globally signed manifest, the resident grid MUST reproduce the full window grid's observations at shared nodes. | Observe a box of 20 by 18 by 22 nodes that cuts windows, then the node lattice of all windows. Expect the same mask and weights and targets within one part per million. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-094 | `docs/guides/field/native-winding.md` | The resident field grid MUST apply the manifest's tile signs. | Observe the radial fixture with the published signs. Expect every supported target away from the axis to point outward. Add one sign to the list and expect a refusal. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-120 | `docs/guides/field/native-winding.md` | IF a published winding grid fails identity or integrity checks, THEN the stream MUST refuse reuse. | Change the CT, plan, weights, host, provider, device, engine, archive, sign, receipt or script package independently. Expect refusal in each case. | TEST | `engine/tests/winding_stream.cpp` |
 | SDK-129 | `docs/guides/field/native-winding.md` | The stream MUST reject inconsistent embedding widths in a completed grid. | Mix window layouts. Require rejection before reuse. | TEST | `engine/tests/winding_stream.cpp` |
 
 ## C-SDK-022 In-process workflow library
 
-**Scope** The [workflow SDK](../ref/workflow-sdk.md) runs every command of the native executable in the calling process through `libsprezzatura` and installs the C and C++ engine as the CMake package `Sprezzatura`.
+**Scope** The [workflow SDK](../ref/workflow-sdk.md) runs catalogue commands in process through `libsprezzatura`. The `mcp` server requires the executable. The CMake package `Sprezzatura` supplies the C and C++ interfaces.
 
-**Inputs** Supply the command words as on the command line. The catalogue lists each command, its options and the configuration it reads.
+**Inputs** Supply the command words as on the command line. See the [catalogue limits](../ref/commands.md#coverage-limits) for additional parser options.
 
 **Preconditions** Use a library built from the same revision as the inputs and receipts. Run one command at a time in a process.
 
@@ -571,8 +571,9 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | --- | --- | --- | --- | --- | --- |
 | SDK-100 | `docs/ref/workflow-sdk.md` | The library MUST bind receipts to its own SHA-256. | Run doctor in process. Expect exit 0 and the digest of `sz_identity_v1` as the binary digest. | TEST | `engine/tests/sdk.cpp` |
 | SDK-101 | `docs/ref/workflow-sdk.md` | The catalogue MUST list only commands that the library dispatches. | Run each catalogue command with an unknown option. Expect an input error from its own option parser each time. | TEST | `engine/tests/sdk.cpp` |
-| SDK-102 | `docs/ref/workflow-sdk.md` | The library MUST return the result, the exit code and the failure class of the executable. | Run the demo, its status, an unknown command, the MCP server and a null argument. Expect COMPLETE twice, then exit 1 with an input error twice, then SZ_INVALID. | TEST | `engine/tests/sdk.cpp` |
-| SDK-103 | `docs/ref/workflow-sdk.md` | WHILE a command runs, the library MUST refuse a second call and stop the command on `sz_cancel_v1`. | Follow an open event log. Expect SZ_BUSY for a concurrent doctor and exit 130 after the cancel. | TEST | `engine/tests/sdk.cpp` |
+| SDK-102 | `docs/ref/workflow-sdk.md` | The library MUST reproduce the executable's response (result, exit code, failure class). | Run the demo, its status, an unknown command, the MCP server and a null argument. Expect COMPLETE twice, then exit 1 with an input error twice, then SZ_INVALID. | TEST | `engine/tests/sdk.cpp` |
+| SDK-103 | `docs/ref/workflow-sdk.md` | WHILE a command runs, the library MUST refuse a second call. | Follow an open event log. Expect `SZ_BUSY` for a concurrent `doctor` call. | TEST | `engine/tests/sdk.cpp` |
+| SDK-133 | `docs/ref/workflow-sdk.md` | WHEN the caller requests cancellation with `sz_cancel_v1`, the library MUST stop the active command at its next checkpoint. | Follow an open event log. Request cancellation. Expect exit 130. | TEST | `engine/tests/sdk.cpp` |
 | SDK-121 | `docs/ref/workflow-sdk.md` | The workflow library MUST preserve host signal handlers during prepared solves. | Install handlers for SIGINT, SIGTERM and SIGPIPE. Check all three after a missing input, at the first event, after cancellation and after resumption. | TEST | `engine/tests/sdk.cpp` |
 | SDK-122 | `docs/ref/workflow-sdk.md` | The SDK MUST preserve host signal handlers while a worker logs an assignment. | Install a SIGFPE handler. Check it during a direct assignment and a queued assignment. Verify both logs exist. | TEST | `engine/tests/sdk.cpp` |
 
@@ -620,7 +621,7 @@ C++ checks use the native CPU test build unless the criterion names a different 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | SDK-106 | `docs/ref/workflow-sdk.md` | The cell solve MUST return the field of the equivalent CSR solve. | Solve two rows as CSR and as cells in FP64 and FP32 on CUDA. Expect equal fields within 1e-5 and a refusal for wrong cell weights. Expect the identity of the device. | TEST | `python/sprezzatura/tests/cuda_field.py` |
-| SDK-107 | `docs/ref/workflow-sdk.md` | The robust weights at a field MUST equal the final factors of the relation solve at that field. | Evaluate the weights at the solved grouped Huber field. Expect the solver's factors. Expect 0.1 for an absolute row ten deltas away. | TEST | `python/sprezzatura/tests/native_relations.py` |
+| SDK-107 | `docs/ref/workflow-sdk.md` | The factors from `robust_weights` at the solved field MUST match the final Huber factors of the relation solve. | Evaluate the weights at the solved grouped Huber field. Compare factors with the solver at `rtol=1e-6`. Compare effective weights with ten times those factors at `rtol=1e-12`. Expect 0.1 for an absolute row ten deltas away. | TEST | `python/sprezzatura/tests/native_relations.py` |
 
 
 ## C-SDK-025 Native model worker

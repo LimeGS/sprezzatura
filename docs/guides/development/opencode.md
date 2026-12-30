@@ -8,8 +8,8 @@ Use a separate branch, worktree and data directory for each concurrent writer.
 ## Follow one change
 
 1. Run [/context](../../../.opencode/commands/context.md) with a topic such
-   as `CLI-047`. Check the Hindsight bank and coverage, then compare a claim
-   with the current contract and code. Report unavailable sources. Never
+   as `CLI-047`. Examine the Hindsight bank and coverage, then compare a claim
+   with the current contract and code. Report unavailable sources. Do not
    assume that a synchronized bank contains transcripts or complete diffs.
 2. Use [/investigate](../../../.opencode/commands/investigate.md) for a
    read-only analysis by `architect`. Give the base, paths and expected result.
@@ -22,7 +22,7 @@ Use a separate branch, worktree and data directory for each concurrent writer.
    [experiment record](../../../.opencode/templates/experiment.md) with
    [/experiment](../../../.opencode/commands/experiment.md). Freeze criteria
    before [/benchmark](../../../.opencode/commands/benchmark.md). Keep raw
-   inputs outside Git. Review adapters and paths before approving execution.
+   inputs outside Git. Review adapters and paths before you approve execution.
 5. Run [/verify-change](../../../.opencode/commands/verify-change.md) with
    `qualification`. Supply the scoped diff, baseline and evidence to
    [/scientific-review](../../../.opencode/commands/scientific-review.md).
@@ -32,9 +32,9 @@ Use a separate branch, worktree and data directory for each concurrent writer.
    [session record](../../../.opencode/templates/handoff.md). Update the
    existing initiative for material changes. Correct stale memory with
    verified evidence. Keep secrets and private inputs out of memory.
-7. Inspect the index. [/commit-message](../../../.opencode/commands/commit-message.md)
+7. Examine the index. [/commit-message](../../../.opencode/commands/commit-message.md)
    drafts a [message](../../../.opencode/templates/commit.md) for staged work.
-   Review scope and validation before committing.
+   Review scope and validation before you commit.
 
 ## Audit the documentation
 

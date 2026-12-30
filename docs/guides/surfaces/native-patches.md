@@ -26,7 +26,7 @@ component count and shared, unmatched and ambiguous edge counts.
 
 Create one `wf::flow::PatchChart` for each chart. Supply a triangular
 mesh with one UV pair per vertex. In `source_ids`, give the original
-vertex index for every local vertex. Keep the same XYZ values at all
+vertex index for each local vertex. Keep the same XYZ values at all
 copies of a source vertex. Use matching units for XYZ and UV.
 
 ```cpp
@@ -54,16 +54,16 @@ Use the stages below to check one component or diagnose a rejected weld.
 
 1. Call `seam_links(charts)`. A pair of boundary edges must have the
    same original IDs in reverse order and matching XYZ. Coincident
-   positions alone cannot join charts. Inspect the counts of shared,
+   positions alone cannot join charts. Examine the counts of shared,
    unmatched and ambiguous edges.
 2. Call `fit_poses(charts, links.links, component)` with the chart
    indices of one connected component. The chart with the lowest index
    stays fixed. A spanning tree favours the longest seams. A weighted
    Gauss–Newton refinement uses up to 48 samples per link and a line
-   search. Check `initial_cost`, `cost`, `iterations` and `converged`.
+   search. Examine `initial_cost`, `cost`, `iterations` and `converged`.
 3. Call `seam_targets(charts, links.links, fit)`. This operation groups
    linked vertices at junctions. It adjusts their average positions to
-   retain the edge vectors of the charts. The result maps chart indices
+   keep the edge vectors of the charts. The result maps chart indices
    to local vertex indices and target UV pairs.
 4. Call `weld_chart(mesh, pose, targets)` for each chart. The pose stores
    the rotation in radians followed by the U and V translations. The
@@ -83,7 +83,7 @@ unknowns. Larger systems use sparse conjugate gradients with a diagonal
 preconditioner. A failed solve stops the operation. Floating-point results
 can differ from historical sparse direct solves.
 
-Inspect the layout before rendering. A per-chart check cannot detect
+Examine the layout before rendering. A per-chart check cannot detect
 overlap between charts. A low seam cost cannot establish physical sheet
 continuity. Keep the original vertex and face identifiers for later review.
 

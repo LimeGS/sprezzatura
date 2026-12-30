@@ -3,6 +3,7 @@
 Use the Git checkout to create a source snapshot. On Linux the packaging
 command needs Bash, Git, GNU coreutils, GNU tar, find, cmp, grep, sed and gzip.
 Use a new destination. The script creates missing parent directories.
+
 For these examples, start at the repository root and stop on the first error.
 The archive omits the packaging script. To create another snapshot, return
 to the full checkout.
@@ -17,6 +18,7 @@ before packaging. Unstaged edits and untracked files stay out. The archive
 contains the root CMake project, C++ and CUDA sources, the native CLI,
 native tests and their fixtures, documentation and component notices.
 It includes the SDK catalogue, linker exports and package template.
+
 The archive runs native tests, including the C ABI test. The full checkout
 also runs the Python binding test. It requires Python 3.12 for that test.
 The packaging command itself runs from the checkout. Building from the
@@ -56,7 +58,7 @@ tar -xzf dist/release/sprezzatura-cpp.tar.gz -C dist/check
 dist/check/sprezzatura-cpp/bin/sprezzatura doctor
 ```
 
-Choose the payload for the consumer. Each archive extracts into a directory
+Select the payload for the consumer. Each archive extracts into a directory
 with the same name as the archive without the `.tar.gz` suffix.
 
 | Binary archive | Payload |
@@ -79,9 +81,10 @@ and the [cuDSS comparison](../../migration/slim-direct.md) separate.
 
 Set `CMAKE_PREFIX_PATH` to the extracted SDK directory.
 See the [SDK guide](../../ref/workflow-sdk.md) for the three CMake targets.
+
 Use a host compatible with the build's architecture, system libraries
 and C++ ABI. Additional GPU plugins and runtime dependencies are separate.
-All archives preserve documentation and component licenses. Keep the
+All archives keep documentation and component licenses. Keep the
 archives private. No license is asserted for the combined project.
 
 ### Verify the extracted SDK
@@ -100,6 +103,7 @@ It runs the synthetic reconstruction with the isolated CLI and checks the
 resumed field and render. GPU archive checks use `nm` from binutils to verify
 the exported ABI. The build records its targets in `cpp-components.txt`.
 Reconfigure older build directories before packaging.
+
 An external consumer resolves `find_package(Sprezzatura)` only in the extracted
 SDK. It exercises the C ABI, the C++ interface and both static libraries.
 It compares the loaded library digest and catalogue to the extracted files.
@@ -122,6 +126,7 @@ bash tools/qualification/native_profiles.sh /path/to/extracted
 The probe uses the glibc loader trace with an empty command search path.
 It sets `SPREZZATURA_NVML` to an empty value to disable GPU telemetry during CPU measurements.
 The solver and reconstruction probes reject CUDA initialization, including late loads.
+
 The count includes the loader and transitive libraries. It covers a small
 prepared solve, a synthetic reconstruction, their verification and the
 optional model self-test. Other codecs and devices can load more libraries.
@@ -135,11 +140,12 @@ compilers, flags or build paths can still change binary contents.
 
 ## Standalone CPU container
 
-Start in the root of a fresh unpacked source archive or its distribution branch.
+Start in the root of a new unpacked source archive or its distribution branch.
 The packager places `Dockerfile` at this root. Provide Docker access and a
-writable directory for `jobs`. Choose an unused `jobs/scan` for the demo.
+writable directory for `jobs`. Select an unused `jobs/scan` for the demo.
 The Dockerfile compiles the native sources, runs CTest, installs the
 CLI and verifies a synthetic reconstruction as an unprivileged user.
+
 The packager checks the staged native kernels, exact predicates and
 numerical notice against the [container recipe](../../../apps/native/Dockerfile).
 This [input check](../../../tests/scripts/check-native-image.sh) runs before archive creation.

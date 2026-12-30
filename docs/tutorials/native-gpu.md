@@ -9,13 +9,14 @@ launch to select one allocated GPU. The campaign runs locally without Python.
 
 Use a trusted Linux Release build from this checkout. The harness requires
 Bash, coreutils, `cmp` and the [native C++20 build dependencies](native-workflow.md).
+
 The harness compiles a small comparison program with `CXX` (default `c++`)
 and the static SDK libraries. Use an unpacked source archive or the full
 checkout. The binary archive alone lacks the source harness.
 For each `--output`, use a new directory under an existing parent on an
 executable filesystem. Keep the inputs, libraries and results outside Git.
 
-For a fresh field build, configure CUDA for the target GPU and use the
+For a new field build, configure CUDA for the target GPU and use the
 following commands from the source root.
 
 ```sh
@@ -49,7 +50,7 @@ The separate cuDSS test checks energy and convergence on the small fixture
 and a fixed budget on a rolled sheet of 18,432 triangles. It also resumes
 a synthetic two-level volume and verifies both GPU-refined TIFXYZ products.
 It leaves the supplied CT recipe's flattening settings unchanged. To test
-SLIM without the field plugin, follow the
+SLIM without the field plugin, use the
 [standalone instructions](../guides/surfaces/native-slim-cpu.md#verification).
 
 ## Supply a local CT crop
@@ -84,14 +85,15 @@ tests/scripts/native-gpu.sh --build build-gpu --recipe /tmp/native-smoke/crop.js
 The template accepts the keys shown plus `threshold` and `surface`.
 Omit solver settings. The harness rejects other top-level keys.
 It generates the same solver controls for both devices.
+
 Omit `surface` for a field-only run. The script resolves CT paths relative
 to the template and pins the source SHA-256 for both runs. Hashing covers
-the whole input, even when using a crop. Prefer a locally staged subset of
+the whole input, even if you use a crop. Prefer a locally staged subset of
 a large scan. Both solvers and the field comparison require resident memory.
 
 For the default synthetic scan the script also stages an isolated worker
 assignment for each selected backend. It checks the device in the field
-receipt and compares that field with the direct command. Inspect
+receipt and compares that field with the direct command. Examine
 `worker-cpu/comparison.json` and, on the GPU runner, `worker-cuda/comparison.json`.
 Custom CT crops run directly to avoid another copy of the volume.
 
@@ -103,19 +105,19 @@ Targets, weights and masks must match byte for byte. For each finite field
 sample the smoke threshold is `abs(cuda - cpu) / max(1, abs(cpu)) <= 1e-6`.
 This threshold is a regression check. It provides no physical accuracy bound.
 
-Inspect `cpu/field/receipt.json`, `cuda/field/receipt.json`, the verification
+Examine `cpu/field/receipt.json`, `cuda/field/receipt.json`, the verification
 reports, `comparison.json` and `tools.sha256`. The optional cuDSS check writes
 `cudss.log` and stores the volume receipts in `cudss-volume/`.
 A successful GPU run publishes `summary.json` with
 `GPU_SMOKE_PASS` and a separate `cudss_tested` flag. The harness checks
-`tools.sha256` again before publishing the summary.
+`tools.sha256` again before it publishes the summary.
 For a GPU run, keep `environment.txt` and any device inventory private.
 
 If argument or directory validation fails, read the terminal diagnostic.
-After the harness creates the output directory, inspect `FAILED` and
+After the harness creates the output directory, examine `FAILED` and
 `stderr.log` for the failing stage. For `preflight`, check the CLI, libraries
-and optional test binary. For `compare`, preserve both fields and receipts.
-Correct the cause and choose a fresh output path.
+and optional test binary. For `compare`, keep both fields and receipts.
+Correct the cause and select a new output path.
 
 This smoke test leaves physical review, production-scale memory and timing,
 full-volume reconstruction and release qualification open.
@@ -152,7 +154,7 @@ side and final residual independently and reopens the complete solve.
 
 - Require a relative residual of at most `1e-11`. Compare all field values
   with the analytic solution and CPU output within `1e-8` absolute error.
-- Require identical hashes at every saved sweep across serial and parallel
+- Require identical hashes at each saved sweep across serial and parallel
   CPU runs. For CUDA, require the same GPU trajectory on repeated runs
   and across the two matching devices. CPU and GPU can differ in rounding.
 - Compare `seconds` and `nodes_updated_per_second` for the same grid.

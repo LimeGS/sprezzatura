@@ -6,6 +6,72 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- The [command index](../ref/commands.md) links each operation to a pipeline stage.
+  The [native recipe](../ref/recipe.md) and [runtime settings](../ref/environment.md) give values, defaults and selection criteria.
+  Use the [plane](../pipeline/README.md#run-one-stage-at-a-time) to test the limits for each stage. Then resume the run and verify the result.
+  A successful numerical test cannot establish physical identity.
+
+- The [site build](../api.md#build-the-documentation-site) uses Fumadocs and React.
+  The nine stage pages have interactive examples. Three.js displays the mesh.
+  The [private guide](../notebooks/README.md#replay-a-real-crop) reads measurements from the local replay.
+  The public build excludes the CT arrays and mesh.
+
+- The [private CT notebook](../notebooks/README.md#replay-a-real-crop) uses the rectified PHerc0139 crop.
+  The CPU test counted 4,800 geometry pixels. The first layer lacked 347 samples.
+  The WSM comparison has a separate workspace. The classical solver uses the CT directly.
+  Physical identity remains unassessed.
+
+- Each of the nine stages has a diagram and a [notebook exercise](../notebooks/README.md).
+  The Linux ARM64 check ran both SDK examples and the six Bash workflows with synthetic data.
+  The check gives no evidence about Google Drive, trained inference or physical sheet identity.
+
+- The [pipeline manual](../pipeline/README.md#follow-one-patch) traces one example through nine stages.
+  It distinguishes the target gradient from the field and the geometry mask from the layer masks.
+  The numerical exercise supplies prepared observations. It gives no evidence about model accuracy or physical sheet identity.
+
+    The Linux ARM64 run gave the expected intensities of 40, 70 and 100.
+    The surface audit passed at level 0.75. It rejected a request for level 1 on the same product.
+
+- The [language review](../engineering/writing.md#check-the-language) uses the Issue 9 PDF.
+  The fast and Pages workflows compare the complete scan with the [review record](../../records/ste-review.json).
+  The record includes open questions about words and grammar. It does not establish conformity.
+
+    The Linux ARM64 checks passed for the pilot, distributions, documentation site and SDK examples.
+    The first clean PDF test identified a missing reader dependency. The pinned installation passed the same test.
+
+    The historical [sheet locking study](../explanation/surface-extraction-flattening-performance.md) gives inconsistent times and implied face counts.
+    Do not use its 14.1× figure as evidence of a comparison with equal workloads.
+
+- The [documentation portal](../README.md) builds on `76cfe01`.
+  The [delivery plan](../getting-started/delivery.md) covers eight reader paths,
+  nine stages and six scientific chapters. The site build checked 322 pages and the engine API.
+  The pages include ten notebook previews, 86 command pages and 28 Python module pages.
+
+    The Linux ARM64 pilot passed with the pinned Lean toolchain.
+    The four clients produced identical synthetic layer and mask files.
+    The recovery example resumed a paused job. The distribution checks passed.
+
+    The initial specification check reported 42 advisories. The subsequent review closed all 42.
+    It resolved 31 findings in 29 requirements and added [routes to 11 records](../archive/README.md#experimental-records).
+    The [register](../specification.md#preserve-identities) retains all 441 IDs and adds seven separate outcomes.
+    The new total is 448 requirements in 88 contracts. No obligation changed its modal verb.
+
+    Independent reviews covered operator procedures, science, deployment and generated interfaces.
+    The reviews corrected sparse air recovery, audit reuse, invalid CT coordinates and several SDK examples.
+    The Python `logs` wrapper now accepts both Boolean flags and the default call.
+
+    The portal tests check shell, JSON and Python syntax. The tutorial test exercises the real library.
+    The [writing profile](../engineering/writing.md) adapts ASD-STE100. Formal conformity remains unverified.
+
+    Keep OPS-012 open until a CPU-only verdict exercises the complete product gate.
+    For NUM-030, confirm the failure stage separately. A nonzero exit alone cannot identify the failed proof.
+
+    SDK-054 and SDK-055 describe the retired Python provider. The native fixture does not verify those Python exceptions.
+    The x86-64 scratch image
+    check, live Studio walkthrough, GPU execution and physical review remain open.
+
+- The qualification plan lists 40 steps. This delivery does not qualify a release.
+  See the [state record](../../records/state.json) for scope and review evidence.
 - [Collective fibre tracking](../../python/sprezzatura/benchmarks/fibre_curation/README.md#collective-fibre-tracking-contract)
   at `adc0313` reproduced the segment reference at `ab6074f` on all 31
   Dataset004 cubes and 136 CT-only WSM tiles without M7. Each paired

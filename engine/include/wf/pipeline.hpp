@@ -94,7 +94,7 @@ struct Recipe {
     Shape shape{};  ///< Solver grid shape (`grid.shape_zyx`).
     Geometry geometry;  ///< Solver grid placement (`grid`).
     Geometry ct_geometry;  ///< CT grid placement (`ct_grid`).
-    double sheet_step = 1;  ///< Physical distance between sheets (`sheet_step`).
+    double sheet_step = 1;  ///< Raw winding field units per turn (`sheet_step`).
     Source ct;  ///< CT volume (`ct`).
     Source target;  ///< Observed target gradient.
     Source weights;  ///< Observation weights.

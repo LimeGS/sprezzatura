@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 720 504" width="720" height="504" role="img" aria-labelledby="title desc">
+<title id="title">From a flat pixel back to the original CT</title>
+<desc id="desc">Trace from both sides. Two bands can touch. A plausible path through a contact can change sheets.</desc>
+<g font-family="Arial, Helvetica, sans-serif" stroke-linecap="round" stroke-linejoin="round">
+<rect x="0" y="0" width="720" height="504" rx="14" fill="#e2ebed" stroke="none"/>
+<g transform="translate(8 8)">
+<rect x="0" y="0" width="348" height="240" rx="9" fill="#ffffff" stroke="none"/>
+<text x="18" y="25" font-size="14" font-weight="700" text-anchor="start" fill="#466374">01   INPUT</text>
+<text x="18" y="52" font-size="19" font-weight="700" text-anchor="start" fill="#143442">Read a covered pixel</text>
+<g transform="translate(14 63)">
+<path d="M25 8L25 123" fill="none" stroke="#466374" stroke-width="1"/>
+<path d="M52 8L52 123" fill="none" stroke="#466374" stroke-width="1"/>
+<path d="M79 8L79 123" fill="none" stroke="#466374" stroke-width="1"/>
+<path d="M106 8L106 123" fill="none" stroke="#466374" stroke-width="1"/>
+<path d="M133 8L133 123" fill="none" stroke="#466374" stroke-width="1"/>
+<path d="M160 8L160 123" fill="none" stroke="#466374" stroke-width="1"/>
+<path d="M25 8L160 8" fill="none" stroke="#466374" stroke-width="1"/>
+<path d="M25 31L160 31" fill="none" stroke="#466374" stroke-width="1"/>
+<path d="M25 54L160 54" fill="none" stroke="#466374" stroke-width="1"/>
+<path d="M25 77L160 77" fill="none" stroke="#466374" stroke-width="1"/>
+<path d="M25 100L160 100" fill="none" stroke="#466374" stroke-width="1"/>
+<path d="M25 123L160 123" fill="none" stroke="#466374" stroke-width="1"/>
+<rect x="79" y="54" width="27" height="23" rx="0" fill="#98e1cd" stroke="#007064"/>
+<circle cx="92" cy="65" r="5" fill="#007064" stroke="#ffffff" stroke-width="2"/>
+<path d="M116 65L181 65" fill="none" stroke="#295bb2" stroke-width="3"/>
+<path d="M-10 -5L1 0L-10 5Z" transform="translate(181 65) rotate(0.0)" fill="#295bb2"/>
+<text x="246" y="27" font-size="17" font-weight="700" text-anchor="middle" fill="#466374">TIFXYZ</text>
+<text x="246" y="54" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">x = 8.5</text>
+<text x="246" y="79" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">y = 4.5</text>
+<text x="246" y="104" font-size="16" font-weight="500" text-anchor="middle" fill="#143442">z = 12.5</text>
+</g>
+<text x="174" y="220" font-size="16" font-weight="600" text-anchor="middle" fill="#466374">Output voxel size   ·   2 µm</text>
+</g>
+<g transform="translate(364 8)">
+<rect x="0" y="0" width="348" height="240" rx="9" fill="#ffffff" stroke="none"/>
+<text x="18" y="25" font-size="14" font-weight="700" text-anchor="start" fill="#295bb2">02   METHOD</text>
+<text x="18" y="52" font-size="19" font-weight="700" text-anchor="start" fill="#143442">Use both grid transforms</text>
+<g transform="translate(14 63)">
+<text x="160" y="20" font-size="16" font-weight="500" text-anchor="middle" fill="#466374">Output voxels → physical XYZ</text>
+<text x="160" y="48" font-size="19" font-weight="700" text-anchor="middle" fill="#295bb2">(27, 29, 55) µm</text>
+<path d="M160 59L160 83" fill="none" stroke="#295bb2" stroke-width="3"/>
+<path d="M-10 -5L1 0L-10 5Z" transform="translate(160 83) rotate(90.0)" fill="#295bb2"/>
+<text x="160" y="106" font-size="18" font-weight="700" text-anchor="middle" fill="#295bb2">CT index  [5, 3, 8.5]</text>
+<text x="160" y="132" font-size="16" font-weight="500" text-anchor="middle" fill="#466374">ZYX order</text>
+</g>
+<text x="174" y="220" font-size="16" font-weight="600" text-anchor="middle" fill="#295bb2">Locate the original CT section</text>
+</g>
+<g transform="translate(8 256)">
+<rect x="0" y="0" width="348" height="240" rx="9" fill="#f1fcf7" stroke="none"/>
+<text x="18" y="25" font-size="14" font-weight="700" text-anchor="start" fill="#007064">03   EXPECTED</text>
+<text x="18" y="52" font-size="19" font-weight="700" text-anchor="start" fill="#143442">Trace toward the contact</text>
+<g transform="translate(14 63)">
+<rect x="3" y="2" width="314" height="132" rx="7" fill="#143442" stroke="none"/>
+<path d="M16 33 C95 17 99 67 159 67 S230 20 302 33" fill="none" stroke="#6d8791" stroke-width="24"/>
+<path d="M16 33 C95 17 99 67 159 67 S230 20 302 33" fill="none" stroke="#c8d3d6" stroke-width="11"/>
+<path d="M16 103 C95 87 99 67 159 67 S230 90 302 103" fill="none" stroke="#6d8791" stroke-width="24"/>
+<path d="M16 103 C95 87 99 67 159 67 S230 90 302 103" fill="none" stroke="#c8d3d6" stroke-width="11"/>
+<path d="M20 32L85 36" fill="none" stroke="#007064" stroke-width="4"/>
+<path d="M-10 -5L1 0L-10 5Z" transform="translate(85 36) rotate(3.52)" fill="#007064"/>
+<path d="M298 32L233 36" fill="none" stroke="#007064" stroke-width="4"/>
+<path d="M-10 -5L1 0L-10 5Z" transform="translate(233 36) rotate(176.48)" fill="#007064"/>
+<text x="160" y="115" font-size="16" font-weight="500" text-anchor="middle" fill="#ffffff">Check both sides</text>
+</g>
+<text x="174" y="220" font-size="16" font-weight="600" text-anchor="middle" fill="#007064">Record the last distinct points</text>
+</g>
+<g transform="translate(364 256)">
+<rect x="0" y="0" width="348" height="240" rx="9" fill="#fff6f1" stroke="none"/>
+<text x="18" y="25" font-size="14" font-weight="700" text-anchor="start" fill="#ac3426">04   FAILURE</text>
+<text x="18" y="52" font-size="19" font-weight="700" text-anchor="start" fill="#143442">Switch bands at a contact</text>
+<g transform="translate(14 63)">
+<rect x="3" y="2" width="314" height="132" rx="7" fill="#143442" stroke="none"/>
+<path d="M16 33 C95 17 99 67 159 67 S230 20 302 33" fill="none" stroke="#6d8791" stroke-width="24"/>
+<path d="M16 33 C95 17 99 67 159 67 S230 20 302 33" fill="none" stroke="#c8d3d6" stroke-width="11"/>
+<path d="M16 103 C95 87 99 67 159 67 S230 90 302 103" fill="none" stroke="#6d8791" stroke-width="24"/>
+<path d="M16 103 C95 87 99 67 159 67 S230 90 302 103" fill="none" stroke="#c8d3d6" stroke-width="11"/>
+<path d="M16 33C95 17 99 67 159 67S230 90 302 103" fill="none" stroke="#ffba64" stroke-width="4" stroke-dasharray="6 5"/>
+<circle cx="25" cy="32" r="5" fill="#ffba64" stroke="#ffffff" stroke-width="2"/>
+<circle cx="293" cy="102" r="5" fill="#ffba64" stroke="#ffffff" stroke-width="2"/>
+<text x="157" y="36" font-size="23" font-weight="700" text-anchor="middle" fill="#ffba64">?</text>
+</g>
+<text x="174" y="220" font-size="16" font-weight="600" text-anchor="middle" fill="#ac3426">Identity unresolved   ·   stop here</text>
+</g>
+</g>
+</svg>

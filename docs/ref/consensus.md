@@ -65,10 +65,12 @@ one revision of the project. The recipe has this form:
 
 Supply a numeric ZYX field and the [stencil archive](native-solve.md).
 The optional `center_weights` array has shape `[rows]`. The native worker
-writes the FP64 vector `residual.npy` in row order. The result reports
+writes the FP64 vector `residual.npy` in row order.
+
+The result reports
 `rows`, `residual_sha256` and the energy with the stored weights.
 Invalid inputs fail before publication. This evaluation has no continuation.
-The [installed fibre comparison](../guides/field/native-field-inputs.md#compare-with-the-installed-sdk) checks both
+The [installed fibre comparison](../guides/field/native-field-inputs.md#compare-with-the-installed-sdk) checks the two
 residual forms against Core at the same field.
 
 Restriction uses the supplied local node order. Exterior contributions from
@@ -110,11 +112,14 @@ block_energy = block.energy([1])
 To reuse validated constraint rows, pass an object with a CSR matrix to
 `ConsensusOperator.from_constraints(constraints, library=path)`. The SDK copies the
 CSR inputs once into an immutable native operator. Each product converts its
-own vector. A restricted operator owns its rows independently. The
+own vector.
+
+A restricted operator owns its rows independently. The
 [C interface](../../engine/include/wf/consensus.h) uses caller-owned buffers
 and one release per successful creation or restriction. Supply one group
 per row in C. Only empty data buffers can be null. Provide a 256-byte
 error buffer. A failed constructor or restriction returns a null handle.
+
 After a failed evaluation, read only the error buffer.
 Do not free a handle while another thread uses it.
 
@@ -129,11 +134,11 @@ cmake --build build/grid --target grid_test wf_solver --parallel 2
 "$SCIENCE_PYTHON" -I python/sprezzatura/tests/native_grid.py build/grid/grid_test
 ```
 
-The fixture compares sparse products, centered weights, the normal matrix,
-diagonal, right hand side and residuals against an independent dense
-calculation in FP64. The dense calculation expands each group into weighted pair differences. It checks
-the energy, every matrix column and the right hand side before and after
+The fixture uses an independent dense calculation in FP64 for comparison.
+It compares sparse products, centered weights, the normal matrix, the diagonal, the right hand side and residuals. The dense calculation expands each group into weighted pair differences. It checks
+the energy, each matrix column and the right hand side before and after
 restriction. Two exterior fields exercise a group member with no local nodes.
+
 A zero-mass group, a singleton and an absolute observation share the same
 fixture. All comparisons use exact equality on small dyadic inputs. This covers
 the quadratic CPU operator only.

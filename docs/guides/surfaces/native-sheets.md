@@ -1,13 +1,15 @@
 # Render several levels of one field
 
-Use a private local POSIX filesystem. Choose a new output directory
+Use a private local POSIX filesystem. Select a new output directory
 whose parent already exists. Keep the workspace, configuration, executable
 and sources in place throughout the run.
 
 Start from a native recipe with a CT volume and explicit field geometry.
 Replace `surface.level` with `surface.levels`. Supply one to 32,768
 finite values in strictly increasing or decreasing order. These are
-absolute isovalues in the calibrated field. For `surface.turn`, use
+absolute isovalues in the calibrated field.
+
+For `surface.turn`, use
 [signed integer turn indices](native-turn.md) instead. Signed CT offsets
 are in µm along surface normals. The algorithm extracts one surface per supplied
 value. It does not estimate the number, order or spacing of physical turns.
@@ -41,9 +43,9 @@ Save the recipe as `sheets.json`. Run
 `sprezzatura sheets --config sheets.json --output scan-sheets`.
 Repeat that command to continue interrupted work or verify completed outputs.
 
-For a fresh reconstruction, replace the field and mask with the desired
-native solver inputs or a tile-merge recipe. Use `ct_grid` for CT sampling
-when its physical grid differs from the field. All sheets share the same
+For a new reconstruction, replace the field and mask with the desired
+native solver inputs or a tile-merge recipe. If the physical CT grid differs
+from the field grid, use `ct_grid` for CT sampling. All sheets share the same
 projection settings. [Cylindrical projection](native-spiral.md) accepts an
 explicit axis and seam. The regular UV modes use each extracted mesh.
 
@@ -52,17 +54,18 @@ explicit axis and seam. The regular UV modes use each extracted mesh.
 * `SHEETS.json` binds the exact configuration bytes, ordered levels,
   executable and input identities. A mismatch stops the batch.
 * `source/` imports, assembles or solves one field. A supplied field
-  receives input validation. Check its earlier solver convergence and
+  receives input validation. Examine its earlier solver convergence and
   scientific calibration separately.
 * `sheet-0000/`, `sheet-0001/` and subsequent directories follow the
   requested order. Each regular native workspace imports the same pinned
   field and support, then extracts, projects and renders one level.
-  By default each retains its own field and mask copy. For a standalone
-  field and optional mask, set [slab_cells](native-slabs.md) to read
-  the original arrays directly. Keep those pinned sources available.
-  [Scroll run](../../tutorials/native-volume.md) uses this mode for the solver output.
-  The [TIFXYZ product](../../ref/native-render.md) lives in `render/data/tifxyz/`
-  inside each workspace.
+  By default each retains its own field and mask copy.
+
+    For a standalone field and optional mask, set [slab_cells](native-slabs.md) to read
+    the original arrays directly. Keep those pinned sources available.
+    [Scroll run](../../tutorials/native-volume.md) uses this mode for the solver output.
+    The [TIFXYZ product](../../ref/native-render.md) lives in `render/data/tifxyz/`
+    inside each workspace.
 * After all renders and any requested stitching succeed, the batch
   publishes `complete/receipt.json` atomically. The receipt lists the
   source receipt and the ordered per-level receipts.
@@ -75,6 +78,7 @@ To resume, remove the file. Repeat the command. With a shared CPU
 solver in session mode, `--iterations N` sets the absolute iteration
 limit for that solve alone. Increase the limit on the next invocation
 to continue a paused solve without changing the configuration.
+
 If a selected level has no usable surface, earlier completed levels
 remain available. For revised inputs or levels, use a new output directory.
 
@@ -96,8 +100,10 @@ The default `SPREZZATURA_SHEET_WORKERS=auto` uses the available CPU threads,
 level count and estimated host memory. It reserves half of available RAM
 and estimates at least 256 MiB per level or 64 bytes per grid node, whichever
 is larger. This estimate cannot bound mesh fill or factorization storage.
+
 A positive integer caps the worker count. Use `1` for serial execution.
 CUDA SLIM uses at most one worker per visible GPU. Limit visible ordinals
 with `CUDA_VISIBLE_DEVICES`. Each worker takes another level when free.
+
 Keep the same devices during recovery. The parent records results in level
 order and stitches only after all levels pass. A single mesh stays on one device.

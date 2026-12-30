@@ -2,7 +2,9 @@
 
 The native workflow schedules [global sweeps](../guides/field/native-sweeps.md)
 through the C++20 engine. `solver.chunk` sets the core width. `solver.halo`
-is one. `solver.device` selects the backend. `solver.maxiter` sets the
+is one. `solver.device` selects the backend.
+
+`solver.maxiter` sets the
 absolute sweep target. Override it with `--sweeps` on `scroll solve`. The
 [SDK blocks binding](../../python/sprezzatura/src/sprezzatura/blocks.py)
 exposes the same low-level crop geometry to Python callers.
@@ -30,13 +32,15 @@ executable and `libsprezzatura` use the same C++ implementation and receipt.
 
 ## CUDA workers
 
-Follow the [CUDA build instructions](field-cuda.md) for both `wf_solver`
-and `wf_cuda`. Set `WF_SOLVER_LIBRARY` and `WF_CUDA_LIBRARY` in the
-environment inherited by workers. The host engine is required even when
-every local solve runs on CUDA. Select `solver.device` as `"cuda:0"` or a
+Use the [CUDA build instructions](field-cuda.md).
+Native disk sweeps link the host solver and load the plugin from `WF_CUDA_LIBRARY`.
+They do not require `WF_SOLVER_LIBRARY`.
+
+The Python array interface has separate library settings.
+Select `solver.device` as `"cuda:0"` or a
 list of two visible devices such as `["cuda:0", "cuda:1"]`. Workers rotate
 through the selected devices. All local solves must share one backend and
-binary. Native dispatch never retries with another backend.
+binary. Native dispatch does not retry with another backend.
 
 ## Identity and recovery
 
@@ -49,9 +53,9 @@ binary unchanged across restart.
 
 ## Check the saved field
 
-The native verifier reopens the saved field and checks the original free
+The native verifier reopens the saved field and checks the initial free
 equations, fixed anchors and complete stencil groups. It compares against a
-reference field that keeps prescribed values and sets every free node to zero.
+reference field that keeps prescribed values and sets each free node to zero.
 A zero reference requires zero residual. The streamed and exact checks are
 also described in [saved-field verification](../guides/field/native-stream-verify.md)
 and [field recovery](../guides/field/native-recovery.md).

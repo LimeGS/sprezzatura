@@ -39,13 +39,13 @@ All joins use linear face ramps of width `2 * overlap + 1` and report
 corrected seam histograms. Optional global phase weights enable circular
 phase calibration and enumeration of interior levels. The current
 [implementation](../../engine/src/workflow/tile_merge.cpp) accepts weights in
-[0, 1] on the global grid. The caller selects the weights and retains the
+[0, 1] on the global grid. The caller selects the weights and keeps the
 array during the call.
 
 ## Overlap fit
 
 The fit samples observed pairs on the global four-node lattice. Each
-pair needs at least 16 samples. The basis contains a constant and three
+pair needs a minimum of 16 samples. The basis contains a constant and three
 local normalized ZYX coordinates. The normal equations combine sparse
 eight-column overlap contributions with two penalties.
 

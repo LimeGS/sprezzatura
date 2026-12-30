@@ -27,7 +27,7 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-001 | `docs/ref/grid-operators.md` | The grid gradient MUST order forward differences by Z, Y, X and then by ascending lower node index. | On the native ramp, check 46 entries with values 12, 4 and 1 at indices 0, 12 and 28 respectively. | TEST | `engine/tests/grid.cpp` |
+| NUM-001 | `docs/ref/grid-operators.md` | The grid gradient MUST order forward differences by axis (Z, Y, X), with ascending lower node indices per axis. | On the native ramp, check 46 entries with values 12, 4 and 1 at indices 0, 12 and 28 respectively. | TEST | `engine/tests/grid.cpp` |
 | NUM-002 | `docs/ref/grid-operators.md` | The grid operator MUST include every nontrivial pair occurrence in the weighted Laplacian. | Apply the line operator with duplicate and self-pairs. Expect exactly [−11, −12, 23]. | TEST | `engine/tests/grid.cpp` |
 | NUM-003 | `docs/ref/grid-operators.md` | IF a required corner lacks support, THEN the interpolator MUST return no value. | Mask one contributing corner of the cube. Reject the midpoint and retain the supported endpoint value 111. | TEST | `engine/tests/grid.cpp` |
 | NUM-004 | `docs/ref/grid-operators.md` | The constraint stencil MUST preserve an exact unit coefficient sum on the binary64 lattice. | In the small-corner fixture, check the positive coefficient 2⁻⁵³ and the exact sum 1. | TEST | `engine/tests/grid.cpp` |
@@ -79,7 +79,7 @@ A timing distribution describes the measured workload and host. None of these co
 | NUM-008 | `docs/ref/field-cpu.md` | The ordinary PCG solver MUST decide convergence from a fresh free residual against the original system. | For the large initial iterate that loses residual information, expect residual 1 after one step and convergence after two. | TEST | `engine/tests/field.cpp` |
 | NUM-009 | `engine/include/wf/field.h` | The mixed-precision solver MUST evaluate convergence in binary64. | On the rounded two-node case, exhaust three steps with residual 2⁻²⁸ and a false convergence flag. | TEST | `engine/tests/field.cpp` |
 | NUM-010 | `engine/include/wf/field.h` | IF the spectral policy excludes the fixed mask, THEN the solver MUST reject that request. | Present the partial mask to the spectral entry point. Require nonzero status. The AMG control completes on that mask. | TEST | `engine/tests/field.cpp` |
-| NUM-011 | `docs/ref/field-cpu.md` | The certified solver MUST require both residual convergence and an error bound within `field_atol` for acceptance. | At tolerance 0.01, reject the field with zero reported PCG residual and bound at least 1. Accept the ramp with error bound at most 0.01. | TEST | `engine/tests/field.cpp` |
+| NUM-011 | `docs/ref/field-cpu.md` | The certified solver MUST require both acceptance conditions (residual convergence, error bound within `field_atol`). | At tolerance 0.01, reject the field with zero reported PCG residual and bound at least 1. Accept the ramp with error bound at most 0.01. | TEST | `engine/tests/field.cpp` |
 
 ## C-NUM-004 CUDA field solve and worker replay
 
@@ -103,7 +103,8 @@ A timing distribution describes the measured workload and host. None of these co
 | --- | --- | --- | --- | --- | --- |
 | NUM-012 | `docs/ref/field-cuda.md` | IF the requested CUDA device is unavailable, THEN the SDK MUST fail the solve without CPU fallback. | On a CUDA host, request the invalid ordinal in the hardware check. Expect an SDK error. | TEST | `python/sprezzatura/tests/cuda_field.py` |
 | NUM-013 | `docs/ref/field-cuda.md` | The CUDA solver MUST decide convergence from the original binary64 free residual. | On one GPU, match the dense decision at budgets 0, 1 and 500 in each precision. Compare norms with relative and absolute tolerances 2e-13. | TEST | `python/sprezzatura/tests/cuda_field.py` |
-| NUM-014 | `docs/ref/field-cuda.md` | The two-device replay check MUST exercise both selected devices and compare final fields across one and two devices. | On two matching GPUs, run the native GPU campaign. Require matching replay metadata and final fields. | TEST | `engine/tests/sweeps.cpp` |
+| NUM-014 | `docs/ref/field-cuda.md` | The replay check MUST exercise both selected devices. | Run the native GPU campaign on two matching GPUs. Require evidence of work on each device. | TEST | `engine/tests/sweeps.cpp` |
+| NUM-040 | `docs/ref/field-cuda.md` | The replay check MUST compare the two-device final field with the single-device final field. | Run the native GPU campaign on two matching GPUs. Require matching replay metadata within each configuration. Compare final field hashes across device counts for equality. | TEST | `engine/tests/sweeps.cpp` |
 | NUM-037 | `engine/include/wf/field_cells.h` | The CUDA solver MUST reject a cell row description that differs from the CSR rows of its input. | Pack the chained fixture without a device. Change one weight by one unit in the last place. Then move one cell, share one point, remove one first point and add one unused point. Then add one group and place one cell outside the grid. Require a failure for each change. | TEST | `engine/tests/field_cells.cpp` |
 | NUM-038 | `docs/ref/field-cuda.md` | The cell row kernels MUST reproduce the normal product of the described CSR rows. | Run the kernel arithmetic on the host for 64 described rows. Compare with the CSR product. Require a maximum difference of at most 1e-13 of the largest entry in FP64 and 2e-5 in FP32. | TEST | `engine/tests/field_cells.cpp` |
 | NUM-039 | `docs/ref/field-cuda.md` | WHEN the caller supplies cell rows, the CUDA solver MUST decide convergence from the binary64 CSR rows on the host. | On one GPU, solve the chained fixture through the cell row entry points at budgets 0, 1 and 5000 in each precision. Recompute the free residual of the CSR rows on the host. Compare the reported norm with relative and absolute tolerances 2e-13. Require equal repeated results. | TEST | `engine/tests/field_cells.cpp` |
@@ -225,7 +226,7 @@ A timing distribution describes the measured workload and host. None of these co
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | NUM-027 | `docs/explanation/oracle.md` | The oracle MUST enforce the normalized residual limit independently of the pointwise field tolerance. | Displace node [0, 1, 1] by half the field tolerance in the regression fixture. Expect zero out-of-range nodes and a failed comparison. | TEST | `tools/oracles/oracle_test.cpp` |
-| NUM-028 | `docs/explanation/oracle.md` | The native oracle MUST compare continuous and resumed checkpoint bytes for both nonconstant fixtures. | Run the native comparison on ramp and coupled. Require identical checkpoints for budgets 1 plus 99 and 100. | DEMONSTRATION | `tools/oracles/oracle.cpp` |
+| NUM-028 | `docs/explanation/oracle.md` | The native oracle MUST compare resumed checkpoint bytes with uninterrupted checkpoint bytes for each nonconstant fixture (ramp, coupled). | Run the native comparison on ramp and coupled. Require identical checkpoints for budgets 1 plus 99 and 100. | DEMONSTRATION | `tools/oracles/oracle.cpp` |
 
 ## C-NUM-010 Exact-minimum witnesses
 
@@ -248,7 +249,8 @@ A timing distribution describes the measured workload and host. None of these co
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
 | NUM-029 | `docs/explanation/certificate.md` | The campaign MUST require ten accepted fields across the five fixtures. | Run the certificate test with a native executable and the pinned Lean toolchain. Check all fixture witnesses, decoded sessions, receipts, journals and successful Lean owner proofs. | TEST | `tests/unit/native_certificate_test.cpp` |
-| NUM-030 | `docs/explanation/certificate.md` | The campaign MUST reject ten field perturbations and malformed witness bundles. | For each session, increase the final entry by one and require a failed owner proof. Mutate bundle members, owner partitions, hashes and declared rows. Require rejection. | TEST | `tests/unit/native_certificate_test.cpp` |
+| NUM-030 | `docs/explanation/certificate.md` | The campaign MUST reject each of the ten field perturbations. | For each of ten sessions, increase the final entry by one. Require a failed owner proof in each case. | TEST | `tests/unit/native_certificate_test.cpp` |
+| NUM-041 | `docs/explanation/certificate.md` | The campaign MUST reject malformed witness bundles. | Mutate bundle members, owner partitions, hashes and declared rows. Require rejection for each mutation. | TEST | `tests/unit/native_certificate_test.cpp` |
 | NUM-031 | `docs/explanation/certificate.md` | AFTER a lost commit event, the recovery run MUST reproduce the uninterrupted journal bytes. | Retry each committed cursor and compare all generation payloads and current pointers with continuous replay. Require byte equality. | TEST | `tests/unit/native_certificate_test.cpp` |
 
 ## C-NUM-011 Tile merge and initialization experiment
@@ -271,7 +273,7 @@ A timing distribution describes the measured workload and host. None of these co
 
 | ID | Source | Statement | Acceptance | Method | Check |
 | --- | --- | --- | --- | --- | --- |
-| NUM-032 | `docs/explanation/tiles.md` | The merge comparison MUST preserve the declared stored and observed support masks. | With the two-tile fixture, require the exact masks for 10,368 stored nodes and 10,367 observed nodes in each environment. | DEMONSTRATION | `tools/oracles/tiles_oracle.cpp` |
+| NUM-032 | `docs/explanation/tiles.md` | The merge comparison MUST preserve each declared support mask (stored, observed). | With the two-tile fixture, require the exact masks for 10,368 stored nodes and 10,367 observed nodes in each environment. | DEMONSTRATION | `tools/oracles/tiles_oracle.cpp` |
 | NUM-033 | `docs/explanation/tiles.md` | The merge MUST NOT assert global convergence from tile compatibility. | Inspect both merge receipts for a false global convergence flag on the synthetic scroll. | DEMONSTRATION | `tools/oracles/tiles_oracle.cpp` |
 | NUM-034 | `docs/explanation/tiles.md` | The initialization experiment MUST check each final field against the independent cosine solution. | For each arm, require a maximum absolute error of at most 1e-8 turn and exact readback of the published array. | DEMONSTRATION | `benchmarks/tiles_e2.cpp` |
 

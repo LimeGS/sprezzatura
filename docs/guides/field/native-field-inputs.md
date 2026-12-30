@@ -4,7 +4,7 @@ Use [field_inputs.hpp](../../../engine/include/wf/field_inputs.hpp) in the
 `wf::flow::field_inputs` namespace. Keep source files immutable during
 each call. Use a private local directory with space for staged files.
 The functions that write files require a new file name in an existing
-directory. They never overwrite a previous result.
+directory. They do not overwrite a previous result.
 
 ## Grid and surface data
 
@@ -46,15 +46,18 @@ requires support at each corner with a positive interpolation weight.
 Use one weight and target per row, or pass one value for all rows.
 An empty weight span selects one. For pair construction, an empty
 target span selects zero. Supply each group label explicitly for
-consensus. Use −1 for an absolute observation. Other labels range
+consensus.
+
+Use −1 for an absolute observation. Other labels range
 from zero to 2⁵³. Lengths can be a single value or one per row. Each
 length and multiplier must be nonnegative, even when their product
 is positive.
 
 Use `check_pair_resolution(a, b, empty)` to check a supplied mask of
 empty difference rows. Supply one boolean per pair of finite endpoints.
+
 Use `StencilBlock{shape, &rows}` to concatenate fixed-width inputs
-on the same grid. A null pointer skips that block. If every block is
+on the same grid. A null pointer skips that block. If each block is
 absent, the result is empty. A single block keeps its original numbers.
 For multiple blocks, each block's nonnegative labels are compacted
 in ascending order before assigning numbers to the next block.
@@ -65,8 +68,9 @@ an lvalue copies the structure. Core shares read-only arrays instead.
 
 Use round-to-nearest arithmetic with gradual underflow. Distinct
 endpoints that quantize to the same weights fail. Identical endpoints
-retain an empty difference row.
-Folding rejects sums that lose bits in binary64. Preserve the original
+keep an empty difference row.
+
+Folding rejects sums that lose bits in binary64. Keep the original
 stencils for archive identity and crop membership. Pass the CSR result's
 `rows` member to the resident field solver. The native limits below
 apply to intermediate arrays as well as outputs.
@@ -77,13 +81,14 @@ Use `declared_float64` on each scalar before conversion to double.
 The function rejects nonfinite values and loss of precision.
 
 Use `save_stencils` and `load_stencils` for fixed-width rows. These
-functions preserve repeated node slots. Use `save_quadratic` and
-`load_quadratic` for canonical CSR rows with sorted distinct columns,
-nonzero coefficients and contiguous nonnegative group IDs starting at
-zero. Group −1 identifies an independent row. Supply explicit weight,
+functions keep repeated node slots. Use `save_quadratic` and `load_quadratic` for canonical CSR rows.
+These rows have sorted distinct columns and nonzero coefficients.
+
+The nonnegative group IDs are contiguous and start at zero. Group −1 identifies an independent row. Supply explicit weight,
 target and group vectors of the same length as the row count.
 
 Both formats use compressed NPZ files. The native array limits apply.
+
 Each member can have up to 67,108,864 values. The complete archive must
 fit ZIP32. Integer indices must survive conversion to double. Check
 `quadratic_digest` against the historical SHA-256 of canonical
@@ -110,8 +115,8 @@ See the [field input tests](../../../engine/tests/field_inputs.cpp).
 
 ## Compare with the installed SDK
 
-Run the fibre comparison in the scientific environment with the matching
-installed SDK and the workflow build directory for the native test binary.
+Run the fibre comparison in the scientific environment with the matching installed SDK.
+Use the workflow build directory for the native test binary.
 
 ```sh
 cmake --build build --target workflow_field_inputs_test wf_solver
@@ -126,5 +131,6 @@ anisotropic grid, an AFV chain across two blocks, two lags, two independently
 numbered consensus blocks and two fixed field values. It checks residuals
 exactly at the same field. It uses the native test tolerances of 1e−10
 absolute and relative for the solved field at 1e−12 relative residual.
+
 This fixture covers supported synthetic chains. It does not assess historical
 database clipping, unrestricted archive sizes or physical layer separation.

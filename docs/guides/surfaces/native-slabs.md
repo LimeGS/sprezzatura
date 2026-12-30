@@ -32,10 +32,12 @@ immutability, receipt validation and publication.
 
 ## Welding and support
 
-A slab owns every cell whose lower Z plane falls in its half-open
+A slab owns each cell whose lower Z plane falls in its half-open
 interval. It reads one extra plane for the top of the last cell. Each
 crossing carries a pair of global lattice node IDs. An exact hit on
-a node uses that ID twice. The next slab reuses all keys on its first
+a node uses that ID twice.
+
+The next slab reuses all keys on its first
 plane. No distance threshold can merge nearby sheets. A cell is eligible
 only when all eight corners have support. Slabs with no crossings are
 valid when some other slab contributes faces.
@@ -44,6 +46,7 @@ Global Z indices determine interpolation coordinates, umbilicus
 positions, signed angles and branch cuts. The resident and file-backed
 paths visit the same tetrahedra in the same order. They apply the same
 orientation and topology checks to the completed indexed mesh.
+
 The optional signed cut recovery and [turn stitching](native-stitch.md)
 read one original Z plane per requested projection row and check the
 support of that plane. Pass an optional `SlabGuardOptions` to `extract_slabs`,
@@ -63,16 +66,15 @@ crop reads `3 × (slab_cells + 1) × Y × X` values under the same limit. Budget
 also for mask, Zarr chunk decoding, per-slab intersection keys and mesh
 construction. The mesh, topology checks, projection grids and final rendered
 product still have resident limits.
+
 The extractor supports up to 1,000,000 vertices and 2,000,000 triangles.
 The [native algorithm](native-mesh.md) uses conforming tetrahedra.
 Equality to the resident implementation does not imply a Lewiner
 triangulation.
 
-The [native tests](../../../engine/tests/slabs.cpp) compare vertices, face
-indices, masks, guarded boundaries, seam recovery and orientation for oblique
-planes, integer levels and tilted spirals in both winding directions. They also
-check unsupported regions, malformed late inputs and truncated Zarr
-chunks. The fixtures compare vertex values and ordered face indices
+The [native tests](../../../engine/tests/slabs.cpp) use oblique planes, integer levels and tilted spirals in both winding directions.
+They compare vertices, face indices, masks, guarded boundaries, seam recovery and orientation.
+They also check unsupported regions, malformed late inputs and truncated Zarr chunks. The fixtures compare vertex values and ordered face indices
 exactly. They do not establish file-byte equivalence for other inputs.
 
 A separate Release probe streams 16,385 × 64 × 64 Zarr nodes

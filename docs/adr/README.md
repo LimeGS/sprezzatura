@@ -13,3 +13,5 @@ Read each decision in the context of its revision. Check the
 8. [Prepared CPU installation identity](0008-prepared-cpu.md)
 9. [In-process CPU solves](0009-solver-binding.md)
 10. [Repository layout and records](0010-repository-layout.md)
+11. [Reader paths and generated references](0011-reader-paths.md)
+12. [Static guides and interactive examples](0012-interactive-guides.md)

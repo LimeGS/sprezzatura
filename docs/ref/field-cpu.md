@@ -20,37 +20,39 @@ transform buffers and a compatible fixed mask.
 Use `device = -1` with `libwf_solver`. Supply contiguous buffers in C order.
 Keep the caller-owned buffers valid until return. Keep outputs disjoint
 from each other and from inputs. Specify output capacity in doubles.
-A node at `(z, y, x)` has index `(z * Y + y) * X + x`. Every node needs one
+
+A node at `(z, y, x)` has index `(z * Y + y) * X + x`. Each node needs one
 strictly positive weight, three XYZ gradient components and one fixed value.
 Use NaN for free nodes. Spacing is positive and in XYZ order. A null
 `initial` starts the free nodes at zero.
 
 Each discrete pair adds the common nonnegative weight times the squared
-difference. Duplicate pairs count separately and self-pairs vanish. Supply
-both reference arrays for a nodal penalty. For a uniform penalty, repeat
-the scalar weight at every node. Omit both arrays to disable this penalty.
+difference. Duplicate pairs count independently and self-pairs vanish. Supply
+the two reference arrays for a nodal penalty. For a uniform penalty, repeat
+the scalar weight at each node. Omit the two arrays to disable this penalty.
 
 Constraint rows use zero-based compressed sparse row (CSR) storage.
 Order each row by strictly increasing column index.
 Each observation has a target, nonnegative weight and signed 64-bit group.
 Group -1 means an absolute row. Each nonnegative group fits one offset.
-For a restricted block, shift the targets by the exterior field and retain
+
+For a restricted block, shift the targets by the exterior field and keep
 rows with zero local columns. They still affect group means.
 
 The caller declares the gauge. The field ABI adds no implicit anchor.
 Supply at least one hard value, positive reference weight or absolute
 constraint witness. For a translation-invariant
 problem following Core's zero-gauge convention, explicitly set `fixed[0] = 0`.
-A constraint-only gauge requires a row sum distinguishable from zero or two
-distinguishable sums within a positive-mass group, with positive weights
-on both rows. Gauge validation requires a detectable response to a
+
+A constraint-only gauge requires a row sum distinguishable from zero or two distinguishable sums in a positive-mass group.
+For the second case, the two rows must have positive weights. Gauge validation requires a detectable response to a
 constant in the normal equations. An unresolved gauge fails the call.
 
-For FP32 block solves, `wf_constraint_gauge_fp32_v1` checks the original
+For FP32 block solves, `wf_constraint_gauge_fp32_v1` checks the initial
 coefficients against FP32 summation error and the curvature floor before
 restriction. For example, the row `[1, -1 + 2^-30]` fixes the global offset
 in FP64 and loses it in FP32. Artificial Dirichlet values on block borders
-can hide this loss. Check the complete archive first with
+can hide this loss. Examine the complete archive first with
 `sprezzatura.restrict.constant_gauge(rows, np.float32)`. The same check
 covers groups whose distinct sums coincide after rounding.
 
@@ -70,10 +72,9 @@ residual_norm  = ||b − A x||₂
 converged      = residual_norm ≤ rtol × residual_scale
 ```
 
-If only the recurrence passes this threshold, PCG restarts with a fresh
-residual. A zero budget checks the initial iterate.
+If only the recurrence passes this threshold, PCG restarts with a recomputed residual. A zero budget checks the initial iterate.
 
-Check the return code before reading any output. A nonzero return indicates
+Examine the return code before reading any output. A nonzero return indicates
 invalid input, allocation failure or numerical breakdown. An optional
 256-byte error buffer receives a diagnostic. A zero return includes budget
 exhaustion. Gate publication on `report.converged` and compute relative
@@ -93,11 +94,11 @@ coefficients, Jacobi inverse and free initial values to FP32. The Krylov
 vectors, matrix-free operator applications, step coefficients and vector
 updates use FP32. Dot products and norms accumulate in FP64.
 
-Each convergence decision uses a fresh FP64 residual on the original system.
+Each convergence decision uses a recomputed FP64 residual on the original system.
 This includes the initial check after rounding the free iterate and the
 last check on budget exhaustion. If only the FP32 recurrence meets the
 target, the solver restarts from the recomputed residual. Free output values
-are widened from FP32 and the original FP64 anchors are restored exactly.
+are widened from FP32 and the initial FP64 anchors are restored exactly.
 
 Use a tolerance attainable by the rounded field. A tighter target can consume
 the full budget. The solve rejects an unrepresentable coefficient, loss of
@@ -156,7 +157,8 @@ one implicit zero anchor and no extra rows. The coarse sample takes every
 second node on each axis and doubles the spacing. It measures a smaller
 problem and does not replace the production coarse recipe. The optional
 CPU Schwarz run uses the full grid with halo two and trilinear factor four.
-After each grid solve, including warmup, the harness checks every output
+
+After each grid solve, including warmup, the harness checks each output
 and the anchor. The SDK recomputes the free residual at zero iteration
 budget on the CPU. These checks run outside the grid timer.
 `cpu_relative_residual` reports the final repetition.
@@ -166,13 +168,13 @@ resident GPU timing with a matching CUDA build.
 ## Regular CPU grids
 
 On supported x86-64 CPUs, FP64 Jacobi can evaluate the weighted seven-point
-stencil in parallel. The fast path needs at least 4,096 nodes and an X extent
-of at least eight. It reads the validated edge weights. Reference terms,
-pairs, sparse rows and paged operators retain the general path. Fixed nodes
-are excluded from updates. The solver folds fixed-size partial sums in
+stencil in parallel. The fast path needs 4,096 or more nodes and an X extent of eight or more. It reads the validated edge weights. Reference terms,
+pairs, sparse rows and paged operators keep the general path. Fixed nodes
+are excluded from updates.
+
+The solver folds fixed-size partial sums in
 index order. A detected floating-point range exception restarts the checked
-solver from its original input. Every stopping decision uses a fresh
-binary64 residual from the full operator.
+solver from its initial input. Each stopping decision uses a recomputed binary64 residual from the full operator.
 
 `WF_FIELD_THREADS` sets a per-solve or per-CT-tile ceiling from 1 to 16.
 The automatic ceiling is the smaller of four and the host thread count.

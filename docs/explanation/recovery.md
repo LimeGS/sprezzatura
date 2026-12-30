@@ -9,9 +9,8 @@ leaves the default solver path and PCG loop unchanged.
 
 ## Prepare the session
 
-Use a **fresh**, private local POSIX workspace. Install the Python SDK
-and native executable. Python needs the standard `sqlite3` and `fcntl`
-modules. The parent directory must support directory locks, durable
+Use a **new**, private local POSIX workspace. Install the Python SDK
+and native executable. Make sure that Python includes the standard modules `sqlite3` and `fcntl`. The parent directory must support directory locks, durable
 rename and fsync. Run this example from the integration checkout root.
 
 ```python
@@ -31,81 +30,92 @@ print(result.reason, result.snapshot.generation_sha256)
 
 ## Define the policy
 
-1. Supply an absolute sweep target from 0 to 1,000,000. Use an integer.
+1. Set the absolute sweep target to an integer from 0 to 1,000,000.
 2. Supply the SHA-256 of the exact policy definition and configuration
    as 64 lowercase hexadecimal digits. The caller owns the policy identity.
-   The SDK cannot inspect callable semantics.
-3. Provide a pure, deterministic `decide` function. Return a Boolean for
-   each `SweepCommitted` event. The function receives the initial,
+   The SDK cannot determine the meaning of a callable.
+3. Supply a pure, deterministic `decide` function. The function must return a Boolean for each `SweepCommitted` event. The function receives the initial,
    intermediate and last committed snapshots. This includes snapshots
    at convergence or at the budget.
-4. To pause before another sweep, provide a `cancelled` predicate that
+4. To pause before the next sweep, supply a `cancelled` predicate that
    returns a Boolean.
 5. On restart, reuse the policy digest and the same or a larger absolute
-   budget. You can change workers or row storage.
+   budget. The restart permits a change of workers or row storage.
 
-Check `result.snapshot.converged` for solver convergence. The SDK checks
-the following return reasons in order.
+Read `result.snapshot.converged` to find the convergence status of the solver.
+The SDK evaluates these return reasons in sequence.
 
 | `result.reason` | Meaning |
 | --- | --- |
 | `converged` | The verified snapshot meets the solver tolerance. |
 | `policy_stop` | A durable true policy decision permanently stops this managed session. |
 | `budget` | The cursor reached the absolute target. |
-| `cancelled` | The predicate requested a pause before another sweep. |
+| `cancelled` | The predicate requested a pause before the next sweep. |
 
 ## Recover a managed sweep
 
 For the `trial` workspace, the sibling directory `.trial.sweeps` stores a
-`managed` marker and `history.sqlite`. Reserve both names. The SDK rejects
+`managed` marker and `history.sqlite`. Reserve `trial` and `.trial.sweeps` for the SDK. The SDK rejects
 foreign directories. The journal binds the plan, executable and policy.
 A hash chain covers budget extensions, intents and decisions. The policy
 and generation digests together identify a decision within the session.
-The consumer holds an exclusive directory lock across reconciliation
-and a shared native lock while deciding. Each native writer for a published journal inherits the exclusive
-lock. If Python exits first, wait for that writer to exit before retrying.
-The writer can still hold the journal lock before it locks the workspace.
 
-At most one new generation can await a decision. After an interruption
-following publication, the next call reconciles the verified snapshot
-before another advance. If an interrupted advance never published and the caller
-requests cancellation, the journal revokes that intent before reporting
-`cancelled`. The next managed sweep needs a fresh intent. A generation
-published by a standalone writer during this pause fails reconciliation.
-The SDK reuses durable decisions. If a callback fails or stops
-**before** its decision commits, the SDK can call it again.
-Do not perform external side effects in callbacks.
+The consumer holds an exclusive directory lock during reconciliation.
+It holds a shared native lock during the decision.
+Each native writer for a published journal inherits the exclusive lock.
+If Python exits first, wait for the writer to exit before you try again.
+The writer can hold the journal lock before it locks the workspace.
 
-Use the managed API exclusively for writes. Standalone native commands
-do not consult this journal. Back up or restore both directories together
-while quiescent. If history is missing, the cursor moves unexpectedly
-or a generation fails validation, preserve both directories for
-investigation. Checksums detect damage in trusted storage. They do not
-authenticate a writer.
+Only one new generation can wait for a decision at a time.
+If execution stops after publication, the next call reconciles the verified snapshot before the next advance.
+If an advance stops before publication and the caller requests cancellation, the journal revokes that intent.
+Then the SDK returns `cancelled`.
+The next managed sweep must have a new intent.
+If a standalone writer publishes a generation during this pause, reconciliation fails.
+
+The SDK uses durable decisions again.
+If a callback fails or stops **before** its decision commits, the SDK can call it again.
+Do not cause external side effects in callbacks.
+
+Use only the managed API for writes.
+Standalone native commands do not read this journal.
+
+Before backup or recovery, make sure that no process uses the two directories.
+For backup, copy the two directories together. For recovery, restore them together.
+Checksums detect damage in trusted storage. They do not authenticate a writer.
+
+If one of these conditions applies, keep the two directories for investigation.
+
+- There is no history.
+- The cursor moves unexpectedly.
+- A generation fails validation.
 
 ## Interrupted initialization
 
-New managed sessions use a version 2 marker and binding. The SDK stages
-the journal and the native generation zero under a private sibling
-`.sweep-init-*` directory. It publishes the journal first, then moves
-the complete initial workspace from the journal to the requested path.
-Both moves require a short exclusive parent directory lock. Before publishing
-the journal, the SDK checks both reserved paths under this lock. A plain SDK
-writer targeting an absent workspace holds a shared lock on the same parent
-through native execution. The child inherits that lock in case the SDK
-process dies. Plain builds can run concurrently, but a managed start in
-the same parent may report contention until the plain solve exits. The parent
-must support POSIX directory locking, durable rename and fsync. Keep the
-parent private and leave both reserved names to the SDK.
+New managed sessions use a version 2 marker and binding. The SDK stages the journal and native generation zero in a private sibling directory named `.sweep-init-*`.
+It publishes the journal first.
+Then it moves the full initial workspace from the journal to the requested path.
+For each move, the SDK briefly holds an exclusive lock on the parent directory.
+Before journal publication, the SDK examines the two reserved paths with this lock.
 
-Rerun the same policy after an interruption. Before journal publication,
-a fresh attempt starts independently. A hard kill can leave a staging
-directory for later cleanup while all writers are stopped. Between the
-two publications, the SDK checks the binding and history before completing
-the move. It refuses an occupied target. After the move, a missing
-workspace is an error even if the initial decision is still outstanding.
+If the workspace does not exist, a plain SDK writer holds a shared lock on the same parent during native execution.
+The child inherits that lock in case the SDK process stops.
+Plain builds can run concurrently.
+During a plain solve, a managed start in the same parent can show contention.
 
-Existing version 1 journals keep their original binding and format. If a
-version 1 workspace was interrupted before a valid CURRENT existed, preserve
-both directories for diagnostics and start fresh elsewhere. Older SDKs
-cannot resume version 2 journals.
+The parent must support POSIX directory locking, durable rename and fsync.
+Keep the parent private. Reserve the two names for the SDK.
+
+After an interruption, run the same policy again.
+The result depends on when execution stopped.
+
+- Before journal publication, a new attempt starts independently.
+  A hard kill can leave a staging directory. Before cleanup, make sure that no writer is active.
+- Between the two publications, the SDK examines the binding and history before it completes the move.
+  It rejects an occupied target.
+- After the move, a missing workspace is an error. This also applies before the initial decision.
+
+Existing version 1 journals keep their initial binding and format.
+If a version 1 session stopped before it had a valid CURRENT, keep the two directories for diagnostics.
+In this case, start a new session at a different location.
+Older SDKs cannot resume version 2 journals.

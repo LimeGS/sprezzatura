@@ -46,11 +46,12 @@ Select one of the two results.
 - `fit.pair` contains up to eight pairs per segment. The minimum distance
   along the segment is the smaller of 0.3 mm and the segment length.
   The fibre ID seeds PCG64. Selection uses linear auxiliary space.
-  The initial pair weight is 0.1. If both traces are positive, the compiler
-  scales the weights to match the trace of the nearest-node pairs.
-  Otherwise it keeps the original weights.
 
-Inspect `fit.audit` for retained IDs, unsupported points, unusable fibres,
+    The initial pair weight is 0.1. If both traces are positive, the compiler
+    scales the weights to match the trace of the nearest-node pairs.
+    Otherwise it keeps the original weights.
+
+Examine `fit.audit` for retained IDs, unsupported points, unusable fibres,
 pair endpoints, segment counts and the measured trace scale. These values
 describe the supplied observations. They cannot establish that the samples
 belong to one physical turn.
@@ -70,7 +71,7 @@ field units per sheet. Directed cycles fail compilation.
 Call `compile_separation(relations, grid, sheet_step)` and pass its result
 as the second argument of `coherence_constraints`. The resulting object
 owns the sparse arrays. Use `SolveOptions::method = "relations"` for
-lower bounds. Check convergence with `verify_field`.
+lower bounds. Examine convergence with `verify_field`.
 
 Run `ctest --test-dir build -R '^workflow-coherence$' --output-on-failure`
 to check pair selection, interpolation, support boundaries, trace matching,

@@ -2,15 +2,15 @@
 
 Use `field-topology` on a prediction crop to find connected surface
 regions and possible gaps between layers. The command does not establish
-physical layer identity. It never changes the field or adds constraints
+physical layer identity. It does not change the field or add constraints
 to a solve.
 
 ## Prepare a crop
 
 Use aligned NPY files or local Zarr v2 arrays. The command keeps the crop,
 the graph labels and the profile results in memory. Each spatial axis must
-have at least two nodes. Use a private directory for the output and keep
-the input files unchanged.
+have at least two nodes. Use a private directory for the output. Keep the
+input files unchanged.
 
 | Key | Data |
 | --- | --- |
@@ -68,7 +68,7 @@ cat regions/TOPOLOGY.json
 - The command reports a pair of XYZ endpoints in source voxels only when
   the reference resolves the order. It counts other accepted gaps under
   `unresolved_order`. Without a reference, the relation list is empty.
-  Check `physical_gap_mm` and the declared reference before further use.
+  Examine `physical_gap_mm` and the declared reference before further use.
   The report always sets `physical_acceptance` to false.
 
 ## C++ interface

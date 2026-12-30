@@ -89,12 +89,12 @@ struct CtPitchOptions {
 
 /// Diagnostics returned by CT-guided local pitch correction.
 struct CtPitchReport {
-    std::size_t probes_total = 0;
-    std::size_t probes_valid = 0;
-    double median_scale = 1.0;
-    double p10_scale = 1.0;
-    double p90_scale = 1.0;
-    double median_pitch_um = 0.0;
+    std::size_t probes_total = 0;  ///< Number of sites in the coarse probe lattice.
+    std::size_t probes_valid = 0;  ///< Number of probes that supplied an accepted raw scale.
+    double median_scale = 1.0;  ///< Median raw scale before smoothing, or one if no probe qualifies.
+    double p10_scale = 1.0;  ///< 10th percentile of accepted raw scales, or one for an empty set.
+    double p90_scale = 1.0;  ///< 90th percentile of accepted raw scales, or one for an empty set.
+    double median_pitch_um = 0.0;  ///< Median accepted CT pitch in micrometres, or zero for an empty set.
 };
 
 /// Validate CtPitchOptions; throws std::invalid_argument on invalid values.
@@ -134,11 +134,11 @@ struct ProbPeaksOptions {
 
 /// Diagnostics returned by 1D surface_prob peak-density pitch correction.
 struct ProbPeaksReport {
-    std::size_t probes_total = 0;
-    std::size_t probes_valid = 0;
-    double median_scale = 1.0;
-    double p10_scale = 1.0;
-    double p90_scale = 1.0;
+    std::size_t probes_total = 0;  ///< Number of sites in the coarse probe lattice.
+    std::size_t probes_valid = 0;  ///< Number of probes that supplied an accepted raw scale.
+    double median_scale = 1.0;  ///< Median raw scale before smoothing, or one if no probe qualifies.
+    double p10_scale = 1.0;  ///< 10th percentile of accepted raw scales, or one for an empty set.
+    double p90_scale = 1.0;  ///< 90th percentile of accepted raw scales, or one for an empty set.
 };
 
 /// Validate ProbPeaksOptions; throws std::invalid_argument on invalid values.

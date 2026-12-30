@@ -1,29 +1,34 @@
 # Stage benchmark
 
-Sprezzatura provides two native performance benchmark entry points:
+Select a benchmark for the stages you want to measure.
 
-1. **`sprezzatura benchmark`** (built directly into the CLI): measures all five
-   compute-heavy pipeline stages (`winding`, `fibres`, `field`, `mesh`, `slim`)
-   for a configurable time budget per stage (`--seconds`, default `120` s),
-   writes `BENCHMARK.json`, prints a summary table to `stderr`, and extrapolates
-   whole-scroll ETAs for both the custom target `--scroll-shape` and standard
-   scroll presets (`PHerc1447`, `PHerc0175A`, `Paris4_fibres`).
-2. **`build/benchmarks/bench`** ([`tools/repo/bench.cpp`](../../../tools/repo/bench.cpp)):
-   external harness focused on `fibres`, `winding`, and `coarse` PCG rates.
+1. **`sprezzatura benchmark`** measures up to five stages in the CLI (`winding`, `fibres`, `field`, `mesh` and `slim`).
+   Use `--seconds` to set the target duration per stage. The default is `120` s.
+   The command writes `BENCHMARK.json` and prints a summary table to `stderr`.
+   It estimates whole-scroll times for the target and the presets `PHerc1447`, `PHerc0175A` and `Paris4_fibres`.
+2. **`build/benchmarks/bench`** is an [external harness](../../../tools/repo/bench.cpp).
+   It measures rates for `fibres`, `winding` and `coarse` PCG.
 
 ## Built-in CLI command (`sprezzatura benchmark`)
 
 | Stage | Work measured | Key throughput metric | Whole-scroll extrapolation |
 | --- | --- | --- | --- |
-| `winding` | WSM v3 inference (`winding_stream`) across `192^3` windows | `windows_per_second`, bytes/window | `scroll_seconds` (`min/p10/mean/p90/max` occupancy) and raw `.npz` GB |
+| `winding` | WSM v3 inference (`winding_stream`) on cubic windows of side 192 by default | `windows_per_second`, bytes/window | `scroll_seconds` (`min/p10/mean/p90/max` occupancy) and raw `.npz` GB |
 | `fibres` | Fibre presence inference and ridge/qual tracing (`fibre_stream`) | `presence_windows_per_second`, `stream_windows_per_second`, `trace_seconds_per_block_thread` | `scroll_seconds_presence_stream`, `scroll_seconds_trace_floor`, `scroll_seconds` |
-| `field` | 3D cylindrical spiral grid solve (`schwarz-cuda`, `amg`, `geometric`, `jacobi`, or `schwarz`; auto-selects `paris4_wsm_ridge_global_cuda` mixed-precision MG-PCG on CUDA when present beside the CLI, `geometric` on CUDA fallback, and `amg` on CPU; pass `--cuda-solver none` to force `libwf_cuda.so`) | `prepare_nodes_per_second`, `node_iterations_per_second`, `stream_gbps`, `effective_gbps` | `scroll_seconds_prepare`, `scroll_seconds_solve`, `scroll_seconds` |
+| `field` | 3D cylindrical spiral grid solve (`schwarz-cuda`, `amg`, `geometric`, `jacobi` or `schwarz`) | `prepare_nodes_per_second`, `node_iterations_per_second`, `stream_gbps` and `effective_gbps` for the external solver | `scroll_seconds_prepare`, `scroll_seconds_solve`, `scroll_seconds` |
 | `mesh` | Dual Surface Nets extraction and optional `--sheet-lock` | `cells_per_second`, `faces_per_second`, `seconds_per_million_faces` | `per_turn_seconds` and `scroll_seconds` (`--scroll-turns`) |
 | `slim` | `fibre-slim`, `slim`, `cuda-slim`, or `lscm` flattening and rasterization | `faces_per_second`, `face_iterations_per_second`, `pixels_per_second` | `per_turn_seconds` and `scroll_seconds` (`--scroll-turns`) |
 
-Inference stages (`winding` and `fibres`) are automatically marked `SKIPPED`
-when `--wsm` or `--fibres-model` is omitted, so CPU-only or no-weights runs
-measure `field`, `mesh`, and `slim` immediately.
+Select the model workers with `--device`. Select the field solver with `--solver-device`.
+The CPU default is `amg`. For CUDA, the default is `schwarz-cuda` with a compatible external solver or `geometric` without one.
+
+To specify the external solver, use `--cuda-solver` or `SPREZZATURA_CUDA_SOLVER`.
+Otherwise the command looks for `paris4_wsm_ridge_global_cuda` beside the executable and in the adjacent `bin` directory.
+Use `--cuda-solver none` for the internal CUDA solver with `geometric` or `jacobi`.
+
+Without `--wsm`, the command marks `winding` as `SKIPPED`.
+Without `--fibres-model`, it marks `fibres` as `SKIPPED`.
+If you omit both checkpoints and keep the default stages, the command measures only `field`, `mesh` and `slim`.
 
 ```sh
 # Quick synthetic baseline without checkpoints (field, mesh, slim; 30 s per stage).
@@ -38,14 +43,23 @@ sprezzatura benchmark --output bench-gpu --seconds 120 \
     --sheet-lock --scroll-shape 24300,6400,6400 --voxel-um 8.64 --field-spacing-um 17.28
 ```
 
-Use `--mode real --ct /data/scroll.zarr/0` to measure inference on real CT crops
-and scale directly to the real scan dimensions. Pass `--occupied X` to replace
-the 39-scroll occupancy band with a measured occupancy fraction.
+For real CT inference, use `--mode real --ct /data/scroll.zarr/0` and the applicable model checkpoint.
+Real mode always requires `--ct`. Its dimensions replace `--scroll-shape` in the target estimate.
+The field, mesh and flattening tests still use synthetic inputs.
+
+Use `--at Z,Y,X` to select material for inference.
+Use `--occupied X` to replace the 39-scroll occupancy band with a measured fraction.
+The default mean is 0.243.
+
+Select a new output directory for each run.
+A measurement pass can exceed the target duration.
+A failed stage can leave a report. Examine each stage status in `BENCHMARK.json`.
+A time estimate gives no evidence of reconstruction accuracy.
 
 ## External harness (`build/benchmarks/bench`)
 
 The [stage benchmark](../../../tools/repo/bench.cpp) measures the throughput of the three heavy stages on one
-machine in a few minutes. Run it on each setup and compare the `bench.json`
+machine in a few minutes. Run it on each setup. Compare the `bench.json`
 files. It scales each rate to a whole scroll.
 
 | Stage | Command | Work | Rate |
@@ -67,12 +81,12 @@ scale to `--scroll-shape`, by default the 175A scan of 12,750 by 9,376 by
 9,376 samples. In `real` mode they scale to the shape of `--ct`.
 
 In `real` mode the coarse stage runs the real recipe on its whole grid. It
-prepares every input as a full run does, so `scroll_seconds_prepare` is the
+prepares each input as a full run does, so `scroll_seconds_prepare` is the
 measured prepare time. The solve stops after `--coarse-iterations`. The
 harness copies the recipe into a directory of links to the recipe's own
 directory, so relative input paths still resolve. It overrides `maxiter`,
 `rtol` for resident solves, and `device` if you give `--coarse-device`. It does not change
-the original files.
+the initial files.
 
 ## Run it
 
@@ -106,7 +120,7 @@ Select one of `--stages fibres`, `--stages winding` or `--stages coarse`.
 List several devices,
 for example `--device cuda:0,cuda:1`, to measure two GPUs. Set
 `WF_CUDA_CELL_ROWS=0` or `1` and `--coarse-dtype` to compare solver variants.
-Use `--at Z,Y,X` to move the real crop from the scan centre to another
+Use `--at Z,Y,X` to move the real crop from the scan center to another
 region with papyrus.
 
 The command prints a short summary and writes `bench.json`. It holds the
@@ -118,6 +132,7 @@ failed.
 The coarse rate counts PCG iterations. The benchmark rejects Schwarz
 sweeps, including sessions with a nonzero `block_size`. The receipt must
 confirm PCG and match the requested mode, device and data type.
+
 For resident PCG, the native failure diagnostic must identify
 `reason: iteration_limit` before the benchmark can count an unconverged
 solve. A session must report `PAUSED` at the iteration limit with a

@@ -35,7 +35,7 @@ cat scan/crossings/REPORT.json
 
 The synthetic example produced 64 rays with 384 crossings in a CPU test.
 For a real field, use the calibration, spacing and support of that field.
-Check the report before you use the result. A valid store can have zero rays.
+Examine the report before you use the result. A valid store can have zero rays.
 
 ## Specify the input
 
@@ -71,7 +71,7 @@ Set optional entries at the top level of the configuration.
 | `edge_margin` | 2 | Erode valid support this many times with the six axial neighbours before seed selection. |
 | `max_ray_um` | 4000 | Sample each half-ray for half this length, rounded up to whole steps. |
 | `step_um` | Half the smallest node spacing | Reduce this value when a single step skips levels. |
-| `retreat_tolerance` | 0.05 | Stop when W falls by more than this amount in the forward direction. |
+| `retreat_tolerance` | 0.05 | If W falls by more than this amount in the forward direction, stop. |
 | `gap_tolerance` | 0.25 | Keep gaps within this fraction of the median gap. |
 | `edge_trim` | 2 | Discard this many crossings at each end of the retained interval. |
 | `w_range` | All | Keep inclusive level bands, for example `[[1,4],[7,12]]`. |
@@ -82,6 +82,7 @@ Set optional entries at the top level of the configuration.
 
 The lattice starts at field node zero. A central difference at each
 supported seed gives a unit direction toward increasing W.
+
 Each trilinear sample needs all eight corners. A ray stops at lost support,
 a retreat, a lower integer level or a skipped level. Linear interpolation
 locates each integer crossing. The exporter selects the contiguous run of
@@ -107,19 +108,24 @@ the confidence score, the median gap and the reason each end stopped.
 Codes 0 through 5 mean length, support, retreat, skip, gap and crossing limit.
 A zero score indicates that the largest relative gap error reached the tolerance.
 
-Use a fresh output name under an existing parent outside the inputs.
+Use a new output name under an existing parent outside the inputs.
 Keep the workspace on a private local POSIX filesystem. Retry the same
 command after an interruption. The exporter checks the request and each
-completed block in `OUTPUT.partial` before reuse. A changed request or
-damaged block fails the retry. Choose a new output for a different request.
-Native checkpoints have their own format. Never reuse a Python partial.
+completed block in `OUTPUT.partial` before reuse.
+
+A changed request or
+damaged block fails the retry. Select a new output for a different request.
+Native checkpoints have their own format. Do not reuse a Python partial.
 The final rename refuses to replace an existing output.
 
 Each crop includes a halo. Divide the sampled half-ray length, including
 its last whole step, by the smallest node spacing. Round up and add two
-nodes. Use at least `edge_margin + 1` nodes. A crop must fit the
+nodes.
+
+Use at least `edge_margin + 1` nodes. A crop must fit the
 [resident array limit](../../ref/native-arrays.md). Reduce the ray length or block size if necessary.
 Allow disk space for the block records and the final store at the same time.
+
 The exporter streams the shard and reads the confidence columns again
 to compute exact order statistics. Each half-ray permits at most 4,194,304
 steps. Each axis permits at most 16,777,216 seeds. Levels and rounded seed

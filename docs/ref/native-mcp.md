@@ -1,8 +1,8 @@
 # Local workflow tools over MCP
 
 Use a trusted client and a private directory. Read the [trust boundary](#trust-boundary)
-before starting the native stdio server. The example creates a synthetic
-recipe, a CT file and a completed workflow in a fresh directory.
+before starting the native stdio server. The example makes a synthetic
+recipe, a CT file and a completed workflow in a new directory.
 
 ```sh
 sprezzatura demo --output local-demo
@@ -19,12 +19,12 @@ line. Limit each input line to 1 MiB. For other limits, see
 
 1. Send `initialize` with a string `protocolVersion`. Use a string or
    signed 64-bit integer request ID.
-2. Check the returned version. The server recognizes `2024-11-05`,
+2. Examine the returned version. The server recognizes `2024-11-05`,
    `2025-03-26`, `2025-06-18` and `2025-11-25`. For another version,
    the server replies with `2025-11-25`.
 3. If the client supports the returned version, send
    `notifications/initialized` without an ID.
-4. Send `tools/list` to inspect argument schemas. Use `tools/call` with
+4. Send `tools/list` to examine argument schemas. Use `tools/call` with
    `name` and an optional `arguments` object. Omitted arguments default
    to an empty object.
 
@@ -42,7 +42,7 @@ events or asynchronous cancellation.
 | `run` | `config`, `output` | Publish a new workflow under an existing parent |
 | `resume` | `output` | Continue an existing run |
 | `verify` | `output` | Check workflow integrity and numerical results |
-| `status` | `output` | Inspect stage history without a numerical recheck |
+| `status` | `output` | Examine stage history without a numerical recheck |
 
 For `verify` an optional integer `chunk` from 1 to 65536 requests
 [windowed residual evaluation](../guides/field/native-stream-verify.md). The server accepts
@@ -62,8 +62,8 @@ A pause is a successful tool call.
 | Unknown tool or invalid parameter structure with a valid ID | JSON-RPC error −32602 |
 | Known tool rejects an argument, path or workflow | A tool result with `isError` true and a text diagnostic |
 
-If a tool fails during a write, check the workspace before retrying.
-Use `status` to inspect committed history and `verify` to recheck results.
+If a tool fails during a write, examine the workspace before retrying.
+Use `status` to examine committed history and `verify` to recheck results.
 
 ## Example exchange
 
@@ -83,16 +83,17 @@ reply.
 
 ## Trust boundary
 
-A client can consume CPU time and disk space, inspect local artifacts,
-create new workflows and advance existing ones.
+A client can consume CPU time and disk space, examine local artifacts,
+make new workflows and advance existing ones.
 Use a dedicated, private root with no secrets. Keep its contents, parent
 directories and mount points under your exclusive control while the server
 is running. The adapter checks application paths. It cannot isolate the
-server from writers that can replace directories or create hard links.
+server from writers that can replace directories or make hard links.
 
 Configuration and output names resolve from the root. Recipe inputs
 resolve from the recipe's directory. Absolute paths must stay inside
 the root. Use regular local files and directories. Avoid hard links.
+
 The adapter rejects parent traversal, symlinks and special input tree
 entries. It only accepts CPU recipes and offers no remote input service.
 Before recovery, the adapter rechecks the saved run base, recipe

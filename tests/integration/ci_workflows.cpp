@@ -103,6 +103,10 @@ void job(const std::string& name, const Json& config) {
         includes(predicate, {"github.event_name == 'workflow_dispatch'", "inputs.target == 'preflight'"});
     else
         includes(predicate, {"vars.SPREZZATURA_CI_READY == 'true'"});
+    if (name == "fast" || name == "site")
+        includes(commands, {"python -m pip install --require-hashes -r docs/requirements.txt",
+                            "make docs-ste PYTHON=python", "npm ci --prefix tools/docs-ui --ignore-scripts",
+                            "make docs-site PYTHON=python"});
     if (name == "site") {
         require(config.at("permissions") == Json{{"contents", "read"}, {"pages", "write"}, {"id-token", "write"}} &&
                 config.at("environment").at("name") == "github-pages" &&
@@ -113,7 +117,7 @@ void job(const std::string& name, const Json& config) {
         includes(predicate, {"github.event.pull_request.head.repo.full_name == github.repository"});
         require(std::stoul(timeout) <= 15, "fast budget exceeded");
         includes(commands, {"make -j4 docs-audit build/repo/specs pilot-tools\n",
-            "make check-fast", "make docs-check", "-DCMAKE_BUILD_TYPE=Release",
+            "make check-fast", "make docs-check", "make docs-browser-test", "-DCMAKE_BUILD_TYPE=Release",
             "-DWF_WERROR=ON", "-DWF_WORKFLOW=OFF", "-DWF_CT=ON", "-DWF_NN=ON",
             "make verify-pilot PYTHON=python BINARY=\"$RUNNER_TEMP/fast/sprezzatura-native\"",
             "\nctest --test-dir \"$RUNNER_TEMP/fast\" --parallel 4 --output-on-failure --no-tests=error\n"});

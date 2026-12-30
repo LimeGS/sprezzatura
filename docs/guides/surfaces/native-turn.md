@@ -34,28 +34,28 @@ with 5.5 µm per turn and a top-level `sheet_step` of 2 field units.
   increasing Z order. The extractor interpolates XY linearly between
   samples. For half-slice and cropped-volume calculations beyond the
   endpoints, it holds XY constant.
-* Use a positive finite `sheet_step` in field units per turn. For a signed
-  winding sense `h` of +1 or −1, compute
-  `s = field / sheet_step - h * theta / (2π)` with theta in [0, 2π)
-  measured from +X towards +Y about the local axis.
+* Use a positive finite `sheet_step` in field units per turn. Measure theta in [0, 2π) from +X toward +Y about the local axis.
+  For a signed winding sense `h` of +1 or −1, calculate `s = field / sheet_step - h * theta / (2π)`.
 * The level is an integer turn index `k`, including negative indices.
   Extract `s = k + phase + offset`. Phase is in [0, 1), default 0.5.
   The default `surface_side` is `"mid"` with zero offset. For `"recto"`
   and `"verso"`, supply a signed `hv_offset_sheets` of magnitude less
   than one. Recto subtracts half that value and verso adds half.
-* Exclude the core within 1.5 times the larger XY spacing and the +X
-  cut within 1.5 Y spacings of the swept axis. The sweep samples the
-  centre and both half-slice boundaries. The current
+* Exclude the core within 1.5 times the larger XY spacing.
+  Exclude the +X cut within 1.5 Y spacings of the swept axis. The sweep samples the
+  center and both half-slice boundaries. The current
   [extractor](../../../engine/src/workflow/turn.cpp) excludes
-  `r < 1.5 * max(dx, dy)` around the centre. The cut excludes
-  `x > min(axis_x)` with `min(axis_y) - 1.5 * dy < y < max(axis_y) + 1.5 * dy`
-  across those three samples. Original holes remain excluded.
-  A cell requires all eight nodes to be observed. An additional check
-  rejects triangles whose bounds may cross the cut inside a Z interval,
-  including sharp axis bends missed by the half-slice samples.
+  `r < 1.5 * max(dx, dy)` around the center.
+
+    The cut excludes
+    `x > min(axis_x)` with `min(axis_y) - 1.5 * dy < y < max(axis_y) + 1.5 * dy`
+    across those three samples. Original holes remain excluded.
+    A cell requires all eight nodes to be observed. An additional check
+    rejects triangles whose bounds may cross the cut inside a Z interval,
+    including sharp axis bends missed by the half-slice samples.
 
 The mesh remains open at the cut. A continuation from the tail of turn
-`k` belongs to the head of `k + h`. Never close a turn onto itself.
+`k` belongs to the head of `k + h`. Do not close a turn onto itself.
 This path uses the native tetrahedral extractor. Matching the historical
 field and mask does not imply identical vertex ordering or triangulation.
 The caller owns axis, sense, phase and side calibration.
@@ -72,19 +72,21 @@ against turn 3 in the example. Supply a finite positive tolerance in µm.
 For turn `k`, `head` requests the neighbour at `k - h` and `tail` requests
 `k + h`. Request either or both. Each enabled flank re-extracts
 and projects its neighbour, even when it is outside the requested batch.
-Choose neighbours present in the volume. For C++ callers retaining both
+Select neighbours present in the volume. For C++ callers retaining both
 native rasters, `recover_turn_cut` updates a distinct pair in place.
 It returns the count of newly supported grid nodes.
 
 Use the same umbilicus for extraction and projection. Set the projection
 seam angle to zero. Align consecutive rows with native Z planes. The signed angular
-chart examines the whole observed positive X ray. A row requires a
+chart examines the whole observed positive X ray.
+
+A row requires a
 single continuous contour matching four original samples on each flank
 within the supplied tolerance. The check excludes possible competing
 roots near the axis, ambiguous marching squares cells and exact-level
 contacts without an X crossing. Each new face requires an observed
 strictly monotone bracket across the two Z planes. Insufficient angular
-resolution can leave every row open.
+resolution can leave each row open.
 
 Only missing grid samples can change. New normals use neighbouring
 angular and vertical samples and must point outward. Rows lacking an

@@ -1,14 +1,16 @@
 # Unified flag-driven reconstruction
 
-Use `sprezzatura reconstruct` to run fibre tracing, WSM inference, field
-solving, spiral calibration, surface extraction, flattening, rendering, and
-audit from command-line flags. You supply only the CT volume and optional
-model checkpoints or fibre archives. The command generates immutable per-stage
-configuration files under `<output>/configs/`, stores each stage in its own
-subdirectory, and writes `<output>/RECONSTRUCT.json`.
+Use `sprezzatura reconstruct` to control the stages with command-line flags.
+These stages include fibre tracing, WSM inference, the field solve and spiral calibration.
+The command also supports surface extraction, flattening, rendering and the audit. Supply the CT volume, isotropic voxel spacing and output path. Model checkpoints and fibre archives are optional.
 
-Re-run the same command to resume a paused run or verify completed stages.
-Use a new output directory when you change inputs or stage flags.
+The command writes immutable files under `<output>/configs/`. Each stage has a separate directory.
+After a complete run, read `<output>/RECONSTRUCT.json`. Examine the last stage and the status.
+
+Repeat the command to continue a resumable stage. Completed stages can reuse saved results.
+Increase the absolute `--sweeps` target after budget exhaustion.
+A partial fibre directory without a completed receipt needs a new output path.
+When you change inputs or stage flags, use a new output directory.
 
 ## Examples
 
@@ -26,7 +28,7 @@ sprezzatura reconstruct \
   --wsm winding_surface_model_v3.pt \
   --fibres-model checkpoint_final.pth \
   --device auto --spiral --turns 5 --stitch \
-  --flatten slim --guards safe --audit --output slice_run
+  --guards safe --audit --output slice_run
 ```
 
 Without explicit `--wsm-sha256` or `--fibres-sha256`, the command defaults to
@@ -42,7 +44,7 @@ invocation without environment collisions.
 ```sh
 sprezzatura reconstruct \
   --ct scan.zarr/2 --voxel-um 9.6 --crop 11392:11520,2432:2560,4096:4224 \
-  --flatten slim --guards safe --until field --output crop_run
+  --guards safe --until field --output crop_run
 ```
 
 Run again without `--until field` (and optionally add `--level`, `--flatten`,
@@ -50,7 +52,7 @@ or `--audit`) to continue from the verified field solve in `crop_run/solve/`.
 
 ## Guard preset (`--guards safe`)
 
-The default is `--guards off`. Setting `--guards safe` applies these defaults
+The default is `--guards off`. The winding and field preparation rows apply only to the WSM route. Setting `--guards safe` applies these defaults
 unless you override them with explicit flags:
 
 | Stage | Setting | Value under `--guards safe` |
@@ -66,6 +68,9 @@ unless you override them with explicit flags:
 | Surface extraction | `surface.min_target_cosine` | `0.5` |
 | Render clearance | `surface.max_sheet_fraction` | `0.45` |
 
+With `--sheet-lock`, the guide can retain nodes that fail the jump or orientation test.
+This applies even with `--guards safe`. Examine the [mask and the surface](../../pipeline/extraction.md#procedure) together.
+
 ## Coordinate conventions and limits
 
 - `--z-range` uses half-open `Z0:Z1` voxel indices. `--crop` uses half-open
@@ -73,7 +78,8 @@ unless you override them with explicit flags:
 - `--origin` sets the XYZ origin of the full CT volume in micrometres.
 - Fibre pairs from `sprezzatura fibres` use full-CT voxel indices, so
   `configs/source.json` binds the full-CT origin.
-- `--field-spacing-um` must be an integer multiple (1 to 64) of `--voxel-um`.
+- For `--field-spacing-um`, use an integer multiple (1 to 64) of `--voxel-um`.
+  This value overrides `--wsm-ratio`. The classical route validates it but keeps the voxel spacing.
 - `--wsm-air-max` defaults to `0`. Windows whose uint8 CT samples do not exceed
   the threshold are skipped as air during WSM inference. Pass a negative value
   (for example `--wsm-air-max -1`) to disable air skipping.
@@ -81,17 +87,29 @@ unless you override them with explicit flags:
   `--handedness` is omitted, and uses `sheets` with optional `--stitch` for
   consecutive integer turns (setting `flattening: "spiral"` and omitting
   `pitch_um`).
+- For `--stitch`, use `--spiral` and at least two consecutive integer turns.
+  The parser accepts `--stitch` with two ordinary levels. The sheet reader rejects that combination.
+- With `--spiral`, omit `--flatten`. Spiral projection replaces `lscm` or `slim`.
+  The command rejects `cuda-slim`, `fibre-slim`, `--pitch-um` and `--level` on this route.
 - `--sheet-lock` enables opt-in Surface Nets extraction (`unmasked_guide: true`)
   and bounded CT sheet locking. Combine with `--flatten fibre-slim` for
-  right-handed fibre-aligned flattening on non-spiral runs; see
+  right-handed fibre-aligned flattening on non-spiral runs. See
   [Sheet-locked, fibre-aligned extraction](../surfaces/native-sheet-extract.md).
-- `--audit` runs `audit-surface` for single-level outputs and `spiral-quality`
-  for spiral runs. Numerical checks do not constitute physical review.
+- For a spiral run, `--audit` selects `spiral-quality`.
+- For a non-spiral run, `--level` or the implicit median selects `audit-surface` with `--audit`.
+  With `--levels`, the batch reports `verify-tifxyz` only, even for one entry.
+  Run a separate [surface audit](../surfaces/native-surface-audit.md) for field and CT agreement.
+- A rerun can reuse `AUDIT.json` or `SPIRAL-QUALITY.json` after checking `config_sha256`.
+  This reuse does not repeat the numerical check.
+  For a new check, run `audit-surface` with `configs/audit.json` or `spiral-quality` with `configs/spiral_quality.json`.
+  Select a new output directory. Review the physical sheet separately.
 - `RECONSTRUCT.json` reports `physical_review: "unassessed"`.
 
 ## Python SDK
 
-The same command is exposed through `sprezzatura.commands.reconstruct`:
+Use `sprezzatura.commands.reconstruct` for the example below.
+The CLI also accepts `--surface-cuda` and `--surface-precision`.
+The generated wrapper has no parameters for these two options.
 
 ```python
 from sprezzatura import commands
@@ -106,7 +124,6 @@ commands.reconstruct(
     spiral=True,
     turns=5,
     stitch=True,
-    flatten="slim",
     guards="safe",
     audit=True,
     output="slice_run",

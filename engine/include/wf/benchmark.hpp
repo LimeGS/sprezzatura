@@ -16,6 +16,7 @@ namespace wf::flow {
 /// Options controlling the native multi-stage performance benchmark.
 struct BenchmarkOptions {
     std::string mode = "synthetic";  ///< "synthetic" or "real".
+    /// Nonempty list of distinct stages in execution order.
     std::vector<std::string> stages{"winding", "fibres", "field", "mesh", "slim"};
     double seconds = 120.0;  ///< Target measurement duration per stage in seconds.
 
@@ -64,8 +65,10 @@ struct BenchmarkOptions {
     bool keep = false;  ///< Retain temporary synthetic arrays and stage workspaces on disk.
 };
 
-/// Run the selected benchmark stages, write <output>/BENCHMARK.json, print a
-/// human-readable ETA table to stderr, and return the JSON report string.
+/// Run the selected stages in a fresh output directory. Borrow both arguments until return.
+/// Write `BENCHMARK.json` under `run.output` and print the time estimates to standard error.
+/// Return the JSON report by value. Check each stage for cancellation or skipped work.
+/// Invalid options and execution errors throw. A failed stage can leave a published report.
 std::string benchmark(const BenchmarkOptions& options, const RunOptions& run);
 
 }  // namespace wf::flow

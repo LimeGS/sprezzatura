@@ -4,11 +4,13 @@ Run `sprezzatura verify --output scan/run --chunk 32` on a completed
 quadratic field solve. The C++20 entry point is
 `wf::flow::verify_streamed(recipe, workspace, chunk)` in
 [`wf/stream_verify.hpp`](../../../engine/include/wf/stream_verify.hpp).
+
 For direct calls, hold the workflow lock. Validate input integrity,
-receipts and checkpoint identity before calling `verify_streamed`. The
+receipts and checkpoint identity before you call `verify_streamed`. The
 function returns JSON on success. It throws on integrity errors,
 unsupported objectives or a residual above tolerance. In the CLI, a
 persistent session also undergoes a separate checkpoint comparison.
+
 With `--chunk`, the CLI pages non-AMG rows and checkpoint vectors even
 when the original solve was resident. It preserves the original admission
 limits. The comparison needs writable temporary storage. AMG still
@@ -20,24 +22,31 @@ nodal references. The reference weight can be a scalar NPY or a full
 grid. Explicit anchors and references require non-legacy inputs without
 other constraints for this path. It checks the pending field before
 publication in strips of up to 8,192 core nodes plus a one-node halo.
+
 It writes the NPY field directly from the paged vector. Ordinary replay
 of this profile uses the same strips. Any hard anchor or positive reference
 weight disables the implicit gauge for the entire grid. Each strip includes
-its fixed neighbours when evaluating the right-hand side. At a free node
+its fixed neighbours when evaluating the right-hand side.
+
+At a free node
 the reference adds the weight times the difference between the reference
 and field to the residual. The right-hand side uses zero for the free value.
-The verifier still checks every weight after locating the first anchor.
+After the verifier finds the first anchor, it continues to check each weight.
 
-Preparation also uses strips for non-legacy quadratic spill sessions with
-full NPY target, weights and mask inputs, optional full NPY hard anchors
-and optional full NPY references without resampling or other constraints.
+Preparation also uses strips for non-legacy quadratic spill sessions without resampling or other constraints.
+These sessions require full NPY inputs for the target, weights and mask.
+They also accept optional full NPY arrays for hard anchors and references.
+
 It stages gradient channels, weights, mask, anchors and references in
 scratch vectors. A scalar penalty occupies one value. A grid penalty
 uses a separate paged vector. The writer counts positive weights before
 writing the header and emits their rows in node order after all edges,
-including contributions at fixed nodes. The input checks
+including contributions at fixed nodes.
+
+The input checks
 reject subnormal values before averaging. NaN in the anchor grid marks
 a free node. Only an entirely free grid receives an implicit gauge.
+
 The native tests compare prepared files byte for byte with resident
 preparation across each axis. Other constraints, per-node flags and
 other session profiles can still require memory proportional to grid size.
@@ -52,14 +61,16 @@ build/engine/tests/workflow_stream_verify_test --session-capacity build/sprezzat
 
 The test uses a 2 × 2 × 57,001 grid and a
 44 MiB address-space limit for preparation, resume and verification in
-every case.
+each case.
 The test checks an exact nonzero solution after one Jacobi PCG step,
-both verification modes and all 891 paged windows in four cases. These
-cover a positive reference weight at the last node, a scalar penalty,
-a single fixed node near the end of the grid and an implicit gauge.
+both verification modes and all 891 paged windows in four cases.
+One case uses a positive reference weight at the last node. Another uses a scalar penalty.
+
+The third fixes a single node near the end of the grid. The fourth uses an implicit gauge.
 The test compares input and output NPY files against SHA-256 digests
 from the NumPy fixture at `0f96c2c`. These cover the NPY 1.0 header,
 C-order payload, little-endian Float64 values and boolean masks.
+
 The scalar case checks that reversing the payload byte order changes the digest.
 The first case also replays the result with the inherited memory limit.
 Both limits must reject a changed byte in the published mask.
@@ -77,14 +88,14 @@ Only core nodes contribute to counts and norms. Every free node contributes
 to the residual, including unobserved nodes. The checker requires identical
 binary masks and exact fixed values. Hard values, positive reference
 penalties and absolute stencil observations anchor the field.
+
 Otherwise a single zero gauge applies at flat node zero across the
 entire domain. For explicit stencils, the gauge test uses the precision
 of the original solve and the same column order as the resident solver.
 The residual calculation uses FP64.
 
-The checker uses the global residual accumulator behind `wf_global_add_v1`
-for both the decoded field and a field with the same fixed anchors and
-zero free values. The second evaluation gives the right-hand side (RHS)
+The checker uses the global residual accumulator of `wf_global_add_v1` twice.
+It first evaluates the decoded field. It also evaluates a field with the same fixed anchors and zero free values. The second evaluation gives the right-hand side (RHS)
 norm. A pair crossing a window boundary uses the exterior field value
 for the first evaluation and the exterior anchor or zero for the second.
 Both endpoint equations contribute once, each in the window owning
@@ -104,8 +115,8 @@ contains `global_converged`, `residual`, `rhs_norm`, `relative`,
 - Use a positive chunk edge length and at least two nodes on each axis.
   Grid buffers contain at most `(chunk + 2)^3` nodes each. Account for
   three target components, the solver temporaries and each source's
-  decoded chunk when sizing the run. The [array limits](../../ref/native-arrays.md)
-  apply to every crop. A chunk covering the domain loads the entire
+  decoded chunk when you estimate the memory for the run. The [array limits](../../ref/native-arrays.md)
+  apply to each crop. A chunk covering the domain loads the entire
   grid in that window.
 - NPY and Zarr hard values and nodal references accept full grids and
   rectangular crops. A reference penalty can also be scalar. Explicit
@@ -114,13 +125,13 @@ contains `global_converged`, `residual`, `rhs_norm`, `relative`,
 - Streamed verification switches a window to disk replay when the local
   sparse matrix reaches 4096 rows or 65,536 entries. Each page ends at
   a complete row. An original solve with `spill_rows: true` activates
-  replay in every window. Allow temporary disk for the largest local
+  replay in each window. Allow temporary disk for the largest local
   sparse matrix and expect repeated reads. A scratch error fails the
   check. Memory still scales with the crop, the widest row, the archive
   page index and the number of consensus labels touching the crop.
 - Explicit six-member NPZ constraints use the [paged stencil reader](native-sweeps.md).
   Set `TMPDIR` to a directory with space for all six uncompressed members.
-  Each window includes every member of a touching consensus group, even
+  Each window includes each member of a touching consensus group, even
   if a row has only exterior nodes.
 - This path supports quadratic PCG and Schwarz solves. The verifier rebuilds
   [AFV](native-afv.md) short and long pairs or [SPZPAIR1](native-fibre-pairs.md)
@@ -129,10 +140,10 @@ contains `global_converged`, `residual`, `rhs_norm`, `relative`,
   in `2ZYX` or `ZYX2` layout and optional whole boolean support. The
   observed mask still filters stencil corners. Allow space in `TMPDIR`
   for the [paged trace](native-sweeps.md) and generated stencils.
-  Use the resident check for AFV winding cuts, mixed-grid or cropped Qual
-  inputs, nonlinear relations, lower bounds or a requested field-error
-  certificate.
-  Imported fields and merged tiles lack a solve to check.
+
+    Use the resident check for AFV winding cuts or mixed-grid or cropped Qual inputs.
+    Also use it for nonlinear relations, lower bounds or a requested field-error certificate.
+    Imported fields and merged tiles lack a solve to check.
 
 The [CPU regression test](../../../engine/tests/stream_verify.cpp) compares
 four chunk sizes against the independent resident calculation on an
@@ -173,7 +184,7 @@ residual calculation uses bounded windows.
 
 For an unrefined merge the audit uses the original global observation
 arrays and the tile solver tolerance. It subtracts the merged value at
-node zero from every window, leaving the stored field unchanged. This
+node zero from each window, leaving the stored field unchanged. This
 constant shift is valid because the tile objective has a free additive
 offset. For a completed refinement the audit selects the refined field,
 its prepared global observations, solver tolerance and constraints. It

@@ -7,6 +7,7 @@ Keep the default `scaled` until labelled surfaces and a matching checkpoint
 establish which scale to use. Both paths consume the same unsigned CT bytes.
 For a sample x, window mean m and sample standard deviation s, they compute
 `(x - m) / max(s, floor)`. The floor is 255 for `scaled` and 1 for `raw`.
+
 The [published inference code](https://github.com/ScrollPrize/villa/blob/3f7e0de539003b2391d99851cb9a84391cb2dbb9/vesuvius/src/vesuvius/neural_tracing/winding_models/atlas_surface/infer_volume.py#L165)
 divides by 255 before [standardisation](https://github.com/ScrollPrize/villa/blob/3f7e0de539003b2391d99851cb9a84391cb2dbb9/vesuvius/src/vesuvius/neural_tracing/winding_models/atlas_winding/atlas_mini_h.py#L144-L147).
 Training uses the byte range. The floor makes the two transformations differ.
@@ -22,9 +23,8 @@ outside Git. Observe the [scan terms](https://dl.ash2txt.org/LICENSE.txt).
 
 Build the [native workers](native-networks.md) with workflow and neural
 support. Build the [offline tools](native-precision.md#build-the-offline-tools) from the repository root. Use a
-fresh output directory for each experiment. For the 32³ diagnostic, take
-the central 32 samples on each axis of the decoded 128³ Scroll1A chunk
-`42/25/26` in [the CPU pilot](native-quant-bench.md#cpu-pilot-on-phercparis4).
+new output directory for each experiment. For the 32³ diagnostic, use the decoded 128³ Scroll1A chunk `42/25/26` in [the CPU pilot](native-quant-bench.md#cpu-pilot-on-phercparis4).
+Take the central 32 samples on each axis.
 Save the bytes in contiguous ZYX order as `/tmp/42-32.raw`.
 
 ```sh
@@ -45,7 +45,9 @@ For a maps-only comparison, omit the last two lines of options. For the
 context control, supply the central 64³ bytes and use `--side 64 --center-side 32`
 without the two ablation flags. For the SLIM control, set
 `recipe.surface.flattening` to `slim` in a copy of the plan. The probe
-supports the LSCM seed and default CPU SLIM settings. It reads the extracted
+supports the LSCM seed and default CPU SLIM settings.
+
+It reads the extracted
 OBJ, checks its p95 against the native gate and reports per-component
 distortion. It cannot issue a receipt. A completed diagnostic writes
 `comparison.json` even if a reconstruction failed. Only `verified` means
@@ -55,7 +57,7 @@ both native run and verify succeeded.
 
 The support threshold is 0.2. Dice measures support agreement. The spacing
 estimate is the median of voxel pitch divided by the magnitude of the phase
-gradient in turns per voxel. Both estimates use the same interior centres
+gradient in turns per voxel. Both estimates use the same interior centers
 with common support and nonzero gradients. The phase error in the record
 uses unaligned phase on all common support. These measures have no ground
 truth for wrap width or circular correlation.
@@ -70,13 +72,13 @@ truth for wrap width or circular correlation.
 | 221 | 192 | +10.48% | 0.8656 | 320.96 | 314.71 |
 
 The five smaller scaled maps matched the earlier BF16 reference byte for
-byte. Several crops share a centre. Treat the rows as paired observations
+byte. Several crops share a center. Treat the rows as paired observations
 on a single volume. Spacing can move in either direction across crops.
 
-Holding the central 32³ bytes of window 221 fixed, the raw spacing change
-was −33.98% with a 32³ input, −8.56% with a 64³ input and −3.50% with
+The central 32³ bytes of window 221 stayed constant.
+The raw spacing change was −33.98% with a 32³ input, −8.56% with a 64³ input and −3.50% with
 a 192³ input. Support Dice rose from 0.9207 to 0.9356 and 0.9612 on those
-same centres. Across the full 192³ input, raw raised the supported count
+same centers. Across the full 192³ input, raw raised the supported count
 from 1,116,077 to 1,233,034. The spacing estimate decreased by 1.95%.
 A constant 20% correction is unsupported by these data.
 
@@ -86,6 +88,7 @@ This separate single-tile plan uses sign −1 and the earlier scaled BF16
 smoke level. Both PCG solves converged, in 615 and 620 iterations. The
 observed sample count above level 4 rose from 22 to 109. LSCM measured
 0.063% p95 distortion on 40 scaled faces and 11.467% on 428 raw faces.
+
 The unchanged limit is 2%. One 84-face component touching Y = 0 and Z = 31
 accounted for 82 of the 83 faces above the limit. Its p95 was 31.00%.
 The largest component had 324 faces and p95 of 1.62%. CPU SLIM still failed
@@ -113,11 +116,11 @@ alone produces rejection on this fixture. The normal sign modulates the
 effect. This result is specific to fixed-sign, single-tile assembly.
 The mixed controls isolate dependencies and are unsuitable for extraction.
 
-With 16 voxels of real CT context on every side, the exact same central
+With 16 voxels of real CT context on each side, the exact same central
 bytes yielded observed fields of [−1.787, 0.481] and [−2.337, 1.024].
 Neither reached level 4. A fixed numerical level cannot establish physical
 sheet identity here. Use registered sheets across overlapping windows and
-independent labels before changing defaults.
+independent labels before you change the defaults.
 
 ## Repeat the precision search
 
@@ -141,8 +144,10 @@ Each search tried 18 weight and activation policies against its own BF16
 reference. Only one raw FP8 policy passed search. The driver also measured
 the best rejected policy in each other search for diagnosis. All four
 selected policies exceeded the 0.1% interior level-change limit on at least
-one validation crop. On window 221 the FP8 counts were 2/1161 scaled and
+one validation crop.
+
+On window 221 the FP8 counts were 2/1161 scaled and
 3/1311 raw. NVFP4 gave 2/1161 scaled and 2/1311 raw, with additional failures
 on window 222. The two validation crops have already informed earlier
-experiments. Reserve fresh data for qualification. There is no accepted
+experiments. Reserve new data for qualification. There is no accepted
 profile or measured CUDA speedup from this trial.

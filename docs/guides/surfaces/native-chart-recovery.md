@@ -18,12 +18,13 @@ Use a new directory outside the source. The original OBJ path is relative
 to the request. The checkpoint needs a matching batch receipt, valid
 positive energy, 1 to 200 iterations and a matching identity. The command
 checks the original digest, geometry, face order, checkpoint OBJ digest,
-UV orientation and contacts. It never starts a historical executable.
+UV orientation and contacts. It does not start a historical executable.
 
 Use `recovered/mesh.obj` in a [new SLIM recipe](native-disk.md) with
 `surface.seed` set to `existing`. The new solver starts from the recovered
-UV coordinates. It reconstructs its internal state. Verify metric quality
-and sample the CT again. This import does not authorize reuse of old PNG
+UV coordinates. It reconstructs its internal state. Examine metric quality.
+
+Sample the CT again. This import does not authorize reuse of old PNG
 tiles or validate a historical binary. The native OBJ limits apply.
 
 ## Recover completed historical PNG tiles
@@ -50,7 +51,9 @@ an `IDENTITY.json` file in its parent directory.
 
 Use trusted digests and the exact recorded canvas for each tile. The method
 requires a common CT identity, mapping, grid and historical sampler identity.
-It accepts up to 64 levels and 65,536 tiles. The command checks receipt and
+It accepts up to 64 levels and 65,536 tiles.
+
+The command checks receipt and
 payload hashes. It copies completed PNG, mask and mapping files to a new
 directory. It does not decode images, infer missing tiles or run the historical
 sampler. A successful copy leaves `coverage_verified` false. For new pixels,

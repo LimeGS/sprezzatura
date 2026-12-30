@@ -1196,6 +1196,26 @@ class GeneratedCommands(unittest.TestCase):
                 commands.wfrows_snapshot("p", "d", events=True)
             run.assert_not_called()
 
+    def test_catalogue_flags_and_log_defaults(self):
+        catalogue = json.loads((ROOT / "apps/native/catalogue.json").read_text())
+        flags = {
+            key
+            for entry in catalogue["commands"]
+            for key, option in entry["options"].items()
+            if option["type"] == "flag"
+        }
+        with patch.object(workflow, "run_words") as run:
+            commands.logs(output="job")
+            self.assertEqual(run.call_args.args[0], ["logs", "--output", "job"])
+            commands.logs(output="job", json=True, heartbeats=True)
+            self.assertEqual(
+                run.call_args.args[0],
+                ["logs", "--output", "job", "--json", "--heartbeats"],
+            )
+            with self.assertRaises(TypeError):
+                commands.logs(output="job", json="true")
+        self.assertEqual(flags, workflow._FLAGS)
+
     def test_options_become_command_words(self):
         seen = []
         with patch.object(
@@ -1325,13 +1345,29 @@ class GeneratedCommands(unittest.TestCase):
         with patch.object(
             workflow, "run_words", lambda words, check: seen.append(words)
         ):
-            commands.benchmark(output="bench_out", seconds=10, sheet_lock=True, keep=False)
+            commands.benchmark(
+                output="bench_out", seconds=10, sheet_lock=True, keep=False
+            )
             commands.benchmark(output="bench_keep", keep=True, solver_device="cuda:0")
         self.assertEqual(
             seen,
             [
-                ["benchmark", "--output", "bench_out", "--seconds", "10", "--sheet-lock"],
-                ["benchmark", "--output", "bench_keep", "--solver-device", "cuda:0", "--keep"],
+                [
+                    "benchmark",
+                    "--output",
+                    "bench_out",
+                    "--seconds",
+                    "10",
+                    "--sheet-lock",
+                ],
+                [
+                    "benchmark",
+                    "--output",
+                    "bench_keep",
+                    "--solver-device",
+                    "cuda:0",
+                    "--keep",
+                ],
             ],
         )
 

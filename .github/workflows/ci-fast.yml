@@ -45,6 +45,12 @@ jobs:
       - uses: ./.github/actions/runner-guard
         with:
           python-version: '3.12'
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install the documentation UI
+        run: npm ci --prefix tools/docs-ui --ignore-scripts --no-audit --no-fund
       - name: Select checks from the changed paths
         id: plan
         env:
@@ -66,8 +72,16 @@ jobs:
             make check-fast PYTHON=python -j4
           fi
           bash tests/integration/ci_workflows.sh
+      - name: Check the Issue 9 dictionary and writing rules
+        run: |
+          python -m pip install --require-hashes -r docs/requirements.txt
+          make docs-ste PYTHON=python
       - name: Check the C API reference
-        run: make docs-check
+        run: |
+          make docs-check
+          make docs-site PYTHON=python
+          node tools/docs-ui/node_modules/playwright/cli.js install --only-shell chromium
+          make docs-browser-test
       - name: Build and test the solver, CT sampler and CPU inference
         if: steps.plan.outputs.native == 'true'
         run: |

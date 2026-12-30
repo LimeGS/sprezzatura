@@ -58,7 +58,8 @@ private:
 }
 
 /// Run a command given as its words and a map of options. Each key is an option
-/// name without the leading dashes. Flag options take the value "true".
+/// name without the leading dashes. Only "online" and "once" accept "true" as a flag.
+/// Use the command-word overload for all other valueless flags.
 [[nodiscard]] inline Result run(const std::vector<std::string>& command,
                                 const std::map<std::string, std::string>& options) {
     auto words = command;

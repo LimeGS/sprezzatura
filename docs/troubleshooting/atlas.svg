@@ -1,0 +1,67 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 592 522" role="img" aria-labelledby="title desc">
+  <title id="title">Six reconstruction symptoms</title>
+  <desc id="desc">A jump across two sheets, a missing mask region, a stretched grid, an offset hitting a neighboring sheet, a displaced join and reversed normals.</desc>
+  <defs>
+    <rect id="panel" width="272" height="156" fill="#fff" stroke="#c1d0d3" rx="9"/>
+    <g id="layers" fill="none" stroke="#b5c7cd" stroke-width="16" stroke-linecap="round">
+      <path d="M26 73C92 36 170 100 246 62"/>
+      <path d="M26 127C92 90 170 154 246 116"/>
+    </g>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
+      <path fill="#155e69" d="M0 0L10 5 0 10Z"/>
+    </marker>
+    <marker id="alert" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="4" markerHeight="4" orient="auto-start-reverse">
+      <path fill="#a84413" d="M0 0L10 5 0 10Z"/>
+    </marker>
+    <pattern id="mask" patternUnits="userSpaceOnUse" width="18" height="18">
+      <rect width="16" height="16" rx="2" fill="#257985"/>
+    </pattern>
+  </defs>
+  <rect width="592" height="522" fill="#f0f5f7" rx="12"/>
+  <g font-family="Arial,sans-serif" font-weight="700" font-size="18" fill="#123941">
+    <g transform="translate(16 12)">
+      <use href="#panel"/><text x="17" y="30">A   Sheet jump</text>
+      <use href="#layers"/>
+      <g fill="none" stroke-width="4" stroke="#155e69">
+        <path d="M26 73Q64 53 111 66M167 128Q211 134 246 116"/>
+        <path d="M111 66C144 69 137 125 167 128" stroke="#a84413" stroke-dasharray="6 4"/>
+      </g>
+    </g>
+    <g transform="translate(304 12)">
+      <use href="#panel"/><text x="17" y="30">B   Missing samples</text>
+      <rect x="18" y="54" width="234" height="90" fill="url(#mask)"/>
+      <path d="M107 71H162V89H180V106H162V125H124V107H107Z" fill="#fff" stroke="#a84413" stroke-width="2" stroke-dasharray="5 4"/>
+    </g>
+    <g transform="translate(16 183)">
+      <use href="#panel"/><text x="17" y="30">C   Distortion</text>
+      <g stroke="#155e69" stroke-width="2.5" fill="none">
+        <path d="M22 50H250V137H22ZM22 79H133L250 64M22 108H133L250 93M51 50V137M80 50V137M109 50V137M133 50V137M167 50L182 73 182 102 167 137M205 50L225 67 225 96 205 137"/>
+        <path d="M133 79L182 73V102L133 108Z" fill="#fce3c4" stroke="#a84413"/>
+      </g>
+    </g>
+    <g transform="translate(304 183)">
+      <use href="#panel"/><text x="17" y="30">D   Excess depth</text>
+      <use href="#layers"/>
+      <g stroke="#155e69" stroke-width="4" fill="none">
+        <path d="M26 73C92 36 170 100 246 62"/>
+        <path d="M58 62L61 87M96 63L92 87" marker-end="url(#arrow)"/>
+        <path d="M171 75L166 128" stroke="#a84413" stroke-dasharray="6 3" marker-end="url(#alert)"/>
+      </g>
+    </g>
+    <g transform="translate(16 354)">
+      <use href="#panel"/><text x="17" y="30">E   Seam shift</text>
+      <g stroke="#155e69" stroke-width="4" fill="none">
+        <path d="M22 59Q70 87 122 64M22 82Q70 110 122 87M22 105Q70 133 122 110M150 86Q195 112 250 81M150 109Q195 135 250 104M150 132Q195 158 250 127"/>
+        <path d="M122 64L150 86M122 87L150 109M122 110L150 132" stroke="#a84413" stroke-dasharray="5 4"/>
+      </g>
+    </g>
+    <g transform="translate(304 354)">
+      <use href="#panel"/><text x="17" y="30">F   Reversed normals</text>
+      <g stroke="#155e69" stroke-width="4" fill="none">
+        <path d="M22 100Q130 69 250 100"/>
+        <path d="M45 94L36 56M94 87L90 48" marker-end="url(#arrow)"/>
+        <path d="M157 85L154 124M213 92L206 131" stroke="#a84413" marker-end="url(#alert)"/>
+      </g>
+    </g>
+  </g>
+</svg>

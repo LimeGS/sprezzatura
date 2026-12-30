@@ -4,6 +4,7 @@ Select the interface that produced the file or ran the job. Record the build and
 
 | Question | Reference |
 | --- | --- |
+| Which commands should I start with? | [Repository map, CLI tiers, and maturity](../getting-started/overview.md) |
 | Which options does a native command expose? | [Command catalogue](commands.md) and [workflow exit codes](../tutorials/native-workflow.md#interpret-process-results) |
 | Which values belong in a recipe or in the process environment? | [Native recipe fields](recipe.md) and [environment variables](environment.md) |
 | Which Python function or class do I call? | [Python signatures](python.md), [SDK selection](sdk.md#choose-an-entry-point) and [array operations](field-sdk.md) |

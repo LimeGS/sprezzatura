@@ -7,10 +7,12 @@ import ast
 import html
 import json
 import re
+import sys
 import textwrap
 from pathlib import Path
 from typing import Any
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from command_use import STAGES, USE
 from generate_commands import CATALOGUE, MODULE, ROOT, ident
 from parameter_reference import (

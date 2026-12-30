@@ -1,6 +1,8 @@
 # Pipeline notebooks
 
 Start with [one patch in nine steps](patch.ipynb).
+This directory holds the **portal calculation and local PHerc0139 exercises**.
+For the **six Colab and GPU whole-scroll workflows**, see [notebooks/README.md](../../notebooks/README.md).
 Each step compares the expected result with a failure in the [pipeline diagrams](../pipeline/README.md#follow-one-patch).
 Select a notebook to read the cells and download the file. The site does not run the cells.
 

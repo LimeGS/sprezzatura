@@ -39,10 +39,10 @@ make docs-site PYTHON=python
 
 The [build script](../tools/repo/docs_site.sh) runs the [C++20 preprocessor](../tools/repo/docs_site.cpp)
 in a temporary directory. It stages the guides, assets and [status archive](../records/status-history.md)
-for the [article converter](../python/sprezzatura/render_articles.py). Repository links use the checkout revision. The archive uses the
+for the [article converter](../python/sprezzatura/docs_tools/render_articles.py). Repository links use the checkout revision. The archive uses the
 [path map](../records/path-moves.csv) and pinned Git revisions for retired CLI and auxiliary files.
 
-The [reference generator](../python/sprezzatura/generate_reference.py) adds command pages and Python declarations to the staged tree.
+The [reference generator](../python/sprezzatura/docs_tools/generate_reference.py) adds command pages and Python declarations to the staged tree.
 It checks navigation coverage and marks pages with the build revision and editorial status.
 The script removes the temporary directory even if the build fails.
 

@@ -319,7 +319,9 @@ Path optional_cuda_solver(Args& args) {
     std::error_code error;
     const Path home=fs::canonical(self,error).parent_path();
     if (!error)
-        for (const Path& solver : {home/"paris4_wsm_ridge_global_cuda",
+        for (const Path& solver : {home/"sprezzatura-scroll-cuda",
+                                   home.parent_path()/"bin"/"sprezzatura-scroll-cuda",
+                                   home/"paris4_wsm_ridge_global_cuda",
                                    home.parent_path()/"bin"/"paris4_wsm_ridge_global_cuda"})
             if (fs::is_regular_file(solver,error) && ::access(solver.c_str(),X_OK)==0) return solver;
     return {};

@@ -4,7 +4,7 @@
 //
 // Reads SPZFIBR1 (`fibres.bin`), mmap'd Field A (`field.npy`), and mmap'd observed
 // mask (`observed.npy`), and writes SPZPAIR1 (`pairs_r14_filtered.bin`) targeting
-// `paris4_wsm_ridge_global_cuda` (note: post-rebalance weights may exceed 1.0f when
+// `sprezzatura-scroll-cuda` (note: post-rebalance weights may exceed 1.0f when
 // mo > 2*ms > 0; CUDA solver accepts any finite w > 0).
 
 #include "wsm_ridge_common.hpp"

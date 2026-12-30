@@ -980,7 +980,7 @@ Json bench_field_paris4_cuda(const BenchmarkOptions& o, const RunOptions& run, i
         const double pass_wall = seconds_since(tp0);
         if (exec.cancelled) break;
         if (exec.exit_code != 0) {
-            throw std::runtime_error("paris4_wsm_ridge_global_cuda --benchmark exited with status " +
+            throw std::runtime_error("sprezzatura-scroll-cuda --benchmark exited with status " +
                                      std::to_string(exec.exit_code) + ": " + trim(exec.output));
         }
 
@@ -990,7 +990,7 @@ Json bench_field_paris4_cuda(const BenchmarkOptions& o, const RunOptions& run, i
         while (std::getline(iss, line)) {
             if (line.rfind("BENCH ", 0) == 0) bench_line = line;
         }
-        check_runtime(!bench_line.empty(), "missing BENCH summary line from paris4_wsm_ridge_global_cuda");
+        check_runtime(!bench_line.empty(), "missing BENCH summary line from sprezzatura-scroll-cuda");
 
         double p_nodes = 0.0, p_iters = 0.0, p_rel = 0.0, p_setup = 0.0, p_pcg = 0.0;
         double p_vram = 0.0, p_stream = 0.0, p_eff = 0.0;
@@ -1002,11 +1002,11 @@ Json bench_field_paris4_cuda(const BenchmarkOptions& o, const RunOptions& run, i
                           parse_bench_kv(bench_line, "vram_gb", p_vram) &&
                           parse_bench_kv(bench_line, "stream_gbps", p_stream) &&
                           parse_bench_kv(bench_line, "est_eff_gbps", p_eff),
-                      "malformed BENCH line from paris4_wsm_ridge_global_cuda: " + bench_line);
+                      "malformed BENCH line from sprezzatura-scroll-cuda: " + bench_line);
         check_runtime(p_nodes == static_cast<double>(nodes) && p_iters >= 1.0 && p_iters <= 1e9 &&
                           p_pcg > 0.0 && p_setup >= 0.0 && p_rel >= 0.0 &&
                           p_vram >= 0.0 && p_stream >= 0.0 && p_eff >= 0.0,
-                      "invalid BENCH counters from paris4_wsm_ridge_global_cuda");
+                      "invalid BENCH counters from sprezzatura-scroll-cuda");
 
         setup_total_s += p_setup;
         pcg_total_s += p_pcg;
@@ -1630,7 +1630,7 @@ std::string benchmark(const BenchmarkOptions& o, const RunOptions& run) {
     }
     if (precond == "schwarz-cuda") {
         require(has_usable_cuda_solver(o),
-                "schwarz-cuda requires an executable --cuda-solver (paris4_wsm_ridge_global_cuda)");
+                "schwarz-cuda requires an executable --cuda-solver (sprezzatura-scroll-cuda)");
     }
     require(o.flattening == "fibre-slim" || o.flattening == "slim" ||
                 o.flattening == "cuda-slim" || o.flattening == "lscm",

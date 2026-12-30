@@ -29,6 +29,7 @@ Neither exercise establishes performance or accuracy on a complete roll.
 
 ## Choose what to learn next
 
+Read the [repository map, CLI tiers, and maturity](overview.md) to orient yourself in the checkout.
 Read the [operator manual](../operator/README.md) for daily tasks.
 Follow the [pipeline](../pipeline/README.md) to study intermediate products.
 Use the [scientific handbook](../science/README.md) to investigate assumptions.

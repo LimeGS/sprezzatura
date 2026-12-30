@@ -14,10 +14,15 @@ C or C++ host ───┴───────► libsprezzatura ────�
                                                           └── surface products
 Python Session ──────────► sprezzatura-native ─────────► prepared CPU solver
 Python field arrays ─────► libwf_solver or libwf_cuda ─► resident solve
+Multi-GPU runner ────────► tools/scroll/run_whole_scroll.sh ─► sprezzatura-scroll-cuda
 ```
 
 Arrows show call paths. The executable and shared library each link workflow code.
 The [native build](../../apps/native/CMakeLists.txt) compiles the command dispatcher in each target.
+
+The standalone whole-scroll tools live in [engine/src/scroll](../../engine/src/scroll/CMakeLists.txt) (`sprezzatura-scroll-cuda`, `sprezzatura-scroll-pairs`, `sprezzatura-scroll-audit`, and optional `sprezzatura-scroll-cpu`).
+The [run_whole_scroll.sh](../../tools/scroll/run_whole_scroll.sh) script runs them together.
+Core `sprezzatura` keeps zero compile-time or link-time CUDA dependencies.
 The shared library binds its own identity to receipts. The executable owns CLI signal handling.
 
 [Studio](../guides/studio/architecture.md) schedules work through a queue. The worker checks the assignment before execution.

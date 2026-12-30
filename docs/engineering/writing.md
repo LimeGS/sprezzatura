@@ -68,10 +68,10 @@ Automation can identify candidates for review. It cannot determine the intended 
 Use Python 3.12 in the [site environment](../api.md#build-the-documentation-site).
 Run `make docs-ste`. For an offline check, use `make docs-ste STE_PDF=/absolute/path/to/issue9.pdf`.
 If the file is absent, the tool reads the official PDF from ASD into memory.
-The [reader](../../python/sprezzatura/ste_dictionary.py) checks the document hash and the extraction result.
+The [reader](../../python/sprezzatura/docs_tools/ste_dictionary.py) checks the document hash and the extraction result.
 Keep the PDF and the dictionary outside Git.
 
-The [checker](../../python/sprezzatura/ste_audit.py) reads the first column of PDF pages 149 through 434.
+The [checker](../../python/sprezzatura/docs_tools/ste_audit.py) reads the first column of PDF pages 149 through 434.
 It retains the word forms, parts of speech and page numbers.
 The 2,198 rows include separate entries for different parts of speech.
 Row counts differ from the word counts in the introduction.
@@ -150,7 +150,7 @@ The PDF reader needs its `crypto` extra to open Issue 9. Use the pinned requirem
 
 1. Choose the owner. Update catalogue data for options, public headers for C and C++ and Python definitions for SDK signatures.
 2. Add a Markdown page to the [index](../README.md) and the [navigation](../../tools/docs-ui/navigation.yml) once.
-3. Examine the label in [the reference generator](../../python/sprezzatura/generate_reference.py). Mark studies, historical pages and proposals explicitly.
+3. Examine the label in [the reference generator](../../python/sprezzatura/docs_tools/generate_reference.py). Mark studies, historical pages and proposals explicitly.
 4. Use synthetic data in diagrams. Include alternative text and explain what the reader should compare.
 5. Examine the new path and its failure case. Preserve the previous URLs, test data and normative IDs.
 6. Run the commands below with the [site dependencies](../api.md#build-the-documentation-site) and the Linux workflow build.

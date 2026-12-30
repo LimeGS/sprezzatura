@@ -39,7 +39,7 @@ build/repo/docs-audit build/repo/docs-site build/repo/docs-audit-test:
 .PHONY: docs-examples docs-real-ct docs-notebooks docs-portal-test docs-serve docs-ste
 STE_PDF ?= build/ste/issue9.pdf
 docs-ste:
-	@$(PYTHON) python/sprezzatura/ste_audit.py "$(STE_PDF)"
+	@$(PYTHON) python/sprezzatura/docs_tools/ste_audit.py "$(STE_PDF)"
 docs-serve:
 	@test -f build/site/index.html || { echo "Run make docs-site first."; exit 1; }
 	@$(PYTHON) -m http.server "$(or $(PORT),8735)" --bind 127.0.0.1 --directory build/site
@@ -47,7 +47,7 @@ docs-examples:
 	@PYTHON="$(PYTHON)" bash tests/integration/docs_examples.sh "$(or $(BUILD),build/cpp)"
 docs-real-ct:
 	@test -n "$(OUT)" || { echo "Set OUT to a new private path outside Git."; exit 1; }
-	@$(PYTHON) python/sprezzatura/real_ct_preview.py --out "$(OUT)" --build "$(or $(BUILD),build/release)" $(if $(CT_SITE),--site "$(CT_SITE)")
+	@$(PYTHON) python/sprezzatura/docs_tools/real_ct_preview.py --out "$(OUT)" --build "$(or $(BUILD),build/release)" $(if $(CT_SITE),--site "$(CT_SITE)")
 docs-notebooks: docs-portal-test
 	@PYTHON="$(PYTHON)" bash tests/integration/docs_notebooks.sh "$(or $(BUILD),build/cpp)"
 docs-portal-test:

@@ -35,7 +35,7 @@ using Strings = std::vector<std::string>;
 std::set<std::string> executables() {
     std::set<std::string> names;
     const std::regex target(R"(^\s*add_executable\((sprezzatura[\w-]*)\s)");
-    for (const auto file : {"apps/native/CMakeLists.txt", "engine/src/nn/CMakeLists.txt"}) {
+    for (const auto file : {"apps/native/CMakeLists.txt", "engine/src/nn/CMakeLists.txt", "engine/src/scroll/CMakeLists.txt"}) {
         std::istringstream lines(read(file));
         for (std::string line; std::getline(lines, line);) {
             std::smatch match;

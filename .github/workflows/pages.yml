@@ -2,6 +2,8 @@ name: Documentation site
 
 # Publish docs/ and the engine API reference to https://limegs.github.io/sprezzatura/
 # after each push to main once SPREZZATURA_PAGES_READY is true and Settings -> Pages -> Source is "GitHub Actions".
+# Keep github.event.repository.private: it guards the self-hosted gpu-1 runner and studio/ (SRC-004)
+# and is enforced by tests/integration/ci_workflows.cpp.
 on:
   push:
     branches: [main]

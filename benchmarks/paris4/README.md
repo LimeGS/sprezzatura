@@ -1,5 +1,12 @@
 # Paris4 34.56 um experimental solver sources and evidence
 
+> **Promoted whole-scroll tools:** The reusable whole-scroll CUDA/CPU solvers,
+> `SPZPAIR1` pair filter, blind 3-turn audit harness, and multi-GPU runner moved
+> to `engine/src/scroll/` and `tools/scroll/run_whole_scroll.sh`. See
+> [docs/guides/field/native-whole-scroll-cuda.md](../../docs/guides/field/native-whole-scroll-cuda.md)
+> for current build and run instructions. This directory keeps historical Paris4
+> campaign evidence and `ribbon_schwarz.cpp`.
+
 This directory versions the C++20 sources, common headers, protocol notes,
 run logs and SHA-256 records from the Paris4 `34.56 um` winding-field
 campaign. Subdirectories correspond to the original local
@@ -286,12 +293,12 @@ and `field_range.json`) and Phase B (`extract`, multi-level `extract-sheet` +
 tiled `tifxyz` + optional `audit-surface`) via the CLI runner:
 
 ```sh
-benchmarks/paris4/run_whole_scroll.sh solve \
+tools/scroll/run_whole_scroll.sh solve \
   --plan <PLAN.json> --ct <scan.zarr/0> \
   --checkpoint <winding_surface_model_v3.pt> --checkpoint-sha256 <SHA256> \
   --out <run_dir> --devices 0,1,2,3 --superband-z 1024 --delete-raw-npz --resume
 
-benchmarks/paris4/run_whole_scroll.sh extract \
+tools/scroll/run_whole_scroll.sh extract \
   --run <run_dir> --levels auto:5 --z-band-planes 72 --z-overlap-planes 16 \
   --sheet-lock 1 --audit
 ```
@@ -333,7 +340,7 @@ build/benchmarks/paris4_wsm_ridge_global_cuda \
 
 Validate 1 or 3 extracted consecutive turns (plus optional CT, Z seams, and
 read-only external reference point clouds) with the standalone C++20 harness
-`benchmarks/paris4/validate_scroll_physical.cpp` (`--self-test` runs synthetic
+`engine/src/scroll/validate_scroll_physical.cpp` (`--self-test` runs synthetic
 positive and negative controls while preserving `NO_GO / BLOCKED` and
 `physical_registration = PENDING`):
 

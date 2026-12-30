@@ -23,7 +23,7 @@ Select the model workers with `--device`. Select the field solver with `--solver
 The CPU default is `amg`. For CUDA, the default is `schwarz-cuda` with a compatible external solver or `geometric` without one.
 
 To specify the external solver, use `--cuda-solver` or `SPREZZATURA_CUDA_SOLVER`.
-Otherwise the command looks for `paris4_wsm_ridge_global_cuda` beside the executable and in the adjacent `bin` directory.
+Otherwise the command looks for `sprezzatura-scroll-cuda` (or legacy `paris4_wsm_ridge_global_cuda`) beside the executable and in the adjacent `bin` directory.
 Use `--cuda-solver none` for the internal CUDA solver with `geometric` or `jacobi`.
 
 Without `--wsm`, the command marks `winding` as `SKIPPED`.

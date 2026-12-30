@@ -3,6 +3,7 @@ nav:
 - Get started:
   - README.md
   - getting-started/README.md
+  - getting-started/overview.md
   - tutorials/quick-start.md
   - tutorials/native-volume.md
   - tutorials/native-real-crop.md
@@ -46,6 +47,7 @@ nav:
     - guides/field/native-reconstruct.md
     - guides/field/native-recovery.md
     - guides/field/native-scroll.md
+    - guides/field/native-whole-scroll-cuda.md
     - guides/field/native-stream-verify.md
     - guides/field/native-sweeps.md
     - guides/field/native-winding-import.md

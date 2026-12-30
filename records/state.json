@@ -10971,5 +10971,48 @@
         "independent_diff_review": "Bulk Pre-Scale Diff Reviewer: Round 1 CHANGES_REQUESTED (production math PASS; test setup fixes requested), Round 2 APPROVE."
       }
     }
+  },
+  "scroll_stack_promotion_and_audit_fixes": {
+    "baseline_commit": "e091768d98a55ca2d91e47e103759fd97d9d0c09",
+    "branch": "chore/promote-scroll-stack-and-audit-fixes",
+    "decision": "NO_GO / BLOCKED",
+    "physical_review": "unassessed",
+    "physical_acceptance": false,
+    "promoted_sources": [
+      "engine/src/scroll/wsm_ridge_common.hpp",
+      "engine/src/scroll/wsm_ridge_bands.hpp",
+      "engine/src/scroll/wsm_ridge_ingest.hpp",
+      "engine/src/scroll/wsm_ridge_ext_cuda.cuh",
+      "engine/src/scroll/wsm_ridge_global_cuda.cu",
+      "engine/src/scroll/wsm_ridge_global.cpp",
+      "engine/src/scroll/fibres_to_r14_pairs.cpp",
+      "engine/src/scroll/validate_scroll_physical.cpp",
+      "tools/scroll/run_whole_scroll.sh"
+    ],
+    "new_docs": [
+      "docs/guides/field/native-whole-scroll-cuda.md",
+      "docs/getting-started/overview.md"
+    ],
+    "docs_tools_dir": "python/sprezzatura/docs_tools",
+    "path_moves_added": 26,
+    "verification": {
+      "ci_fast_ctest": "PASS (21/21 incl. scroll-pairs-selftest)",
+      "release_cuda_ctest": "PASS (110/111 initial + workflow-sdk-package PASS after staging; 2 skipped rc 77)",
+      "scroll_self_tests": "PASS (pairs, audit, cuda 14/14 controls on GTX 1660 sm_75)",
+      "scroll_cpu_cmake": "PASS (-DWF_SCROLL_CPU=ON)",
+      "benchmarks_compat_makefile": "PASS (paris4_wsm_ridge_global_cuda, paris4_validate_scroll_physical, paris4_wsm_ridge_global)",
+      "colab_workflow": "PASS (isolated CPU binary copy)",
+      "docs_and_specs": "PASS (spec-check, spec-selftest 20/20, docs-audit, docs-audit-test, docs-portal-test, docs-ui-test, docs_site.sh 330 articles, notebooks_test.sh, ci_workflows.sh, generate_commands.py --check)",
+      "ste_audit_our_docs": "0 new grammar hits across edited/added docs; 12 changed keys updated in ste-review.json",
+      "independent_diff_review": "APPROVE_WITH_MINOR_NOTES (0 critical, 0 important)",
+      "pre_existing_origin_main_failures": [
+        "tests/unit/paths_test.sh: 52 tracked files under benchmarks/turn_slim/*.py (non-turn_slim scan PASS)",
+        "tools/repo/sources.sh: active tree drift studio",
+        "make docs-check: undocumented members in engine/include/wf/chunk_index.hpp",
+        "make docs-ste: pre-existing ste-review.json drift in untouched docs",
+        "sdk-unit: 3 tests require numpy (absent in system python3.12)",
+        "cpu-package: requires clean committed tree"
+      ]
+    }
   }
 }

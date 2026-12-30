@@ -3673,9 +3673,9 @@ def benchmark(
     fibres_border: --fibres-border. Fibre window border in CT voxels. Default 16.
     fibres_batch: --fibres-batch. Fibre windows per batch. Default 4.
     fibres_precision: --fibres-precision. Fibre inference precision.
-    field_nodes: --field-nodes. XY node extent of synthetic field benchmark grid (defaults to 64 on CPU, 128 on libwf_cuda, 512 on paris4 CUDA MG-PCG).
-    preconditioner: --preconditioner. Field solver method (defaults to schwarz-cuda when paris4_wsm_ridge_global_cuda is available on CUDA, geometric on CUDA fallback, and amg on CPU).
-    cuda_solver: --cuda-solver. Optional path to paris4_wsm_ridge_global_cuda for mixed-precision CUDA MG-PCG field benchmarking, or none to force libwf_cuda.so.
+    field_nodes: --field-nodes. XY node extent of synthetic field benchmark grid (defaults to 64 on CPU, 128 on libwf_cuda, 512 on sprezzatura-scroll-cuda).
+    preconditioner: --preconditioner. Field solver method (defaults to schwarz-cuda when sprezzatura-scroll-cuda is available on CUDA, geometric on CUDA fallback, and amg on CPU).
+    cuda_solver: --cuda-solver. Optional path to sprezzatura-scroll-cuda for mixed-precision CUDA MG-PCG field benchmarking, or none to force libwf_cuda.so.
     scroll_iterations: --scroll-iterations. Assumed whole-scroll field solver iterations (defaults to 60 for amg, 40 for geometric, 5000 for jacobi, 16 for schwarz, 300 for schwarz-cuda).
     mesh_nodes: --mesh-nodes. XY node extent of synthetic mesh and SLIM grid. Default 64.
     sheet_lock: --sheet-lock. Include bounded CT sheet locking in the mesh stage.

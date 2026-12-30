@@ -492,7 +492,7 @@ _BENCHMARK: dict[str, tuple[str, str, str]] = {
     "cuda-solver": (
         "Executable path or `none`",
         "`SPREZZATURA_CUDA_SOLVER`, then adjacent or sibling `bin` executable if available",
-        "Set the path to `paris4_wsm_ridge_global_cuda` for `schwarz-cuda`. Use `none` with CUDA to select the internal solver.",
+        "Set the path to `sprezzatura-scroll-cuda` for `schwarz-cuda`. Use `none` with CUDA to select the internal solver.",
     ),
     "scroll-iterations": (
         "Integer from 1 to 1000000",

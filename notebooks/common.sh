@@ -55,7 +55,7 @@ inventory() (
 )
 runtime_pin() (
     local cli=$1 helper=$2 dir=${1%/*} file
-    for file in "$cli" "$helper" "$dir"/sprezzatura-{native,nn} "$dir"/paris4_wsm_ridge_global_cuda "$dir"/lib*.so*; do
+    for file in "$cli" "$helper" "$dir"/sprezzatura-{native,nn,scroll-cuda,scroll-pairs,scroll-audit} "$dir"/paris4_wsm_ridge_global_cuda "$dir"/lib*.so*; do
         [[ -e $file || -L $file ]] || continue
         [[ -f $file && ! -L $file ]] || fail "Invalid runtime file: $file"
         sha256sum -- "$file"
@@ -91,17 +91,16 @@ setup() {
         # Colab also accepts an unpacked source archive. Bind local joint builds
         # to C++/CMake sources only so prose/notebook edits do not bust binary caches.
         if [[ ${MULTI_TURN:-false} == true ]] || ! key=$(git rev-parse --short=12 HEAD 2>/dev/null); then
-            key=src-$(find CMakeLists.txt engine apps/native benchmarks/paris4 notebooks/fixtures.cpp notebooks/*.hpp -type f -print0 |
+            key=src-$(find CMakeLists.txt engine apps/native notebooks/fixtures.cpp notebooks/*.hpp -type f -print0 |
                 LC_ALL=C sort -z | xargs -0 sha256sum | sha256sum | cut -c1-16)
         fi
         key=$key-$(uname -m)-$tag-$slim
         cache=$DRIVE_ROOT/_cache/bin/$key
         local build=$PWD/build/colab-$key trust=$PWD/build/notebooks/$key.sha256
         local pin=${SPREZZATURA_CACHE_SHA256:-}
-        local files=(sprezzatura sprezzatura-native sprezzatura-nn fixtures libsprezzatura.so libwf_{ct,solver,geometry,qual}.so)
+        local files=(sprezzatura sprezzatura-native sprezzatura-nn sprezzatura-scroll-pairs sprezzatura-scroll-audit fixtures libsprezzatura.so libwf_{ct,solver,geometry,qual}.so)
         if [[ $cuda == ON ]]; then
-            files+=(libwf_cuda.so libwf_surface_cuda.so)
-            if [[ -f benchmarks/paris4/wsm_ridge_global_cuda.cu ]]; then files+=(paris4_wsm_ridge_global_cuda); fi
+            files+=(libwf_cuda.so libwf_surface_cuda.so sprezzatura-scroll-cuda)
         fi
         if [[ $slim == ON ]]; then files+=(libwf_cudss.so); fi
         if [[ -z $pin && -f $trust ]]; then pin=$(< "$trust"); fi
@@ -115,8 +114,8 @@ setup() {
                 [[ $(inventory "$cache") == "$pin" ]] || fail 'Untrusted Drive cache'
                 mkdir "$build"
                 (cd "$cache"; cp -- "${files[@]}" "$build/")
-                chmod +x "$build"/{sprezzatura,sprezzatura-native,sprezzatura-nn,fixtures}
-                if [[ -f $build/paris4_wsm_ridge_global_cuda ]]; then chmod +x "$build/paris4_wsm_ridge_global_cuda"; fi
+                chmod +x "$build"/{sprezzatura,sprezzatura-native,sprezzatura-nn,sprezzatura-scroll-pairs,sprezzatura-scroll-audit,fixtures}
+                if [[ -f $build/sprezzatura-scroll-cuda ]]; then chmod +x "$build/sprezzatura-scroll-cuda"; fi
             else
                 [[ ! -e $build ]] || fail "Remove incomplete build: $build"
                 local fe_args=()
@@ -145,16 +144,11 @@ setup() {
                     cuda_arch_args=(-DCMAKE_CUDA_ARCHITECTURES="$sm_cap")
                 fi
                 cmake -S . -B "$build" -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
-                    -DWF_WORKFLOW=ON -DWF_NN=ON -DWF_CT=ON -DWF_QUAL=ON -DWF_GEOMETRY=ON -DWF_CURL=ON \
+                    -DWF_WORKFLOW=ON -DWF_NN=ON -DWF_SCROLL=ON -DWF_CT=ON -DWF_QUAL=ON -DWF_GEOMETRY=ON -DWF_CURL=ON \
                     -DWF_CUDA="$cuda" -DWF_CUDSS="$slim" -DWF_CUDSS_ROOT="${CUDSS_ROOT:-}" \
                     "${cuda_arch_args[@]}" "${fe_args[@]}"
                 cmake --build "$build" --parallel "$(nproc)"
                 compile "$build" "$build/fixtures"
-                if [[ $cuda == ON && -f benchmarks/paris4/wsm_ridge_global_cuda.cu ]]; then
-                    "$nvcc_bin" -O3 -std=c++20 -arch=native -Ibenchmarks/paris4 \
-                        -Xcompiler "-Wall -Wextra -Werror -fopenmp" -lgomp -lpthread \
-                        benchmarks/paris4/wsm_ridge_global_cuda.cu -o "$build/paris4_wsm_ridge_global_cuda"
-                fi
                 local built
                 built=$(inventory "$build")
                 [[ -z $pin || $pin == "$built" ]] || fail 'Build differs from trusted pin'

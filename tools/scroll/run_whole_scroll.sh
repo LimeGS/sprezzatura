@@ -27,7 +27,7 @@ Phase A (`solve`):
   --checkpoint-sha256 <hex>     Trusted SHA-256 of checkpoint (or SPREZZATURA_WINDING_SHA256)
   --out <dir>                   Output run directory (required)
   --bin-dir <dir>               Directory containing sprezzatura and sprezzatura-nn (default: build/release)
-  --cuda-solver <path>          Path to paris4_wsm_ridge_global_cuda (default: <bin-dir>/paris4_wsm_ridge_global_cuda or build/benchmarks/paris4_wsm_ridge_global_cuda)
+  --cuda-solver <path>          Path to sprezzatura-scroll-cuda (default: <bin-dir>/sprezzatura-scroll-cuda, build/release/sprezzatura-scroll-cuda, or legacy paris4_wsm_ridge_global_cuda)
   --devices <csv>               CUDA device ordinals, e.g. 0 or 0,1,2,3 (default: 0)
   --superband-z <int>           Field planes per super-band for <2 TB peak disk (default: 0 = monolithic)
   --superband-halo <int>        Z overlap/halo in field planes between super-bands (default: 64)
@@ -79,6 +79,10 @@ resolve_bins() {
     fi
     if [[ -n $cuda_solver_in ]]; then
         CUDA_SOLVER=$(realpath -e "$cuda_solver_in") || fail "missing --cuda-solver: $cuda_solver_in"
+    elif [[ -x $bin_dir/sprezzatura-scroll-cuda ]]; then
+        CUDA_SOLVER=$(realpath -e "$bin_dir/sprezzatura-scroll-cuda")
+    elif [[ -x build/release/sprezzatura-scroll-cuda ]]; then
+        CUDA_SOLVER=$(realpath -e build/release/sprezzatura-scroll-cuda)
     elif [[ -x $bin_dir/paris4_wsm_ridge_global_cuda ]]; then
         CUDA_SOLVER=$(realpath -e "$bin_dir/paris4_wsm_ridge_global_cuda")
     elif [[ -x build/benchmarks/paris4_wsm_ridge_global_cuda ]]; then
@@ -188,7 +192,7 @@ cmd_solve() {
     [[ $grad_fp32 == 0 || $grad_fp32 == 1 ]] || fail "invalid --grad-fp32: $grad_fp32"
 
     resolve_bins "$bin_dir" "$cuda_solver_in"
-    [[ -n $CUDA_SOLVER && -x $CUDA_SOLVER ]] || fail "missing paris4_wsm_ridge_global_cuda"
+    [[ -n $CUDA_SOLVER && -x $CUDA_SOLVER ]] || fail "missing sprezzatura-scroll-cuda (or legacy paris4_wsm_ridge_global_cuda)"
     ct=$(realpath -e "$ct") || fail "missing CT: $ct"
     mkdir -p "$out"
     out=$(realpath -e "$out")

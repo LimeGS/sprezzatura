@@ -33,7 +33,7 @@ Use the coordinates of each mapped pixel to find it again in the original volume
 
 <div class="reader-paths" markdown="1">
 
-- [Get started](getting-started/README.md) Install a build and choose an example.
+- [Get started](getting-started/README.md) Install a build, read the [repository map and maturity](getting-started/overview.md), and choose an example.
 - [Operator manual](operator/README.md) Run a job and inspect a candidate sheet.
 - [Advanced operation](advanced/README.md) Select a solver, manage storage and tune the result.
 - [Reconstruction pipeline](pipeline/README.md) Follow the inputs and outputs of nine stages.
@@ -118,6 +118,7 @@ Start with the synthetic CPU example. The real crop requires a separate fixture.
 - [Extend the native workflow](engineering/extensions.md)
 - [Build, verify and hand off a change](engineering/verification.md)
 - [Get started](getting-started/README.md)
+- [Repository map, CLI tiers, and maturity](getting-started/overview.md)
 - [Documentation delivery plan](getting-started/delivery.md)
 - [Research status and qualification](qualification/README.md)
 - [Historical material](archive/README.md)
@@ -146,6 +147,7 @@ Tasks around the winding field.
 - [Winding input scale study](guides/field/winding-input.md)
 - [Native model worker](guides/field/native-networks.md)
 - [Native scroll planning and execution](guides/field/native-scroll.md)
+- [Whole-scroll CUDA solver and sub-2 TB workflow](guides/field/native-whole-scroll-cuda.md)
 - [Global sweeps over a prepared grid](guides/field/native-sweeps.md)
 - [Correct a winding field](guides/field/native-correction.md)
 - [Recover a historical winding field](guides/field/native-recovery.md)

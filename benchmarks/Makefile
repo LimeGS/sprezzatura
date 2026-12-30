@@ -67,16 +67,16 @@ SUITESPARSE_INC ?= /usr/include/suitesparse
 $(BIN)/paris4_ribbon_schwarz: benchmarks/paris4/ribbon_schwarz.cpp $(WORKFLOW) | $(BIN)
 	$(CXX) $(CPPFLAGS) -Ibenchmarks/paris4/ring34z33.Ym2tf6G7 -isystem $(EIGEN_INC) -isystem $(SUITESPARSE_INC) $(CXXFLAGS) -std=c++20 -ffp-contract=off -fopenmp "$<" $(WORKFLOW) -lcholmod $(LDLIBS) -lz -ldl -o "$@"
 
-# Opt-in global 3D geometric multigrid PCG + Huber solver (CPU OpenMP reference).
-$(BIN)/paris4_wsm_ridge_global: benchmarks/paris4/wsm_ridge_global.cpp benchmarks/paris4/wsm_ridge_common.hpp | $(BIN)
-	$(CXX) -Ibenchmarks/paris4 -isystem $(EIGEN_INC) -isystem $(SUITESPARSE_INC) $(CXXFLAGS) -std=c++20 -fopenmp "$<" -lcholmod -o "$@"
+# Opt-in global 3D geometric multigrid PCG + Huber solver (CPU OpenMP reference; source promoted to engine/src/scroll/).
+$(BIN)/paris4_wsm_ridge_global: engine/src/scroll/wsm_ridge_global.cpp engine/src/scroll/wsm_ridge_common.hpp | $(BIN)
+	$(CXX) -Iengine/src/scroll -isystem $(EIGEN_INC) -isystem $(SUITESPARSE_INC) $(CXXFLAGS) -std=c++20 -fopenmp "$<" -lcholmod -o "$@"
 
-# Opt-in CUDA global 3D geometric multigrid PCG + Huber solver (libcudart only).
+# Opt-in CUDA global 3D geometric multigrid PCG + Huber solver (libcudart only; source promoted to engine/src/scroll/).
 NVCC ?= $(if $(wildcard /usr/local/cuda/bin/nvcc),/usr/local/cuda/bin/nvcc,nvcc)
 CUDA_ARCH ?= -arch=native
-$(BIN)/paris4_wsm_ridge_global_cuda: benchmarks/paris4/wsm_ridge_global_cuda.cu benchmarks/paris4/wsm_ridge_common.hpp benchmarks/paris4/wsm_ridge_bands.hpp benchmarks/paris4/wsm_ridge_ingest.hpp benchmarks/paris4/wsm_ridge_ext_cuda.cuh | $(BIN)
-	$(NVCC) -O3 -std=c++20 $(CUDA_ARCH) -Ibenchmarks/paris4 -Xcompiler "-Wall -Wextra -Werror -fopenmp" -lgomp -lpthread "$<" -o "$@"
+$(BIN)/paris4_wsm_ridge_global_cuda: engine/src/scroll/wsm_ridge_global_cuda.cu engine/src/scroll/wsm_ridge_common.hpp engine/src/scroll/wsm_ridge_bands.hpp engine/src/scroll/wsm_ridge_ingest.hpp engine/src/scroll/wsm_ridge_ext_cuda.cuh | $(BIN)
+	$(NVCC) -O3 -std=c++20 $(CUDA_ARCH) -Iengine/src/scroll -Xcompiler "-Wall -Wextra -Werror -fopenmp" -lgomp -lpthread "$<" -o "$@"
 
-# Opt-in blind 3-turn physical validation and audit harness (C++20, zero Python).
-$(BIN)/paris4_validate_scroll_physical: benchmarks/paris4/validate_scroll_physical.cpp benchmarks/paris4/wsm_ridge_common.hpp $(WORKFLOW) | $(BIN)
-	$(CXX) $(CPPFLAGS) -Ibenchmarks/paris4 $(CXXFLAGS) -std=c++20 -fopenmp "$<" $(WORKFLOW) $(LDLIBS) -lz -ldl -o "$@"
+# Opt-in blind 3-turn physical validation and audit harness (C++20, zero Python; source promoted to engine/src/scroll/).
+$(BIN)/paris4_validate_scroll_physical: engine/src/scroll/validate_scroll_physical.cpp engine/src/scroll/wsm_ridge_common.hpp $(WORKFLOW) | $(BIN)
+	$(CXX) $(CPPFLAGS) -Iengine/src/scroll $(CXXFLAGS) -std=c++20 -fopenmp "$<" $(WORKFLOW) $(LDLIBS) -lz -ldl -o "$@"

@@ -4,7 +4,8 @@ The [local workflow check](../tests/integration/colab_workflow.sh) runs the Bash
 It checks synthetic CT and imported predictions, early convergence, pause and refusal of altered inputs.
 It does not run Colab, Drive or a trained model.
 
-This directory holds interactive Jupyter and Google Colab notebooks for scroll surface reconstruction.
+This directory holds **Colab and GPU execution workflows** (`%%bash` cells with Google Drive storage).
+For the **portal calculation and local PHerc0139 exercises**, use [docs/notebooks/README.md](../docs/notebooks/README.md).
 Each notebook uses controlled English documentation adapted from ASD-STE100 Issue 9 and the [project glossary](../docs/glossary.md).
 
 - **Colab GPU notebooks (`00_end_to_end/` to `03_surfaces/`):** These 6 notebooks use `%%bash` cells in a Colab or Jupyter kernel.

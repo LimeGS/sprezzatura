@@ -11014,5 +11014,22 @@
         "cpu-package: requires clean committed tree"
       ]
     }
+  },
+  "studio_native_mesh_refactor": {
+    "branch": "feat/studio-native-mesh-extractor-flattener",
+    "baseline": "111e061",
+    "studio_commit": "d198359",
+    "studio_tree": "586c14794d0ef962b29f09b16f1c7cf97c0b222f",
+    "scope": "Keep /mesh-extractor and /mesh-flattener screens; remove winding-field Python CLI usage; route extraction and flattening solely through native C++ sprezzatura.",
+    "verification": {
+      "generate_client_check": "PASS",
+      "wiki_check": "PASS",
+      "ruff_check": "PASS",
+      "ruff_format_check": "301/302 already formatted (only untouched frozen packages/contracts/studio_contracts/zarr2.py unformatted)",
+      "web_checks": "PASS (typecheck, prettier format:check, 54/54 unit tests, vite build)",
+      "pytest_full": "PASS on all tests incl. test_real_cpp_extract_then_mesh_flatten_end_to_end and test_mesh_extract_runner.py against matching CPU sprezzatura + libwf_solver.so build; 1 host-env failure: tests/unit/test_service_profiles.py::test_frozen_requirements_and_selected_modules (FileNotFoundError: uv)",
+      "independent_diff_review": "PENDING"
+    },
+    "physical_acceptance": false
   }
 }

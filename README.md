@@ -12,7 +12,7 @@
 [![Docs: ASD-STE100](https://img.shields.io/badge/docs-ASD--STE100-6E40C9)](docs/specification.md)
 [![License: MIT](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 
-[Documentation portal](docs/README.md) · [Operator manual](docs/operator/README.md) · [Pipeline](docs/pipeline/README.md) · [Reference](docs/ref/README.md) · [One Field](#one-field-every-sheet) · [Spiral Fit vs. Sprezzatura](#use-it-instead-of-or-with-spiral-fit) · [Pipeline](#how-the-pipeline-works) · [Measured Speed](#measured-speed-and-quality) · [Documentation](#quick-start)
+[One Field](#one-field-every-sheet) · [Spiral Fit vs. Sprezzatura](#use-it-instead-of-or-with-spiral-fit) · [Pipeline](#how-the-pipeline-works) · [Measured Speed](#measured-speed-and-quality) · [Documentation](#quick-start)
 
 </div>
 
@@ -23,7 +23,7 @@ Solve one continuous **winding field** across the scan, then extract many sheets
 
 | **One field, many sheets** | **Native C++20 and CUDA speed** | **Standalone or `villa` companion** |
 | :--- | :--- | :--- |
-| Estimate `W(x, y, z)` once over the volume. Extract single levels, full turns, or stitched multi-turn sheets from that field. | Run WSM v3 **5.1× faster** on RTX 5090, solve 3D fields **35.6× faster** on GPU, and solve SLIM **23–42× faster**. Core runs need zero Python. | Run end to end in one C++20 binary. Export crossings to `villa` spiral fit or `TIFXYZ` stacks to [`sprezzatura-ink`](https://github.com/LimeGS/sprezzatura-ink). |
+| Estimate `W(x, y, z)` once over the volume. Extract single levels, full turns, or stitched multi-turn sheets from that field. | Run WSM v3 **5.1× faster**, trace fibres **up to 3× faster**, solve 3D fields **35.6× faster**, and solve SLIM **23–42× faster**. Pure C++, zero Python. | Run end to end in one C++20 binary. Export crossings to `villa` spiral fit or `TIFXYZ` stacks to [`sprezzatura-ink`](https://github.com/LimeGS/sprezzatura-ink). |
 
 <div align="center">
 

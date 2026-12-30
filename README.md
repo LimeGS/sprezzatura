@@ -151,42 +151,30 @@ Follow the [calibrated CT workflow](docs/tutorials/native-volume.md) for full re
 
 All numbers below come from recorded benchmarks on pinned revisions and datasets.
 
-### Flattening against CPU Flatboi (10× faster end to end)
+| Area | Stage (hardware) | Baseline | Sprezzatura | Speedup |
+| :--- | :--- | ---: | ---: | ---: |
+| **Fibre inference** | Qual V2 probability, 128³ FP32 (A100) | 63 ms per window (PyTorch) | **48 ms per window** | **1.31×** |
+| **Fibre inference** | Qual V2 ridge tracing, 128³ FP32 (A100) | 186 ms per window (PyTorch) | **64 ms per window** | **2.91×** |
+| **Fibre inference** | Qual 64³ tiled CPU, 4 threads (EPYC 9V74) | 10.10 s (prior build) | **1.16 s** | **8.71×** |
+| **WSM inference** | WSM v3 192³ stream, 27 windows (RTX 5090) | 1.06 win per s (FP32) | **1.85 win per s** (fused BF16) | **1.75×** |
+| **WSM inference** | WSM v2 192³ BF16, 4 windows (A100) | 0.64 s (cuBLAS attn) | **0.32 s** (cuDNN fused attn) | **2.00×** |
+| **WSM inference** | Winding 32³ tiled CPU, 4 threads (EPYC 9V74) | 2.37 s (prior build) | **0.34 s** | **7.04×** |
+| **SLIM solving** | Solver only, 18,432 faces FP64 (NVIDIA L4) | 7.46–20.39 s (CPU Flatboi) | **0.18–0.89 s** (CUDA SLIM) | **23–42×** |
+| **SLIM solving** | Prepare, flatten, save, 18,432 faces (L4) | 12.19–23.39 s (CPU Flatboi) | **1.12–2.33 s** (CUDA SLIM) | **10.0–10.8×** |
+| **SLIM solving** | Native CPU SLIM, 55k faces FP64 (i7-6700K) | 388–773 ms (prior CPU) | **103–186 ms** (AVX2 + FMA) | **3.77–4.15×** |
 
-In historical CLI benchmarks, CUDA SLIM on an NVIDIA L4 finished each 18,432-face crop in **one tenth of the CPU time**.
-Both backends used the same storage improvements and preserved every face and source coordinate with zero inverted triangles.
+- **Parity:** CUDA SLIM matches CPU Flatboi within `0.000025 µm` with zero inverted triangles, and native Qual V2 matches 99.63% of FP32 bytes.
+- **Mesh extraction on CPU:** Native Surface Nets runs **10.34× faster** on a 4-core i7-6700K (`247.1 ms` to `23.89 ms`; [performance audit](docs/explanation/surface-extraction-flattening-performance.md)).
+- **Drift reduction:** In [12 synthetic tests](docs/guides/field/native-correction.md#drift-on-synthetic-fibres), eight met the gain criteria and cut median fibre drift by **67–92%**.
 
-| Crop | Flatboi on CPU | CUDA SLIM on L4 | Speedup |
-| :--- | ---: | ---: | ---: |
-| PHerc 1447 | 12.185 s | **1.124 s** | **10.84×** |
-| PHerc 0306B | 23.389 s | **2.334 s** | **10.02×** |
+<details>
+<summary><b>Benchmark methodology, per-crop numbers, and scope limits</b></summary>
 
-Flat corner coordinates differed by at most `0.000025 µm`, and both solvers hit the 200-step limit on the native PHerc 0306B mesh.
-The SLIM solver alone ran **23–42× faster** across four combinations of crop and starting mesh.
-These [recorded measurements](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda.md#measured-results-2026-12-10-colab-l4) use median wall times from three warm runs with one CPU solver thread.
-The timings exclude startup, CT sampling, and TIFXYZ export, and [whole-scroll performance remains unmeasured](docs/migration/slim.md#recorded-l4-runs).
+- **SLIM solving (NVIDIA L4):** PHerc 1447 ran in `1.124 s` vs `12.185 s` (`10.84×`), and PHerc 0306B ran in `2.334 s` vs `23.389 s` (`10.02×`). Both runs used three warm medians with one CPU thread, excluding startup, CT sampling, and TIFXYZ export. Both solvers reached the 200-step limit on native PHerc 0306B. See [recorded L4 measurements](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda.md#measured-results-2026-12-10-colab-l4) and [L4 scope limits](docs/migration/slim.md#recorded-l4-runs). Whole-scroll performance remains unmeasured.
+- **Fibre and WSM inference (`sprezzatura-nn`):** A100 Qual V2 runs used retired weights on 16 PHerc 175A windows (also `38 ms` vs `48 ms` in BF16). The native worker found [56,432 ridge points](docs/guides/field/native-networks.md#the-published-v2-checkpoint) vs 56,693 in PyTorch for an unknown reason. A100 WSM v2 runs matched PyTorch BF16 (`0.32 s` vs `0.33–0.36 s`, `0.1 s` uncertainty). RTX 5090 WSM v3 mean wall time fell from `35.08 s` to `24.33 s` ([STATUS.md](docs/migration/STATUS.md)). EPYC 9V74 runs used bit-exact CPU BF16 emulation ([CPU measurements](docs/guides/field/native-networks.md#cpu-measurements)). Use [compatible, independently pinned weights](docs/guides/field/native-networks.md) for current runs.
+- **Synthetic drift correction:** Four of the 12 tests held 29 fibres each, below the minimum of 30. These tests check internal consistency only, and physical sheet identity requires real scans.
 
-### Fibre detection against PyTorch (3× faster ridge tracing)
-
-Both workers ran Qual V2 in FP32 on the same NVIDIA A100 across 16 windows from PHerc 175A.
-
-| Stage | PyTorch | Native `sprezzatura-nn` | Speedup |
-| :--- | ---: | ---: | ---: |
-| Fibre probability inference | 63 ms per window | **48 ms per window** | **1.31×** |
-| Fibre ridge point tracing | 186 ms per window | **64 ms per window** | **2.91×** |
-
-Probability bytes matched exactly for **99.63%** of samples, and the remaining bytes differed by one level.
-The [native worker found 56,432 ridge points](docs/guides/field/native-networks.md#the-published-v2-checkpoint), while PyTorch found 56,693, for an unknown reason.
-These measurements used retired Qual V2 weights.
-For current runs, use [compatible, independently pinned weights](docs/guides/field/native-networks.md), because no replacement weights have production qualification.
-
-### Drift reduction after fibre correction (67–92% lower median drift)
-
-One papyrus fibre should follow one physical sheet.
-Sprezzatura uses one subset of fibres to correct the winding field and a held-out subset to test the result.
-In [12 synthetic tests](docs/guides/field/native-correction.md#drift-on-synthetic-fibres), eight tests met the gain criteria and cut median drift by **67–92%**.
-The other four tests contained 29 held-out fibres each, below the minimum threshold of 30.
-These tests measure internal consistency only, so physical sheet identity and ink accuracy require separate evidence from real scans.
+</details>
 
 ---
 

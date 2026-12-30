@@ -10054,6 +10054,20 @@
           "check_fast": "FAIL at first check sources (active tree drift studio, pre-existing on origin/main 4ee1117 from 86e5c3e/286d999 modifying studio/ without refreshing provenance/studio.json); checks after sources not reached"
         },
         "independent_diff_review": "Phase Calibration v2.1 Diff Reviewer: APPROVE (all 3 Major findings and requested Minor fixes resolved and rechecked; non-blocking trade-offs recorded)"
+      },
+      "sheet_extract_vast_perf_robustness": {
+        "decision": "NO_GO / BLOCKED",
+        "physical_registration": "PENDING",
+        "physical_acceptance": false,
+        "branch": "fix/sheet-extract-vast-perf-robustness",
+        "baseline_commit": "153d44d",
+        "summary": "Implemented four Vast.ai extraction robustness and performance fixes without weakening verification checks: (1) row-striped VRAM-bounded CUDA rasterization (65% free VRAM capped at 2 GiB, WF_CUDA_RAST_MAX_VRAM_BYTES) with automatic CPU strip OOM fallback and non-OOM rethrow; (2) early atomic phase_calibration.lattice_out bundle publication via transaction::Staging immediately after calibrate_field_phase_3d() with lattice mutual-exclusion, existing-path rejection, and component-wise output path-overlap guard; (3) multi-core CPU scaling (surface_thread_cap raised 16->64 with WF_SURFACE_THREADS up to 128 across render.cpp, sheet_extract.cpp, mesh.cpp, slim_cpu.cpp, surface_solver.cpp; parallel ChunkMinMaxIndex::update_from_slab, coarse subsampling, ensure_grid_chunks, and tile slice copy; cached ScrollSpatialIndex with conservative active_raw_w_range culling including max_shift_sheets; RAM-scaled BrickSampler::SharedCache with WF_BRICK_CACHE_MB; Stage-2 slab grain 4096->1024; parallel render.cpp validate_grid, deterministic row-reduced metadata, to_physical, and kTileBatch=256 while preserving plane() readback and verify_tifxyz()); (4) area-based barrel width (total_area_3d/d_z clamped [0.25, 2.0]*w_cyl) and guarded closed-form long-double anisotropic (s_u, s_v) Symmetric Dirichlet pre-scaling on Tier-2 Tutte seeds for uv and apex_uv. Hardened all three new strtoull env-var parsers with digit-first validation.",
+        "tests": {
+          "release_cuda_and_unit_tests": "PASS (Release + CUDA 13.5 sm_75, -DWF_WERROR=ON, 0 warnings; ctest 9/9 in 28.48 s: workflow-arrays 0.02 s, workflow-fetch 0.13 s, workflow-mesh 0.14 s, workflow-slim_cpu 0.10 s, workflow-render 3.17 s, workflow-turn 0.35 s, workflow-sheet_extract 21.53 s [control1-control17], workflow-multi_turn 1.32 s, workflow-surface_cuda 1.71 s; ct_test CT_TEST_OK; WF_SURFACE_THREADS=32 workflow_render_test RENDER_T32_OK)",
+          "docs_spec_bench_checks": "PASS (spec-check, spec-selftest 20 tests, docs-audit 0 errors / 43 advisory findings, docs-audit-test, bench-check); docs-check (Doxygen) reported 0 errors in sheet_extract.hpp / lattice_out_path and failed only on pre-existing undocumented symbols in surface_cuda.h, benchmark.hpp, chunk_index.hpp, observations.hpp",
+          "check_fast": "FAIL at first check sources (active tree drift studio, pre-existing on origin/main 153d44d from 86e5c3e/286d999 modifying studio/ without refreshing provenance/studio.json); checks after sources not reached"
+        },
+        "independent_diff_review": "Round 1 (Independent Scientific Diff Reviewer): CHANGES_REQUESTED (0 critical, 0 data races, 0 math defects; 3 Important hardening items + actionable Nits resolved). Round 2 (Round 2 Scientific Diff Reviewer): APPROVE."
       }
     }
   }

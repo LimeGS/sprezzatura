@@ -8,6 +8,7 @@
 #include <dlfcn.h>
 
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -21,6 +22,87 @@ namespace {
 
 void check(bool cond, const std::string& msg) {
     if (!cond) throw std::runtime_error("surface_cuda_test: " + msg);
+}
+
+struct EnvGuard {
+    std::string key;
+    bool had_old = false;
+    std::string old_val;
+    explicit EnvGuard(const char* k, const char* v) : key(k) {
+        if (const char* prev = std::getenv(k)) {
+            had_old = true;
+            old_val = prev;
+        }
+        if (v) ::setenv(k, v, 1);
+        else ::unsetenv(k);
+    }
+    ~EnvGuard() {
+        if (had_old) ::setenv(key.c_str(), old_val.c_str(), 1);
+        else ::unsetenv(key.c_str());
+    }
+};
+
+std::pair<Mesh, std::vector<Vec>> make_jagged_holed_tall_scroll() {
+    // 60 mm tall x 18 mm wide curved scroll strip with deep sawtooth left/right cracks
+    // (sum_xy_arc > 5 * w_cyl) and an internal hole forcing Tier-2 barrel-rectangle Tutte.
+    constexpr int ny = 85;
+    constexpr int nx = 29;
+    constexpr double r_base = 9000.0;
+    constexpr double h_um = 60000.0;
+    constexpr double w_um = 18000.0;
+    constexpr double dth_total = w_um / r_base;
+    Mesh m;
+    std::vector<Vec> nrm;
+    std::vector<int> vid(static_cast<std::size_t>(ny * nx), -1);
+    for (int y = 0; y < ny; ++y) {
+        const double v = static_cast<double>(y) / static_cast<double>(ny - 1);
+        const double z = v * h_um;
+        const int tooth = (y % 2 == 0) ? 0 : 4;
+        const int x_lo = tooth;
+        const int x_hi = nx - 1 - tooth;
+        for (int x = 0; x < nx; ++x) {
+            if (x < x_lo || x > x_hi) continue;
+            if (y >= 37 && y <= 46 && x >= 11 && x <= 17) continue;  // internal hole
+            const double u = static_cast<double>(x) / static_cast<double>(nx - 1);
+            const double th = (u - 0.5) * dth_total;
+            const double r = r_base + 120.0 * std::sin(2.0 * 3.14159265358979323846 * v);
+            vid[static_cast<std::size_t>(y * nx + x)] = static_cast<int>(m.vertices.size());
+            m.vertices.push_back({r * std::cos(th), r * std::sin(th), z});
+            const double nxv = std::cos(th), nyv = std::sin(th);
+            nrm.push_back({nxv, nyv, 0.0});
+        }
+    }
+    for (int y = 0; y + 1 < ny; ++y) {
+        for (int x = 0; x + 1 < nx; ++x) {
+            const int a = vid[static_cast<std::size_t>(y * nx + x)];
+            const int b = vid[static_cast<std::size_t>(y * nx + x + 1)];
+            const int c = vid[static_cast<std::size_t>((y + 1) * nx + x + 1)];
+            const int d = vid[static_cast<std::size_t>((y + 1) * nx + x)];
+            if (a >= 0 && b >= 0 && c >= 0) {
+                m.faces.push_back({static_cast<std::size_t>(a), static_cast<std::size_t>(b), static_cast<std::size_t>(c)});
+            }
+            if (a >= 0 && c >= 0 && d >= 0) {
+                m.faces.push_back({static_cast<std::size_t>(a), static_cast<std::size_t>(c), static_cast<std::size_t>(d)});
+            }
+        }
+    }
+    // Compact away any isolated tip vertices so the mesh is a clean 2-manifold with 1 internal hole.
+    std::vector<int> remap(m.vertices.size(), -1);
+    std::vector<Vec> cv;
+    std::vector<Vec> cn;
+    for (auto& f : m.faces) {
+        for (std::size_t& vi : f) {
+            if (remap[vi] < 0) {
+                remap[vi] = static_cast<int>(cv.size());
+                cv.push_back(m.vertices[vi]);
+                cn.push_back(nrm[vi]);
+            }
+            vi = static_cast<std::size_t>(remap[vi]);
+        }
+    }
+    m.vertices = std::move(cv);
+    nrm = std::move(cn);
+    return {std::move(m), std::move(nrm)};
 }
 
 struct SynData {
@@ -260,6 +342,66 @@ int main(int argc, char** argv) {
                                             g_cpu.normals.data[3 * i + 2] - g_gpu.normals.data[3 * i + 2]);
             check(d_xyz < 1e-8 && d_nrm < 1e-8, "GPU raster interpolation mismatch");
         }
+    }
+
+    // 6a. Multi-strip GPU rasterize parity (force >= 5 row strips via VRAM budget env var).
+    {
+        const std::size_t h_r = g_gpu.mask.shape[0];
+        const std::size_t w_r = g_gpu.mask.shape[1];
+        check(h_r >= 6, "multi-strip GPU raster fixture too short to exercise >= 5 strips");
+        const std::size_t strip_rows_cap = std::max<std::size_t>(1, h_r / 6);
+        const std::size_t cap_bytes = w_r * 60ULL * strip_rows_cap;
+        const std::string cap_str = std::to_string(cap_bytes);
+        EnvGuard eg("WF_CUDA_RAST_MAX_VRAM_BYTES", cap_str.c_str());
+        const auto g_striped = rasterize_smooth_grid(m_fa_cpu, dome_n, 25.0, 67'108'864, &plugin_path);
+        check(g_striped.mask.shape == g_gpu.mask.shape, "multi-strip GPU raster shape mismatch");
+        for (std::size_t i = 0; i < g_gpu.mask.data.size(); ++i) {
+            check(g_striped.mask.data[i] == g_gpu.mask.data[i], "multi-strip GPU raster mask mismatch");
+            if (g_gpu.mask.data[i] > 0.0) {
+                for (std::size_t d = 0; d < 3; ++d) {
+                    check(g_striped.xyz.data[3 * i + d] == g_gpu.xyz.data[3 * i + d],
+                          "multi-strip GPU raster xyz not bit-exact");
+                    check(g_striped.normals.data[3 * i + d] == g_gpu.normals.data[3 * i + d],
+                          "multi-strip GPU raster normal not bit-exact");
+                }
+            }
+        }
+    }
+
+    // 6b. Automatic CPU OOM fallback (WF_CUDA_RAST_MAX_VRAM_BYTES=0).
+    {
+        EnvGuard eg("WF_CUDA_RAST_MAX_VRAM_BYTES", "0");
+        const auto g_fb = rasterize_smooth_grid(m_fa_cpu, dome_n, 25.0, 67'108'864, &plugin_path);
+        check(g_fb.mask.shape == g_cpu.mask.shape, "CPU OOM fallback raster shape mismatch");
+        for (std::size_t i = 0; i < g_cpu.mask.data.size(); ++i) {
+            check(g_fb.mask.data[i] == g_cpu.mask.data[i], "CPU OOM fallback mask mismatch");
+            if (g_cpu.mask.data[i] > 0.0) {
+                for (std::size_t d = 0; d < 3; ++d) {
+                    check(g_fb.xyz.data[3 * i + d] == g_cpu.xyz.data[3 * i + d],
+                          "CPU OOM fallback xyz not bit-exact vs CPU");
+                    check(g_fb.normals.data[3 * i + d] == g_cpu.normals.data[3 * i + d],
+                          "CPU OOM fallback normal not bit-exact vs CPU");
+                }
+            }
+        }
+    }
+
+    // 6c. GPU PCG jagged-border holed tall scroll strip (turn_-0082 torture test).
+    {
+        EnvGuard eg("WF_GPU_SLIM_PCG", "1");
+        auto [jm, jn] = make_jagged_holed_tall_scroll();
+        FibreAlignOptions jfa;
+        jfa.iterations = 150;
+        jfa.rtol = 1e-5;
+        jfa.align_weight = 0.0;
+        jfa.umbilicus = {{0.0, 0.0, -1000.0}, {0.0, 0.0, 61000.0}};
+        jfa.cuda_surface = plugin_path;
+        jfa.precision = "fp64";
+        const auto jrep = flatten_fibre_aligned(jm, jn, jfa);
+        check(jrep.components == 1 && jrep.flipped_faces == 0 && jrep.stretch_median < 0.20,
+              "GPU PCG jagged tall holed scroll failed: comps=" + std::to_string(jrep.components) +
+                  " flips=" + std::to_string(jrep.flipped_faces) +
+                  " med=" + std::to_string(jrep.stretch_median));
     }
 
     // 7. End-to-end production extract-sheet GPU test (on-disk NPY field + CT + target_level + surface_cuda)

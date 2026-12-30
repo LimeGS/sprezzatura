@@ -852,7 +852,7 @@ void device(const Path& path, Mesh& mesh, std::size_t edges, wf_slim_input_v1 in
 SlimReport refine(Mesh& mesh, std::size_t iterations, double rtol, const Path* library) {
     require(iterations > 0 && iterations <= 10'000 && rtol >= 0 && rtol < 1 &&
             std::isfinite(rtol), "invalid SLIM iteration budget or relative tolerance");
-    detail::ScopedPool slim_pool(16);
+    detail::ScopedPool slim_pool;
     const auto chart = detail::check_chart_details(mesh, false, &slim_pool);
     GeometryTerms terms(mesh, &slim_pool);
     Mesh output = mesh;

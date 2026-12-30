@@ -271,6 +271,7 @@ struct PhaseCalibrationOptions {
     std::vector<PhaseAnchor> anchors;  ///< Optional explicit 3D geometric anchor constraints fixing absolute integer turn identity independently of ink.
     std::string unanchored_policy = "extrapolate";  ///< Handling of components without physical anchors: "extrapolate", "zero" (zeroes driving weights on unanchored components; yields delta_phi=0 if none are anchored, smoothly extends anchored components in mixed volumes), or "fail".
     Path lattice_path;  ///< Optional frozen phase_lattice.json bundle path to load instead of re-solving.
+    Path lattice_out_path;  ///< Optional directory where the solved phase lattice bundle is published atomically immediately after calibration.
     bool save_lattice = false;  ///< Write frozen phase-lattice array files and phase_lattice.json manifest into the output directory.
 };
 

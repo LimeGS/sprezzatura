@@ -176,7 +176,7 @@ void decode(const Path& path, Size s, T padding, Visit visit) {
     }
     require(total == fs::file_size(path) && h == header(s, sizeof(T) == 1, lengths),
             "TIFF dimensions, offsets, tags or length mismatch");
-    constexpr Index kTileBatch = 64;
+    constexpr Index kTileBatch = 256;
     if (lengths.size() < 4 || detail::surface_address_constrained()) {
         Bytes raw(tile_pixels * sizeof(T));
         for (Index i = 0; i < lengths.size(); ++i) {
@@ -234,7 +234,7 @@ void plane(const Path& path, Size s, T padding, int compression_level, Sample sa
     std::vector<std::uint32_t> lengths;
     lengths.reserve(s.tiles());
     require(std::fseek(f.get(), static_cast<long>(header_size(s)), SEEK_SET) == 0, "TIFF seek failed");
-    constexpr Index kTileBatch = 64;
+    constexpr Index kTileBatch = 256;
     if (s.tiles() < 4 || detail::surface_address_constrained()) {
         Bytes raw;
         raw.reserve(tile_pixels * sizeof(T));
@@ -327,16 +327,33 @@ Vec validate_grid(Size s, const Grid& grid, const Geometry& ct) {
             && grid.mask.data.size() == s.pixels(), "invalid XYZ, normals or mask shape");
     auto origin = ct.origin;
     bool any = false;
-    for (Index i = 0; i < s.pixels(); ++i) {
-        if (grid.mask.data[i] == 0) continue;
-        require(grid.mask.data[i] == 1, "mask must contain only 0 or 1");
-        any = true;
-        require(std::abs(norm(&grid.normals.data[3*i]) - 1) <= 1e-7, "invalid unit normal");
-        for (Index k = 0; k < 3; ++k) {
-            const double v = grid.xyz.data[3*i+k];
-            require(std::isfinite(v), "nonfinite covered point");
-            origin[k] = std::min(origin[k], v);
+    const std::size_t max_nt = detail::surface_max_threads();
+    std::vector<std::uint8_t> tl_any(max_nt, 0);
+    std::vector<Vec> tl_origin(max_nt, ct.origin);
+    detail::parallel_chunks(s.h, 16, [&](std::size_t tid, std::size_t, std::size_t rb, std::size_t re) {
+        bool loc_any = false;
+        Vec loc_origin = ct.origin;
+        for (Index r = rb; r < re; ++r) {
+            const Index row_off = r * s.w;
+            for (Index c = 0; c < s.w; ++c) {
+                const Index i = row_off + c;
+                if (grid.mask.data[i] == 0) continue;
+                require(grid.mask.data[i] == 1, "mask must contain only 0 or 1");
+                loc_any = true;
+                require(std::abs(norm(&grid.normals.data[3*i]) - 1) <= 1e-7, "invalid unit normal");
+                for (Index k = 0; k < 3; ++k) {
+                    const double v = grid.xyz.data[3*i+k];
+                    require(std::isfinite(v), "nonfinite covered point");
+                    loc_origin[k] = std::min(loc_origin[k], v);
+                }
+            }
         }
+        tl_any[tid] = loc_any ? 1 : 0;
+        tl_origin[tid] = loc_origin;
+    });
+    for (std::size_t t = 0; t < max_nt; ++t) {
+        if (tl_any[t]) any = true;
+        for (Index k = 0; k < 3; ++k) origin[k] = std::min(origin[k], tl_origin[t][k]);
     }
     require(any, "empty geometry");
     return origin;
@@ -404,28 +421,58 @@ std::string metadata(const Path& dir, const Grid& grid, Size s, const Vec& origi
         if (physical) return encoded_xyz(grid, i, origin, unit(ct));
         return {grid.xyz.data[3*i],grid.xyz.data[3*i+1],grid.xyz.data[3*i+2]};
     };
+    struct RowMeta {
+        Vec lo{std::numeric_limits<double>::infinity(),
+               std::numeric_limits<double>::infinity(),
+               std::numeric_limits<double>::infinity()};
+        Vec hi{0.0, 0.0, 0.0};
+        Index count = 0;
+        std::array<Index, 2> edges{};
+        std::array<double, 2> distance{};
+    };
+    std::vector<RowMeta> rows(s.h);
+    detail::parallel_chunks(s.h, 16, [&](std::size_t, std::size_t, std::size_t rb, std::size_t re) {
+        for (Index r = rb; r < re; ++r) {
+            RowMeta rm;
+            const Index row_off = r * s.w;
+            for (Index c = 0; c < s.w; ++c) {
+                const Index i = row_off + c;
+                if (!grid.mask.data[i]) continue;
+                ++rm.count;
+                const auto p = coordinates(i);
+                for (Index k = 0; k < 3; ++k) {
+                    rm.lo[k] = std::min(rm.lo[k], p[k]);
+                    rm.hi[k] = std::max(rm.hi[k], p[k]);
+                }
+                for (Index axis = 0; axis < 2; ++axis) {
+                    if (axis == 0 ? c == 0 : r == 0) continue;
+                    const auto j = i - (axis == 0 ? 1 : s.w);
+                    if (!grid.mask.data[j]) continue;
+                    const auto q = coordinates(j);
+                    const double d = std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
+                    require(d > 0, "float32 output collapses neighbouring nodes");
+                    rm.distance[axis] += d;
+                    ++rm.edges[axis];
+                }
+            }
+            rows[r] = rm;
+        }
+    });
     Vec hi{}, lo{};
     lo.fill(std::numeric_limits<double>::infinity());
     Index count = 0;
     std::array<Index, 2> edges{};
     std::array<double, 2> distance{};
-    for (Index i = 0; i < s.pixels(); ++i) {
-        if (!grid.mask.data[i]) continue;
-        ++count;
-        const auto p = coordinates(i);
+    for (Index r = 0; r < s.h; ++r) {
+        const RowMeta& rm = rows[r];
+        count += rm.count;
         for (Index k = 0; k < 3; ++k) {
-            lo[k] = std::min(lo[k], p[k]);
-            hi[k] = std::max(hi[k], p[k]);
+            lo[k] = std::min(lo[k], rm.lo[k]);
+            hi[k] = std::max(hi[k], rm.hi[k]);
         }
         for (Index axis = 0; axis < 2; ++axis) {
-            if (axis == 0 ? i % s.w == 0 : i < s.w) continue;
-            auto j = i - (axis == 0 ? 1 : s.w);
-            if (!grid.mask.data[j]) continue;
-            const auto q = coordinates(j);
-            const double d = std::hypot(p[0] - q[0], p[1] - q[1], p[2] - q[2]);
-            require(d > 0, "float32 output collapses neighbouring nodes");
-            distance[axis] += d;
-            ++edges[axis];
+            edges[axis] += rm.edges[axis];
+            distance[axis] += rm.distance[axis];
         }
     }
     require(edges[0] && edges[1], "need covered neighbours in both raster directions");
@@ -488,17 +535,19 @@ Grid decode_grid(const Path& dir, Size s) {
 }
 
 void to_physical(Grid& grid, const Vec& origin, double voxel_um) {
-    for (Index p = 0; p < grid.mask.data.size(); ++p) {
-        if (!grid.mask.data[p]) continue;
-        const double n = norm(&grid.normals.data[3*p]);
-        require(std::abs(n - 1) <= 2e-7, "invalid encoded normal");
-        for (Index k = 0; k < 3; ++k) {
-            auto i = 3*p+k;
-            grid.normals.data[i] /= n;
-            grid.xyz.data[i] = grid.xyz.data[i] * voxel_um + origin[k];
-            require(std::isfinite(grid.xyz.data[i]), "nonfinite decoded XYZ");
+    detail::parallel_chunks(grid.mask.data.size(), 16384, [&](std::size_t, std::size_t, std::size_t pb, std::size_t pe) {
+        for (Index p = pb; p < pe; ++p) {
+            if (!grid.mask.data[p]) continue;
+            const double n = norm(&grid.normals.data[3*p]);
+            require(std::abs(n - 1) <= 2e-7, "invalid encoded normal");
+            for (Index k = 0; k < 3; ++k) {
+                auto i = 3*p+k;
+                grid.normals.data[i] /= n;
+                grid.xyz.data[i] = grid.xyz.data[i] * voxel_um + origin[k];
+                require(std::isfinite(grid.xyz.data[i]), "nonfinite decoded XYZ");
+            }
         }
-    }
+    });
 }
 
 Vec vector3(const Json& values) {
@@ -640,7 +689,7 @@ void export_tifxyz(const Path& directory, const Grid& grid, const Geometry& ct_g
     validate_ct(ct_geometry, dims);
     const auto& chunks = probe.chunks().empty() ? dims : probe.chunks();
     require(chunks.size() == 3, "invalid CT chunk dimensions");
-    const std::size_t max_nt = detail::surface_max_threads(16);
+    const std::size_t max_nt = detail::surface_max_threads();
     std::vector<std::unique_ptr<ArrayReader>> readers(max_nt);
     render(directory, grid, ct_geometry, dims, offsets, compression_level,
            [&](std::size_t tid, const Grid& g, double offset, float* values, std::uint8_t* valid) {

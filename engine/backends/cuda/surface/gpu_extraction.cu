@@ -15,6 +15,8 @@
 #include <thrust/unique.h>
 
 #include <algorithm>
+#include <cctype>
+#include <cerrno>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -1240,7 +1242,8 @@ __global__ void k_rast_init(uint64_t pixels, uint32_t* owner, double* xyz, doubl
 
 __global__ void k_rast_bin_faces(uint64_t nf, const double* uv, const int32_t* faces,
                                  double min_u, double min_v, double inv_pitch,
-                                 uint64_t width, uint64_t height, uint32_t* owner) {
+                                 uint64_t width, uint64_t height,
+                                 uint64_t row_off, uint64_t strip_h, uint32_t* owner) {
     const uint64_t fi = static_cast<uint64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
     if (fi >= nf) return;
     const int32_t i0 = faces[3 * fi + 0], i1 = faces[3 * fi + 1], i2 = faces[3 * fi + 2];
@@ -1259,16 +1262,19 @@ __global__ void k_rast_bin_faces(uint64_t nf, const double* uv, const int32_t* f
     const double max_h = static_cast<double>(height - 1);
     const uint64_t r0 = static_cast<uint64_t>(fmin(max_h, fmax(0.0, floor(fmin(ay, fmin(by, cy))))));
     const uint64_t r1 = static_cast<uint64_t>(fmin(max_h, fmax(0.0, ceil(fmax(ay, fmax(by, cy))))));
+    if (r1 < row_off || r0 >= row_off + strip_h) return;
+    const uint64_t rs = max(r0, row_off);
+    const uint64_t re = min(r1, row_off + strip_h - 1);
     const uint64_t c0 = static_cast<uint64_t>(fmin(max_w, fmax(0.0, floor(fmin(ax, fmin(bx, cx))))));
     const uint64_t c1 = static_cast<uint64_t>(fmin(max_w, fmax(0.0, ceil(fmax(ax, fmax(bx, cx))))));
     const double dw1_dc = cay * inv_det;
     const double dw2_dc = -bay * inv_det;
-    for (uint64_t r = r0; r <= r1; ++r) {
+    for (uint64_t r = rs; r <= re; ++r) {
         const double dy = static_cast<double>(r) - ay;
         const double dx0 = static_cast<double>(c0) - ax;
         double w1 = (dx0 * cay - dy * cax) * inv_det;
         double w2 = (bax * dy - bay * dx0) * inv_det;
-        uint64_t pid = r * width + c0;
+        uint64_t pid = (r - row_off) * width + c0;
         for (uint64_t c = c0; c <= c1; ++c, ++pid, w1 += dw1_dc, w2 += dw2_dc) {
             const double w0 = 1.0 - w1 - w2;
             if (w0 >= -1e-9 && w1 >= -1e-9 && w2 >= -1e-9) {
@@ -1278,19 +1284,19 @@ __global__ void k_rast_bin_faces(uint64_t nf, const double* uv, const int32_t* f
     }
 }
 
-__global__ void k_rast_shade(uint64_t width, uint64_t height,
+__global__ void k_rast_shade(uint64_t width, uint64_t row_off, uint64_t strip_h,
                              const uint32_t* owner, const int32_t* faces,
                              const double* verts, const double* normals, const double* uv,
                              double min_u, double min_v, double inv_pitch,
                              double* out_xyz, double* out_nrm, double* out_mask,
                              unsigned long long* covered_out) {
-    const uint64_t pixels = width * height;
-    const uint64_t pid = static_cast<uint64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
-    if (pid >= pixels) return;
-    const uint32_t fi = owner[pid];
+    const uint64_t strip_pixels = width * strip_h;
+    const uint64_t spid = static_cast<uint64_t>(blockIdx.x) * blockDim.x + threadIdx.x;
+    if (spid >= strip_pixels) return;
+    const uint32_t fi = owner[spid];
     if (fi == kAbsentU32) return;
-    const uint64_t r = pid / width;
-    const uint64_t c = pid % width;
+    const uint64_t r = row_off + spid / width;
+    const uint64_t c = spid % width;
     const int32_t i0 = faces[3 * fi + 0], i1 = faces[3 * fi + 1], i2 = faces[3 * fi + 2];
     const double ax = (uv[2 * i0 + 0] - min_u) * inv_pitch;
     const double ay = (uv[2 * i0 + 1] - min_v) * inv_pitch;
@@ -1310,24 +1316,24 @@ __global__ void k_rast_shade(uint64_t width, uint64_t height,
     if (!(ws > 0.0)) return;
     const double iws = 1.0 / ws;
     w0 *= iws; w1 *= iws; w2 *= iws;
-    out_xyz[3 * pid + 0] = w0 * verts[3 * i0 + 0] + w1 * verts[3 * i1 + 0] + w2 * verts[3 * i2 + 0];
-    out_xyz[3 * pid + 1] = w0 * verts[3 * i0 + 1] + w1 * verts[3 * i1 + 1] + w2 * verts[3 * i2 + 1];
-    out_xyz[3 * pid + 2] = w0 * verts[3 * i0 + 2] + w1 * verts[3 * i1 + 2] + w2 * verts[3 * i2 + 2];
+    out_xyz[3 * spid + 0] = w0 * verts[3 * i0 + 0] + w1 * verts[3 * i1 + 0] + w2 * verts[3 * i2 + 0];
+    out_xyz[3 * spid + 1] = w0 * verts[3 * i0 + 1] + w1 * verts[3 * i1 + 1] + w2 * verts[3 * i2 + 1];
+    out_xyz[3 * spid + 2] = w0 * verts[3 * i0 + 2] + w1 * verts[3 * i1 + 2] + w2 * verts[3 * i2 + 2];
     const double nx_v = w0 * normals[3 * i0 + 0] + w1 * normals[3 * i1 + 0] + w2 * normals[3 * i2 + 0];
     const double ny_v = w0 * normals[3 * i0 + 1] + w1 * normals[3 * i1 + 1] + w2 * normals[3 * i2 + 1];
     const double nz_v = w0 * normals[3 * i0 + 2] + w1 * normals[3 * i1 + 2] + w2 * normals[3 * i2 + 2];
     const double n2 = nx_v * nx_v + ny_v * ny_v + nz_v * nz_v;
     if (n2 > 1e-24 && isfinite(n2)) {
         const double inv_n = rsqrt(n2);
-        out_nrm[3 * pid + 0] = nx_v * inv_n;
-        out_nrm[3 * pid + 1] = ny_v * inv_n;
-        out_nrm[3 * pid + 2] = nz_v * inv_n;
+        out_nrm[3 * spid + 0] = nx_v * inv_n;
+        out_nrm[3 * spid + 1] = ny_v * inv_n;
+        out_nrm[3 * spid + 2] = nz_v * inv_n;
     } else {
-        out_nrm[3 * pid + 0] = 0.0;
-        out_nrm[3 * pid + 1] = 0.0;
-        out_nrm[3 * pid + 2] = 1.0;
+        out_nrm[3 * spid + 0] = 0.0;
+        out_nrm[3 * spid + 1] = 0.0;
+        out_nrm[3 * spid + 2] = 1.0;
     }
-    out_mask[pid] = 1.0;
+    out_mask[spid] = 1.0;
     atomicAdd(covered_out, 1ULL);
 }
 
@@ -1805,7 +1811,10 @@ extern "C" int wf_cuda_rasterize_v1(const wf_cuda_rasterize_in_v1* in,
             !out->out_xyz || !out->out_normals || !out->out_mask) {
             throw std::invalid_argument("invalid GPU rasterize input");
         }
-        const uint64_t pixels = in->width * in->height;
+        if (in->width > std::numeric_limits<uint64_t>::max() / 60ULL) {
+            throw std::runtime_error("cudaMalloc: out of memory (grid width overflow)");
+        }
+        const uint64_t bytes_per_row = in->width * 60ULL;  // owner(4) + xyz(24) + nrm(24) + mask(8)
         const double inv_pitch = 1.0 / in->pitch_um;
 
         GpuBuf<double> d_verts, d_norms, d_uv, d_out_xyz, d_out_nrm, d_out_mask;
@@ -1818,29 +1827,61 @@ extern "C" int wf_cuda_rasterize_v1(const wf_cuda_rasterize_in_v1* in,
         d_uv.alloc(in->nv * 2); d_uv.upload(in->uv, in->nv * 2);
         d_faces.alloc(in->nf * 3); d_faces.upload(in->faces, in->nf * 3);
 
-        d_owner.alloc(pixels);
-        d_out_xyz.alloc(pixels * 3);
-        d_out_nrm.alloc(pixels * 3);
-        d_out_mask.alloc(pixels);
         d_cov.alloc(1);
         cuda_chk(cudaMemset(d_cov.ptr, 0, sizeof(unsigned long long)), "zero cov");
 
-        const unsigned pgrid = static_cast<unsigned>((pixels + 255) / 256);
+        size_t free_mem = 0, total_mem = 0;
+        cuda_chk(cudaMemGetInfo(&free_mem, &total_mem), "cudaMemGetInfo");
+        uint64_t budget = std::min<uint64_t>((static_cast<uint64_t>(free_mem) * 65ULL) / 100ULL,
+                                             2ULL << 30);
+        if (const char* env_cap_s = std::getenv("WF_CUDA_RAST_MAX_VRAM_BYTES")) {
+            if (std::isdigit(static_cast<unsigned char>(*env_cap_s))) {
+                errno = 0;
+                char* end_p = nullptr;
+                const unsigned long long parsed = std::strtoull(env_cap_s, &end_p, 10);
+                if (errno == 0 && end_p && *end_p == '\0') {
+                    if (parsed == 0ULL) {
+                        throw std::runtime_error("cudaMalloc: out of memory (WF_CUDA_RAST_MAX_VRAM_BYTES=0)");
+                    }
+                    budget = std::min<uint64_t>(budget, static_cast<uint64_t>(parsed));
+                }
+            }
+        }
+        if (budget < bytes_per_row) {
+            throw std::runtime_error("cudaMalloc: out of memory (row exceeds GPU rasterize VRAM budget)");
+        }
+        const uint64_t strip_rows = std::min<uint64_t>(in->height, std::max<uint64_t>(1ULL, budget / bytes_per_row));
+        const uint64_t alloc_px = strip_rows * in->width;
+
+        d_owner.alloc(alloc_px);
+        d_out_xyz.alloc(alloc_px * 3);
+        d_out_nrm.alloc(alloc_px * 3);
+        d_out_mask.alloc(alloc_px);
+
         const unsigned fgrid = static_cast<unsigned>((in->nf + 255) / 256);
-        k_rast_init<<<pgrid, 256>>>(pixels, d_owner.ptr, d_out_xyz.ptr, d_out_nrm.ptr, d_out_mask.ptr);
-        k_rast_bin_faces<<<fgrid, 256>>>(in->nf, d_uv.ptr, d_faces.ptr,
+        for (uint64_t row_off = 0; row_off < in->height; row_off += strip_rows) {
+            const uint64_t cur_h = std::min<uint64_t>(strip_rows, in->height - row_off);
+            const uint64_t cur_px = cur_h * in->width;
+            const unsigned pgrid = static_cast<unsigned>((cur_px + 255) / 256);
+            k_rast_init<<<pgrid, 256>>>(cur_px, d_owner.ptr, d_out_xyz.ptr, d_out_nrm.ptr, d_out_mask.ptr);
+            cuda_chk(cudaGetLastError(), "k_rast_init");
+            k_rast_bin_faces<<<fgrid, 256>>>(in->nf, d_uv.ptr, d_faces.ptr,
+                                             in->min_u, in->min_v, inv_pitch,
+                                             in->width, in->height, row_off, cur_h, d_owner.ptr);
+            cuda_chk(cudaGetLastError(), "k_rast_bin_faces");
+            k_rast_shade<<<pgrid, 256>>>(in->width, row_off, cur_h, d_owner.ptr, d_faces.ptr,
+                                         d_verts.ptr, d_norms.ptr, d_uv.ptr,
                                          in->min_u, in->min_v, inv_pitch,
-                                         in->width, in->height, d_owner.ptr);
-        k_rast_shade<<<pgrid, 256>>>(in->width, in->height, d_owner.ptr, d_faces.ptr,
-                                     d_verts.ptr, d_norms.ptr, d_uv.ptr,
-                                     in->min_u, in->min_v, inv_pitch,
-                                     d_out_xyz.ptr, d_out_nrm.ptr, d_out_mask.ptr, d_cov.ptr);
+                                         d_out_xyz.ptr, d_out_nrm.ptr, d_out_mask.ptr, d_cov.ptr);
+            cuda_chk(cudaGetLastError(), "k_rast_shade");
+            const uint64_t out_off = row_off * in->width;
+            d_out_xyz.download(out->out_xyz + out_off * 3, cur_px * 3);
+            d_out_nrm.download(out->out_normals + out_off * 3, cur_px * 3);
+            d_out_mask.download(out->out_mask + out_off, cur_px);
+        }
 
         unsigned long long cov = 0;
         cuda_chk(cudaMemcpy(&cov, d_cov.ptr, sizeof(unsigned long long), cudaMemcpyDeviceToHost), "cov D2H");
-        d_out_xyz.download(out->out_xyz, pixels * 3);
-        d_out_nrm.download(out->out_normals, pixels * 3);
-        d_out_mask.download(out->out_mask, pixels);
         cuda_chk(cudaDeviceSynchronize(), "rasterize sync");
 
         out->covered_pixels = static_cast<uint64_t>(cov);

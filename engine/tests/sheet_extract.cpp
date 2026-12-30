@@ -8,11 +8,13 @@
 #include "wf/sheet_extract.hpp"
 #include "wf/chunk_index.hpp"
 #include "../src/workflow/surface_amg.hpp"
+#include "../src/workflow/surface_pool.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -6597,6 +6599,323 @@ void test_control16h_phase_calibration_v21_unwrapping_and_local_guards(const Pat
     }
 }
 
+struct TestEnvGuard {
+    std::string key;
+    bool had_old = false;
+    std::string old_val;
+    explicit TestEnvGuard(const char* k, const char* v) : key(k) {
+        if (const char* prev = std::getenv(k)) {
+            had_old = true;
+            old_val = prev;
+        }
+        if (v) ::setenv(k, v, 1);
+        else ::unsetenv(k);
+    }
+    ~TestEnvGuard() {
+        if (had_old) ::setenv(key.c_str(), old_val.c_str(), 1);
+        else ::unsetenv(key.c_str());
+    }
+};
+
+void test_control17_lattice_out_and_stage2_and_chunk_index(const Path& dir) {
+    const Path sub = dir / "ctrl17_lattice_out";
+    fs::create_directories(sub);
+
+    // Build a synthetic scroll field + CT matching control16g.
+    constexpr double sp = 10.0;
+    constexpr double pitch = 100.0;
+    constexpr double sheet_step = 1.016;
+    constexpr double target_phase = 0.68;
+    const std::size_t nz = 12, ny = 64, nx = 64;
+    const double cx = 320.0, cy = 320.0;
+    Array fld{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+    Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+    for (std::size_t iz = 0; iz < nz; ++iz) {
+        for (std::size_t iy = 0; iy < ny; ++iy) {
+            const double dy = static_cast<double>(iy) * sp - cy;
+            for (std::size_t ix = 0; ix < nx; ++ix) {
+                const double dx = static_cast<double>(ix) * sp - cx;
+                const double r = std::hypot(dx, dy);
+                double th = std::atan2(dy, dx);
+                if (th < 0.0) th += kTau;
+                const double a = th / kTau;
+                const double L_true = -10.0 + r / pitch + a;
+                const double dp = 0.18 * std::sin(th);
+                const std::size_t idx = (iz * ny + iy) * nx + ix;
+                fld.data[idx] = sheet_step * (L_true + dp - a);
+                ct.data[idx] = std::round(std::clamp(110.0 + 55.0 * std::cos(kTau * (L_true - target_phase)), 5.0, 250.0));
+            }
+        }
+    }
+    save_array(sub / "field.npy", fld);
+    save_array(sub / "ct.npy", ct);
+
+    auto write_cfg = [&](const Path& p, const std::string& extra) {
+        std::ofstream os(p);
+        os << "{\n"
+           << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+           << "  \"frame\": \"local/ct\", \"calibration\": \"test\",\n"
+           << "  \"field\": \"field.npy\",\n"
+           << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+           << "  \"ct\": \"ct.npy\",\n"
+           << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+           << "  \"sheet_step\": 1.016, \"pitch_um\": 10.0, \"level\": -7,\n"
+           << "  \"turn\": {\"h\": -1, \"phase\": 0.68, \"umbilicus\": [[320, 320, -10], [320, 320, 130]]},\n"
+           << "  \"flattening\": \"turn-slim\",\n"
+           << "  \"sheet_lock\": {\"enabled\": true, \"pixel_lock\": true, \"pixel_max_shift_um\": 25.0},\n"
+           << "  \"write_npy\": true,\n"
+           << extra << "\n}\n";
+    };
+
+    TurnOptions turn;
+    turn.h = -1;
+    turn.phase = target_phase;
+    turn.umbilicus = {{cx, cy, -sp}, {cx, cy, 130.0}};
+
+    // D1: Happy path lattice_out and exact reload invariance.
+    const Path lat_dir = sub / "lat_happy";
+    const Path out_happy = sub / "out";
+    const Path cfg_happy = sub / "cfg_happy.json";
+    write_cfg(cfg_happy,
+              "  \"z_band_planes\": 8, \"z_overlap_planes\": 4,\n"
+              "  \"phase_calibration\": {\"enabled\": true, \"lattice_type\": \"scroll\", \"mode\": \"ct\",\n"
+              "    \"scroll_step_turns\": 1.0, \"scroll_tangent_step_um\": 60.0, \"scroll_z_step_um\": 50.0,\n"
+              "    \"band_turns\": 0.0, \"smoothness\": 0.35, \"lattice_out\": \"lat_happy\"}");
+    const Json r_happy = parse_json(extract_sheet(cfg_happy, out_happy));
+    const std::string sha_happy = r_happy.at("phase_calibration").at("lattice_sha256").str();
+    check(!sha_happy.empty(), "control17 empty lattice_sha256 on out_happy");
+    check(fs::exists(lat_dir / "phase_lattice.json") && fs::exists(lat_dir / "phase_scroll_dp.npy"),
+          "control17 lattice_out missing bundle files");
+    const auto reloaded = load_phase_lattice_bundle(lat_dir / "phase_lattice.json", sheet_step, turn);
+    check(reloaded.loaded_from_file && !reloaded.scroll.node_dp.empty(),
+          "control17 reloaded lattice_out bundle invalid");
+
+    // Reloading frozen bundle must produce 0.0 max XYZ diff and identical lattice_sha256.
+    const Path out_reload = sub / "out_reload";
+    const Path cfg_reload = sub / "cfg_reload.json";
+    write_cfg(cfg_reload,
+              "  \"z_band_planes\": 8, \"z_overlap_planes\": 4,\n"
+              "  \"phase_calibration\": {\"enabled\": true, \"lattice\": \"lat_happy/phase_lattice.json\"}");
+    const Json r_reload = parse_json(extract_sheet(cfg_reload, out_reload));
+    check(r_reload.at("phase_calibration").at("lattice_sha256").str() == sha_happy,
+          "control17 lattice_sha256 mismatch between lattice_out and reload");
+    const Array xyz_h = load_array(out_happy / "xyz.npy");
+    const Array xyz_r = load_array(out_reload / "xyz.npy");
+    check(xyz_h.shape == xyz_r.shape && xyz_h.data.size() == xyz_r.data.size(),
+          "control17 reload xyz shape mismatch");
+    for (std::size_t i = 0; i < xyz_h.data.size(); ++i) {
+        if (std::isnan(xyz_h.data[i])) check(std::isnan(xyz_r.data[i]), "control17 reload NaN mismatch");
+        else check(xyz_h.data[i] == xyz_r.data[i], "control17 reload xyz diff != 0.0");
+    }
+
+    // D2: Crash-survival: guaranteed post-calibration failure rolls back output while preserving lattice_out!
+    const Path lat_crash = sub / "lat_crash";
+    const Path out_crash = sub / "out_crash";
+    const Path cfg_crash = sub / "cfg_crash.json";
+    write_cfg(cfg_crash,
+              "  \"turn_metric\": {\"iterations\": 0, \"limit\": 1e-6, \"strict\": true},\n"
+              "  \"phase_calibration\": {\"enabled\": true, \"lattice_type\": \"scroll\", \"mode\": \"ct\",\n"
+              "    \"scroll_step_turns\": 1.0, \"scroll_tangent_step_um\": 60.0, \"scroll_z_step_um\": 50.0,\n"
+              "    \"band_turns\": 0.0, \"smoothness\": 0.35, \"lattice_out\": \"lat_crash\"}");
+    bool crash_threw = false;
+    try {
+        (void)extract_sheet(cfg_crash, out_crash);
+    } catch (const std::exception&) {
+        crash_threw = true;
+    }
+    check(crash_threw, "control17 strict turn_metric failure did not throw");
+    check(!fs::exists(out_crash), "control17 output directory must not exist after rollback");
+    check(fs::exists(lat_crash / "phase_lattice.json") && fs::exists(lat_crash / "phase_scroll_dp.npy"),
+          "control17 lattice_out must survive post-calibration failure");
+    const auto crash_reloaded = load_phase_lattice_bundle(lat_crash / "phase_lattice.json", sheet_step, turn);
+    check(crash_reloaded.loaded_from_file && !crash_reloaded.scroll.node_dp.empty(),
+          "control17 crash-survived lattice_out bundle failed to reload");
+
+    // D3: Invalid lattice_out configurations rejected up front.
+    auto expect_throw = [&](const std::string& label, const std::string& pc_json, const Path& target_out) {
+        const Path cp = sub / ("bad_lo_" + label + ".json");
+        write_cfg(cp, "  \"phase_calibration\": " + pc_json);
+        bool threw = false;
+        try {
+            (void)extract_sheet(cp, target_out);
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        check(threw, "control17 expected rejection for " + label);
+    };
+    expect_throw("both", "{\"enabled\": true, \"lattice\": \"lat_happy/phase_lattice.json\", \"lattice_out\": \"lat_x\"}", sub / "o_both");
+    expect_throw("exists", "{\"enabled\": true, \"lattice_out\": \"lat_happy\"}", sub / "o_exists");
+    expect_throw("same_out", "{\"enabled\": true, \"lattice_out\": \"same_dir\"}", sub / "same_dir");
+    expect_throw("nested_in_out", "{\"enabled\": true, \"lattice_out\": \"nest_out/lat\"}", sub / "nest_out");
+    expect_throw("out_in_lat", "{\"enabled\": true, \"lattice_out\": \"rev_lat\"}", sub / "rev_lat" / "out");
+
+    // Verify whitespace-prefixed negative values cannot wrap strtoull to max cap.
+    {
+        const std::size_t expected_default =
+            std::clamp<std::size_t>(std::thread::hardware_concurrency(), 1, 64);
+        for (const char* bad : {"\t-1", "\n-1", " -5", "+8", "12abc", "0"}) {
+            TestEnvGuard eg("WF_SURFACE_THREADS", bad);
+            check(detail::surface_thread_cap() == expected_default,
+                  std::string("control17 WF_SURFACE_THREADS accepted invalid value: ") + bad);
+        }
+    }
+
+    // Sibling prefix (out_lat vs out) must be accepted (no false string-prefix collision!).
+    const Path lat_sib = sub / "sib_lat";
+    const Path out_sib = sub / "sib";
+    const Path cfg_sib = sub / "cfg_sib.json";
+    write_cfg(cfg_sib,
+              "  \"phase_calibration\": {\"enabled\": true, \"lattice_type\": \"scroll\", \"mode\": \"ct\",\n"
+              "    \"scroll_step_turns\": 1.0, \"scroll_tangent_step_um\": 60.0, \"scroll_z_step_um\": 50.0,\n"
+              "    \"band_turns\": 0.0, \"smoothness\": 0.35, \"lattice_out\": \"sib_lat\"}");
+    (void)extract_sheet(cfg_sib, out_sib);
+    check(fs::exists(lat_sib / "phase_lattice.json") && fs::exists(out_sib / "SHEET-EXTRACT.json"),
+          "control17 non-overlapping sibling prefix rejected");
+
+    // E1: Stage-2 active raw-W range filtering matches unfiltered pre-calibrated field (0.0 max XYZ diff).
+    {
+        Array fld_pre = fld;
+        apply_phase_calibration(fld_pre, Geometry{{0.0, 0.0, 0.0}, {sp, sp, sp}}, reloaded, sheet_step);
+        save_array(sub / "field_precal.npy", fld_pre);
+        const Path cfg_pre = sub / "cfg_precal.json";
+        std::ofstream os(cfg_pre);
+        os << "{\n"
+           << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+           << "  \"frame\": \"local/ct\", \"calibration\": \"test\",\n"
+           << "  \"field\": \"field_precal.npy\",\n"
+           << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+           << "  \"ct\": \"ct.npy\",\n"
+           << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+           << "  \"sheet_step\": 1.016, \"pitch_um\": 10.0, \"level\": -7,\n"
+           << "  \"turn\": {\"h\": -1, \"phase\": 0.68, \"umbilicus\": [[320, 320, -10], [320, 320, 130]]},\n"
+           << "  \"flattening\": \"turn-slim\",\n"
+           << "  \"sheet_lock\": {\"enabled\": true, \"pixel_lock\": true, \"pixel_max_shift_um\": 25.0},\n"
+           << "  \"write_npy\": true,\n"
+           << "  \"z_band_planes\": 8, \"z_overlap_planes\": 4\n}\n";
+        os.close();
+        const Path out_pre = sub / "out_precal";
+        (void)extract_sheet(cfg_pre, out_pre);
+        const Array xyz_pre = load_array(out_pre / "xyz.npy");
+        check(xyz_pre.shape == xyz_h.shape && xyz_pre.data.size() == xyz_h.data.size(),
+              "control17 precal vs range-filtered xyz shape mismatch");
+        for (std::size_t i = 0; i < xyz_pre.data.size(); ++i) {
+            if (std::isnan(xyz_pre.data[i])) check(std::isnan(xyz_h.data[i]), "control17 precal NaN mismatch");
+            else check(xyz_pre.data[i] == xyz_h.data[i], "control17 precal vs range-filtered xyz diff != 0.0");
+        }
+    }
+
+    // E2: ChunkMinMaxIndex::update_from_slab parallel parity (WF_SURFACE_THREADS=1 vs =8).
+    {
+        const Path zdir = sub / "cmm_dummy";
+        fs::create_directories(zdir);
+        {
+            std::ofstream mz(zdir / "zarr.json");
+            mz << "{\"zarr_format\":3,\"node_type\":\"array\",\"shape\":[16,32,32]}";
+        }
+        Array vol{{16, 32, 32}, std::vector<double>(16 * 32 * 32, 0.0), "<f8"};
+        for (std::size_t z = 0; z < 16; ++z) {
+            for (std::size_t y = 0; y < 32; ++y) {
+                for (std::size_t x = 0; x < 32; ++x) {
+                    const std::size_t i = (z * 32 + y) * 32 + x;
+                    double val = static_cast<double>(static_cast<int>((z * 7 + y * 3 + x) % 29) - 14);
+                    if (z == 3 && y == 10 && x == 5) val = std::numeric_limits<double>::quiet_NaN();
+                    if (z == 12 && y == 25 && x == 19) val = std::numeric_limits<double>::infinity();
+                    vol.data[i] = val;
+                }
+            }
+        }
+        auto run_idx = [&](const char* nt) {
+            TestEnvGuard eg("WF_SURFACE_THREADS", nt);
+            auto idx = ChunkMinMaxIndex::create_for_zarr(zdir, {16, 32, 32}, {8, 8, 8});
+            check(idx.has_value(), "control17 ChunkMinMaxIndex::create_for_zarr returned nullopt");
+            idx->update_from_slab(0, 16, vol);
+            return *idx;
+        };
+        const auto i1 = run_idx("1");
+        const auto i8 = run_idx("8");
+        check(i1.is_complete() && i8.is_complete() && i1.entries.size() == i8.entries.size(),
+              "control17 ChunkMinMaxIndex incomplete or size mismatch");
+        for (std::size_t k = 0; k < i1.entries.size(); ++k) {
+            check(i1.entries[k].min_val == i8.entries[k].min_val &&
+                      i1.entries[k].max_val == i8.entries[k].max_val &&
+                      i1.entries[k].flags == i8.entries[k].flags,
+                  "control17 ChunkMinMaxIndex parallel parity mismatch at " + std::to_string(k));
+        }
+    }
+
+    // F: CPU jagged-border tall holed scroll strip (turn_-0082 torture test).
+    {
+        constexpr int ny_j = 85;
+        constexpr int nx_j = 29;
+        constexpr double r_base = 9000.0;
+        constexpr double h_um = 60000.0;
+        constexpr double w_um = 18000.0;
+        constexpr double dth_total = w_um / r_base;
+        Mesh jm;
+        std::vector<Vec> jn;
+        std::vector<int> vid(static_cast<std::size_t>(ny_j * nx_j), -1);
+        for (int y = 0; y < ny_j; ++y) {
+            const double v = static_cast<double>(y) / static_cast<double>(ny_j - 1);
+            const double z = v * h_um;
+            const int tooth = (y % 2 == 0) ? 0 : 4;
+            const int x_lo = tooth;
+            const int x_hi = nx_j - 1 - tooth;
+            for (int x = 0; x < nx_j; ++x) {
+                if (x < x_lo || x > x_hi) continue;
+                if (y >= 37 && y <= 46 && x >= 11 && x <= 17) continue;
+                const double u = static_cast<double>(x) / static_cast<double>(nx_j - 1);
+                const double th = (u - 0.5) * dth_total;
+                const double r = r_base + 120.0 * std::sin(kTau * v);
+                vid[static_cast<std::size_t>(y * nx_j + x)] = static_cast<int>(jm.vertices.size());
+                jm.vertices.push_back({r * std::cos(th), r * std::sin(th), z});
+                jn.push_back({std::cos(th), std::sin(th), 0.0});
+            }
+        }
+        for (int y = 0; y + 1 < ny_j; ++y) {
+            for (int x = 0; x + 1 < nx_j; ++x) {
+                const int a = vid[static_cast<std::size_t>(y * nx_j + x)];
+                const int b = vid[static_cast<std::size_t>(y * nx_j + x + 1)];
+                const int c = vid[static_cast<std::size_t>((y + 1) * nx_j + x + 1)];
+                const int d = vid[static_cast<std::size_t>((y + 1) * nx_j + x)];
+                if (a >= 0 && b >= 0 && c >= 0) {
+                    jm.faces.push_back({static_cast<std::size_t>(a), static_cast<std::size_t>(b), static_cast<std::size_t>(c)});
+                }
+                if (a >= 0 && c >= 0 && d >= 0) {
+                    jm.faces.push_back({static_cast<std::size_t>(a), static_cast<std::size_t>(c), static_cast<std::size_t>(d)});
+                }
+            }
+        }
+        std::vector<int> remap(jm.vertices.size(), -1);
+        std::vector<Vec> cv, cn;
+        for (auto& f : jm.faces) {
+            for (std::size_t& vi : f) {
+                if (remap[vi] < 0) {
+                    remap[vi] = static_cast<int>(cv.size());
+                    cv.push_back(jm.vertices[vi]);
+                    cn.push_back(jn[vi]);
+                }
+                vi = static_cast<std::size_t>(remap[vi]);
+            }
+        }
+        jm.vertices = std::move(cv);
+        jn = std::move(cn);
+        FibreAlignOptions jfa;
+        jfa.iterations = 150;
+        jfa.rtol = 1e-5;
+        jfa.align_weight = 0.0;
+        jfa.umbilicus = {{0.0, 0.0, -1000.0}, {0.0, 0.0, 61000.0}};
+        const auto jrep = flatten_fibre_aligned(jm, jn, jfa);
+        check(jrep.components == 1 && jrep.flipped_faces == 0 &&
+                  jrep.stretch_median < 0.15 && jrep.aspect_error_p95 < 0.20,
+              "control17 jagged tall holed scroll failed: comps=" + std::to_string(jrep.components) +
+                  " flips=" + std::to_string(jrep.flipped_faces) +
+                  " med=" + std::to_string(jrep.stretch_median) +
+                  " aspect95=" + std::to_string(jrep.aspect_error_p95));
+        std::cout << "control17 PASS: lattice_out (happy/crash/reject), range parity, ChunkMinMaxIndex parallel parity, jagged tall scroll (med="
+                  << jrep.stretch_median << ", aspect95=" << jrep.aspect_error_p95 << ")\n";
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -6623,6 +6942,7 @@ int main() {
         test_control16f_phase_calibration_v2_scroll_and_anchors(tmp.path);
         test_control16g_phase_calibration_frozen_bundle_and_errors(tmp.path);
         test_control16h_phase_calibration_v21_unwrapping_and_local_guards(tmp.path);
+        test_control17_lattice_out_and_stage2_and_chunk_index(tmp.path);
         std::cout << "workflow-sheet_extract: PASS\n";
         return 0;
     } catch (const std::exception& e) {

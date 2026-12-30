@@ -1,5 +1,6 @@
 #include "wf/chunk_index.hpp"
 
+#include "surface_pool.hpp"
 #include "wf/session.hpp"
 
 #include <algorithm>
@@ -191,41 +192,50 @@ void ChunkMinMaxIndex::update_from_slab(std::size_t b0, std::size_t b1, const Ar
 
     if (z_planes_seen_.size() != grid_dims[0]) z_planes_seen_.assign(grid_dims[0], 0);
 
-    for (std::size_t fz = b0; fz < b1; ++fz) {
-        const std::size_t cz = fz / cz_sz;
-        const std::size_t lz = fz - b0;
-        const double* plane = slab.data.data() + lz * ny * nx;
-        const std::size_t z_base = cz * gy * gx;
-        for (std::size_t fy = 0; fy < ny; ++fy) {
-            const std::size_t cy = fy / cy_sz;
-            const double* row = plane + fy * nx;
-            const std::size_t zy_base = z_base + cy * gx;
-            for (std::size_t cx = 0; cx < gx; ++cx) {
-                const std::size_t x0 = cx * cx_sz;
-                const std::size_t x1 = std::min(nx, x0 + cx_sz);
-                ChunkRange& cr = entries[zy_base + cx];
-                float lo = cr.min_val;
-                float hi = cr.max_val;
-                std::uint32_t fl = cr.flags;
-                for (std::size_t fx = x0; fx < x1; ++fx) {
-                    const double v = row[fx];
-                    if (std::isfinite(v)) {
-                        const float fv = static_cast<float>(v);
-                        if (std::isfinite(fv)) {
-                            if (fv < lo) lo = fv;
-                            if (fv > hi) hi = fv;
-                        } else {
-                            fl |= kFlagNonFinite;
+    detail::parallel_chunks(gy, 1, [&](std::size_t, std::size_t, std::size_t cy_beg, std::size_t cy_end) {
+        for (std::size_t fz = b0; fz < b1; ++fz) {
+            const std::size_t cz = fz / cz_sz;
+            const std::size_t lz = fz - b0;
+            const double* plane = slab.data.data() + lz * ny * nx;
+            const std::size_t z_base = cz * gy * gx;
+            for (std::size_t cy = cy_beg; cy < cy_end; ++cy) {
+                const std::size_t y0 = cy * cy_sz;
+                const std::size_t y1 = std::min(ny, y0 + cy_sz);
+                const std::size_t zy_base = z_base + cy * gx;
+                for (std::size_t fy = y0; fy < y1; ++fy) {
+                    const double* row = plane + fy * nx;
+                    for (std::size_t cx = 0; cx < gx; ++cx) {
+                        const std::size_t x0 = cx * cx_sz;
+                        const std::size_t x1 = std::min(nx, x0 + cx_sz);
+                        ChunkRange& cr = entries[zy_base + cx];
+                        float lo = cr.min_val;
+                        float hi = cr.max_val;
+                        std::uint32_t fl = cr.flags;
+                        for (std::size_t fx = x0; fx < x1; ++fx) {
+                            const double v = row[fx];
+                            if (std::isfinite(v)) {
+                                const float fv = static_cast<float>(v);
+                                if (std::isfinite(fv)) {
+                                    if (fv < lo) lo = fv;
+                                    if (fv > hi) hi = fv;
+                                } else {
+                                    fl |= kFlagNonFinite;
+                                }
+                            } else {
+                                fl |= kFlagNonFinite;
+                            }
                         }
-                    } else {
-                        fl |= kFlagNonFinite;
+                        cr.min_val = lo;
+                        cr.max_val = hi;
+                        cr.flags = fl;
                     }
                 }
-                cr.min_val = lo;
-                cr.max_val = hi;
-                cr.flags = fl;
             }
         }
+    });
+    for (std::size_t fz = b0; fz < b1; ++fz) {
+        const std::size_t cz = fz / cz_sz;
+        const std::size_t z_base = cz * gy * gx;
         ++z_planes_seen_[cz];
         const std::size_t expected_z = std::min(shape[0], (cz + 1) * cz_sz) - cz * cz_sz;
         if (z_planes_seen_[cz] >= expected_z) {

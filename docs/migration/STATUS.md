@@ -6,6 +6,63 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- **Vast.ai extraction robustness and CPU/CUDA scaling fixes (`extract-sheet`, branch `fix/sheet-extract-vast-perf-robustness`, baseline `153d44d`):**
+  - **Row-striped VRAM-bounded CUDA rasterization + CPU OOM fallback:**
+    Updated `engine/backends/cuda/surface/gpu_extraction.cu` to stripe `k_rast_bin_faces` and
+    `k_rast_shade` by rows using global row indices within 65% of free VRAM capped at `2 GiB`
+    (with `WF_CUDA_RAST_MAX_VRAM_BYTES`, overflow guards, and `cudaGetLastError()` checks), and
+    updated `rasterize_smooth_grid` in `engine/src/workflow/sheet_extract.cpp` to fall back
+    automatically to the CPU strip rasterizer on OOM with `events::log_warn` while rethrowing
+    non-OOM errors.
+  - **Early atomic `phase_calibration.lattice_out` persistence:**
+    Added `PhaseCalibrationOptions::lattice_out_path` (`engine/include/wf/sheet_extract.hpp`)
+    and `phase_calibration.lattice_out` (`engine/src/workflow/sheet_extract.cpp`,
+    `docs/guides/surfaces/native-sheet-extract.md`) to publish the frozen `phase_lattice`
+    bundle atomically via `transaction::Staging` immediately after `calibrate_field_phase_3d()`
+    completes, rejecting combination with `lattice`, existing paths, and component-wise path
+    overlaps with `output`.
+  - **Multi-core CPU scaling and Stage-2/render throughput:**
+    Raised the default `surface_thread_cap()` from `16` to `64` (`WF_SURFACE_THREADS`, max
+    `128`) in `engine/src/workflow/surface_pool.hpp` and removed hardcoded 16-thread caps
+    across `render.cpp`, `sheet_extract.cpp`, `mesh.cpp`, `slim_cpu.cpp`, and
+    `surface_solver.cpp`; parallelized `ChunkMinMaxIndex::update_from_slab`
+    (`engine/src/workflow/chunk_index.cpp`), coarse subsampling, `ensure_grid_chunks`, and
+    tile slice copy; cached `ScrollSpatialIndex` once with conservative `active_raw_w_range`
+    culling (including `max_shift_sheets` and `correction_turns_max_abs`) in Stage-2
+    `apply_phase_calibration`; scaled `BrickSampler::SharedCache` to available host RAM
+    (`WF_BRICK_CACHE_MB`); lowered Stage-2 slab grain from `4096` to `1024`; and parallelized
+    `render.cpp` (`kTileBatch = 256`, `validate_grid`, deterministic row-reduced `metadata`,
+    and `to_physical`) while keeping `plane()` readback and `verify_tifxyz()` intact.
+  - **Flattening aspect and anisotropic pre-scaling guard:**
+    Replaced perimeter-based barrel-rectangle width in `solve_convex_lens_tutte_with_holes`
+    with `total_area_3d / d_z` clamped to `[0.25, 2.0] * w_cyl` (with finiteness guard and
+    dead `sum_xy_arc` removed) and added guarded closed-form anisotropic `(s_u, s_v)`
+    Symmetric Dirichlet pre-scaling on Tier-2 Tutte seeds for both `uv` and `apex_uv`
+    (with `long double` fourth-root overflow hardening).
+  - **Verification and review:**
+    Clean zero-warning Release + CUDA 13.5 (`sm_75`, `-DWF_WERROR=ON`) build passed all
+    affected tests: `ctest` `9/9 PASS` in `28.48 s` (`workflow-arrays` `0.02 s`,
+    `workflow-fetch` `0.13 s`, `workflow-mesh` `0.14 s`, `workflow-slim_cpu` `0.10 s`,
+    `workflow-render` `3.17 s`, `workflow-turn` `0.35 s`, `workflow-sheet_extract`
+    `21.53 s` including `control17`, `workflow-multi_turn` `1.32 s`,
+    `workflow-surface_cuda` `1.71 s` including multi-strip `h_r >= 6`, CPU OOM fallback,
+    and GPU PCG jagged-border holed tall scroll), `ct_test` (`CT_TEST_OK`), and
+    `WF_SURFACE_THREADS=32 workflow_render_test` (`RENDER_T32_OK`).
+    Repository checks passed for `spec-check`, `spec-selftest` (`20 tests passed`),
+    `docs-audit` (`0` errors, `43` advisory findings), `docs-audit-test`, and
+    `bench-check`; `docs-check` (Doxygen) reported zero errors in `sheet_extract.hpp` /
+    `lattice_out_path` and failed only on pre-existing undocumented symbols in other headers
+    (`surface_cuda.h`, `benchmark.hpp`, `chunk_index.hpp`, `observations.hpp`).
+    `make check-fast` stops at pre-existing `sources: active tree drift studio` from
+    `86e5c3e`/`286d999` (no edits to `studio/` or `provenance/`).
+    Independent read-only review: Round 1 (`Independent Scientific Diff Reviewer`:
+    `CHANGES_REQUESTED`, zero critical/race/math defects; 3 Important hardening items and
+    actionable Nits resolved including digit-first env-var parsing in all 3 `strtoull` sites,
+    `max_shift_sheets` margin guard, and `long double` fourth-root safety), Round 2
+    (`Round 2 Scientific Diff Reviewer`: `APPROVE`).
+    Physical validation on PHerc1447 and full-scroll qualification remain pending;
+    `physical_acceptance` stays `false` and `physical_registration` stays `PENDING`.
+
 - **Phase calibration v2.1 — cycle-consistent scroll unwrapping, open-anchor protection & local monotonicity/tail guards (`extract-sheet`):**
   - Hardened `phase_calibration` (`engine/include/wf/sheet_extract.hpp`,
     `engine/src/workflow/sheet_extract.cpp`, `docs/guides/surfaces/native-sheet-extract.md`)

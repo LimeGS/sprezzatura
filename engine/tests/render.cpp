@@ -6,6 +6,7 @@
 #include <bit>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <iostream>
@@ -360,6 +361,60 @@ void parallel_tiles(const Path& root) {
     reject([&] { export_tifxyz(root / "bad_c0", g, geo, zarr, {0.0}, 0); });
     reject([&] { export_tifxyz(root / "bad_c10", g, geo, zarr, {0.0}, 10); });
 }
+
+void parallel_determinism(const Path& root) {
+    struct EnvGuard {
+        std::string key;
+        bool had_old = false;
+        std::string old_val;
+        explicit EnvGuard(const char* k, const char* v) : key(k) {
+            if (const char* prev = std::getenv(k)) {
+                had_old = true;
+                old_val = prev;
+            }
+            if (v) ::setenv(k, v, 1);
+            else ::unsetenv(k);
+        }
+        ~EnvGuard() {
+            if (had_old) ::setenv(key.c_str(), old_val.c_str(), 1);
+            else ::unsetenv(key.c_str());
+        }
+    };
+    const Geometry geo{{0.0, 0.0, 0.0}, {1.0, 1.0, 1.0}};
+    Array ct{{8, 320, 320}, std::vector<double>(8 * 320 * 320, 100.0), "<f8"};
+    for (std::size_t z = 0; z < 8; ++z)
+        for (std::size_t y = 0; y < 320; ++y)
+            for (std::size_t x = 0; x < 320; ++x)
+                ct.data[(z * 320 + y) * 320 + x] = static_cast<double>((z * 17 + y * 3 + x) % 251);
+    const std::size_t h = 280, w = 280;
+    Grid g;
+    g.xyz = {{h, w, 3}, std::vector<double>(h * w * 3, 0.0), "<f8"};
+    g.normals = {{h, w, 3}, std::vector<double>(h * w * 3, 0.0), "<f8"};
+    g.mask = {{h, w}, std::vector<double>(h * w, 1.0), "|b1"};
+    for (std::size_t r = 0; r < h; ++r) {
+        for (std::size_t c = 0; c < w; ++c) {
+            const std::size_t i = r * w + c;
+            g.xyz.data[3 * i + 0] = 10.0 + static_cast<double>(c);
+            g.xyz.data[3 * i + 1] = 10.0 + static_cast<double>(r);
+            g.xyz.data[3 * i + 2] = 3.5 + 0.01 * std::sin(0.05 * static_cast<double>(r + c));
+            g.normals.data[3 * i + 2] = 1.0;
+        }
+    }
+    const Path out1 = root / "det_t1";
+    const Path out8 = root / "det_t8";
+    {
+        EnvGuard eg("WF_SURFACE_THREADS", "1");
+        export_tifxyz(out1, g, geo, ct, {0.0});
+        verify_tifxyz(out1);
+    }
+    {
+        EnvGuard eg("WF_SURFACE_THREADS", "8");
+        export_tifxyz(out8, g, geo, ct, {0.0});
+        verify_tifxyz(out8);
+    }
+    check(bytes(out1 / "meta.json") == bytes(out8 / "meta.json"));
+    check(bytes(out1 / "VERIFIED.json") == bytes(out8 / "VERIFIED.json"));
+}
 } // namespace
 
 int main(int argc, char** argv) {
@@ -372,6 +427,7 @@ int main(int argc, char** argv) {
             translated_uv(root);
             render_clearance(root);
             parallel_tiles(root);
+            parallel_determinism(root);
             run(root);
         }
         if (argc != 2) fs::remove_all(root);

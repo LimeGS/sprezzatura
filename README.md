@@ -20,8 +20,6 @@
 
 **Sprezzatura** turns 3D computed tomography (CT) volumes of rolled papyrus scrolls into flat, readable sheets.
 Solve one continuous **winding field** across the scan, then extract many sheets without solving the volume again.
-Every flat pixel keeps its exact 3D position in the scan.
-When you see a mark, you can [sample nearby CT depths](docs/guides/surfaces/native-ct.md) without rebuilding the mesh.
 
 | **One field, many sheets** | **Native C++20 and CUDA speed** | **Standalone or `villa` companion** |
 | :--- | :--- | :--- |
@@ -149,29 +147,27 @@ Follow the [calibrated CT workflow](docs/tutorials/native-volume.md) for full re
 
 ## Measured speed and quality
 
-All numbers below come from recorded benchmarks on pinned revisions and datasets.
+All numbers below compare previous reference tools against Sprezzatura on recorded benchmarks.
 
-| Area | Stage (hardware) | Baseline | Sprezzatura | Speedup |
-| :--- | :--- | ---: | ---: | ---: |
-| **Fibre inference** | Qual V2 probability, 128³ FP32 (A100) | 63 ms per window (PyTorch) | **48 ms per window** | **1.31×** |
-| **Fibre inference** | Qual V2 ridge tracing, 128³ FP32 (A100) | 186 ms per window (PyTorch) | **64 ms per window** | **2.91×** |
-| **Fibre inference** | Qual 64³ tiled CPU, 4 threads (EPYC 9V74) | 10.10 s (prior build) | **1.16 s** | **8.71×** |
-| **WSM inference** | WSM v3 192³ stream, 27 windows (RTX 5090) | 1.06 win per s (FP32) | **1.85 win per s** (fused BF16) | **1.75×** |
-| **WSM inference** | WSM v2 192³ BF16, 4 windows (A100) | 0.64 s (cuBLAS attn) | **0.32 s** (cuDNN fused attn) | **2.00×** |
-| **WSM inference** | Winding 32³ tiled CPU, 4 threads (EPYC 9V74) | 2.37 s (prior build) | **0.34 s** | **7.04×** |
-| **SLIM solving** | Solver only, 18,432 faces FP64 (NVIDIA L4) | 7.46–20.39 s (CPU Flatboi) | **0.18–0.89 s** (CUDA SLIM) | **23–42×** |
-| **SLIM solving** | Prepare, flatten, save, 18,432 faces (L4) | 12.19–23.39 s (CPU Flatboi) | **1.12–2.33 s** (CUDA SLIM) | **10.0–10.8×** |
-| **SLIM solving** | Native CPU SLIM, 55k faces FP64 (i7-6700K) | 388–773 ms (prior CPU) | **103–186 ms** (AVX2 + FMA) | **3.77–4.15×** |
+| Stage | Previous reference | Sprezzatura | Speedup |
+| :--- | ---: | ---: | ---: |
+| **WSM inference** (192³ BF16, A100) | 0.33–0.36 s (`villa` PyTorch) | **0.32 s** (native, zero Python) | **1.0–1.1×** |
+| **Fibre inference** (128³ FP32, A100) | 63 ms (PyTorch Qual V2) | **48 ms** (native) | **1.31×** |
+| **Fibre ridge detection** (128³ FP32, A100) | 186 ms (PyTorch) | **64 ms** (native) | **2.91×** |
+| **Fibre tracing** (512³ Paris4 crop, 2× GTX 1660) | 234 s (`qual`, locked) | **77–121 s** (`ridge`) | **1.9–3.0×** |
+| **SLIM solving** (18,432 faces FP64, L4) | 7.46–20.39 s (CPU Flatboi) | **0.18–0.89 s** (CUDA SLIM) | **23–42×** |
+| **SLIM sheet export** (prepare, flatten, save, L4) | 12.19–23.39 s (CPU Flatboi) | **1.12–2.33 s** (CUDA SLIM) | **10.0–10.8×** |
 
 - **Parity:** CUDA SLIM matches CPU Flatboi within `0.000025 µm` with zero inverted triangles, and native Qual V2 matches 99.63% of FP32 bytes.
-- **Mesh extraction on CPU:** Native Surface Nets runs **10.34× faster** on a 4-core i7-6700K (`247.1 ms` to `23.89 ms`; [performance audit](docs/explanation/surface-extraction-flattening-performance.md)).
 - **Drift reduction:** In [12 synthetic tests](docs/guides/field/native-correction.md#drift-on-synthetic-fibres), eight met the gain criteria and cut median fibre drift by **67–92%**.
 
 <details>
-<summary><b>Benchmark methodology, per-crop numbers, and scope limits</b></summary>
+<summary><b>Additional benchmarks, methodology, and scope limits</b></summary>
 
-- **SLIM solving (NVIDIA L4):** PHerc 1447 ran in `1.124 s` vs `12.185 s` (`10.84×`), and PHerc 0306B ran in `2.334 s` vs `23.389 s` (`10.02×`). Both runs used three warm medians with one CPU thread, excluding startup, CT sampling, and TIFXYZ export. Both solvers reached the 200-step limit on native PHerc 0306B. See [recorded L4 measurements](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda.md#measured-results-2026-12-10-colab-l4) and [L4 scope limits](docs/migration/slim.md#recorded-l4-runs). Whole-scroll performance remains unmeasured.
-- **Fibre and WSM inference (`sprezzatura-nn`):** A100 Qual V2 runs used retired weights on 16 PHerc 175A windows (also `38 ms` vs `48 ms` in BF16). The native worker found [56,432 ridge points](docs/guides/field/native-networks.md#the-published-v2-checkpoint) vs 56,693 in PyTorch for an unknown reason. A100 WSM v2 runs matched PyTorch BF16 (`0.32 s` vs `0.33–0.36 s`, `0.1 s` uncertainty). RTX 5090 WSM v3 mean wall time fell from `35.08 s` to `24.33 s` ([STATUS.md](docs/migration/STATUS.md)). EPYC 9V74 runs used bit-exact CPU BF16 emulation ([CPU measurements](docs/guides/field/native-networks.md#cpu-measurements)). Use [compatible, independently pinned weights](docs/guides/field/native-networks.md) for current runs.
+- **WSM inference (`sprezzatura-nn`):** The A100 test compared WSM v2 BF16 across 4 PHerc 175A windows with fused attention (`0.1 s` uncertainty; `0.64 s` without fusion). See [v2 checkpoint notes](docs/guides/field/native-networks.md#the-published-v2-checkpoint). On RTX 5090, WSM v3 fused BF16 raised throughput from `1.06` to `1.85` windows per second (`1.75×`, wall time `35.08 s` to `24.33 s`; [STATUS.md](docs/migration/STATUS.md)).
+- **Fibre inference and tracing:** A100 Qual V2 runs used retired weights on 16 PHerc 175A windows (`38 ms` vs `48 ms` in BF16). Native code found [56,432 ridge points](docs/guides/field/native-networks.md#the-published-v2-checkpoint) vs 56,693 in PyTorch for an unknown reason. On the Paris4 512³ crop, `qual` took `234 s` locked (`174 s` unlocked) while `ridge` took `77 s` initially and `78–121 s` after updates ([fibre tracer benchmark](docs/guides/models/fibre-quality.md)). Use [compatible, independently pinned weights](docs/guides/field/native-networks.md) for current runs.
+- **SLIM solving (NVIDIA L4):** PHerc 1447 ran in `1.124 s` vs `12.185 s` (`10.84×`), and PHerc 0306B ran in `2.334 s` vs `23.389 s` (`10.02×`). Both runs used three warm medians with one CPU thread, excluding startup, CT sampling, and TIFXYZ export. Both solvers hit the 200-step limit on native PHerc 0306B. See [recorded L4 measurements](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/tools/flatboi-recovery/slim-cuda.md#measured-results-2026-12-10-colab-l4) and [L4 scope limits](docs/migration/slim.md#recorded-l4-runs). Whole-scroll performance remains unmeasured.
+- **CPU speedups:** Tiled native CPU kernels cut Qual 64³ time by `8.71×` and Winding 32³ time by `7.04×` on EPYC 9V74 ([CPU measurements](docs/guides/field/native-networks.md#cpu-measurements)). On a 4-core i7-6700K, Surface Nets runs `10.34×` faster and native CPU SLIM runs `3.77–4.15×` faster ([performance audit](docs/explanation/surface-extraction-flattening-performance.md)).
 - **Synthetic drift correction:** Four of the 12 tests held 29 fibres each, below the minimum of 30. These tests check internal consistency only, and physical sheet identity requires real scans.
 
 </details>

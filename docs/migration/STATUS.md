@@ -6,6 +6,55 @@ for this cut. P01 is the first incomplete qualification gate. Consult the
 
 ## Current workflow
 
+- **Stage-2 sparse `FieldBrickSampler`, coarse `pixel_lock_stride`, async `prefetch_chunks` & float32 collapse guard (`extract-sheet`, branch `fix/sheet-extract-vast-perf-robustness`, baseline `0a2ae4b`):**
+  - Eliminated Stage-2 dense `load_crop(field)` / unused `load_crop(mask)` bottlenecks and
+    reduced per-sheet peak RAM on 210 mm PHerc1447 sheets from `95.3 GB` to `39.55 GB`
+    while cutting Stage 2 from `16–25 min` to `3.42 min` (`205.1 s`, `131.9 s` at `6 GiB` cap):
+    - Added async `ZarrCache::prefetch_chunks`, `ZarrCache::is_uint8()`, and caller-owned
+      `ZarrCache::crop(lo, hi, ArrayReader&)` (`engine/include/wf/fetch.hpp`,
+      `engine/src/workflow/fetch.cpp`).
+    - Added `SheetLockOptions::pixel_lock_stride` (`[1, 8]`, default `1`, rejecting
+      `recto_edges`) with strided CT/prob scanning, recursive coarse Huber-IRLS solve
+      (`pixel_smoothness / S`), masked bilinear upsample + `3x3` fallback, and compact
+      `float` normal recomputation (`engine/include/wf/sheet_extract.hpp`,
+      `engine/src/workflow/sheet_extract.cpp`, `docs/guides/surfaces/native-sheet-extract.md`).
+    - Extended `BrickSampler` with `max_brick_dim`, `BrickTransform` post-load hook, direct
+      `uint8` `zcache_->bytes()` fast path, thread-local `ArrayReader` reuse, compact
+      `float32` brick packing after `transform_` (with `<f8` overflow fallback and lossless
+      `<f8` retention), `sample_cell_corners`, `sample_grad`, `z_limit_hi` upper Z clamp,
+      and `warm_bricks` (dynamic cache floor capped at `3072 MiB`).
+    - Added `FieldView` sparse adapter with strict `[z_lo, z_hi)` clamping, skipped `b_mask`
+      when `require_mask=false`, kept `field_cache` chunk coordinates separate from
+      `brick_dim` coordinates, tightened `active_w_rng` (`5.0 + correction_turns_max_abs +
+      max(lock_turns, 1.0)`) and `look_pad` (`max_lock_um + 25.0`), added parallel
+      deterministic Z-slab partitioning and coord collectors, and added
+      `stage2 slab summary` timing logs (`"mode": "batch"|"single"`).
+    - Added `wf::flow::sheet_detail::separate_float32_collapsed_neighbors` (matching
+      `render.cpp`'s `min_element(ct_geo.spacing)` and `min(ct_geo.origin, min_covered_xyz)`,
+      with sign preservation and unique pixel count) to separate degenerate float32-collapsed
+      boundary-skirt neighbor pairs before `export_tifxyz` without weakening `render.cpp`.
+  - Extended `engine/tests/fetch.cpp` (`prefetch_chunks`, `is_uint8()`, `crop(reader)`) and
+    `engine/tests/sheet_extract.cpp` (`control18` strides `{2, 4, 8}` single+batch +
+    non-banded `stride=4`, `control18b` sparse Zarr `<f8`/`<f4` + `phase_calibration` +
+    remote `ZarrCache` `chunk=[6,16,16] != brick=[32,32,32]`, `control18c` real anisotropic
+    collapse separation with `origin < ct_geo.origin`, sign preservation, and idempotency).
+  - Verified on Release + CUDA (`sm_89`, `-DWF_WERROR=ON`, `0` warnings across 166 targets):
+    `workflow-fetch` (`1.17 s`), `workflow-render` (`2.26 s`), `workflow-surface_cuda`
+    (`1.66 s`), `workflow-sheet_extract` (`41.94 s`, incl. `control18/18b/18c`): all `4/4`
+    PASS. Local `spec-check`, `spec-selftest` (`20` tests), `docs-audit` (`0` errors, `43`
+    advisory), and `bench-check`: PASS.
+  - Real 210 mm PHerc1447 `turn_-0081` benchmark (`z_band_planes=256`, `pixel_lock_stride=4`,
+    sparse `FieldBrickSampler`, concurrent with 2 old workers): `572.58 s` (`9.54 min`) vs
+    `913.6 s` dense `stride=4` vs `~1500–2100 s` baseline; `max_rss=39.55 GB` (vs `62.3 GB` /
+    `95.3 GB`); `field.chunks_hit=26626` (vs `56350`), `mask.chunks_hit=0` (vs `43937`),
+    `ct.bytes_downloaded=0`; parity vs baseline `0` flips, `CT>=80` `82.4%` vs `81.5%`,
+    `ct_gain_mean` `25.8640` vs `25.8625`, `stretch_p50/p95` `5.67%/27.59%` vs `5.66%/27.50%`,
+    `neg_edges_after` `269` vs `307`, `disp_um_med/p95` `5.79/19.78` vs `6.64/21.80`, `VERIFIED`
+    TIFXYZ, visually inspected continuous sheet with sharp 90° H/V fibres.
+  - Independent read-only review (`Sparse FieldBrickSampler & Stage2 Diff Reviewer`): Round 1
+    `REQUEST_CHANGES` (0 Critical, 5 Important, 5 Minor — all resolved), Round 2 `APPROVE`.
+    `physical_acceptance` stays `false` and `physical_registration` stays `PENDING`.
+
 - **Bulk-only bounded anisotropic `(s_u, s_v)` pre-scaling guard on Tier-2 Tutte seeds (`extract-sheet`, branch `fix/sheet-extract-vast-perf-robustness`, baseline `987b008`):**
   - Fixed a scale blow-up observed on real 210 mm PHerc1447 `turn_-0082`, where the new
     area-based barrel width produced the exact physical width (`w_phys = 85244.4 µm`,

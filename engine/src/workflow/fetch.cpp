@@ -1987,7 +1987,7 @@ struct ZarrCache::Impl {
         byte_reader->bytes(lo, hi, output);
     }
 
-    Array crop_pinned(Shape lo, Shape hi) {
+    Array crop_pinned(Shape lo, Shape hi, ArrayReader* reader = nullptr) {
         const auto all_keys = keys_for_crop(lo, hi);
         struct PinGuard {
             std::mutex& mu;
@@ -2007,7 +2007,7 @@ struct ZarrCache::Impl {
             }
         } pin_guard(io_mu, active_pins, all_keys);
         ensure_crop(lo, hi, true);
-        return load_crop(local_root, lo, hi);
+        return reader ? reader->crop(lo, hi) : load_crop(local_root, lo, hi);
     }
 
     void wait_prefetch() {
@@ -2023,6 +2023,20 @@ struct ZarrCache::Impl {
                 this->ensure_crop(lo, hi, false);
             } catch (const std::exception& e) {
                 events::log_warn("fetch", std::string("background Zarr prefetch deferred: ") + e.what());
+            } catch (...) {
+            }
+        });
+    }
+
+    void prefetch_chunks(std::vector<Shape> chunk_coords) {
+        std::lock_guard<std::mutex> lk(pf_mu);
+        if (pf_thread.joinable()) pf_thread.join();
+        if (chunk_coords.empty()) return;
+        pf_thread = std::thread([this, coords = std::move(chunk_coords)]() {
+            try {
+                this->ensure_chunks(coords, false);
+            } catch (const std::exception& e) {
+                events::log_warn("fetch", std::string("background Zarr chunk prefetch deferred: ") + e.what());
             } catch (...) {
             }
         });
@@ -2063,10 +2077,19 @@ const std::vector<std::size_t>& ZarrCache::chunks() const { return impl_->chunks
 void ZarrCache::ensure_crop(Shape lo, Shape hi) { impl_->ensure_crop(lo, hi); }
 void ZarrCache::ensure_chunks(const std::vector<Shape>& chunk_coords) { impl_->ensure_chunks(chunk_coords); }
 void ZarrCache::prefetch_crop(Shape lo, Shape hi) { impl_->prefetch_crop(lo, hi); }
+void ZarrCache::prefetch_chunks(std::vector<Shape> chunk_coords) { impl_->prefetch_chunks(std::move(chunk_coords)); }
 void ZarrCache::wait_prefetch() { impl_->wait_prefetch(); }
 
 Array ZarrCache::crop(Shape lo, Shape hi) {
     return impl_->crop_pinned(lo, hi);
+}
+
+Array ZarrCache::crop(Shape lo, Shape hi, ArrayReader& reader) {
+    return impl_->crop_pinned(lo, hi, &reader);
+}
+
+bool ZarrCache::is_uint8() const noexcept {
+    return impl_ && impl_->byte_compatible;
 }
 
 void ZarrCache::bytes(Shape lo, Shape hi, unsigned char* output) {

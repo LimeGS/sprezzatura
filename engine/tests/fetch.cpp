@@ -325,6 +325,33 @@ void test(const Path& base) {
             reject([&] { ZarrCache zc_bad(bad_pin, mock_v3); });
         }
 
+        // Isolated async prefetch_chunks test (present c/0/0/1 + sparse-404 c/1/1/0 + empty no-op).
+        {
+            RemoteZarrOptions pfc = ro;
+            pfc.cache_dir = base / "zarr_pf_chunks";
+            pfc.online = true;
+            net_calls.clear();
+            ZarrCache zc_pfc(pfc, mock_v3);
+            net_calls.clear();
+            zc_pfc.prefetch_chunks({{0, 0, 1}, {1, 1, 0}});
+            zc_pfc.wait_prefetch();
+            check(net_calls.size() == 2 &&
+                      std::find(net_calls.begin(), net_calls.end(), "c/0/0/1") != net_calls.end() &&
+                      std::find(net_calls.begin(), net_calls.end(), "c/1/1/0") != net_calls.end(),
+                  "ZarrCache prefetch_chunks did not fetch requested present+sparse chunks");
+            net_calls.clear();
+            zc_pfc.ensure_chunks({{0, 0, 1}, {1, 1, 0}});
+            check(net_calls.empty(), "ZarrCache ensure_chunks re-fetched chunks populated by prefetch_chunks");
+            const Array cr4 = zc_pfc.crop({0, 0, 2}, {2, 2, 4});
+            check(net_calls.empty() && cr4.data[0] == 20.0, "ZarrCache crop did not reuse prefetch_chunks data");
+            ArrayReader pfc_reader(zc_pfc.local_root());
+            const Array cr4_r = zc_pfc.crop({0, 0, 2}, {2, 2, 4}, pfc_reader);
+            check(net_calls.empty() && !zc_pfc.is_uint8() && cr4_r.data == cr4.data,
+                  "ZarrCache crop(reader) mismatch or is_uint8() wrong for float32");
+            zc_pfc.prefetch_chunks({});
+            zc_pfc.wait_prefetch();
+        }
+
         // LRU eviction with max_cache_bytes = 32 (fits 1 chunk): fetching c/0/0/1 evicts oldest unpinned chunks.
         {
             RemoteZarrOptions lru = ro;
@@ -736,6 +763,7 @@ void test(const Path& base) {
                     std::string(R"({"cache_dir":"sp_cache","online":true,"max_cache_bytes":8,"v":{"url":")") + sp_url + R"("}})");
                 const VolumeDefaults sp_def = parse_volume_defaults(sp_cfg, e2e);
                 const VolumeSource sp_vs = VolumeSource::open_required(sp_cfg, "v", e2e, sp_def, {.pin_local = false}, &sp_tr);
+                check(sp_vs.cache() && sp_vs.cache()->is_uint8(), "ZarrCache::is_uint8() must be true for uint8 Zarr v3");
                 std::vector<unsigned char> sp_buf(16, 0);
                 sp_vs.bytes({0, 0, 0}, {2, 2, 4}, sp_buf.data());
                 check(sp_buf[0] == 5 && sp_buf[2] == 77 && sp_vs.absent_chunk_reads() == 1,

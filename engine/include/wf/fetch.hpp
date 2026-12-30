@@ -81,6 +81,8 @@ std::string calibrate_spiral_with_transport(const Path& config, const Path& outp
                                             StatusBatchTransport transport);
 } // namespace detail
 
+class ArrayReader;
+
 /// Thread-safe on-demand Zarr v2/v3 streaming cache backed by a local Zarr directory.
 /// Downloads missing chunks in parallel, persists them atomically to disk, supports
 /// background crop prefetching (band k+1 while band k computes), and preserves
@@ -110,10 +112,17 @@ public:
     void ensure_chunks(const std::vector<Shape>& chunk_coords);
     /// Asynchronously prefetch chunks intersecting [lo, hi) on a background worker thread.
     void prefetch_crop(Shape lo, Shape hi);
+    /// Asynchronously prefetch a list of ZYX chunk indices on a background worker thread.
+    void prefetch_chunks(std::vector<Shape> chunk_coords);
     /// Wait for any in-flight background prefetch to finish.
     void wait_prefetch();
     /// Ensure chunks intersecting [lo, hi) are cached and return the decoded crop array.
     Array crop(Shape lo, Shape hi);
+    /// Ensure chunks intersecting [lo, hi) are cached and decode via a caller-owned
+    /// ArrayReader opened on local_root().
+    Array crop(Shape lo, Shape hi, ArrayReader& reader);
+    /// True when the backing Zarr array is C-order rank-3 uint8 compatible with bytes().
+    bool is_uint8() const noexcept;
     /// Ensure chunks intersecting [lo, hi) are cached and copy rank-3 C-order uint8 bytes into output.
     void bytes(Shape lo, Shape hi, unsigned char* output);
     /// Re-verify that the cached metadata file still matches its initial SHA-256 digest.

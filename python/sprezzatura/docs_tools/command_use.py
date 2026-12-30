@@ -141,6 +141,14 @@ USE: dict[str, tuple[int, str]] = {
         4,
         "Join completed overlapping tile fields with a merge recipe. Retain the tile masks.",
     ),
+    "scroll whole-solve": (
+        4,
+        "Pack compact SPZOBS1 slabs and solve the whole scroll with the optional CUDA 2-level Schwarz solver.",
+    ),
+    "scroll whole-extract": (
+        5,
+        "Extract multiple sheet levels from a Phase A whole-scroll receipt and run optional numerical audits.",
+    ),
     "recover-field": (
         4,
         "Recover a field from the documented checkpoint format when a normal resume cannot supply the product.",

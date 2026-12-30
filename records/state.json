@@ -11014,5 +11014,46 @@
         "cpu-package: requires clean committed tree"
       ]
     }
+  },
+  "native_whole_scroll_cli": {
+    "branch": "feat/native-whole-scroll-cli",
+    "baseline": "111e061",
+    "status": "READY_FOR_COMMIT_NOT_PUSHED",
+    "physical_review": "unassessed",
+    "physical_acceptance": false,
+    "removed_files": [
+      "tools/scroll/run_whole_scroll.sh"
+    ],
+    "new_files": [
+      "engine/include/wf/whole_scroll.hpp",
+      "engine/src/workflow/whole_scroll.cpp",
+      "engine/tests/whole_scroll.cpp"
+    ],
+    "commands_added": [
+      "scroll whole-solve",
+      "scroll whole-extract"
+    ],
+    "catalogue_entries": 90,
+    "verification": {
+      "ci_fast_ctest": "PASS (20/20, -DWF_WORKFLOW=OFF -DWF_WERROR=ON)",
+      "release_cuda_build": "PASS (sm_75, -DWF_WORKFLOW=ON -DWF_CT=ON -DWF_CUDA=ON -DWF_SCROLL=ON -DWF_WERROR=ON, 0 warnings)",
+      "targeted_ctest": "PASS (workflow-whole_scroll, workflow-winding_import, workflow-winding_stream, workflow-reconstruct, workflow-reconstruct-nn, workflow-benchmark, workflow-cli, workflow-sdk, workflow-sdk-inference, workflow-sdk-python, workflow-sdk-package)",
+      "scroll_self_tests": "PASS (pairs, audit, cuda 14/14 controls on GTX 1660 sm_75)",
+      "c_ops_004_ldd": "PASS (zero CUDA/Eigen/CHOLMOD deps in build/release/sprezzatura)",
+      "live_2x_gtx1660_e2e": "PASS (auto-discovered sprezzatura-scroll-cuda, audit_failures=0, level_0 max_error_sheets=8.90349518556377e-08 max_stretch=1.0000000000000013, level_1 max_error_sheets=2.829360568057382e-07 max_stretch=1.0000000000000013, physical_acceptance=false)",
+      "python_sdk_and_help": "PASS (native_help_checks.py 90 entries, portal_checks.py 14/14, sdk_commands_test.py 33/33, commands.scroll_whole_{solve,extract})",
+      "notebooks_and_colab": "PASS (notebooks_test.sh, colab_workflow.sh on isolated CPU binary copy)",
+      "docs_and_specs": "PASS (spec-check 7/88/448, spec-selftest 20/20, docs-audit, docs-audit-test, docs-portal-test, docs-ui-test 2+4, docs_site.sh 332 pages, Doxygen 0 warnings in whole_scroll.hpp/pipeline.hpp, non-turn_slim paths_test.sh)",
+      "ste_check": "Pure-Python STE grammar check 0 hits on 3 touched docs; ste_audit.py PDF dictionary check skipped (build/ste/issue9.pdf absent)",
+      "independent_diff_review": "APPROVE_WITH_MINOR_NOTES (0 High; fixed Medium #1 large PLAN.json + paged symlink/size checks, Medium #2 SPREZZATURA_NN_CHECKPOINT_SHA256 migration note, and Low findings; re-verified)"
+    },
+    "reviewer_reverify": "PASS (workflow-whole_scroll, workflow-sdk-package, portal_checks.py, native_help_checks.py, spec-check, docs-audit, notebooks_test.sh)",
+    "pre_existing_origin_main_notes": [
+      "tests/unit/paths_test.sh: 52 tracked benchmarks/turn_slim/*.py files",
+      "tools/repo/sources.sh: studio active-tree drift",
+      "make docs-check: undocumented members in engine/include/wf/chunk_index.hpp",
+      "make docs-ste: build/ste/issue9.pdf absent",
+      "sdk-unit: 3 tests require numpy (absent in system python3.12)"
+    ]
   }
 }

@@ -37,6 +37,7 @@
 #include "wf/prepare_grid.hpp"
 #include "wf/reconstruct.hpp"
 #include "wf/benchmark.hpp"
+#include "wf/whole_scroll.hpp"
 #include "wf/sheet_extract.hpp"
 #include "wf/multi_turn.hpp"
 #include "worker.hpp"
@@ -252,7 +253,9 @@ struct Args {
                 key=="--stitch" || key=="--spill-rows" || key=="--audit" ||
                 key=="--sheet-lock" || key=="--keep" || key=="--json" ||
                 key=="--heartbeats" || key=="--no-write-npy" ||
-                key=="--pixel-lock" || key=="--turn-metric-strict") value="true";
+                key=="--pixel-lock" || key=="--turn-metric-strict" ||
+                key=="--delete-raw-npz" || key=="--resume" ||
+                key=="--no-sheet-lock") value="true";
             else {
                 if (!key.starts_with("--")) throw Error("expected --key value, got "+key);
                 ++i;
@@ -712,9 +715,10 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
     if (prepared || scroll) {
         if (argc<3) throw Error("missing subcommand");
         command=argv[2];
-        static const std::set<std::string> scroll_commands{"plan","prepare","solve","run","tiles","verify","merge","site"};
+        static const std::set<std::string> scroll_commands{
+            "plan","prepare","solve","run","tiles","verify","merge","site","whole-solve","whole-extract"};
         if (scroll && !scroll_commands.contains(command))
-            throw Error("expected scroll plan, prepare, solve, run, tiles, verify, merge or site");
+            throw Error("expected scroll plan, prepare, solve, run, tiles, verify, merge, site, whole-solve or whole-extract");
         if (prepared && command!="build" && command!="verify" && command!="resume" &&
             command!="mesh" && command!="render" && command!="surfaces")
             throw Error("unsupported prepared command");
@@ -1039,6 +1043,88 @@ int dispatch(int argc,char** argv,std::ostream& out,std::string& reported) {
         else if (args.has("--provider")) b.provider=args.take("--provider");
         args.check();
         return emit(benchmark(b,o));
+    }
+    if (scroll && command=="whole-solve") {
+        auto parse_bit=[](const std::string& raw,const char* flag)->bool {
+            if (raw=="0") return false;
+            if (raw=="1") return true;
+            throw Error(std::string("invalid ")+flag+" (expected 0 or 1): "+raw);
+        };
+        WholeScrollSolveOptions s;
+        s.ct=args.take("--ct");
+        if (args.has("--plan")) s.plan=args.take("--plan");
+        if (args.has("--winding-manifest")) s.winding_manifest=args.take("--winding-manifest");
+        if (args.has("--compact-dir")) s.compact_dir=args.take("--compact-dir");
+        if (args.has("--pairs")) s.pairs=args.take("--pairs");
+        if (args.has("--alpha-fib")) s.alpha_fib=parse_json(args.take("--alpha-fib")).number();
+        if (args.has("--min-pair-weight")) s.min_pair_weight=parse_json(args.take("--min-pair-weight")).number();
+        if (args.has("--huber-wsm")) s.huber_wsm=parse_json(args.take("--huber-wsm")).number();
+        if (args.has("--huber-pairs")) s.huber_pairs=parse_json(args.take("--huber-pairs")).number();
+        if (args.has("--max-lag")) s.max_lag=parse_index(args.take("--max-lag"));
+        if (args.has("--irls-steps")) s.irls_steps=parse_index(args.take("--irls-steps"));
+        if (args.has("--ct-voxel-um")) s.ct_voxel_um=parse_json(args.take("--ct-voxel-um")).number();
+        if (args.has("--ct-origin-xyz")) s.ct_origin_xyz=parse_vec3(args.take("--ct-origin-xyz"));
+        if (args.has("--frame")) s.frame=args.take("--frame");
+        if (args.has("--checkpoint")) s.checkpoint=args.take("--checkpoint");
+        if (args.has("--checkpoint-sha256")) s.checkpoint_sha256=args.take("--checkpoint-sha256");
+        if (args.has("--devices")) s.devices=args.take("--devices");
+        if (args.has("--superband-z")) s.superband_z=parse_index(args.take("--superband-z"));
+        if (args.has("--superband-halo")) s.superband_halo=parse_index(args.take("--superband-halo"));
+        if (args.has("--overlap-pack")) s.overlap_pack=parse_bit(args.take("--overlap-pack"),"--overlap-pack");
+        if (args.has("--delete-raw-npz")) { (void)args.take("--delete-raw-npz"); s.delete_raw_npz=true; }
+        if (args.has("--prob-peaks")) s.prob_peaks=parse_bit(args.take("--prob-peaks"),"--prob-peaks");
+        if (args.has("--inpaint-passes")) s.inpaint_passes=parse_index(args.take("--inpaint-passes"));
+        if (args.has("--schwarz-sweeps")) s.schwarz_sweeps=parse_index(args.take("--schwarz-sweeps"));
+        if (args.has("--coarse-ds")) s.coarse_ds=parse_index(args.take("--coarse-ds"));
+        if (args.has("--out-dtype")) s.out_dtype=args.take("--out-dtype");
+        if (args.has("--rtol")) s.rtol=parse_json(args.take("--rtol")).number();
+        if (args.has("--vram-util")) s.vram_util=parse_json(args.take("--vram-util")).number();
+        if (args.has("--precision")) s.precision=args.take("--precision");
+        if (args.has("--layout")) s.layout=args.take("--layout");
+        if (args.has("--algorithms")) s.algorithms=args.take("--algorithms");
+        if (args.has("--grad-fp32")) s.grad_fp32=parse_bit(args.take("--grad-fp32"),"--grad-fp32");
+        if (args.has("--batch")) s.batch=parse_index(args.take("--batch"));
+        if (args.has("--readers")) s.readers=parse_index(args.take("--readers"));
+        if (args.has("--writers")) s.writers=parse_index(args.take("--writers"));
+        if (args.has("--resume")) { (void)args.take("--resume"); s.resume=true; }
+        s.cuda_solver=optional_cuda_solver(args);
+        if (s.cuda_solver.empty())
+            throw Error("missing --cuda-solver: no sprezzatura-scroll-cuda beside this program");
+        if (!s.plan.empty()) s.provider=model_worker(args);
+        else if (args.has("--provider")) throw Error("--provider requires --plan");
+        args.check();
+        events::Stage watched("scroll whole-solve");
+        events::log_info("scroll whole-solve","starting whole-scroll solve",
+                         R"({"output":)" + quote_json(o.output.string()) + R"(,"devices":)" + quote_json(s.devices) + "}");
+        const auto res=whole_scroll_solve(s,o);
+        events::log_info("scroll whole-solve","completed whole-scroll solve",res);
+        watched.done("ok");
+        return emit(res);
+    }
+    if (scroll && command=="whole-extract") {
+        WholeScrollExtractOptions e;
+        e.run_dir=args.take("--run");
+        e.levels=args.take("--levels");
+        if (args.has("--z-band-planes")) e.z_band_planes=parse_index(args.take("--z-band-planes"));
+        if (args.has("--z-overlap-planes")) e.z_overlap_planes=parse_index(args.take("--z-overlap-planes"));
+        if (args.has("--no-sheet-lock")) { (void)args.take("--no-sheet-lock"); e.sheet_lock=false; }
+        if (args.has("--pitch-um")) e.pitch_um=parse_json(args.take("--pitch-um")).number();
+        if (args.has("--offsets-um")) {
+            for (const auto& tok:split_tokens(args.take("--offsets-um"),','))
+                e.offsets_um.push_back(parse_json(tok).number());
+        }
+        if (args.has("--sheet-step")) e.sheet_step=parse_json(args.take("--sheet-step")).number();
+        if (args.has("--audit")) { (void)args.take("--audit"); e.audit=true; }
+        if (args.has("--max-error-sheets")) e.max_error_sheets=parse_json(args.take("--max-error-sheets")).number();
+        if (args.has("--max-stretch")) e.max_stretch=parse_json(args.take("--max-stretch")).number();
+        args.check();
+        events::Stage watched("scroll whole-extract");
+        events::log_info("scroll whole-extract","starting whole-scroll extract",
+                         R"({"run":)" + quote_json(e.run_dir.string()) + R"(,"output":)" + quote_json(o.output.string()) + "}");
+        const auto res=whole_scroll_extract(e,o);
+        events::log_info("scroll whole-extract","completed whole-scroll extract",res);
+        watched.done("ok");
+        return emit(res);
     }
     if (scroll && command=="prepare") {
         auto config=args.take("--config");

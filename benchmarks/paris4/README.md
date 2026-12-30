@@ -1,8 +1,10 @@
 # Paris4 34.56 um experimental solver sources and evidence
 
 > **Promoted whole-scroll tools:** The reusable whole-scroll CUDA/CPU solvers,
-> `SPZPAIR1` pair filter, blind 3-turn audit harness, and multi-GPU runner moved
-> to `engine/src/scroll/` and `tools/scroll/run_whole_scroll.sh`. See
+> `SPZPAIR1` pair filter, and blind 3-turn audit harness moved to
+> `engine/src/scroll/`. Phase A/B orchestration moved into
+> `sprezzatura scroll whole-solve` and `sprezzatura scroll whole-extract`
+> (`engine/src/workflow/whole_scroll.cpp`). See
 > [docs/guides/field/native-whole-scroll-cuda.md](../../docs/guides/field/native-whole-scroll-cuda.md)
 > for current build and run instructions. This directory keeps historical Paris4
 > campaign evidence and `ribbon_schwarz.cpp`.
@@ -293,14 +295,14 @@ and `field_range.json`) and Phase B (`extract`, multi-level `extract-sheet` +
 tiled `tifxyz` + optional `audit-surface`) via the CLI runner:
 
 ```sh
-tools/scroll/run_whole_scroll.sh solve \
+build/release/sprezzatura scroll whole-solve \
   --plan <PLAN.json> --ct <scan.zarr/0> \
   --checkpoint <winding_surface_model_v3.pt> --checkpoint-sha256 <SHA256> \
-  --out <run_dir> --devices 0,1,2,3 --superband-z 1024 --delete-raw-npz --resume
+  --output <run_dir> --devices 0,1,2,3 --superband-z 1024 --delete-raw-npz --resume
 
-tools/scroll/run_whole_scroll.sh extract \
+build/release/sprezzatura scroll whole-extract \
   --run <run_dir> --levels auto:5 --z-band-planes 72 --z-overlap-planes 16 \
-  --sheet-lock 1 --audit
+  --audit --output <run_dir>/sheets
 ```
 
 Peak disk stays near `~1.05–1.5 TB` with CT streaming (or `~1.6–1.8 TB`

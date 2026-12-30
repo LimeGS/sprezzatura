@@ -3773,6 +3773,187 @@ def multi_turn(
     )
 
 
+def scroll_whole_solve(
+    *,
+    ct: str | os.PathLike[str],
+    output: str | os.PathLike[str],
+    plan: str | os.PathLike[str] | None = None,
+    winding_manifest: str | os.PathLike[str] | None = None,
+    compact_dir: str | os.PathLike[str] | None = None,
+    pairs: str | os.PathLike[str] | None = None,
+    alpha_fib: float | None = None,
+    min_pair_weight: float | None = None,
+    huber_wsm: float | None = None,
+    huber_pairs: float | None = None,
+    max_lag: int | None = None,
+    irls_steps: int | None = None,
+    ct_voxel_um: float | None = None,
+    ct_origin_xyz: str | None = None,
+    frame: str | None = None,
+    checkpoint: str | os.PathLike[str] | None = None,
+    checkpoint_sha256: str | None = None,
+    provider: str | os.PathLike[str] | None = None,
+    cuda_solver: str | os.PathLike[str] | None = None,
+    devices: str | None = None,
+    superband_z: int | None = None,
+    superband_halo: int | None = None,
+    overlap_pack: int | None = None,
+    delete_raw_npz: bool = False,
+    prob_peaks: int | None = None,
+    inpaint_passes: int | None = None,
+    schwarz_sweeps: int | None = None,
+    coarse_ds: int | None = None,
+    out_dtype: Literal["fp32", "fp64"] | None = None,
+    rtol: float | None = None,
+    vram_util: float | None = None,
+    precision: Literal["bf16", "fp32"] | None = None,
+    layout: Literal["first", "last"] | None = None,
+    algorithms: Literal["heuristic", "shared"] | None = None,
+    grad_fp32: int | None = None,
+    batch: int | None = None,
+    readers: int | None = None,
+    writers: int | None = None,
+    resume: bool = False,
+    check: bool = True,
+) -> Result:
+    """`sprezzatura scroll whole-solve`: Run Phase A compact SPZOBS1 whole-scroll packing and multi-GPU 2-level Schwarz solving.
+    Guide: docs/guides/field/native-whole-scroll-cuda.md.
+
+    ct: --ct. Input CT Zarr v2/v3 or NPY volume. Required.
+    output: --output. Output run directory. Required.
+    plan: --plan. Input winding-surface-scroll-v1 PLAN.json.
+    winding_manifest: --winding-manifest. Existing winding_tiles.json (v1 or paged-v1) to skip inference.
+    compact_dir: --compact-dir. Existing SPZOBS1 directory to skip inference and packing.
+    pairs: --pairs. Optional SPZPAIR1 fibre constraints file.
+    alpha_fib: --alpha-fib. Fibre constraint weight (50.0 with --pairs, 0.0 otherwise).
+    min_pair_weight: --min-pair-weight. Minimum pair weight filter for --pairs. Default 0.0.
+    huber_wsm: --huber-wsm. Huber threshold on WSM residuals (0 selects quadratic). Default 0.0.
+    huber_pairs: --huber-pairs. Huber threshold on fibre pair residuals (0 selects quadratic). Default 0.0.
+    max_lag: --max-lag. Maximum pair lag index to include from --pairs (0 to 255). Default 255.
+    irls_steps: --irls-steps. IRLS outer iterations when Huber thresholds are positive. Default 1.
+    ct_voxel_um: --ct-voxel-um. CT voxel spacing in micrometres (required without --plan).
+    ct_origin_xyz: --ct-origin-xyz. CT physical origin X,Y,Z in micrometres. Default 0,0,0.
+    frame: --frame. Optional scan frame label override.
+    checkpoint: --checkpoint. WSM checkpoint path (required with --plan).
+    checkpoint_sha256: --checkpoint-sha256. Trusted 64-hex SHA-256 of --checkpoint.
+    provider: --provider. Trusted sprezzatura-nn executable (required with --plan).
+    cuda_solver: --cuda-solver. Executable sprezzatura-scroll-cuda (or compatible legacy solver).
+    devices: --devices. Comma-separated CUDA device ordinals. Default 0.
+    superband_z: --superband-z. Field planes per super-band (0 selects monolithic mode). Default 0.
+    superband_halo: --superband-halo. Z halo in field planes between super-bands. Default 64.
+    overlap_pack: --overlap-pack. Overlap CPU packing of band k with inference of k+1 (0 or 1). Default 1.
+    delete_raw_npz: --delete-raw-npz. Delete raw NPZ tiles after each SPZOBS1 pack step.
+    prob_peaks: --prob-peaks. Enable 1D peak-density pitch scaling during pack (0 or 1). Default 1.
+    inpaint_passes: --inpaint-passes. Harmonic inpaint passes for unobserved gaps. Default 32.
+    schwarz_sweeps: --schwarz-sweeps. Red-Black 2-level Schwarz sweeps. Default 1.
+    coarse_ds: --coarse-ds. Coarse downsample factor (0 selects automatic). Default 0.
+    out_dtype: --out-dtype. Stitched field dtype. Default fp32.
+    rtol: --rtol. Relative residual tolerance (1e-6 for fp32, 1e-8 for fp64).
+    vram_util: --vram-util. Target fraction of free VRAM per GPU for band sizing. Default 0.78.
+    precision: --precision. WSM inference precision. Default bf16.
+    layout: --layout. WSM tensor layout. Default first.
+    algorithms: --algorithms. cuDNN algorithm mode. Default heuristic.
+    grad_fp32: --grad-fp32. Store WSM grad_phi_xyz in float32 (0 or 1). Default 1.
+    batch: --batch. WSM inference batch size (1 to 64). Default 2.
+    readers: --readers. WSM reader threads (1 to 64). Default 8.
+    writers: --writers. WSM writer threads (1 to 16). Default 4.
+    resume: --resume. Skip super-bands already covered by compact_manifest.json.
+    """
+    return _run(
+        "scroll whole-solve",
+        ct=ct,
+        output=output,
+        plan=plan,
+        winding_manifest=winding_manifest,
+        compact_dir=compact_dir,
+        pairs=pairs,
+        alpha_fib=alpha_fib,
+        min_pair_weight=min_pair_weight,
+        huber_wsm=huber_wsm,
+        huber_pairs=huber_pairs,
+        max_lag=max_lag,
+        irls_steps=irls_steps,
+        ct_voxel_um=ct_voxel_um,
+        ct_origin_xyz=ct_origin_xyz,
+        frame=frame,
+        checkpoint=checkpoint,
+        checkpoint_sha256=checkpoint_sha256,
+        provider=provider,
+        cuda_solver=cuda_solver,
+        devices=devices,
+        superband_z=superband_z,
+        superband_halo=superband_halo,
+        overlap_pack=overlap_pack,
+        delete_raw_npz=delete_raw_npz,
+        prob_peaks=prob_peaks,
+        inpaint_passes=inpaint_passes,
+        schwarz_sweeps=schwarz_sweeps,
+        coarse_ds=coarse_ds,
+        out_dtype=out_dtype,
+        rtol=rtol,
+        vram_util=vram_util,
+        precision=precision,
+        layout=layout,
+        algorithms=algorithms,
+        grad_fp32=grad_fp32,
+        batch=batch,
+        readers=readers,
+        writers=writers,
+        resume=resume,
+        check=check,
+    )
+
+
+def scroll_whole_extract(
+    *,
+    run: str | os.PathLike[str],
+    levels: str,
+    output: str | os.PathLike[str],
+    z_band_planes: int | None = None,
+    z_overlap_planes: int | None = None,
+    no_sheet_lock: bool = False,
+    pitch_um: float | None = None,
+    offsets_um: str | None = None,
+    sheet_step: float | None = None,
+    audit: bool = False,
+    max_error_sheets: float | None = None,
+    max_stretch: float | None = None,
+    check: bool = True,
+) -> Result:
+    """`sprezzatura scroll whole-extract`: Run Phase B multi-level sheet extraction and optional numerical audits from a Phase A receipt.
+    Guide: docs/guides/field/native-whole-scroll-cuda.md.
+
+    run: --run. Phase A output directory containing PHASE_A_RECEIPT.json. Required.
+    levels: --levels. Comma-separated target levels or auto:N across [p05, p95]. Required.
+    output: --output. Output sheets directory. Required.
+    z_band_planes: --z-band-planes. Extraction Z-band height in field planes (0 selects monolithic). Default 72.
+    z_overlap_planes: --z-overlap-planes. Overlap between Z extraction bands in field planes. Default 16.
+    no_sheet_lock: --no-sheet-lock. Disable bounded CT sheet locking during extraction.
+    pitch_um: --pitch-um. Output raster pitch in micrometres (defaults to CT spacing).
+    offsets_um: --offsets-um. Comma-separated normal sampling offsets in micrometres (defaults to -p,0,+p).
+    sheet_step: --sheet-step. Raw field units per turn. Default 1.0.
+    audit: --audit. Run verify-tifxyz and audit-surface on every extracted sheet or tile.
+    max_error_sheets: --max-error-sheets. Surface audit projection tolerance in sheets. Default 0.05.
+    max_stretch: --max-stretch. Surface audit stretch tolerance. Default 2.0.
+    """
+    return _run(
+        "scroll whole-extract",
+        run=run,
+        levels=levels,
+        output=output,
+        z_band_planes=z_band_planes,
+        z_overlap_planes=z_overlap_planes,
+        no_sheet_lock=no_sheet_lock,
+        pitch_um=pitch_um,
+        offsets_um=offsets_um,
+        sheet_step=sheet_step,
+        audit=audit,
+        max_error_sheets=max_error_sheets,
+        max_stretch=max_stretch,
+        check=check,
+    )
+
+
 __all__ = [
     "assemble_patches",
     "audit_surface",
@@ -3846,6 +4027,8 @@ __all__ = [
     "scroll_solve",
     "scroll_tiles",
     "scroll_verify",
+    "scroll_whole_extract",
+    "scroll_whole_solve",
     "sheets",
     "solve_arrival",
     "spiral_quality",

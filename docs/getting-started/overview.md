@@ -8,7 +8,6 @@ Use this page to find active tools, command tiers, and capability status. You do
 | --- | --- | --- |
 | `engine/` | Active | Core C++20 solvers (`src/solvers/`), workflow engine (`src/workflow/`), native model worker (`src/nn/`), whole-scroll tools (`src/scroll/`), and optional CUDA plugins (`backends/cuda/`). |
 | `apps/native/` | Active | `sprezzatura` workflow CLI, `sprezzatura-native` prepared solver, `sprezzatura-mesh`, and `libsprezzatura` C ABI SDK. |
-| `tools/scroll/` | Active | Multi-GPU sub-2 TB whole-scroll runner (`run_whole_scroll.sh`). |
 | `tools/docs-ui/` | Active | Fumadocs static portal UI, navigation map (`navigation.yml`), and browser checks. |
 | `tools/qualification/` | Active | Qualification campaign runners, matrix checks, and oracle harnesses. |
 | `tools/repo/` | Active | Repository auditors (`docs_audit.cpp`, `docs_site.cpp`, `specs.cpp`, `sources.cpp`). |
@@ -22,7 +21,7 @@ Use this page to find active tools, command tiers, and capability status. You do
 
 ## CLI command tiers
 
-The [command catalogue](../ref/commands.md) defines 88 subcommands for `sprezzatura`.
+The [command catalogue](../ref/commands.md) defines 90 subcommands for `sprezzatura`.
 Start with the primary workflows before you use low-level commands.
 
 | Tier | Commands | When to use |
@@ -30,7 +29,7 @@ Start with the primary workflows before you use low-level commands.
 | Primary workflows | `demo`, `reconstruct`, `winding`, `fibres`, `scroll run`, `extract-sheet`, `audit-surface`, `verify-tifxyz`, `benchmark`, `doctor` | Everyday reconstruction, synthetic checks, throughput tests, and surface audits. |
 | Stage and ops | `run`, `prepare`, `field`, `mesh`, `flatten`, `render`, `export-sheets`, `resume`, `verify`, `status`, `monitor`, `report`, `logs`, `scroll plan`, `scroll prepare`, `scroll solve`, `scroll verify`, `resources inspect`, `worker`, `mcp` | Stepwise execution, recovery, monitoring, and automation. |
 | Interop and export | `calibrate-spiral`, `correct-field`, `export-spiral-crossings`, `export-afv`, `export-lasagna`, `export-uvw`, `query-uvw`, `sheets`, `build-pyramid`, `multi-turn` | `villa` spiral-fit interop, visualization, and multi-turn studies. |
-| Standalone whole-scroll binaries | `sprezzatura-scroll-cuda`, `sprezzatura-scroll-pairs`, `sprezzatura-scroll-audit`, `sprezzatura-scroll-cpu`, `tools/scroll/run_whole_scroll.sh` | Multi-GPU compact `SPZOBS1` whole-scroll solves and blind 3-turn physical audits. |
+| Standalone whole-scroll tools | `sprezzatura-scroll-cuda`, `sprezzatura-scroll-pairs`, `sprezzatura-scroll-audit`, `sprezzatura-scroll-cpu`, `sprezzatura scroll whole-solve`, `sprezzatura scroll whole-extract` | Multi-GPU compact `SPZOBS1` whole-scroll solves, multi-level extraction, and blind 3-turn physical audits. |
 | Low-level plumbing | Remaining catalogue entries (range indexes, tile stores, cuts, handles, chart recovery, `prepared *`, `wfrows`, `remote *`) | Internal debugging, scripted recovery, and specialized chart workflows. |
 
 ## Capability maturity matrix

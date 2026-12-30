@@ -12,6 +12,7 @@
 #include "wf/resample.hpp"
 
 #include <functional>
+#include <map>
 #include <optional>
 
 namespace wf::flow {
@@ -207,6 +208,8 @@ struct RunOptions {
     std::optional<std::size_t> keep_sweeps;
     /// Optional per-worker SPREZZATURA_NN_CHECKPOINT_SHA256 override.
     std::string checkpoint_sha256;
+    /// Optional child-process environment overrides for model workers.
+    std::map<std::string, std::string> worker_env;
 };
 
 /// Resolve relative paths from base. Keep the returned recipe unchanged.

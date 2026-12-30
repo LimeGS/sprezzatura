@@ -532,7 +532,270 @@ _BENCHMARK: dict[str, tuple[str, str, str]] = {
 }
 
 
+_WHOLE_SOLVE: dict[str, tuple[str, str, str]] = {
+    "ct": (
+        "Local rank-3 Z,Y,X NPY file, Zarr v2 array or regular unsharded Zarr v3 array",
+        "Required",
+        "Select the calibrated CT volume or one pyramid level. Keep inputs outside the run directory.",
+    ),
+    "output": (
+        "Named directory with an existing parent",
+        "Required",
+        "Store `compact_obs`, `schwarz_<dtype>`, `field_range.json`, and `PHASE_A_RECEIPT.json` here.",
+    ),
+    "plan": (
+        "Path to a `winding-surface-scroll-v1` `PLAN.json`",
+        "Optional",
+        "Supply exactly one of `--plan`, `--winding-manifest`, or `--compact-dir`.",
+    ),
+    "winding-manifest": (
+        "Path to `winding_tiles.json` (`winding-tiles-v1` or `winding-tiles-paged-v1`)",
+        "Optional",
+        "Skip inference and pack an existing signed winding tile manifest directly.",
+    ),
+    "compact-dir": (
+        "Path to an existing `SPZOBS1` directory",
+        "Optional",
+        "Skip inference and packing when `compact_manifest.json` already exists.",
+    ),
+    "pairs": (
+        "Path to an `SPZPAIR1` fibre pair file",
+        "No fibre constraints",
+        "Add streaming fibre pair constraints to the multi-GPU Schwarz solve.",
+    ),
+    "alpha-fib": (
+        "Nonnegative finite number",
+        "`50.0` with `--pairs`, `0.0` otherwise",
+        "Set the fibre pair constraint weight in the Schwarz objective.",
+    ),
+    "min-pair-weight": (
+        "Nonnegative finite number",
+        "`0.0`",
+        "Discard fibre pairs below this minimum weight.",
+    ),
+    "huber-wsm": (
+        "Nonnegative finite number",
+        "`0.0`",
+        "Set the Huber threshold on WSM residuals. Zero keeps a quadratic objective.",
+    ),
+    "huber-pairs": (
+        "Nonnegative finite number",
+        "`0.0`",
+        "Set the Huber threshold on fibre pair residuals. Zero keeps a quadratic objective.",
+    ),
+    "max-lag": (
+        "Integer from 0 to 255",
+        "`255`",
+        "Limit the fibre pair lag index read from `--pairs`.",
+    ),
+    "irls-steps": (
+        "Integer at least 1",
+        "`1`",
+        "When Huber thresholds are positive, set the outer IRLS iteration count.",
+    ),
+    "ct-voxel-um": (
+        "Positive finite number in µm per voxel",
+        "From `--plan`, required otherwise",
+        "When you omit `--plan`, supply the isotropic CT spacing.",
+    ),
+    "ct-origin-xyz": (
+        "Three comma-separated numbers X,Y,Z in µm",
+        "`0,0,0`",
+        "When you omit `--plan`, supply the CT origin.",
+    ),
+    "frame": (
+        "Nonblank text",
+        "From `--plan` or manifest, or `compact`",
+        "Override the coordinate frame label stored in `PHASE_A_RECEIPT.json`.",
+    ),
+    "checkpoint": (
+        "Local WSM checkpoint path",
+        "Required with `--plan`",
+        "Select the pinned winding-surface checkpoint for streaming inference.",
+    ),
+    "checkpoint-sha256": (
+        "64 lowercase hexadecimal digits",
+        "`SPREZZATURA_NN_CHECKPOINT_SHA256` if set",
+        "Pin the WSM checkpoint digest before worker launch.",
+    ),
+    "provider": (
+        "Executable worker path",
+        "`SPREZZATURA_PROVIDER`, then adjacent `sprezzatura-nn`, then `../bin/sprezzatura-nn`",
+        "Override model worker discovery when you run `--plan`.",
+    ),
+    "cuda-solver": (
+        "Executable path",
+        "`SPREZZATURA_CUDA_SOLVER`, then adjacent or sibling `bin` `sprezzatura-scroll-cuda` (or legacy `paris4_wsm_ridge_global_cuda`)",
+        "Select `sprezzatura-scroll-cuda` or a compatible legacy solver executable.",
+    ),
+    "devices": (
+        "Comma-separated nonnegative CUDA ordinals, e.g. `0,1`",
+        "`0`",
+        "Select GPUs for streaming WSM inference and multi-GPU 2-level Schwarz solving.",
+    ),
+    "superband-z": (
+        "Nonnegative integer field planes",
+        "`0`",
+        "Use `0` for monolithic packing. Set a positive height for sub-2 TB overlapping super-bands.",
+    ),
+    "superband-halo": (
+        "Nonnegative integer field planes",
+        "`64`",
+        "Set the overlap halo between super-bands. Automatic minimum applies for sign alignment and `prob-peaks`.",
+    ),
+    "overlap-pack": (
+        "`0` or `1`",
+        "`1`",
+        "Overlap CPU `SPZOBS1` packing of band `k` with GPU inference of band `k+1`.",
+    ),
+    "delete-raw-npz": (
+        "Flag without a value",
+        "Off",
+        "Delete raw `.npz` tiles after each `SPZOBS1` pack step completes.",
+    ),
+    "prob-peaks": (
+        "`0` or `1`",
+        "`1`",
+        "Enable 1D `surface_prob` peak-density pitch scaling during packing.",
+    ),
+    "inpaint-passes": (
+        "Integer from 0 to 100000",
+        "`32`",
+        "Set harmonic inpaint passes for unobserved gaps.",
+    ),
+    "schwarz-sweeps": (
+        "Integer at least 1",
+        "`1`",
+        "Set the Red-Black 2-level Schwarz sweep count.",
+    ),
+    "coarse-ds": (
+        "Nonnegative integer",
+        "`0`",
+        "Use `0` for automatic coarse downsampling, or supply an explicit factor.",
+    ),
+    "out-dtype": (
+        "`fp32`, `fp64`",
+        "`fp32`",
+        "Select the stitched `field.npy` floating-point precision.",
+    ),
+    "rtol": (
+        "Finite number strictly between 0 and 1",
+        "`1e-6` for `fp32`, `1e-8` for `fp64`",
+        "Set the relative residual tolerance for the Schwarz band solver.",
+    ),
+    "vram-util": (
+        "Finite number in `(0.1, 0.95]`",
+        "`0.78`",
+        "Set the target fraction of free VRAM per GPU used for band sizing.",
+    ),
+    "precision": (
+        "`bf16`, `fp32`",
+        "`bf16`",
+        "Pass `SPREZZATURA_NN_PRECISION` to model workers. The parent environment stays unchanged.",
+    ),
+    "layout": (
+        "`first`, `last`",
+        "`first`",
+        "Pass `SPREZZATURA_NN_LAYOUT` to model workers. The parent environment stays unchanged.",
+    ),
+    "algorithms": (
+        "`heuristic`, `shared`",
+        "`heuristic`",
+        "Pass `SPREZZATURA_NN_ALGORITHMS` to model workers. The parent environment stays unchanged.",
+    ),
+    "grad-fp32": (
+        "`0` or `1`",
+        "`1`",
+        "Pass `SPREZZATURA_NN_GRAD_FP32` to model workers to store gradients in float32.",
+    ),
+    "batch": (
+        "Integer from 1 to 64",
+        "`2`",
+        "Set the WSM inference batch size.",
+    ),
+    "readers": (
+        "Integer from 1 to 64",
+        "`8`",
+        "Set the WSM CT reader thread count.",
+    ),
+    "writers": (
+        "Integer from 1 to 16",
+        "`4`",
+        "Set the WSM tile writer thread count.",
+    ),
+    "resume": (
+        "Flag without a value",
+        "Off",
+        "Skip super-bands already covered by `compact_manifest.json`.",
+    ),
+}
+
+_WHOLE_EXTRACT: dict[str, tuple[str, str, str]] = {
+    "run": (
+        "Existing Phase A output directory containing `PHASE_A_RECEIPT.json`",
+        "Required",
+        "Read field, mask, CT, and grid metadata from the Phase A receipt.",
+    ),
+    "levels": (
+        "Comma-separated finite numbers or `auto:N` across `[p05, p95]`",
+        "Required",
+        "Select target field levels for `extract-sheet`.",
+    ),
+    "output": (
+        "Named directory with an existing parent",
+        "Required",
+        "Store `extract_*.json`, `level_*`, optional audit products, and `EXTRACT_SUMMARY.json` here.",
+    ),
+    "z-band-planes": (
+        "Nonnegative integer field planes",
+        "`72`",
+        "Use `0` for monolithic extraction or a positive band height for Z-band tiles.",
+    ),
+    "z-overlap-planes": (
+        "Nonnegative integer below `--z-band-planes`",
+        "`16`",
+        "Set the Z overlap between extraction bands.",
+    ),
+    "no-sheet-lock": (
+        "Flag without a value",
+        "Off",
+        "Disable bounded CT sheet locking during extraction.",
+    ),
+    "pitch-um": (
+        "Positive finite number in µm per pixel",
+        "CT voxel spacing from receipt",
+        "Set the output raster pitch for extracted sheets.",
+    ),
+    "offsets-um": (
+        "Comma-separated finite numbers in µm",
+        "`-pitch,0,+pitch`",
+        "Set the normal CT sampling offsets in micrometres.",
+    ),
+    "sheet-step": (
+        "Positive finite number",
+        "`1.0`",
+        "Set raw winding field units per turn.",
+    ),
+    "audit": (
+        "Flag without a value",
+        "Off",
+        "Run `verify-tifxyz` and `audit-surface` on every extracted sheet or tile.",
+    ),
+    "max-error-sheets": (
+        "Positive finite number",
+        "`0.05`",
+        "Set the surface audit projection tolerance in sheets.",
+    ),
+    "max-stretch": (
+        "Finite number at least 1.0",
+        "`2.0`",
+        "Set the surface audit stretch tolerance.",
+    ),
+}
+
 RECONSTRUCTION: dict[str, dict[str, tuple[str, str, str]]] = {
     "reconstruct": {**_SHARED, **_RECONSTRUCT},
     "benchmark": {**_SHARED, **_BENCHMARK},
+    "scroll whole-solve": _WHOLE_SOLVE,
+    "scroll whole-extract": _WHOLE_EXTRACT,
 }

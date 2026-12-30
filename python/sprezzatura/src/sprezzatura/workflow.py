@@ -41,11 +41,14 @@ __all__ = [
 _FLAGS = frozenset(
     {
         "audit",
+        "delete-raw-npz",
         "heartbeats",
         "json",
         "keep",
+        "no-sheet-lock",
         "once",
         "online",
+        "resume",
         "sheet-lock",
         "spill-rows",
         "spiral",

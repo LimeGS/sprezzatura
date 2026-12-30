@@ -370,7 +370,7 @@ benchmarks/paris4/wsm_ridge_global_cuda.cu,engine/src/scroll/wsm_ridge_global_cu
 benchmarks/paris4/wsm_ridge_global.cpp,engine/src/scroll/wsm_ridge_global.cpp,6
 benchmarks/paris4/fibres_to_r14_pairs.cpp,engine/src/scroll/fibres_to_r14_pairs.cpp,6
 benchmarks/paris4/validate_scroll_physical.cpp,engine/src/scroll/validate_scroll_physical.cpp,6
-benchmarks/paris4/run_whole_scroll.sh,tools/scroll/run_whole_scroll.sh,6
+benchmarks/paris4/run_whole_scroll.sh,engine/src/workflow/whole_scroll.cpp,6
 python/sprezzatura/auxiliary_options.py,python/sprezzatura/docs_tools/auxiliary_options.py,6
 python/sprezzatura/chart_options.py,python/sprezzatura/docs_tools/chart_options.py,6
 python/sprezzatura/command_options.py,python/sprezzatura/docs_tools/command_options.py,6
@@ -388,3 +388,4 @@ python/sprezzatura/ste_dictionary.py,python/sprezzatura/docs_tools/ste_dictionar
 python/sprezzatura/stream_options.py,python/sprezzatura/docs_tools/stream_options.py,6
 python/sprezzatura/surface_options.py,python/sprezzatura/docs_tools/surface_options.py,6
 python/sprezzatura/volume_options.py,python/sprezzatura/docs_tools/volume_options.py,6
+tools/scroll/run_whole_scroll.sh,engine/src/workflow/whole_scroll.cpp,6

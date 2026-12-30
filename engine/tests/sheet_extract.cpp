@@ -7511,6 +7511,205 @@ void test_pixel_lock_stride_and_parallel_partition(const Path& dir) {
     }
 }
 
+void test_control19_flattening_p0_p1(const Path& dir) {
+    auto build_arc_strip = [](std::size_t nu, std::size_t nv, double r_base, double z_span,
+                              double theta_span, double bulge_amp,
+                              Mesh& mesh, std::vector<Vec>& normals) {
+        mesh.vertices.clear();
+        mesh.faces.clear();
+        normals.clear();
+        mesh.vertices.reserve(nu * nv);
+        normals.reserve(nu * nv);
+        for (std::size_t j = 0; j < nv; ++j) {
+            const double vf = static_cast<double>(j) / static_cast<double>(nv - 1);
+            const double z = vf * z_span;
+            for (std::size_t i = 0; i < nu; ++i) {
+                const double uf = static_cast<double>(i) / static_cast<double>(nu - 1);
+                const double th = uf * theta_span;
+                const double r = r_base + bulge_amp * std::sin(kPi * vf) * std::sin(3.0 * kPi * uf);
+                mesh.vertices.push_back({r * std::cos(th), r * std::sin(th), z});
+                normals.push_back({std::cos(th), std::sin(th), 0.0});
+            }
+        }
+        for (std::size_t j = 0; j + 1 < nv; ++j) {
+            for (std::size_t i = 0; i + 1 < nu; ++i) {
+                const std::size_t a = j * nu + i;
+                const std::size_t b = a + 1;
+                const std::size_t c = a + nu + 1;
+                const std::size_t d = a + nu;
+                mesh.faces.push_back({a, b, c});
+                mesh.faces.push_back({a, c, d});
+            }
+        }
+    };
+
+    // 19a: High-aspect curved cylindrical arc with Anderson Acceleration AA(5) vs non-AA parity.
+    {
+        Mesh m_aa, m_no;
+        std::vector<Vec> n_aa, n_no;
+        build_arc_strip(120, 12, 1000.0, 200.0, 220.0 * kPi / 180.0, 12.0, m_aa, n_aa);
+        m_no = m_aa;
+        n_no = n_aa;
+        FibreAlignOptions fa;
+        fa.umbilicus = {{0.0, 0.0, 0.0}, {0.0, 0.0, 200.0}};
+        fa.align_weight = 0.0;
+        fa.iterations = 300;
+        fa.rtol = 1e-5;
+        fa.outer_scaffold = true;
+        fa.check_uv_overlaps = true;
+        fa.allow_bisect = false;
+        fa.anderson = true;
+        const auto r_aa = flatten_fibre_aligned(m_aa, n_aa, fa);
+        fa.anderson = false;
+        const auto r_no = flatten_fibre_aligned(m_no, n_no, fa);
+        check(r_aa.components == 1 && r_aa.flipped_faces == 0, "c19a AA must be 1 comp, 0 flips");
+        check(!r_aa.uv_overlap_detected && r_aa.uv_overlap_charts == 0, "c19a AA overlap detected");
+        check(r_aa.bisected_charts == 0, "c19a must not bisect cylindrical arc");
+        check(r_aa.stretch_p95 < 0.05, "c19a AA stretch_p95 too high: " + std::to_string(r_aa.stretch_p95));
+        check(r_aa.seed_method == "poisson" || r_aa.seed_method == "cylindrical" || r_aa.seed_method == "tutte",
+              "c19a unexpected seed_method: " + r_aa.seed_method);
+        check(r_no.flipped_faces == 0 && !r_no.uv_overlap_detected, "c19a non-AA must be clean");
+        check(r_aa.final_energy <= r_no.final_energy * 1.05 + 1e-6,
+              "c19a AA final energy regressed vs non-AA");
+        std::cout << "control19a arc+AA(5) PASS (seed=" << r_aa.seed_method
+                  << " aa_acc=" << r_aa.anderson_accepted
+                  << " st95=" << r_aa.stretch_p95 << ")\n";
+    }
+
+    // 19b: Concave 300-deg horseshoe strip with outer SCAF scaffold and overlap verification.
+    {
+        Mesh m;
+        std::vector<Vec> n;
+        build_arc_strip(90, 10, 600.0, 220.0, 300.0 * kPi / 180.0, 30.0, m, n);
+        FibreAlignOptions fa;
+        fa.umbilicus = {{0.0, 0.0, 0.0}, {0.0, 0.0, 220.0}};
+        fa.align_weight = 0.0;
+        fa.iterations = 300;
+        fa.rtol = 1e-5;
+        fa.outer_scaffold = true;
+        fa.check_uv_overlaps = true;
+        fa.allow_bisect = false;
+        const auto rep = flatten_fibre_aligned(m, n, fa);
+        check(rep.components == 1 && rep.flipped_faces == 0, "c19b must be 1 comp, 0 flips");
+        check(!rep.uv_overlap_detected && rep.uv_overlap_charts == 0, "c19b overlap detected with outer SCAF");
+        check(rep.bisected_charts == 0, "c19b unexpected bisection");
+        check(rep.stretch_p95 < 0.15, "c19b stretch_p95 too high: " + std::to_string(rep.stretch_p95));
+        std::cout << "control19b outer-SCAF+overlap PASS (seed=" << rep.seed_method
+                  << " st95=" << rep.stretch_p95 << ")\n";
+    }
+
+    // 19c: Pre-SLIM max_edge_ratio bridge excision (guarded <= 5% of faces).
+    {
+        Mesh m;
+        std::vector<Vec> n;
+        const std::size_t nu = 12, nv = 6;
+        for (std::size_t j = 0; j < nv; ++j) {
+            for (std::size_t i = 0; i < nu; ++i) {
+                const double x = static_cast<double>(i) * 10.0 + (i >= nu / 2 ? 200.0 : 0.0);
+                m.vertices.push_back({x, static_cast<double>(j) * 10.0, 0.0});
+                n.push_back({0.0, 0.0, 1.0});
+            }
+        }
+        for (std::size_t j = 0; j + 1 < nv; ++j) {
+            for (std::size_t i = 0; i + 1 < nu; ++i) {
+                if (i == nu / 2 - 1 && j != 0) continue;  // leave only 2 long bridge triangles (j=0)
+                const std::size_t a = j * nu + i;
+                m.faces.push_back({a, a + 1, a + nu + 1});
+                m.faces.push_back({a, a + nu + 1, a + nu});
+            }
+        }
+        Mesh m_off = m;
+        std::vector<Vec> n_off = n;
+        FibreAlignOptions fa;
+        fa.align_weight = 0.0;
+        fa.max_edge_ratio = 3.5;
+        const auto r_cut = flatten_fibre_aligned(m, n, fa);
+        check(r_cut.pruned_bridge_faces == 2,
+              "c19c expected 2 pruned bridge faces, got " + std::to_string(r_cut.pruned_bridge_faces));
+        check(r_cut.components == 2 && r_cut.flipped_faces == 0 && !r_cut.uv_overlap_detected,
+              "c19c pruned mesh must split cleanly into 2 components with 0 flips/overlaps");
+
+        fa.max_edge_ratio = 0.0;
+        const auto r_off = flatten_fibre_aligned(m_off, n_off, fa);
+        check(r_off.pruned_bridge_faces == 0 && r_off.components == 1,
+              "c19c max_edge_ratio=0 must preserve bridge faces");
+
+        fa.max_edge_ratio = 1.0;
+        bool rejected = false;
+        try {
+            (void)flatten_fibre_aligned(m_off, n_off, fa);
+        } catch (const std::exception&) {
+            rejected = true;
+        }
+        check(rejected, "c19c max_edge_ratio=1.0 must throw");
+        std::cout << "control19c max_edge_ratio bridge excision PASS\n";
+    }
+
+    // 19d: turn-slim CLI receipt fields + smooth regularized Newton snap with local phase blip.
+    {
+        const std::size_t nz = 20, ny = 48, nx = 64;
+        const double sp = 10.0;
+        const double cx = 32.0 * sp, cy = 24.0 * sp;
+        const double rx = 18.0 * sp, ry = 12.0 * sp;
+        const double sheet_pitch = 40.0;
+        Array field{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+        Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 20.0), "<f8"};
+        for (std::size_t z = 0; z < nz; ++z) {
+            for (std::size_t y = 0; y < ny; ++y) {
+                const double dy = static_cast<double>(y) * sp - cy;
+                for (std::size_t x = 0; x < nx; ++x) {
+                    const double dx = static_cast<double>(x) * sp - cx;
+                    const double r = std::hypot(dx, dy);
+                    const double th = std::atan2(dy, dx);
+                    const double r_surf = (rx * ry) / std::hypot(ry * std::cos(th), rx * std::sin(th));
+                    const double th_pos = (th < 0.0) ? (th + 2.0 * kPi) : th;
+                    const std::size_t off = (z * ny + y) * nx + x;
+                    double w = -10.0 + (r - r_surf) / sheet_pitch + th_pos / (2.0 * kPi);
+                    // Inject isolated single-voxel phase perturbation near +Y side.
+                    if (z == 10 && y == 36 && x == 32) w += 0.6;
+                    field.data[off] = w;
+                    const double dr = r - r_surf;
+                    ct.data[off] = 20.0 + 180.0 * std::exp(-0.5 * (dr / 6.0) * (dr / 6.0));
+                }
+            }
+        }
+        const Path cdir = dir / "c19d_newton";
+        fs::create_directories(cdir);
+        save_array(cdir / "field.npy", field);
+        save_array(cdir / "ct.npy", ct);
+        const Path cfg = cdir / "cfg.json";
+        std::ofstream os(cfg);
+        os << "{\n"
+           << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+           << "  \"field\": \"field.npy\",\n"
+           << "  \"ct\": \"ct.npy\",\n"
+           << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+           << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+           << "  \"sheet_step\": 1.0,\n"
+           << "  \"level\": -10,\n"
+           << "  \"turn\": {\"umbilicus\": [[" << cx << ", " << cy << ", 0], [" << cx << ", " << cy
+           << ", " << (static_cast<double>(nz - 1) * sp) << "]], \"h\": 1, \"phase\": 0.0},\n"
+           << "  \"flattening\": \"turn-slim\",\n"
+           << "  \"pitch_um\": 5.0,\n"
+           << "  \"offsets_um\": [0.0],\n"
+           << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.25},\n"
+           << "  \"fibre_align\": {\"outer_scaffold\": true, \"check_uv_overlaps\": true, \"anderson\": true, \"max_edge_ratio\": 3.5}\n"
+           << "}\n";
+        os.close();
+        const std::string res_s = extract_sheet(cfg, cdir / "out");
+        const Json rec = parse_json(res_s);
+        check(rec.at("physical_acceptance").boolean() == false, "c19d physical_acceptance must be false");
+        const auto& fa = rec.at("fibre_align");
+        check(fa.has("seed_method") && fa.has("pruned_bridge_faces") && fa.has("bisected_charts") &&
+                  fa.has("anderson_accepted") && fa.has("uv_overlap_detected") && fa.has("uv_overlap_charts"),
+              "c19d missing P0+P1 receipt fields");
+        check(fa.at("components").size_value() == 1 && fa.at("flipped_faces").size_value() == 0,
+              "c19d must produce 1 component with 0 flips");
+        check(!fa.at("uv_overlap_detected").boolean(), "c19d unexpected UV overlap");
+        std::cout << "control19d turn-slim receipt + smooth Newton snap PASS\n";
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -7539,6 +7738,7 @@ int main() {
         test_control16h_phase_calibration_v21_unwrapping_and_local_guards(tmp.path);
         test_control17_lattice_out_and_stage2_and_chunk_index(tmp.path);
         test_pixel_lock_stride_and_parallel_partition(tmp.path);
+        test_control19_flattening_p0_p1(tmp.path);
         std::cout << "workflow-sheet_extract: PASS\n";
         return 0;
     } catch (const std::exception& e) {

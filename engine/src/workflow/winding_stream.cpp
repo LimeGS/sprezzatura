@@ -249,9 +249,10 @@ public:
     Worker(const Path& executable, const Path& checkpoint, const std::string& device,
            const Path& stage, const Settings& s, const Json& implementation,
            std::function<bool()> interrupted, bool tune, const Path& profile,
-           const std::string& checkpoint_sha256 = {})
+           const std::string& checkpoint_sha256 = {},
+           const std::map<std::string, std::string>& env_overrides = {})
         : stream::Worker(command(executable, checkpoint, device, stage, s, implementation), std::move(interrupted),
-                         "winding worker", tune, profile, checkpoint_sha256) {}
+                         "winding worker", tune, profile, checkpoint_sha256, env_overrides) {}
     // Sends the windows with their air flags; returns one tile archive per window.
     std::vector<std::vector<U8>> reduce(const std::vector<const Window*>& windows,
                                         const std::vector<std::vector<U8>>& ct,
@@ -878,7 +879,8 @@ std::string winding_stream(const Path& config, const Path& provider, const Path&
         std::vector<std::unique_ptr<Worker>> workers;
         for (const auto& name : names)
             workers.push_back(std::make_unique<Worker>(provider, checkpoint, name, stage, s, implementation,
-                                                       stop, tune, profile, options.checkpoint_sha256));
+                                                       stop, tune, profile, options.checkpoint_sha256,
+                                                       options.worker_env));
         const auto paused = [&] {
             events::log_warn("winding", "winding stream paused",
                              R"({"done":)" + std::to_string(kept + done.load()) +

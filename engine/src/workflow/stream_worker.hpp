@@ -15,6 +15,7 @@
 #include <deque>
 #include <fcntl.h>
 #include <functional>
+#include <map>
 #include <mutex>
 #include <poll.h>
 #include <spawn.h>
@@ -112,7 +113,8 @@ protected:
     }
 public:
     Worker(std::vector<std::string> argv, std::function<bool()> interrupted, std::string what,
-           bool tune = false, const Path& profile = {}, const std::string& checkpoint_sha256 = {})
+           bool tune = false, const Path& profile = {}, const std::string& checkpoint_sha256 = {},
+           const std::map<std::string, std::string>& env_overrides = {})
         : stop(std::move(interrupted)), name(std::move(what)), log_pipe("nn.worker", true) {
         const bool override_pin = !checkpoint_sha256.empty();
         if (override_pin)
@@ -139,18 +141,43 @@ public:
 #endif
         // Set overrides only in the child, never in the embedding process.
         std::vector<char*> environment;
+        std::vector<std::string> extra_env;
         std::string selected = "SPREZZATURA_NN_PRECISION_PROFILE=";
         std::string pin_entry;
         char adaptive[] = "SPREZZATURA_NN_ADAPTIVE=1";
-        const bool set_adaptive = tune && !std::getenv("SPREZZATURA_NN_ADAPTIVE");
-        if (set_adaptive || !profile.empty() || override_pin) {
+        const bool set_adaptive = tune && !std::getenv("SPREZZATURA_NN_ADAPTIVE") &&
+                                  !env_overrides.contains("SPREZZATURA_NN_ADAPTIVE");
+        if (set_adaptive || !profile.empty() || override_pin || !env_overrides.empty()) {
             constexpr std::string_view pin_prefix = "SPREZZATURA_NN_CHECKPOINT_SHA256=";
+            constexpr std::string_view pin_key = "SPREZZATURA_NN_CHECKPOINT_SHA256";
+            constexpr std::string_view profile_key = "SPREZZATURA_NN_PRECISION_PROFILE";
+            for (const auto& [k, v] : env_overrides) {
+                arrays::require(!k.empty() && k.find('=') == std::string::npos &&
+                                k.find('\0') == std::string::npos && v.find('\0') == std::string::npos,
+                                "invalid worker environment override");
+            }
+            extra_env.reserve(env_overrides.size());
+            for (const auto& [k, v] : env_overrides) {
+                if (override_pin && k == pin_key) continue;
+                if (!profile.empty() && k == profile_key) continue;
+                extra_env.push_back(k + "=" + v);
+            }
             for (auto p=environ; p && *p; ++p) {
                 const std::string_view entry(*p);
                 if (!profile.empty() && entry.starts_with(selected)) continue;
                 if (override_pin && entry.starts_with(pin_prefix)) continue;
+                bool overridden = false;
+                for (const auto& [k, v] : env_overrides) {
+                    (void)v;
+                    if (entry.size() > k.size() && entry.starts_with(k) && entry[k.size()] == '=') {
+                        overridden = true;
+                        break;
+                    }
+                }
+                if (overridden) continue;
                 environment.push_back(*p);
             }
+            for (auto& kv : extra_env) environment.push_back(kv.data());
             if (set_adaptive) environment.push_back(adaptive);
             if (!profile.empty()) {
                 selected += profile.string();

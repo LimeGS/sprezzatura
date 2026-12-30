@@ -5136,6 +5136,327 @@
    },
    "config": "sprezzatura-multi-turn-v1",
    "guide": "docs/guides/surfaces/native-sheet-extract.md"
+  },
+  {
+   "command": [
+    "scroll",
+    "whole-solve"
+   ],
+   "summary": "Run Phase A compact SPZOBS1 whole-scroll packing and multi-GPU 2-level Schwarz solving.",
+   "options": {
+    "ct": {
+     "type": "path",
+     "required": true,
+     "description": "Input CT Zarr v2/v3 or NPY volume."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "Output run directory."
+    },
+    "plan": {
+     "type": "path",
+     "required": false,
+     "description": "Input winding-surface-scroll-v1 PLAN.json."
+    },
+    "winding-manifest": {
+     "type": "path",
+     "required": false,
+     "description": "Existing winding_tiles.json (v1 or paged-v1) to skip inference."
+    },
+    "compact-dir": {
+     "type": "path",
+     "required": false,
+     "description": "Existing SPZOBS1 directory to skip inference and packing."
+    },
+    "pairs": {
+     "type": "path",
+     "required": false,
+     "description": "Optional SPZPAIR1 fibre constraints file."
+    },
+    "alpha-fib": {
+     "type": "number",
+     "required": false,
+     "description": "Fibre constraint weight (50.0 with --pairs, 0.0 otherwise)."
+    },
+    "min-pair-weight": {
+     "type": "number",
+     "required": false,
+     "description": "Minimum pair weight filter for --pairs.",
+     "default": 0.0
+    },
+    "huber-wsm": {
+     "type": "number",
+     "required": false,
+     "description": "Huber threshold on WSM residuals (0 selects quadratic).",
+     "default": 0.0
+    },
+    "huber-pairs": {
+     "type": "number",
+     "required": false,
+     "description": "Huber threshold on fibre pair residuals (0 selects quadratic).",
+     "default": 0.0
+    },
+    "max-lag": {
+     "type": "integer",
+     "required": false,
+     "description": "Maximum pair lag index to include from --pairs (0 to 255).",
+     "default": 255
+    },
+    "irls-steps": {
+     "type": "integer",
+     "required": false,
+     "description": "IRLS outer iterations when Huber thresholds are positive.",
+     "default": 1
+    },
+    "ct-voxel-um": {
+     "type": "number",
+     "required": false,
+     "description": "CT voxel spacing in micrometres (required without --plan)."
+    },
+    "ct-origin-xyz": {
+     "type": "string",
+     "required": false,
+     "description": "CT physical origin X,Y,Z in micrometres.",
+     "default": "0,0,0"
+    },
+    "frame": {
+     "type": "string",
+     "required": false,
+     "description": "Optional scan frame label override."
+    },
+    "checkpoint": {
+     "type": "path",
+     "required": false,
+     "description": "WSM checkpoint path (required with --plan)."
+    },
+    "checkpoint-sha256": {
+     "type": "string",
+     "required": false,
+     "description": "Trusted 64-hex SHA-256 of --checkpoint."
+    },
+    "provider": {
+     "type": "path",
+     "required": false,
+     "description": "Trusted sprezzatura-nn executable (required with --plan)."
+    },
+    "cuda-solver": {
+     "type": "path",
+     "required": false,
+     "description": "Executable sprezzatura-scroll-cuda (or compatible legacy solver)."
+    },
+    "devices": {
+     "type": "string",
+     "required": false,
+     "description": "Comma-separated CUDA device ordinals.",
+     "default": "0"
+    },
+    "superband-z": {
+     "type": "integer",
+     "required": false,
+     "description": "Field planes per super-band (0 selects monolithic mode).",
+     "default": 0
+    },
+    "superband-halo": {
+     "type": "integer",
+     "required": false,
+     "description": "Z halo in field planes between super-bands.",
+     "default": 64
+    },
+    "overlap-pack": {
+     "type": "integer",
+     "required": false,
+     "description": "Overlap CPU packing of band k with inference of k+1 (0 or 1).",
+     "default": 1
+    },
+    "delete-raw-npz": {
+     "type": "flag",
+     "required": false,
+     "description": "Delete raw NPZ tiles after each SPZOBS1 pack step."
+    },
+    "prob-peaks": {
+     "type": "integer",
+     "required": false,
+     "description": "Enable 1D peak-density pitch scaling during pack (0 or 1).",
+     "default": 1
+    },
+    "inpaint-passes": {
+     "type": "integer",
+     "required": false,
+     "description": "Harmonic inpaint passes for unobserved gaps.",
+     "default": 32
+    },
+    "schwarz-sweeps": {
+     "type": "integer",
+     "required": false,
+     "description": "Red-Black 2-level Schwarz sweeps.",
+     "default": 1
+    },
+    "coarse-ds": {
+     "type": "integer",
+     "required": false,
+     "description": "Coarse downsample factor (0 selects automatic).",
+     "default": 0
+    },
+    "out-dtype": {
+     "type": "string",
+     "required": false,
+     "enum": [
+      "fp32",
+      "fp64"
+     ],
+     "description": "Stitched field dtype.",
+     "default": "fp32"
+    },
+    "rtol": {
+     "type": "number",
+     "required": false,
+     "description": "Relative residual tolerance (1e-6 for fp32, 1e-8 for fp64)."
+    },
+    "vram-util": {
+     "type": "number",
+     "required": false,
+     "description": "Target fraction of free VRAM per GPU for band sizing.",
+     "default": 0.78
+    },
+    "precision": {
+     "type": "string",
+     "required": false,
+     "enum": [
+      "bf16",
+      "fp32"
+     ],
+     "description": "WSM inference precision.",
+     "default": "bf16"
+    },
+    "layout": {
+     "type": "string",
+     "required": false,
+     "enum": [
+      "first",
+      "last"
+     ],
+     "description": "WSM tensor layout.",
+     "default": "first"
+    },
+    "algorithms": {
+     "type": "string",
+     "required": false,
+     "enum": [
+      "heuristic",
+      "shared"
+     ],
+     "description": "cuDNN algorithm mode.",
+     "default": "heuristic"
+    },
+    "grad-fp32": {
+     "type": "integer",
+     "required": false,
+     "description": "Store WSM grad_phi_xyz in float32 (0 or 1).",
+     "default": 1
+    },
+    "batch": {
+     "type": "integer",
+     "required": false,
+     "description": "WSM inference batch size (1 to 64).",
+     "default": 2
+    },
+    "readers": {
+     "type": "integer",
+     "required": false,
+     "description": "WSM reader threads (1 to 64).",
+     "default": 8
+    },
+    "writers": {
+     "type": "integer",
+     "required": false,
+     "description": "WSM writer threads (1 to 16).",
+     "default": 4
+    },
+    "resume": {
+     "type": "flag",
+     "required": false,
+     "description": "Skip super-bands already covered by compact_manifest.json."
+    }
+   },
+   "config": null,
+   "guide": "docs/guides/field/native-whole-scroll-cuda.md"
+  },
+  {
+   "command": [
+    "scroll",
+    "whole-extract"
+   ],
+   "summary": "Run Phase B multi-level sheet extraction and optional numerical audits from a Phase A receipt.",
+   "options": {
+    "run": {
+     "type": "path",
+     "required": true,
+     "description": "Phase A output directory containing PHASE_A_RECEIPT.json."
+    },
+    "levels": {
+     "type": "string",
+     "required": true,
+     "description": "Comma-separated target levels or auto:N across [p05, p95]."
+    },
+    "output": {
+     "type": "path",
+     "required": true,
+     "description": "Output sheets directory."
+    },
+    "z-band-planes": {
+     "type": "integer",
+     "required": false,
+     "description": "Extraction Z-band height in field planes (0 selects monolithic).",
+     "default": 72
+    },
+    "z-overlap-planes": {
+     "type": "integer",
+     "required": false,
+     "description": "Overlap between Z extraction bands in field planes.",
+     "default": 16
+    },
+    "no-sheet-lock": {
+     "type": "flag",
+     "required": false,
+     "description": "Disable bounded CT sheet locking during extraction."
+    },
+    "pitch-um": {
+     "type": "number",
+     "required": false,
+     "description": "Output raster pitch in micrometres (defaults to CT spacing)."
+    },
+    "offsets-um": {
+     "type": "string",
+     "required": false,
+     "description": "Comma-separated normal sampling offsets in micrometres (defaults to -p,0,+p)."
+    },
+    "sheet-step": {
+     "type": "number",
+     "required": false,
+     "description": "Raw field units per turn.",
+     "default": 1.0
+    },
+    "audit": {
+     "type": "flag",
+     "required": false,
+     "description": "Run verify-tifxyz and audit-surface on every extracted sheet or tile."
+    },
+    "max-error-sheets": {
+     "type": "number",
+     "required": false,
+     "description": "Surface audit projection tolerance in sheets.",
+     "default": 0.05
+    },
+    "max-stretch": {
+     "type": "number",
+     "required": false,
+     "description": "Surface audit stretch tolerance.",
+     "default": 2.0
+    }
+   },
+   "config": null,
+   "guide": "docs/guides/field/native-whole-scroll-cuda.md"
   }
  ]
 }

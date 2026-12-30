@@ -126,6 +126,8 @@ def example(command: str, options: dict[str, Row]) -> str:
         "root": "queue",
         "ct": "ct.npy",
         "voxel-um": "1.0",
+        "run": "whole_scroll",
+        "levels": "auto:5",
     }
     if command == "verify-tifxyz":
         values["source"] = "job/render/data/tifxyz"
@@ -143,6 +145,7 @@ def example(command: str, options: dict[str, Row]) -> str:
         "remote call": {"file": "request.json"},
         "reconstruct": {"until": "field"},
         "benchmark": {"seconds": "30", "stages": "field,mesh,slim"},
+        "scroll whole-solve": {"compact-dir": "whole_scroll/compact_obs", "ct-voxel-um": "7.91"},
     }.get(command, {})
     args = ["sprezzatura", command]
     for key, spec in options.items():

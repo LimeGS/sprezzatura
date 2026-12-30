@@ -1,6 +1,6 @@
 # Whole-scroll CUDA solver and sub-2 TB workflow
 
-The whole-scroll reconstruction tools live in [engine/src/scroll](../../../engine/src/scroll/CMakeLists.txt) and [tools/scroll/run_whole_scroll.sh](../../../tools/scroll/run_whole_scroll.sh).
+The whole-scroll reconstruction tools live in [engine/src/scroll](../../../engine/src/scroll/CMakeLists.txt) and [engine/src/workflow/whole_scroll.cpp](../../../engine/src/workflow/whole_scroll.cpp).
 They keep core `sprezzatura` free of mandatory CUDA, Eigen, and CHOLMOD dependencies (`C-OPS-004`).
 
 ## Build the targets
@@ -39,19 +39,23 @@ The CUDA self-test runs 14 controls. They check Galerkin symmetry, `bf16` FPCG p
 ## Sub-2 TB disk workflow (`SPZOBS1` + `fp32` field)
 
 Uncompressed `96^3` WSM NPZ tiles occupy `42.47 MB` each in `float64` or `31.85 MB` in `float32`.
-Packing observed voxels into `SPZOBS1` (`12 B` per observed voxel) and storing stitched `winding.npy` in `fp32` keeps peak disk below `2 TB` for a 21 cm scroll.
+Packing observed voxels into `SPZOBS1` (`12 B` per observed voxel) and storing stitched `field.npy` in `fp32` keeps peak disk below `2 TB` for a 21 cm scroll.
 
-Use `tools/scroll/run_whole_scroll.sh` to run Phase A (inference, incremental super-band packing with `--align-sign`, multi-GPU 2-level Schwarz solve, and stitching) and Phase B (multi-level `extract-sheet` and optional `audit-surface`).
+Use `sprezzatura scroll whole-solve` to run Phase A.
+It performs inference, super-band packing with `--align-sign`, multi-GPU 2-level Schwarz solves, and stitching.
+Use `sprezzatura scroll whole-extract` to run Phase B (multi-level `extract-sheet` and optional `audit-surface`).
+Both commands run natively without Bash or `jq`. Use `--output` to select the destination directory and `--no-sheet-lock` to disable CT sheet locking during extraction.
+When you omit `--checkpoint-sha256`, `scroll whole-solve` reads `SPREZZATURA_NN_CHECKPOINT_SHA256` (not the retired script variable `SPREZZATURA_WINDING_SHA256`).
 
 ```sh
-tools/scroll/run_whole_scroll.sh solve \
+build/release/sprezzatura scroll whole-solve \
   --plan /data/PLAN.json --ct /data/scan.zarr/0 \
   --checkpoint /weights/winding_surface_model_v3.pt --checkpoint-sha256 "$PIN" \
-  --out /runs/scroll --devices 0,1,2,3 --superband-z 1024 --delete-raw-npz --resume
+  --output /runs/scroll --devices 0,1,2,3 --superband-z 1024 --delete-raw-npz --resume
 
-tools/scroll/run_whole_scroll.sh extract \
+build/release/sprezzatura scroll whole-extract \
   --run /runs/scroll --levels auto:5 --z-band-planes 72 --z-overlap-planes 16 \
-  --sheet-lock 1 --audit
+  --audit --output /runs/scroll/sheets
 ```
 
 To invoke the solver directly on a pre-packed `SPZOBS1` directory:
@@ -65,7 +69,7 @@ build/release/sprezzatura-scroll-cuda \
   --devices 0,1,2,3 --precision mixed --smoother rbgs --fmg 1 --rtol 1e-8 --maxiter 800
 ```
 
-`run_whole_scroll.sh` and `sprezzatura benchmark` look for `sprezzatura-scroll-cuda` first and fall back to legacy `paris4_wsm_ridge_global_cuda`.
+`sprezzatura scroll whole-solve` and `sprezzatura benchmark` look for `sprezzatura-scroll-cuda` first and fall back to legacy `paris4_wsm_ridge_global_cuda`.
 Override the binary path with `--cuda-solver` or `SPREZZATURA_CUDA_SOLVER`.
 
 ## Plan VRAM and multi-GPU Z bands

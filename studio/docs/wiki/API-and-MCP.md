@@ -19,7 +19,7 @@ MCP tool names are the API handler names below.
 | Stop, resume, retry, cancel, clone, CLI stage | `run_action` | `POST …/runs/{run_id}/actions` |
 | Outputs and downloads | `run_outputs`, `run_output_file`, `list_artifacts`, `download_artifact` | `GET …/runs/{run_id}/outputs`, `GET …/artifacts` |
 | Mesh extractor sources | `list_mesh_sources`, `mesh_field_range`, `register_mesh_stream` | `GET …/mesh-sources`, `GET …/mesh-field-range`, `POST …/mesh-streams` |
-| Flatten an extraction | `flatten_mesh` | `POST …/mesh-flatten` |
+| Flatten a mesh (native C++) | `flatten_mesh` | `POST …/mesh-flatten` |
 | Mesh viewer data | `list_mesh_models`, `get_mesh_model`, `mesh_model_component` | `GET …/runs/{run_id}/mesh-models…` |
 | Import / upload assets | `create_import`, `begin_upload`, `append_chunk`, `complete_upload` | `POST …/imports`, `POST …/uploads…` |
 | Check input coverage (ROI limits) | `input_coverage` | `POST …/input-coverage` |

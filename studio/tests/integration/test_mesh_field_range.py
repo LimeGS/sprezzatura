@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import hashlib
-import json
 
 import numpy as np
 from studio_api.db import SessionLocal
 from studio_api.models import Resource, ResourceLocation, ResourceRevision
+from studio_api.services import engine as engine_service
+from studio_api.settings import settings
+from test_mesh_extraction import make_engine_run
 
 
 def range_for(client, headers, project_id, source_id):
@@ -33,36 +35,11 @@ def test_npy_range_ignores_nonfinite_cells(client, headers, project_id):
     assert response.json()["phi_max"] == 6.0
 
 
-def test_chunked_range_adds_offsets_without_a_writer(client, headers, project_id):
+def test_legacy_chunked_checkpoint_is_rejected(client, headers, project_id):
     from studio_api.services.paths import managed_data_root
 
     field = managed_data_root(project_id) / "range-field"
     field.mkdir(parents=True)
-    for index, value in enumerate((-3.0, 2.5)):
-        np.savez(
-            field / f"chunk-{index}.npz",
-            delta=np.full((2, 2, 2), value, dtype="float32"),
-            offset=np.array(-10.0),
-            observed=np.ones((2, 2, 2), dtype="uint8"),
-        )
-    (field / "CHECKPOINT.json").write_text(
-        json.dumps(
-            {
-                "chunk": 64,
-                "shape": [2, 2, 2],
-                "identity": {
-                    "geometry": {
-                        "frame": "fixture",
-                        "voxel_um": 1,
-                        "origin_xyz": [0, 0, 0],
-                        "spacing_xyz": [1, 1, 1],
-                        "shape_zyx": [2, 2, 2],
-                        "sheet_step": 1,
-                    }
-                },
-            }
-        )
-    )
     with SessionLocal() as session:
         resource = Resource(
             project_id=project_id,
@@ -91,10 +68,40 @@ def test_chunked_range_adds_offsets_without_a_writer(client, headers, project_id
         session.commit()
         rid = revision.id
     response = range_for(client, headers, project_id, f"asset:{rid}")
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "MESH_SOURCE_UNSUPPORTED"
+
+
+def test_engine_field_product_range_returns_min_max_and_shape(client, headers, project_id, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings(), "data_root", tmp_path)
+    monkeypatch.setattr(settings(), "engine_sha256", "a" * 64)
+    (tmp_path / "engine").mkdir(mode=0o700, exist_ok=True)
+    run_id = "e" * 32
+    field_path = tmp_path / "eng-field.npy"
+    arr = np.indices((4, 5, 6))[2].astype("float32")
+    arr[0, 0, 0] = np.nan
+    arr[3, 4, 5] = 9.25
+    np.save(field_path, arr)
+    raw = field_path.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+    # Omit grid in recipe so shape_zyx must be parsed via storage.npy_header (no numpy in API).
+    make_engine_run(project_id, run_id, status="SUCCEEDED", products={"field.npy": raw}, recipe={"schema": "x"})
+
+    class FakeQueue:
+        def status(self, folder):
+            return {"status": "SUCCEEDED", "command": "run", "products": {"field.npy": sha}}
+
+        def open_product(self, folder, product_name):
+            return field_path.open("rb"), sha
+
+    monkeypatch.setattr(engine_service, "queue", lambda: FakeQueue())
+    response = range_for(client, headers, project_id, f"engine:{run_id}/field.npy")
     assert response.status_code == 200, response.text
     body = response.json()
     assert body["available"] is True
-    assert body["phi_min"] == -13.0 and body["phi_max"] == -7.5
+    assert body["phi_min"] == 0.0
+    assert body["phi_max"] == 9.25
+    assert body["shape_zyx"] == [4, 5, 6]
 
 
 def test_unknown_source_is_not_silently_estimated(client, headers, project_id):

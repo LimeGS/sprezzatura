@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, apiBlob, downloadBlob } from "../api/client";
+import { api, apiJson } from "../api/client";
 import { newIdempotencyKey } from "../api/idempotency";
-import type { Attempt, Logs, MeshFieldRange, MeshSource, Plan, Run, RunOutputFile, RunOutputs } from "../api/types";
-import { RunMonitor } from "../components/RunMonitor";
+import { listResources } from "../api/resources";
+import type { MeshFieldRange, MeshSource } from "../api/types";
+import { NativeRunMonitor } from "../components/NativeRunMonitor";
 import { Link } from "../router";
 import {
   Badge,
@@ -17,39 +18,36 @@ import {
   PageHeader,
   Panel,
   Select,
-  formatBytes,
-  formatDate,
-  stateTone,
   useProject,
 } from "../ui";
-
+import type { EngineRun } from "./engineHelpers";
 import {
-  EXECUTION_DEFAULTS,
-  EXECUTION_LABELS,
-  expiresAt,
+  buildNativeExtractionSubmission,
   levelsFor,
   numbers,
   spread,
   windingsFor,
+  type NativeExtractorMode,
+  type NativeFlatteningMode,
 } from "./meshExtractorHelpers";
-
-type MeshRequest = { recipe_id: string; input_revisions: Record<string, string>; parameters: Record<string, unknown> };
-type Admission = { plan: Plan; request: MeshRequest; fingerprint: string; key: string; name: string };
 
 export function MeshExtractorScreen() {
   const { project, role } = useProject();
   const canOperate = role === "operator" || role === "admin";
   const [search, setSearch] = useState("");
   const [sourceId, setSourceId] = useState("");
+  const [ctRevisionId, setCtRevisionId] = useState("");
   const [mode, setMode] = useState("w");
   const [wStart, setWStart] = useState("0");
   const [wEnd, setWEnd] = useState("0");
   const [wStep, setWStep] = useState("1");
   const [wSearch, setWSearch] = useState("");
   const [showCustom, setShowCustom] = useState(true);
+  const [extractor, setExtractor] = useState<NativeExtractorMode>("surface-nets");
   const [chain, setChain] = useState(false);
-  const [solver, setSolver] = useState("native");
-  const [scope, setScope] = useState("sheet");
+  const [sheetLock, setSheetLock] = useState(false);
+  const [flattening, setFlattening] = useState<NativeFlatteningMode>("slim");
+  const [pitchUm, setPitchUm] = useState("19.2");
   const [omittedW, setOmittedW] = useState<Set<number>>(() => new Set());
   const [wTouched, setWTouched] = useState(false);
   const [list, setList] = useState("0");
@@ -61,33 +59,50 @@ export function MeshExtractorScreen() {
   const [origin, setOrigin] = useState("0,0,0");
   const [spacing, setSpacing] = useState("");
   const [sheetStep, setSheetStep] = useState("1");
-  const [support, setSupport] = useState("stored");
   const [saveGeometry, setSaveGeometry] = useState(true);
-  const [ack, setAck] = useState(false);
-  const [execution, setExecution] = useState(EXECUTION_DEFAULTS);
   const [streamUrl, setStreamUrl] = useState("");
   const [streamName, setStreamName] = useState("");
   const [registering, setRegistering] = useState(false);
-  const [checking, setChecking] = useState(false);
   const [starting, setStarting] = useState(false);
-  const [admission, setAdmission] = useState<Admission | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [streamError, setStreamError] = useState<unknown>(null);
-  const [job, setJob] = useState<{ run: Run; levels: number[]; chained: boolean } | null>(null);
+  const [activeRunId, setActiveRunId] = useState<string>("");
   const alive = useRef(true);
-  const generation = useRef(0);
-  const preflightController = useRef<AbortController | null>(null);
   const submitLock = useRef(false);
   const registerLock = useRef(false);
+  const retryKey = useRef<{ fp: string; key: string } | null>(null);
+  const prevProjectId = useRef(project.id);
 
   useEffect(() => {
     alive.current = true;
     return () => {
       alive.current = false;
-      generation.current += 1;
-      preflightController.current?.abort();
     };
   }, []);
+
+  useEffect(() => {
+    if (prevProjectId.current === project.id) return;
+    prevProjectId.current = project.id;
+    retryKey.current = null;
+    appliedRange.current = "";
+    setSearch("");
+    setSourceId("");
+    setCtRevisionId("");
+    setWStart("0");
+    setWEnd("0");
+    setWStep("1");
+    setWSearch("");
+    setOmittedW(new Set());
+    setWTouched(false);
+    setFrame("");
+    setVoxel("");
+    setOrigin("0,0,0");
+    setSpacing("");
+    setSheetStep("1");
+    setActiveRunId("");
+    setError(null);
+    setStreamError(null);
+  }, [project.id]);
 
   const catalog = useQuery({
     queryKey: ["mesh-sources", project.id],
@@ -110,9 +125,59 @@ export function MeshExtractorScreen() {
     staleTime: 0,
     gcTime: 0,
   });
+
+  const resources = useQuery({
+    queryKey: ["mesh-extractor-ct", project.id],
+    queryFn: () => listResources(project.id),
+  });
+  const ctAssets = (resources.data?.resources ?? []).filter(
+    (r) => r.status === "AVAILABLE" && r.latest_revision_id && r.kind === "ct",
+  );
+
+  const runtime = useQuery({
+    queryKey: ["engine-runtime"],
+    queryFn: () =>
+      api<{
+        runtime_identity?: {
+          surface_cuda_sha256?: string;
+          cudss_sha256?: string;
+        };
+      }>("operations_v1_operations_get"),
+    retry: false,
+  });
+
+  const capabilities = useQuery({
+    queryKey: ["engine-capabilities"],
+    queryFn: () =>
+      api<{
+        engine?: {
+          cudss_authorized?: boolean;
+          surface_cuda_authorized?: boolean;
+          surface_cuda_probe_matches?: boolean;
+          online_fetch_authorized?: boolean;
+          worker_status?: string;
+        };
+      }>("capabilities_v1_capabilities_get"),
+    retry: false,
+  });
+
+  const recentRuns = useQuery({
+    queryKey: ["engine-history", project.id, "mesh-extractor"],
+    queryFn: () =>
+      api<{ runs: EngineRun[]; next_cursor: string | null }>(
+        "list_engine_runs_v1_projects__project_id__engine_runs_get",
+        { path: { project_id: project.id }, query: { limit: 25 } },
+      ),
+    retry: false,
+  });
+
+  const extractionRuns = (recentRuns.data?.runs ?? []).filter((r) =>
+    ["run", "sheets", "extract-sheet"].includes(r.operation),
+  );
+
   const source = catalog.data?.find((item) => item.id === sourceId);
-  // A bare .npy field asset with no geometry: what the user declares can be saved with it.
   const declarable = Boolean(source && !source.geometry && source.kind === "npy" && source.id.startsWith("asset:"));
+
   const fieldRange = useQuery({
     queryKey: ["mesh-field-range", project.id, sourceId],
     enabled: mode === "w" && Boolean(source?.available),
@@ -125,24 +190,24 @@ export function MeshExtractorScreen() {
         signal,
       }),
   });
+
   const detected = fieldRange.data?.available ? fieldRange.data : null;
   const sheetStepValue = Number(source?.geometry?.sheet_step ?? sheetStep);
   const detectedW =
     detected && Number.isFinite(sheetStepValue) && sheetStepValue > 0
-      ? // Exact field limits are empty surfaces; offer the interior levels only.
-        {
+      ? {
           lo: Math.ceil(detected.phi_min / sheetStepValue + 1e-9),
           hi: Math.floor(detected.phi_max / sheetStepValue - 1e-9),
         }
       : null;
   const detectedKey = detectedW ? `${sourceId}:${sheetStepValue}:${detectedW.lo}:${detectedW.hi}` : "";
   const appliedRange = useRef("");
+
   const applyDetected = () => {
     if (!detectedW || detectedW.hi < detectedW.lo) return;
     appliedRange.current = detectedKey;
     setWTouched(true);
     const span = detectedW.hi - detectedW.lo + 1;
-    // Large stacks default to every 5th layer; every layer stays one step away.
     const stride = span > 200 ? 5 : 1;
     setWStart(String(detectedW.lo));
     setWEnd(String(detectedW.hi));
@@ -154,10 +219,24 @@ export function MeshExtractorScreen() {
     const picks = new Set(all.length <= 128 ? all : spread(all));
     setOmittedW(new Set(all.filter((value) => !picks.has(value))));
   };
+
   useEffect(() => {
     if (!detectedW || detectedW.hi < detectedW.lo || appliedRange.current === detectedKey || wTouched) return;
     applyDetected();
   }, [detectedKey, wTouched]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const selectSource = (id: string) => {
+    setError(null);
+    setSourceId(id);
+    setFrame("");
+    setVoxel("");
+    setOrigin("0,0,0");
+    setSpacing("");
+    setSheetStep("1");
+    setOmittedW(new Set());
+    setWTouched(false);
+  };
+
   const detectedLevels = detectedW
     ? Array.from({ length: detectedW.hi - detectedW.lo + 1 }, (_, index) => detectedW.lo + index)
     : [];
@@ -172,53 +251,6 @@ export function MeshExtractorScreen() {
     setWEnd(String(detectedW.hi));
     setWStep(String(step));
     setOmittedW(new Set());
-  };
-  const fingerprint = JSON.stringify({
-    project: project.id,
-    source,
-    mode,
-    wStart,
-    wEnd,
-    wStep,
-    omittedW: [...omittedW].sort(),
-    list,
-    rangeStart,
-    rangeEnd,
-    rangeStep,
-    frame,
-    voxel,
-    origin,
-    spacing,
-    sheetStep,
-    support,
-    ack,
-    execution,
-    chain,
-    solver,
-    scope,
-  });
-  const currentFingerprint = useRef(fingerprint);
-  currentFingerprint.current = fingerprint;
-
-  const invalidate = () => {
-    generation.current += 1;
-    preflightController.current?.abort();
-    setAdmission(null);
-    setChecking(false);
-    setError(null);
-  };
-  const selectSource = (id: string) => {
-    invalidate();
-    setSourceId(id);
-    setAck(false);
-    setSupport("stored");
-    setFrame("");
-    setVoxel("");
-    setOrigin("0,0,0");
-    setSpacing("");
-    setSheetStep("1");
-    setOmittedW(new Set());
-    setWTouched(false);
   };
 
   let levels: number[] = [];
@@ -239,53 +271,32 @@ export function MeshExtractorScreen() {
       const step = Number(source?.geometry?.sheet_step ?? sheetStep);
       if (!Number.isFinite(step) || step <= 0) throw new Error("Enter a positive sheet step to convert W to raw phi.");
       levels = windings.map((value) => value * step);
-      if (!levels.every(Number.isFinite) || new Set(levels).size !== levels.length) {
-        throw new Error("Request between 1 and 4096 finite, distinct levels.");
-      }
     } else {
       levels = levelsFor(mode, list, rangeStart, rangeEnd, rangeStep);
     }
   } catch (reason) {
     levelError = (reason as Error).message;
   }
-  const rawLevel = (value: number) => Number((value * sheetStepValue).toFixed(6));
-  const visibleW = windingCandidates.filter((value) => String(value).includes(wSearch.trim())).slice(0, 200);
-  let request: MeshRequest | null = null;
+
+  let submission: ReturnType<typeof buildNativeExtractionSubmission> | null = null;
+  let declaredGeometry: MeshSource["geometry"] = null;
   let validation = "";
   try {
-    if (!source?.available) throw new Error(source?.reason || "Select an available field source.");
-    if (catalog.error || catalog.isFetching) throw new Error("Wait for the current source catalog.");
+    if (!source) throw new Error("Select a field source.");
+    if (!source.available) throw new Error(source.reason ?? "This source is unavailable.");
     if (levelError) throw new Error(levelError);
-    if (source.diagnostic && !ack) throw new Error("Acknowledge this diagnostic source before preflight.");
-    let geometry: Record<string, unknown> = source.geometry ?? {};
-    if (!source.geometry) {
-      // This source declares no geometry: the Geometry panel above must supply it.
-      const originXYZ = numbers(origin, "Geometry · Origin XYZ"),
-        spacingXYZ = numbers(spacing, "Geometry · Spacing XYZ");
-      const voxelUm = Number(voxel),
-        calibration = Number(sheetStep);
-      if (
-        !frame.trim() ||
-        !voxel.trim() ||
-        !Number.isFinite(voxelUm) ||
-        voxelUm <= 0 ||
-        originXYZ.length !== 3 ||
-        spacingXYZ.length !== 3 ||
-        spacingXYZ.some((value) => value <= 0) ||
-        !sheetStep.trim() ||
-        !Number.isFinite(calibration) ||
-        calibration <= 0
-      ) {
-        throw new Error(
-          "Geometry: declare a coordinate frame, positive micrometres per world unit, three positive spacing XYZ values and a positive sheet step, with finite origin XYZ.",
-        );
-      }
-      if (
-        !source.shape_zyx ||
-        source.shape_zyx.length !== 3 ||
-        source.shape_zyx.some((value) => !Number.isSafeInteger(value) || value <= 0)
-      ) {
-        throw new Error("Source dimensions are unavailable. Register a source with its actual ZYX shape.");
+    let geometry = source.geometry;
+    if (!geometry) {
+      if (!source.shape_zyx) throw new Error("Field shape is unknown.");
+      const voxelUm = Number(voxel);
+      const calibration = Number(sheetStep);
+      const originXYZ = numbers(origin, "Origin XYZ");
+      const spacingXYZ = numbers(spacing, "Spacing XYZ");
+      if (!frame.trim()) throw new Error("Enter the coordinate frame.");
+      if (!Number.isFinite(voxelUm) || voxelUm <= 0) throw new Error("Micrometres per world unit must be positive.");
+      if (!Number.isFinite(calibration) || calibration <= 0) throw new Error("Sheet step must be positive.");
+      if (originXYZ.length !== 3 || spacingXYZ.length !== 3 || spacingXYZ.some((value) => value <= 0)) {
+        throw new Error("Origin and positive spacing require 3 values each.");
       }
       geometry = {
         frame: frame.trim(),
@@ -295,111 +306,63 @@ export function MeshExtractorScreen() {
         shape_zyx: source.shape_zyx,
         sheet_step: calibration,
       };
+      declaredGeometry = geometry;
     }
-    const budgets: Record<string, number> = {};
-    for (const key of Object.keys(execution) as Array<keyof typeof execution>) {
-      const value = Number(execution[key]);
-      if (
-        !execution[key].trim() ||
-        !Number.isSafeInteger(value) ||
-        value < (key === "tile" || key === "level_batch" ? 1 : 0)
-      ) {
-        throw new Error(
-          `${EXECUTION_LABELS[key]} must be a ${key === "tile" || key === "level_batch" ? "positive" : "nonnegative"} integer.`,
-        );
-      }
-      budgets[key] = value;
-    }
-    if (support === "observed" && source.kind !== "chunks")
-      throw new Error("Observed-only support is unavailable for this source.");
-    request = {
-      recipe_id: "prepared.field.mesh",
-      input_revisions: {},
-      parameters: {
-        source_id: source.id,
-        levels,
-        geometry,
-        support_policy: support,
-        execution: budgets,
-        diagnostic_ack: ack,
-        ...(chain ? { followups: { flatten: true, solver, scope: solver === "native" ? "sheet" : scope } } : {}),
-      },
-    };
+    const parsedPitch = Number(pitchUm);
+    submission = buildNativeExtractionSubmission({
+      source,
+      geometry,
+      levels,
+      extractor,
+      chain,
+      sheetLock,
+      flattening,
+      pitchUm: parsedPitch,
+      ctRevisionId: ctRevisionId || undefined,
+      cudssSha256: runtime.data?.runtime_identity?.cudss_sha256,
+      surfaceCudaSha256: runtime.data?.runtime_identity?.surface_cuda_sha256,
+      cudssAuthorized: capabilities.data?.engine?.cudss_authorized,
+      surfaceCudaAuthorized: Boolean(
+        capabilities.data?.engine?.surface_cuda_authorized && capabilities.data?.engine?.surface_cuda_probe_matches,
+      ),
+      onlineFetchAuthorized: capabilities.data?.engine?.online_fetch_authorized,
+    });
   } catch (reason) {
     validation = (reason as Error).message;
   }
 
-  const currentPlan = admission?.fingerprint === fingerprint ? admission : null;
-  const ready = Boolean(
-    currentPlan &&
-    currentPlan.plan.state === "READY" &&
-    currentPlan.plan.preflight.ok &&
-    !currentPlan.plan.preflight.errors.length &&
-    expiresAt(currentPlan.plan) > Date.now(),
-  );
-  useEffect(() => {
-    if (!admission) return;
-    const timeout = window.setTimeout(
-      () => setAdmission(null),
-      Math.max(0, Math.min(expiresAt(admission.plan) - Date.now(), 2_147_483_647)),
-    );
-    return () => window.clearTimeout(timeout);
-  }, [admission]);
-
-  const check = async () => {
-    if (!canOperate || !request || checking || starting) return;
-    invalidate();
-    const token = generation.current;
-    const controller = new AbortController();
-    preflightController.current = controller;
-    setChecking(true);
-    try {
-      const declared = request.parameters.geometry as Record<string, unknown> | undefined;
-      if (saveGeometry && declarable && declared) {
-        // Asked once: the field asset keeps this geometry and later extractions prefill it.
-        const { shape_zyx: _shape, ...values } = declared;
-        await api("declare_mesh_geometry_v1_projects__project_id__mesh_sources_geometry_put", {
-          path: { project_id: project.id },
-          body: { source_id: source?.id, geometry: values },
-          signal: controller.signal,
-        });
-        void catalog.refetch();
-      }
-      const plan = await api<Plan>("create_plan_v1_projects__project_id__plans_post", {
-        path: { project_id: project.id },
-        body: request,
-        signal: controller.signal,
-      });
-      if (alive.current && token === generation.current && currentFingerprint.current === fingerprint) {
-        const key = newIdempotencyKey();
-        const name = `Mesh extraction · ${source?.name ?? "field"}`.slice(0, 159) + ` · ${key}`;
-        setAdmission({ plan, request, fingerprint, key, name });
-      }
-    } catch (reason) {
-      if (alive.current && token === generation.current) setError(reason);
-    } finally {
-      if (alive.current && token === generation.current) setChecking(false);
-    }
-  };
   const start = async () => {
-    if (!canOperate || !request || !ready || !currentPlan || submitLock.current || checking) return;
+    if (!canOperate || !submission || starting || submitLock.current) return;
     submitLock.current = true;
     setStarting(true);
     setError(null);
     try {
-      const run = await api<Run>("create_run_v1_projects__project_id__runs_post", {
-        path: { project_id: project.id },
-        headers: { "Idempotency-Key": currentPlan.key },
-        body: { ...currentPlan.request, name: currentPlan.name, plan_id: currentPlan.plan.id },
-      });
-      if (alive.current) {
-        setJob({
-          run,
-          levels: currentPlan.request.parameters.levels as number[],
-          chained: Boolean(currentPlan.request.parameters.followups),
+      if (saveGeometry && declarable && declaredGeometry && source) {
+        const { shape_zyx: _shape, ...values } = declaredGeometry;
+        await api("declare_mesh_geometry_v1_projects__project_id__mesh_sources_geometry_put", {
+          path: { project_id: project.id },
+          body: { source_id: source.id, geometry: values },
         });
+        void catalog.refetch();
+      }
+      const fp = JSON.stringify([project.id, submission]);
+      if (retryKey.current?.fp !== fp) retryKey.current = { fp, key: newIdempotencyKey() };
+      const bodyObj: Record<string, unknown> = {
+        operation: submission.operation,
+        inputs: submission.inputs,
+        recipe: submission.recipe,
+        ...(submission.until ? { until: submission.until } : {}),
+      };
+      const run = await apiJson<EngineRun>(
+        "start_engine_run_v1_projects__project_id__engine_runs_post",
+        { path: { project_id: project.id }, headers: { "Idempotency-Key": retryKey.current.key } },
+        JSON.stringify(bodyObj),
+      );
+      if (alive.current) {
+        retryKey.current = null;
+        setActiveRunId(run.run_id);
+        void recentRuns.refetch();
         window.scrollTo({ top: 0, behavior: "smooth" });
-        setAdmission(null);
       }
     } catch (reason) {
       if (alive.current) setError(reason);
@@ -408,12 +371,12 @@ export function MeshExtractorScreen() {
       if (alive.current) setStarting(false);
     }
   };
+
   const register = async () => {
     if (!canOperate || !streamUrl.trim() || registerLock.current) return;
     registerLock.current = true;
     setRegistering(true);
     setStreamError(null);
-    invalidate();
     try {
       const result = await api<MeshSource>("register_mesh_stream_v1_projects__project_id__mesh_streams_post", {
         path: { project_id: project.id },
@@ -423,8 +386,6 @@ export function MeshExtractorScreen() {
       const refreshed = await catalog.refetch();
       if (!alive.current) return;
       if (refreshed.error) throw refreshed.error;
-      if (!refreshed.data?.some((item) => item.id === result.id))
-        throw new Error("Registered source is not in the current catalog. Refresh sources.");
       setSearch("");
       selectSource(result.id);
     } catch (reason) {
@@ -434,123 +395,127 @@ export function MeshExtractorScreen() {
       if (alive.current) setRegistering(false);
     }
   };
+
   const visibleSources = (catalog.data ?? []).filter(
     (item) =>
       item.id === sourceId ||
       `${item.name} ${item.id} ${item.kind} ${item.reason ?? ""}`.toLowerCase().includes(search.toLowerCase()),
   );
+  const wFiltered = windingCandidates.filter((value) => !wSearch.trim() || String(value).includes(wSearch.trim()));
+  const cudssOk = Boolean(capabilities.data?.engine?.cudss_authorized);
+  const surfCudaOk = Boolean(
+    capabilities.data?.engine?.surface_cuda_authorized && capabilities.data?.engine?.surface_cuda_probe_matches,
+  );
 
   return (
     <div className="space-y-6">
       <PageHeader
+        eyebrow="Sprezzatura · C++"
         title="Mesh extractor"
-        description="Extract meshes from a saved field without constructing another field. Choose winding levels W, converted to raw phi as W × sheet step."
+        description="Extract meshes (OBJ) and optionally flatten them to TIFXYZ sheets using the native C++ sprezzatura worker."
         actions={
           <Button asChild>
-            <Link to="/resources">Assets</Link>
+            <Link to="/mesh-flattener">Mesh flattener</Link>
           </Button>
         }
       />
-      {job ? (
-        <MeshJob
-          key={job.run.id}
-          projectId={project.id}
-          submitted={job.run}
-          levels={job.levels}
-          chained={job.chained}
-        />
+
+      {activeRunId ? (
+        <section aria-label="Submitted extraction" className="space-y-4">
+          <NativeRunMonitor
+            key={`${project.id}:${activeRunId}`}
+            projectId={project.id}
+            runId={activeRunId}
+            title="Extraction job"
+            actions={
+              <div className="flex flex-wrap gap-2">
+                <Button asChild>
+                  <Link to={`/mesh-flattener?run=${encodeURIComponent(activeRunId)}`}>Flatten these meshes</Link>
+                </Button>
+                <Button asChild>
+                  <Link to={`/engine?run=${encodeURIComponent(activeRunId)}`}>Open in C++ engine</Link>
+                </Button>
+              </div>
+            }
+          />
+        </section>
       ) : null}
-      <div className="grid gap-6 xl:grid-cols-2" onChange={invalidate}>
+
+      <div className="grid gap-6 xl:grid-cols-2">
         <div className="min-w-0 space-y-6">
           <Panel
             title="Field source"
             actions={
-              <Button
-                disabled={catalog.isFetching}
-                onClick={() => {
-                  invalidate();
-                  void catalog.refetch();
-                }}
-              >
+              <Button disabled={catalog.isFetching} onClick={() => void catalog.refetch()}>
                 Refresh sources
               </Button>
             }
           >
             <div className="space-y-4">
               <Field label="Search sources">
-                <Input value={search} onChange={(event) => setSearch(event.target.value)} />
+                <Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Filter fields" />
               </Field>
               <Field
                 label="Field source"
-                hint="Registered revisions and stable saved checkpoints; every catalog page is searched."
+                hint="Registered .npy field assets, streamed Zarr v2 fields, or completed C++ engine runs."
               >
                 <Select
                   aria-label="Field source"
                   value={sourceId}
                   onChange={(event) => selectSource(event.target.value)}
                 >
-                  <option value="">Select a field…</option>
+                  <option value="">Select a field source…</option>
                   {visibleSources.map((item) => (
                     <option key={item.id} value={item.id} disabled={!item.available}>
                       {item.name} · {item.kind}
-                      {item.diagnostic ? " · diagnostic" : ""}
-                      {item.available ? "" : ` · ${item.reason ?? "Unavailable"}`}
+                      {item.available ? "" : " (unavailable)"}
                     </option>
                   ))}
                 </Select>
               </Field>
               {catalog.isPending ? <Loading label="Loading field sources" /> : null}
-              {catalog.error ? (
-                <ErrorNotice
-                  error={catalog.error}
-                  onRetry={() => {
-                    invalidate();
-                    void catalog.refetch();
-                  }}
-                />
-              ) : null}
-              {catalog.data?.length === 0 ? (
+              {catalog.error ? <ErrorNotice error={catalog.error} onRetry={() => void catalog.refetch()} /> : null}
+              {catalog.data && !catalog.data.length ? (
                 <Empty title="No compatible fields registered">
-                  Register a field through Assets or add a public Zarr v2 stream below.
+                  Run a field solve in the{" "}
+                  <Link to="/engine" className="underline">
+                    C++ engine
+                  </Link>
+                  , import a field asset in{" "}
+                  <Link to="/resources" className="underline">
+                    Assets
+                  </Link>
+                  , or register a public Zarr v2 field stream below.
                 </Empty>
               ) : null}
               {source ? (
-                <p className="break-all text-xs text-muted-foreground">
-                  Pinned source: {source.id} · {source.kind} · shape ZYX:{" "}
-                  {(source.shape_zyx ?? source.geometry?.shape_zyx)?.join(" × ") ?? "unavailable"}
-                </p>
+                <KeyValue
+                  rows={[
+                    ["Source", source.id],
+                    ["Format", source.kind],
+                    ["Shape (ZYX)", source.shape_zyx ? source.shape_zyx.join(" × ") : "Unknown"],
+                    ["Frame", source.geometry?.frame ?? "Required below"],
+                  ]}
+                />
               ) : null}
-              {source?.diagnostic ? (
-                <div className="space-y-3 rounded-md border border-amber-400/30 p-3 text-sm text-amber-200">
-                  <p>
-                    Diagnostic source: stopped, nonconverged or unverified. Mesh extraction does not establish
-                    convergence, physical sheet identity or publication readiness.
-                  </p>
-                  <label className="flex items-start gap-2">
-                    <input
-                      type="checkbox"
-                      className="mt-1"
-                      checked={ack}
-                      onChange={(event) => setAck(event.target.checked)}
-                    />
-                    I acknowledge this source is diagnostic
-                  </label>
-                </div>
-              ) : null}
-              <details>
-                <summary className="cursor-pointer text-sm font-medium">Register Zarr v2 stream</summary>
-                <div className="mt-4 space-y-4">
-                  <p className="text-xs text-muted-foreground">
-                    Public Hugging Face dataset or supported versioned HTTPS URL. Registration pins bounded metadata
-                    only, never copies the volume. No tokens or credentials in URLs.
-                  </p>
+              <details className="space-y-3 rounded border border-border p-3">
+                <summary className="cursor-pointer text-sm font-medium">Register Zarr stream</summary>
+                <div className="mt-3 space-y-3">
                   <Field label="Public stream URL">
-                    <Input type="url" value={streamUrl} onChange={(event) => setStreamUrl(event.target.value)} />
+                    <Input
+                      value={streamUrl}
+                      onChange={(event) => setStreamUrl(event.target.value)}
+                      placeholder="https://…/field.zarr"
+                    />
                   </Field>
                   <Field label="Stream name (optional)">
-                    <Input value={streamName} onChange={(event) => setStreamName(event.target.value)} />
+                    <Input
+                      value={streamName}
+                      onChange={(event) => setStreamName(event.target.value)}
+                      placeholder="Public field"
+                    />
                   </Field>
-                  <Button disabled={!canOperate || registering || !streamUrl.trim()} onClick={() => void register()}>
+                  <Button disabled={!canOperate || !streamUrl.trim() || registering} onClick={() => void register()}>
                     {registering ? "Registering…" : "Register stream"}
                   </Button>
                   {streamError ? <ErrorNotice error={streamError} /> : null}
@@ -558,378 +523,213 @@ export function MeshExtractorScreen() {
               </details>
             </div>
           </Panel>
+
+          <Panel title="Optional CT volume">
+            <div className="space-y-3">
+              <Field
+                label="CT volume"
+                hint="Optional: attach a registered CT asset to render TIFXYZ texture layers or run multi-level sheets."
+              >
+                <Select
+                  aria-label="CT volume"
+                  value={ctRevisionId}
+                  onChange={(event) => setCtRevisionId(event.target.value)}
+                >
+                  <option value="">None (mesh / UV only)</option>
+                  {ctAssets.map((r) => (
+                    <option key={r.id} value={r.latest_revision_id!}>
+                      {r.name} · v{r.latest_revision_no}
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+              {resources.error ? <ErrorNotice error={resources.error} /> : null}
+            </div>
+          </Panel>
+
           <Panel title="Geometry">
             {source?.geometry ? (
-              <div className="space-y-4">
-                <KeyValue
-                  rows={[
-                    ["Coordinate frame", source.geometry.frame],
-                    ["Micrometres per world unit", source.geometry.voxel_um],
-                    ["Origin XYZ", source.geometry.origin_xyz.join(", ")],
-                    ["Spacing XYZ", source.geometry.spacing_xyz.join(", ")],
-                    ["Shape ZYX", source.geometry.shape_zyx.join(", ")],
-                    ["Sheet step", source.geometry.sheet_step],
-                  ]}
-                />
-                <p className="text-xs text-muted-foreground">
-                  Read-only producer geometry, in its original frame/world units. Spacing is not multiplied by voxel_um.
-                  Calibration does not rescale raw phi levels.
-                </p>
-              </div>
-            ) : source ? (
-              <div className="grid gap-4 sm:grid-cols-2">
-                <p className="text-sm text-amber-200 sm:col-span-2">
-                  Geometry is unknown. Declare coordinates explicitly; source shape ZYX is{" "}
-                  {source.shape_zyx?.join(", ") ?? "unavailable"}.
-                </p>
-                <Field label="Coordinate frame">
-                  <Input value={frame} onChange={(event) => setFrame(event.target.value)} />
-                </Field>
-                <Field label="Micrometres per world unit">
-                  <Input value={voxel} onChange={(event) => setVoxel(event.target.value)} />
-                </Field>
-                <Field label="Origin XYZ">
-                  <Input value={origin} onChange={(event) => setOrigin(event.target.value)} />
-                </Field>
-                <Field label="Spacing XYZ">
-                  <Input value={spacing} onChange={(event) => setSpacing(event.target.value)} />
-                </Field>
-                <Field label="Sheet step">
-                  <Input value={sheetStep} onChange={(event) => setSheetStep(event.target.value)} />
-                </Field>
+              <KeyValue
+                rows={[
+                  ["Coordinate frame", source.geometry.frame],
+                  ["Micrometres per world unit", String(source.geometry.voxel_um)],
+                  ["Origin XYZ", source.geometry.origin_xyz.join(", ")],
+                  ["Spacing XYZ", source.geometry.spacing_xyz.join(", ")],
+                  ["Sheet step", String(source.geometry.sheet_step)],
+                ]}
+              />
+            ) : (
+              <div className="space-y-3">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <Field label="Coordinate frame">
+                    <Input value={frame} onChange={(e) => setFrame(e.target.value)} placeholder="scroll/ct-frame" />
+                  </Field>
+                  <Field label="Micrometres per world unit">
+                    <Input value={voxel} onChange={(e) => setVoxel(e.target.value)} placeholder="8.64" />
+                  </Field>
+                  <Field label="Origin XYZ">
+                    <Input value={origin} onChange={(e) => setOrigin(e.target.value)} placeholder="0,0,0" />
+                  </Field>
+                  <Field label="Spacing XYZ">
+                    <Input value={spacing} onChange={(e) => setSpacing(e.target.value)} placeholder="8.64,8.64,8.64" />
+                  </Field>
+                  <Field label="Sheet step">
+                    <Input value={sheetStep} onChange={(e) => setSheetStep(e.target.value)} placeholder="1" />
+                  </Field>
+                </div>
                 {declarable ? (
-                  <label className="flex items-start gap-2 text-sm sm:col-span-2">
-                    <input
-                      type="checkbox"
-                      className="mt-1"
-                      checked={saveGeometry}
-                      onChange={(event) => setSaveGeometry(event.target.checked)}
-                    />
-                    <span>
-                      Save this geometry with the field
-                      <span className="block text-xs text-muted-foreground">
-                        Saved at preflight; next time it loads automatically and cannot be changed.
-                      </span>
-                    </span>
+                  <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                    <input type="checkbox" checked={saveGeometry} onChange={(e) => setSaveGeometry(e.target.checked)} />
+                    Save this geometry on the field asset so future extractions prefill it.
                   </label>
                 ) : null}
               </div>
-            ) : (
-              <p className="text-sm text-muted-foreground">Select a source to inspect its geometry.</p>
             )}
           </Panel>
-          <details className="panel p-5">
-            <summary className="cursor-pointer text-sm font-medium">Advanced settings</summary>
-            <div className="mt-4 grid gap-4 sm:grid-cols-2">
-              {(Object.keys(execution) as Array<keyof typeof execution>).map((key) => (
-                <Field key={key} label={EXECUTION_LABELS[key]}>
-                  <Input
-                    value={execution[key]}
-                    onChange={(event) => setExecution((current) => ({ ...current, [key]: event.target.value }))}
-                  />
-                </Field>
-              ))}
-              <Field label="Support policy">
-                <Select
-                  aria-label="Support policy"
-                  value={support}
-                  onChange={(event) => setSupport(event.target.value)}
-                >
-                  <option value="stored">Stored field support</option>
-                  <option value="observed" disabled={source?.kind !== "chunks"}>
-                    Observed-only support{source?.kind !== "chunks" ? " · unavailable" : ""}
-                  </option>
-                </Select>
-              </Field>
-              <p className="text-xs text-muted-foreground sm:col-span-2">
-                {source?.kind === "zarr"
-                  ? "Zarr uses declared valid support and finite phi. An unavailable observed sentinel is not a mask. Encoded disk cache and decoded memory use separate bounded server budgets, frozen with the stream descriptor."
-                  : "Stored field support preserves supported zero values; observed-only support uses the native checkpoint observation mask."}{" "}
-                Field cache and mesh-memory budgets do not guarantee total process memory or an ETA.
-              </p>
-            </div>
-          </details>
         </div>
+
         <div className="min-w-0 space-y-6">
           <Panel title="Which layers?">
             <div className="space-y-4">
-              <p className="text-sm text-muted-foreground">
-                One layer (W) is one sheet in the stack.{" "}
-                {detectedW ? (
-                  <>
-                    This field contains <span className="font-semibold text-stone-200">{detectedLevels.length}</span>{" "}
-                    layers (φ {Number(detectedW.lo * sheetStepValue).toFixed(3)} …{" "}
-                    {Number(detectedW.hi * sheetStepValue).toFixed(3)} at sheet step {sheetStepValue}).
-                  </>
-                ) : fieldRange.isFetching ? (
-                  "Reading the saved field range…"
-                ) : (
-                  "Select a field to see how many layers it contains."
-                )}
-              </p>
-              {mode === "w" && detectedW ? (
-                <div className="space-y-3">
+              {fieldRange.isFetching ? <Loading label="Scanning field range" /> : null}
+              {detectedW && detectedW.hi >= detectedW.lo ? (
+                <div className="space-y-2">
+                  <p className="text-xs text-muted-foreground">
+                    Detected W {detectedW.lo} … W {detectedW.hi} ({detectedLevels.length} layers)
+                  </p>
                   <div role="group" aria-label="Layer sampling" className="flex flex-wrap items-center gap-2">
-                    {[1, 5, 10].map((step) => (
+                    {[1, 2, 5, 10].map((step) => (
                       <Button
                         key={step}
-                        type="button"
                         size="sm"
-                        aria-pressed={stride === step}
+                        variant={stride === step ? "primary" : "subtle"}
                         onClick={() => applyStride(step)}
                       >
-                        {step === 1 ? "Every layer" : `Every ${step}th layer`} · {countFor(step)}
+                        Every {step} ({countFor(step)})
                       </Button>
                     ))}
-                    <Button
-                      type="button"
-                      size="sm"
-                      aria-pressed={![1, 5, 10].includes(stride)}
-                      onClick={() => setShowCustom(true)}
-                    >
-                      Custom…
-                    </Button>
                   </div>
-                  <div
-                    className="flex h-10 items-end gap-px rounded-md border border-stone-700 bg-stone-900/40 p-1"
-                    aria-hidden="true"
-                  >
-                    {detectedLevels.map((value) => (
-                      <span
-                        key={value}
-                        title={`W ${value}`}
-                        className={`flex-1 rounded-sm ${windings.includes(value) ? "bg-blue-400" : "bg-white/10"}`}
-                        style={{ height: windings.includes(value) ? "100%" : "35%" }}
-                      />
-                    ))}
-                  </div>
-                  <p className="text-xs text-muted-foreground">
-                    Each bar is one of the {detectedLevels.length} layers found in the field; blue bars will be
-                    extracted. Hover a bar to read its W.
-                  </p>
                 </div>
               ) : null}
-              <p className="text-sm">
-                <span className="font-semibold text-stone-100">{levels.length}</span>{" "}
-                {levels.length === 1 ? "layer surface" : "layer surfaces"} selected
-                {detectedW ? ` of ${detectedLevels.length}` : ""}
-                {mode === "w" && Number.isSafeInteger(stride) && stride > 1 ? ` · every ${stride} layers` : ""}.
-              </p>
-              {mode === "w" && detectedW && windings.some((value) => value < detectedW.lo || value > detectedW.hi) ? (
-                <p className="text-xs text-amber-200">
-                  W{" "}
-                  {windings
-                    .filter((value) => value < detectedW.lo || value > detectedW.hi)
-                    .slice(0, 10)
-                    .join(", ")}{" "}
-                  {windings.filter((value) => value < detectedW.lo || value > detectedW.hi).length > 10 ? "… " : ""}
-                  is at or beyond the field's limits (W {detectedW.lo} … {detectedW.hi} inside them); those surfaces
-                  will be empty.
-                </p>
-              ) : null}
-              {mode === "w" && detectedW && windingCandidates.length > windings.length ? (
-                <p className="text-xs text-amber-200">Only checked layers are extracted.</p>
-              ) : null}
-              <details open={showCustom} onToggle={(event) => setShowCustom(event.currentTarget.open)}>
-                <summary className="cursor-pointer text-sm font-medium">Custom selection</summary>
-                <div className="mt-4 space-y-4">
-                  <Field label="Level entry">
-                    <Select value={mode} onChange={(event) => setMode(event.target.value)}>
-                      <option value="w">Winding levels (W)</option>
-                      <option value="list">Exact raw phi list</option>
-                      <option value="range">Exact raw phi range</option>
-                    </Select>
-                  </Field>
-                  {mode === "w" ? (
-                    <>
-                      <div className="grid gap-3 sm:grid-cols-3">
-                        <Field label="W start" hint="First layer of the detected range.">
-                          <Input
-                            aria-label="W start"
-                            value={wStart}
-                            onChange={(event) => {
-                              setWTouched(true);
-                              setOmittedW(new Set());
-                              setWStart(event.target.value);
-                            }}
-                          />
-                        </Field>
-                        <Field label="W end" hint="Last layer; exact field limits are empty.">
-                          <Input
-                            aria-label="W end"
-                            value={wEnd}
-                            onChange={(event) => {
-                              setWTouched(true);
-                              setOmittedW(new Set());
-                              setWEnd(event.target.value);
-                            }}
-                          />
-                        </Field>
-                        <Field label="W step" hint="1 = every layer; large stacks start at every 5th.">
-                          <Input
-                            aria-label="W step"
-                            value={wStep}
-                            onChange={(event) => {
-                              setWTouched(true);
-                              setOmittedW(new Set());
-                              setWStep(event.target.value);
-                            }}
-                          />
-                        </Field>
-                      </div>
-                      <Field
-                        label="Search W"
-                        hint={`Raw phi = W × sheet step (${Number.isFinite(sheetStepValue) && sheetStepValue > 0 ? sheetStepValue : "unavailable"}).`}
-                      >
+
+              <Field label="Level entry">
+                <Select aria-label="Level entry" value={mode} onChange={(e) => setMode(e.target.value)}>
+                  <option value="w">W winding levels</option>
+                  <option value="list">Raw phi list</option>
+                  <option value="range">Raw phi range</option>
+                </Select>
+              </Field>
+
+              {mode === "w" ? (
+                <div className="space-y-3">
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <Field label="W start">
+                      <Input
+                        aria-label="W start"
+                        value={wStart}
+                        onChange={(e) => {
+                          setWTouched(true);
+                          setWStart(e.target.value);
+                        }}
+                      />
+                    </Field>
+                    <Field label="W end">
+                      <Input
+                        aria-label="W end"
+                        value={wEnd}
+                        onChange={(e) => {
+                          setWTouched(true);
+                          setWEnd(e.target.value);
+                        }}
+                      />
+                    </Field>
+                    <Field label="W step">
+                      <Input
+                        aria-label="W step"
+                        value={wStep}
+                        onChange={(e) => {
+                          setWTouched(true);
+                          setWStep(e.target.value);
+                        }}
+                      />
+                    </Field>
+                  </div>
+                  <details open={showCustom} onToggle={(e) => setShowCustom(e.currentTarget.open)}>
+                    <summary className="cursor-pointer text-xs text-muted-foreground">
+                      {windings.length} W levels selected
+                    </summary>
+                    <div className="mt-2 space-y-2">
+                      <Field label="Search W">
                         <Input
                           aria-label="Search W levels"
                           value={wSearch}
-                          onChange={(event) => setWSearch(event.target.value)}
+                          onChange={(e) => setWSearch(e.target.value)}
+                          placeholder="Filter W"
                         />
                       </Field>
-                      {fieldRange.isFetching ? (
-                        <p className="text-sm text-muted-foreground">Reading saved field range…</p>
-                      ) : detected ? (
-                        <div className="rounded-md border border-stone-700 p-3 text-sm">
-                          <p>
-                            Detected φ range <span className="font-mono">{Number(detected.phi_min.toFixed(3))}</span> …{" "}
-                            <span className="font-mono">{Number(detected.phi_max.toFixed(3))}</span>
-                            {detectedW && detectedW.hi >= detectedW.lo ? (
-                              <>
-                                {" "}
-                                → W <span className="font-mono">{detectedW.lo}</span> …{" "}
-                                <span className="font-mono">{detectedW.hi}</span> at this sheet step
-                              </>
-                            ) : null}
-                            .
-                          </p>
-                          <Button type="button" className="mt-2" onClick={applyDetected}>
-                            Use detected range
-                          </Button>
-                        </div>
-                      ) : fieldRange.data && !fieldRange.data.available ? (
-                        <p className="text-sm text-amber-200">{fieldRange.data.reason}</p>
-                      ) : fieldRange.error ? (
-                        <p className="text-sm text-amber-200">
-                          Field range could not be read; choose W levels manually.
-                        </p>
-                      ) : null}
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Button
-                          type="button"
-                          onClick={() => {
-                            if (
-                              windingCandidates.length > 64 &&
-                              !window.confirm(
-                                `Select all ${windingCandidates.length} W levels? Each integer is a separate layer surface.`,
-                              )
-                            )
-                              return;
-                            setWTouched(true);
-                            setOmittedW(new Set());
-                          }}
-                        >
-                          Select all {windingCandidates.length}
-                        </Button>
-                        <Button
-                          type="button"
-                          onClick={() => {
-                            setWTouched(true);
-                            setOmittedW(new Set(windingCandidates));
-                          }}
-                        >
-                          Clear
-                        </Button>
-                        <p className="text-sm">
-                          {windings.length} of {windingCandidates.length} layers selected
-                        </p>
+                      <div className="max-h-40 overflow-auto rounded border border-border p-2">
+                        <ul className="flex flex-wrap gap-2" aria-label="Winding levels">
+                          {wFiltered.slice(0, 200).map((value) => {
+                            const checked = !omittedW.has(value);
+                            return (
+                              <li key={value}>
+                                <label className="flex items-center gap-1 text-xs font-mono">
+                                  <input
+                                    type="checkbox"
+                                    checked={checked}
+                                    onChange={() => {
+                                      setWTouched(true);
+                                      setOmittedW((prev) => {
+                                        const next = new Set(prev);
+                                        if (next.has(value)) next.delete(value);
+                                        else next.add(value);
+                                        return next;
+                                      });
+                                    }}
+                                  />
+                                  {value}
+                                </label>
+                              </li>
+                            );
+                          })}
+                        </ul>
                       </div>
-                      <div
-                        role="group"
-                        aria-label="Winding levels"
-                        className="max-h-64 space-y-1 overflow-auto rounded-md border border-stone-700 p-2"
-                      >
-                        {visibleW.map((value) => (
-                          <label key={value} className="flex items-center justify-between gap-3 text-sm">
-                            <span className="flex items-center gap-2">
-                              <input
-                                type="checkbox"
-                                checked={!omittedW.has(value)}
-                                onChange={(event) => {
-                                  setWTouched(true);
-                                  setOmittedW((current) => {
-                                    const next = new Set(current);
-                                    if (event.target.checked) next.delete(value);
-                                    else next.add(value);
-                                    return next;
-                                  });
-                                }}
-                              />
-                              W = {value}
-                            </span>
-                            <span
-                              className="font-mono text-xs text-muted-foreground"
-                              title={String(value * sheetStepValue)}
-                            >
-                              raw phi {rawLevel(value)}
-                            </span>
-                          </label>
-                        ))}
-                        {!visibleW.length ? (
-                          <p className="text-sm text-muted-foreground">No W levels match this search.</p>
-                        ) : null}
-                        {visibleW.length <
-                        windingCandidates.filter((value) => String(value).includes(wSearch.trim())).length ? (
-                          <p className="text-xs text-muted-foreground">
-                            Showing the first 200 matches; refine the search.
-                          </p>
-                        ) : null}
-                      </div>
-                      <p className="text-xs text-muted-foreground">
-                        The field range is read from the saved field (min/max only). Raw phi is shown rounded; the exact
-                        W × sheet step product is submitted.
-                      </p>
-                    </>
-                  ) : mode === "list" ? (
-                    <Field label="Raw phi levels" hint="Comma or whitespace separated; 1–4096 finite, distinct values.">
-                      <Input
-                        aria-label="Raw phi levels"
-                        value={list}
-                        onChange={(event) => setList(event.target.value)}
-                      />
-                    </Field>
-                  ) : (
-                    <div className="grid gap-3 sm:grid-cols-3">
-                      <Field label="Range start">
-                        <Input value={rangeStart} onChange={(event) => setRangeStart(event.target.value)} />
-                      </Field>
-                      <Field label="Range end">
-                        <Input value={rangeEnd} onChange={(event) => setRangeEnd(event.target.value)} />
-                      </Field>
-                      <Field label="Range step">
-                        <Input value={rangeStep} onChange={(event) => setRangeStep(event.target.value)} />
-                      </Field>
                     </div>
-                  )}
-                  {levelError ? (
-                    <p role="status" className="text-sm text-amber-200">
-                      {levelError}
-                    </p>
-                  ) : (
-                    <p className="text-sm">
-                      {levels.length} {levels.length === 1 ? "level" : "levels"} requested
-                    </p>
-                  )}
+                  </details>
                 </div>
-              </details>
-              <p className="text-xs text-muted-foreground">
-                All components at original resolution. Missing or invalid cells remain holes; no smoothing,
-                simplification or resampling.
-              </p>
+              ) : mode === "list" ? (
+                <Field label="Raw phi levels" hint="Comma or whitespace separated; 1–4096 finite, distinct values.">
+                  <Input aria-label="Raw phi levels" value={list} onChange={(e) => setList(e.target.value)} />
+                </Field>
+              ) : (
+                <div className="grid gap-3 sm:grid-cols-3">
+                  <Field label="Range start">
+                    <Input value={rangeStart} onChange={(e) => setRangeStart(e.target.value)} />
+                  </Field>
+                  <Field label="Range end">
+                    <Input value={rangeEnd} onChange={(e) => setRangeEnd(e.target.value)} />
+                  </Field>
+                  <Field label="Range step">
+                    <Input value={rangeStep} onChange={(e) => setRangeStep(e.target.value)} />
+                  </Field>
+                </div>
+              )}
+              {levelError ? <p className="text-xs text-amber-200">{levelError}</p> : null}
             </div>
           </Panel>
-          <Panel title="Then">
-            <div className="space-y-3">
+
+          <Panel title="C++ Engine & Flattening">
+            <div className="space-y-4">
+              <Field label="Surface extractor">
+                <Select
+                  aria-label="Surface extractor"
+                  value={extractor}
+                  onChange={(e) => setExtractor(e.target.value as NativeExtractorMode)}
+                >
+                  <option value="surface-nets">Dual Surface Nets (C++)</option>
+                  <option value="tetra">Tetrahedral isosurface (C++)</option>
+                </Select>
+              </Field>
               <label className="flex items-start gap-2 text-sm">
                 <input
                   type="checkbox"
@@ -940,8 +740,8 @@ export function MeshExtractorScreen() {
                 <span>
                   <span className="font-medium">Continue with flattening and CT render</span>
                   <span className="mt-0.5 block text-xs text-muted-foreground">
-                    Chained: when extraction finishes, Studio starts the Mesh flattener as a second, separate job
-                    (TIFXYZ + CT render). Without this, flatten later from the{" "}
+                    Runs mesh, flatten{ctRevisionId ? ", and render" : ""} directly in C++ sprezzatura. Or flatten later
+                    in the{" "}
                     <Link to="/mesh-flattener" className="underline">
                       Mesh flattener
                     </Link>
@@ -949,274 +749,107 @@ export function MeshExtractorScreen() {
                   </span>
                 </span>
               </label>
-              {chain ? (
+              <label className="flex items-start gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-1"
+                  checked={sheetLock}
+                  onChange={(event) => setSheetLock(event.target.checked)}
+                />
+                <span>
+                  <span className="font-medium">Sheet-lock to CT (extract-sheet)</span>
+                  <span className="mt-0.5 block text-xs text-muted-foreground">
+                    Uses native C++ <code>extract-sheet</code> with bounded sheet locking (required for streamed Zarr
+                    fields).
+                  </span>
+                </span>
+              </label>
+              {chain || sheetLock ? (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Field label="Flattening algorithm">
                     <Select
                       aria-label="Flattening algorithm"
-                      value={solver}
-                      onChange={(event) => setSolver(event.target.value)}
+                      value={flattening}
+                      onChange={(e) => setFlattening(e.target.value as NativeFlatteningMode)}
                     >
-                      <option value="native">Native sheet · CUDA SLIM (FP64)</option>
-                      <option value="lscm">Experimental · LSCM matrix</option>
+                      <option value="slim">C++ CPU SLIM</option>
+                      <option value="lscm">C++ LSCM</option>
+                      <option value="fibre-slim">C++ Fibre-aligned SLIM</option>
+                      <option value="cuda-slim" disabled={!cudssOk && !surfCudaOk}>
+                        C++ CUDA SLIM (FP64){!cudssOk && !surfCudaOk ? " (unauthorized)" : ""}
+                      </option>
                     </Select>
                   </Field>
-                  <Field label="Domain">
-                    <Select
-                      aria-label="Flattening domain"
-                      value={solver === "native" ? "sheet" : scope}
-                      disabled={solver === "native"}
-                      onChange={(event) => setScope(event.target.value)}
-                    >
-                      <option value="sheet">Whole sheet</option>
-                      <option value="patches">Patches</option>
-                    </Select>
+                  <Field label="Pixel pitch (µm)">
+                    <Input
+                      aria-label="Pixel pitch"
+                      value={pitchUm}
+                      onChange={(e) => setPitchUm(e.target.value)}
+                      placeholder="19.2"
+                    />
                   </Field>
                 </div>
               ) : null}
-              {chain ? (
-                <p className="text-xs text-amber-200">
-                  Flattening needs the original CT volume of the field run. If it is unavailable the meshes stay valid
-                  and the second job is not created.
-                </p>
-              ) : null}
             </div>
           </Panel>
-          <Panel title="Preflight and launch">
+
+          <Panel title="Launch">
             <div className="space-y-4">
               {!canOperate ? (
                 <p className="text-sm text-muted-foreground">
-                  Read-only · requires operator or admin role to register, preflight or start.
+                  Read-only · requires operator or admin role to start extraction.
                 </p>
               ) : null}
               {validation ? (
                 <p role="status" className="text-sm text-amber-200">
                   {validation}
                 </p>
+              ) : submission ? (
+                <KeyValue
+                  rows={[
+                    ["C++ operation", submission.operation],
+                    ["Levels", levels.length <= 6 ? levels.join(", ") : `${levels.length} levels`],
+                    ["Stop after", submission.until ?? "Full route"],
+                  ]}
+                />
               ) : null}
-              <div className="flex flex-wrap gap-3">
-                <Button disabled={!canOperate || !request || checking || starting} onClick={() => void check()}>
-                  {checking ? "Preflighting…" : "Preflight"}
-                </Button>
-                <Button
-                  variant="primary"
-                  disabled={!canOperate || !request || !ready || checking || starting}
-                  onClick={() => void start()}
-                >
-                  {starting ? "Starting…" : "Start extraction"}
-                </Button>
-              </div>
+              <Button variant="primary" disabled={!canOperate || !submission || starting} onClick={() => void start()}>
+                {starting ? "Starting…" : "Start C++ extraction"}
+              </Button>
               {error ? <ErrorNotice error={error} /> : null}
-              {currentPlan ? (
-                <div className="space-y-4">
-                  <Badge tone={ready ? "good" : "warn"}>{currentPlan.plan.state}</Badge>
-                  <KeyValue
-                    rows={[
-                      ["Source", source?.id],
-                      ...(mode === "w" ? [["W levels", windings.join(", ")] as [string, string]] : []),
-                      ["Raw phi levels", levels.join(", ")],
-                      [
-                        "Then",
-                        chain
-                          ? `Flatten · ${solver === "native" ? "Default sheet route" : `${solver.toUpperCase()} × ${scope}`} · TIFXYZ + CT`
-                          : "Mesh only",
-                      ],
-                      ["Support", support],
-                      [
-                        "Runtime",
-                        currentPlan.plan.preflight.runtime_requirements.runtime_profile ?? "server admission",
-                      ],
-                      ["Reservation", formatBytes(currentPlan.plan.reservation_estimate_bytes)],
-                      ["Expires", formatDate(currentPlan.plan.expires_at)],
-                    ]}
-                  />
-                  {currentPlan.plan.preflight.errors.map((issue, index) => (
-                    <ErrorNotice key={index} error={new Error(issue.message)} />
-                  ))}
-                  {currentPlan.plan.preflight.warnings.map((issue, index) => (
-                    <p key={index} className="text-sm text-amber-200">
-                      {issue.message}
-                    </p>
-                  ))}
-                </div>
-              ) : (
-                <p className="text-sm text-muted-foreground">
-                  Start requires a current successful preflight for these exact settings. Source changes are revalidated
-                  by the server.
-                </p>
-              )}
             </div>
           </Panel>
         </div>
       </div>
-    </div>
-  );
-}
 
-function MeshJob({
-  projectId,
-  submitted,
-  levels,
-  chained,
-}: {
-  projectId: string;
-  submitted: Run;
-  levels: number[];
-  chained: boolean;
-}) {
-  const [attemptId, setAttemptId] = useState("");
-  const [downloadError, setDownloadError] = useState<unknown>(null);
-  const path = { project_id: projectId, run_id: submitted.id };
-  const run = useQuery({
-    queryKey: ["run", projectId, submitted.id],
-    queryFn: ({ signal }) =>
-      api<Run & { attempts: Attempt[] }>("get_run_v1_projects__project_id__runs__run_id__get", { path, signal }),
-    refetchInterval: 3_000,
-    gcTime: 0,
-  });
-  const current = run.data ?? submitted;
-  const outputs = useQuery({
-    queryKey: ["run-outputs", projectId, submitted.id],
-    queryFn: ({ signal }) =>
-      api<RunOutputs>("run_outputs_v1_projects__project_id__runs__run_id__outputs_get", { path, signal }),
-    refetchInterval: 5_000,
-    gcTime: 0,
-  });
-  const logs = useQuery({
-    queryKey: ["mesh-run-logs", projectId, submitted.id],
-    queryFn: ({ signal }) =>
-      api<Logs>("run_logs_v1_projects__project_id__runs__run_id__logs_get", {
-        path,
-        query: { stream: "both", tail: true, limit: 16_384 },
-        signal,
-      }),
-    refetchInterval: 5_000,
-    gcTime: 0,
-  });
-  const download = async (file: RunOutputFile) => {
-    setDownloadError(null);
-    try {
-      const blob = await apiBlob("run_output_file_v1_projects__project_id__runs__run_id__outputs_file_get", {
-        path,
-        query: { path: file.path },
-      });
-      downloadBlob(blob, file.path.split("/").pop() ?? "mesh.obj");
-    } catch (reason) {
-      setDownloadError(reason);
-    }
-  };
-  return (
-    <section aria-label="Submitted extraction" className="space-y-6">
-      <Panel
-        title="Extraction job"
-        actions={
-          <div className="flex flex-wrap gap-2">
-            <Button asChild>
-              <Link to={`/mesh-flattener?run=${encodeURIComponent(submitted.id)}`}>Flatten these meshes</Link>
-            </Button>
-            <Button asChild>
-              <Link to={`/runs/${submitted.id}`}>Run detail</Link>
-            </Button>
+      {extractionRuns.length > 0 ? (
+        <Panel title="Recent C++ extractions">
+          <div className="space-y-2">
+            {extractionRuns.map((r) => (
+              <div key={r.run_id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+                <button
+                  type="button"
+                  className="underline"
+                  onClick={() => {
+                    setActiveRunId(r.run_id);
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
+                >
+                  {r.command} · {r.run_id}
+                </button>
+                <div className="flex items-center gap-2">
+                  <Badge tone={r.status === "SUCCEEDED" ? "good" : r.status === "RUNNING" ? "info" : "neutral"}>
+                    {r.status}
+                  </Badge>
+                  <Link className="text-xs underline" to={`/mesh-flattener?run=${encodeURIComponent(r.run_id)}`}>
+                    Flatten
+                  </Link>
+                </div>
+              </div>
+            ))}
           </div>
-        }
-      >
-        <div className="space-y-3">
-          <p>
-            {current.name} <Badge tone={stateTone(current.state)}>{current.state}</Badge>
-          </p>
-          <p className="text-xs text-muted-foreground">
-            Requested raw phi: {levels.join(", ")}. Extraction completion is not scientific validation. Stop/Resume and
-            full history are available in Run detail where admitted.
-          </p>
-          {chained ? (
-            <p className="text-xs text-muted-foreground">
-              Chained: the flattening job starts on its own when this extraction finishes and appears in{" "}
-              <Link to="/runs" className="underline">
-                Runs
-              </Link>
-              .
-            </p>
-          ) : null}
-          {run.error ? <ErrorNotice error={run.error} onRetry={() => void run.refetch()} /> : null}
-          {current.latest_attempt?.reason ? <ErrorNotice error={new Error(current.latest_attempt.reason)} /> : null}
-        </div>
-      </Panel>
-      <RunMonitor
-        key={`${projectId}:${submitted.id}`}
-        projectId={projectId}
-        runId={submitted.id}
-        attempts={run.data?.attempts ?? (current.latest_attempt ? [current.latest_attempt] : [])}
-        attemptId={attemptId}
-        onAttempt={setAttemptId}
-      />
-      <Panel title="Meshes">
-        {outputs.isPending ? <Loading label="Loading mesh outputs" /> : null}
-        {outputs.error ? <ErrorNotice error={outputs.error} onRetry={() => void outputs.refetch()} /> : null}
-        {downloadError ? <ErrorNotice error={downloadError} /> : null}
-        {outputs.data?.meshes.length ? (
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead>
-                <tr>
-                  <th className="p-2">Mesh / level</th>
-                  <th className="p-2">Size</th>
-                  <th className="p-2">Actions</th>
-                </tr>
-              </thead>
-              <tbody>
-                {outputs.data.meshes.map((file) => {
-                  const index = /(?:^|\/)level-(\d+)(?:\/|\.|$)/.exec(file.path)?.[1];
-                  const level = index === undefined ? undefined : levels[Number(index)];
-                  return (
-                    <tr key={file.path} className="border-t border-border">
-                      <td className="break-all p-2">
-                        {file.path}
-                        {level === undefined ? null : (
-                          <span className="block text-xs text-muted-foreground">raw phi {level}</span>
-                        )}
-                      </td>
-                      <td className="whitespace-nowrap p-2">{formatBytes(file.bytes)}</td>
-                      <td className="p-2">
-                        <div className="flex flex-wrap gap-2">
-                          <Button size="sm" onClick={() => void download(file)}>
-                            Download
-                          </Button>
-                          <Button size="sm" asChild>
-                            <Link
-                              to={`/viewer?run=${encodeURIComponent(submitted.id)}&view=mesh&mesh=${encodeURIComponent(file.path)}`}
-                            >
-                              Open in Mesh viewer
-                            </Link>
-                          </Button>
-                        </div>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        ) : outputs.data ? (
-          <Empty title="No completed mesh files yet">
-            Only actual OBJ outputs are listed. Check the job state and logs; missing files are not counted as complete.
-          </Empty>
-        ) : null}
-        {outputs.data?.truncated ? (
-          <p className="mt-3 text-xs text-amber-200">
-            Output listing is truncated. Run detail contains the complete job context.
-          </p>
-        ) : null}
-      </Panel>
-      <Panel title="Job logs">
-        {logs.error ? <ErrorNotice error={logs.error} onRetry={() => void logs.refetch()} /> : null}
-        {logs.isPending ? (
-          <Loading label="Loading job logs" />
-        ) : (
-          <pre className="max-h-64 overflow-auto whitespace-pre-wrap break-words text-xs">
-            {logs.data?.data || "No log output yet."}
-          </pre>
-        )}
-      </Panel>
-    </section>
+        </Panel>
+      ) : null}
+    </div>
   );
 }

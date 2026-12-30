@@ -1,198 +1,163 @@
-"""Studio-owned flattening configuration and the mesh follow-up export run."""
+"""Native C++ sprezzatura mesh flattening submission (no winding-field Python CLI)."""
 
 from __future__ import annotations
 
-import hashlib
-import json
-import os
-import tempfile
-from pathlib import Path
+import math
+import re
 
+from sprezzatura.worker import QueueError
 from sqlalchemy import select
 
 from ..errors import ApiError
-from ..models import Run
+from ..models import AuditEvent, Resource, ResourceRevision
+from ..settings import settings
+from . import engine as engine_service
+from .resources import resolve_revision_path
 
 PITCH_UM = 19.2
-MEMORY_GIB = 6.0
-PROCESS_TREE_GIB = 22.0
-DISK_RESERVE_GIB = 8.0
+FLATTEN_MODES = ("cuda-slim", "fibre-slim", "slim", "lscm")
 
 
-def config(metadata):
-    """The flattening matrix every mesh of this publication shares."""
-    frame = metadata.get("frame")
-    origin = metadata.get("origin_xyz")
-    voxel = metadata.get("voxel_um")
+def choose_obj_product(products: dict[str, str] | None, requested: str | None = None) -> str:
+    """Pick an .obj product deterministically from a completed native engine run."""
+    available = {name for name in (products or {}) if name.endswith(".obj")}
+    if requested is not None:
+        if requested not in available:
+            raise ApiError(404, "MESH_NOT_READY", f"OBJ product not found on run: {requested}")
+        return requested
+    if not available:
+        raise ApiError(409, "MESH_NOT_READY", "Selected engine run has no .obj mesh product.")
+
+    def rank(name: str) -> tuple[int, str]:
+        if name == "mesh.obj":
+            return (0, name)
+        if name == "data~mesh.obj":
+            return (1, name)
+        if name.endswith("~mesh.obj"):
+            return (2, name)
+        return (3, name)
+
+    return min(available, key=rank)
+
+
+def _ct_grid(session, project_id: str, revision_id: str) -> dict:
+    resolve_revision_path(session, project_id, revision_id)
+    revision = session.get(ResourceRevision, revision_id)
+    resource = session.get(Resource, revision.resource_id) if revision else None
+    if resource is None or resource.project_id != project_id:
+        raise ApiError(404, "RESOURCE_NOT_FOUND", "CT revision not found.")
+    meta = revision.scientific_meta or {}
+    inspection = meta.get("inspection") or {}
+    shape = inspection.get("shape") or inspection.get("shape_zyx")
+    geom = inspection.get("geometry") or meta.get("declared_geometry") or {}
+    origin = geom.get("origin_xyz") or [0.0, 0.0, 0.0]
+    spacing = geom.get("spacing_xyz") or [1.0, 1.0, 1.0]
+    if not isinstance(shape, list) or len(shape) != 3 or any(type(v) is not int or v < 2 for v in shape):
+        shape = [2, 2, 2]
     if (
-        not isinstance(frame, str)
-        or not frame.strip()
-        or not isinstance(origin, list)
+        not isinstance(spacing, list)
+        or len(spacing) != 3
+        or any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in spacing)
+    ):
+        spacing = [1.0, 1.0, 1.0]
+    if (
+        not isinstance(origin, list)
         or len(origin) != 3
-        or any(type(value) not in (int, float) for value in origin)
-        or type(voxel) not in (int, float)
-        or not voxel > 0
+        or any(type(v) not in (int, float) or not math.isfinite(v) for v in origin)
     ):
+        origin = [0.0, 0.0, 0.0]
+    return {"shape_zyx": shape, "origin_xyz": origin, "spacing_xyz": spacing}
+
+
+def flatten_mesh_native(session, context, payload, *, idempotency_key: str | None = None) -> dict:
+    """Queue a native C++ sprezzatura mesh-flattening job from an engine run or mesh asset."""
+    from ..routers.engine import StartEngine
+
+    run_id = payload.run_id
+    mesh_revision_id = payload.mesh_revision_id
+    if bool(run_id) == bool(mesh_revision_id):
         raise ApiError(
-            422, "MESH_GEOMETRY_REQUIRED", "Flattening needs the mesh publication frame, origin and voxel units."
+            422,
+            "FLATTEN_SOURCE_INVALID",
+            "Supply exactly one of run_id (native C++ engine run) or mesh_revision_id (registered .obj asset).",
         )
-    return {
-        "output_frame": {"id": frame, "origin_xyz_um": origin, "voxel_um": voxel},
-        "pitch_um": PITCH_UM,
-        "memory_gib": MEMORY_GIB,
-        "process_tree_gib": PROCESS_TREE_GIB,
-        "disk_reserve_gib": DISK_RESERVE_GIB,
-    }
+    if payload.flattening not in FLATTEN_MODES:
+        raise ApiError(422, "FLATTEN_OPTIONS_INVALID", f"Unsupported flattening mode: {payload.flattening}")
+    if not math.isfinite(payload.pitch_um) or payload.pitch_um <= 0:
+        raise ApiError(422, "FLATTEN_OPTIONS_INVALID", "pitch_um must be a positive finite number.")
+    frame = (payload.frame or "native/mesh").strip()
+    if not frame:
+        raise ApiError(422, "FLATTEN_OPTIONS_INVALID", "frame must not be blank.")
+    if payload.offsets_um is not None:
+        if not payload.offsets_um or len(payload.offsets_um) > 1024:
+            raise ApiError(422, "FLATTEN_OPTIONS_INVALID", "offsets_um must contain 1 to 1024 finite values.")
+        if any(type(v) not in (int, float) or not math.isfinite(v) for v in payload.offsets_um):
+            raise ApiError(422, "FLATTEN_OPTIONS_INVALID", "offsets_um values must be finite numbers.")
+        if not payload.ct_revision_id:
+            raise ApiError(422, "FLATTEN_OPTIONS_INVALID", "offsets_um requires ct_revision_id.")
 
-
-def publish(config_value, root: Path) -> Path:
-    """Content-addressed, server-owned matrix artifact; no user file."""
-    raw = json.dumps(config_value, sort_keys=True, allow_nan=False).encode()
-    digest = hashlib.sha256(raw).hexdigest()
-    directory = root / "flattening-configs"
-    directory.mkdir(parents=True, exist_ok=True)
-    target = directory / f"{digest}.json"
-    if target.exists():
-        return target
-    fd, name = tempfile.mkstemp(prefix=f".{digest}-", suffix=".json", dir=directory)
-    try:
-        with os.fdopen(fd, "wb") as stream:
-            stream.write(raw + b"\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.replace(name, target)
-    finally:
-        Path(name).unlink(missing_ok=True)
-    return target
-
-
-def ct_source(session, run):
-    """The original CT volume already frozen by the field run this mesh came from."""
-    source_id = ((run.request or {}).get("parameters") or {}).get("source_id")
-    if not isinstance(source_id, str) or not source_id.startswith("run:"):
-        return None
-    field = session.get(Run, source_id.split(":", 1)[1])
-    if field is None or field.project_id != run.project_id:
-        return None
-    parameters = (field.request or {}).get("parameters") or {}
-    source = parameters.get("source")
-    if not isinstance(source, str) or not source.startswith(("https://", "http://")):
-        return None
-    voxel = parameters.get("voxel_um")
-    return source, voxel if type(voxel) in (int, float) and voxel > 0 else None
-
-
-# native = the CLI's default sheet route (each level through scroll render-ct); slim and
-# lscm select the experimental solver × scope matrix lane.
-FLATTEN_OPTIONS = {"solver": {"native", "slim", "lscm"}, "scope": {"sheet", "patches"}}
-NATIVE_RECIPE = "export.sheets.native"
-
-
-def options(values) -> dict:
-    """Validated flattener settings shared by the follow-up and the standalone flattener."""
-    if not isinstance(values, dict) or set(values) - {"solver", "scope"}:
-        raise ApiError(422, "FLATTEN_OPTIONS_INVALID", "Flattening settings are invalid.")
-    solver, scope = values.get("solver", "native"), values.get("scope", "sheet")
-    if (
-        solver not in FLATTEN_OPTIONS["solver"]
-        or scope not in FLATTEN_OPTIONS["scope"]
-        or solver == "native"
-        and scope != "sheet"
-    ):
-        raise ApiError(422, "FLATTEN_OPTIONS_INVALID", "Flattening settings are invalid.")
-    return {"solver": solver, "scope": scope}
-
-
-def launch(session, run, root: Path, chosen, *, actor, settings, correlation_id):
-    """Create the export run that flattens the published meshes under ``root``."""
-    from .mesh_extraction import metadata
-
-    try:
-        receipt, _ = metadata(root / "MESH.json")
-    except (OSError, ValueError):
-        receipt = {}
-    if receipt.get("status") != "MESH_READY":
-        raise ApiError(409, "MESH_NOT_READY", "Flattening requires a published mesh receipt.")
-    source, ct_voxel = ct_source(session, run) or (None, None)
-    if source is None:
-        raise ApiError(409, "FLATTEN_CT_UNAVAILABLE", "Flattening requires the original CT volume of the field run.")
-    from .capabilities import flattening_runtime_issue
-
-    parameters = {} if chosen["solver"] == "native" else {"flattening_solver": chosen["solver"]}
-    if issue := flattening_runtime_issue("wf.export_sheets", parameters):
-        raise ApiError(409, issue.code, issue.message)
-    from ..schemas import RunCreate
-    from .runs import create_run
-
-    name = f"{run.name} · flatten"[:200]
-    common = {
-        "source": source,
-        **({"voxel_um": ct_voxel} if ct_voxel is not None else {}),
-        "mesh_bundle": str(root),
-    }
-    if chosen["solver"] == "native":
-        # The CLI default: no matrix config; TIFXYZ in the CT voxel frame, pitch = mesh spacing.
-        matrix = None
-        payload = RunCreate(name=name, recipe_id=NATIVE_RECIPE, parameters=common)
+    inputs: dict[str, str] = {}
+    if run_id is not None:
+        if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+            raise ApiError(422, "FLATTEN_SOURCE_INVALID", "run_id must be a 32-character native engine run ID.")
+        owned = session.scalar(
+            select(AuditEvent.object_id).where(
+                AuditEvent.project_id == context.project.id,
+                AuditEvent.action == "engine.submit",
+                AuditEvent.object_type == "engine_run",
+                AuditEvent.object_id == run_id,
+            )
+        )
+        folder = engine_service.project_dir(context.project.id) / run_id
+        if owned is None or not (folder / "current.json").is_file():
+            raise ApiError(404, "ENGINE_NOT_FOUND", "Unknown native engine run.")
+        try:
+            state = engine_service.queue().status(folder)
+        except QueueError as error:
+            raise ApiError(409, "MESH_NOT_READY", str(error)) from error
+        if state.get("status") not in {"SUCCEEDED", "PAUSED"}:
+            raise ApiError(409, "MESH_NOT_READY", "Flattening requires a succeeded or paused native engine run.")
+        product = choose_obj_product(state.get("products"), payload.product)
+        inputs["mesh.obj"] = f"engine:{run_id}/{product}"
     else:
-        matrix = publish(config(receipt.get("metadata") or {}), settings.data_root)
-        payload = RunCreate(
-            name=name,
-            # One matrix recipe; the chosen solver/scope parameters override its defaults.
-            recipe_id=f"export.sheets.lscm.{chosen['scope']}",
-            parameters={
-                **common,
-                "flattening_config": str(matrix),
-                "flattening_solver": chosen["solver"],
-                "scope": chosen["scope"],
-            },
-        )
-    created, _plan = create_run(
-        session, project_id=run.project_id, actor=actor, payload=payload, config=settings, correlation_id=correlation_id
-    )
-    return created, matrix
+        if payload.product is not None:
+            raise ApiError(422, "FLATTEN_SOURCE_INVALID", "product applies only when run_id is set.")
+        inputs["mesh.obj"] = mesh_revision_id
 
+    surface: dict[str, object] = {
+        "flattening": payload.flattening,
+        "pitch_um": float(payload.pitch_um),
+    }
+    cfg = settings()
+    if payload.flattening == "cuda-slim":
+        if cfg.engine_cudss_sha256:
+            surface["cudss"] = cfg.engine_cudss_sha256
+        elif cfg.engine_surface_cuda_sha256:
+            surface["surface_cuda"] = cfg.engine_surface_cuda_sha256
+        else:
+            raise ApiError(
+                409,
+                "FLATTEN_RUNTIME_UNAVAILABLE",
+                "CUDA SLIM is not authorized on this C++ worker (configure cudss or surface_cuda).",
+            )
+    elif payload.flattening == "fibre-slim" and cfg.engine_surface_cuda_sha256:
+        surface["surface_cuda"] = cfg.engine_surface_cuda_sha256
 
-def flatten_mesh_run(session, project_id, run_id, values, *, actor, settings, correlation_id):
-    """Standalone flattener: flatten the meshes of a finished extraction run."""
-    from ..models import Attempt
-    from .paths import mesh_output_path
+    grid = {"shape_zyx": [2, 2, 2], "origin_xyz": [0.0, 0.0, 0.0], "spacing_xyz": [1.0, 1.0, 1.0]}
+    recipe: dict[str, object] = {
+        "schema": "sprezzatura-native-v1",
+        "frame": frame,
+        "calibration": "mesh-flatten",
+        "sheet_step": 1.0,
+        "grid": grid,
+        "mesh": "mesh.obj",
+        "surface": surface,
+    }
+    if payload.ct_revision_id:
+        inputs["ct.npy"] = payload.ct_revision_id
+        recipe["ct"] = "ct.npy"
+        recipe["grid"] = _ct_grid(session, context.project.id, payload.ct_revision_id)
+        surface["offsets_um"] = [float(v) for v in (payload.offsets_um or [0.0])]
 
-    chosen = options(values)
-    run = session.get(Run, run_id)
-    if run is None or run.project_id != project_id:
-        raise ApiError(404, "RUN_NOT_FOUND", "run not found")
-    if run.operation_id != "wf.prepared_mesh":
-        raise ApiError(409, "FLATTEN_SOURCE_INVALID", "Only mesh extraction runs can be flattened.")
-    if run.state not in {"COMPLETED", "PARTIAL"}:
-        raise ApiError(409, "MESH_NOT_READY", "Flattening requires a finished mesh extraction.")
-    attempt = session.scalars(
-        select(Attempt).where(Attempt.run_id == run.id).order_by(Attempt.attempt_no.desc()).limit(1)
-    ).first()
-    root = mesh_output_path(run, ((attempt.compiled or {}) if attempt else {}).get("output_path"))
-    created, _matrix = launch(session, run, root, chosen, actor=actor, settings=settings, correlation_id=correlation_id)
-    return created
-
-
-def schedule(session, run, attempt, *, settings, correlation_id):
-    """Create the configured export run once the mesh publication is ready."""
-    followups = ((run.request or {}).get("parameters") or {}).get("followups") or {}
-    if followups.get("flatten") is not True:
-        return None
-    record = {"status": "failed", "reason": "Flattening follow-up was not started."}
-    attempt.supervisor = {**(attempt.supervisor or {}), "followups": record}
-    try:
-        from .paths import mesh_output_path
-
-        root = mesh_output_path(run, (attempt.compiled or {}).get("output_path"))
-        chosen = options({key: followups[key] for key in ("solver", "scope") if key in followups})
-        created, matrix = launch(
-            session, run, root, chosen, actor=run.created_by, settings=settings, correlation_id=correlation_id
-        )
-        record = {"status": "created", "run_id": created.id, "config": None if matrix is None else str(matrix)}
-    except ApiError as error:
-        record = {"status": "failed", "reason": error.message}
-    except (OSError, ValueError, KeyError, TypeError) as error:
-        record = {"status": "failed", "reason": str(error)[:300]}
-    attempt.supervisor = {**(attempt.supervisor or {}), "followups": record}
-    return record.get("run_id")
+    start_payload = StartEngine(operation="run", recipe=recipe, inputs=inputs)
+    return engine_service.start(start_payload, context, session, idempotency_key)

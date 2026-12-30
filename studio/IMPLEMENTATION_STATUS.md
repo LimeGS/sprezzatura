@@ -27,8 +27,8 @@ Generated and checked artifacts:
 | Generated API client and endpoint map | `make client-check`, `tests/contract/test_generated_client.py` |
 | Projects, roles, resources, revisions, imports, uploads, server-path assets | `tests/integration/`, `tests/adversarial/` |
 | Plans, idempotent runs, actions, stage actions, events, logs, artifacts, run bundles | `tests/integration/test_run_lifecycle.py`, `test_cli_stages.py` |
-| Run monitoring: CLI stages, field sweeps, two-level Schwarz, memory tier, checkpoints, meshes | `tests/integration/test_monitoring.py`, `test_field_monitoring.py`, `test_mesh_monitoring.py` |
-| Mesh extractor, chained flattening, Mesh flattener, Mesh viewer | `tests/integration/test_mesh_*.py`, Playwright `mesh-*.spec.ts` |
+| Run monitoring: CLI stages, field sweeps, two-level Schwarz, memory tier, checkpoints, historical meshes | `tests/integration/test_monitoring.py`, `test_field_monitoring.py`, `test_mesh_monitoring.py` |
+| Native C++ Mesh extractor, Mesh flattener (`POST /mesh-flatten`), engine product staging, Mesh viewer | `tests/integration/test_mesh_*.py` (incl. real C++ `sprezzatura` e2e), Playwright `mesh-*.spec.ts` |
 | Worker launcher: CLI argv only, pinned image, mounts, limits | `tests/unit/test_launcher_container.py` |
 | MCP catalog, identity, byte transfers, error shape | `tests/integration/test_mcp.py` |
 | Structured API errors, path and identity refusals | `tests/adversarial/test_api_security.py` |

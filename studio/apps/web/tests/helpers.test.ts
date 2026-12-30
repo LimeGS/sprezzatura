@@ -13,6 +13,7 @@ import {
 } from "../src/scanPreview";
 import { Link, matchRoute, navigate, subscribe, useLocation, useSearchParam } from "../src/router";
 import {
+  buildNativeExtractionSubmission,
   EXECUTION_DEFAULTS,
   EXECUTION_LABELS,
   expiresAt,
@@ -21,6 +22,12 @@ import {
   spread,
   windingsFor,
 } from "../src/screens/meshExtractorHelpers";
+import {
+  extractLatestNativeProgress,
+  formatSpan,
+  isNativeTerminal,
+  nativeStatusTone,
+} from "../src/components/nativeMonitorHelpers";
 import {
   axisRange,
   bandRoi,
@@ -777,4 +784,238 @@ test("monitorHelpers formats durations/labels and merges/retains field monitorin
   otherAttempt.stages[0].field_monitor!.result = null;
   const unmerged = mergeRunMonitoring(baseMonitoring, otherAttempt);
   assert.equal(unmerged.stages[0].field_monitor?.result, null);
+});
+
+/* --------------------------------------------------- nativeMonitorHelpers.ts */
+
+test("nativeMonitorHelpers extracts progress, ETA, tones, terminal flags, and spans", () => {
+  assert.equal(extractLatestNativeProgress(undefined), null);
+  assert.equal(extractLatestNativeProgress([]), null);
+  assert.equal(extractLatestNativeProgress([{ event: "run.start", seq: 0 } as never]), null);
+  assert.deepEqual(
+    extractLatestNativeProgress([
+      { event: "progress", seq: 0, stage: "field", done: 1, total: 4, elapsed_s: 10 } as never,
+      { event: "log", seq: 1 } as never,
+      { event: "progress", seq: 2, stage: "mesh", done: 5, total: 4, elapsed_s: 20 } as never,
+    ]),
+    { stage: "mesh", done: 5, total: 4, percent: 100, elapsedSeconds: 20, etaSeconds: null },
+  );
+  assert.deepEqual(
+    extractLatestNativeProgress([
+      { event: "progress", seq: 0, stage: "mesh", done: 2, total: 8, elapsed_s: 10 } as never,
+    ]),
+    { stage: "mesh", done: 2, total: 8, percent: 25, elapsedSeconds: 10, etaSeconds: 30 },
+  );
+
+  assert.equal(isNativeTerminal("SUCCEEDED"), true);
+  assert.equal(isNativeTerminal("FAILED"), true);
+  assert.equal(isNativeTerminal("PAUSED"), false);
+  assert.equal(isNativeTerminal("RUNNING"), false);
+  assert.equal(nativeStatusTone("SUCCEEDED"), "good");
+  assert.equal(nativeStatusTone("RUNNING"), "info");
+  assert.equal(nativeStatusTone("PAUSED"), "warn");
+  assert.equal(nativeStatusTone("FAILED"), "bad");
+  assert.equal(nativeStatusTone("UNKNOWN"), "neutral");
+
+  assert.equal(formatSpan(null), "Unavailable");
+  assert.equal(formatSpan(42.9), "42s");
+  assert.equal(formatSpan(125), "2m 5s");
+  assert.equal(formatSpan(3665), "1h 1m");
+});
+
+/* ------------------------------------------- buildNativeExtractionSubmission */
+
+test("buildNativeExtractionSubmission builds run, sheets, and extract-sheet payloads with pin checks", () => {
+  const geom = {
+    frame: "test/frame",
+    voxel_um: 8.64,
+    origin_xyz: [0, 0, 0],
+    spacing_xyz: [8.64, 8.64, 8.64],
+    shape_zyx: [8, 8, 8],
+    sheet_step: 1,
+  };
+  const assetSrc = {
+    id: "asset:rev1",
+    name: "Field",
+    kind: "npy" as const,
+    available: true,
+    reason: null,
+    diagnostic: false,
+    geometry: geom,
+    shape_zyx: [8, 8, 8],
+  };
+  const engineSrc = { ...assetSrc, id: `engine:${"a".repeat(32)}/field.npy` };
+  const zarrSrc = { ...assetSrc, id: "asset:z1", kind: "zarr" as const, url: "https://example.org/field.zarr" };
+
+  const meshOnly = buildNativeExtractionSubmission({
+    source: assetSrc,
+    geometry: geom,
+    levels: [3.5],
+    extractor: "surface-nets",
+    chain: false,
+    sheetLock: false,
+    flattening: "slim",
+    pitchUm: 19.2,
+  });
+  assert.equal(meshOnly.operation, "run");
+  assert.equal(meshOnly.until, "mesh");
+  assert.deepEqual(meshOnly.inputs, { "field.npy": "rev1" });
+
+  const fromEngine = buildNativeExtractionSubmission({
+    source: engineSrc,
+    geometry: geom,
+    levels: [3.5],
+    extractor: "tetra",
+    chain: true,
+    sheetLock: false,
+    flattening: "cuda-slim",
+    pitchUm: 12.5,
+    ctRevisionId: "ct1",
+    cudssAuthorized: true,
+    cudssSha256: "c".repeat(64),
+  });
+  assert.equal(fromEngine.operation, "run");
+  assert.equal(fromEngine.until, undefined);
+  assert.deepEqual(fromEngine.inputs, { "field.npy": `engine:${"a".repeat(32)}/field.npy`, "ct.npy": "ct1" });
+  assert.equal((fromEngine.recipe.surface as Record<string, unknown>).cudss, "c".repeat(64));
+
+  assert.throws(
+    () =>
+      buildNativeExtractionSubmission({
+        source: assetSrc,
+        geometry: geom,
+        levels: [3.5],
+        extractor: "surface-nets",
+        chain: true,
+        sheetLock: false,
+        flattening: "cuda-slim",
+        pitchUm: 19.2,
+      }),
+    /CUDA SLIM is not authorized/,
+  );
+
+  assert.throws(
+    () =>
+      buildNativeExtractionSubmission({
+        source: assetSrc,
+        geometry: geom,
+        levels: [1, 2],
+        extractor: "surface-nets",
+        chain: false,
+        sheetLock: false,
+        flattening: "slim",
+        pitchUm: 19.2,
+      }),
+    /sheet-lock/,
+  );
+  assert.throws(
+    () =>
+      buildNativeExtractionSubmission({
+        source: assetSrc,
+        geometry: geom,
+        levels: [1, 2],
+        extractor: "surface-nets",
+        chain: true,
+        sheetLock: false,
+        flattening: "slim",
+        pitchUm: 19.2,
+      }),
+    /CT volume/,
+  );
+  const sheets = buildNativeExtractionSubmission({
+    source: assetSrc,
+    geometry: geom,
+    levels: [1, 2],
+    extractor: "surface-nets",
+    chain: true,
+    sheetLock: false,
+    flattening: "fibre-slim",
+    pitchUm: 19.2,
+    ctRevisionId: "ct1",
+    surfaceCudaAuthorized: true,
+    surfaceCudaSha256: "d".repeat(64),
+  });
+  assert.equal(sheets.operation, "sheets");
+  assert.equal((sheets.recipe.surface as Record<string, unknown>).surface_cuda, "d".repeat(64));
+
+  const locked = buildNativeExtractionSubmission({
+    source: assetSrc,
+    geometry: geom,
+    levels: [1, 2],
+    extractor: "surface-nets",
+    chain: false,
+    sheetLock: true,
+    flattening: "cuda-slim",
+    pitchUm: 19.2,
+    cudssAuthorized: true,
+    cudssSha256: "c".repeat(64),
+  });
+  assert.equal(locked.operation, "extract-sheet");
+  assert.equal(locked.recipe.flattening, "auto");
+  assert.equal(locked.recipe.cudss, "c".repeat(64));
+  assert.throws(
+    () =>
+      buildNativeExtractionSubmission({
+        source: assetSrc,
+        geometry: geom,
+        levels: [1],
+        extractor: "surface-nets",
+        chain: false,
+        sheetLock: true,
+        flattening: "cuda-slim",
+        pitchUm: 19.2,
+      }),
+    /CUDA SLIM is not authorized/,
+  );
+  assert.throws(
+    () =>
+      buildNativeExtractionSubmission({
+        source: { ...zarrSrc, url: null },
+        geometry: geom,
+        levels: [1],
+        extractor: "surface-nets",
+        chain: false,
+        sheetLock: true,
+        flattening: "slim",
+        pitchUm: 19.2,
+        onlineFetchAuthorized: true,
+      }),
+    /URL descriptor/,
+  );
+  assert.throws(
+    () =>
+      buildNativeExtractionSubmission({
+        source: zarrSrc,
+        geometry: geom,
+        levels: [1],
+        extractor: "surface-nets",
+        chain: false,
+        sheetLock: true,
+        flattening: "slim",
+        pitchUm: 19.2,
+        onlineFetchAuthorized: false,
+      }),
+    /online fetch authorization/,
+  );
+  const streamed = buildNativeExtractionSubmission({
+    source: zarrSrc,
+    geometry: geom,
+    levels: [1],
+    extractor: "surface-nets",
+    chain: false,
+    sheetLock: false,
+    flattening: "fibre-slim",
+    pitchUm: 19.2,
+    onlineFetchAuthorized: true,
+    surfaceCudaAuthorized: true,
+    surfaceCudaSha256: "d".repeat(64),
+  });
+  assert.equal(streamed.operation, "extract-sheet");
+  assert.equal(streamed.recipe.flattening, "fibre-slim");
+  assert.equal(streamed.recipe.surface_cuda, "d".repeat(64));
+  assert.deepEqual(streamed.recipe.field, {
+    url: "https://example.org/field.zarr",
+    cache_dir: "zarr-cache",
+    online: true,
+  });
 });

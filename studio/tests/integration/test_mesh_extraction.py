@@ -1,4 +1,6 @@
-"""Mesh-only jobs pin existing sources and never mutate producer work."""
+"""Native C++ mesh source catalog, geometry pinning, stream descriptors, and engine staging."""
+
+from __future__ import annotations
 
 import hashlib
 import json
@@ -7,14 +9,26 @@ from pathlib import Path
 
 import numpy as np
 import pytest
+from sprezzatura.worker import Controls, digest, encode
+from studio_api.audit import audit
 from studio_api.db import SessionLocal
-from studio_api.models import Attempt, Resource, ResourceLocation, ResourceRevision, Run
-from test_run_lifecycle import claim, make_run
+from studio_api.errors import ApiError
+from studio_api.models import Membership, Resource, ResourceLocation, ResourceRevision
+from studio_api.services import engine as engine_service
+from studio_api.services.paths import managed_data_root
+from studio_api.settings import settings
+
+GEOMETRY = dict(
+    frame="test-world",
+    voxel_um=1.0,
+    origin_xyz=[0.0, 0.0, 0.0],
+    spacing_xyz=[2.0, 3.0, 4.0],
+    shape_zyx=[5, 6, 7],
+    sheet_step=1.0,
+)
 
 
 def asset(project_id, *, name="Example field", geometry=None):
-    from studio_api.services.paths import managed_data_root
-
     path = managed_data_root(project_id) / "mesh-fixture.npy"
     path.parent.mkdir(parents=True, exist_ok=True)
     np.save(path, np.indices((5, 6, 7))[2].astype("float32"))
@@ -50,182 +64,183 @@ def asset(project_id, *, name="Example field", geometry=None):
         return "asset:" + revision.id, path
 
 
-GEOMETRY = dict(
-    frame="test-world",
-    voxel_um=1.0,
-    origin_xyz=[0.0, 0.0, 0.0],
-    spacing_xyz=[2.0, 3.0, 4.0],
-    shape_zyx=[5, 6, 7],
-    sheet_step=1.0,
-)
-
-
-def request(source, **parameters):
-    return dict(
-        recipe_id="prepared.field.mesh",
-        parameters=dict(
-            source_id=source,
-            levels=[2.5],
-            support_policy="stored",
-            diagnostic_ack=True,
-            geometry=GEOMETRY,
-            **parameters,
-        ),
-        input_revisions={},
-    )
-
-
-def test_mesh_sources_and_mesh_only_plan_freeze_geometry_and_keep_source(client, headers, project_id, worker):
-    source, path = asset(project_id)
-    before = path.read_bytes()
-    response = client.get(f"/v1/projects/{project_id}/mesh-sources", headers=headers)
-    assert response.status_code == 200
-    item = next(s for s in response.json()["sources"] if s["id"] == source)
-    assert item["kind"] == "npy" and item["shape_zyx"] == [5, 6, 7] and item["geometry"] is None
-    plan = client.post(f"/v1/projects/{project_id}/plans", headers=headers, json=request(source))
-    assert plan.status_code == 201, plan.text
-    assert plan.json()["state"] == "READY", plan.text
-    run = client.post(
-        f"/v1/projects/{project_id}/runs",
-        headers={**headers, "Idempotency-Key": "mesh-once"},
-        json={**request(source), "name": "Mesh test", "plan_id": plan.json()["id"]},
-    )
-    assert run.status_code == 202, run.text
-    assignment = claim(client, worker)
-    assert assignment["argv"][1:5] == ["-m", "winding_field", "prepared", "mesh"]
-    assert not any("surfaces" == arg or "wf.run" == arg for arg in assignment["argv"])
-    with SessionLocal() as session:
-        saved = session.get(Run, run.json()["id"])
-        config = json.loads(Path(saved.frozen_request["config"]).read_text())
-        assert config["geometry"] == GEOMETRY and config["levels"] == [2.5]
-        assert config["field"]["path"] == str(path)
-    assert path.read_bytes() == before
-
-
-@pytest.mark.parametrize("change", ["no_ack", "wrong_shape", "no_geometry", "invalid_levels", "invalid_execution"])
-def test_mesh_plan_rejects_incomplete_or_misleading_input(client, headers, project_id, change):
-    source, _ = asset(project_id)
-    body = request(source)
-    if change == "no_ack":
-        body["parameters"]["diagnostic_ack"] = False
-    elif change == "wrong_shape":
-        body["parameters"]["geometry"] = {**GEOMETRY, "shape_zyx": [7, 6, 5]}
-    elif change == "no_geometry":
-        body["parameters"].pop("geometry")
-    elif change == "invalid_levels":
-        body["parameters"]["levels"] = []
-    else:
-        body["parameters"]["execution"] = "bad"
-    response = client.post(f"/v1/projects/{project_id}/plans", headers=headers, json=body)
-    assert response.status_code == 422 or response.status_code == 201 and response.json()["state"] == "INVALID"
-
-
-def test_mesh_source_mutation_after_plan_is_rejected_at_creation(client, headers, project_id):
-    source, path = asset(project_id)
-    plan = client.post(f"/v1/projects/{project_id}/plans", headers=headers, json=request(source))
-    assert plan.status_code == 201 and plan.json()["state"] == "READY", plan.text
-    np.save(path, np.zeros((5, 6, 7), dtype="float32"))
-    response = client.post(
-        f"/v1/projects/{project_id}/runs",
-        headers={**headers, "Idempotency-Key": "changed"},
-        json={**request(source), "name": "Changed", "plan_id": plan.json()["id"]},
-    )
-    assert response.status_code == 409, response.text
-
-
-def test_mesh_source_cannot_cross_projects(client, headers, project_id):
-    source, _ = asset(project_id)
-    other = client.post("/v1/projects", headers=headers, json={"name": "Other", "slug": "other-mesh"}).json()["id"]
-    response = client.post(f"/v1/projects/{other}/plans", headers=headers, json=request(source))
-    assert response.status_code in (403, 404)
-
-
-def test_active_checkpoint_is_unavailable_without_reading_it(client, headers, project_id, worker):
-    run, assignment = make_run(client, headers, project_id)
-    claim(client, worker)
-    with SessionLocal() as session:
-        session.get(Run, run["id"]).operation_id = "wf.run"
-        session.commit()
-    response = client.get(f"/v1/projects/{project_id}/mesh-sources", headers=headers)
-    assert response.status_code == 200
-    item = next(s for s in response.json()["sources"] if s["id"] == "run:" + run["id"])
-    assert item["available"] is False and item["reason"]
-    response = client.post(f"/v1/projects/{project_id}/plans", headers=headers, json=request("run:" + run["id"]))
-    assert response.status_code in (409, 422)
-
-
-def stopped_source(client, headers, project_id, worker):
-    run, _ = make_run(client, headers, project_id, name="Stopped field")
-    assignment = claim(client, worker)
-    output = Path(assignment["output_path"])
-    (output / "field").mkdir(parents=True)
-    checkpoint = {
-        "shape": [5, 6, 7],
-        "chunk": 4,
-        "identity": {"source_identity": {"geometry": GEOMETRY}},
-        "progress": {"sweep": 1, "next_block": 0},
-        "chunks": {},
+def make_engine_run(
+    project_id: str,
+    run_id: str,
+    *,
+    status: str = "SUCCEEDED",
+    operation: str = "run",
+    command: str = "run",
+    products: dict[str, bytes] | None = None,
+    recipe: dict | None = None,
+    monkeypatch=None,
+    tmp_path: Path | None = None,
+) -> Path:
+    if monkeypatch is not None and tmp_path is not None:
+        monkeypatch.setattr(settings(), "data_root", tmp_path)
+        monkeypatch.setattr(settings(), "engine_sha256", "a" * 64)
+        (tmp_path / "engine").mkdir(mode=0o700, exist_ok=True)
+    root = engine_service.root_dir()
+    pending = root / "pending"
+    for sub in ("inbox", "claimed", "results"):
+        (pending / sub).mkdir(parents=True, mode=0o700, exist_ok=True)
+    folder = engine_service.project_dir(project_id) / run_id
+    work = folder / "work"
+    product_dir = work / "product"
+    product_dir.mkdir(parents=True, mode=0o700, exist_ok=True)
+    payload_recipe = recipe or {
+        "schema": "sprezzatura-native-v1",
+        "frame": "native/test",
+        "sheet_step": 1.0,
+        "grid": {"shape_zyx": [5, 6, 7], "origin_xyz": [0.0, 0.0, 0.0], "spacing_xyz": [2.0, 3.0, 4.0]},
     }
-    (output / "field/CHECKPOINT.json").write_text(json.dumps(checkpoint))
+    recipe_bytes = json.dumps(payload_recipe).encode()
+    (work / "recipe.json").write_bytes(recipe_bytes)
+    attempt_id = digest(f"{run_id}:1".encode())[:32]
+    assignment_sha = digest(f"{run_id}:assign".encode())
+    product_hashes: dict[str, str] = {}
+    for name, content in (products or {}).items():
+        target = product_dir / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(content)
+        product_hashes[name] = hashlib.sha256(content).hexdigest()
+    meta = {
+        "schema": "sprezzatura-queue-run-v1",
+        "run_id": run_id,
+        "attempt_id": attempt_id,
+        "assignment_sha256": assignment_sha,
+        "operation": operation,
+        "command": command,
+        "status": status,
+        "binary_sha256": settings().engine_sha256,
+        "config_sha256": digest(recipe_bytes),
+        "products": product_hashes,
+        "result": {"last_stage": "field"} if status in {"SUCCEEDED", "PAUSED"} else None,
+        "controls": Controls().as_dict() if hasattr(Controls(), "as_dict") else {},
+    }
+    if status in {"SUCCEEDED", "PAUSED", "FAILED"}:
+        res_dir = pending / "results" / attempt_id
+        res_dir.mkdir(parents=True, exist_ok=True)
+        res_payload = {
+            "schema": "sprezzatura-queue-event-v1",
+            "attempt_id": attempt_id,
+            "assignment_sha256": assignment_sha,
+            "status": status,
+            "exit_code": 0 if status in {"SUCCEEDED", "PAUSED"} else 1,
+            "products": product_hashes,
+        }
+        raw = encode(res_payload)
+        (res_dir / "result.json").write_bytes(raw)
+        (res_dir / "event.json").write_bytes(encode({**res_payload, "result_sha256": digest(raw)}))
+    (folder / "current.json").write_bytes(encode(meta))
     with SessionLocal() as session:
-        producer = session.get(Run, run["id"])
-        producer.operation_id = "wf.run"
-        producer.state = "PAUSED"
-        attempt = session.get(Attempt, assignment["attempt_id"])
-        attempt.state = "EXITED"
-        attempt.exit_code = 0
-        session.commit()
-    return run, output
-
-
-def test_stopped_checkpoint_preserves_embedded_geometry_and_blocks_resume_during_queued_consumer(
-    client, headers, project_id, worker
-):
-    producer, root = stopped_source(client, headers, project_id, worker)
-    body = request("run:" + producer["id"])
-    plan = client.post(f"/v1/projects/{project_id}/plans", headers=headers, json=body)
-    assert plan.status_code == 201 and plan.json()["state"] == "READY", plan.text
-    mesh = client.post(
-        f"/v1/projects/{project_id}/runs",
-        headers=headers,
-        json={**body, "name": "Checkpoint mesh", "plan_id": plan.json()["id"]},
-    )
-    assert mesh.status_code == 202, mesh.text
-    current = client.get(f"/v1/projects/{project_id}/runs/{producer['id']}", headers=headers).json()
-    response = client.post(
-        f"/v1/projects/{project_id}/runs/{producer['id']}/actions",
-        headers=headers,
-        json={"action": "resume", "expected_revision": current["revision"]},
-    )
-    assert response.status_code == 409, response.text
-    assert response.json()["error"]["code"] == "MESH_SOURCE_IN_USE"
-
-
-def test_sources_paginate_across_assets_and_workflow_runs(client, headers, project_id, worker):
-    asset(project_id)
-    producer, _ = stopped_source(client, headers, project_id, worker)
-    page1 = client.get(f"/v1/projects/{project_id}/mesh-sources?limit=1", headers=headers).json()
-    assert len(page1["sources"]) == 1 and page1["next_cursor"]
-    page2 = client.get(
-        f"/v1/projects/{project_id}/mesh-sources", headers=headers, params={"limit": 1, "cursor": page1["next_cursor"]}
-    ).json()
-    assert page2["sources"][0]["id"] == "run:" + producer["id"] and page2["next_cursor"] is None
-
-
-def test_registered_checkpoint_with_active_external_writer_is_rejected(client, headers, project_id, worker):
-    import fcntl
-
-    producer, root = stopped_source(client, headers, project_id, worker)
-    lock = root / "field/.writer.lock"
-    with lock.open("w") as stream:
-        fcntl.flock(stream.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-        response = client.post(
-            f"/v1/projects/{project_id}/plans", headers=headers, json=request("run:" + producer["id"])
+        audit(
+            session,
+            project_id=project_id,
+            actor="dev",
+            action="engine.submit",
+            object_type="engine_run",
+            object_id=run_id,
+            detail={"operation": operation, "command": command},
         )
-        assert response.status_code == 409, response.text
+        session.commit()
+    return folder
 
 
-def test_npy_bound_sidecar_preserves_original_units_and_is_pinned(client, headers, project_id):
+def _stub_queue_status(monkeypatch, mapping: dict[str, dict], product_files: dict[tuple[str, str], Path]):
+    class FakeQueue:
+        def status(self, folder: Path):
+            if folder.name not in mapping:
+                raise FileNotFoundError(folder.name)
+            return mapping[folder.name]
+
+        def open_product(self, folder: Path, product_name: str):
+            key = (folder.name, product_name)
+            if key not in product_files:
+                from sprezzatura.worker import QueueError
+
+                raise QueueError("NOT_FOUND", "missing product")
+            path = product_files[key]
+            return path.open("rb"), hashlib.sha256(path.read_bytes()).hexdigest()
+
+    monkeypatch.setattr(engine_service, "queue", lambda: FakeQueue())
+
+
+def test_mesh_sources_lists_assets_streams_and_native_engine_fields(client, headers, project_id, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings(), "data_root", tmp_path)
+    monkeypatch.setattr(settings(), "engine_sha256", "a" * 64)
+    (tmp_path / "engine").mkdir(mode=0o700, exist_ok=True)
+    source_asset, _ = asset(project_id)
+    other = client.post("/v1/projects", headers=headers, json={"name": "Other", "slug": "other-mesh"}).json()["id"]
+
+    ok_id = "1" * 32
+    paused_id = "2" * 32
+    running_id = "3" * 32
+    failed_id = "4" * 32
+    other_id = "5" * 32
+    field_bytes = tmp_path / "fake-field.npy"
+    np.save(field_bytes, np.zeros((5, 6, 7), dtype="float32"))
+    raw = field_bytes.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+
+    make_engine_run(project_id, ok_id, status="SUCCEEDED", products={"field.npy": raw, "data~field.npy": raw})
+    make_engine_run(project_id, paused_id, status="PAUSED", products={"data~field.npy": raw})
+    make_engine_run(project_id, running_id, status="RUNNING", products={"field.npy": raw})
+    make_engine_run(project_id, failed_id, status="FAILED", products={"field.npy": raw})
+    make_engine_run(other, other_id, status="SUCCEEDED", products={"field.npy": raw})
+
+    _stub_queue_status(
+        monkeypatch,
+        {
+            ok_id: {"status": "SUCCEEDED", "command": "run", "products": {"field.npy": sha, "data~field.npy": sha}},
+            paused_id: {"status": "PAUSED", "command": "run", "products": {"data~field.npy": sha}},
+            running_id: {"status": "RUNNING", "command": "run", "products": {"field.npy": sha}},
+            failed_id: {"status": "FAILED", "command": "run", "products": {"field.npy": sha}},
+            other_id: {"status": "SUCCEEDED", "command": "run", "products": {"field.npy": sha}},
+        },
+        {(ok_id, "field.npy"): field_bytes},
+    )
+
+    page1 = client.get(f"/v1/projects/{project_id}/mesh-sources?limit=2", headers=headers)
+    assert page1.status_code == 200, page1.text
+    assert len(page1.json()["sources"]) == 2 and page1.json()["next_cursor"]
+    page2 = client.get(
+        f"/v1/projects/{project_id}/mesh-sources",
+        headers=headers,
+        params={"limit": 10, "cursor": page1.json()["next_cursor"]},
+    )
+    assert page2.status_code == 200 and page2.json()["next_cursor"] is None
+    items = page1.json()["sources"] + page2.json()["sources"]
+    ids = [s["id"] for s in items]
+    assert ids[0] == source_asset
+    assert f"engine:{ok_id}/field.npy" in ids
+    assert f"engine:{ok_id}/data~field.npy" in ids
+    assert f"engine:{paused_id}/data~field.npy" in ids
+    assert ids.index(f"engine:{ok_id}/field.npy") < ids.index(f"engine:{ok_id}/data~field.npy")
+    assert all(running_id not in i and failed_id not in i and other_id not in i for i in ids)
+    ok_item = next(s for s in items if s["id"] == f"engine:{ok_id}/field.npy")
+    assert ok_item["available"] is True and ok_item["diagnostic"] is False
+    assert ok_item["geometry"]["frame"] == "native/test"
+    assert ok_item["shape_zyx"] == [5, 6, 7]
+
+
+def test_legacy_run_source_is_rejected_everywhere(client, headers, project_id):
+    assert (
+        client.get(
+            f"/v1/projects/{project_id}/mesh-field-range", headers=headers, params={"source_id": "run:legacy"}
+        ).status_code
+        == 422
+    )
+    resp = client.put(
+        f"/v1/projects/{project_id}/mesh-sources/geometry",
+        headers=headers,
+        json={"source_id": "run:legacy", "geometry": GEOMETRY},
+    )
+    assert resp.status_code == 422
+    assert resp.json()["error"]["code"] == "MESH_SOURCE_UNSUPPORTED"
+
+
+def test_npy_bound_sidecar_loads_and_rejects_mismatch(client, headers, project_id):
     source, path = asset(project_id)
     sidecar = path.with_name(path.name + ".json")
     declared = {
@@ -241,54 +256,19 @@ def test_npy_bound_sidecar_preserves_original_units_and_is_pinned(client, header
     found = next(s for s in response.json()["sources"] if s["id"] == source)
     assert found["geometry"]["spacing_xyz"] == [32.0, 32.0, 32.0]
     assert found["geometry"]["voxel_um"] == 9.6
-    body = request(source)
-    body["parameters"].pop("geometry")
-    plan = client.post(f"/v1/projects/{project_id}/plans", headers=headers, json=body)
-    assert plan.status_code == 201 and plan.json()["state"] == "READY", plan.text
-    declared["origin_xyz"] = [1.0, 2.0, 3.0]
+
+    declared["field_sha256"] = "0" * 64
     sidecar.write_text(json.dumps(declared))
-    run = client.post(
-        f"/v1/projects/{project_id}/runs",
-        headers=headers,
-        json={**body, "name": "Changed geometry", "plan_id": plan.json()["id"]},
-    )
-    assert run.status_code == 409
+    mismatch = client.get(f"/v1/projects/{project_id}/mesh-field-range", headers=headers, params={"source_id": source})
+    assert mismatch.status_code == 409
+    assert mismatch.json()["error"]["code"] == "MESH_GEOMETRY_UNBOUND"
 
 
-def test_stopped_mesh_job_has_explicit_same_output_resume(client, headers, project_id):
-    source, _ = asset(project_id)
-    body = request(source)
-    created = client.post(f"/v1/projects/{project_id}/runs", headers=headers, json={**body, "name": "Resumable mesh"})
-    assert created.status_code == 202, created.text
-    rid = created.json()["id"]
-    with SessionLocal() as session:
-        mesh = session.get(Run, rid)
-        mesh.state = "STOPPED"
-        mesh.execution_state = "STOPPED"
-        session.add(Attempt(run_id=rid, attempt_no=1, action="start", state="EXITED", exit_code=0))
-        original = mesh.frozen_request["output"]
-        session.commit()
-    current = client.get(f"/v1/projects/{project_id}/runs/{rid}", headers=headers).json()
-    assert "resume" in current["allowed_actions"]
-    response = client.post(
-        f"/v1/projects/{project_id}/runs/{rid}/actions",
-        headers=headers,
-        json={"action": "resume", "expected_revision": current["revision"]},
-    )
-    assert response.status_code in (200, 202), response.text
-    with SessionLocal() as session:
-        frozen = session.get(Run, rid).frozen_request
-        assert frozen["__resume_parameters"]["output"] == original and frozen["__resume_parameters"]["resume"] is True
-
-
-def test_stream_registration_is_metadata_only_managed_and_admitted(client, headers, project_id, monkeypatch):
+def test_stream_registration_is_metadata_only_managed_and_exposes_url(client, headers, project_id, monkeypatch):
     from studio_adapters import zarr_field
-    from studio_api.services.paths import managed_data_root
 
     from tests.unit.test_zarr_field import URL, bundle
 
-    # The in-memory HTTP fixture has no network. Exercise real URL checks against
-    # a deterministic DNS answer for this one host, as in test_zarr_field.
     addresses = []
 
     def resolve(host, port, *, type):
@@ -301,52 +281,37 @@ def test_stream_registration_is_metadata_only_managed_and_admitted(client, heade
         context.setattr(socket, "getaddrinfo", resolve)
         descriptor = zarr_field.inspect_stream(URL, client=transport)
     assert addresses
-    inspected = []
-
-    def inspect(url):
-        inspected.append(url)
-        return descriptor
-
-    monkeypatch.setattr(zarr_field, "inspect_stream", inspect)
+    monkeypatch.setattr(zarr_field, "inspect_stream", lambda url: descriptor)
     response = client.post(
         f"/v1/projects/{project_id}/mesh-streams", headers=headers, json={"url": URL, "name": "Pinned streamed field"}
     )
     assert response.status_code == 201, response.text
     source = response.json()
-    assert inspected == [URL] and source["kind"] == "zarr" and source["geometry"] == descriptor["geometry"]
+    assert source["kind"] == "zarr" and source["geometry"] == descriptor["geometry"]
+    assert source["url"] == descriptor["source"]["url"]
     with SessionLocal() as session:
         location = session.query(ResourceLocation).filter_by(revision_id=source["id"].split(":")[1]).one()
         assert Path(location.path).is_relative_to(managed_data_root(project_id))
         assert json.loads(Path(location.path).read_text()) == descriptor
-    body = request(source["id"])
-    body["parameters"].pop("geometry")
-    response = client.post(f"/v1/projects/{project_id}/plans", headers=headers, json=body)
-    assert response.status_code == 201 and response.json()["state"] == "READY", response.text
+    listed = client.get(f"/v1/projects/{project_id}/mesh-sources", headers=headers).json()["sources"]
+    found = next(s for s in listed if s["id"] == source["id"])
+    assert found["url"] == descriptor["source"]["url"]
 
 
-def test_changed_source_at_worker_claim_is_blocked_without_launch(client, headers, project_id, worker):
-    source, path = asset(project_id)
-    response = client.post(
-        f"/v1/projects/{project_id}/runs", headers=headers, json={**request(source), "name": "Claim mutation"}
-    )
-    assert response.status_code == 202, response.text
-    np.save(path, np.zeros((5, 6, 7), dtype="float32"))
-    claimed = client.post("/v1/workers/claim", headers=worker, json={"worker_id": worker["worker_id"]})
-    assert claimed.status_code == 200 and claimed.json()["assignment"] is None, claimed.text
-    run = client.get(f"/v1/projects/{project_id}/runs/{response.json()['id']}", headers=headers).json()
-    assert run["state"] == "BLOCKED" and run["attempt_count"] == 0
-
-
-def test_viewer_can_list_but_not_register_or_launch_meshes(client, headers, project_id, monkeypatch):
-    from studio_api.models import Membership
-    from studio_api.settings import settings
-
+def test_viewer_can_list_but_not_register_or_declare_geometry(client, headers, project_id, monkeypatch):
+    source, _ = asset(project_id)
     with SessionLocal() as session:
         session.add(Membership(project_id=project_id, subject="mesh-reader", role="viewer"))
         session.commit()
     monkeypatch.setattr(settings(), "dev_admin", False)
     reader = {"X-Studio-User": "mesh-reader"}
     assert client.get(f"/v1/projects/{project_id}/mesh-sources", headers=reader).status_code == 200
+    assert (
+        client.get(
+            f"/v1/projects/{project_id}/mesh-field-range", headers=reader, params={"source_id": source}
+        ).status_code
+        == 200
+    )
     assert (
         client.post(
             f"/v1/projects/{project_id}/mesh-streams",
@@ -356,133 +321,13 @@ def test_viewer_can_list_but_not_register_or_launch_meshes(client, headers, proj
         == 403
     )
     assert (
-        client.post(f"/v1/projects/{project_id}/plans", headers=reader, json=request("asset:not-allowed")).status_code
+        client.put(
+            f"/v1/projects/{project_id}/mesh-sources/geometry",
+            headers=reader,
+            json={"source_id": source, "geometry": GEOMETRY},
+        ).status_code
         == 403
     )
-
-
-def mesh_assignment(client, headers, project_id, worker):
-    source, _ = asset(project_id)
-    response = client.post(
-        f"/v1/projects/{project_id}/runs", headers=headers, json={**request(source), "name": "Lifecycle mesh"}
-    )
-    assert response.status_code == 202, response.text
-    return response.json(), claim(client, worker)
-
-
-def complete_mesh(client, worker, assignment, exit_code):
-    response = client.post(
-        f"/v1/workers/attempts/{assignment['attempt_id']}/complete", headers=worker, json={"exit_code": exit_code}
-    )
-    assert response.status_code == 200, response.text
-    return response.json()
-
-
-def test_running_mesh_supports_cooperative_stop_through_studio(client, headers, project_id, worker):
-    run, assignment = mesh_assignment(client, headers, project_id, worker)
-    current = client.get(f"/v1/projects/{project_id}/runs/{run['id']}", headers=headers).json()
-    assert "stop" in current["allowed_actions"]
-    stopped = client.post(
-        f"/v1/projects/{project_id}/runs/{run['id']}/actions",
-        headers=headers,
-        json={"action": "stop", "expected_revision": current["revision"]},
-    )
-    assert stopped.status_code == 202, stopped.text
-    heartbeat = client.post(f"/v1/workers/attempts/{assignment['attempt_id']}/heartbeat", headers=worker, json={})
-    assert heartbeat.status_code == 200 and heartbeat.json()["stop"] is True
-    result = complete_mesh(client, worker, assignment, 0)
-    assert result["run_state"] == "STOPPED"
-
-
-@pytest.mark.parametrize(
-    "status,exit_code,expected", [("EXTRACTING", 2, "FAILED"), ("CHECKPOINTED_STOP", 0, "STOPPED")]
-)
-def test_mesh_failure_and_checkpoint_status_leave_recovery_actions(
-    client, headers, project_id, worker, status, exit_code, expected
-):
-    run, assignment = mesh_assignment(client, headers, project_id, worker)
-    output = Path(assignment["output_path"])
-    output.mkdir(parents=True)
-    (output / "STATUS.json").write_text(json.dumps({"status": status, "next_tile": 1, "total_tiles": 2}))
-    assert complete_mesh(client, worker, assignment, exit_code)["run_state"] == expected
-    current = client.get(f"/v1/projects/{project_id}/runs/{run['id']}", headers=headers).json()
-    assert {"resume", "retry"} <= set(current["allowed_actions"])
-
-
-def test_mesh_retry_completion_outputs_downloads_and_receipts_use_retry_root(client, headers, project_id, worker):
-    from studio_adapters.mesh_extract import run_mesh
-
-    run, first = mesh_assignment(client, headers, project_id, worker)
-    # Simulate an admitted blocked extraction, then use the public Retry action.
-    with SessionLocal() as session:
-        session.get(Attempt, first["attempt_id"]).state = "EXITED"
-        session.get(Run, run["id"]).state = "BLOCKED"
-        session.commit()
-    current = client.get(f"/v1/projects/{project_id}/runs/{run['id']}", headers=headers).json()
-    response = client.post(
-        f"/v1/projects/{project_id}/runs/{run['id']}/actions",
-        headers=headers,
-        json={"action": "retry", "expected_revision": current["revision"]},
-    )
-    assert response.status_code == 202, response.text
-    retry = claim(client, worker)
-    assert retry["output_path"] != first["output_path"]
-    with SessionLocal() as session:
-        config = session.get(Run, run["id"]).frozen_request["config"]
-    run_mesh(config, retry["output_path"])
-    result = complete_mesh(client, worker, retry, 0)
-    assert result["run_state"] == "COMPLETED", result
-    response = client.get(f"/v1/projects/{project_id}/runs/{run['id']}/outputs", headers=headers)
-    assert response.status_code == 200 and response.json()["meshes"], response.text
-    mesh = response.json()["meshes"][0]
-    download = client.get(
-        f"/v1/projects/{project_id}/runs/{run['id']}/outputs/file", headers=headers, params={"path": mesh["path"]}
-    )
-    assert download.status_code == 200 and b"v " in download.content
-    from studio_api.models import Artifact
-    from studio_api.services.artifacts import artifact_path
-
-    with SessionLocal() as session:
-        saved = session.get(Run, run["id"])
-        receipt = session.query(Artifact).filter_by(run_id=run["id"], kind="mesh_receipt").one()
-        assert artifact_path(receipt, saved).parent == Path(retry["output_path"])
-
-
-@pytest.mark.parametrize("identity", [{"source_identity": "legacy"}, "legacy"])
-def test_incompatible_checkpoint_is_unavailable_without_breaking_catalog(client, headers, project_id, worker, identity):
-    producer, root = stopped_source(client, headers, project_id, worker)
-    checkpoint = root / "field/CHECKPOINT.json"
-    value = json.loads(checkpoint.read_text())
-    value["identity"] = identity
-    checkpoint.write_text(json.dumps(value))
-    response = client.get(f"/v1/projects/{project_id}/mesh-sources", headers=headers)
-    assert response.status_code == 200, response.text
-    source = next(s for s in response.json()["sources"] if s["id"] == "run:" + producer["id"])
-    assert source["available"] is False and source["reason"]
-
-
-def test_mesh_many_level_publication_uses_output_receipt_budget(tmp_path):
-    from studio_adapters.registry import get_adapter
-    from studio_api.services.mesh_extraction import observe_mesh
-
-    (tmp_path / "STATUS.json").write_text(json.dumps({"status": "MESH_READY", "levels": ["level" * 100] * 4096}))
-    (tmp_path / "MESH.json").write_text(json.dumps({"schema": "winding-mesh-v1", "status": "MESH_READY"}))
-    result = observe_mesh(get_adapter("wf.prepared_mesh").observe(tmp_path, {"status": "EXITED"}), tmp_path, 0)
-    assert result.execution_state == "COMPLETE"
-
-
-def test_mesh_retry_output_cannot_escape_run_workspace(client, headers, project_id):
-    from studio_api.errors import ApiError
-    from studio_api.services.paths import mesh_output_path
-
-    source, _ = asset(project_id)
-    response = client.post(
-        f"/v1/projects/{project_id}/runs", headers=headers, json={**request(source), "name": "Output guard"}
-    )
-    with SessionLocal() as session:
-        run = session.get(Run, response.json()["id"])
-        with pytest.raises(ApiError):
-            mesh_output_path(run, str(Path(run.frozen_request["output"]).parents[1] / "other-run/cli-output"))
 
 
 def test_concurrent_geometry_declarations(client, headers, project_id):
@@ -518,22 +363,86 @@ def test_bare_npy_geometry_is_declared_once_and_prefilled(client, headers, proje
     response = client.put(url, headers=headers, json={"source_id": source, "geometry": declared})
     assert response.status_code == 200, response.text
     assert response.json()["geometry"] == GEOMETRY
-    listed = client.get(f"/v1/projects/{project_id}/mesh-sources", headers=headers).json()["sources"]
-    assert next(s for s in listed if s["id"] == source)["geometry"] == GEOMETRY
     assert client.put(url, headers=headers, json={"source_id": source, "geometry": declared}).status_code == 200
     changed = {**declared, "voxel_um": 2.0}
     response = client.put(url, headers=headers, json={"source_id": source, "geometry": changed})
     assert response.status_code == 409, response.text
-    body = request(source)
-    body["parameters"].pop("geometry")
-    plan = client.post(f"/v1/projects/{project_id}/plans", headers=headers, json=body)
-    assert plan.status_code == 201 and plan.json()["state"] == "READY", plan.text
 
 
-def test_known_or_non_asset_geometry_is_not_declarable(client, headers, project_id):
+def test_known_or_non_asset_geometry_is_not_declarable(client, headers, project_id, monkeypatch, tmp_path):
     source, _ = asset(project_id, geometry=GEOMETRY)
     url = f"/v1/projects/{project_id}/mesh-sources/geometry"
     other = {**GEOMETRY, "voxel_um": 3.0}
     assert client.put(url, headers=headers, json={"source_id": source, "geometry": other}).status_code == 409
-    response = client.put(url, headers=headers, json={"source_id": "run:missing", "geometry": GEOMETRY})
-    assert response.status_code in (404, 422), response.text
+    assert client.put(url, headers=headers, json={"source_id": "run:missing", "geometry": GEOMETRY}).status_code == 422
+    run_id = "6" * 32
+    raw = tmp_path / "f.npy"
+    np.save(raw, np.zeros((5, 6, 7), dtype="float32"))
+    data = raw.read_bytes()
+    sha = hashlib.sha256(data).hexdigest()
+    make_engine_run(
+        project_id, run_id, status="SUCCEEDED", products={"field.npy": data}, monkeypatch=monkeypatch, tmp_path=tmp_path
+    )
+    _stub_queue_status(
+        monkeypatch,
+        {run_id: {"status": "SUCCEEDED", "command": "run", "products": {"field.npy": sha}}},
+        {(run_id, "field.npy"): raw},
+    )
+    assert (
+        client.put(
+            url, headers=headers, json={"source_id": f"engine:{run_id}/field.npy", "geometry": GEOMETRY}
+        ).status_code
+        == 422
+    )
+
+
+def test_stage_inputs_stages_engine_product_and_enforces_isolation(client, headers, project_id, monkeypatch, tmp_path):
+    monkeypatch.setattr(settings(), "data_root", tmp_path)
+    monkeypatch.setattr(settings(), "engine_sha256", "a" * 64)
+    (tmp_path / "engine").mkdir(mode=0o700, exist_ok=True)
+    other = client.post("/v1/projects", headers=headers, json={"name": "Other2", "slug": "other-stage"}).json()["id"]
+
+    ok_id = "a" * 32
+    running_id = "b" * 32
+    other_id = "c" * 32
+    payload = tmp_path / "mesh.obj"
+    payload.write_bytes(b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n")
+    raw = payload.read_bytes()
+    sha = hashlib.sha256(raw).hexdigest()
+
+    make_engine_run(project_id, ok_id, status="SUCCEEDED", products={"mesh.obj": raw})
+    make_engine_run(project_id, running_id, status="RUNNING", products={"mesh.obj": raw})
+    make_engine_run(other, other_id, status="SUCCEEDED", products={"mesh.obj": raw})
+
+    _stub_queue_status(
+        monkeypatch,
+        {
+            ok_id: {"status": "SUCCEEDED", "command": "run", "products": {"mesh.obj": sha}},
+            running_id: {"status": "RUNNING", "command": "run", "products": {"mesh.obj": sha}},
+            other_id: {"status": "SUCCEEDED", "command": "run", "products": {"mesh.obj": sha}},
+        },
+        {(ok_id, "mesh.obj"): payload, (other_id, "mesh.obj"): payload},
+    )
+
+    work = tmp_path / "stage-work"
+    work.mkdir(mode=0o700)
+    with SessionLocal() as session:
+        engine_service.stage_inputs(session, project_id, work, {"mesh.obj": f"engine:{ok_id}/mesh.obj"})
+        assert (work / "mesh.obj").read_bytes() == raw
+
+        for bad_ref, expected_status in (
+            (f"engine:{'9' * 32}/mesh.obj", 404),
+            (f"engine:{other_id}/mesh.obj", 404),
+            (f"engine:{running_id}/mesh.obj", 422),
+            (f"engine:{ok_id}/missing.obj", 422),
+            (f"engine:{ok_id}/..bad.obj", 422),
+        ):
+            bad_work = tmp_path / f"bad-{uuid_key(bad_ref)}"
+            bad_work.mkdir(mode=0o700)
+            with pytest.raises(ApiError) as err:
+                engine_service.stage_inputs(session, project_id, bad_work, {"mesh.obj": bad_ref})
+            assert err.value.status_code == expected_status, (bad_ref, err.value)
+
+
+def uuid_key(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()[:12]

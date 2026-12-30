@@ -89,7 +89,7 @@ def record_observation(
                 "raw_interpretation": publication.raw_interpretation,
                 **(
                     {"output_path": str(mesh_output_path(run, (attempt.compiled or {}).get("output_path")))}
-                    if run.operation_id in MODULE_OPERATIONS or (run.frozen_request or {}).get("__mesh_source")
+                    if run.operation_id in MODULE_OPERATIONS
                     else {}
                 ),
             },

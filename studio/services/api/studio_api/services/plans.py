@@ -401,14 +401,7 @@ def build_plan(
         merged.update(reuse_from=reuse["output"], reuse_from_sha256=reuse["run_sha256"])
 
     resolved = resolve_inputs(session, project_id, effective_inputs)
-    mesh_source = mesh_config = None
-    if recipe.id == "prepared.field.mesh":
-        from .mesh_extraction import prepare
-
-        if effective_inputs:
-            raise ApiError(422, "MESH_SOURCE_REQUIRED", "Select a single field source, not arbitrary input paths.")
-        mesh_source, mesh_config = prepare(session, project_id, effective_parameters)
-        merged = {"config": CONFIG_PLACEHOLDER, "output": OUTPUT_PLACEHOLDER}
+    prepared_config = None
     if merged.get("engine") == "native" and recipe.operation_id.startswith("wf.prepared_"):
         from studio_adapters.native import bind_config
 
@@ -417,7 +410,7 @@ def build_plan(
                 422, "NATIVE_RECIPE", "Use the prepared NPY build with registered resources. Resume the original job."
             )
         try:
-            mesh_config = bind_config(resolved)
+            prepared_config = bind_config(resolved)
         except (KeyError, OSError, ValueError, TypeError) as error:
             raise ApiError(422, "NATIVE_INPUT", f"Invalid prepared inputs: {error}") from error
         merged["config"] = CONFIG_PLACEHOLDER
@@ -546,7 +539,6 @@ def build_plan(
                 "roi",
             )
         )
-    prepared_config = mesh_config
     if preflight.ok and recipe.id == FIELD_SURFACES_RECIPE and "field" in resolved:
         prepared_config = prepared_field_config(merged, resolved, input_metadata)
         merged["config"] = CONFIG_PLACEHOLDER
@@ -574,8 +566,6 @@ def build_plan(
     }
     if prepared_config is not None:
         payload["prepared_config"] = prepared_config
-    if mesh_source is not None:
-        payload["mesh_source"] = mesh_source
     if reuse is not None:
         payload["reuse_source"] = reuse
     if coverage is not None:
@@ -770,10 +760,6 @@ def require_ready_plan(session: Session, project_id: str, plan_id: str) -> Plan:
         session, project_id, payload.get("parameters") or {}, payload.get("input_revisions") or {}
     )
     resolved = resolve_inputs(session, project_id, effective_inputs)
-    if source := payload.get("mesh_source"):
-        from .mesh_extraction import check_frozen
-
-        check_frozen(session, project_id, source)
     merged = payload.get("merged_parameters") or {}
     verify_module_bindings(payload["operation_id"], payload, resolved, merged, OUTPUT_PLACEHOLDER)
     if issue := capabilities_service.run_runtime_issue(
@@ -813,8 +799,6 @@ def frozen_request_for_run(plan: Plan, run: Run) -> dict:
     merged.pop("plan_id", None)
     if reuse := (plan.payload or {}).get("reuse_source"):
         merged["__reuse_source"] = reuse
-    if source := (plan.payload or {}).get("mesh_source"):
-        merged["__mesh_source"] = source
     if identity := (plan.payload or {}).get("runtime_identity"):
         merged["__runtime_identity"] = identity
     return merged

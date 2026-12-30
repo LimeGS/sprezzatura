@@ -324,6 +324,7 @@ SOURCE = record(
     diagnostic=BOOLEAN,
     geometry=nullable(MESH_GEOMETRY),
     shape_zyx=nullable(SHAPE),
+    optional=dict(url=TEXT),
 )
 MODEL = record(
     id=STRING,
@@ -912,7 +913,7 @@ RESULTS = {
     },
     "register_mesh_stream": SOURCE,
     "declare_mesh_geometry": SOURCE,
-    "flatten_mesh": record(**PUBLIC_RUN),
+    "flatten_mesh": ENGINE_RUN,
     "list_mesh_models": page("models", MODEL),
     "get_mesh_model": MODEL,
     "recipes": record(recipes=array(RECIPE)),

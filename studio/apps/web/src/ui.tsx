@@ -456,9 +456,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const entries = view === "simple" ? SIMPLE_NAV : EXPERT_NAV;
   const nav =
     import.meta.env.VITE_NATIVE_ENGINE !== "0"
-      ? entries.filter(
-          ([url]) => !["/", "/simple", "/plan", "/experiments", "/mesh-extractor", "/mesh-flattener"].includes(url),
-        )
+      ? entries.filter(([url]) => !["/", "/simple", "/plan", "/experiments"].includes(url))
       : entries.filter(([url]) => url !== "/engine");
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(true);
@@ -476,7 +474,7 @@ export function Shell({ children }: { children: ReactNode }) {
   const builderPath = (path: string) => path === "/";
   const activePath = (to: string) =>
     to === "/engine" && import.meta.env.VITE_NATIVE_ENGINE !== "0"
-      ? ["/", "/simple", "/plan", "/experiments", "/mesh-extractor", "/mesh-flattener", "/engine"].includes(pathname)
+      ? ["/", "/simple", "/plan", "/experiments", "/engine"].includes(pathname)
       : to === "/"
         ? pathname === "/"
         : (to === "/simple" && builderPath(pathname)) || pathname === to || pathname.startsWith(`${to}/`);

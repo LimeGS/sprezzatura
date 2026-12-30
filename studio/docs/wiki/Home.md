@@ -10,8 +10,8 @@ This wiki explains how to do each task and lists every variable.
 
 - [[Typical workflows]]: the common jobs, step by step (field, meshes, flattened sheets, viewer).
 - [[WF Builder]]: start a field run on a CT (full scroll, a section, or the offline demo) and follow your runs.
-- [[Mesh extractor]]: extract meshes (OBJ) for chosen winding levels from a saved field.
-- [[Mesh flattener]]: flatten extracted meshes into TIFXYZ sheets with the CT render.
+- [[Mesh extractor]]: extract meshes (OBJ) and optional sheets directly with native C++ `sprezzatura`.
+- [[Mesh flattener]]: flatten native C++ `.obj` products or registered `.obj` assets with `sprezzatura`.
 - [[Mesh viewer]]: look at 3D and flattened meshes.
 - [[Assets]]: import CT, AFV fibres, Lasagna, fields and other inputs.
 - [[Run page]]: progress, logs, stop, resume, and CLI stages on an existing run.

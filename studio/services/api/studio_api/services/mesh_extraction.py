@@ -1,28 +1,26 @@
-"""Project-scoped, immutable inputs for mesh-only runs."""
+"""Project-scoped, immutable field sources for native C++ sprezzatura mesh extraction."""
 
 from __future__ import annotations
 
-import fcntl
 import hashlib
 import json
 import math
 import os
+import re
 import stat
 from pathlib import Path
 
+from sprezzatura.worker import QueueError
 from sqlalchemy import func, select, update
-from studio_contracts.digests import digest
 
 from ..errors import ApiError
-from ..models import Attempt, Resource, ResourceLocation, ResourceRevision, Run
-from ..settings import settings
-from ..storage import secure_join
+from ..models import AuditEvent, Resource, ResourceLocation, ResourceRevision
+from ..storage import npy_header, secure_join
 from . import science
 from .resources import resolve_revision_path
 
-RECIPE = "prepared.field.mesh"
-KINDS = {"field_array": "npy", "field_blocks_checkpoint": "chunks", "field_zarr": "zarr"}
-ACTIVE = {"QUEUED", "DISPATCHED", "RUNNING", "STOP_REQUESTED", "RECONCILIATION_REQUIRED"}
+KINDS = {"field_array": "npy", "field_zarr": "zarr"}
+ENGINE_SOURCE_RE = re.compile(r"^engine:([0-9a-f]{32})/([A-Za-z0-9][A-Za-z0-9_.~-]{0,255})$")
 
 
 def metadata(path, *, limit=1 << 20):
@@ -37,19 +35,6 @@ def metadata(path, *, limit=1 << 20):
     if len(raw) > limit or not isinstance(value, dict):
         raise ValueError("invalid metadata")
     return value, hashlib.sha256(raw).hexdigest()
-
-
-def check_writer(path):
-    lock = path.parent / ".writer.lock"
-    try:
-        fd = os.open(lock, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
-    except FileNotFoundError:
-        return
-    with os.fdopen(fd, "rb") as stream:
-        try:
-            fcntl.flock(stream.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
-        except BlockingIOError:
-            raise ApiError(409, "MESH_SOURCE_ACTIVE", "Checkpoint has an active writer.") from None
 
 
 def geometry(value, shape):
@@ -85,11 +70,82 @@ def geometry(value, shape):
     return {k: value[k] for k in ("frame", "voxel_um", "origin_xyz", "spacing_xyz", "shape_zyx", "sheet_step")}
 
 
+def _engine_recipe_geometry(folder: Path) -> tuple[dict | None, list[int] | None]:
+    recipe_path = folder / "work" / "recipe.json"
+    if not recipe_path.is_file() or recipe_path.is_symlink():
+        return None, None
+    try:
+        recipe, _ = metadata(recipe_path)
+    except (OSError, ValueError):
+        return None, None
+    grid = recipe.get("grid")
+    if not isinstance(grid, dict):
+        return None, None
+    shape = grid.get("shape_zyx")
+    spacing = grid.get("spacing_xyz")
+    origin = grid.get("origin_xyz", [0.0, 0.0, 0.0])
+    step = recipe.get("sheet_step")
+    frame = recipe.get("frame")
+    if (
+        isinstance(shape, list)
+        and len(shape) == 3
+        and isinstance(spacing, list)
+        and len(spacing) == 3
+        and all(type(n) in (int, float) and math.isfinite(n) and n > 0 for n in spacing)
+        and isinstance(origin, list)
+        and len(origin) == 3
+        and type(step) in (int, float)
+        and isinstance(frame, str)
+        and frame.strip()
+    ):
+        cand = {
+            "frame": frame,
+            "voxel_um": min(float(v) for v in spacing),
+            "origin_xyz": origin,
+            "spacing_xyz": spacing,
+            "shape_zyx": shape,
+            "sheet_step": step,
+        }
+        try:
+            return geometry(cand, shape), shape
+        except ApiError:
+            return None, shape
+    return None, shape if isinstance(shape, list) and len(shape) == 3 else None
+
+
+def _engine_field_products(state: dict) -> list[str]:
+    products = state.get("products") or {}
+    if not isinstance(products, dict):
+        return []
+    matches = [name for name in products if name == "field.npy" or name.endswith("~field.npy")]
+    matches.sort(key=lambda n: (0 if n == "field.npy" else 1, n))
+    return matches
+
+
+def _engine_context(session, project_id: str, run_id: str) -> Path:
+    from .engine import project_dir
+
+    owned = session.scalar(
+        select(AuditEvent.object_id).where(
+            AuditEvent.project_id == project_id,
+            AuditEvent.action == "engine.submit",
+            AuditEvent.object_type == "engine_run",
+            AuditEvent.object_id == run_id,
+        )
+    )
+    if owned is None:
+        raise ApiError(404, "MESH_SOURCE_NOT_FOUND", "Field source not found.")
+    folder = project_dir(project_id) / run_id
+    if not (folder / "current.json").is_file():
+        raise ApiError(404, "MESH_SOURCE_NOT_FOUND", "Field source not found.")
+    return folder
+
+
 def resolve_source(session, project_id, source_id, *, lock=False):
     if not isinstance(source_id, str) or ":" not in source_id:
         raise ApiError(422, "MESH_SOURCE_REQUIRED", "Select an existing field.")
     kind, identifier = source_id.split(":", 1)
-    result = dict(id=source_id, available=True, reason=None, diagnostic=True, geometry=None, shape_zyx=None)
+    result = dict(id=source_id, available=True, reason=None, diagnostic=True, geometry=None, shape_zyx=None, url=None)
     try:
         if kind == "asset":
             revision = session.get(ResourceRevision, identifier)
@@ -114,16 +170,16 @@ def resolve_source(session, project_id, source_id, *, lock=False):
                 descriptor, sha = metadata(path)
                 if sha != revision.content_sha256:
                     raise ApiError(409, "MESH_SOURCE_CHANGED", "Stream descriptor changed.")
+                source_info = descriptor.get("source") if isinstance(descriptor.get("source"), dict) else {}
                 result.update(
                     geometry=descriptor["geometry"],
                     shape_zyx=descriptor["geometry"]["shape_zyx"],
+                    url=source_info.get("url") or descriptor.get("url"),
                     field=dict(kind="zarr", path=str(path), sha256=sha),
                 )
-            elif result["kind"] == "npy":
+            else:
                 result.update(
                     shape_zyx=inspection.get("shape") or inspection.get("shape_zyx"),
-                    # A bare .npy carries no geometry: use the import's, else the one declared once
-                    # for this revision (declare_geometry), so nobody types it twice.
                     geometry=inspection.get("geometry") or (revision.scientific_meta or {}).get("declared_geometry"),
                     field=dict(kind="npy", path=str(path), sha256=revision.content_sha256),
                 )
@@ -140,71 +196,53 @@ def resolve_source(session, project_id, source_id, *, lock=False):
                     }
                     result["geometry"]["sheet_step"] = declared.get("sheet_step", declared.get("step"))
                     result["binding"]["sidecar_sha256"] = sidecar_sha
-            else:
-                if path.is_dir():
-                    path = secure_join(path, "CHECKPOINT.json", must_exist=True)
-                check_writer(path)
-                checkpoint, sha = metadata(path)
-                result.update(
-                    shape_zyx=checkpoint["shape"],
-                    geometry=_checkpoint_geometry(checkpoint),
-                    field=dict(kind="chunks", path=str(path), sha256=sha, support_policy="stored"),
-                )
-                result["binding"]["checkpoint_sha256"] = sha
-        elif kind == "run":
-            query = select(Run).where(Run.id == identifier).execution_options(populate_existing=True)
-            run = session.scalar(query.with_for_update() if lock else query)
-            if run is None or run.project_id != project_id:
-                raise ApiError(404, "MESH_SOURCE_NOT_FOUND", "Field source not found.")
-            result.update(name=run.name, kind="chunks")
-            attempt = session.scalar(
-                select(Attempt).where(Attempt.run_id == run.id).order_by(Attempt.attempt_no.desc()).limit(1)
-            )
-            if run.state in ACTIVE or not attempt or attempt.state != "EXITED":
-                raise ApiError(409, "MESH_SOURCE_ACTIVE", "Source must have an exited attempt and no active writer.")
-            if run.operation_id != "wf.run":
-                raise ApiError(422, "MESH_SOURCE_UNSUPPORTED", "This run is not a field workflow.")
-            workspace = secure_join(settings().data_root, "workspaces/" + run.id, must_exist=True)
-            output = Path((attempt.compiled or {})["output_path"])
-            output = secure_join(workspace, str(output.relative_to(workspace)), must_exist=True)
-            path = secure_join(output, "field/CHECKPOINT.json", must_exist=True)
-            check_writer(path)
-            checkpoint, sha = metadata(path)
+        elif kind == "engine":
+            match = ENGINE_SOURCE_RE.fullmatch(source_id)
+            if not match or ".." in match.group(2) or not match.group(2).endswith(".npy"):
+                raise ApiError(422, "MESH_SOURCE_UNSUPPORTED", "Select a valid native C++ engine field product.")
+            run_id, product_name = match.groups()
+            from .engine import queue
+
+            folder = _engine_context(session, project_id, run_id)
+            state = queue().status(folder)
+            if state["status"] not in {"SUCCEEDED", "PAUSED"}:
+                raise ApiError(409, "MESH_SOURCE_ACTIVE", "Native engine run is not complete or paused.")
+            if product_name not in (state.get("products") or {}):
+                raise ApiError(404, "MESH_SOURCE_NOT_FOUND", "Field product not found on native engine run.")
+            geom, shape = _engine_recipe_geometry(folder)
             result.update(
-                shape_zyx=checkpoint["shape"],
-                geometry=_checkpoint_geometry(checkpoint),
-                field=dict(kind="chunks", path=str(path), sha256=sha, support_policy="stored"),
-                binding=dict(run_id=run.id, attempt_id=attempt.id, revision=run.revision, checkpoint_sha256=sha),
+                name=f"C++ {state['command']} · {run_id[:8]} · {product_name}",
+                kind="npy",
+                diagnostic=False,
+                geometry=geom,
+                shape_zyx=shape,
+                field=dict(
+                    kind="engine",
+                    run_id=run_id,
+                    product=product_name,
+                    sha256=state["products"][product_name],
+                ),
+                binding=dict(run_id=run_id, product=product_name, sha256=state["products"][product_name]),
+            )
+        elif kind == "run":
+            raise ApiError(
+                422,
+                "MESH_SOURCE_UNSUPPORTED",
+                "Legacy winding-field Python runs are unsupported; use a native C++ engine run or registered field asset.",
             )
         else:
             raise ApiError(422, "MESH_SOURCE_UNSUPPORTED", "Unsupported source selection.")
         if result["geometry"] is not None:
             result["geometry"] = geometry(result["geometry"], result["shape_zyx"])
         return result
-    except (OSError, ValueError, KeyError, TypeError) as error:
+    except (OSError, ValueError, KeyError, TypeError, QueueError) as error:
         raise ApiError(409, "MESH_SOURCE_UNAVAILABLE", "Field metadata is missing, changed or incompatible.") from error
-
-
-def _checkpoint_geometry(checkpoint):
-    identity = checkpoint.get("identity") or {}
-    if not isinstance(identity, dict):
-        raise ValueError("incompatible checkpoint identity")
-    source_identity = identity.get("source_identity") or {}
-    if not isinstance(source_identity, dict):
-        raise ValueError("incompatible source identity")
-    nested = identity.get("geometry") or source_identity.get("geometry")
-    if isinstance(nested, dict):
-        return {**nested, "shape_zyx": checkpoint["shape"]}
-    # Producer geometry is authoritative; absent keys are never fabricated.
-    return {
-        **{key: identity.get(key) for key in ("frame", "voxel_um", "origin_xyz", "spacing_xyz", "sheet_step")},
-        "shape_zyx": checkpoint["shape"],
-    }
 
 
 def public_source(value):
     return {
-        k: value.get(k) for k in ("id", "name", "kind", "available", "reason", "diagnostic", "geometry", "shape_zyx")
+        k: value.get(k)
+        for k in ("id", "name", "kind", "available", "reason", "diagnostic", "geometry", "shape_zyx", "url")
     }
 
 
@@ -215,7 +253,33 @@ def field_range(session, project_id, source_id):
     """Bounded read-only min/max of stored phi, so the UI can propose W levels."""
     source = resolve_source(session, project_id, source_id)
     kind = source["field"]["kind"]
-    if kind not in {"npy", "chunks"}:
+    if kind == "engine":
+        from .engine import project_dir, queue
+
+        folder = project_dir(project_id) / source["field"]["run_id"]
+        try:
+            stream, _expected = queue().open_product(folder, source["field"]["product"])
+            try:
+                path = stream.name
+            finally:
+                stream.close()
+            shape = source.get("shape_zyx") or []
+            if len(shape) == 3 and math.prod(shape) > RANGE_NODES:
+                return {"available": False, "reason": "Field is too large to scan for a range proposal."}
+            lo, hi = science.call("field.range", kind="npy", path=str(path))
+        except (ApiError, QueueError, OSError, ValueError, KeyError, TypeError):
+            return {"available": False, "reason": "Field range could not be read from this source."}
+        if lo is None or hi is None:
+            return {"available": False, "reason": "Field has no finite phi values."}
+        if len(shape) != 3:
+            try:
+                header = npy_header(Path(path))
+                cand = header.get("shape")
+                shape = [int(d) for d in cand] if isinstance(cand, list) else []
+            except (ApiError, OSError, ValueError, KeyError):
+                shape = []
+        return {"available": True, "phi_min": lo, "phi_max": hi, "shape_zyx": shape}
+    if kind != "npy":
         return {"available": False, "reason": "Field range is unavailable for streamed sources; enter raw phi levels."}
     shape = source.get("shape_zyx") or []
     if len(shape) != 3 or math.prod(shape) > RANGE_NODES:
@@ -229,8 +293,47 @@ def field_range(session, project_id, source_id):
     return {"available": True, "phi_min": lo, "phi_max": hi, "shape_zyx": shape}
 
 
+def _native_engine_sources(session, project_id: str) -> list[tuple[str, str]]:
+    """Return (source_id, fallback_name) pairs for completed/paused native engine field outputs."""
+    try:
+        from .engine import project_dir, queue
+
+        folder_root = project_dir(project_id)
+        client = queue()
+    except (ApiError, QueueError, OSError):
+        return []
+    ids = session.scalars(
+        select(AuditEvent.object_id)
+        .where(
+            AuditEvent.project_id == project_id,
+            AuditEvent.action == "engine.submit",
+            AuditEvent.object_type == "engine_run",
+        )
+        .distinct()
+        .order_by(AuditEvent.object_id)
+    ).all()
+    found: list[tuple[str, str]] = []
+    for run_id in ids:
+        if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+            continue
+        folder = folder_root / run_id
+        if not (folder / "current.json").is_file():
+            continue
+        try:
+            state = client.status(folder)
+        except (QueueError, OSError):
+            continue
+        if state.get("status") not in {"SUCCEEDED", "PAUSED"}:
+            continue
+        for product in _engine_field_products(state):
+            found.append(
+                (f"engine:{run_id}/{product}", f"C++ {state.get('command', 'run')} · {run_id[:8]} · {product}")
+            )
+    return found
+
+
 def sources(session, project_id, limit, offset):
-    """Page catalog identities, then workflow runs; no filesystem discovery."""
+    """Page catalog field assets, then completed native C++ engine field outputs."""
     assets = (
         select(ResourceRevision.id, Resource.id.label("resource_id"))
         .join(Resource, Resource.id == ResourceRevision.resource_id)
@@ -245,242 +348,39 @@ def sources(session, project_id, limit, offset):
         )
     )
     count = session.scalar(select(func.count()).select_from(assets.subquery()))
-    ids = []
+    ids: list[tuple[str, object]] = []
     if offset < count:
         ids += [
             ("asset:" + row.id, session.get(Resource, row.resource_id))
             for row in session.execute(assets.order_by(ResourceRevision.id).offset(offset).limit(limit + 1))
         ]
     if len(ids) <= limit:
-        runs = session.scalars(
-            select(Run)
-            .where(Run.project_id == project_id, Run.operation_id == "wf.run")
-            .order_by(Run.id)
-            .offset(max(0, offset - count))
-            .limit(limit + 1 - len(ids))
-        )
-        ids += [("run:" + run.id, run) for run in runs]
+        native = _native_engine_sources(session, project_id)
+        start = max(0, offset - count)
+        for src_id, label in native[start : start + limit + 1 - len(ids)]:
+            ids.append((src_id, label))
     more = len(ids) > limit
     values = []
     for identifier, record in ids[:limit]:
         try:
             values.append(public_source(resolve_source(session, project_id, identifier)))
         except ApiError as error:
+            name = record if isinstance(record, str) else getattr(record, "name", identifier)
+            kind = "npy" if identifier.startswith("engine:") else KINDS.get(getattr(record, "kind", ""), "npy")
             values.append(
                 dict(
                     id=identifier,
-                    name=record.name,
-                    kind=KINDS.get(getattr(record, "kind", ""), "chunks"),
+                    name=name,
+                    kind=kind,
                     available=False,
                     reason=error.message,
                     diagnostic=True,
                     geometry=None,
                     shape_zyx=None,
+                    url=None,
                 )
             )
     return values, more
-
-
-def prepare(session, project_id, parameters):
-    if set(parameters) - {
-        "source_id",
-        "levels",
-        "geometry",
-        "support_policy",
-        "execution",
-        "diagnostic_ack",
-        "followups",
-    }:
-        raise ApiError(422, "MESH_PARAMETERS_INVALID", "Unsupported mesh parameter.")
-    followups = parameters.get("followups")
-    if followups is not None and (
-        not isinstance(followups, dict)
-        or set(followups) - {"flatten", "tifxyz", "solver", "scope"}
-        or type(followups.get("flatten")) is not bool
-        or type(followups.get("tifxyz", False)) is not bool
-        or followups.get("tifxyz") is True
-        and followups.get("flatten") is not True
-        or followups.get("solver", "native") not in {"native", "slim", "lscm"}
-        or followups.get("scope", "sheet") not in {"sheet", "patches"}
-    ):
-        raise ApiError(422, "MESH_FOLLOWUPS_INVALID", "Flattening follow-up settings are invalid.")
-    if followups and followups.get("flatten"):
-        from .capabilities import flattening_runtime_issue
-
-        solver = followups.get("solver", "native")
-        if issue := flattening_runtime_issue(
-            "wf.export_sheets", {} if solver == "native" else {"flattening_solver": solver}
-        ):
-            raise ApiError(422, issue.code, issue.message)
-    source = resolve_source(session, project_id, parameters.get("source_id"), lock=True)
-    if source["diagnostic"] and parameters.get("diagnostic_ack") is not True:
-        raise ApiError(
-            422, "MESH_DIAGNOSTIC_ACK_REQUIRED", "Acknowledge that this is diagnostic geometry, not a qualified field."
-        )
-    levels = parameters.get("levels")
-    if (
-        not isinstance(levels, list)
-        or not 0 < len(levels) <= 4096
-        or any(type(n) not in (float, int) or not math.isfinite(n) or abs(n) > 1e30 for n in levels)
-        or len(set(levels)) != len(levels)
-    ):
-        raise ApiError(422, "MESH_LEVELS_INVALID", "Enter 1–4096 distinct finite raw field levels.")
-    chosen = geometry(parameters.get("geometry") or source["geometry"], source["shape_zyx"])
-    if source["geometry"] and chosen != source["geometry"]:
-        raise ApiError(422, "MESH_GEOMETRY_MISMATCH", "Do not override known producer geometry.")
-    policy = parameters.get("support_policy", "stored")
-    if policy not in {"stored", "observed"} or source["kind"] != "chunks" and policy != "stored":
-        raise ApiError(
-            422, "MESH_SUPPORT_INVALID", "Observed-only support requires an actual checkpoint observation mask."
-        )
-    if not isinstance(parameters.get("execution", {}), dict):
-        raise ApiError(422, "MESH_BUDGET_INVALID", "Extraction settings must be an object.")
-    execution = {
-        "tile": 128,
-        "level_batch": 4,
-        "cache_bytes": 0,
-        "mesh_bytes": 512 << 20,
-        "reserve_bytes": 0,
-        **(parameters.get("execution") or {}),
-    }
-    maximum = {
-        "tile": 256,
-        "level_batch": 4096,
-        "cache_bytes": 2 << 30,
-        "mesh_bytes": 8 << 30,
-        "reserve_bytes": 1 << 40,
-    }
-    if set(execution) - set(maximum) or any(
-        type(v) is not int or v < (0 if k in {"cache_bytes", "reserve_bytes"} else 1) or v > maximum[k]
-        for k, v in execution.items()
-    ):
-        raise ApiError(422, "MESH_BUDGET_INVALID", "Invalid bounded extraction settings.")
-    field = dict(source["field"])
-    if field["kind"] == "chunks":
-        field["support_policy"] = policy
-    return source, dict(schema="winding-surfaces-v1", field=field, geometry=chosen, levels=levels, execution=execution)
-
-
-def check_frozen(session, project_id, source):
-    fresh = resolve_source(session, project_id, source["id"], lock=True)
-    if (
-        fresh["binding"] != source["binding"]
-        or fresh["field"] != source["field"]
-        or fresh["geometry"] != source["geometry"]
-    ):
-        raise ApiError(409, "MESH_SOURCE_CHANGED", "Source changed after preflight; validate a new plan.")
-
-
-def observe_mesh(observation, output, exit_code):
-    """Only an exited successful mesh publication is a completed extraction."""
-    try:
-        status = metadata(output / "STATUS.json", limit=64 << 20)[0].get("status")
-    except (ValueError, OSError):
-        status = None
-    complete = (
-        exit_code == 0
-        and status == "MESH_READY"
-        and any(item.kind == "mesh_receipt" and item.verified for item in observation.publications)
-    )
-    observation.execution_state = (
-        "COMPLETE" if complete else ("STOPPED" if exit_code == 0 and status == "CHECKPOINTED_STOP" else "FAILED")
-    )
-    observation.publication_state = "PUBLISHED" if complete else "NONE"
-    observation.requested_goal = "mesh"
-    return observation
-
-
-def publish_mesh_assets(session, run) -> int:
-    """Register each extracted level mesh as a reusable Asset, without reading payloads."""
-    from .paths import mesh_output_path
-
-    attempt = session.scalar(
-        select(Attempt).where(Attempt.run_id == run.id).order_by(Attempt.attempt_no.desc()).limit(1)
-    )
-    if attempt is None:
-        return 0
-    root = mesh_output_path(run, (attempt.compiled or {}).get("output_path"))
-    try:
-        receipt, _ = metadata(root / "MESH.json")
-    except (OSError, ValueError):
-        return 0
-    if receipt.get("status") != "MESH_READY":
-        return 0
-    created = 0
-    for record in receipt.get("levels") or []:
-        if not isinstance(record, dict) or type(record.get("id")) is not int:
-            continue
-        path = root / f"level-{record['id']:04d}.obj"
-        try:
-            info = path.lstat()
-        except OSError:
-            continue
-        if not stat.S_ISREG(info.st_mode):
-            continue
-        name = f"{run.name} · {path.name}"
-        known = session.scalar(select(Resource.id).where(Resource.project_id == run.project_id, Resource.name == name))
-        if known:
-            continue
-        resource = Resource(
-            project_id=run.project_id,
-            name=name,
-            kind="mesh",
-            status="AVAILABLE",
-            tags=["run-output", "mesh"],
-            created_by=run.created_by,
-        )
-        session.add(resource)
-        session.flush()
-        revision = ResourceRevision(
-            resource_id=resource.id,
-            revision_no=1,
-            content_sha256=digest({"workspace": str(path), "size": info.st_size, "mtime_ns": info.st_mtime_ns}),
-            bytes=info.st_size,
-            media_type="model/obj",
-            schema="winding-mesh-v1",
-            scientific_meta={
-                "resource_kind": "mesh",
-                "run_id": run.id,
-                "level": record.get("level"),
-                "faces": record.get("faces"),
-                "vertices": record.get("vertices"),
-                "area_world2": record.get("area_world2"),
-                "geometry": receipt.get("metadata"),
-                "verification_scope": "WORKSPACE_OUTPUT_UNVERIFIED",
-                "payload_verified": False,
-            },
-            created_by=run.created_by,
-        )
-        session.add(revision)
-        session.flush()
-        session.add(
-            ResourceLocation(
-                revision_id=revision.id,
-                scheme="workspace",
-                path=str(path),
-                size=info.st_size,
-                is_managed=True,
-                read_only=True,
-            )
-        )
-        session.flush()
-        created += 1
-    return created
-
-
-def backfill(session, project_id=None) -> int:
-    """Publish meshes from mesh extractions completed before assets were recorded."""
-    statement = select(Run).where(Run.operation_id == "wf.prepared_mesh", Run.state.in_({"COMPLETED", "PARTIAL"}))
-    if project_id:
-        statement = statement.where(Run.project_id == project_id)
-    return sum(publish_mesh_assets(session, run) for run in session.scalars(statement))
-
-
-if __name__ == "__main__":  # deployment backfill: python -m studio_api.services.mesh_extraction
-    from studio_api.db import session_scope
-
-    with session_scope() as session:
-        print(json.dumps({"published": backfill(session)}))
 
 
 def register_stream(session, project_id, actor, url, name):
@@ -518,7 +418,6 @@ def register_stream(session, project_id, actor, url, name):
                 "kind": "field_zarr",
                 "geometry": descriptor["geometry"],
                 "streaming_field": True,
-                "source_url": descriptor["source"]["base_url"],
             },
         },
         created_by=actor,
@@ -535,11 +434,7 @@ def register_stream(session, project_id, actor, url, name):
 
 
 def declare_geometry(session, project_id, actor, source_id, value):
-    """Store the geometry of a bare .npy field asset once, so the Mesh extractor prefills it.
-
-    Only for asset fields that declare none (no import geometry, no bound sidecar). Producer
-    geometry (runs, checkpoints, streams, sidecars) is authoritative and never overridden.
-    """
+    """Store the geometry of a bare .npy field asset once, so the Mesh extractor prefills it."""
     from ..audit import audit
 
     source = resolve_source(session, project_id, source_id, lock=True)
@@ -561,7 +456,6 @@ def declare_geometry(session, project_id, actor, source_id, value):
         raise ApiError(409, "MESH_GEOMETRY_KNOWN", "This field already has its geometry.")
     revision = session.get(ResourceRevision, source_id.split(":", 1)[1], populate_existing=True, with_for_update=True)
     meta = dict(revision.scientific_meta or {})
-    # SQLite ignores FOR UPDATE. Compare the observed metadata in the write itself.
     if (
         meta.get("declared_geometry") is not None
         or not session.execute(
@@ -588,22 +482,3 @@ def declare_geometry(session, project_id, actor, source_id, value):
     )
     session.flush()
     return public_source(resolve_source(session, project_id, source_id))
-
-
-def compile_mesh(compiled, frozen):
-    # Logical CLI argv: the worker runs it in the pinned image, never on this host.
-    compiled.argv = [
-        "python",
-        "-m",
-        "winding_field",
-        "prepared",
-        "mesh",
-        "--config",
-        frozen["config"],
-        "--output",
-        compiled.output_path,
-    ]
-    if frozen.get("resume"):
-        compiled.argv.append("--resume")
-    compiled.notes.append("Mesh-only CLI extraction via python -m winding_field prepared mesh")
-    return compiled

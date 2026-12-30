@@ -4,8 +4,8 @@ Simple view, first item in the sidebar (`/simple`). It builds a **winding field*
 below the form. In the expert view the same runs list is **Runs**, and every recipe is in **Plan a run**
 ([[Expert view]]).
 
-WF Builder runs the CLI's `wf run` up to the field stage (`--until field`). To get meshes and flattened sheets
-afterwards, use [[Mesh extractor]] and [[Mesh flattener]] on the finished run (see [[Typical workflows]]).
+WF Builder runs the legacy CLI's `wf run` up to the field stage (`--until field`). For native C++ `sprezzatura`
+mesh extraction and flattening, use [[Mesh extractor]] and [[Mesh flattener]] (see [[Typical workflows]]).
 
 ## 1. Choose a workflow
 

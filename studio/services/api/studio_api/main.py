@@ -241,7 +241,6 @@ for router in (
             execution.run_action,
             experiments.create_experiment,
             experiments.launch_experiment,
-            mesh.flatten_mesh,
         }
         from fastapi import APIRouter
 

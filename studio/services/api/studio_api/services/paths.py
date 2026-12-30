@@ -59,13 +59,7 @@ def mesh_output_path(run, output: str | None = None, *, read_only: bool = False)
             raise ApiError(409, "MODULE_OUTPUT_INVALID", "Module output is outside its assigned workspace.")
         return assigned
     root = data_root() / "workspaces" / run.id if read_only else workspace_root(run.id)
-    if not (run.frozen_request or {}).get("__mesh_source"):
-        return root / "cli-output"
-    chosen = Path(output or run.frozen_request["output"])
-    try:
-        return secure_join(root, str(chosen.relative_to(root)))
-    except ValueError:
-        raise ApiError(409, "MESH_OUTPUT_INVALID", "Mesh output is outside its assigned workspace.") from None
+    return root / "cli-output"
 
 
 def published_root(project_id: str) -> Path:

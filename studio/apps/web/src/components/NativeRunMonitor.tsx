@@ -1,0 +1,187 @@
+import { useRef, type ReactNode } from "react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { api } from "../api/client";
+import { newIdempotencyKey } from "../api/idempotency";
+import type { EngineAttemptReport, EngineEvents } from "../api/schema";
+import { AttemptHistory, EngineProducts } from "../screens/Engine";
+import type { EngineOperation, EngineRun } from "../screens/engineHelpers";
+import { Badge, Button, ErrorNotice, Loading, Panel } from "../ui";
+import { extractLatestNativeProgress, formatSpan, isNativeTerminal, nativeStatusTone } from "./nativeMonitorHelpers";
+
+export function NativeRunMonitor({
+  projectId,
+  runId,
+  title = "C++ engine run",
+  actions,
+}: {
+  projectId: string;
+  runId: string;
+  title?: string;
+  actions?: ReactNode;
+}) {
+  const path = { project_id: projectId, run_id: runId };
+  const stopKey = useRef<{ attempt: string; key: string } | null>(null);
+
+  const run = useQuery({
+    queryKey: ["engine", projectId, runId],
+    queryFn: () =>
+      api<EngineRun>("get_engine_run_v1_projects__project_id__engine_runs__run_id__get", {
+        path,
+      }),
+    refetchInterval: (q) =>
+      ["QUEUED", "RUNNING", "STOP_REQUESTED"].includes(q.state.data?.status ?? "") ? 1200 : false,
+    retry: false,
+  });
+
+  const runtime = useQuery({
+    queryKey: ["engine-runtime"],
+    queryFn: () =>
+      api<{ operations: EngineOperation[]; native_operations?: EngineOperation[] }>("operations_v1_operations_get"),
+    retry: false,
+  });
+
+  const data = run.data;
+  const attemptId = data?.attempt_id ?? "";
+  const active = Boolean(data && !isNativeTerminal(data.status) && data.status !== "PAUSED");
+
+  const report = useQuery({
+    queryKey: ["engine-report", projectId, runId, attemptId],
+    enabled: Boolean(attemptId),
+    queryFn: () =>
+      api<EngineAttemptReport>(
+        "engine_attempt_report_v1_projects__project_id__engine_runs__run_id__attempts__attempt_id__report_get",
+        { path: { ...path, attempt_id: attemptId } },
+      ),
+    refetchInterval: (q) => (q.state.data?.terminal === false ? 2500 : false),
+    retry: false,
+  });
+
+  const events = useQuery({
+    queryKey: ["engine-events-monitor", projectId, runId, attemptId],
+    enabled: Boolean(attemptId),
+    queryFn: () =>
+      api<EngineEvents>(
+        "engine_attempt_events_v1_projects__project_id__engine_runs__run_id__attempts__attempt_id__events_get",
+        { path: { ...path, attempt_id: attemptId }, query: { cursor: 0, limit: 100 } },
+      ),
+    refetchInterval: (q) => (q.state.data?.terminal === false ? 2500 : false),
+    retry: false,
+  });
+
+  const stop = useMutation({
+    mutationFn: () => {
+      if (!data) throw new Error("Run metadata is unavailable.");
+      if (stopKey.current?.attempt !== data.attempt_id) {
+        stopKey.current = { attempt: data.attempt_id, key: newIdempotencyKey() };
+      }
+      return api<EngineRun>("continue_engine_run_v1_projects__project_id__engine_runs__run_id__post", {
+        path,
+        headers: { "Idempotency-Key": stopKey.current.key },
+        body: { action: "stop", expected_attempt_id: data.attempt_id },
+      });
+    },
+    onSuccess: async () => {
+      stopKey.current = null;
+      await run.refetch();
+    },
+  });
+
+  const operations = runtime.data?.native_operations ?? runtime.data?.operations ?? [];
+  const selectedOp = operations.find((op) => op.invocation === data?.operation);
+  const progress = extractLatestNativeProgress(events.data?.events);
+  const warningsCount = report.data?.warnings.length ?? 0;
+  const errorsCount = report.data?.errors.length ?? 0;
+  const canStop =
+    Boolean(selectedOp?.resume) &&
+    Boolean(data && ["QUEUED", "RUNNING"].includes(data.status) && !data.command.endsWith("verify"));
+
+  return (
+    <Panel title={title} actions={actions}>
+      {run.isPending ? <Loading label="Loading native run status" /> : null}
+      {run.error ? <ErrorNotice error={run.error} onRetry={() => void run.refetch()} /> : null}
+      {stop.error ? <ErrorNotice error={stop.error} /> : null}
+      {data ? (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="font-medium">{data.command}</span>
+              <Badge tone={nativeStatusTone(data.status)}>
+                <span role="status">{data.status}</span>
+              </Badge>
+              {report.data?.elapsed_s != null ? (
+                <span className="text-xs text-muted-foreground tabular-nums">{formatSpan(report.data.elapsed_s)}</span>
+              ) : null}
+              {warningsCount > 0 ? <Badge tone="warn">{warningsCount} warnings</Badge> : null}
+              {errorsCount > 0 ? <Badge tone="bad">{errorsCount} errors</Badge> : null}
+            </div>
+            {canStop ? (
+              <Button size="sm" disabled={stop.isPending} onClick={() => stop.mutate()}>
+                Request stop
+              </Button>
+            ) : null}
+          </div>
+
+          <div className="space-y-1 break-all font-mono text-xs text-muted-foreground">
+            <p>Engine SHA-256 · {data.binary_sha256}</p>
+            {data.cuda_sha256 ? <p>CUDA field plugin SHA-256 · {data.cuda_sha256}</p> : null}
+            {data.surface_cuda_sha256 ? <p>GPU surface plugin SHA-256 · {data.surface_cuda_sha256}</p> : null}
+            {data.cudss_sha256 ? <p>cuDSS plugin SHA-256 · {data.cudss_sha256}</p> : null}
+          </div>
+
+          {progress ? (
+            <div className="space-y-1">
+              <div className="flex flex-wrap justify-between gap-2 text-sm">
+                <span className="text-stone-300">Stage · {progress.stage}</span>
+                <span className="font-medium tabular-nums">
+                  {progress.done} / {progress.total}
+                  {progress.percent != null ? ` · ${progress.percent}%` : ""}
+                </span>
+              </div>
+              <div
+                role="progressbar"
+                aria-label={`Progress for ${progress.stage}`}
+                aria-valuemin={0}
+                aria-valuemax={progress.total}
+                aria-valuenow={progress.done}
+                className="h-2.5 overflow-hidden rounded-full bg-white/10"
+              >
+                <div className="h-full rounded-full bg-blue-400" style={{ width: `${progress.percent ?? 0}%` }} />
+              </div>
+              {active && progress.etaSeconds != null ? (
+                <p className="text-xs text-muted-foreground">About {formatSpan(progress.etaSeconds)} remaining</p>
+              ) : null}
+            </div>
+          ) : null}
+
+          {report.data?.stages.length ? (
+            <div className="flex flex-wrap gap-2" aria-label="Reported stages">
+              {report.data.stages.map((stage) => (
+                <Badge key={stage} tone={data.status === "SUCCEEDED" ? "good" : "neutral"}>
+                  {stage}
+                </Badge>
+              ))}
+            </div>
+          ) : null}
+
+          {data.diagnostic ? (
+            <p role="alert" className="text-sm text-amber-200">
+              {data.diagnostic.field}: {data.diagnostic.hint} Attempt: {data.attempt_id}
+            </p>
+          ) : null}
+
+          {data.result ? (
+            <details className="text-xs">
+              <summary className="cursor-pointer py-1">Verified result JSON</summary>
+              <pre className="mt-2 max-h-64 overflow-auto rounded border p-3 font-mono text-xs">
+                {JSON.stringify(data.result, null, 2)}
+              </pre>
+            </details>
+          ) : null}
+
+          <EngineProducts key={`prod:${data.attempt_id}`} project={projectId} run={data} />
+          <AttemptHistory key={`hist:${data.attempt_id}`} project={projectId} run={data} initialView="report" />
+        </div>
+      ) : null}
+    </Panel>
+  );
+}

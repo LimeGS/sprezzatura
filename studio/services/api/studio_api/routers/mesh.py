@@ -1,25 +1,28 @@
-"""Mesh input catalog, metadata-only stream registration and the standalone flattener."""
+"""Mesh input catalog, metadata-only stream registration and native C++ flattening."""
 
 from typing import Literal
 
 from fastapi import APIRouter, Header, Query, status
 from pydantic import Field
-from studio_contracts.digests import digest
 
-from ..auth import CurrentPrincipal, DbSession
+from ..auth import DbSession
 from ..schemas import BaseModel
-from ..services import flattening, idempotency, mesh_extraction
-from ..settings import settings
+from ..services import flattening as flattening_service
+from ..services import mesh_extraction
 from .deps import OperatorProject, ViewerProject, next_cursor, page_params
 
 router = APIRouter(tags=["mesh"])
 
 
 class MeshFlattenCreate(BaseModel):
-    run_id: str = Field(min_length=1, max_length=200)
-    # native: the CLI's default sheet route (render-ct); slim/lscm: experimental matrix lane.
-    solver: Literal["native", "slim", "lscm"] = "native"
-    scope: Literal["sheet", "patches"] = "sheet"
+    run_id: str | None = Field(default=None, min_length=32, max_length=32)
+    product: str | None = Field(default=None, min_length=1, max_length=256)
+    mesh_revision_id: str | None = Field(default=None, min_length=1, max_length=200)
+    ct_revision_id: str | None = Field(default=None, min_length=1, max_length=200)
+    flattening: Literal["cuda-slim", "fibre-slim", "slim", "lscm"] = "slim"
+    pitch_um: float = Field(default=flattening_service.PITCH_UM, gt=0)
+    offsets_um: list[float] | None = Field(default=None, max_length=1024)
+    frame: str = Field(default="native/mesh", min_length=1, max_length=300)
 
 
 class MeshGeometryDeclare(BaseModel):
@@ -66,27 +69,7 @@ def flatten_mesh(
     payload: MeshFlattenCreate,
     context: OperatorProject,
     session: DbSession,
-    principal: CurrentPrincipal,
     idempotency_key: str | None = Header(default=None, alias="Idempotency-Key"),
-    x_correlation_id: str | None = Header(default=None),
 ):
-    """Flatten the meshes of a finished extraction run as a separate export run."""
-    from .execution import _run_payload
-
-    record = idempotency.begin(
-        session, f"mesh.flatten:{context.project.id}", idempotency_key, digest(payload.model_dump())
-    )
-    if record is not None and record.response:
-        return record.response
-    run = flattening.flatten_mesh_run(
-        session,
-        context.project.id,
-        payload.run_id,
-        payload.model_dump(include={"solver", "scope"}),
-        actor=principal.subject,
-        settings=settings(),
-        correlation_id=x_correlation_id or "",
-    )
-    response = _run_payload(session, run, context.role)
-    idempotency.store(session, record, response_code=202, response=response, resource_type="run", resource_id=run.id)
-    return response
+    """Flatten a native C++ engine mesh product or registered .obj asset via sprezzatura."""
+    return flattening_service.flatten_mesh_native(session, context, payload, idempotency_key=idempotency_key)

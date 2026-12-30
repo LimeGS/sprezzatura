@@ -925,7 +925,7 @@ test("buildNativeExtractionSubmission builds run, sheets, and extract-sheet payl
   const sheets = buildNativeExtractionSubmission({
     source: assetSrc,
     geometry: geom,
-    levels: [1, 2],
+    levels: [2, 1],
     extractor: "surface-nets",
     chain: true,
     sheetLock: false,
@@ -936,23 +936,23 @@ test("buildNativeExtractionSubmission builds run, sheets, and extract-sheet payl
     surfaceCudaSha256: "d".repeat(64),
   });
   assert.equal(sheets.operation, "sheets");
+  assert.deepEqual((sheets.recipe.surface as Record<string, unknown>).levels, [1, 2]);
   assert.equal((sheets.recipe.surface as Record<string, unknown>).surface_cuda, "d".repeat(64));
 
-  const locked = buildNativeExtractionSubmission({
-    source: assetSrc,
-    geometry: geom,
-    levels: [1, 2],
-    extractor: "surface-nets",
-    chain: false,
-    sheetLock: true,
-    flattening: "cuda-slim",
-    pitchUm: 19.2,
-    cudssAuthorized: true,
-    cudssSha256: "c".repeat(64),
-  });
-  assert.equal(locked.operation, "extract-sheet");
-  assert.equal(locked.recipe.flattening, "auto");
-  assert.equal(locked.recipe.cudss, "c".repeat(64));
+  assert.throws(
+    () =>
+      buildNativeExtractionSubmission({
+        source: assetSrc,
+        geometry: geom,
+        levels: [1, 2],
+        extractor: "surface-nets",
+        chain: false,
+        sheetLock: true,
+        flattening: "fibre-slim",
+        pitchUm: 19.2,
+      }),
+    /Multi-level extract-sheet requires turn/,
+  );
   assert.throws(
     () =>
       buildNativeExtractionSubmission({
@@ -962,11 +962,26 @@ test("buildNativeExtractionSubmission builds run, sheets, and extract-sheet payl
         extractor: "surface-nets",
         chain: false,
         sheetLock: true,
-        flattening: "cuda-slim",
+        flattening: "slim",
         pitchUm: 19.2,
       }),
-    /CUDA SLIM is not authorized/,
+    /extract-sheet supports fibre-slim only/,
   );
+  const locked = buildNativeExtractionSubmission({
+    source: assetSrc,
+    geometry: geom,
+    levels: [1],
+    extractor: "surface-nets",
+    chain: false,
+    sheetLock: true,
+    flattening: "fibre-slim",
+    pitchUm: 19.2,
+    surfaceCudaAuthorized: true,
+    surfaceCudaSha256: "d".repeat(64),
+  });
+  assert.equal(locked.operation, "extract-sheet");
+  assert.equal(locked.recipe.flattening, "fibre-slim");
+  assert.equal(locked.recipe.surface_cuda, "d".repeat(64));
   assert.throws(
     () =>
       buildNativeExtractionSubmission({
@@ -976,7 +991,7 @@ test("buildNativeExtractionSubmission builds run, sheets, and extract-sheet payl
         extractor: "surface-nets",
         chain: false,
         sheetLock: true,
-        flattening: "slim",
+        flattening: "fibre-slim",
         pitchUm: 19.2,
         onlineFetchAuthorized: true,
       }),
@@ -991,7 +1006,7 @@ test("buildNativeExtractionSubmission builds run, sheets, and extract-sheet payl
         extractor: "surface-nets",
         chain: false,
         sheetLock: true,
-        flattening: "slim",
+        flattening: "fibre-slim",
         pitchUm: 19.2,
         onlineFetchAuthorized: false,
       }),

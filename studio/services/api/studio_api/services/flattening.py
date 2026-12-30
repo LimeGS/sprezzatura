@@ -12,7 +12,7 @@ from ..errors import ApiError
 from ..models import AuditEvent, Resource, ResourceRevision
 from ..settings import settings
 from . import engine as engine_service
-from .resources import resolve_revision_path
+from .resources import resolve_revision_path, revision_scope
 
 PITCH_UM = 19.2
 FLATTEN_MODES = ("cuda-slim", "fibre-slim", "slim", "lscm")
@@ -41,31 +41,33 @@ def choose_obj_product(products: dict[str, str] | None, requested: str | None = 
 
 
 def _ct_grid(session, project_id: str, revision_id: str) -> dict:
-    resolve_revision_path(session, project_id, revision_id)
+    path = resolve_revision_path(session, project_id, revision_id)
     revision = session.get(ResourceRevision, revision_id)
     resource = session.get(Resource, revision.resource_id) if revision else None
     if resource is None or resource.project_id != project_id:
         raise ApiError(404, "RESOURCE_NOT_FOUND", "CT revision not found.")
+    if resource.kind != "ct" or revision_scope(revision, path) != "FULL_FILE_SHA256" or not path.is_file():
+        raise ApiError(422, "FLATTEN_OPTIONS_INVALID", "ct_revision_id must reference a verified single-file CT asset.")
     meta = revision.scientific_meta or {}
     inspection = meta.get("inspection") or {}
     shape = inspection.get("shape") or inspection.get("shape_zyx")
     geom = inspection.get("geometry") or meta.get("declared_geometry") or {}
-    origin = geom.get("origin_xyz") or [0.0, 0.0, 0.0]
-    spacing = geom.get("spacing_xyz") or [1.0, 1.0, 1.0]
+    origin = geom.get("origin_xyz")
+    spacing = geom.get("spacing_xyz")
     if not isinstance(shape, list) or len(shape) != 3 or any(type(v) is not int or v < 2 for v in shape):
-        shape = [2, 2, 2]
+        raise ApiError(422, "MESH_GEOMETRY_REQUIRED", "CT revision is missing valid 3D ZYX shape metadata.")
     if (
         not isinstance(spacing, list)
         or len(spacing) != 3
         or any(type(v) not in (int, float) or not math.isfinite(v) or v <= 0 for v in spacing)
     ):
-        spacing = [1.0, 1.0, 1.0]
+        raise ApiError(422, "MESH_GEOMETRY_REQUIRED", "CT revision is missing valid positive XYZ spacing metadata.")
     if (
         not isinstance(origin, list)
         or len(origin) != 3
         or any(type(v) not in (int, float) or not math.isfinite(v) for v in origin)
     ):
-        origin = [0.0, 0.0, 0.0]
+        raise ApiError(422, "MESH_GEOMETRY_REQUIRED", "CT revision is missing valid finite XYZ origin metadata.")
     return {"shape_zyx": shape, "origin_xyz": origin, "spacing_xyz": spacing}
 
 
@@ -122,6 +124,19 @@ def flatten_mesh_native(session, context, payload, *, idempotency_key: str | Non
     else:
         if payload.product is not None:
             raise ApiError(422, "FLATTEN_SOURCE_INVALID", "product applies only when run_id is set.")
+        mesh_path = resolve_revision_path(session, context.project.id, mesh_revision_id)
+        mesh_rev = session.get(ResourceRevision, mesh_revision_id)
+        mesh_res = session.get(Resource, mesh_rev.resource_id) if mesh_rev else None
+        if (
+            mesh_res is None
+            or mesh_res.project_id != context.project.id
+            or mesh_res.kind != "mesh"
+            or revision_scope(mesh_rev, mesh_path) != "FULL_FILE_SHA256"
+            or not mesh_path.is_file()
+        ):
+            raise ApiError(
+                422, "FLATTEN_SOURCE_INVALID", "mesh_revision_id must reference a verified single-file mesh asset."
+            )
         inputs["mesh.obj"] = mesh_revision_id
 
     surface: dict[str, object] = {

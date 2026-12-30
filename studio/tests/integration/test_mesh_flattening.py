@@ -103,6 +103,15 @@ def test_flatten_mesh_validation_and_error_codes(client, headers, project_id, mo
     assert no_ct_offsets.status_code == 422 and no_ct_offsets.json()["error"]["code"] == "FLATTEN_OPTIONS_INVALID"
     no_cuda = client.post(url, headers=headers, json={"run_id": ok_id, "flattening": "cuda-slim"})
     assert no_cuda.status_code == 409 and no_cuda.json()["error"]["code"] == "FLATTEN_RUNTIME_UNAVAILABLE"
+    field_path = tmp_path / "wrong-kind.npy"
+    np.save(field_path, np.zeros((4, 4, 4), dtype="float32"))
+    wrong_mesh_rev = _register_asset(
+        project_id, field_path, "field_array", "not-a-mesh.npy", {"inspection": {"kind": "npy", "shape": [4, 4, 4]}}
+    )
+    bad_kind = client.post(url, headers=headers, json={"mesh_revision_id": wrong_mesh_rev})
+    assert bad_kind.status_code == 422 and bad_kind.json()["error"]["code"] == "FLATTEN_SOURCE_INVALID"
+    bad_ct = client.post(url, headers=headers, json={"mesh_revision_id": mesh_rev, "ct_revision_id": mesh_rev})
+    assert bad_ct.status_code == 422 and bad_ct.json()["error"]["code"] == "FLATTEN_OPTIONS_INVALID"
 
 
 def test_flatten_mesh_dispatches_pins_asset_ct_and_is_idempotent(client, headers, project_id, monkeypatch, tmp_path):

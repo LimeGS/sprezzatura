@@ -34,7 +34,7 @@ Use [[Expert view]] → **Plan a run** with the same recipe ([CT runs](Recipes-C
 ## Flatten meshes into sheets
 
 1. [[Mesh flattener]] → pick a completed/paused native C++ engine run's `.obj` product or a registered `.obj` asset.
-2. Optionally pick a CT revision and `offsets_um`.
+2. Optionally pick a CT revision (`offsets_um` is supported via the `POST /v1/projects/{project_id}/mesh-flatten` API).
 3. Pick `slim`, `lscm`, `fibre-slim`, or `cuda-slim` and launch via `POST /v1/projects/{project_id}/mesh-flatten`.
 
 ## Flatten straight from a field run (no separate extraction)

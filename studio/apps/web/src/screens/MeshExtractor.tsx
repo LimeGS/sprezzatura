@@ -228,6 +228,8 @@ export function MeshExtractorScreen() {
   const selectSource = (id: string) => {
     setError(null);
     setSourceId(id);
+    const chosen = catalog.data?.find((item) => item.id === id);
+    if (chosen?.kind === "zarr") setFlattening("fibre-slim");
     setFrame("");
     setVoxel("");
     setOrigin("0,0,0");
@@ -754,30 +756,40 @@ export function MeshExtractorScreen() {
                   type="checkbox"
                   className="mt-1"
                   checked={sheetLock}
-                  onChange={(event) => setSheetLock(event.target.checked)}
+                  onChange={(event) => {
+                    const checked = event.target.checked;
+                    setSheetLock(checked);
+                    if (checked) setFlattening("fibre-slim");
+                  }}
                 />
                 <span>
                   <span className="font-medium">Sheet-lock to CT (extract-sheet)</span>
                   <span className="mt-0.5 block text-xs text-muted-foreground">
-                    Uses native C++ <code>extract-sheet</code> with bounded sheet locking (required for streamed Zarr
-                    fields).
+                    Uses native C++ <code>extract-sheet</code> with single-level <code>fibre-slim</code> (required for
+                    streamed Zarr fields).
                   </span>
                 </span>
               </label>
-              {chain || sheetLock ? (
+              {chain || sheetLock || source?.kind === "zarr" ? (
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Field label="Flattening algorithm">
                     <Select
                       aria-label="Flattening algorithm"
-                      value={flattening}
+                      value={sheetLock || source?.kind === "zarr" ? "fibre-slim" : flattening}
                       onChange={(e) => setFlattening(e.target.value as NativeFlatteningMode)}
                     >
-                      <option value="slim">C++ CPU SLIM</option>
-                      <option value="lscm">C++ LSCM</option>
-                      <option value="fibre-slim">C++ Fibre-aligned SLIM</option>
-                      <option value="cuda-slim" disabled={!cudssOk && !surfCudaOk}>
-                        C++ CUDA SLIM (FP64){!cudssOk && !surfCudaOk ? " (unauthorized)" : ""}
-                      </option>
+                      {sheetLock || source?.kind === "zarr" ? (
+                        <option value="fibre-slim">C++ Fibre-aligned SLIM (extract-sheet)</option>
+                      ) : (
+                        <>
+                          <option value="slim">C++ CPU SLIM</option>
+                          <option value="lscm">C++ LSCM</option>
+                          <option value="fibre-slim">C++ Fibre-aligned SLIM</option>
+                          <option value="cuda-slim" disabled={!cudssOk && !surfCudaOk}>
+                            C++ CUDA SLIM (FP64){!cudssOk && !surfCudaOk ? " (unauthorized)" : ""}
+                          </option>
+                        </>
+                      )}
                     </Select>
                   </Field>
                   <Field label="Pixel pitch (µm)">

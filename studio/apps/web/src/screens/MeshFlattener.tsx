@@ -53,21 +53,22 @@ export function MeshFlattenerScreen() {
     if (prevProjectId.current === project.id) return;
     prevProjectId.current = project.id;
     retryKey.current = null;
-    setRunId(linkedRun ?? "");
+    setSourceKind("engine");
+    setRunId("");
     setProduct("");
     setMeshRevisionId("");
     setCtRevisionId("");
     setActiveJobId("");
     setError(null);
-  }, [project.id, linkedRun]);
+  }, [project.id]);
 
   useEffect(() => {
-    if (linkedRun) {
+    if (linkedRun && prevProjectId.current === project.id) {
       setSourceKind("engine");
       setRunId(linkedRun);
       setProduct("");
     }
-  }, [linkedRun]);
+  }, [linkedRun, project.id]);
 
   const engineRuns = useQuery({
     queryKey: ["mesh-flattener-engine-runs", project.id],

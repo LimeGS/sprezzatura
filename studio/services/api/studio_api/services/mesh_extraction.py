@@ -174,7 +174,7 @@ def resolve_source(session, project_id, source_id, *, lock=False):
                 result.update(
                     geometry=descriptor["geometry"],
                     shape_zyx=descriptor["geometry"]["shape_zyx"],
-                    url=source_info.get("url") or descriptor.get("url"),
+                    url=source_info.get("base_url") or source_info.get("url") or descriptor.get("url"),
                     field=dict(kind="zarr", path=str(path), sha256=sha),
                 )
             else:
@@ -250,35 +250,40 @@ RANGE_NODES = 1 << 28
 
 
 def field_range(session, project_id, source_id):
-    """Bounded read-only min/max of stored phi, so the UI can propose W levels."""
+    """Bounded read-only min/max of stored phi, so the UI can propose W levels.
+
+    For engine products, the preview/science service must have read access to the
+    private data_root/engine mount (single-host/shared UID deployment).
+    """
     source = resolve_source(session, project_id, source_id)
     kind = source["field"]["kind"]
     if kind == "engine":
         from .engine import project_dir, queue
 
         folder = project_dir(project_id) / source["field"]["run_id"]
+        stream = None
         try:
             stream, _expected = queue().open_product(folder, source["field"]["product"])
-            try:
-                path = stream.name
-            finally:
-                stream.close()
+            path = stream.name
             shape = source.get("shape_zyx") or []
             if len(shape) == 3 and math.prod(shape) > RANGE_NODES:
                 return {"available": False, "reason": "Field is too large to scan for a range proposal."}
             lo, hi = science.call("field.range", kind="npy", path=str(path))
+            if lo is None or hi is None:
+                return {"available": False, "reason": "Field has no finite phi values."}
+            if len(shape) != 3:
+                try:
+                    header = npy_header(Path(path))
+                    cand = header.get("shape")
+                    shape = [int(d) for d in cand] if isinstance(cand, list) else []
+                except (ApiError, OSError, ValueError, KeyError):
+                    shape = []
+            return {"available": True, "phi_min": lo, "phi_max": hi, "shape_zyx": shape}
         except (ApiError, QueueError, OSError, ValueError, KeyError, TypeError):
             return {"available": False, "reason": "Field range could not be read from this source."}
-        if lo is None or hi is None:
-            return {"available": False, "reason": "Field has no finite phi values."}
-        if len(shape) != 3:
-            try:
-                header = npy_header(Path(path))
-                cand = header.get("shape")
-                shape = [int(d) for d in cand] if isinstance(cand, list) else []
-            except (ApiError, OSError, ValueError, KeyError):
-                shape = []
-        return {"available": True, "phi_min": lo, "phi_max": hi, "shape_zyx": shape}
+        finally:
+            if stream is not None:
+                stream.close()
     if kind != "npy":
         return {"available": False, "reason": "Field range is unavailable for streamed sources; enter raw phi levels."}
     shape = source.get("shape_zyx") or []

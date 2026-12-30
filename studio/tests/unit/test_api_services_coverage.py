@@ -1854,11 +1854,9 @@ def test_mesh_viewer_and_flattening_branches(client, project_id, tmp_path, monke
                 },
             },
         )
-        assert flattening._ct_grid(session, project_id, ct_rev.id) == {
-            "shape_zyx": [2, 2, 2],
-            "origin_xyz": [0.0, 0.0, 0.0],
-            "spacing_xyz": [1.0, 1.0, 1.0],
-        }
+        with pytest.raises(ApiError) as err:
+            flattening._ct_grid(session, project_id, ct_rev.id)
+        assert err.value.code == "MESH_GEOMETRY_REQUIRED"
         with pytest.raises(ApiError) as err:
             flattening._ct_grid(session, project_id, "missing")
         assert err.value.status_code == 404

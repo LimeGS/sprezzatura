@@ -40,8 +40,9 @@ You can also tick levels one by one in the W list (search with **Search W**).
 Choose optional **CT volume** (registered asset), meshing mode (`surface-nets` or `tetra`), and optional flattening
 (`slim`, `lscm`, `fibre-slim`, or `cuda-slim`). Submitting dispatches directly to `POST /v1/projects/{project_id}/engine/runs`:
 
-- `run` (`until: "mesh"` when flattening is off, or full pipeline when flattening is on)
-- `sheets` / `extract-sheet` for sheet-locked extraction when enabled
+- `run` (single level; `until: "mesh"` when flattening is off, or full pipeline with `slim`, `lscm`, `fibre-slim`, or authorized `cuda-slim` when flattening is on)
+- `sheets` (multiple levels sorted ascending; requires CT volume and flattening enabled)
+- `extract-sheet` (single level using `fibre-slim`; required for streamed Zarr sources and sheet-locked extraction)
 
 ## Launch and monitoring
 

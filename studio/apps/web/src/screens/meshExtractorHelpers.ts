@@ -127,6 +127,14 @@ export function buildNativeExtractionSubmission(input: NativeExtractionInput): N
   }
 
   if (source.kind === "zarr" || sheetLock) {
+    if (levels.length > 1) {
+      throw new Error(
+        "Multi-level extract-sheet requires turn configuration; select a single level or uncheck sheet-lock.",
+      );
+    }
+    if (flattening !== "fibre-slim") {
+      throw new Error("extract-sheet supports fibre-slim only; uncheck sheet-lock or choose Fibre-aligned SLIM.");
+    }
     if (source.kind === "zarr") {
       if (!source.url) throw new Error("Streamed Zarr source is missing its URL descriptor.");
       if (!input.onlineFetchAuthorized) {
@@ -145,17 +153,12 @@ export function buildNativeExtractionSubmission(input: NativeExtractionInput): N
       sheet_step: geometry.sheet_step,
       sheet_lock: sheetLock,
       pitch_um: pitchUm,
-      flattening: flattening === "fibre-slim" ? "fibre-slim" : "auto",
+      flattening: "fibre-slim",
+      level: levels[0],
     };
-    if (flattening === "cuda-slim") {
-      if (input.cudssAuthorized && input.cudssSha256) recipe.cudss = input.cudssSha256;
-      else if (input.surfaceCudaAuthorized && input.surfaceCudaSha256) recipe.surface_cuda = input.surfaceCudaSha256;
-      else throw new Error("CUDA SLIM is not authorized on this C++ worker.");
-    } else if (flattening === "fibre-slim" && input.surfaceCudaAuthorized && input.surfaceCudaSha256) {
+    if (input.surfaceCudaAuthorized && input.surfaceCudaSha256) {
       recipe.surface_cuda = input.surfaceCudaSha256;
     }
-    if (levels.length === 1) recipe.level = levels[0];
-    else recipe.levels = levels;
     if (input.ctRevisionId) recipe.ct = "ct.npy";
     return { operation: "extract-sheet", inputs, recipe };
   }
@@ -182,7 +185,7 @@ export function buildNativeExtractionSubmission(input: NativeExtractionInput): N
   if (levels.length > 1) {
     if (!chain) throw new Error("Multi-level mesh extraction without flattening requires sheet-lock (extract-sheet).");
     if (!input.ctRevisionId) throw new Error("Multi-level C++ sheets extraction requires a CT volume revision.");
-    surface.levels = levels;
+    surface.levels = [...levels].sort((a, b) => a - b);
     const recipe: Record<string, unknown> = {
       schema: "sprezzatura-native-v1",
       frame: geometry.frame,

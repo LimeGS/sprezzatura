@@ -288,14 +288,14 @@ def test_stream_registration_is_metadata_only_managed_and_exposes_url(client, he
     assert response.status_code == 201, response.text
     source = response.json()
     assert source["kind"] == "zarr" and source["geometry"] == descriptor["geometry"]
-    assert source["url"] == descriptor["source"]["url"]
+    assert source["url"] == descriptor["source"]["base_url"]
     with SessionLocal() as session:
         location = session.query(ResourceLocation).filter_by(revision_id=source["id"].split(":")[1]).one()
         assert Path(location.path).is_relative_to(managed_data_root(project_id))
         assert json.loads(Path(location.path).read_text()) == descriptor
     listed = client.get(f"/v1/projects/{project_id}/mesh-sources", headers=headers).json()["sources"]
     found = next(s for s in listed if s["id"] == source["id"])
-    assert found["url"] == descriptor["source"]["url"]
+    assert found["url"] == descriptor["source"]["base_url"]
 
 
 def test_viewer_can_list_but_not_register_or_declare_geometry(client, headers, project_id, monkeypatch):

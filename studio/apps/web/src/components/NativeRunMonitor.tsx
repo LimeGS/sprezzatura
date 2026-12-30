@@ -1,11 +1,11 @@
-import { useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { api } from "../api/client";
 import { newIdempotencyKey } from "../api/idempotency";
-import type { EngineAttemptReport, EngineEvents } from "../api/schema";
+import type { EngineAttemptReport, EngineEvent, EngineEvents } from "../api/schema";
 import { AttemptHistory, EngineProducts } from "../screens/Engine";
 import type { EngineOperation, EngineRun } from "../screens/engineHelpers";
-import { Badge, Button, ErrorNotice, Loading, Panel } from "../ui";
+import { Badge, Button, ErrorNotice, Loading, Panel, useProject } from "../ui";
 import { extractLatestNativeProgress, formatSpan, isNativeTerminal, nativeStatusTone } from "./nativeMonitorHelpers";
 
 export function NativeRunMonitor({
@@ -21,6 +21,10 @@ export function NativeRunMonitor({
 }) {
   const path = { project_id: projectId, run_id: runId };
   const stopKey = useRef<{ attempt: string; key: string } | null>(null);
+  const { role } = useProject();
+  const canOperate = role === "operator" || role === "admin";
+  const [eventCursor, setEventCursor] = useState(0);
+  const [seenEvents, setSeenEvents] = useState<EngineEvent[]>([]);
 
   const run = useQuery({
     queryKey: ["engine", projectId, runId],
@@ -56,17 +60,33 @@ export function NativeRunMonitor({
     retry: false,
   });
 
+  useEffect(() => {
+    setEventCursor(0);
+    setSeenEvents([]);
+  }, [projectId, runId, attemptId]);
+
   const events = useQuery({
-    queryKey: ["engine-events-monitor", projectId, runId, attemptId],
+    queryKey: ["engine-events-monitor", projectId, runId, attemptId, eventCursor],
     enabled: Boolean(attemptId),
     queryFn: () =>
       api<EngineEvents>(
         "engine_attempt_events_v1_projects__project_id__engine_runs__run_id__attempts__attempt_id__events_get",
-        { path: { ...path, attempt_id: attemptId }, query: { cursor: 0, limit: 100 } },
+        { path: { ...path, attempt_id: attemptId }, query: { cursor: eventCursor, limit: 100 } },
       ),
     refetchInterval: (q) => (q.state.data?.terminal === false ? 2500 : false),
     retry: false,
   });
+
+  useEffect(() => {
+    const batch = events.data?.events;
+    if (batch?.length) {
+      setSeenEvents((prev) => [...prev.slice(-200), ...batch]);
+    }
+    const next = events.data?.next_cursor;
+    if (next != null && next > eventCursor) {
+      setEventCursor(next);
+    }
+  }, [events.data, eventCursor]);
 
   const stop = useMutation({
     mutationFn: () => {
@@ -88,10 +108,11 @@ export function NativeRunMonitor({
 
   const operations = runtime.data?.native_operations ?? runtime.data?.operations ?? [];
   const selectedOp = operations.find((op) => op.invocation === data?.operation);
-  const progress = extractLatestNativeProgress(events.data?.events);
+  const progress = extractLatestNativeProgress(events.data?.events?.length ? events.data.events : seenEvents);
   const warningsCount = report.data?.warnings.length ?? 0;
   const errorsCount = report.data?.errors.length ?? 0;
   const canStop =
+    canOperate &&
     Boolean(selectedOp?.resume) &&
     Boolean(data && ["QUEUED", "RUNNING"].includes(data.status) && !data.command.endsWith("verify"));
 

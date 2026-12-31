@@ -67,25 +67,34 @@ def test_compose_rehearsal_isolation(monkeypatch, fail):
         assert calls[-3:] == ["create", "down", "restore-test"]
 
 
-@pytest.mark.parametrize("change", ["schema", "migration", "ledger", "row-count", "artifact", "digest"])
+@pytest.mark.parametrize(
+    "change", ["schema", "dropped-tables", "migration", "ledger", "row-count", "artifact", "digest"]
+)
 def test_upgrade_rejects_mixed_restores(monkeypatch, tmp_path, change):
     sentinel = tmp_path / "receipt.json"
     sentinel.write_bytes(check.PAYLOAD)
     digest = hashlib.sha256(check.PAYLOAD).hexdigest()
     record = (
-        f"{check.HEAD}|t|probe_project|workspaces/run|COMPLETED|PUBLISHED|RECORDED|UNVALIDATED|"
+        f"{check.HEAD}|t|f|f|f|probe_project|workspaces/run|COMPLETED|PUBLISHED|RECORDED|UNVALIDATED|"
         f"receipt.json|t|{digest}|{len(check.PAYLOAD)}\n"
     )
 
     def query(args, **kwargs):
         assert args == check.PSQL and "ON_ERROR_STOP=1" in args
         assert b"import_roots" in kwargs["input"] and b"JOIN artifacts" in kwargs["input"]
+        assert (
+            b"bundle_members" in kwargs["input"]
+            and b"annotations" in kwargs["input"]
+            and b"credential_refs" in kwargs["input"]
+        )
         return record.encode()
 
     monkeypatch.setattr(subprocess, "check_output", query)
     check._check_ledger(tmp_path, {}, check.HEAD, sentinel)
     if change == "schema":
-        record = record.replace("|t|probe_project", "|f|probe_project")
+        record = record.replace("|t|f|f|f|probe_project", "|f|f|f|f|probe_project")
+    elif change == "dropped-tables":
+        record = record.replace("|t|f|f|f|probe_project", "|t|t|f|f|probe_project")
     elif change == "migration":
         record = record.replace(check.HEAD, check.BASE)
     elif change == "ledger":

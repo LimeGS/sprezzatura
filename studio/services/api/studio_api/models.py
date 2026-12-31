@@ -134,19 +134,6 @@ class ResourceLocation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 
-class BundleMember(Base):
-    __tablename__ = "bundle_members"
-    __table_args__ = (UniqueConstraint("bundle_revision_id", "member_revision_id", name="uq_bundle_member"),)
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    bundle_revision_id: Mapped[str] = mapped_column(ForeignKey("resource_revisions.id", ondelete="CASCADE"), index=True)
-    member_revision_id: Mapped[str] = mapped_column(
-        ForeignKey("resource_revisions.id", ondelete="RESTRICT"), index=True
-    )
-    role: Mapped[str] = mapped_column(String(60), default="member")
-    relative_path: Mapped[str | None] = mapped_column(Text)
-    sha256: Mapped[str | None] = mapped_column(String(64))
-
-
 class GeometryRevision(Base):
     __tablename__ = "geometry_revisions"
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
@@ -188,16 +175,6 @@ class Verification(Base):
     status: Mapped[str] = mapped_column(String(40))
     receipt_sha256: Mapped[str | None] = mapped_column(String(64))
     raw: Mapped[dict] = mapped_column(PortableJSON, default=dict)
-    created_by: Mapped[str] = mapped_column(String(300))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-
-
-class Annotation(Base):
-    __tablename__ = "annotations"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    revision_id: Mapped[str] = mapped_column(ForeignKey("resource_revisions.id", ondelete="CASCADE"), index=True)
-    kind: Mapped[str] = mapped_column(String(60))
-    body: Mapped[dict] = mapped_column(PortableJSON, default=dict)
     created_by: Mapped[str] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
@@ -248,16 +225,6 @@ class Pin(Base):
     project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
     reason: Mapped[str | None] = mapped_column(Text)
     created_by: Mapped[str] = mapped_column(String(300))
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
-
-
-class CredentialRef(Base):
-    __tablename__ = "credential_refs"
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=uid)
-    project_id: Mapped[str | None] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), index=True)
-    name: Mapped[str] = mapped_column(String(120))
-    scheme: Mapped[str] = mapped_column(String(40))
-    secret_ref: Mapped[str] = mapped_column(String(300))
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=now)
 
 

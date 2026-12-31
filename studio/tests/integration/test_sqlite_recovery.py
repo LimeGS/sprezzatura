@@ -21,6 +21,9 @@ from studio_api.settings import settings
 
 ROOT = Path(__file__).resolve().parents[2]
 BASE = "1e95682f688d"
+PREVIOUS_HEAD = "20261111_import_roots"
+HEAD = "20261231_drop_unused_tables"
+DROPPED_TABLES = ("bundle_members", "annotations", "credential_refs")
 PAYLOAD = b'{"stage":"fixture","verified":true}\n'
 
 
@@ -47,10 +50,13 @@ def test_stopped_sqlite_upgrade_and_restore(tmp_path, monkeypatch):
         with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
             assert db.execute("PRAGMA integrity_check").fetchall() == [("ok",)]
             assert db.execute("PRAGMA foreign_key_check").fetchall() == []
-            assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [
-                ("20261111_import_roots" if upgraded else BASE,)
-            ]
+            assert db.execute("SELECT version_num FROM alembic_version").fetchall() == [(HEAD if upgraded else BASE,)]
             assert bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='import_roots'").fetchone()) == upgraded
+            for dropped in DROPPED_TABLES:
+                present = bool(
+                    db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name=?", (dropped,)).fetchone()
+                )
+                assert present == (not upgraded)
             assert {table: db.execute(f"SELECT * FROM {table}").fetchall() for table in tables} == original
         with Session(create_engine(url, poolclass=NullPool)) as session:
             artifact = session.get(Artifact, "artifact")
@@ -107,3 +113,78 @@ def test_stopped_sqlite_upgrade_and_restore(tmp_path, monkeypatch):
     (stage / "database" / manifest["database"]["file"]).rename(database)
     assert hashlib.sha256(database.read_bytes()).hexdigest() == manifest["database"]["sha256"]
     verify(upgraded=False)
+
+
+def test_drop_unused_tables_migration_roundtrip_and_zero_drift(tmp_path):
+    from alembic.autogenerate import compare_metadata
+    from alembic.migration import MigrationContext
+    from sqlalchemy import inspect as sa_inspect
+    from studio_api.db import Base
+
+    shutil.copytree(ROOT / "migrations", tmp_path / "migrations")
+    data = tmp_path / "managed"
+    data.mkdir()
+    database = data / "roundtrip.db"
+    url = f"sqlite:///{database}"
+    env = {"STUDIO_DATABASE_URL": url, "STUDIO_DATA_ROOT": str(data)}
+
+    def alembic_cmd(*args):
+        subprocess.run(
+            [sys.executable, "-I", "-m", "alembic", "-c", ROOT / "alembic.ini", *args],
+            cwd=tmp_path,
+            env=env,
+            check=True,
+        )
+
+    def table_names(db_path: Path) -> set[str]:
+        eng = create_engine(f"sqlite:///{db_path}", poolclass=NullPool)
+        try:
+            return set(sa_inspect(eng).get_table_names())
+        finally:
+            eng.dispose()
+
+    # 1. Upgrade to previous head, confirm the three legacy tables exist.
+    alembic_cmd("upgrade", PREVIOUS_HEAD)
+    assert set(DROPPED_TABLES).issubset(table_names(database))
+
+    # 2. Upgrade to head, confirm the three tables are removed and zero schema drift remains.
+    alembic_cmd("upgrade", "head")
+    assert set(DROPPED_TABLES).isdisjoint(table_names(database))
+    eng = create_engine(url, poolclass=NullPool)
+    try:
+        with eng.connect() as conn:
+            mc = MigrationContext.configure(conn, opts={"compare_type": True})
+            assert compare_metadata(mc, Base.metadata) == []
+    finally:
+        eng.dispose()
+
+    # 3. Downgrade to previous head, confirm the three tables are recreated, then re-upgrade cleanly.
+    alembic_cmd("downgrade", PREVIOUS_HEAD)
+    assert set(DROPPED_TABLES).issubset(table_names(database))
+    alembic_cmd("upgrade", "head")
+    assert set(DROPPED_TABLES).isdisjoint(table_names(database))
+
+    # 4. Fresh init_db() omits the three tables and upgrade() is idempotent when tables are already absent.
+    fresh_db = data / "fresh.db"
+    fresh_url = f"sqlite:///{fresh_db}"
+    fresh_env = {"STUDIO_DATABASE_URL": fresh_url, "STUDIO_DATA_ROOT": str(data)}
+    subprocess.run(
+        [sys.executable, "-I", "-c", "from studio_api.db import init_db; init_db()"],
+        cwd=tmp_path,
+        env=fresh_env,
+        check=True,
+    )
+    assert set(DROPPED_TABLES).isdisjoint(table_names(fresh_db))
+    subprocess.run(
+        [sys.executable, "-I", "-m", "alembic", "-c", ROOT / "alembic.ini", "stamp", PREVIOUS_HEAD],
+        cwd=tmp_path,
+        env=fresh_env,
+        check=True,
+    )
+    subprocess.run(
+        [sys.executable, "-I", "-m", "alembic", "-c", ROOT / "alembic.ini", "upgrade", "head"],
+        cwd=tmp_path,
+        env=fresh_env,
+        check=True,
+    )
+    assert set(DROPPED_TABLES).isdisjoint(table_names(fresh_db))

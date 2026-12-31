@@ -7883,6 +7883,376 @@ void test_control19_flattening_p0_p1(const Path& dir) {
                   << rep.components << " med=" << rep.stretch_median
                   << " p95=" << rep.stretch_p95 << ")\n";
     }
+
+    // 19f: Normal-clamped grid_smooth (multi-strip accordion fold guard, sign invariance, validation).
+    {
+        const std::size_t h = 540, w = 24;
+        const double pitch = 17.28;
+        auto make_accordion = [&]() -> Grid {
+            Grid g;
+            g.mask = {{h, w}, std::vector<double>(h * w, 1.0), "|b1"};
+            g.xyz = {{h, w, 3}, std::vector<double>(h * w * 3, 0.0), "<f8"};
+            g.normals = {{h, w, 3}, std::vector<double>(h * w * 3, 0.0), "<f8"};
+            for (std::size_t r = 0; r < h; ++r) {
+                const double y = static_cast<double>(r) * pitch;
+                const double phase = 2.0 * kPi * static_cast<double>(r) / 12.0;
+                const double z = 120.0 * std::sin(phase);
+                const double dz_dy = (120.0 * 2.0 * kPi / (12.0 * pitch)) * std::cos(phase);
+                const double nlen = std::hypot(dz_dy, 1.0);
+                for (std::size_t c = 0; c < w; ++c) {
+                    const std::size_t pid = r * w + c;
+                    const double jit = ((r + c) & 1u) ? 1.5 : -1.5;
+                    g.xyz.data[pid * 3 + 0] = static_cast<double>(c) * pitch + jit;
+                    g.xyz.data[pid * 3 + 1] = y;
+                    g.xyz.data[pid * 3 + 2] = z;
+                    g.normals.data[pid * 3 + 0] = 0.0;
+                    g.normals.data[pid * 3 + 1] = -dz_dy / nlen;
+                    g.normals.data[pid * 3 + 2] = 1.0 / nlen;
+                }
+            }
+            return g;
+        };
+        const Grid orig = make_accordion();
+        Grid g_uncapped = make_accordion();
+        GridSmoothOptions opt_u;
+        opt_u.sigma_px = 6.0;
+        opt_u.orient_normals = true;
+        const GridSmoothReport rep_u = smooth_grid_and_orient_normals(g_uncapped, opt_u, nullptr);
+        double max_dn_u = 0.0;
+        for (std::size_t pid = 0; pid < h * w; ++pid) {
+            const double dx = g_uncapped.xyz.data[pid * 3 + 0] - orig.xyz.data[pid * 3 + 0];
+            const double dy = g_uncapped.xyz.data[pid * 3 + 1] - orig.xyz.data[pid * 3 + 1];
+            const double dz = g_uncapped.xyz.data[pid * 3 + 2] - orig.xyz.data[pid * 3 + 2];
+            const double dn = dx * orig.normals.data[pid * 3 + 0] +
+                              dy * orig.normals.data[pid * 3 + 1] +
+                              dz * orig.normals.data[pid * 3 + 2];
+            max_dn_u = std::max(max_dn_u, std::abs(dn));
+        }
+        check(max_dn_u > 40.0 && rep_u.max_normal_shift_um == 0.0 && rep_u.normal_clamped_pixels == 0,
+              "c19f uncapped accordion should cut >40 um: got " + std::to_string(max_dn_u));
+
+        Grid g_cap = make_accordion();
+        GridSmoothOptions opt_c = opt_u;
+        opt_c.max_normal_shift_um = 8.0;
+        const GridSmoothReport rep_c = smooth_grid_and_orient_normals(g_cap, opt_c, nullptr);
+        double max_dn_c = 0.0;
+        double max_dx_diff = 0.0;
+        for (std::size_t pid = 0; pid < h * w; ++pid) {
+            const double dx = g_cap.xyz.data[pid * 3 + 0] - orig.xyz.data[pid * 3 + 0];
+            const double dy = g_cap.xyz.data[pid * 3 + 1] - orig.xyz.data[pid * 3 + 1];
+            const double dz = g_cap.xyz.data[pid * 3 + 2] - orig.xyz.data[pid * 3 + 2];
+            const double dn = dx * orig.normals.data[pid * 3 + 0] +
+                              dy * orig.normals.data[pid * 3 + 1] +
+                              dz * orig.normals.data[pid * 3 + 2];
+            max_dn_c = std::max(max_dn_c, std::abs(dn));
+            max_dx_diff = std::max(
+                max_dx_diff, std::abs(g_cap.xyz.data[pid * 3 + 0] - g_uncapped.xyz.data[pid * 3 + 0]));
+        }
+        check(max_dn_c <= 8.0 + 1e-6,
+              "c19f clamped normal shift exceeded 8 um: " + std::to_string(max_dn_c));
+        check(rep_c.normal_clamped_pixels > 0 && rep_c.max_normal_shift_um == 8.0,
+              "c19f expected normal_clamped_pixels > 0");
+        check(max_dx_diff < 1e-11,
+              "c19f tangential X smoothing changed under normal clamp: " + std::to_string(max_dx_diff));
+
+        // Sign invariance: flipped inward-wound normals (-n0) produce identical clamped positions.
+        Grid g_flip = make_accordion();
+        for (double& v : g_flip.normals.data) v = -v;
+        const GridSmoothReport rep_f = smooth_grid_and_orient_normals(g_flip, opt_c, nullptr);
+        double max_flip_diff = 0.0;
+        for (std::size_t i = 0; i < g_flip.xyz.data.size(); ++i) {
+            max_flip_diff = std::max(max_flip_diff, std::abs(g_flip.xyz.data[i] - g_cap.xyz.data[i]));
+        }
+        check(max_flip_diff < 1e-12 && rep_f.normal_clamped_pixels == rep_c.normal_clamped_pixels,
+              "c19f flipped-normal sign invariance failed: diff=" + std::to_string(max_flip_diff));
+
+        // Degenerate zero pre-smoothing normal stays finite without crashing.
+        Grid g_zero_n = make_accordion();
+        const std::size_t zpid = 20 * w + 10;
+        g_zero_n.normals.data[zpid * 3 + 0] = 0.0;
+        g_zero_n.normals.data[zpid * 3 + 1] = 0.0;
+        g_zero_n.normals.data[zpid * 3 + 2] = 0.0;
+        (void)smooth_grid_and_orient_normals(g_zero_n, opt_c, nullptr);
+        for (double v : g_zero_n.xyz.data) check(std::isfinite(v), "c19f degenerate zero normal produced nonfinite xyz");
+
+        // Zero sigma with orient_normals=true ignores max_normal_shift_um in report.
+        Grid g_zs = make_accordion();
+        GridSmoothOptions opt_zs;
+        opt_zs.sigma_px = 0.0;
+        opt_zs.orient_normals = true;
+        opt_zs.max_normal_shift_um = 5.0;
+        const GridSmoothReport rep_zs = smooth_grid_and_orient_normals(g_zs, opt_zs, nullptr);
+        check(rep_zs.max_normal_shift_um == 0.0 && rep_zs.normal_clamped_pixels == 0,
+              "c19f sigma_px=0 should clear max_normal_shift_um in report");
+
+        // API validation: negative and NaN max_normal_shift_um throw on untouched grid.
+        Grid g_val = make_accordion();
+        auto expect_api_throw = [&](double bad_cap, const char* lbl) {
+            GridSmoothOptions opt_bad = opt_c;
+            opt_bad.max_normal_shift_um = bad_cap;
+            bool threw = false;
+            try {
+                (void)smooth_grid_and_orient_normals(g_val, opt_bad, nullptr);
+            } catch (const std::invalid_argument&) {
+                threw = true;
+            }
+            check(threw, std::string("c19f invalid max_normal_shift_um must throw: ") + lbl);
+        };
+        expect_api_throw(-1.0, "negative");
+        expect_api_throw(std::numeric_limits<double>::quiet_NaN(), "nan");
+        std::cout << "control19f normal-clamped grid_smooth PASS (h=" << h << " uncapped=" << max_dn_u
+                  << "um clamped=" << max_dn_c << "um n_clamped=" << rep_c.normal_clamped_pixels << ")\n";
+    }
+
+    // 19g: turn-slim coarse cmask + sparse Zarr v3 require_mask (different chunk shapes, z_range,
+    // remote wave-bounded ZarrCache, multi-slab Stage 2, f32 Zarr mask, NPY fallback, receipt).
+    {
+        const Path zdir = dir / "c19g_coarse_mask";
+        fs::create_directories(zdir);
+        const std::size_t nz = 24, ny = 48, nx = 48;
+        const double sp = 10.0;
+        const double cx = 23.5 * sp, cy = 23.5 * sp;
+        const double r0 = 140.0, pitch = 40.0;
+        Array fld{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f4"};
+        Array msk{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "|u1"};
+        Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 20.0), "<f8"};
+        for (std::size_t z = 0; z < nz; ++z) {
+            const bool obs = (z >= 4 && z < 20);
+            for (std::size_t y = 0; y < ny; ++y) {
+                const double dy = static_cast<double>(y) * sp - cy;
+                for (std::size_t x = 0; x < nx; ++x) {
+                    const double dx = static_cast<double>(x) * sp - cx;
+                    const double r = std::hypot(dx, dy);
+                    double th = std::atan2(dy, dx);
+                    if (th < 0.0) th += kTau;
+                    double r_target = r0 + 8.0 * std::sin(6.0 * th);
+                    if (!obs) {
+                        // High-curvature end-cap dome closing inward toward r=0 outside observed Z slabs.
+                        const double dz = (z < 4) ? static_cast<double>(4 - z) : static_cast<double>(z - 19);
+                        const double frac = std::min(1.0, dz / 3.5);
+                        r_target = r0 * std::sqrt(std::max(0.0, 1.0 - 0.92 * frac * frac));
+                    }
+                    const std::size_t off = (z * ny + y) * nx + x;
+                    fld.data[off] = static_cast<double>(static_cast<float>(
+                        (r - r_target) / pitch + th / kTau));
+                    msk.data[off] = obs ? 1.0 : 0.0;
+                    const double dr = r - r_target;
+                    ct.data[off] = obs ? (20.0 + 180.0 * std::exp(-0.5 * (dr / 6.0) * (dr / 6.0))) : 0.0;
+                }
+            }
+        }
+        auto write_zarr3 = [&](const Path& root, const Array& arr, const std::string& dt,
+                               std::size_t cz_sz, std::size_t cy_sz, std::size_t cx_sz,
+                               const std::string& fill_s, bool is_u8) -> std::map<std::string, std::string> {
+            std::map<std::string, std::string> store;
+            fs::create_directories(root);
+            std::ostringstream meta_os;
+            meta_os << R"({"zarr_format":3,"node_type":"array","shape":[)" << nz << "," << ny << "," << nx
+                    << R"(],"data_type":")" << dt
+                    << R"(","chunk_grid":{"name":"regular","configuration":{"chunk_shape":[)"
+                    << cz_sz << "," << cy_sz << "," << cx_sz
+                    << R"(]}},"chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+                    << R"("codecs":[{"name":"bytes")"
+                    << (is_u8 ? "" : R"(,"configuration":{"endian":"little"})")
+                    << R"(}],"fill_value":)" << fill_s << "}";
+            const std::string meta = meta_os.str();
+            {
+                std::ofstream mf(root / "zarr.json");
+                mf << meta;
+            }
+            store["zarr.json"] = meta;
+            for (std::size_t zc = 0; zc < (nz + cz_sz - 1) / cz_sz; ++zc) {
+                for (std::size_t yc = 0; yc < (ny + cy_sz - 1) / cy_sz; ++yc) {
+                    for (std::size_t xc = 0; xc < (nx + cx_sz - 1) / cx_sz; ++xc) {
+                        const std::string key =
+                            "c/" + std::to_string(zc) + "/" + std::to_string(yc) + "/" + std::to_string(xc);
+                        const Path cp = root / key;
+                        fs::create_directories(cp.parent_path());
+                        std::string bytes;
+                        bytes.reserve(cz_sz * cy_sz * cx_sz * (is_u8 ? 1u : sizeof(float)));
+                        for (std::size_t dz = 0; dz < cz_sz; ++dz) {
+                            const std::size_t iz = zc * cz_sz + dz;
+                            for (std::size_t dy = 0; dy < cy_sz; ++dy) {
+                                const std::size_t iy = yc * cy_sz + dy;
+                                for (std::size_t dx = 0; dx < cx_sz; ++dx) {
+                                    const std::size_t ix = xc * cx_sz + dx;
+                                    const double val = (iz < nz && iy < ny && ix < nx)
+                                                           ? arr.data[(iz * ny + iy) * nx + ix]
+                                                           : 0.0;
+                                    if (is_u8) {
+                                        const auto u = static_cast<std::uint8_t>(val > 0.0 ? 1 : 0);
+                                        bytes.push_back(static_cast<char>(u));
+                                    } else {
+                                        const float f = static_cast<float>(val);
+                                        bytes.append(reinterpret_cast<const char*>(&f), sizeof(float));
+                                    }
+                                }
+                            }
+                        }
+                        std::ofstream cf(cp, std::ios::binary);
+                        cf.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+                        store[key] = std::move(bytes);
+                    }
+                }
+            }
+            return store;
+        };
+        // Deliberately DIFFERENT chunk shapes: field [6,16,16] vs mask [8,12,12].
+        const auto fld_store = write_zarr3(zdir / "field.zarr", fld, "float32", 6, 16, 16, "0.0", false);
+        const auto msk_store = write_zarr3(zdir / "mask.zarr", msk, "uint8", 8, 12, 12, "0", true);
+        (void)write_zarr3(zdir / "mask_f32.zarr", msk, "float32", 8, 12, 12, "0.0", false);
+        save_array(zdir / "mask.npy", msk);
+        save_array(zdir / "ct.npy", ct);
+
+        auto write_cfg = [&](const std::string& name, const std::string& level_s,
+                             std::size_t stride, const std::string& extra,
+                             const std::string& field_json = "\"field.zarr\"",
+                             const std::string& mask_json = "\"mask.zarr\"") -> Path {
+            const Path cp = zdir / name;
+            std::ofstream os(cp);
+            os << "{\n"
+               << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+               << "  \"field\": " << field_json << ",\n"
+               << "  \"mask\": " << mask_json << ",\n"
+               << "  \"ct\": \"ct.npy\",\n"
+               << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+               << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+               << "  \"sheet_step\": 1.0,\n"
+               << "  " << level_s << ",\n"
+               << "  \"turn\": {\"umbilicus\": [[" << cx << "," << cy << ",-10],[" << cx << "," << cy
+               << ",250]], \"h\": 1, \"phase\": 0.0},\n"
+               << "  \"flattening\": \"turn-slim\",\n"
+               << "  \"require_mask\": true,\n"
+               << "  \"turn_metric\": {\"iterations\": 0, \"coarse_stride\": " << stride << "},\n"
+               << "  \"pitch_um\": 10.0, \"offsets_um\": [0.0],\n"
+               << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.25, \"max_shift_um\": 25.0, "
+               << "\"pixel_lock\": true, \"pixel_max_shift_um\": 25.0}\n"
+               << extra << "}\n";
+            return cp;
+        };
+        auto check_z_bounds = [&](const Path& out_sub, const std::string& lbl) {
+            const Array xyz = load_array(out_sub / "xyz.npy");
+            const Array m = load_array(out_sub / "mask.npy");
+            for (std::size_t pid = 0; pid < m.data.size(); ++pid) {
+                if (!(m.data[pid] > 0.0)) continue;
+                const double zv = xyz.data[pid * 3 + 2];
+                check(zv >= 39.5 && zv <= 190.5,
+                      lbl + " unobserved end-cap pixel leaked through require_mask: z=" + std::to_string(zv));
+            }
+        };
+
+        const Path o_s1 = zdir / "out_s1";
+        const Path o_s2 = zdir / "out_s2";
+        const Path o_s2_zs = zdir / "out_s2_zs";
+        const Path o_b2 = zdir / "out_b2";
+        const Json r_s1 = parse_json(extract_sheet(write_cfg("s1.json", "\"level\": 0", 1, ""), o_s1));
+        const Json r_s2 = parse_json(extract_sheet(
+            write_cfg("s2.json", "\"level\": 0", 2,
+                      ",\n  \"grid_smooth_sigma_px\": 4.0,\n  \"grid_smooth_max_normal_um\": 1.5\n"),
+            o_s2));
+        const Json r_s2_zs = parse_json(extract_sheet(
+            write_cfg("s2_zs.json", "\"level\": 0", 2,
+                      ",\n  \"grid_smooth_sigma_px\": 0.0,\n  \"orient_grid_normals\": true,\n  \"grid_smooth_max_normal_um\": 3.0\n"),
+            o_s2_zs));
+        const Json r_b2 = parse_json(extract_sheet(write_cfg("b2.json", "\"levels\": [0]", 2, ""), o_b2));
+        check(r_s2.at("fibre_align").at("stretch_p95").number() < 0.20,
+              "c19g stride=2 unmasked dome should have been clipped before SLIM: p95=" +
+                  std::to_string(r_s2.at("fibre_align").at("stretch_p95").number()));
+        check(r_s2.at("fibre_align").at("flipped_faces").size_value() == 0,
+              "c19g stride=2 flipped_faces != 0");
+        check(r_s2.has("grid_smooth") &&
+                  r_s2.at("grid_smooth").at("max_normal_shift_um").number() == 1.5 &&
+                  r_s2.at("grid_smooth").at("normal_clamped_pixels").size_value() > 0,
+              "c19g expected grid_smooth normal_clamped_pixels > 0");
+        check(r_s2_zs.has("grid_smooth") &&
+                  !r_s2_zs.at("grid_smooth").has("max_normal_shift_um") &&
+                  !r_s2_zs.at("grid_smooth").has("normal_clamped_pixels"),
+              "c19g sigma_px=0 should omit max_normal_shift_um and normal_clamped_pixels from receipt");
+        const auto& b2s0 = r_b2.at("sheets").array()[0];
+        check(b2s0.at("stretch_p95").number() < 0.20 &&
+                  b2s0.at("flipped_faces").size_value() == 0,
+              "c19g batch stride=2 fibre_align check failed");
+        const std::size_t c1 = r_s1.at("covered_pixels").size_value();
+        const std::size_t c2 = r_s2.at("covered_pixels").size_value();
+        const std::size_t cb2 = b2s0.at("covered_pixels").size_value();
+        check(c1 > 0 && c2 * 100 >= c1 * 80 && c2 == cb2,
+              "c19g coverage mismatch: s1=" + std::to_string(c1) +
+                  " s2=" + std::to_string(c2) + " b2=" + std::to_string(cb2));
+        check_z_bounds(o_s2, "c19g s2");
+        check_z_bounds(o_b2 / "sheet-0000", "c19g b2");
+
+        // z_range [2, 22] (z_lo > 0) + multi-slab Stage 2 + local vs remote wave-bounded ZarrCache.
+        const std::string zr_extra =
+            ",\n  \"z_range\": [2, 22],\n  \"z_band_planes\": 8,\n  \"z_overlap_planes\": 4\n";
+        const Path o_zr_loc = zdir / "out_zr_loc";
+        const Json r_zr_loc = parse_json(
+            extract_sheet(write_cfg("zr_loc.json", "\"level\": 0", 2, zr_extra), o_zr_loc));
+        check_z_bounds(o_zr_loc, "c19g zr_loc");
+
+        std::size_t field_chunk_dls = 0;
+        std::size_t mask_chunk_dls = 0;
+        const detail::StatusBatchTransport tr = [&](const std::vector<detail::FetchRequest>& reqs,
+                                                    const detail::StatusBatchSink& sink) {
+            for (const auto& r : reqs) {
+                const bool is_mask = (r.url.find("/mask.zarr/") != std::string::npos);
+                const auto& st = is_mask ? msk_store : fld_store;
+                const auto it = st.find(r.key);
+                if (it == st.end()) {
+                    sink(r.key, detail::FetchResponse{404, {}});
+                } else {
+                    if (r.key != "zarr.json") {
+                        if (is_mask) ++mask_chunk_dls;
+                        else ++field_chunk_dls;
+                    }
+                    sink(r.key, detail::FetchResponse{200, it->second});
+                }
+            }
+        };
+        const Path o_zr_rem = zdir / "out_zr_rem";
+        const Json r_zr_rem = parse_json(detail::extract_sheet_with_transport(
+            write_cfg("zr_rem.json", "\"level\": 0", 2,
+                      ",\n  \"cache_dir\": \"c19g_rem_cache\",\n  \"online\": true" + zr_extra,
+                      R"({"url": "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/c19g/field.zarr", "format": "v3", "max_cache_bytes": 0})",
+                      R"({"url": "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/c19g/mask.zarr", "format": "v3", "max_cache_bytes": 8192})"),
+            o_zr_rem, tr));
+        check(field_chunk_dls > 0 && mask_chunk_dls > 0 &&
+                  r_zr_rem.at("covered_pixels").size_value() == r_zr_loc.at("covered_pixels").size_value(),
+              "c19g remote ZarrCache z_range/multi-slab mismatch");
+        check_z_bounds(o_zr_rem, "c19g zr_rem");
+
+        // Non-uint8 (float32) Zarr mask and Zarr-field + local-NPY-mask dense fallback.
+        const Path o_f32m = zdir / "out_f32m";
+        const Path o_npym = zdir / "out_npym";
+        const Json r_f32m = parse_json(extract_sheet(
+            write_cfg("f32m.json", "\"level\": 0", 2, "", "\"field.zarr\"", "\"mask_f32.zarr\""), o_f32m));
+        const Json r_npym = parse_json(extract_sheet(
+            write_cfg("npym.json", "\"level\": 0", 2, "", "\"field.zarr\"", "\"mask.npy\""), o_npym));
+        check(r_f32m.at("covered_pixels").size_value() == cb2 &&
+                  r_npym.at("covered_pixels").size_value() == cb2,
+              "c19g f32/npy mask coverage mismatch: f32=" +
+                  std::to_string(r_f32m.at("covered_pixels").size_value()) +
+                  " npy=" + std::to_string(r_npym.at("covered_pixels").size_value()) +
+                  " expected=" + std::to_string(cb2));
+        check_z_bounds(o_f32m, "c19g f32m");
+        check_z_bounds(o_npym, "c19g npym");
+
+        // Negative/material_fit JSON validation rejections.
+        auto expect_cfg_throw = [&](const std::string& nm, const std::string& extra) {
+            bool threw = false;
+            try {
+                (void)extract_sheet(write_cfg(nm + ".json", "\"level\": 0", 2, extra), zdir / ("out_" + nm));
+            } catch (const std::invalid_argument&) {
+                threw = true;
+            }
+            check(threw, "c19g expected invalid_argument for " + nm);
+        };
+        expect_cfg_throw("bad_neg_cap", ",\n  \"grid_smooth_max_normal_um\": -2.0\n");
+        expect_cfg_throw("bad_cap_mat", ",\n  \"grid_smooth_max_normal_um\": 5.0,\n  \"material_fit\": {}\n");
+        std::cout << "control19g turn-slim coarse cmask + sparse Zarr require_mask (chunk!=mask, z_range, remote, f32, npy) PASS (s1="
+                  << c1 << " s2=" << c2 << " clamped=" << r_s2.at("grid_smooth").at("normal_clamped_pixels").size_value()
+                  << " p95=" << r_s2.at("fibre_align").at("stretch_p95").number()
+                  << " mask_dls=" << mask_chunk_dls << ")\n";
+    }
 }
 
 }  // namespace

@@ -215,6 +215,7 @@ struct GridSmoothOptions {
     double sigma_px = 0.0;  ///< Separable masked 2D Gaussian XYZ smoothing sigma in pixels (0 disables; valid [0, 64]).
     bool orient_normals = false;  ///< Propagate globally continuous outward normal orientation (JSON config defaults true when sigma_px > 0 unless explicitly set false).
     double radial_seed_min_cos = 0.3;  ///< Minimum |n . r_hat| radial alignment for umbilicus outward voting in [0, 0.99].
+    double max_normal_shift_um = 0.0;  ///< Optional cap in micrometres on |dot(xyz_smooth - xyz_orig, n_orig)| during XYZ smoothing (0 disables; valid >= 0).
 };
 
 /// Diagnostics produced by masked grid smoothing and continuous normal orientation.
@@ -230,6 +231,8 @@ struct GridSmoothReport {
     double normal_outward_fraction = 0.0;  ///< Fraction of valid pixels with normals pointing away from the umbilicus (0 without axis).
     double d_normal_5x_median = 0.0;  ///< Median 5 * sqrt(|du n|^2 + |dv n|^2) centered normal variation.
     double d_normal_5x_p95 = 0.0;  ///< 95th-percentile 5 * sqrt(|du n|^2 + |dv n|^2) centered normal variation.
+    double max_normal_shift_um = 0.0;  ///< Effective normal-displacement cap in micrometres (0 when uncapped).
+    std::size_t normal_clamped_pixels = 0;  ///< Valid smoothed pixels whose normal displacement magnitude exceeded max_normal_shift_um.
 };
 
 /// Apply exact separable masked 2D Gaussian smoothing G_sigma(mask * XYZ) / G_sigma(mask)

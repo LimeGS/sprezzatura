@@ -11219,6 +11219,8 @@ GridSmoothReport smooth_grid_and_orient_normals(Grid& grid, const GridSmoothOpti
     require_arg(std::isfinite(opt.radial_seed_min_cos) && opt.radial_seed_min_cos >= 0.0 &&
                     opt.radial_seed_min_cos <= 0.99,
                 "radial_seed_min_cos must be finite and in [0, 0.99]");
+    require_arg(std::isfinite(opt.max_normal_shift_um) && opt.max_normal_shift_um >= 0.0,
+                "grid_smooth_max_normal_um must be finite and nonnegative");
     require_arg(grid.mask.shape.size() == 2, "smooth_grid_and_orient_normals requires 2D mask");
     const std::size_t h = grid.mask.shape[0];
     const std::size_t w = grid.mask.shape[1];
@@ -11245,6 +11247,7 @@ GridSmoothReport smooth_grid_and_orient_normals(Grid& grid, const GridSmoothOpti
 
     GridSmoothReport report;
     report.sigma_px = opt.sigma_px;
+    report.max_normal_shift_um = (opt.sigma_px > 0.0) ? opt.max_normal_shift_um : 0.0;
     const bool do_smooth = opt.sigma_px > 0.0;
     const bool do_orient = opt.orient_normals;
     if ((!do_smooth && !do_orient) || h == 0 || w == 0) return report;
@@ -11413,6 +11416,7 @@ GridSmoothReport smooth_grid_and_orient_normals(Grid& grid, const GridSmoothOpti
 
             // Vertical convolution + mask-preserving normalization over [r0, r1).
             std::vector<std::vector<double>> row_disps(out_h);
+            std::vector<std::size_t> row_clamped(out_h, 0);
             detail::parallel_chunks(out_h, 8, [&](std::size_t, std::size_t, std::size_t ob, std::size_t oe) {
                 for (std::size_t or_i = ob; or_i < oe; ++or_i) {
                     const std::size_t r = r0 + or_i;
@@ -11459,6 +11463,24 @@ GridSmoothReport smooth_grid_and_orient_normals(Grid& grid, const GridSmoothOpti
                             nx_v = vx * inv_w;
                             ny_v = vy * inv_w;
                             nz_v = vz * inv_w;
+                            if (opt.max_normal_shift_um > 0.0) {
+                                const Vec n0 = get_unit_nrm(pid);
+                                if (norm2(n0) > 0.5) {
+                                    const double dx0 = nx_v - xp[pid * 3 + 0];
+                                    const double dy0 = ny_v - xp[pid * 3 + 1];
+                                    const double dz0 = nz_v - xp[pid * 3 + 2];
+                                    const double dn = dx0 * n0[0] + dy0 * n0[1] + dz0 * n0[2];
+                                    if (std::abs(dn) > opt.max_normal_shift_um) {
+                                        const double dn_c =
+                                            std::clamp(dn, -opt.max_normal_shift_um, opt.max_normal_shift_um);
+                                        const double corr = dn_c - dn;
+                                        nx_v += corr * n0[0];
+                                        ny_v += corr * n0[1];
+                                        nz_v += corr * n0[2];
+                                        ++row_clamped[or_i];
+                                    }
+                                }
+                            }
                         }
                         v_out[(dst_row + c) * 3 + 0] = nx_v;
                         v_out[(dst_row + c) * 3 + 1] = ny_v;
@@ -11474,6 +11496,7 @@ GridSmoothReport smooth_grid_and_orient_normals(Grid& grid, const GridSmoothOpti
             });
 
             for (std::size_t or_i = 0; or_i < out_h; ++or_i) {
+                report.normal_clamped_pixels += row_clamped[or_i];
                 if (!row_disps[or_i].empty()) {
                     disp_samples.insert(disp_samples.end(), row_disps[or_i].begin(), row_disps[or_i].end());
                 }
@@ -17452,14 +17475,16 @@ struct FieldView {
     const Array* dense = nullptr;
     const Geometry* dense_geo = nullptr;
     const BrickSampler* sparse = nullptr;
+    const BrickSampler* sparse_mask = nullptr;
     std::size_t z_lo = 0;
     std::size_t z_hi = 0;
 
     static FieldView from_dense(const Array& arr, const Geometry& geo) noexcept {
-        return FieldView{&arr, &geo, nullptr, 0, arr.shape[0]};
+        return FieldView{&arr, &geo, nullptr, nullptr, 0, arr.shape[0]};
     }
-    static FieldView from_sparse(const BrickSampler& sp, std::size_t zlo, std::size_t zhi) noexcept {
-        return FieldView{nullptr, nullptr, &sp, zlo, zhi};
+    static FieldView from_sparse(const BrickSampler& sp, std::size_t zlo, std::size_t zhi,
+                                 const BrickSampler* sp_mask = nullptr) noexcept {
+        return FieldView{nullptr, nullptr, &sp, sp_mask, zlo, zhi};
     }
 
     const Geometry& geometry() const noexcept {
@@ -17501,6 +17526,11 @@ struct FieldView {
             return true;
         }
         return sparse->sample_cell_corners(iz0, iy0, ix0, st, out);
+    }
+    bool mask_cell_corners(std::size_t iz0, std::size_t iy0, std::size_t ix0,
+                           BrickSampler::ReaderState& st, std::array<double, 8>& out) const {
+        if (!sparse_mask) return false;
+        return sparse_mask->sample_cell_corners(iz0, iy0, ix0, st, out);
     }
 };
 
@@ -17727,6 +17757,7 @@ void project_slab_pixels_to_isosurface(
     // Pass 2: Full-res 1x cell checks for finiteness, require_mask, jump_guard_turns, and analytical normal.
     detail::parallel_chunks(n_s, 1024, [&](std::size_t, std::size_t, std::size_t ib, std::size_t ie) {
         BrickSampler::ReaderState f_state;
+        BrickSampler::ReaderState m_state;
         for (std::size_t k = ib; k < ie; ++k) {
             const std::size_t pid = slab_pids[k];
             if (!valid_s[k]) {
@@ -17760,9 +17791,23 @@ void project_slab_pixels_to_isosurface(
                 if (!fv.cell_corners(iz0, iy0, ix0, f_state, corners)) {
                     veto = true;
                 } else {
+                    if (sn_opt.require_mask && b_mask.data.empty() && fv.sparse_mask != nullptr) {
+                        std::array<double, 8> mcorners{};
+                        if (!fv.mask_cell_corners(iz0, iy0, ix0, m_state, mcorners)) {
+                            veto = true;
+                        } else {
+                            for (double mv : mcorners) {
+                                if (!(mv > 0.0)) {
+                                    veto = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
                     const double th_ref = turn_angle_raw(p, sn_opt.turn->umbilicus);
                     double wmin = std::numeric_limits<double>::infinity();
                     double wmax = -std::numeric_limits<double>::infinity();
+                    if (!veto) {
                     for (std::size_t dz = 0; dz < 2 && !veto; ++dz) {
                         const double cz_um = b_geo.origin[2] + static_cast<double>(iz0 + dz) * b_geo.spacing[2];
                         const Vec ax = (sn_opt.jump_guard_turns > 0.0)
@@ -17796,6 +17841,7 @@ void project_slab_pixels_to_isosurface(
                                 }
                             }
                         }
+                    }
                     }
                     if (!veto && sn_opt.jump_guard_turns > 0.0 && (wmax - wmin) > sn_opt.jump_guard_turns) {
                         veto = true;
@@ -18102,7 +18148,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 "level", "levels", "level_range", "batch_size", "write_npy", "tiff_compression_level",
                 "turn", "turn_end", "multi_turn", "flattening", "turn_metric", "material_fit", "joint_checks", "joint_tile_side", "require_mask",
                 "local_calibration", "phase_calibration", "jump_guard_turns",
-                "guide_smooth_sigma", "grid_smooth_sigma_px", "orient_grid_normals",
+                "guide_smooth_sigma", "grid_smooth_sigma_px", "grid_smooth_max_normal_um",
+                "orient_grid_normals",
                 "min_component_faces", "min_component_fraction",
                 "z_range", "z_band_planes", "z_overlap_planes",
                 "ct", "ct_grid", "offsets_um", "surface_prob", "surface_prob_grid",
@@ -18255,6 +18302,10 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
     require_arg(std::isfinite(grid_smooth_opt.sigma_px) && grid_smooth_opt.sigma_px >= 0.0 &&
                     grid_smooth_opt.sigma_px <= 64.0,
                 "grid_smooth_sigma_px must be finite and in [0, 64]");
+    grid_smooth_opt.max_normal_shift_um = read_number(cfg, "grid_smooth_max_normal_um", 0.0);
+    require_arg(std::isfinite(grid_smooth_opt.max_normal_shift_um) &&
+                    grid_smooth_opt.max_normal_shift_um >= 0.0,
+                "grid_smooth_max_normal_um must be finite and nonnegative");
     grid_smooth_opt.orient_normals = read_bool(cfg, "orient_grid_normals", grid_smooth_opt.sigma_px > 0.0);
     const bool grid_smooth_active = (grid_smooth_opt.sigma_px > 0.0 || grid_smooth_opt.orient_normals);
     sn_opt.min_component_faces = read_size(cfg, "min_component_faces", sn_opt.min_component_faces);
@@ -18613,8 +18664,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
     const bool paired = cfg.has("material_fit");
     material_fit::Options fit;
     if (paired) {
-        require_arg(!grid_smooth_active,
-                    "grid_smooth_sigma_px and orient_grid_normals cannot be combined with material_fit");
+        require_arg(!grid_smooth_active && !(grid_smooth_opt.max_normal_shift_um > 0.0),
+                    "grid_smooth_sigma_px, grid_smooth_max_normal_um and orient_grid_normals cannot be combined with material_fit");
         require_arg(effective_flattening == "turn-slim" && write_npy && sl_opt.enabled && sl_opt.pixel_lock,
                     "material_fit requires turn-slim, write_npy, sheet_lock and pixel_lock");
         const auto& m = cfg.at("material_fit");
@@ -18874,7 +18925,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             : (fa_opt.umbilicus.size() >= 2 ? &fa_opt.umbilicus : nullptr);
 
     auto build_grid_smooth_json = [&](const GridSmoothReport& gs) -> Json {
-        return Json(Json::Object{
+        Json::Object obj{
             {"sigma_px", json_num(gs.sigma_px)},
             {"normals_oriented", Json(gs.normals_oriented)},
             {"uv_normal_sign", Json(Json::Number{std::to_string(gs.uv_normal_sign)})},
@@ -18886,7 +18937,12 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             {"normal_outward_fraction", json_num(gs.normal_outward_fraction)},
             {"d_normal_5x_median", json_num(gs.d_normal_5x_median)},
             {"d_normal_5x_p95", json_num(gs.d_normal_5x_p95)},
-        });
+        };
+        if (gs.sigma_px > 0.0 && gs.max_normal_shift_um > 0.0) {
+            obj["max_normal_shift_um"] = json_num(gs.max_normal_shift_um);
+            obj["normal_clamped_pixels"] = json_size(gs.normal_clamped_pixels);
+        }
+        return Json(std::move(obj));
     };
 
     PhaseCalibrationLattice phase_lattice;
@@ -19333,11 +19389,13 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             slabs.push_back({b0, std::min(z_hi, b0 + slab_h)});
         }
 
-        auto build_coarse_field_indexed = [&](double lv_min, double lv_max) -> Array {
+        auto build_coarse_field_indexed = [&](double lv_min, double lv_max,
+                                              std::vector<std::uint8_t>* out_cell_active = nullptr) -> Array {
             const std::size_t cZ = (nz_tot + coarse_stride - 1) / coarse_stride;
             const std::size_t cY = (ny_tot + coarse_stride - 1) / coarse_stride;
             const std::size_t cX = (nx_tot + coarse_stride - 1) / coarse_stride;
             Array cfield{{cZ, cY, cX}, std::vector<double>(cZ * cY * cX, 0.0), "<f8"};
+            if (out_cell_active) out_cell_active->clear();
 
             const Shape full_shape3{full_field_shape[0], full_field_shape[1], full_field_shape[2]};
             const auto field_chunks_vec = field_vol.chunks();
@@ -19388,6 +19446,12 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 const std::size_t gz = chunk_idx->grid_dims[0];
                 const std::size_t gy = chunk_idx->grid_dims[1];
                 const std::size_t gx = chunk_idx->grid_dims[2];
+                const std::size_t nZ_c = cZ > 1 ? cZ - 1 : 0;
+                const std::size_t nY_c = cY > 1 ? cY - 1 : 0;
+                const std::size_t nX_c = cX > 1 ? cX - 1 : 0;
+                if (out_cell_active && nZ_c > 0 && nY_c > 0 && nX_c > 0) {
+                    out_cell_active->assign(nZ_c * nY_c * nX_c, 0);
+                }
 
                 std::vector<std::vector<std::size_t>> cz_by_zchunk(gz);
                 for (std::size_t cz = 0; cz < cZ; ++cz) {
@@ -19422,6 +19486,20 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                             const std::size_t flat = (zc * gy + yc) * gx + xc;
                             if (active_chunks[flat]) {
                                 active_layer_chunks.push_back(Shape{zc, yc, xc});
+                                if (out_cell_active && !out_cell_active->empty()) {
+                                    const std::size_t cza0 = (cz_list.front() > 0) ? std::min(nZ_c, cz_list.front() - 1) : 0;
+                                    const std::size_t cza1 = std::min(nZ_c, cz_list.back() + 1);
+                                    const std::size_t cya0 = (cy0 > 0) ? std::min(nY_c, cy0 - 1) : 0;
+                                    const std::size_t cya1 = std::min(nY_c, cy1);
+                                    const std::size_t cxa0 = (cx0 > 0) ? std::min(nX_c, cx0 - 1) : 0;
+                                    const std::size_t cxa1 = std::min(nX_c, cx1);
+                                    for (std::size_t cz = cza0; cz < cza1; ++cz) {
+                                        for (std::size_t cy = cya0; cy < cya1; ++cy) {
+                                            std::uint8_t* dst = out_cell_active->data() + (cz * nY_c + cy) * nX_c;
+                                            for (std::size_t cx = cxa0; cx < cxa1; ++cx) dst[cx] = 1;
+                                        }
+                                    }
+                                }
                             } else {
                                 const auto& cr = chunk_idx->entries[flat];
                                 const double fill_raw = (static_cast<double>(cr.min_val) > raw_hi)
@@ -19570,6 +19648,280 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 }
             }
             return cfield;
+        };
+
+        auto build_coarse_mask_dilated = [&](std::size_t s,
+                                             const std::vector<std::uint8_t>* cell_active) -> Array {
+            if (!sn_opt.require_mask || mask_path.empty()) return {};
+            const std::size_t cZ = (nz_tot + s - 1) / s;
+            const std::size_t cY = (ny_tot + s - 1) / s;
+            const std::size_t cX = (nx_tot + s - 1) / s;
+            if (cZ < 2 || cY < 2 || cX < 2) return {};
+            const std::size_t nZ_c = cZ - 1;
+            const std::size_t nY_c = cY - 1;
+            const std::size_t nX_c = cX - 1;
+            const std::size_t n_cells = nZ_c * nY_c * nX_c;
+            const bool use_active = (cell_active != nullptr && cell_active->size() == n_cells);
+
+            auto region_has_active_cell = [&](std::size_t rz0, std::size_t rz1,
+                                              std::size_t ry0, std::size_t ry1,
+                                              std::size_t rx0, std::size_t rx1) -> bool {
+                if (!use_active) return true;
+                const std::size_t rel_z0 = rz0 - z_lo, rel_z1 = rz1 - z_lo;
+                if (rel_z0 > nZ_c * s || ry0 > nY_c * s || rx0 > nX_c * s) return false;
+                const std::size_t cz0 = (rel_z0 >= 1) ? std::min(nZ_c - 1, (rel_z0 - 1) / s) : 0;
+                const std::size_t cz1 = std::min(nZ_c, (rel_z1 - 1) / s + 1);
+                const std::size_t cy0 = (ry0 >= 1) ? std::min(nY_c - 1, (ry0 - 1) / s) : 0;
+                const std::size_t cy1 = std::min(nY_c, (ry1 - 1) / s + 1);
+                const std::size_t cx0 = (rx0 >= 1) ? std::min(nX_c - 1, (rx0 - 1) / s) : 0;
+                const std::size_t cx1 = std::min(nX_c, (rx1 - 1) / s + 1);
+                for (std::size_t cz = cz0; cz < cz1; ++cz) {
+                    for (std::size_t cy = cy0; cy < cy1; ++cy) {
+                        const std::uint8_t* row = cell_active->data() + (cz * nY_c + cy) * nX_c;
+                        for (std::size_t cx = cx0; cx < cx1; ++cx) {
+                            if (row[cx]) return true;
+                        }
+                    }
+                }
+                return false;
+            };
+
+            if (s == 1) {
+                Array cmask{{cZ, cY, cX}, std::vector<double>(cZ * cY * cX, 0.0), "<f8"};
+                const std::size_t plane = cY * cX;
+                for (std::size_t bi = 0; bi < slabs.size(); ++bi) {
+                    const auto [b0, b1] = slabs[bi];
+                    if (!region_has_active_cell(b0, b1, 0, ny_tot, 0, nx_tot)) continue;
+                    if (mask_cache) mask_cache->ensure_crop({b0, 0, 0}, {b1, ny_tot, nx_tot});
+                    const Array mslab = load_crop(mask_path, {b0, 0, 0}, {b1, ny_tot, nx_tot});
+                    std::copy(mslab.data.begin(), mslab.data.end(),
+                              cmask.data.begin() + static_cast<std::ptrdiff_t>((b0 - z_lo) * plane));
+                }
+                return cmask;
+            }
+
+            std::unique_ptr<std::atomic<std::uint8_t>[]> cell_obs(new std::atomic<std::uint8_t>[n_cells]);
+            for (std::size_t i = 0; i < n_cells; ++i) cell_obs[i].store(0, std::memory_order_relaxed);
+
+            auto mark_region = [&](std::size_t rz0, std::size_t rz1,
+                                   std::size_t ry0, std::size_t ry1,
+                                   std::size_t rx0, std::size_t rx1,
+                                   const auto& is_nz) {
+                const std::size_t rel_z0 = rz0 - z_lo, rel_z1 = rz1 - z_lo;
+                if (rel_z0 > nZ_c * s || ry0 > nY_c * s || rx0 > nX_c * s) return;
+                const std::size_t cz0 = (rel_z0 >= 1) ? std::min(nZ_c - 1, (rel_z0 - 1) / s) : 0;
+                const std::size_t cz1 = std::min(nZ_c, (rel_z1 - 1) / s + 1);
+                const std::size_t cy0 = (ry0 >= 1) ? std::min(nY_c - 1, (ry0 - 1) / s) : 0;
+                const std::size_t cy1 = std::min(nY_c, (ry1 - 1) / s + 1);
+                const std::size_t cx0 = (rx0 >= 1) ? std::min(nX_c - 1, (rx0 - 1) / s) : 0;
+                const std::size_t cx1 = std::min(nX_c, (rx1 - 1) / s + 1);
+                for (std::size_t cz = cz0; cz < cz1; ++cz) {
+                    const std::size_t lz0 = std::max(rz0, z_lo + cz * s) - rz0;
+                    const std::size_t lz1 = std::min(rz1, z_lo + (cz + 1) * s + 1) - rz0;
+                    for (std::size_t cy = cy0; cy < cy1; ++cy) {
+                        const std::size_t ly0 = std::max(ry0, cy * s) - ry0;
+                        const std::size_t ly1 = std::min(ry1, (cy + 1) * s + 1) - ry0;
+                        for (std::size_t cx = cx0; cx < cx1; ++cx) {
+                            const std::size_t ci = (cz * nY_c + cy) * nX_c + cx;
+                            if (use_active && !(*cell_active)[ci]) continue;
+                            if (cell_obs[ci].load(std::memory_order_relaxed)) continue;
+                            const std::size_t lx0 = std::max(rx0, cx * s) - rx0;
+                            const std::size_t lx1 = std::min(rx1, (cx + 1) * s + 1) - rx0;
+                            bool hit = false;
+                            for (std::size_t lz = lz0; lz < lz1 && !hit; ++lz) {
+                                for (std::size_t ly = ly0; ly < ly1 && !hit; ++ly) {
+                                    for (std::size_t lx = lx0; lx < lx1; ++lx) {
+                                        if (is_nz(lz, ly, lx)) {
+                                            hit = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                            }
+                            if (hit) cell_obs[ci].store(1, std::memory_order_relaxed);
+                        }
+                    }
+                }
+            };
+
+            const bool is_mask_zarr = (mask_cache != nullptr) || fs::is_directory(mask_path);
+            if (is_mask_zarr) {
+                std::vector<std::size_t> msh, mch;
+                bool m_u8 = false;
+                if (mask_cache) {
+                    msh = mask_cache->shape();
+                    mch = mask_cache->chunks();
+                    m_u8 = mask_cache->is_uint8();
+                } else {
+                    const ArrayReader probe(mask_path);
+                    msh = probe.shape();
+                    mch = probe.chunks();
+                    m_u8 = probe.is_c_order_u8_3d();
+                }
+                require_arg(msh.size() == 3 && mch.size() == 3, "mask Zarr must be rank-3 ZYX");
+                const std::size_t mcz0 = z_lo / mch[0];
+                const std::size_t mcz1 = (z_hi - 1) / mch[0] + 1;
+                const std::size_t mcy_n = (ny_tot + mch[1] - 1) / mch[1];
+                const std::size_t mcx_n = (nx_tot + mch[2] - 1) / mch[2];
+                const std::size_t m_cap = mask_cache ? mask_cache->max_cache_bytes() : 0;
+                const std::size_t m_elem_bytes = m_u8 ? 1u : 8u;
+                const std::size_t est_mchunk_bytes =
+                    std::max<std::size_t>(1u, mch[0] * mch[1] * mch[2] * m_elem_bytes);
+                const std::size_t max_wave_chunks =
+                    (m_cap > 0) ? std::max<std::size_t>(1u, (m_cap / 2u) / est_mchunk_bytes)
+                                : std::numeric_limits<std::size_t>::max();
+                for (std::size_t mzc = mcz0; mzc < mcz1; ++mzc) {
+                    const std::size_t rz0 = std::max(z_lo, mzc * mch[0]);
+                    const std::size_t rz1 = std::min(z_hi, (mzc + 1) * mch[0]);
+                    if (rz0 >= rz1) continue;
+                    std::vector<Shape> layer_chunks;
+                    for (std::size_t myc = 0; myc < mcy_n; ++myc) {
+                        const std::size_t ry0 = myc * mch[1];
+                        const std::size_t ry1 = std::min(ny_tot, ry0 + mch[1]);
+                        for (std::size_t mxc = 0; mxc < mcx_n; ++mxc) {
+                            const std::size_t rx0 = mxc * mch[2];
+                            const std::size_t rx1 = std::min(nx_tot, rx0 + mch[2]);
+                            if (region_has_active_cell(rz0, rz1, ry0, ry1, rx0, rx1)) {
+                                layer_chunks.push_back(Shape{mzc, myc, mxc});
+                            }
+                        }
+                    }
+                    if (layer_chunks.empty()) continue;
+                    for (std::size_t w0 = 0; w0 < layer_chunks.size(); w0 += max_wave_chunks) {
+                        const std::size_t w1 = std::min(layer_chunks.size(), w0 + max_wave_chunks);
+                        if (mask_cache) {
+                            if (w0 == 0 && w1 == layer_chunks.size()) {
+                                mask_cache->ensure_chunks(layer_chunks);
+                            } else {
+                                std::vector<Shape> sub_wave(
+                                    layer_chunks.begin() + static_cast<std::ptrdiff_t>(w0),
+                                    layer_chunks.begin() + static_cast<std::ptrdiff_t>(w1));
+                                mask_cache->ensure_chunks(sub_wave);
+                            }
+                        }
+                        detail::parallel_chunks(w1 - w0, 1, [&](std::size_t, std::size_t, std::size_t a, std::size_t b) {
+                            std::unique_ptr<ArrayReader> reader;
+                            std::vector<unsigned char> u8buf;
+                            for (std::size_t idx = a; idx < b; ++idx) {
+                                const auto& cc = layer_chunks[w0 + idx];
+                                const std::size_t rz0_c = std::max(z_lo, cc[0] * mch[0]);
+                                const std::size_t rz1_c = std::min(z_hi, (cc[0] + 1) * mch[0]);
+                                const std::size_t ry0_c = cc[1] * mch[1];
+                                const std::size_t ry1_c = std::min(ny_tot, ry0_c + mch[1]);
+                                const std::size_t rx0_c = cc[2] * mch[2];
+                                const std::size_t rx1_c = std::min(nx_tot, rx0_c + mch[2]);
+                                const std::size_t sy = ry1_c - ry0_c;
+                                const std::size_t sx = rx1_c - rx0_c;
+                                const std::size_t n = (rz1_c - rz0_c) * sy * sx;
+                                if (m_u8) {
+                                    u8buf.resize(n);
+                                    if (mask_cache) {
+                                        mask_cache->bytes(Shape{rz0_c, ry0_c, rx0_c}, Shape{rz1_c, ry1_c, rx1_c}, u8buf.data());
+                                    } else {
+                                        if (!reader) reader = std::make_unique<ArrayReader>(mask_path);
+                                        reader->bytes(Shape{rz0_c, ry0_c, rx0_c}, Shape{rz1_c, ry1_c, rx1_c}, u8buf.data());
+                                    }
+                                    bool any_nz = false;
+                                    for (unsigned char v : u8buf) {
+                                        if (v > 0) { any_nz = true; break; }
+                                    }
+                                    if (!any_nz) continue;
+                                    mark_region(rz0_c, rz1_c, ry0_c, ry1_c, rx0_c, rx1_c,
+                                                [&](std::size_t lz, std::size_t ly, std::size_t lx) noexcept {
+                                                    return u8buf[(lz * sy + ly) * sx + lx] > 0;
+                                                });
+                                } else {
+                                    if (!reader) {
+                                        reader = std::make_unique<ArrayReader>(mask_cache ? mask_cache->local_root() : mask_path);
+                                    }
+                                    const Array sub = mask_cache
+                                                          ? mask_cache->crop(Shape{rz0_c, ry0_c, rx0_c}, Shape{rz1_c, ry1_c, rx1_c}, *reader)
+                                                          : reader->crop(Shape{rz0_c, ry0_c, rx0_c}, Shape{rz1_c, ry1_c, rx1_c});
+                                    bool any_nz = false;
+                                    for (double v : sub.data) {
+                                        if (v > 0.0) { any_nz = true; break; }
+                                    }
+                                    if (!any_nz) continue;
+                                    mark_region(rz0_c, rz1_c, ry0_c, ry1_c, rx0_c, rx1_c,
+                                                [&](std::size_t lz, std::size_t ly, std::size_t lx) noexcept {
+                                                    return sub.data[(lz * sy + ly) * sx + lx] > 0.0;
+                                                });
+                                }
+                            }
+                        });
+                    }
+                }
+            } else {
+                for (std::size_t bi = 0; bi < slabs.size(); ++bi) {
+                    const auto [b0, b1] = slabs[bi];
+                    if (!region_has_active_cell(b0, b1, 0, ny_tot, 0, nx_tot)) continue;
+                    const Array mslab = load_crop(mask_path, {b0, 0, 0}, {b1, ny_tot, nx_tot});
+                    bool any_nz = false;
+                    for (double v : mslab.data) {
+                        if (v > 0.0) { any_nz = true; break; }
+                    }
+                    if (!any_nz) continue;
+                    mark_region(b0, b1, 0, ny_tot, 0, nx_tot,
+                                [&](std::size_t lz, std::size_t ly, std::size_t lx) noexcept {
+                                    return mslab.data[(lz * ny_tot + ly) * nx_tot + lx] > 0.0;
+                                });
+                }
+            }
+
+            Array cmask{{cZ, cY, cX}, std::vector<double>(cZ * cY * cX, 0.0), "<f8"};
+            for (std::size_t cz = 0; cz < nZ_c; ++cz) {
+                for (std::size_t cy = 0; cy < nY_c; ++cy) {
+                    const std::size_t row_off = (cz * nY_c + cy) * nX_c;
+                    for (std::size_t cx = 0; cx < nX_c; ++cx) {
+                        if (!cell_obs[row_off + cx].load(std::memory_order_relaxed)) continue;
+                        for (std::size_t dz = 0; dz < 2; ++dz) {
+                            for (std::size_t dy = 0; dy < 2; ++dy) {
+                                double* dst = cmask.data.data() + ((cz + dz) * cY + (cy + dy)) * cX + cx;
+                                dst[0] = 1.0;
+                                dst[1] = 1.0;
+                            }
+                        }
+                    }
+                }
+            }
+            return cmask;
+        };
+
+        auto downsample_coarse_mask = [&](const Array& cmask, std::size_t dec) -> Array {
+            if (cmask.data.empty()) return {};
+            const std::size_t cZ = cmask.shape[0];
+            const std::size_t cY = cmask.shape[1];
+            const std::size_t cX = cmask.shape[2];
+            const std::size_t nZ = (cZ + dec - 1) / dec;
+            const std::size_t nY = (cY + dec - 1) / dec;
+            const std::size_t nX = (cX + dec - 1) / dec;
+            Array out{{nZ, nY, nX}, std::vector<double>(nZ * nY * nX, 0.0), "<f8"};
+            if (nZ < 2 || nY < 2 || nX < 2) return out;
+            for (std::size_t cz = 0; cz + 1 < cZ; ++cz) {
+                const std::size_t dz_i = std::min(nZ - 2, cz / dec);
+                for (std::size_t cy = 0; cy + 1 < cY; ++cy) {
+                    const std::size_t dy_i = std::min(nY - 2, cy / dec);
+                    for (std::size_t cx = 0; cx + 1 < cX; ++cx) {
+                        bool full_obs = true;
+                        for (std::size_t a = 0; a < 2 && full_obs; ++a) {
+                            for (std::size_t b = 0; b < 2 && full_obs; ++b) {
+                                const double* mp = cmask.data.data() + ((cz + a) * cY + (cy + b)) * cX + cx;
+                                if (!(mp[0] > 0.0 && mp[1] > 0.0)) full_obs = false;
+                            }
+                        }
+                        if (!full_obs) continue;
+                        const std::size_t dx_i = std::min(nX - 2, cx / dec);
+                        for (std::size_t a = 0; a < 2; ++a) {
+                            for (std::size_t b = 0; b < 2; ++b) {
+                                double* op = out.data.data() + ((dz_i + a) * nY + (dy_i + b)) * nX + dx_i;
+                                op[0] = 1.0;
+                                op[1] = 1.0;
+                            }
+                        }
+                    }
+                }
+            }
+            return out;
         };
 
         if (batch_mode) {
@@ -19739,7 +20091,11 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                     lv_min = std::min(lv_min, lv);
                     lv_max = std::max(lv_max, lv);
                 }
-                Array cfield = build_coarse_field_indexed(lv_min, lv_max);
+                std::vector<std::uint8_t> coarse_active_cells;
+                Array cfield = build_coarse_field_indexed(lv_min, lv_max, &coarse_active_cells);
+                Array cmask = build_coarse_mask_dilated(coarse_stride, &coarse_active_cells);
+                coarse_active_cells.clear();
+                coarse_active_cells.shrink_to_fit();
 
                 auto build_coarse_geo = [&](std::size_t s) {
                     Geometry cg = field_geo;
@@ -19749,7 +20105,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 };
                 auto make_coarse_sn = [&](std::size_t s) {
                     SurfaceNetsOptions csn = sn_opt;
-                    csn.require_mask = false;
+                    csn.require_mask = (sn_opt.require_mask && !mask_path.empty());
                     csn.jump_guard_turns = 0.0;
                     csn.guide_smooth_sigma = sn_opt.guide_smooth_sigma > 0.0
                                                  ? (sn_opt.guide_smooth_sigma / static_cast<double>(s))
@@ -19779,6 +20135,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
 
                 // Lazily built 2x-decimated coarse field shared by any level exceeding 260k coarse vertices.
                 std::optional<Array> cfield_2x;
+                std::optional<Array> cmask_2x;
                 Geometry cgeo_2x;
                 SurfaceNetsOptions csn_2x;
                 auto ensure_cfield_2x = [&]() -> bool {
@@ -19791,6 +20148,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                             for (std::size_t x = 0; x < nX; ++x)
                                 cf2.data[(z * nY + y) * nX + x] = cfield.data[((z * 2) * cY + (y * 2)) * cX + (x * 2)];
                     cfield_2x.emplace(std::move(cf2));
+                    if (!cmask.data.empty()) cmask_2x.emplace(downsample_coarse_mask(cmask, 2));
                     cgeo_2x = build_coarse_geo(coarse_stride * 2);
                     csn_2x = make_coarse_sn(coarse_stride * 2);
                     return true;
@@ -19839,14 +20197,16 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                         ExtractedSurface c_ext;
                         const Array* cf_used = &cfield;
                         const Geometry* cg_used = &cgeo_base;
-                        if (!try_extract_surface_nets_nonempty(cfield, {}, cgeo_base, slot.level, csn_base, c_ext)) {
+                        if (!try_extract_surface_nets_nonempty(cfield, cmask, cgeo_base, slot.level, csn_base, c_ext)) {
                             slot.empty = true;
                             continue;
                         }
                         if (!requested_stride && c_ext.mesh.vertices.size() > 450'000 && ensure_cfield_2x()) {
                             cf_used = &(*cfield_2x);
                             cg_used = &cgeo_2x;
-                            if (!try_extract_surface_nets_nonempty(*cf_used, {}, *cg_used, slot.level, csn_2x, c_ext)) {
+                            static const Array kEmptyMask{};
+                            const Array& cm_used = cmask_2x ? *cmask_2x : kEmptyMask;
+                            if (!try_extract_surface_nets_nonempty(*cf_used, cm_used, *cg_used, slot.level, csn_2x, c_ext)) {
                                 slot.empty = true;
                                 continue;
                             }
@@ -19913,7 +20273,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                             static_cast<std::size_t>(std::ceil(
                                 (wave_max_iso_shift + std::max(max_lock_um, 60.0)) / std::max(field_geo.spacing[2], 1e-6))) + 2;
                         const bool load_stage2_mask = sn_opt.require_mask && !mask_path.empty();
-                        const bool use_sparse_field = !sn_opt.require_mask && fs::is_directory(field_path);
+                        const bool use_sparse_field =
+                            fs::is_directory(field_path) && (!load_stage2_mask || fs::is_directory(mask_path));
                         std::optional<std::pair<double, double>> wave_active_w_rng;
                         if (phase_cal_opt.enabled && use_sparse_field) {
                             double tb_lo = std::numeric_limits<double>::infinity();
@@ -19935,7 +20296,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                                 wave_active_w_rng = std::make_pair(tb_lo - margin, tb_hi + margin);
                             }
                         }
-                        std::optional<BrickSampler> field_slab, ct_slab, prob_slab;
+                        std::optional<BrickSampler> field_slab, mask_slab, ct_slab, prob_slab;
                         if (use_sparse_field) {
                             BrickSampler::BrickTransform field_xform;
                             if (phase_cal_opt.enabled) {
@@ -19946,6 +20307,9 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                                 };
                             }
                             field_slab.emplace(nullptr, field_path, field_geo, field_cache, 256, std::move(field_xform), 0);
+                            if (load_stage2_mask) {
+                                mask_slab.emplace(nullptr, mask_path, field_geo, mask_cache, 256);
+                            }
                         }
                         if (any_px_lock) {
                             ct_slab.emplace(evidence.ct, evidence.ct_path, evidence.ct_geometry, evidence.ct_cache);
@@ -20070,9 +20434,52 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                             std::sort(coords.begin(), coords.end());
                             return coords;
                         };
+                        auto collect_wave_mask_coords = [&](std::size_t bi) -> std::vector<Shape> {
+                            std::vector<Shape> coords;
+                            if (!mask_slab) return coords;
+                            const auto& ms_sh = mask_slab->shape();
+                            const auto& ms_bd = mask_slab->brick_dim();
+                            const double pad_m = std::max(max_lock_um, 60.0) + 45.0;
+                            std::unordered_set<std::uint64_t> seen;
+                            for (const auto& slot : wave) {
+                                if (slot.empty || slot.slab_pids_all[bi].empty()) continue;
+                                collect_slab_brick_coords(
+                                    slot.grid, slot.slab_pids_all[bi], ms_sh, ms_bd, field_geo,
+                                    pad_m, coords, seen, z_lo, z_hi);
+                            }
+                            std::sort(coords.begin(), coords.end());
+                            return coords;
+                        };
+                        const bool mask_chunks_match_bricks = [&]() noexcept -> bool {
+                            if (!mask_cache || !mask_slab) return true;
+                            const auto& cc = mask_cache->chunks();
+                            const auto& bd = mask_slab->brick_dim();
+                            return cc.size() == 3 && cc[0] == bd[0] && cc[1] == bd[1] && cc[2] == bd[2];
+                        }();
+                        auto collect_wave_mask_chunk_coords = [&](std::size_t bi,
+                                                                  const std::vector<Shape>& brick_coords) -> std::vector<Shape> {
+                            if (!mask_cache || mask_chunks_match_bricks) return brick_coords;
+                            std::vector<Shape> coords;
+                            const auto& cs = mask_cache->chunks();
+                            const auto& vs = mask_cache->shape();
+                            const double pad_m = std::max(max_lock_um, 60.0) + 45.0;
+                            std::unordered_set<std::uint64_t> seen;
+                            for (const auto& slot : wave) {
+                                if (slot.empty || slot.slab_pids_all[bi].empty()) continue;
+                                collect_slab_brick_coords(
+                                    slot.grid, slot.slab_pids_all[bi], {vs[0], vs[1], vs[2]},
+                                    {cs[0], cs[1], cs[2]}, field_geo, pad_m, coords, seen, z_lo, z_hi);
+                            }
+                            std::sort(coords.begin(), coords.end());
+                            return coords;
+                        };
                         if (use_sparse_field && field_cache && !active_slabs.empty()) {
                             auto f0 = collect_wave_field_coords(active_slabs[0]);
                             field_cache->prefetch_chunks(collect_wave_field_chunk_coords(active_slabs[0], f0));
+                        }
+                        if (use_sparse_field && mask_slab && mask_cache && !active_slabs.empty()) {
+                            auto m0 = collect_wave_mask_coords(active_slabs[0]);
+                            mask_cache->prefetch_chunks(collect_wave_mask_chunk_coords(active_slabs[0], m0));
                         }
                         if (any_px_lock && !active_slabs.empty()) {
                             const double look_pad = max_lock_um + 25.0;
@@ -20098,6 +20505,19 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                                     }
                                 }
                                 field_slab->warm_bricks(f_coords);
+                                if (mask_slab) {
+                                    auto m_coords = collect_wave_mask_coords(bi);
+                                    if (mask_cache) {
+                                        mask_cache->wait_prefetch();
+                                        mask_cache->ensure_chunks(collect_wave_mask_chunk_coords(bi, m_coords));
+                                        if (ai + 1 < active_slabs.size()) {
+                                            const std::size_t next_bi = active_slabs[ai + 1];
+                                            auto mn = collect_wave_mask_coords(next_bi);
+                                            mask_cache->prefetch_chunks(collect_wave_mask_chunk_coords(next_bi, mn));
+                                        }
+                                    }
+                                    mask_slab->warm_bricks(m_coords);
+                                }
                             } else {
                                 const Shape plo = slab_boxes[ai].lo;
                                 const Shape phi = slab_boxes[ai].hi;
@@ -20146,7 +20566,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                             }
                             field_warm_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - t_fw0).count();
                             const FieldView fv = use_sparse_field
-                                                     ? FieldView::from_sparse(*field_slab, z_lo, z_hi)
+                                                     ? FieldView::from_sparse(*field_slab, z_lo, z_hi,
+                                                                              mask_slab ? &(*mask_slab) : nullptr)
                                                      : FieldView::from_dense(b_field, b_geo);
 
                             // 2a. Newton 1x snap + vetoes for every active slot in this slab.
@@ -20206,6 +20627,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                         ct_vol.wait_prefetch();
                         prob_vol.wait_prefetch();
                         field_slab.reset();
+                        mask_slab.reset();
                         ct_slab.reset();
                         prob_slab.reset();
                     }
@@ -20380,7 +20802,11 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             std::size_t cZ = (nz_tot + coarse_stride - 1) / coarse_stride;
             std::size_t cY = (ny_tot + coarse_stride - 1) / coarse_stride;
             std::size_t cX = (nx_tot + coarse_stride - 1) / coarse_stride;
-            Array cfield = build_coarse_field_indexed(level, level);
+            std::vector<std::uint8_t> coarse_active_cells_s;
+            Array cfield = build_coarse_field_indexed(level, level, &coarse_active_cells_s);
+            Array cmask = build_coarse_mask_dilated(coarse_stride, &coarse_active_cells_s);
+            coarse_active_cells_s.clear();
+            coarse_active_cells_s.shrink_to_fit();
 
             auto build_coarse_geo = [&](std::size_t s) {
                 Geometry cg = field_geo;
@@ -20390,7 +20816,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             };
             auto make_coarse_sn = [&](std::size_t s) {
                 SurfaceNetsOptions csn = sn_opt;
-                csn.require_mask = false;
+                csn.require_mask = (sn_opt.require_mask && !mask_path.empty());
                 csn.jump_guard_turns = 0.0;  // enforced at full 1x resolution below
                 csn.guide_smooth_sigma = sn_opt.guide_smooth_sigma > 0.0
                                              ? (sn_opt.guide_smooth_sigma / static_cast<double>(s))
@@ -20416,7 +20842,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                     phase_lattice.scroll,
                     std::max(phase_lattice.scroll.tangent_step_um, phase_lattice.scroll.max_pitch_um));
             }
-            ExtractedSurface c_ext = extract_surface_nets(cfield, {}, cgeo, level, make_coarse_sn(coarse_stride));
+            ExtractedSurface c_ext = extract_surface_nets(cfield, cmask, cgeo, level, make_coarse_sn(coarse_stride));
             // Keep coarse 3D manifold inside the direct-Cholesky / GPU-VRAM sweet spot even on wide outer turns.
             if (!requested_stride && c_ext.mesh.vertices.size() > 450'000 && cZ >= 12 && cY >= 32 && cX >= 32) {
                 const std::size_t dec = (c_ext.mesh.vertices.size() > 1'040'000 && cZ >= 18 && cY >= 48 && cX >= 48) ? 3 : 2;
@@ -20429,12 +20855,15 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                         for (std::size_t x = 0; x < nX; ++x)
                             cfield2.data[(z * nY + y) * nX + x] =
                                 cfield.data[((z * dec) * cY + (y * dec)) * cX + (x * dec)];
+                Array cmask2 = downsample_coarse_mask(cmask, dec);
                 cfield = std::move(cfield2);
+                cmask = std::move(cmask2);
                 cZ = nZ; cY = nY; cX = nX;
                 coarse_stride *= dec;
                 cgeo = build_coarse_geo(coarse_stride);
-                c_ext = extract_surface_nets(cfield, {}, cgeo, level, make_coarse_sn(coarse_stride));
+                c_ext = extract_surface_nets(cfield, cmask, cgeo, level, make_coarse_sn(coarse_stride));
             }
+            cmask = Array{};
 
             actual_stride = coarse_stride;
             // Optional anatomical fibre check on coarse mesh when fibres are supplied.
@@ -20518,7 +20947,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 if (!slab_pids_all[bi].empty()) active_slabs_single.push_back(bi);
             }
             const bool load_stage2_mask_s = sn_opt.require_mask && !mask_path.empty();
-            const bool use_sparse_field_s = !sn_opt.require_mask && fs::is_directory(field_path);
+            const bool use_sparse_field_s =
+                fs::is_directory(field_path) && (!load_stage2_mask_s || fs::is_directory(mask_path));
             std::optional<std::pair<double, double>> single_active_w_rng;
             if (phase_cal_opt.enabled && use_sparse_field_s) {
                 const double lock_turns = std::isfinite(sl_opt.max_shift_sheets)
@@ -20531,7 +20961,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                                       std::max(lock_turns, 1.0);
                 single_active_w_rng = std::make_pair(target_base - margin, target_base + margin);
             }
-            std::optional<BrickSampler> field_slab_s;
+            std::optional<BrickSampler> field_slab_s, mask_slab_s;
             if (use_sparse_field_s) {
                 BrickSampler::BrickTransform field_xform_s;
                 if (phase_cal_opt.enabled) {
@@ -20542,6 +20972,9 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                     };
                 }
                 field_slab_s.emplace(nullptr, field_path, field_geo, field_cache, 256, std::move(field_xform_s), 0);
+                if (load_stage2_mask_s) {
+                    mask_slab_s.emplace(nullptr, mask_path, field_geo, mask_cache, 256);
+                }
             }
             struct SingleSlabBox {
                 Shape lo{0, 0, 0};
@@ -20630,9 +21063,44 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 std::sort(coords.begin(), coords.end());
                 return coords;
             };
+            auto collect_single_mask_coords = [&](std::size_t bi) -> std::vector<Shape> {
+                std::vector<Shape> coords;
+                if (!mask_slab_s) return coords;
+                const auto& ms_sh = mask_slab_s->shape();
+                const auto& ms_bd = mask_slab_s->brick_dim();
+                const double pad_m = std::max(max_lock_um, 60.0) + 45.0;
+                std::unordered_set<std::uint64_t> seen;
+                collect_slab_brick_coords(grid, slab_pids_all[bi], ms_sh, ms_bd, field_geo,
+                                          pad_m, coords, seen, z_lo, z_hi);
+                std::sort(coords.begin(), coords.end());
+                return coords;
+            };
+            const bool mask_chunks_match_bricks_s = [&]() noexcept -> bool {
+                if (!mask_cache || !mask_slab_s) return true;
+                const auto& cc = mask_cache->chunks();
+                const auto& bd = mask_slab_s->brick_dim();
+                return cc.size() == 3 && cc[0] == bd[0] && cc[1] == bd[1] && cc[2] == bd[2];
+            }();
+            auto collect_single_mask_chunk_coords = [&](std::size_t bi,
+                                                        const std::vector<Shape>& brick_coords) -> std::vector<Shape> {
+                if (!mask_cache || mask_chunks_match_bricks_s) return brick_coords;
+                std::vector<Shape> coords;
+                const auto& cs = mask_cache->chunks();
+                const auto& vs = mask_cache->shape();
+                const double pad_m = std::max(max_lock_um, 60.0) + 45.0;
+                std::unordered_set<std::uint64_t> seen;
+                collect_slab_brick_coords(grid, slab_pids_all[bi], {vs[0], vs[1], vs[2]},
+                                          {cs[0], cs[1], cs[2]}, field_geo, pad_m, coords, seen, z_lo, z_hi);
+                std::sort(coords.begin(), coords.end());
+                return coords;
+            };
             if (use_sparse_field_s && field_cache && !active_slabs_single.empty()) {
                 auto f0 = collect_single_field_coords(active_slabs_single[0]);
                 field_cache->prefetch_chunks(collect_single_field_chunk_coords(active_slabs_single[0], f0));
+            }
+            if (use_sparse_field_s && mask_slab_s && mask_cache && !active_slabs_single.empty()) {
+                auto m0 = collect_single_mask_coords(active_slabs_single[0]);
+                mask_cache->prefetch_chunks(collect_single_mask_chunk_coords(active_slabs_single[0], m0));
             }
             if (do_px_lock && !active_slabs_single.empty()) {
                 const double look_pad = max_lock_um + 25.0;
@@ -20658,6 +21126,19 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                         }
                     }
                     field_slab_s->warm_bricks(f_coords);
+                    if (mask_slab_s) {
+                        auto m_coords = collect_single_mask_coords(bi);
+                        if (mask_cache) {
+                            mask_cache->wait_prefetch();
+                            mask_cache->ensure_chunks(collect_single_mask_chunk_coords(bi, m_coords));
+                            if (ai + 1 < active_slabs_single.size()) {
+                                const std::size_t next_bi = active_slabs_single[ai + 1];
+                                auto mn = collect_single_mask_coords(next_bi);
+                                mask_cache->prefetch_chunks(collect_single_mask_chunk_coords(next_bi, mn));
+                            }
+                        }
+                        mask_slab_s->warm_bricks(m_coords);
+                    }
                 } else {
                     const Shape plo = single_boxes[ai].lo;
                     const Shape phi = single_boxes[ai].hi;
@@ -20696,7 +21177,8 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                 }
                 field_warm_s += std::chrono::duration<double>(std::chrono::steady_clock::now() - t_fw0).count();
                 const FieldView fv = use_sparse_field_s
-                                         ? FieldView::from_sparse(*field_slab_s, z_lo, z_hi)
+                                         ? FieldView::from_sparse(*field_slab_s, z_lo, z_hi,
+                                                                  mask_slab_s ? &(*mask_slab_s) : nullptr)
                                          : FieldView::from_dense(b_field, b_geo);
 
                 const auto& slab_pids = slab_pids_all[bi];
@@ -20772,6 +21254,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
             ct_vol.wait_prefetch();
             prob_vol.wait_prefetch();
             field_slab_s.reset();
+            mask_slab_s.reset();
             ct_slab.reset();
             prob_slab.reset();
 

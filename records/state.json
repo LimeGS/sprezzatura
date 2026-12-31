@@ -11461,5 +11461,25 @@
       "pherc1447_turn_m98_e2e": "PASS (grid_shape=[13658,4947], covered_pixels=37206947, faces=419654, pruned_bridge_faces=0, flipped_faces=0, bisected_charts=0, uv_overlap_detected=false, converged=true, iters=247, anderson_accepted=224, stretch_median=0.0523, stretch_p95=0.3575, ortho_error_deg_p95=13.04, ct_gain_mean=21.14, neg_edges=55953->3)"
     },
     "physical_acceptance": false
+  },
+  "turn_slim_coarse_mask_and_normal_clamped_smooth": {
+    "branch": "feat/elbow-mask-and-normal-clamped-smooth",
+    "baseline": "cd8b3a5d12273d9405e903830d4bffc5dd8c3b24",
+    "scope": "Clamp normal displacement during post-refinement masked Gaussian XYZ smoothing (grid_smooth_max_normal_um) while keeping tangential smoothing, enforce require_mask in turn-slim coarse_stride > 1 via 1-cell dilated coarse mask with max_cache_bytes/2 wave-bounded remote chunk reads and exact s==1 slab copy, and keep Zarr require_mask on the low-RAM sparse Stage-2 FieldView::sparse_mask path.",
+    "files": [
+      "engine/include/wf/sheet_extract.hpp",
+      "engine/src/workflow/sheet_extract.cpp",
+      "engine/tests/sheet_extract.cpp",
+      "docs/guides/surfaces/native-sheet-extract.md"
+    ],
+    "verification": {
+      "build": "PASS (Release + CUDA, -DWF_WERROR=ON, 0 warnings)",
+      "targeted_ctest": "PASS (7/7: field-solver, workflow-arrays, workflow-fetch, workflow-mesh, workflow-slim_cpu, workflow-sheet_extract incl. control19f/control19g in 25.03s, workflow-surface_cuda)",
+      "spec_and_docs": "PASS (spec-check, spec-selftest 20/20, docs-check, docs-audit, bench-check: 0 errors)",
+      "independent_diff_review": "PASS (385fc97a-a55b-4dd5-b261-ad1e1d947e4e)",
+      "pherc1447_turn_m98_v4_e2e": "PASS (solid CT>0 r=2-dilated envelope mask, coarse_stride=16, sigma_px=5.0, max_normal_um=10.0, grid_shape=[13246,5187], covered_pixels=36542062, ct_eq0_dome_pixels=810 vs 1002365 (-99.92%), max_seam=0.0, faces=410268, pruned_bridge_faces=0, flipped_faces=0, bisected_charts=0, uv_overlap_detected=false, converged=true, iters=172, anderson_accepted=236, stretch_median=0.0451, stretch_p95=0.3116, ortho_error_deg_p95=10.76, aspect_error_p95=0.2003, normal_clamped_pixels=9106099, displacement_um_p95=13.20, ct_gain_mean=15.88)"
+    },
+    "dataset_note": "shared/observed.zarr is a ~4.5-voxel papyrus shell (49% zeros in inter-turn air gaps), not an outer scan-envelope mask; do not pass it with require_mask=true.",
+    "physical_acceptance": false
   }
 }

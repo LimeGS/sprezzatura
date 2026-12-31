@@ -7,15 +7,18 @@
 #include "wf/volume_source.hpp"
 
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
 #include <fstream>
 #include <iostream>
 #include <limits>
 #include <map>
 #include <stdexcept>
+#include <sys/stat.h>
 #include <thread>
 
 namespace {
@@ -1072,6 +1075,190 @@ void test(const Path& base) {
                       "staged Zarr v3 fetch crop mismatch");
                 // Offline re-verification of staged Zarr v3 directory succeeds!
                 fetch_zarr(v3_manifest, v3_out, false);
+            }
+
+            // In-memory LRU index & byte counter regression test:
+            // - Startup seeding on a 2,500-chunk pre-populated disk cache
+            // - O(1) MRU promotion on cache hit without utimensat
+            // - Concurrent eviction under 8 reader threads calling bytes()
+            // - max_cache_bytes enforcement, pinned chunk survival, metadata preservation
+            // - O(1) eviction scaling (N=100 vs N=2,500) so reverting to O(N log N) scan fails
+            {
+                using Clock = std::chrono::steady_clock;
+                constexpr std::size_t CHUNK_BYTES = 8;
+                constexpr std::size_t TOTAL_CHUNKS = 3000;
+                constexpr std::size_t LARGE_N = 2500;
+                constexpr std::size_t SMALL_N = 100;
+                constexpr std::size_t SCALE_ITERS = 20;
+
+                const std::string lru_meta =
+                    R"({"zarr_format":3,"node_type":"array","shape":[2,2,6000],"data_type":"uint8",)"
+                    R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[2,2,2]}},)"
+                    R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+                    R"("codecs":[{"name":"bytes","configuration":{"endian":"little"}}],"fill_value":0})";
+
+                auto chunk_byte_val = [](std::size_t cx) -> unsigned char {
+                    return static_cast<unsigned char>((cx % 250) + 1);
+                };
+                auto make_lru_transport = [&](const std::string& meta_str) -> detail::StatusBatchTransport {
+                    return [meta_str, chunk_byte_val](const std::vector<detail::FetchRequest>& reqs,
+                                                      const detail::StatusBatchSink& sink) {
+                        for (const auto& r : reqs) {
+                            if (r.key == "zarr.json") {
+                                sink(r.key, detail::FetchResponse{200, meta_str});
+                            } else if (r.key.starts_with("c/0/0/")) {
+                                const std::size_t cx = std::stoull(r.key.substr(6));
+                                sink(r.key, detail::FetchResponse{
+                                                200, std::string(CHUNK_BYTES, static_cast<char>(chunk_byte_val(cx)))});
+                            } else {
+                                sink(r.key, detail::FetchResponse{404, {}});
+                            }
+                        }
+                    };
+                };
+                const auto lru_tr = make_lru_transport(lru_meta);
+
+                auto prepopulate_cache = [&](const Path& cache_dir, const std::string& url, std::size_t n_chunks) {
+                    RemoteZarrOptions init_opt;
+                    init_opt.url = url;
+                    init_opt.cache_dir = cache_dir;
+                    init_opt.online = true;
+                    init_opt.max_cache_bytes = 0;
+                    ZarrCache init_zc(init_opt, lru_tr);
+                    const Path chunk_dir = init_zc.local_root() / "c/0/0";
+                    fs::create_directories(chunk_dir);
+                    const std::time_t base_sec = 1'700'000'000;
+                    for (std::size_t i = 0; i < n_chunks; ++i) {
+                        const Path p = chunk_dir / std::to_string(i);
+                        write(p, std::string(CHUNK_BYTES, static_cast<char>(chunk_byte_val(i))));
+                        struct timespec ts[2]{};
+                        ts[0].tv_sec = base_sec + static_cast<std::time_t>(i);
+                        ts[1].tv_sec = base_sec + static_cast<std::time_t>(i);
+                        (void)::utimensat(AT_FDCWD, p.c_str(), ts, AT_SYMLINK_NOFOLLOW);
+                    }
+                    // Also place an .absent marker to verify internal dirs are never counted or evicted.
+                    const Path abs_dir = init_zc.local_root() / ".absent/c/0/0";
+                    fs::create_directories(abs_dir);
+                    write(abs_dir / std::to_string(TOTAL_CHUNKS - 1), "");
+                    return init_zc.local_root();
+                };
+
+                auto disk_chunk_bytes = [](const Path& local_root) -> std::size_t {
+                    std::size_t total = 0;
+                    for (auto it = fs::recursive_directory_iterator(local_root);
+                         it != fs::recursive_directory_iterator(); ++it) {
+                        const Path rel = it->path().lexically_relative(local_root);
+                        if (rel.empty()) continue;
+                        const std::string top = rel.begin()->string();
+                        if (top == ".staging" || top == ".absent" || top == ".shard_idx" ||
+                            top == ".remote_zarr.json" || top == "zarr.json" || top == ".zarray") {
+                            if (it->is_directory()) it.disable_recursion_pending();
+                            continue;
+                        }
+                        if (it->is_regular_file()) total += static_cast<std::size_t>(it->file_size());
+                    }
+                    return total;
+                };
+
+                const std::string large_url =
+                    "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/test/lru_large.zarr";
+                const Path large_dir = base / "zarr_lru_large";
+                const Path large_root = prepopulate_cache(large_dir, large_url, LARGE_N);
+
+                RemoteZarrOptions large_opt;
+                large_opt.url = large_url;
+                large_opt.cache_dir = large_dir;
+                large_opt.online = true;
+                large_opt.max_cache_bytes = LARGE_N * CHUNK_BYTES;
+                ZarrCache zc_large(large_opt, lru_tr);
+
+                // Promote oldest chunk c/0/0/0 to MRU via a cache hit, then fetch c/0/0/2500.
+                std::vector<unsigned char> hit_buf(CHUNK_BYTES, 0);
+                zc_large.bytes({0, 0, 0}, {2, 2, 2}, hit_buf.data());
+                check(hit_buf[0] == chunk_byte_val(0), "LRU pre-populated hit read wrong value");
+                zc_large.ensure_crop({0, 0, LARGE_N * 2}, {2, 2, (LARGE_N + 1) * 2});
+                check(fs::exists(large_root / "c/0/0/0"), "MRU-promoted chunk c/0/0/0 was erroneously evicted");
+                check(!fs::exists(large_root / "c/0/0/1"), "Oldest unpinned chunk c/0/0/1 was not evicted");
+                check(fs::exists(large_root / "c/0/0" / std::to_string(LARGE_N)), "Newly downloaded chunk missing");
+                check(fs::exists(large_root / "zarr.json") &&
+                          fs::exists(large_root / ".absent/c/0/0" / std::to_string(TOTAL_CHUNKS - 1)),
+                      "Metadata or .absent marker was modified by LRU eviction");
+
+                // Concurrent 8-thread bytes() readers + writer triggering 40 evictions.
+                constexpr int N_READERS = 8;
+                constexpr std::size_t HOT_BASE = 20;
+                std::atomic<bool> stop_readers{false};
+                std::atomic<bool> reader_failed{false};
+                std::atomic<std::size_t> reader_ops{0};
+                std::vector<std::thread> readers;
+                for (int t = 0; t < N_READERS; ++t) {
+                    readers.emplace_back([&, t]() {
+                        try {
+                            const std::size_t cx = HOT_BASE + static_cast<std::size_t>(t);
+                            const unsigned char expected = chunk_byte_val(cx);
+                            std::vector<unsigned char> buf(CHUNK_BYTES, 0);
+                            while (!stop_readers.load(std::memory_order_relaxed)) {
+                                zc_large.bytes({0, 0, cx * 2}, {2, 2, (cx + 1) * 2}, buf.data());
+                                if (buf[0] != expected) {
+                                    reader_failed.store(true);
+                                    return;
+                                }
+                                reader_ops.fetch_add(1, std::memory_order_relaxed);
+                            }
+                        } catch (...) {
+                            reader_failed.store(true);
+                        }
+                    });
+                }
+                std::size_t next_cx = LARGE_N + 1;
+                for (std::size_t i = 0; i < 40; ++i, ++next_cx) {
+                    zc_large.ensure_crop({0, 0, next_cx * 2}, {2, 2, (next_cx + 1) * 2});
+                }
+                stop_readers.store(true, std::memory_order_relaxed);
+                for (auto& th : readers) th.join();
+                check(!reader_failed.load() && reader_ops.load() > 0,
+                      "Concurrent 8-thread bytes() reader failed during large-cache LRU eviction");
+                check(disk_chunk_bytes(large_root) <= large_opt.max_cache_bytes,
+                      "On-disk cache exceeded opt.max_cache_bytes after concurrent eviction");
+                for (int t = 0; t < N_READERS; ++t) {
+                    check(fs::exists(large_root / "c/0/0" / std::to_string(HOT_BASE + static_cast<std::size_t>(t))),
+                          "Actively read hot/pinned chunk did not survive concurrent eviction");
+                }
+
+                // O(1) eviction scaling check: compare pure deferred eviction latency at N=100 vs N=2,500.
+                const std::string small_url =
+                    "https://huggingface.co/datasets/LimeGS/PHerc.1447-winding-field/resolve/main/test/lru_small.zarr";
+                const Path small_dir = base / "zarr_lru_small";
+                (void)prepopulate_cache(small_dir, small_url, SMALL_N);
+                RemoteZarrOptions small_opt;
+                small_opt.url = small_url;
+                small_opt.cache_dir = small_dir;
+                small_opt.online = true;
+                small_opt.max_cache_bytes = SMALL_N * CHUNK_BYTES;
+                ZarrCache zc_small(small_opt, lru_tr);
+
+                auto measure_pure_evict_us = [&](ZarrCache& zc, std::size_t start_cx) -> double {
+                    double total_us = 0.0;
+                    for (std::size_t i = 0; i < SCALE_ITERS; ++i) {
+                        const std::size_t cx = start_cx + i;
+                        const Shape lo{0, 0, cx * 2};
+                        const Shape hi{2, 2, (cx + 1) * 2};
+                        zc.prefetch_crop(lo, hi);
+                        zc.wait_prefetch();
+                        const auto t0 = Clock::now();
+                        zc.ensure_crop(lo, hi);
+                        const auto t1 = Clock::now();
+                        total_us += std::chrono::duration<double, std::micro>(t1 - t0).count();
+                    }
+                    return total_us / static_cast<double>(SCALE_ITERS);
+                };
+
+                const double small_us = measure_pure_evict_us(zc_small, SMALL_N);
+                const double large_us = measure_pure_evict_us(zc_large, next_cx);
+                check(disk_chunk_bytes(large_root) <= large_opt.max_cache_bytes,
+                      "On-disk cache exceeded opt.max_cache_bytes after deferred eviction scaling check");
+                check(large_us < 2000.0 && large_us < std::max(small_us * 8.0, 1000.0),
+                      "ZarrCache LRU eviction did not scale in O(1) (possible full directory scan under io_mu)");
             }
         }
     }

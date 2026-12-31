@@ -1,6 +1,6 @@
 # Standalone scientific workflow
 
-This private C++20 product processes calibrated CT volumes or numerical
+This open-source C++20 tool processes calibrated CT volumes or numerical
 inputs on a local POSIX filesystem. It includes its own readers, numerical
 operators, stage coordinator, command-line interface and local MCP server.
 Reconstruction, verification and export run without an interpreter.

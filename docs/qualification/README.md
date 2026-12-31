@@ -1,6 +1,6 @@
 # Research status and qualification
 
-**Private research candidate. Hold production.** No release has production qualification.
+**Research software. Hold production.** No release has production qualification.
 Use this page to separate documentation currency, test evidence and deployment decisions.
 
 | Decision | Authority |

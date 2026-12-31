@@ -2,7 +2,7 @@
 
 > **For agentic workers:** Use executing-plans inline and test-driven-development. Preserve all existing dirty work and leave changes uncommitted/unpushed.
 
-**Goal:** Fully usable authenticated Studio MCP at `https://gpu-1:8800/mcp`, configured and tested in this OpenCode installation.
+**Goal:** Fully usable authenticated Studio MCP at `https://<studio-host>:8800/mcp`, configured and tested in this OpenCode installation.
 **Architecture:** Official SDK transport plus generated OpenAPI tool catalog and same-app ASGI delegation. Existing REST dependencies remain the authority for authorization and scientific rules.
 **Tech Stack:** Existing FastAPI/httpx, official `mcp` 1.x SDK, pytest, Caddy TLS, OpenCode remote MCP.
 **Spec:** `docs/superpowers/specs/2026-11-12-studio-mcp-design.md`.
@@ -29,7 +29,7 @@ Files: new `services/api/studio_api/mcp_server.py`, `main.py`, `settings.py`, `p
 Files: README MCP usage/security/binary instructions; operational evidence under `.superpowers/sdd/2026-11-12-studio-mcp/`.
 - [x] Document tool discovery, permissions, errors, binary limits, TLS and OpenCode setup without secrets.
 - [x] Verify build/typecheck and whitespace; independent fresh-context review of only this delta, fix Important/Critical with RED→GREEN.
-- [x] Build matching candidate and isolated dependency environment; smoke-test on gpu-1 before rollout.
+- [x] Build matching candidate and isolated dependency environment; smoke-test on self-hosted Linux runner before rollout.
 
 ## Task 3: HTTPS and real OpenCode validation
 - [x] Back up production config/state, check no active jobs, activate versioned backend with rollback and preserve worker/CLI environments.

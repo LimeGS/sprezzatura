@@ -14,6 +14,7 @@ using Strings = std::initializer_list<std::string>;
 
 namespace {
 constexpr auto guard = "./.github/actions/runner-guard";
+constexpr auto ubuntu_deps = "./.github/actions/ubuntu-deps";
 std::string context;
 
 void require(bool valid, const std::string& message) {
@@ -35,7 +36,7 @@ void excludes(const std::string& text, Strings probes) {
         require(text.find(probe) == std::string::npos, "unexpected " + probe);
 }
 
-std::string steps(const Json& list) {
+std::string steps(const Json& list, bool allow_local_deps = false) {
     static const std::regex pinned(R"(^actions/[-\w/]+@[a-f0-9]{40}$)");
     static const std::regex forbidden(R"(\bsudo\b|apt-get|--with-deps)");
     static const std::regex expression(R"(\$\{\{.*?\}\})");
@@ -44,7 +45,8 @@ std::string steps(const Json& list) {
     for (const auto& step : list) {
         if (step.contains("uses")) {
             const auto action = step.at("uses").get<std::string>();
-            require(action == guard || std::regex_match(action, pinned), "unpinned action: " + action);
+            const bool local_ok = action == guard || (allow_local_deps && action == ubuntu_deps);
+            require(local_ok || std::regex_match(action, pinned), "unpinned action: " + action);
         }
         if (step.contains("run")) {
             const auto command = step.at("run").get<std::string>();
@@ -75,14 +77,21 @@ void job(const std::string& name, const Json& config) {
     const auto timeout = config.at("timeout-minutes").get<std::string>();
     static const std::regex positive("[1-9][0-9]*");
     require(std::regex_match(timeout, positive), "invalid timeout");
-    const auto predicate = config.at("if").get<std::string>();
-    includes(predicate, {"github.repository == 'LimeGS/sprezzatura'", "github.event.repository.private"});
-    if (name != "fast") includes(predicate, {"github.ref == 'refs/heads/main'"});
+    const auto predicate = config.value("if", std::string{});
+    excludes(predicate, {"github.event.repository.private"});
+    if (name == "fast") {
+        excludes(predicate, {"head.repo.full_name"});
+    } else if (name == "proofs-and-bridges") {
+        includes(predicate, {"github.repository == 'LimeGS/sprezzatura'", "github.ref == 'refs/heads/main'"});
+    } else {
+        includes(predicate, {"github.repository == 'LimeGS/sprezzatura'", "github.ref == 'refs/heads/main'"});
+    }
     if (name != "site")
         require(config.value("permissions", Json{{"contents", "read"}}) == Json{{"contents", "read"}},
                 "unexpected job permissions");
     const auto& list = config.at("steps");
-    const auto commands = steps(list);
+    const bool hosted = name != "hardware" && name != "preflight" && name != "native-arm64";
+    const auto commands = steps(list, hosted);
     const auto& checkout = list.at(0);
     const auto& setup = list.at(1);
     require(checkout.at("uses").get<std::string>().starts_with("actions/checkout@") &&
@@ -90,19 +99,26 @@ void job(const std::string& name, const Json& config) {
     if (name == "native-arm64") {
         require(config.at("runs-on") == Json::array({"self-hosted", "macOS", "ARM64", "sprezzatura-ci"}),
                 "unexpected Mac runner");
-        includes(predicate, {"vars.SPREZZATURA_MACOS_READY == 'true'", "inputs.target == 'macos'"});
+        includes(predicate, {"github.event_name == 'workflow_dispatch'",
+                             "vars.SPREZZATURA_MACOS_READY == 'true'", "inputs.target == 'macos'"});
         return;
     }
-    require(config.at("runs-on") == Json::array({"self-hosted", "linux", "x64", "gpu-1", "sprezzatura-ci"}),
-            "unexpected Linux runner");
-    require(setup.at("uses") == guard, "missing runner guard");
-    const bool docker = name == "pilot" || name == "installed-science" || name == "preflight";
-    require(setup.value("with", Json::object()).value("docker", "false") == (docker ? "true" : "false"),
-            "wrong Docker guard");
-    if (name == "preflight")
-        includes(predicate, {"github.event_name == 'workflow_dispatch'", "inputs.target == 'preflight'"});
-    else
-        includes(predicate, {"vars.SPREZZATURA_CI_READY == 'true'"});
+    if (!hosted) {
+        require(config.at("runs-on") == Json::array({"self-hosted", "linux", "x64", "gpu-1", "sprezzatura-ci"}),
+                "unexpected Linux runner");
+        require(setup.at("uses") == guard, "missing runner guard");
+        const bool docker = name == "preflight";
+        require(setup.value("with", Json::object()).value("docker", "false") == (docker ? "true" : "false"),
+                "wrong Docker guard");
+        includes(predicate, {"github.event_name == 'workflow_dispatch'"});
+        if (name == "preflight")
+            includes(predicate, {"inputs.target == 'preflight'"});
+        else
+            includes(predicate, {"vars.SPREZZATURA_CI_READY == 'true'", "inputs.reviewed_sha == github.sha"});
+        return;
+    }
+    require(config.at("runs-on") == "ubuntu-latest", "expected ubuntu-latest runner");
+    require(setup.at("uses") == ubuntu_deps, "missing ubuntu-deps action");
     if (name == "fast" || name == "site")
         includes(commands, {"python -m pip install --require-hashes -r docs/requirements.txt",
                             "make docs-ste PYTHON=python", "npm ci --prefix tools/docs-ui --ignore-scripts",
@@ -111,11 +127,8 @@ void job(const std::string& name, const Json& config) {
         require(config.at("permissions") == Json{{"contents", "read"}, {"pages", "write"}, {"id-token", "write"}} &&
                 config.at("environment").at("name") == "github-pages" &&
                 list.back().at("if") == "vars.SPREZZATURA_PAGES_READY == 'true'", "unsafe Pages deployment");
-    } else if (name == "hardware") {
-        includes(predicate, {"inputs.reviewed_sha == github.sha"});
     } else if (name == "fast") {
-        includes(predicate, {"github.event.pull_request.head.repo.full_name == github.repository"});
-        require(std::stoul(timeout) <= 15, "fast budget exceeded");
+        require(std::stoul(timeout) <= 30, "fast budget exceeded");
         includes(commands, {"make -j4 docs-audit build/repo/specs pilot-tools\n",
             "make check-fast", "make docs-check", "make docs-browser-test", "-DCMAKE_BUILD_TYPE=Release",
             "-DWF_WERROR=ON", "-DWF_WORKFLOW=OFF", "-DWF_CT=ON", "-DWF_NN=ON",
@@ -153,7 +166,11 @@ void workflow(const Json& docs, const std::string& name, Strings events, Strings
         require(on.at("push").at("branches") == Json::array({"main"}), "unexpected push branches");
     require(doc.at("permissions") == Json{{"contents", "read"}}, "workflow permissions");
     const auto& concurrency = doc.at("concurrency");
-    includes(concurrency.at("group"), {"sprezzatura-gpu-1"});
+    if (name == "gpu-qualification") {
+        includes(concurrency.at("group"), {"sprezzatura-gpu-1"});
+    } else {
+        includes(concurrency.at("group"), {"sprezzatura-"});
+    }
     if (name == "ci-fast") {
         includes(concurrency.at("group"), {"pull_request.number || github.ref"});
         require(concurrency.at("cancel-in-progress") == "true", "fast cancellation");
@@ -203,7 +220,7 @@ void pins(const char* file) {
 int main(int argc, char** argv) try {
     if (argc != 2) return 2;
     const auto docs = Json::parse(std::cin);
-    keys(docs, {"migration", "lean-pilot", "gpu-qualification", "ci-fast", "pages", "action"});
+    keys(docs, {"migration", "lean-pilot", "gpu-qualification", "ci-fast", "pages", "action", "ubuntu-deps"});
     workflow(docs, "migration", {"schedule", "workflow_dispatch"},
              {"preflight", "native-sanitizers", "cpp", "pilot", "studio-web", "installed-science", "native-arm64"});
     workflow(docs, "lean-pilot", {"workflow_call", "schedule", "workflow_dispatch"}, {"proofs-and-bridges"});
@@ -222,6 +239,20 @@ int main(int argc, char** argv) try {
     const auto& action = docs.at("action").at("runs").at("steps");
     steps(action);
     includes(action.at(0).at("run"), {"bash tools/ci/ci_runner.sh --docker"});
+    context = ubuntu_deps;
+    const auto& deps_action = docs.at("ubuntu-deps").at("runs").at("steps");
+    static const std::regex pinned(R"(^actions/[-\w/]+@[a-f0-9]{40}$)");
+    for (const auto& step : deps_action) {
+        if (step.contains("uses")) {
+            const auto u = step.at("uses").get<std::string>();
+            require(std::regex_match(u, pinned), "unpinned action: " + u);
+        }
+        if (step.contains("run")) {
+            static const std::regex expression(R"(\$\{\{.*?\}\})");
+            const auto cmd = step.at("run").get<std::string>();
+            std::cout << std::regex_replace(cmd, expression, "placeholder") << '\0';
+        }
+    }
     pins(argv[1]);
     return !std::cout.flush();
 } catch (const std::exception& error) {

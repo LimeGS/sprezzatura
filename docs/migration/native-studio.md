@@ -36,7 +36,7 @@
   jobs require [explicit authorization](qualification.md) for the reviewed
   revision and physical device indices.
 
-## Private Linux CPU pilot
+## Isolated Linux CPU pilot
 
 Use a clean x86-64 checkout, Bash, jq, a Release build with CT and workflow enabled
 and CUDA disabled, the locked Studio environment, Chromium and Docker Compose.

@@ -65,7 +65,7 @@ Run `make docs-serve` to serve the existing build on this computer.
 Open `http://127.0.0.1:8735/`. If port 8735 is busy, use `PORT=8736`.
 Press Ctrl+C to stop the server. Rebuild after a source change.
 
-If CI is active, the [Pages workflow](../.github/workflows/pages.yml) starts this build on gpu-1 after a push to main.
+If CI is active, the [Pages workflow](../.github/workflows/pages.yml) runs this build on GitHub-hosted `ubuntu-latest` after a push to main.
 It uploads the site artifact. Deployment requires `SPREZZATURA_PAGES_READY=true`.
 
 ## Shared conventions

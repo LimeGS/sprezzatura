@@ -1,6 +1,6 @@
 # Specification migration audit
 
-**14 December 2026 · Private integration repository.** The specification review covers the seven domains in the [register](specification.md).
+**14 December 2026 · Initial repository audit.** The specification review covers the seven domains in the [register](specification.md).
 Release qualification remains open at P01. Use the [release procedure](migration/qualification.md#release-evidence) to assess a candidate.
 
 ## Baseline and disposition

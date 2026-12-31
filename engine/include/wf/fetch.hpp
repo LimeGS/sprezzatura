@@ -5,10 +5,14 @@
 /// Guide: docs/guides/field/native-fetch.md
 
 #include "wf/workflow.hpp"
+#include <chrono>
 #include <cstddef>
 #include <functional>
 #include <memory>
+#include <mutex>
+#include <optional>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace wf::flow {
@@ -65,6 +69,30 @@ using BatchTransport = std::function<void(const std::vector<FetchRequest>&, cons
 /// Inject a status-aware concurrent batch transport for ZarrCache unit tests.
 using StatusBatchTransport = std::function<void(const std::vector<FetchRequest>&, const StatusBatchSink&)>;
 
+/// Thread-safe cache mapping origin HTTPS URLs to temporary signed redirect targets.
+/// Enforces HTTPS scheme, rejects self-redirects, and expires entries after TTL so
+/// callers never attach origin credentials to redirected CDN hosts.
+class RedirectCache {
+public:
+    using Clock = std::chrono::steady_clock;
+    explicit RedirectCache(std::chrono::seconds ttl = std::chrono::seconds{600});
+    std::optional<std::string> get(const std::string& origin, Clock::time_point now = Clock::now()) const;
+    void put(const std::string& origin, const std::string& target, Clock::time_point now = Clock::now());
+    void erase(const std::string& origin);
+    /// Remove origin only when its cached target still matches expected_target (avoids clobbering concurrent refreshes).
+    void erase_if_eq(const std::string& origin, const std::string& expected_target);
+private:
+    struct Entry {
+        std::string target;
+        Clock::time_point expires_at;
+    };
+    static constexpr std::size_t max_entries = 4096;
+    static constexpr std::size_t max_url_bytes = 8192;
+    std::chrono::seconds ttl_;
+    mutable std::mutex mu_;
+    mutable std::unordered_map<std::string, Entry> entries_;
+};
+
 void stage_zarr(const Path& manifest, const Path& output, const Transport& transport);
 void stage_zarr_batch(const Path& manifest, const Path& output, const BatchTransport& transport);
 /// Run extract-sheet with an injectable status-aware batch transport for offline
@@ -106,6 +134,8 @@ public:
     const std::vector<std::size_t>& shape() const;
     /// Declared rank-3 ZYX chunk shape (or inner chunk shape for sharding_indexed Zarr v3).
     const std::vector<std::size_t>& chunks() const;
+    /// Configured LRU eviction cap in bytes (0 keeps all cached chunks).
+    std::size_t max_cache_bytes() const noexcept;
     /// Ensure every chunk intersecting [lo, hi) is cached on disk (or confirmed sparse-absent).
     void ensure_crop(Shape lo, Shape hi);
     /// Ensure a specific list of ZYX chunk indices is cached on disk (surface-aware sparse prefetch).

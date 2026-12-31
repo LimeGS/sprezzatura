@@ -56,7 +56,7 @@ __device__ void fa_jac(int f, const int* faces, const double* grad, const double
 __device__ double fa_sd_weight(double s) {
     if (fabs(s - 1.0) < 1e-8) return 4.0;
     double r = 1.0 / s;
-    return fmin(1e14, fmax(1e-12, 1.0 + r + r * r + r * r * r));
+    return fmin(1e8, fmax(1e-12, 1.0 + r + r * r + r * r * r));
 }
 
 __global__ void fa_energy_faces(int nf, const int* faces, const double* grad,
@@ -224,12 +224,58 @@ __global__ void fa_reduce(int count, const double* in, double* out, int mode) {
     if (lane == 0) out[blockIdx.x] = sh[0];
 }
 
+__global__ void fa_aa_sub(int n, const double* a, const double* b, double* out) {
+    int i = blockDim.x * blockIdx.x + threadIdx.x;
+    if (i < n) out[i] = a[i] - b[i];
+}
+
+__global__ void fa_aa_axpy_sub(int n, double alpha, const double* b, double* out) {
+    int i = blockDim.x * blockIdx.x + threadIdx.x;
+    if (i < n) out[i] -= alpha * b[i];
+}
+
+__global__ void fa_aa_mul(int n, const double* a, const double* b, double* out) {
+    int i = blockDim.x * blockIdx.x + threadIdx.x;
+    if (i < n) out[i] = a[i] * b[i];
+}
+
 } // extern "C"
 )wf_fa";
 
+static bool fa_solve_small_spd(int p, double* A, double* b, double* x) {
+    double M[5][6]{};
+    for (int i = 0; i < p; ++i) {
+        for (int j = 0; j < p; ++j) M[i][j] = A[i * p + j];
+        M[i][p] = b[i];
+    }
+    for (int col = 0; col < p; ++col) {
+        int piv = col;
+        double best = std::abs(M[col][col]);
+        for (int r = col + 1; r < p; ++r) {
+            if (std::abs(M[r][col]) > best) { best = std::abs(M[r][col]); piv = r; }
+        }
+        if (!(best > 1e-30 && std::isfinite(best))) return false;
+        if (piv != col) {
+            for (int c = col; c <= p; ++c) std::swap(M[col][c], M[piv][c]);
+        }
+        const double inv = 1.0 / M[col][col];
+        for (int r = col + 1; r < p; ++r) {
+            const double fac = M[r][col] * inv;
+            for (int c = col; c <= p; ++c) M[r][c] -= fac * M[col][c];
+        }
+    }
+    for (int i = p - 1; i >= 0; --i) {
+        double sum = M[i][p];
+        for (int c = i + 1; c < p; ++c) sum -= M[i][c] * x[c];
+        x[i] = sum / M[i][i];
+        if (!std::isfinite(x[i])) return false;
+    }
+    return true;
+}
+
 struct FaModule {
     CUmodule mod = nullptr;
-    CUfunction energy{}, local{}, mat{}, rhs{}, flip{}, trial{}, reduce{};
+    CUfunction energy{}, local{}, mat{}, rhs{}, flip{}, trial{}, reduce{}, aa_sub{}, aa_axpy_sub{}, aa_mul{};
     ~FaModule() { if (mod) cuModuleUnload(mod); }
     void load() {
         int dev = 0;
@@ -273,6 +319,9 @@ struct FaModule {
         chk_cu(cuModuleGetFunction(&flip, mod, "fa_flip_step"), "flip");
         chk_cu(cuModuleGetFunction(&trial, mod, "fa_trial_uv"), "trial");
         chk_cu(cuModuleGetFunction(&reduce, mod, "fa_reduce"), "reduce");
+        chk_cu(cuModuleGetFunction(&aa_sub, mod, "fa_aa_sub"), "aa_sub");
+        chk_cu(cuModuleGetFunction(&aa_axpy_sub, mod, "fa_aa_axpy_sub"), "aa_axpy_sub");
+        chk_cu(cuModuleGetFunction(&aa_mul, mod, "fa_aa_mul"), "aa_mul");
     }
     template <class... Args>
     void call(CUfunction fn, int count, Args... args) {
@@ -300,6 +349,21 @@ struct DevBuf {
     ~DevBuf() { if (ptr) cudaFree(ptr); }
     DevBuf(const DevBuf&) = delete;
     DevBuf& operator=(const DevBuf&) = delete;
+    DevBuf(DevBuf&& o) noexcept : ptr(o.ptr), count(o.count) { o.ptr = nullptr; o.count = 0; }
+    DevBuf& operator=(DevBuf&& o) noexcept {
+        if (this != &o) {
+            if (ptr) cudaFree(ptr);
+            ptr = o.ptr;
+            count = o.count;
+            o.ptr = nullptr;
+            o.count = 0;
+        }
+        return *this;
+    }
+    void reset() noexcept {
+        if (ptr) { cudaFree(ptr); ptr = nullptr; }
+        count = 0;
+    }
     void upload(const T* src) {
         if (count > 0) chk_cuda(cudaMemcpy(ptr, src, count * sizeof(T), cudaMemcpyHostToDevice), "H2D");
     }
@@ -529,7 +593,8 @@ void run_fibre_slim_cudss(const wf_cuda_fibre_slim_in_v1& in, wf_cuda_fibre_slim
 
     double min_sv = 0.0;
     double e_cur = eval_energy(d_uv.ptr, &min_sv);
-    if (!std::isfinite(e_cur) || !(min_sv > 1e-6)) {
+    const double sv_floor = in.seed_uv ? 0.0 : 1e-6;
+    if (!std::isfinite(e_cur) || !(min_sv > sv_floor)) {
         throw std::runtime_error("fibre-slim GPU seed contains flipped or singular faces");
     }
     out.initial_energy = e_cur;
@@ -537,8 +602,63 @@ void run_fibre_slim_cudss(const wf_cuda_fibre_slim_in_v1& in, wf_cuda_fibre_slim
 
     // One symbolic analysis reused across all SLIM iterations!
     wf::slim_probe::Factor s_fac(2 * n, nnz, d_ptr.ptr, d_cols.ptr, d_vals.ptr, d_rhs.ptr, d_du.ptr, prec);
+    constexpr int kAaM = 5;
+    bool use_aa = false;
+    std::vector<DevBuf<double>> d_dg(kAaM), d_dt(kAaM);
+    DevBuf<double> d_g_prev, d_t_prev, d_g_cur, d_aa_prod, d_aa_r0, d_aa_r1;
+    {
+        size_t free_b = 0, tot_b = 0;
+        const size_t n2_cnt = static_cast<size_t>(2 * n);
+        const size_t aa_need = (static_cast<size_t>(2 * kAaM + 4) * n2_cnt + static_cast<size_t>((2 * n + 255) / 256) * 2) * sizeof(double);
+        if (cudaMemGetInfo(&free_b, &tot_b) == cudaSuccess && free_b > aa_need + (512ULL << 20)) {
+            try {
+                for (int i = 0; i < kAaM; ++i) {
+                    d_dg[i] = DevBuf<double>(n2_cnt);
+                    d_dt[i] = DevBuf<double>(n2_cnt);
+                }
+                d_g_prev = DevBuf<double>(n2_cnt);
+                d_t_prev = DevBuf<double>(n2_cnt);
+                d_g_cur = DevBuf<double>(n2_cnt);
+                d_aa_prod = DevBuf<double>(n2_cnt);
+                d_aa_r0 = DevBuf<double>(static_cast<size_t>((2 * n + 255) / 256));
+                d_aa_r1 = DevBuf<double>(static_cast<size_t>((2 * n + 255) / 256));
+                use_aa = true;
+            } catch (...) {
+                for (int i = 0; i < kAaM; ++i) {
+                    d_dg[i].reset();
+                    d_dt[i].reset();
+                }
+                d_g_prev.reset();
+                d_t_prev.reset();
+                d_g_cur.reset();
+                d_aa_prod.reset();
+                d_aa_r0.reset();
+                d_aa_r1.reset();
+                use_aa = false;
+            }
+        }
+    }
+    bool aa_has_prev = false;
+    int aa_p = 0, aa_head = 0, aa_rejects = 0;
+    auto aa_dot = [&](double* a, double* b) -> double {
+        mod.call(mod.aa_mul, 2 * n, a, b, d_aa_prod.ptr);
+        double* src = d_aa_prod.ptr;
+        double* dst = d_aa_r0.ptr;
+        int cnt = 2 * n;
+        while (cnt > 1) {
+            mod.call(mod.reduce, cnt, src, dst, 0);
+            cnt = (cnt + 255) / 256;
+            src = dst;
+            dst = (src == d_aa_r0.ptr) ? d_aa_r1.ptr : d_aa_r0.ptr;
+        }
+        double res = 0.0;
+        chk_cuda(cudaMemcpy(&res, src, sizeof(double), cudaMemcpyDeviceToHost), "aa dot D2H");
+        return res;
+    };
     constexpr double kProx = 1e-5;
     wf::slim_probe::FibreStop stop(in.area2, nf);
+    const double ideal_e = 4.0 * std::max(std::accumulate(in.area2, in.area2 + nf, 0.0), 1e-12);
+    int small_rel_streak = 0;
     uint32_t iters_done = 0;
     bool converged = false;
 
@@ -565,12 +685,15 @@ void run_fibre_slim_cudss(const wf_cuda_fibre_slim_in_v1& in, wf_cuda_fibre_slim
         if (!(step > 0.0 && step <= 1.0)) step = 1.0;
 
         double e_next = e_cur;
+        double accepted_step = 0.0;
         bool accepted = false;
         for (int bt = 0; bt < 24 && step > 1e-12; ++bt) {
             mod.call_pairs(mod.trial, n, d_uv.ptr, d_du.ptr, step, d_cand.ptr);
             e_next = eval_energy(d_cand.ptr, nullptr);
             if (std::isfinite(e_next) && e_next < e_cur) {
+                if (use_aa) mod.call(mod.aa_sub, 2 * n, d_cand.ptr, d_uv.ptr, d_g_cur.ptr);
                 std::swap(d_uv.ptr, d_cand.ptr);
+                accepted_step = step;
                 accepted = true;
                 break;
             }
@@ -584,7 +707,75 @@ void run_fibre_slim_cudss(const wf_cuda_fibre_slim_in_v1& in, wf_cuda_fibre_slim
             converged = stop.stationary(g2, e_cur);
             break;
         }
-        converged = stop.accepted(iter, e_cur, e_next, in.rtol);
+        if (use_aa) {
+            const size_t n2_bytes = static_cast<size_t>(2 * n) * sizeof(double);
+            const bool had_prev = aa_has_prev;
+            if (had_prev) {
+                const int slot = aa_head;
+                mod.call(mod.aa_sub, 2 * n, d_g_cur.ptr, d_g_prev.ptr, d_dg[slot].ptr);
+                mod.call(mod.aa_sub, 2 * n, d_uv.ptr, d_t_prev.ptr, d_dt[slot].ptr);
+                aa_head = (aa_head + 1) % kAaM;
+                if (aa_p < kAaM) ++aa_p;
+            }
+            // Save G(x_k) BEFORE any AA swap so d_t_prev is never contaminated with x_AA.
+            chk_cuda(cudaMemcpy(d_g_prev.ptr, d_g_cur.ptr, n2_bytes, cudaMemcpyDeviceToDevice), "AA save g");
+            chk_cuda(cudaMemcpy(d_t_prev.ptr, d_uv.ptr, n2_bytes, cudaMemcpyDeviceToDevice), "AA save t");
+            aa_has_prev = true;
+            if (had_prev && aa_p >= 1) {
+                double G[kAaM * kAaM]{}, rhs_aa[kAaM]{}, gamma[kAaM]{}, tr = 0.0;
+                bool ok = true;
+                for (int i = 0; i < aa_p && ok; ++i) {
+                    const int si = (aa_head - aa_p + i + kAaM) % kAaM;
+                    rhs_aa[i] = aa_dot(d_dg[si].ptr, d_g_cur.ptr);
+                    if (!std::isfinite(rhs_aa[i])) ok = false;
+                    for (int j = i; j < aa_p && ok; ++j) {
+                        const int sj = (aa_head - aa_p + j + kAaM) % kAaM;
+                        const double d = aa_dot(d_dg[si].ptr, d_dg[sj].ptr);
+                        if (!std::isfinite(d)) { ok = false; break; }
+                        G[i * aa_p + j] = G[j * aa_p + i] = d;
+                    }
+                    tr += G[i * aa_p + i];
+                }
+                bool aa_accepted = false;
+                if (ok && tr > 0.0 && std::isfinite(tr)) {
+                    const double reg = 1e-10 * (tr / aa_p) + 1e-14;
+                    for (int i = 0; i < aa_p; ++i) G[i * aa_p + i] += reg;
+                    if (fa_solve_small_spd(aa_p, G, rhs_aa, gamma)) {
+                        double l1 = 0.0;
+                        for (int i = 0; i < aa_p; ++i) l1 += std::abs(gamma[i]);
+                        if (std::isfinite(l1) && l1 <= 20.0) {
+                            chk_cuda(cudaMemcpy(d_cand.ptr, d_uv.ptr, n2_bytes, cudaMemcpyDeviceToDevice), "AA D2D");
+                            for (int i = 0; i < aa_p; ++i) {
+                                const int si = (aa_head - aa_p + i + kAaM) % kAaM;
+                                mod.call(mod.aa_axpy_sub, 2 * n, gamma[i], d_dt[si].ptr, d_cand.ptr);
+                            }
+                            mod.call(mod.aa_sub, 2 * n, d_cand.ptr, d_uv.ptr, d_du.ptr);
+                            mod.call(mod.flip, nf, d_faces.ptr, d_uv.ptr, d_du.ptr, d_steps.ptr);
+                            const double aa_flip = gpu_reduce(d_steps.ptr, 1);
+                            if (aa_flip >= 1.0) {
+                                double aa_sv = 0.0;
+                                const double e_aa = eval_energy(d_cand.ptr, &aa_sv);
+                                if (aa_sv > 0.0 && std::isfinite(e_aa) && e_aa < e_next) {
+                                    std::swap(d_uv.ptr, d_cand.ptr);
+                                    e_next = e_aa;
+                                    aa_rejects = 0;
+                                    aa_accepted = true;
+                                }
+                            }
+                        }
+                    }
+                }
+                if (!aa_accepted && ++aa_rejects >= 3) {
+                    aa_p = aa_head = aa_rejects = 0;
+                    aa_has_prev = false;
+                }
+            }
+        }
+        const double rel = (e_cur - e_next) / std::max(e_cur, 1.0);
+        if (rel <= in.rtol) ++small_rel_streak;
+        else small_rel_streak = 0;
+        converged = (e_next <= 16.0 * ideal_e && small_rel_streak >= 5 && accepted_step >= 0.05) ||
+                    (iter >= 200 && small_rel_streak >= 12 && accepted_step >= 0.05);
         e_cur = e_next;
         if (converged) break;
     }

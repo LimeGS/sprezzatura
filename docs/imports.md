@@ -25,8 +25,8 @@ the parser and its installation apply only to historical comparisons.
 | Which native path applies? | [Field dispatch](ref/field-dispatch.md), [prepared builds](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/PREPARED.md), [flattening](https://github.com/LimeGS/sprezzatura/blob/d8d9c6ea6a7e15a05f27f9eacf7d810c8432cbb2/components/cli/docs/FLATTENING.md) | Distinguish the block kernel, explicit prepared CPU engine and GPU surface solver. Each selects different dependencies and receipts. |
 | What can Studio dispatch? | [Native queue](guides/studio/architecture.md), [worker](ref/native-worker.md), [MCP](../studio/README.md) | Check authenticated operations and capabilities on the selected deployment. |
 
-Preserve the [Core license](../components/core/LICENSE), [CLI license](../engine/licenses/cli/LICENSE) and [third-party terms](../engine/licenses/cli/THIRD_PARTY.md).
-Studio remains private. Access alone gives no redistribution permission.
+Preserve the root [MIT License](../LICENSE), the [Studio license](../studio/LICENSE), the [Core license](../components/core/LICENSE), the [CLI license](../engine/licenses/cli/LICENSE) and [third-party terms](../engine/licenses/cli/THIRD_PARTY.md).
+Studio is included under the root MIT License ([ADR 13](adr/0013-public-mit-release.md)).
 Keep CT data, labels, coordinates, AFV files, weights and new scan screenshots outside Git.
 See [data terms](../components/core/DATA.md) for the existing illustrations and review process.
 Store original run manifests in the external data workspace. Record corrections separately.

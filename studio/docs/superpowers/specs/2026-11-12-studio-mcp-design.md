@@ -1,6 +1,6 @@
 # Studio MCP over HTTPS
 
-User request: expose everything usable in Studio's frontend through MCP, deploy to `https://gpu-1:8800/mcp`, configure this OpenCode installation and test from it. User rejected SSH transport and asked to finish implementation without further design rounds.
+User request: expose everything usable in Studio's frontend through MCP, deploy to `https://<studio-host>:8800/mcp`, configure this OpenCode installation and test from it. User rejected SSH transport and asked to finish implementation without further design rounds.
 
 ## Design
 - Use the official MCP Python SDK, Streamable HTTP, mounted at `/mcp` in the existing API. Generate one discoverable tool per user-facing OpenAPI operation, with the route's short unique function name and its path/query/header/body schema. Include admin functions under existing admin authorization; exclude the five worker-only credential/assignment endpoints, which are not frontend actions.

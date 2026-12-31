@@ -1,6 +1,6 @@
 """Create endpoints answer with the new row's id, never a 500 from an unflushed insert.
 
-Found by the MCP smoke test on gpu-1 (2026-12-01): these handlers audited or returned a row
+Found by the MCP smoke test on a Linux test host (2026-12-01): these handlers audited or returned a row
 before the database assigned its id/created_at, so membership, reservation, pin, runtime,
 model-tool, evaluation and restore creation all failed with INTERNAL_ERROR.
 """

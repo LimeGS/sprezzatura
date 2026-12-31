@@ -1,6 +1,6 @@
 # Documentation delivery plan
 
-This plan describes the private research portal for the checkout based on `76cfe01`.
+This plan describes the open-source research portal for the checkout based on `76cfe01`.
 Use the [handoff](../migration/STATUS.md) for results and missing evidence.
 This plan does not change scientific acceptance criteria.
 
@@ -12,7 +12,7 @@ A scientist can trace each product to assumptions, units and evidence.
 An integrator can reproduce the same demo with the executable or a library.
 A maintainer can find the interface, implementation and check for a change.
 
-Keep the current Markdown paths and the private publication workflow.
+Keep the current Markdown paths and the GitHub Pages publication workflow.
 Keep Doxygen at `reference/` and narrative references at `ref/`.
 Keep the standalone C++ distribution independent of the portal build.
 The English editorial profile adapts ASD-STE100 Issue 9. It makes no conformity claim.

@@ -7511,6 +7511,380 @@ void test_pixel_lock_stride_and_parallel_partition(const Path& dir) {
     }
 }
 
+void test_control19_flattening_p0_p1(const Path& dir) {
+    auto build_arc_strip = [](std::size_t nu, std::size_t nv, double r_base, double z_span,
+                              double theta_span, double bulge_amp,
+                              Mesh& mesh, std::vector<Vec>& normals) {
+        mesh.vertices.clear();
+        mesh.faces.clear();
+        normals.clear();
+        mesh.vertices.reserve(nu * nv);
+        normals.reserve(nu * nv);
+        for (std::size_t j = 0; j < nv; ++j) {
+            const double vf = static_cast<double>(j) / static_cast<double>(nv - 1);
+            const double z = vf * z_span;
+            for (std::size_t i = 0; i < nu; ++i) {
+                const double uf = static_cast<double>(i) / static_cast<double>(nu - 1);
+                const double th = uf * theta_span;
+                const double r = r_base + bulge_amp * std::sin(kPi * vf) * std::sin(3.0 * kPi * uf);
+                mesh.vertices.push_back({r * std::cos(th), r * std::sin(th), z});
+                normals.push_back({std::cos(th), std::sin(th), 0.0});
+            }
+        }
+        for (std::size_t j = 0; j + 1 < nv; ++j) {
+            for (std::size_t i = 0; i + 1 < nu; ++i) {
+                const std::size_t a = j * nu + i;
+                const std::size_t b = a + 1;
+                const std::size_t c = a + nu + 1;
+                const std::size_t d = a + nu;
+                mesh.faces.push_back({a, b, c});
+                mesh.faces.push_back({a, c, d});
+            }
+        }
+    };
+
+    // 19a: High-aspect curved cylindrical arc with Anderson Acceleration AA(5) vs non-AA parity.
+    {
+        Mesh m_aa, m_no;
+        std::vector<Vec> n_aa, n_no;
+        build_arc_strip(120, 12, 1000.0, 200.0, 220.0 * kPi / 180.0, 12.0, m_aa, n_aa);
+        m_no = m_aa;
+        n_no = n_aa;
+        FibreAlignOptions fa;
+        fa.umbilicus = {{0.0, 0.0, 0.0}, {0.0, 0.0, 200.0}};
+        fa.align_weight = 0.0;
+        fa.iterations = 300;
+        fa.rtol = 1e-5;
+        fa.outer_scaffold = true;
+        fa.check_uv_overlaps = true;
+        fa.allow_bisect = false;
+        fa.anderson = true;
+        const auto r_aa = flatten_fibre_aligned(m_aa, n_aa, fa);
+        fa.anderson = false;
+        const auto r_no = flatten_fibre_aligned(m_no, n_no, fa);
+        check(r_aa.components == 1 && r_aa.flipped_faces == 0, "c19a AA must be 1 comp, 0 flips");
+        check(!r_aa.uv_overlap_detected && r_aa.uv_overlap_charts == 0, "c19a AA overlap detected");
+        check(r_aa.bisected_charts == 0, "c19a must not bisect cylindrical arc");
+        check(r_aa.stretch_p95 < 0.05, "c19a AA stretch_p95 too high: " + std::to_string(r_aa.stretch_p95));
+        check(r_aa.seed_method == "poisson" || r_aa.seed_method == "cylindrical" || r_aa.seed_method == "tutte",
+              "c19a unexpected seed_method: " + r_aa.seed_method);
+        check(r_no.flipped_faces == 0 && !r_no.uv_overlap_detected, "c19a non-AA must be clean");
+        check(r_aa.final_energy <= r_no.final_energy * 1.05 + 1e-6,
+              "c19a AA final energy regressed vs non-AA");
+        std::cout << "control19a arc+AA(5) PASS (seed=" << r_aa.seed_method
+                  << " aa_acc=" << r_aa.anderson_accepted
+                  << " st95=" << r_aa.stretch_p95 << ")\n";
+    }
+
+    // 19b: Concave 300-deg horseshoe strip with outer SCAF scaffold and overlap verification.
+    {
+        Mesh m;
+        std::vector<Vec> n;
+        build_arc_strip(90, 10, 600.0, 220.0, 300.0 * kPi / 180.0, 30.0, m, n);
+        FibreAlignOptions fa;
+        fa.umbilicus = {{0.0, 0.0, 0.0}, {0.0, 0.0, 220.0}};
+        fa.align_weight = 0.0;
+        fa.iterations = 300;
+        fa.rtol = 1e-5;
+        fa.outer_scaffold = true;
+        fa.check_uv_overlaps = true;
+        fa.allow_bisect = false;
+        const auto rep = flatten_fibre_aligned(m, n, fa);
+        check(rep.components == 1 && rep.flipped_faces == 0, "c19b must be 1 comp, 0 flips");
+        check(!rep.uv_overlap_detected && rep.uv_overlap_charts == 0, "c19b overlap detected with outer SCAF");
+        check(rep.bisected_charts == 0, "c19b unexpected bisection");
+        check(rep.stretch_p95 < 0.15, "c19b stretch_p95 too high: " + std::to_string(rep.stretch_p95));
+        std::cout << "control19b outer-SCAF+overlap PASS (seed=" << rep.seed_method
+                  << " st95=" << rep.stretch_p95 << ")\n";
+    }
+
+    // 19c: Pre-SLIM max_edge_ratio bridge excision (guarded <= 5% of faces).
+    {
+        Mesh m;
+        std::vector<Vec> n;
+        const std::size_t nu = 12, nv = 6;
+        for (std::size_t j = 0; j < nv; ++j) {
+            for (std::size_t i = 0; i < nu; ++i) {
+                const double x = static_cast<double>(i) * 10.0 + (i >= nu / 2 ? 200.0 : 0.0);
+                m.vertices.push_back({x, static_cast<double>(j) * 10.0, 0.0});
+                n.push_back({0.0, 0.0, 1.0});
+            }
+        }
+        for (std::size_t j = 0; j + 1 < nv; ++j) {
+            for (std::size_t i = 0; i + 1 < nu; ++i) {
+                if (i == nu / 2 - 1 && j != 0) continue;  // leave only 2 long bridge triangles (j=0)
+                const std::size_t a = j * nu + i;
+                m.faces.push_back({a, a + 1, a + nu + 1});
+                m.faces.push_back({a, a + nu + 1, a + nu});
+            }
+        }
+        Mesh m_off = m;
+        std::vector<Vec> n_off = n;
+        FibreAlignOptions fa;
+        fa.align_weight = 0.0;
+        fa.max_edge_ratio = 3.5;
+        const auto r_cut = flatten_fibre_aligned(m, n, fa);
+        check(r_cut.pruned_bridge_faces == 2,
+              "c19c expected 2 pruned bridge faces, got " + std::to_string(r_cut.pruned_bridge_faces));
+        check(r_cut.components == 2 && r_cut.flipped_faces == 0 && !r_cut.uv_overlap_detected,
+              "c19c pruned mesh must split cleanly into 2 components with 0 flips/overlaps");
+
+        fa.max_edge_ratio = 0.0;
+        const auto r_off = flatten_fibre_aligned(m_off, n_off, fa);
+        check(r_off.pruned_bridge_faces == 0 && r_off.components == 1,
+              "c19c max_edge_ratio=0 must preserve bridge faces");
+
+        fa.max_edge_ratio = 1.0;
+        bool rejected = false;
+        try {
+            (void)flatten_fibre_aligned(m_off, n_off, fa);
+        } catch (const std::exception&) {
+            rejected = true;
+        }
+        check(rejected, "c19c max_edge_ratio=1.0 must throw");
+        std::cout << "control19c max_edge_ratio bridge excision PASS\n";
+    }
+
+    // 19d: turn-slim CLI receipt fields + smooth regularized Newton snap with local phase blip.
+    {
+        const std::size_t nz = 20, ny = 48, nx = 64;
+        const double sp = 10.0;
+        const double cx = 32.0 * sp, cy = 24.0 * sp;
+        const double rx = 18.0 * sp, ry = 12.0 * sp;
+        const double sheet_pitch = 40.0;
+        Array field{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 0.0), "<f8"};
+        Array ct{{nz, ny, nx}, std::vector<double>(nz * ny * nx, 20.0), "<f8"};
+        for (std::size_t z = 0; z < nz; ++z) {
+            for (std::size_t y = 0; y < ny; ++y) {
+                const double dy = static_cast<double>(y) * sp - cy;
+                for (std::size_t x = 0; x < nx; ++x) {
+                    const double dx = static_cast<double>(x) * sp - cx;
+                    const double r = std::hypot(dx, dy);
+                    const double th = std::atan2(dy, dx);
+                    const double r_surf = (rx * ry) / std::hypot(ry * std::cos(th), rx * std::sin(th));
+                    const double th_pos = (th < 0.0) ? (th + 2.0 * kPi) : th;
+                    const std::size_t off = (z * ny + y) * nx + x;
+                    double w = -10.0 + (r - r_surf) / sheet_pitch + th_pos / (2.0 * kPi);
+                    // Inject isolated single-voxel phase perturbation near +Y side.
+                    if (z == 10 && y == 36 && x == 32) w += 0.6;
+                    field.data[off] = w;
+                    const double dr = r - r_surf;
+                    ct.data[off] = 20.0 + 180.0 * std::exp(-0.5 * (dr / 6.0) * (dr / 6.0));
+                }
+            }
+        }
+        const Path cdir = dir / "c19d_newton";
+        fs::create_directories(cdir);
+        save_array(cdir / "field.npy", field);
+        save_array(cdir / "ct.npy", ct);
+        const Path cfg = cdir / "cfg.json";
+        std::ofstream os(cfg);
+        os << "{\n"
+           << "  \"schema\": \"sprezzatura-sheet-extract-v1\",\n"
+           << "  \"field\": \"field.npy\",\n"
+           << "  \"ct\": \"ct.npy\",\n"
+           << "  \"grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+           << "  \"ct_grid\": {\"origin_xyz\": [0, 0, 0], \"spacing_xyz\": [10, 10, 10]},\n"
+           << "  \"sheet_step\": 1.0,\n"
+           << "  \"level\": -10,\n"
+           << "  \"turn\": {\"umbilicus\": [[" << cx << ", " << cy << ", 0], [" << cx << ", " << cy
+           << ", " << (static_cast<double>(nz - 1) * sp) << "]], \"h\": 1, \"phase\": 0.0},\n"
+           << "  \"flattening\": \"turn-slim\",\n"
+           << "  \"pitch_um\": 5.0,\n"
+           << "  \"offsets_um\": [0.0],\n"
+           << "  \"sheet_lock\": {\"enabled\": true, \"max_shift_sheets\": 0.25},\n"
+           << "  \"fibre_align\": {\"outer_scaffold\": true, \"check_uv_overlaps\": true, \"anderson\": true, \"max_edge_ratio\": 3.5}\n"
+           << "}\n";
+        os.close();
+        const std::string res_s = extract_sheet(cfg, cdir / "out");
+        const Json rec = parse_json(res_s);
+        check(rec.at("physical_acceptance").boolean() == false, "c19d physical_acceptance must be false");
+        const auto& fa = rec.at("fibre_align");
+        check(fa.has("seed_method") && fa.has("pruned_bridge_faces") && fa.has("bisected_charts") &&
+                  fa.has("anderson_accepted") && fa.has("uv_overlap_detected") && fa.has("uv_overlap_charts"),
+              "c19d missing P0+P1 receipt fields");
+        check(fa.at("components").size_value() == 1 && fa.at("flipped_faces").size_value() == 0,
+              "c19d must produce 1 component with 0 flips");
+        check(!fa.at("uv_overlap_detected").boolean(), "c19d unexpected UV overlap");
+        std::cout << "control19d turn-slim receipt + smooth Newton snap PASS\n";
+    }
+
+    // 19e: conformal-underflow appendix pocket detachment (0 faces lost) + sub-micron sliver floor.
+    {
+        // Build a developable (K == 0) cylindrical sheet with a localized S-fold overhang
+        // along x (so Tier-1.5 Cylindrical rejects cleanly on >2% reversed atan2 faces), plus
+        // a closed blind narrow-neck 3D balloon sleeve attached to an inner 2x2 hole rim
+        // (violating the Euclidean isoperimetric inequality by >10x so Tutte compresses its
+        // tip below min_minor_sv < 2e-3), and a 0.02 um clipping-sliver triangle on +X.
+        const int ny = 64, nx = 64;
+        const double z_max = 15750.0;
+        const double r0 = 9000.0;
+        const double ds = 250.0;
+        std::vector<double> px(static_cast<std::size_t>(nx), 0.0);
+        std::vector<double> py(static_cast<std::size_t>(nx), -r0);
+        std::vector<double> phi(static_cast<std::size_t>(nx), 0.0);
+        for (int x = 0; x < nx; ++x) {
+            const double u = static_cast<double>(x) / static_cast<double>(nx - 1);
+            if (u > 0.10 && u < 0.34) {
+                const double s = std::sin(kPi * (u - 0.10) / 0.24);
+                phi[static_cast<std::size_t>(x)] = 0.85 * kPi * s * s;
+            }
+            if (x > 0) {
+                const double pm = 0.5 * (phi[static_cast<std::size_t>(x - 1)] + phi[static_cast<std::size_t>(x)]);
+                px[static_cast<std::size_t>(x)] = px[static_cast<std::size_t>(x - 1)] + ds * std::cos(pm);
+                py[static_cast<std::size_t>(x)] = py[static_cast<std::size_t>(x - 1)] + ds * std::sin(pm);
+            }
+        }
+        Mesh m;
+        std::vector<Vec> nrm;
+        std::vector<int> vid(static_cast<std::size_t>(ny * nx), -1);
+        for (int y = 0; y < ny; ++y) {
+            const double v = static_cast<double>(y) / static_cast<double>(ny - 1);
+            const double z = v * z_max;
+            for (int x = 0; x < nx; ++x) {
+                if (x == 32 && y == 32) continue;
+                const auto ux = static_cast<std::size_t>(x);
+                const double nx_v = std::sin(phi[ux]);
+                const double ny_v = -std::cos(phi[ux]);
+                vid[static_cast<std::size_t>(y * nx + x)] = static_cast<int>(m.vertices.size());
+                m.vertices.push_back({px[ux], py[ux], z});
+                nrm.push_back({nx_v, ny_v, 0.0});
+            }
+        }
+        // Leave a 2x2 cell square hole at (x=31..32, y=31..32) to attach the narrow-neck sleeve.
+        for (int y = 0; y + 1 < ny; ++y) {
+            for (int x = 0; x + 1 < nx; ++x) {
+                if ((x == 31 || x == 32) && (y == 31 || y == 32)) continue;
+                const auto a = static_cast<std::size_t>(vid[static_cast<std::size_t>(y * nx + x)]);
+                const auto b = static_cast<std::size_t>(vid[static_cast<std::size_t>(y * nx + x + 1)]);
+                const auto c = static_cast<std::size_t>(vid[static_cast<std::size_t>((y + 1) * nx + x + 1)]);
+                const auto d = static_cast<std::size_t>(vid[static_cast<std::size_t>((y + 1) * nx + x)]);
+                m.faces.push_back({a, b, c});
+                m.faces.push_back({a, c, d});
+            }
+        }
+        // Attach an 8-edge neck rising radially outward (+r) into a wide 3000x3000 um sleeve
+        // box capped to a blind tip so total sleeve area >> neck_perimeter^2 / (4*pi).
+        const std::array<std::size_t, 8> base_ring{
+            static_cast<std::size_t>(vid[31 * nx + 31]),
+            static_cast<std::size_t>(vid[31 * nx + 32]),
+            static_cast<std::size_t>(vid[31 * nx + 33]),
+            static_cast<std::size_t>(vid[32 * nx + 33]),
+            static_cast<std::size_t>(vid[33 * nx + 33]),
+            static_cast<std::size_t>(vid[33 * nx + 32]),
+            static_cast<std::size_t>(vid[33 * nx + 31]),
+            static_cast<std::size_t>(vid[32 * nx + 31]),
+        };
+        auto vadd = [](const Vec& p, const Vec& q) { return Vec{p[0] + q[0], p[1] + q[1], p[2] + q[2]}; };
+        auto vsub = [](const Vec& p, const Vec& q) { return Vec{p[0] - q[0], p[1] - q[1], p[2] - q[2]}; };
+        auto vscale = [](const Vec& p, double s) { return Vec{p[0] * s, p[1] * s, p[2] * s}; };
+        auto vcross = [](const Vec& p, const Vec& q) {
+            return Vec{p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]};
+        };
+        auto vnorm = [](const Vec& p, const Vec& fb) {
+            const double l = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+            return l > 1e-18 ? Vec{p[0] / l, p[1] / l, p[2] / l} : fb;
+        };
+        auto add_ring = [&](double rad_off, double half_span, bool invert_nrm) -> std::vector<std::size_t> {
+            // 8 points around the perimeter of [-half_span, +half_span]^2.
+            Vec center{0.0, 0.0, 0.0};
+            for (std::size_t vi : base_ring) center = vadd(center, m.vertices[vi]);
+            center = vscale(center, 1.0 / 8.0);
+            Vec rhat = vnorm({center[0], center[1], 0.0}, {1.0, 0.0, 0.0});
+            Vec that{-rhat[1], rhat[0], 0.0};
+            Vec zhat{0.0, 0.0, 1.0};
+            const Vec rn = invert_nrm ? vscale(rhat, -1.0) : rhat;
+            const std::array<std::pair<double, double>, 8> offs{{
+                {-half_span, -half_span}, {0.0, -half_span}, { half_span, -half_span}, { half_span, 0.0},
+                { half_span,  half_span}, {0.0,  half_span}, {-half_span,  half_span}, {-half_span, 0.0},
+            }};
+            std::vector<std::size_t> ring;
+            ring.reserve(8);
+            for (int k = 0; k < 8; ++k) {
+                const auto [dt, dz] = offs[static_cast<std::size_t>(k)];
+                ring.push_back(m.vertices.size());
+                m.vertices.push_back(vadd(center, vadd(vscale(rhat, rad_off), vadd(vscale(that, dt), vscale(zhat, dz)))));
+                nrm.push_back(rn);
+            }
+            return ring;
+        };
+        // Build 17 stacked 8-vertex rings widening immediately at ring 0 (so even ring 0
+        // has Tutte minor_sv < 5e-2 and all 280 sleeve faces detach cleanly at base_ring),
+        // capped at a blind tip.
+        std::vector<std::size_t> prev(base_ring.begin(), base_ring.end());
+        std::vector<std::pair<double, double>> prof;
+        prof.reserve(17);
+        for (int i = 0; i < 16; ++i) prof.push_back({200.0 + 250.0 * static_cast<double>(i), 6500.0});
+        prof.push_back({4250.0, 30.0});
+        for (std::size_t ri = 0; ri < prof.size(); ++ri) {
+            const auto& [roff, hspan] = prof[ri];
+            auto cur = add_ring(roff, hspan, ri >= 2);
+            for (int k = 0; k < 8; ++k) {
+                const int kn = (k + 1) % 8;
+                m.faces.push_back({prev[static_cast<std::size_t>(k)],
+                                   prev[static_cast<std::size_t>(kn)],
+                                   cur[static_cast<std::size_t>(kn)]});
+                m.faces.push_back({prev[static_cast<std::size_t>(k)],
+                                   cur[static_cast<std::size_t>(kn)],
+                                   cur[static_cast<std::size_t>(k)]});
+            }
+            prev = std::move(cur);
+        }
+        // Close the distal tip into a blind balloon pocket (280 faces total, 16 <= 280 <= nf/16).
+        {
+            Vec center{0.0, 0.0, 0.0};
+            for (std::size_t vi : base_ring) center = vadd(center, m.vertices[vi]);
+            center = vscale(center, 1.0 / 8.0);
+            const Vec rhat = vnorm({center[0], center[1], 0.0}, {1.0, 0.0, 0.0});
+            const std::size_t v_tip = m.vertices.size();
+            m.vertices.push_back(vadd(center, vscale(rhat, 4300.0)));
+            nrm.push_back(vscale(rhat, -1.0));
+            for (int k = 0; k < 8; ++k) {
+                const int kn = (k + 1) % 8;
+                m.faces.push_back({prev[static_cast<std::size_t>(k)],
+                                   prev[static_cast<std::size_t>(kn)],
+                                   v_tip});
+            }
+        }
+        // Add a sub-micron (0.02 um) clipping-sliver triangle on the +X border.
+        const std::size_t ba = static_cast<std::size_t>(vid[5 * nx + (nx - 1)]);
+        const std::size_t bb = static_cast<std::size_t>(vid[6 * nx + (nx - 1)]);
+        const Vec mid = vscale(vadd(m.vertices[ba], m.vertices[bb]), 0.5);
+        const Vec tang = vnorm(vsub(m.vertices[bb], m.vertices[ba]), {0.0, 0.0, 1.0});
+        const Vec out_dir = vnorm(vcross(tang, nrm[ba]), {1.0, 0.0, 0.0});
+        const std::size_t v_sliver = m.vertices.size();
+        m.vertices.push_back(vadd(mid, vscale(out_dir, 0.02)));
+        nrm.push_back(nrm[ba]);
+        m.faces.push_back({ba, v_sliver, bb});
+
+        const std::size_t orig_faces = m.faces.size();
+        FibreAlignOptions fa;
+        fa.align_weight = 0.0;
+        fa.iterations = 300;
+        fa.rtol = 1e-5;
+        fa.outer_scaffold = true;
+        fa.check_uv_overlaps = true;
+        fa.max_edge_ratio = 0.0;  // keep all faces; test pocket detachment directly
+        fa.umbilicus = {{0.0, 0.0, -1000.0}, {0.0, 0.0, z_max + 1000.0}};
+        const auto rep = flatten_fibre_aligned(m, nrm, fa);
+        check(m.faces.size() == orig_faces,
+              "c19e must preserve all faces (0 deleted): got " + std::to_string(m.faces.size()) +
+                  " vs " + std::to_string(orig_faces));
+        check(rep.flipped_faces == 0, "c19e flipped_faces != 0: " + std::to_string(rep.flipped_faces));
+        check(rep.bisected_charts == 0, "c19e unexpected bisection: " + std::to_string(rep.bisected_charts));
+        check(!rep.uv_overlap_detected, "c19e unexpected UV overlap");
+        check(rep.components >= 2,
+              "c19e expected appendix pocket detached into >= 2 components, got " + std::to_string(rep.components));
+        check(rep.stretch_median < 0.15,
+              "c19e stretch_median too high: " + std::to_string(rep.stretch_median));
+        check(rep.stretch_p95 < 0.35,
+              "c19e stretch_p95 too high: " + std::to_string(rep.stretch_p95));
+        std::cout << "control19e appendix pocket detachment + sliver floor PASS (comps="
+                  << rep.components << " med=" << rep.stretch_median
+                  << " p95=" << rep.stretch_p95 << ")\n";
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -7539,6 +7913,7 @@ int main() {
         test_control16h_phase_calibration_v21_unwrapping_and_local_guards(tmp.path);
         test_control17_lattice_out_and_stage2_and_chunk_index(tmp.path);
         test_pixel_lock_stride_and_parallel_partition(tmp.path);
+        test_control19_flattening_p0_p1(tmp.path);
         std::cout << "workflow-sheet_extract: PASS\n";
         return 0;
     } catch (const std::exception& e) {

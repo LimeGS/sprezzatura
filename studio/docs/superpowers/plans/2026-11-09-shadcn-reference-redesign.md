@@ -195,16 +195,16 @@ Logs/ledger técnico preservados en `.superpowers/sdd/2026-11-09-shadcn-referenc
 
 User requested removing project and user management, then authorized implementation. Applied the stated UI-only scope: removed desktop/mobile project selection, Dev user editing and its unused setter, plus Admin membership queries/mutations/forms. The active stored workspace/identity and backend authentication/authorization/data remain unchanged; backend singleton enforcement and data migration were not authorized. Updated affected tests and provisional visual candidates. Fresh verification: make verify passed; 43/43 E2E and 20/20 visual comparisons passed. No deployment.
 
-Read-only gpu-1 verification after this follow-up: zero running Docker containers; API/scheduler/worker execute from `/mnt/bulk/vesuvius/winding-field-studio-20261109/venv`. API listens on loopback 8801 and returns health `ok`, readiness `ready`; served frontend remains `index-v2Jor2J4.js` (pre-redesign). Local `127.0.0.1:5173` is the separate development frontend, not the gpu-1 deployment. No remote services/configuration modified.
+Read-only self-hosted Linux runner verification after this follow-up: zero running Docker containers; API/scheduler/worker execute from `<studio-data-dir>/venv`. API listens on loopback 8801 and returns health `ok`, readiness `ready`; served frontend remains `index-v2Jor2J4.js` (pre-redesign). Local `127.0.0.1:5173` is the separate development frontend, not the self-hosted Linux runner deployment. No remote services/configuration modified.
 
 ### Authorized web deployment — 2026-11-09T22:55:34Z
 
-User explicitly requested: «deploy the new version to gpu-1». Deployed only the built web UI, including the single-workspace/user-management removal; backend, CLI, authentication, Docker and GPU runtime unchanged.
+User explicitly requested: «deploy the new version to self-hosted Linux runner». Deployed only the built web UI, including the single-workspace/user-management removal; backend, CLI, authentication, Docker and GPU runtime unchanged.
 
 - Fresh `npm run build` passed; published `assets/index-ayB3iWVj.js` and `assets/index-4fhdtzmO.css`, local font/license and SVG mark.
 - Verified SHA-256 of all six build files in staging and through the authenticated private HTTP route. New index SHA-256: `b1f0550d3614558638bcc13e1a837b1720242ff3939d0faac68168a57de1b9e7`.
-- Backup: `/mnt/bulk/vesuvius/winding-field-studio-20261109/backups/web-ui-20261109T225534Z.tar.gz`; archived index verified against original before publishing. Old hashed assets retained. New assets installed first, then index published using atomic `os.replace`.
-- Remote evidence: `/mnt/bulk/vesuvius/winding-field-studio-20261109/tmp/ui-deploy-20261109T225534Z/{DEPLOYMENT,SMOKE}.json`. Local evidence: `/private/var/folders/s_/nnzqmcgs1sdffgsfx68wj7wr0000gn/T/opencode/studio-web-deploy-m2u9rl0g/` (plus SERVICES.json and live-start.png).
+- Backup: `<studio-data-dir>/backups/web-ui-20261109T225534Z.tar.gz`; archived index verified against original before publishing. Old hashed assets retained. New assets installed first, then index published using atomic `os.replace`.
+- Remote evidence: `<studio-data-dir>/tmp/ui-deploy-20261109T225534Z/{DEPLOYMENT,SMOKE}.json`. Local evidence: `/private/var/folders/s_/nnzqmcgs1sdffgsfx68wj7wr0000gn/T/opencode/studio-web-deploy-m2u9rl0g/` (plus SERVICES.json and live-start.png).
 - Live authenticated browser passed Start, Runs, Assets, Viewer, Admin, Lasagna URL/CT controls and mobile drawer checks, with zero page errors. No project selector, Dev user switcher or membership controls. Unauthenticated and dev-header-only API requests both remain 401; readiness is `ready`.
 - All five backend/proxy processes retain their original PID/command. No restart or scientific computation was triggered.
 - Open via existing loopback-only SSH tunnel: `http://127.0.0.1:18800/simple`. Port 5173 remains the independent local development server.
@@ -219,7 +219,7 @@ User requested showing the volume in 3D in Full scroll mode. Reuse the existing 
 Regression was observed RED, then GREEN: full-scroll 3D loads without adding a cropping ROI to preflight, and switching Full/Specific section retains edited section bounds. Full suites and follow-up web publication are recorded below when verified.
 
 - Fresh final checks: `make verify` passed, **44/44 E2E** passed, **20/20 visual comparisons** passed after intentional provisional snapshot updates. No backend changes or compute launched.
-- Published follow-up web bundle `index-Dy7K35GF.js` at **2026-11-09T23:03:46Z**, with staged hash checks and atomic index replacement. Backup of prior served web: `/mnt/bulk/vesuvius/winding-field-studio-20261109/backups/web-full-preview-20261109T230346Z.tar.gz`; old hashed assets retained for rollback.
+- Published follow-up web bundle `index-Dy7K35GF.js` at **2026-11-09T23:03:46Z**, with staged hash checks and atomic index replacement. Backup of prior served web: `<studio-data-dir>/backups/web-full-preview-20261109T230346Z.tar.gz`; old hashed assets retained for rollback.
 - Live authenticated browser on `http://127.0.0.1:18800/simple` selected real public PHerc0175A CT in Full scroll, drew **12,220 points**, verified interactive rotation, absence of cropping controls and preservation of section bounds across mode switches. Six served build files matched local SHA-256; readiness passed; unauthenticated and dev-header-only API access stayed 401; zero page errors and zero API mutations.
 - All five backend/proxy service PID/commands unchanged. Evidence: remote `tmp/full-preview-20261109T230346Z/{DEPLOYMENT,SMOKE}.json` under the existing Studio deployment; local `/private/var/folders/s_/nnzqmcgs1sdffgsfx68wj7wr0000gn/T/opencode/studio-full-preview-kceoxq63/` includes live screenshot. Imported-CT previews and Docker/CUDA changes remain outside this follow-up.
 
@@ -230,7 +230,7 @@ User explicitly requested finishing every page to the established design and inv
 Execution checklist:
 - [x] Catalog/Plan/Experiments/Admin internal styling; four focused tests RED→GREEN, no endpoint/payload/default changes.
 - [x] Run detail/Viewer/Explorer and Assets history/detail styling; focused RED→GREEN tests. Failed runs default to stderr; receipt failure fallback is shown prominently; raw request is folded, not removed. Numeric/publication/execution remain independent.
-- [x] Read-only diagnosis on gpu-1: Lasagna recipe at CT level0, stride1, ROI `4000 5000 0 9101 0 9101`; CLI disk admission rejected **9,794,393,816,000 bytes** of estimated products versus **29,359,046,656 available bytes** plus 1GiB reserve. Exact stderr/RUN.json: `insufficient disk space for products and reserve; choose explicit stride/ROI or another disk`. No stage completed, stdout empty, exit1. CUDA/Docker not the cause. Unchanged retry would fail again.
+- [x] Read-only diagnosis on self-hosted Linux runner: Lasagna recipe at CT level0, stride1, ROI `4000 5000 0 9101 0 9101`; CLI disk admission rejected **9,794,393,816,000 bytes** of estimated products versus **29,359,046,656 available bytes** plus 1GiB reserve. Exact stderr/RUN.json: `insufficient disk space for products and reserve; choose explicit stride/ROI or another disk`. No stage completed, stdout empty, exit1. CUDA/Docker not the cause. Unchanged retry would fail again.
 - [x] Fresh full suites, route-level desktop/mobile visual inspection, independent review, web-only deployment with backup and live smoke.
 
 The matching backend observation stores `receipts` as a dictionary; corrected the frontend view type (previously incorrectly an array) and read the `receipts.run.error` fallback with runtime checks. No API schema or backend data changed. The reported run remains untouched.

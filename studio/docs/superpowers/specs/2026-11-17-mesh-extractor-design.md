@@ -210,7 +210,7 @@ formats, GPU fallback policy or general-purpose workflow editors.
 ## Paris4 coarse test
 
 Read-only discovery located the source and sidecar at:
-`/mnt/bulk/vesuvius-vast-backup-20261025/files/root/wrev/afv-comparison-20261015/B/field-v2/field.npy`
+`<external-archive>/B/field-v2/field.npy`
 and `field.npy.json`. It is not yet a registered Studio asset.
 
 The sidecar records shape `[593,256,256]`, frame

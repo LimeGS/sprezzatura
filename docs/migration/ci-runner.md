@@ -1,6 +1,7 @@
-# Set up the private Linux runner
+# Set up the self-hosted GPU runner
 
-Use one repository runner named `gpu-1` on Debian 13 x86-64.
+CPU CI, Lean proofs, and GitHub Pages run on GitHub-hosted `ubuntu-latest` runners.
+Use one self-hosted repository runner named `gpu-1` on Debian 13 x86-64 only for maintainer-dispatched GPU qualification and preflight checks.
 Keep CI disabled during setup. Give the runner its default labels and add
 `gpu-1` and `sprezzatura-ci` in [runner settings](https://github.com/LimeGS/sprezzatura/settings/actions/runners).
 Assign this label combination to one runner only. A runner name does not add a label.
@@ -192,7 +193,7 @@ The manual preflight remains available. Stop the service to block all work on th
 
 ## Native field replay
 
-Use **Private GPU qualification** on main. Enter the full current commit ID.
+Use **GPU qualification** on main. Enter the full current commit ID.
 Select **native** to test the C++ solver on gpu-1. Reserve GPU 0. To test two
 cards, reserve both cards and enable **multi_gpu**. Release the cards after the run.
 The job refuses to run if it finds a compute client on a selected card.

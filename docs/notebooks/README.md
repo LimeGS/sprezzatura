@@ -20,7 +20,7 @@ For a [first sheet](../operator/first-sheet.md), use the native CPU demo.
 
 ## Replay a real crop
 
-Use [the private CT notebook](real-ct.ipynb) to follow PHerc0139 through all nine stages.
+Use [the local CT notebook](real-ct.ipynb) to follow PHerc0139 through all nine stages.
 The [fixture guide](../tutorials/native-real-crop.md) gives the source, credit, data terms and regression limits.
 Read it before use. Keep the notebook with outputs and all images outside Git.
 The standard site build never needs a scan or a checkpoint.
@@ -83,7 +83,7 @@ Set the library paths before you start Jupyter. The mesh example also needs NumP
 Use a private runtime. The Bash cells can install packages, build the engine and write to storage.
 Examine the source before you run the cells. Keep tokens, scans and weights private.
 
-1. Open the notebook in Colab. For a private revision, use the download and upload the file to Colab.
+1. Open the notebook in Colab. For an unmerged branch, download and upload the file to Colab.
 2. Put a trusted checkout of the same revision at `/content/sprezzatura` before the first cell.
 3. In the parameters cell, set `SYNTHETIC_SMOKE=true` and `DRIVE_ROOT=/content/sprezzatura-runs`.
 4. Run the cells in order. Examine the printed paths and results before you continue.

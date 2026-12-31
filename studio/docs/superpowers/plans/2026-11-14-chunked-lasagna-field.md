@@ -39,14 +39,14 @@ Los nombres `CLI/` y `CORE/` siguientes son raíces de trabajo, no paquetes dent
 - `W=.superpowers/sdd/2026-11-14-chunked-lasagna-field`.
 - `CLI=$W/cli`, package `CLI/src/winding_field`, tests `CLI/tests`.
 - `CORE=$W/core`, módulos `CORE/src/{block_solver,field_solver,field_prefetch,field_store}.py` y tests correspondientes obtenidos del checkout del core.
-- Baseline remoto: `/mnt/bulk/vesuvius/winding-field-studio-20261109/src/{cli,core}`.
+- Baseline remoto: `<studio-data-dir>/src/{cli,core}`.
 - Candidato previo, sólo para portar diffs comprobados: `.superpowers/sdd/2026-11-13-accelerated-lasagna-calibration/cli`.
 - Herramientas nuevas versionables en Studio: `tools/field_acceleration/{snapshot_local,benchmark,compare}.py` y `tests/unit/test_field_acceleration.py`.
 - Evidencia nueva: `$W/evidence/`; remoto `validation/chunked-lasagna-20261114/` bajo la base de Studio.
 
 Responsabilidades: `lasagna_snapshot.py` contiene inventario/lectura del sello; `lasagna_input.py` conserva decodificación y soporte; `chunked_calibration.py` contiene reducción/checkpoint; `bounded_coarse.py` integra calibración y mapas; `bounded_constraints.py` conserva catálogo/índice de pares; `field.py` conecta opciones existentes del core. `workflow.py` y `reuse.py` conservan orquestación/identidad. Monitoring y `LasagnaProgress.tsx` adaptan las ocho barras al algoritmo nuevo.
 
-Verificación: comandos `python -m pytest` se ejecutan con cwd `CLI`, `CORE` o raíz Studio según los paths. `python` debe ser el entorno aislado compatible del proyecto; las pruebas Linux/CUDA usan el runtime de gpu-1 con fuentes candidatas aisladas. No instalar dependencias ni editar `runtime.env` de producción. No repetir el broad suite conocido rojo en macOS como si fuera un gate significativo.
+Verificación: comandos `python -m pytest` se ejecutan con cwd `CLI`, `CORE` o raíz Studio según los paths. `python` debe ser el entorno aislado compatible del proyecto; las pruebas Linux/CUDA usan el runtime de self-hosted Linux runner con fuentes candidatas aisladas. No instalar dependencias ni editar `runtime.env` de producción. No repetir el broad suite conocido rojo en macOS como si fuera un gate significativo.
 
 ## T0 — Baseline y medición reproducible
 

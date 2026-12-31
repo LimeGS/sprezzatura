@@ -44,7 +44,7 @@ Use the coordinates of each mapped pixel to find it again in the original volume
 
 </div>
 
-**Private research software.** Keep the data and results private.
+**Open-source research software (MIT).** Keep real CT scan data and local experiment results outside Git.
 A complete run leaves [physical review](pipeline/review.md) open.
 [Production qualification](qualification/README.md) remains open.
 
@@ -207,12 +207,12 @@ Tasks that run or sample a trained model.
 
 Install, verify, run CI and recover hosts.
 
-- [Private C++ source and binary archives](guides/operations/native-package.md)
+- [C++ source and binary archives](guides/operations/native-package.md)
 - [Independent CPU installation check](guides/operations/native-isolation.md)
-- [Configure the private Linux runner](migration/ci-runner.md)
+- [Configure the self-hosted GPU runner](migration/ci-runner.md)
 - [Historical GPU checks for the Python CLI](migration/gpu-runner.md)
 - [Running a verification campaign](migration/qualification.md)
-- [Private Linux CPU pilot](migration/private-cpu.md)
+- [Isolated Linux CPU pilot](migration/private-cpu.md)
 - [Local Studio worker image](migration/image.md)
 - [Historical CLI and Studio loopback](migration/studio-loopback.md)
 - [Recovery and rollback](migration/rollback.md)
@@ -226,6 +226,7 @@ Install, verify, run CI and recover hosts.
 - [Run and troubleshoot the native stack](guides/studio/runbook.md)
 - [OpenCode, Hindsight and documentation checks](guides/development/opencode.md)
 - [Architecture decisions](adr/README.md)
+- [Public MIT release](adr/0013-public-mit-release.md)
 
 ## Reference
 

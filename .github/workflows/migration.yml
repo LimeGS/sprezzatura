@@ -26,7 +26,7 @@ env:
   MKL_NUM_THREADS: '1'
 
 concurrency:
-  group: ${{ inputs.target == 'macos' && 'sprezzatura-macos' || 'sprezzatura-gpu-1' }}
+  group: ${{ inputs.target == 'macos' && 'sprezzatura-macos' || inputs.target == 'preflight' && 'sprezzatura-gpu-1' || 'sprezzatura-migration-linux' }}
   queue: max
   cancel-in-progress: false
 
@@ -34,7 +34,6 @@ jobs:
   preflight:
     if: >-
       github.repository == 'LimeGS/sprezzatura' &&
-      github.event.repository.private &&
       github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_dispatch' && inputs.target == 'preflight'
     runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
@@ -54,17 +53,15 @@ jobs:
     name: Standalone C++ source distribution
     if: >-
       github.repository == 'LimeGS/sprezzatura' &&
-      github.event.repository.private &&
       github.ref == 'refs/heads/main' &&
-      vars.SPREZZATURA_CI_READY == 'true' &&
       (github.event_name == 'schedule' || inputs.target == 'linux')
-    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/runner-guard
+      - uses: ./.github/actions/ubuntu-deps
       - name: Build the archived sources and run native tests
         run: |
           root="$RUNNER_TEMP/cpp"
@@ -93,11 +90,9 @@ jobs:
   native-sanitizers:
     if: >-
       github.repository == 'LimeGS/sprezzatura' &&
-      github.event.repository.private &&
       github.ref == 'refs/heads/main' &&
-      vars.SPREZZATURA_CI_READY == 'true' &&
       (github.event_name == 'schedule' || inputs.target == 'linux')
-    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
+    runs-on: ubuntu-latest
     timeout-minutes: 120
     env:
       # The uninstrumented NVIDIA driver leaks inside nvmlInit.
@@ -106,7 +101,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/runner-guard
+      - uses: ./.github/actions/ubuntu-deps
         with:
           python-version: '3.12'
       - name: Check instrumented engine and fuzzers under ASan and UBSan
@@ -129,21 +124,18 @@ jobs:
   pilot:
     if: >-
       github.repository == 'LimeGS/sprezzatura' &&
-      github.event.repository.private &&
       github.ref == 'refs/heads/main' &&
-      vars.SPREZZATURA_CI_READY == 'true' &&
       (github.event_name == 'schedule' || inputs.target == 'linux')
-    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
+    runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/runner-guard
+      - uses: ./.github/actions/ubuntu-deps
         with:
           python-version: '3.12'
-          docker: 'true'
       - run: python -m pip install ruff==0.17.6 setuptools==84.2.1 wheel==0.48.0 build==1.6.1
       - run: |
           ruff check tools tests benchmarks python/sprezzatura deploy/native studio/tools studio/tests/standalone
@@ -177,11 +169,10 @@ jobs:
           export PATH="$RUNNER_TEMP/cpu:$PATH"
           export WF_SOLVER_LIBRARY="$RUNNER_TEMP/cpu/libwf_solver.so"
           make test-profiles PYTHON=python OUT="$RUNNER_TEMP/profiles" BARE_RUNTIME=1
-          docker build --target cpu -t sprezzatura-private-test -f apps/native/Dockerfile .
-          docker run --rm --network none sprezzatura-private-test doctor
+          docker build --target cpu -t sprezzatura-cpu-test -f apps/native/Dockerfile .
+          docker run --rm --network none sprezzatura-cpu-test doctor
           make qualify PLAN=1 PYTHON=python
-      - name: Assemble the private Linux CPU pilot from the tested binaries
-        if: github.event.repository.private
+      - name: Assemble the Linux CPU pilot from the tested binaries
         run: |
           PYTHON=python bash tools/packaging/package_cpu.sh --build "$RUNNER_TEMP/cpu" --profile "$RUNNER_TEMP/profiles" \
             --ct-sha256 "$CT_SHA256" --output "$RUNNER_TEMP/cpu-pilot"
@@ -202,8 +193,7 @@ jobs:
           ctest --test-dir "$RUNNER_TEMP/cov" -R '^(grid-operators|field-solver|workflow-events|workflow-safe_io|workflow-sdk|nn)$' --parallel 2 --output-on-failure --no-tests=error
           bash tools/ci/run_coverage.sh --build "$RUNNER_TEMP/cov" --min-line-coverage 10 --json-out "$RUNNER_TEMP/coverage.json"
           rm -rf "$RUNNER_TEMP/cov"
-      - name: Retain the pilot for private evaluation only
-        if: github.event.repository.private
+      - name: Retain the Linux CPU pilot artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: cpu-pilot-${{ github.sha }}-${{ github.run_attempt }}
@@ -216,11 +206,9 @@ jobs:
   studio-web:
     if: >-
       github.repository == 'LimeGS/sprezzatura' &&
-      github.event.repository.private &&
       github.ref == 'refs/heads/main' &&
-      vars.SPREZZATURA_CI_READY == 'true' &&
       (github.event_name == 'schedule' || inputs.target == 'linux')
-    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     defaults:
       run:
@@ -229,7 +217,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
-      - uses: ./.github/actions/runner-guard
+      - uses: ./.github/actions/ubuntu-deps
+        with:
+          browser: 'true'
+          apt: 'false'
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22'
@@ -247,7 +238,6 @@ jobs:
   native-arm64:
     if: >-
       github.repository == 'LimeGS/sprezzatura' &&
-      github.event.repository.private &&
       github.ref == 'refs/heads/main' &&
       github.event_name == 'workflow_dispatch' && inputs.target == 'macos' &&
       vars.SPREZZATURA_MACOS_READY == 'true'
@@ -280,21 +270,19 @@ jobs:
   installed-science:
     if: >-
       github.repository == 'LimeGS/sprezzatura' &&
-      github.event.repository.private &&
       github.ref == 'refs/heads/main' &&
-      vars.SPREZZATURA_CI_READY == 'true' &&
       (github.event_name == 'schedule' || inputs.target == 'linux')
-    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
+    runs-on: ubuntu-latest
     timeout-minutes: 180
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/runner-guard
+      - uses: ./.github/actions/ubuntu-deps
         with:
           python-version: '3.12.12'
-          docker: 'true'
+          browser: 'true'
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
           node-version: '22'

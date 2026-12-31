@@ -271,12 +271,12 @@ Planning estimates (not measurements) for larger volumes:
 
 ### 6.1 Option A2 (`HybridMGPrecond` + mixed precision) verification on dual EPYC 9654
 
-Rented Vast.ai host `m:146109` (`2x AMD EPYC 9654`, 192 physical Zen 4 cores,
+Cloud CPU host (`2x AMD EPYC 9654`, 192 physical Zen 4 cores,
 AVX-512, 768 MiB L3, 125 GiB RAM; STREAM triad measured **`24.3 GB/s`**
 single-socket/single-thread first-touch and **`58.6 GB/s`** dual-socket with
 parallel first-touch — indicating sparsely populated DDR5 channels with 128 GB
 across 24 slots). Logs are archived outside Git at
-`/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/epyc9654/`.
+`<external-campaign>/epyc9654/`.
 
 Verified synthetic controls (`-O2 -march=native -Wall -Wextra -Werror`, zero
 warnings, `controls=PASS`): `vertex_stencil_64bit` (`base=10644987597`,
@@ -291,7 +291,7 @@ OMP_PROC_BIND=spread OMP_PLACES=cores` for `ring`, `16`/`close` for `crop`):
 
 | Run | Nodes | Precision | `iters` | `rel_ind` (`long double`) | `setup_sec` | `pcg_sec` | `l0_smooth` ms/call | `mg` total ms/call | `peak_rss_mb` | `seen_W_span` | `H strict_sup >0.1` (med) | `H all >0.1` (max) | `V all >0.1` (max) |
 | --- | ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | --- | --- | --- |
-| Baseline `ring33_m0` (`gpu-1`, `gf=0`) | 66.48M | fp64 | 1373 | `2.00e-13` | 321.9 | 4714.4 | — | — | 11,624 | 2.860 | 28/1023 (`0.000380`) | 113/1538 (`1.129`) | 146/3690 (`3.128`) |
+| Baseline `ring33_m0` (`self-hosted Linux runner`, `gf=0`) | 66.48M | fp64 | 1373 | `2.00e-13` | 321.9 | 4714.4 | — | — | 11,624 | 2.860 | 28/1023 (`0.000380`) | 113/1538 (`1.129`) | 146/3690 (`3.128`) |
 | `crop_fp64` | 0.44M | fp64 | 2323 | `9.96e-12` | 0.45 | 20.49 | 0.161 | 4.08 | 1,347 | 0.2806683396 | 0/4 (`7.55e-7`) | 0/16 (`0.00361`) | 0/207 (`0.00173`) |
 | `crop_mix` | 0.44M | mixed | 2500 | `1.19e-11` | 0.20 | 21.60 | 0.055* | 1.97* | 1,347 | 0.2806683391 | 0/4 (`7.55e-7`) | 0/16 (`0.00361`) | 0/207 (`0.00173`) |
 | `ring33_gf1e2_m0` | 66.48M | fp64 | 2499 | `1.02e-11` | 23.63 | 783.20 | 28.91 | 110.10 | 3,765 (3,827 PCG) | 2.6334619231 | 28/1023 (`0.000374`) | 109/1538 (`0.665`) | 130/3690 (`1.154`) |
@@ -324,12 +324,12 @@ Key verified findings:
   `nz=285`. Status remains **`NO_GO / BLOCKED`** and
   `physical_registration = PENDING`.
 
-### 6.2 Native `sprezzatura` CUDA reconstruction, target-inpainting root cause, and `19.2 um` verification (`m:150485`)
+### 6.2 Native `sprezzatura` CUDA reconstruction, target-inpainting root cause, and `19.2 um` verification (`cloud-epyc7662`)
 
-On rented Vast.ai host `m:150485` (`2x AMD EPYC 7662`, 122.4 effective cores,
+On cloud CPU host (`2x AMD EPYC 7662`, 122.4 effective cores,
 1.45 TB RAM, `2x NVIDIA A40` 46 GB VRAM, CUDA 13.2), logs and receipts
 archived outside Git at
-`/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m150485/runs/`:
+`<external-campaign>/m150485/runs/`:
 
 1. **Pure-fibres `n_HV` normal prior + Huber on Sean AFV v2 (`p4_hv`, `p5_hv_huber`):**
    Adding the 3D `n_HV` normal prior (`hv1e4` / `hv1e3`, `fp64`, `rel_ind <= 5.12e-11`,
@@ -375,7 +375,7 @@ Global 3D Multigrid PCG + IRLS verification against official Paris4 references (
 
 Both opt-in controls (`fibres.require_support` default `true`, and `inpaint_target_passes` in `[0, 64]`
 default `0`, implemented in both resident `inpaint_target()` and 3-plane streaming `scroll prepare`)
-were ported into `engine/` and passed `6/6` C++ workflow unit tests on `m:150485` (`workflow_fibre_pairs_test`,
+were ported into `engine/` and passed `6/6` C++ workflow unit tests on `cloud-epyc7662` (`workflow_fibre_pairs_test`,
 `workflow_observations_test`, `workflow_prepare_grid_test`, `workflow_sweeps_test`,
 `workflow_reconstruct_test`, `workflow_winding_import_test`, including bit-for-bit streaming parity).
 Status remains **`NO_GO / BLOCKED`** and `physical_registration = PENDING` pending full-Z scaling,
@@ -383,8 +383,8 @@ mesh extraction audit, and release qualification.
 
 ### 6.3 Azimuthal compression root cause & blind `ct_pitch` correction (`p10_winp_ablation`, local implementation)
 
-Follow-up diagnostics on `m:150485` (before teardown; logs outside Git at
-`/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m150485/runs/`)
+Follow-up diagnostics on `cloud-epyc7662` (before teardown; logs outside Git at
+`<external-campaign>/m150485/runs/`)
 isolated the remaining ~`10-12%` radial slope deficit at `19.2 um`:
 
 - **Single-tile `g·n` projection + multi-tile blending (`qcoh = mag/raw_mag`):**
@@ -424,16 +424,16 @@ isolated the remaining ~`10-12%` radial slope deficit at `19.2 um`:
   empty air blocks), applies a 3×3×3 median filter and damped log-scale
   diffusion, and rescales observed target magnitudes while preserving unit
   direction, mask and weights. Synthetic resident and streaming tests run locally
-  on `gpu-1`; **real Paris4 `19.2 um` evaluation with `ct_pitch` awaits a new GPU
-  instance** (`m:150485` is no longer available). Status remains **`NO_GO / BLOCKED`**
+  on `self-hosted Linux runner`; **real Paris4 `19.2 um` evaluation with `ct_pitch` awaits a new GPU
+  instance** (`cloud-epyc7662` is no longer available). Status remains **`NO_GO / BLOCKED`**
   and `physical_registration = PENDING`.
 
-### 6.4 Integrated `prob_peaks`, `sparse_air`, default `wsm_air_max=0`, CUDA solver and mesh audit (`m:11695`, `2x RTX 4090`)
+### 6.4 Integrated `prob_peaks`, `sparse_air`, default `wsm_air_max=0`, CUDA solver and mesh audit (`cloud-2x4090`, `2x RTX 4090`)
 
 The remaining Stage 1–3 integration work landed on `feat/paris4-cuda-mg-pcg`
-and was validated on `m:11695` (`2x RTX 4090`, `sm_89`; logs outside Git at
-`/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_prob_peaks/`
-and `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/`).
+and was validated on `cloud-2x4090` (`2x RTX 4090`, `sm_89`; logs outside Git at
+`<external-campaign>/m11695_prob_peaks/`
+and `<external-campaign>/m11695_cuda_integrated/`).
 Stage 1 fixed the `overlap_edges = 0` reduced-lattice bbox/spatial-hash bug
 and two `sparse_air` reopen/channel bugs in `winding_stream.cpp`, emitted
 contiguous `make_format_id(iz, iy, ix)` tile IDs, defaulted
@@ -455,7 +455,7 @@ Z nodes `[32, 76)`, `inpaint=32`, `prob_peaks` 1D peak-density scaling) results:
 | `p12_cuda` (`arith`, `maxiter=800`) | reused `p12` | `88.81M` / `1.06694` | `656` it / `35.5 s` pcg (`56.0 s` wall) | `5.18e-9` | `0.0699 / 0.1617` (`0`) | `0.9418` (`0.932/0.952/0.774/1.064/0.900/0.988`) | `0.1104` (`2`) | `0.6578 / 3.0346` |
 | `p13` (Pillar A + `air_max=0`, CUDA) | `376/1184`, `54/3033` (`1.78%`) | `88.70M` / `1.07975` | `730` it / `39.7 s` pcg (`60.2 s` wall) | `5.58e-9` | `0.0635 / 0.1576` (`0`) | `0.9327` (`0.930/0.953/0.801/1.080/0.890/0.936`) | `0.1279` (`2`) | `0.6528 / 3.0146` |
 
-Key findings from `m:11695`:
+Key findings from `cloud-2x4090`:
 
 - **CUDA speedup & parity (`p12_cuda` vs `p12` CPU):** `p12_cuda` (`12.9 GB`
   VRAM, `38.9 B/node`, `--coarsen arith --fmg 1 --rtol 1e-8 --maxiter 800`)
@@ -486,7 +486,7 @@ Key findings from `m:11695`:
   fallback for pathological masks, `projected_groups = 1`).
   All `63/63` `build/release` targets and `7/7` local C++ workflow tests
   passed (including cropped and 1-node-thick `sparse_air` parity).
-  Standalone 6-case `sm_89` parity on `m:11695` (`STRUCTURED_MG_CUDA=PASS`,
+  Standalone 6-case `sm_89` parity on `cloud-2x4090` (`STRUCTURED_MG_CUDA=PASS`,
   all `proj = 1`): `tiny_4x5x6_1pt` (`1` vs `55` Jacobi iters,
   `rel_err = 6.354e-14`), `tiny_4x5x6_6face` (`1` vs `19`,
   `rel_err = 1.765e-13`), `med_32x64x64_1pt` (`19` vs `670`,
@@ -542,7 +542,7 @@ Key findings from `m:11695`:
      `mult` in `{1e-8, 1e-6, 1e-4, 1e-2}` after clean re-assembly), and fell
      back cleanly to Jacobi-preconditioned 2x2 block PCG if all retries fail.
 
-  Full-band `sprezzatura extract-sheet` results on `m:11695`
+  Full-band `sprezzatura extract-sheet` results on `cloud-2x4090`
   (`WF_MAX_ARRAY_VALUES=400000000`, `pitch_um = 19.2`, `offsets_um = [0.0]`,
   `require_mask = false`; note `/workspace/paris4_ct/2` lacks air chunk
   `68/13/43`, so `sheet_lock: true` was run on `-62` and `-38`, not `-18`):
@@ -595,9 +595,9 @@ Key findings from `m:11695`:
   untouched and `control8c` verifying Tier-2 circular-arc Tutte fallback with
   `used_poisson = 0`, `charts = 1`, `flipped_faces = 0`, `stretch_p95 = 0.0021`),
   `workflow_reconstruct_test`, and `workflow_prepare_grid_test`. Remote
-  `m:11695` `build/cuda_nn` has `BUILD_TESTING=OFF`.
+  `cloud-2x4090` `build/cuda_nn` has `BUILD_TESTING=OFF`.
 
-  Full-band real Paris4 `19.2 um` v2 verification on `m:11695`
+  Full-band real Paris4 `19.2 um` v2 verification on `cloud-2x4090`
   (`wsm19_cuda_p12_800.npy`, `WF_MAX_ARRAY_VALUES=400000000`, `pitch_um = 19.2`,
   `require_mask = false`, `min_component_fraction = 0.01`,
   `guide_smooth_sigma = 1.5` at `-62` and `3.0` at `-38`/`-18`; locked runs
@@ -620,8 +620,8 @@ Key findings from `m:11695`:
   distortion (in `lvl_62_lock`, `0` negative corners and `59 / 450,360 = 0.0131%`
   exceeded `1.5`). Evidence summaries (JSON configs, receipts, audit logs,
   `summary_metrics.txt`, no binaries) are backed up outside Git at
-  `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v2/`.
-  After the `m:11695` runs, independent read-only diff review
+  `<external-campaign>/m11695_cuda_integrated/sheet_extract_v2/`.
+  After the `cloud-2x4090` runs, independent read-only diff review
   (`Whole Sheet Extract Diff Reviewer`, `PASS_WITH_NOTES`, `0` High; `/mnt` was
   absent in the reviewer's sandbox, so archived receipt verification remained
   with the parent session) flagged two defensive edge cases, both resolved and
@@ -646,7 +646,7 @@ pending full-Z scaling, manifold single-sheet surface extraction/audit passing
   Added unit test `control8d` (sharp `+28 um` Stage-2 spike with
   `anti_fold_min_cos = 0.35` and opposite initial normals:
   `unbounded_st = 1.57269` -> `capped_st = 1.17358 <= 1.45`,
-  `spike_dz = 7.4515`). On real Paris4 `p12` (`m:11695`, ~14M corners across 9
+  `spike_dz = 7.4515`). On real Paris4 `p12` (`cloud-2x4090`, ~14M corners across 9
   sheets), **`align_neg` dropped to `0` on every sheet**:
   - `lvl_62_lock` (Stage-1+2): `grid_st>1.5 = 6 (0.0013%, max=1.740)` (down
     from `59`), `align_neg = 0 (min=+0.259)`, `ct_gain = +31.24`.
@@ -742,7 +742,7 @@ pending full-Z scaling, manifold single-sheet surface extraction/audit passing
     delamination on the far right (`X ~ 58-64k um`, `-40`), and a localized
     dark void/crack patch at the top-left of `lvl_88_eq_lock` (`U ~ 0-480 px`).
   - Backed up outside Git (JSON/logs/scripts/PNGs only, no `.npy`/`.bin`/`.obj`/`.tif`)
-    at `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v3_z384/`.
+    at `<external-campaign>/m11695_cuda_integrated/sheet_extract_v3_z384/`.
 
 Status remains **`NO_GO / BLOCKED`** and `physical_registration = PENDING`
 pending real Paris4 GPU verification of the whole-scroll fixes below,
@@ -751,7 +751,7 @@ registration, and release qualification.
 
 ### 6.5 Whole-scroll fixes: unbiased `prob_peaks`, Stage-1+2 stretch guard, AMG/Z-band flattening, and automated Schwarz (local synthetic & `sm_75`)
 
-Vast.ai instance `m:11695` (`67714404`) was destroyed (`0` active instances)
+cloud GPU instance (`cloud-2x4090`) was destroyed (`0` active instances)
 after archiving Milestone 1–3 evidence outside Git. The following three
 whole-scroll fixes were implemented on `feat/paris4-cuda-mg-pcg` and verified
 locally on CPU (`build/release`, 115/115 targets, 0 warnings) and local
@@ -857,11 +857,11 @@ All Section 6.6 checks are local synthetic / `sm_75` verifications only; real
 
 Merged `feat/paris4-cuda-mg-pcg` (`60027d2`) into `main` at **`504f941`** and
 validated the full `3.686 mm` (`192`-plane, `19.2 um`) Paris4 pipeline on a
-rented Vast.ai RTX 4090 (`67878517`, `m=130949`, `cuDNN 9.1`, `WF_NN_CUDNN_FRONTEND=1`,
+cloud RTX 4090 host (`cloud-rtx4090`, `cuDNN 9.1`, `WF_NN_CUDNN_FRONTEND=1`,
 now destroyed; logs archived outside Git at
-`/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/main_504f941_gpu_val/out_logs/`):
+`<external-campaign>/main_504f941_gpu_val/out_logs/`):
 
-- **End-to-end `504f941` pipeline results (vs `m:11695` baseline):**
+- **End-to-end `504f941` pipeline results (vs `cloud-2x4090` baseline):**
   - Build & self-tests: `13/13` `paris4_wsm_ridge_global_cuda --self-test` PASS,
     `paris4_validate_scroll_physical --self-test` PASS.
   - WSM v3 (`3,552` windows, `1,110` air, `first + heuristic + batch=1`, `bf16`,
@@ -875,7 +875,7 @@ now destroyed; logs archived outside Git at
   - Automated 5-band Schwarz (`--from-compact --schwarz-bands --out-dtype fp32`,
     `coarse_ds = 2`, `16.4 GB` VRAM, `5.79 GB` stitched `<f4`): raw `delta=0`
     seams `|res| med = 0.0050–0.0054`, `p95 = 0.0388–0.0422` (tighter than
-    `m:11695` `0.044–0.050`).
+    `cloud-2x4090` `0.044–0.050`).
   - Official ground-truth evaluation (non-fitting):
     - **`relative_windings` (`n=21` cols) `med_slope`:** `0.9073` -> **`0.9862`**
       (`cid=92: 0.9862`, `93: 1.0015`, `5: 1.0090`, `180: 1.0339`,
@@ -940,7 +940,7 @@ now destroyed; logs archived outside Git at
     `workflow_observations_test`, `workflow_prepare_grid_test`,
     `sprezzatura-nn selftest cpu fp32 first/last` (33/33), and
     `notebooks_test.sh`: all PASS.
-  - Real RTX 4090 (`67899901` + `67901852`, `m=138228`, `cuDNN 9.1`,
+  - Real RTX 4090 (`cloud-run-3a` + `cloud-run-3b`, `cloud-rtx4090-b`, `cuDNN 9.1`,
     `WF_NN_CUDNN_FRONTEND=1`, both destroyed, `0` active instances; logs at
     `post_fix_smoke_matrix.log` and `post_fix_smoke_v2.log`):
     - **`nn_cuda_bf16_test`**: **PASS** (both `first` and `last`, `batch=2` vs
@@ -1055,7 +1055,7 @@ multi-level sheet extraction once the Schwarz additive constant is observed:
    + extract one or more levels + tiled `tiles/*/tifxyz` support +
    `sheets_manifest.json`), and Step 6 (multi-sheet/tiled `verify-tifxyz` +
    `audit-surface` + `audit-summary.json`).
-3. **Linux/Vast.ai whole-scroll CLI runner & docs (`benchmarks/paris4/`):**
+3. **Linux/cloud GPU whole-scroll CLI runner & docs (`benchmarks/paris4/`):**
    added `benchmarks/paris4/run_whole_scroll.sh` (`solve` with `--superband-z`,
    `--align-sign`, `--delete-raw-npz`, `--resume`, `winding-tiles-paged-v1`
    support, explicit `--ct-voxel-um`/`--ct-origin-xyz` for imported manifests,
@@ -1097,13 +1097,13 @@ Status remains **`NO_GO / BLOCKED`**, `physical_registration = PENDING`, and
 | `build/evidence/ring34z17.mkZYvlzW` | 17-plane 34.56 um 3D solve | `de67e6bb3ce7b18bb5dadc8a15c171c0f2f5ea02a3806b667ee43184e6c12279` | PASS |
 | `build/evidence/ring34z33.Ym2tf6G7` | 33-plane 34.56 um 3D solve | `9eb462d5791abf76aecdb6aee7ac4d753383aaa35f3b2d778fea68ce3a48e822` | PASS |
 | `build/evidence/ring34rob.R8dzJCN1` | Huber delta=0.1 inactive + trilinear negative | `9a367318ab1a766151f13f92a86f72b390296291c59e9480942bb743334caed7` | PASS |
-| `m11695_prob_peaks/` (outside Git) | `p11` (`guards=off`) & `p12` (`guards=safe`) CPU `19.2 um` `prob_peaks` | Logs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_prob_peaks/` | — |
-| `m11695_cuda_integrated/` (outside Git) | `p12_cuda` (`35.6x`), `p13` (`air_max=0`, `1.82x` infer), `StructuredDeviceCycle` `sm_89`, Stage 2C mesh audit | Logs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/` | `PASS_WITH_NOTES` (`Scientific Diff Reviewer`) |
-| `m11695_cuda_integrated/sheet_extract_v2/` (outside Git) | Stage 2E whole-turn v2 `extract-sheet` (5/5 `components=1`, `diag035`/`diag045` `NUMERICAL_CHECKS_PASSED` on `nolock`) | JSON/log summaries archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v2/` | `PASS_WITH_NOTES` (`Whole Sheet Extract Diff Reviewer`; `/mnt` checked by parent) |
-| `m11695_cuda_integrated/sheet_extract_v3_z384/` (outside Git) | Milestones 1–3: Stage-2 `pixel_max_stretch` guard (`align_neg=0` on all 9 `p12` sheets), 3-turn CT validation, 2-Level Schwarz `3.686 mm` solve (`seams p95=0.044..0.050`, `same_windings 0.8124->0.1790`), `2.15 mm` all-3-seams & `1.61 mm` tall sheets + 3 PNG artifacts | JSON/logs/scripts/PNGs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v3_z384/` | `APPROVE_WITH_MINOR_NOTES` (`Stage2 Stretch & Z384 Diff Reviewer`; post-review fixes verified locally and on `m:11695`; Low #5 `s1_maj` behavior preserved; `/mnt` archive checked by parent) |
+| `m11695_prob_peaks/` (outside Git) | `p11` (`guards=off`) & `p12` (`guards=safe`) CPU `19.2 um` `prob_peaks` | Logs archived under `<external-campaign>/m11695_prob_peaks/` | — |
+| `m11695_cuda_integrated/` (outside Git) | `p12_cuda` (`35.6x`), `p13` (`air_max=0`, `1.82x` infer), `StructuredDeviceCycle` `sm_89`, Stage 2C mesh audit | Logs archived under `<external-campaign>/m11695_cuda_integrated/` | `PASS_WITH_NOTES` (`Scientific Diff Reviewer`) |
+| `m11695_cuda_integrated/sheet_extract_v2/` (outside Git) | Stage 2E whole-turn v2 `extract-sheet` (5/5 `components=1`, `diag035`/`diag045` `NUMERICAL_CHECKS_PASSED` on `nolock`) | JSON/log summaries archived under `<external-campaign>/m11695_cuda_integrated/sheet_extract_v2/` | `PASS_WITH_NOTES` (`Whole Sheet Extract Diff Reviewer`; `/mnt` checked by parent) |
+| `m11695_cuda_integrated/sheet_extract_v3_z384/` (outside Git) | Milestones 1–3: Stage-2 `pixel_max_stretch` guard (`align_neg=0` on all 9 `p12` sheets), 3-turn CT validation, 2-Level Schwarz `3.686 mm` solve (`seams p95=0.044..0.050`, `same_windings 0.8124->0.1790`), `2.15 mm` all-3-seams & `1.61 mm` tall sheets + 3 PNG artifacts | JSON/logs/scripts/PNGs archived under `<external-campaign>/m11695_cuda_integrated/sheet_extract_v3_z384/` | `APPROVE_WITH_MINOR_NOTES` (`Stage2 Stretch & Z384 Diff Reviewer`; post-review fixes verified locally and on `cloud-2x4090`; Low #5 `s1_maj` behavior preserved; `/mnt` archive checked by parent) |
 | Local `build/release` + `GTX 1660` `sm_75` (Section 6.5) | Unbiased `prob_peaks` (`165/165`, `1.25`), Stage-1+2 `mesh_max_stretch` (`control8e`), `surface_amg.hpp` (`control9a`), Z-band stitching (`control9b`, `3.68e-11 um`), automated `--schwarz-bands` (`12/12` CUDA self-test, `res_err=0`), C++20 `validate_scroll_physical.cpp --self-test` | Local command outputs only; real Paris4 GPU run pending | `APPROVE_WITH_MINOR_NOTES` (`Whole-Scroll Fixes Diff Reviewer`; initial 3 Medium + Low fixes and C++20 audit port rechecked) |
 | Local `build/release` + `GTX 1660` `sm_75` (Section 6.6) | `SPZOBS1` compact slabs (`12 B/obs`), `--out-dtype fp32` (`13/13` CUDA self-test, `f32_err=0`, `band_diff=1.95e-4`, `ds_diff=1.24e-4`), optimized `01_full_scroll_pipeline.ipynb` + `common.sh` + `fixtures.cpp` fix | Local command outputs only; real whole-scroll GPU run pending | `APPROVE_WITH_MINOR_NOTES` (`Compact Disk & Notebook Diff Reviewer`; 3 Medium + targeted Low fixes rechecked) |
-| `main_504f941_gpu_val/` (outside Git, Section 6.7) | Real RTX 4090 `3.686 mm` validation (`rel med_slope=0.9862`, `pair_err=0.2544`, `SPZOBS1=4.75 GB / 16.4x`, `turn_mid_amg` `0` tris `>1.5`, `col 21=5.66 um`) + 6 bug fixes + post-fix 32-window RTX 4090 matrix (9 unique configs across 11 passing runs, `aff <= 0.008%`, `flux <= 0.32%`, `32/32` signs, `first_heur_b1=3.78 win/s`, `nn_cuda_bf16_test PASS`) | Logs archived under `/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/main_504f941_gpu_val/` | `APPROVE_WITH_MINOR_NOTES` (`Post-Val GPU Fixes Diff Reviewer`; post-review 4 surgical fixes rechecked locally; `/mnt` unmounted in reviewer sandbox) |
+| `main_504f941_gpu_val/` (outside Git, Section 6.7) | Real RTX 4090 `3.686 mm` validation (`rel med_slope=0.9862`, `pair_err=0.2544`, `SPZOBS1=4.75 GB / 16.4x`, `turn_mid_amg` `0` tris `>1.5`, `col 21=5.66 um`) + 6 bug fixes + post-fix 32-window RTX 4090 matrix (9 unique configs across 11 passing runs, `aff <= 0.008%`, `flux <= 0.32%`, `32/32` signs, `first_heur_b1=3.78 win/s`, `nn_cuda_bf16_test PASS`) | Logs archived under `<external-campaign>/main_504f941_gpu_val/` | `APPROVE_WITH_MINOR_NOTES` (`Post-Val GPU Fixes Diff Reviewer`; post-review 4 surgical fixes rechecked locally; `/mnt` unmounted in reviewer sandbox) |
 | Local `build/release` + `2x GTX 1660` `sm_75` (Section 6.8) | Streaming `--stitch-out`/`--stitch-mask`/`--cleanup-bands` (`13/13 SELF_TEST=PASS`, `st_err=9.16e-7`), auto `cudnn-frontend` clone & CUDA solver cache in `common.sh`, `COMPACT_WHOLE_SCROLL` mode in `01_full_scroll_pipeline.ipynb` (`notebooks_test.sh`, `colab_workflow.sh`, cylindrical E2E `audit-surface NUMERICAL_CHECKS_PASSED`) | Local command outputs only; real `PHerc1447` GPU run pending | `APPROVE_WITH_MINOR_NOTES` (`Colab Sub-2TB & cuDNN-FE Diff Reviewer`; M1–M5 + L1–L5 hardening applied and rechecked locally) |
 | Local `build/release` + `2x GTX 1660` `sm_75` (Section 6.9) | Incremental `--compact-grid`/`--align-sign` super-band packing (`13/13 SELF_TEST=PASS`, XY-inset `sb_sign_cos=-1`, `sb_diff=2.93e-5`), observed-only `SCHWARZ_SUMMARY.json` range, `fixtures range`, Phase A/B notebook split (`TARGET_LEVELS`, tiled `tifxyz`), and `run_whole_scroll.sh` (`solve`/`extract` 2-level `2x GTX 1660` E2E `NUMERICAL_CHECKS_PASSED`) | Local command outputs only; real `PHerc1447` GPU run pending | `APPROVE_WITH_MINOR_NOTES` (`Phase A/B & Superband Diff Reviewer`; 2 High, 3 Medium, 2 Low fixes + `jq -e` hardening applied and rechecked) |
 

@@ -5,10 +5,27 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "sprezzatura"
 version = "0.0.1.dev0"
-description = "Private WFROWS1 CPU pilot. Requires sprezzatura-native on PATH."
+description = "Python SDK for Sprezzatura prepared CPU workflows. Requires sprezzatura-native on PATH."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "LimeGS" }]
 requires-python = ">=3.11,<3.13"
 dependencies = []
-classifiers = ["Private :: Do Not Upload"]
+classifiers = [
+  "Intended Audience :: Science/Research",
+  "Operating System :: POSIX",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Topic :: Scientific/Engineering",
+]
+
+[project.urls]
+Homepage = "https://github.com/LimeGS/sprezzatura"
+Documentation = "https://limegs.github.io/sprezzatura/"
+Repository = "https://github.com/LimeGS/sprezzatura"
+Issues = "https://github.com/LimeGS/sprezzatura/issues"
+Changelog = "https://github.com/LimeGS/sprezzatura/blob/main/CHANGELOG.md"
 
 [project.optional-dependencies]
 # The WFROWS1 solver uses only the standard library and the separately installed executable.

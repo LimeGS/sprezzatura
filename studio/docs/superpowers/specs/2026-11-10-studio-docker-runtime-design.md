@@ -1,7 +1,7 @@
 # Studio: published-image-only CLI runtime
 
 ## User request
-Update the deployment so Studio uses only the latest published winding-field-cli Docker image, not the host CLI virtual environment. Use SSH alias `gpu-1` for subsequent operations.
+Update the deployment so Studio uses only the latest published winding-field-cli Docker image, not the host CLI virtual environment. Use SSH alias `self-hosted Linux runner` for subsequent operations.
 
 ## Preservation requirements
 - Preserve authentication, SQLite data, artifacts, absolute managed paths, caches and saved run identities.

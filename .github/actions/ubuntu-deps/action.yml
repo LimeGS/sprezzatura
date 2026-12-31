@@ -1,0 +1,53 @@
+name: Set up Ubuntu runner dependencies
+description: Install build and test packages on GitHub-hosted ubuntu-latest runners.
+inputs:
+  python-version:
+    description: Optional managed CPython version for this job only.
+    default: ''
+  browser:
+    description: Install system libraries required by headless Chromium.
+    default: 'false'
+  apt:
+    description: Install C++ and verification packages via apt-get.
+    default: 'true'
+runs:
+  using: composite
+  steps:
+    - name: Install Ubuntu build and verification packages
+      if: inputs.apt == 'true'
+      shell: bash
+      env:
+        INSTALL_BROWSER: ${{ inputs.browser }}
+      run: |
+        packages=(
+          ca-certificates curl git zip unzip xz-utils zstd build-essential cmake ninja-build
+          jq ruby pkg-config libssl-dev libicu-dev libxml2-dev zlib1g-dev liblapack3 libblosc-dev
+          libzstd-dev liblz4-dev libsqlite3-dev libcurl4-openssl-dev nlohmann-json3-dev libboost-dev
+          libtiff-dev libpng-dev libjpeg-dev liblapack-dev liblapacke-dev libminizip-dev doxygen
+        )
+        if [[ "$INSTALL_BROWSER" == true ]]; then
+          packages+=(
+            libasound2t64 libatk-bridge2.0-0t64 libatk1.0-0t64 libatspi2.0-0t64
+            libcairo2 libcups2t64 libdbus-1-3 libdrm2 libgbm1 libglib2.0-0t64
+            libnspr4 libnss3 libpango-1.0-0 libx11-6 libxcb1 libxcomposite1
+            libxdamage1 libxext6 libxfixes3 libxkbcommon0 libxrandr2 libxshmfence1
+            fonts-liberation fonts-noto-color-emoji
+          )
+        fi
+        sudo apt-get update
+        sudo apt-get install -y --no-install-recommends "${packages[@]}"
+    - name: Configure temporary cache paths
+      shell: bash
+      run: |
+        {
+          echo "PIP_NO_CACHE_DIR=1"
+          echo "UV_CACHE_DIR=$RUNNER_TEMP/uv-cache"
+          echo "npm_config_cache=$RUNNER_TEMP/npm-cache"
+          echo "PLAYWRIGHT_BROWSERS_PATH=$RUNNER_TEMP/browsers"
+        } >> "$GITHUB_ENV"
+    - name: Set up Python
+      if: inputs.python-version != ''
+      uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+      with:
+        python-version: ${{ inputs.python-version }}
+        cache: ''

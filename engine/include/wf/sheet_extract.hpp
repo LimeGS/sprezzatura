@@ -131,6 +131,11 @@ struct FibreAlignOptions {
     std::string precision = "auto";  ///< GPU solver precision: "auto", "fp64", or "mixed".
     bool adaptive_hv = false;  ///< Weight H/V observations by local axial agreement and coverage.
     double border_weight = 0;  ///< Local metric penalty on edges crossing the positive X ray.
+    double max_edge_ratio = 0.0;  ///< Optional pre-SLIM bridge-face excision ratio vs median edge length (0 disables).
+    bool outer_scaffold = true;  ///< Surround outer chart boundary with a low-weight SCAF barrier ring during SLIM.
+    bool check_uv_overlaps = true;  ///< Run global 2D UV triangle self-overlap check after flattening.
+    bool anderson = true;  ///< Enable safeguarded Anderson Acceleration AA(5) inside SLIM.
+    bool allow_bisect = true;  ///< Allow Tier-3 geodesic bisection as a last-resort seed fallback.
 };
 
 /// Quality metrics produced by fibre-aligned flattening.
@@ -154,6 +159,12 @@ struct FibreAlignReport {
     std::size_t v_faces = 0;  ///< Faces with local V evidence in the alignment frame.
     std::size_t border_faces = 0;  ///< Faces in the constrained turn boundary strips.
     double weight_sum = 0;  ///< Sum of effective H/V alignment weights across faces.
+    std::size_t pruned_bridge_faces = 0;  ///< Long-edge bridge faces excised before SLIM.
+    std::size_t bisected_charts = 0;  ///< Charts split by Tier-3 geodesic bisection.
+    std::size_t anderson_accepted = 0;  ///< Safeguarded Anderson Acceleration steps accepted.
+    bool uv_overlap_detected = false;  ///< True if any flattened chart had global 2D UV self-overlaps.
+    std::size_t uv_overlap_charts = 0;  ///< Number of flattened charts with detected UV self-overlaps.
+    std::string seed_method = "none";  ///< Seed path used: "poisson", "cylindrical", "tutte", "bisected", or "mixed".
 };
 
 /// Read a binary SPZFIBR1 fibre file and convert voxel XYZ coordinates to micrometres.

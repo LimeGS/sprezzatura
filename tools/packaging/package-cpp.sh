@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Private C++ source snapshot and optional CLI/SDK installation. GNU/Linux.
+# C++ source snapshot and optional CLI/SDK installation. GNU/Linux.
 set -euo pipefail
 export LC_ALL=C
 unset DESTDIR TAR_OPTIONS GZIP

@@ -1,6 +1,6 @@
 # Operator manual
 
-Use this manual for private research with the current C++ engine. Keep scans, model weights and results outside Git.
+Use this manual for research with the current C++ engine. Keep scans, model weights and results outside Git.
 [Production qualification](../migration/qualification.md) remains open.
 
 Sprezzatura estimates where a papyrus sheet passes through a computed tomography (CT) volume.

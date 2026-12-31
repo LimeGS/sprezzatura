@@ -19,3 +19,8 @@ node_modules/
 .verify/
 artifacts/
 runs/
+.DS_Store
+*.swp
+.vscode/
+.idea/
+train_*.log

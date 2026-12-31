@@ -101,12 +101,8 @@ Older CLI contract captures are retained as comparison data.
 
 ## Security and support
 
-Authorized collaborators can use the issue tracker for reproducible, non-sensitive
-bugs; include versions and sanitized logs, never credentials or datasets. Read
-[SECURITY.md](SECURITY.md) before reporting a security problem.
+Open a [GitHub issue](https://github.com/LimeGS/sprezzatura/issues) for reproducible, non-sensitive bugs. Include versions and sanitized logs. Never attach credentials or restricted datasets. Follow the [Code of Conduct](../CODE_OF_CONDUCT.md) and read [SECURITY.md](SECURITY.md) before you report a security problem.
 
 ## License
 
-**No project license has been specified.** Repository access does not grant
-redistribution rights. Bundled third-party assets keep their own licenses, including
-the [font license](apps/web/public/fonts/OFL.txt).
+The [MIT License](LICENSE) covers Sprezzatura Studio, matching the root [LICENSE](../LICENSE). Bundled third-party assets keep their own licenses, including the [font license](apps/web/public/fonts/OFL.txt).

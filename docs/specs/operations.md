@@ -165,9 +165,9 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 | OPS-032 | `docs/migration/benchmarks.md` | The paired timing screen MUST enforce every documented threshold (sample counts, median Q, lower S, upper Q). | Inspect the paired gate. Require at least two warmup pairs and ten measured pairs. Confirm median Q ≤ 0.95, lower S > 1 and upper Q ≤ 1.05. | INSPECTION | `benchmarks/paired.hpp` |
 | OPS-033 | `docs/migration/benchmarks.md` | The report verifier MUST reject altered sample times. | Change a recorded elapsed time. Verify that recomputing the report raises a sample drift error. | TEST | `tests/unit/bench_paired_test.cpp` |
 
-## C-OPS-008 Private GPU qualification
+## C-OPS-008 Self-hosted GPU qualification
 
-**Scope** The [private launcher](../migration/gpu-runner.md) drives installed CUDA and multi-GPU fixture campaigns for reviewers. OPS-034 through OPS-036 describe that wrapper. The [current campaign](../migration/qualification.md#current-gpu-checks) calls `ci_gpu.sh` directly. OPS-038 and OPS-039 concern the release matrix.
+**Scope** The [GPU launcher](../migration/gpu-runner.md) drives installed CUDA and multi-GPU fixture campaigns for reviewers. OPS-034 through OPS-036 describe that wrapper. The [current campaign](../migration/qualification.md#current-gpu-checks) calls `ci_gpu.sh` directly. OPS-038 and OPS-039 concern the release matrix.
 
 **Inputs** Supply the reviewed 40-digit SHA, matching science interpreter and a new private output path. Default execution needs two physical GPUs.
 
@@ -191,7 +191,7 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 | OPS-037 | `docs/migration/qualification.md` | The multi-GPU comparison MUST require two distinct physical GPUs. | Map both visible ordinals to one board in the inventory fixture and confirm rejection. | TEST | `tests/unit/gpu_environment_test.sh` |
 | OPS-038 | `docs/migration/qualification.md` | The multi-GPU checker MUST reject a broken checkpoint handoff. | Change the restart segment's starting digest alone. Verify that the measurement fails validation. | TEST | `tests/unit/matrix_test.cpp` |
 | OPS-039 | `docs/migration/qualification.md` | The multi-GPU checker MUST reject differing final fields. | Mutate the resumed field digest in the synthetic receipt. Check for a rejected measurement. | TEST | `tests/unit/matrix_test.cpp` |
-| OPS-040 | `docs/migration/gpu-runner.md` | The private GPU workflow MUST restrict execution to reviewed revisions on `main`. | Inspect the job predicate for manual dispatch, private repository identity, main ref and exact input SHA equality. | INSPECTION | `.github/workflows/gpu-qualification.yml` |
+| OPS-040 | `docs/migration/gpu-runner.md` | The self-hosted GPU workflow MUST restrict execution to reviewed revisions on `main`. | Inspect the job predicate for manual `workflow_dispatch`, repository identity `LimeGS/sprezzatura`, `refs/heads/main`, `vars.SPREZZATURA_CI_READY == 'true'`, and exact input SHA equality (`inputs.reviewed_sha == github.sha`). | INSPECTION | `.github/workflows/gpu-qualification.yml` |
 
 ## C-OPS-009 Standalone GPU smoke test
 
@@ -243,9 +243,9 @@ Start with the [campaign guide](../migration/qualification.md). A test of a rece
 | OPS-047 | `docs/migration/slim.md` | The sheet replay checker MUST reject fallback faces. | Rehash a complete export that sets faces aside. Verify the checker still rejects the product. | TEST | `tests/unit/sheet_exports_test.cpp` |
 | OPS-048 | `docs/migration/slim-direct.md` | The direct comparison MUST require repeatable UV bytes. | Inspect the comparison of repeated C++ solves. Verify that differing UV bytes stop acceptance. | INSPECTION | `tools/ci/direct_slim.cpp` |
 
-## C-OPS-011 Private CPU pilot recovery
+## C-OPS-011 Isolated CPU pilot recovery
 
-**Scope** The [pilot packager](../migration/private-cpu.md) assembles a prepared-row fixture for internal Linux testing. It rehearses recovery from a stopped copy.
+**Scope** The [pilot packager](../migration/private-cpu.md) assembles a prepared-row fixture for isolated Linux CPU testing. It rehearses recovery from a stopped copy.
 
 **Inputs** Supply a trusted native build, CT digest and matching SDK profile with the bare runtime comparison. Use a new private destination.
 

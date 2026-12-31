@@ -55,7 +55,7 @@ Failed run a9c8b056-756f-4976-93e1-29912649c01b used external AFV + Lasagna, bou
 
 ## Deployment (2026-11-12, subsequently authorized)
 
-- Deployed 17 guarded backend/CLI files and built web assets on gpu-1 in `releases/20261112-import-time-preparation`; retained previous bytes for rollback. Manifest and verification evidence are in `.superpowers/sdd/2026-11-12-import-time-preparation/` and the remote release directory.
+- Deployed 17 guarded backend/CLI files and built web assets on self-hosted Linux runner in `releases/20261112-import-time-preparation`; retained previous bytes for rollback. Manifest and verification evidence are in `.superpowers/sdd/2026-11-12-import-time-preparation/` and the remote release directory.
 - API/scheduler/worker restarted with unchanged environment and GPU binding. New PIDs: 3793095 / 3793096 / 3793097. Fast4 mount guard passed before and after cutover; runtime.env hash and original donor RUN receipt unchanged.
 - Verified every deployed source hash, API OpenAPI prepared-import enum, fresh MCP tool schema, expected 422 for an incomplete preparation request, worker ONLINE, and served HTML/JS/CSS hashes through authenticated TLS. CPU and CUDA CLI environments both import the new preparation helpers.
 - No scientific import or large-ROI computation launched as part of deployment. This session's existing MCP tool catalog retains its old import schema; a fresh MCP connection exposes the new fields correctly.

@@ -19,10 +19,10 @@ migrating production data, or containerising the media/scheduler stack.
 - `docker-compose.yml`: api, scheduler, worker, preview, web, Postgres, using
   the pinned CLI image
   `limegs/winding-field-cli@sha256:82daf9a2bbfad719531d3f10051e8b077c80ec5dfd475f024dbcc0a10a5e2a22`.
-- That digest is present on gpu-1 as `limegs/winding-field-cli:v1.5.2`
+- That digest is present on self-hosted Linux runner as `limegs/winding-field-cli:v1.5.2`
   (13.5 GB). Other local images: `winding-field-studio:*`, `hyper-fibre:*`,
   `local/wf-stream-*`.
-- Docker is active; `overlay2`; data-root `/ssd/docker`; **nvidia runtime
+- Docker is active; `overlay2`; data-root `<docker-data-root>`; **nvidia runtime
   registered** (`Runtimes: nvidia`), `libnvidia-container` installed; 2×
   GTX 1660; 23 GB RAM.
 - The pinned Flatboi pair is available:
@@ -30,7 +30,7 @@ migrating production data, or containerising the media/scheduler stack.
   - binary `usr/bin/flatboi` sha `2f89bfc9…` (recipe `installed-2f89bfc9`)
   - extracted VC3D tree works only with its bundled loader/libs (glibc 2.43,
     libscotch, OpenCV, absl): 167 libs, 242 MB.
-- The deployed CLI source lives at `/mnt/bulk/.../src/cli` (editable in the GPU
+- The deployed CLI source lives at `<cli-source-dir>` (editable in the GPU
   runtime), with `patch_pipeline.py` / `flattening_matrix.py` patched to resolve
   the vendored Flatboi (`_native/vc3d`) by default.
 
@@ -40,7 +40,7 @@ migrating production data, or containerising the media/scheduler stack.
    `/var/run/docker.sock` is `root:docker 0660`. The worker cannot start
    containers as-is.
 2. **Disk headroom**: `/ssd` (docker root) has **5.8 GB free**, `/` 15 GB,
-   `/mnt/bulk` 7.6 GB. Docker reports 53 GB images (28.5 GB reclaimable) and
+   `<bulk-storage>` 7.6 GB. Docker reports 53 GB images (28.5 GB reclaimable) and
    29 GB build cache. A new image needs headroom first.
 3. **No CLI Dockerfile**: no Dockerfile in the CLI repo or deployment; the
    13.5 GB image came from the CLI project's CI. A derivative image is the
@@ -48,7 +48,7 @@ migrating production data, or containerising the media/scheduler stack.
 4. **Flatboi is not in any image**; only the two files are vendored, which is
    not enough (bundled glibc/libs required).
 5. **Compose does not model production**: Postgres instead of the production
-   SQLite DB, no `/mnt/bulk` or `/mnt/fast4` mounts, no `--gpus`, no Caddy/basic
+   SQLite DB, no `<bulk-storage>` or `<fast-storage>` mounts, no `--gpus`, no Caddy/basic
    auth/MCP, ports 8000/8080 instead of 8800.
 6. **Worker launcher is host-only**: `studio_worker.launcher` executes argv on
    the host with an allowlist; there is no container mode.
@@ -97,7 +97,7 @@ RUN /opt/winding-field/bin/python -c "import winding_field, igl"
   - argv: `docker run --rm --name studio-attempt-<id>
     --memory 21g --memory-swap 64g --cpus <n>
     [--gpus all | --runtime nvidia]
-    -v <workspace>:<workspace> -v /mnt/bulk:/mnt/bulk:ro? -v /mnt/fast4:/mnt/fast4:ro
+    -v <workspace>:<workspace> -v <data-dir>:<data-dir>:ro? -v <fast-storage>:<fast-storage>:ro
     -e STUDIO_PROGRESS_PATH -e STUDIO_ATTEMPT_ID -e STUDIO_OPERATION_ID
     -e CUDA_VISIBLE_DEVICES -w <workspace> <image> <argv...>`
   - Stop: `docker stop -t <grace>` for cooperative stop; force: `docker kill`.
@@ -131,7 +131,7 @@ Only after phase 1 is stable:
 
 - Decide DB: keep SQLite on a mounted `/data` (simplest) or migrate to the
   compose Postgres (requires a one-time dump/restore and a rollback plan).
-- Compose parity: mount `/mnt/bulk` and `/mnt/fast4`, add `gpus`/`runtime:
+- Compose parity: mount `<bulk-storage>` and `<fast-storage>`, add `gpus`/`runtime:
   nvidia` to the worker, expose Caddy on 8800 with basic auth and `/mcp`,
   replace nginx web, pin the CLI image digest.
 - Cut over behind Caddy with the host stack kept as rollback (blue/green ports).

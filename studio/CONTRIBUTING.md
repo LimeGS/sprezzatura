@@ -1,7 +1,6 @@
 # Contributing
 
-Studio is currently a private repository. Contributions require access; no root
-project license has been selected. Do not assume redistribution permission.
+Sprezzatura Studio is open-source software under the [MIT License](LICENSE). Contributions follow the root [CONTRIBUTING.md](../CONTRIBUTING.md), the [Code of Conduct](../CODE_OF_CONDUCT.md), and the MIT license terms.
 
 ## Development setup
 

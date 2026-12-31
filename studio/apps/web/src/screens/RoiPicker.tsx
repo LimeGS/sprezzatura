@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { ViewportControls } from "../components/ViewportControls";
+import { useViewportKeyboard } from "../components/useViewportKeyboard";
 import { publicScanUrl, type PublicScan } from "../publicScans";
 import type { InputCoverage, RoiBounds } from "../api/types";
 import {
@@ -256,14 +258,17 @@ function Scroll3D({
   stack,
   box,
   coverage,
+  showSelectedRegionLegend = false,
 }: {
   preview: ScanPreview;
   stack: ZStack;
   box: Box | null;
   coverage?: InputCoverage;
+  showSelectedRegionLegend?: boolean;
 }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
+  const helpId = useId();
   const viewRef = useRef({ yaw: 0.7, pitch: 0.35, zoom: 1 });
   const controllerRef = useRef<Scroll3DController | null>(null);
   const [spinning, setSpinning] = useState(() => !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
@@ -322,6 +327,24 @@ function Scroll3D({
     });
   }, [preview, box, points, size, spinning, masks, visibleLayers]);
 
+  const handleRotate = (dx: number, dy: number) => {
+    setSpinning(false);
+    controllerRef.current?.rotate(dx, dy);
+  };
+  const handleZoom = (direction: 1 | -1) => {
+    controllerRef.current?.zoom(direction);
+  };
+  const handleReset = () => {
+    controllerRef.current?.reset();
+  };
+  const onKeyDown = useViewportKeyboard({
+    actions: {
+      rotate: handleRotate,
+      zoom: handleZoom,
+      reset: handleReset,
+    },
+  });
+
   return (
     <div className="space-y-3">
       <div
@@ -331,13 +354,18 @@ function Scroll3D({
       >
         <canvas
           ref={canvasRef}
+          role="application"
+          aria-roledescription="3D scroll preview"
           aria-label="Scroll 3D preview"
+          aria-describedby={helpId}
+          tabIndex={0}
+          onKeyDown={onKeyDown}
           data-ready={ready ? "true" : "false"}
-          className="h-full w-full cursor-grab touch-none"
-        />
-        <Button className="absolute right-3 top-3" size="sm" onClick={() => setSpinning((value) => !value)}>
-          {spinning ? "Pause rotation" : "Resume rotation"}
-        </Button>
+          className="h-full w-full cursor-grab touch-none outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring"
+        >
+          Interactive 3D scroll preview canvas. Use the scroll 3D preview controls toolbar or keyboard shortcuts to
+          rotate, zoom, and reset the view.
+        </canvas>
         {!ready ? (
           <div className="absolute inset-0">
             <PreviewLoader />
@@ -349,6 +377,26 @@ function Scroll3D({
           </p>
         ) : null}
       </div>
+      <ViewportControls
+        label="Scroll 3D preview controls"
+        onRotate={handleRotate}
+        onZoom={handleZoom}
+        onReset={handleReset}
+        trailing={
+          <Button size="sm" onClick={() => setSpinning((value) => !value)}>
+            {spinning ? "Pause rotation" : "Resume rotation"}
+          </Button>
+        }
+      />
+      <p id={helpId} className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
+        <span>Drag or use arrow keys to rotate · Scroll or +/− to zoom · 0 or Home resets · Tab to leave canvas</span>
+        {showSelectedRegionLegend ? (
+          <span className="flex items-center gap-2">
+            <span aria-hidden="true" className="size-3 rounded-[2px] border border-white" />
+            Selected region
+          </span>
+        ) : null}
+      </p>
       <fieldset className="space-y-2 text-xs text-stone-300">
         <legend className="mb-2 font-medium">Selected asset coverage</legend>
         <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
@@ -766,18 +814,13 @@ export function RoiPicker({
             ) : !stack ? (
               <PreviewLoader label={view === "3d" ? "Preparing 3D view" : "Preparing slice view"} progress={progress} />
             ) : view === "3d" ? (
-              <div className="space-y-1">
-                <Scroll3D preview={preview} stack={stack} box={box} coverage={coverage} />
-                <p className="flex flex-wrap justify-between gap-2 text-xs text-muted-foreground">
-                  <span>Drag to rotate · Scroll to zoom</span>
-                  {!previewOnly ? (
-                    <span className="flex items-center gap-2">
-                      <span className="size-3 rounded-[2px] border border-white" />
-                      Selected region
-                    </span>
-                  ) : null}
-                </p>
-              </div>
+              <Scroll3D
+                preview={preview}
+                stack={stack}
+                box={box}
+                coverage={coverage}
+                showSelectedRegionLegend={!previewOnly}
+              />
             ) : (
               <>
                 <PlaneView

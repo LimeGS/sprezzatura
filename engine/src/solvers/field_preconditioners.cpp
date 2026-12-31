@@ -319,20 +319,31 @@ Matrix field_matrix(const wf_field_input_v1& input, const FieldSystem& system,
 }
 
 namespace {
+struct PackedMultigrid {
+    Indices free;
+    CycleInto cycle;
+    Vector b;
+    Vector correction;
+
+    PackedMultigrid(Indices nodes, CycleInto fn)
+        : free(std::move(nodes)), cycle(std::move(fn)), b(free.size()), correction(free.size()) {}
+};
+
 Cycle multigrid(bool geometric, const wf_field_input_v1& input, const FieldSystem& system,
                 wf_field_preconditioner_v1& metadata, const ScanRows& replay) {
     Indices free;
     auto a = field_matrix(input, system, free, metadata, replay);
     if (free.empty()) return [](const Vector& r) { return Vector(r.size()); };
     const ShapeZYX shape{input.shape_zyx[0],input.shape_zyx[1],input.shape_zyx[2]};
-    auto cycle = geometric ? geometric_cycle(std::move(a),shape,free) : make_cycle(std::move(a));
-    return [free = std::move(free), cycle = std::move(cycle)](const Vector& r) {
-        Vector b;
-        b.reserve(free.size());
-        for (auto i : free) b.push_back(r[i]);
-        const auto correction = cycle(b);
+    auto cycle = geometric ? geometric_cycle_into(std::move(a),shape,free)
+                           : make_cycle_into(std::move(a));
+    auto state = std::make_shared<PackedMultigrid>(std::move(free), std::move(cycle));
+    return [state = std::move(state)](const Vector& r) {
+        const auto count = state->free.size();
+        for (std::size_t i = 0; i < count; ++i) state->b[i] = r[state->free[i]];
+        state->cycle(state->b, state->correction);
         Vector out(r.size());
-        for (std::size_t i = 0; i < free.size(); ++i) out[free[i]] = correction[i];
+        for (std::size_t i = 0; i < count; ++i) out[state->free[i]] = state->correction[i];
         return out;
     };
 }

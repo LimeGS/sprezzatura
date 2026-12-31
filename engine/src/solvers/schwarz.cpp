@@ -145,6 +145,27 @@ Cycle trilinear(Field p, const FieldSystem& system, const Settings& options, Rep
     };
 }
 
+struct AggregationState {
+    std::vector<size_t> free;
+    std::vector<wf::detail::CsrMatrix> levels;
+    Cycle solve;
+    std::vector<Vector> restricted;
+    std::vector<Vector> prolonged;
+
+    AggregationState(std::vector<size_t> nodes, std::vector<wf::detail::CsrMatrix> transfers,
+                     Cycle solver, size_t coarse_size)
+        : free(std::move(nodes)), levels(std::move(transfers)), solve(std::move(solver)) {
+        restricted.reserve(levels.size() + 1);
+        restricted.emplace_back(free.size());
+        for (size_t k = 0; k < levels.size(); ++k) {
+            const size_t next_size = k + 1 < levels.size() ? levels[k + 1].rows() : coarse_size;
+            restricted.emplace_back(next_size);
+        }
+        prolonged.reserve(levels.size());
+        for (const auto& level : levels) prolonged.emplace_back(level.rows());
+    }
+};
+
 Cycle aggregation(const Field& p, const FieldSystem& system, const Settings& options, Report& report) {
     wf_field_preconditioner_v1 metadata{};
     std::vector<size_t> free;
@@ -155,27 +176,42 @@ Cycle aggregation(const Field& p, const FieldSystem& system, const Settings& opt
     report.coarse_size = matrix.size();
     report.coarse_iterative = matrix.size() > options.direct_coarse_limit;
     auto solve = wf::detail::factor_space(matrix, options.direct_coarse_limit, report.coarse_nnz);
-    // Compose transfer applications, avoiding a dense product of prolongators.
-    return [free = std::move(free), levels = std::move(levels), solve = std::move(solve),
-            size = matrix.size()](const Vector& r) {
-        Vector b;
-        b.reserve(free.size());
-        for (size_t i : free) b.push_back(r[i]);
-        for (size_t k = 0; k < levels.size(); ++k) {
-            Vector part(k + 1 < levels.size() ? levels[k + 1].size() : size);
-            for (size_t i = 0; i < b.size(); ++i)
-                for (const auto& [j, v] : levels[k][i]) part[j] = checked(part[j] + multiply(v, b[i]));
-            b = std::move(part);
+    auto state = std::make_shared<AggregationState>(
+        std::move(free), std::move(levels), std::move(solve), matrix.size());
+    // Compose transfer applications using CSR prolongators and reused scratch vectors.
+    return [state = std::move(state)](const Vector& r) {
+        const auto count = state->free.size();
+        auto& b0 = state->restricted[0];
+        for (size_t i = 0; i < count; ++i) b0[i] = r[state->free[i]];
+        for (size_t k = 0; k < state->levels.size(); ++k) {
+            const auto& p_k = state->levels[k];
+            const auto& src = state->restricted[k];
+            auto& dst = state->restricted[k + 1];
+            std::fill(dst.begin(), dst.end(), 0.0);
+            for (size_t i = 0; i < p_k.rows(); ++i) {
+                const double bi = src[i];
+                for (size_t e = p_k.row_ptr[i]; e < p_k.row_ptr[i + 1]; ++e) {
+                    const auto j = p_k.col_idx[e];
+                    dst[j] = checked(dst[j] + multiply(p_k.values[e], bi));
+                }
+            }
         }
-        Vector x = solve(b);
-        for (size_t k = levels.size(); k-- > 0;) {
-            Vector step(levels[k].size());
-            for (size_t i = 0; i < step.size(); ++i)
-                for (const auto& [j, v] : levels[k][i]) step[i] = checked(step[i] + multiply(v, x[j]));
-            x = std::move(step);
+        Vector x = state->solve(state->restricted.back());
+        for (size_t k = state->levels.size(); k-- > 0;) {
+            const auto& p_k = state->levels[k];
+            const auto& src = (k + 1 == state->levels.size()) ? x : state->prolonged[k + 1];
+            auto& dst = state->prolonged[k];
+            for (size_t i = 0; i < p_k.rows(); ++i) {
+                double sum = 0.0;
+                for (size_t e = p_k.row_ptr[i]; e < p_k.row_ptr[i + 1]; ++e) {
+                    sum = checked(sum + multiply(p_k.values[e], src[p_k.col_idx[e]]));
+                }
+                dst[i] = sum;
+            }
         }
+        const auto& fine = state->levels.empty() ? x : state->prolonged[0];
         Vector out(r.size());
-        for (size_t i = 0; i < free.size(); ++i) out[free[i]] = x[i];
+        for (size_t i = 0; i < count; ++i) out[state->free[i]] = fine[i];
         return out;
     };
 }

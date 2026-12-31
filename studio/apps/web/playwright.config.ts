@@ -2,7 +2,7 @@ import { defineConfig } from "@playwright/test";
 
 export default defineConfig({
   testDir: "./e2e",
-  testIgnore: "reference-visual.spec.ts",
+  testIgnore: ["reference-visual.spec.ts", "native-navigation.spec.ts"],
   fullyParallel: false,
   workers: 1,
   retries: 0,

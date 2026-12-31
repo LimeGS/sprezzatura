@@ -1,6 +1,8 @@
+import { useEffect } from "react";
 import { EngineScreen } from "./screens/Engine";
+import { NativeRunsScreen } from "./screens/NativeRuns";
 import { ProjectProvider, Shell, Empty, ErrorNotice, useStudioView, useProject } from "./ui";
-import { matchRoute, useLocation } from "./router";
+import { isNativeEngine, matchRoute, NATIVE_REDIRECT_SCREENS, replaceRoute, useLocation } from "./router";
 import { SimpleScreen } from "./screens/Simple";
 import { CatalogScreen } from "./screens/Catalog";
 import { ResourcesScreen } from "./screens/Resources";
@@ -28,18 +30,24 @@ function Screen() {
   const { project } = useProject();
   const location = useLocation();
   const view = useStudioView();
+  const native = isNativeEngine();
   const pathname = location.split("?")[0];
   const match = matchRoute(pathname);
+  const shouldRedirectToEngine = Boolean(native && match && NATIVE_REDIRECT_SCREENS.has(match.screen));
+
+  useEffect(() => {
+    if (shouldRedirectToEngine) {
+      replaceRoute("/engine");
+    }
+  }, [shouldRedirectToEngine, location]);
+
   if (!match) {
     return <Empty title="This screen does not exist">The address {pathname} is not part of the Studio.</Empty>;
   }
-  if (
-    import.meta.env.VITE_NATIVE_ENGINE !== "0" &&
-    (["catalog", "simple", "plan", "runs"].includes(match.screen) || ["/experiments"].includes(pathname))
-  ) {
+  if (shouldRedirectToEngine) {
     return <EngineScreen key={project.id} />;
   }
-  if (view === "simple" && ["catalog", "simple"].includes(match.screen)) {
+  if (!native && view === "simple" && ["catalog", "simple"].includes(match.screen)) {
     return <SimpleScreen />;
   }
   switch (match.screen) {
@@ -58,7 +66,7 @@ function Screen() {
     case "plan":
       return <PlanScreen />;
     case "runs":
-      return <RunsScreen />;
+      return native ? <NativeRunsScreen key={project.id} /> : <RunsScreen />;
     case "run":
       return <RunScreen runId={match.params.runId} />;
     case "viewer":

@@ -13,7 +13,7 @@ import {
 import { useQuery } from "@tanstack/react-query";
 import { api, ApiError, studioUser } from "./api/client";
 import type { Project } from "./api/types";
-import { Link, navigate, useLocation } from "./router";
+import { isNativeEngine, Link, navigate, NATIVE_REDIRECT_SCREENS, matchRoute, routeTitle, useLocation } from "./router";
 import { Button as ShadcnButton } from "./components/ui/button";
 import { Input as ShadcnInput } from "./components/ui/input";
 import { Textarea as ShadcnTextarea } from "./components/ui/textarea";
@@ -426,6 +426,56 @@ export function useStudioView(): StudioView {
 
 /* --------------------------------------------------------------------- nav */
 
+export function StudioViewToggle({
+  navigateOnChange = false,
+  className = "",
+}: {
+  navigateOnChange?: boolean;
+  className?: string;
+}) {
+  const view = useStudioView();
+  return (
+    <ToggleGroup
+      type="single"
+      value={view}
+      aria-label="Studio view"
+      className={`rounded-md border border-border p-0.5 ${className}`}
+      onValueChange={(mode) => {
+        if (mode !== "simple" && mode !== "expert") return;
+        setStudioView(mode);
+        if (navigateOnChange && mode !== view) navigate(mode === "simple" ? "/simple" : "/");
+      }}
+    >
+      <ToggleGroupItem
+        value="simple"
+        className="h-8 px-4 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+      >
+        Simple
+      </ToggleGroupItem>
+      <ToggleGroupItem
+        value="expert"
+        className="h-8 px-4 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
+      >
+        Expert
+      </ToggleGroupItem>
+    </ToggleGroup>
+  );
+}
+
+const NATIVE_WORKSPACE_NAV = [
+  ["/engine", "C++ engine", Play],
+  ["/runs", "Runs", Layers],
+  ["/mesh-extractor", "Mesh extractor", Box],
+  ["/mesh-flattener", "Mesh flattener", FoldHorizontal],
+  ["/viewer", "Mesh viewer", Eye],
+  ["/resources", "Resources", Box],
+] as const;
+
+const NATIVE_SYSTEM_NAV = [
+  ["/explorer", "Explorer", Compass],
+  ["/admin", "Admin & library", Settings],
+] as const;
+
 const EXPERT_NAV = [
   ["/", "Catalog", BookOpen],
   ["/resources", "Resources", Box],
@@ -453,11 +503,14 @@ const SIMPLE_NAV = [
 export function Shell({ children }: { children: ReactNode }) {
   const location = useLocation();
   const view = useStudioView();
-  const entries = view === "simple" ? SIMPLE_NAV : EXPERT_NAV;
-  const nav =
-    import.meta.env.VITE_NATIVE_ENGINE !== "0"
-      ? entries.filter(([url]) => !["/", "/simple", "/plan", "/experiments"].includes(url))
-      : entries.filter(([url]) => url !== "/engine");
+  const native = isNativeEngine();
+  const legacyNav = (view === "simple" ? SIMPLE_NAV : EXPERT_NAV).filter(([url]) => url !== "/engine");
+  const navGroups = native
+    ? [
+        { label: "Workspace", items: NATIVE_WORKSPACE_NAV },
+        { label: "System", items: NATIVE_SYSTEM_NAV },
+      ]
+    : [{ label: "Workspace", items: legacyNav }];
   const [mobileOpen, setMobileOpen] = useState(false);
   const [desktopOpen, setDesktopOpen] = useState(true);
   useEffect(() => {
@@ -470,19 +523,23 @@ export function Shell({ children }: { children: ReactNode }) {
     return () => desktop.removeEventListener("change", closeMobile);
   }, []);
   const pathname = location.split("?")[0];
+  const matchedScreen = matchRoute(pathname)?.screen;
   // Simple view: the root opens the WF Builder; run pages belong to Runs.
-  const builderPath = (path: string) => path === "/";
-  const activePath = (to: string) =>
-    to === "/engine" && import.meta.env.VITE_NATIVE_ENGINE !== "0"
-      ? ["/", "/simple", "/plan", "/experiments", "/engine"].includes(pathname)
-      : to === "/"
-        ? pathname === "/"
-        : (to === "/simple" && builderPath(pathname)) || pathname === to || pathname.startsWith(`${to}/`);
-  const current = pathname.startsWith("/runs/") ? "Run detail" : (nav.find(([to]) => activePath(to))?.[1] ?? "Studio");
+  const activePath = (to: string) => {
+    if (native) {
+      if (to === "/engine") {
+        return pathname === "/engine" || Boolean(matchedScreen && NATIVE_REDIRECT_SCREENS.has(matchedScreen));
+      }
+      return pathname === to || pathname.startsWith(`${to}/`);
+    }
+    if (to === "/") return pathname === "/";
+    return (to === "/simple" && pathname === "/") || pathname === to || pathname.startsWith(`${to}/`);
+  };
+  const current = routeTitle(pathname, { native, view });
   const sidebar = (
     <>
       <Link
-        to={view === "simple" ? "/simple" : "/"}
+        to={native ? "/engine" : view === "simple" ? "/simple" : "/"}
         className="flex items-center gap-3 px-3 py-4"
         onClick={() => setMobileOpen(false)}
       >
@@ -492,19 +549,23 @@ export function Shell({ children }: { children: ReactNode }) {
           <span className="text-xs text-muted-foreground">Studio</span>
         </span>
       </Link>
-      <nav aria-label="Workspace" className="space-y-1">
-        <p className="px-3 py-2 text-xs text-muted-foreground">Workspace</p>
-        {nav.map(([to, label, Icon]) => (
-          <Link
-            key={to}
-            to={to}
-            aria-current={activePath(to) ? "page" : undefined}
-            onClick={() => setMobileOpen(false)}
-            className={`flex items-center gap-4 rounded-md px-4 py-2 text-sm ${activePath(to) ? "bg-secondary text-white" : "text-stone-300 hover:bg-secondary/60"}`}
-          >
-            <Icon className="size-5" strokeWidth={1.5} aria-hidden="true" />
-            {label}
-          </Link>
+      <nav aria-label="Workspace" className="space-y-4">
+        {navGroups.map((group, index) => (
+          <div key={group.label} className={index > 0 ? "space-y-1 border-t border-border/60 pt-4" : "space-y-1"}>
+            <p className="px-3 py-1.5 text-xs text-muted-foreground">{group.label}</p>
+            {group.items.map(([to, label, Icon]) => (
+              <Link
+                key={to}
+                to={to}
+                aria-current={activePath(to) ? "page" : undefined}
+                onClick={() => setMobileOpen(false)}
+                className={`flex items-center gap-4 rounded-md px-4 py-2 text-sm ${activePath(to) ? "bg-secondary text-white" : "text-stone-300 hover:bg-secondary/60"}`}
+              >
+                <Icon className="size-5" strokeWidth={1.5} aria-hidden="true" />
+                {label}
+              </Link>
+            ))}
+          </div>
         ))}
       </nav>
       <div className="mt-auto space-y-3 border-t border-border/60 px-3 pt-4 pb-6 text-xs text-muted-foreground">
@@ -550,30 +611,7 @@ export function Shell({ children }: { children: ReactNode }) {
             <ChevronRight className="hidden size-3 text-muted-foreground sm:block" />
             <span className="truncate font-medium">{current}</span>
           </div>
-          <ToggleGroup
-            type="single"
-            value={view}
-            aria-label="Studio view"
-            className="ml-auto rounded-md border border-border p-0.5"
-            onValueChange={(mode) => {
-              if (mode !== "simple" && mode !== "expert") return;
-              setStudioView(mode);
-              if (mode !== view) navigate(mode === "simple" ? "/simple" : "/");
-            }}
-          >
-            <ToggleGroupItem
-              value="simple"
-              className="h-8 px-4 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-            >
-              Simple
-            </ToggleGroupItem>
-            <ToggleGroupItem
-              value="expert"
-              className="h-8 px-4 text-xs data-[state=on]:bg-primary data-[state=on]:text-primary-foreground"
-            >
-              Expert
-            </ToggleGroupItem>
-          </ToggleGroup>
+          {!native ? <StudioViewToggle navigateOnChange className="ml-auto" /> : null}
         </header>
         <main className="px-4 py-6 sm:px-6 lg:px-10 lg:py-3">{children}</main>
       </div>

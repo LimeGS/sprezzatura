@@ -11,7 +11,17 @@ import {
   loadZStack,
   type ScanPreview,
 } from "../src/scanPreview";
-import { Link, matchRoute, navigate, subscribe, useLocation, useSearchParam } from "../src/router";
+import {
+  isNativeEngine,
+  Link,
+  matchRoute,
+  navigate,
+  replaceRoute,
+  routeTitle,
+  subscribe,
+  useLocation,
+  useSearchParam,
+} from "../src/router";
 import {
   buildNativeExtractionSubmission,
   EXECUTION_DEFAULTS,
@@ -315,6 +325,25 @@ test("matchRoute matches all Studio screens, decodes runId, and returns null on 
   assert.deepEqual(matchRoute("/admin"), { screen: "admin", params: {} });
   assert.equal(matchRoute("/unknown/path"), null);
   assert.equal(matchRoute("/runs/a/extra"), null);
+
+  assert.equal(routeTitle("/engine", { native: true }), "C++ engine");
+  assert.equal(routeTitle("/runs", { native: true }), "Runs");
+  assert.equal(routeTitle("/runs/run-1", { native: true }), "Run detail");
+  assert.equal(routeTitle("/explorer", { native: true }), "Explorer");
+  assert.equal(routeTitle("/admin", { native: true }), "Admin & library");
+  assert.equal(routeTitle("/resources", { native: true }), "Resources");
+  assert.equal(routeTitle("/", { native: true }), "C++ engine");
+  assert.equal(routeTitle("/simple", { native: true }), "C++ engine");
+  assert.equal(routeTitle("/plan", { native: true }), "C++ engine");
+  assert.equal(routeTitle("/experiments", { native: true }), "C++ engine");
+  assert.equal(routeTitle("/unknown/path", { native: true }), "Studio");
+
+  assert.equal(routeTitle("/", { native: false, view: "simple" }), "WF Builder");
+  assert.equal(routeTitle("/", { native: false, view: "expert" }), "Catalog");
+  assert.equal(routeTitle("/resources", { native: false, view: "simple" }), "Assets");
+  assert.equal(routeTitle("/resources", { native: false, view: "expert" }), "Resources");
+  assert.equal(routeTitle("/explorer", { native: false, view: "simple" }), "Explorer");
+  assert.equal(routeTitle("/admin", { native: false, view: "simple" }), "Admin & library");
 });
 
 test("navigate, useLocation, useSearchParam, and Link handle SPA routing and modifier keys", () => {
@@ -343,6 +372,18 @@ test("navigate, useLocation, useSearchParam, and Link handle SPA routing and mod
     assert.equal(env.historyCalls.length, 1);
     assert.equal(env.historyCalls[0].url, "/runs/r99");
     assert.deepEqual(env.scrollCalls, [{ top: 0 }]);
+
+    env.env.VITE_NATIVE_ENGINE = "1";
+    assert.equal(isNativeEngine(), true);
+    env.env.VITE_NATIVE_ENGINE = "0";
+    assert.equal(isNativeEngine(), false);
+
+    replaceRoute("/runs/r99");
+    assert.equal(env.historyCalls.length, 1);
+    replaceRoute("/engine");
+    assert.equal(env.historyCalls.length, 2);
+    assert.equal(env.historyCalls[1].url, "/engine");
+    replaceRoute("/runs/r99");
 
     const htmlAfter = renderToStaticMarkup(createElement(Probe));
     assert.ok(htmlAfter.includes("/runs/r99|null|null"));

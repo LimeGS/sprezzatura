@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import mimetypes
 from pathlib import Path
+from typing import Annotated
 
 from fastapi import APIRouter, Header, Query, Request, status
 from fastapi.concurrency import run_in_threadpool
@@ -19,7 +20,7 @@ from ..services import artifacts as artifacts_service
 from ..services import resources as resources_service
 from ..settings import settings
 from ..storage import secure_join
-from .deps import AdminProject, OperatorProject, ViewerProject, next_cursor, page_params
+from .deps import AdminProject, CorrelationId, OperatorProject, ViewerProject, next_cursor, page_params
 
 router = APIRouter(tags=["resources"])
 
@@ -41,7 +42,7 @@ def authorize_import_root(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     from ..services import import_roots as service
 
@@ -60,7 +61,7 @@ def create_import(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     job = resources_service.create_import_job(
         session,
@@ -78,7 +79,7 @@ def list_imports(
     context: ViewerProject,
     session: DbSession,
     state: str | None = None,
-    limit: int = Query(default=50, ge=1, le=200),
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
     cursor: str | None = None,
 ) -> dict:
     limit, offset = page_params(limit, cursor)
@@ -136,7 +137,7 @@ async def append_chunk(
     request: Request,
     context: OperatorProject,
     session: DbSession,
-    x_upload_offset: int = Header(..., alias="X-Upload-Offset", ge=0),
+    x_upload_offset: Annotated[int, Header(alias="X-Upload-Offset", ge=0)],
 ) -> dict:
     upload = session.get(UploadSession, upload_id)
     if upload is None or upload.project_id != context.project.id:
@@ -168,7 +169,7 @@ def list_resources(
     kind: str | None = None,
     state: str | None = None,
     tag: str | None = None,
-    limit: int = Query(default=50, ge=1, le=200),
+    limit: Annotated[int, Query(ge=1, le=200)] = 50,
     cursor: str | None = None,
 ) -> dict:
     limit, offset = page_params(limit, cursor)
@@ -335,7 +336,7 @@ def revision_tile(
     context: ViewerProject,
     session: DbSession,
     level: str = "0",
-    plane: str = Query(default="xy", pattern="^(xy|xz|yz)$"),
+    plane: Annotated[str, Query(pattern="^(xy|xz|yz)$")] = "xy",
     index: int = 0,
     y0: int = 0,
     y1: int = 256,
@@ -369,7 +370,7 @@ def verify_revision(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     revision = session.get(ResourceRevision, revision_id)
     if revision is None:
@@ -453,7 +454,7 @@ def run_output_file(
     run_id: str,
     context: ViewerProject,
     session: DbSession,
-    path: str = Query(min_length=1, max_length=400),
+    path: Annotated[str, Query(min_length=1, max_length=400)],
 ) -> FileResponse:
     from ..models import Run
 

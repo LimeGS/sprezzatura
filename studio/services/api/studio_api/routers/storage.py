@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Header, status
+from fastapi import APIRouter, status
 from sqlalchemy import select
 
 from ..auth import CurrentPrincipal, DbSession
@@ -10,7 +10,7 @@ from ..models import Pin, StorageReservation
 from ..schemas import PinCreate, ReservationCreate, RetentionApply, RetentionPreview
 from ..services import storage_admin
 from ..settings import settings
-from .deps import AdminProject, OperatorProject, ViewerProject
+from .deps import AdminProject, CorrelationId, OperatorProject, ViewerProject
 
 router = APIRouter(tags=["storage"])
 
@@ -54,7 +54,7 @@ def create_reservation(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     record = storage_admin.reserve(
         session,
@@ -78,7 +78,7 @@ def release_reservation(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     record = storage_admin.release(
         session,
@@ -113,7 +113,7 @@ def create_pin(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     pin = storage_admin.create_pin(
         session,
@@ -136,7 +136,7 @@ def delete_pin(
     context: OperatorProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> None:
     storage_admin.delete_pin(
         session,
@@ -161,7 +161,7 @@ def retention_apply(
     context: AdminProject,
     session: DbSession,
     principal: CurrentPrincipal,
-    x_correlation_id: str | None = Header(default=None),
+    x_correlation_id: CorrelationId = None,
 ) -> dict:
     grace = payload.grace_days if payload.grace_days is not None else settings().retention_grace_days
     return storage_admin.apply_retention(

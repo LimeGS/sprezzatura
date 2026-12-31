@@ -4,6 +4,7 @@ import asyncio
 import base64
 import hashlib
 import json
+from typing import Annotated
 
 import pytest
 from jsonschema import Draft202012Validator
@@ -291,14 +292,14 @@ def test_declared_query_includes_nested_dependencies_with_aliases():
 
     sample = FastAPI(dependencies=[Depends(declared_query)])
 
-    def page_size(size: int = Query(alias="page-size", ge=1)):
+    def page_size(size: Annotated[int, Query(alias="page-size", ge=1)]):
         return size
 
-    def paging(size: int = Depends(page_size)):
+    def paging(size: Annotated[int, Depends(page_size)]):
         return size
 
     @sample.get("/items")
-    def items(size: int = Depends(paging)):
+    def items(size: Annotated[int, Depends(paging)]):
         return {"size": size}
 
     tool, _, _ = _catalog(sample)["items"]

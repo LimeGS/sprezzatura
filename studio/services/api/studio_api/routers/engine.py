@@ -60,7 +60,10 @@ def start_engine_run(
 
 @router.get("/runs")
 def list_engine_runs(
-    context: ViewerProject, session: DbSession, limit: int = Query(25, ge=1, le=100), cursor: RunId | None = None
+    context: ViewerProject,
+    session: DbSession,
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    cursor: RunId | None = None,
 ) -> dict:
     """List project jobs by run ID. Supply next_cursor to read another page."""
     folder = project_dir(context.project.id)
@@ -122,7 +125,7 @@ def list_engine_attempts(
     context: ViewerProject,
     session: DbSession,
     cursor: RunId | None = None,
-    limit: int = Query(25, ge=1, le=100),
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
 ) -> EngineAttempts:
     """Return newest submissions first. Use each attempt ID to read its events."""
     query = _submissions(context.project.id, run_id)
@@ -196,8 +199,8 @@ def engine_attempt_events(
     attempt_id: RunId,
     context: ViewerProject,
     session: DbSession,
-    cursor: int = Query(0, ge=0, lt=2**63),
-    limit: int = Query(50, ge=1, le=100),
+    cursor: Annotated[int, Query(ge=0, lt=2**63)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> EngineEvents:
     """Read public progress for one attempt. Poll next_cursor until it is null."""
     submission = session.scalar(
@@ -217,12 +220,12 @@ def engine_attempt_logs(
     attempt_id: RunId,
     context: ViewerProject,
     session: DbSession,
-    level: Literal["DEBUG", "INFO", "WARN", "ERROR", "CRITICAL"] | None = Query(None),
-    stage: str | None = Query(None, min_length=1, max_length=64),
-    component: str | None = Query(None, min_length=1, max_length=64),
-    heartbeats: bool = Query(False),
-    cursor: int = Query(0, ge=0, lt=2**63),
-    limit: int = Query(50, ge=1, le=100),
+    level: Annotated[Literal["DEBUG", "INFO", "WARN", "ERROR", "CRITICAL"] | None, Query()] = None,
+    stage: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+    component: Annotated[str | None, Query(min_length=1, max_length=64)] = None,
+    heartbeats: Annotated[bool, Query()] = False,
+    cursor: Annotated[int, Query(ge=0, lt=2**63)] = 0,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
 ) -> EngineLogs:
     """Read filtered structured logs for one attempt, excluding private host paths."""
     submission = session.scalar(
@@ -281,8 +284,8 @@ class EngineProducts(BaseModel):
 def list_engine_products(
     run_id: RunId,
     context: ViewerProject,
-    limit: int = Query(25, ge=1, le=100),
-    cursor: str | None = Query(None, max_length=256),
+    limit: Annotated[int, Query(ge=1, le=100)] = 25,
+    cursor: Annotated[str | None, Query(max_length=256)] = None,
 ) -> EngineProducts:
     """List committed products by attempt. A partial publication does not establish convergence."""
     page = queue().list_products(project_dir(context.project.id) / run_id, cursor=cursor, limit=limit)

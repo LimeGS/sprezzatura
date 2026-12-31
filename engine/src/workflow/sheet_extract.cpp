@@ -1773,6 +1773,47 @@ struct ChartInput {
     std::vector<Vec> normals;
 };
 
+static std::vector<ChartInput> partition_chart_by_face_side(
+    const Mesh& src_mesh,
+    const std::vector<Vec>& src_normals,
+    const std::vector<std::uint8_t>& side) {
+    const std::size_t nf = src_mesh.faces.size();
+    std::vector<ChartInput> result;
+    std::vector<std::size_t> vmap(src_mesh.vertices.size(), kAbsentSz);
+    for (std::uint8_t s = 0; s < 2; ++s) {
+        Mesh sub_m;
+        std::vector<Vec> sub_n;
+        std::vector<std::size_t> used;
+        for (std::size_t fi = 0; fi < nf; ++fi) {
+            if (side[fi] != s) continue;
+            const auto& f = src_mesh.faces[fi];
+            Face nf_i{};
+            for (int k = 0; k < 3; ++k) {
+                const std::size_t ov = f[k];
+                if (vmap[ov] == kAbsentSz) {
+                    vmap[ov] = sub_m.vertices.size();
+                    sub_m.vertices.push_back(src_mesh.vertices[ov]);
+                    sub_n.push_back(src_normals[ov]);
+                    used.push_back(ov);
+                }
+                nf_i[k] = vmap[ov];
+            }
+            sub_m.faces.push_back(nf_i);
+        }
+        for (std::size_t ov : used) vmap[ov] = kAbsentSz;
+        if (sub_m.faces.empty()) continue;
+        split_bowtie_vertices(sub_m, &sub_n, nullptr, 0);
+        auto parts = split_components(sub_m);
+        for (auto& p : parts) {
+            std::vector<Vec> pn;
+            pn.reserve(p.orig_vertices.size());
+            for (std::size_t ov : p.orig_vertices) pn.push_back(sub_n[ov]);
+            result.push_back({std::move(p.mesh), std::move(pn)});
+        }
+    }
+    return result;
+}
+
 std::vector<ChartInput> bisect_component(const ChartInput& src) {
     const std::size_t nf = src.mesh.faces.size();
     require(nf > 2, "cannot bisect component with at most 2 faces");
@@ -1832,40 +1873,7 @@ std::vector<ChartInput> bisect_component(const ChartInput& src) {
     std::vector<std::uint8_t> side(nf, 0);
     for (std::size_t i = split; i < nf; ++i) side[order[i]] = 1;
 
-    std::vector<ChartInput> result;
-    std::vector<std::size_t> vmap(src.mesh.vertices.size(), kAbsentSz);
-    for (std::uint8_t s = 0; s < 2; ++s) {
-        Mesh sub_m;
-        std::vector<Vec> sub_n;
-        std::vector<std::size_t> used;
-        for (std::size_t fi = 0; fi < nf; ++fi) {
-            if (side[fi] != s) continue;
-            const auto& f = src.mesh.faces[fi];
-            Face nf_i{};
-            for (int k = 0; k < 3; ++k) {
-                const std::size_t ov = f[k];
-                if (vmap[ov] == kAbsentSz) {
-                    vmap[ov] = sub_m.vertices.size();
-                    sub_m.vertices.push_back(src.mesh.vertices[ov]);
-                    sub_n.push_back(src.normals[ov]);
-                    used.push_back(ov);
-                }
-                nf_i[k] = vmap[ov];
-            }
-            sub_m.faces.push_back(nf_i);
-        }
-        for (std::size_t ov : used) vmap[ov] = kAbsentSz;
-        if (sub_m.faces.empty()) continue;
-        split_bowtie_vertices(sub_m, &sub_n, nullptr, 0);
-        auto parts = split_components(sub_m);
-        for (auto& p : parts) {
-            std::vector<Vec> pn;
-            pn.reserve(p.orig_vertices.size());
-            for (std::size_t ov : p.orig_vertices) pn.push_back(sub_n[ov]);
-            result.push_back({std::move(p.mesh), std::move(pn)});
-        }
-    }
-    return result;
+    return partition_chart_by_face_side(src.mesh, src.normals, side);
 }
 
 double sd_weight(double sigma) noexcept {
@@ -6160,25 +6168,25 @@ static bool ear_clip_polygon_2d(const std::vector<std::size_t>& poly_ccw,
 static bool build_outer_scaf_scaffold(const std::vector<std::size_t>& outer_loop_in,
                                       std::vector<UV>& uv,
                                       std::vector<AlignTri>& tris) {
-    const std::size_t m = outer_loop_in.size();
+    if (outer_loop_in.size() < 3) return false;
+    std::vector<std::size_t> loop;
+    loop.reserve(outer_loop_in.size());
+    for (std::size_t v : outer_loop_in) {
+        if (!loop.empty() && uv[loop.back()][0] == uv[v][0] && uv[loop.back()][1] == uv[v][1]) continue;
+        loop.push_back(v);
+    }
+    if (loop.size() >= 2 &&
+        uv[loop.front()][0] == uv[loop.back()][0] && uv[loop.front()][1] == uv[loop.back()][1]) {
+        loop.pop_back();
+    }
+    const std::size_t m = loop.size();
     if (m < 3) return false;
-    std::vector<std::size_t> loop = outer_loop_in;
     double area2 = signed_loop_area2_2d(loop, uv);
     if (!std::isfinite(area2) || std::abs(area2) <= 1e-24) return false;
     if (area2 < 0.0) std::reverse(loop.begin(), loop.end());
 
-    // Compute strict CCW convex hull via Andrew's monotone chain over boundary indices.
-    double min_x = uv[loop[0]][0], max_x = min_x, min_y = uv[loop[0]][1], max_y = min_y;
-    for (std::size_t v : loop) {
-        min_x = std::min(min_x, uv[v][0]);
-        max_x = std::max(max_x, uv[v][0]);
-        min_y = std::min(min_y, uv[v][1]);
-        max_y = std::max(max_y, uv[v][1]);
-    }
-    const double span = std::max(max_x - min_x, max_y - min_y);
-    if (!(std::isfinite(span) && span > 1e-12)) return false;
-    const double cross_tol = 1e-12 * span * span;
-
+    // Compute CCW convex hull via Andrew's monotone chain, keeping collinear and
+    // slightly-convex boundary vertices on the hull so no vertex falls outside a hull chord.
     std::vector<std::size_t> ord(m);
     std::iota(ord.begin(), ord.end(), std::size_t{0});
     std::sort(ord.begin(), ord.end(), [&](std::size_t a, std::size_t b) {
@@ -6197,15 +6205,15 @@ static bool build_outer_scaf_scaffold(const std::vector<std::size_t>& outer_loop
     std::vector<std::size_t> hull;
     hull.reserve(m);
     for (std::size_t idx : ord) {
-        while (hull.size() >= 2 && cross_idx(hull[hull.size() - 2], hull.back(), idx) <= cross_tol) {
+        while (hull.size() >= 2 && cross_idx(hull[hull.size() - 2], hull.back(), idx) < 0.0) {
             hull.pop_back();
         }
         hull.push_back(idx);
     }
     const std::size_t lower_sz = hull.size();
-    for (std::size_t k = m; k-- > 0;) {
+    for (std::size_t k = m - 1; k-- > 0;) {
         const std::size_t idx = ord[k];
-        while (hull.size() > lower_sz && cross_idx(hull[hull.size() - 2], hull.back(), idx) <= cross_tol) {
+        while (hull.size() > lower_sz && cross_idx(hull[hull.size() - 2], hull.back(), idx) < 0.0) {
             hull.pop_back();
         }
         hull.push_back(idx);
@@ -6233,7 +6241,7 @@ static bool build_outer_scaf_scaffold(const std::vector<std::size_t>& outer_loop
         const UV& pa = uv[loop[hull[j]]];
         const UV& pb = uv[loop[hull[(j + 1) % nh]]];
         const double det_c = (pa[0] - ctr[0]) * (pb[1] - ctr[1]) - (pa[1] - ctr[1]) * (pb[0] - ctr[0]);
-        if (!(std::isfinite(det_c) && det_c > cross_tol)) return false;
+        if (!(std::isfinite(det_c) && det_c > 0.0)) return false;
     }
 
     const std::size_t base_nv = uv.size();
@@ -6286,7 +6294,9 @@ static bool build_outer_scaf_scaffold(const std::vector<std::size_t>& outer_loop
         }
         const double pa2 = signed_loop_area2_2d(pocket, uv);
         if (!(std::isfinite(pa2) && pa2 > 0.0)) return rollback();
-        if (!ear_clip_polygon_2d(pocket, uv, pocket_tris, 4096)) return rollback();
+        if (!ear_clip_polygon_2d(pocket, uv, pocket_tris, std::max<std::size_t>(4096, pocket.size() + 1))) {
+            return rollback();
+        }
         for (const auto& pf : pocket_tris) {
             if (!push_scaf_tri(pf[0], pf[1], pf[2])) return rollback();
         }
@@ -6686,6 +6696,7 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
         ChartInput input;
         bool known_disk = false;
         bool inplace = false;
+        int split_depth = 0;
     };
     std::vector<WorkChart> work;
     if (single_disk_inplace) {
@@ -6916,6 +6927,9 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
         }
 
         // Build triangles directly in each face's local orthonormal (tH, tV) coordinates in parallel.
+        // Floor only sub-micron branch-cut clipping slivers (< 0.5% of median edge) so 10 nm
+        // needles cannot spike singular values and throttle SLIM / Anderson Acceleration.
+        const double h_floor = (med_edge > 0.0 && std::isfinite(med_edge)) ? (5e-3 * med_edge) : 0.0;
         std::vector<AlignTri> tris(nf);
         AlignTri* tp = tris.data();
         fa_pool.parallel_chunks(nf, 4096, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
@@ -6934,6 +6948,47 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                     det = -det;
                 }
                 require(std::abs(det) > 1e-24 && std::isfinite(det), "degenerate triangle in flatten_fibre_aligned");
+                if (h_floor > 0.0) {
+                    const double l01 = std::hypot(fx1, fy1);
+                    const double l02 = std::hypot(fx2, fy2);
+                    const double l12 = std::hypot(fx2 - fx1, fy2 - fy1);
+                    const double l_max = std::max({l01, l02, l12});
+                    if (l_max < h_floor || det < h_floor * l_max) {
+                        std::array<UV, 3> p{{{0.0, 0.0}, {fx1, fy1}, {fx2, fy2}}};
+                        if (l_max <= 1e-12) {
+                            p[0] = {0.0, 0.0};
+                            p[1] = {h_floor, 0.0};
+                            p[2] = {0.5 * h_floor, h_floor};
+                        } else {
+                            if (l_max < h_floor) {
+                                const double sc_l = h_floor / l_max;
+                                p[1] = {p[1][0] * sc_l, p[1][1] * sc_l};
+                                p[2] = {p[2][0] * sc_l, p[2][1] * sc_l};
+                            }
+                            const double e01 = std::hypot(p[1][0] - p[0][0], p[1][1] - p[0][1]);
+                            const double e12 = std::hypot(p[2][0] - p[1][0], p[2][1] - p[1][1]);
+                            const double e20 = std::hypot(p[0][0] - p[2][0], p[0][1] - p[2][1]);
+                            int ia = 0, ib = 1, ic = 2;
+                            double best_l = e01;
+                            if (e12 > best_l) { ia = 1; ib = 2; ic = 0; best_l = e12; }
+                            if (e20 > best_l) { ia = 2; ib = 0; ic = 1; best_l = e20; }
+                            const double ux = (p[ib][0] - p[ia][0]) / best_l;
+                            const double uy = (p[ib][1] - p[ia][1]) / best_l;
+                            const double nx_e = -uy, ny_e = ux;
+                            const double rx = p[ic][0] - p[ia][0];
+                            const double ry = p[ic][1] - p[ia][1];
+                            const double s_along = std::clamp(rx * ux + ry * uy, 0.0, best_l);
+                            p[ic] = {p[ia][0] + s_along * ux + h_floor * nx_e,
+                                     p[ia][1] + s_along * uy + h_floor * ny_e};
+                        }
+                        fx1 = p[1][0] - p[0][0];
+                        fy1 = p[1][1] - p[0][1];
+                        fx2 = p[2][0] - p[0][0];
+                        fy2 = p[2][1] - p[0][1];
+                        det = fx1 * fy2 - fx2 * fy1;
+                        require(det > 1e-24 && std::isfinite(det), "sliver regularization failed in flatten_fibre_aligned");
+                    }
+                }
                 AlignTri& t = tp[fi];
                 t.face = f;
                 t.area2 = std::abs(det);
@@ -7387,11 +7442,75 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
         // Local flip-free 1-ring/2-ring inflation for severely compressed boundary-bay faces
         // (minor < 1e-3) so extreme 1/det^2 terms do not swamp global FP64 line search or cause
         // premature Tier-3 bisection.
-        auto run_local_1ring_inflation = [&](std::size_t cur_nv, std::size_t real_nf) {
+        auto run_local_1ring_inflation = [&](std::size_t cur_nv, std::size_t real_nf,
+                                              const std::vector<std::vector<std::size_t>>* guard_holes = nullptr,
+                                              const std::vector<UV>* guard_apex = nullptr) {
             if (!(min_minor_sv(uv) < 1e-3)) return;
+            struct HoleCapGuard {
+                std::size_t other = 0;
+                UV apex{0.0, 0.0};
+                double sign = 1.0;
+                bool v_is_first = true;
+            };
+            std::vector<std::vector<HoleCapGuard>> v_hole_guards;
+            if (guard_holes && guard_apex && guard_holes->size() == guard_apex->size() &&
+                !guard_holes->empty()) {
+                v_hole_guards.resize(cur_nv);
+                for (std::size_t hi = 0; hi < guard_holes->size(); ++hi) {
+                    const auto& lp = (*guard_holes)[hi];
+                    const std::size_t m = lp.size();
+                    if (m < 3) continue;
+                    const UV& ap = (*guard_apex)[hi];
+                    bool all_p = true, all_n = true;
+                    for (std::size_t k = 0; k < m; ++k) {
+                        const UV& pa = uv[lp[(k + 1) % m]];
+                        const UV& pb = uv[lp[k]];
+                        const double e1x = pb[0] - pa[0], e1y = pb[1] - pa[1];
+                        const double e2x = ap[0] - pa[0], e2y = ap[1] - pa[1];
+                        const double e3x = ap[0] - pb[0], e3y = ap[1] - pb[1];
+                        const double det = e1x * e2y - e1y * e2x;
+                        const double max_e2 = std::max({e1x * e1x + e1y * e1y,
+                                                        e2x * e2x + e2y * e2y,
+                                                        e3x * e3x + e3y * e3y});
+                        if (!(std::isfinite(det) && std::isfinite(max_e2) && max_e2 > 0.0 &&
+                              std::abs(det) > 1e-15 * max_e2)) {
+                            all_p = false;
+                            all_n = false;
+                            break;
+                        }
+                        if (det < 0.0) all_p = false;
+                        if (det > 0.0) all_n = false;
+                    }
+                    if (!all_p && !all_n) continue;
+                    const double sgn = all_p ? 1.0 : -1.0;
+                    for (std::size_t k = 0; k < m; ++k) {
+                        const std::size_t va = lp[(k + 1) % m];
+                        const std::size_t vb = lp[k];
+                        if (va < cur_nv) v_hole_guards[va].push_back({vb, ap, sgn, true});
+                        if (vb < cur_nv) v_hole_guards[vb].push_back({va, ap, sgn, false});
+                    }
+                }
+            }
             const std::uint32_t* vfp = fa_vf_ptr.data();
             const FaVertFaceRef* vfrp = fa_vf_refs.data();
             auto star_energy = [&](std::size_t v, const UV& pos) noexcept -> double {
+                if (!v_hole_guards.empty()) {
+                    for (const auto& g : v_hole_guards[v]) {
+                        const UV& pa = g.v_is_first ? pos : uv[g.other];
+                        const UV& pb = g.v_is_first ? uv[g.other] : pos;
+                        const double e1x = pb[0] - pa[0], e1y = pb[1] - pa[1];
+                        const double e2x = g.apex[0] - pa[0], e2y = g.apex[1] - pa[1];
+                        const double e3x = g.apex[0] - pb[0], e3y = g.apex[1] - pb[1];
+                        const double det = e1x * e2y - e1y * e2x;
+                        const double max_e2 = std::max({e1x * e1x + e1y * e1y,
+                                                        e2x * e2x + e2y * e2y,
+                                                        e3x * e3x + e3y * e3y});
+                        if (!(std::isfinite(det) && std::isfinite(max_e2) && max_e2 > 0.0 &&
+                              g.sign * det > 1e-15 * max_e2)) {
+                            return std::numeric_limits<double>::infinity();
+                        }
+                    }
+                }
                 const UV saved = uv[v];
                 uv[v] = pos;
                 long double sum = 0.0L;
@@ -7773,17 +7892,139 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
             for (auto& p : apex_uv) {
                 p = {ca * p[0] - sa * p[1], sa * p[0] + ca * p[1]};
             }
-            run_local_1ring_inflation(nv, nf);
+            run_local_1ring_inflation(
+                nv, nf, use_hole_capped_path ? &hole_rings_saved : nullptr,
+                use_hole_capped_path ? &apex_uv : nullptr);
             if (min_minor_sv(uv) >= thresh && std::isfinite(compute_energy(uv))) {
                 return true;
             }
             uv.swap(uv_backup);
             apex_uv.swap(apex_backup);
-            run_local_1ring_inflation(nv, nf);
+            run_local_1ring_inflation(
+                nv, nf, use_hole_capped_path ? &hole_rings_saved : nullptr,
+                use_hole_capped_path ? &apex_uv : nullptr);
             return min_minor_sv(uv) >= thresh && std::isfinite(compute_energy(uv));
         };
         if (!seed_ok) {
             seed_ok = build_tutte_seed();
+        }
+
+        // Detach localized conformal-underflow appendix pockets (e.g. handle-cut sleeves whose
+        // distal hole collapses past the Euclidean isoperimetric bound) without deleting any face.
+        if (seed_ok && !used_poisson && !used_cylindrical && wc.split_depth < 4 && nf >= 256 &&
+            min_minor_sv(uv) < 2e-3) {
+            std::vector<double> minor_sv(nf, 0.0);
+            fa_pool.parallel_chunks(nf, 4096, [&](std::size_t, std::size_t, std::size_t beg, std::size_t end) {
+                for (std::size_t fi = beg; fi < end; ++fi) {
+                    const auto [a, b, c, d] = tp[fi].jacobian(uv);
+                    const double det = a * d - b * c;
+                    if (!(det > 0.0 && std::isfinite(det))) {
+                        minor_sv[fi] = 0.0;
+                        continue;
+                    }
+                    const double p_v = a * a + b * b;
+                    const double s_v = c * c + d * d;
+                    const double r_v = a * c + b * d;
+                    const double major = std::sqrt(std::max(0.0, 0.5 * (p_v + s_v + std::hypot(p_v - s_v, 2.0 * r_v))));
+                    minor_sv[fi] = major > 0.0 ? det / major : 0.0;
+                }
+            });
+            struct DualEdgeRec { std::uint64_t key; std::size_t fi; };
+            std::vector<DualEdgeRec> ders;
+            ders.reserve(nf * 3);
+            for (std::size_t fi = 0; fi < nf; ++fi) {
+                const Face& f = comp.faces[fi];
+                for (int j = 0; j < 3; ++j) {
+                    const std::size_t u = std::min(f[j], f[(j + 1) % 3]);
+                    const std::size_t v = std::max(f[j], f[(j + 1) % 3]);
+                    ders.push_back({(static_cast<std::uint64_t>(u) << 32) | static_cast<std::uint64_t>(v), fi});
+                }
+            }
+            std::sort(ders.begin(), ders.end(), [](const DualEdgeRec& a, const DualEdgeRec& b) {
+                return a.key < b.key || (a.key == b.key && a.fi < b.fi);
+            });
+            std::vector<std::vector<std::size_t>> dual_adj(nf);
+            for (std::size_t i = 0; i + 1 < ders.size();) {
+                std::size_t j = i + 1;
+                while (j < ders.size() && ders[j].key == ders[i].key) ++j;
+                if (j - i == 2) {
+                    dual_adj[ders[i].fi].push_back(ders[i + 1].fi);
+                    dual_adj[ders[i + 1].fi].push_back(ders[i].fi);
+                }
+                i = j;
+            }
+            std::vector<std::uint8_t> seed_vis(nf, 0);
+            std::vector<std::uint8_t> detach_side(nf, 0);
+            std::vector<std::uint32_t> exp_stamp(nf, 0);
+            std::uint32_t cur_stamp = 0;
+            std::size_t detached_faces = 0;
+            const std::size_t max_cluster = nf / 16;
+            const std::size_t max_total = nf / 6;
+            std::vector<std::size_t> q;
+            std::vector<std::size_t> cluster;
+            for (std::size_t fi = 0; fi < nf; ++fi) {
+                if (seed_vis[fi] || !(minor_sv[fi] < 1e-2)) continue;
+                q.clear();
+                cluster.clear();
+                seed_vis[fi] = 1;
+                q.push_back(fi);
+                ++cur_stamp;
+                if (cur_stamp == 0) {
+                    std::fill(exp_stamp.begin(), exp_stamp.end(), std::uint32_t{0});
+                    cur_stamp = 1;
+                }
+                exp_stamp[fi] = cur_stamp;
+                for (std::size_t qi = 0; qi < q.size(); ++qi) {
+                    const std::size_t cur = q[qi];
+                    cluster.push_back(cur);
+                    for (std::size_t nb : dual_adj[cur]) {
+                        if (!seed_vis[nb] && minor_sv[nb] < 1e-2) {
+                            seed_vis[nb] = 1;
+                            exp_stamp[nb] = cur_stamp;
+                            q.push_back(nb);
+                        }
+                    }
+                }
+                // Expand by 2 dual BFS rings through faces with minor_sv < 5e-2 to cut outside narrow necks.
+                std::size_t ring_beg = 0;
+                std::size_t ring_end = cluster.size();
+                for (int ring = 0; ring < 2; ++ring) {
+                    for (std::size_t idx = ring_beg; idx < ring_end; ++idx) {
+                        for (std::size_t nb : dual_adj[cluster[idx]]) {
+                            if (exp_stamp[nb] != cur_stamp && minor_sv[nb] < 5e-2) {
+                                exp_stamp[nb] = cur_stamp;
+                                cluster.push_back(nb);
+                            }
+                        }
+                    }
+                    ring_beg = ring_end;
+                    ring_end = cluster.size();
+                }
+                if (cluster.size() >= 1 && cluster.size() <= max_cluster) {
+                    std::size_t added = 0;
+                    for (std::size_t cf : cluster) {
+                        if (!detach_side[cf]) ++added;
+                    }
+                    if (detached_faces + added <= max_total) {
+                        for (std::size_t cf : cluster) {
+                            if (!detach_side[cf]) {
+                                detach_side[cf] = 1;
+                                ++detached_faces;
+                            }
+                        }
+                    }
+                }
+            }
+            if (detached_faces > 0 && detached_faces < nf) {
+                auto parts = partition_chart_by_face_side(comp, c_normals, detach_side);
+                std::sort(parts.begin(), parts.end(), [](const ChartInput& a, const ChartInput& b) {
+                    return a.mesh.faces.size() < b.mesh.faces.size();
+                });
+                for (auto& part : parts) {
+                    work.push_back({std::move(part), false, false, wc.split_depth + 1});
+                }
+                continue;
+            }
         }
 
         // Tier 3: Adaptive geodesic dual-BFS bisection when conformal underflow or flips persist.
@@ -7795,7 +8036,7 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
             ChartInput bisect_in = is_inplace ? ChartInput{mesh, normals} : std::move(cur_original);
             auto children = bisect_component(bisect_in);
             for (std::size_t ci = children.size(); ci-- > 0;) {
-                work.push_back({std::move(children[ci]), false, false});
+                work.push_back({std::move(children[ci]), false, false, wc.split_depth});
             }
             continue;
         }
@@ -7812,7 +8053,11 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                                         apex_uv.size() == hole_rings_saved.size();
         if (!used_poisson) {
             // Local inflation already ran before Tier-2 rejection; still safe to guard cylindrical seeds < 1e-3.
-            if (used_cylindrical) run_local_1ring_inflation(nv, nf);
+            if (used_cylindrical) {
+                run_local_1ring_inflation(
+                    nv, nf, use_hole_capped_path ? &hole_rings_saved : nullptr,
+                    use_hole_capped_path ? &apex_uv : nullptr);
+            }
 
             // Guarded bulk-only bounded anisotropic (s_u, s_v) Symmetric Dirichlet pre-scaling on
             // non-Poisson seeds: removes aspect-ratio distortion without letting crushed boundary
@@ -7820,6 +8065,9 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
             long double sum_p_blk = 0.0L, sum_s_blk = 0.0L, sum_sid2_blk = 0.0L, sum_pid2_blk = 0.0L;
             double total_area_3d = 0.0, total_area_uv = 0.0;
             std::vector<std::uint8_t> is_bulk(nf, 0);
+            std::vector<double> lh_vals, lv_vals;
+            lh_vals.reserve(nf);
+            lv_vals.reserve(nf);
             std::size_t n_blk = 0;
             bool stats_ok = true;
             for (std::size_t fi = 0; fi < nf; ++fi) {
@@ -7843,6 +8091,8 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                     sum_s_blk += w * s_ld;
                     sum_sid2_blk += w * s_ld * id2;
                     sum_pid2_blk += w * p_ld * id2;
+                    lh_vals.push_back(std::hypot(a, c));
+                    lv_vals.push_back(std::hypot(b, d));
                     is_bulk[fi] = 1;
                     ++n_blk;
                 }
@@ -7902,6 +8152,19 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                         const double s_geo_clamped = std::clamp(s_geo, 0.5 * s_area_ref, 1.5 * s_area_ref);
                         try_cand(su_raw * (s_geo_clamped / s_geo), sv_raw * (s_geo_clamped / s_geo));
                         try_cand(su_raw / s_geo, sv_raw / s_geo);
+                    }
+                    if (lh_vals.size() >= 16 && lv_vals.size() >= 16) {
+                        const double med_lh = median_inplace(lh_vals);
+                        const double med_lv = median_inplace(lv_vals);
+                        if (std::isfinite(med_lh) && std::isfinite(med_lv) && med_lh > 1e-6 && med_lv > 1e-6) {
+                            const double su_m = 1.0 / med_lh;
+                            const double sv_m = 1.0 / med_lv;
+                            try_cand(su_m, sv_m);
+                            const double s_m = std::sqrt(su_m * sv_m);
+                            if (std::isfinite(s_m) && s_m > 0.0) {
+                                try_cand(su_m * (s_area_ref / s_m), sv_m * (s_area_ref / s_m));
+                            }
+                        }
                     }
                     if (best_bulk_e < cur_bulk_e) {
                         for (auto& pt : uv) {
@@ -8292,6 +8555,7 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
             }
             std::size_t nv_s = uv.size();
             std::size_t nf_s = tris.size();
+            const bool has_scaf = (nf_s > nf);
             tp = tris.data();
 
             // GPU Fibre-SLIM (chunked with rest-shape refresh when outer SCAF is attached).
@@ -8316,7 +8580,7 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                         h_seed[2 * i + 0] = uv[i][0];
                         h_seed[2 * i + 1] = uv[i][1];
                     }
-                    const std::size_t chunk_cap = scaf_attached_out ? 100 : opt.iterations;
+                    const std::size_t chunk_cap = has_scaf ? 100 : opt.iterations;
                     std::size_t iters_used = 0;
                     bool any_chunk_ok = false;
                     bool chunk_conv = false;
@@ -8358,8 +8622,8 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                             break;
                         }
                         if (fout.iterations == 0) break;
-                        if (fout.iterations < cur_budget && fout.iterations <= 2 && scaf_attached_out) break;
-                        if (scaf_attached_out && iters_used < opt.iterations) {
+                        if (fout.iterations < cur_budget && fout.iterations <= 2 && has_scaf) break;
+                        if (has_scaf && iters_used < opt.iterations) {
                             refresh_scaf_rest_shapes(uv, tris, h_grad.data(), h_area2.data());
                         } else if (fout.iterations < cur_budget) {
                             break;
@@ -8519,7 +8783,7 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                 bool refreshed_on_stall = false;
 
                 for (std::size_t iter = 0; iter < opt.iterations; ++iter) {
-                    if (scaf_attached_out && iter > 0 && (iter % 25 == 0)) {
+                    if (has_scaf && iter > 0 && (iter % 20 == 0)) {
                         update_scaf_matrix_weights();
                     }
                     auto* frhs = face_rhs.data();
@@ -8633,6 +8897,7 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                     sr.gnorm = std::sqrt(grad_sq / static_cast<double>(std::max<std::size_t>(1, 2 * nv_s)));
 
                     double step = flip_free_step(tris, uv, du, &fa_pool);
+                    double accepted_step = 0.0;
                     double e_next = e_cur;
                     bool accepted = false;
                     for (int bt = 0; bt < 24 && step > 1e-12; ++bt) {
@@ -8731,6 +8996,7 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                             } else {
                                 uv.swap(cand);
                             }
+                            accepted_step = step;
                             accepted = true;
                             refreshed_on_stall = false;
                             break;
@@ -8739,7 +9005,7 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                     }
                     sr.iters = iter + 1;
                     if (!accepted) {
-                        if (scaf_attached_out && !refreshed_on_stall && iter + 1 < opt.iterations) {
+                        if (has_scaf && !refreshed_on_stall && iter + 1 < opt.iterations) {
                             refreshed_on_stall = true;
                             update_scaf_matrix_weights();
                             continue;
@@ -8753,7 +9019,8 @@ static FibreAlignReport flatten_fibre_impl(Mesh& mesh, const std::vector<Vec>& n
                     e_cur = e_next;
                     if (rel <= opt.rtol) {
                         ++small_rel_streak;
-                        if (e_cur <= 16.0 * ideal_e || (iter >= 80 && small_rel_streak >= 8)) {
+                        if ((e_cur <= 16.0 * ideal_e && small_rel_streak >= 5 && accepted_step >= 0.05) ||
+                            (iter >= 200 && small_rel_streak >= 12 && accepted_step >= 0.05)) {
                             sr.conv = true;
                             sr.stop = "rtol";
                             break;
@@ -18045,7 +18312,7 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
         if (evidence.fibres.empty() && !user_set_aw) {
             turn_fa.align_weight = 0.0;
         }
-        if (!user_set_it) turn_fa.iterations = std::max<std::size_t>(turn_fa.iterations, 800);
+        if (!user_set_it) turn_fa.iterations = std::max<std::size_t>(turn_fa.iterations, 1500);
         if (!user_set_rt) turn_fa.rtol = 1e-5;
         if (!user_set_mer) turn_fa.max_edge_ratio = 3.5;
         auto flatten_turn = [&](Mesh& mesh, const std::vector<Vec>& normals) {

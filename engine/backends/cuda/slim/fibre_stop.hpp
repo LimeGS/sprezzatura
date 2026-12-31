@@ -31,7 +31,7 @@ public:
             return false;
         }
         ++streak_;
-        return current <= 16.0 * ideal_energy_ || (iter >= 80 && streak_ >= 8);
+        return current <= 16.0 * ideal_energy_ || (iter >= 20 && streak_ >= 3);
     }
 };
 

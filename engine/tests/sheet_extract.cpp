@@ -7708,6 +7708,153 @@ void test_control19_flattening_p0_p1(const Path& dir) {
         check(!fa.at("uv_overlap_detected").boolean(), "c19d unexpected UV overlap");
         std::cout << "control19d turn-slim receipt + smooth Newton snap PASS\n";
     }
+
+    // 19e: conformal-underflow appendix pocket detachment (0 faces lost) + sub-micron sliver floor.
+    {
+        // Build a curved cylindrical scroll sheet with an internal hole, plus a narrow-neck
+        // large-area 3D balloon sleeve attached to the inner hole rim (violating the Euclidean
+        // isoperimetric inequality by > 10x so Tutte telescopes its distal hole to < 1e-4),
+        // and a 0.02 um clipping-sliver triangle along the +X border.
+        const int ny = 24, nx = 24;
+        const double z_max = 12000.0;
+        const double r0 = 9000.0;
+        const double dth = 12000.0 / r0;
+        Mesh m;
+        std::vector<Vec> nrm;
+        std::vector<int> vid(static_cast<std::size_t>(ny * nx), -1);
+        for (int y = 0; y < ny; ++y) {
+            const double v = static_cast<double>(y) / static_cast<double>(ny - 1);
+            const double z = v * z_max;
+            for (int x = 0; x < nx; ++x) {
+                const double u = static_cast<double>(x) / static_cast<double>(nx - 1);
+                const double th = (u - 0.5) * dth;
+                const double r = r0 + 180.0 * std::sin(2.0 * kPi * v);
+                vid[static_cast<std::size_t>(y * nx + x)] = static_cast<int>(m.vertices.size());
+                m.vertices.push_back({r * std::cos(th), r * std::sin(th), z});
+                nrm.push_back({std::cos(th), std::sin(th), 0.0});
+            }
+        }
+        // Leave a 1x1 cell square hole at (x=11..12, y=11..12) to attach the narrow-neck sleeve.
+        for (int y = 0; y + 1 < ny; ++y) {
+            for (int x = 0; x + 1 < nx; ++x) {
+                if (x == 11 && y == 11) continue;
+                const auto a = static_cast<std::size_t>(vid[static_cast<std::size_t>(y * nx + x)]);
+                const auto b = static_cast<std::size_t>(vid[static_cast<std::size_t>(y * nx + x + 1)]);
+                const auto c = static_cast<std::size_t>(vid[static_cast<std::size_t>((y + 1) * nx + x + 1)]);
+                const auto d = static_cast<std::size_t>(vid[static_cast<std::size_t>((y + 1) * nx + x)]);
+                m.faces.push_back({a, b, c});
+                m.faces.push_back({a, c, d});
+            }
+        }
+        // Attach a 4-edge neck rising radially outward (+X/+r) into a wide 2400x2400 um sleeve
+        // box with a tiny distal hole so total sleeve area >> neck_perimeter^2 / (4*pi).
+        const std::size_t r00 = static_cast<std::size_t>(vid[11 * nx + 11]);
+        const std::size_t r10 = static_cast<std::size_t>(vid[11 * nx + 12]);
+        const std::size_t r11 = static_cast<std::size_t>(vid[12 * nx + 12]);
+        const std::size_t r01 = static_cast<std::size_t>(vid[12 * nx + 11]);
+        const std::array<std::size_t, 4> base_ring{r00, r10, r11, r01};
+        auto vadd = [](const Vec& p, const Vec& q) { return Vec{p[0] + q[0], p[1] + q[1], p[2] + q[2]}; };
+        auto vsub = [](const Vec& p, const Vec& q) { return Vec{p[0] - q[0], p[1] - q[1], p[2] - q[2]}; };
+        auto vscale = [](const Vec& p, double s) { return Vec{p[0] * s, p[1] * s, p[2] * s}; };
+        auto vcross = [](const Vec& p, const Vec& q) {
+            return Vec{p[1] * q[2] - p[2] * q[1], p[2] * q[0] - p[0] * q[2], p[0] * q[1] - p[1] * q[0]};
+        };
+        auto vnorm = [](const Vec& p, const Vec& fb) {
+            const double l = std::sqrt(p[0] * p[0] + p[1] * p[1] + p[2] * p[2]);
+            return l > 1e-18 ? Vec{p[0] / l, p[1] / l, p[2] / l} : fb;
+        };
+        auto add_ring = [&](double rad_off, double half_span, bool invert_nrm) -> std::vector<std::size_t> {
+            // 4 points around the center of the hole, expanding along (th, z) and r.
+            Vec center{0.0, 0.0, 0.0};
+            for (std::size_t vi : base_ring) center = vadd(center, m.vertices[vi]);
+            center = vscale(center, 0.25);
+            Vec rhat = vnorm({center[0], center[1], 0.0}, {1.0, 0.0, 0.0});
+            Vec that{-rhat[1], rhat[0], 0.0};
+            Vec zhat{0.0, 0.0, 1.0};
+            const Vec rn = invert_nrm ? vscale(rhat, -1.0) : rhat;
+            const std::array<Vec, 4> c0{{
+                vadd(center, vadd(vscale(rhat, rad_off), vadd(vscale(that, -half_span), vscale(zhat, -half_span)))),
+                vadd(center, vadd(vscale(rhat, rad_off), vadd(vscale(that,  half_span), vscale(zhat, -half_span)))),
+                vadd(center, vadd(vscale(rhat, rad_off), vadd(vscale(that,  half_span), vscale(zhat,  half_span)))),
+                vadd(center, vadd(vscale(rhat, rad_off), vadd(vscale(that, -half_span), vscale(zhat,  half_span)))),
+            }};
+            std::vector<std::size_t> ring;
+            for (int k = 0; k < 4; ++k) {
+                ring.push_back(m.vertices.size());
+                m.vertices.push_back(c0[static_cast<std::size_t>(k)]);
+                nrm.push_back(rn);
+            }
+            return ring;
+        };
+        // Build 12 stacked square rings expanding into a tall 2400 um wide folded sleeve
+        // (inverted normals on rings >= 2 force Tier-2 Tutte as on real turn_-0098)
+        // capped by a pinched distal tip opening (tiny 30 um hole).
+        std::vector<std::size_t> prev(base_ring.begin(), base_ring.end());
+        const std::vector<std::pair<double, double>> prof{
+            {180.0, 260.0},
+            {420.0, 900.0},
+            {750.0, 1200.0},
+            {1100.0, 1200.0},
+            {1450.0, 1200.0},
+            {1800.0, 1200.0},
+            {2150.0, 1200.0},
+            {2500.0, 1200.0},
+            {2850.0, 1200.0},
+            {3150.0, 900.0},
+            {3400.0, 300.0},
+            {3600.0, 30.0},
+        };
+        for (std::size_t ri = 0; ri < prof.size(); ++ri) {
+            const auto& [roff, hspan] = prof[ri];
+            auto cur = add_ring(roff, hspan, ri >= 2);
+            for (int k = 0; k < 4; ++k) {
+                const int kn = (k + 1) % 4;
+                m.faces.push_back({prev[static_cast<std::size_t>(k)],
+                                   prev[static_cast<std::size_t>(kn)],
+                                   cur[static_cast<std::size_t>(kn)]});
+                m.faces.push_back({prev[static_cast<std::size_t>(k)],
+                                   cur[static_cast<std::size_t>(kn)],
+                                   cur[static_cast<std::size_t>(k)]});
+            }
+            prev = std::move(cur);
+        }
+        // Add a sub-micron (0.02 um) clipping-sliver triangle on the +X border.
+        const std::size_t ba = static_cast<std::size_t>(vid[5 * nx + (nx - 1)]);
+        const std::size_t bb = static_cast<std::size_t>(vid[6 * nx + (nx - 1)]);
+        const Vec mid = vscale(vadd(m.vertices[ba], m.vertices[bb]), 0.5);
+        const Vec tang = vnorm(vsub(m.vertices[bb], m.vertices[ba]), {0.0, 0.0, 1.0});
+        const Vec out_dir = vnorm(vcross(tang, nrm[ba]), {1.0, 0.0, 0.0});
+        const std::size_t v_sliver = m.vertices.size();
+        m.vertices.push_back(vadd(mid, vscale(out_dir, 0.02)));
+        nrm.push_back(nrm[ba]);
+        m.faces.push_back({ba, v_sliver, bb});
+
+        const std::size_t orig_faces = m.faces.size();
+        FibreAlignOptions fa;
+        fa.align_weight = 0.0;
+        fa.iterations = 300;
+        fa.rtol = 1e-5;
+        fa.outer_scaffold = true;
+        fa.check_uv_overlaps = true;
+        fa.max_edge_ratio = 0.0;  // keep all faces; test pocket detachment directly
+        fa.umbilicus = {{0.0, 0.0, -1000.0}, {0.0, 0.0, z_max + 1000.0}};
+        const auto rep = flatten_fibre_aligned(m, nrm, fa);
+        check(m.faces.size() == orig_faces,
+              "c19e must preserve all faces (0 deleted): got " + std::to_string(m.faces.size()) +
+                  " vs " + std::to_string(orig_faces));
+        check(rep.flipped_faces == 0, "c19e flipped_faces != 0: " + std::to_string(rep.flipped_faces));
+        check(rep.bisected_charts == 0, "c19e unexpected bisection: " + std::to_string(rep.bisected_charts));
+        check(!rep.uv_overlap_detected, "c19e unexpected UV overlap");
+        check(rep.components >= 2,
+              "c19e expected appendix pocket detached into >= 2 components, got " + std::to_string(rep.components));
+        check(rep.stretch_median < 0.15,
+              "c19e stretch_median too high: " + std::to_string(rep.stretch_median));
+        check(rep.stretch_p95 < 0.35,
+              "c19e stretch_p95 too high: " + std::to_string(rep.stretch_p95));
+        std::cout << "control19e appendix pocket detachment + sliver floor PASS (comps="
+                  << rep.components << " med=" << rep.stretch_median
+                  << " p95=" << rep.stretch_p95 << ")\n";
+    }
 }
 
 }  // namespace

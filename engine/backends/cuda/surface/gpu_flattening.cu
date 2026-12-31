@@ -731,7 +731,9 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
             return v;
         };
         constexpr double kProx = 1e-5;
+        const double ideal_e = 4.0 * std::max(std::accumulate(in->area2, in->area2 + nf, 0.0), 1e-12);
         wf::slim_probe::FibreStop stop(in->area2, nf);
+        int small_rel_streak = 0;
         uint32_t iters_done = 0;
         bool converged = false;
 
@@ -757,6 +759,7 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
             if (!(step > 0.0 && step <= 1.0)) step = 1.0;
 
             double e_next = e_cur;
+            double accepted_step = 0.0;
             bool accepted = false;
             for (int bt = 0; bt < 24 && step > 1e-12; ++bt) {
                 k_trial_uv<<<grid_2n, 256>>>(n, d_uv.ptr, d_du.ptr, step, 0, d_cand.ptr);
@@ -768,6 +771,7 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
                         k_aa_sub<<<grid_2n, 256>>>(2 * n, d_cand.ptr, d_uv.ptr, d_g_cur.ptr);
                     }
                     std::swap(d_uv.ptr, d_cand.ptr);
+                    accepted_step = step;
                     accepted = true;
                     break;
                 }
@@ -849,7 +853,11 @@ extern "C" int wf_cuda_fibre_slim_v1(const wf_cuda_fibre_slim_in_v1* in,
                     }
                 }
             }
-            converged = stop.accepted(iter, e_cur, e_next, in->rtol);
+            const double rel = (e_cur - e_next) / std::max(e_cur, 1.0);
+            if (rel <= in->rtol) ++small_rel_streak;
+            else small_rel_streak = 0;
+            converged = (e_next <= 16.0 * ideal_e && small_rel_streak >= 5 && accepted_step >= 0.05) ||
+                        (iter >= 200 && small_rel_streak >= 12 && accepted_step >= 0.05);
             e_cur = e_next;
             if (converged) break;
         }

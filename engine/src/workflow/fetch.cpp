@@ -2202,7 +2202,8 @@ namespace detail {
 namespace {
 std::optional<std::string> normalized_https_origin(std::string_view url, std::size_t max_len) {
     if (url.empty() || url.size() > max_len || !url.starts_with("https://")) return std::nullopt;
-    for (unsigned char ch : url) {
+    for (char raw_c : url) {
+        const auto ch = static_cast<unsigned char>(raw_c);
         if (ch <= 0x20u || ch == 0x7fu) return std::nullopt;
     }
     const std::string_view rest = url.substr(8);

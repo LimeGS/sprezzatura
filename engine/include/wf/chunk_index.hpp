@@ -15,8 +15,8 @@ namespace wf::flow {
 
 /// Per-chunk value envelope stored in the sidecar spatial index.
 struct ChunkRange {
-    float min_val = std::numeric_limits<float>::infinity();
-    float max_val = -std::numeric_limits<float>::infinity();
+    float min_val = std::numeric_limits<float>::infinity();  ///< Minimum finite voxel value observed in this chunk.
+    float max_val = -std::numeric_limits<float>::infinity(); ///< Maximum finite voxel value observed in this chunk.
     std::uint32_t flags = 0;    ///< Bit 0: populated; Bit 1: contains non-finite values.
     std::uint32_t reserved = 0; ///< Reserved for future use (must be 0).
 };
@@ -29,13 +29,13 @@ struct ChunkRange {
 /// or dimension mismatch invalidates the index cleanly.
 class ChunkMinMaxIndex {
 public:
-    static constexpr std::uint32_t kFlagPopulated = 1u << 0;
-    static constexpr std::uint32_t kFlagNonFinite = 1u << 1;
+    static constexpr std::uint32_t kFlagPopulated = 1u << 0; ///< Chunk envelope has observed all of its Z-planes.
+    static constexpr std::uint32_t kFlagNonFinite = 1u << 1; ///< Chunk contains at least one NaN or Inf voxel.
 
-    Shape shape{0, 0, 0};
-    Shape chunk_shape{0, 0, 0};
-    Shape grid_dims{0, 0, 0};
-    std::string meta_sha256;
+    Shape shape{0, 0, 0};       ///< Full 3D array shape `[nz, ny, nx]`.
+    Shape chunk_shape{0, 0, 0}; ///< Regular Zarr chunk shape `[cz, cy, cx]`.
+    Shape grid_dims{0, 0, 0};   ///< Chunk grid dimensions `[gz, gy, gx]`.
+    std::string meta_sha256;    ///< Hex SHA-256 digest of the Zarr metadata file.
     std::vector<ChunkRange> entries; ///< C-order [gz, gy, gx].
 
     /// True if the index has no entries.

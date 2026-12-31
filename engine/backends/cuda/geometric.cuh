@@ -11,25 +11,12 @@ struct SparseView {
     }
 };
 
-using Matrix=wf::detail::Matrix;
+using CsrMatrix=wf::detail::CsrMatrix;
 struct DeviceMatrix {
-    struct Packed {
-        Indices offset{0},column;
-        wf::Vector coefficient;
-        explicit Packed(const Matrix& a) {
-            for (const auto& row:a) {
-                for (auto [j,w]:row) {
-                    column.push_back(j);
-                    coefficient.push_back(w);
-                }
-                offset.push_back(column.size());
-            }
-        }
-    };
     Buffer<size_t> offset,column;
     Buffer<double> coefficient;
-    explicit DeviceMatrix(const Packed& p):offset(p.offset),column(p.column),coefficient(p.coefficient) {}
-    explicit DeviceMatrix(const Matrix& a):DeviceMatrix(Packed(a)) {}
+    explicit DeviceMatrix(const CsrMatrix& a)
+        : offset(a.row_ptr),column(a.col_idx),coefficient(a.values) {}
     SparseView view() const { return {offset.get(),column.get(),coefficient.get()}; }
 };
 
@@ -75,9 +62,22 @@ __global__ void mg_unpack(size_t n,const size_t* indices,const double* x,double*
 }
 
 class DeviceCycle final : public wf::detail::GeometricSink {
-    static Matrix transpose(const Matrix& p,size_t n) {
-        Matrix t(n);
-        for (size_t i=0;i<p.size();++i) for (auto [j,w]:p[i]) t[j][i]=w;
+    static CsrMatrix transpose(const CsrMatrix& p,size_t n) {
+        CsrMatrix t;
+        t.row_ptr.assign(n+1,0);
+        t.cols=p.rows();
+        for (size_t col:p.col_idx) ++t.row_ptr[col+1];
+        for (size_t j=0;j<n;++j) t.row_ptr[j+1]+=t.row_ptr[j];
+        t.col_idx.resize(p.nnz());
+        t.values.resize(p.nnz());
+        Indices cursor=t.row_ptr;
+        for (size_t i=0;i<p.rows();++i) {
+            for (size_t e=p.row_ptr[i];e<p.row_ptr[i+1];++e) {
+                const auto pos=cursor[p.col_idx[e]]++;
+                t.col_idx[pos]=i;
+                t.values[pos]=p.values[e];
+            }
+        }
         return t;
     }
     struct Level {
@@ -85,8 +85,8 @@ class DeviceCycle final : public wf::detail::GeometricSink {
         const double omega;
         DeviceMatrix a,p,pt;
         Buffer<double> scale,r,rhs,correction;
-        Level(const Matrix& matrix,const Matrix& transfer,const wf::Vector& inverse,double upper,size_t count)
-            : n(matrix.size()),m(count),omega(wf::arithmetic::divide(1,upper)),
+        Level(const CsrMatrix& matrix,const CsrMatrix& transfer,const wf::Vector& inverse,double upper,size_t count)
+            : n(matrix.rows()),m(count),omega(wf::arithmetic::divide(1,upper)),
               a(matrix),p(transfer),pt(transpose(transfer,count)),scale(inverse),r(n),rhs(m),correction(m) {}
         void residual(const double* b,const double* x) {
             mg_residual<<<blocks(n),threads>>>(n,a.view(),b,x,r.get());
@@ -104,7 +104,7 @@ class DeviceCycle final : public wf::detail::GeometricSink {
     std::optional<Buffer<double>> rhs,correction;
     Buffer<double> z;
 
-    void level(const Matrix& a,const Matrix& p,const wf::Vector& inverse,double upper,size_t n) override {
+    void level(const CsrMatrix& a,const CsrMatrix& p,const wf::Vector& inverse,double upper,size_t n) override {
         levels.push_back(std::make_unique<Level>(a,p,inverse,upper,n));
     }
     void terminal(const std::vector<wf::Vector>& lower,const wf::Vector& d) override {

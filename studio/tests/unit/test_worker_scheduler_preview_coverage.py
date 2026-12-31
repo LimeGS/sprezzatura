@@ -18,6 +18,7 @@ import httpx
 import numpy as np
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 # ---------------------------------------------------------------------------
 # studio_worker.main
@@ -1019,7 +1020,7 @@ def test_scheduler_expire_reservations_mark_workers_offline_tick_and_main(client
 
     assert scheduler.mark_workers_offline(cfg) == 2
     with session_scope() as session:
-        statuses = {w.name: w.status for w in session.query(Worker).all()}
+        statuses = {w.name: w.status for w in session.scalars(select(Worker)).all()}
     assert statuses == {"stale-none": "OFFLINE", "stale-old": "OFFLINE", "fresh": "ONLINE"}
 
     # tick() runs all tasks and calls native_engine.reconcile when engine_sha256 is set.

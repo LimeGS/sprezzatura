@@ -323,7 +323,9 @@ void configure_easy(CURL* handle, const std::string& url, Buffer& buffer) {
         require(curl_easy_setopt(handle, option, value) == CURLE_OK, "unsupported libcurl option");
     };
     set(CURLOPT_URL, url.c_str());
-    (void)curl_easy_setopt(handle, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_2TLS));
+    // Use HTTP/1.1 keep-alive so concurrent handles open parallel TCP sockets instead of
+    // multiplexing every chunk onto a single high-RTT HTTP/2 connection.
+    (void)curl_easy_setopt(handle, CURLOPT_HTTP_VERSION, static_cast<long>(CURL_HTTP_VERSION_1_1));
     set(CURLOPT_FOLLOWLOCATION, 0L);
 #if defined(LIBCURL_VERSION_NUM) && LIBCURL_VERSION_NUM >= 0x075500
     set(CURLOPT_PROTOCOLS_STR, "https");
@@ -371,6 +373,93 @@ bool is_transient_http_status(long code) {
     return code == 429 || code == 500 || code == 502 || code == 503 || code == 504;
 }
 
+class CurlMultiPool {
+    static constexpr std::size_t max_idle = 2;
+    std::mutex mu_;
+    std::vector<CURLM*> idle_;
+
+public:
+    CurlMultiPool() { idle_.reserve(max_idle); }
+
+    struct Checkout {
+        CurlMultiPool* pool = nullptr;
+        CURLM* handle = nullptr;
+        Checkout() = default;
+        Checkout(CurlMultiPool* p, CURLM* h) : pool(p), handle(h) {}
+        Checkout(const Checkout&) = delete;
+        Checkout& operator=(const Checkout&) = delete;
+        Checkout(Checkout&& o) noexcept : pool(o.pool), handle(o.handle) {
+            o.pool = nullptr;
+            o.handle = nullptr;
+        }
+        Checkout& operator=(Checkout&& o) noexcept {
+            if (this != &o) {
+                reset();
+                pool = o.pool;
+                handle = o.handle;
+                o.pool = nullptr;
+                o.handle = nullptr;
+            }
+            return *this;
+        }
+        void discard() noexcept {
+            if (!handle) return;
+            curl_multi_cleanup(handle);
+            pool = nullptr;
+            handle = nullptr;
+        }
+        void reset() noexcept {
+            if (!handle) return;
+            if (pool) {
+                pool->release(handle);
+            } else {
+                curl_multi_cleanup(handle);
+            }
+            pool = nullptr;
+            handle = nullptr;
+        }
+        ~Checkout() { reset(); }
+        CURLM* get() const noexcept { return handle; }
+    };
+
+    ~CurlMultiPool() {
+        for (CURLM* m : idle_) curl_multi_cleanup(m);
+    }
+
+    Checkout acquire(std::size_t concurrency) {
+        CURLM* m = nullptr;
+        {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (!idle_.empty()) {
+                m = idle_.back();
+                idle_.pop_back();
+            }
+        }
+        if (!m) {
+            m = curl_multi_init();
+            require(m != nullptr, "cannot create HTTPS multi transport");
+        }
+        (void)curl_multi_setopt(m, CURLMOPT_PIPELINING, CURLPIPE_NOTHING);
+        (void)curl_multi_setopt(m, CURLMOPT_MAX_HOST_CONNECTIONS, static_cast<long>(concurrency));
+        (void)curl_multi_setopt(m, CURLMOPT_MAXCONNECTS,
+                                static_cast<long>(std::max<std::size_t>(concurrency * 2, 64)));
+        return Checkout{this, m};
+    }
+
+    void release(CURLM* m) noexcept {
+        if (!m) return;
+        try {
+            std::lock_guard<std::mutex> lk(mu_);
+            if (idle_.size() < max_idle) {
+                idle_.push_back(m);
+                return;
+            }
+        } catch (...) {
+        }
+        curl_multi_cleanup(m);
+    }
+};
+
 void download_batch(const std::vector<detail::FetchRequest>& requests, const detail::BatchSink& sink) {
     if (requests.empty()) return;
     ensure_curl_global_init();
@@ -378,9 +467,10 @@ void download_batch(const std::vector<detail::FetchRequest>& requests, const det
     const std::size_t concurrency = std::min<std::size_t>(fetch_concurrency(), requests.size());
     std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> multi(curl_multi_init(), curl_multi_cleanup);
     require(multi != nullptr, "cannot create HTTPS multi transport");
-    (void)curl_multi_setopt(multi.get(), CURLMOPT_PIPELINING, CURLPIPE_MULTIPLEX);
+    (void)curl_multi_setopt(multi.get(), CURLMOPT_PIPELINING, CURLPIPE_NOTHING);
     (void)curl_multi_setopt(multi.get(), CURLMOPT_MAX_HOST_CONNECTIONS, static_cast<long>(concurrency));
-    (void)curl_multi_setopt(multi.get(), CURLMOPT_MAXCONNECTS, static_cast<long>(concurrency * 2));
+    (void)curl_multi_setopt(multi.get(), CURLMOPT_MAXCONNECTS,
+                            static_cast<long>(std::max<std::size_t>(concurrency * 2, 64)));
 
     using Steady = std::chrono::steady_clock;
     struct Pending {
@@ -537,7 +627,9 @@ void download_batch(const std::vector<detail::FetchRequest>& requests, const det
 
 void download_batch_status(const std::vector<detail::FetchRequest>& requests,
                            const detail::StatusBatchSink& sink,
-                           bool allow_redirects, bool hf_auth) {
+                           bool allow_redirects, bool hf_auth,
+                           CurlMultiPool* pool = nullptr,
+                           detail::RedirectCache* redir_cache = nullptr) {
     if (requests.empty()) return;
     ensure_curl_global_init();
 
@@ -567,18 +659,29 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
         require(headers.list != nullptr, "cannot allocate HTTP auth header");
     }
 
-    const std::size_t concurrency = std::min<std::size_t>(fetch_concurrency(), requests.size());
-    std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> multi(curl_multi_init(), curl_multi_cleanup);
-    require(multi != nullptr, "cannot create HTTPS multi transport");
-    (void)curl_multi_setopt(multi.get(), CURLMOPT_PIPELINING, CURLPIPE_MULTIPLEX);
-    (void)curl_multi_setopt(multi.get(), CURLMOPT_MAX_HOST_CONNECTIONS, static_cast<long>(concurrency));
-    (void)curl_multi_setopt(multi.get(), CURLMOPT_MAXCONNECTS, static_cast<long>(concurrency * 2));
+    const std::size_t max_conc = fetch_concurrency();
+    const std::size_t concurrency = std::min<std::size_t>(max_conc, requests.size());
+    const std::size_t pool_conc = pool ? max_conc : concurrency;
+    CurlMultiPool::Checkout multi_guard;
+    if (pool) {
+        multi_guard = pool->acquire(pool_conc);
+    } else {
+        CURLM* raw = curl_multi_init();
+        require(raw != nullptr, "cannot create HTTPS multi transport");
+        (void)curl_multi_setopt(raw, CURLMOPT_PIPELINING, CURLPIPE_NOTHING);
+        (void)curl_multi_setopt(raw, CURLMOPT_MAX_HOST_CONNECTIONS, static_cast<long>(pool_conc));
+        (void)curl_multi_setopt(raw, CURLMOPT_MAXCONNECTS,
+                                static_cast<long>(std::max<std::size_t>(pool_conc * 2, 64)));
+        multi_guard.handle = raw;
+    }
+    CURLM* multi = multi_guard.get();
 
     using Steady = std::chrono::steady_clock;
     struct Pending {
         std::size_t req_index = 0;
         int attempt = 0;
         Steady::time_point ready_at{};
+        bool force_origin = false;
         bool operator>(const Pending& o) const { return ready_at > o.ready_at; }
     };
     struct Slot {
@@ -587,6 +690,9 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
         std::size_t req_index = 0;
         int attempt = 0;
         bool active = false;
+        bool used_cached_redirect = false;
+        bool force_origin = false;
+        std::string cached_target;
     };
     std::vector<Slot> slots(concurrency);
     struct SlotCleanup {
@@ -600,13 +706,13 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
                 }
             }
         }
-    } cleanup{multi.get(), slots};
+    } cleanup{multi, slots};
 
     std::priority_queue<Pending, std::vector<Pending>, std::greater<Pending>> retry_queue;
     std::size_t next_req = 0;
     std::size_t in_flight = 0;
 
-    auto launch = [&](Slot& sl, std::size_t req_idx, int attempt) {
+    auto launch = [&](Slot& sl, std::size_t req_idx, int attempt, bool force_origin) {
         if (!sl.handle) {
             sl.handle = curl_easy_init();
             require(sl.handle != nullptr, "cannot create HTTPS transport");
@@ -615,27 +721,41 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
         }
         sl.req_index = req_idx;
         sl.attempt = attempt;
+        sl.force_origin = force_origin;
+        sl.cached_target.clear();
         sl.buffer = Buffer{requests[req_idx].limit, {}, false};
-        configure_easy(sl.handle, requests[req_idx].url, sl.buffer);
-        if (allow_redirects) {
-            require(curl_easy_setopt(sl.handle, CURLOPT_FOLLOWLOCATION, 1L) == CURLE_OK, "unsupported libcurl option");
-            require(curl_easy_setopt(sl.handle, CURLOPT_MAXREDIRS, 5L) == CURLE_OK, "unsupported libcurl option");
-            require(curl_easy_setopt(sl.handle, CURLOPT_UNRESTRICTED_AUTH, 0L) == CURLE_OK, "unsupported libcurl option");
-            // Disable CURLOPT_MAXFILESIZE_LARGE across redirects so intermediate 3xx redirect
-            // HTML bodies (e.g. 966-byte HF 302) do not abort small Range fetches (< 1 KB);
-            // Buffer::header / Buffer::write strictly enforce buffer.limit on 200/206 payloads.
-            require(curl_easy_setopt(sl.handle, CURLOPT_MAXFILESIZE_LARGE, curl_off_t{0}) == CURLE_OK,
-                    "unsupported libcurl option");
+        std::optional<std::string> cached_url;
+        if (allow_redirects && redir_cache && !force_origin && !requests[req_idx].range.empty()) {
+            cached_url = redir_cache->get(requests[req_idx].url);
+        }
+        if (cached_url) {
+            // Direct CDN hit: disable redirects and never attach origin Authorization headers.
+            sl.used_cached_redirect = true;
+            sl.cached_target = *cached_url;
+            configure_easy(sl.handle, sl.cached_target, sl.buffer);
+        } else {
+            sl.used_cached_redirect = false;
+            configure_easy(sl.handle, requests[req_idx].url, sl.buffer);
+            if (allow_redirects) {
+                require(curl_easy_setopt(sl.handle, CURLOPT_FOLLOWLOCATION, 1L) == CURLE_OK, "unsupported libcurl option");
+                require(curl_easy_setopt(sl.handle, CURLOPT_MAXREDIRS, 5L) == CURLE_OK, "unsupported libcurl option");
+                require(curl_easy_setopt(sl.handle, CURLOPT_UNRESTRICTED_AUTH, 0L) == CURLE_OK, "unsupported libcurl option");
+                // Disable CURLOPT_MAXFILESIZE_LARGE across redirects so intermediate 3xx redirect
+                // HTML bodies (e.g. 966-byte HF 302) do not abort small Range fetches (< 1 KB);
+                // Buffer::header / Buffer::write strictly enforce buffer.limit on 200/206 payloads.
+                require(curl_easy_setopt(sl.handle, CURLOPT_MAXFILESIZE_LARGE, curl_off_t{0}) == CURLE_OK,
+                        "unsupported libcurl option");
+            }
+            if (headers.list) {
+                require(curl_easy_setopt(sl.handle, CURLOPT_HTTPHEADER, headers.list) == CURLE_OK, "unsupported libcurl option");
+            }
         }
         if (!requests[req_idx].range.empty()) {
             require(curl_easy_setopt(sl.handle, CURLOPT_RANGE, requests[req_idx].range.c_str()) == CURLE_OK,
                     "unsupported libcurl range option");
         }
-        if (headers.list) {
-            require(curl_easy_setopt(sl.handle, CURLOPT_HTTPHEADER, headers.list) == CURLE_OK, "unsupported libcurl option");
-        }
         require(curl_easy_setopt(sl.handle, CURLOPT_PRIVATE, &sl) == CURLE_OK, "unsupported libcurl option");
-        require(curl_multi_add_handle(multi.get(), sl.handle) == CURLM_OK, "cannot enqueue HTTPS transfer");
+        require(curl_multi_add_handle(multi, sl.handle) == CURLM_OK, "cannot enqueue HTTPS transfer");
         sl.active = true;
         ++in_flight;
     };
@@ -647,33 +767,63 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
             if (!retry_queue.empty() && retry_queue.top().ready_at <= now) {
                 const auto p = retry_queue.top();
                 retry_queue.pop();
-                launch(sl, p.req_index, p.attempt);
+                launch(sl, p.req_index, p.attempt, p.force_origin);
             } else if (next_req < requests.size()) {
-                launch(sl, next_req++, 0);
+                launch(sl, next_req++, 0, false);
             }
         }
     };
 
+    bool multi_failed = false;
+    struct MultiDiscardGuard {
+        CurlMultiPool::Checkout& guard;
+        bool& failed;
+        ~MultiDiscardGuard() {
+            if (failed) guard.discard();
+        }
+    } multi_discard{multi_guard, multi_failed};
+
     refill();
     while (in_flight > 0 || !retry_queue.empty() || next_req < requests.size()) {
         int running = 0;
-        const CURLMcode mc = curl_multi_perform(multi.get(), &running);
+        const CURLMcode mc = curl_multi_perform(multi, &running);
         if (mc != CURLM_OK) {
+            multi_failed = true;
             throw std::runtime_error(std::string("HTTPS multi fetch failed: ") + curl_multi_strerror(mc));
         }
         int msgs = 0;
-        while (CURLMsg* msg = curl_multi_info_read(multi.get(), &msgs)) {
+        while (CURLMsg* msg = curl_multi_info_read(multi, &msgs)) {
             if (msg->msg != CURLMSG_DONE) continue;
             Slot* sl = nullptr;
             (void)curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, &sl);
             const CURLcode result = msg->data.result;
             long http_code = 0;
             (void)curl_easy_getinfo(msg->easy_handle, CURLINFO_RESPONSE_CODE, &http_code);
-            curl_multi_remove_handle(multi.get(), sl->handle);
+            const bool used_cached = sl->used_cached_redirect;
+            const bool keep_force_origin = sl->force_origin;
+            const long expected_ok = requests[sl->req_index].range.empty() ? 200L : 206L;
+
+            if (used_cached && (result != CURLE_OK || http_code != expected_ok || sl->buffer.oversized)) {
+                curl_multi_remove_handle(multi, sl->handle);
+                sl->active = false;
+                --in_flight;
+                if (redir_cache) redir_cache->erase_if_eq(requests[sl->req_index].url, sl->cached_target);
+                retry_queue.push({sl->req_index, sl->attempt, Steady::now(), true});
+                continue;
+            }
+            if (!used_cached && result == CURLE_OK && http_code == expected_ok && !sl->buffer.oversized &&
+                allow_redirects && redir_cache && !requests[sl->req_index].range.empty()) {
+                long redirs = 0;
+                char* eff = nullptr;
+                if (curl_easy_getinfo(sl->handle, CURLINFO_REDIRECT_COUNT, &redirs) == CURLE_OK && redirs > 0 &&
+                    curl_easy_getinfo(sl->handle, CURLINFO_EFFECTIVE_URL, &eff) == CURLE_OK && eff != nullptr) {
+                    redir_cache->put(requests[sl->req_index].url, std::string(eff));
+                }
+            }
+            curl_multi_remove_handle(multi, sl->handle);
             sl->active = false;
             --in_flight;
 
-            const long expected_ok = requests[sl->req_index].range.empty() ? 200L : 206L;
             if (http_code == 404) {
                 sink(requests[sl->req_index].key, detail::FetchResponse{404, {}});
                 continue;
@@ -681,7 +831,7 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
             if (http_code != 0 && http_code != expected_ok) {
                 if (is_transient_http_status(http_code) && sl->attempt < max_retries) {
                     const auto delay = std::chrono::milliseconds(100 << sl->attempt);
-                    retry_queue.push({sl->req_index, sl->attempt + 1, Steady::now() + delay});
+                    retry_queue.push({sl->req_index, sl->attempt + 1, Steady::now() + delay, keep_force_origin});
                     continue;
                 }
                 throw std::runtime_error("HTTPS response status " + std::to_string(http_code) +
@@ -693,7 +843,7 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
             if (result != CURLE_OK) {
                 if (is_transient_curl_error(result) && sl->attempt < max_retries) {
                     const auto delay = std::chrono::milliseconds(100 << sl->attempt);
-                    retry_queue.push({sl->req_index, sl->attempt + 1, Steady::now() + delay});
+                    retry_queue.push({sl->req_index, sl->attempt + 1, Steady::now() + delay, keep_force_origin});
                     continue;
                 }
                 throw std::runtime_error(std::string("HTTPS fetch failed: ") + curl_easy_strerror(result));
@@ -722,8 +872,9 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
                     retry_queue.top().ready_at - now).count();
                 timeout_ms = static_cast<int>(std::clamp<long long>(rem_ms, 1, 200));
             }
-            const CURLMcode pc = curl_multi_poll(multi.get(), nullptr, 0, timeout_ms, nullptr);
+            const CURLMcode pc = curl_multi_poll(multi, nullptr, 0, timeout_ms, nullptr);
             if (pc != CURLM_OK) {
+                multi_failed = true;
                 throw std::runtime_error(std::string("HTTPS poll failed: ") + curl_multi_strerror(pc));
             }
         }
@@ -1289,6 +1440,10 @@ std::uint64_t read_le64(const unsigned char* p) {
 
 struct ZarrCache::Impl {
     RemoteZarrOptions opt;
+#if defined(WF_CURL) && WF_CURL
+    CurlMultiPool multi_pool;
+#endif
+    detail::RedirectCache redirect_cache;
     detail::StatusBatchTransport transport;
     std::string canonical_url;
     bool is_hf = false;
@@ -2043,15 +2198,122 @@ struct ZarrCache::Impl {
     }
 };
 
+namespace detail {
+namespace {
+std::optional<std::string> normalized_https_origin(std::string_view url, std::size_t max_len) {
+    if (url.empty() || url.size() > max_len || !url.starts_with("https://")) return std::nullopt;
+    for (unsigned char ch : url) {
+        if (ch <= 0x20u || ch == 0x7fu) return std::nullopt;
+    }
+    const std::string_view rest = url.substr(8);
+    const std::size_t auth_end = rest.find_first_of("/?#");
+    const std::string_view auth = (auth_end == std::string_view::npos) ? rest : rest.substr(0, auth_end);
+    if (auth.empty() || auth.find('@') != std::string_view::npos) return std::nullopt;
+    std::string_view host;
+    std::string_view port = "443";
+    if (auth.front() == '[') {
+        const std::size_t rb = auth.find(']');
+        if (rb == std::string_view::npos || rb <= 1) return std::nullopt;
+        host = auth.substr(0, rb + 1);
+        const std::string_view tail = auth.substr(rb + 1);
+        if (!tail.empty()) {
+            if (tail.front() != ':' || tail.size() == 1) return std::nullopt;
+            port = tail.substr(1);
+        }
+    } else {
+        const std::size_t col = auth.rfind(':');
+        if (col != std::string_view::npos) {
+            if (auth.find(':') != col) return std::nullopt;
+            host = auth.substr(0, col);
+            port = auth.substr(col + 1);
+            if (port.empty()) return std::nullopt;
+        } else {
+            host = auth;
+        }
+    }
+    if (host.empty()) return std::nullopt;
+    unsigned long pnum = 0;
+    for (char c : port) {
+        if (c < '0' || c > '9') return std::nullopt;
+        pnum = pnum * 10ul + static_cast<unsigned long>(c - '0');
+        if (pnum > 65535ul) return std::nullopt;
+    }
+    if (pnum == 0ul) return std::nullopt;
+    std::string norm;
+    norm.reserve(host.size() + 6);
+    for (char c : host) {
+        norm.push_back((c >= 'A' && c <= 'Z') ? static_cast<char>(c - 'A' + 'a') : c);
+    }
+    norm.push_back(':');
+    norm += std::to_string(pnum);
+    return norm;
+}
+} // namespace
+
+RedirectCache::RedirectCache(std::chrono::seconds ttl) : ttl_(ttl) {}
+
+std::optional<std::string> RedirectCache::get(const std::string& origin, Clock::time_point now) const {
+    std::lock_guard<std::mutex> lk(mu_);
+    const auto it = entries_.find(origin);
+    if (it == entries_.end()) return std::nullopt;
+    if (now >= it->second.expires_at) {
+        entries_.erase(it);
+        return std::nullopt;
+    }
+    return it->second.target;
+}
+
+void RedirectCache::put(const std::string& origin, const std::string& target, Clock::time_point now) {
+    if (ttl_.count() <= 0 || target == origin) return;
+    const auto orig_key = normalized_https_origin(origin, max_url_bytes);
+    const auto targ_key = normalized_https_origin(target, max_url_bytes);
+    if (!orig_key || !targ_key || *orig_key == *targ_key) return;
+    std::lock_guard<std::mutex> lk(mu_);
+    auto it = entries_.find(origin);
+    if (it != entries_.end()) {
+        it->second = Entry{target, now + ttl_};
+        return;
+    }
+    if (entries_.size() >= max_entries) {
+        for (auto eit = entries_.begin(); eit != entries_.end(); ) {
+            if (now >= eit->second.expires_at) eit = entries_.erase(eit);
+            else ++eit;
+        }
+        if (entries_.size() >= max_entries) {
+            auto oldest = entries_.begin();
+            for (auto eit = entries_.begin(); eit != entries_.end(); ++eit) {
+                if (eit->second.expires_at < oldest->second.expires_at) oldest = eit;
+            }
+            entries_.erase(oldest);
+        }
+    }
+    entries_.emplace(origin, Entry{target, now + ttl_});
+}
+
+void RedirectCache::erase(const std::string& origin) {
+    std::lock_guard<std::mutex> lk(mu_);
+    entries_.erase(origin);
+}
+
+void RedirectCache::erase_if_eq(const std::string& origin, const std::string& expected_target) {
+    std::lock_guard<std::mutex> lk(mu_);
+    const auto it = entries_.find(origin);
+    if (it != entries_.end() && it->second.target == expected_target) {
+        entries_.erase(it);
+    }
+}
+} // namespace detail
+
 ZarrCache::ZarrCache(RemoteZarrOptions opt) : impl_(std::make_unique<Impl>()) {
     impl_->opt = std::move(opt);
     bool is_hf = false;
     (void)canonical_remote_zarr_url(impl_->opt.url, is_hf);
     if (impl_->opt.online) {
 #if defined(WF_CURL) && WF_CURL
-        impl_->transport = [is_hf](const std::vector<detail::FetchRequest>& reqs,
-                                   const detail::StatusBatchSink& sink) {
-            download_batch_status(reqs, sink, is_hf, is_hf);
+        impl_->transport = [self = impl_.get(), is_hf](const std::vector<detail::FetchRequest>& reqs,
+                                                       const detail::StatusBatchSink& sink) {
+            download_batch_status(reqs, sink, is_hf, is_hf, &self->multi_pool,
+                                  is_hf ? &self->redirect_cache : nullptr);
         };
 #else
         throw std::runtime_error("online Zarr streaming requires the optional libcurl build (WF_CURL=ON)");
@@ -2074,6 +2336,7 @@ ZarrCache::~ZarrCache() {
 const Path& ZarrCache::local_root() const { return impl_->local_root; }
 const std::vector<std::size_t>& ZarrCache::shape() const { return impl_->shape; }
 const std::vector<std::size_t>& ZarrCache::chunks() const { return impl_->chunks; }
+std::size_t ZarrCache::max_cache_bytes() const noexcept { return impl_ ? impl_->opt.max_cache_bytes : 0; }
 void ZarrCache::ensure_crop(Shape lo, Shape hi) { impl_->ensure_crop(lo, hi); }
 void ZarrCache::ensure_chunks(const std::vector<Shape>& chunk_coords) { impl_->ensure_chunks(chunk_coords); }
 void ZarrCache::prefetch_crop(Shape lo, Shape hi) { impl_->prefetch_crop(lo, hi); }

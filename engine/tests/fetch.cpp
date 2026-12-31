@@ -1075,6 +1075,81 @@ void test(const Path& base) {
             }
         }
     }
+
+    // RedirectCache validation: HTTPS-only, URL hygiene, same-origin rejection, erase_if_eq, TTL, cap eviction.
+    {
+        detail::RedirectCache rc(std::chrono::seconds{60});
+        const auto t0 = detail::RedirectCache::Clock::now();
+        const std::string origin = "https://huggingface.co/datasets/x/resolve/main/c/0/0/0";
+        const std::string cdn = "https://us.aws.cdn.hf.co/xet/abc?Policy=1";
+        const std::string cdn2 = "https://us.aws.cdn.hf.co/xet/def?Policy=2";
+        check(!rc.get(origin, t0).has_value(), "RedirectCache initial miss failed");
+        rc.put("", cdn, t0);
+        check(!rc.get("", t0).has_value(), "RedirectCache accepted empty origin");
+        rc.put(origin, "http://us.aws.cdn.hf.co/obj", t0);
+        rc.put(origin, origin, t0);
+        rc.put(origin, "https://huggingface.co/datasets/x/resolve/abc123/c/0/0/0", t0);
+        rc.put(origin, "https://HUGGINGFACE.CO:443/datasets/x/resolve/abc123/c/0/0/0", t0);
+        rc.put(origin, "https://user:pass@us.aws.cdn.hf.co/obj", t0);
+        rc.put(origin, "https:///nohost", t0);
+        rc.put(origin, std::string("https://us.aws.cdn.hf.co/ok\0evil", 32), t0);
+        rc.put(origin, "https://us.aws.cdn.hf.co/has space", t0);
+        rc.put(origin, "https://us.aws.cdn.hf.co/" + std::string(8200, 'a'), t0);
+        check(!rc.get(origin, t0).has_value(), "RedirectCache accepted invalid or same-origin target");
+
+        rc.put(origin, cdn, t0);
+        check(rc.get(origin, t0 + std::chrono::seconds{30}) == cdn,
+              "RedirectCache hit mismatch");
+        check(!rc.get(origin, t0 + std::chrono::seconds{60}).has_value(),
+              "RedirectCache TTL expiration failed");
+
+        rc.put(origin, cdn2, t0);
+        rc.erase_if_eq(origin, cdn);
+        check(rc.get(origin, t0) == cdn2, "RedirectCache erase_if_eq clobbered newer target");
+        rc.erase_if_eq(origin, cdn2);
+        check(!rc.get(origin, t0).has_value(), "RedirectCache erase_if_eq failed on match");
+
+        rc.put(origin, cdn, t0);
+        rc.erase(origin);
+        check(!rc.get(origin, t0).has_value(), "RedirectCache erase failed");
+
+        detail::RedirectCache zero_ttl(std::chrono::seconds{0});
+        zero_ttl.put(origin, cdn, t0);
+        check(!zero_ttl.get(origin, t0).has_value(), "RedirectCache zero TTL cached entry");
+
+        // Eviction when reaching max_entries (4096) replaces oldest entry instead of stalling.
+        detail::RedirectCache cap_rc(std::chrono::seconds{600});
+        for (int i = 0; i < 4096; ++i) {
+            cap_rc.put("https://huggingface.co/datasets/x/resolve/main/k/" + std::to_string(i),
+                       "https://us.aws.cdn.hf.co/obj/" + std::to_string(i),
+                       t0 + std::chrono::seconds{i});
+        }
+        cap_rc.put("https://huggingface.co/datasets/x/resolve/main/k/4096",
+                   "https://us.aws.cdn.hf.co/obj/4096",
+                   t0 + std::chrono::seconds{4096});
+        check(!cap_rc.get("https://huggingface.co/datasets/x/resolve/main/k/0", t0 + std::chrono::seconds{4096}).has_value(),
+              "RedirectCache did not evict oldest entry at capacity");
+        check(cap_rc.get("https://huggingface.co/datasets/x/resolve/main/k/4096", t0 + std::chrono::seconds{4096}) ==
+                  "https://us.aws.cdn.hf.co/obj/4096",
+              "RedirectCache failed to insert after evicting oldest entry");
+
+        // ZarrCache::max_cache_bytes() reflects RemoteZarrOptions.
+        const std::string mc_meta =
+            R"({"zarr_format":3,"node_type":"array","shape":[2,2,2],"data_type":"uint8",)"
+            R"("chunk_grid":{"name":"regular","configuration":{"chunk_shape":[2,2,2]}},)"
+            R"("chunk_key_encoding":{"name":"default","configuration":{"separator":"/"}},)"
+            R"("codecs":[{"name":"bytes","configuration":{"endian":"little"}}],"fill_value":0})";
+        RemoteZarrOptions ro_cap;
+        ro_cap.url = "https://huggingface.co/datasets/LimeGS/repo/resolve/main/cap.zarr";
+        ro_cap.cache_dir = base / "max_cap_cache";
+        ro_cap.online = true;
+        ro_cap.max_cache_bytes = 123456789u;
+        ZarrCache zc_cap(ro_cap, [&](const std::vector<detail::FetchRequest>& reqs,
+                                     const detail::StatusBatchSink& sink) {
+            for (const auto& r : reqs) sink(r.key, detail::FetchResponse{200, mc_meta});
+        });
+        check(zc_cap.max_cache_bytes() == 123456789u, "ZarrCache::max_cache_bytes mismatch");
+    }
 }
 } // namespace
 

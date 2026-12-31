@@ -18122,6 +18122,12 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                     cz_by_zchunk[fz / cz_sz].push_back(cz);
                 }
 
+                struct ActiveLayer {
+                    std::size_t zc = 0;
+                    std::vector<Shape> chunks;
+                };
+                std::vector<ActiveLayer> active_layers;
+                active_layers.reserve(gz);
                 for (std::size_t zc = 0; zc < gz; ++zc) {
                     const auto& cz_list = cz_by_zchunk[zc];
                     if (cz_list.empty()) continue;
@@ -18158,41 +18164,102 @@ std::string extract_sheet_impl(const Path& config_path, const Path& output,
                             }
                         }
                     }
-
                     if (!active_layer_chunks.empty()) {
-                        if (field_cache) field_cache->ensure_chunks(active_layer_chunks);
-                        const std::size_t fz_min = z_lo + cz_list.front() * coarse_stride;
-                        const std::size_t fz_max = z_lo + cz_list.back() * coarse_stride + 1;
-                        detail::parallel_chunks(
-                            active_layer_chunks.size(), 1,
-                            [&](std::size_t, std::size_t, std::size_t a, std::size_t b) {
-                                for (std::size_t idx = a; idx < b; ++idx) {
-                                    const auto cc = active_layer_chunks[idx];
-                                    const std::size_t fy0 = cc[1] * cy_sz;
-                                    const std::size_t fy1 = std::min(ny_tot, fy0 + cy_sz);
-                                    const std::size_t fx0 = cc[2] * cx_sz;
-                                    const std::size_t fx1 = std::min(nx_tot, fx0 + cx_sz);
-                                    const Array sub = load_crop(field_path, {fz_min, fy0, fx0}, {fz_max, fy1, fx1});
-                                    const std::size_t sub_nx = fx1 - fx0;
-                                    const std::size_t sub_ny = fy1 - fy0;
-                                    const std::size_t cy0 = (fy0 + coarse_stride - 1) / coarse_stride;
-                                    const std::size_t cy1 = (fy1 + coarse_stride - 1) / coarse_stride;
-                                    const std::size_t cx0 = (fx0 + coarse_stride - 1) / coarse_stride;
-                                    const std::size_t cx1 = (fx1 + coarse_stride - 1) / coarse_stride;
-                                    for (std::size_t cz : cz_list) {
-                                        const std::size_t lz = (z_lo + cz * coarse_stride) - fz_min;
-                                        for (std::size_t cy = cy0; cy < cy1; ++cy) {
-                                            const std::size_t ly = cy * coarse_stride - fy0;
-                                            double* dst = cfield.data.data() + (cz * cY + cy) * cX;
-                                            const double* src = sub.data.data() + (lz * sub_ny + ly) * sub_nx;
-                                            for (std::size_t cx = cx0; cx < cx1; ++cx) {
-                                                dst[cx] = src[cx * coarse_stride - fx0] / sheet_step;
-                                            }
+                        active_layers.push_back(ActiveLayer{zc, std::move(active_layer_chunks)});
+                    }
+                }
+
+                struct Stage1PrefetchGuard {
+                    ZarrCache* c = nullptr;
+                    ~Stage1PrefetchGuard() { if (c) c->wait_prefetch(); }
+                } pf_guard{field_cache};
+                const std::size_t cache_cap = field_cache ? field_cache->max_cache_bytes() : 0;
+                const bool large_cache = (cache_cap == 0 || cache_cap >= (std::size_t{2} << 30));
+                const bool can_prefetch_next = (cache_cap == 0 || cache_cap >= (std::size_t{512} << 20));
+                const std::size_t raw_chunk_voxels =
+                    field_chunk_shape[0] * field_chunk_shape[1] * field_chunk_shape[2];
+                const std::size_t est_chunk_bytes =
+                    std::min<std::size_t>(std::size_t{64} << 20, std::max<std::size_t>(std::size_t{1} << 20, raw_chunk_voxels * 4u));
+                const std::size_t wave_max_bytes =
+                    (cache_cap > 0) ? (cache_cap / 4u) : (std::size_t{2} << 30);
+                std::size_t prefetched_until = 0;
+                auto kick_prefetch = [&](std::size_t from_ai) {
+                    if (!field_cache || !can_prefetch_next || from_ai >= active_layers.size() ||
+                        from_ai < prefetched_until) {
+                        return;
+                    }
+                    std::vector<Shape> wave;
+                    std::size_t wave_bytes = 0;
+                    std::size_t end_ai = from_ai;
+                    const std::size_t max_layers = large_cache ? 2 : 1;
+                    while (end_ai < active_layers.size() && (end_ai - from_ai) < max_layers) {
+                        const auto& lc = active_layers[end_ai].chunks;
+                        const std::size_t lc_bytes = lc.size() * est_chunk_bytes;
+                        if (end_ai > from_ai && (wave.size() >= 32 || wave_bytes + lc_bytes > wave_max_bytes)) {
+                            break;
+                        }
+                        const std::size_t room_chunks =
+                            wave_bytes < wave_max_bytes ? ((wave_max_bytes - wave_bytes) / est_chunk_bytes) : 0;
+                        if (end_ai == from_ai && cache_cap > 0 && lc_bytes > wave_max_bytes) {
+                            // Bound single oversized layer prefetch so allow_evict=false cannot thrash cache_cap.
+                            const std::size_t take = std::min(lc.size(), room_chunks);
+                            if (take == 0) break;
+                            wave.insert(wave.end(), lc.begin(), lc.begin() + static_cast<std::ptrdiff_t>(take));
+                            wave_bytes += take * est_chunk_bytes;
+                            break;
+                        }
+                        wave.insert(wave.end(), lc.begin(), lc.end());
+                        wave_bytes += lc_bytes;
+                        ++end_ai;
+                        if (wave.size() >= 32) break;
+                    }
+                    prefetched_until = end_ai;
+                    if (!wave.empty()) field_cache->prefetch_chunks(std::move(wave));
+                };
+
+                kick_prefetch(0);
+                for (std::size_t ai = 0; ai < active_layers.size(); ++ai) {
+                    const std::size_t zc = active_layers[ai].zc;
+                    const auto& cz_list = cz_by_zchunk[zc];
+                    const auto& active_layer_chunks = active_layers[ai].chunks;
+                    if (field_cache) {
+                        field_cache->wait_prefetch();
+                        field_cache->ensure_chunks(active_layer_chunks);
+                    }
+                    prefetched_until = std::max(prefetched_until, ai + 1);
+                    kick_prefetch(ai + 1);
+
+                    const std::size_t fz_min = z_lo + cz_list.front() * coarse_stride;
+                    const std::size_t fz_max = z_lo + cz_list.back() * coarse_stride + 1;
+                    detail::parallel_chunks(
+                        active_layer_chunks.size(), 1,
+                        [&](std::size_t, std::size_t, std::size_t a, std::size_t b) {
+                            for (std::size_t idx = a; idx < b; ++idx) {
+                                const auto cc = active_layer_chunks[idx];
+                                const std::size_t fy0 = cc[1] * cy_sz;
+                                const std::size_t fy1 = std::min(ny_tot, fy0 + cy_sz);
+                                const std::size_t fx0 = cc[2] * cx_sz;
+                                const std::size_t fx1 = std::min(nx_tot, fx0 + cx_sz);
+                                const Array sub = load_crop(field_path, {fz_min, fy0, fx0}, {fz_max, fy1, fx1});
+                                const std::size_t sub_nx = fx1 - fx0;
+                                const std::size_t sub_ny = fy1 - fy0;
+                                const std::size_t cy0 = (fy0 + coarse_stride - 1) / coarse_stride;
+                                const std::size_t cy1 = (fy1 + coarse_stride - 1) / coarse_stride;
+                                const std::size_t cx0 = (fx0 + coarse_stride - 1) / coarse_stride;
+                                const std::size_t cx1 = (fx1 + coarse_stride - 1) / coarse_stride;
+                                for (std::size_t cz : cz_list) {
+                                    const std::size_t lz = (z_lo + cz * coarse_stride) - fz_min;
+                                    for (std::size_t cy = cy0; cy < cy1; ++cy) {
+                                        const std::size_t ly = cy * coarse_stride - fy0;
+                                        double* dst = cfield.data.data() + (cz * cY + cy) * cX;
+                                        const double* src = sub.data.data() + (lz * sub_ny + ly) * sub_nx;
+                                        for (std::size_t cx = cx0; cx < cx1; ++cx) {
+                                            dst[cx] = src[cx * coarse_stride - fx0] / sheet_step;
                                         }
                                     }
                                 }
-                            });
-                    }
+                            }
+                        });
                 }
             } else {
                 std::optional<ChunkMinMaxIndex> idx_builder;

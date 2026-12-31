@@ -7,6 +7,7 @@ API never trusts a client-supplied path for an execution input.
 
 from __future__ import annotations
 
+import errno
 import fcntl
 import hashlib
 import os
@@ -433,7 +434,39 @@ def _sync_managed_parents(target: Path) -> None:
             break
 
 
-def _copy_file_safe(source: Path, target: Path, *, max_bytes: int) -> tuple[str, int, list[dict]]:
+def _estimate_import_bytes(source: Path, dest_root: Path, *, max_bytes: int) -> int:
+    block = os.statvfs(dest_root).f_frsize
+
+    def round_up(size: int) -> int:
+        return ((size + block - 1) // block) * block
+
+    if source.is_file():
+        size = source.stat().st_size
+        if size > max_bytes:
+            raise ApiError(413, "PAYLOAD_TOO_LARGE", "file exceeds the import budget")
+        return round_up(size) + 2 * block
+
+    dir_entries: dict[Path, int] = {Path("."): 0}
+    reserved = 2 * block
+    for _member, relative, size in _tree_files(source, max_bytes=max_bytes):
+        rel_path = Path(relative)
+        parent = rel_path.parent
+        for ancestor in reversed(parent.parents):
+            if ancestor not in dir_entries:
+                dir_entries[ancestor] = 0
+                reserved += block
+        if parent not in dir_entries:
+            dir_entries[parent] = 0
+            reserved += block
+        dir_entries[parent] = dir_entries.get(parent, 0) + 24 + len(os.fsencode(rel_path.name))
+        reserved += round_up(size)
+    for names_bytes in dir_entries.values():
+        if names_bytes > 0:
+            reserved += round_up(names_bytes)
+    return reserved
+
+
+def _copy_file_safe(source: Path, target: Path, *, max_bytes: int, on_progress=None) -> tuple[str, int, list[dict]]:
     from .job_progress import begin, report
 
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -452,6 +485,8 @@ def _copy_file_safe(source: Path, target: Path, *, max_bytes: int) -> tuple[str,
                 writer.write(block)
                 copied += len(block)
                 report(copied)
+                if on_progress is not None:
+                    on_progress()
             writer.flush()
             os.fsync(writer.fileno())
         copied = staged.stat().st_size
@@ -465,7 +500,7 @@ def _copy_file_safe(source: Path, target: Path, *, max_bytes: int) -> tuple[str,
         staged.unlink(missing_ok=True)
 
 
-def _copy_tree_safe(source: Path, target: Path, *, max_bytes: int) -> tuple[str, int, list[dict]]:
+def _copy_tree_safe(source: Path, target: Path, *, max_bytes: int, on_progress=None) -> tuple[str, int, list[dict]]:
     from .job_progress import begin, report
 
     target.parent.mkdir(parents=True, exist_ok=True)
@@ -495,6 +530,8 @@ def _copy_tree_safe(source: Path, target: Path, *, max_bytes: int) -> tuple[str,
                         writer.write(block)
                         copied_bytes += len(block)
                         report(copied_bytes)
+                        if on_progress is not None:
+                            on_progress()
                 shutil.copystat(path, destination, follow_symlinks=False)
         sha, copied, entries = _tree_digest(staged, max_bytes=max_bytes)
         if copied != total:
@@ -593,19 +630,145 @@ def process_import_job(session: Session, job: ImportJob, config: Settings, *, co
         return _process_import_job(session, job, config, correlation_id=correlation_id)
 
 
+def _process_managed_copy_import(
+    session: Session,
+    job: ImportJob,
+    config: Settings,
+    *,
+    mode: str,
+    source: Path,
+    upload: UploadSession | None,
+    correlation_id: str,
+) -> Resource:
+    from .runs import (
+        StorageLeaseRefresher,
+        acquire_storage_reservation,
+        cleanup_storage_reservation,
+        lock_storage_admission,
+        release_storage_reservation,
+    )
+
+    upload_name = upload.filename if mode == "upload" and upload is not None else None
+    upload_id = upload.id if upload is not None else None
+    expected_upload_bytes = upload.expected_bytes if upload is not None else None
+    expected_upload_sha = upload.expected_sha256 if upload is not None else None
+    inspection = inspect_path(source, max_bytes=config.max_import_bytes, name=upload_name)
+    resource_kind = _detect_kind(inspection, (job.request or {}).get("kind_hint"), source)
+    managed_root = managed_data_root(job.project_id)
+    reserved_bytes = _estimate_import_bytes(source, managed_root, max_bytes=config.max_import_bytes)
+
+    # Phase 1: Reserve storage under short lock and commit to release the lock before copying.
+    job.state = "VALIDATING" if inspection.get("kind") == "run_bundle" else "INSPECTING"
+    job.updated_at = _utcnow()
+    reservation = acquire_storage_reservation(
+        session,
+        project_id=job.project_id,
+        bytes_required=reserved_bytes,
+        path=managed_root,
+        error_message="Insufficient unreserved space for import",
+        disk_usage_fn=shutil.disk_usage,
+    )
+    reservation_id = reservation.id
+    refresh = StorageLeaseRefresher(reservation_id)
+
+    # Phase 2: Copy, hash, fsync, and verify outside any DB transaction or storage lock.
+    resource_id = uid()
+    directory: Path | None = None
+    try:
+        directory = managed_root / resource_id
+        directory.mkdir()
+        session.info["managed_import"] = directory
+        base = directory / "r1"
+        member_entries: list[dict] = []
+        quarantined = False
+        if source.is_file():
+            target = base / (upload_name or source.name)
+            sha, size, member_entries = _copy_file_safe(
+                source, target, max_bytes=config.max_import_bytes, on_progress=refresh
+            )
+            scope = "FULL_FILE_SHA256"
+            if mode == "upload" and (size != expected_upload_bytes or sha != expected_upload_sha):
+                raise ApiError(422, "UPLOAD_HASH_MISMATCH", "completed upload changed before import")
+        else:
+            target = base
+            sha, size, member_entries = _copy_tree_safe(
+                source, target, max_bytes=config.max_import_bytes, on_progress=refresh
+            )
+            scope = "FULL_TREE_SHA256"
+        location_path = str(target.resolve())
+        if resource_kind == "bundle_manifest":
+            ok, results = _verify_bundle_manifest(
+                target if target.is_file() else target / source.name,
+                inspection.get("payload") or {},
+                max_bytes=config.max_import_bytes,
+            )
+            inspection["bundle_verification"] = {"ok": ok, "members": results}
+            quarantined = not ok
+
+        if resource_kind in {"unknown"}:
+            status = "UNSUPPORTED"
+        elif quarantined:
+            status = "QUARANTINED"
+        else:
+            status = "AVAILABLE"
+
+        # Phase 3: Finalize metadata and release staging reservation under short lock.
+        lock_storage_admission(session)
+        resource = Resource(
+            id=resource_id,
+            project_id=job.project_id,
+            name=(job.request or {}).get("name") or source.name,
+            kind=resource_kind,
+            status=status,
+            tags=list((job.request or {}).get("tags") or []),
+            created_by=job.created_by,
+        )
+        session.add(resource)
+        session.flush()
+        if mode == "upload" and upload_id is not None:
+            current_upload = session.get(UploadSession, upload_id)
+            if current_upload is not None:
+                current_upload.state = "CONSUMED"
+        revision = _record_revision(
+            session,
+            resource,
+            job,
+            sha=sha,
+            size=size,
+            inspection=inspection,
+            location_path=location_path,
+            scheme="managed",
+            is_managed=True,
+            verification_scope=scope,
+            members=member_entries,
+        )
+        _finish(session, job, resource, revision, correlation_id)
+        release_storage_reservation(session, reservation_id)
+        session.commit()
+        return resource
+    except BaseException as error:
+        session.rollback()
+        if directory is not None and directory.exists():
+            shutil.rmtree(directory, ignore_errors=True)
+        cleanup_storage_reservation(reservation_id)
+        job.state = "FAILED"
+        job.error = f"{type(error).__name__}: {error}"
+        job.updated_at = _utcnow()
+        if isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT):
+            raise ApiError(409, "INSUFFICIENT_STORAGE", "Insufficient space for import") from error
+        raise
+
+
 def _process_import_job(session: Session, job: ImportJob, config: Settings, *, correlation_id: str) -> Resource:
     _check_import_policy(job.source_kind, job.source_path, (job.request or {}).get("acknowledge_metadata_only"), config)
     if job.source_kind == "prepared_assets":
         from .prepared_assets import process
 
         return process(session, job, config, correlation_id=correlation_id)
-    job.state = "INSPECTING"
-    job.updated_at = _utcnow()
-    if job.source_kind != "register":
-        session.flush()
 
     mode = job.source_kind
     source: Path | None = None
+    upload: UploadSession | None = None
     if mode in {"register", "copy"}:
         from .import_roots import effective_import_roots
 
@@ -623,6 +786,17 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
         if not source.is_file():
             raise ApiError(409, "UPLOAD_MISSING", "uploaded payload is missing")
 
+    if mode in {"copy", "upload"}:
+        assert source is not None
+        return _process_managed_copy_import(
+            session, job, config, mode=mode, source=source, upload=upload, correlation_id=correlation_id
+        )
+
+    job.state = "INSPECTING"
+    job.updated_at = _utcnow()
+    if job.source_kind != "register":
+        session.flush()
+
     resource = Resource(
         id=uid(),
         project_id=job.project_id,
@@ -633,7 +807,7 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
         created_by=job.created_by,
     )
     session.add(resource)
-    if mode in {"upload", "copy", "lasagna_stream"}:
+    if mode == "lasagna_stream":
         directory = managed_data_root(resource.project_id) / resource.id
         directory.mkdir()
         session.info["managed_import"] = directory
@@ -684,100 +858,70 @@ def _process_import_job(session: Session, job: ImportJob, config: Settings, *, c
             return resource
 
         assert source is not None
-        upload_name = upload.filename if mode == "upload" and upload is not None else None
-        inspection = inspect_path(source, max_bytes=config.max_import_bytes, name=upload_name)
-        if mode == "register":
-            hint = (job.request or {}).get("kind_hint")
-            detected = _detect_kind(inspection, None, source)
-            array_hint = inspection.get("kind") == "npy" and hint in {"ct", "image_volume", "field_array"}
-            if hint and hint != detected and not array_hint:
-                raise ApiError(422, "IMPORT_KIND_MISMATCH", "selected kind does not match the inspected server asset")
-            if any(
-                (job.request or {}).get(key)
-                for key in ("stream_ct_revision_id", "stream_scroll", "stream_scan", "confirm_ct_binding")
-            ):
-                from .lasagna_binding import materialize_local_binding
+        inspection = inspect_path(source, max_bytes=config.max_import_bytes, name=None)
+        hint = (job.request or {}).get("kind_hint")
+        detected = _detect_kind(inspection, None, source)
+        array_hint = inspection.get("kind") == "npy" and hint in {"ct", "image_volume", "field_array"}
+        if hint and hint != detected and not array_hint:
+            raise ApiError(422, "IMPORT_KIND_MISMATCH", "selected kind does not match the inspected server asset")
+        if any(
+            (job.request or {}).get(key)
+            for key in ("stream_ct_revision_id", "stream_scroll", "stream_scan", "confirm_ct_binding")
+        ):
+            from .lasagna_binding import materialize_local_binding
 
-                base = managed_data_root(resource.project_id) / resource.id / "r1"
-                inspection = materialize_local_binding(session, job.project_id, job.request, source, base, config)
-                resource.kind = "receipt"
-                resource.status = "AVAILABLE"
-                sha, size, members = _tree_digest(base, max_bytes=MAX_METADATA_READ * 4)
-                revision = _record_revision(
-                    session,
-                    resource,
-                    job,
-                    sha=sha,
-                    size=size,
-                    inspection=inspection,
-                    location_path=str(base),
-                    scheme="managed",
-                    is_managed=True,
-                    verification_scope="FULL_TREE_SHA256",
-                    members=members,
-                )
-                _finish(session, job, resource, revision, correlation_id)
-                return resource
-            inspection["registered_dependencies"] = _registered_dependencies(
-                source, inspection, config, effective_import_roots(session, job.project_id, config)
+            base = managed_data_root(resource.project_id) / resource.id / "r1"
+            inspection = materialize_local_binding(session, job.project_id, job.request, source, base, config)
+            resource.kind = "receipt"
+            resource.status = "AVAILABLE"
+            sha, size, members = _tree_digest(base, max_bytes=MAX_METADATA_READ * 4)
+            revision = _record_revision(
+                session,
+                resource,
+                job,
+                sha=sha,
+                size=size,
+                inspection=inspection,
+                location_path=str(base),
+                scheme="managed",
+                is_managed=True,
+                verification_scope="FULL_TREE_SHA256",
+                members=members,
             )
+            _finish(session, job, resource, revision, correlation_id)
+            return resource
+        inspection["registered_dependencies"] = _registered_dependencies(
+            source, inspection, config, effective_import_roots(session, job.project_id, config)
+        )
         resource.kind = _detect_kind(inspection, (job.request or {}).get("kind_hint"), source)
         if inspection.get("kind") == "run_bundle":
             job.state = "VALIDATING"
-            if mode != "register":
-                session.flush()
 
         member_entries: list[dict] = []
         quarantined = False
-        if mode == "register":
-            resolved = source.resolve()
-            if resolved.is_file():
-                sha, size = payload_sha(resolved, limit=config.max_import_bytes)
-                scope = "FULL_FILE_SHA256"
-            else:
-                sha, size, member_entries = _tree_digest(resolved, max_bytes=config.max_import_bytes)
-                scope = "FULL_TREE_SHA256"
-            location_path = str(resolved)
-            is_managed = False
-            scheme = "local"
-            if resource.kind == "bundle_manifest":
-                ok, results = _verify_bundle_manifest(
-                    resolved, inspection.get("payload") or {}, max_bytes=config.max_import_bytes
-                )
-                inspection["bundle_verification"] = {"ok": ok, "members": results}
-                quarantined = not ok
-            if resolved.is_dir() and (resolved / "RUN.json").is_file():
-                hashed = {entry["path"]: entry["sha256"] for entry in member_entries}
-                if "RUN.json" not in hashed:
-                    sha_file = file_sha256(resolved / "RUN.json")
-                    member_entries.append(
-                        {"path": "RUN.json", "sha256": sha_file, "bytes": (resolved / "RUN.json").stat().st_size}
-                    )
+        resolved = source.resolve()
+        if resolved.is_file():
+            sha, size = payload_sha(resolved, limit=config.max_import_bytes)
+            scope = "FULL_FILE_SHA256"
         else:
-            base = managed_data_root(resource.project_id) / resource.id / "r1"
-            if source.is_file():
-                target = base / (upload_name or source.name)
-                sha, size, member_entries = _copy_file_safe(source, target, max_bytes=config.max_import_bytes)
-                scope = "FULL_FILE_SHA256"
-                if mode == "upload":
-                    if size != upload.expected_bytes or sha != upload.expected_sha256:
-                        raise ApiError(422, "UPLOAD_HASH_MISMATCH", "completed upload changed before import")
-                    upload.state = "CONSUMED"
-            else:
-                target = base
-                sha, size, member_entries = _copy_tree_safe(source, target, max_bytes=config.max_import_bytes)
-                scope = "FULL_TREE_SHA256"
-            location_path = str(target.resolve())
-            is_managed = True
-            scheme = "managed"
-            if resource.kind == "bundle_manifest":
-                ok, results = _verify_bundle_manifest(
-                    target if target.is_file() else target / source.name,
-                    inspection.get("payload") or {},
-                    max_bytes=config.max_import_bytes,
+            sha, size, member_entries = _tree_digest(resolved, max_bytes=config.max_import_bytes)
+            scope = "FULL_TREE_SHA256"
+        location_path = str(resolved)
+        is_managed = False
+        scheme = "local"
+        if resource.kind == "bundle_manifest":
+            ok, results = _verify_bundle_manifest(
+                resolved, inspection.get("payload") or {}, max_bytes=config.max_import_bytes
+            )
+            inspection["bundle_verification"] = {"ok": ok, "members": results}
+            quarantined = not ok
+        if resolved.is_dir() and (resolved / "RUN.json").is_file():
+            hashed = {entry["path"]: entry["sha256"] for entry in member_entries}
+            if "RUN.json" not in hashed:
+                sha_file = file_sha256(resolved / "RUN.json")
+                member_entries.append(
+                    {"path": "RUN.json", "sha256": sha_file, "bytes": (resolved / "RUN.json").stat().st_size}
                 )
-                inspection["bundle_verification"] = {"ok": ok, "members": results}
-                quarantined = not ok
 
         if resource.kind in {"unknown"}:
             resource.status = "UNSUPPORTED"

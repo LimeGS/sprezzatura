@@ -255,6 +255,8 @@ def compare_transpose(executable: Path, root: Path) -> int:
 
 def check_remote_zarr_session(root: Path) -> None:
     """Verify remote Volume reads use native ZarrCache (not sz_read_crop_f64_v1)."""
+    import os
+    import shutil
     import threading
     from functools import partial
     from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
@@ -294,10 +296,35 @@ def check_remote_zarr_session(root: Path) -> None:
     cache = root / "remote_cache"
     lib = workflow_mod._library()
 
+    # Regression 1: SSRF / plaintext HTTP / arbitrary host rejected by default.
+    with patch.dict(os.environ, {"WF_TEST_ALLOW_LOOPBACK_HTTP": ""}):
+        for bad_url in (
+            "http://127.0.0.1:8080",
+            "http://169.254.169.254/latest/meta-data",
+            "http://vesuvius-challenge-open-data.s3.amazonaws.com/scroll",
+            "https://example.com/scroll.zarr",
+            "s3://other-bucket/scroll.zarr",
+        ):
+            with np.testing.assert_raises_regex(ValueError, "Vesuvius S3|HuggingFace"):
+                Volume(bad_url, level=0, cache=cache, offline=True)
+
+    # Even with WF_TEST_ALLOW_LOOPBACK_HTTP=1, non-loopback hosts remain rejected.
+    with patch.dict(os.environ, {"WF_TEST_ALLOW_LOOPBACK_HTTP": "1"}):
+        for bad_url in (
+            "http://169.254.169.254/latest/meta-data",
+            "http://localhost:8080/scroll",
+            "https://example.com/scroll.zarr",
+        ):
+            with np.testing.assert_raises_regex(ValueError, "Vesuvius S3|HuggingFace"):
+                Volume(bad_url, level=0, cache=cache, offline=True)
+
     def forbid_stateless(*_args, **_kwargs):
         raise AssertionError("Volume.read fell back to stateless sz_read_crop_f64_v1")
 
-    with patch.object(lib, "sz_read_crop_f64_v1", side_effect=forbid_stateless):
+    with (
+        patch.dict(os.environ, {"WF_TEST_ALLOW_LOOPBACK_HTTP": "1"}),
+        patch.object(lib, "sz_read_crop_f64_v1", side_effect=forbid_stateless),
+    ):
         with FastHTTPServer(
             ("127.0.0.1", 0), partial(QuietHandler, directory=str(group))
         ) as server:
@@ -362,6 +389,107 @@ def check_remote_zarr_session(root: Path) -> None:
             ):
                 Volume(url, level=0, cache=cache, offline=True)
             cached_meta.write_bytes(original_meta)
+
+            # Regression 2: Existing offline cache without .pins/ or .pin-* opens and reads cleanly.
+            shutil.rmtree(Path(off.stats["local_root"]) / ".pins")
+            for pin_file in off.root.glob(".pin-*"):
+                pin_file.unlink()
+        with Volume(url, level=0, cache=cache, offline=True) as legacy_off:
+            np.testing.assert_array_equal(
+                legacy_off.read((0, 0, 0), shape), data, strict=True
+            )
+            legacy_off.confirm()
+
+        # Regression 3: Sparse 404 chunks + Zarr v3 (OME zarr.json group + zarr.json array).
+        v3_group = root / "remote_v3.zarr"
+        v3_layer = v3_group / "0"
+        (v3_layer / "c/0/0").mkdir(parents=True)
+        (v3_group / "zarr.json").write_text(
+            json.dumps(
+                {
+                    "zarr_format": 3,
+                    "node_type": "group",
+                    "attributes": {
+                        "ome": {
+                            "version": "0.5",
+                            "multiscales": [
+                                {
+                                    "axes": [
+                                        {
+                                            "name": axis,
+                                            "unit": "micrometer",
+                                            "type": "space",
+                                        }
+                                        for axis in "zyx"
+                                    ],
+                                    "datasets": [
+                                        {
+                                            "path": "0",
+                                            "coordinateTransformations": [
+                                                {"type": "scale", "scale": [4.0, 4.0, 4.0]}
+                                            ],
+                                        }
+                                    ],
+                                }
+                            ],
+                        }
+                    },
+                }
+            )
+        )
+        v3_shape, v3_chunks = (2, 2, 4), (2, 2, 2)
+        v3_data = np.full(v3_shape, 9, dtype=np.uint8)
+        v3_data[:, :, :2] = np.arange(8, dtype=np.uint8).reshape(2, 2, 2)
+        (v3_layer / "zarr.json").write_text(
+            json.dumps(
+                {
+                    "zarr_format": 3,
+                    "node_type": "array",
+                    "shape": list(v3_shape),
+                    "data_type": "uint8",
+                    "chunk_grid": {
+                        "name": "regular",
+                        "configuration": {"chunk_shape": list(v3_chunks)},
+                    },
+                    "chunk_key_encoding": {
+                        "name": "default",
+                        "configuration": {"separator": "/"},
+                    },
+                    "fill_value": 9,
+                    "codecs": [{"name": "bytes", "configuration": {"endian": "little"}}],
+                }
+            )
+        )
+        # Only write chunk c/0/0/0; c/0/0/1 returns HTTP 404 (sparse fill_value=9).
+        (v3_layer / "c/0/0/0").write_bytes(v3_data[:, :, :2].tobytes(order="C"))
+
+        v3_cache = root / "remote_v3_cache"
+        with FastHTTPServer(
+            ("127.0.0.1", 0), partial(QuietHandler, directory=str(v3_group))
+        ) as v3_server:
+            v3_url = f"http://127.0.0.1:{v3_server.server_port}"
+            v3_thread = threading.Thread(target=v3_server.serve_forever, daemon=True)
+            v3_thread.start()
+            try:
+                with Volume(v3_url, level=0, cache=v3_cache, offline=False) as v3_vol:
+                    if v3_vol.format != "v3":
+                        raise ValueError(f"expected Zarr v3 format, got {v3_vol.format}")
+                    np.testing.assert_array_equal(
+                        v3_vol.read((0, 0, 0), v3_shape), v3_data, strict=True
+                    )
+                    if v3_vol.stats["chunks_absent"] != 1:
+                        raise ValueError(f"expected 1 sparse absent chunk: {v3_vol.stats}")
+                    v3_vol.confirm()
+            finally:
+                v3_server.shutdown()
+                v3_thread.join()
+
+        # Offline read of the cached sparse Zarr v3 volume.
+        with Volume(v3_url, level=0, cache=v3_cache, offline=True) as v3_off:
+            np.testing.assert_array_equal(
+                v3_off.read((0, 0, 0), v3_shape), v3_data, strict=True
+            )
+            v3_off.confirm()
 
 
 if __name__ == "__main__":

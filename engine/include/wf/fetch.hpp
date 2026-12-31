@@ -27,7 +27,6 @@ struct RemoteZarrOptions {
     bool online = false;                ///< Explicit network opt-in (false uses local cache only).
     std::size_t max_cache_bytes = 0;    ///< Optional LRU eviction cap in bytes (0 keeps all cached chunks).
     bool allow_sparse_404 = true;       ///< Treat HTTP 404 chunk responses as declared Zarr fill values.
-    bool allow_public_url = false;      ///< Opt-in to public HTTP/HTTPS/S3 URLs beyond Vesuvius S3 and HuggingFace.
 };
 
 /// Telemetry and provenance snapshot reported by ZarrCache.
@@ -132,6 +131,8 @@ public:
     std::size_t absent_chunk_reads() const;
     /// Return a thread-safe snapshot of cache statistics and provenance.
     ZarrCacheStats stats() const;
+    /// Look up the lowercase SHA-256 computed in memory when a chunk was downloaded during this session.
+    bool downloaded_sha256(const std::string& key, std::string& out_sha256) const;
 };
 
 } // namespace wf::flow

@@ -85,7 +85,7 @@ SZ_NODISCARD SZ_API int sz_read_crop_f64_v1(const char* path, const size_t* lo,
 
 /// Open a persistent Zarr session owning a native ZarrCache (for remote URLs)
 /// and a paired ArrayReader (for both remote and local Zarr arrays).
-/// @param source Remote Zarr array URL (http://, https://, s3://) or local Zarr directory.
+/// @param source Remote Zarr array URL (Vesuvius S3 or HuggingFace HTTPS) or local Zarr directory.
 /// @param cache_dir Local cache directory for remote URLs; ignored (may be NULL) for local paths.
 /// @param format Metadata format ("auto", "v2", or "v3"); NULL defaults to "auto".
 /// @param online Non-zero to enable libcurl network streaming; 0 for offline/local-only access.
@@ -99,6 +99,7 @@ SZ_NODISCARD SZ_API int sz_zarr_open_v1(const char* source, const char* cache_di
                                         sz_zarr_session_t** out_session, char** out_error);
 
 /// Query provenance, geometry, cache statistics, and touched chunk pins of a Zarr session as JSON.
+/// Thread-safe with concurrent sz_zarr_crop_f64_v1 and sz_zarr_verify_v1 calls on the same session.
 /// @param session Open Zarr session handle.
 /// @param out_json Receives a NUL-terminated JSON object string; release with sz_free_v1.
 /// @param out_error Optional slot receiving a diagnostic string on failure; release with sz_free_v1.
@@ -108,6 +109,7 @@ SZ_NODISCARD SZ_API int sz_zarr_info_v1(const sz_zarr_session_t* session,
 
 /// Decode a half-open ZYX crop [lo, hi) from an open Zarr session into destination in C order.
 /// Missing remote chunks are downloaded concurrently via ZarrCache and pinned once by SHA-256.
+/// Sparse HTTP 404 chunks decode as the array's declared fill value. Thread-safe.
 /// @param session Open Zarr session handle.
 /// @param lo Three-element lower ZYX bound (inclusive).
 /// @param hi Three-element upper ZYX bound (exclusive).
@@ -121,6 +123,7 @@ SZ_NODISCARD SZ_API int sz_zarr_crop_f64_v1(sz_zarr_session_t* session,
                                             char** out_error);
 
 /// Re-verify cached/source metadata and all chunk SHA-256 pins touched during the session.
+/// Thread-safe with concurrent sz_zarr_crop_f64_v1 and sz_zarr_info_v1 calls on the same session.
 /// @param session Open Zarr session handle.
 /// @param out_error Optional slot receiving a diagnostic string on failure; release with sz_free_v1.
 /// @return 0 on success, SZ_INVALID, SZ_NO_MEMORY, or SZ_TAMPERED.

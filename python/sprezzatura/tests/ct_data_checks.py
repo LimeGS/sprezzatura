@@ -184,7 +184,14 @@ class NativeZarrSessionChecks(unittest.TestCase):
                     "Volume.read must not fall back to stateless sz_read_crop_f64_v1"
                 )
 
-            with patch.object(lib, "sz_read_crop_f64_v1", side_effect=forbid_stateless):
+            with patch.dict(os.environ, {"WF_TEST_ALLOW_LOOPBACK_HTTP": ""}):
+                with self.assertRaisesRegex(ValueError, "Vesuvius S3|HuggingFace"):
+                    Volume("http://127.0.0.1:8080", level=0, cache=cache, offline=True)
+
+            with (
+                patch.dict(os.environ, {"WF_TEST_ALLOW_LOOPBACK_HTTP": "1"}),
+                patch.object(lib, "sz_read_crop_f64_v1", side_effect=forbid_stateless),
+            ):
                 with FastHTTPServer(
                     ("127.0.0.1", 0), partial(QuietHandler, directory=str(group))
                 ) as server:

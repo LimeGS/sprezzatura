@@ -436,25 +436,28 @@ class Sampling(unittest.TestCase):
                 )
             with self.assertRaisesRegex(ValueError, "credentials"):
                 check("https://user:pass@example.invalid/test")
-            with ThreadingHTTPServer(
-                ("127.0.0.1", 0),
-                partial(SimpleHTTPRequestHandler, directory=str(source)),
-            ) as server:
-                url = f"http://127.0.0.1:{server.server_port}"
-                thread = threading.Thread(target=server.serve_forever)
-                thread.start()
-                try:
-                    check(url)
-                finally:
-                    server.shutdown()
-                    thread.join()
-            check(url, offline=True)
-            check(url, offline=True, native_crops=True)
+            import os
 
-            cached = next((directory / "cache").rglob("0.0.0"))
-            cached.write_bytes(bytes(cached.stat().st_size))
-            with self.assertRaisesRegex(ValueError, "cached CT object changed"):
+            with patch.dict(os.environ, {"WF_TEST_ALLOW_LOOPBACK_HTTP": "1"}):
+                with ThreadingHTTPServer(
+                    ("127.0.0.1", 0),
+                    partial(SimpleHTTPRequestHandler, directory=str(source)),
+                ) as server:
+                    url = f"http://127.0.0.1:{server.server_port}"
+                    thread = threading.Thread(target=server.serve_forever)
+                    thread.start()
+                    try:
+                        check(url)
+                    finally:
+                        server.shutdown()
+                        thread.join()
                 check(url, offline=True)
+                check(url, offline=True, native_crops=True)
+
+                cached = next((directory / "cache").rglob("0.0.0"))
+                cached.write_bytes(bytes(cached.stat().st_size))
+                with self.assertRaisesRegex(ValueError, "cached CT object changed"):
+                    check(url, offline=True)
 
             sample = candidate._sample_native_blocks
 

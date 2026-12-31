@@ -23,7 +23,6 @@ import {
   inside,
   MIN_VOXELS,
   numberBox,
-  popcount,
   ROI_FIELDS,
   ROI_KEYS,
   thirdRoi,
@@ -31,6 +30,7 @@ import {
   type Box,
   type RoiKey,
 } from "./roiHelpers";
+import { COVERAGE_COLORS, createScroll3DController, type Scroll3DController } from "./scroll3dController";
 
 export { boundedRoi, emptyRoi };
 
@@ -265,6 +265,7 @@ function Scroll3D({
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const wrapRef = useRef<HTMLDivElement>(null);
   const viewRef = useRef({ yaw: 0.7, pitch: 0.35, zoom: 1 });
+  const controllerRef = useRef<Scroll3DController | null>(null);
   const [spinning, setSpinning] = useState(() => !window.matchMedia("(prefers-reduced-motion: reduce)").matches);
   const [size, setSize] = useState({ width: 0, height: 0 });
   const [ready, setReady] = useState(false);
@@ -284,7 +285,9 @@ function Scroll3D({
     if (!wrapper) return;
     const observer = new ResizeObserver(() => {
       const bounds = wrapper.getBoundingClientRect();
-      setSize({ width: Math.round(bounds.width), height: Math.round(bounds.height) });
+      const width = Math.round(bounds.width);
+      const height = Math.round(bounds.height);
+      setSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
     });
     observer.observe(wrapper);
     return () => observer.disconnect();
@@ -292,177 +295,31 @@ function Scroll3D({
 
   useEffect(() => {
     const canvas = canvasRef.current;
-    const context = canvas?.getContext("2d");
-    if (!canvas || !context || !size.width || !size.height) return;
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const pixelWidth = Math.round(size.width * dpr);
-    const pixelHeight = Math.round(size.height * dpr);
-    if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) {
-      canvas.width = pixelWidth;
-      canvas.height = pixelHeight;
-    }
-
-    const [depth, height, width] = preview.level.shape;
-    const [ratioZ, ratioY, ratioX] = preview.ratio;
-    const pivot = [width / 2, height / 2, depth / 2];
-    const diameter = Math.max(Math.hypot(width, height), 1);
-    const pixels = context.createImageData(pixelWidth, pixelHeight);
-    const depthBuffer = new Float32Array(pixelWidth * pixelHeight);
-    const corners: number[][] = [];
-    if (box) {
-      for (const x of [box.x0 / ratioX, box.x1 / ratioX]) {
-        for (const y of [box.y0 / ratioY, box.y1 / ratioY]) {
-          for (const z of [box.z0 / ratioZ, box.z1 / ratioZ]) {
-            corners.push([x, y, z]);
-          }
-        }
-      }
-    }
-
-    let frame = 0;
-    let previousTime = 0;
-    let dragging: [number, number] | null = null;
-    const draw = (time = 0) => {
-      frame = 0;
-      if (spinning && !dragging && previousTime && !document.hidden) {
-        viewRef.current.yaw =
-          (viewRef.current.yaw + (Math.min(time - previousTime, 100) * Math.PI * 2) / 30000) % (Math.PI * 2);
-      }
-      previousTime = time;
-      const { yaw, pitch, zoom } = viewRef.current;
-      const cosYaw = Math.cos(yaw);
-      const sinYaw = Math.sin(yaw);
-      const cosPitch = Math.cos(pitch);
-      const sinPitch = Math.sin(pitch);
-      // Fit the entire volume throughout a turn, even with an off-centre ROI.
-      const projectedHeight = depth * Math.abs(cosPitch) + diameter * Math.abs(sinPitch);
-      const scale = Math.min(size.width / diameter, size.height / Math.max(projectedHeight, 1)) * 0.9 * zoom;
-      const project = (x: number, y: number, z: number) => {
-        const dx = x - pivot[0];
-        const dy = y - pivot[1];
-        const dz = z - pivot[2];
-        const rotatedX = dx * cosYaw - dy * sinYaw;
-        const rotatedY = dx * sinYaw + dy * cosYaw;
-        const up = dz * cosPitch - rotatedY * sinPitch;
-        const towards = rotatedY * cosPitch + dz * sinPitch;
-        return [size.width / 2 + rotatedX * scale, size.height / 2 - up * scale, towards];
-      };
-      const words = new Uint32Array(pixels.data.buffer);
-      words.fill(0xff0c0c0b);
-      depthBuffer.fill(-1e30);
-      let plotted = 0;
-      for (let index = 0; index < points.count; index += 1) {
-        const x = points.positions[index * 3];
-        const y = points.positions[index * 3 + 1];
-        const z = points.positions[index * 3 + 2];
-        const dx = x - pivot[0];
-        const dy = y - pivot[1];
-        const dz = z - pivot[2];
-        const rotatedX = dx * cosYaw - dy * sinYaw;
-        const rotatedY = dx * sinYaw + dy * cosYaw;
-        const sx = size.width / 2 + rotatedX * scale;
-        const sy = size.height / 2 - (dz * cosPitch - rotatedY * sinPitch) * scale;
-        const towards = rotatedY * cosPitch + dz * sinPitch;
-        const px = Math.round(sx * dpr);
-        const py = Math.round(sy * dpr);
-        if (px < 0 || py < 0 || px >= pixelWidth - 1 || py >= pixelHeight - 1) continue;
-        const slot = py * pixelWidth + px;
-        if (towards <= depthBuffer[slot]) continue;
-        depthBuffer[slot] = towards;
-        const tone = 30 + Math.round(Math.min(1, points.intensities[index] / 190) * 210);
-        const rgb = COVERAGE_COLORS[masks[index] & visibleLayers];
-        const r = rgb ? Math.round((rgb[0] * tone) / 240) : tone;
-        const g = rgb ? Math.round((rgb[1] * tone) / 240) : tone;
-        const b = rgb ? Math.round((rgb[2] * tone) / 240) : tone;
-        const colour = 0xff000000 | (b << 16) | (g << 8) | r;
-        words[slot] = colour;
-        words[slot + 1] = colour;
-        words[slot + pixelWidth] = colour;
-        words[slot + pixelWidth + 1] = colour;
-        plotted += 1;
-      }
-      context.putImageData(pixels, 0, 0);
-
-      context.setTransform(dpr, 0, 0, dpr, 0, 0);
-      if (box) {
-        const projected = corners.map(([x, y, z]) => project(x, y, z));
-        context.strokeStyle = "rgba(255, 255, 255, 0.95)";
-        context.lineWidth = 1.5;
-        for (let a = 0; a < 8; a += 1) {
-          for (let b = a + 1; b < 8; b += 1) {
-            if (popcount(a ^ b) !== 1) continue;
-            context.beginPath();
-            context.moveTo(projected[a][0], projected[a][1]);
-            context.lineTo(projected[b][0], projected[b][1]);
-            context.stroke();
-          }
-        }
-        const centre = project(
-          (box.x0 + box.x1) / 2 / ratioX,
-          (box.y0 + box.y1) / 2 / ratioY,
-          (box.z0 + box.z1) / 2 / ratioZ,
-        );
-        const xs = projected.map((item) => item[0]);
-        const ys = projected.map((item) => item[1]);
-        const span = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys));
-        if (span < 14) {
-          context.beginPath();
-          context.arc(centre[0], centre[1], 6, 0, Math.PI * 2);
-          context.strokeStyle = "#ffffff";
-          context.stroke();
-          context.fillStyle = "#ffffff";
-          context.fillRect(centre[0] - 1, centre[1] - 1, 2, 2);
-        }
-      }
-      canvas.dataset.points = String(plotted);
-      setReady(true);
-      if (spinning) frame = requestAnimationFrame(draw);
-    };
-
-    const schedule = () => {
-      if (frame) return;
-      frame = requestAnimationFrame(draw);
-    };
-
-    const down = (event: PointerEvent) => {
-      dragging = [event.clientX, event.clientY];
-      canvas.setPointerCapture(event.pointerId);
-      canvas.style.cursor = "grabbing";
-    };
-    const move = (event: PointerEvent) => {
-      if (!dragging) return;
-      const view = viewRef.current;
-      view.yaw += (event.clientX - dragging[0]) * 0.008;
-      view.pitch = clamp(view.pitch + (event.clientY - dragging[1]) * 0.006, -1.2, 1.2);
-      dragging = [event.clientX, event.clientY];
-      schedule();
-    };
-    const up = () => {
-      dragging = null;
-      canvas.style.cursor = "grab";
-    };
-    const wheel = (event: WheelEvent) => {
-      event.preventDefault();
-      const view = viewRef.current;
-      view.zoom = clamp(view.zoom * Math.exp(-event.deltaY * 0.0015), 0.5, 60);
-      schedule();
-    };
-
-    canvas.addEventListener("pointerdown", down);
-    canvas.addEventListener("pointermove", move);
-    canvas.addEventListener("pointerup", up);
-    canvas.addEventListener("pointercancel", up);
-    canvas.addEventListener("wheel", wheel, { passive: false });
-    draw();
+    const wrapper = wrapRef.current;
+    if (!canvas || !wrapper) return;
+    const controller = createScroll3DController({
+      canvas,
+      wrapper,
+      viewRef,
+      onReady: () => setReady(true),
+    });
+    controllerRef.current = controller;
     return () => {
-      if (frame) cancelAnimationFrame(frame);
-      canvas.removeEventListener("pointerdown", down);
-      canvas.removeEventListener("pointermove", move);
-      canvas.removeEventListener("pointerup", up);
-      canvas.removeEventListener("pointercancel", up);
-      canvas.removeEventListener("wheel", wheel);
-      canvas.style.cursor = "";
+      controllerRef.current = null;
+      controller.dispose();
     };
+  }, []);
+
+  useEffect(() => {
+    controllerRef.current?.update({
+      preview,
+      points,
+      masks,
+      box,
+      size,
+      spinning,
+      visibleLayers,
+    });
   }, [preview, box, points, size, spinning, masks, visibleLayers]);
 
   return (
@@ -543,8 +400,6 @@ function Scroll3D({
     </div>
   );
 }
-
-const COVERAGE_COLORS = [null, [66, 211, 237], [255, 189, 88], [197, 153, 255]] as const;
 
 export function RoiPicker({
   scan,

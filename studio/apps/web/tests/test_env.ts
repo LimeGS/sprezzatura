@@ -1,5 +1,6 @@
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { createElement, type ReactElement } from "react";
+import { QueryClient, QueryClientProvider, environmentManager } from "@tanstack/react-query";
+import { act, createElement, type ReactElement } from "react";
+import { createRoot } from "react-dom/client";
 import { renderToStaticMarkup } from "react-dom/server";
 
 export class MemoryStorage implements Storage {
@@ -112,8 +113,12 @@ export function installBrowserEnv(initialUrl = "http://localhost:5173/"): Browse
         removeEventListener() {},
       };
     },
-    setInterval: globalThis.setInterval.bind(globalThis),
-    clearInterval: globalThis.clearInterval.bind(globalThis),
+    setInterval: (...args: Parameters<typeof globalThis.setInterval>) => globalThis.setInterval(...args),
+    clearInterval: (...args: Parameters<typeof globalThis.clearInterval>) => globalThis.clearInterval(...args),
+    setTimeout: (...args: Parameters<typeof globalThis.setTimeout>) => globalThis.setTimeout(...args),
+    clearTimeout: (...args: Parameters<typeof globalThis.clearTimeout>) => globalThis.clearTimeout(...args),
+    requestAnimationFrame: (cb: FrameRequestCallback) => globalThis.setTimeout(() => cb(Date.now()), 0),
+    cancelAnimationFrame: (id: number) => globalThis.clearTimeout(id),
     confirm: () => true,
   };
 
@@ -221,4 +226,415 @@ export function makeQueryClient(): QueryClient {
 
 export function renderWithQuery(element: ReactElement, client: QueryClient = makeQueryClient()): string {
   return renderToStaticMarkup(createElement(QueryClientProvider, { client }, element));
+}
+
+interface FakeNode {
+  nodeType: number;
+  nodeName: string;
+  tagName?: string;
+  nodeValue: string | null;
+  parentNode: FakeNode | null;
+  childNodes: FakeNode[];
+  ownerDocument: FakeDocument;
+  attributes?: Map<string, string>;
+  style?: Record<string, string>;
+  namespaceURI?: string;
+  textContent: string;
+  innerHTML?: string;
+  className?: string;
+  scrollTop?: number;
+  scrollHeight?: number;
+  options?: FakeNode[];
+  selected?: boolean;
+  defaultSelected?: boolean;
+  value?: string;
+  defaultValue?: string;
+  checked?: boolean;
+  disabled?: boolean;
+  open?: boolean;
+  tabIndex?: number;
+  href?: string;
+  download?: string;
+  clicked?: boolean;
+  dataset?: Record<string, string>;
+  firstChild: FakeNode | null;
+  lastChild: FakeNode | null;
+  nextSibling: FakeNode | null;
+  previousSibling: FakeNode | null;
+  appendChild: (child: FakeNode) => FakeNode;
+  insertBefore: (child: FakeNode, ref: FakeNode | null) => FakeNode;
+  removeChild: (child: FakeNode) => FakeNode;
+  setAttribute?: (name: string, value: string) => void;
+  getAttribute?: (name: string) => string | null;
+  removeAttribute?: (name: string) => void;
+  hasAttribute?: (name: string) => boolean;
+  addEventListener?: (type: string, listener: EventListenerOrEventListenerObject) => void;
+  removeEventListener?: (type: string, listener: EventListenerOrEventListenerObject) => void;
+  dispatchEvent?: (event: Event) => boolean;
+  contains?: (other: FakeNode | null) => boolean;
+  focus?: () => void;
+  blur?: () => void;
+  click?: () => void;
+  querySelector?: () => null;
+  querySelectorAll?: () => FakeNode[];
+}
+
+interface FakeDocument {
+  nodeType: number;
+  nodeName: string;
+  defaultView: unknown;
+  documentElement: FakeNode;
+  body: FakeNode;
+  activeElement: FakeNode | null;
+  hidden: boolean;
+  visibilityState: string;
+  createElement: (tag: string) => FakeNode;
+  createElementNS: (ns: string, tag: string) => FakeNode;
+  createTextNode: (text: string) => FakeNode;
+  createComment: (text: string) => FakeNode;
+  createDocumentFragment: () => FakeNode;
+  addEventListener: (type: string, listener: EventListenerOrEventListenerObject) => void;
+  removeEventListener: (type: string, listener: EventListenerOrEventListenerObject) => void;
+  getElementById: () => null;
+  querySelector: () => null;
+  querySelectorAll: () => FakeNode[];
+}
+
+function createFakeDocument(defaultView: unknown): FakeDocument {
+  const docListeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
+
+  const makeNode = (nodeType: number, nodeName: string, ownerDocument: FakeDocument, initialText = ""): FakeNode => {
+    const listeners = new Map<string, Set<EventListenerOrEventListenerObject>>();
+    const attributes = new Map<string, string>();
+    const node: FakeNode = {
+      nodeType,
+      nodeName,
+      tagName: nodeType === 1 ? nodeName : undefined,
+      nodeValue: nodeType === 3 || nodeType === 8 ? initialText : null,
+      parentNode: null,
+      childNodes: [],
+      ownerDocument,
+      attributes: nodeType === 1 ? attributes : undefined,
+      style:
+        nodeType === 1
+          ? ({
+              setProperty(k: string, v: string) {
+                (this as unknown as Record<string, string>)[k] = v;
+              },
+              removeProperty(k: string) {
+                delete (this as unknown as Record<string, string>)[k];
+              },
+            } as unknown as Record<string, string>)
+          : undefined,
+      namespaceURI: nodeType === 1 ? "http://www.w3.org/1999/xhtml" : undefined,
+      dataset: nodeType === 1 ? {} : undefined,
+      scrollTop: 0,
+      scrollHeight: 0,
+      get options() {
+        return this.childNodes.filter((c) => c.tagName === "OPTION");
+      },
+      get firstChild() {
+        return this.childNodes[0] ?? null;
+      },
+      get lastChild() {
+        return this.childNodes[this.childNodes.length - 1] ?? null;
+      },
+      get nextSibling() {
+        if (!this.parentNode) return null;
+        const idx = this.parentNode.childNodes.indexOf(this);
+        return idx >= 0 ? (this.parentNode.childNodes[idx + 1] ?? null) : null;
+      },
+      get previousSibling() {
+        if (!this.parentNode) return null;
+        const idx = this.parentNode.childNodes.indexOf(this);
+        return idx > 0 ? (this.parentNode.childNodes[idx - 1] ?? null) : null;
+      },
+      get textContent(): string {
+        if (this.nodeType === 3 || this.nodeType === 8) return this.nodeValue ?? "";
+        return this.childNodes.map((c) => c.textContent).join("");
+      },
+      set textContent(val: string) {
+        if (this.nodeType === 3 || this.nodeType === 8) {
+          this.nodeValue = String(val);
+        } else {
+          for (const child of this.childNodes) child.parentNode = null;
+          this.childNodes.length = 0;
+          if (val !== "") {
+            this.appendChild(ownerDocument.createTextNode(String(val)));
+          }
+        }
+      },
+      appendChild(child: FakeNode) {
+        if (child.parentNode) child.parentNode.removeChild(child);
+        if (child.nodeType === 11) {
+          for (const item of [...child.childNodes]) this.appendChild(item);
+          return child;
+        }
+        child.parentNode = this;
+        this.childNodes.push(child);
+        return child;
+      },
+      insertBefore(child: FakeNode, ref: FakeNode | null) {
+        if (!ref) return this.appendChild(child);
+        if (child.parentNode) child.parentNode.removeChild(child);
+        if (child.nodeType === 11) {
+          for (const item of [...child.childNodes]) this.insertBefore(item, ref);
+          return child;
+        }
+        const idx = this.childNodes.indexOf(ref);
+        if (idx < 0) return this.appendChild(child);
+        child.parentNode = this;
+        this.childNodes.splice(idx, 0, child);
+        return child;
+      },
+      removeChild(child: FakeNode) {
+        const idx = this.childNodes.indexOf(child);
+        if (idx >= 0) {
+          this.childNodes.splice(idx, 1);
+          child.parentNode = null;
+        }
+        return child;
+      },
+      setAttribute(name: string, value: string) {
+        attributes.set(name, String(value));
+      },
+      getAttribute(name: string) {
+        return attributes.has(name) ? attributes.get(name)! : null;
+      },
+      removeAttribute(name: string) {
+        attributes.delete(name);
+      },
+      hasAttribute(name: string) {
+        return attributes.has(name);
+      },
+      addEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+        let set = listeners.get(type);
+        if (!set) {
+          set = new Set();
+          listeners.set(type, set);
+        }
+        set.add(listener);
+      },
+      removeEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+        listeners.get(type)?.delete(listener);
+      },
+      dispatchEvent(event: Event) {
+        for (const listener of listeners.get(event.type) ?? []) {
+          if (typeof listener === "function") listener(event);
+          else listener.handleEvent(event);
+        }
+        return true;
+      },
+      contains(other: FakeNode | null) {
+        let cur = other;
+        while (cur) {
+          if (cur === this) return true;
+          cur = cur.parentNode;
+        }
+        return false;
+      },
+      focus() {
+        ownerDocument.activeElement = this;
+      },
+      blur() {
+        if (ownerDocument.activeElement === this) ownerDocument.activeElement = null;
+      },
+      click() {
+        this.clicked = true;
+      },
+      querySelector: () => null,
+      querySelectorAll: () => [],
+    };
+    return node;
+  };
+
+  const doc: FakeDocument = {
+    nodeType: 9,
+    nodeName: "#document",
+    defaultView,
+    documentElement: null as unknown as FakeNode,
+    body: null as unknown as FakeNode,
+    activeElement: null,
+    hidden: false,
+    visibilityState: "visible",
+    createElement(tag: string) {
+      return makeNode(1, tag.toUpperCase(), doc);
+    },
+    createElementNS(ns: string, tag: string) {
+      const el = makeNode(1, tag, doc);
+      el.namespaceURI = ns;
+      return el;
+    },
+    createTextNode(text: string) {
+      return makeNode(3, "#text", doc, text);
+    },
+    createComment(text: string) {
+      return makeNode(8, "#comment", doc, text);
+    },
+    createDocumentFragment() {
+      return makeNode(11, "#document-fragment", doc);
+    },
+    addEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+      let set = docListeners.get(type);
+      if (!set) {
+        set = new Set();
+        docListeners.set(type, set);
+      }
+      set.add(listener);
+    },
+    removeEventListener(type: string, listener: EventListenerOrEventListenerObject) {
+      docListeners.get(type)?.delete(listener);
+    },
+    getElementById: () => null,
+    querySelector: () => null,
+    querySelectorAll: () => [],
+  };
+  doc.documentElement = doc.createElement("html");
+  doc.body = doc.createElement("body");
+  doc.documentElement.appendChild(doc.body);
+  return doc;
+}
+
+export async function mountWithQuery(
+  element: ReactElement,
+  client: QueryClient = makeQueryClient(),
+): Promise<{
+  container: FakeNode;
+  rerender: (next: ReactElement) => Promise<void>;
+  unmount: () => Promise<void>;
+}> {
+  const prevDoc = globalThis.document;
+  const prevActEnv = (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT;
+  const prevHTMLElement = globalThis.HTMLElement;
+  const prevElement = globalThis.Element;
+  const prevHTMLIFrameElement = globalThis.HTMLIFrameElement;
+  const prevNode = globalThis.Node;
+  const prevRAF = globalThis.requestAnimationFrame;
+  const prevCancelRAF = globalThis.cancelAnimationFrame;
+  const prevGetComputedStyle = globalThis.getComputedStyle;
+  const prevIsServer = environmentManager.isServer();
+  environmentManager.setIsServer(() => false);
+  const winRecord = globalThis.window as unknown as Record<string, unknown> | undefined;
+  const prevWindowProps = winRecord
+    ? {
+        document: winRecord.document,
+        HTMLElement: winRecord.HTMLElement,
+        Element: winRecord.Element,
+        HTMLIFrameElement: winRecord.HTMLIFrameElement,
+        Node: winRecord.Node,
+      }
+    : null;
+
+  const doc = createFakeDocument(globalThis.window);
+  const container = doc.createElement("div");
+  doc.body.appendChild(container);
+
+  class FakeNodeClass {}
+  class FakeElementClass extends FakeNodeClass {}
+  class FakeHTMLElementClass extends FakeElementClass {}
+  class FakeHTMLIFrameElementClass extends FakeHTMLElementClass {}
+
+  (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = true;
+  Object.defineProperty(globalThis, "document", { value: doc, configurable: true, writable: true });
+  if (!globalThis.Node) {
+    Object.defineProperty(globalThis, "Node", { value: FakeNodeClass, configurable: true, writable: true });
+  }
+  if (!globalThis.Element) {
+    Object.defineProperty(globalThis, "Element", { value: FakeElementClass, configurable: true, writable: true });
+  }
+  if (!globalThis.HTMLElement) {
+    Object.defineProperty(globalThis, "HTMLElement", {
+      value: FakeHTMLElementClass,
+      configurable: true,
+      writable: true,
+    });
+  }
+  if (!globalThis.HTMLIFrameElement) {
+    Object.defineProperty(globalThis, "HTMLIFrameElement", {
+      value: FakeHTMLIFrameElementClass,
+      configurable: true,
+      writable: true,
+    });
+  }
+  if (!globalThis.requestAnimationFrame) {
+    Object.defineProperty(globalThis, "requestAnimationFrame", {
+      value: (cb: FrameRequestCallback) => globalThis.setTimeout(() => cb(Date.now()), 0),
+      configurable: true,
+      writable: true,
+    });
+  }
+  if (!globalThis.cancelAnimationFrame) {
+    Object.defineProperty(globalThis, "cancelAnimationFrame", {
+      value: (id: number) => globalThis.clearTimeout(id),
+      configurable: true,
+      writable: true,
+    });
+  }
+  if (!globalThis.getComputedStyle) {
+    Object.defineProperty(globalThis, "getComputedStyle", {
+      value: () => ({ animationName: "none", transitionDuration: "0s", getPropertyValue: () => "" }),
+      configurable: true,
+      writable: true,
+    });
+  }
+  if (winRecord) {
+    winRecord.document = doc;
+    winRecord.Node = globalThis.Node;
+    winRecord.Element = globalThis.Element;
+    winRecord.HTMLElement = globalThis.HTMLElement;
+    winRecord.HTMLIFrameElement = globalThis.HTMLIFrameElement;
+  }
+
+  const root = createRoot(container as unknown as Element);
+  await act(async () => {
+    root.render(createElement(QueryClientProvider, { client }, element));
+  });
+
+  return {
+    container,
+    async rerender(next: ReactElement) {
+      await act(async () => {
+        root.render(createElement(QueryClientProvider, { client }, next));
+      });
+    },
+    async unmount() {
+      await act(async () => {
+        root.unmount();
+      });
+      client.clear();
+      (globalThis as Record<string, unknown>).IS_REACT_ACT_ENVIRONMENT = prevActEnv;
+      Object.defineProperty(globalThis, "document", { value: prevDoc, configurable: true, writable: true });
+      if (winRecord && prevWindowProps) {
+        winRecord.document = prevWindowProps.document;
+        winRecord.Node = prevWindowProps.Node;
+        winRecord.Element = prevWindowProps.Element;
+        winRecord.HTMLElement = prevWindowProps.HTMLElement;
+        winRecord.HTMLIFrameElement = prevWindowProps.HTMLIFrameElement;
+      }
+      Object.defineProperty(globalThis, "HTMLElement", { value: prevHTMLElement, configurable: true, writable: true });
+      Object.defineProperty(globalThis, "Element", { value: prevElement, configurable: true, writable: true });
+      Object.defineProperty(globalThis, "HTMLIFrameElement", {
+        value: prevHTMLIFrameElement,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "Node", { value: prevNode, configurable: true, writable: true });
+      Object.defineProperty(globalThis, "requestAnimationFrame", {
+        value: prevRAF,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "cancelAnimationFrame", {
+        value: prevCancelRAF,
+        configurable: true,
+        writable: true,
+      });
+      Object.defineProperty(globalThis, "getComputedStyle", {
+        value: prevGetComputedStyle,
+        configurable: true,
+        writable: true,
+      });
+      environmentManager.setIsServer(() => prevIsServer);
+    },
+  };
 }

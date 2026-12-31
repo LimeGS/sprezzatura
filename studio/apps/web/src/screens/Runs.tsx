@@ -35,8 +35,12 @@ const STATES = [
   "CANCELLED",
 ];
 
-const TERMINAL = ["COMPLETED", "FAILED", "CANCELLED", "EXITED_NO_RECEIPT"];
+export const TERMINAL = ["COMPLETED", "FAILED", "CANCELLED", "EXITED_NO_RECEIPT"] as const;
 const ATTENTION = ["FAILED", "EXITED_NO_RECEIPT", "RECONCILIATION_REQUIRED"];
+
+export function isTerminalRunState(state: string | null | undefined): boolean {
+  return Boolean(state && (TERMINAL as readonly string[]).includes(state));
+}
 
 function useRecentRuns() {
   const { project } = useProject();
@@ -47,14 +51,14 @@ function useRecentRuns() {
         path: { project_id: project.id },
         query: { limit: 100 },
       }),
-    refetchInterval: 4_000,
+    refetchInterval: (query) => (query.state.data?.runs?.some((run) => !isTerminalRunState(run.state)) ? 4_000 : false),
   });
 }
 
 /** Runs in flight, for the builder's side column. */
 export function ActiveRuns() {
   const runs = useRecentRuns();
-  const active = (runs.data?.runs ?? []).filter((run) => !TERMINAL.includes(run.state));
+  const active = (runs.data?.runs ?? []).filter((run) => !isTerminalRunState(run.state));
   return (
     <section aria-label="Running now" className="rounded-xl border border-border bg-card/60 p-4">
       <p className="mb-2 text-sm font-semibold">Running now</p>
@@ -82,9 +86,9 @@ export function RunsRail({ currentId }: { currentId: string }) {
   const runs = useRecentRuns();
   const rows = runs.data?.runs ?? [];
   const groups: Array<[string, Run[]]> = [
-    ["In flight", rows.filter((run) => !TERMINAL.includes(run.state))],
+    ["In flight", rows.filter((run) => !isTerminalRunState(run.state))],
     ["Needs attention", rows.filter((run) => ATTENTION.includes(run.state))],
-    ["Recent", rows.filter((run) => TERMINAL.includes(run.state) && !ATTENTION.includes(run.state)).slice(0, 8)],
+    ["Recent", rows.filter((run) => isTerminalRunState(run.state) && !ATTENTION.includes(run.state)).slice(0, 8)],
   ];
   return (
     <nav aria-label="Run list" className="space-y-4 rounded-xl border border-border bg-card/60 p-4">
@@ -144,7 +148,7 @@ export function RunsScreen({ embedded = false }: { embedded?: boolean }) {
   });
 
   const rows = runs.data?.runs ?? [];
-  const active = rows.filter((run) => !TERMINAL.includes(run.state)).length;
+  const active = rows.filter((run) => !isTerminalRunState(run.state)).length;
   const needsAttention = rows.filter((run) => ATTENTION.includes(run.state)).length;
 
   return (

@@ -24,15 +24,17 @@ export function RunMonitor({
   attempts,
   attemptId,
   onAttempt,
+  active = true,
 }: {
   projectId: string;
   runId: string;
   attempts: Attempt[];
   attemptId: string;
   onAttempt: (id: string) => void;
+  active?: boolean;
 }) {
   const [stageChoice, setStageChoice] = useState("");
-  const [clock, setClock] = useState(Date.now() / 1000);
+  const [clock, setClock] = useState(() => Date.now() / 1000);
   const [dismissedWarnings, setDismissedWarnings] = useState<string[]>([]);
   const client = useQueryClient();
   const query = useQuery({
@@ -46,16 +48,28 @@ export function RunMonitor({
       const previous = client.getQueryData<RunMonitoring>(["run-monitoring", projectId, runId, attemptId]);
       return mergeRunMonitoring(previous, next);
     },
-    refetchInterval: 3_000,
+    refetchInterval: (q) => (!active || q.state.data?.historical ? false : 3_000),
   });
+  const data = query.data;
+  const activeStage = data?.stages?.find((s) => s.state === "running");
+  const selectedAttempt = attempts.find((a) => a.id === data?.attempt_id);
+  const running =
+    active &&
+    !data?.historical &&
+    (!!activeStage || selectedAttempt?.state === "RUNNING" || selectedAttempt?.state === "CLAIMED");
   useEffect(() => {
     setStageChoice("");
   }, [runId, attemptId]);
   useEffect(() => {
+    if (data?.generated_at != null) {
+      setClock(Date.now() / 1000);
+    }
+  }, [data?.generated_at]);
+  useEffect(() => {
+    if (!running) return;
     const timer = window.setInterval(() => setClock(Date.now() / 1000), 1000);
     return () => window.clearInterval(timer);
-  }, []);
-  const data = query.data;
+  }, [running]);
   const stage = selectActiveStage(data?.stages, stageChoice);
   const delta = data ? Math.max(0, clock - data.generated_at) : 0;
   const resources = data?.resources ?? {};
@@ -84,11 +98,6 @@ export function RunMonitor({
     ? `${stage.progress.phase} · ${stage.progress.unit ?? "work units"}`
     : preparationLabel(stage);
   const preparation = stage?.counters.preparation_cycles_completed != null;
-  const activeStage = data?.stages?.find((s) => s.state === "running");
-  const selectedAttempt = attempts.find((a) => a.id === data?.attempt_id);
-  const running =
-    !data?.historical &&
-    (!!activeStage || selectedAttempt?.state === "RUNNING" || selectedAttempt?.state === "CLAIMED");
   const phaseEta =
     running && stage?.state === "running" && delta <= 10
       ? (stage?.progress?.eta_seconds ?? stage?.mesh_monitor?.eta_seconds ?? null)

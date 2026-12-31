@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { Profiler, act } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient } from "@tanstack/react-query";
 import { ApiError } from "../src/api/client";
 import type { Attempt, FieldMonitor, MeshMonitor, Project, RunMonitoring } from "../src/api/types";
 import { Badge as ShadcnBadge } from "../src/components/ui/badge";
@@ -79,7 +81,9 @@ import {
 } from "../src/components/FieldProgress";
 import { RunMonitor } from "../src/components/RunMonitor";
 import { NativeRunMonitor } from "../src/components/NativeRunMonitor";
-import { installBrowserEnv, makeQueryClient, renderWithQuery } from "./test_env";
+import { RunScreen } from "../src/screens/Run";
+import { ActiveRuns, RunsScreen, isTerminalRunState } from "../src/screens/Runs";
+import { installBrowserEnv, makeQueryClient, mountWithQuery, renderWithQuery, stubFetch } from "./test_env";
 
 /* ----------------------------------------------------- src/components/ui/* */
 
@@ -1526,6 +1530,624 @@ test("NativeRunMonitor renders loading, active progress, role-gated stop action,
     assert.ok(okHtml.includes("Verified result JSON"));
     assert.ok(okHtml.includes("flatten"));
     assert.ok(!okHtml.includes("Request stop"));
+  } finally {
+    env.restore();
+  }
+});
+
+/* ------------------------------------------- Active-state polling regression */
+
+function jsonResponse(body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status: 200,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function makePollingFixtures(runState: string, attemptState: string, stageState: string, historical = false) {
+  const attempt: Attempt = {
+    id: "a1",
+    attempt_no: 1,
+    action: "run",
+    state: attemptState,
+    worker_id: "w1",
+    runtime_profile_id: null,
+    compiled: {
+      argv: [],
+      env: {},
+      output_path: "/out",
+      writes: [],
+      effective_parameters: {},
+      parameter_digest: "d1",
+      stable_namespace: "ns",
+      notes: [],
+    },
+    process_identity: {},
+    reason: null,
+    exit_code: attemptState === "COMPLETED" ? 0 : null,
+    observation: null,
+  };
+  const runDetail = {
+    id: "r1",
+    project_id: "p1",
+    name: "Test Run",
+    operation_id: "wf.field",
+    requested_goal: "field",
+    state: runState,
+    execution_state: runState,
+    numerical_state: runState === "COMPLETED" ? "MEASURED" : "UNMEASURED",
+    publication_state: runState === "COMPLETED" ? "PUBLISHED" : "UNPUBLISHED",
+    physical_review: "UNREVIEWED",
+    stop_requested: false,
+    revision: 3,
+    attempt_count: 1,
+    recipe_revision_id: "rev-123456789012",
+    plan_id: null,
+    created_by: "dev",
+    created_at: "2026-01-01T00:00:00Z",
+    updated_at: "2026-01-01T00:05:00Z",
+    allowed_actions: runState === "RUNNING" ? ["stop"] : ["retry"],
+    frozen_request: {},
+    latest_attempt: attempt,
+    attempts: [attempt],
+    actions: [],
+  };
+  const monitoring: RunMonitoring = {
+    generated_at: 1_700_000_000,
+    historical,
+    attempt_id: "a1",
+    activity: runState === "RUNNING" ? "Solving field" : "Completed",
+    inputs: { lasagna: "local", fibres: "local" },
+    timing: { elapsed_seconds: 120, attempt_seconds: 120, queue_seconds: 1 },
+    heartbeat: { age_seconds: 1, stale: false },
+    last_progress_at: 1_700_000_000,
+    resources: { sampled_at: 1_699_999_998, cpu_percent: 25 },
+    warnings: [],
+    diagnostics: [],
+    stages: [
+      {
+        id: "prepare",
+        label: "Prepare",
+        state: stageState,
+        mode: "normal",
+        seconds: 120,
+        detail: "stage detail",
+        counters: {},
+      },
+    ],
+  };
+  return { attempt, runDetail, monitoring };
+}
+
+async function flushMicrotasks(rounds = 8): Promise<void> {
+  for (let i = 0; i < rounds; i++) {
+    await act(async () => {
+      await Promise.resolve();
+    });
+  }
+}
+
+async function advanceTimers(tick: (ms: number) => void, totalMs: number, stepMs = 500): Promise<void> {
+  const steps = Math.floor(totalMs / stepMs);
+  for (let i = 0; i < steps; i++) {
+    await act(async () => {
+      tick(stepMs);
+      await Promise.resolve();
+      await Promise.resolve();
+    });
+  }
+}
+
+test("isTerminalRunState identifies terminal vs active and loading run states", () => {
+  for (const state of ["COMPLETED", "FAILED", "CANCELLED", "EXITED_NO_RECEIPT"]) {
+    assert.equal(isTerminalRunState(state), true);
+  }
+  for (const state of ["RUNNING", "QUEUED", "DISPATCHED", "STOP_REQUESTED", "PAUSED", "RECONCILIATION_REQUIRED"]) {
+    assert.equal(isTerminalRunState(state), false);
+  }
+  assert.equal(isTerminalRunState(null), false);
+  assert.equal(isTerminalRunState(undefined), false);
+});
+
+test("terminal runs trigger zero background fetches and zero RunMonitor clock ticks after initial load", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1_700_000_000_000 });
+  const env = installBrowserEnv("http://localhost:5173/runs/r1");
+  setStudioView("simple");
+
+  const project: Project = {
+    id: "p1",
+    slug: "p1",
+    name: "P1",
+    description: null,
+    created_by: "dev",
+    created_at: "2026-01-01T00:00:00Z",
+    role: "operator",
+  };
+  const { attempt, runDetail, monitoring } = makePollingFixtures("COMPLETED", "COMPLETED", "complete");
+
+  const fetchStub = stubFetch((input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const headers = init?.headers as Record<string, string> | undefined;
+    if (headers?.Accept === "text/event-stream") {
+      return new Response('event: terminal\ndata: {"state":"COMPLETED"}\n\n', {
+        status: 200,
+        headers: { "Content-Type": "text/event-stream" },
+      });
+    }
+    if (url.includes("/monitoring")) {
+      return jsonResponse(url.includes("attempt_id=a0") ? { ...monitoring, historical: true } : monitoring);
+    }
+    if (url.includes("/state")) {
+      return jsonResponse({
+        state: "COMPLETED",
+        execution_state: "COMPLETED",
+        numerical_state: "MEASURED",
+        publication_state: "PUBLISHED",
+        physical_review: "UNREVIEWED",
+        revision: 3,
+        allowed_actions: ["retry"],
+      });
+    }
+    if (url.includes("/logs")) {
+      return jsonResponse({ stream: "both", data: "finished\n", offset: 0, next_offset: 9, updated_at: 1_700_000_000 });
+    }
+    if (url.includes("/events")) return jsonResponse({ run_id: "r1", events: [] });
+    if (url.includes("/artifacts")) return jsonResponse({ artifacts: [] });
+    if (url.includes("/runs/r1")) return jsonResponse(runDetail);
+    if (url.includes("/runs")) return jsonResponse({ runs: [runDetail], total: 1, next_cursor: null });
+    if (url.includes("/projects")) return jsonResponse({ projects: [project] });
+    return jsonResponse({});
+  });
+
+  try {
+    // 1. Full RunScreen (with RunsRail + RunMonitor) on a terminal run
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["projects", "dev"], { projects: [project] });
+    const mounted = await mountWithQuery(
+      <ProjectProvider>
+        <RunScreen runId="r1" />
+      </ProjectProvider>,
+      qc,
+    );
+    await flushMicrotasks(12);
+    // Allow RunsRail and RunMonitor (mounted once run.data resolves) to complete initial fetches
+    await advanceTimers((ms) => t.mock.timers.tick(ms), 500, 500);
+    await flushMicrotasks(6);
+
+    assert.ok(mounted.container.textContent.includes("Run finished"));
+    assert.ok(!mounted.container.textContent.includes("Following every 2.5s"));
+
+    const callsAfterInitial = fetchStub.calls.length;
+    await advanceTimers((ms) => t.mock.timers.tick(ms), 60_000, 500);
+    assert.equal(fetchStub.calls.length - callsAfterInitial, 0);
+    await mounted.unmount();
+
+    // 2. Standalone RunMonitor on terminal run: zero fetches and zero idle re-renders over 60s
+    let renders = 0;
+    const monQc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const mountedMon = await mountWithQuery(
+      <Profiler
+        id="terminal-monitor"
+        onRender={() => {
+          renders += 1;
+        }}
+      >
+        <RunMonitor projectId="p1" runId="r1" attempts={[attempt]} attemptId="" onAttempt={() => {}} active={false} />
+      </Profiler>,
+      monQc,
+    );
+    await flushMicrotasks(10);
+    await advanceTimers((ms) => t.mock.timers.tick(ms), 10, 10);
+    const monCallsAfterInitial = fetchStub.calls.length;
+    const rendersAfterInitial = renders;
+    await advanceTimers((ms) => t.mock.timers.tick(ms), 60_000, 1_000);
+    assert.equal(fetchStub.calls.length - monCallsAfterInitial, 0);
+    assert.equal(renders - rendersAfterInitial, 0);
+    await mountedMon.unmount();
+
+    // 3. Historical snapshot in RunMonitor stops polling and clock ticks even if active=true
+    const histFixtures = makePollingFixtures("RUNNING", "COMPLETED", "complete", true);
+    let histRenders = 0;
+    const histQc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    histQc.setQueryData(["run-monitoring", "p1", "r1", "a0"], histFixtures.monitoring);
+    const mountedHist = await mountWithQuery(
+      <Profiler
+        id="historical-monitor"
+        onRender={() => {
+          histRenders += 1;
+        }}
+      >
+        <RunMonitor
+          projectId="p1"
+          runId="r1"
+          attempts={[histFixtures.attempt]}
+          attemptId="a0"
+          onAttempt={() => {}}
+          active
+        />
+      </Profiler>,
+      histQc,
+    );
+    await flushMicrotasks(10);
+    await advanceTimers((ms) => t.mock.timers.tick(ms), 10, 10);
+    const histCallsAfterInitial = fetchStub.calls.length;
+    const histRendersAfterInitial = histRenders;
+    await advanceTimers((ms) => t.mock.timers.tick(ms), 15_000, 1_000);
+    assert.equal(fetchStub.calls.length - histCallsAfterInitial, 0);
+    assert.equal(histRenders - histRendersAfterInitial, 0);
+    await mountedHist.unmount();
+
+    // 4. ActiveRuns stops polling when all loaded runs are terminal
+    const activeRunsQc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    activeRunsQc.setQueryData(["projects", "dev"], { projects: [project] });
+    const mountedActiveRuns = await mountWithQuery(
+      <ProjectProvider>
+        <ActiveRuns />
+      </ProjectProvider>,
+      activeRunsQc,
+    );
+    await flushMicrotasks(10);
+    await advanceTimers((ms) => t.mock.timers.tick(ms), 10, 10);
+    const activeRunsCallsAfterInitial = fetchStub.calls.length;
+    await advanceTimers((ms) => t.mock.timers.tick(ms), 20_000, 1_000);
+    assert.equal(fetchStub.calls.length - activeRunsCallsAfterInitial, 0);
+    await mountedActiveRuns.unmount();
+  } finally {
+    fetchStub.restore();
+    env.restore();
+    t.mock.timers.reset();
+  }
+});
+
+test("active runs poll on schedule and terminal runs resume polling after operator invalidation", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout", "setInterval", "Date"], now: 1_700_000_000_000 });
+  const env = installBrowserEnv("http://localhost:5173/runs/r1");
+  setStudioView("simple");
+
+  const project: Project = {
+    id: "p1",
+    slug: "p1",
+    name: "P1",
+    description: null,
+    created_by: "dev",
+    created_at: "2026-01-01T00:00:00Z",
+    role: "operator",
+  };
+
+  let currentRunState = "RUNNING";
+  let currentAttemptState = "RUNNING";
+  let currentStageState = "running";
+  let generatedAt = 1_700_000_000;
+
+  const fetchStub = stubFetch((input, init) => {
+    const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+    const headers = init?.headers as Record<string, string> | undefined;
+    if (headers?.Accept === "text/event-stream") {
+      return new Response("", { status: 200, headers: { "Content-Type": "text/event-stream" } });
+    }
+    const { runDetail, monitoring } = makePollingFixtures(currentRunState, currentAttemptState, currentStageState);
+    monitoring.generated_at = generatedAt;
+    if (url.includes("/monitoring")) return jsonResponse(monitoring);
+    if (url.includes("/state")) {
+      return jsonResponse({
+        state: currentRunState,
+        execution_state: currentRunState,
+        numerical_state: "UNMEASURED",
+        publication_state: "UNPUBLISHED",
+        physical_review: "UNREVIEWED",
+        revision: 4,
+        allowed_actions: currentRunState === "RUNNING" ? ["stop"] : ["retry"],
+      });
+    }
+    if (url.includes("/logs")) {
+      return jsonResponse({
+        stream: "both",
+        data: "working...\n",
+        offset: 0,
+        next_offset: 11,
+        updated_at: generatedAt,
+      });
+    }
+    if (url.includes("/events")) return jsonResponse({ run_id: "r1", events: [] });
+    if (url.includes("/artifacts")) return jsonResponse({ artifacts: [] });
+    if (url.includes("/runs/r1")) return jsonResponse(runDetail);
+    if (url.includes("/runs")) return jsonResponse({ runs: [runDetail], total: 1, next_cursor: null });
+    if (url.includes("/projects")) return jsonResponse({ projects: [project] });
+    return jsonResponse({});
+  });
+
+  try {
+    // 1. Active run polls all 6 queries on schedule
+    const qc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    qc.setQueryData(["projects", "dev"], { projects: [project] });
+    const mounted = await mountWithQuery(
+      <ProjectProvider>
+        <RunScreen runId="r1" />
+      </ProjectProvider>,
+      qc,
+    );
+    await flushMicrotasks(12);
+    await advanceTimers((ms) => t.mock.timers.tick(ms), 500, 500);
+    await flushMicrotasks(6);
+
+    assert.ok(mounted.container.textContent.includes("Following every 2.5s"));
+
+    const callsBeforeActiveWindow = fetchStub.calls.length;
+    await advanceTimers((ms) => t.mock.timers.tick(ms), 12_000, 500);
+    const activeCalls = fetchStub.calls.slice(callsBeforeActiveWindow).map((c) => c.url);
+    assert.ok(activeCalls.some((u) => u.includes("/runs/r1/state")));
+    assert.ok(activeCalls.some((u) => u.includes("/runs/r1/logs")));
+    assert.ok(activeCalls.some((u) => u.includes("/runs/r1/monitoring")));
+    assert.ok(activeCalls.some((u) => u.includes("/artifacts")));
+    assert.ok(activeCalls.some((u) => /\/runs\/r1(\?|$)/.test(u)));
+    assert.ok(activeCalls.some((u) => /\/runs(\?|$)/.test(u)));
+    await mounted.unmount();
+
+    // 2. Active RunMonitor ticks 1 Hz clock, then stops ticking and syncs clock when becoming terminal
+    let monitorRenders = 0;
+    const { attempt } = makePollingFixtures("RUNNING", "RUNNING", "running");
+    const monQc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    const mountedMon = await mountWithQuery(
+      <Profiler
+        id="active-monitor"
+        onRender={() => {
+          monitorRenders += 1;
+        }}
+      >
+        <RunMonitor projectId="p1" runId="r1" attempts={[attempt]} attemptId="" onAttempt={() => {}} active />
+      </Profiler>,
+      monQc,
+    );
+    await flushMicrotasks(10);
+    const rendersBeforeTicks = monitorRenders;
+    await advanceTimers((ms) => t.mock.timers.tick(ms), 5_000, 1_000);
+    assert.ok(monitorRenders - rendersBeforeTicks >= 5);
+
+    // Transition to terminal and update generated_at
+    currentRunState = "COMPLETED";
+    currentAttemptState = "COMPLETED";
+    currentStageState = "complete";
+    generatedAt = 1_700_000_020;
+    const { attempt: doneAttempt } = makePollingFixtures("COMPLETED", "COMPLETED", "complete");
+    await mountedMon.rerender(
+      <Profiler
+        id="active-monitor"
+        onRender={() => {
+          monitorRenders += 1;
+        }}
+      >
+        <RunMonitor
+          projectId="p1"
+          runId="r1"
+          attempts={[doneAttempt]}
+          attemptId=""
+          onAttempt={() => {}}
+          active={false}
+        />
+      </Profiler>,
+    );
+    await flushMicrotasks(6);
+    const rendersAfterStop = monitorRenders;
+    await advanceTimers((ms) => t.mock.timers.tick(ms), 10_000, 1_000);
+    assert.equal(monitorRenders - rendersAfterStop, 0);
+    await mountedMon.unmount();
+
+    // 3. Terminal run resumes polling after operator action invalidates run and run-state
+    currentRunState = "FAILED";
+    currentAttemptState = "FAILED";
+    currentStageState = "failed";
+    const resumeQc = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    resumeQc.setQueryData(["projects", "dev"], { projects: [project] });
+    const mountedResume = await mountWithQuery(
+      <ProjectProvider>
+        <RunScreen runId="r1" />
+      </ProjectProvider>,
+      resumeQc,
+    );
+    await flushMicrotasks(12);
+    await advanceTimers((ms) => t.mock.timers.tick(ms), 500, 500);
+    await flushMicrotasks(6);
+
+    const callsWhileFailed = fetchStub.calls.length;
+    await advanceTimers((ms) => t.mock.timers.tick(ms), 10_000, 500);
+    assert.equal(fetchStub.calls.length - callsWhileFailed, 0);
+
+    // Simulate operator retry transitioning backend state to RUNNING and invalidating run + run-state
+    currentRunState = "RUNNING";
+    currentAttemptState = "RUNNING";
+    currentStageState = "running";
+    await act(async () => {
+      await Promise.all([
+        resumeQc.invalidateQueries({ queryKey: ["run", "p1", "r1"] }),
+        resumeQc.invalidateQueries({ queryKey: ["run-state", "p1", "r1"] }),
+      ]);
+    });
+    await flushMicrotasks(10);
+
+    const callsAfterResume = fetchStub.calls.length;
+    await advanceTimers((ms) => t.mock.timers.tick(ms), 10_000, 500);
+    const resumedCalls = fetchStub.calls.slice(callsAfterResume).map((c) => c.url);
+    assert.ok(resumedCalls.some((u) => u.includes("/runs/r1/state")));
+    assert.ok(resumedCalls.some((u) => u.includes("/runs/r1/logs")));
+    assert.ok(resumedCalls.some((u) => u.includes("/runs/r1/monitoring")));
+    assert.ok(resumedCalls.some((u) => u.includes("/artifacts")));
+    assert.ok(resumedCalls.some((u) => /\/runs\/r1(\?|$)/.test(u)));
+    await mountedResume.unmount();
+  } finally {
+    fetchStub.restore();
+    env.restore();
+    t.mock.timers.reset();
+  }
+});
+
+test("RunsScreen and RunScreen render populated, failed, artifacts, and operator-action states", () => {
+  const env = installBrowserEnv("http://localhost:5173/runs");
+  setStudioView("expert");
+  const project: Project = {
+    id: "p1",
+    slug: "p1",
+    name: "P1",
+    description: null,
+    created_by: "dev",
+    created_at: "2026-01-01T00:00:00Z",
+    role: "operator",
+  };
+  try {
+    const { runDetail, monitoring } = makePollingFixtures("COMPLETED", "COMPLETED", "complete");
+    const failedDetail = {
+      ...runDetail,
+      id: "r2",
+      name: "Failed Run",
+      state: "FAILED",
+      execution_state: "FAILED",
+      numerical_state: "UNMEASURED",
+      publication_state: "UNPUBLISHED",
+      allowed_actions: ["retry", "resume", "stage", "cancel"],
+      resume_parameters: { sweeps: { type: "integer", description: "Sweeps" } },
+      stage_operations: ["wf.field"],
+      stage_parameters: { "wf.field": { sweeps: { type: "integer", description: "Sweeps" } } },
+      actions: [
+        {
+          id: "act1",
+          action: "retry",
+          state: "ACCEPTED",
+          result: null,
+          created_by: "dev",
+          created_at: "2026-01-01T00:01:00Z",
+        },
+      ],
+    };
+
+    const runsQc = makeQueryClient();
+    runsQc.setQueryData(["projects", "dev"], { projects: [project] });
+    runsQc.setQueryData(["runs", "p1", "", ""], {
+      runs: [runDetail, failedDetail],
+      total: 2,
+      next_cursor: null,
+    });
+    const runsHtml = renderWithQuery(
+      <ProjectProvider>
+        <RunsScreen />
+      </ProjectProvider>,
+      runsQc,
+    );
+    assert.ok(runsHtml.includes("Test Run"));
+    assert.ok(runsHtml.includes("Failed Run"));
+    assert.ok(runsHtml.includes("Auto-refresh · 4s"));
+
+    const emptyRunsQc = makeQueryClient();
+    emptyRunsQc.setQueryData(["projects", "dev"], { projects: [project] });
+    emptyRunsQc.setQueryData(["runs", "p1", "", ""], { runs: [], total: 0, next_cursor: null });
+    assert.ok(
+      renderWithQuery(
+        <ProjectProvider>
+          <RunsScreen embedded />
+        </ProjectProvider>,
+        emptyRunsQc,
+      ).includes("No runs match this filter"),
+    );
+
+    const runQc = makeQueryClient();
+    runQc.setQueryData(["projects", "dev"], { projects: [project] });
+    runQc.setQueryData(["run", "p1", "r2"], failedDetail);
+    runQc.setQueryData(["run-state", "p1", "r2"], {
+      state: "FAILED",
+      execution_state: "FAILED",
+      numerical_state: "UNMEASURED",
+      publication_state: "UNPUBLISHED",
+      physical_review: "UNREVIEWED",
+      revision: 3,
+      allowed_actions: ["retry", "resume", "stage", "cancel"],
+    });
+    runQc.setQueryData(["run-events", "p1", "r2"], {
+      run_id: "r2",
+      events: [{ id: 1, type: "run.failed", payload: { reason: "oom" }, created_at: "2026-01-01T00:02:00Z" }],
+    });
+    runQc.setQueryData(["run-logs", "p1", "r2", "both", ""], {
+      stream: "both",
+      data: "[prepare] Lasagna grad_mag: chunks 1/2\n",
+      offset: 0,
+      next_offset: 39,
+      updated_at: 1_700_000_000,
+    });
+    runQc.setQueryData(["run-artifacts", "p1", "r2"], {
+      artifacts: [
+        {
+          id: "art1",
+          kind: "field_zarr",
+          relative_path: "out/field.zarr",
+          bytes: 4096,
+          verified: true,
+          raw_preserved: true,
+        },
+      ],
+    });
+    runQc.setQueryData(["run-monitoring", "p1", "r2", ""], monitoring);
+    const failedRunHtml = renderWithQuery(
+      <ProjectProvider>
+        <RunScreen runId="r2" />
+      </ProjectProvider>,
+      runQc,
+    );
+    assert.ok(failedRunHtml.includes("Execution failed"));
+    assert.ok(failedRunHtml.includes("field.zarr"));
+    assert.ok(failedRunHtml.includes("Continue or change this run"));
+    assert.ok(failedRunHtml.includes("Run finished"));
+
+    const continueQc = makeQueryClient();
+    continueQc.setQueryData(["projects", "dev"], { projects: [project] });
+    continueQc.setQueryData(["run", "p1", "r3"], {
+      ...runDetail,
+      id: "r3",
+      name: "Paused Field Run",
+      state: "PAUSED",
+      allowed_actions: ["resume"],
+    });
+    continueQc.setQueryData(["run-state", "p1", "r3"], {
+      state: "PAUSED",
+      execution_state: "PAUSED",
+      numerical_state: "MEASURED",
+      publication_state: "UNPUBLISHED",
+      physical_review: "UNREVIEWED",
+      revision: 4,
+      allowed_actions: ["resume"],
+    });
+    continueQc.setQueryData(["run-monitoring", "p1", "r3", ""], {
+      ...monitoring,
+      generated_at: Date.now() / 1000,
+      stages: [
+        {
+          id: "field",
+          label: "Field",
+          state: "complete",
+          mode: "normal",
+          seconds: 50,
+          detail: "done",
+          counters: {},
+          field_monitor: makeFieldMonitor({
+            result: {
+              execution_finished: true,
+              global_converged: false,
+              ready: false,
+              completed_sweeps: 2,
+              sweep_budget: 2,
+              completed_solves: 20,
+              blocks_per_sweep: 10,
+              continuation: { available: true, max_total: 100, reason: null },
+              specs: [],
+            },
+          }),
+        },
+      ],
+    });
+    const continueHtml = renderWithQuery(
+      <ProjectProvider>
+        <RunScreen runId="r3" />
+      </ProjectProvider>,
+      continueQc,
+    );
+    assert.ok(continueHtml.includes("Continue from the saved field checkpoint"));
+    assert.ok(continueHtml.includes("Run additional sweeps"));
   } finally {
     env.restore();
   }

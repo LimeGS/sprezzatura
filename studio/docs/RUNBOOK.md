@@ -102,10 +102,10 @@ Worker container settings:
 | `STUDIO_WORKER_CONTAINER_GPUS` | `all` (compose, `local_stack.sh`) | value for `--gpus`; Studio always runs CUDA |
 | `STUDIO_WORKER_CONTAINER_USER` | `1000:1000` | uid:gid of job containers |
 | `STUDIO_WORKER_CONTAINER_MEMORY` / `_MEMORY_SWAP` | no limit | Docker `--memory` / `--memory-swap` for each job, e.g. `21g` / `64g` |
-| `STUDIO_WORKER_CONTAINER_NETWORK` | `host` | job network |
+| `STUDIO_WORKER_CONTAINER_NETWORK` | `none` | job network |
 
 Each attempt also mounts its workspace and output read-write, and
-`STUDIO_DATA_ROOT`, `WINDING_CT_ROOTS` and absolute argument paths read-only.
+`WINDING_CT_ROOTS` and absolute argument paths read-only.
 STOP/force-stop use `docker kill` on `studio-attempt-<id>`; a restarted worker
 kills containers labelled with its name. Native SLIM requires the candidate CLI, a working FP64 CUDA device, CuPy and cuDSS. The
 science service runs a small solve. Before launching the CLI, the worker checks the

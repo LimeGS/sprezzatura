@@ -1,4 +1,4 @@
-# Private GPU checks
+# Self-hosted GPU checks
 
 For the current engine, start with the
 [single-GPU smoke test](../tutorials/native-gpu.md) and review the
@@ -134,9 +134,9 @@ Complete the [host setup and preflight](ci-runner.md) before enabling the full s
 Use the `gpu-1` and `sprezzatura-ci` labels and set the repository variable
 `SPREZZATURA_CI_READY` to `true` only after setup.
 
-From Actions, select **Private GPU qualification**, choose `main` and enter
+From Actions, select **GPU qualification**, choose `main` and enter
 the full reviewed main SHA. The [workflow](../../.github/workflows/gpu-qualification.yml)
-runs only on manual dispatch for private `LimeGS/sprezzatura` on `main` at
+runs only on manual dispatch for `LimeGS/sprezzatura` on `main` at
 the matching revision. The job has a 120-minute timeout. A skipped job is unqualified.
 
 Leave `multi_gpu` clear to run only `test-cuda` on GPU 0. This leaves GPU 1

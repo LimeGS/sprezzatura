@@ -3,7 +3,7 @@
 **Historical.** Each entry applies to its own revision. See the
 [current status](STATUS.md) for the candidate and open checks.
 
-**Private candidate. P00 and the P02 import are closed for this cut.**
+**Historical candidate snapshot. P00 and the P02 import are closed for this cut.**
 P01 is the first incomplete qualification gate. The full release remains open.
 
 ## OpenCode workflow · 17 December 2026
@@ -336,7 +336,7 @@ byte-identical. On this Linux x86-64 CPU VM, local checks verify `make check-fas
 parsing, Release C++20 builds (`WF_WORKFLOW=OFF` and `WF_WORKFLOW=ON`), CTest (12 pilot and 86 workflow cases),
 the rational/Schwarz pilot oracles (`make verify-pilot`), and Python-free
 `package-cpp.sh` packaging. Doxygen (`make docs-check`), Lean proofs, GPU jobs,
-and isolated qualification remain open for `gpu-1` and release runners.
+and isolated qualification remain open for the self-hosted GPU runner and release runners.
 
 ## Stored field residual · 15 December 2026
 
@@ -410,7 +410,7 @@ receipts and that both paths reject a changed field mask.
 `winding-field scroll plan` now infers winding-surface once per scroll by default (`--winding-inference scroll`). One window grid on the field lattice serves every field tile. The GPU reduces each window to field nodes, so a window archive holds about 1.5 MB instead of about 550 MB. Global tile signs go into `winding_tiles.json`, turned outward like the merge's anchor. `--winding-inference tile` keeps the old route.
 `sprezzatura winding` runs the same grid natively: read threads, air windows, one model worker per device on a private socket, resumable records, layer-by-layer sign synchronisation. The [guide](../guides/field/native-winding.md) describes it. `stream_worker.hpp` now holds the worker transport and channel of both streams.
 [Contract C-SDK-021](../specs/sdk.md#c-sdk-021-streamed-whole-scroll-winding-surface-inference) adds eight requirements. A Linux x86-64 Release build passed 85 CTest cases. At that revision, only resident grids imported reduced tiles. See the current disk profile above.
-On gpu-1 (GTX 1660, windows of 96), a 175A box of 4 field tiles took 1,763 s of inference on each of 2 GPUs and 3.0 GB of disk in the Python scroll route, against about 0.16 windows per second and 48 GB per tile in the tile route. The comparison of the two fields is pending. No production GPU measured either route. On the same box the native command wrote tile archives bit-identical to the Python route at 0.67 windows per second, and the merged field differed by a mean |ΔW| of 2.3e-5.
+On a Linux test host (GTX 1660, windows of 96), a 175A box of 4 field tiles took 1,763 s of inference on each of 2 GPUs and 3.0 GB of disk in the Python scroll route, against about 0.16 windows per second and 48 GB per tile in the tile route. The comparison of the two fields is pending. No production GPU measured either route. On the same box the native command wrote tile archives bit-identical to the Python route at 0.67 windows per second, and the merged field differed by a mean |ΔW| of 2.3e-5.
 
 ## Native model worker · 15 December 2026
 

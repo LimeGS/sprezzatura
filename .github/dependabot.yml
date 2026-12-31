@@ -1,0 +1,56 @@
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    groups:
+      actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: npm
+    directory: /studio/apps/web
+    schedule:
+      interval: weekly
+    groups:
+      studio-web:
+        patterns:
+          - "*"
+
+  - package-ecosystem: npm
+    directory: /tools/docs-ui
+    schedule:
+      interval: weekly
+    groups:
+      docs-ui:
+        patterns:
+          - "*"
+
+  - package-ecosystem: pip
+    directory: /studio
+    schedule:
+      interval: weekly
+    groups:
+      studio-python:
+        patterns:
+          - "*"
+
+  - package-ecosystem: pip
+    directory: /python/sprezzatura
+    schedule:
+      interval: weekly
+    groups:
+      python-sdk:
+        patterns:
+          - "*"
+
+  - package-ecosystem: docker
+    directory: /apps/native
+    schedule:
+      interval: weekly
+
+  - package-ecosystem: docker
+    directory: /studio/deploy
+    schedule:
+      interval: weekly

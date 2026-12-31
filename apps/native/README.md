@@ -1,6 +1,6 @@
 # Sprezzatura C++20
 
-This private development build processes calibrated CT and frozen predictions.
+This open-source C++20 engine processes calibrated CT and frozen predictions.
 Classical CT and frozen inputs need no inference provider.
 
 ## Build from source
@@ -67,5 +67,5 @@ Paths start at the archive or repository root.
 
 Keep all component notices. This distribution contains the standalone
 scientific workflow. The complete application and historical references
-remain in the private integration repository. Real-volume equivalence,
+remain in the repository. Real-volume equivalence,
 physical interpretation and GPU qualification remain open.

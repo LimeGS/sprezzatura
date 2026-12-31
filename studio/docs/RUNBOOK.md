@@ -420,7 +420,7 @@ pins protect resources. Review the preview before applying.
 | `IMPORT_OUTSIDE_ROOTS` | `STUDIO_IMPORT_ROOTS`; use `copy`/`upload` or add the root |
 | contract check fails | CLI checkout moved or is dirty; review the diff, then re-freeze |
 | worker cannot execute CLI | allowlist env, executable existence, Python module path |
-| clone/download returns404 | private repository access; verify Git credentials, never embed a token in a URL |
+| clone/download returns404 | repository URL, network access or Git credentials; never embed a token in a URL |
 | quick installer rejects host | use Ubuntu24.04 x86_64 with Node22/npm, or the documented Docker path |
 | build/frontend unavailable | inspect npm output, build `apps/web`, check `STUDIO_WEB_ROOT` |
 | installer refuses existing directory/environment | inspect ownership and original error; do not reset edits or delete data to bypass it |

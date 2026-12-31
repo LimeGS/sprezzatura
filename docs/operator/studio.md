@@ -5,7 +5,7 @@ This walkthrough uses the synthetic session from the [CPU exercise](first-sheet.
 
 ## Before you start
 
-Select a private evaluation project. You need permission to import resources and start jobs.
+Select an isolated evaluation project. You need permission to import resources and start jobs.
 The administrator can use the [Studio runbook](../guides/studio/runbook.md) to start the local services.
 If you cannot find **C++ engine**, ask the administrator about the deployment.
 Historical workflow screens have a different contract.

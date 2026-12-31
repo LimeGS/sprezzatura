@@ -168,7 +168,7 @@
       ]
     },
     "entry": "docs/README.md",
-    "scope": "Controlled English for the private research build. ASD-STE100 Issue 9 is an editorial model. No conformity claim.",
+    "scope": "Controlled English for the public research repository. ASD-STE100 Issue 9 is an editorial model. No conformity claim.",
     "navigation": {
       "sections": 8,
       "stage_pages": 9,
@@ -1486,9 +1486,9 @@
         "observed_nodes": 491144,
         "iterations": 3658,
         "maxiter": 4000,
-        "rtol": 1e-10,
-        "streamed_relative": 9.885109609013035e-11,
-        "independent_relative": 9.885109612165553e-11,
+        "rtol": 1E-10,
+        "streamed_relative": 9.885109609013035E-11,
+        "independent_relative": 9.885109612165553E-11,
         "max_anchor_error": 0
       },
       "fresh_inference_repeat": "IDENTICAL_TILES_MANIFEST_FIELD_MASK_SAME_SERVER",
@@ -1551,7 +1551,7 @@
             "dtype": "float64",
             "iterations": 4000,
             "maxiter": 4000,
-            "rtol": 1e-10,
+            "rtol": 1E-10,
             "residual": 0.024102769326492662,
             "scale": 153.69157756324373,
             "relative": 0.00015682557046155915,
@@ -1568,9 +1568,9 @@
             "dtype": "float64",
             "iterations": 9315,
             "maxiter": 12000,
-            "rtol": 1e-10,
-            "streamed_relative": 9.943438978595208e-11,
-            "independent_relative": 9.943438979040444e-11,
+            "rtol": 1E-10,
+            "streamed_relative": 9.943438978595208E-11,
+            "independent_relative": 9.943438979040444E-11,
             "max_anchor_error": 0,
             "solver_converged": true,
             "verification_converged": true
@@ -1578,7 +1578,7 @@
           "pair_errors": {
             "scope": "DEVELOPMENT_ONLY_NOMINAL_TURNS",
             "independent_pairs_checked": 979,
-            "max_phase_recalculation_difference": 5.3295041990697456e-15,
+            "max_phase_recalculation_difference": 5.3295041990697456E-15,
             "relative_collections": 2,
             "relative_underestimated": 7,
             "relative_median_lower_abs": 1.689229557038621,
@@ -1600,7 +1600,7 @@
               0.5517464337190349,
               0.718447361999107
             ],
-            "residual_norm_including_gauge_node": 1.531674743907461e-08,
+            "residual_norm_including_gauge_node": 1.531674743907461E-8,
             "estimated_iteration_error_upper_turns": 0.016,
             "median_error_pair": {
               "annotated_turns": 3,
@@ -1711,7 +1711,7 @@
       "native_source": "195176c687c3d6e45f92d9943adb70adb5268b0f",
       "synthetic_controls": {
         "backend": "CPU_FP64_CONSENSUS_WITH_TEST_TARGETS",
-        "tolerance_turns": 1e-12,
+        "tolerance_turns": 1E-12,
         "gap_record_sha256": "fc906c4e1b465b68b887920bc602fc0a99c2c04d72753086095018189ccf06d3",
         "gap_counts": [
           [
@@ -1723,7 +1723,7 @@
             1
           ]
         ],
-        "max_visible_residual_turns": 5.329070518200751e-15,
+        "max_visible_residual_turns": 5.329070518200751E-15,
         "contrast_record_sha256": "015b465c5236d5ecdbec58953ecda731852e2174fcdef4e85e1d21a81be61848",
         "known_path_variants": 8,
         "contrasts_per_variant": 24,
@@ -1732,7 +1732,7 @@
           2
         ],
         "contradictions_with_restored_connections": 16,
-        "max_error_against_expected_turns": 1.3322676295501878e-15
+        "max_error_against_expected_turns": 1.3322676295501878E-15
       },
       "synthetic_fit": {
         "source": "benchmarks/turns.cpp",
@@ -1746,10 +1746,10 @@
         "handedness_supplied": true,
         "edge_weights": [
           0.0001,
-          1e-06,
-          1e-08
+          0.000001,
+          1E-8
         ],
-        "max_relative_residual_allowed": 1e-10,
+        "max_relative_residual_allowed": 1E-10,
         "max_range_allowed_turns": 0.1,
         "development_cases_passed": 6,
         "development_max_range_turns_hv": [
@@ -1930,7 +1930,7 @@
         ],
         "noisy_max_separation_error_turns": 0.0575360120917,
         "noisy_min_increment_turns": 0.000790718017093,
-        "noisy_max_relative_residual": 3.2589971941e-13,
+        "noisy_max_relative_residual": 3.2589971941E-13,
         "first_rank_check_inconclusive_of_32": 4,
         "subset_certificates_of_4": 4,
         "contrasts_per_design": 3072,
@@ -2016,7 +2016,7 @@
             32,
             33
           ],
-          "max_reference_difference": 7.513087374455552e-15,
+          "max_reference_difference": 7.513087374455552E-15,
           "local_contrast_screen": "PASS",
           "blind_acceptance_evidence": false,
           "used_in_fit": false
@@ -2066,8 +2066,8 @@
             }
           ],
           "numerical_passes_of_54": 0,
-          "max_relative_residual": 2.3832364965887453e-14,
-          "max_uniform_recheck_difference": 2.157973777970612e-13,
+          "max_relative_residual": 2.3832364965887453E-14,
+          "max_uniform_recheck_difference": 2.157973777970612E-13,
           "matched_sector_flags_of_1296": 1296,
           "larger_sample_net_turns_min_max": [
             -0.10081215730363424,
@@ -2096,7 +2096,7 @@
           "manifest_sha256": "4a6be4796d16d5feaad4cf05c87db7d5d26556a82f7e4ea0b305c74e40b2e9ba",
           "summary_sha256": "9ed35e598a5926ed91e70e18c76c643c22eac29710189a0abc683cd0bcf2b5c2",
           "comparisons_including_two_saved_baselines": 14,
-          "max_relative_residual": 3.028134629204082e-14,
+          "max_relative_residual": 3.028134629204082E-14,
           "variants": [
             "long",
             "H",
@@ -2145,7 +2145,7 @@
             "V",
             "H_BELOW_ONE_NET_TURN"
           ],
-          "max_relative_directional_imbalance": 5.1254228223945e-15,
+          "max_relative_directional_imbalance": 5.1254228223945E-15,
           "used_held_trajectories": false,
           "blind_acceptance_evidence": false
         },
@@ -2166,9 +2166,9 @@
             33.75,
             56.25
           ],
-          "max_relative_stationarity": 2.386972932281832e-14,
-          "max_rechecked_equality_error": 8.218350045635647e-14,
-          "max_arc_metric_difference": 5.026578112077296e-14,
+          "max_relative_stationarity": 2.386972932281832E-14,
+          "max_rechecked_equality_error": 8.218350045635647E-14,
+          "max_arc_metric_difference": 5.026578112077296E-14,
           "additional_errors_turns_min_max": [
             0.1443692786988348,
             0.5363204162609432
@@ -2201,9 +2201,9 @@
             0
           ],
           "long_h_vertex_weight_multiplier": 10000,
-          "max_relative_stationarity": 1.360337591599267e-14,
-          "max_rechecked_equality_error": 2.835589835853414e-14,
-          "max_arc_metric_difference": 1.74275669409692e-14,
+          "max_relative_stationarity": 1.360337591599267E-14,
+          "max_rechecked_equality_error": 2.835589835853414E-14,
+          "max_arc_metric_difference": 1.74275669409692E-14,
           "max_long_arc_range": 0.0143467066562214,
           "max_additional_return_error": 0.00456577981062356,
           "nonpositive_of_256_by_shift_and_arc": [
@@ -2460,8 +2460,8 @@
             0
           ],
           "final_eq_error": [
-            7.771561172376096e-16,
-            3.3306690738754696e-16
+            7.771561172376096E-16,
+            3.3306690738754696E-16
           ],
           "final_field_training": "INCONCLUSIVE",
           "conclusion": "first coarse-grid cover fit failed to converge within 16384 polish sweeps",
@@ -2495,8 +2495,8 @@
             1416
           ],
           "trilinear_independent_stationary": [
-            1.05063967594198e-11,
-            1.023170612804498e-11
+            1.05063967594198E-11,
+            1.023170612804498E-11
           ],
           "trilinear_peak_rss_mib": [
             8682.00390625,
@@ -2538,8 +2538,8 @@
             "ABSTAIN_REG_FILL_ONLY",
             "ABSTAIN_REG_FILL_ONLY"
           ],
-          "trilinear_crop_m0_rel_ind": 9.880415241345495e-12,
-          "bspline_huber_crop_m0_rel_ind": 9.741805842355637e-12,
+          "trilinear_crop_m0_rel_ind": 9.880415241345495E-12,
+          "bspline_huber_crop_m0_rel_ind": 9.741805842355637E-12,
           "physical_acceptance": false,
           "outcome": "NEGATIVE_OUTLIER_TAIL_NOT_CUT",
           "huber_outer0_frac_v_down_mode0": 0.0,
@@ -2576,8 +2576,8 @@
             1394
           ],
           "independent_residual": [
-            2.000079477980806e-13,
-            2.007018014685494e-13
+            2.000079477980806E-13,
+            2.007018014685494E-13
           ],
           "peak_rss_mib": [
             11623.75,
@@ -2587,7 +2587,7 @@
             4102.68359375,
             4086.66015625
           ],
-          "crop_10x10_equivalence_rel_ind": 9.741806283380642e-12,
+          "crop_10x10_equivalence_rel_ind": 9.741806283380642E-12,
           "crop_10x10_equivalence_val_h_max": 0.0002218274258091457,
           "seen_w_span_turns": [
             2.859891722763443,
@@ -2706,8 +2706,8 @@
             1001
           ],
           "independent_residual": [
-            5.180724932737483e-13,
-            5.132781264291777e-13
+            5.180724932737483E-13,
+            5.132781264291777E-13
           ],
           "peak_rss_mib": [
             13140.0703125,
@@ -2717,7 +2717,7 @@
             2113.68359375,
             2114.8125
           ],
-          "crop_10x10_equivalence_rel_ind": 9.643071460062939e-12,
+          "crop_10x10_equivalence_rel_ind": 9.643071460062939E-12,
           "crop_10x10_equivalence_val_h_max": 0.0002218275379711754,
           "seen_w_span_turns": [
             0.7430008794809575,
@@ -2813,8 +2813,8 @@
             194
           ],
           "independent_residual": [
-            2.3889436596459e-11,
-            2.399458905138451e-11
+            2.3889436596459E-11,
+            2.399458905138451E-11
           ],
           "peak_rss_mb": [
             3560.93359375,
@@ -2892,8 +2892,8 @@
             303
           ],
           "independent_residual": [
-            8.978228863820057e-12,
-            9.041738277504604e-12
+            8.978228863820057E-12,
+            9.041738277504604E-12
           ],
           "seen_coeffs": [
             578769,
@@ -2903,7 +2903,7 @@
             0.0980213131562555,
             0.09789429186647115
           ],
-          "crop_10x10_equivalence_rel_ind": 6.038847133412659e-12,
+          "crop_10x10_equivalence_rel_ind": 6.038847133412659E-12,
           "crop_10x10_equivalence_val_h_max": 0.0002218279977324947,
           "val_h_strict_sup_count": [
             71,
@@ -3002,8 +3002,8 @@
           ],
           "nodes": 436600,
           "independent_residual": [
-            1.123957009772548e-14,
-            1.141745400728783e-14
+            1.123957009772548E-14,
+            1.141745400728783E-14
           ],
           "val_h_count": [
             16,
@@ -3068,8 +3068,8 @@
           ],
           "nodes": 309912,
           "independent_residual": [
-            3.245105235517451e-15,
-            2.995105067520312e-15
+            3.245105235517451E-15,
+            2.995105067520312E-15
           ],
           "val_h_count": [
             535,
@@ -3192,8 +3192,8 @@
           "lambda": 0.0001,
           "solver": "CHOLMOD exact FP64",
           "relative_residual": [
-            4.067994292431347e-15,
-            4.240959389303999e-15
+            4.067994292431347E-15,
+            4.240959389303999E-15
           ],
           "train_h_count": [
             55,
@@ -3204,8 +3204,8 @@
             0
           ],
           "train_h_max_range_turns": [
-            3.978348139536264e-05,
-            4.162454146228178e-05
+            0.00003978348139536264,
+            0.00004162454146228178
           ],
           "train_v_count": [
             302,
@@ -3216,8 +3216,8 @@
             0
           ],
           "train_v_max_range_turns": [
-            3.609590203290658e-06,
-            3.424649836436533e-06
+            0.000003609590203290658,
+            0.000003424649836436533
           ],
           "train_h_advance_ratio_median": [
             0.9997729355851502,
@@ -3236,8 +3236,8 @@
           "cv_80_20": {
             "split_rule": "mix(parent_id) % 5 == 0 withheld whole parents",
             "relative_residual": [
-              3.508522252949804e-15,
-              3.759900968069592e-15
+              3.508522252949804E-15,
+              3.759900968069592E-15
             ],
             "val_h_count": [
               11,
@@ -3291,12 +3291,12 @@
           },
           "cv_ablation_order1_vs_order2": {
             "independent_residual_order1": [
-              3.316748027423359e-15,
-              3.331299487238091e-15
+              3.316748027423359E-15,
+              3.331299487238091E-15
             ],
             "independent_residual_order2": [
-              4.874191939917186e-15,
-              4.932114871541338e-15
+              4.874191939917186E-15,
+              4.932114871541338E-15
             ],
             "val_h_nonpos_all": [
               "0/991",
@@ -3319,8 +3319,8 @@
               0.003019788308681991
             ],
             "order2_val_v_max_all": [
-              5.623069313322529e-05,
-              5.241516173258576e-05
+              0.00005623069313322529,
+              0.00005241516173258576
             ],
             "order1_edge_slope_reg_fill_med": [
               0.8510125751261582,
@@ -3856,12 +3856,12 @@
             8124
           ],
           "max_local_equality_error_before_rounding": [
-            4.911609313706933e-14,
-            8.06073957582143e-14
+            4.911609313706933E-14,
+            8.06073957582143E-14
           ],
           "final_eq_error": [
-            2.220446049250313e-16,
-            2.220446049250313e-16
+            2.220446049250313E-16,
+            2.220446049250313E-16
           ],
           "range_failures": [
             0,
@@ -3991,12 +3991,12 @@
             10331
           ],
           "max_local_equality_error_before_rounding": [
-            3.7587988277465456e-14,
-            5.175634226750603e-14
+            3.7587988277465456E-14,
+            5.175634226750603E-14
           ],
           "final_eq_error": [
-            1.1102230246251565e-16,
-            3.3306690738754696e-16
+            1.1102230246251565E-16,
+            3.3306690738754696E-16
           ],
           "range_failures": [
             0,
@@ -4069,8 +4069,8 @@
             23247
           ],
           "max_local_equality_error_before_rounding": [
-            3.28877116512194e-13,
-            6.375243215284154e-13
+            3.28877116512194E-13,
+            6.375243215284154E-13
           ],
           "target_h_range_turns": [
             0.09999000000000009,
@@ -4139,8 +4139,8 @@
             23244
           ],
           "max_local_equality_error_before_rounding": [
-            3.28877116512194e-13,
-            6.375243215284154e-13
+            3.28877116512194E-13,
+            6.375243215284154E-13
           ],
           "target_h_range_turns": [
             0.09999000000000066,
@@ -4208,8 +4208,8 @@
             23210
           ],
           "max_local_equality_error_before_rounding": [
-            3.28877116512194e-13,
-            6.375243215284154e-13
+            3.28877116512194E-13,
+            6.375243215284154E-13
           ],
           "target_h_range_turns": [
             0.09999000000309353,
@@ -4277,8 +4277,8 @@
             23105
           ],
           "max_local_equality_error_before_rounding": [
-            3.28877116512194e-13,
-            6.375243215284154e-13
+            3.28877116512194E-13,
+            6.375243215284154E-13
           ],
           "target_h_range_turns": [
             0.09999553714983442,
@@ -4352,8 +4352,8 @@
             0.09999004494885572
           ],
           "max_local_equality_error_before_rounding": [
-            1.3187628072897084e-13,
-            1.247136074966626e-13
+            1.3187628072897084E-13,
+            1.247136074966626E-13
           ],
           "range_failures_before": [
             490,
@@ -4417,8 +4417,8 @@
             0.09999003432977163
           ],
           "max_local_equality_error_before_rounding": [
-            1.3080335425907919e-13,
-            1.2468932136799893e-13
+            1.3080335425907919E-13,
+            1.2468932136799893E-13
           ],
           "max_other_failing_range_increase_turns": [
             0,
@@ -4545,8 +4545,8 @@
             0.09999000048655039
           ],
           "max_local_equality_error_before_rounding": [
-            1.3375845570040568e-13,
-            1.3009385235740467e-13
+            1.3375845570040568E-13,
+            1.3009385235740467E-13
           ],
           "new_h_failures": [
             1,
@@ -4578,8 +4578,8 @@
             304
           ],
           "max_local_equality_error_before_rounding": [
-            9.325873406851315e-15,
-            1.741315425185519e-14
+            9.325873406851315E-15,
+            1.741315425185519E-14
           ],
           "no_transfer": false,
           "initial_manifest_sha256": "931db61096e5d8cc6d7ad6b331921ade50403d805ae4d7f3747e12217c7b1506",
@@ -4702,7 +4702,7 @@
           ],
           "minimum_threshold_gap_turns": [
             0.00034736288043141493,
-            8.562609342627744e-06
+            0.000008562609342627744
           ],
           "blind_acceptance_evidence": false
         },
@@ -4791,8 +4791,8 @@
             0
           ],
           "max_equality_error_before_sweep_correction": [
-            6.368785707144831e-13,
-            5.835171755508295e-13
+            6.368785707144831E-13,
+            5.835171755508295E-13
           ],
           "nonpositive_edges_of_10108": [
             199,
@@ -5242,8 +5242,8 @@
             85,
             85
           ],
-          "max_relative_stationarity": 7.175804716416458e-15,
-          "max_arc_metric_difference": 4.154277494380042e-14,
+          "max_relative_stationarity": 7.175804716416458E-15,
+          "max_arc_metric_difference": 4.154277494380042E-14,
           "joint": "REJECT",
           "blind_acceptance_evidence": false
         },
@@ -5282,7 +5282,7 @@
           "excluded_under_assumptions": 4,
           "fixed_center_witnesses": 4,
           "undetermined": 2,
-          "max_checked_span_difference_turns": 1.02140518265514e-14,
+          "max_checked_span_difference_turns": 1.02140518265514E-14,
           "shared_axis_required_by_test": false,
           "blind_acceptance_evidence": false
         },
@@ -5337,7 +5337,7 @@
             "tested": 7400,
             "necessary": 2007
           },
-          "max_checked_span_difference_turns": 1.50990331349021e-14,
+          "max_checked_span_difference_turns": 1.50990331349021E-14,
           "monotone_feasibility": "UNRESOLVED",
           "blind_acceptance_evidence": false
         },
@@ -5405,7 +5405,7 @@
             0
           ],
           "worst_run_minimum_turns_range": [
-            5.26227656738598e-05,
+            0.0000526227656738598,
             0.000153215720811062
           ],
           "axes_above_one_256th_turn": 0,
@@ -5759,7 +5759,7 @@
     "native_sha256": "5f960d41f609c8c02f26f83ed3477afc7bcbe5af75c5a9483b9ec57bbfe7f8ad",
     "verifier_sha256": "ee6a65550f7020353c97be65e9c6ee7e8e5c5466cc8544fe196f05f179f05f21",
     "result_sha256": "f40326a00c02681f281b7170f4b1745564f1930c57924442310082e5adb4b912",
-    "evidence": "/mnt/fast2/vesuvius-org/verify-09c5f5c-out/result.json",
+    "evidence": "<external-verify-root>/09c5f5c/result.json",
     "matrix": {
       "revision": "457ac5fed7941d6a3e1d31f88a0df98fe67c539e",
       "operation_checks_open": 240,
@@ -5804,8 +5804,8 @@
       "historical_mesh_receipt_sha256": "b0fe3b22eae9b8adde12de3c634840468c4288397a149e009493b41a71e4ff60",
       "observed_nodes": 71,
       "max_anchor_error": 0,
-      "sdk_max_abs_vs_analytic": 3.290701044988964e-13,
-      "sdk_max_abs_vs_historical": 5.375699885235008e-13,
+      "sdk_max_abs_vs_analytic": 3.290701044988964E-13,
+      "sdk_max_abs_vs_historical": 5.375699885235008E-13,
       "physical_acceptance": false
     },
     "paired_ramp": {
@@ -5852,7 +5852,7 @@
         "1": "2dedbb1aebe8a9a300b010a2c5b46571d77a80739c739cdb6f8150c3f450c731"
       },
       "matching_uv_digests_per_device": 7,
-      "max_abs_initial_or_final_energy_difference": 1.7763568394002505e-15,
+      "max_abs_initial_or_final_energy_difference": 1.7763568394002505E-15,
       "timing_comparison": "NOT_RUN"
     },
     "release_qualified": false
@@ -6020,7 +6020,7 @@
         "Web"
       ],
       "PHerc0139": {
-        "relative_residual": 9.222831275899681e-11,
+        "relative_residual": 9.222831275899681E-11,
         "faces": 42774,
         "vertices": 21845,
         "max_xyz_delta_um": 0,
@@ -6102,8 +6102,8 @@
     "comparison": "FP32 surface-maps on two synthetic 32-cubes, one padded. Maximum absolute difference divided by the peak absolute reference value per map: band, Q, phi_192 and base_96.",
     "limit": 0.0002,
     "baseline_d2626f8_cpu_max": 0.89744604,
-    "cpu_max": 1.3260308e-05,
-    "gtx_1660_max": 1.2058178e-05,
+    "cpu_max": 0.000013260308,
+    "gtx_1660_max": 0.000012058178,
     "before_fp32_hartley": {
       "candidate": "9bf1c3f3e978c587d7c2e0e8bcd37c8d38eb50b6",
       "scope": "Same padded PHerc0139 crop with legacy FP64 Compass matrix construction. Using FP64 to build the tables in PyTorch alone changed the refined phase by 0.00028099574 relative to the published model's peak.",
@@ -6124,10 +6124,10 @@
       "gtx_1660_maps_sha256": "e797cd14d43e651c0abb3bd7669f69d13a99ed99bd834ac212c4f9026420521c",
       "status": "PASS",
       "worst_map": "phi_192",
-      "cpu_peak_relative": 7.593658e-05,
-      "cpu_max_abs_turns": 4.284829e-05,
-      "gtx_1660_peak_relative": 4.621423e-05,
-      "gtx_1660_max_abs_turns": 2.6077032e-05,
+      "cpu_peak_relative": 0.00007593658,
+      "cpu_max_abs_turns": 0.00004284829,
+      "gtx_1660_peak_relative": 0.00004621423,
+      "gtx_1660_max_abs_turns": 0.000026077032,
       "nonzero_samples": 17408,
       "nearest_integer_changes_on_nonzero": 0
     },
@@ -6603,7 +6603,7 @@
     "manual_resident": {
       "rows": 77250,
       "iterations": 56,
-      "rtol": 1e-08,
+      "rtol": 1E-8,
       "field_sha256": "4e5a6d6fc92e1c3a684b2df3bcb134815e959d85855885c65c846d2717d9d906",
       "resume_identical": true
     },
@@ -6653,7 +6653,7 @@
     },
     "open_checks": [
       "make docs-check (Doxygen unavailable on this VM)",
-      "GPU, Lean, and full isolated qualification on gpu-1/release runners"
+      "GPU, Lean, and full isolated qualification on self-hosted Linux runner/release runners"
     ],
     "qualified": false,
     "scope": "Path reorganization and modular CMake only; no behavioral or numerical change."
@@ -6685,10 +6685,10 @@
       "norm": "global free-node normal equations; fixed-node RHS elimination",
       "observed_nodes": 3840,
       "physical_acceptance": false,
-      "relative_residual": 8.014705010529497e-07,
+      "relative_residual": 8.014705010529497E-7,
       "residual_l2": 0.00019658740586399044,
       "rhs_l2": 245.28339546585852,
-      "rtol": 1e-06,
+      "rtol": 0.000001,
       "status": "VERIFIED",
       "total_nodes": 5120
     },
@@ -6734,7 +6734,7 @@
         "residual": 0,
         "scale": 954.9973821953649,
         "spill_rows": true,
-        "verification_rtol": 1e-12
+        "verification_rtol": 1E-12
       },
       "scalar_penalty": {
         "converged": true,
@@ -6749,7 +6749,7 @@
         "residual": 0,
         "scale": 1432.4901395821194,
         "spill_rows": true,
-        "verification_rtol": 1e-12
+        "verification_rtol": 1E-12
       },
       "fixed": {
         "converged": true,
@@ -6764,7 +6764,7 @@
         "residual": 0,
         "scale": 954.9890051723108,
         "spill_rows": true,
-        "verification_rtol": 1e-12
+        "verification_rtol": 1E-12
       },
       "gauge": {
         "converged": true,
@@ -6779,7 +6779,7 @@
         "residual": 0,
         "scale": 954.9890051723108,
         "spill_rows": true,
-        "verification_rtol": 1e-12
+        "verification_rtol": 1E-12
       }
     },
     "penalty_limit_scope": "prepare, resume and verify",
@@ -6882,8 +6882,8 @@
       "insufficient_held_out_chains": 4,
       "physical_acceptance": false
     },
-    "native_bound_sheets": 1e-08,
-    "scalar_bound_sheets": 1e-12,
+    "native_bound_sheets": 1E-8,
+    "scalar_bound_sheets": 1E-12,
     "historical_58_chain_incompatible_nodes": 714,
     "integrated_results": [
       {
@@ -6891,47 +6891,47 @@
         "model": "affine",
         "seed": 0,
         "chains": 58,
-        "max_abs_sheets": 5.412337245047638e-16
+        "max_abs_sheets": 5.412337245047638E-16
       },
       {
         "profile": "helical",
         "model": "affine",
         "seed": 42,
         "chains": 60,
-        "max_abs_sheets": 4.440892098500626e-16
+        "max_abs_sheets": 4.440892098500626E-16
       },
       {
         "profile": "helical",
         "model": "affine",
         "seed": 4294967297,
         "chains": 80,
-        "max_abs_sheets": 5.828670879282072e-16
+        "max_abs_sheets": 5.828670879282072E-16
       },
       {
         "profile": "helical",
         "model": "lattice",
         "seed": 0,
         "chains": 58,
-        "max_abs_sheets": 3.6983610618435137e-13
+        "max_abs_sheets": 3.6983610618435137E-13
       },
       {
         "profile": "helical",
         "model": "lattice",
         "seed": 42,
         "chains": 60,
-        "max_abs_sheets": 5.899010663626414e-13
+        "max_abs_sheets": 5.899010663626414E-13
       },
       {
         "profile": "helical",
         "model": "lattice",
         "seed": 4294967297,
         "chains": 80,
-        "max_abs_sheets": 3.3602981508451535e-13
+        "max_abs_sheets": 3.3602981508451535E-13
       },
       {
         "chains": 58,
-        "axial_scalar_max_abs_sheets": 1.1102230246251565e-16,
-        "reference_scalar_max_abs_sheets": 5.551115123125783e-17,
+        "axial_scalar_max_abs_sheets": 1.1102230246251565E-16,
+        "reference_scalar_max_abs_sheets": 5.551115123125783E-17,
         "worst_zyx": [
           0,
           0,
@@ -6945,12 +6945,12 @@
         "model": "affine",
         "seed": 0,
         "chains": 58,
-        "max_abs_sheets": 1.6653345369377348e-16
+        "max_abs_sheets": 1.6653345369377348E-16
       },
       {
         "chains": 60,
         "axial_scalar_max_abs_sheets": 0.0,
-        "reference_scalar_max_abs_sheets": 4.440892098500626e-16,
+        "reference_scalar_max_abs_sheets": 4.440892098500626E-16,
         "worst_zyx": [
           0,
           0,
@@ -6964,12 +6964,12 @@
         "model": "affine",
         "seed": 42,
         "chains": 60,
-        "max_abs_sheets": 4.440892098500626e-16
+        "max_abs_sheets": 4.440892098500626E-16
       },
       {
         "chains": 80,
-        "axial_scalar_max_abs_sheets": 5.551115123125783e-17,
-        "reference_scalar_max_abs_sheets": 2.7755575615628914e-16,
+        "axial_scalar_max_abs_sheets": 5.551115123125783E-17,
+        "reference_scalar_max_abs_sheets": 2.7755575615628914E-16,
         "worst_zyx": [
           0,
           0,
@@ -6983,28 +6983,28 @@
         "model": "affine",
         "seed": 4294967297,
         "chains": 80,
-        "max_abs_sheets": 2.220446049250313e-16
+        "max_abs_sheets": 2.220446049250313E-16
       },
       {
         "profile": "parallel",
         "model": "lattice",
         "seed": 0,
         "chains": 58,
-        "max_abs_sheets": 4.750089210858732e-13
+        "max_abs_sheets": 4.750089210858732E-13
       },
       {
         "profile": "parallel",
         "model": "lattice",
         "seed": 42,
         "chains": 60,
-        "max_abs_sheets": 5.810650786959993e-13
+        "max_abs_sheets": 5.810650786959993E-13
       },
       {
         "profile": "parallel",
         "model": "lattice",
         "seed": 4294967297,
         "chains": 80,
-        "max_abs_sheets": 9.751221097947793e-13
+        "max_abs_sheets": 9.751221097947793E-13
       }
     ],
     "correction_tests_passed": 29,
@@ -7107,7 +7107,7 @@
         "residual": 0,
         "scale": 954.9973821953649,
         "spill_rows": true,
-        "verification_rtol": 1e-12
+        "verification_rtol": 1E-12
       },
       "scalar_penalty": {
         "converged": true,
@@ -7122,7 +7122,7 @@
         "residual": 0,
         "scale": 1432.4901395821194,
         "spill_rows": true,
-        "verification_rtol": 1e-12
+        "verification_rtol": 1E-12
       },
       "fixed_npy": {
         "converged": true,
@@ -7137,7 +7137,7 @@
         "residual": 0,
         "scale": 954.9890051723108,
         "spill_rows": true,
-        "verification_rtol": 1e-12
+        "verification_rtol": 1E-12
       },
       "implicit_gauge": {
         "converged": true,
@@ -7152,7 +7152,7 @@
         "residual": 0,
         "scale": 954.9890051723108,
         "spill_rows": true,
-        "verification_rtol": 1e-12
+        "verification_rtol": 1E-12
       }
     },
     "qualified": false,
@@ -7180,7 +7180,7 @@
       "residual": 0,
       "scale": 954.9890051723108,
       "spill_rows": true,
-      "verification_rtol": 1e-12
+      "verification_rtol": 1E-12
     },
     "implicit_gauge": {
       "converged": true,
@@ -7195,7 +7195,7 @@
       "residual": 0,
       "scale": 954.9890051723108,
       "spill_rows": true,
-      "verification_rtol": 1e-12
+      "verification_rtol": 1E-12
     },
     "qualified": false,
     "software_open": true
@@ -7245,9 +7245,9 @@
       "seed": 0,
       "chains": 58,
       "incompatible_nodes": 714,
-      "cli_bound": 1e-08,
-      "scalar_bound": 1e-12,
-      "reference_scalar_gap": 1.7158565290831262e-08,
+      "cli_bound": 1E-8,
+      "scalar_bound": 1E-12,
+      "reference_scalar_gap": 1.7158565290831262E-8,
       "proposal_only_sha256": "0dfb643d115d26a8cb0b8867d8bdb7872589cb5db2c5efcebf00177bfb109394"
     },
     "session": {
@@ -7305,7 +7305,7 @@
       "field_sdk_suites": 18,
       "qual_geometry_adapter_tests": 40,
       "amg_comparisons": 12,
-      "max_fibre_field_difference": 2.22e-16,
+      "max_fibre_field_difference": 2.22E-16,
       "correction_helical_cases": 6,
       "ordinary_fold_windows": 52,
       "address_space_MiB": 128,
@@ -7343,7 +7343,7 @@
           "nodes": 7077888,
           "windows": 216,
           "stencil_rows": 524288,
-          "max_absolute_error": 5.07991e-13
+          "max_absolute_error": 5.07991E-13
         },
         "stationary_qual": {
           "nodes": 16842752,
@@ -7533,7 +7533,7 @@
     "qual_stationary_rows": 12166,
     "address_limit_mib": 128,
     "crop": "PHerc0139 w035",
-    "cpu_relative_residual": 9.222831275899681e-11,
+    "cpu_relative_residual": 9.222831275899681E-11,
     "observed_vertices": 4800,
     "triangle_centers": 9188,
     "centers_without_full_support": 1,
@@ -7555,9 +7555,9 @@
         "multi-sdk"
       ],
       "cuda_sweeps": 11,
-      "cuda_max_abs_cpu": 8.881784197001252e-16,
-      "crop_single_max_abs_cpu": 8.981704269217516e-14,
-      "crop_split_max_abs_cpu": 2.6645352591003757e-15,
+      "cuda_max_abs_cpu": 8.881784197001252E-16,
+      "crop_single_max_abs_cpu": 8.981704269217516E-14,
+      "crop_split_max_abs_cpu": 2.6645352591003757E-15,
       "crop_split_converged": false
     },
     "complete_scroll": "deferred to larger hardware"
@@ -7639,7 +7639,7 @@
   "private_ci": {
     "date": "2026-12-14",
     "base": "56cfe070f6cea4ec94e611ee89a4c605874427f4",
-    "runner": "gpu-1",
+    "runner": "self-hosted Linux runner",
     "guide": "docs/migration/ci-runner.md",
     "activation": "SPREZZATURA_CI_READY",
     "host_preflight": "NOT_RUN",
@@ -7771,8 +7771,8 @@
         "disk_solver": {
           "nodes": 7077888,
           "windows": 216,
-          "relative_residual": 8.830282493343373e-13,
-          "max_abs_error": 5.07991e-13
+          "relative_residual": 8.830282493343373E-13,
+          "max_abs_error": 5.07991E-13
         },
         "slabs": {
           "nodes": 67112960,
@@ -7786,10 +7786,10 @@
           "mask_matches": 9,
           "exact_samples": 3609,
           "samples": 3610,
-          "max_abs_sample_error": 7.62939453125e-06
+          "max_abs_sample_error": 0.00000762939453125
         },
-        "resident_max_abs_field_error": 4.799830426449603e-07,
-        "disk_max_abs_field_error": 4.799830550794582e-07
+        "resident_max_abs_field_error": 4.799830426449603E-7,
+        "disk_max_abs_field_error": 4.799830550794582E-7
       },
       "qual": {
         "transfer_cases": 20,
@@ -7887,8 +7887,8 @@
         "nodes": 7077888,
         "windows": 216,
         "cli_address_limit_mib": 128,
-        "relative_residual": 8.830282493343373e-13,
-        "max_abs_error": 5.07991e-13,
+        "relative_residual": 8.830282493343373E-13,
+        "max_abs_error": 5.07991E-13,
         "case": "localized analytic unit cube"
       },
       "historical_cpu": {
@@ -7897,8 +7897,8 @@
         "mask_matches": 9,
         "exact_samples": 3609,
         "samples": 3610,
-        "max_abs_sample_error": 7.62939453125e-06,
-        "max_abs_field_error": 4.799830426449603e-07
+        "max_abs_sample_error": 0.00000762939453125,
+        "max_abs_field_error": 4.799830426449603E-7
       },
       "torch_cpu_synthetic_checkpoints": 4,
       "units": 152,
@@ -9761,7 +9761,7 @@
           "vertices": 147,
           "excised": 0,
           "cleared": 0,
-          "parity_diff": 1.6321e-08
+          "parity_diff": 1.6321E-8
         }
       }
     },
@@ -10032,7 +10032,7 @@
       "independent_diff_review": "CHANGES_REQUESTED (0 blockers; major seen-node g_acc/Dense::Zero RAM and minor CLI/README/final_rel_grad findings fixed and re-verified)"
     },
     "open_checks": [
-      "Run paris4_ribbon_schwarz on private gpu-1 Paris4 archives (nz=33,65,129,285 with --gap-floor and opt-in --huber-delta)",
+      "Run paris4_ribbon_schwarz on self-hosted Linux runner Paris4 archives (nz=33,65,129,285 with --gap-floor and opt-in --huber-delta)",
       "Independent physical CT registration and validation",
       "CUDA runtime execution (-DWF_CUDA=ON)",
       "macOS arm64 build and tests",
@@ -10046,8 +10046,8 @@
     "qualified": false,
     "decision": "NO_GO / BLOCKED",
     "physical_registration": "PENDING",
-    "scope": "Upgraded benchmarks/paris4/ribbon_schwarz.cpp to Option A2 whole-scroll CPU readiness: HybridMGPrecond (--solver mg, --mg-l0-smooth, --mg-first-stride, --mg-cycle, --mg-smooth, --mg-coarse-max, --agg-radius, --unseen-smooth), NUMA parallel first-touch (par_zero/par_zero_f32), 64-bit packed VertexStencil and uint64_t node indexing (>4.29B nodes), single-pass build_l1_inv_diag_fine (Eigen::VectorXf), lock-free compact_triplets, quantized uint8_t SheetAggSolver tie-breaker, and --precision mixed|fp64 (FP32 inner PCG + FP32 L0 MG + streaming zero-r_d FP64 outer defect correction). Verified on rented dual EPYC 9654 m:146109 (STREAM triad 24.3 GB/s seq first-touch, 58.6 GB/s parallel first-touch); m:146109 backed up and idle for teardown.",
-    "evidence_dir_outside_git": "/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/epyc9654/",
+    "scope": "Upgraded benchmarks/paris4/ribbon_schwarz.cpp to Option A2 whole-scroll CPU readiness: HybridMGPrecond (--solver mg, --mg-l0-smooth, --mg-first-stride, --mg-cycle, --mg-smooth, --mg-coarse-max, --agg-radius, --unseen-smooth), NUMA parallel first-touch (par_zero/par_zero_f32), 64-bit packed VertexStencil and uint64_t node indexing (>4.29B nodes), single-pass build_l1_inv_diag_fine (Eigen::VectorXf), lock-free compact_triplets, quantized uint8_t SheetAggSolver tie-breaker, and --precision mixed|fp64 (FP32 inner PCG + FP32 L0 MG + streaming zero-r_d FP64 outer defect correction). Verified on rented dual EPYC 9654 cloud-epyc9654 (STREAM triad 24.3 GB/s seq first-touch, 58.6 GB/s parallel first-touch); cloud-epyc9654 backed up and idle for teardown.",
+    "evidence_dir_outside_git": "<external-campaign>/epyc9654/",
     "controls": {
       "epyc9654_werror_build": "PASS (-O2 -march=native -Wall -Wextra -Werror, 0 warnings)",
       "vertex_stencil_64bit": "base=10644987597 max_idx=10644990719",
@@ -10078,8 +10078,8 @@
     "qualified": false,
     "decision": "NO_GO / BLOCKED",
     "physical_registration": "PENDING",
-    "scope": "Ran native CUDA BF16 sprezzatura Qual V2 + ridge fibres and WSM v3 (38.4 um and 19.2 um) on Paris4 L2 crop z=[8640,8832), y=[1152,6272), x=[1792,7680) on m:150485 (2x EPYC 7662, 1.45 TB RAM, 2x A40). Diagnosed ~50% WSM winding deficit (zero target on ~73% unobserved air gaps) and 99.7% fibre-pair drop (16/16 observed corner check). Verified masked harmonic target inpainting at 38.4 um (inpaint=16) and 19.2 um (inpaint=32) against official Paris4 references, and ported opt-in fibres.require_support (default true) and inpaint_target_passes (0..64, default 0, resident + 3-plane streaming scroll prepare) into engine/ with unit tests and docs.",
-    "evidence_dir_outside_git": "/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m150485/runs/",
+    "scope": "Ran native CUDA BF16 sprezzatura Qual V2 + ridge fibres and WSM v3 (38.4 um and 19.2 um) on Paris4 L2 crop z=[8640,8832), y=[1152,6272), x=[1792,7680) on cloud-epyc7662 (2x EPYC 7662, 1.45 TB RAM, 2x A40). Diagnosed ~50% WSM winding deficit (zero target on ~73% unobserved air gaps) and 99.7% fibre-pair drop (16/16 observed corner check). Verified masked harmonic target inpainting at 38.4 um (inpaint=16) and 19.2 um (inpaint=32) against official Paris4 references, and ported opt-in fibres.require_support (default true) and inpaint_target_passes (0..64, default 0, resident + 3-plane streaming scroll prepare) into engine/ with unit tests and docs.",
+    "evidence_dir_outside_git": "<external-campaign>/m150485/runs/",
     "runs": {
       "cuda_bf16_selftest": "33/33 PASS (sprezzatura-nn selftest cuda:0 bf16 first)",
       "p6_fibres_qual_v2": "147.25 s, 4339 windows, 8.89 GB peak RSS, 59609 H + 81972 V, 99.3% stitching, 645643 pairs, cid=92 43/44 wraps <=25 um",
@@ -10111,7 +10111,7 @@
     "physical_registration": "PENDING",
     "scope": "Implemented opt-in blind CT-guided local sheet-pitch correction (ct_pitch / correct_target_pitch_from_ct) on research/paris4-34um-report to counter compression-dependent WSM v3 ||T|| bias before inpaint_target_passes. Uses coarse probe lattice 1D CT autocorrelation along observed WSM normals, bounded 3D crop fetching with air-block skip, 3x3x3 median filtering, damped log-scale diffusion, and bit-for-bit matching resident and streaming scroll prepare paths. Defaults unchanged (disabled when omitted; PREPARE.json omits ct_pitch when unset).",
     "open_checks": [
-      "Run real Paris4 19.2 um scroll prepare + global solve with ct_pitch on new GPU server (m:150485 terminated)",
+      "Run real Paris4 19.2 um scroll prepare + global solve with ct_pitch on new GPU server (cloud-epyc7662 terminated)",
       "Full-Z Paris4 scaling and mesh extraction audit",
       "Independent physical CT registration and validation (physical_registration = PENDING)",
       "make verify release qualification"
@@ -10200,7 +10200,7 @@
     },
     "stage1_to_3_m11695_integration": {
       "branch": "feat/paris4-cuda-mg-pcg",
-      "host": "m:11695 (2x RTX 4090, sm_89)",
+      "host": "cloud-2x4090 (2x RTX 4090, sm_89)",
       "decision": "NO_GO",
       "physical_registration": "PENDING",
       "stage1_cuda_selftest_sm75": "PASS (10/10 controls, [10] prob_peaks probes=60/165 p50=1.21429 mean_scale=1.18013)",
@@ -10229,7 +10229,7 @@
         "crop_lvl_38_s64_1566_2493": "run_rc=0 verts=8500 faces=15290 comps=25 area_mm2=0.5936 trilinear_med=3.75e-4 trilinear_max=0.01336 max_edge_um=31.98 obs8=0.916 audit=FAIL(surface distortion exceeds limit at 1.5; diag 10.0: inconsistent normal or folded UV cell)",
         "crop_lvl_18": "FAIL (18/18 cropped attempts: overlapping or touching nonlocal UV triangles or nonmanifold vertex fan)"
       },
-      "evidence_dir": "/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/",
+      "evidence_dir": "<external-campaign>/m11695_cuda_integrated/",
       "stage2d_extract_sheet_verified": {
         "merge_commit": "476a384",
         "origin_main_merged": "55ade43",
@@ -10345,7 +10345,7 @@
         },
         "lvl_-18_note": "sheet_lock=true skipped because /workspace/paris4_ct/2 lacks air chunk 68/13/43",
         "stage2_pixel_lock_note": "refine_grid_to_sheet scans from already-shifted grid.xyz rather than W=level, allowing combined shift up to ~0.58 sheets",
-        "evidence_dir": "/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract/"
+        "evidence_dir": "<external-campaign>/m11695_cuda_integrated/sheet_extract/"
       },
       "stage2e_extract_sheet_v2_whole_turn": {
         "base_commit": "3ef6d5e",
@@ -10361,7 +10361,7 @@
           "solve_convex_lens_tutte constant-curvature circular-arc lens (alpha=pi/3, nearest power-of-2 scaling, nf>64 thresh 1e-6)"
         ],
         "tests_local": "build/release (-Werror -Wpedantic, 0 warnings): workflow_sheet_extract_test control1-8 PASS (control3 untouched, control8c Tier-2 Tutte used_poisson=0 charts=1 stretch_p95=0.0021); workflow_reconstruct_test & workflow_prepare_grid_test PASS",
-        "tests_remote_note": "m:11695 build/cuda_nn configured with BUILD_TESTING=OFF",
+        "tests_remote_note": "cloud-2x4090 build/cuda_nn configured with BUILD_TESTING=OFF",
         "independent_review": "PASS_WITH_NOTES (Whole Sheet Extract Diff Reviewer, 0 High; post-run defensive fixes for noexcept turn_level precompute, NaN preservation in gaussian_blur_3d, guide_smooth_sigma<=16, refine_grid_to_sheet anti_fold_min_cos validation, and ilogb overflow guard applied and verified locally; /mnt absent in reviewer sandbox)",
         "runs": {
           "lvl_62_nolock": {
@@ -10578,7 +10578,7 @@
             "audit_note": "N/A (no CT; /workspace/paris4_ct/2 lacks air chunk 68/13/43)"
           }
         },
-        "evidence_dir": "/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v2/"
+        "evidence_dir": "<external-campaign>/m11695_cuda_integrated/sheet_extract_v2/"
       },
       "sheet_extract_v3_z384": {
         "decision": "NO_GO / BLOCKED",
@@ -10614,11 +10614,11 @@
         "milestone_3_z384_two_level_schwarz": {
           "cuda_self_test": "SELF_TEST=PASS (11/11 on RTX 4090 sm_89)",
           "control11_dirichlet_schwarz": {
-            "symA": 9.7568e-15,
-            "symM": 1.52744e-14,
-            "sub_err": 1.85775e-10,
-            "seam_err": 3.59982e-07,
-            "mono_err": 3.34345e-07
+            "symA": 9.7568E-15,
+            "symM": 1.52744E-14,
+            "sub_err": 1.85775E-10,
+            "seam_err": 3.59982E-7,
+            "mono_err": 3.34345E-7
           },
           "aliasing_race_fix": "normalize_f64_to_f32_kernel x_in zero moved to cudaMemsetAsync (Control 5 iters 744->571)",
           "coarse_38_4um": {
@@ -10630,7 +10630,7 @@
             "vram_gb": 7.03,
             "gpu_solve_s": 9.35,
             "wall_s": 125,
-            "true_rel": 2.49e-09,
+            "true_rel": 2.49E-9,
             "same_windings_cross_med": 0.2026,
             "relative_windings_med_slope": 0.9101
           },
@@ -10790,7 +10790,7 @@
             "paris4_z384_tall_sheet_ct.png"
           ]
         },
-        "evidence_dir": "/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/m11695_cuda_integrated/sheet_extract_v3_z384/"
+        "evidence_dir": "<external-campaign>/m11695_cuda_integrated/sheet_extract_v3_z384/"
       },
       "whole_scroll_fixes_local": {
         "decision": "NO_GO / BLOCKED",
@@ -10798,7 +10798,7 @@
         "physical_acceptance": false,
         "branch": "feat/paris4-cuda-mg-pcg",
         "verification_scope": "LOCAL_CPU_AND_GTX1660_SM75_SYNTHETIC_ONLY",
-        "m11695_status": "DESTROYED (contract 67714404, 0 active instances)",
+        "m11695_status": "DESTROYED (contract cloud-run-1, 0 active instances)",
         "unbiased_prob_peaks_and_cw": {
           "defaults": {
             "smooth_passes": 12,
@@ -10867,7 +10867,7 @@
         "physical_acceptance": false,
         "branch": "main",
         "baseline_commit": "504f9415184bd96da924c52d44ba4cb286a3a8d1",
-        "evidence_dir": "/mnt/fast4/vesuvius-org/experiments/sprezzatura-ribbon34-campaign/main_504f941_gpu_val/",
+        "evidence_dir": "<external-campaign>/main_504f941_gpu_val/",
         "full_z384_run": {
           "gpu": "1x RTX 4090 24GB (cuDNN 9.1, WF_NN_CUDNN_FRONTEND=1, destroyed)",
           "wsm_windows": 3552,
@@ -10913,8 +10913,8 @@
         ],
         "post_fix_rtx4090_smoke": {
           "instances_destroyed": [
-            67899901,
-            67901852
+            "cloud-run-3a",
+            "cloud-run-3b"
           ],
           "active_instances_after": 0,
           "nn_cuda_bf16_test": "PASS (first & last, batch=2 vs batch=1 BF16 SDPA parity, FP32 fine interop)",
@@ -11087,7 +11087,7 @@
         "branch": "main",
         "baseline_commit": "dde05db",
         "rtx5090_baseline": {
-          "host": "Vast.ai m:155967 (1x RTX 5090 32607 MiB sm_120, EPYC 7C13 32T, destroyed)",
+          "host": "cloud GPU host (RTX 5090) (1x RTX 5090 32607 MiB sm_120, EPYC 7C13 32T, destroyed)",
           "winding_win_per_s": 5.45,
           "winding_pherc1447_hours_mean": 3.01,
           "fibres_win_per_s": 39.62,
@@ -11218,7 +11218,7 @@
         "summary": "Added benchmarks/paris4/fibres_to_r14_pairs.cpp (streaming C++20/OpenMP R14/G14 symmetric 250/500 um pair generator with exact 50/50 mass balance, interpolated WSM support, and Field A winding chord path cuts 0.25/0.45 turns) and exposed --huber-pairs and --max-lag in benchmarks/paris4/run_whole_scroll.sh",
         "tests": {
           "fibres_r14_self_test_local": "PASS (g++ -O3 -std=c++20 -Wall -Wextra -Werror -fopenmp)",
-          "fibres_r14_self_test_remote": "PASS (68075605)",
+          "fibres_r14_self_test_remote": "PASS (cloud-run-4)",
           "check_fast": "PASS"
         },
         "independent_diff_review": "R14 Pairs Filter Diff Reviewer: APPROVE (all 2 High, 3 Medium, 4 Low findings resolved and rechecked)"
@@ -11283,7 +11283,7 @@
         "physical_acceptance": false,
         "branch": "fix/sheet-extract-vast-perf-robustness",
         "baseline_commit": "153d44d",
-        "summary": "Implemented four Vast.ai extraction robustness and performance fixes without weakening verification checks: (1) row-striped VRAM-bounded CUDA rasterization (65% free VRAM capped at 2 GiB, WF_CUDA_RAST_MAX_VRAM_BYTES) with automatic CPU strip OOM fallback and non-OOM rethrow; (2) early atomic phase_calibration.lattice_out bundle publication via transaction::Staging immediately after calibrate_field_phase_3d() with lattice mutual-exclusion, existing-path rejection, and component-wise output path-overlap guard; (3) multi-core CPU scaling (surface_thread_cap raised 16->64 with WF_SURFACE_THREADS up to 128 across render.cpp, sheet_extract.cpp, mesh.cpp, slim_cpu.cpp, surface_solver.cpp; parallel ChunkMinMaxIndex::update_from_slab, coarse subsampling, ensure_grid_chunks, and tile slice copy; cached ScrollSpatialIndex with conservative active_raw_w_range culling including max_shift_sheets; RAM-scaled BrickSampler::SharedCache with WF_BRICK_CACHE_MB; Stage-2 slab grain 4096->1024; parallel render.cpp validate_grid, deterministic row-reduced metadata, to_physical, and kTileBatch=256 while preserving plane() readback and verify_tifxyz()); (4) area-based barrel width (total_area_3d/d_z clamped [0.25, 2.0]*w_cyl) and guarded closed-form long-double anisotropic (s_u, s_v) Symmetric Dirichlet pre-scaling on Tier-2 Tutte seeds for uv and apex_uv. Hardened all three new strtoull env-var parsers with digit-first validation.",
+        "summary": "Implemented four cloud GPU extraction robustness and performance fixes without weakening verification checks: (1) row-striped VRAM-bounded CUDA rasterization (65% free VRAM capped at 2 GiB, WF_CUDA_RAST_MAX_VRAM_BYTES) with automatic CPU strip OOM fallback and non-OOM rethrow; (2) early atomic phase_calibration.lattice_out bundle publication via transaction::Staging immediately after calibrate_field_phase_3d() with lattice mutual-exclusion, existing-path rejection, and component-wise output path-overlap guard; (3) multi-core CPU scaling (surface_thread_cap raised 16->64 with WF_SURFACE_THREADS up to 128 across render.cpp, sheet_extract.cpp, mesh.cpp, slim_cpu.cpp, surface_solver.cpp; parallel ChunkMinMaxIndex::update_from_slab, coarse subsampling, ensure_grid_chunks, and tile slice copy; cached ScrollSpatialIndex with conservative active_raw_w_range culling including max_shift_sheets; RAM-scaled BrickSampler::SharedCache with WF_BRICK_CACHE_MB; Stage-2 slab grain 4096->1024; parallel render.cpp validate_grid, deterministic row-reduced metadata, to_physical, and kTileBatch=256 while preserving plane() readback and verify_tifxyz()); (4) area-based barrel width (total_area_3d/d_z clamped [0.25, 2.0]*w_cyl) and guarded closed-form long-double anisotropic (s_u, s_v) Symmetric Dirichlet pre-scaling on Tier-2 Tutte seeds for uv and apex_uv. Hardened all three new strtoull env-var parsers with digit-first validation.",
         "tests": {
           "release_cuda_and_unit_tests": "PASS (Release + CUDA 13.5 sm_75, -DWF_WERROR=ON, 0 warnings; ctest 9/9 in 28.48 s: workflow-arrays 0.02 s, workflow-fetch 0.13 s, workflow-mesh 0.14 s, workflow-slim_cpu 0.10 s, workflow-render 3.17 s, workflow-turn 0.35 s, workflow-sheet_extract 21.53 s [control1-control17], workflow-multi_turn 1.32 s, workflow-surface_cuda 1.71 s; ct_test CT_TEST_OK; WF_SURFACE_THREADS=32 workflow_render_test RENDER_T32_OK)",
           "docs_spec_bench_checks": "PASS (spec-check, spec-selftest 20 tests, docs-audit 0 errors / 43 advisory findings, docs-audit-test, bench-check); docs-check (Doxygen) reported 0 errors in sheet_extract.hpp / lattice_out_path and failed only on pre-existing undocumented symbols in surface_cuda.h, benchmark.hpp, chunk_index.hpp, observations.hpp",
@@ -11299,7 +11299,7 @@
         "baseline_commit": "987b008",
         "summary": "Fixed 400x UV area blow-up on Tier-2 Tutte seeds observed on real 210 mm PHerc1447 turn_-0082 (su=sv=20.0 driven by ~200 crushed boundary triangles yielding 158218x317398 px > kStitchedMaxPixels). Restricted closed-form anisotropic (s_u, s_v) Symmetric Dirichlet pre-scaling sums and acceptance to well-conditioned bulk faces (minor >= 0.05 && major <= 20.0, requiring n_blk*2 >= nf), anchored area scaling to physical 3D area via s_area_ref=clamp(sqrt(total_area_3d/total_area_uv),0.5,2.0) with s_geo clamped to [0.5,1.5]*s_area_ref and per-axis clamps [0.25,4.0], evaluated both bounded optimal and pure area-preserving candidates requiring min_minor_sv >= 1e-12 and finite full compute_energy, updated both uv and apex_uv, and reset e_seed_cached to NaN. Trade-off note: compute_bulk_energy is unweighted Symmetric Dirichlet (omitting align_weight/border_weight terms). Added Tier-2 overhang sliver boundary regression (!used_poisson_seed) and bbox_ratio bounds in control17.",
         "tests": {
-          "release_cuda_and_unit_tests": "PASS (Release + CUDA 13.5 sm_75, -DWF_WERROR=ON, 0 warnings; workflow-sheet_extract 17.35 s: control17 sliver Tier-2 PASS poisson=0 med=0.0511571 p95=0.320714 bbox_ratio=1.08244, jagged tall scroll med=0.00127083 aspect95=0.00190805 bbox_ratio=1.14432; workflow-surface_cuda 2.42 s; real PHerc1447 turn_-0082 on Vast.ai 68963143 passed flattening and row-striped GPU raster under 1 GiB VRAM, Stage-2 sheet_lock in progress)",
+          "release_cuda_and_unit_tests": "PASS (Release + CUDA 13.5 sm_75, -DWF_WERROR=ON, 0 warnings; workflow-sheet_extract 17.35 s: control17 sliver Tier-2 PASS poisson=0 med=0.0511571 p95=0.320714 bbox_ratio=1.08244, jagged tall scroll med=0.00127083 aspect95=0.00190805 bbox_ratio=1.14432; workflow-surface_cuda 2.42 s; real PHerc1447 turn_-0082 on cloud GPU 68963143 passed flattening and row-striped GPU raster under 1 GiB VRAM, Stage-2 sheet_lock in progress)",
           "docs_spec_bench_checks": "PASS (spec-check, spec-selftest 20 tests, docs-audit 0 errors / 43 advisory findings, bench-check)",
           "check_fast": "FAIL at first check sources (active tree drift studio, pre-existing on origin/main from 86e5c3e/286d999 modifying studio/ without refreshing provenance/studio.json); checks after sources not reached"
         },
@@ -11317,7 +11317,7 @@
           "benchmark_pherc1447_turn_m81": "PASS (210 mm z_band_planes=256 pixel_lock_stride=4 sparse FieldBrickSampler concurrent with 2 old workers: 572.58 s vs 913.6 s dense stride=4 vs ~1500-2100 s baseline; Stage 2 205.1 s; max_rss 39.55 GB vs 62.3 GB / 95.3 GB; field.chunks_hit 26626 vs 56350, mask.chunks_hit 0 vs 43937, ct.bytes_downloaded 0; 0 flips, CT>=80 82.4% vs 81.5%, ct_gain_mean 25.8640 vs 25.8625, stretch P50/P95 5.67%/27.59% vs 5.66%/27.50%, neg_edges_after 269 vs 307, disp_um_med/p95 5.79/19.78 vs 6.64/21.80, VERIFIED TIFXYZ, visually inspected sharp 90-deg H/V fibres)",
           "docs_spec_bench_checks": "PASS (spec-check, spec-selftest 20 tests, docs-audit 0 errors / 43 advisory findings, bench-check)"
         },
-        "independent_diff_review": "Sparse FieldBrickSampler & Stage2 Diff Reviewer: Round 1 REQUEST_CHANGES (0 Critical, 5 Important, 5 Minor \u2014 all resolved), Round 2 APPROVE."
+        "independent_diff_review": "Sparse FieldBrickSampler & Stage2 Diff Reviewer: Round 1 REQUEST_CHANGES (0 Critical, 5 Important, 5 Minor — all resolved), Round 2 APPROVE."
       }
     }
   },
@@ -11422,5 +11422,24 @@
     },
     "physical_acceptance": false,
     "studio_fix_commit": "d964112"
+  },
+  "public_mit_release": {
+    "branch": "chore/prepare-public-release",
+    "baseline": "311c6c0",
+    "license": "MIT (full repository including studio/; upstream and data notices preserved)",
+    "adr": "docs/adr/0013-public-mit-release.md",
+    "scope": "Prepare Sprezzatura for public MIT open-source release on GitHub: licensing, package metadata, community health files, GitHub-hosted ubuntu-latest CPU CI and Pages, maintainer-dispatched self-hosted GPU qualification, ADR 13, spec lock refresh, and internal host-path sanitization.",
+    "physical_acceptance": false,
+    "verification": {
+      "ci_workflows_sh": "PASS",
+      "spec_check_and_selftest": "PASS",
+      "docs_audit": "PASS",
+      "docs_portal_test": "PASS",
+      "docs_ste": "PASS",
+      "unit_tests": "PASS",
+      "sources_check": "PASS",
+      "packages_build": "PASS"
+    },
+    "studio_tree": "f212cb56b94aafe812846e9c0766bff69960fc00"
   }
 }

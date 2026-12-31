@@ -10,7 +10,8 @@
 [![GPU: CUDA](https://img.shields.io/badge/GPU-CUDA-76B900?logo=nvidia&logoColor=white)](docs/migration/slim.md#recorded-l4-runs)
 [![SDK: C · C++ · Python](https://img.shields.io/badge/SDK-C%20%C2%B7%20C%2B%2B%20%C2%B7%20Python-3776AB)](docs/ref/workflow-sdk.md)
 [![Docs: ASD-STE100](https://img.shields.io/badge/docs-ASD--STE100-6E40C9)](docs/specification.md)
-[![Engine & SDK: MIT](https://img.shields.io/badge/engine%20%26%20SDK-MIT-2EA44F)](LICENSE)
+[![CI: Fast](https://github.com/LimeGS/sprezzatura/actions/workflows/ci-fast.yml/badge.svg)](https://github.com/LimeGS/sprezzatura/actions/workflows/ci-fast.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-2EA44F)](LICENSE)
 
 [One Field](#one-field-every-sheet) · [Spiral Fit vs. Sprezzatura](#use-it-instead-of-or-with-spiral-fit) · [Architecture](#how-the-pipeline-works) · [Measured Speed](#measured-speed-and-quality) · [Documentation](#quick-start)
 
@@ -36,7 +37,7 @@ Solve one continuous **winding field** across the scan. Then extract many sheets
 </div>
 
 > [!IMPORTANT]
-> **Private research software.** Always check each candidate sheet against the original CT volume. [Production qualification](docs/migration/qualification.md) and physical sheet validation remain open. Do not deploy this build in production.
+> **Research software.** Always check each candidate sheet against the original CT volume. [Production qualification](docs/migration/qualification.md) and physical sheet validation remain open. Do not deploy this build in production.
 
 ---
 
@@ -157,7 +158,7 @@ Read the full documentation at <https://limegs.github.io/sprezzatura/>. Or choos
 
 - **Guides and troubleshooting:** [All how-to guides](docs/README.md) · [Troubleshooting](docs/tutorials/quick-start.md#troubleshooting) · [Native engine guide](apps/native/README.md)
 - **Standards and workflow:** [Specifications and ASD-STE100 standard](docs/specification.md) · [OpenCode development guide](docs/guides/development/opencode.md) · [Studio runbook](docs/guides/studio/runbook.md)
-- **Repository governance:** [Contributing](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Security](SECURITY.md)
+- **Community and governance:** [Contributing](CONTRIBUTING.md) · [Code of Conduct](CODE_OF_CONDUCT.md) · [Security](SECURITY.md) · [Support](SUPPORT.md) · [Citation](CITATION.cff) · [Changelog](CHANGELOG.md)
 
 </details>
 
@@ -165,10 +166,6 @@ Read the full documentation at <https://limegs.github.io/sprezzatura/>. Or choos
 
 ## License and attribution
 
-The [MIT license](LICENSE) covers the engine, CLI, Python SDK, and documentation (`engine/`, `apps/`, `python/`, `docs/`).
-It excludes `studio/`.
-`studio/` stays private with no redistribution license. See the [Studio license notice](studio/README.md) and [imports specification](docs/specs/imports.md).
-
-Keep this integration repository and its generated artifacts private while `studio/` stays in the tree.
-Preserve the [Core](components/core/LICENSE) and [CLI](engine/licenses/cli/LICENSE) MIT notices and [third-party notices](engine/licenses/cli/THIRD_PARTY.md).
-[Scan data and illustrations](components/core/DATA.md) carry separate terms.
+The [MIT License](LICENSE) covers the entire Sprezzatura repository, including `engine/`, `apps/`, `python/`, `studio/`, `docs/`, and repository tools.
+Component copies and third-party assets retain their upstream notices: [Core](components/core/LICENSE), [CLI](engine/licenses/cli/LICENSE), [third-party notices](engine/licenses/cli/THIRD_PARTY.md), and [Studio font license](studio/apps/web/public/fonts/OFL.txt).
+[CT scan data, model weights, and CT-derived illustrations](components/core/DATA.md) carry separate upstream terms and are not relicensed by MIT.

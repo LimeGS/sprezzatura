@@ -2,13 +2,13 @@
 
 > **For agentic workers:** Use executing-plans inline and test-driven-development. Track the checkboxes here; do not implement the separate any-resolution plan.
 
-**Goal:** One Assets screen authorizes a dataset folder under `/mnt/fast4` for read-only project imports and binds a local Lasagna manifest to an explicitly selected CT without copying channel data.
+**Goal:** One Assets screen authorizes a dataset folder under `<fast-storage>` for read-only project imports and binds a local Lasagna manifest to an explicitly selected CT without copying channel data.
 
 **Architecture:** Persist project-scoped folder authorizations in an additive table. Reuse existing import APIs and CT selection fields, creating a small managed bound manifest while retaining verified references to the original local files. Existing upload/copy/URL streaming, authentication and integrity/coverage checks remain intact.
 
 **Tech Stack:** Existing FastAPI, SQLAlchemy, React, pytest, Playwright; no dependencies.
 
-**Spec:** Approved conversation: same person, same Assets screen, `/mnt/fast4` only; explicit CT confirmation; originals untouched; no OS permission changes.
+**Spec:** Approved conversation: same person, same Assets screen, `<fast-storage>` only; explicit CT confirmation; originals untouched; no OS permission changes.
 
 ## Global Constraints
 - Never authorize `/`, an entire mount, a relative path, a symlink or any folder outside the configured boundary.
@@ -27,7 +27,7 @@
 
 ## Task 1: Authorize project folders
 **Files:** `models.py`, new migration, `services/import_roots.py`, `routers/resources.py`, `schemas.py`, resources integrity callers; new `tests/integration/test_import_roots.py`.
-**Interface:** GET/POST `/v1/projects/{project_id}/import-roots`, POST `{path: string}`; `effective_import_roots(session, project_id, config) -> list[Path]`. Only strict child directories under `/mnt/fast4` can be newly authorized. Endpoint uses existing OperatorProject; roots are project scoped and audited.
+**Interface:** GET/POST `/v1/projects/{project_id}/import-roots`, POST `{path: string}`; `effective_import_roots(session, project_id, config) -> list[Path]`. Only strict child directories under `<fast-storage>` can be newly authorized. Endpoint uses existing OperatorProject; roots are project scoped and audited.
 - [x] Write tests: outside-root/symlink/relative/full-mount refused; valid folder permits registration; another project remains blocked; viewer refused; duplicate authorization idempotent; later symlink substitution blocked.
 - [x] Run `.venv/bin/python -m pytest tests/integration/test_import_roots.py -q`, observe RED.
 - [x] Implement additive model/migration, bounded authorization and shared resolution for import creation, processing and re-verification.

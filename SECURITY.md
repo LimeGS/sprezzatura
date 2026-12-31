@@ -2,10 +2,8 @@
 
 ## Report a vulnerability
 
-The repository is private. Report a vulnerability to the maintainer privately.
-When GitHub offers **Report a vulnerability** on the repository's
-[security page](https://github.com/LimeGS/sprezzatura/security), use that form.
-Otherwise, open a minimal issue that asks for a private channel and contains no details.
+Report a vulnerability privately through [GitHub Private Vulnerability Reporting](https://github.com/LimeGS/sprezzatura/security/advisories/new) on the repository's [security page](https://github.com/LimeGS/sprezzatura/security).
+If that form is unavailable, open a minimal issue that asks for a private channel and contains no details.
 
 Never put an exploit, a credential, a token or real scan data in an issue, a pull request or a commit.
 If you find a committed secret, report it so that it can be rotated and removed.

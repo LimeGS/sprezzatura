@@ -1,0 +1,11 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation portal
+    url: https://limegs.github.io/sprezzatura/
+    about: Read installation guides, pipeline docs, and troubleshooting tips.
+  - name: Questions and discussions
+    url: https://github.com/LimeGS/sprezzatura/discussions
+    about: Ask usage questions or discuss research workflows with the community.
+  - name: Security vulnerability report
+    url: https://github.com/LimeGS/sprezzatura/security/advisories/new
+    about: Report security issues privately instead of opening a public issue.

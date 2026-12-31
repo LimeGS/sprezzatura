@@ -18,14 +18,8 @@ the privileges and filesystem access it needs.
 
 ## Reporting a vulnerability
 
-A private vulnerability-reporting channel has **not been verified for this
-repository**. No security contact email or response-time commitment is published.
-Ask a maintainer through an existing trusted private collaborator channel to
-establish a secure reporting route before sending sensitive details.
+Report a vulnerability through [GitHub Private Vulnerability Reporting](https://github.com/LimeGS/sprezzatura/security/advisories/new) on the repository security page. If that form is unavailable, open a minimal issue that asks for a private contact channel without details.
 
-Do **not** open an issue containing an exploit, credentials, private dataset or
-unredacted logs. If a credential is exposed, revoke/rotate it through its provider
-and notify the appropriate administrator privately.
+Do **not** open an issue containing an exploit, credentials, private dataset or unredacted logs. If a credential is exposed, revoke/rotate it through its provider and notify the appropriate administrator privately.
 
-There is no separately maintained security-support release matrix yet. A successful
-install or test run is not a security certification.
+There is no separately maintained security-support release matrix yet. A successful install or test run is not a security certification.

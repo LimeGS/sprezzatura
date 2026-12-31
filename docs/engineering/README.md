@@ -1,6 +1,6 @@
 # Engineering manual
 
-Use this manual to change the private integration repository. For an application that calls Sprezzatura, start in the [developer portal](../developers/README.md).
+Use this manual to change the Sprezzatura repository. For an application that calls Sprezzatura, start in the [developer portal](../developers/README.md).
 
 ## Locate a change
 

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Assemble a private Linux pilot from a tested bare CPU profile.
+# Assemble an isolated Linux CPU pilot from a tested bare CPU profile.
 set -euo pipefail
 shopt -s inherit_errexit nullglob
 unset TAR_OPTIONS GZIP

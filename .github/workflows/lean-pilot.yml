@@ -20,18 +20,17 @@ env:
   MKL_NUM_THREADS: '1'
 
 concurrency:
-  group: sprezzatura-gpu-1
+  group: sprezzatura-lean
   queue: max
   cancel-in-progress: false
 
 jobs:
   proofs-and-bridges:
     if: >-
-      github.repository == 'LimeGS/sprezzatura' &&
-      github.event.repository.private &&
-      github.ref == 'refs/heads/main' &&
-      vars.SPREZZATURA_CI_READY == 'true'
-    runs-on: [self-hosted, linux, x64, gpu-1, sprezzatura-ci]
+      github.event_name != 'schedule' ||
+      (github.repository == 'LimeGS/sprezzatura' &&
+       github.ref == 'refs/heads/main')
+    runs-on: ubuntu-latest
     defaults:
       run:
         working-directory: components/core
@@ -44,9 +43,10 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: ./.github/actions/runner-guard
+      - uses: ./.github/actions/ubuntu-deps
         with:
           python-version: '3.12'
+          apt: 'false'
       - name: Install isolated pinned Elan
         shell: bash
         run: |

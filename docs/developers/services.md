@@ -32,7 +32,7 @@ Before you enable writes, read the [complete exchange and path restrictions](../
 
 ## Integrate the Studio HTTP API
 
-Use a private evaluation deployment. Obtain the approved project identity and a project revision of the synthetic `ct.npy`.
+Use an isolated evaluation deployment. Obtain the approved project identity and a project revision of the synthetic `ct.npy`.
 Read [Studio architecture](../guides/studio/architecture.md) for the native deployment boundary.
 
 1. Fetch `GET /openapi.json`. Resolve schema references against that document.

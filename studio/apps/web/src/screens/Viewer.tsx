@@ -1,7 +1,6 @@
 import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { api, apiUrl, downloadBoundFile, sessionHeaders, studioFetch } from "../api/client";
-import type { Run } from "../api/types";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { apiUrl, downloadBoundFile, sessionHeaders, studioFetch } from "../api/client";
 import { MeshCanvas } from "../mesh/MeshCanvas";
 import type { MeshGeometry, MeshModel, ViewMode } from "../mesh/geometry";
 import { admitTexture, readBounded } from "../mesh/geometry";
@@ -9,12 +8,19 @@ import { useSearchParam } from "../router";
 import { Badge, Button, Empty, ErrorNotice, Field, Loading, PageHeader, Panel, Select, useProject } from "../ui";
 import {
   collectModeReasons,
-  fetchAllCursorPages,
+  mergeAvailableModels,
   mergeAvailableRuns,
   normalizeLinkedMeshPath,
+  refreshViewerQueries,
   resolveActiveModel,
   resolveActiveRunId,
   validatePngTextureHeader,
+  viewerLinkedModelQueryOptions,
+  viewerLinkedRunQueryOptions,
+  viewerModelsFirstPageQueryOptions,
+  viewerModelsQueryOptions,
+  viewerRunsFirstPageQueryOptions,
+  viewerRunsQueryOptions,
 } from "./viewerHelpers";
 
 const names: Record<ViewMode, string> = {
@@ -32,6 +38,7 @@ export function ViewerScreen() {
 }
 
 function MeshViewer({ projectId }: { projectId: string }) {
+  const queryClient = useQueryClient();
   const linkedRunId = useSearchParam("run"),
     linkedMesh = useSearchParam("mesh");
   const legacyView = useSearchParam("view");
@@ -41,54 +48,62 @@ function MeshViewer({ projectId }: { projectId: string }) {
     setPickedRun("");
     setPickedModel("");
   }, [linkedRunId, linkedMesh]);
-  const runs = useQuery({
-    queryKey: ["mesh-viewer-runs", projectId],
-    queryFn: ({ signal }) =>
-      fetchAllCursorPages<Run>(async (cursor) => {
-        const page = await api<{ runs: Run[]; next_cursor: string | null }>(
-          "list_runs_v1_projects__project_id__runs_get",
-          { path: { project_id: projectId }, query: { limit: 100, cursor }, signal },
-        );
-        return { items: page.runs, next_cursor: page.next_cursor };
-      }, "Run pagination repeated a cursor."),
-    gcTime: 0,
-  });
-  const linkedRun = useQuery({
-    queryKey: ["mesh-viewer-linked-run", projectId, linkedRunId],
-    queryFn: ({ signal }) =>
-      api<Run>("get_run_v1_projects__project_id__runs__run_id__get", {
-        path: { project_id: projectId, run_id: linkedRunId! },
-        signal,
-      }),
-    enabled: Boolean(linkedRunId && runs.data && !runs.data.some((run) => run.id === linkedRunId)),
-    gcTime: 0,
-  });
-  const availableRuns = mergeAvailableRuns(projectId, runs.data, linkedRun.data);
+  const runsFirstPage = useQuery(viewerRunsFirstPageQueryOptions(projectId));
+  const runs = useQuery(viewerRunsQueryOptions(queryClient, projectId, Boolean(runsFirstPage.data)));
+  const effectiveRuns = runs.data ?? runsFirstPage.data?.items;
+  const linkedRun = useQuery(
+    viewerLinkedRunQueryOptions(
+      projectId,
+      linkedRunId,
+      Boolean(linkedRunId && !effectiveRuns?.some((run) => run.id === linkedRunId)),
+    ),
+  );
+  const availableRuns = mergeAvailableRuns(projectId, effectiveRuns, linkedRun.data);
   const runId = resolveActiveRunId(pickedRun, linkedRunId, availableRuns);
-  const models = useQuery({
-    queryKey: ["mesh-viewer-models", projectId, runId],
-    queryFn: ({ signal }) =>
-      fetchAllCursorPages<MeshModel>(async (cursor) => {
-        const page = await api<{ models: MeshModel[]; next_cursor: string | null }>(
-          "list_mesh_models_v1_projects__project_id__runs__run_id__mesh_models_get",
-          { path: { project_id: projectId, run_id: runId }, query: { cursor, limit: 100 }, signal },
-        );
-        return { items: page.models, next_cursor: page.next_cursor };
-      }, "Model pagination repeated a cursor."),
-    enabled: Boolean(runId),
-    gcTime: 0,
-  });
+  const modelsFirstPage = useQuery(viewerModelsFirstPageQueryOptions(projectId, runId));
+  const models = useQuery(
+    viewerModelsQueryOptions(queryClient, projectId, runId, Boolean(runId && modelsFirstPage.data)),
+  );
   const linkedPath = normalizeLinkedMeshPath(linkedMesh);
-  const model = resolveActiveModel(models.data, pickedModel, pickedRun, linkedPath);
+  const effectiveModels = models.data ?? modelsFirstPage.data?.items;
+  const hasCachedLinkedModel = Boolean(
+    runId === linkedRunId && effectiveModels?.some((item) => item.path === linkedPath),
+  );
+  const linkedModel = useQuery(
+    viewerLinkedModelQueryOptions(
+      projectId,
+      linkedRunId,
+      linkedPath,
+      Boolean(linkedRunId && linkedPath && !pickedRun && !pickedModel && !hasCachedLinkedModel),
+    ),
+  );
+  const canUseLinkedModel = Boolean(runId && runId === linkedRunId && linkedPath && !pickedRun && !pickedModel);
+  const availableModels = mergeAvailableModels(effectiveModels, canUseLinkedModel ? linkedModel.data : undefined);
+  const model = resolveActiveModel(availableModels, pickedModel, pickedRun, linkedPath);
+  const runsError = runs.error || runsFirstPage.error || linkedRun.error;
+  const waitingForLinkedRun = Boolean(linkedRunId && linkedRun.isPending && !linkedRun.error && !availableRuns.length);
+  const runsLoading =
+    !availableRuns.length &&
+    !runsError &&
+    (waitingForLinkedRun || (effectiveRuns === undefined && (runsFirstPage.isPending || runs.isPending)));
+  const modelsError = models.error || modelsFirstPage.error || (canUseLinkedModel ? linkedModel.error : null);
+  const modelsReady = Boolean(runId && (models.data !== undefined || modelsFirstPage.data !== undefined));
+  const linkedModelResolved = Boolean(canUseLinkedModel && linkedModel.isSuccess);
+  const modelsLoading = Boolean(
+    runId &&
+    !model &&
+    !modelsError &&
+    ((canUseLinkedModel && linkedModel.isPending) || (!modelsReady && (modelsFirstPage.isPending || models.isPending))),
+  );
   return (
     <div className="space-y-6 pt-3">
       <PageHeader
         title="Mesh viewer"
         description="Inspect saved 3D and flattened meshes, with existing CT textures. Viewing never starts processing."
       />
-      {runs.isPending ? <Loading label="Loading runs" /> : null}
-      {runs.error || linkedRun.error ? <ErrorNotice error={runs.error || linkedRun.error} /> : null}
-      {!runs.isPending && !availableRuns.length ? (
+      {runsLoading ? <Loading label="Loading runs" /> : null}
+      {runsError ? <ErrorNotice error={runsError} /> : null}
+      {!runsLoading && !availableRuns.length ? (
         <Empty title="No runs available">Existing authorized mesh outputs appear here.</Empty>
       ) : null}
       {availableRuns.length ? (
@@ -115,13 +130,13 @@ function MeshViewer({ projectId }: { projectId: string }) {
                 <Select
                   aria-label="Mesh"
                   value={model?.id ?? ""}
-                  disabled={!models.data?.length}
+                  disabled={!availableModels.length}
                   onChange={(event) => setPickedModel(event.target.value)}
                 >
-                  {!models.data?.length ? (
+                  {!availableModels.length ? (
                     <option value="">no meshes</option>
                   ) : (
-                    models.data.map((item) => (
+                    availableModels.map((item) => (
                       <option key={item.id} value={item.id}>
                         {item.name}
                       </option>
@@ -132,8 +147,7 @@ function MeshViewer({ projectId }: { projectId: string }) {
               <Button
                 variant="subtle"
                 onClick={() => {
-                  void runs.refetch();
-                  void models.refetch();
+                  void refreshViewerQueries(queryClient, projectId, runId, linkedRunId, linkedPath);
                 }}
               >
                 Refresh models
@@ -145,17 +159,17 @@ function MeshViewer({ projectId }: { projectId: string }) {
               ) : null}
             </div>
             <div className="min-w-0">
-              {models.isFetching ? <Loading label="Loading mesh models" /> : null}
-              {models.error ? <ErrorNotice error={models.error} /> : null}
-              {linkedPath && !pickedRun && !pickedModel && models.data && !model ? (
+              {modelsLoading ? <Loading label="Loading mesh models" /> : null}
+              {modelsError ? <ErrorNotice error={modelsError} /> : null}
+              {runId && linkedPath && !pickedRun && !pickedModel && (linkedModelResolved || modelsReady) && !model ? (
                 <Empty title="Linked mesh unavailable">
                   The requested mesh is not published in this run. Select another mesh explicitly.
                 </Empty>
               ) : null}
-              {!models.isPending && !models.data?.length && !models.error ? (
+              {runId && modelsReady && !availableModels.length && !modelsError ? (
                 <Empty title="No published meshes">This run has no committed mesh models available.</Empty>
               ) : null}
-              {model && !models.isFetching ? (
+              {runId && model ? (
                 <ModelView
                   key={`${projectId}:${runId}:${model.id}:${model.binding}`}
                   projectId={projectId}

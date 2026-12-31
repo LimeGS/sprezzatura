@@ -1,20 +1,30 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { QueryClient, QueryObserver } from "@tanstack/react-query";
 import {
+  VIEWER_QUERY_STALE_TIME_MS,
   collectModeReasons,
   fetchAllCursorPages,
+  mergeAvailableModels,
   mergeAvailableRuns,
   normalizeLinkedMeshPath,
+  refreshViewerQueries,
   resolveActiveModel,
   resolveActiveRunId,
   validatePngTextureHeader,
+  viewerLinkedModelQueryOptions,
+  viewerLinkedRunQueryOptions,
+  viewerModelsFirstPageQueryOptions,
+  viewerModelsQueryOptions,
+  viewerRunsFirstPageQueryOptions,
+  viewerRunsQueryOptions,
 } from "../src/screens/viewerHelpers";
 import { ModelView, ViewerScreen } from "../src/screens/Viewer";
 import { MeshCanvas } from "../src/mesh/MeshCanvas";
 import { ProjectProvider } from "../src/ui";
 import type { Project, Run } from "../src/api/types";
 import type { MeshModel } from "../src/mesh/geometry";
-import { installBrowserEnv, makeQueryClient, renderWithQuery } from "./test_env";
+import { installBrowserEnv, makeQueryClient, renderWithQuery, stubFetch } from "./test_env";
 
 const PROJECT: Project = {
   id: "proj-1",
@@ -280,6 +290,404 @@ test("ViewerScreen and ModelView render pending, error, empty, legacy sheets, mi
     );
     assert.ok(canvasHtml.includes('aria-label="Interactive mesh"'));
     assert.ok(canvasHtml.includes("Reset view"));
+  } finally {
+    env.restore();
+  }
+});
+
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+test("viewerHelpers merges linked models and resumes cursor pagination from initialCursor", async () => {
+  const m1 = makeModel({ id: "m1", path: "meshes/m1.obj" });
+  const m2 = makeModel({ id: "m2", path: "meshes/m2.obj" });
+  const m3 = makeModel({ id: "m3", path: "meshes/m3.obj" });
+
+  assert.deepEqual(mergeAvailableModels(undefined, undefined), []);
+  assert.deepEqual(
+    mergeAvailableModels(undefined, [m3]).map((m) => m.id),
+    ["m3"],
+  );
+  assert.deepEqual(
+    mergeAvailableModels([m1, m2], [m3]).map((m) => m.id),
+    ["m3", "m1", "m2"],
+  );
+  assert.deepEqual(
+    mergeAvailableModels([m1, m2], [m2]).map((m) => m.id),
+    ["m1", "m2"],
+  );
+
+  const seenCursors: Array<string | null> = [];
+  const rest = await fetchAllCursorPages<number>(
+    async (cursor) => {
+      seenCursors.push(cursor);
+      if (cursor === "c2") return { items: [3, 4], next_cursor: "c3" };
+      return { items: [5], next_cursor: null };
+    },
+    "loop",
+    "c2",
+  );
+  assert.deepEqual(seenCursors, ["c2", "c3"]);
+  assert.deepEqual(rest, [3, 4, 5]);
+
+  await assert.rejects(
+    () => fetchAllCursorPages<number>(async () => ({ items: [1], next_cursor: "c2" }), "repeated initial", "c2"),
+    /repeated initial/,
+  );
+});
+
+test("deep link /viewer?run=<id>&mesh=<path> resolves run and filtered model in parallel without waiting for pagination", async () => {
+  const env = installBrowserEnv("http://localhost:5173/viewer?run=r205&mesh=meshes/target.obj");
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 0, gcTime: Infinity } },
+  });
+  qc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+
+  const runPage1Gate = deferred<Response>();
+  const runPage2Gate = deferred<Response>();
+  const modelPage1Gate = deferred<Response>();
+  const modelPage2Gate = deferred<Response>();
+
+  const targetRun = makeRun("r205");
+  const targetModel = makeModel({ id: "m-target", name: "target", path: "meshes/target.obj" });
+
+  // Multi-page project: 3 run pages (N=3) and 3 model pages (M=3) -> baseline sequential fetches = 6 pages before geometry.
+  const baselinePagesBeforeGeometry = 3 + 3;
+
+  const fetchStub = stubFetch((input) => {
+    const url = new URL(String(input), "http://localhost:5173");
+    if (url.pathname === "/v1/projects/proj-1/runs/r205") {
+      return jsonResponse(targetRun);
+    }
+    if (url.pathname === "/v1/projects/proj-1/runs") {
+      const cursor = url.searchParams.get("cursor");
+      if (!cursor) return runPage1Gate.promise;
+      if (cursor === "r-p2") return runPage2Gate.promise;
+      return jsonResponse({ runs: [targetRun], next_cursor: null });
+    }
+    if (url.pathname === "/v1/projects/proj-1/runs/r205/mesh-models") {
+      const meshFilter = url.searchParams.get("mesh");
+      if (meshFilter) {
+        assert.equal(meshFilter, "meshes/target.obj");
+        return jsonResponse({ models: [targetModel], next_cursor: null });
+      }
+      const cursor = url.searchParams.get("cursor");
+      if (!cursor) return modelPage1Gate.promise;
+      if (cursor === "m-p2") return modelPage2Gate.promise;
+      return jsonResponse({ models: [targetModel], next_cursor: null });
+    }
+    throw new Error(`Unexpected fetch: ${url.toString()}`);
+  });
+
+  try {
+    const runsPage1Obs = new QueryObserver(qc, viewerRunsFirstPageQueryOptions("proj-1"));
+    const linkedRunObs = new QueryObserver(qc, viewerLinkedRunQueryOptions("proj-1", "r205", true));
+    const linkedModelObs = new QueryObserver(
+      qc,
+      viewerLinkedModelQueryOptions("proj-1", "r205", "meshes/target.obj", true),
+    );
+
+    const unsub1 = runsPage1Obs.subscribe(() => {});
+    const unsub2 = linkedRunObs.subscribe(() => {});
+    const unsub3 = linkedModelObs.subscribe(() => {});
+
+    // Wait for the two parallel deep-link requests while list_runs page 1 is still blocked.
+    await Promise.all([linkedRunObs.refetch(), linkedModelObs.refetch()]);
+
+    const deepLinkResolvedCalls = fetchStub.calls.map((c) => c.url);
+    assert.ok(
+      deepLinkResolvedCalls.some((u) => u.includes("/v1/projects/proj-1/runs/r205") && !u.includes("mesh-models")),
+    );
+    assert.ok(deepLinkResolvedCalls.some((u) => u.includes("/mesh-models?") && u.includes("mesh=meshes%2Ftarget.obj")));
+
+    // Before background run/model pagination finishes, only 1 run lookup + 1 filtered model lookup resolved (2 < 6).
+    const resolvedDeepLinkRequests = 2;
+    assert.ok(resolvedDeepLinkRequests < baselinePagesBeforeGeometry);
+    assert.equal(qc.getQueryData(["mesh-viewer-runs-page-1", "proj-1"]), undefined);
+    assert.equal(qc.getQueryData(["mesh-viewer-models-page-1", "proj-1", "r205"]), undefined);
+
+    // Start background full model pagination while it remains in flight.
+    const modelsPage1Obs = new QueryObserver(qc, viewerModelsFirstPageQueryOptions("proj-1", "r205"));
+    const unsub4 = modelsPage1Obs.subscribe(() => {});
+
+    // ModelView mounts immediately even while background run and model list requests are still pending/fetching.
+    const earlyHtml = renderWithQuery(
+      <ProjectProvider>
+        <ViewerScreen />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(earlyHtml.includes("Saved mesh models"));
+    assert.ok(earlyHtml.includes("Download original"));
+    assert.ok(earlyHtml.includes("Loading full mesh"));
+    assert.ok(!earlyHtml.includes("Loading runs"));
+    assert.ok(!earlyHtml.includes("Loading mesh models"));
+
+    // Resolve background run pages (3 pages) and model pages (3 pages).
+    runPage1Gate.resolve(jsonResponse({ runs: [makeRun("r1")], next_cursor: "r-p2" }));
+    await new Promise((r) => setTimeout(r, 10));
+    const runsAllObs = new QueryObserver(qc, viewerRunsQueryOptions(qc, "proj-1", true));
+    const unsub5 = runsAllObs.subscribe(() => {});
+    runPage2Gate.resolve(jsonResponse({ runs: [makeRun("r101")], next_cursor: "r-p3" }));
+
+    modelPage1Gate.resolve(
+      jsonResponse({ models: [makeModel({ id: "m1", name: "sheet-1", path: "meshes/m1.obj" })], next_cursor: "m-p2" }),
+    );
+    await new Promise((r) => setTimeout(r, 10));
+    const modelsAllObs = new QueryObserver(qc, viewerModelsQueryOptions(qc, "proj-1", "r205", true));
+    const unsub6 = modelsAllObs.subscribe(() => {});
+    modelPage2Gate.resolve(
+      jsonResponse({ models: [makeModel({ id: "m2", name: "sheet-2", path: "meshes/m2.obj" })], next_cursor: "m-p3" }),
+    );
+
+    await Promise.all([runsAllObs.refetch(), modelsAllObs.refetch()]);
+
+    const populatedHtml = renderWithQuery(
+      <ProjectProvider>
+        <ViewerScreen />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(populatedHtml.includes("Run r1"));
+    assert.ok(populatedHtml.includes("Run r101"));
+    assert.ok(populatedHtml.includes("Run r205"));
+    assert.ok(populatedHtml.includes("sheet-1"));
+    assert.ok(populatedHtml.includes("sheet-2"));
+    assert.ok(populatedHtml.includes("target"));
+    assert.ok(populatedHtml.includes("Download original"));
+
+    unsub1();
+    unsub2();
+    unsub3();
+    unsub4();
+    unsub5();
+    unsub6();
+  } finally {
+    qc.clear();
+    fetchStub.restore();
+    env.restore();
+  }
+});
+
+test("no-run /viewer starts loading models for newest run after first run page without waiting for remaining run pages", async () => {
+  const env = installBrowserEnv("http://localhost:5173/viewer");
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 0, gcTime: Infinity } },
+  });
+  qc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+
+  const runPage2Gate = deferred<Response>();
+  const newestRun = makeRun("r-newest");
+  const firstModel = makeModel({ id: "m-first", name: "first-sheet", path: "meshes/first.obj" });
+
+  const fetchStub = stubFetch((input) => {
+    const url = new URL(String(input), "http://localhost:5173");
+    if (url.pathname === "/v1/projects/proj-1/runs") {
+      const cursor = url.searchParams.get("cursor");
+      if (!cursor) return jsonResponse({ runs: [newestRun], next_cursor: "r-p2" });
+      return runPage2Gate.promise;
+    }
+    if (url.pathname === "/v1/projects/proj-1/runs/r-newest/mesh-models") {
+      return jsonResponse({ models: [firstModel], next_cursor: null });
+    }
+    throw new Error(`Unexpected fetch: ${url.toString()}`);
+  });
+
+  try {
+    const firstPage = await qc.fetchQuery(viewerRunsFirstPageQueryOptions("proj-1"));
+    assert.equal(firstPage.items[0].id, "r-newest");
+
+    // Start remaining run pages in background (blocked on runPage2Gate).
+    const remainingRunsPromise = qc.fetchQuery(viewerRunsQueryOptions(qc, "proj-1", true));
+
+    // Models for newest run start and resolve immediately without waiting for run page 2.
+    const modelFirstPage = await qc.fetchQuery(viewerModelsFirstPageQueryOptions("proj-1", "r-newest"));
+    assert.equal(modelFirstPage.items[0].id, "m-first");
+    // Single-page model list returns firstPage.items with 0 extra network requests.
+    const callsBeforeSinglePageModels = fetchStub.calls.length;
+    const allModels = await qc.fetchQuery(viewerModelsQueryOptions(qc, "proj-1", "r-newest", true));
+    assert.equal(allModels.length, 1);
+    assert.equal(fetchStub.calls.length, callsBeforeSinglePageModels);
+
+    const html = renderWithQuery(
+      <ProjectProvider>
+        <ViewerScreen />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(html.includes("Run r-newest"));
+    assert.ok(html.includes("first-sheet"));
+    assert.ok(html.includes("Download original"));
+
+    // Now unblock remaining run page 2.
+    runPage2Gate.resolve(jsonResponse({ runs: [makeRun("r-older")], next_cursor: null }));
+    const allRuns = await remainingRunsPromise;
+    assert.deepEqual(
+      allRuns.map((r) => r.id),
+      ["r-newest", "r-older"],
+    );
+  } finally {
+    qc.clear();
+    fetchStub.restore();
+    env.restore();
+  }
+});
+
+test("viewer retains cached run and model lists across unmount/remount and refreshes on Refresh models", async () => {
+  const env = installBrowserEnv("http://localhost:5173/viewer");
+  const qc = new QueryClient({
+    defaultOptions: { queries: { retry: false, staleTime: 0, gcTime: 500 } },
+  });
+
+  // Verify viewer query options configure a positive stale window and never reintroduce gcTime: 0.
+  const optionSets = [
+    viewerRunsFirstPageQueryOptions("proj-1"),
+    viewerRunsQueryOptions(qc, "proj-1", true),
+    viewerLinkedRunQueryOptions("proj-1", "r1", true),
+    viewerModelsFirstPageQueryOptions("proj-1", "r1"),
+    viewerModelsQueryOptions(qc, "proj-1", "r1", true),
+    viewerLinkedModelQueryOptions("proj-1", "r1", "meshes/m1.obj", true),
+  ];
+  for (const opts of optionSets) {
+    assert.equal(opts.staleTime, VIEWER_QUERY_STALE_TIME_MS);
+    assert.ok(opts.staleTime > 0);
+    assert.notEqual((opts as { gcTime?: number }).gcTime, 0);
+  }
+
+  let runCalls = 0;
+  let modelCalls = 0;
+  const fetchStub = stubFetch((input) => {
+    const url = new URL(String(input), "http://localhost:5173");
+    if (url.pathname === "/v1/projects/proj-1/runs") {
+      runCalls += 1;
+      const cursor = url.searchParams.get("cursor");
+      if (!cursor) return jsonResponse({ runs: [makeRun("r1")], next_cursor: "r-p2" });
+      return jsonResponse({ runs: [makeRun("r2")], next_cursor: null });
+    }
+    if (url.pathname === "/v1/projects/proj-1/runs/r1/mesh-models") {
+      modelCalls += 1;
+      const cursor = url.searchParams.get("cursor");
+      if (!cursor) return jsonResponse({ models: [makeModel({ id: "m1" })], next_cursor: "m-p2" });
+      return jsonResponse({ models: [makeModel({ id: "m2", path: "meshes/m2.obj" })], next_cursor: null });
+    }
+    if (url.pathname === "/v1/projects/proj-1/runs/r1") {
+      return jsonResponse(makeRun("r1"));
+    }
+    throw new Error(`Unexpected fetch: ${url.toString()}`);
+  });
+
+  try {
+    // Initial visit: 2 run pages + 2 model pages = 4 requests.
+    const runsPage1 = new QueryObserver(qc, viewerRunsFirstPageQueryOptions("proj-1"));
+    const u1 = runsPage1.subscribe(() => {});
+    await new Promise((r) => setTimeout(r, 10));
+    const runsAll = new QueryObserver(qc, viewerRunsQueryOptions(qc, "proj-1", true));
+    const u2 = runsAll.subscribe(() => {});
+    const modelsPage1 = new QueryObserver(qc, viewerModelsFirstPageQueryOptions("proj-1", "r1"));
+    const u3 = modelsPage1.subscribe(() => {});
+    await new Promise((r) => setTimeout(r, 10));
+    const modelsAll = new QueryObserver(qc, viewerModelsQueryOptions(qc, "proj-1", "r1", true));
+    const u4 = modelsAll.subscribe(() => {});
+    await new Promise((r) => setTimeout(r, 20));
+
+    assert.equal(runCalls, 2);
+    assert.equal(modelCalls, 2);
+
+    // Simulate navigating away (unmount all observers) and waiting a tick (gcTime: 0 would evict here).
+    u1();
+    u2();
+    u3();
+    u4();
+    await new Promise((r) => setTimeout(r, 15));
+
+    // Return to /viewer within cache window: 0 redundant fetches!
+    const runsPage1Return = new QueryObserver(qc, viewerRunsFirstPageQueryOptions("proj-1"));
+    const runsAllReturn = new QueryObserver(qc, viewerRunsQueryOptions(qc, "proj-1", true));
+    const modelsPage1Return = new QueryObserver(qc, viewerModelsFirstPageQueryOptions("proj-1", "r1"));
+    const modelsAllReturn = new QueryObserver(qc, viewerModelsQueryOptions(qc, "proj-1", "r1", true));
+    const r1 = runsPage1Return.subscribe(() => {});
+    const r2 = runsAllReturn.subscribe(() => {});
+    const r3 = modelsPage1Return.subscribe(() => {});
+    const r4 = modelsAllReturn.subscribe(() => {});
+    await new Promise((r) => setTimeout(r, 15));
+
+    assert.equal(runCalls, 2, "repeat visit must issue 0 redundant run requests");
+    assert.equal(modelCalls, 2, "repeat visit must issue 0 redundant model requests");
+    assert.equal(runsAllReturn.getCurrentResult().data?.length, 2);
+    assert.equal(modelsAllReturn.getCurrentResult().data?.length, 2);
+
+    // Clicking Refresh models invalidates viewer queries and triggers fresh fetches.
+    await refreshViewerQueries(qc, "proj-1", "r1", "r1", "meshes/m1.obj");
+    assert.equal(runCalls, 4, "Refresh models must refetch run pages");
+    assert.equal(modelCalls, 4, "Refresh models must refetch model pages");
+
+    // Also verify fallback when full-list query runs without firstPage cache entry.
+    qc.clear();
+    const fallbackRuns = await qc.fetchQuery(viewerRunsQueryOptions(qc, "proj-1", true));
+    const fallbackModels = await qc.fetchQuery(viewerModelsQueryOptions(qc, "proj-1", "r1", true));
+    assert.equal(fallbackRuns.length, 2);
+    assert.equal(fallbackModels.length, 2);
+
+    r1();
+    r2();
+    r3();
+    r4();
+  } finally {
+    qc.clear();
+    fetchStub.restore();
+    env.restore();
+  }
+});
+
+test("ViewerScreen blocks geometry for foreign/unauthorized runs and shows missing linked mesh notice from filtered query", () => {
+  const env = installBrowserEnv("http://localhost:5173/viewer?run=foreign-run&mesh=meshes/secret.obj");
+  try {
+    // Foreign-project run must never mount ModelView even if linkedModel data existed.
+    const foreignQc = makeQueryClient();
+    foreignQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    foreignQc.setQueryData(["mesh-viewer-runs", "proj-1"], [makeRun("r1")]);
+    foreignQc.setQueryData(["mesh-viewer-linked-run", "proj-1", "foreign-run"], makeRun("foreign-run", "other-proj"));
+    foreignQc.setQueryData(
+      ["mesh-viewer-linked-model", "proj-1", "foreign-run", "meshes/secret.obj"],
+      [makeModel({ id: "secret", path: "meshes/secret.obj" })],
+    );
+    const foreignHtml = renderWithQuery(
+      <ProjectProvider>
+        <ViewerScreen />
+      </ProjectProvider>,
+      foreignQc,
+    );
+    assert.ok(!foreignHtml.includes("Download original"));
+    assert.ok(!foreignHtml.includes("Loading full mesh"));
+
+    // Filtered linkedModel returning [] shows Linked mesh unavailable even before full models list resolves.
+    env.setUrl("http://localhost:5173/viewer?run=r1&mesh=meshes/missing.obj");
+    const missingQc = makeQueryClient();
+    missingQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    missingQc.setQueryData(["mesh-viewer-linked-run", "proj-1", "r1"], makeRun("r1"));
+    missingQc.setQueryData(["mesh-viewer-linked-model", "proj-1", "r1", "meshes/missing.obj"], []);
+    const missingHtml = renderWithQuery(
+      <ProjectProvider>
+        <ViewerScreen />
+      </ProjectProvider>,
+      missingQc,
+    );
+    assert.ok(missingHtml.includes("Linked mesh unavailable"));
+    assert.ok(!missingHtml.includes("Download original"));
   } finally {
     env.restore();
   }

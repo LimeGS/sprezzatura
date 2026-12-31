@@ -144,3 +144,100 @@ def test_import_alias_is_a_controlled_rejection_not_valueerror(tmp_path):
     with pytest.raises(ApiError) as error:
         storage.secure_import_path([root], str(alias / "data"))
     assert error.value.status_code in (403, 422)
+
+
+def test_tree_bytes_cache_hits_and_preserves_symlink_skipping(tmp_path, monkeypatch):
+    from studio_api.services import storage_admin
+
+    storage_admin.invalidate_tree_bytes_cache()
+    tree = tmp_path / "tree"
+    (tree / "sub").mkdir(parents=True)
+    (tree / "sub" / "a.bin").write_bytes(b"12345")
+    os.symlink(tree / "sub" / "a.bin", tree / "sub" / "link.bin")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "huge.bin").write_bytes(b"x" * 1024)
+    os.symlink(outside, tree / "symdir")
+
+    walks: list[str] = []
+    real_walk = os.walk
+
+    def counting_walk(top, *args, **kwargs):
+        walks.append(os.fspath(top))
+        return real_walk(top, *args, **kwargs)
+
+    monkeypatch.setattr(os, "walk", counting_walk)
+
+    assert storage_admin._tree_bytes(tree) == 5
+    assert len(walks) == 1
+    assert storage_admin._tree_bytes(tree) == 5
+    assert len(walks) == 1
+
+
+def test_tree_bytes_cache_invalidates_on_mtime_tag_bypass_and_explicit_call(tmp_path, monkeypatch):
+    from studio_api.services import storage_admin
+
+    storage_admin.invalidate_tree_bytes_cache()
+    tree = tmp_path / "ws"
+    sub = tree / "sub"
+    sub.mkdir(parents=True)
+    (sub / "a.bin").write_bytes(b"12345")
+
+    walks = 0
+    real_walk = os.walk
+
+    def counting_walk(top, *args, **kwargs):
+        nonlocal walks
+        walks += 1
+        return real_walk(top, *args, **kwargs)
+
+    monkeypatch.setattr(os, "walk", counting_walk)
+
+    assert storage_admin._tree_bytes(tree, cache_tag="v1") == 5
+    assert walks == 1
+    assert storage_admin._tree_bytes(tree, cache_tag="v1") == 5
+    assert walks == 1
+
+    # Adding a file inside a subdirectory changes the subdirectory mtime_ns
+    (sub / "b.bin").write_bytes(b"6789012")
+    st = sub.stat()
+    os.utime(sub, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000))
+    assert storage_admin._tree_bytes(tree, cache_tag="v1") == 12
+    assert walks == 2
+
+    # Tag change forces re-walk even when directory mtime is unchanged
+    assert storage_admin._tree_bytes(tree, cache_tag="v2") == 12
+    assert walks == 3
+
+    # use_cache=False bypasses and evicts the cached entry (active workspace behavior)
+    assert storage_admin._tree_bytes(tree, use_cache=False, cache_tag="v2") == 12
+    assert walks == 4
+    assert storage_admin._tree_bytes(tree, cache_tag="v2") == 12
+    assert walks == 5
+
+    # Explicit invalidation by path or ancestor path evicts the entry
+    storage_admin.invalidate_tree_bytes_cache(tree)
+    assert storage_admin._tree_bytes(tree, cache_tag="v2") == 12
+    assert walks == 6
+    storage_admin.invalidate_tree_bytes_cache(tmp_path)
+    assert storage_admin._tree_bytes(tree, cache_tag="v2") == 12
+    assert walks == 7
+
+
+def test_tree_bytes_cache_is_bounded_lru(tmp_path, monkeypatch):
+    from studio_api.services import storage_admin
+
+    storage_admin.invalidate_tree_bytes_cache()
+    monkeypatch.setattr(storage_admin, "_TREE_BYTES_CACHE_MAX_ENTRIES", 3)
+
+    dirs = []
+    for idx in range(5):
+        d = tmp_path / f"d{idx}"
+        d.mkdir()
+        (d / "f.bin").write_bytes(b"x" * (idx + 1))
+        dirs.append(d)
+        assert storage_admin._tree_bytes(d) == idx + 1
+
+    assert len(storage_admin._TREE_BYTES_CACHE) == 3
+    cached_keys = set(storage_admin._TREE_BYTES_CACHE.keys())
+    assert cached_keys == {os.path.abspath(d) for d in dirs[-3:]}

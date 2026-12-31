@@ -11422,5 +11422,25 @@
     },
     "physical_acceptance": false,
     "studio_fix_commit": "d964112"
+  },
+  "flattening_p0_p1_ipc_ccd": {
+    "branch": "feat/flattening-p0-p1-fixes",
+    "commit": "bb44df5",
+    "scope": "C2 IPC boundary log-barrier, 64x64 LoopEdgeGrid2D 2D boundary-loop CCD across valid holes and outer_loop, underflow sleeve pocket detachment (0 deleted faces), AA(5) CCD homotopy verification, difference-first nearer-endpoint FP64 residual fix, cuDSS gating, and LBVH stack hardening.",
+    "files": [
+      "engine/backends/cuda/slim/fibre_slim_cudss.cpp",
+      "engine/backends/cuda/surface/gpu_flattening.cu",
+      "engine/backends/cuda/surface/gpu_overlap.cu",
+      "engine/src/workflow/sheet_extract.cpp",
+      "engine/tests/sheet_extract.cpp"
+    ],
+    "verification": {
+      "build": "PASS (Release + CUDA, -DWF_WERROR=ON, 0 warnings)",
+      "targeted_ctest": "PASS (7/7: field-solver, workflow-arrays, workflow-fetch, workflow-mesh, workflow-slim_cpu, workflow-sheet_extract incl. control19e, workflow-surface_cuda)",
+      "spec_and_docs": "PASS (spec-check, docs-check: 0 errors, 7 documents, 88 contracts, 448 requirements)",
+      "independent_diff_review": "PASS (0f5d4151-4bd5-49b5-8299-3b68bd28bdaf)",
+      "pherc1447_turn_m98_e2e": "PASS (grid_shape=[13658,4947], covered_pixels=37206947, faces=419654, pruned_bridge_faces=0, flipped_faces=0, bisected_charts=0, uv_overlap_detected=false, converged=true, iters=247, anderson_accepted=224, stretch_median=0.0523, stretch_p95=0.3575, ortho_error_deg_p95=13.04, ct_gain_mean=21.14, neg_edges=55953->3)"
+    },
+    "physical_acceptance": false
   }
 }

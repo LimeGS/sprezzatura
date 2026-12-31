@@ -18,6 +18,7 @@
 #include <exception>
 #include <fcntl.h>
 #include <limits>
+#include <list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -30,6 +31,7 @@
 #include <sys/stat.h>
 #include <thread>
 #include <unistd.h>
+#include <unordered_map>
 #include <vector>
 
 #if defined(WF_CURL) && WF_CURL
@@ -1317,10 +1319,25 @@ struct ZarrCache::Impl {
     std::set<std::string> shard_idx_in_flight;
     std::unique_ptr<ArrayReader> byte_reader;
 
+    struct LruEntry {
+        std::string key;
+        Path path;
+        std::size_t bytes = 0;
+    };
+    using LruList = std::list<LruEntry>;
+    struct EvictVictim {
+        std::string key;
+        Path path;
+        std::size_t bytes = 0;
+    };
+
     mutable std::mutex io_mu;
     std::condition_variable io_cv;
     std::set<std::string> in_flight;
     std::map<std::string, std::size_t> active_pins;
+    LruList lru_list_; // front = oldest (LRU), back = newest (MRU)
+    std::unordered_map<std::string, LruList::iterator> lru_index_;
+    std::size_t cached_bytes_ = 0;
     std::size_t chunks_hit = 0;
     std::size_t chunks_downloaded = 0;
     std::size_t chunks_absent = 0;
@@ -1593,23 +1610,26 @@ struct ZarrCache::Impl {
                                          std::string(opt.online ? "true" : "false") + ")");
             }
         }
+        if (opt.max_cache_bytes > 0) {
+            seed_lru_index();
+        }
     }
 
-    void evict_lru_locked(const std::set<std::string>& pinned) {
+    void seed_lru_index() {
         if (opt.max_cache_bytes == 0) return;
-        struct Entry {
+        struct DiskEntry {
             std::int64_t mtime_ns = 0;
             std::size_t bytes = 0;
             Path path;
             std::string rel;
         };
-        std::vector<Entry> entries;
-        std::size_t total = 0;
+        std::vector<DiskEntry> entries;
         std::error_code ec;
         for (auto it = fs::recursive_directory_iterator(local_root, fs::directory_options::none, ec);
-             !ec && it != fs::recursive_directory_iterator(); ++it) {
-            const auto st_type = it->symlink_status(ec).type();
-            if (ec || st_type == fs::file_type::symlink) {
+             !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            std::error_code st_ec;
+            const auto st_type = it->symlink_status(st_ec).type();
+            if (st_ec || st_type == fs::file_type::symlink) {
                 if (st_type == fs::file_type::symlink) it.disable_recursion_pending();
                 continue;
             }
@@ -1625,9 +1645,6 @@ struct ZarrCache::Impl {
             struct stat st{};
             if (::lstat(it->path().c_str(), &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) continue;
             const std::size_t sz = static_cast<std::size_t>(st.st_size);
-            total += sz;
-            const std::string rel_str = rel.generic_string();
-            if (pinned.contains(rel_str) || in_flight.contains(rel_str) || active_pins.contains(rel_str)) continue;
 #ifdef __APPLE__
             const std::int64_t ts = static_cast<std::int64_t>(st.st_mtimespec.tv_sec) * 1'000'000'000LL +
                                     static_cast<std::int64_t>(st.st_mtimespec.tv_nsec);
@@ -1635,17 +1652,121 @@ struct ZarrCache::Impl {
             const std::int64_t ts = static_cast<std::int64_t>(st.st_mtim.tv_sec) * 1'000'000'000LL +
                                     static_cast<std::int64_t>(st.st_mtim.tv_nsec);
 #endif
-            entries.push_back({ts, sz, it->path(), rel_str});
+            entries.push_back({ts, sz, it->path(), rel.generic_string()});
         }
-        if (total <= opt.max_cache_bytes) return;
         std::sort(entries.begin(), entries.end(),
-                  [](const Entry& a, const Entry& b) { return a.mtime_ns < b.mtime_ns; });
-        for (const auto& e : entries) {
-            if (total <= opt.max_cache_bytes) break;
-            if (::unlink(e.path.c_str()) == 0) {
-                total = (total >= e.bytes) ? (total - e.bytes) : 0;
+                  [](const DiskEntry& a, const DiskEntry& b) { return a.mtime_ns < b.mtime_ns; });
+        lru_list_.clear();
+        lru_index_.clear();
+        lru_index_.reserve(entries.size());
+        cached_bytes_ = 0;
+        for (auto& e : entries) {
+            lru_list_.push_back(LruEntry{e.rel, std::move(e.path), e.bytes});
+            lru_index_.emplace(std::move(e.rel), std::prev(lru_list_.end()));
+            cached_bytes_ += e.bytes;
+        }
+    }
+
+    void touch_lru_locked(const std::string& key, const Path& p) {
+        if (opt.max_cache_bytes == 0) return;
+        auto it = lru_index_.find(key);
+        if (it != lru_index_.end()) {
+            lru_list_.splice(lru_list_.end(), lru_list_, it->second);
+            return;
+        }
+        struct stat st{};
+        if (::lstat(p.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size >= 0) {
+            const std::size_t sz = static_cast<std::size_t>(st.st_size);
+            lru_list_.push_back(LruEntry{key, p, sz});
+            lru_index_.emplace(key, std::prev(lru_list_.end()));
+            cached_bytes_ += sz;
+        }
+    }
+
+    void erase_lru_locked(const std::string& key) {
+        auto it = lru_index_.find(key);
+        if (it == lru_index_.end()) return;
+        const std::size_t sz = it->second->bytes;
+        cached_bytes_ = (cached_bytes_ >= sz) ? (cached_bytes_ - sz) : 0;
+        lru_list_.erase(it->second);
+        lru_index_.erase(it);
+    }
+
+    void record_downloaded_locked(const std::string& key, const Path& path, std::size_t bytes) {
+        if (opt.max_cache_bytes == 0) return;
+        auto it = lru_index_.find(key);
+        if (it != lru_index_.end()) {
+            const std::size_t old_bytes = it->second->bytes;
+            cached_bytes_ = (cached_bytes_ >= old_bytes) ? (cached_bytes_ - old_bytes) : 0;
+            it->second->bytes = bytes;
+            it->second->path = path;
+            cached_bytes_ += bytes;
+            lru_list_.splice(lru_list_.end(), lru_list_, it->second);
+        } else {
+            lru_list_.push_back(LruEntry{key, path, bytes});
+            lru_index_.emplace(key, std::prev(lru_list_.end()));
+            cached_bytes_ += bytes;
+        }
+    }
+
+    std::vector<EvictVictim> select_eviction_victims_locked(const std::set<std::string>& pinned) {
+        std::vector<EvictVictim> victims;
+        if (opt.max_cache_bytes == 0 || cached_bytes_ <= opt.max_cache_bytes) return victims;
+        for (auto it = lru_list_.begin(); it != lru_list_.end() && cached_bytes_ > opt.max_cache_bytes; ) {
+            if (pinned.contains(it->key) || in_flight.contains(it->key) || active_pins.contains(it->key)) {
+                ++it;
+                continue;
+            }
+            in_flight.insert(it->key);
+            EvictVictim v{std::move(it->key), std::move(it->path), it->bytes};
+            cached_bytes_ = (cached_bytes_ >= v.bytes) ? (cached_bytes_ - v.bytes) : 0;
+            lru_index_.erase(v.key);
+            it = lru_list_.erase(it);
+            victims.push_back(std::move(v));
+        }
+        return victims;
+    }
+
+    void unlink_victims(const std::vector<EvictVictim>& victims) {
+        if (victims.empty()) return;
+        struct EvictFlightGuard {
+            std::mutex& mu;
+            std::condition_variable& cv;
+            std::set<std::string>& flight;
+            const std::vector<EvictVictim>& items;
+            bool active = true;
+            ~EvictFlightGuard() {
+                if (!active) return;
+                {
+                    std::lock_guard<std::mutex> g(mu);
+                    for (const auto& v : items) flight.erase(v.key);
+                }
+                cv.notify_all();
+            }
+        } evict_guard{io_mu, io_cv, in_flight, victims, true};
+
+        std::vector<EvictVictim> failed_still_present;
+        for (const auto& v : victims) {
+            if (::unlink(v.path.c_str()) != 0 && errno != ENOENT) {
+                struct stat st{};
+                if (::lstat(v.path.c_str(), &st) == 0 && S_ISREG(st.st_mode) && st.st_size >= 0) {
+                    failed_still_present.push_back(EvictVictim{v.key, v.path, static_cast<std::size_t>(st.st_size)});
+                }
             }
         }
+        {
+            std::lock_guard<std::mutex> lk(io_mu);
+            for (const auto& v : failed_still_present) {
+                if (!lru_index_.contains(v.key)) {
+                    lru_list_.push_front(LruEntry{v.key, v.path, v.bytes});
+                    lru_index_.emplace(v.key, lru_list_.begin());
+                    cached_bytes_ += v.bytes;
+                }
+            }
+            for (const auto& v : victims) in_flight.erase(v.key);
+            evict_guard.active = false;
+        }
+        io_cv.notify_all();
     }
 
     void validate_shard_index_bytes(const std::string& bytes) const {
@@ -1781,19 +1902,20 @@ struct ZarrCache::Impl {
                 expected_keys.clear();
                 bool wait_other = false;
                 for (const auto& c : all_coords) {
-                    const Path p = local_root / Path(c.key);
-                    if (fs::exists(fs::symlink_status(p))) {
-                        if (opt.max_cache_bytes > 0) {
-                            (void)::utimensat(AT_FDCWD, p.c_str(), nullptr, AT_SYMLINK_NOFOLLOW);
-                        }
-                        continue;
-                    }
-                    const Path ap = absent_root / Path(c.key);
-                    if (fs::exists(fs::symlink_status(ap))) continue;
                     if (in_flight.contains(c.key)) {
                         wait_other = true;
                         break;
                     }
+                    const Path p = local_root / Path(c.key);
+                    if (fs::exists(fs::symlink_status(p))) {
+                        touch_lru_locked(c.key, p);
+                        continue;
+                    }
+                    if (opt.max_cache_bytes > 0) {
+                        erase_lru_locked(c.key);
+                    }
+                    const Path ap = absent_root / Path(c.key);
+                    if (fs::exists(fs::symlink_status(ap))) continue;
                     expected_keys.insert(c.key);
                     missing_coords.push_back(c);
                 }
@@ -1803,10 +1925,13 @@ struct ZarrCache::Impl {
                 }
                 if (missing_coords.empty()) {
                     chunks_hit += all_coords.size();
+                    std::vector<EvictVictim> victims;
                     if (allow_evict && eviction_pending && opt.online) {
-                        evict_lru_locked(pinned);
-                        eviction_pending = false;
+                        victims = select_eviction_victims_locked(pinned);
+                        eviction_pending = (opt.max_cache_bytes > 0 && cached_bytes_ > opt.max_cache_bytes);
                     }
+                    lk.unlock();
+                    unlink_victims(victims);
                     return;
                 }
                 require(static_cast<bool>(transport),
@@ -1824,18 +1949,21 @@ struct ZarrCache::Impl {
             std::condition_variable& cv;
             std::set<std::string>& flight;
             const std::set<std::string>& mine;
+            bool active = true;
             ~InFlightGuard() {
+                if (!active) return;
                 {
                     std::lock_guard<std::mutex> g(mu);
                     for (const auto& k : mine) flight.erase(k);
                 }
                 cv.notify_all();
             }
-        } flight_guard{io_mu, io_cv, in_flight, expected_keys};
+        } flight_guard{io_mu, io_cv, in_flight, expected_keys, true};
 
         std::vector<detail::FetchRequest> missing;
         std::map<std::string, std::size_t> expected_sizes;
         std::set<Path> touched_dirs;
+        std::vector<LruEntry> downloaded_entries;
         std::size_t dl_ok = 0, dl_absent = 0, dl_bytes = 0;
 
         if (sharded) {
@@ -1943,24 +2071,40 @@ struct ZarrCache::Impl {
                 std::lock_guard<std::mutex> slk(sink_mu);
                 ++dl_ok;
                 dl_bytes += resp.bytes.size();
+                if (opt.max_cache_bytes > 0) {
+                    downloaded_entries.push_back(LruEntry{key, dst, resp.bytes.size()});
+                }
             });
             require(delivered.size() == missing.size(), "incomplete remote Zarr chunk download");
         }
         for (const auto& dir : touched_dirs) sync(dir);
+        std::vector<EvictVictim> victims;
         {
             std::lock_guard<std::mutex> lk(io_mu);
             chunks_downloaded += dl_ok;
             chunks_absent += dl_absent;
             bytes_downloaded += dl_bytes;
+            if (opt.max_cache_bytes > 0) {
+                for (const auto& d : downloaded_entries) {
+                    record_downloaded_locked(d.key, d.path, d.bytes);
+                }
+            }
+            for (const auto& k : expected_keys) in_flight.erase(k);
+            flight_guard.active = false;
             if (dl_ok > 0) {
                 if (allow_evict && opt.online) {
-                    evict_lru_locked(pinned);
-                    eviction_pending = false;
+                    victims = select_eviction_victims_locked(pinned);
+                    eviction_pending = (opt.max_cache_bytes > 0 && cached_bytes_ > opt.max_cache_bytes);
                 } else {
                     eviction_pending = true;
                 }
+            } else if (allow_evict && eviction_pending && opt.online) {
+                victims = select_eviction_victims_locked(pinned);
+                eviction_pending = (opt.max_cache_bytes > 0 && cached_bytes_ > opt.max_cache_bytes);
             }
         }
+        io_cv.notify_all();
+        unlink_victims(victims);
     }
 
     void bytes_pinned(Shape lo, Shape hi, unsigned char* output) {

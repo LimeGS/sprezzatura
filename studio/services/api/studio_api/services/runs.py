@@ -136,6 +136,9 @@ def attempt_dict(attempt: Attempt) -> dict:
     }
 
 
+STAGING_RESERVATION_LEASE_SECONDS = 300.0
+
+
 def lock_storage_admission(session):
     from sqlalchemy import text
 
@@ -144,6 +147,89 @@ def lock_storage_admission(session):
         session.execute(text("UPDATE storage_roots SET id=id WHERE 0"))
     else:
         session.execute(text("SELECT pg_advisory_xact_lock(1398035780, 1)"))
+
+
+def acquire_storage_reservation(
+    session: Session,
+    *,
+    project_id: str,
+    bytes_required: int,
+    path: Path,
+    error_message: str,
+    disk_usage_fn=None,
+    lease_seconds: float | None = None,
+):
+    import shutil
+    from datetime import timedelta
+
+    from ..models import StorageReservation
+
+    lease = STAGING_RESERVATION_LEASE_SECONDS if lease_seconds is None else lease_seconds
+    usage = shutil.disk_usage if disk_usage_fn is None else disk_usage_fn
+    lock_storage_admission(session)
+    held = sum(session.scalars(select(StorageReservation.bytes).where(StorageReservation.state == "HELD")))
+    available = usage(path).free - held
+    if bytes_required > available:
+        raise ApiError(409, "INSUFFICIENT_STORAGE", error_message)
+    reservation = StorageReservation(
+        project_id=project_id,
+        run_id=None,
+        bytes=int(bytes_required),
+        state="HELD",
+        expires_at=_now() + timedelta(seconds=lease),
+    )
+    session.add(reservation)
+    session.commit()
+    return reservation
+
+
+def release_storage_reservation(session: Session, reservation_id: str | None, *, lock: bool = False) -> None:
+    if not reservation_id:
+        return
+    from ..models import StorageReservation
+
+    if lock:
+        lock_storage_admission(session)
+    row = session.get(StorageReservation, reservation_id)
+    if row is not None and row.state == "HELD":
+        row.state = "RELEASED"
+        row.released_at = _now()
+
+
+def cleanup_storage_reservation(reservation_id: str | None) -> None:
+    if not reservation_id:
+        return
+    from ..db import session_scope
+
+    with session_scope() as cleanup_session:
+        release_storage_reservation(cleanup_session, reservation_id, lock=True)
+
+
+class StorageLeaseRefresher:
+    """Extend a temporary staging reservation only if a copy outlives half its lease."""
+
+    def __init__(self, reservation_id: str, lease_seconds: float | None = None) -> None:
+        import time
+
+        self.reservation_id = reservation_id
+        self.lease_seconds = STAGING_RESERVATION_LEASE_SECONDS if lease_seconds is None else lease_seconds
+        self._next_refresh = time.monotonic() + (self.lease_seconds / 2.0)
+
+    def __call__(self) -> None:
+        import time
+        from datetime import timedelta
+
+        now_mono = time.monotonic()
+        if now_mono < self._next_refresh:
+            return
+        from ..db import session_scope
+        from ..models import StorageReservation
+
+        with session_scope() as refresh_session:
+            row = refresh_session.get(StorageReservation, self.reservation_id)
+            if row is not None and row.state == "HELD":
+                row.expires_at = _now() + timedelta(seconds=self.lease_seconds)
+        self._next_refresh = time.monotonic() + (self.lease_seconds / 2.0)
 
 
 def create_run(

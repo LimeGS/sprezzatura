@@ -32,7 +32,7 @@ from sqlalchemy import delete, select
 
 from ..audit import audit
 from ..errors import ApiError
-from ..models import IdempotencyRecord, ResourceRevision, StorageReservation
+from ..models import IdempotencyRecord, ResourceRevision
 from ..services import idempotency
 from ..services.resources import _tree_files, resolve_revision_path, revision_scope, tree_identity
 from ..settings import settings
@@ -65,7 +65,7 @@ def _revision_file(path: Path, expected: int):
         yield source
 
 
-def _stage_stream(source, destination: Path, expected_size: int) -> str:
+def _stage_stream(source, destination: Path, expected_size: int, *, on_progress=None) -> str:
     sha = hashlib.sha256()
     with destination.open("xb") as target:
         size = 0
@@ -75,6 +75,8 @@ def _stage_stream(source, destination: Path, expected_size: int) -> str:
                 raise invalid("Input size changed")
             sha.update(block)
             target.write(block)
+            if on_progress is not None:
+                on_progress()
         if size != expected_size:
             raise invalid("Input size changed")
         target.flush()
@@ -82,8 +84,10 @@ def _stage_stream(source, destination: Path, expected_size: int) -> str:
     return sha.hexdigest()
 
 
-def _stage_file(path: Path, destination: Path, expected: int) -> str:
+def _stage_file(path: Path, destination: Path, expected: int, *, on_progress=None) -> str:
     with _revision_file(path, expected) as source:
+        if on_progress is not None:
+            return _stage_stream(source, destination, expected, on_progress=on_progress)
         return _stage_stream(source, destination, expected)
 
 
@@ -104,40 +108,18 @@ def _document_names(recipe):
                     yield value
 
 
-def stage_inputs(session, project_id, work, bindings, rows_session=None):
-    from .runs import lock_storage_admission
+def stage_inputs(session, project_id, work, bindings, rows_session=None, *, hold_reservation: bool = False):
+    from .runs import (
+        StorageLeaseRefresher,
+        acquire_storage_reservation,
+        cleanup_storage_reservation,
+        release_storage_reservation,
+    )
 
-    lock_storage_admission(session)
-    held = sum(session.scalars(select(StorageReservation.bytes).where(StorageReservation.state == "HELD")))
-    available = shutil.disk_usage(work).free - held
     block = os.statvfs(work).f_frsize
 
-    def charge(size):
-        nonlocal available
-        available -= ((size + block - 1) // block) * block
-        if available < 0:
-            raise ApiError(409, "INSUFFICIENT_STORAGE", "Insufficient unreserved space for native inputs")
-
-    def allocated(directory):
-        info = directory.stat()
-        return max(info.st_size, info.st_blocks * 512)
-
-    # Allow for the inode, record length, type and alignment of each directory entry.
-    directories = {path: (allocated(path), 0, 0) for path in (work, work.parent)}
-
-    def reserve_entry(path, size):
-        parent = path.parent
-        initial, names, reserved = directories[parent]
-        names += 24 + len(os.fsencode(path.name))
-        required = max(names, allocated(parent) - initial)
-        blocks = max(reserved, (required + block - 1) // block)
-        charge((blocks - reserved) * block + size)
-        directories[parent] = initial, names, blocks
-
-    def make_directory(path):
-        reserve_entry(path, block)
-        path.mkdir(mode=0o700)
-        directories[path] = 0, 0, 1
+    def round_up(size: int) -> int:
+        return ((size + block - 1) // block) * block
 
     inputs = []
     total = 0
@@ -204,67 +186,133 @@ def stage_inputs(session, project_id, work, bindings, rows_session=None):
         total += size
         if total > settings().max_import_bytes or path.resolve() != path:
             raise invalid("Expected bounded local revisions without links")
-        if total > available:
-            raise ApiError(409, "INSUFFICIENT_STORAGE", "Insufficient unreserved space for native inputs")
         inputs.append((name, path, expected, size, tree, prior, engine_ref))
+
+    # Pre-calculate expected file blocks, directory overhead, and tree member lists before locking.
+    dir_entries: dict[Path, int] = {work: 0, work.parent: 0}
+    reserved_bytes = 0
+
+    def plan_entry(path: Path, size: int) -> None:
+        nonlocal reserved_bytes
+        parent = path.parent
+        dir_entries[parent] = dir_entries.get(parent, 0) + 24 + len(os.fsencode(path.name))
+        reserved_bytes += round_up(size)
+
+    def plan_dir(path: Path) -> None:
+        if path not in dir_entries:
+            plan_entry(path, block)
+            dir_entries[path] = 0
+
     remaining = MAX_WALK_FILES
+    planned = []
     for name, path, expected, length, tree, prior, engine_ref in inputs:
         destination = work / name
         if tree:
-            make_directory(destination)
-            entries = []
+            plan_dir(destination)
+            members = []
             for member, relative, size in _tree_files(path, max_bytes=length):
-                if len(entries) >= remaining or member.resolve() != member:
+                if len(members) >= remaining or member.resolve() != member:
                     raise invalid("Exceeded the native file limit or found an unsafe member")
                 target = destination / relative
                 parent = destination
                 for part in target.relative_to(destination).parts[:-1]:
                     parent /= part
-                    if not parent.exists():
-                        make_directory(parent)
-                reserve_entry(target, size)
-                sha = _stage_file(member, target, size)
-                entries.append({"path": relative, "bytes": size, "sha256": sha})
-            if not entries or sum(entry["bytes"] for entry in entries) != length:
+                    plan_dir(parent)
+                plan_entry(target, size)
+                members.append((member, relative, size))
+            if not members or sum(size for _, _, size in members) != length:
                 raise invalid("Expected a nonempty directory of the recorded size")
-            remaining -= len(entries)
-            if prior:
-                # Match the native artifact_hash of the sealed session, including every generation.
-                hasher = hashlib.sha256(b"sprezzatura-directory-v1\n")
-                for entry in sorted(entries, key=lambda item: item["path"]):
-                    hasher.update(encode(entry["path"]))
-                    hasher.update(entry["sha256"].encode())
-                actual = hasher.hexdigest()
-            else:
-                actual = tree_identity(entries)
-            inventory = json.dumps(entries, separators=(",", ":")).encode()
-            index = work.parent / f"{name}.members.json"
-            reserve_entry(index, len(inventory))
-            write(index, inventory)
-        elif engine_ref is not None:
-            if not remaining:
-                raise invalid("Exceeded the native file limit")
-            remaining -= 1
-            reserve_entry(destination, length)
-            stream, stream_expected = queue().open_product(*engine_ref)
-            try:
-                if stream_expected != expected:
-                    raise invalid("Engine product checksum changed")
-                actual = _stage_stream(stream, destination, length)
-            finally:
-                stream.close()
+            remaining -= len(members)
+            index_estimate = 2 + sum(len(relative.encode()) + 128 for _, relative, _ in members)
+            plan_entry(work.parent / f"{name}.members.json", index_estimate)
+            planned.append((name, path, expected, length, tree, prior, engine_ref, members))
         else:
             if not remaining:
                 raise invalid("Exceeded the native file limit")
             remaining -= 1
-            reserve_entry(destination, length)
-            actual = _stage_file(path, destination, length)
-        if actual != expected:
-            raise invalid("Revision checksum changed")
-    for directory in reversed(directories):
-        sync_dir(directory)
-        initial, _, reserved = directories[directory]
-        charge(max(0, allocated(directory) - initial - reserved * block))
+            plan_entry(destination, length)
+            planned.append((name, path, expected, length, tree, prior, engine_ref, None))
+
+    for names_bytes in dir_entries.values():
+        if names_bytes > 0:
+            reserved_bytes += round_up(names_bytes)
+
+    # Phase 1: Acquire short lock, verify space minus HELD reservations, insert leased reservation, commit.
+    reservation = acquire_storage_reservation(
+        session,
+        project_id=project_id,
+        bytes_required=max(reserved_bytes, total),
+        path=work,
+        error_message="Insufficient unreserved space for native inputs",
+        disk_usage_fn=shutil.disk_usage,
+    )
+    reservation_id = reservation.id
+    refresh = StorageLeaseRefresher(reservation_id)
+
+    # Phase 2: Copy, hash, fsync, and sync directories completely unlocked.
+    directories: list[Path] = [work, work.parent]
+    seen_dirs = {work, work.parent}
+
+    def make_directory(path: Path) -> None:
+        path.mkdir(mode=0o700)
+        if path not in seen_dirs:
+            seen_dirs.add(path)
+            directories.append(path)
+
+    try:
+        for name, path, expected, length, tree, prior, engine_ref, members in planned:
+            destination = work / name
+            if tree:
+                make_directory(destination)
+                entries = []
+                for member, relative, size in members:
+                    if member.resolve() != member:
+                        raise invalid("Exceeded the native file limit or found an unsafe member")
+                    target = destination / relative
+                    parent = destination
+                    for part in target.relative_to(destination).parts[:-1]:
+                        parent /= part
+                        if not parent.exists():
+                            make_directory(parent)
+                    sha = _stage_file(member, target, size, on_progress=refresh)
+                    entries.append({"path": relative, "bytes": size, "sha256": sha})
+                if not entries or sum(entry["bytes"] for entry in entries) != length:
+                    raise invalid("Expected a nonempty directory of the recorded size")
+                if prior:
+                    # Match the native artifact_hash of the sealed session, including every generation.
+                    hasher = hashlib.sha256(b"sprezzatura-directory-v1\n")
+                    for entry in sorted(entries, key=lambda item: item["path"]):
+                        hasher.update(encode(entry["path"]))
+                        hasher.update(entry["sha256"].encode())
+                    actual = hasher.hexdigest()
+                else:
+                    actual = tree_identity(entries)
+                inventory = json.dumps(entries, separators=(",", ":")).encode()
+                index = work.parent / f"{name}.members.json"
+                write(index, inventory)
+            elif engine_ref is not None:
+                stream, stream_expected = queue().open_product(*engine_ref)
+                try:
+                    if stream_expected != expected:
+                        raise invalid("Engine product checksum changed")
+                    actual = _stage_stream(stream, destination, length, on_progress=refresh)
+                finally:
+                    stream.close()
+            else:
+                actual = _stage_file(path, destination, length, on_progress=refresh)
+            if actual != expected:
+                raise invalid("Revision checksum changed")
+        for directory in reversed(directories):
+            sync_dir(directory)
+        if hold_reservation:
+            return reservation_id
+        # Phase 3 (direct callers): release staging reservation under short lock.
+        release_storage_reservation(session, reservation_id, lock=True)
+        session.commit()
+        return None
+    except BaseException:
+        cleanup_storage_reservation(reservation_id)
+        raise
 
 
 def _document(session, project_id, doc):
@@ -350,11 +398,26 @@ def reconcile(session, project_id=None, run_id=None):
         session.commit()
 
 
-def dispatch(session, context, folder, request_record, client, metadata, controls, action=None):
+def _cleanup_pending_idempotency(request_record: IdempotencyRecord | None) -> None:
+    if request_record is None or request_record.response:
+        return
+    from ..db import session_scope
+
+    with session_scope() as cleanup_session:
+        row = cleanup_session.get(IdempotencyRecord, request_record.id)
+        if row is not None and not row.response:
+            cleanup_session.delete(row)
+
+
+def dispatch(session, context, folder, request_record, client, metadata, controls, action=None, *, reservation_id=None):
+    from .runs import cleanup_storage_reservation, release_storage_reservation
+
     pending = None
 
     def record(intent, response):
         nonlocal pending
+        if reservation_id:
+            release_storage_reservation(session, reservation_id, lock=True)
         pending = IdempotencyRecord(
             scope=OUTBOX,
             key=folder.name,
@@ -390,8 +453,12 @@ def dispatch(session, context, folder, request_record, client, metadata, control
         if pending is not None:
             message = "Retry with the original idempotency key" if request_record else "Inspect run " + folder.name
             raise ApiError(503, "ENGINE_PUBLICATION", message)
+        session.rollback()
         if action is None:
-            shutil.rmtree(folder)
+            shutil.rmtree(folder, ignore_errors=True)
+        cleanup_storage_reservation(reservation_id)
+        if reservation_id is not None:
+            _cleanup_pending_idempotency(request_record)
         raise
     session.execute(delete(IdempotencyRecord).where(IdempotencyRecord.id == pending.id))
     session.commit()
@@ -399,6 +466,8 @@ def dispatch(session, context, folder, request_record, client, metadata, control
 
 
 def start(payload, context, session, idempotency_key):
+    from .runs import cleanup_storage_reservation
+
     record = begin_request(session, context, payload, idempotency_key)
     if record and record.response:
         reconcile(session, context.project.id, record.resource_id)
@@ -435,12 +504,15 @@ def start(payload, context, session, idempotency_key):
     folder = project_dir(context.project.id) / uuid.uuid4().hex
     work = folder / "work"
     created = False
+    reservation_id = None
     try:
         folder.mkdir(mode=0o700)
         created = True
         work.mkdir(mode=0o700)
         rows_session = payload.recipe.get("session") if payload.operation == "wfrows" else None
-        stage_inputs(session, context.project.id, work, payload.inputs, rows_session)
+        reservation_id = stage_inputs(
+            session, context.project.id, work, payload.inputs, rows_session, hold_reservation=True
+        )
         client = queue()
         meta = client.prepare(
             folder, payload.operation, payload.recipe, payload.source, controls, recipe_bytes=recipe_bytes
@@ -450,11 +522,13 @@ def start(payload, context, session, idempotency_key):
             meta["document_revisions"] = revisions
     except Exception as error:
         if created:
-            shutil.rmtree(folder)
+            shutil.rmtree(folder, ignore_errors=True)
+        cleanup_storage_reservation(reservation_id)
+        _cleanup_pending_idempotency(record)
         if isinstance(error, OSError) and error.errno in (errno.ENOSPC, errno.EDQUOT):
             raise ApiError(409, "INSUFFICIENT_STORAGE", "Insufficient space for native inputs") from error
         raise
-    return dispatch(session, context, folder, record, client, meta, controls)
+    return dispatch(session, context, folder, record, client, meta, controls, reservation_id=reservation_id)
 
 
 def reopen(run_id, payload, context, session, idempotency_key):

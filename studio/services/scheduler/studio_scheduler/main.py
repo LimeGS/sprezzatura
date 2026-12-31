@@ -59,8 +59,6 @@ def _process_imports(config: Settings, limit: int) -> int:
         try:
             with session_scope() as session:
                 attempt = session
-                from studio_api.services.runs import lock_storage_admission
-
                 job = session.scalar(select(ImportJob).where(ImportJob.id == job_id).with_for_update())
                 if job is None or job.state not in {
                     "QUEUED",
@@ -70,8 +68,6 @@ def _process_imports(config: Settings, limit: int) -> int:
                     "PREPARATION_BLOCKED",
                 }:
                     continue
-                if job.source_kind != "register":
-                    lock_storage_admission(session)
                 if job.state not in {"QUEUED", "PREPARING", "PREPARATION_BLOCKED"}:
                     job.state = "QUEUED"
                 resources_service.process_import_job(session, job, config, correlation_id=f"import-{job.id}")
@@ -89,7 +85,7 @@ def _process_imports(config: Settings, limit: int) -> int:
             with session_scope() as session:
                 job = session.get(ImportJob, job_id, with_for_update=True)
                 directory = attempt.info.get("managed_import") if attempt else None
-                if directory and session.get(Resource, directory.name) is None:
+                if directory and directory.exists() and session.get(Resource, directory.name) is None:
                     try:
                         shutil.rmtree(directory)
                     except OSError:

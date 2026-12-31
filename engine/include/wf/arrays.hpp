@@ -46,12 +46,14 @@ public:
     /// Stored shape.
     const std::vector<std::size_t>& shape() const;
     const std::vector<std::size_t>& chunks() const; ///< empty for NPY
+    /// True when the source is a local rank-three C-order uint8 Zarr array.
+    bool is_c_order_u8_3d() const;
     /// Read the crop [lo, hi).
     Array crop(Shape lo, Shape hi) const;
     /// Read the crop [lo, hi) with one bound per stored axis.
     Array crop(std::span<const std::size_t> lo, std::span<const std::size_t> hi) const;
     /// Rank-three C-order uint8 sources only. Writes (hi-lo) bytes in ZYX order.
-    /// This call keeps no state, so threads can read disjoint crops at once.
+    /// Thread-safe: concurrent calls can share the Zarr chunk cache safely.
     /// An absent Zarr chunk yields zeros if the fill value is zero or null.
     void bytes(Shape lo, Shape hi, unsigned char* output) const;
     /// Reads of absent Zarr chunks that bytes() answered with zeros so far.

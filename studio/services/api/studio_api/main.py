@@ -7,6 +7,7 @@ import re
 import uuid
 from contextlib import asynccontextmanager
 
+import anyio
 from fastapi import Depends, FastAPI, Request
 from fastapi.encoders import jsonable_encoder
 from fastapi.exceptions import RequestValidationError
@@ -138,7 +139,7 @@ async def request_context(request: Request, call_next):
         del data
         if raw:
             try:
-                decode_json(raw)
+                await anyio.to_thread.run_sync(decode_json, raw)
             except (ValueError, RecursionError):
                 response = error_response(request, ApiError(422, "INVALID_REQUEST", "Invalid or ambiguous UTF-8 JSON"))
                 response.headers["X-Correlation-ID"] = correlation
@@ -149,9 +150,9 @@ async def request_context(request: Request, call_next):
     session = getattr(request.state, "db_session", None)
     if session is not None:
         if response.status_code < 400:
-            session.commit()
+            await anyio.to_thread.run_sync(session.commit)
         else:
-            session.rollback()
+            await anyio.to_thread.run_sync(session.rollback)
     response.headers["X-Correlation-ID"] = correlation
     response.headers["X-Content-Type-Options"] = "nosniff"
     response.headers["Referrer-Policy"] = "no-referrer"

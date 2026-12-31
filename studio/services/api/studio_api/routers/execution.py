@@ -6,6 +6,7 @@ import asyncio
 import json
 from pathlib import Path
 
+import anyio
 from fastapi import APIRouter, Header, Query, Request, status
 from fastapi.responses import FileResponse, Response, StreamingResponse
 from sqlalchemy import func, select
@@ -331,6 +332,15 @@ def list_actions(run_id: str, context: ViewerProject, session: DbSession) -> dic
     }
 
 
+def _poll_run_events(run_id: str, cursor: int, limit: int) -> tuple[list[dict], str | None, int | None]:
+    with SessionLocal() as live:
+        current = live.get(Run, run_id)
+        events = runs_service.list_events(live, run_id, cursor, limit)
+        if current is None:
+            return events, None, None
+        return events, current.state, current.revision
+
+
 @router.get("/projects/{project_id}/runs/{run_id}/events")
 def run_events(
     run_id: str,
@@ -362,23 +372,20 @@ def run_events(
         while True:
             if await request.is_disconnected():
                 break
-            with SessionLocal() as live:
-                current = live.get(Run, run_id)
-                events = runs_service.list_events(live, run_id, cursor, limit)
-                if events:
-                    for event in events:
-                        cursor = event["id"]
-                        yield f"id: {event['id']}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n"
-                elif current is not None:
-                    yield ": keepalive\n\n"
-                if len(events) == limit:
-                    continue
-                if current is not None and current.state in runs_service.TERMINAL_RUN_STATES:
-                    yield (
-                        "event: terminal\n"
-                        f"data: {json.dumps({'run_id': run_id, 'state': current.state, 'revision': current.revision})}\n\n"
-                    )
-                    break
+            events, state, revision = await anyio.to_thread.run_sync(_poll_run_events, run_id, cursor, limit)
+            if events:
+                for event in events:
+                    cursor = event["id"]
+                    yield f"id: {event['id']}\nevent: {event['type']}\ndata: {json.dumps(event)}\n\n"
+            elif state is not None:
+                yield ": keepalive\n\n"
+            if len(events) == limit:
+                continue
+            if state is not None and state in runs_service.TERMINAL_RUN_STATES:
+                yield (
+                    f"event: terminal\ndata: {json.dumps({'run_id': run_id, 'state': state, 'revision': revision})}\n\n"
+                )
+                break
             await asyncio.sleep(1.0)
 
     return StreamingResponse(

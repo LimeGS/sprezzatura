@@ -3,24 +3,31 @@ import assert from "node:assert/strict";
 import {
   allowZeroInputsForOperation,
   assertProductMatchesReceipt,
+  autoBindInputFilename,
   buildEngineActionOptions,
   buildEngineContinueBody,
   buildEngineStartPayload,
   buildInlineRecipe,
   buildNativeMeshModel,
+  buildSimpleModeRecipe,
   canVerifyChunkForOperation,
   documentText,
   filterCompletedWfrowsRuns,
+  formatEngineEvent,
   GPU_SAMPLE_RECIPE,
   initialFormStateForOperation,
   needsCapabilitiesForOperation,
   SAMPLE_RECIPE,
+  SIMPLE_WORKFLOW_PRESETS,
   sortObjProducts,
+  starterRecipeForOperation,
+  starterSourceForOperation,
+  workflowLabelForOperation,
   type EngineOperation,
   type EngineRun,
 } from "../src/screens/engineHelpers";
 import { AttemptHistory, EngineHistory, EngineProducts, EngineScreen } from "../src/screens/Engine";
-import { ProjectProvider } from "../src/ui";
+import { ProjectProvider, setStudioView } from "../src/ui";
 import type { Project, Resource } from "../src/api/types";
 import { installBrowserEnv, makeQueryClient, renderWithQuery } from "./test_env";
 
@@ -160,16 +167,93 @@ test("engineHelpers validates receipts, capabilities predicates, form state, and
   assert.equal(needsCapabilitiesForOperation("extract-sheet", { operations: OPERATIONS }), true);
   assert.equal(needsCapabilitiesForOperation("infer", { operations: OPERATIONS }), true);
 
-  assert.deepEqual(initialFormStateForOperation("demo", OPERATIONS), { recipe: "{}", inputs: [] });
-  assert.deepEqual(initialFormStateForOperation("scroll run", OPERATIONS), {
-    recipe: "",
-    inputs: [{ name: "", id: "" }],
+  assert.deepEqual(initialFormStateForOperation("demo", OPERATIONS), { recipe: "{}", source: "", inputs: [] });
+  const scrollInit = initialFormStateForOperation("scroll run", OPERATIONS);
+  assert.equal(JSON.parse(scrollInit.recipe).schema, "sprezzatura-scroll-v1");
+  assert.equal(JSON.parse(scrollInit.source).volume, "ct.npy");
+  assert.deepEqual(scrollInit.inputs, [{ name: "ct.npy", id: "" }]);
+
+  const runInit = initialFormStateForOperation("run", OPERATIONS);
+  assert.equal(JSON.parse(runInit.recipe).schema, "sprezzatura-native-v1");
+  assert.equal(JSON.parse(runInit.recipe).ct, "ct.npy");
+  assert.deepEqual(runInit.inputs, [{ name: "ct.npy", id: "" }]);
+
+  const benchInit = initialFormStateForOperation("benchmark", OPERATIONS);
+  assert.equal(JSON.parse(benchInit.recipe).schema, "sprezzatura-benchmark-v1");
+  assert.deepEqual(benchInit.inputs, []);
+
+  // Starter templates & Simple mode helpers
+  assert.equal(SIMPLE_WORKFLOW_PRESETS.length, 3);
+  assert.equal(workflowLabelForOperation("run"), "Full CT workflow");
+  assert.equal(workflowLabelForOperation("extract-sheet"), "Extract sheet");
+  assert.equal(workflowLabelForOperation("doctor"), "System check");
+  assert.equal(workflowLabelForOperation("sheets"), "Extract sheet");
+  assert.equal(workflowLabelForOperation("custom-op", "sprezzatura custom-op"), "sprezzatura custom-op");
+  assert.equal(workflowLabelForOperation(undefined), "Native run");
+
+  assert.equal(autoBindInputFilename("scroll1_chunk04.npy", "run"), "ct.npy");
+  assert.equal(autoBindInputFilename("path/to/field_01.zarr", "extract-sheet"), "field_01.zarr");
+  assert.equal(autoBindInputFilename("recipe.json", "extract-sheet"), "field.npy");
+  assert.equal(autoBindInputFilename("anything.npy", "scroll run", ["fibres.afv"]), "fibres.afv");
+  assert.equal(autoBindInputFilename(undefined, "extract-sheet"), "field.npy");
+
+  assert.equal(starterRecipeForOperation("extract-sheet", "w.npy").source, "w.npy");
+  assert.equal(starterRecipeForOperation("sheets", "w.npy").field, "w.npy");
+  assert.equal(starterRecipeForOperation("fetch-zarr").online, false);
+  assert.equal(starterRecipeForOperation("wfrows", "c.npy").source, "c.npy");
+  assert.deepEqual(starterRecipeForOperation("unknown-op", "x.bin", ["input_a"]), { input_a: "x.bin" });
+  assert.deepEqual(starterRecipeForOperation("unknown-op"), {});
+  assert.equal(starterSourceForOperation("run"), "");
+
+  const autoCpu = buildSimpleModeRecipe({
+    operation: "run",
+    inputName: "ct.npy",
+    computeMode: "auto",
+    cudaAvailable: false,
   });
-  assert.deepEqual(initialFormStateForOperation("run", OPERATIONS), {
-    recipe: "",
-    inputs: [{ name: "ct.npy", id: "" }],
+  assert.equal((autoCpu.solver as { mode?: string }).mode, "session");
+  const autoGpu = buildSimpleModeRecipe({
+    operation: "run",
+    inputName: "ct.npy",
+    computeMode: "auto",
+    cudaAvailable: true,
   });
-  assert.deepEqual(initialFormStateForOperation("benchmark", OPERATIONS), { recipe: "", inputs: [] });
+  assert.equal((autoGpu.solver as { device?: string }).device, "cuda:0");
+  const forcedGpu = buildSimpleModeRecipe({
+    operation: "run",
+    inputName: "ct.npy",
+    computeMode: "gpu",
+    cudaAvailable: false,
+  });
+  assert.equal((forcedGpu.solver as { device?: string }).device, "cuda:0");
+  const extractSimple = buildSimpleModeRecipe({ operation: "extract-sheet", inputName: "f.npy", computeMode: "cpu" });
+  assert.equal(extractSimple.source, "f.npy");
+
+  assert.deepEqual(
+    formatEngineEvent({
+      event: "progress",
+      ts: "12:00:01",
+      stage: "field",
+      level: "INFO",
+      done: 50,
+      total: 200,
+      residual: 1e-5,
+      exit_code: 0,
+    }),
+    {
+      timestamp: "12:00:01",
+      stage: "field",
+      level: "INFO",
+      message: "progress · 50/200 · residual 1.00e-5 · exit 0",
+    },
+  );
+  assert.deepEqual(formatEngineEvent({ event: "log", elapsed_s: 3.5, component: "worker", message: "started" }), {
+    timestamp: "3.5s",
+    stage: "worker",
+    level: null,
+    message: "started",
+  });
+  assert.equal(formatEngineEvent({ event: "" }).message, "event");
 
   assert.deepEqual(
     buildEngineActionOptions(OPERATIONS[0], { budget: "500", keep: "2", until: "mesh", isRunView: false }),
@@ -300,7 +384,11 @@ test("EngineProducts, AttemptHistory, and EngineHistory render populated, pagina
       status: "FAILED",
       terminal: true,
       diagnostic: { field: "recipe.ct", hint: "missing file" },
-      events: [{ seq: 1, type: "error" }],
+      events: [
+        { seq: 1, event: "progress", ts: "12:00:01", stage: "field", level: "INFO", done: 10, total: 20 },
+        { seq: 2, event: "error", elapsed_s: 4.2, stage: "mesh", level: "ERROR", message: "solver failed" },
+        { seq: 3, event: "warn", stage: "prepare", level: "WARN", message: "low contrast" },
+      ],
       next_cursor: 2,
     });
     const attHtml = renderWithQuery(<AttemptHistory project="proj-1" run={baseRun} />, qc);
@@ -308,6 +396,9 @@ test("EngineProducts, AttemptHistory, and EngineHistory render populated, pagina
     assert.ok(attHtml.includes("Older attempts"));
     assert.ok(attHtml.includes("recipe.ct: missing file"));
     assert.ok(attHtml.includes("Next events"));
+    assert.ok(attHtml.includes("12:00:01"));
+    assert.ok(attHtml.includes("solver failed"));
+    assert.ok(!attHtml.includes('{"seq":1'));
 
     // AttemptHistory in structured logs & report views + error states
     qc.setQueryData(["engine-logs", "proj-1", "r1", "a2", 0, "", "", "", false], {
@@ -443,8 +534,93 @@ test("EngineScreen renders form view (capabilities, inline options, CUDA sample)
         online_fetch_authorized: true,
       },
     });
-    qc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
+    qc.setQueryData(["engine-history", "proj-1", null], {
+      runs: [
+        {
+          run_id: "r-live",
+          attempt_id: "a-live",
+          operation: "run",
+          command: "sprezzatura run",
+          status: "RUNNING",
+          binary_sha256: "bin1",
+        },
+        {
+          run_id: "r-prev",
+          attempt_id: "a-prev",
+          operation: "extract-sheet",
+          command: "sprezzatura extract-sheet",
+          status: "PAUSED",
+          binary_sha256: "bin1",
+        },
+      ],
+      next_cursor: null,
+    });
+    qc.setQueryData(["engine-events-monitor", "proj-1", "r-live", "a-live", 0], {
+      attempt_id: "a-live",
+      status: "RUNNING",
+      terminal: false,
+      events: [{ event: "progress", stage: "field", done: 136, total: 200, elapsed_s: 20 }],
+      next_cursor: 1,
+      diagnostic: null,
+    });
+    qc.setQueryData(["engine-report", "proj-1", "r-live", "a-live"], {
+      attempt_id: "a-live",
+      status: "RUNNING",
+      terminal: false,
+      event_count: 1,
+      stages: ["prepare", "field", "mesh"],
+      counts_by_level: {},
+      warnings: [],
+      errors: [],
+      elapsed_s: 20,
+      exit_code: null,
+      diagnostic: null,
+    });
 
+    // Simple mode (default): guided launcher with workflow cards, auto-bound filename, options, and status column
+    setStudioView("simple");
+    const simpleHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen />
+      </ProjectProvider>,
+      qc,
+    );
+    assert.ok(simpleHtml.includes("Run a C++ workflow"));
+    assert.ok(simpleHtml.includes("1. Workflow"));
+    assert.ok(simpleHtml.includes("Full CT workflow"));
+    assert.ok(simpleHtml.includes("Extract sheet"));
+    assert.ok(simpleHtml.includes("System check"));
+    assert.ok(simpleHtml.includes("2. Project inputs"));
+    assert.ok(simpleHtml.includes("scroll-ct.npy · v3"));
+    assert.ok(simpleHtml.includes("Bound as"));
+    assert.ok(simpleHtml.includes("ct.npy"));
+    assert.ok(simpleHtml.includes("3. Options"));
+    assert.ok(simpleHtml.includes("Stop after stage"));
+    assert.ok(simpleHtml.includes("Compute mode"));
+    assert.ok(simpleHtml.includes("Inspect generated JSON"));
+    assert.ok(simpleHtml.includes("Latest run"));
+    assert.ok(simpleHtml.includes("Stage · field"));
+    assert.ok(simpleHtml.includes("136 / 200 · 68%"));
+    assert.ok(simpleHtml.includes("Recent runs"));
+    assert.ok(!simpleHtml.includes("<textarea"));
+
+    // Simple mode for System check (zero-input preset) & empty history state
+    const simpleDemoQc = makeQueryClient();
+    simpleDemoQc.setQueryData(["projects", "dev"], { projects: [PROJECT] });
+    simpleDemoQc.setQueryData(["engine-runtime"], { operations: OPERATIONS, native_operations: OPERATIONS });
+    simpleDemoQc.setQueryData(["engine-inputs", "proj-1"], { resources: [] });
+    simpleDemoQc.setQueryData(["engine-history", "proj-1", null], { runs: [], next_cursor: null });
+    const simpleDemoHtml = renderWithQuery(
+      <ProjectProvider>
+        <EngineScreen initialOperation="demo" />
+      </ProjectProvider>,
+      simpleDemoQc,
+    );
+    assert.ok(simpleDemoHtml.includes("No project input revisions required"));
+    assert.ok(simpleDemoHtml.includes("No native runs yet"));
+
+    // Expert mode: full JSON editor prefilled with starter template, sample buttons, inline options
+    setStudioView("expert");
     const formHtml = renderWithQuery(
       <ProjectProvider>
         <EngineScreen />
@@ -453,6 +629,8 @@ test("EngineScreen renders form view (capabilities, inline options, CUDA sample)
     );
     assert.ok(formHtml.includes("Run a C++ workflow"));
     assert.ok(formHtml.includes("scroll-ct.npy · v3"));
+    assert.ok(formHtml.includes("Recipe JSON"));
+    assert.ok(formHtml.includes("sprezzatura-native-v1"));
     assert.ok(formHtml.includes("Load synthetic CT example"));
     assert.ok(formHtml.includes("Inline CT options"));
     assert.ok(formHtml.includes("Load CUDA field example"));
@@ -677,7 +855,9 @@ test("EngineScreen renders form view (capabilities, inline options, CUDA sample)
     assert.ok(runningHtml.includes("CUDA field plugin SHA-256 · cuda-sha"));
     assert.ok(runningHtml.includes("GPU surface plugin SHA-256 · surf-sha"));
     assert.ok(runningHtml.includes("cuDSS plugin SHA-256 · cudss-sha"));
+    assert.ok(runningHtml.includes("Verified result JSON"));
     assert.ok(runningHtml.includes("Request stop"));
+    assert.ok(runningHtml.includes("Continue or verify run"));
     assert.ok(runningHtml.includes("Verification chunk"));
     assert.ok(runningHtml.includes("Resume"));
     assert.ok(runningHtml.includes("Verify"));

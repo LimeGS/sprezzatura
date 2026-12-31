@@ -204,6 +204,9 @@ export function ExplorerScreen() {
                   ))}
                 </Select>
               </Field>
+              {artifacts.error ? (
+                <ErrorNotice error={artifacts.error} onRetry={() => void artifacts.refetch()} />
+              ) : null}
 
               <Field label="Resource revision" hint="managed imports only">
                 <Select
@@ -223,24 +226,33 @@ export function ExplorerScreen() {
                   ))}
                 </Select>
               </Field>
-
-              {resourceId ? (
-                <Field label="Revision">
-                  <Select
-                    value={isRevision ? id : ""}
-                    onChange={(event) => setSource(event.target.value ? `revision:${event.target.value}` : "")}
-                  >
-                    <option value="">select a revision…</option>
-                    {revisionOptions.map((revision) => (
-                      <option key={revision.id} value={revision.id}>
-                        rev {revision.revision_no} · {formatBytes(revision.bytes)} · {revision.created_at.slice(0, 16)}
-                      </option>
-                    ))}
-                  </Select>
-                </Field>
+              {resources.error ? (
+                <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} />
               ) : null}
 
-              {metadata.error ? <ErrorNotice error={metadata.error} /> : null}
+              {resourceId ? (
+                <>
+                  <Field label="Revision">
+                    <Select
+                      value={isRevision ? id : ""}
+                      onChange={(event) => setSource(event.target.value ? `revision:${event.target.value}` : "")}
+                    >
+                      <option value="">select a revision…</option>
+                      {revisionOptions.map((revision) => (
+                        <option key={revision.id} value={revision.id}>
+                          rev {revision.revision_no} · {formatBytes(revision.bytes)} ·{" "}
+                          {revision.created_at.slice(0, 16)}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  {revisionResource.error ? (
+                    <ErrorNotice error={revisionResource.error} onRetry={() => void revisionResource.refetch()} />
+                  ) : null}
+                </>
+              ) : null}
+
+              {metadata.error ? <ErrorNotice error={metadata.error} onRetry={() => void metadata.refetch()} /> : null}
               {metadata.error instanceof ApiError && metadata.error.code === "PREVIEW_REQUIRES_COPY" ? (
                 <p className="text-xs text-stone-500">
                   Registered read-only inputs are not rendered in place. Copy the input into managed storage to preview

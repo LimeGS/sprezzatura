@@ -36,6 +36,7 @@ import {
 
 export function EngineProducts({ project, run }: { project: string; run: EngineRun }) {
   const [error, setError] = useState<unknown>(null);
+  const [lastDownload, setLastDownload] = useState<{ name: string; sha256: string; bytes: number } | null>(null);
   const [expanded, setExpanded] = useState(false);
   const [cursor, setCursor] = useState<string | null>(null);
   const objNames = useMemo(() => sortObjProducts(run.products), [run.products]);
@@ -55,6 +56,7 @@ export function EngineProducts({ project, run }: { project: string; run: EngineR
   const model = useMemo(() => buildNativeMeshModel(activeMesh, binding), [binding, activeMesh]);
   const url = (name: string) => apiUrl(productEndpoint, { path: { project_id: project, run_id: run.run_id, name } });
   const download = async (name: string, sha256: string, bytes: number) => {
+    setLastDownload({ name, sha256, bytes });
     try {
       setError(null);
       assertProductMatchesReceipt(name, sha256, run, products.data?.attempt_id);
@@ -68,8 +70,15 @@ export function EngineProducts({ project, run }: { project: string; run: EngineR
     <section className="space-y-3">
       <h2 className="text-xl">Products</h2>
       {run.partial && <p>Partial results from committed stages. The workflow is paused.</p>}
-      {error ? <ErrorNotice error={error} /> : null}
-      {products.error && <ErrorNotice error={products.error} />}
+      {error ? (
+        <ErrorNotice
+          error={error}
+          onRetry={
+            lastDownload ? () => void download(lastDownload.name, lastDownload.sha256, lastDownload.bytes) : undefined
+          }
+        />
+      ) : null}
+      {products.error && <ErrorNotice error={products.error} onRetry={() => void products.refetch()} />}
       <div className="flex flex-wrap gap-2">
         {products.data?.items.map(({ name, sha256, bytes }) => (
           <Button key={name} title={sha256} variant="subtle" onClick={() => void download(name, sha256, bytes)}>
@@ -206,7 +215,7 @@ export function AttemptHistory({
   return (
     <details className="space-y-2">
       <summary className="cursor-pointer">Attempt history &amp; logs</summary>
-      {history.error && <ErrorNotice error={history.error} />}
+      {history.error && <ErrorNotice error={history.error} onRetry={() => void history.refetch()} />}
       <div className="flex flex-wrap gap-2">
         {history.data?.attempts.map((item) => (
           <Button
@@ -241,7 +250,7 @@ export function AttemptHistory({
       </div>
       {view === "events" && (
         <>
-          {events.error && <ErrorNotice error={events.error} />}
+          {events.error && <ErrorNotice error={events.error} onRetry={() => void events.refetch()} />}
           {page && (
             <>
               <p className="break-all">
@@ -323,7 +332,7 @@ export function AttemptHistory({
               Heartbeats
             </label>
           </div>
-          {logs.error && <ErrorNotice error={logs.error} />}
+          {logs.error && <ErrorNotice error={logs.error} onRetry={() => void logs.refetch()} />}
           {logPage && (
             <>
               <p className="break-all">
@@ -349,7 +358,7 @@ export function AttemptHistory({
       )}
       {view === "report" && (
         <>
-          {report.error && <ErrorNotice error={report.error} />}
+          {report.error && <ErrorNotice error={report.error} onRetry={() => void report.refetch()} />}
           {rep && (
             <pre className="overflow-auto rounded border p-3 font-mono text-xs">{JSON.stringify(rep, null, 2)}</pre>
           )}
@@ -371,7 +380,7 @@ export function EngineHistory({ project }: { project: string }) {
     refetchInterval: (q) => (q.state.data?.runs.some((r) => ["QUEUED", "RUNNING"].includes(r.status)) ? 2500 : false),
     retry: false,
   });
-  if (history.error) return <ErrorNotice error={history.error} />;
+  if (history.error) return <ErrorNotice error={history.error} onRetry={() => void history.refetch()} />;
   if (!history.data?.runs.length) return null;
   return (
     <section className="space-y-3">
@@ -543,10 +552,17 @@ export function EngineScreen({ initialOperation = "run" }: { initialOperation?: 
         title={runId ? "Native run" : "Run a C++ workflow"}
         description="The C++ worker reads a private copy of each selected project revision. Use local filenames in the recipe."
       />
-      {resources.error && <ErrorNotice error={resources.error} />}
-      {runtime.error && <ErrorNotice error={runtime.error} />}
-      {submit.error && <ErrorNotice error={submit.error} />}
-      {run.error && <ErrorNotice error={run.error} />}
+      {resources.error && <ErrorNotice error={resources.error} onRetry={() => void resources.refetch()} />}
+      {runtime.error && <ErrorNotice error={runtime.error} onRetry={() => void runtime.refetch()} />}
+      {submit.error && (
+        <ErrorNotice
+          error={submit.error}
+          onRetry={() => {
+            if (submit.variables) submit.mutate(submit.variables);
+          }}
+        />
+      )}
+      {run.error && <ErrorNotice error={run.error} onRetry={() => void run.refetch()} />}
       {runId ? (
         <section className="space-y-4">
           <Link className="underline" to="/engine">

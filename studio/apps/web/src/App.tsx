@@ -1,3 +1,4 @@
+import { ErrorBoundary } from "./components/ErrorBoundary";
 import { EngineScreen } from "./screens/Engine";
 import { ProjectProvider, Shell, Empty, ErrorNotice, useStudioView, useProject } from "./ui";
 import { matchRoute, useLocation } from "./router";
@@ -18,9 +19,20 @@ export function App() {
   return (
     <ProjectProvider>
       <Shell>
-        <Screen />
+        <ScreenBoundary />
       </Shell>
     </ProjectProvider>
+  );
+}
+
+function ScreenBoundary() {
+  const { project } = useProject();
+  const location = useLocation();
+  const pathname = location.split("?")[0];
+  return (
+    <ErrorBoundary variant="route" resetKey={`${project.id}:${pathname}`}>
+      <Screen />
+    </ErrorBoundary>
   );
 }
 

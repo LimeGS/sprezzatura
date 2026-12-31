@@ -120,9 +120,11 @@ export function NativeRunMonitor({
     <Panel title={title} actions={actions}>
       {run.isPending ? <Loading label="Loading native run status" /> : null}
       {run.error ? <ErrorNotice error={run.error} onRetry={() => void run.refetch()} /> : null}
-      {stop.error ? <ErrorNotice error={stop.error} /> : null}
+      {stop.error ? <ErrorNotice error={stop.error} onRetry={() => stop.mutate()} /> : null}
       {data ? (
         <div className="space-y-4">
+          {report.error ? <ErrorNotice error={report.error} onRetry={() => void report.refetch()} /> : null}
+          {events.error ? <ErrorNotice error={events.error} onRetry={() => void events.refetch()} /> : null}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex flex-wrap items-center gap-2">
               <span className="font-medium">{data.command}</span>

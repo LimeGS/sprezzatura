@@ -11,8 +11,9 @@ import {
   type TextareaHTMLAttributes,
 } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { api, ApiError, studioUser } from "./api/client";
+import { api, studioUser } from "./api/client";
 import type { Project } from "./api/types";
+import { describeError } from "./errorRecovery";
 import { Link, navigate, useLocation } from "./router";
 import { Button as ShadcnButton } from "./components/ui/button";
 import { Input as ShadcnInput } from "./components/ui/input";
@@ -287,28 +288,69 @@ export function Loading({ label = "Loading" }: { label?: string }) {
   );
 }
 
-export function ErrorNotice({ error, onRetry }: { error: unknown; onRetry?: () => void }) {
-  const apiError = error instanceof ApiError ? error : null;
-  const message = error instanceof Error ? error.message : String(error);
+export interface ErrorNoticeAction {
+  label: string;
+  onClick: () => void;
+}
+
+export function ErrorNotice({
+  error,
+  onRetry,
+  retryLabel = "Retry",
+  guidance,
+  secondaryAction,
+}: {
+  error: unknown;
+  onRetry?: () => void;
+  retryLabel?: string;
+  guidance?: string;
+  secondaryAction?: ErrorNoticeAction;
+}) {
+  const presentation = describeError(error);
+  const body = guidance ?? presentation.guidance;
+  const hasRichLayout = Boolean(body || secondaryAction);
   return (
-    <div className="rounded-md border border-rose-400/25 bg-rose-400/5 px-4 py-3 text-sm">
+    <div role="alert" className="rounded-lg border border-rose-500/30 bg-rose-950/20 px-4 py-3 text-sm">
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="font-medium text-rose-200">
-          {apiError ? (
-            <span className="mr-2 font-mono text-[11px] uppercase text-rose-300/80">{apiError.code}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          {presentation.code ? (
+            <span className="font-mono text-[11px] uppercase tracking-wide text-rose-300/80">{presentation.code}</span>
           ) : null}
-          {message}
-        </p>
-        {onRetry ? (
+          <p className="font-semibold text-rose-200">{presentation.title}</p>
+        </div>
+        {!hasRichLayout && onRetry ? (
           <Button size="sm" variant="ghost" onClick={onRetry}>
-            Retry
+            {retryLabel}
           </Button>
         ) : null}
       </div>
-      {apiError?.details ? (
-        <pre className="mt-2 max-h-48 overflow-auto rounded bg-black/30 p-2 font-mono text-[11px] text-rose-100/70">
-          {JSON.stringify(apiError.details, null, 2)}
-        </pre>
+      {body ? <p className="mt-1.5 text-xs leading-relaxed text-stone-300">{body}</p> : null}
+      {hasRichLayout && (onRetry || secondaryAction) ? (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          {onRetry ? (
+            <Button
+              size="sm"
+              variant="subtle"
+              className="border-rose-500/30 bg-transparent text-rose-200 hover:bg-rose-500/10 hover:text-rose-100"
+              onClick={onRetry}
+            >
+              {retryLabel}
+            </Button>
+          ) : null}
+          {secondaryAction ? (
+            <Button size="sm" variant="subtle" onClick={secondaryAction.onClick}>
+              {secondaryAction.label}
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
+      {presentation.technicalDetails ? (
+        <details className="mt-2.5 text-xs">
+          <summary className="cursor-pointer text-rose-200/75 hover:text-rose-200">Technical details</summary>
+          <pre className="mt-1.5 max-h-48 overflow-auto rounded bg-black/30 p-2 font-mono text-[11px] text-rose-100/70">
+            {presentation.technicalDetails}
+          </pre>
+        </details>
       ) : null}
     </div>
   );

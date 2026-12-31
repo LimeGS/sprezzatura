@@ -23,11 +23,11 @@ constexpr std::size_t coarse_limit = 64;
 CsrMatrix to_csr(const Matrix& a, std::size_t cols = 0) {
     CsrMatrix csr;
     csr.cols = cols ? cols : a.size();
-    csr.row_ptr.resize(a.size() + 1);
+    csr.row_ptr.reserve(a.size() + 1);
     std::size_t total = 0;
     for (std::size_t i = 0; i < a.size(); ++i) {
         total += a[i].size();
-        csr.row_ptr[i + 1] = total;
+        csr.row_ptr.push_back(total);
     }
     csr.col_idx.reserve(total);
     csr.values.reserve(total);

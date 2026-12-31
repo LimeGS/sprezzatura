@@ -428,13 +428,13 @@ public:
         for (CURLM* m : idle_) curl_multi_cleanup(m);
     }
 
-    Checkout acquire(std::size_t concurrency) {
+    static Checkout acquire_or_create(CurlMultiPool* pool, std::size_t concurrency) {
         CURLM* m = nullptr;
-        {
-            std::lock_guard<std::mutex> lk(mu_);
-            if (!idle_.empty()) {
-                m = idle_.back();
-                idle_.pop_back();
+        if (pool) {
+            std::lock_guard<std::mutex> lk(pool->mu_);
+            if (!pool->idle_.empty()) {
+                m = pool->idle_.back();
+                pool->idle_.pop_back();
             }
         }
         if (!m) {
@@ -445,7 +445,7 @@ public:
         (void)curl_multi_setopt(m, CURLMOPT_MAX_HOST_CONNECTIONS, static_cast<long>(concurrency));
         (void)curl_multi_setopt(m, CURLMOPT_MAXCONNECTS,
                                 static_cast<long>(std::max<std::size_t>(concurrency * 2, 64)));
-        return Checkout{this, m};
+        return Checkout{pool, m};
     }
 
     void release(CURLM* m) noexcept {
@@ -462,181 +462,25 @@ public:
     }
 };
 
-void download_batch(const std::vector<detail::FetchRequest>& requests, const detail::BatchSink& sink) {
-    if (requests.empty()) return;
-    ensure_curl_global_init();
+struct BatchTransferOptions {
+    bool allow_redirects = false;
+    bool hf_auth = false;
+    bool allow_range = false;
+    bool passthrough_404 = false;
+    bool structured_retry_logging = false;
+    bool detailed_status_error = false;
+    CurlMultiPool* pool = nullptr;
+    detail::RedirectCache* redir_cache = nullptr;
+};
 
-    const std::size_t concurrency = std::min<std::size_t>(fetch_concurrency(), requests.size());
-    std::unique_ptr<CURLM, decltype(&curl_multi_cleanup)> multi(curl_multi_init(), curl_multi_cleanup);
-    require(multi != nullptr, "cannot create HTTPS multi transport");
-    (void)curl_multi_setopt(multi.get(), CURLMOPT_PIPELINING, CURLPIPE_NOTHING);
-    (void)curl_multi_setopt(multi.get(), CURLMOPT_MAX_HOST_CONNECTIONS, static_cast<long>(concurrency));
-    (void)curl_multi_setopt(multi.get(), CURLMOPT_MAXCONNECTS,
-                            static_cast<long>(std::max<std::size_t>(concurrency * 2, 64)));
-
-    using Steady = std::chrono::steady_clock;
-    struct Pending {
-        std::size_t req_index = 0;
-        int attempt = 0;
-        Steady::time_point ready_at{};
-        bool operator>(const Pending& o) const { return ready_at > o.ready_at; }
-    };
-    struct Slot {
-        CURL* handle = nullptr;
-        Buffer buffer;
-        std::size_t req_index = 0;
-        int attempt = 0;
-        bool active = false;
-    };
-
-    std::vector<Slot> slots(concurrency);
-    struct SlotCleanup {
-        CURLM* m;
-        std::vector<Slot>& s;
-        ~SlotCleanup() {
-            for (auto& sl : s) {
-                if (sl.handle) {
-                    if (sl.active) curl_multi_remove_handle(m, sl.handle);
-                    curl_easy_cleanup(sl.handle);
-                }
-            }
-        }
-    } cleanup{multi.get(), slots};
-
-    std::priority_queue<Pending, std::vector<Pending>, std::greater<Pending>> retry_queue;
-    std::size_t next_req = 0;
-    std::size_t in_flight = 0;
-
-    auto launch = [&](Slot& sl, std::size_t req_idx, int attempt) {
-        if (!sl.handle) {
-            sl.handle = curl_easy_init();
-            require(sl.handle != nullptr, "cannot create HTTPS transport");
-        } else {
-            curl_easy_reset(sl.handle);
-        }
-        sl.req_index = req_idx;
-        sl.attempt = attempt;
-        sl.buffer = Buffer{requests[req_idx].limit, {}, false};
-        configure_easy(sl.handle, requests[req_idx].url, sl.buffer);
-        require(curl_easy_setopt(sl.handle, CURLOPT_PRIVATE, &sl) == CURLE_OK, "unsupported libcurl option");
-        require(curl_multi_add_handle(multi.get(), sl.handle) == CURLM_OK, "cannot enqueue HTTPS transfer");
-        sl.active = true;
-        ++in_flight;
-    };
-
-    auto refill = [&]() {
-        const auto now = Steady::now();
-        for (auto& sl : slots) {
-            if (sl.active) continue;
-            if (!retry_queue.empty() && retry_queue.top().ready_at <= now) {
-                const auto p = retry_queue.top();
-                retry_queue.pop();
-                launch(sl, p.req_index, p.attempt);
-            } else if (next_req < requests.size()) {
-                launch(sl, next_req++, 0);
-            }
-        }
-    };
-
-    refill();
-    while (in_flight > 0 || !retry_queue.empty() || next_req < requests.size()) {
-        int running = 0;
-        const CURLMcode mc = curl_multi_perform(multi.get(), &running);
-        if (mc != CURLM_OK) {
-            throw std::runtime_error(std::string("HTTPS multi fetch failed: ") + curl_multi_strerror(mc));
-        }
-
-        int msgs = 0;
-        while (CURLMsg* msg = curl_multi_info_read(multi.get(), &msgs)) {
-            if (msg->msg != CURLMSG_DONE) continue;
-            Slot* sl = nullptr;
-            (void)curl_easy_getinfo(msg->easy_handle, CURLINFO_PRIVATE, &sl);
-            const CURLcode result = msg->data.result;
-            long http_code = 0;
-            (void)curl_easy_getinfo(msg->easy_handle, CURLINFO_RESPONSE_CODE, &http_code);
-            curl_multi_remove_handle(multi.get(), sl->handle);
-            sl->active = false;
-            --in_flight;
-
-            // Check non-200 HTTP status before Buffer::oversized so 429/5xx error bodies are retried properly.
-            if (http_code != 0 && http_code != 200) {
-                if (is_transient_http_status(http_code) && sl->attempt < max_retries) {
-                    const auto delay = std::chrono::milliseconds(100 << sl->attempt);
-                    events::log_warn("fetch", "transient HTTP status " + std::to_string(http_code) +
-                                     " for " + requests[sl->req_index].key + "; retrying",
-                                     R"({"key":)" + quote_json(requests[sl->req_index].key) +
-                                     R"(,"http_status":)" + std::to_string(http_code) +
-                                     R"(,"retry":)" + std::to_string(sl->attempt + 1) +
-                                     R"(,"delay_ms":)" + std::to_string(delay.count()) + "}");
-                    retry_queue.push({sl->req_index, sl->attempt + 1, Steady::now() + delay});
-                    continue;
-                }
-                events::log_error("fetch", "HTTP status " + std::to_string(http_code) +
-                                  " for " + requests[sl->req_index].key);
-                throw std::runtime_error("HTTPS response must be 200");
-            }
-            if (sl->buffer.oversized) {
-                throw std::runtime_error("fetched object outside budget");
-            }
-            if (result != CURLE_OK) {
-                if (is_transient_curl_error(result) && sl->attempt < max_retries) {
-                    const auto delay = std::chrono::milliseconds(100 << sl->attempt);
-                    events::log_warn("fetch", std::string("transient HTTPS error (") +
-                                     curl_easy_strerror(result) + ") for " + requests[sl->req_index].key + "; retrying",
-                                     R"({"key":)" + quote_json(requests[sl->req_index].key) +
-                                     R"(,"curl_error":)" + quote_json(curl_easy_strerror(result)) +
-                                     R"(,"retry":)" + std::to_string(sl->attempt + 1) +
-                                     R"(,"delay_ms":)" + std::to_string(delay.count()) + "}");
-                    retry_queue.push({sl->req_index, sl->attempt + 1, Steady::now() + delay});
-                    continue;
-                }
-                events::log_error("fetch", std::string("HTTPS fetch failed (") +
-                                  curl_easy_strerror(result) + ") for " + requests[sl->req_index].key);
-                throw std::runtime_error(std::string("HTTPS fetch failed: ") + curl_easy_strerror(result));
-            }
-            if (http_code != 200) {
-                throw std::runtime_error("HTTPS response must be 200");
-            }
-            sink(requests[sl->req_index].key, std::move(sl->buffer.data));
-        }
-
-        refill();
-        if (in_flight == 0 && !retry_queue.empty()) {
-            const auto now = Steady::now();
-            if (retry_queue.top().ready_at > now) {
-                const auto wait_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    retry_queue.top().ready_at - now).count();
-                std::this_thread::sleep_for(std::chrono::milliseconds(std::max<long long>(1, wait_ms)));
-            }
-            refill();
-            continue;
-        }
-        if (in_flight > 0) {
-            int timeout_ms = 200;
-            if (!retry_queue.empty()) {
-                const auto now = Steady::now();
-                const auto rem_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    retry_queue.top().ready_at - now).count();
-                timeout_ms = static_cast<int>(std::clamp<long long>(rem_ms, 1, 200));
-            }
-            const CURLMcode pc = curl_multi_poll(multi.get(), nullptr, 0, timeout_ms, nullptr);
-            if (pc != CURLM_OK) {
-                throw std::runtime_error(std::string("HTTPS poll failed: ") + curl_multi_strerror(pc));
-            }
-        }
-    }
-}
-
-void download_batch_status(const std::vector<detail::FetchRequest>& requests,
-                           const detail::StatusBatchSink& sink,
-                           bool allow_redirects, bool hf_auth,
-                           CurlMultiPool* pool = nullptr,
-                           detail::RedirectCache* redir_cache = nullptr) {
+void download_batch_impl(const std::vector<detail::FetchRequest>& requests,
+                         const detail::StatusBatchSink& sink,
+                         const BatchTransferOptions& opts) {
     if (requests.empty()) return;
     ensure_curl_global_init();
 
     std::string auth_header;
-    if (hf_auth) {
+    if (opts.hf_auth) {
         const char* tok = std::getenv("HF_TOKEN");
         if (!tok || !*tok) tok = std::getenv("HUGGING_FACE_HUB_TOKEN");
         if (tok && *tok) {
@@ -663,20 +507,18 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
 
     const std::size_t max_conc = fetch_concurrency();
     const std::size_t concurrency = std::min<std::size_t>(max_conc, requests.size());
-    const std::size_t pool_conc = pool ? max_conc : concurrency;
-    CurlMultiPool::Checkout multi_guard;
-    if (pool) {
-        multi_guard = pool->acquire(pool_conc);
-    } else {
-        CURLM* raw = curl_multi_init();
-        require(raw != nullptr, "cannot create HTTPS multi transport");
-        (void)curl_multi_setopt(raw, CURLMOPT_PIPELINING, CURLPIPE_NOTHING);
-        (void)curl_multi_setopt(raw, CURLMOPT_MAX_HOST_CONNECTIONS, static_cast<long>(pool_conc));
-        (void)curl_multi_setopt(raw, CURLMOPT_MAXCONNECTS,
-                                static_cast<long>(std::max<std::size_t>(pool_conc * 2, 64)));
-        multi_guard.handle = raw;
-    }
+    const std::size_t pool_conc = opts.pool ? max_conc : concurrency;
+    auto multi_guard = CurlMultiPool::acquire_or_create(opts.pool, pool_conc);
     CURLM* multi = multi_guard.get();
+
+    bool multi_failed = false;
+    struct MultiDiscardGuard {
+        CurlMultiPool::Checkout& guard;
+        bool& failed;
+        ~MultiDiscardGuard() {
+            if (failed) guard.discard();
+        }
+    } multi_discard{multi_guard, multi_failed};
 
     using Steady = std::chrono::steady_clock;
     struct Pending {
@@ -727,8 +569,9 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
         sl.cached_target.clear();
         sl.buffer = Buffer{requests[req_idx].limit, {}, false};
         std::optional<std::string> cached_url;
-        if (allow_redirects && redir_cache && !force_origin && !requests[req_idx].range.empty()) {
-            cached_url = redir_cache->get(requests[req_idx].url);
+        if (opts.allow_redirects && opts.redir_cache && !force_origin &&
+            opts.allow_range && !requests[req_idx].range.empty()) {
+            cached_url = opts.redir_cache->get(requests[req_idx].url);
         }
         if (cached_url) {
             // Direct CDN hit: disable redirects and never attach origin Authorization headers.
@@ -738,7 +581,7 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
         } else {
             sl.used_cached_redirect = false;
             configure_easy(sl.handle, requests[req_idx].url, sl.buffer);
-            if (allow_redirects) {
+            if (opts.allow_redirects) {
                 require(curl_easy_setopt(sl.handle, CURLOPT_FOLLOWLOCATION, 1L) == CURLE_OK, "unsupported libcurl option");
                 require(curl_easy_setopt(sl.handle, CURLOPT_MAXREDIRS, 5L) == CURLE_OK, "unsupported libcurl option");
                 require(curl_easy_setopt(sl.handle, CURLOPT_UNRESTRICTED_AUTH, 0L) == CURLE_OK, "unsupported libcurl option");
@@ -752,7 +595,7 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
                 require(curl_easy_setopt(sl.handle, CURLOPT_HTTPHEADER, headers.list) == CURLE_OK, "unsupported libcurl option");
             }
         }
-        if (!requests[req_idx].range.empty()) {
+        if (opts.allow_range && !requests[req_idx].range.empty()) {
             require(curl_easy_setopt(sl.handle, CURLOPT_RANGE, requests[req_idx].range.c_str()) == CURLE_OK,
                     "unsupported libcurl range option");
         }
@@ -776,15 +619,6 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
         }
     };
 
-    bool multi_failed = false;
-    struct MultiDiscardGuard {
-        CurlMultiPool::Checkout& guard;
-        bool& failed;
-        ~MultiDiscardGuard() {
-            if (failed) guard.discard();
-        }
-    } multi_discard{multi_guard, multi_failed};
-
     refill();
     while (in_flight > 0 || !retry_queue.empty() || next_req < requests.size()) {
         int running = 0;
@@ -793,6 +627,7 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
             multi_failed = true;
             throw std::runtime_error(std::string("HTTPS multi fetch failed: ") + curl_multi_strerror(mc));
         }
+
         int msgs = 0;
         while (CURLMsg* msg = curl_multi_info_read(multi, &msgs)) {
             if (msg->msg != CURLMSG_DONE) continue;
@@ -803,41 +638,57 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
             (void)curl_easy_getinfo(msg->easy_handle, CURLINFO_RESPONSE_CODE, &http_code);
             const bool used_cached = sl->used_cached_redirect;
             const bool keep_force_origin = sl->force_origin;
-            const long expected_ok = requests[sl->req_index].range.empty() ? 200L : 206L;
+            const long expected_ok = (opts.allow_range && !requests[sl->req_index].range.empty()) ? 206L : 200L;
 
             if (used_cached && (result != CURLE_OK || http_code != expected_ok || sl->buffer.oversized)) {
                 curl_multi_remove_handle(multi, sl->handle);
                 sl->active = false;
                 --in_flight;
-                if (redir_cache) redir_cache->erase_if_eq(requests[sl->req_index].url, sl->cached_target);
+                if (opts.redir_cache) opts.redir_cache->erase_if_eq(requests[sl->req_index].url, sl->cached_target);
                 retry_queue.push({sl->req_index, sl->attempt, Steady::now(), true});
                 continue;
             }
             if (!used_cached && result == CURLE_OK && http_code == expected_ok && !sl->buffer.oversized &&
-                allow_redirects && redir_cache && !requests[sl->req_index].range.empty()) {
+                opts.allow_redirects && opts.redir_cache && opts.allow_range && !requests[sl->req_index].range.empty()) {
                 long redirs = 0;
                 char* eff = nullptr;
                 if (curl_easy_getinfo(sl->handle, CURLINFO_REDIRECT_COUNT, &redirs) == CURLE_OK && redirs > 0 &&
                     curl_easy_getinfo(sl->handle, CURLINFO_EFFECTIVE_URL, &eff) == CURLE_OK && eff != nullptr) {
-                    redir_cache->put(requests[sl->req_index].url, std::string(eff));
+                    opts.redir_cache->put(requests[sl->req_index].url, std::string(eff));
                 }
             }
             curl_multi_remove_handle(multi, sl->handle);
             sl->active = false;
             --in_flight;
 
-            if (http_code == 404) {
+            if (opts.passthrough_404 && http_code == 404) {
                 sink(requests[sl->req_index].key, detail::FetchResponse{404, {}});
                 continue;
             }
+            // Check non-200/206 HTTP status before Buffer::oversized so 429/5xx error bodies are retried properly.
             if (http_code != 0 && http_code != expected_ok) {
                 if (is_transient_http_status(http_code) && sl->attempt < max_retries) {
                     const auto delay = std::chrono::milliseconds(100 << sl->attempt);
+                    if (opts.structured_retry_logging) {
+                        events::log_warn("fetch", "transient HTTP status " + std::to_string(http_code) +
+                                         " for " + requests[sl->req_index].key + "; retrying",
+                                         R"({"key":)" + quote_json(requests[sl->req_index].key) +
+                                         R"(,"http_status":)" + std::to_string(http_code) +
+                                         R"(,"retry":)" + std::to_string(sl->attempt + 1) +
+                                         R"(,"delay_ms":)" + std::to_string(delay.count()) + "}");
+                    }
                     retry_queue.push({sl->req_index, sl->attempt + 1, Steady::now() + delay, keep_force_origin});
                     continue;
                 }
-                throw std::runtime_error("HTTPS response status " + std::to_string(http_code) +
-                                         " for " + requests[sl->req_index].key);
+                if (opts.structured_retry_logging) {
+                    events::log_error("fetch", "HTTP status " + std::to_string(http_code) +
+                                      " for " + requests[sl->req_index].key);
+                }
+                if (opts.detailed_status_error) {
+                    throw std::runtime_error("HTTPS response status " + std::to_string(http_code) +
+                                             " for " + requests[sl->req_index].key);
+                }
+                throw std::runtime_error("HTTPS response must be " + std::to_string(expected_ok));
             }
             if (sl->buffer.oversized) {
                 throw std::runtime_error("fetched object outside budget");
@@ -845,8 +696,20 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
             if (result != CURLE_OK) {
                 if (is_transient_curl_error(result) && sl->attempt < max_retries) {
                     const auto delay = std::chrono::milliseconds(100 << sl->attempt);
+                    if (opts.structured_retry_logging) {
+                        events::log_warn("fetch", std::string("transient HTTPS error (") +
+                                         curl_easy_strerror(result) + ") for " + requests[sl->req_index].key + "; retrying",
+                                         R"({"key":)" + quote_json(requests[sl->req_index].key) +
+                                         R"(,"curl_error":)" + quote_json(curl_easy_strerror(result)) +
+                                         R"(,"retry":)" + std::to_string(sl->attempt + 1) +
+                                         R"(,"delay_ms":)" + std::to_string(delay.count()) + "}");
+                    }
                     retry_queue.push({sl->req_index, sl->attempt + 1, Steady::now() + delay, keep_force_origin});
                     continue;
+                }
+                if (opts.structured_retry_logging) {
+                    events::log_error("fetch", std::string("HTTPS fetch failed (") +
+                                      curl_easy_strerror(result) + ") for " + requests[sl->req_index].key);
                 }
                 throw std::runtime_error(std::string("HTTPS fetch failed: ") + curl_easy_strerror(result));
             }
@@ -855,6 +718,7 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
             }
             sink(requests[sl->req_index].key, detail::FetchResponse{http_code, std::move(sl->buffer.data)});
         }
+
         refill();
         if (in_flight == 0 && !retry_queue.empty()) {
             const auto now = Steady::now();
@@ -881,6 +745,34 @@ void download_batch_status(const std::vector<detail::FetchRequest>& requests,
             }
         }
     }
+}
+
+void download_batch(const std::vector<detail::FetchRequest>& requests, const detail::BatchSink& sink) {
+    BatchTransferOptions opts;
+    opts.structured_retry_logging = true;
+    download_batch_impl(
+        requests,
+        [&sink](const std::string& key, detail::FetchResponse&& response) {
+            sink(key, std::move(response.bytes));
+        },
+        opts);
+}
+
+void download_batch_status(const std::vector<detail::FetchRequest>& requests,
+                           const detail::StatusBatchSink& sink,
+                           bool allow_redirects, bool hf_auth,
+                           CurlMultiPool* pool = nullptr,
+                           detail::RedirectCache* redir_cache = nullptr) {
+    BatchTransferOptions opts;
+    opts.allow_redirects = allow_redirects;
+    opts.hf_auth = hf_auth;
+    opts.allow_range = true;
+    opts.passthrough_404 = true;
+    opts.structured_retry_logging = false;
+    opts.detailed_status_error = true;
+    opts.pool = pool;
+    opts.redir_cache = redir_cache;
+    download_batch_impl(requests, sink, opts);
 }
 #endif
 

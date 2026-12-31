@@ -134,6 +134,9 @@ export function AdminScreen() {
 
   const [preview, setPreview] = useState<RetentionPreview | null>(null);
   const [applyResult, setApplyResult] = useState<RetentionApply | null>(null);
+  const [includeCache, setIncludeCache] = useState(false);
+  const isStudioAdmin = isAdmin && runtimes.isSuccess;
+  const clearGlobalCache = isStudioAdmin && includeCache;
 
   const invalidate = (keys: string[]) => {
     for (const key of keys) void client.invalidateQueries({ queryKey: [key] });
@@ -175,7 +178,7 @@ export function AdminScreen() {
     mutationFn: () =>
       api<RetentionPreview>("retention_preview_v1_projects__project_id__storage_retention_preview_post", {
         path: { project_id: project.id },
-        body: { dry_run: true },
+        body: { dry_run: true, include_cache: clearGlobalCache },
       }),
     onSuccess: (result) => {
       setPreview(result);
@@ -187,7 +190,7 @@ export function AdminScreen() {
     mutationFn: () =>
       api<RetentionApply>("retention_apply_v1_projects__project_id__storage_retention_apply_post", {
         path: { project_id: project.id },
-        body: { dry_run: false, include_cache: true },
+        body: { dry_run: false, include_cache: clearGlobalCache },
       }),
     onSuccess: (result) => {
       setApplyResult(result);
@@ -461,6 +464,21 @@ export function AdminScreen() {
           <p className="mb-4 text-sm leading-6 text-muted-foreground">
             Preview reclaimable storage before applying cleanup. Protected runs stay in place.
           </p>
+          {isStudioAdmin ? (
+            <label className="mb-3 flex items-center gap-2 text-sm text-muted-foreground">
+              <input
+                type="checkbox"
+                checked={includeCache}
+                onChange={(event) => {
+                  setIncludeCache(event.target.checked);
+                  setPreview(null);
+                  setApplyResult(null);
+                }}
+                className="rounded border-border"
+              />
+              Include global rebuildable cache (Studio admins only)
+            </label>
+          ) : null}
           <div className="flex flex-wrap items-center gap-2">
             <Button
               size="sm"

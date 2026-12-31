@@ -275,3 +275,191 @@ def test_unexpected_errors_keep_the_error_shape(client, monkeypatch):
     error = response.json()["error"]
     assert (error["code"], error["correlation_id"]) == ("INTERNAL_ERROR", "trace-1")
     assert "/srv/secret" not in response.text
+
+
+def _write_zarr_level(level_dir: Path, *, shape: list[int], chunks: list[int], dtype: str) -> None:
+    level_dir.mkdir(parents=True, exist_ok=True)
+    (level_dir / ".zarray").write_text(
+        json.dumps(
+            {
+                "zarr_format": 2,
+                "shape": shape,
+                "chunks": chunks,
+                "dtype": dtype,
+                "compressor": None,
+                "filters": None,
+                "fill_value": 0,
+                "order": "C",
+                "dimension_separator": ".",
+            }
+        )
+    )
+
+
+def test_array_endpoints_reject_zarr_level_traversal_and_symlinks(client, headers, tmp_path):
+    import os
+    import urllib.parse
+
+    from studio_api import db
+    from studio_api.models import Artifact, Resource, ResourceLocation, ResourceRevision
+
+    attacker_project = client.post(
+        "/v1/projects", headers=headers, json={"slug": "proj-attacker", "name": "proj-attacker"}
+    ).json()["id"]
+    victim_project = client.post(
+        "/v1/projects", headers=headers, json={"slug": "proj-victim", "name": "proj-victim"}
+    ).json()["id"]
+    added = client.post(
+        f"/v1/projects/{attacker_project}/memberships",
+        headers=headers,
+        json={"subject": "bob", "role": "viewer"},
+    )
+    assert added.status_code == 201
+    bob_headers = {"X-Studio-User": "bob"}
+
+    # Prepare attacker managed Zarr store, victim managed Zarr store, and outside host Zarr store.
+    managed_root = Path(settings().data_root) / "managed-data"
+    attacker_zarr = managed_root / "attacker.zarr"
+    _write_zarr_level(attacker_zarr / "0", shape=[4, 4, 4], chunks=[2, 2, 2], dtype="<u2")
+    _write_zarr_level(attacker_zarr / "a" / "b", shape=[2, 2, 2], chunks=[1, 1, 1], dtype="<u2")
+
+    victim_zarr = managed_root / "victim.zarr"
+    _write_zarr_level(victim_zarr / "0", shape=[13, 37, 42], chunks=[1, 1, 1], dtype="<u2")
+
+    outside_zarr = tmp_path / "outside.zarr"
+    _write_zarr_level(outside_zarr, shape=[99, 88, 77], chunks=[1, 1, 1], dtype="<f4")
+
+    os.symlink(victim_zarr / "0", attacker_zarr / "symlink_outside")
+    os.symlink(attacker_zarr / "0", attacker_zarr / "symlink_inside")
+
+    plan = client.post(
+        f"/v1/projects/{attacker_project}/plans",
+        headers=headers,
+        json={"recipe_id": RECIPE, "parameters": {}, "input_revisions": {}},
+    ).json()
+    run = client.post(
+        f"/v1/projects/{attacker_project}/runs",
+        headers=headers,
+        json={
+            "name": "attacker-run",
+            "recipe_id": RECIPE,
+            "parameters": {},
+            "input_revisions": {},
+            "plan_id": plan["id"],
+        },
+    ).json()
+
+    artifact_zarr = Path(settings().data_root) / "workspaces" / run["id"] / "cli-output" / "surfaces.zarr"
+    _write_zarr_level(artifact_zarr / "0", shape=[6, 6, 6], chunks=[2, 2, 2], dtype="<u2")
+    _write_zarr_level(artifact_zarr / "a" / "b", shape=[2, 2, 2], chunks=[1, 1, 1], dtype="<u2")
+    os.symlink(outside_zarr, artifact_zarr / "symlink_outside")
+    os.symlink(artifact_zarr / "0", artifact_zarr / "symlink_inside")
+
+    with db.session_scope() as session:
+        att_res = Resource(project_id=attacker_project, name="att-ct", kind="ct", status="AVAILABLE", created_by="dev")
+        vic_res = Resource(project_id=victim_project, name="vic-ct", kind="ct", status="AVAILABLE", created_by="dev")
+        session.add_all([att_res, vic_res])
+        session.flush()
+        att_rev = ResourceRevision(
+            resource_id=att_res.id,
+            revision_no=1,
+            content_sha256="a" * 64,
+            bytes=10,
+            media_type="application/x-zarr",
+            schema="studio.ct/v1",
+            scientific_meta={},
+            created_by="dev",
+        )
+        vic_rev = ResourceRevision(
+            resource_id=vic_res.id,
+            revision_no=1,
+            content_sha256="b" * 64,
+            bytes=10,
+            media_type="application/x-zarr",
+            schema="studio.ct/v1",
+            scientific_meta={},
+            created_by="dev",
+        )
+        session.add_all([att_rev, vic_rev])
+        session.flush()
+        session.add_all(
+            [
+                ResourceLocation(
+                    revision_id=att_rev.id, scheme="managed", path=str(attacker_zarr), size=10, is_managed=True
+                ),
+                ResourceLocation(
+                    revision_id=vic_rev.id, scheme="managed", path=str(victim_zarr), size=10, is_managed=True
+                ),
+            ]
+        )
+        art = Artifact(
+            project_id=attacker_project,
+            run_id=run["id"],
+            kind="ct_zarr",
+            relative_path="surfaces.zarr",
+            bytes=10,
+            sha256="c" * 64,
+            verified=True,
+        )
+        session.add(art)
+        session.flush()
+        att_rev_id = att_rev.id
+        att_art_id = art.id
+
+    rev_url = f"/v1/projects/{attacker_project}/revisions/{att_rev_id}/array"
+    art_url = f"/v1/projects/{attacker_project}/artifacts/{att_art_id}/array"
+
+    # Valid single-segment level succeeds on both endpoints.
+    rev_ok = client.get(f"{rev_url}?level=0", headers=bob_headers)
+    assert rev_ok.status_code == 200, rev_ok.text
+    assert rev_ok.json()["shape_zyx"] == [4, 4, 4]
+    assert rev_ok.json()["level"] == "0"
+
+    art_ok = client.get(f"{art_url}?level=0", headers=bob_headers)
+    assert art_ok.status_code == 200, art_ok.text
+    assert art_ok.json()["shape_zyx"] == [6, 6, 6]
+    assert art_ok.json()["level"] == "0"
+
+    # Core proof checks: cross-project victim Zarr via absolute level & outside host Zarr via artifact_array.
+    victim_level = urllib.parse.quote(str(victim_zarr / "0"), safe="")
+    resp_victim = client.get(f"{rev_url}?level={victim_level}", headers=bob_headers)
+    assert resp_victim.status_code == 422
+    assert resp_victim.json()["error"]["code"] == "UNSAFE_PATH"
+
+    outside_level = urllib.parse.quote(str(outside_zarr), safe="")
+    resp_outside = client.get(f"{art_url}?level={outside_level}", headers=bob_headers)
+    assert resp_outside.status_code == 422
+    assert resp_outside.json()["error"]["code"] == "UNSAFE_PATH"
+
+    # Traversal, nested, dot, empty, and backslash levels are rejected on both endpoints.
+    unsafe_levels = [
+        "",
+        ".",
+        "..",
+        "../victim.zarr/0",
+        "a/b",
+        "a\\b",
+        "..\\victim.zarr",
+        str(tmp_path / "outside.zarr"),
+    ]
+    for endpoint in (rev_url, art_url):
+        for bad_level in unsafe_levels:
+            encoded = urllib.parse.quote(bad_level, safe="")
+            resp = client.get(f"{endpoint}?level={encoded}", headers=bob_headers)
+            assert resp.status_code == 422, (endpoint, bad_level, resp.text)
+            assert resp.json()["error"]["code"] == "UNSAFE_PATH", (endpoint, bad_level, resp.text)
+
+        # Symlinked level directories are rejected.
+        resp_sym_out = client.get(f"{endpoint}?level=symlink_outside", headers=bob_headers)
+        assert resp_sym_out.status_code == 422
+        assert resp_sym_out.json()["error"]["code"] in {"UNSAFE_PATH", "SYMLINK_REJECTED"}
+
+        resp_sym_in = client.get(f"{endpoint}?level=symlink_inside", headers=bob_headers)
+        assert resp_sym_in.status_code == 422
+        assert resp_sym_in.json()["error"]["code"] == "SYMLINK_REJECTED"
+
+        # Missing valid level preserves 422 NOT_A_ZARR_STORE without leaking host paths.
+        resp_missing = client.get(f"{endpoint}?level=9", headers=bob_headers)
+        assert resp_missing.status_code == 422
+        assert resp_missing.json()["error"]["code"] == "NOT_A_ZARR_STORE"
+        assert str(settings().data_root) not in resp_missing.text
